@@ -26,8 +26,7 @@ use std::{
 };
 use tokio::sync::mpsc;
 
-const TOOL: &str = "t3_review";
-const REPORT: &str = "review.md";
+const TOOL: &str = "t3_task";
 const TIMEOUT: Duration = Duration::from_secs(120);
 
 /// Trusted installation. The host must control these paths and their ancestors.
@@ -36,6 +35,7 @@ pub struct T3Worker {
     program: PathBuf,
     state: PathBuf,
     hidden: Vec<String>,
+    output: &'static str,
 }
 
 impl T3Worker {
@@ -72,7 +72,15 @@ impl T3Worker {
             program,
             state,
             hidden,
+            output: "review.md",
         })
+    }
+
+    /// Request a proposed change instead of a report. Applying it is a separate act.
+    #[must_use]
+    pub fn for_patch(mut self) -> Self {
+        self.output = "change.diff";
+        self
     }
 
     /// Supply only shareable task text. Permission is checked again at release.
@@ -81,9 +89,9 @@ impl T3Worker {
         key: SessionKey,
         task: &str,
         permitted: impl Fn(&SessionKey, &str) -> bool + Send + Sync + 'static,
-    ) -> Result<(Review, mpsc::Receiver<Progress>), Error> {
+    ) -> Result<(Job, mpsc::Receiver<Progress>), Error> {
         if task.trim().is_empty() || task.len() > 4096 {
-            return Err(Error::Invalid("invalid T3 review task"));
+            return Err(Error::Invalid("invalid T3 task"));
         }
         self.open(key, task, Open::Create, permitted).await
     }
@@ -102,10 +110,10 @@ impl T3Worker {
         task: &str,
         how: Open,
         permitted: impl Fn(&SessionKey, &str) -> bool + Send + Sync + 'static,
-    ) -> Result<(Review, mpsc::Receiver<Progress>), Error> {
+    ) -> Result<(Job, mpsc::Receiver<Progress>), Error> {
         let plan = Arc::new(Plan {
             delegate: json!({"name":"t3","task":task,"tools":[TOOL]}).to_string(),
-            review: json!({"task":task,"outputs":[REPORT]}).to_string(),
+            work: json!({"task":task,"outputs":[self.output]}).to_string(),
         });
         let child = Arc::new(OnceLock::new());
         let gate = Gate::new(Box::new(Scope {
@@ -140,18 +148,18 @@ impl T3Worker {
             Protocol::JsonRpc,
             send,
         );
-        let review = Tool {
+        let work = Tool {
             name: TOOL.into(),
-            about: "Request a T3 Code review.".into(),
+            about: "Request a T3 Code artifact.".into(),
             schema: Json(
                 json!({
                     "type":"object", "additionalProperties":false, "required":["task","outputs"],
-                    "properties":{"task":{"type":"string"},"outputs":{"const":[REPORT]}}
+                    "properties":{"task":{"type":"string"},"outputs":{"const":[self.output]}}
                 })
                 .to_string(),
             ),
         };
-        let tools = vec![delegate_tool(), review];
+        let tools = vec![delegate_tool(), work];
         let opening = Opening {
             affinity: key.clone(),
             format: Format::Messages,
@@ -178,12 +186,13 @@ impl T3Worker {
             tools,
         };
         let first = (how == Open::Create)
-            .then(|| ("Request a T3 Code review.".into(), Delivery::Immediate));
+            .then(|| ("Request a T3 Code artifact.".into(), Delivery::Immediate));
         let live = Icarus::new(parts).open(key, opening, how, first).await?;
         Ok((
-            Review {
+            Job {
                 live,
                 hidden: self.hidden.clone(),
+                output: self.output,
             },
             progress,
         ))
@@ -205,7 +214,7 @@ impl<F: Fn(&SessionKey, &str) -> bool + Send + Sync> Rules for Scope<F> {
             (Kind::Child, "delegate") => who == &self.parent && call.args == self.plan.delegate,
             (Kind::Outward, TOOL) => {
                 (who == &self.parent || self.child.get() == Some(who))
-                    && call.args == self.plan.review
+                    && call.args == self.plan.work
             }
             _ => false,
         };
@@ -222,7 +231,7 @@ impl<F: Fn(&SessionKey, &str) -> bool + Send + Sync> Rules for Scope<F> {
 // propose a call. Neither prompts nor worker text select tools or arguments.
 struct Plan {
     delegate: String,
-    review: String,
+    work: String,
 }
 
 impl Model for Plan {
@@ -239,10 +248,13 @@ impl Model for Plan {
             let pieces = if wire.ends.len() == 1 {
                 let request: Value = serde_json::from_slice(&wire.bytes)
                     .map_err(|_| ModelError::Fatal("invalid T3 request".into()))?;
-                let (tool, args) = if request["tools"][0]["name"] == "delegate" {
+                let (tool, args) = if request["tools"]
+                    .as_array()
+                    .is_some_and(|tools| tools.iter().any(|t| t["name"] == "delegate"))
+                {
                     ("delegate", &self.delegate)
                 } else {
-                    (TOOL, &self.review)
+                    (TOOL, &self.work)
                 };
                 [
                     Piece::Block(Block::Call {
@@ -254,10 +266,7 @@ impl Model for Plan {
                     Piece::End(Stop::Calls),
                 ]
             } else {
-                [
-                    Piece::Text("Review settled.".into()),
-                    Piece::End(Stop::Done),
-                ]
+                [Piece::Text("Task settled.".into()), Piece::End(Stop::Done)]
             };
             Ok(Box::new(Reply(pieces.into_iter())) as Box<dyn Answering>)
         })
@@ -273,17 +282,22 @@ impl Answering for Reply {
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Outcome {
-    Verified { id: String, markdown: String },
+    Verified {
+        id: String,
+        path: String,
+        text: String,
+    },
     Refused,
     Unknown,
 }
 
-pub struct Review {
+pub struct Job {
     live: Live,
     hidden: Vec<String>,
+    output: &'static str,
 }
 
-impl Review {
+impl Job {
     /// Only Stopped::Stopped confirms termination. Retry the stop on StillRunning.
     pub async fn cancel(&self) -> Result<Stopped, Error> {
         self.live.stop().await
@@ -317,7 +331,9 @@ impl Review {
                 EventKind::ToolOutput { call_id, text } if call_id == TOOL => output = text,
                 EventKind::ToolEnded { call_id, how } if call_id == TOOL => {
                     outcome = match how {
-                        How::Done => verified(&output, &self.hidden).unwrap_or(Outcome::Unknown),
+                        How::Done => {
+                            verified(&output, self.output, &self.hidden).unwrap_or(Outcome::Unknown)
+                        }
                         How::Failed | How::Blocked => Outcome::Refused,
                         _ => Outcome::Unknown,
                     };
@@ -332,22 +348,23 @@ impl Review {
 }
 
 // Read only the durable child settlement, never the model's answer or a staged path.
-fn verified(output: &str, hidden: &[String]) -> Option<Outcome> {
+fn verified(output: &str, expected: &str, hidden: &[String]) -> Option<Outcome> {
     let receipt: Value = serde_json::from_str(output).ok()?;
     let [file] = receipt["artifacts"].as_array()?.as_slice() else {
         return None;
     };
-    if file["path"] != REPORT {
+    if file["path"] != expected {
         return None;
     }
     // Recovery can have a stricter policy than the original writer.
-    let markdown = file["text"].as_str()?;
+    let text = file["text"].as_str()?;
     let mut mask = StreamingMasker::new(hidden.to_vec());
-    if mask.push(markdown) + &mask.finish() != markdown {
+    if mask.push(text) + &mask.finish() != text {
         return None;
     }
     Some(Outcome::Verified {
         id: receipt["id"].as_str()?.into(),
-        markdown: markdown.into(),
+        path: expected.into(),
+        text: text.into(),
     })
 }

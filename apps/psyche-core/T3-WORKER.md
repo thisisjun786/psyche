@@ -1,14 +1,19 @@
 <!-- SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0 -->
 
-# Request a T3 Code review
+# Request a T3 Code review or patch
 
 On Linux, `psyche_core::t3_worker` delegates one approved change description
 or short diff to a host-installed T3 Code worker. Icarus journals the
 delegation and runs the process. A local deterministic caller proposes
-only the delegation and the exact review. It uses no model gateway, chat
+only the delegation and the exact task. It uses no model gateway, chat
 history, private notes or additional tools.
 
-Use a fresh authenticated session key per review. The host checks the
+By default the worker writes a review to `review.md`. Use
+`worker.for_patch()` to request a proposed change in `change.diff` instead.
+The host chooses the output before dispatch and uses the same choice for
+recovery. Applying a patch requires a separate decision.
+
+Use a fresh authenticated session key per task. The host checks the
 key and exact text against its current grant, including at release.
 Keep that check fast and supply all known secrets in `hidden`.
 Only include material approved for sharing in the task.
@@ -45,9 +50,9 @@ the handle and check cancellation again. Call `finish` to close the
 session. Progress is lossy with eight queued updates and never signals
 completion. The child has a two-minute deadline.
 
-Only `Outcome::Verified` contains the launch ID and checked Markdown.
+Only `Outcome::Verified` contains the launch ID and checked path and text.
 The host decides whether to publish it. Treat the content as untrusted.
-`Refused` has no accepted review. On `Unknown` or an error, investigate
+`Refused` has no accepted output. On `Unknown` or an error, investigate
 before requesting new work. Keep the state directory private and retain
 the session journals, launch proofs and staged files. After interruption
 use `worker.recover(key).await` with the original installation and key.
@@ -72,7 +77,7 @@ shortened launch ID, it receives
 {"jsonrpc":"2.0","id":"a1","method":"session/prompt","params":{"task":"Review this change","outputs":["review.md"]}}
 ```
 
-It writes a nonempty UTF-8 `review.md` in its current directory, emits
+It writes the requested nonempty UTF-8 file in its current directory, emits
 optional updates and one matching receipt on stdout, then exits cleanly.
 
 ```jsonl

@@ -9,21 +9,22 @@ import time
 request = json.load(sys.stdin)
 launch = request["id"]
 task = request["params"]["task"]
+path = "change.diff" if task == "patch" else "review.md"
 assert request == {
     "jsonrpc": "2.0",
     "id": launch,
     "method": "session/prompt",
-    "params": {"task": task, "outputs": ["review.md"]},
+    "params": {"task": task, "outputs": [path]},
 }
-assert task in {"review", "missing", "wrong", "changed", "extra", "wait", "masked"}
+assert task in {"review", "missing", "wrong", "changed", "extra", "wait", "masked", "patch"}
 assert not set(os.environ) - {"LC_CTYPE"}
 assert not os.listdir(".")
-for path in ("../../../project/private", "/proc/self/environ"):
+for probe in ("../../../project/private", "/proc/self/environ"):
     try:
-        open(path).close()
+        open(probe).close()
     except OSError:
         continue
-    raise AssertionError(path)
+    raise AssertionError(probe)
 
 if task == "wait":
     child = os.fork()
@@ -37,10 +38,12 @@ for percent in range(1, 101):
     print(json.dumps({"jsonrpc": "2.0", "method": "session/update",
                       "params": {"id": launch, "percent": percent}}), flush=True)
 text = "hidden-credential" if task == "masked" else "Check the empty branch."
+if task == "patch":
+    text = "--- a/file\n+++ b/file\n@@ -1 +1 @@\n-before\n+after\n"
 if task != "missing":
-    with open("review.md", "w") as output:
+    with open(path, "w") as output:
         output.write("different" if task == "changed" else text)
-files = [{"path": "review.md", "text": text}]
+files = [{"path": path, "text": text}]
 if task == "extra":
     files.append({"path": "patch.diff", "text": "out of scope"})
 print(json.dumps({"jsonrpc": "2.0", "id": "another" if task == "wrong" else launch,

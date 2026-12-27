@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 #![cfg(target_os = "linux")]
 
-use psyche_core::t3_worker::{Outcome, Review, T3Worker};
+use psyche_core::t3_worker::{Job, Outcome, T3Worker};
 use psyche_outlets::{store::StoreError, worker::Progress};
 use psyche_runtime::{Error, Stopped};
 use psyche_types::{Owner, SessionKey};
@@ -42,7 +42,7 @@ impl Fixture {
         .unwrap()
     }
 
-    async fn start(&self, name: &'static str) -> (Review, Receiver<Progress>) {
+    async fn start(&self, name: &'static str) -> (Job, Receiver<Progress>) {
         self.worker()
             .dispatch(key(name), name, move |session, task| {
                 *session == key(name) && task == name
@@ -77,7 +77,8 @@ async fn a_single_approved_review_returns_verified_bytes_even_with_a_slow_reader
         result,
         Outcome::Verified {
             id: first.id,
-            markdown: "Check the empty branch.".into()
+            path: "review.md".into(),
+            text: "Check the empty branch.".into()
         }
     );
     assert_eq!(
@@ -276,4 +277,24 @@ async fn recovery_respects_newly_hidden_report_text() {
         worker.recover(key("review")).await.unwrap(),
         Outcome::Unknown
     );
+}
+
+#[tokio::test]
+async fn coding_returns_a_verified_patch_without_applying_it_to_the_project() {
+    let fixture = Fixture::new();
+    let worker = fixture.worker().for_patch();
+    let (job, _) = worker
+        .dispatch(key("coding"), "patch", |_, s| s == "patch")
+        .await
+        .unwrap();
+    let outcome = job.finish().await.unwrap();
+    assert!(
+        matches!(&outcome,Outcome::Verified{path,text,..} if path=="change.diff" && text.starts_with("--- a/"))
+    );
+    assert_eq!(worker.recover(key("coding")).await.unwrap(), outcome);
+    assert!(matches!(
+        fixture.worker().recover(key("coding")).await,
+        Err(Error::Setting("tools"))
+    ));
+    assert!(!fixture.0.path().join("project/change.diff").exists());
 }

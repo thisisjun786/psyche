@@ -180,7 +180,13 @@ impl Job {
             Entry::Shortened(s) => !s.notes.is_empty(),
             _ => false,
         });
+        let incompatible = app
+            .parts
+            .worker
+            .as_ref()
+            .is_some_and(|worker| !worker.compatible(grant));
         if withheld
+            || incompatible
             || inherited
             || matches!(action, Action::Stop(_))
             || initial == Control::Stop

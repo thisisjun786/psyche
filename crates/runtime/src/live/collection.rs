@@ -46,12 +46,16 @@ impl Driver {
             })
             .collect();
         let mut opening = opening::current(settings(items)?, items);
-        // Only the host's fixed, shared instructions survive delegation.
-        opening.fixed = opening
-            .fixed
-            .get(..self.caller[0])
-            .ok_or(Error::Invalid("invalid instruction boundary"))?
-            .into();
+        // A dedicated kit replaces the shared caller prefix. Parent plug
+        // contributions and the parent's session tail never cross this boundary.
+        opening.fixed = match &self.app.parts.worker {
+            Some(worker) => self.session.stored_text(&worker.fixed),
+            None => opening
+                .fixed
+                .get(..self.caller[0])
+                .ok_or(Error::Invalid("invalid instruction boundary"))?
+                .into(),
+        };
         opening.tail = String::new();
         opening.parent = Some(start.first(self.session.key()));
         opening.affinity = start.child.clone();

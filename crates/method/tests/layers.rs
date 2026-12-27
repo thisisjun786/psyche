@@ -556,3 +556,49 @@ fn all_reports_from_in_flight_runs_become_required_regressions_after_withdrawal(
     library.review(&new, trial(3)).unwrap();
     assert_eq!(library.select("desk", "scan").unwrap().hash(), new.hash());
 }
+
+#[test]
+fn coding_requires_both_a_declaration_and_real_tools() {
+    use psyche_method::start::{Procedure, Registration};
+    let tools = ["read".to_owned(), "edit".into(), "shell".into()];
+    let capabilities = ["coding".to_owned()];
+    for declared in [false, true] {
+        for wired in [false, true] {
+            for procedure in [
+                Procedure::Goal("work-on", "code"),
+                Procedure::Worker("code"),
+                Procedure::Conversation("work-on", "code"),
+            ] {
+                let registration = Registration {
+                    procedure,
+                    capability: "coding",
+                    tools: &tools,
+                    instructions: "",
+                };
+                let selected = registration
+                    .pin(
+                        if declared { &capabilities } else { &[] },
+                        if wired {
+                            &["read", "shell", "edit"]
+                        } else {
+                            &["read"]
+                        },
+                    )
+                    .unwrap();
+                assert_eq!(selected.is_some(), declared && wired);
+                if let Some(body) = selected {
+                    assert!(
+                        (32..=46).contains(&body.lines().count()),
+                        "{}",
+                        body.lines().count()
+                    );
+                    assert!(
+                        (350..=550).contains(&(body.len() / 4)),
+                        "{}",
+                        body.len() / 4
+                    );
+                }
+            }
+        }
+    }
+}

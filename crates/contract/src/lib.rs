@@ -64,6 +64,36 @@ pub struct AgentEntry {
     pub color: Option<String>,
     #[serde(default)]
     pub domains: Vec<Domain>,
+    /// Declared capabilities never grant tools or authorize actions.
+    #[serde(default)]
+    pub capabilities: Vec<String>,
+    /// Optional upper bound on the host's opening tool inventory.
+    pub tools: Option<BTreeSet<String>>,
+    pub conversation: Option<Workflow>,
+    pub goal: Option<Workflow>,
+    /// A single worker kit, independent of the parent's workflow.
+    pub worker: Option<WorkKit>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Workflow {
+    pub how: String,
+    pub what: String,
+    pub capability: String,
+    pub tools: Vec<String>,
+    #[serde(default)]
+    pub instructions: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkKit {
+    pub kind: String,
+    pub capability: String,
+    pub tools: Vec<String>,
+    #[serde(default)]
+    pub instructions: String,
 }
 
 /// An area an agent handles.

@@ -156,16 +156,20 @@ impl Driver {
         {
             return None;
         }
-        Task::parse(&call.args)?.grant(&opening.grant, &opening.tools, self.run.turns, |name| {
-            self.app.parts.child_hands.is_some()
-                && (self.app.parts.child_tools)(name)
-                && self
-                    .app
-                    .parts
-                    .external_tool
-                    .as_ref()
-                    .is_none_or(|tool| tool == name)
-        })
+        let worker = self.app.parts.worker.as_ref();
+        Task::parse(&call.args)?
+            .grant(&opening.grant, &opening.tools, self.run.turns, |name| {
+                self.app.parts.child_hands.is_some()
+                    && (self.app.parts.child_tools)(name)
+                    && worker.is_none_or(|w| w.permits(name))
+                    && self
+                        .app
+                        .parts
+                        .external_tool
+                        .as_ref()
+                        .is_none_or(|tool| tool == name)
+            })
+            .filter(|grant| worker.is_none_or(|w| w.compatible(grant)))
     }
 
     pub(super) fn children_book(&self, items: &[Item]) -> Result<Children, Error> {

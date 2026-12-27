@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 //! Assemble the installed command around one exclusive session writer.
-use crate::cli::{Exit, Options};
+use crate::cli::{Exit, Options, WorkMode};
 use crate::pieria::Product;
 use crate::program::{Backend, Failure, Folder, Start};
 use crate::{assembly, bridge::Bridge, config, hands, index, input, listing, session};
@@ -424,7 +424,7 @@ impl Backend for App {
                 ));
             }
         };
-        let gate = hands::live_gate(key.clone(), vec![]);
+        let gate = hands::live_gate(key.clone(), vec![], false);
         let mut session = rt
             .block_on(Session::open(key.clone(), RunId(1), &gate, store))
             .map_err(storage)?
@@ -489,8 +489,6 @@ impl Backend for App {
         events: SyncSender<session::Input>,
     ) -> Result<Bridge, Failure> {
         let product = self.product()?;
-        // Refuse an unusable definition before opening a seat or a journal.
-        let behavior = product.behavior(&hands::tools())?;
         let engines = config::engines(options.engines.as_deref())
             .map_err(|e| Failure::new(Exit::Config, e))?;
         let credentials = config::gateway().map_err(|e| Failure::new(Exit::Config, e))?;
@@ -552,7 +550,7 @@ impl Backend for App {
             Err(e) => return Err(Failure(Exit::Session, e.to_string())),
         };
         let store = Locked(Arc::new(store), folder.files.clone());
-        let gate = hands::live_gate(key.clone(), std::mem::take(&mut folder.child_allow));
+        let gate = hands::gate();
         let journal = rt
             .block_on(Session::open(key.clone(), RunId(1), &gate, store.clone()))
             .map_err(storage)?;
@@ -579,6 +577,34 @@ impl Backend for App {
                 opening.tools.push(tool);
             }
         }
+        if !resumed && let Some(names) = &product.agent.tools {
+            opening.tools.retain(|tool| names.contains(&tool.name));
+            opening.grant.tools.retain(|name| names.contains(name));
+        }
+        let active = items.last().is_some_and(|last| {
+            let mut run = items.iter().rev().take_while(|i| i.run == last.run);
+            !run.clone().any(|i| matches!(i.event, Entry::Ended { .. }))
+                && run.any(|i| matches!(i.event, Entry::Words(_) | Entry::Loop(_)))
+        });
+        if active && (options.mode.is_some() || !options.skills.is_empty()) {
+            return Err(Failure::new(
+                Exit::Session,
+                "finish the active turn before changing mode or requesting skills",
+            ));
+        }
+        // Only host note names select policy. No model or note text can grant access.
+        let mode = options.mode.or_else(|| {
+            items.iter().rev().find_map(|item| match &item.event {
+                Entry::Note(name, _) if name == "mode-plan" => Some(WorkMode::Plan),
+                Entry::Note(name, _) if name == "mode-default" => Some(WorkMode::Default),
+                _ => None,
+            })
+        });
+        let gate = hands::live_gate(
+            key.clone(),
+            std::mem::take(&mut folder.child_allow),
+            mode == Some(WorkMode::Plan),
+        );
         let affinity = Sha256::new()
             .chain_update(dir.canonicalize()?.as_os_str().as_encoded_bytes())
             .chain_update([0])
@@ -683,15 +709,13 @@ impl Backend for App {
         } else {
             None
         };
-        if !resumed && options.instructions.is_none() && engines.iter().any(|name| name == "pieria")
-        {
-            crate::pieria::register(&mut plugs, behavior, &mut folder.instructions);
+        if engines.iter().any(|name| name == "pieria") {
+            parts.worker = Some(product.worker(&opening.tools)?);
+            if !resumed && options.instructions.is_none() {
+                let behavior = product.behavior(&opening.tools, matches!(start, Start::Run(_)))?;
+                crate::pieria::register(&mut plugs, behavior, &mut folder.instructions);
+            }
         }
-        let active = items.last().is_some_and(|last| {
-            let mut run = items.iter().rev().take_while(|i| i.run == last.run);
-            !run.clone().any(|i| matches!(i.event, Entry::Ended { .. }))
-                && run.any(|i| matches!(i.event, Entry::Words(_) | Entry::Loop(_)))
-        });
         if active && matches!(start, Start::Run(_)) && update.is_some() {
             let pending = std::sync::Mutex::new(update.take());
             plugs
@@ -729,7 +753,24 @@ impl Backend for App {
         let mut background = crate::background::Background::new(options.wait_engines);
         background.window_seconds = tiers.budget.window_seconds();
         let mut first = first;
-        let delayed = if !active && update.is_some() {
+        let mut notes = Vec::new();
+        if let Some(mode) = options.mode {
+            let (name, text) = match mode {
+                WorkMode::Plan => (
+                    "mode-plan",
+                    "Mode: plan. Inspect and propose a plan. Only reads are available.",
+                ),
+                WorkMode::Default => (
+                    "mode-default",
+                    "Mode: default. Resume work under the current permissions.",
+                ),
+            };
+            notes.push((name, text.to_owned()));
+        }
+        for skill in options.skills {
+            notes.push(("skill", skill));
+        }
+        let delayed = if !active && (update.is_some() || !notes.is_empty()) {
             first.take()
         } else {
             None
@@ -740,10 +781,19 @@ impl Backend for App {
         if !active && let Some(note) = update.take() {
             rt.block_on(live.add_note("folder".into(), input::guide_note(note)))
                 .map_err(|e| runtime_failure(e, &hidden))?;
-            if let Some((words, delivery)) = delayed {
-                rt.block_on(live.say(words, delivery))
-                    .map_err(|e| runtime_failure(e, &hidden))?;
-            }
+        }
+        for (name, text) in notes {
+            let note = Note {
+                text,
+                from: vec![],
+                seen: psyche_types::Seen::ModelOnly,
+            };
+            rt.block_on(live.add_note(name.into(), note))
+                .map_err(|e| runtime_failure(e, &hidden))?;
+        }
+        if let Some((words, delivery)) = delayed {
+            rt.block_on(live.say(words, delivery))
+                .map_err(|e| runtime_failure(e, &hidden))?;
         }
         if let Some(name) = options.name {
             db.set_title(&key, &name)?;

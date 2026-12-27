@@ -46,7 +46,8 @@ OPTIONS for chat, run and rpc:
   --name NAME                  Set the session name
   --instructions TEXT          Replace the default instructions
   --append-instructions TEXT   Append instructions in order (repeatable)
-  --skill NAME                 Append a Larnax skill (aim or tdd, repeatable)
+  --skill NAME                 Request a Larnax skill (aim or tdd, repeatable)
+  --mode default|plan          Set the session mode between turns (plan is read-only)
 
 Psyche Core fills the Core Slot. A Plug adds behavior at a named Outlet.
 Icarus runs sessions. Pieria supplies instructions, Moirai recalls memories
@@ -156,6 +157,14 @@ pub struct Options {
     pub name: Option<String>,
     pub instructions: Option<String>,
     pub append_instructions: Vec<String>,
+    pub skills: Vec<String>,
+    pub mode: Option<WorkMode>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WorkMode {
+    Default,
+    Plan,
 }
 
 /// Parts of the first user message, in command-line order.
@@ -365,7 +374,14 @@ fn conversation(
             "--append-instructions" => options.append_instructions.push(nonblank(args.next())?),
             "--skill" => {
                 let name = option_value(args.next())?;
-                options.append_instructions.push(skill_instructions(&name)?);
+                options.skills.push(skill_instructions(&name)?);
+            }
+            "--mode" if options.mode.is_none() => {
+                options.mode = Some(match option_value(args.next())?.as_str() {
+                    "plan" => WorkMode::Plan,
+                    "default" => WorkMode::Default,
+                    _ => return Err("expected default or plan"),
+                });
             }
             "--file" if mode != Mode::Rpc => {
                 input.push(Input::File(nonblank(args.next())?.into()));
@@ -733,7 +749,8 @@ mod tests {
             ]),
             Ok(Command::Run {
                 options: Options {
-                    append_instructions: vec![expected("aim"), "between".into(), expected("tdd")],
+                    append_instructions: vec!["between".into()],
+                    skills: vec![expected("aim"), expected("tdd")],
                     ..Options::default()
                 },
                 input: vec![Input::Text("go".into())],
@@ -834,6 +851,8 @@ mod tests {
             &["chat", "--name", "a", "--name", "b"],
             &["chat", "--instructions", "a", "--instructions", "b"],
             &["chat", "--append-instructions"],
+            &["chat", "--mode", "unknown"],
+            &["run", "--mode", "plan", "--mode", "default", "go"],
             &["chat", "--skill"],
             &["rpc", "--skill", " "],
             &["run", "--skill", "--allow", "all", "go"],

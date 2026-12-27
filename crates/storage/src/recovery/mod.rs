@@ -1,0 +1,201 @@
+// SPDX-License-Identifier: MIT
+//! Installation recovery for the PostgreSQL seat and registered product tables.
+//! Only the trusted registration supplies SQL identifiers. Archive contents are data.
+mod archive;
+mod ledger;
+mod postgres;
+
+use crate::large_files::{LargeFiles, Sha256};
+pub use ledger::{Checkpoint, Ledger, Review};
+use sha2::Digest;
+use std::{io, path::Path};
+use tokio_postgres::{Client, IsolationLevel, Transaction};
+
+type Result<T> = std::result::Result<T, Error>;
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("the recovery ledger is missing, stale or belongs to another installation")]
+    Ledger,
+    #[error("a recovery or external action is in progress")]
+    Busy,
+    #[error("permissions and schedules need review")]
+    ReviewRequired,
+    #[error("this delivery has already started; reconcile its receipt")]
+    AlreadyStarted,
+    #[error("invalid product table registration")]
+    Registration,
+    #[error("expected an empty destination")]
+    Occupied,
+    #[error("missing or inconsistent recovery data: {0}")]
+    Mismatch(String),
+    #[error("PostgreSQL recovery failed")]
+    Database(#[from] tokio_postgres::Error),
+    #[error(transparent)]
+    Io(#[from] io::Error),
+    #[error(transparent)]
+    File(#[from] crate::large_files::TakeError),
+    #[error(transparent)]
+    Object(#[from] crate::large_files::LargeFilesError),
+}
+
+fn digest(bytes: &[u8]) -> Sha256 {
+    Sha256(sha2::Sha256::digest(bytes).into())
+}
+
+/// Conversation, Derived and Files rows have (seat bigint, source text).
+/// Originals have independent provenance, e.g. events in the simulated world.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Role {
+    Conversation,
+    Permission,
+    Unfinished,
+    Schedule,
+    Derived,
+    Files,
+    Original,
+}
+
+struct Table {
+    name: String,
+    role: Option<Role>,
+}
+
+pub struct Plan(Vec<Table>);
+
+impl Plan {
+    /// Register in foreign-key order. Engine tables cannot be reclassified by a product.
+    pub fn new(product: &[(&str, Role)]) -> Result<Self> {
+        let mut tables: Vec<_> = [
+            "recovery",
+            "seats",
+            "journals",
+            "engines",
+            "attempts",
+            "streaks",
+            "completions",
+            "sources",
+            "records",
+            "edges",
+        ]
+        .into_iter()
+        .map(|t| Table {
+            name: format!("psyche_seat.{t}"),
+            role: None,
+        })
+        .collect();
+        for &(name, role) in product {
+            let Some((schema, table)) = name.split_once('.') else {
+                return Err(Error::Registration);
+            };
+            let valid = |s: &str| {
+                (1..=63).contains(&s.len())
+                    && s.as_bytes()[0].is_ascii_lowercase()
+                    && s.bytes()
+                        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+            };
+            if !valid(schema)
+                || !valid(table)
+                || schema.starts_with("psyche_")
+                || schema.starts_with("pg_")
+                || tables.iter().any(|t| t.name == name)
+            {
+                return Err(Error::Registration);
+            }
+            tables.push(Table {
+                name: name.to_owned(),
+                role: Some(role),
+            });
+        }
+        if [
+            Role::Conversation,
+            Role::Permission,
+            Role::Unfinished,
+            Role::Schedule,
+        ]
+        .iter()
+        .any(|r| !product.iter().any(|(_, role)| role == r))
+        {
+            return Err(Error::Registration);
+        }
+        Ok(Self(tables))
+    }
+
+    async fn snapshot<'a>(&self, db: &'a mut Client, freeze: bool) -> Result<Transaction<'a>> {
+        let tx = db
+            .build_transaction()
+            .isolation_level(IsolationLevel::RepeatableRead)
+            .start()
+            .await?;
+        if freeze {
+            tx.batch_execute(&format!("LOCK TABLE {} IN SHARE MODE NOWAIT", self.names()))
+                .await?;
+        }
+        postgres::configure(&tx).await?;
+        Ok(tx)
+    }
+
+    /// A failed capture has no seal in the independent ledger and cannot be restored.
+    pub async fn capture(
+        &self,
+        db: &mut Client,
+        files: &LargeFiles,
+        set: &Path,
+        log: &Ledger,
+    ) -> Result<()> {
+        let _pins = files.using_all([]).await;
+        let tx = self.snapshot(db, false).await?;
+        let seal = self.write(&tx, files, set, log.id()).await?;
+        tx.commit().await?;
+        log.lock()?.seal(seal)
+    }
+
+    /// Verify every database and file part without opening the target.
+    pub async fn verify(&self, set: &Path, log: &Ledger) -> Result<()> {
+        self.inspect(set, &log.lock()?).await.map(|_| ())
+    }
+
+    /// The caller supplies an offline, freshly migrated database and a new folder.
+    /// Hold the same lock as withdrawals and outgoing acts through publication.
+    pub async fn restore(
+        &self,
+        target: &mut Client,
+        set: &Path,
+        dest: &Path,
+        log: &Ledger,
+    ) -> Result<Review> {
+        let mut guard = log.lock()?;
+        let manifest = self.inspect(set, &guard).await?;
+        let tx = target.transaction().await?;
+        self.load(&tx, set, &manifest, &guard.withdrawals).await?;
+        self.restore_files(&tx, set, dest).await?;
+        let review = guard.pause()?;
+        tx.commit().await?;
+        Ok(review)
+    }
+
+    /// Quiesce writers through the rehearsal. Only start the core's upgrade after
+    /// the fresh copy, including any replayed withdrawals, matches the source.
+    pub async fn upgrade<T>(
+        &self,
+        source: &mut Client,
+        empty: &mut Client,
+        files: &LargeFiles,
+        set: &Path,
+        log: &Ledger,
+        start: impl FnOnce() -> io::Result<T>,
+    ) -> Result<T> {
+        let _pins = files.using_all([]).await;
+        let live = self.snapshot(source, true).await?;
+        let mut guard = log.lock()?;
+        guard.seal(self.write(&live, files, set, log.id()).await?)?;
+        let manifest = self.inspect(set, &guard).await?;
+        let trial = empty.transaction().await?;
+        self.load(&trial, set, &manifest, &guard.withdrawals)
+            .await?;
+        self.compare(&trial, &manifest).await?;
+        trial.rollback().await?;
+        live.commit().await?;
+        Ok(start()?)
+    }
+}

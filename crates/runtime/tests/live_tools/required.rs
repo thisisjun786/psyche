@@ -444,6 +444,42 @@ async fn one_late_memory_search_is_retried_without_repeating_healthy_contributio
 }
 
 #[tokio::test]
+async fn a_world_failure_during_receipt_sync_prevents_release() {
+    use psyche_runtime::{Error, Module};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("chat");
+    let (mut parts, _, counts) = fixture(&path, Script::new("send", How::Create), false);
+    parts.world = true;
+    counts.pause_at_receipt.store(true, SeqCst);
+    let live = Icarus::new(parts)
+        .open(
+            key(),
+            opening("send"),
+            How::Create,
+            Some(("go".into(), Delivery::Immediate)),
+        )
+        .await
+        .unwrap();
+    timeout(Duration::from_secs(5), counts.first_started.notified())
+        .await
+        .unwrap();
+    live.health().stop(Module::Cradle);
+    counts.last_finished.notify_one();
+    assert_eq!(live.close().await, Err(Error::Unavailable(Module::Cradle)));
+    assert_eq!(counts.launches.load(SeqCst), 1);
+    assert_eq!(counts.releases.load(SeqCst), 0);
+    let journal = FileStore::open(&path).unwrap().open(key()).await.unwrap();
+    assert_eq!(
+        journal
+            .lines
+            .iter()
+            .filter(|line| line.0.contains(r#""launched""#))
+            .count(),
+        1
+    );
+}
+
+#[tokio::test]
 async fn a_stop_during_preparation_keeps_the_release_gate_closed() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("chat");

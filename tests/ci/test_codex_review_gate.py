@@ -1084,74 +1084,59 @@ def test_a_failed_queue_status_post_logs_stderr_and_continues(monkeypatch, capsy
     assert "#11 dev green @" in captured.out
 
 
-WORKFLOW = SCRIPT.parents[2] / ".github" / "workflows" / "codex-review-gate.yml"
-
-
-def _gate_arguments(tmp_path: Path, workflow_run: dict[str, Any], trunk: str) -> list[str] | None:
-    """The real step of codex-review-gate.yml, rendered for a workflow_run event and run in bash
-    with a stand-in gate script: the arguments it is started with, or None when it starts none."""
+@pytest.fixture
+def review_workflow():
     from ruamel.yaml import YAML
 
-    from tests.ci import _gha_expr
-
-    step = YAML(typ="safe").load(WORKFLOW.read_text())["jobs"]["gates"]["steps"][1]
-    context = {"github": {"event": {"workflow_run": workflow_run, "repository": {"default_branch": trunk}}, "repository": REPO,
-                          "server_url": "https://github.com", "run_id": 1, "token": "t"}}
-    env = {name: _gha_expr.to_string(_gha_expr.render(value, context)) for name, value in step["env"].items()}
-    gate_dir = tmp_path / "scripts" / "ci"
-    gate_dir.mkdir(parents=True)
-    (gate_dir / "codex_review_gate.py").write_text("")
-    stub = tmp_path / "bin"
-    stub.mkdir()
-    (stub / "python3").write_text('#!/bin/sh\nshift\nprintf "%s\\n" "$@" > "$ARGS_FILE"\n')
-    (stub / "python3").chmod(0o755)
-    args_file = tmp_path / "args"
-    done = subprocess.run(["bash", "-e", "-c", step["run"]], cwd=tmp_path, check=True, env={
-        **env, "PATH": f"{stub}:/usr/bin:/bin", "ARGS_FILE": str(args_file)})
-    assert done.returncode == 0
-    return args_file.read_text().split("\n")[:-1] if args_file.exists() else None
+    path = SCRIPT.parents[2] / ".github" / "workflows" / "review-gate.yml"
+    return YAML(typ="safe").load(path.read_text())
 
 
-@pytest.mark.parametrize("trunk,event,branch,pulls,which", [
-    ("dev", "push", "dev", [], ["--all"]),
-    ("main", "push", "main", [], ["--all"]),
-    ("main", "push", "dev", [], None),
-    ("dev", "pull_request", "fix/7-x", [{"number": 7}], ["--pr", "7"]),
-    ("dev", "merge_group", "gh-readonly-queue/dev/pr-7-abc", [], None),
-    ("dev", "push", "main", [], None),
+def test_review_gate_runs_only_for_main_pull_request_events(review_workflow):
+    assert review_workflow["name"] == "Review Gate"
+    assert review_workflow["on"] == {
+        "pull_request": {
+            "branches": ["main"],
+            "types": ["opened", "synchronize", "reopened", "ready_for_review", "labeled", "unlabeled"],
+        },
+    }
+
+
+def test_review_gate_calls_the_pinned_design_map_workflow(review_workflow):
+    ref = "d3f623f5050fbd187c9dcfc6569576a75c6e8a15"
+    review = review_workflow["jobs"]["review"]
+    assert review["name"] == "Review"
+    assert review["uses"] == f"thisisjun786/design-map/.github/workflows/reusable-review-gate.yml@{ref}"
+    assert review["with"] == {
+        "design_map_ref": ref,
+        "skip_label": "skip-review-gate",
+        "timeout_seconds": 600,
+        "poll_interval_seconds": 15,
+    }
+    assert "if" not in review
+    assert "secrets" not in review
+
+
+def test_review_gate_grants_only_read_access_to_the_review_job(review_workflow):
+    assert review_workflow["permissions"] == {}
+    assert set(review_workflow["jobs"]) == {"review"}
+    assert review_workflow["jobs"]["review"]["permissions"] == {"contents": "read", "pull-requests": "read"}
+
+
+@pytest.mark.parametrize("pull,run_id,expected", [
+    ({"number": 7}, 101, "review-gate-7"),
+    ({"number": 7}, 102, "review-gate-7"),
+    ({"number": 8}, 103, "review-gate-8"),
+    ({}, 104, "review-gate-104"),
+    ({}, 105, "review-gate-105"),
 ])
-def test_only_a_trunk_push_ci_run_sweeps_every_pull_request(tmp_path, trunk, event, branch, pulls, which):
-    """Regression for #451: every finished CI run swept every open pull request."""
-    run = {"name": "CI", "id": 9, "event": event, "head_branch": branch, "pull_requests": pulls}
-    started = _gate_arguments(tmp_path, run, trunk)
-    if started:
-        assert started[2:4] == ["--trunk", trunk]
-    assert (started and started[4:-2]) == which
-
-
-def _group(workflow_run: dict[str, Any], run_id: int) -> str:
-    from ruamel.yaml import YAML
-
+def test_review_gate_cancels_superseded_runs_by_pull_number(review_workflow, pull, run_id, expected):
     from tests.ci import _gha_expr
 
-    group = YAML(typ="safe").load(WORKFLOW.read_text())["concurrency"]["group"]
-    return _gha_expr.render(group, {"github": {"event": {"workflow_run": workflow_run, "repository": {"default_branch": "dev"}}, "run_id": run_id}})
-
-
-def test_a_ci_run_that_judges_nothing_never_shares_a_group_with_a_sweep_or_a_pull_request():
-    """A pending run is replaced by a newer one of its group. A dev sweep and a pull request's run
-    must only be replaced by a run that does the same work (#451)."""
-    def ci(event: str, branch: str, pulls: list[dict[str, Any]]) -> dict[str, Any]:
-        return {"name": "CI", "event": event, "head_branch": branch, "pull_requests": pulls}
-
-    sweep = [_group(ci("push", "dev", []), run) for run in (1, 2)]
-    pull = [_group(ci("pull_request", "fix/7-x", [{"number": 7}]), run) for run in (3, 4)]
-    signal = _group({"name": "Merge gate signal", "pull_requests": [{"number": 7}]}, 5)
-    other = _group(ci("pull_request", "fix/8-x", [{"number": 8}]), 6)
-    nothing = [_group(ci("merge_group", "gh-readonly-queue/dev/pr-7-abc", []), run) for run in (7, 8)]
-    assert sweep == ["merge-gates-all"] * 2
-    assert pull == [signal] * 2 != [other] * 2
-    assert len({*nothing, sweep[0], pull[0]}) == 4
+    concurrency = review_workflow["concurrency"]
+    assert concurrency["cancel-in-progress"] is True
+    context = {"github": {"event": {"pull_request": pull}, "run_id": run_id}}
+    assert _gha_expr.render(concurrency["group"], context) == expected
 
 
 @pytest.mark.parametrize("failing,which", [

@@ -398,6 +398,33 @@ fn each_goes_on_speaking_to_the_other_as_they_last_did() {
         },
     );
     assert_eq!(manner(&same, "kite", "reed"), "Polite.");
+    // In passing they speak to each other the same way.
+    let later = Tick {
+        at: AT + HOUR,
+        verdicts: vec![],
+        sights: vec![],
+        encounters: vec![encounter(Meaning::Everyday)],
+    };
+    let later = record(l.seq + 1, "tick/2", AT + HOUR, &Body::Tick(later));
+    l.apply(&s, &later).unwrap();
+    let run = ask(&s, &l, &due(&s, &l).unwrap(), &[]).unwrap().first;
+    let input: Value = serde_json::from_str(&run.input).unwrap();
+    let sheets = [0, 1].map(|i| input["sheets"][i]["manner"].clone());
+    assert_eq!(sheets, [json!("Polite."), Value::Null]);
+    // How they spoke may hold a name. Whoever no longer knows it is not given it.
+    let mut strangers = s.clone();
+    strangers.ties.clear();
+    l.met.clear();
+    l.known.clear();
+    let run = ask(&strangers, &l, &due(&strangers, &l).unwrap(), &[])
+        .unwrap()
+        .first;
+    assert!(!run.input.contains("Polite."));
+    l.met.insert(("kite".into(), "reed".into()));
+    let run = ask(&strangers, &l, &due(&strangers, &l).unwrap(), &[])
+        .unwrap()
+        .first;
+    assert!(run.input.contains("Polite."));
     // Records from before this field still read.
     let old = json!({"agent":"kite","felt":"Fine.","told":[],"heard":[],"shifts":[],"matters":[]});
     assert_eq!(serde_json::from_value::<Side>(old).unwrap().manner, None);

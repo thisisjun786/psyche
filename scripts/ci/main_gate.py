@@ -11,7 +11,7 @@ from scripts.ci import revert_status
 from scripts.ci.nightly_issue import Api, _gh, _paged
 from scripts.ci.revert_search import Unproved
 
-JOBS = {"Checks", "Rust", "Toolbox"}
+JOBS = set(revert_status.JOBS)
 FIX = "main-red-fix"
 
 
@@ -72,9 +72,9 @@ def _push_result(api: Api, repo: str, run: dict) -> str:
     jobs = _paged(api, f"repos/{repo}/actions/runs/{run['id']}/jobs?filter=latest", "jobs")
     required = [job for job in jobs if job["name"] in JOBS]
     if len(required) != len(JOBS) or {job["name"] for job in required} != JOBS:
-        raise ValueError("Expected one result each for Checks, Rust and Toolbox. Rerun main CI.")
+        raise ValueError("Expected one result each for Checks, Rust, PostgreSQL seat and Toolbox. Rerun main CI.")
     if any(job["status"] != "completed" or job["conclusion"] != "success" for job in required):
-        raise ValueError("Checks, Rust and Toolbox must all pass. Rerun main CI.")
+        raise ValueError("Checks, Rust, PostgreSQL seat and Toolbox must all pass. Rerun main CI.")
     return "success"
 
 

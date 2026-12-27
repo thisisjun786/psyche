@@ -418,7 +418,8 @@ mod tests {
         let history = revised_questions_and_late_output();
         let live = Live {
             hidden: Default::default(),
-            tx: mpsc::channel(1).0,
+            tx: mpsc::unbounded_channel().0,
+            slots: std::sync::Arc::new(tokio::sync::Semaphore::new(1)),
             stop: Default::default(),
             feed: Feed::new(),
             opened: 12,

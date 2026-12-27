@@ -168,3 +168,109 @@ async fn an_approved_but_unstarted_child_act_needs_a_current_resume_grant() {
         }
     )));
 }
+
+#[derive(Default)]
+struct Pause {
+    child_ready: tokio::sync::Notify,
+    parent_stopping: tokio::sync::Notify,
+    child_finished: tokio::sync::Notify,
+    released: std::sync::atomic::AtomicBool,
+}
+
+struct PausedStore(FileStore, Arc<Pause>);
+
+impl psyche_record::Store for PausedStore {
+    fn open(
+        &self,
+        key: SessionKey,
+    ) -> BoxFuture<'_, Result<psyche_outlets::store::Opened, StoreError>> {
+        self.0.open(key)
+    }
+    fn append<'a>(
+        &'a self,
+        writer: &'a mut psyche_outlets::store::Writer,
+        after: u64,
+        lines: &'a [Json],
+    ) -> BoxFuture<'a, Result<u64, StoreError>> {
+        Box::pin(async move {
+            let seq = self.0.append(writer, after, lines).await?;
+            if writer.key() != &parent() && lines.iter().any(|l| l.0.contains(r#""launched""#)) {
+                self.1.child_ready.notify_one();
+                self.1.parent_stopping.notified().await;
+            }
+            if writer.key() == &parent() && lines.iter().any(|l| l.0.contains(r#""event":"stop""#))
+            {
+                // Hold the parent's stop write until the child has decided on release.
+                self.1.parent_stopping.notify_one();
+                self.1.child_finished.notified().await;
+            }
+            Ok(seq)
+        })
+    }
+}
+
+struct Probe(Arc<Pause>);
+impl Tools for Probe {
+    fn launch(&self, _: Begun) -> BoxFuture<'_, Result<Box<dyn Pending>, String>> {
+        Box::pin(async { Ok(Box::new(Probe(self.0.clone())) as Box<dyn Pending>) })
+    }
+    fn reopen<'a>(&'a self, _: &'a Identity) -> BoxFuture<'a, Reopened> {
+        Box::pin(async { Reopened::Gone })
+    }
+    fn check<'a>(&'a self, _: Gone<'a>) -> BoxFuture<'a, Effect> {
+        Box::pin(async { Effect::Unknown })
+    }
+}
+impl Pending for Probe {
+    fn identity(&self) -> Identity {
+        Vague::default().identity()
+    }
+    fn release(self: Box<Self>, _: Release<'_>) -> Option<Box<dyn Running>> {
+        self.0
+            .released
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        None
+    }
+}
+impl Drop for Probe {
+    fn drop(&mut self) {
+        self.0.child_finished.notify_one();
+    }
+}
+
+#[tokio::test]
+async fn the_parent_stop_reaches_the_child_before_the_parent_sync_finishes() {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_owned();
+        let pause = Arc::new(Pause::default());
+        let latch = pause.clone();
+        let mut parts = Parts::new(
+            Arc::new(Brief(Script(Format::Messages))),
+            Gate::new(Box::new(Allow)),
+            move |key| {
+                let file = FileStore::open(root.join(&key.name))
+                    .map_err(|e| StoreError::Unsure(e.to_string()))?;
+                Ok(PausedStore(file, latch.clone()))
+            },
+        );
+        let probe = Arc::new(Probe(pause.clone()));
+        parts.hands = Some(probe.clone());
+        parts.child_hands = Some(Arc::new(move |_, _| Ok(probe.clone())));
+        let live = Icarus::new(parts)
+            .open(
+                parent(),
+                opening(dir.path(), Format::Messages),
+                Open::Create,
+                Some(("choose route".into(), Delivery::Immediate)),
+            )
+            .await
+            .unwrap();
+        pause.child_ready.notified().await;
+        live.stop().await.unwrap();
+        live.close().await.unwrap();
+        assert!(!pause.released.load(std::sync::atomic::Ordering::SeqCst));
+    })
+    .await
+    .unwrap();
+}

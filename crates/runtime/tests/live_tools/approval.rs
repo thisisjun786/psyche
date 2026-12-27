@@ -251,6 +251,15 @@ async fn a_confirmed_prerequisite_allows_its_follow_up_and_unclear_work_waits() 
 
 #[tokio::test]
 async fn stop_during_receipt_sync_keeps_the_worker_closed() {
+    stop_at_receipt(0).await;
+}
+
+#[tokio::test]
+async fn a_full_command_queue_cannot_delay_the_stop_signal() {
+    stop_at_receipt(64).await;
+}
+
+async fn stop_at_receipt(queued: u64) {
     timeout(Duration::from_secs(5), async {
         let dir = tempfile::tempdir().unwrap();
         let (parts, counts) = scenario(&dir.path().join("chat"), &[&["send"]], false);
@@ -265,6 +274,17 @@ async fn stop_during_receipt_sync_keeps_the_worker_closed() {
             .await
             .unwrap();
         counts.first_started.notified().await;
+        let mut requests = vec![];
+        for n in 0..queued {
+            let mut request = Box::pin(live.take_back(MessageId(1000 + n)));
+            // Queue each request without letting the writer finish its append.
+            tokio::select! {
+                biased;
+                _ = &mut request => panic!("writer was not held"),
+                _ = std::future::ready(()) => {}
+            }
+            requests.push(request);
+        }
         let (stopped, ()) =
             tokio::join!(biased; live.stop(), async { counts.last_finished.notify_one() });
         assert_eq!(stopped, Ok(psyche_runtime::Stopped::Stopped));

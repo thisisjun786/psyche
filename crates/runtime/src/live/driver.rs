@@ -29,7 +29,7 @@ pub(super) struct Driver {
     pub(super) timeout: Duration,
     pub(super) cancel: Cancel,
     // Unlike a model attempt, this signal survives timeouts and ordinary cuts.
-    pub(super) stop: Cancel,
+    pub(super) stop: Arc<StopSignal>,
     pub(super) queue: VecDeque<Do>,
     pub(super) flight: Option<JoinHandle<Report>>,
     // Keep Stop before Used and Gone even if the report wins select.
@@ -62,7 +62,7 @@ impl Driver {
         SessionOutlets {
             session: &mut self.session,
             plugs: &self.app.parts.plugs,
-            cancel: &self.stop,
+            cancel: &self.stop.token,
         }
     }
     // A queued stop can reject proposals, but must not suppress notification
@@ -207,7 +207,7 @@ impl Driver {
     pub(super) async fn effects(&mut self) -> Result<(), Error> {
         while let Some(effect) = self.queue.pop_front() {
             // Leave cuts, reconciliation and already-started writes intact.
-            if self.stop.is_cancelled()
+            if self.stop.token.is_cancelled()
                 && matches!(
                     effect,
                     Do::Prepare { .. }
@@ -414,11 +414,14 @@ impl Driver {
         }
         Ok(())
     }
-    pub(super) async fn run(&mut self, mut rx: mpsc::Receiver<Command>) -> Result<(), Error> {
+    pub(super) async fn run(
+        &mut self,
+        mut rx: mpsc::UnboundedReceiver<Queued>,
+    ) -> Result<(), Error> {
         self.tell().await?;
         loop {
             if let Err(error) = self.effects().await {
-                if self.stop.is_cancelled()
+                if self.stop.token.is_cancelled()
                     && error == Error::from(crate::host::session::Error::Cancelled)
                 {
                     // Drain any remaining effects under the old signal before
@@ -432,14 +435,14 @@ impl Driver {
             }
             // Drain up to the queued Stop in FIFO order. Its normal cut owns
             // the in-flight receipt and any outstanding workers.
-            if self.stop.is_cancelled() {
-                self.command(rx.recv().await.unwrap_or(Command::Close))
+            if self.stop.token.is_cancelled() {
+                self.command(rx.recv().await.map_or(Command::Close, |(cmd, _)| cmd))
                     .await?;
                 continue;
             }
             tokio::select! {
                 child=self.children.next()=>self.collect_child(child?, false).await?,
-                command=rx.recv()=>self.command(command.unwrap_or(Command::Close)).await?,
+                command=rx.recv()=>self.command(command.map_or(Command::Close, |(cmd, _)| cmd)).await?,
                 report=async{match &mut self.flight{Some(task)=>task.await,None=>pending().await}}=>{
                     self.flight=None;
                     self.returned(report.map_err(|_|Error::Invalid("model worker failed"))?).await?;

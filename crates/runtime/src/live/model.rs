@@ -40,7 +40,7 @@ impl Driver {
         // Every route to the next request has now filled its result slots.
         // Commit the notes with Ready so replay can never see just one.
         entries.extend(self.after_entries().await?);
-        if self.stop.is_cancelled() {
+        if self.stop.token.is_cancelled() {
             return Ok(());
         }
         self.transition(Input::Ready { attempt }, entries).await
@@ -70,7 +70,7 @@ impl Driver {
         reset: Option<psyche_types::Reset>,
         override_items: Option<&[psyche_types::Item]>,
     ) -> Result<(), Error> {
-        if self.stop.is_cancelled() {
+        if self.stop.token.is_cancelled() {
             return Ok(());
         }
         let items = match override_items {
@@ -105,7 +105,7 @@ impl Driver {
                 None
             },
             timeout: self.timeout,
-            stop: self.stop.clone(),
+            stop: self.stop.token.clone(),
         };
         self.session.mark_request();
         if let Some(compact::Summary::Overflow(_, accepted)) = &self.summary {
@@ -147,7 +147,7 @@ impl Driver {
         Ok(())
     }
     pub(super) async fn returned(&mut self, mut report: Report) -> Result<(), Error> {
-        if self.stop.is_cancelled() {
+        if self.stop.token.is_cancelled() {
             self.cut_receipt = report.receipt;
             return Ok(());
         }
@@ -205,7 +205,7 @@ impl Driver {
         };
         // Validation can run product code. A stop during that work still
         // accounts for the attempt, without accepting its answer or calls.
-        if self.stop.is_cancelled() {
+        if self.stop.token.is_cancelled() {
             self.cut_receipt = report.receipt;
             return Ok(());
         }

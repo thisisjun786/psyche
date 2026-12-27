@@ -284,7 +284,7 @@ impl Driver {
         let attempt = self.run.attempt;
         let overflow = matches!(summary, Summary::Overflow(..));
         self.sync_withdrawals(None).await?;
-        if self.stop.is_cancelled() {
+        if self.stop.token.is_cancelled() {
             self.cut_receipt = report.receipt;
             return Ok(());
         }
@@ -379,7 +379,7 @@ impl Driver {
             .map(|r| Entry::Used(Box::new(r)))
             .collect();
         match self.outlets().shorten_with(shortened, batch).await {
-            Err(crate::host::session::Error::Cancelled) if self.stop.is_cancelled() => {
+            Err(crate::host::session::Error::Cancelled) if self.stop.token.is_cancelled() => {
                 return Ok(());
             }
             result => result?,

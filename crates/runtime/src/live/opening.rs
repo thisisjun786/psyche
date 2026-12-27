@@ -79,6 +79,7 @@ impl Driver {
         how: How,
         first: Option<(String, Delivery)>,
         feed: Feed,
+        stop: Arc<StopSignal>,
     ) -> Result<Self, Error> {
         let parts = &app.parts;
         if opening.affinity.owner != key.owner {
@@ -204,7 +205,7 @@ impl Driver {
             children: Default::default(),
             timeout: std::time::Duration::from_millis(limits.ms),
             cancel,
-            stop: Cancel::default(),
+            stop,
             queue: Default::default(),
             flight: None,
             cut_receipt: None,

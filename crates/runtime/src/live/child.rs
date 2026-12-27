@@ -8,6 +8,7 @@ use std::time::Duration;
 use tokio::task::JoinSet;
 
 pub(super) struct Job {
+    pub stop: Arc<StopSignal>,
     pub reopening: bool,
     pub ready: Option<oneshot::Sender<bool>>,
     pub act: Act,
@@ -135,6 +136,7 @@ impl Job {
             if withheld { How::Resume } else { How::Either },
             self.task.take().map(|task| (task, Delivery::Immediate)),
             Feed::sink(),
+            self.stop.clone(),
         )
         .await?;
         let items = driver.session.items()?.to_vec();
@@ -188,7 +190,7 @@ impl Job {
             driver.command(Command::Close).await?;
             return Ok(Some(driver.session.items()?.to_vec()));
         }
-        let (tx, rx) = mpsc::channel(1);
+        let (tx, rx) = mpsc::unbounded_channel();
         let result = {
             let stop = driver.stop.clone();
             let run = driver.run(rx);
@@ -207,7 +209,7 @@ impl Job {
                     } else {
                         Command::Close
                     };
-                    let _ = tx.send(command).await;
+                    let _ = tx.send((command, None));
                     run.await
                 }
             }

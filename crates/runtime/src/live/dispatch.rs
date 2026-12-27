@@ -407,7 +407,7 @@ impl Driver {
                     .workers
                     .as_mut()
                     .ok_or(Error::Invalid("tools unavailable"))?;
-                match w.launch(&mut self.session, begun, &self.stop).await {
+                match w.launch(&mut self.session, begun, &self.stop.token).await {
                     Ok(()) => {}
                     Err(LaunchError::Revoked) => w.enqueue_failure(a, ActResult::Blocked),
                     Err(LaunchError::Spawn(reason)) => {

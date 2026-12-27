@@ -146,6 +146,12 @@ fn replayed_and_foreign_receipts_cannot_move_the_cooldown() {
     // A sender's fast clock cannot extend the silence.
     assert!(d.apply(delivered(day(900)), day(110), false));
     assert_eq!(d.last_asked_at(), Some(day(110)));
+    let once = d.clone();
+    assert!(!d.apply(delivered(day(900)), day(123), false));
+    assert_eq!(d, once);
+    // Once the clock is right again, a real delivery still counts.
+    assert!(d.apply(delivered(day(124)), day(124), false));
+    assert_eq!(d.last_asked_at(), Some(day(124)));
 }
 
 #[test]
@@ -206,6 +212,7 @@ fn the_stored_form_is_stable_and_round_trips() {
         "review_due_at": 7_776_000_000_i64,
         "open_expires_at": 31_536_000_000_i64,
         "last_asked_at": null,
+        "last_receipt_at": null,
         "deferred_at": null,
     });
     assert_eq!(serde_json::to_value(&d).unwrap(), stored);

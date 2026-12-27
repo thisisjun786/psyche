@@ -243,7 +243,7 @@ impl Plan {
                     "psyche_seat.seats"
                         | "psyche_seat.sources"
                         | "psyche_seat.records"
-                        | "psyche_seat.memories"
+                        | super::MEMORIES
                 )
             {
                 // Only the seat cursor, tombstones and erased record or memory bodies may
@@ -271,7 +271,8 @@ impl Plan {
         // Exclude registration before the snapshot fixes the table list.
         tx.batch_execute(&format!(
             "LOCK TABLE psyche_product.history IN SHARE MODE NOWAIT;
-             LOCK TABLE psyche_seat.memories, {} IN {mode} MODE NOWAIT",
+             LOCK TABLE {}, {} IN {mode} MODE NOWAIT",
+            super::MEMORIES,
             self.names()
         ))
         .await?;

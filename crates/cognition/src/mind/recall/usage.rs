@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-use super::{Evidence, Item, Moment, Query, Ranked};
+use super::{super::decision::DAY_MS, Evidence, Item, Moment, Query, Ranked};
 
 /// Counts for one item in the authenticated query scope. Only confirmed uses
 /// and handoffs advance last_used_at. Prompt exposure is never a vote.
@@ -19,13 +19,13 @@ pub struct RankReason {
     /// Number of bands lost since the last confirmed use or handoff.
     pub decay: u8,
     pub recency: Moment,
-    /// Judge score for the scored prefix, fused path score otherwise.
+    /// Judge score plus speaker support for the scored prefix, fused path
+    /// score otherwise. The judge score alone picks the first scored hit.
     pub relevance: f64,
 }
 
 impl Usage {
     pub fn reason(self, now: Moment, recency: Moment, relevance: f64) -> RankReason {
-        const DAY: i64 = 86_400_000;
         let bucket: u8 = match self.confirmed.saturating_add(self.handoffs) {
             0 => 0,
             1..=2 => 1,
@@ -34,8 +34,8 @@ impl Usage {
         };
         let effective_bucket = match self.last_used_at {
             Some(at) if at <= now => match now.0.saturating_sub(at.0) {
-                age if age >= 180 * DAY => 0,
-                age if age >= 30 * DAY => bucket.saturating_sub(1),
+                age if age >= 180 * DAY_MS => 0,
+                age if age >= 30 * DAY_MS => bucket.saturating_sub(1),
                 _ => bucket,
             },
             // No evidence of a dated use in this snapshot.

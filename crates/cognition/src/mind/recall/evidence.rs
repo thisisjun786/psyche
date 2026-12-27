@@ -139,6 +139,13 @@ impl Evidence {
             };
             f64::from(hit.judged.unwrap()) + support
         };
+        for hit in hits.iter_mut() {
+            let relevance = score(hit);
+            if let Some(audit) = &mut hit.audit {
+                audit.reason.relevance = relevance;
+            }
+        }
+        // Stable, so equal scores keep the order that usage gave them.
         hits[1..].sort_by(|a, b| score(b).total_cmp(&score(a)));
     }
 

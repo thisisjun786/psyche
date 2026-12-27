@@ -517,6 +517,15 @@ fn a_speakers_other_session_can_supply_context_without_changing_fallback() {
     assert_eq!(ranked.ranking.hits[0].item, Item::Said(line(1, "").source));
     assert_eq!(ranked.ranking.hits[1].item, Item::Said(line(3, "").source));
     assert!(ranked.note.unwrap().text.contains("greenhouse"));
+    // Asking for usage must not switch support off. The audit includes it.
+    let usage = std::collections::BTreeMap::new();
+    q.usage = Some(&usage);
+    let audited = run(recall(&view, &q)).unwrap().ranking.hits;
+    let order = |hits: &[Ranked]| hits.iter().map(|h| h.item.clone()).collect::<Vec<_>>();
+    assert_eq!(order(&audited), order(&ranked.ranking.hits));
+    let relevance = |i: usize| audited[i].audit.unwrap().reason.relevance;
+    assert!(relevance(1) > 1. && relevance(1) > relevance(2));
+    q.usage = None;
     let invalid = Score(vec![]);
     q.judge = Some(&invalid);
     let fallback = run(recall(&view, &q)).unwrap();

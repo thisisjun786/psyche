@@ -94,18 +94,32 @@ impl<'a> MemoryBook<'a> {
         working: bool,
         words: Option<&str>,
     ) -> Result<Vec<(Entry, f64)>> {
-        let rows = tx.query(
-            "SELECT m.source,m.revision,m.private,m.working,m.payload,
-                    ts_rank(to_tsvector('simple',m.payload->'memory'->>'text'),plainto_tsquery('simple',$8))
+        let rows = tx
+            .query(
+                "SELECT m.source,m.revision,m.private,m.working,m.payload,
+                    ts_rank(w.words,plainto_tsquery('simple',$8))
              FROM psyche_seat.memories m JOIN psyche_seat.sources s
                ON (s.seat,s.id,s.revision)=(m.seat,m.source,m.revision)
+             CROSS JOIN LATERAL (SELECT CASE WHEN $8::text IS NOT NULL THEN
+               to_tsvector('simple',left(m.payload->'memory'->>'text',65536)) END AS words) w
              WHERE m.seat=$1 AND m.owner=$2 AND m.project=$3 AND (NOT m.private OR $4)
                AND ($5::text IS NULL OR (m.source,m.revision)=($5,$6))
                AND (NOT $7 OR m.working) AND m.payload IS NOT NULL AND s.fallen IS NULL
-               AND ($8::text IS NULL OR to_tsvector('simple',m.payload->'memory'->>'text') @@ plainto_tsquery('simple',$8))
+               AND ($8::text IS NULL OR w.words @@ plainto_tsquery('simple',$8))
              ORDER BY m.source,m.revision",
-            &[&self.seat,&self.owner,&self.project,&self.private,&source.map(|s|&s.id),
-              &source.map(|s|s.revision as i64),&working,&words]).await.map_err(unavailable)?;
+                &[
+                    &self.seat,
+                    &self.owner,
+                    &self.project,
+                    &self.private,
+                    &source.map(|s| &s.id),
+                    &source.map(|s| s.revision as i64),
+                    &working,
+                    &words,
+                ],
+            )
+            .await
+            .map_err(unavailable)?;
         rows.into_iter()
             .map(|r| {
                 let stored: Stored = serde_json::from_value(r.get(4)).map_err(unavailable)?;
@@ -164,6 +178,8 @@ impl<'a> MemoryBook<'a> {
             .collect())
     }
 
+    /// Matches words in the first 65,536 characters of each text, since
+    /// PostgreSQL rejects larger vectors. The selected text is complete.
     pub async fn search(&self, now: Moment, words: &str, limit: usize) -> Result<Search> {
         let mut hits: Vec<_> = self
             .visible(now, Some(words))
@@ -203,17 +219,29 @@ impl<'a> MemoryBook<'a> {
         Ok(Search { selected, audit })
     }
 
-    async fn verify_live(&self, sources: &[SourceRef]) -> Result<()> {
-        if self.live.fallen(sources).await?.is_empty() {
+    /// Call this before taking the seat lock. A withdrawal in this database
+    /// after the check is still seen under the lock.
+    async fn verify_live(&self, source: &Ref) -> Result<()> {
+        if self.live.fallen(&[source.into()]).await?.is_empty() {
             Ok(())
         } else {
             Err(mismatch())
         }
     }
 
-    async fn persist(&self, tx: &Transaction<'_>, m: &Memory) -> Result<()> {
-        if m.text.trim().is_empty() || m.private && !self.private {
-            return Err(mismatch());
+    /// False means that the source was withdrawn or replaced meanwhile, so
+    /// this revision can never be stored.
+    async fn persist(&self, tx: &Transaction<'_>, m: &Memory) -> Result<bool> {
+        let source = tx
+            .query_opt(
+                "SELECT fallen IS NOT NULL OR revision>$3 FROM psyche_seat.sources WHERE seat=$1 AND id=$2",
+                &[&self.seat, &m.source.id, &(m.source.revision as i64)],
+            )
+            .await
+            .map_err(unavailable)?
+            .ok_or_else(mismatch)?;
+        if source.get(0) {
+            return Ok(false);
         }
         let payload = json!(Stored::new(m.clone()));
         tx.execute("INSERT INTO psyche_seat.memories(seat,owner,project,source,revision,private,working,payload)
@@ -227,7 +255,7 @@ impl<'a> MemoryBook<'a> {
         if self.one(tx, &m.source).await?.stored.memory != *m {
             return Err(mismatch());
         }
-        Ok(())
+        Ok(true)
     }
 
     async fn save(&self, tx: &Transaction<'_>, entry: &Entry) -> Result<()> {
@@ -243,46 +271,67 @@ impl<'a> MemoryBook<'a> {
     }
 
     /// The next conversation write and idle sweep share one entry point.
-    /// Keep the pending buffer until this returns success, except that a
-    /// withdrawn source must leave it. Retention that lapsed while idle hides
-    /// a record from reads and cannot block the flush.
-    pub async fn resume(&self, now: Moment, pending: &[Memory], next: &Memory) -> Result<()> {
-        let mut db = self.pool.get().await.map_err(unavailable)?;
-        let tx = self.begin(&mut db, true).await?;
-        let mut refs: Vec<_> = pending
-            .iter()
-            .chain([next])
-            .map(|m| SourceRef::from(&m.source))
-            .collect();
-        for m in pending {
-            self.persist(&tx, m).await?;
-        }
-        let active = self.rows(&tx, None, true, None).await?;
-        let mut due = Vec::new();
-        for (mut row, _) in active {
-            let m = &row.stored.memory;
-            if now >= m.prune_at || !m.retention.permits(now) {
-                refs.push((&m.source).into());
-                row.working = false;
-                due.push(row);
+    /// Keep the pending buffer until this returns success. The result names
+    /// the items left out because their source was withdrawn or replaced.
+    /// Text that cannot be stored fails with the item's ID and writes nothing.
+    /// Retention that lapsed while idle hides a record from reads and cannot
+    /// block the flush.
+    pub async fn resume(&self, now: Moment, pending: &[Memory], next: &Memory) -> Result<Vec<Ref>> {
+        let incoming = || pending.iter().chain([next]);
+        for m in incoming() {
+            if m.text.trim().is_empty() || m.text.contains('\0') || m.private && !self.private {
+                return Err(Unsure(format!("memory {:?} cannot be stored", m.source.id)));
             }
         }
-        self.verify_live(&refs).await?;
-        for row in due {
-            self.save(&tx, &row).await?;
+        let is_due = |row: &Entry| {
+            let m = &row.stored.memory;
+            now >= m.prune_at || !m.retention.permits(now)
+        };
+        // Ask the live authority before taking the seat lock. It may need the
+        // same lock or connection pool.
+        let mut db = self.pool.get().await.map_err(unavailable)?;
+        let tx = self.begin(&mut db, false).await?;
+        let mut checked: Vec<SourceRef> = incoming().map(|m| (&m.source).into()).collect();
+        for (row, _) in self.rows(&tx, None, true, None).await? {
+            if is_due(&row) {
+                checked.push((&row.stored.memory.source).into());
+            }
         }
-        self.persist(&tx, next).await?;
-        tx.commit().await.map_err(unavailable)
+        tx.commit().await.map_err(unavailable)?;
+        drop(db);
+        let fallen = self.live.fallen(&checked).await?;
+        checked.retain(|r| !fallen.iter().any(|f| f.id == r.id));
+
+        let mut db = self.pool.get().await.map_err(unavailable)?;
+        let tx = self.begin(&mut db, true).await?;
+        let mut left_out = Vec::new();
+        for m in pending {
+            if !checked.contains(&(&m.source).into()) || !self.persist(&tx, m).await? {
+                left_out.push(m.source.clone());
+            }
+        }
+        for (mut row, _) in self.rows(&tx, None, true, None).await? {
+            // A row that came due since the check waits for the next sweep.
+            if is_due(&row) && checked.contains(&(&row.stored.memory.source).into()) {
+                row.working = false;
+                self.save(&tx, &row).await?;
+            }
+        }
+        if !checked.contains(&(&next.source).into()) || !self.persist(&tx, next).await? {
+            left_out.push(next.source.clone());
+        }
+        tx.commit().await.map_err(unavailable)?;
+        Ok(left_out)
     }
 
     pub async fn demote(&self, now: Moment, expected: &Memory) -> Result<()> {
+        self.verify_live(&expected.source).await?;
         let mut db = self.pool.get().await.map_err(unavailable)?;
         let tx = self.begin(&mut db, true).await?;
         let mut row = self.one(&tx, &expected.source).await?;
         if &row.stored.memory != expected || !expected.retention.permits(now) {
             return Err(mismatch());
         }
-        self.verify_live(&[(&expected.source).into()]).await?;
         if row.working {
             row.working = false;
             self.save(&tx, &row).await?;
@@ -290,14 +339,21 @@ impl<'a> MemoryBook<'a> {
         tx.commit().await.map_err(unavailable)
     }
 
-    /// Report each host-confirmed event once. A rendered question or
-    /// unsuccessful delivery has no delivery event.
-    pub async fn record(&self, now: Moment, source: &Ref, signal: Signal) -> Result<bool> {
+    /// Report an event confirmed by the host under its stable ID. After an
+    /// uncertain result, retry with the same ID. A repeat returns false. A
+    /// rendered question or unsuccessful delivery has no delivery event.
+    pub async fn record(
+        &self,
+        now: Moment,
+        source: &Ref,
+        event: &str,
+        signal: Signal,
+    ) -> Result<bool> {
+        self.verify_live(source).await?;
         let mut db = self.pool.get().await.map_err(unavailable)?;
         let tx = self.begin(&mut db, true).await?;
         let mut row = self.one(&tx, source).await?;
-        self.verify_live(&[source.into()]).await?;
-        let changed = row.stored.apply(signal, now);
+        let changed = row.stored.apply(event, signal, now);
         if changed {
             self.save(&tx, &row).await?;
         }

@@ -12,7 +12,7 @@
 use super::claim::Moment;
 use serde::{Deserialize, Serialize};
 
-const DAY_MS: i64 = 24 * 60 * 60 * 1_000;
+pub(super) const DAY_MS: i64 = 24 * 60 * 60 * 1_000;
 /// From registration to the first review.
 pub const REVIEW_AFTER_MS: i64 = 90 * DAY_MS;
 /// From registration to a health warning.
@@ -75,6 +75,8 @@ pub struct Decision {
     review_due_at: Moment,
     open_expires_at: Moment,
     last_asked_at: Option<Moment>,
+    /// The latest receipt's own time, to recognize a repeat.
+    last_receipt_at: Option<Moment>,
     deferred_at: Option<Moment>,
 }
 
@@ -102,6 +104,7 @@ impl Decision {
             review_due_at: after(at, REVIEW_AFTER_MS),
             open_expires_at: after(at, EXPIRE_AFTER_MS),
             last_asked_at: None,
+            last_receipt_at: None,
             deferred_at: None,
         }
     }
@@ -177,9 +180,16 @@ impl Decision {
                 true
             }
             (Status::Unresolved, Event::Delivered { at }) => {
-                // A receipt from a fast clock must not lengthen the cooldown.
-                let at = at.min(now);
-                at >= self.opened_at && advance(&mut self.last_asked_at, at)
+                // A receipt from a fast clock must not lengthen the cooldown,
+                // nor may the same one start it again.
+                let asked = at.min(now);
+                let new = self.last_receipt_at != Some(at)
+                    && asked >= self.opened_at
+                    && advance(&mut self.last_asked_at, asked);
+                if new {
+                    self.last_receipt_at = Some(at);
+                }
+                new
             }
             (Status::Unresolved, Event::KeepDeferred) => advance(&mut self.deferred_at, now),
             (Status::Unresolved, Event::Confirm) => {

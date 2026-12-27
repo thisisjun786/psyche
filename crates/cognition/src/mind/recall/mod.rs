@@ -215,11 +215,8 @@ pub async fn recall(view: &dyn View, query: &Query<'_>) -> Result<Recall, Unsure
                                 .partial_cmp(&a.judged)
                                 .unwrap_or(std::cmp::Ordering::Equal)
                         });
-                        if query.usage.is_some() {
-                            evidence.break_ties(scored, query);
-                        } else {
-                            evidence.rank_support(scored);
-                        }
+                        evidence.break_ties(scored, query);
+                        evidence.rank_support(scored);
                         Status::Complete
                     } else {
                         Status::Failed("incomplete relevance scores".into())

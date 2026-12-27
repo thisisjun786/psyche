@@ -201,6 +201,85 @@ async fn exact_demotion_and_idle_resume_rollback_every_partial_write() {
             .get(0);
         assert!(!working);
     }
+    // One source was replaced and one withdrawn before the flush. Neither
+    // may keep the rest from being stored.
+    admin
+        .batch_execute(
+            "INSERT INTO psyche_seat.sources VALUES (1,'moved',2,NULL),(1,'gone',1,NULL),
+                (1,'edge',1,NULL),(1,'long',1,NULL),(1,'talk',1,NULL);
+             UPDATE psyche_seat.sources SET fallen=99 WHERE id='gone'",
+        )
+        .await
+        .unwrap();
+    let edge = memory("edge", 102);
+    let talk = memory("talk", 102);
+    let mut buffer = vec![memory("moved", 1), memory("gone", 1), edge.clone()];
+    let left_out = book.resume(day(102), &buffer, &talk).await.unwrap();
+    assert_eq!(left_out, [reference("moved"), reference("gone")]);
+    // Text that PostgreSQL cannot hold is named instead of dropped.
+    buffer.push(memory("long", 1));
+    buffer[3].text = "a\0b".into();
+    let error = book.resume(day(102), &buffer, &talk).await.unwrap_err();
+    assert!(error.0.contains("\"long\""), "{error:?}");
+    let working = async |now| {
+        let rows = book.read(now).await.unwrap();
+        let row = rows.iter().find(|row| row.stored.memory == edge);
+        row.unwrap().working
+    };
+    for (now, kept) in [(Moment(day(112).0 - 1), true), (day(112), false)] {
+        assert!(book.resume(now, &[], &talk).await.unwrap().is_empty());
+        assert_eq!(working(now).await, kept);
+    }
+    // One huge text must not break the search of everything else.
+    let mut long = memory("long", 112);
+    long.text = (0..130_000).map(|n| format!("w{n:06} ")).collect();
+    book.resume(day(112), &[], &long).await.unwrap();
+    let found = book.search(day(112), "edge", 5).await.unwrap().selected;
+    assert_eq!(found, [edge]);
+    let found = book.search(day(112), "w000007", 5).await.unwrap().selected;
+    assert_eq!(found, [long]);
+    drop_database(&name).await;
+}
+
+#[tokio::test]
+#[ignore = "requires disposable PostgreSQL 18 and database creation"]
+async fn writers_share_one_connection_with_the_authority_and_count_each_event_once() {
+    let name = format!("events_{}", std::process::id());
+    let many = setup(&name).await;
+    let mut cfg: tokio_postgres::Config = std::env::var("DATABASE_URL").unwrap().parse().unwrap();
+    cfg.dbname(&name);
+    let one = Pool::builder(Manager::new(cfg, NoTls))
+        .max_size(1)
+        .build()
+        .unwrap();
+    let live = Live(one.clone());
+    let owner = Owner::new("p", "reader", "a").unwrap();
+    let book = MemoryBook::new(&one, &live, 1, &owner, "shop", true);
+    let root = memory("root", 0);
+    let work = async {
+        book.resume(day(0), &[], &root).await.unwrap();
+        // Each event is reported twice at the same time.
+        let report = async |book: &MemoryBook<'_>, prefix: &str| {
+            let mut counted = 0;
+            for n in 0..20 {
+                let id = format!("{prefix}-{n}");
+                let changed = book.record(day(1), &root.source, &id, Signal::ConfirmedUse);
+                counted += u64::from(changed.await.unwrap());
+            }
+            counted
+        };
+        let (a, b) = tokio::join!(report(&book, "a"), report(&book, "a"));
+        assert_eq!(a + b, 20);
+        // Separate connections must not overwrite each other's counts.
+        let wide = MemoryBook::new(&many, &live, 1, &owner, "shop", true);
+        tokio::join!(report(&wide, "b"), report(&wide, "c"));
+        let rows = book.read(day(1)).await.unwrap();
+        assert_eq!(rows[0].stored.usage.confirmed, 60);
+        book.demote(day(2), &root).await.unwrap();
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(20), work)
+        .await
+        .expect("a writer waited for a connection it was holding");
     drop_database(&name).await;
 }
 
@@ -285,13 +364,16 @@ async fn survives(db: &Pool, live: &Live, owner: &Owner) {
                 .iter()
                 .all(|row| row.stored.due(day(200)).is_none() && !row.stored.doctor(day(200)))
         );
+        let mut next = memory("next", 200);
+        next.text = "an unrelated reply".into();
+        let left_out = book
+            .resume(day(200), &[memory("root", 0)], &next)
+            .await
+            .unwrap();
+        assert_eq!(left_out, [reference("root")]);
+        assert!(book.demote(day(200), &memory("root", 0)).await.is_err());
         assert!(
-            book.resume(day(200), &[memory("root", 0)], &memory("next", 200))
-                .await
-                .is_err()
-        );
-        assert!(
-            book.record(day(200), &reference("record:1"), Signal::Exposed)
+            book.record(day(200), &reference("record:1"), "late", Signal::Exposed)
                 .await
                 .is_err()
         );
@@ -352,7 +434,7 @@ async fn scoped_usage_decisions_and_withdrawal_across_an_old_dump() {
     assert_eq!(due(90).await, [(day(90), "root".into())]);
     let before = book.search(day(90), "payment", 1).await.unwrap();
     assert_eq!(before.selected, [copy.clone()]);
-    book.record(day(90), &root.source, Signal::Exposed)
+    book.record(day(90), &root.source, "shown", Signal::Exposed)
         .await
         .unwrap();
     assert_eq!(
@@ -360,14 +442,22 @@ async fn scoped_usage_decisions_and_withdrawal_across_an_old_dump() {
         before.audit
     );
     assert_eq!(due(90).await.len(), 1);
-    for signal in [
+    for (id, signal) in [
         Signal::ConfirmedUse,
         Signal::HandoffAttached,
         Signal::HandoffAttached,
         Signal::Decision(Event::Delivered { at: day(90) }),
         Signal::Decision(Event::KeepDeferred),
-    ] {
-        assert!(book.record(day(90), &root.source, signal).await.unwrap());
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let id = format!("event-{id}");
+        for fresh in [true, false] {
+            // The second call is a retry after a lost acknowledgement.
+            let changed = book.record(day(90), &root.source, &id, signal).await;
+            assert_eq!(changed, Ok(fresh));
+        }
     }
     assert!(due(103).await.is_empty());
     assert_eq!(due(104).await.len(), 1);
@@ -375,6 +465,7 @@ async fn scoped_usage_decisions_and_withdrawal_across_an_old_dump() {
         book.record(
             day(104),
             &copy.source,
+            "registered",
             Signal::Decision(Event::Register(Confirmer::Core))
         )
         .await
@@ -408,11 +499,18 @@ async fn scoped_usage_decisions_and_withdrawal_across_an_old_dump() {
     assert_eq!(hits.audit[0].1.selection, Selection::Selected);
     assert_eq!(hits.audit[0].1.reason.decay, 1);
     assert_eq!(hits.audit[1].1.selection, Selection::ExcludedByBudget);
-    let target = std::env::var("HYGIENE_RESTORE_TEST_DATABASE").ok();
-    let path = std::env::temp_dir().join(format!("{name}.pgdump"));
-    if target.is_some() {
-        super::peer_replay::snapshot(&path, &name);
+    // An exact copy of the database from before the withdrawal.
+    for pool in [&db, &guarded] {
+        pool.retain(|_, _| false);
     }
+    let old = format!("{name}_old");
+    pool()
+        .get()
+        .await
+        .unwrap()
+        .batch_execute(&format!("CREATE DATABASE {old} TEMPLATE {name}"))
+        .await
+        .unwrap();
     db.get()
         .await
         .unwrap()
@@ -425,21 +523,14 @@ async fn scoped_usage_decisions_and_withdrawal_across_an_old_dump() {
     scope_checks(&db, 0).await;
     survives(&db, &live, &owner).await;
     survives(&guarded, &live, &owner).await;
-    if let Some(target) = target {
-        let restored = super::peer_replay::restore(&path, &target);
-        std::fs::remove_file(path).unwrap();
-        // The dump actually contains both private rows. Only the current
-        // authority knows about the later withdrawal.
-        scope_checks(&restored, 2).await;
-        survives(&restored, &live, &owner).await;
-        restored
-            .get()
-            .await
-            .unwrap()
-            .batch_execute(&format!("DROP OWNED BY {name}"))
-            .await
-            .unwrap();
-    }
+    let mut cfg: tokio_postgres::Config = std::env::var("DATABASE_URL").unwrap().parse().unwrap();
+    cfg.dbname(&old);
+    let restored = Pool::builder(Manager::new(cfg, NoTls)).build().unwrap();
+    // The copy still contains both private rows. Only the current authority
+    // knows about the later withdrawal.
+    scope_checks(&restored, 2).await;
+    survives(&restored, &live, &owner).await;
+    drop_database(&old).await;
     drop_database(&name).await;
     pool()
         .get()

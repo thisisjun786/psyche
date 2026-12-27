@@ -52,7 +52,12 @@ pub struct Stored {
     pub memory: Memory,
     pub decision: Option<Decision>,
     pub usage: Usage,
+    /// IDs of the latest applied events, oldest first.
+    events: Vec<String>,
 }
+
+/// How many event IDs a record remembers to recognize a retry.
+pub const EVENTS_KEPT: usize = 64;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Signal {
@@ -73,6 +78,7 @@ impl Stored {
             memory,
             decision,
             usage: Usage::default(),
+            events: Vec::new(),
         }
     }
 
@@ -93,8 +99,24 @@ impl Stored {
                 .is_some_and(|d| d.doctor(now, policy.exempt()))
     }
 
+    /// Apply one event under the host's stable ID for it. A blank ID, or one
+    /// of the last [`EVENTS_KEPT`] applied to this record, changes nothing.
     #[must_use]
-    pub fn apply(&mut self, signal: Signal, now: Moment) -> bool {
+    pub fn apply(&mut self, event: &str, signal: Signal, now: Moment) -> bool {
+        if event.trim().is_empty() || self.events.iter().any(|e| e == event) {
+            return false;
+        }
+        let changed = self.change(signal, now);
+        if changed {
+            if self.events.len() == EVENTS_KEPT {
+                self.events.remove(0);
+            }
+            self.events.push(event.into());
+        }
+        changed
+    }
+
+    fn change(&mut self, signal: Signal, now: Moment) -> bool {
         let policy = self.memory.retention;
         if !policy.permits(now) || now < self.memory.created_at {
             return false;

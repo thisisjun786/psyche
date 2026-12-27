@@ -1,0 +1,300 @@
+// SPDX-License-Identifier: MIT
+//! The core keeps this file and its latest checkpoint outside every restore set.
+//! A reservation without a receipt is deliberately just as final as a delivery.
+use super::{Error, Result, digest};
+use crate::large_files::Sha256;
+use base16ct::lower::{decode_vec, encode_string};
+use std::{
+    collections::{BTreeMap, HashSet},
+    fs::{File, OpenOptions},
+    io::{self, BufRead, BufReader, Write},
+    path::{Path, PathBuf},
+};
+use tokio_postgres::Client;
+use uuid::Uuid;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Checkpoint {
+    pub ledger: Uuid,
+    pub head: Sha256,
+}
+
+#[derive(Clone, Debug)]
+pub struct Ledger {
+    file: PathBuf,
+    floor: Checkpoint,
+}
+
+/// A review is specific to one restore, even when restoring the same set twice.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Review(Uuid);
+
+pub(super) struct Seal {
+    pub hash: Sha256,
+    pub cursors: Vec<(String, i64)>,
+}
+
+pub(super) struct Locked {
+    file: File,
+    witness: PathBuf,
+    head: Sha256,
+    pub withdrawals: Vec<(String, String)>,
+    pub seals: HashSet<Sha256>,
+    pub cursors: BTreeMap<String, i64>,
+    starts: HashSet<Sha256>,
+    review: Option<Review>,
+}
+
+fn decode(s: &str) -> Result<String> {
+    String::from_utf8(decode_vec(s).map_err(|_| Error::Ledger)?).map_err(|_| Error::Ledger)
+}
+
+fn chain(previous: Sha256, entry: &str) -> Sha256 {
+    digest(format!("{previous}\t{entry}").as_bytes())
+}
+
+// A whole, correctly checksummed suffix can disappear too. Keep the last
+// acknowledged head in its own durable file. The host checkpoint additionally
+// catches a rollback of the entire directory across a restart.
+fn publish(path: &Path, head: Sha256) -> io::Result<()> {
+    let temp = path.with_extension(Uuid::new_v4().to_string());
+    let mut f = File::create_new(&temp)?;
+    f.write_all(&head.0)?;
+    f.sync_all()?;
+    std::fs::rename(temp, path)?;
+    File::open(path.parent().unwrap())?.sync_all()
+}
+
+impl Locked {
+    fn append(&mut self, entry: &str) -> Result<()> {
+        let next = chain(self.head, entry);
+        self.file
+            .write_all(format!("{next}\t{entry}\n").as_bytes())?;
+        self.file.sync_all()?;
+        publish(&self.witness, next)?;
+        self.head = next;
+        Ok(())
+    }
+
+    // A later backup may still contain an independent record with this ID.
+    // The restored branch must never allocate it again, even before a forget.
+    pub fn seal(&mut self, seal: Seal) -> Result<()> {
+        let mut line = format!("backup\t{}", seal.hash);
+        for (name, cursor) in &seal.cursors {
+            line.push_str(&format!("\t{}:{cursor}", encode_string(name.as_bytes())));
+        }
+        self.append(&line)?;
+        self.seals.insert(seal.hash);
+        for (name, cursor) in seal.cursors {
+            reserve(&mut self.cursors, name, cursor);
+        }
+        Ok(())
+    }
+
+    pub fn pause(&mut self) -> Result<Review> {
+        let review = Review(Uuid::new_v4());
+        self.append(&format!("restore\t{}", review.0))?;
+        Ok(review)
+    }
+}
+
+fn reserve(cursors: &mut BTreeMap<String, i64>, name: String, cursor: i64) {
+    let current = cursors.entry(name).or_default();
+    *current = (*current).max(cursor);
+}
+
+impl Ledger {
+    /// One new log per installation. Never create a replacement on open failure.
+    pub fn create(folder: &Path) -> Result<Self> {
+        let file = folder.join("recovery.log");
+        let witness = folder.join("recovery.head");
+        if witness.try_exists()? {
+            return Err(Error::Ledger);
+        }
+        let mut stream = OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .open(&file)?;
+        let ledger = Uuid::new_v4();
+        let header = format!("psyche-recovery-v1\t{ledger}\n");
+        stream.write_all(header.as_bytes())?;
+        stream.sync_all()?;
+        publish(&witness, digest(header.as_bytes()))?;
+        Ok(Self {
+            file,
+            floor: Checkpoint {
+                ledger,
+                head: digest(header.as_bytes()),
+            },
+        })
+    }
+
+    pub fn open(folder: &Path, floor: Checkpoint) -> Result<Self> {
+        let log = Self {
+            file: folder.join("recovery.log"),
+            floor,
+        };
+        log.lock()?;
+        Ok(log)
+    }
+
+    pub fn id(&self) -> Uuid {
+        self.floor.ledger
+    }
+
+    pub fn checkpoint(&self) -> Result<Checkpoint> {
+        Ok(Checkpoint {
+            ledger: self.id(),
+            head: self.lock()?.head,
+        })
+    }
+
+    // Never block the executor waiting for a restore that also needs it.
+    pub(super) fn lock(&self) -> Result<Locked> {
+        let file = OpenOptions::new()
+            .read(true)
+            .append(true)
+            .open(&self.file)?;
+        file.try_lock().map_err(|_| Error::Busy)?;
+        let mut input = BufReader::new(&file);
+        let mut line = String::new();
+        input.read_line(&mut line)?;
+        if line != format!("psyche-recovery-v1\t{}\n", self.id()) {
+            return Err(Error::Ledger);
+        }
+        let mut head = digest(line.as_bytes());
+        let mut matched = head == self.floor.head;
+        let mut withdrawals = Vec::new();
+        let mut seals = HashSet::new();
+        let mut cursors = BTreeMap::new();
+        let mut starts = HashSet::new();
+        let mut review = None;
+        loop {
+            line.clear();
+            if input.read_line(&mut line)? == 0 {
+                break;
+            }
+            let (hash, event) = line
+                .strip_suffix('\n')
+                .and_then(|s| s.split_once('\t'))
+                .ok_or(Error::Ledger)?;
+            head = chain(head, event);
+            if hash != head.to_string() {
+                return Err(Error::Ledger);
+            }
+            matched |= head == self.floor.head;
+            match event.split('\t').collect::<Vec<_>>().as_slice() {
+                ["backup", value, seats @ ..] => {
+                    seals.insert(value.parse().map_err(|_| Error::Ledger)?);
+                    for item in seats {
+                        let (name, cursor) = item.split_once(':').ok_or(Error::Ledger)?;
+                        reserve(
+                            &mut cursors,
+                            decode(name)?,
+                            cursor.parse().map_err(|_| Error::Ledger)?,
+                        );
+                    }
+                }
+                ["forget", seat, id] => {
+                    let (name, source) = (decode(seat)?, decode(id)?);
+                    let cursor = source
+                        .strip_prefix("record:")
+                        .map(str::parse)
+                        .transpose()
+                        .map_err(|_| Error::Ledger)?
+                        .unwrap_or(0);
+                    reserve(&mut cursors, name.clone(), cursor);
+                    withdrawals.push((name, source));
+                }
+                ["start", key] => {
+                    starts.insert(key.parse().map_err(|_| Error::Ledger)?);
+                }
+                ["restore", id] => review = Some(Review(id.parse().map_err(|_| Error::Ledger)?)),
+                ["confirm", id] if review.is_some_and(|r| r.0.to_string() == *id) => review = None,
+                _ => return Err(Error::Ledger),
+            }
+        }
+        let witness = self.file.with_extension("head");
+        if !matched || std::fs::read(&witness)? != head.0 {
+            return Err(Error::Ledger);
+        }
+        Ok(Locked {
+            file,
+            witness,
+            head,
+            withdrawals,
+            seals,
+            cursors,
+            starts,
+            review,
+        })
+    }
+
+    /// Bind once, before taking a snapshot. The lock serializes first enrollment
+    /// with seat writers that could otherwise miss the switch to write-ahead mode.
+    pub async fn enroll(&self, db: &mut Client) -> Result<()> {
+        let tx = db.transaction().await?;
+        tx.batch_execute("LOCK TABLE psyche_seat.recovery IN ACCESS EXCLUSIVE MODE")
+            .await?;
+        let _guard = self.lock()?;
+        tx.execute(
+            "INSERT INTO psyche_seat.recovery(ledger) VALUES ($1) ON CONFLICT DO NOTHING",
+            &[&self.id()],
+        )
+        .await?;
+        if tx
+            .query_one("SELECT ledger FROM psyche_seat.recovery", &[])
+            .await?
+            .get::<_, Uuid>(0)
+            != self.id()
+        {
+            return Err(Error::Ledger);
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// For PostgresSeat::with_withdrawal_log. Only identities, never bodies.
+    pub fn withdraw(&self, ledger: &str, seat: &str, source: &str) -> io::Result<()> {
+        if ledger != self.id().to_string() {
+            return Err(io::Error::other(Error::Ledger));
+        }
+        self.lock()
+            .and_then(|mut log| {
+                log.append(&format!(
+                    "forget\t{}\t{}",
+                    encode_string(seat.as_bytes()),
+                    encode_string(source.as_bytes())
+                ))
+            })
+            .map_err(io::Error::other)
+    }
+
+    pub fn pending_review(&self) -> Result<Option<Review>> {
+        Ok(self.lock()?.review)
+    }
+
+    /// Only the core may call this, after the person has reviewed permissions and dates.
+    pub fn confirm(&self, review: Review) -> Result<()> {
+        let mut log = self.lock()?;
+        if log.review != Some(review) {
+            return Err(Error::ReviewRequired);
+        }
+        log.append(&format!("confirm\t{}", review.0))
+    }
+
+    /// The key identifies one external act across restores, retries and restarts.
+    /// Reconcile an uncertain result outside this path before authorizing a new act.
+    pub fn dispatch<T>(&self, key: &str, send: impl FnOnce() -> io::Result<T>) -> Result<T> {
+        let mut log = self.lock()?;
+        if log.review.is_some() {
+            return Err(Error::ReviewRequired);
+        }
+        let key = digest(key.as_bytes());
+        if log.starts.contains(&key) {
+            return Err(Error::AlreadyStarted);
+        }
+        log.append(&format!("start\t{key}"))?;
+        Ok(send()?)
+    }
+}

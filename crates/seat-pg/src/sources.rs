@@ -85,7 +85,9 @@ impl PostgresSeat {
     /// Tombstone the root and every descendant, preserving first withdrawal order.
     pub async fn withdraw(&self, id: &str) -> Result<()> {
         let mut client = self.connection().await?;
-        let tx = self.writer(&mut client).await?;
+        let tx = self
+            .lock_writer(&mut client, WriteLock::RecoveryThenSeat)
+            .await?;
         if id.starts_with("record:") {
             if tx
                 .query_opt(
@@ -107,10 +109,32 @@ impl PostgresSeat {
             .await
             .map_err(db)?;
         }
+        self.log_withdrawal(&tx, id).await?;
         tx.execute(include_str!("withdraw.sql"), &[&self.id, &id])
             .await
             .map_err(db)?;
         tx.commit().await.map_err(db)
+    }
+
+    async fn log_withdrawal(&self, tx: &Transaction<'_>, id: &str) -> Result<()> {
+        let binding = tx
+            .query_opt(
+                "SELECT r.ledger::text, s.name FROM psyche_seat.recovery r
+                 CROSS JOIN psyche_seat.seats s WHERE s.id=$1",
+                &[&self.id],
+            )
+            .await
+            .map_err(db)?;
+        let Some(binding) = binding else {
+            return Ok(());
+        };
+        let unavailable = || Unsure("withdrawal log unavailable".into());
+        let log = self.withdrawal_log.clone().ok_or_else(unavailable)?;
+        let root = id.to_owned();
+        tokio::task::spawn_blocking(move || log(binding.get(0), binding.get(1), &root))
+            .await
+            .map_err(|_| unavailable())?
+            .map_err(|_| unavailable())
     }
 }
 

@@ -32,3 +32,23 @@ New body statistics are disabled. No body index is used.
 The seat preserves provenance, identifiers, receipts and standing records,
 including independent records containing similar text. Conversation
 journals and forks retain their text. No physical overwrite is promised.
+
+## Recovery and withdrawal logging
+
+Migration 005 leaves `psyche_seat.recovery` empty. Withdrawals work as
+before until Mnemosyne binds the database to one ledger before its first
+backup. Each withdrawal locks this table before the seat and checks the
+binding again, including on handles opened before enrollment.
+
+On an enrolled database, attach `with_withdrawal_log` to every handle that
+can withdraw, including application journals. The callback receives the
+ledger UUID as text, the seat name and the root source ID. It must verify
+the ledger and durably record the request before returning success. A
+missing callback or a failed write prevents the withdrawal from committing.
+The callback runs on a blocking thread while the transaction holds its
+locks. It must tolerate retries, since a logged request can outlive a
+failed or interrupted database commit.
+
+Use `PostgresSeat::prepare` to install the schema on a fresh recovery
+target. It leaves the schema empty and refuses a target that already
+has a seat or a ledger binding.

@@ -1985,7 +1985,7 @@
         "0015",
         "0035"
       ],
-      "status": "in_progress",
+      "status": "verified",
       "dialogue": "aligned",
       "scene": "어느 엔진과 앱이 붙어도 권한 우회, 자식 세션·권한 질문으로의 사적 상태 누수, 철회 데이터 부활이 구조적으로 불가능해야 한다.",
       "must_keep": [
@@ -1997,7 +1997,6 @@
         "개별 엔진 단위 테스트만 통과하고 엔진 간 경계(코어↔모이라이↔크래들) 누수를 검사하지 않는 상태",
         "안전 규칙을 앱별 설정 옵션으로 빼서 실수로 끌 수 있게 두는 설계"
       ],
-      "current_gap": "각 크레이트별 단위 검사는 늘고 있으나 엔진 횡단 누수·철회 통합 회귀 스위트가 한곳에 묶여 있지 않다.",
       "evidence": [
         "review-rustls"
       ],
@@ -2030,7 +2029,12 @@
         67,
         96,
         240
-      ]
+      ],
+      "proof": {
+        "commit": "f5125473f30ca4ad01a66c5168f6701b11953ceb",
+        "checked_at": "2026-12-28",
+        "evidence": "2240 passed, 51 skipped. Child and approval isolation, missing identity and action denial passed. PG18 + pgvector passed old_snapshot_cannot_revive_a_withdrawn_message and 20 recovery tests."
+      }
     },
     {
       "id": "pillar/failure-mode-policy",

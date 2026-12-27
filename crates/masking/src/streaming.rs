@@ -7,15 +7,23 @@ use std::sync::LazyLock;
 // now can become a credential after the next digit or closing quote.
 fn field_start(text: &str) -> usize {
     let mut start = text.len();
+    let line = text.rsplit('\n').next().unwrap_or_default();
+    // A possible reference can still turn out to be a password starting
+    // with '!'. Its right boundary is the end of the line.
+    if let Some((mark, _)) = line
+        .match_indices('!')
+        .find(|(i, _)| line[..*i].trim_end().ends_with(':'))
+    {
+        start = text.len() - line.len() + mark;
+    }
     // An anchor needs the line ending, and a short tagged value can still
     // grow into a key. Keep the same scalar boundary as the final pass.
-    let line = text.rsplit('\n').next().unwrap_or_default();
-    if line.contains(['!', '&'])
-        && let Some(caps) = super::YAML_SCALAR.captures_iter(line).last()
+    if line.contains('&')
+        && let Some(caps) = super::YAML_SCALAR.captures(line)
         && caps.get(0).unwrap().end() == line.len()
         && Field::of(&caps["name"]).is_some()
     {
-        start = text.len() - line.len() + caps.name("value").unwrap().start();
+        start = start.min(text.len() - line.len() + caps.name("value").unwrap().start());
     }
     // A complete-match iterator can consume the next label as the previous
     // value. Look back from the suffix instead. A trailing '-' can still
@@ -34,7 +42,7 @@ fn field_start(text: &str) -> usize {
         // A separator can itself look like the value until the first
         // character after the separator arrives.
         let rest = text[value.end()..].trim_start();
-        if value.end() == text.len()
+        if text[value.end()..].trim_matches([' ', '\t']).is_empty()
             || (matches!(value.as_str(), ":" | "=" | "：")
                 && matches!(rest, "" | "\"" | "'" | "“" | "‘"))
         {
@@ -72,7 +80,9 @@ fn field_start(text: &str) -> usize {
         }
     }
     static VALUE: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r#"(?i)([a-z_][a-z0-9_.-]*|[\p{Hangul}]+)\s*[:=：]\s*([^\s,;|"']+)[ \t]*\z"#)
+        // A later '&name=' can make this a form, where commas, bars and
+        // semicolons are part of the value.
+        Regex::new(r#"(?i)([a-z_][a-z0-9_.-]*|[\p{Hangul}]+)\s*[:=：]\s*([^\s"']+)[ \t]*\z"#)
             .unwrap()
     });
     // A non-secret assignment can contain another label in its value.
@@ -130,7 +140,19 @@ pub fn continues_line(text: &str) -> bool {
     if !name.is_empty()
         && (Field::of(name).is_some()
             || name.eq_ignore_ascii_case("code")
-            || matches!(name, "비밀" | "인증" | "핀" | "보안" | "일회용" | "시크릿")
+            || matches!(
+                name,
+                "비밀"
+                    | "인증"
+                    | "핀"
+                    | "보안"
+                    | "일회용"
+                    | "시크릿"
+                    | "로그인"
+                    | "개인"
+                    | "액세스"
+                    | "자격"
+            )
             || name.eq_ignore_ascii_case("api")
             || name.eq_ignore_ascii_case("authorization"))
     {

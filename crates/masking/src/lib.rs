@@ -500,8 +500,10 @@ const SCALAR_TAG: &str = r"!!(?:str|bool|int|float|null|binary|timestamp)";
 static YAML_SCALAR: LazyLock<Regex> = LazyLock::new(|| {
     let anchor = r"&[A-Za-z0-9_.-]+";
     let marks = format!(r"{SCALAR_TAG}(?:[ \t]+{anchor})?|{anchor}(?:[ \t]+{SCALAR_TAG})?");
+    let name = format!(r#"["']?(?P<name>{FIELD_NAME}|{KOREAN_NAME})["']?"#);
+    let word = r#"[^=!&*#\s,;|"'{}\[\]][^\s,;|"'{}\[\]]*"#;
     Regex::new(&format!(
-        r#"(?m)^(?:\d+\|)?[ \t]*(?:-[ \t]+)?["']?(?P<name>(?i:{FIELD_NAME}|{KOREAN_PASSWORD}|{KOREAN_SECRET}|{KOREAN_CODE}|{KOREAN_HINT}))["']?[ \t]*:[ \t]+(?P<marks>{marks})[ \t]+(?P<value>[^=!&*#\s,;|"'{{}}\[\]][^\s,;|"'{{}}\[\]]*)[ \t]*\r?(?:$|[,;])"#
+        r"(?m)^(?:\d+\|)?[ \t]*(?:-[ \t]+)?{name}[ \t]*:[ \t]+(?P<marks>{marks})[ \t]+(?P<value>{word})[ \t]*\r?(?:$|[,;])"
     )).unwrap()
 });
 
@@ -695,11 +697,28 @@ fn korean_labels(text: &str) -> Cow<'_, str> {
         let value = caps.name("value").unwrap();
         let val = value.as_str().trim_end_matches(['.', '!', '?']);
         let name = &caps["name"];
-        let path_in_prose = caps.name("sep").is_none() && val.starts_with(['/', '~']);
+        let Some(field) = Field::of(name) else {
+            return whole.as_str().to_owned();
+        };
+        // A space alone can introduce a parenthesis or a term like "개인 키 PEM 파일".
+        let assigned = caps.name("sep").is_some();
+        let prose = !assigned
+            && name.ends_with('키')
+            && caps.name("quote").is_none()
+            && (val.chars().all(|c| !c.is_alphanumeric())
+                || (val.bytes().all(|b| b.is_ascii_uppercase())
+                    && text[value.end()..]
+                        .trim_start_matches([' ', '\t'])
+                        .starts_with(|c: char| ('가'..='힣').contains(&c))));
         let identifier = caps.name("quote").is_some()
             && caps.name("sep").is_some_and(|sep| sep.as_str() == ":")
             && readable_key(in_english(name).unwrap_or(name), val);
-        if path_in_prose || identifier || yaml_tag(text, value) || !conceal(name, val, true) {
+        if prose
+            || identifier
+            || yaml_tag(text, value)
+            || clock(val)
+            || !masks(Some(field.label), val, assigned && field.password)
+        {
             return whole.as_str().to_owned();
         }
         let (start, end) = (
@@ -1140,14 +1159,13 @@ fn opens_value(text: &str, at: usize) -> bool {
 fn yaml_tag(text: &str, value: Match) -> bool {
     static BUILTIN: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(&format!(r"\A{SCALAR_TAG}\z")).unwrap());
-    let after = &text[value.end()..];
+    static REFERENCE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"(?m)\A[ \t]+(?:&[A-Za-z0-9_.-]+[ \t]+)?(?:["']|[A-Za-z0-9_./-]+[ \t]*\r?$)"#)
+            .unwrap()
+    });
     value.as_str().starts_with('!')
         && text[..value.start()].trim_end().ends_with(':')
-        && (BUILTIN.is_match(value.as_str())
-            || (after.starts_with([' ', '\t'])
-                && after
-                    .trim_start_matches([' ', '\t'])
-                    .starts_with(|c: char| !c.is_whitespace())))
+        && (BUILTIN.is_match(value.as_str()) || REFERENCE.is_match(&text[value.end()..]))
 }
 
 fn mask_fields<'a>(text: &'a str, pattern: &Regex, reject_clock: bool) -> Cow<'a, str> {
@@ -1156,8 +1174,10 @@ fn mask_fields<'a>(text: &'a str, pattern: &Regex, reject_clock: bool) -> Cow<'a
         let value = caps.name("value").unwrap();
         let (mut val, mut end) = (value.as_str(), value.end());
         if yaml_tag(text, value)
-            || (caps.name("marks").is_some_and(|m| m.as_str().contains('&'))
-                && whole.as_str().ends_with([',', ';']))
+            || caps.name("marks").is_some_and(|m| {
+                matches!(m.as_str(), "&mut" | "&dyn")
+                    || (m.as_str().contains('&') && whole.as_str().ends_with([',', ';']))
+            })
         {
             return whole.as_str().to_owned();
         }
@@ -1220,7 +1240,7 @@ fn in_english(name: &str) -> Option<&'static str> {
         Some(_) => "PIN",
         None if caps.name("password").is_some() => "PASSWORD",
         None if caps.name("code").is_some() => "OTP",
-        None if name.trim() == "키" => "KEY",
+        None if name.trim_start_matches(|c: char| !c.is_alphanumeric()) == "키" => "KEY",
         None if name.ends_with("증명") => "CREDENTIALS",
         None => "SECRET",
     })
@@ -2059,6 +2079,9 @@ mod tests {
             ("password: &pw !!str summer", "password: &pw !!str {S}"),
             ("password: !!str &pw summer", "password: !!str &pw {S}"),
             ("비밀번호: !!str summer", "비밀번호: !!str {S}"),
+            ("- 개인 키: !!str summer", "- 개인 키: !!str {S}"),
+            ("7|로그인 코드: !!int 483921", "7|로그인 코드: !!int {S}"),
+            ("password: !Passw0rd & user: kim", "password: {S} & user: kim"),
         ] {
             assert_eq!(file_content(input, false), expected.replace("{S}", SECRET), "{input}");
         }
@@ -2082,6 +2105,7 @@ mod tests {
             "const SELECT_RUN_PIN: &str =",
             "fn use_it(token: &str) -> Result<()>",
             "fn use_it(token: &mut String, key: &dyn Name) {}",
+            "fn use_it(\n    token: &mut String\n) {}",
             "const PIN: &str = \"SELECT 1\";",
             "title: !!str summer",
             "비밀번호: !secret name",
@@ -2259,6 +2283,20 @@ mod tests {
     }
 
     #[test]
+    fn korean_labels_preserve_prose_and_mask_values_before_punctuation() {
+        for value in ["summer…", "summer👍", "「summer」"] {
+            assert_eq!(file_content(&format!("비밀번호: {value}"), false), format!("비밀번호: {SECRET}"));
+        }
+        assert_eq!(file_content("비밀번호: !hunter2 입니다", false), format!("비밀번호: {SECRET} 입니다"));
+        for input in [
+            "개인 키 (선택)", "액세스 키 (필수)", "인증 키 [옵션]",
+            "액세스 키 ID를 입력하세요", "개인 키 PEM 파일을 저장하세요",
+        ] {
+            assert_eq!(file_content(input, false), input);
+        }
+    }
+
+    #[test]
     fn korean_password_paths_need_an_assignment() {
         for name in ["password", "비밀번호", "비밀 번호", "비번", "암호", "패스워드"] {
             for separator in [": ", "="] {
@@ -2314,6 +2352,7 @@ mod tests {
         for name in ["key", "키"] {
             let readable = format!("{name}: \"request-12\"");
             assert_eq!(file_content(&readable, false), readable);
+            assert_eq!(file_content(&format!("({readable})"), false), format!("({readable})"));
             let random = format!("{name}: \"a1BC23delta\"");
             assert_eq!(file_content(&random, false), format!("{name}: \"{SECRET}\""));
         }

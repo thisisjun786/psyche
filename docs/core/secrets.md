@@ -15,6 +15,7 @@ quotes. The marker and value must follow the colon on that line.
   boundary, a comma or a semicolon.
 - An anchor such as `&login` requires the value to end the line, allowing
   trailing spaces or tabs. A built-in tag may appear on either side of it.
+  Without a tag, the Rust borrow forms `&mut` and `&dyn` stay readable.
   For example, `password: &login !!str summer` becomes
   `password: &login !!str «redacted-secret»`.
 - A custom tag can name a reference. Both `password: !secret name` and

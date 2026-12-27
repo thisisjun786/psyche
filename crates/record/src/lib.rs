@@ -4,6 +4,7 @@
 
 mod codec;
 mod entries;
+mod erase;
 mod events;
 mod family;
 mod file;
@@ -16,6 +17,7 @@ pub use sessions::{Entries, Launch, RebuildView, SessionInfo, Sessions};
 pub use text::{MASKED_ARGUMENTS, StreamingMasker, copies_private_context, mask_answer};
 pub use trace::{SummaryId, SummaryNode, SummaryPage, SummaryTrace};
 pub mod tools;
+pub use erase::{WITHDRAWN, WithdrawalFilter};
 pub use file::FileStore;
 pub use psyche_outlets::Store;
 use psyche_outlets::store::{Opened, StoreError, Writer};
@@ -67,6 +69,8 @@ pub struct Session<S> {
     begun: HashMap<Start, Option<[u8; 32]>>,
     pub(crate) hidden: Vec<String>,
     lines: Vec<Json>,
+    erased: WithdrawalFilter,
+    parent_filter: Option<WithdrawalFilter>,
     checked: entries::State,
     items: Vec<psyche_types::Item>,
     origins: Vec<(u64, String)>,
@@ -159,6 +163,8 @@ impl<S: Store> Session<S> {
             run,
             begun,
             hidden: Vec::new(),
+            erased: WithdrawalFilter::read(&lines)?,
+            parent_filter: None,
             lines,
             checked,
             items,
@@ -402,7 +408,10 @@ impl<S: Store> Session<S> {
     }
 
     pub async fn note(&mut self, line: &str) -> Result<(), StoreError> {
-        let masked = self.stored_text(line);
+        let mut masked = self.stored_text(line);
+        for filter in self.filters() {
+            filter.raw_note(&mut masked);
+        }
         self.append(json!({"session": identity(self.key()), "run": self.run.0, "note": masked}))
             .await
     }
@@ -420,6 +429,13 @@ impl<S: Store> Session<S> {
         }
         let mut batch = HashSet::with_capacity(all.len());
         for allowed in &all {
+            if allowed.call().args == MASKED_ARGUMENTS
+                || self
+                    .filters()
+                    .any(|filter| filter.copied_json(&allowed.call().args))
+            {
+                return Err(Refused::Duplicate);
+            }
             let act = allowed.call().act;
             if act.kind == Kind::Outward && self.doubtful_tail.is_some() {
                 return Err(Refused::Store(StoreError::Unsure(

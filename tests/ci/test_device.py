@@ -102,7 +102,10 @@ def test_retry_to_output(green, tmp_path, monkeypatch, case):
     ("postgres-seat-run", "postgres-seat", "Rehearse storage recovery and local Git restoration",
      "     Running tests/recovery.rs (target/debug/build/psyche-storage/abc123/out/recovery-abc123)\n"
      "test forge::restore ... FAILED"),
-], ids=["workspace", "icarus", "storage", "postgres", "recovery"])
+    ("postgres-seat-run", "postgres-seat", "Verify live withdrawal and recovery of a pre-withdrawal snapshot",
+     "     Running tests/safety.rs (target/debug/deps/safety-abc123)\n"
+     "test old_snapshot_cannot_revive_a_withdrawn_message ... FAILED"),
+], ids=["workspace", "icarus", "storage", "postgres", "recovery", "withdrawal"])
 def test_repeated_lane_failure_with_summary(green, tmp_path, monkeypatch, lane_id, gate_id, step, log):
     workflow = YAML(typ="safe").load(WORKFLOWS / "ci.yml")["jobs"]
     lane, gate = workflow[lane_id], workflow[gate_id]

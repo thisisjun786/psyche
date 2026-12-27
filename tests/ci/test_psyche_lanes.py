@@ -204,6 +204,9 @@ def test_every_live_workspace_member_selects_its_direct_lanes():
     "apps/psyche-core/src/seat/selection.rs",
     "apps/psyche-core/src/seat/selection/tests.rs",
     "apps/psyche-core/tests/gateway_keys.rs",
+    "apps/psyche-core/tests/safety.rs",
+    "apps/psyche-core/tests/safety/postgres.rs",
+    "apps/psyche-core/tests/safety/conversation.rs",
 ])
 def test_live_core_database_tests_select_postgres(path):
     assert psyche_lanes.classify([path]).postgres

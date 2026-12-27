@@ -154,6 +154,7 @@ _RUST_STEPS = {
         "Rehearse storage recovery and local Git restoration": "test",
         "Kill and recover PostgreSQL clients": "test",
         "Check local engine storage selection": "test",
+        "Verify live withdrawal and recovery of a pre-withdrawal snapshot": "test",
         "Check sparse pages, withdrawal plans and competing writers": "test",
         "Check the recall index, its upgrades and owner isolation": "test",
         "Preserve conversation order after withdrawal and restart": "test",

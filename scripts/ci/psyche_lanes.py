@@ -93,6 +93,8 @@ POSTGRES_PREFIXES: tuple[str, ...] = (
     "apps/psyche-core/src/seat.rs",
     "apps/psyche-core/src/seat/",
     "apps/psyche-core/tests/gateway_keys.rs",
+    "apps/psyche-core/tests/safety.rs",
+    "apps/psyche-core/tests/safety/",
     "tests/seat-kit/",
     *TOOLCHAIN_WIDE_FILES,
     *WIDE_PATHS,

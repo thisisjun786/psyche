@@ -148,7 +148,12 @@ impl Driver {
     }
 
     pub(super) fn child_grant(&self, call: &Call, opening: &Opening) -> Option<ChildGrant> {
-        if opening.parent.is_some() || call.tool != NAME || call.act.kind != Kind::Child {
+        // A pending approval cannot authorize a different task after erasure.
+        if opening.parent.is_some()
+            || call.tool != NAME
+            || call.act.kind != Kind::Child
+            || call.args.contains(psyche_record::WITHDRAWN)
+        {
             return None;
         }
         Task::parse(&call.args)?.grant(&opening.grant, &opening.tools, self.run.turns, |name| {

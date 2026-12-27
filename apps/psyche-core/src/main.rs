@@ -19,7 +19,8 @@ fn start() -> Result<Exit, Failure> {
     if matches!(
         command,
         Command::Chat { .. } | Command::Run { .. } | Command::Resume { .. } | Command::Rpc { .. }
-    ) {
+    ) && !matches!(&command, Command::Run { input, .. } if program::local_forget(input).is_some())
+    {
         config::gateway().map_err(|message| Failure::new(Exit::Config, message))?;
     }
     program::execute(

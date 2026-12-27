@@ -11,7 +11,7 @@ mod driver;
 mod events;
 mod forget;
 mod journal;
-pub use forget::SessionSeat;
+pub use forget::{SessionSeat, forget_message};
 use journal::Journal;
 mod model;
 mod opening;

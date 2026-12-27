@@ -104,6 +104,7 @@ def test_postgres_features_and_live_targets_are_exercised():
     recovery = ["cargo", "test", "--locked", "-p", "psyche-storage", "--features", "postgres-tests",
                 "--test", "recovery", "--", "--test-threads=1"]
     assert live.count(recovery) == 1
+    assert ["cargo", "test", "--locked", "-p", "psyche-core", "--test", "safety", "--", "--include-ignored"] in live
     steps = _JOBS["postgres-seat-run"]["steps"]
     [upgrade] = [step for step in steps if step.get("run") == "bash crates/storage/tests/upgrade.sh"]
     assert "if" not in upgrade and not upgrade.get("continue-on-error")

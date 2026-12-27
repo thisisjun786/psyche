@@ -1,14 +1,37 @@
 // SPDX-License-Identifier: MIT
-//! Where the record of a session is kept: lines that are only ever added.
+//! Session records grow by appending. Only the store can erase withdrawn text.
 use crate::{BoxFuture, Json};
+use psyche_types::SourceRef;
+use std::sync::Arc;
 
 pub use psyche_types::SessionKey;
 /// The right to add to one session. Whoever opens it next raises the fence and this one is refused.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug)]
 pub struct Writer {
     key: SessionKey,
     fence: u64,
     doubtful_tail: Option<u64>,
+    purge: Option<Arc<dyn Purge>>,
+}
+impl PartialEq for Writer {
+    fn eq(&self, other: &Self) -> bool {
+        self.key == other.key
+            && self.fence == other.fence
+            && self.doubtful_tail == other.doubtful_tail
+    }
+}
+impl Eq for Writer {}
+
+/// A store-issued capability. The store checks the writer and sequence, applies
+/// the confirmed withdrawals and returns the current journal after syncing.
+/// Callers cannot supply replacement bytes or select a different directory.
+pub trait Purge: std::fmt::Debug + Send + Sync {
+    fn purge<'a>(
+        &'a self,
+        writer: &'a Writer,
+        after: u64,
+        fallen: &'a [SourceRef],
+    ) -> BoxFuture<'a, Result<Vec<Json>, StoreError>>;
 }
 impl Writer {
     pub fn issue(key: SessionKey, fence: u64) -> Self {
@@ -16,7 +39,24 @@ impl Writer {
             key,
             fence,
             doubtful_tail: None,
+            purge: None,
         }
+    }
+    pub fn with_purge(mut self, purge: Arc<dyn Purge>) -> Self {
+        self.purge = Some(purge);
+        self
+    }
+    /// Transfer erasure to the token issued by a staging wrapper.
+    pub fn take_token(&mut self) -> Self {
+        Self {
+            key: self.key.clone(),
+            fence: self.fence,
+            doubtful_tail: self.doubtful_tail,
+            purge: self.purge.take(),
+        }
+    }
+    pub fn purge(&self) -> Option<&dyn Purge> {
+        self.purge.as_deref()
     }
     /// Store wrappers should forward the underlying writer's tail number.
     pub fn with_doubtful_tail(mut self, number: Option<u64>) -> Self {

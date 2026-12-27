@@ -30,8 +30,8 @@ Existing planner statistics may contain samples from before the upgrade.
 New body statistics are disabled. No body index is used.
 
 The seat preserves provenance, identifiers, receipts and standing records,
-including independent records containing similar text. Conversation
-journals and forks retain their text. No physical overwrite is promised.
+including independent records containing similar text. Icarus handles conversation
+journals and forks separately. No physical overwrite is promised.
 
 ## Recovery and withdrawal logging
 

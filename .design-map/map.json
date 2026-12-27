@@ -146,6 +146,7 @@
       "role": "코어가 고른 모델과 계정으로만 호출을 전달하고 사용량 영수증을 돌려준다",
       "live_paths": [
         "model-gateway/",
+        "crates/model/src/live/riya/",
         "crates/mock-gateway/"
       ],
       "ignore_paths": []
@@ -1964,7 +1965,7 @@
       "adrs": [
         "0034"
       ],
-      "status": "planned",
+      "status": "verified",
       "dialogue": "aligned",
       "scene": "게이트웨이는 모델이나 계정을 스스로 고르지 않고 코어가 지정한 경로로만 호출을 전달하며, 응답과 정확한 사용량 영수증을 돌려준다.",
       "must_keep": [
@@ -1976,7 +1977,7 @@
         "엔진이나 런타임 안에 공급자별 API 호출 코드를 직접 심어 게이트웨이를 우회하는 구현",
         "게이트웨이가 코어 몰래 다른 모델로 자동 폴백해버리는 구현"
       ],
-      "current_gap": "현재는 외부 Magpie로 연결하며 model-gateway/는 README만 존재한다(#138).",
+      "current_gap": "RIYA는 키 방식의 OpenAI 호환 경로를 지원한다. 금액은 코어에 별도 영수증으로 반환하며 기본 저널에는 금액 칸이 없다. 공급자별 구독 로그인은 후속 범위다.",
       "evidence": [
         "review-litellm",
         "review-agent-router"
@@ -2004,7 +2005,12 @@
       ],
       "issues": [
         138
-      ]
+      ],
+      "proof": {
+        "commit": "cd09955afd57c9782e80eb47f7bef6637892c756",
+        "checked_at": "2026-12-28",
+        "evidence": "cargo nextest run --locked --workspace 2277 passed, 52 skipped. 문서 예제 19개 통과. 지정 경로·이스케이프된 키 차단·취소·중단·오류·비용을 검증했다. model-gateway/smoke.py로 4회 실패 후 정지·복구 및 저널 영수증 5건 확인."
+      }
     },
     {
       "id": "pillar/safety-isolation",
@@ -2022,7 +2028,7 @@
         "0015",
         "0035"
       ],
-      "status": "in_progress",
+      "status": "verified",
       "dialogue": "aligned",
       "scene": "어느 엔진과 앱이 붙어도 권한 우회, 자식 세션·권한 질문으로의 사적 상태 누수, 철회 데이터 부활이 구조적으로 불가능해야 한다.",
       "must_keep": [
@@ -2034,7 +2040,6 @@
         "개별 엔진 단위 테스트만 통과하고 엔진 간 경계(코어↔모이라이↔크래들) 누수를 검사하지 않는 상태",
         "안전 규칙을 앱별 설정 옵션으로 빼서 실수로 끌 수 있게 두는 설계"
       ],
-      "current_gap": "각 크레이트별 단위 검사는 늘고 있으나 엔진 횡단 누수·철회 통합 회귀 스위트가 한곳에 묶여 있지 않다.",
       "evidence": [
         "review-rustls"
       ],
@@ -2067,7 +2072,12 @@
         67,
         96,
         240
-      ]
+      ],
+      "proof": {
+        "commit": "56bd5640f9e328c55cd91280ef8e65ce8d54b265",
+        "checked_at": "2026-12-28",
+        "evidence": "2307 passed, 53 skipped. 19 doctests passed. Covered child and approval isolation, identity and action denial, long quotes and PG18 + pgvector old_snapshot_cannot_revive_a_withdrawn_message."
+      }
     },
     {
       "id": "pillar/failure-mode-policy",

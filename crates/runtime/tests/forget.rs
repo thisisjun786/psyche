@@ -295,6 +295,17 @@ async fn forget_survives_kill_before_append() {
     );
 
     let live = open(root, How::Resume, Arc::default()).await;
+    let stored = std::fs::read_dir(root)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|p| p.is_dir())
+        .unwrap();
+    let file = std::fs::read_dir(stored)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|p| p.extension().is_some_and(|e| e == "jsonl"))
+        .unwrap();
+    assert!(!std::fs::read_to_string(file).unwrap().contains(OLD));
     let history = db.history(&key()).unwrap();
     assert_eq!(history.len(), 2);
     assert!(history.iter().all(|i| !matches!(i.event, Entry::Note(..))));

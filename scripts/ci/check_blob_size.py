@@ -18,7 +18,6 @@ from pathlib import Path
 
 MAX_BYTES = 500 * 1024
 ALLOWLIST = ".github/blob-size-allowlist.txt"
-UPSTREAM_TREE = "agent-runtime/"  # Vendored agent engine fork; history holds large tokenizer/model fixtures.
 _GITLINK = "160000"
 _ZERO_SHA = "0" * 40
 _SNIFF_BYTES = 8000  # Matches git xdiff buffer_is_binary NUL check.
@@ -82,7 +81,7 @@ def find_offenders(repo: Path, base: str, head: str | None, limit: int = MAX_BYT
                    allowlist: Collection[str] = frozenset()) -> list[Offender]:
     known = {e.split("\t", 1)[0].split()[2] for e in _git(repo, "ls-tree", "-r", "-z", "--full-tree", base).split("\0") if e}
     raw = _git(repo, "diff", "--raw", "-z", "-M", "-C", "--no-abbrev", base, *([head] if head else []))
-    changes = [c for c in _parse_raw(raw) if c.blob not in known and c.path not in allowlist and not c.path.startswith(UPSTREAM_TREE)]
+    changes = [c for c in _parse_raw(raw) if c.blob not in known and c.path not in allowlist]
     binary = _binary_paths(repo, base, head)
     blobs = sorted({c.blob for c in changes if c.blob})
     out = _git(repo, "cat-file", "--batch-check=%(objectname) %(objectsize)", input_text="\n".join(blobs) + "\n") if blobs else ""
@@ -97,7 +96,7 @@ def find_offenders(repo: Path, base: str, head: str | None, limit: int = MAX_BYT
     if head is None:
         for rel in (p for p in _git(repo, "ls-files", "--others", "--exclude-standard", "-z").split("\0") if p):
             disk = repo / rel
-            if rel in allowlist or rel.startswith(UPSTREAM_TREE) or not disk.is_file() or disk.is_symlink():
+            if rel in allowlist or not disk.is_file() or disk.is_symlink():
                 continue
             if (size := disk.stat().st_size) > limit and _git(repo, "hash-object", "--", rel).strip() not in known:
                 with disk.open("rb") as fh:

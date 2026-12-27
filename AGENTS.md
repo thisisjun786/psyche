@@ -32,7 +32,7 @@ Korean is allowed only in human-facing maps and decision records under `.design-
 
 ## Legacy folders (do not use as specs for new work)
 
-- `core/` (excluded from `Cargo.toml`) and `agent-runtime/` (inherited TypeScript runtime) remain only until remaining pieces finish migrating.
+- `core/` (excluded from `Cargo.toml`) remains only until remaining pieces finish migrating.
 - Inside `crates/cognition/`, `crates/cognition/src/memory/` and `crates/cognition/src/application/` are legacy LINA code outside `lib.rs`. Inside `crates/world/`, `crates/world/src/world/` is legacy simulation code.
 
 ## Live model baseline

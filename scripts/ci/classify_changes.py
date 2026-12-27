@@ -7,9 +7,9 @@ import os
 import subprocess
 import sys
 
-_APP, _ENGINE, _BROWSER = "apps/", "agent-runtime/", "tests/browser/"
+_APP, _BROWSER = "apps/", "tests/browser/"
 _BROWSER_SETUP = "scripts/ci/browser-apt.sh"
-# Plain Node scripts that no Rust or engine test reads. The library job runs their tests.
+# Plain Node scripts that no Rust test reads. The library job runs their tests.
 _DESIGN_EVAL = "tests/design-eval/"
 # The lens reads shared talk text and models. Its simulator uses SyntheticSource and the app fixtures.
 _GLASSES_PATHS = ("apps/glasses/", "apps/client/src/api/", "apps/client/src/data/", "apps/client/src/model/", "apps/web/src/fixtures/", "apps/web/src/data/")
@@ -27,7 +27,7 @@ _CI_SCRIPT_PATHS = (
     "crates/method/skills/", "scripts/dev/skill_reach.py", "scripts/dev/skill_reach_cases.json",
     "crates/storage/Cargo.toml", "crates/cognition/Cargo.toml", "services/node/Cargo.toml", "services/telegram/Cargo.toml",
 )
-# Standalone gate/maintenance scripts that core and engine tests never run.
+# Standalone gate/maintenance scripts that core tests never run.
 _CI_ONLY_SCRIPTS = frozenset({
     "scripts/ci/auto_revert.py",
     "scripts/ci/cancel_dequeued.py",
@@ -38,7 +38,6 @@ _CI_ONLY_SCRIPTS = frozenset({
     "scripts/ci/queue_trend.py",
 })
 _MODULE_READMES = frozenset({
-    "agent-runtime/README.md",
     "crates/behavior/README.md",
     "apps/README.md",
     "apps/native/README.md",
@@ -54,15 +53,6 @@ _MODULE_READMES = frozenset({
 })
 # The talk routes of the core and what the real-core browser test starts them with (apps/web/tests/core-talk.spec.ts).
 _TALK_PATHS = ("core/src/talk", "core/src/adapters/serve/talk", "crates/mock-gateway/", "scripts/mock-core.sh")
-_ENGINE_PATHS = (_ENGINE, "crates/mock-gateway/", *_WIDE_PATHS)
-_ENGINE_RS_FILENAMES = frozenset({
-    "Cargo.toml", "Cargo.lock", "build.rs", "rust-toolchain", "rust-toolchain.toml",
-    "clippy.toml", ".clippy.toml", "rustfmt.toml", ".rustfmt.toml",
-})
-_ENGINE_RS_PATHS = (
-    f"{_ENGINE}crates/", f"{_ENGINE}.cargo/", f"{_ENGINE}.config/nextest.toml",
-    f"{_ENGINE}scripts/run-rs-task.ts", f"{_ENGINE}package.json", *_WIDE_PATHS,
-)
 # The helper's Swift tests read the shared masking inputs.
 _HELPER_PATHS = ("services/helper/", "crates/masking/")
 _LIBRARY_PATHS = ("crates/method/", _DESIGN_EVAL, "scripts/ci/check_library_tests.py", *_WIDE_PATHS)
@@ -72,11 +62,6 @@ _PLATFORM_PREFIXES = (
     *_WIDE_PATHS, "services/helper/", "rust-toolchain.toml", ".cargo/", "Cargo.toml", "Cargo.lock",
     "core/Cargo.toml", "core/build.rs", "crates/storage/Cargo.toml", "crates/cognition/Cargo.toml",
     "services/node/Cargo.toml", "services/telegram/Cargo.toml", "scripts/release/pack_server.sh",
-    # Native add-on inputs and the worker package are shared by the platform builds.
-    "agent-runtime/Cargo.toml", "agent-runtime/Cargo.lock", "agent-runtime/rust-toolchain.toml", "agent-runtime/.cargo/",
-    "agent-runtime/crates/", "agent-runtime/packages/natives/", "agent-runtime/scripts/bazel-natives.ts",
-    "agent-runtime/bun.lock", "agent-runtime/package.json", "agent-runtime/lina/build.ts", "agent-runtime/lina/test/worker-package.test.ts",
-    "agent-runtime/packages/coding-agent/scripts/build-binary.ts",
     # Only the macOS jobs write and read a test archive.
     ".config/", "scripts/ci/cargo_test_parallel.py",
 )
@@ -116,7 +101,7 @@ _PLATFORM_CORE_PATHS = (
 
 
 def _is_plain_doc(path: str) -> bool:
-    """Markdown or changelog text that Rust and engine tests never read."""
+    """Markdown or changelog text that Rust tests never read."""
     if path in _CORE_DOCS or (path.startswith("contracts/openapi/") and path.endswith(".yaml")):
         return False
     if path in _MODULE_READMES or path.startswith("changelog.d/"):
@@ -127,20 +112,12 @@ def _is_plain_doc(path: str) -> bool:
 
 
 def _is_ci_only(path: str) -> bool:
-    """Lint checks, merge-gate scripts, and CI unit tests that core and engine tests never run."""
+    """Lint checks, merge-gate scripts, and CI unit tests that core tests never run."""
     if path.startswith("tests/ci/") or path in _CI_ONLY_SCRIPTS:
         return True
     if path in ("scripts/ci/check_library_tests.py", "scripts/ci/check_rust_fmt.py"):
         return False
     return path.startswith("scripts/ci/check_") and path.endswith((".py", ".sh"))
-
-
-def _is_engine_rs(path: str) -> bool:
-    if path.startswith(_ENGINE_RS_PATHS):
-        return True
-    if not path.startswith(_ENGINE):
-        return False
-    return path.endswith(".rs") or path.rsplit("/", 1)[-1] in _ENGINE_RS_FILENAMES
 
 
 def _is_non_wide_github(path: str) -> bool:
@@ -160,7 +137,7 @@ def classify(files: list[str]) -> dict[str, bool]:
         "arm64": wide,
         "ci_scripts": every or any(f.startswith(_CI_SCRIPT_PATHS) for f in files),
         "core": every or any(
-            not f.startswith((_APP, _ENGINE, _BROWSER, _DESIGN_EVAL))
+            not f.startswith((_APP, _BROWSER, _DESIGN_EVAL))
             and not _is_plain_doc(f)
             and not _is_non_wide_github(f)
             and not _is_ci_only(f)
@@ -169,17 +146,8 @@ def classify(files: list[str]) -> dict[str, bool]:
         "app": app,
         "glasses": every or schema or any((f.startswith(_GLASSES_PATHS) or f in _GLASSES_FILES) and not _is_plain_doc(f) for f in files),
         "talk": app or any(f.startswith(_TALK_PATHS) for f in files),
-        "contract": every or any(
-            not f.startswith((_APP, _BROWSER, _DESIGN_EVAL))
-            and not _is_plain_doc(f)
-            and not _is_non_wide_github(f)
-            and not _is_ci_only(f)
-            for f in files
-        ),
-        "engine": every or any(f.startswith(_ENGINE_PATHS) and not _is_plain_doc(f) for f in files),
-        "engine_rs": every or any(_is_engine_rs(f) and not _is_plain_doc(f) for f in files),
         "library": every or any(f.startswith(_LIBRARY_PATHS) and not _is_plain_doc(f) for f in files),
-        # The browser task suite is a Node package of its own that no Rust or engine test reads.
+        # The browser task suite is a Node package of its own that no Rust test reads.
         "browser": every or any(f.startswith(_BROWSER) or f == _BROWSER_SETUP for f in files),
     }
 
@@ -188,9 +156,7 @@ def _platform_path(path: str) -> bool:
         return False
     if path.startswith((*_PLATFORM_PREFIXES, *_PLATFORM_CORE_PATHS)):
         return True
-    if path.startswith("agent-runtime/packages/"):
-        return path.endswith("/package.json") or ("/src/" in path and "worker" in path.rsplit("/", 1)[-1])
-    if path.startswith((_APP, _ENGINE, _BROWSER, _DESIGN_EVAL)):
+    if path.startswith((_APP, _BROWSER, _DESIGN_EVAL)):
         return False
     name = path.lower()
     return any(t in name for t in _MACOS_NAME_TOKENS) or (

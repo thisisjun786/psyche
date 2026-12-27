@@ -59,7 +59,6 @@ Shared schemas and the module graph live in [`contracts/`](../../contracts/READM
 
 ## Legacy folders (inherited from LINA)
 
-- [`agent-runtime/`](../../agent-runtime/README.md): older TypeScript runtime still used by LINA; superseded in Psyche by `crates/runtime/`.
 - `core/`: excluded from `Cargo.toml`; holds unmigrated LINA core pieces tracked in [not-running-yet.md](not-running-yet.md).
 - `crates/cognition/src/memory/`, `crates/cognition/src/application/`, `crates/world/src/world/`, `crates/storage/src/cli/`: uncompiled legacy files kept beside the live crates until migration completes.
 

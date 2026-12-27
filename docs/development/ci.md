@@ -56,7 +56,7 @@ For a future review gate, require the same repository, PR author `github-actions
 
 ## The crates
 
-`Cargo.toml` names the crates that build alone. `core/` is here with its history and stands under `exclude`. `agent-runtime/` is a workspace of its own.
+`Cargo.toml` names the crates that build alone. `core/` is here with its history and stands under `exclude`.
 
 Run `python3 scripts/ci/check_icarus_layers.py` from the root to check Icarus
 dependencies. The workspace must contain the six required packages below.
@@ -64,7 +64,7 @@ The check also covers `psyche-compact` and `psyche-children` independently
 as each joins the workspace. `Checks` uses `cargo metadata --format-version 1 --no-deps --offline`
 to read declarations without fetching or building dependencies.
 
-The same check reads independent Cargo workspaces, including replay and the inherited runtime.
+The same check reads independent Cargo workspaces, including replay.
 No engine may depend on `core/` or `apps/psyche-core/`, including through build, development or
 target-specific dependencies. The showroom can depend on the engines it assembles.
 

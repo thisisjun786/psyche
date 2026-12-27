@@ -8,7 +8,7 @@
 | --- | --- |
 | Add or change an agent's tool | One file in `tools/`, registered in `tools.rs` |
 | Change how a large tool result is cut | `tools/budget.rs` |
-| Add or change an engine frame | `wire/frame.rs`, then `agent-runtime/lina/frames.ts` |
+| Add or change an engine frame | `wire/frame.rs` and the `KNOWN` list in its decoder |
 | Change how the engine starts, stops or is read | `wire/pump.rs` |
 | Change which MCP servers a turn gets | `wire/servers.rs` |
 | Change file or network limits of a process on Linux | `wire/landlock.rs` |
@@ -30,7 +30,7 @@
 | Do not | Why |
 | --- | --- |
 | Query another domain's tables here | `scripts/ci/check_domain_boundaries.py` counts it. The entries for this folder in `.github/domain-boundary-allowlist.txt` are known debt. |
-| Change a frame on one side only | `scripts/ci/check_frame_drift.py` compares the Rust and TypeScript types. |
+| Leave a frame out of the decoder | `scripts/ci/check_frame_drift.py` checks that the decoder recognizes every incoming frame. |
 | Make a network call inside a transaction | If the transaction holds `events::LOCK`, every other event writer waits. |
 
 ## Commands

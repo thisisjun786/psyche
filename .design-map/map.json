@@ -62,9 +62,7 @@
         "crates/types/",
         "crates/masking/"
       ],
-      "ignore_paths": [
-        "agent-runtime/"
-      ]
+      "ignore_paths": []
     },
     {
       "id": "pieria",
@@ -334,8 +332,7 @@
         "crates/runtime/"
       ],
       "ignore_paths": [
-        "core/",
-        "agent-runtime/"
+        "core/"
       ],
       "done_when": [
         "플러그를 전부 뗀 상태에서 승인 없는 외부 행동이 실행 직전 거부된다 (test)",
@@ -654,8 +651,7 @@
         "apps/psyche-core/"
       ],
       "ignore_paths": [
-        "core/",
-        "agent-runtime/"
+        "core/"
       ],
       "done_when": [
         "프시케 코어가 이카루스를 통해 T3 Code 워커를 호출한다. 다른 작업의 영수증이나 누락된 산출물은 완료로 인정하지 않는다 (test)",
@@ -696,7 +692,7 @@
         "저널에 시작 기록을 남기기 전에 외부 도구를 먼저 실행해 크래시 시 중복 실행을 부르는 구현",
         "엔진 전용 로직을 런타임 루프 내부에 하드코딩해 아웃렛 없이 결합하는 구현"
       ],
-      "current_gap": "crates/runtime·loop·record·children·tools는 동작 중이며 아웃렛 계약 정리(#52)와 구 TS agent-runtime 정리가 남았다.",
+      "current_gap": "crates/runtime·loop·record·children·tools는 동작 중이며 아웃렛 계약 정리(#52)가 남았다.",
       "evidence": [
         "review-temporal",
         "review-restate-rust-sdk",
@@ -726,9 +722,7 @@
         "crates/children/",
         "crates/tools/"
       ],
-      "ignore_paths": [
-        "agent-runtime/"
-      ],
+      "ignore_paths": [],
       "done_when": [
         "승인된 도구 호출도 저널 시작 기록 커밋 전에는 실행되지 않는다 (test)",
         "실행 중 크래시 후 저널 재생 시 이미 시작된 외부 호출을 확인 없이 반복하지 않는다 (test)",
@@ -787,8 +781,7 @@
         "crates/outlets/"
       ],
       "ignore_paths": [
-        "core/",
-        "agent-runtime/"
+        "core/"
       ],
       "done_when": [
         "서로 다른 두 코어가 같은 어댑터로 CLI·ACP 워커를 실행하고 각 작업의 영수증과 산출물을 돌려받는다 (test)",
@@ -1870,8 +1863,7 @@
         "crates/permission/"
       ],
       "ignore_paths": [
-        "core/",
-        "agent-runtime/"
+        "core/"
       ],
       "done_when": [
         "활성 기억 모듈이 복구되지 않거나 PostgreSQL이 멈추면 부분 답변과 외부 실행이 모두 차단된다 (test)",

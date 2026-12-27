@@ -40,7 +40,7 @@ fn products_share_only_the_common_rules() {
 }
 
 #[test]
-fn product_rules_preserve_the_three_sections_and_identity_byte_for_byte() {
+fn legacy_slot_keeps_product_sections_and_identity_after_the_floor() {
     let before = "Report the tide first.";
     let after = "Check the harbor log.";
     let talk = "Ask for the destination.";
@@ -54,7 +54,7 @@ fn product_rules_preserve_the_three_sections_and_identity_byte_for_byte() {
         ..HARBOR
     };
     let expected = format!(
-        "{before}\n{shared}\n{after}\n\n{talk}\n\n{cards}\n\nYou are Buoy, a Harbor agent.\nYour domain: Check sailing routes.\n\nAddress the reader as Skipper.\nCompare departures with tide tables."
+        "{shared}\n\n{before}\n\n{after}\n\n{talk}\n\n{cards}\n\nYou are Buoy, a Harbor agent.\nYour domain: Check sailing routes.\n\nAddress the reader as Skipper.\nCompare departures with tide tables."
     );
     assert_eq!(
         agent.compile(&tools).unwrap().as_bytes(),
@@ -219,4 +219,32 @@ fn method_cannot_require_an_absent_tool() {
         Err(Invalid::Unavailable("charts".into()))
     );
     assert!(agent.compile(&["charts", "tides"]).is_ok());
+}
+
+#[test]
+fn common_rules_are_short_and_leave_product_policies_to_the_host() {
+    let floor = include_str!("../shared.md").trim();
+    assert!((10..=15).contains(&floor.lines().count()));
+    // Approximate English tokens at four bytes each.
+    assert!((140..=250).contains(&(floor.len() / 4)));
+    assert!(!floor.contains("only when addressed"));
+    assert!(!floor.contains("second source"));
+}
+
+#[test]
+fn repeated_legacy_slots_are_still_invalid() {
+    let agent = Definition {
+        rules: "{{shared}} and {{shared}}",
+        ..HARBOR
+    };
+    assert_eq!(agent.compile(&[]), Err(Invalid::RepeatedSlot));
+}
+
+#[test]
+fn specialist_shares_the_definition_budget() {
+    assert_eq!(HARBOR.compile_with_specialist(&[], ""), HARBOR.compile(&[]));
+    assert_eq!(
+        HARBOR.compile_with_specialist(&[], &"港".repeat(MAX_BYTES / 3)),
+        Err(Invalid::Oversize)
+    );
 }

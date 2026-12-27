@@ -18,10 +18,23 @@ impl Behavior {
     /// # Errors
     /// Returns the field or tool that prevented compilation.
     pub fn new(owner: Owner, definition: Definition<'_>, tools: &[&str]) -> Result<Self, Invalid> {
+        Self::with_specialist(owner, definition, tools, "")
+    }
+
+    /// Freeze a host-selected specialist procedure with the owner's instructions.
+    ///
+    /// # Errors
+    /// Rejects invalid definitions, unavailable tools or oversized instructions.
+    pub fn with_specialist(
+        owner: Owner,
+        definition: Definition<'_>,
+        tools: &[&str],
+        specialist: &str,
+    ) -> Result<Self, Invalid> {
         Ok(Self {
             owner,
             session_name: None,
-            instructions: freeze(definition, tools, "")?,
+            instructions: freeze(definition, tools, specialist, "")?,
         })
     }
 
@@ -47,7 +60,7 @@ impl Behavior {
             .filter(|tool| allowed(tool))
             .map(|tool| tool.name.as_str())
             .collect();
-        let instructions = freeze(definition, &names, instructions)?;
+        let instructions = freeze(definition, &names, "", instructions)?;
         tools.retain(allowed);
         tools.sort_by(|a, b| a.name.cmp(&b.name));
         Ok(Self {
@@ -61,9 +74,10 @@ impl Behavior {
 fn freeze(
     definition: Definition<'_>,
     tools: &[&str],
+    specialist: &str,
     session: &str,
 ) -> Result<Instructions, Invalid> {
-    let fixed = definition.compile(tools)?;
+    let fixed = definition.compile_with_specialist(tools, specialist)?;
     let mut combined = fixed.chars().chain(session.chars());
     if combined.nth(Instructing::MAX_CHARS).is_some() {
         return Err(Invalid::Oversize);

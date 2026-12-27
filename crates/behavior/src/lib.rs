@@ -12,7 +12,7 @@ pub use plugs::{Behavior, Context};
 
 const SHARED: &str = include_str!("../shared.md");
 const SLOT: &str = "{{shared}}";
-/// Combined input budget in UTF-8 bytes, including product rules.
+/// Combined input budget in UTF-8 bytes, including product rules and specialist text.
 pub const MAX_BYTES: usize = 128 * 1024;
 
 /// Trusted, stable product configuration. Use notes for changing facts.
@@ -87,11 +87,23 @@ fn display_name(field: &'static str, value: &str) -> Result<(), Invalid> {
 
 impl Definition<'_> {
     /// Assemble the fixed instructions using the tools offered at session creation.
-    /// A single `{{shared}}` in product rules preserves an existing embedded layout.
     ///
     /// # Errors
     /// Rejects incomplete, malformed or oversized definitions and unavailable tools.
     pub fn compile(&self, tools: &[&str]) -> Result<String, Invalid> {
+        self.compile_with_specialist(tools, "")
+    }
+
+    /// Place a host-selected procedure after the common rules and before product text.
+    /// A single legacy `{{shared}}` marker separates product sections.
+    ///
+    /// # Errors
+    /// Rejects invalid definitions, unavailable tools or an oversized combined input.
+    pub fn compile_with_specialist(
+        &self,
+        tools: &[&str],
+        specialist: &str,
+    ) -> Result<String, Invalid> {
         let Self {
             product,
             rules,
@@ -101,7 +113,9 @@ impl Definition<'_> {
             method,
             needs,
         } = *self;
-        let mut remaining = MAX_BYTES;
+        let mut remaining = MAX_BYTES
+            .checked_sub(specialist.len())
+            .ok_or(Invalid::Oversize)?;
         for (field, value) in [
             ("product", product),
             ("name", name),
@@ -128,13 +142,17 @@ impl Definition<'_> {
                 return Err(Invalid::Unavailable(tool.into()));
             }
         }
-        let shared = SHARED.trim();
-        let base = match rules.trim().split_once(SLOT) {
-            Some((_, after)) if after.contains(SLOT) => return Err(Invalid::RepeatedSlot),
-            Some((before, after)) => format!("{before}{shared}{after}"),
-            None if rules.trim().is_empty() => shared.to_owned(),
-            None => format!("{shared}\n\n{}", rules.trim()),
-        };
+        let (before, after) = rules.split_once(SLOT).unwrap_or((rules, ""));
+        if after.contains(SLOT) {
+            return Err(Invalid::RepeatedSlot);
+        }
+        let mut base = SHARED.trim().to_owned();
+        for section in [specialist.trim(), before.trim(), after.trim()] {
+            if !section.is_empty() {
+                base.push_str("\n\n");
+                base.push_str(section);
+            }
+        }
         Ok(format!(
             "{base}\n\nYou are {name}, a {product} agent.\nYour domain: {}\n\n{}\n{}",
             duties.trim(),

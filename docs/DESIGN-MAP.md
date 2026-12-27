@@ -3,13 +3,13 @@
 
 - **Repository:** `thisisjun786/psyche`
 - **Policy:** ADR `constitutional-only` · Long spec docs `forbidden` · Verified proof `required`
-- **Totals:** 27 items — 대담 필요 5 · 겉핥기 1 · 구현 중 14 · 구현 전 11 · 검증됨 1
+- **Totals:** 27 items — 대담 필요 5 · 겉핥기 1 · 구현 중 13 · 구현 전 11 · 검증됨 2
 
 ## Status by Tier
 
 | Tier | Shallow | In Progress | Planned | Verified | Total |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| P0 | 1 | 8 | 0 | 1 | 10 |
+| P0 | 1 | 7 | 0 | 2 | 10 |
 | P1 | 0 | 6 | 10 | 0 | 16 |
 | P2 | 0 | 0 | 1 | 0 | 1 |
 
@@ -35,7 +35,7 @@
 
 | ID | Tier | Dialogue | Code Status | Title | Focus |
 | --- | --- | --- | --- | --- | --- |
-| `psyche-core/reference-assembly` | P0 | 대담 완료 | `in_progress` | 프시케 코어 · 공개 슬롯으로 조립하는 내장 예시 | 프시케 코어가 제품 선언을 읽고 공개 슬롯으로 엔진을 조립한다. 파일 생성과 발송을 따로 확인하고, 완료 후 오류가 발견되면 정정판을 남긴다. |
+| `psyche-core/reference-assembly` | P0 | 대담 완료 | `verified` | 프시케 코어 · 공개 슬롯으로 조립하는 내장 예시 | 프시케 코어가 제품 선언을 읽고 공개 슬롯으로 엔진을 조립한다. 파일 생성과 발송을 따로 확인하고, 완료 후 오류가 발견되면 정정판을 남긴다. |
 | `psyche-core/work-orchestration` | P1 | 대담 필요 | `planned` | 한 컴퓨터에서 작업 분할·순서 조율·결과 검증 | 자료를 나눠 검토하고 합쳐 보고서를 만들 때 프시케 코어가 독립된 검토를 나눠 맡기고, 필요한 결과가 확인된 뒤에만 다음 일을 시작한다. |
 
 ### 이카루스 (Runtime) — `module`

@@ -1444,3 +1444,56 @@ fn fallback_day_holds_only_promises_and_sleep_respects_minimum() {
         assert!(b.summary.is_none() && b.post.is_none() && b.went.is_empty());
     }
 }
+
+#[test]
+fn whoever_thinks_again_on_the_way_goes_on_or_turns_round() {
+    let (s, mut life) = changed_day();
+    // It is ten. They left for the pier five minutes ago.
+    life.days.get_mut("reed").unwrap().tries = vec![Attempt {
+        at: at(0, 10, 10),
+        until: at(0, 10, 40),
+        place: "pier".into(),
+        what: "Draw.".into(),
+        with: vec![],
+        plan: None,
+    }];
+    let input: Value = parse(&request(&s, &life, &rethink()).input).unwrap();
+    assert_eq!(input["here"], "reed-home");
+    assert_eq!(input["free_from"], "2026-03-02 Monday 10:05");
+    assert_eq!(
+        input["on_the_way"],
+        json!({"to":"pier","there":"2026-03-02 Monday 10:10"})
+    );
+    // Called off in the very minute they get there, all of the way back is still before them.
+    let mut there = life.clone();
+    let tries = &mut there.days.get_mut("reed").unwrap().tries;
+    (tries[0].at, tries[0].until) = (at(0, 10, 0), at(0, 10, 30));
+    let v = json!({"tries":[],"plans":[]});
+    let body = answer(&s, &there, &rethink(), v).unwrap();
+    there
+        .apply(&s, &record(3, &rethink().key(), at(0, 10, 0), &body))
+        .unwrap();
+    assert_eq!(there.stays["reed"].back_at, at(0, 10, 15));
+    let cafe = 5 + s.travel("reed-home", "cafe") / MINUTE;
+    for (place, start, begins) in [
+        ("pier", "10:10", 10),
+        ("pier", "10:03", 10),
+        ("pier", "10:12", 12),
+        ("pier", "10:22", 22),
+        ("pier", "10:50", 50),
+        ("reed-home", "10:02", 5),
+        ("cafe", "10:15", cafe),
+    ] {
+        let mut act = attempt(start, "11:30");
+        act["place"] = json!(place);
+        let v = json!({"tries":[act],"plans":[]});
+        let body = answer(&s, &life, &rethink(), v).unwrap();
+        let mut life = life.clone();
+        life.apply(&s, &record(3, &rethink().key(), at(0, 10, 0), &body))
+            .unwrap();
+        let first = life.days["reed"].tries[0].clone();
+        assert_eq!(first.at, at(0, 10, begins), "{place} {start}");
+        let ticked = judge::tick(&s, &life, first.at);
+        assert_eq!(ticked.verdicts[0].result, Outcome::Went, "{place} {start}");
+    }
+}

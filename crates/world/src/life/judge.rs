@@ -181,39 +181,64 @@ fn leaves(life: &Life, agent: &str, attempt: &Attempt, available: Ms) -> Ms {
     })
 }
 
-/// When they left for where they have to be next, if they are on the way at `at`. Whoever would
-/// find closed doors or can no longer make it never sets out.
-fn departed(setting: &Setting, life: &Life, agent: &str, at: Ms) -> Option<Ms> {
+/// A journey under way.
+pub(super) struct Way {
+    pub to: PlaceId,
+    pub left: Ms,
+    pub there: Ms,
+    /// When they would be where they set out from again, if they turned round now.
+    pub back: Ms,
+}
+
+/// The journey they are on at `at`, if any, up to the minute they get there. Whoever would find
+/// closed doors or can no longer make it never sets out.
+pub(super) fn departed(setting: &Setting, life: &Life, agent: &str, at: Ms) -> Option<Way> {
     let day = life.days.get(agent).filter(|d| d.awake)?;
     let stay = life.stays.get(agent)?;
     let mut talks = life.meeting.iter().map(|m| &m.open);
     if talks.any(|o| o.held && o.encounter.agents.iter().any(|a| a == agent)) {
         return None;
     }
-    let next = day
-        .tries
-        .iter()
-        .filter(|t| t.at >= at)
-        .min_by_key(|t| t.at)?;
+    let next = upcoming(day, at)?;
     let from = (&*stay.place, leaves(life, agent, next, stay.busy_until));
     let makes_it = outcome(setting, from, &clipped(setting, next)) == Outcome::Went;
     let left = next
         .at
         .saturating_sub(setting.travel(&stay.place, &next.place));
-    (next.at > at && next.place != stay.place && makes_it && left <= at).then_some(left)
+    (next.place != stay.place && makes_it && left <= at).then(|| Way {
+        to: next.place.clone(),
+        left,
+        there: next.at,
+        back: at.saturating_add(at - left),
+    })
 }
 
-/// Whoever was on the way and has nowhere to be any more turns round, and needs as long to come
-/// back.
+fn upcoming(day: &DayState, at: Ms) -> Option<&Attempt> {
+    day.tries.iter().filter(|t| t.at >= at).min_by_key(|t| t.at)
+}
+
+/// Whoever was on the way and is not going there any more turns round, and needs as long to come
+/// back. Whoever goes there a little later takes their time.
 pub(super) fn turn_back(life: &mut Life, before: &Life, setting: &Setting, at: Ms) {
     let turned: Vec<_> = before
         .days
         .keys()
         .filter_map(|a| {
-            let left = departed(setting, before, a, at)?;
-            let same = |l: &Life| l.stays.get(a).map(|s| (s.from, s.place.clone()));
-            let round = same(life) == same(before) && departed(setting, life, a, at).is_none();
-            round.then(|| (a.clone(), at.saturating_add(at - left)))
+            let way = departed(setting, before, a, at)?;
+            let stay = life.stays.get(a)?;
+            let old = before.stays.get(a)?;
+            let still = departed(setting, life, a, at).is_some_and(|w| w.to == way.to);
+            if still || (stay.from, &stay.place) != (old.from, &old.place) {
+                return None;
+            }
+            let later = life.days.get(a).and_then(|d| upcoming(d, at));
+            let later = later.filter(|t| t.place == way.to).and_then(|t| {
+                let leave = t.at.saturating_sub(setting.travel(&stay.place, &t.place));
+                let step = clipped(setting, t);
+                let went = outcome(setting, (&stay.place, leave), &step) == Outcome::Went;
+                (went && leave >= at).then_some(leave)
+            });
+            Some((a.clone(), later.map_or(way.back, |l| l.min(way.back))))
         })
         .collect();
     for (agent, back) in turned {
@@ -276,7 +301,7 @@ pub(super) fn tick(setting: &Setting, life: &Life, at: Ms) -> Tick {
             });
         }
         let gone = life.stays.get(agent).is_some_and(|s| s.back_at > at)
-            || departed(setting, life, agent, at).is_some();
+            || departed(setting, life, agent, at).is_some_and(|w| w.there > at);
         if day.awake && !gone {
             present.insert(agent, place);
         }

@@ -1422,7 +1422,7 @@
       "adrs": [
         "0034"
       ],
-      "status": "in_progress",
+      "status": "verified",
       "dialogue": "aligned",
       "scene": "정산 비율을 바로잡으면 다음 답부터 새 값을 쓴다. 과거는 정정된 사실을 정리하고 미래는 반복 오류를 줄일 방법을 찾아 같은 기록에 남긴다.",
       "must_keep": [
@@ -1435,7 +1435,7 @@
         "서로 다른 기억 사본을 두고 늦게 끝난 작업이 사용자의 정정을 덮어쓰는 구현",
         "답변 중 읽은 추측을 확인된 사실로 저장하거나 사용하지 않은 짐작을 무기한 유지하는 구현"
       ],
-      "current_gap": "대화에서 사실을 추출하고 회상하는 경로는 있다. 세 흐름의 쓰기 권한과 동시 정정 처리, 짐작 만료를 함께 검증해야 한다.",
+      "current_gap": "One shared ledger enforces role-specific writes. A corrected source invalidates pending work and dependent advice. Guesses expire outside fact recall.",
       "evidence": [],
       "decision_lines": [
         {
@@ -1446,7 +1446,12 @@
       "target_repo": "thisisjun786/psyche",
       "live_paths": [
         "crates/cognition/src/mind/",
-        "crates/cognition/src/moirai/"
+        "crates/cognition/src/moirai/",
+        "crates/outlets/src/commit.rs",
+        "crates/recall-pg/",
+        "crates/runtime/src/drive/mod.rs",
+        "crates/runtime/tests/driver.rs",
+        "crates/mind-cli/src/drive.rs"
       ],
       "ignore_paths": [
         "crates/cognition/src/memory/",
@@ -1458,7 +1463,14 @@
         "사용자 정정과 겹친 과거 작업은 새 값을 덮지 않고 다음 답은 정정된 사실을 사용한다 (test)",
         "짐작은 사실 조회에 섞이지 않고 반증되거나 사용 기한이 지나면 더 이상 제안에 쓰이지 않는다 (test)"
       ],
-      "issues": []
+      "issues": [
+        279
+      ],
+      "proof": {
+        "commit": "f22698304e5dc1ed5c39c981ea501036e49100f1",
+        "checked_at": "2026-12-28",
+        "evidence": "Locked workspace 2279 passed, 19 doctests, 22 PostgreSQL checks and 4 repo checks passed. Tested role denial, delta refresh after correction, next answer, separate advice, refutation and idle expiry."
+      }
     },
     {
       "id": "cradle/people-autonomous-life",

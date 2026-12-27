@@ -2,7 +2,7 @@
 use super::{
     Engine, VERSION, Work, error,
     ledger::{Ledger, claim_record, omitted, parts},
-    moment, record, step,
+    moment, record,
 };
 use crate::mind::{
     claim::{Moment, Ref},
@@ -22,7 +22,7 @@ use std::{collections::HashSet, sync::Arc};
 mod redraw;
 
 #[derive(Serialize, Deserialize)]
-struct Doubt {
+pub(super) struct Doubt {
     line: Ref,
     item: Value,
     // The unsigned proposal clock cannot carry a pre-1970 stretch end.
@@ -251,7 +251,7 @@ impl Engine {
                     let subject = format!("{prefix}again/{key}");
                     let chunks = form::chunks(&draw.snapshot, draw.start, false);
                     let chunk = chunks.first().ok_or_else(|| error("missing redraw"))?;
-                    work.push(self.draw(owner, &talk, &draw, subject, (0, chunk))?);
+                    work.push(self.draw(ledger, owner, &talk, &draw, subject, (0, chunk))?);
                     if work.len() == width {
                         return Ok(work);
                     }
@@ -270,7 +270,7 @@ impl Engine {
                     snapshot: lines.clone(),
                     ..Default::default()
                 };
-                work.push(self.draw(owner, &talk, &draw, subject, (index, chunk))?);
+                work.push(self.draw(ledger, owner, &talk, &draw, subject, (index, chunk))?);
                 if work.len() == width {
                     return Ok(work);
                 }
@@ -284,6 +284,7 @@ impl Engine {
 
     fn draw(
         &self,
+        ledger: &Ledger,
         owner: &Owner,
         talk: &super::follow::Talk,
         draw: &Coverage,
@@ -309,7 +310,7 @@ impl Engine {
             basis.push((&lines[n].source).into());
             ids.push(lines[n].source.clone());
         }
-        let step = step(owner, format!("form/{VERSION}/{subject}"), basis);
+        let step = ledger.step(owner, format!("form/{VERSION}/{subject}"), basis);
         let coverage = Arc::new(Coverage {
             context,
             ids,
@@ -399,7 +400,7 @@ impl Engine {
                 sources.push(SourceRef::from(&doubt.line));
             }
             basis.extend(lines.iter().map(|l| SourceRef::from(&l.source)));
-            let step = step(owner, format!("check/2/{}", ids.join(",")), basis);
+            let step = ledger.step(owner, format!("check/2/{}", ids.join(",")), basis);
             let prefix = lines.partition_point(|l| context.contains(&l.source));
             let chunks = form::chunks(&lines, prefix, false);
             let chunk = chunks

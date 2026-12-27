@@ -25,11 +25,38 @@ use super::{
 };
 use psyche_outlets::{
     At, Json, Owner,
-    commit::{Claimed, Commit, Committed, Proposal, Refusal, Step, StepKey, Unsure},
+    commit::{Claimed, Commit, Committed, Proposal, Record, Refusal, Step, StepKey, Unsure},
     outlets::SourceRef,
     past::{By, Past, What},
 };
-use std::sync::Arc;
+use std::{collections::HashSet, sync::Arc};
+
+/// Reconsider decisions that depend on an earlier value, including through
+/// a reading or page. A withdrawn correction no longer has a live verdict.
+pub(super) fn invalidated(rows: &[Record], since: u64) -> HashSet<SourceRef> {
+    let changed: HashSet<_> = rows
+        .iter()
+        .rev()
+        .take_while(|row| row.seq > since)
+        .filter(|row| row.proposal.kind == kind::VERDICT && row.key.0.starts_with("correct/"))
+        .filter_map(|row| row.proposal.made_from.first().cloned())
+        .collect();
+    dependents(rows, changed)
+}
+
+pub(super) fn dependents(rows: &[Record], mut changed: HashSet<SourceRef>) -> HashSet<SourceRef> {
+    if !changed.is_empty() {
+        // Each dependent comes after all of its parents in the ledger.
+        for row in rows {
+            if row.proposal.kind == kind::CLAIM
+                && row.proposal.made_from.iter().any(|r| changed.contains(r))
+            {
+                changed.insert(record(row.seq));
+            }
+        }
+    }
+    changed
+}
 
 /// Direct access to the owner's ledger without a model.
 pub struct Edits(pub Arc<dyn Commit>);
@@ -232,6 +259,8 @@ impl Edits {
             owner: owner.clone(),
             key: decision,
             basis: verdict.rests_on(),
+            // This completes the accepted edit even across a crash. It
+            // depends on the two immutable endpoints, not a background read.
             seen: None,
         };
         let proposal = Proposal {

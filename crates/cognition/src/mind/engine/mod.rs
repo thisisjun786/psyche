@@ -19,25 +19,28 @@ pub use follow::Followed;
 pub use notes::PathCounts;
 
 use super::{
-    claim::Moment,
+    authority::Role,
+    claim::{Moment, Ref},
+    hypothesis::{self, Suggestion},
     ports::{Embed, Judge, View},
     thought::Thought,
 };
 use psyche_outlets::{
     At, BoxFuture, Cancel, Owner,
-    commit::{Commit, Proposal, Step, StepKey},
+    commit::{Commit, Proposal, Step, StepKey, WriteAuthority},
     outlets::SourceRef,
     past::Past,
     run::{Asked, Private, Runs, Todo, Worker, WorkerError},
 };
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::{Arc, Mutex, PoisonError},
 };
 
 pub const NAME: &str = "moirai";
 pub mod kind {
     pub const CLAIM: &str = "mind_claim";
+    pub const METHOD: &str = "mind_method";
     pub const DOUBT: &str = "mind_doubt";
     pub const LEFT_OUT: &str = "mind_left_out";
     pub const VERDICT: &str = "mind_verdict";
@@ -82,8 +85,8 @@ enum Work {
 #[derive(Default)]
 struct Requests {
     withdrawal: u64,
-    retired: Arc<std::collections::HashSet<SourceRef>>,
-    asks: HashMap<StepKey, Arc<Pending>>,
+    retired: Arc<HashSet<SourceRef>>,
+    asks: HashMap<(StepKey, Option<u64>), Arc<Pending>>,
 }
 
 impl Work {
@@ -173,13 +176,84 @@ impl Engine {
     }
 
     pub fn with_thought(mut self, thought: Arc<dyn Thought>) -> Self {
-        if self.thoughts.is_empty() {
-            self.ledgers = Arc::default();
-        }
         self.thoughts.retain(|old| old.name() != thought.name());
         self.thoughts.push(thought);
         self.thoughts.sort_by_key(|t| t.name() != "period");
         self
+    }
+
+    // Never hold a process lock across seat calls. A cancelled reader can
+    // reconstruct the cache from the same receipt stream.
+    async fn ledger(&self, owner: &Owner) -> Result<ledger::Ledger, WorkerError> {
+        let retired = self.retired(owner)?;
+        let mut ledger = self
+            .ledgers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(owner)
+            .filter(|ledger| Arc::ptr_eq(&ledger.retired, &retired))
+            .unwrap_or_default();
+        ledger.retired = retired;
+        ledger.refresh(self.seat.as_ref(), owner).await?;
+        Ok(ledger)
+    }
+
+    fn remember(&self, owner: &Owner, ledger: ledger::Ledger) {
+        self.ledgers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(owner.clone(), ledger);
+    }
+
+    /// Read advice separately from recall. A changed or disputed source
+    /// suspends its dependent methods until they are reconsidered.
+    pub async fn suggestions(
+        &self,
+        owner: &Owner,
+        now: At,
+    ) -> Result<Vec<Suggestion>, WorkerError> {
+        let ledger = self.ledger(owner).await?;
+        let mut suggestions = hypothesis::active(&ledger.rows, now);
+        let ids = hypothesis::evidence(&ledger.rows, &suggestions);
+        let through = ledger.through();
+        self.remember(owner, ledger);
+        self.follow(owner, &Cancel::default()).await?;
+        let view = self.recall_view(owner).await?;
+        let claims = view
+            .recallable_at(owner, &ids, None)
+            .await
+            .map_err(|e| error(&e.0))?;
+        hypothesis::supported(&mut suggestions, &ids, claims, owner.agent());
+        let refs: Vec<_> = suggestions.iter().map(|s| record(s.seq)).collect();
+        // A second follower can retire the evidence without a new receipt.
+        // Methods live outside the projection, so check their claim sources.
+        let evidence: Vec<_> = suggestions
+            .iter()
+            .flat_map(|s| &s.sources)
+            .map(|&id| Ref::from(&record(id)))
+            .collect();
+        if !self
+            .seat
+            .fallen(&refs)
+            .await
+            .map_err(|e| error(&e.0))?
+            .is_empty()
+            || !self
+                .seat
+                .done(NAME, owner, through, 1)
+                .await
+                .map_err(|e| error(&e.0))?
+                .is_empty()
+            || (!evidence.is_empty()
+                && self
+                    .view
+                    .has_retired(owner, &evidence)
+                    .await
+                    .map_err(|e| error(&e.0))?)
+        {
+            return Err(error("advice changed during selection"));
+        }
+        Ok(suggestions)
     }
 
     /// Select up to `width` independent steps. The host must claim each one
@@ -194,34 +268,41 @@ impl Engine {
         owner: &Owner,
         width: usize,
     ) -> Result<(Vec<Todo>, Followed), WorkerError> {
+        self.ready_excluding(owner, width, &HashSet::new()).await
+    }
+
+    /// A host may defer a failed comparison for the rest of this run.
+    /// Other comparisons and extractions remain runnable without treating
+    /// either disputed endpoint as a settled fact.
+    pub async fn ready_excluding(
+        &self,
+        owner: &Owner,
+        width: usize,
+        blocked: &HashSet<StepKey>,
+    ) -> Result<(Vec<Todo>, Followed), WorkerError> {
         if width == 0 {
             return Ok((Vec::new(), Followed::default()));
         }
-        let ended = self.past.ended(owner).await.map_err(|e| error(&e.0))?;
-        let followed = self
-            .follow_ended(owner, &Cancel::default(), &ended, None)
-            .await?;
-        // Take ownership across awaits. On cancellation or a partial read,
-        // the next selection can always reconstruct from the seat.
-        let retired = self.retired(owner)?;
-        let mut ledger = self
-            .ledgers
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(owner)
-            .unwrap_or_default();
-        ledger
-            .refresh(
-                self.seat.as_ref(),
-                owner,
-                !self.thoughts.is_empty(),
-                &retired,
-            )
-            .await?;
+        // Fence the snapshot before following the projection. A correction
+        // between the two reads must not authorize an out-of-date decision.
+        let (mut ledger, ended, followed) = loop {
+            let ledger = self.ledger(owner).await?;
+            let ended = self.past.ended(owner).await.map_err(|e| error(&e.0))?;
+            let followed = self
+                .follow_ended(owner, &Cancel::default(), &ended, None)
+                .await?;
+            // Editing a journal can retire records without advancing the seat.
+            // Rebuild only when this follow discovered a different revision.
+            if Arc::ptr_eq(&ledger.retired, &self.retired(owner)?) {
+                break (ledger, ended, followed);
+            }
+        };
         let mut pairs = link::Pairs::find(&ledger)?;
-        let mut deferred = std::collections::HashSet::new();
+        let mut deferred = HashSet::new();
         pairs.0.retain(|&(a, b)| {
-            if ledger.finished("compare", &format!("{a}/{b}")) {
+            if ledger.finished("compare", &format!("{a}/{b}"))
+                || blocked.contains(&StepKey(format!("compare/1/{a}/{b}")))
+            {
                 deferred.extend([a, b]);
                 return false;
             }
@@ -232,13 +313,16 @@ impl Engine {
         } else {
             vec![]
         };
+        work.retain(|item| !matches!(item, Work::Ask(p) if blocked.contains(&p.step.key)));
         if work.is_empty() {
-            work = self.recompare(owner, &ledger, width, &pairs)?;
+            // Comparisons can share endpoints. Settle one before selecting
+            // another comparison or an unrelated extraction.
+            work = self.recompare(owner, &ledger, 1, &pairs)?;
         }
         if work.is_empty() {
             work = self.check(owner, &ledger, width).await?;
         }
-        if work.len() < width {
+        if pairs.0.is_empty() && work.len() < width {
             work.extend(
                 self.form(owner, &mut ledger, ended, width - work.len())
                     .await?,
@@ -272,25 +356,25 @@ impl Engine {
         let mut pending = self.pending.lock().unwrap_or_else(PoisonError::into_inner);
         let cache = pending.entry(owner.clone()).or_default();
         // A concurrent follow can invalidate the snapshot during selection.
-        if !Arc::ptr_eq(&retired, &cache.retired) {
+        if !Arc::ptr_eq(&ledger.retired, &cache.retired) {
             return Err(error("journal revision during selection"));
         }
         if cache.withdrawal > ledger.withdrawal {
             return Err(error("withdrawal during selection"));
         }
         let requests = &mut cache.asks;
-        requests.retain(|key, _| !ledger.done.contains(key));
-        self.ledgers
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(owner.clone(), ledger);
+        requests.retain(|(key, _), _| !ledger.done.contains(key));
+        self.remember(owner, ledger);
         let mut todos = Vec::new();
         for item in available {
             todos.push(match item {
-                Work::Ready(step, proposals) => Todo::Ready(step, proposals),
+                Work::Ready(step, proposals) => {
+                    check_past(&step, &proposals)?;
+                    Todo::Ready(step, proposals)
+                }
                 Work::Ask(p) => {
                     let todo = Todo::Ask(p.step.clone(), p.runs.clone());
-                    requests.insert(p.step.key.clone(), Arc::new(p));
+                    requests.insert((p.step.key.clone(), p.step.seen), Arc::new(p));
                     todo
                 }
             });
@@ -304,7 +388,7 @@ impl Engine {
             .unwrap_or_else(PoisonError::into_inner)
             .get(&step.owner)?
             .asks
-            .get(&step.key)
+            .get(&(step.key.clone(), step.seen))
             .filter(|p| p.step == *step)
             .cloned()
     }
@@ -346,6 +430,7 @@ impl Worker for Engine {
             .collect::<Result<Vec<_>, _>>()?;
         let mut records = (pending.decode)(&original)?;
         records.extend(pending.turn_input.clone());
+        check_past(step, &records)?;
         Ok(records)
     }
 
@@ -364,14 +449,25 @@ impl Worker for Engine {
     }
 }
 
-fn step(owner: &Owner, key: String, mut basis: Vec<SourceRef>) -> Step {
-    basis.sort();
-    basis.dedup();
-    Step {
-        engine: NAME.into(),
-        owner: owner.clone(),
-        key: StepKey(key),
-        basis,
-        seen: None,
+pub(super) fn valid_metadata(step: &Step, p: &Proposal) -> bool {
+    let body = &p.body.0;
+    match p.kind.as_str() {
+        kind::DOUBT => serde_json::from_str::<extract::Doubt>(body).is_ok(),
+        kind::LEFT_OUT if step.key.0.starts_with("form/") => {
+            serde_json::from_str::<extract::Coverage>(body).is_ok()
+        }
+        kind::LEFT_OUT => {
+            serde_json::from_str::<serde_json::Value>(body).is_ok_and(|v| v.is_object())
+        }
+        kind::LINK => serde_json::from_str::<link::Link>(body).is_ok(),
+        kind::TURN_INPUT => serde_json::from_str::<think::Frozen>(body).is_ok(),
+        _ => false,
     }
+}
+
+fn check_past(step: &Step, rows: &[Proposal]) -> Result<(), WorkerError> {
+    if !Role::Past.permits_step(step) || !Role::Past.permits_batch(step, rows) {
+        return Err(error("unauthorized background proposal"));
+    }
+    Ok(())
 }

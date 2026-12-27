@@ -68,7 +68,7 @@ fn check_joint_correction(replace: bool) {
         serde_json::from_str::<Value>(&rows[1].body.0).unwrap(),
         json!({"earlier":1,"later":2,"reason":"changed","joint":{"coverage":3,"positions":[0,1]}})
     );
-    let step = super::super::super::step(
+    let step = ledger.step(
         &owner(),
         "think/1/period/question/2/0".into(),
         vec![record(1), record(2)],

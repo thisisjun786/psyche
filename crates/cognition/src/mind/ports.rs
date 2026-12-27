@@ -430,4 +430,29 @@ pub trait Judge: Send + Sync {
         texts: &'a [String],
         cancel: &'a Cancel,
     ) -> BoxFuture<'a, Result<Vec<f32>, PortError>>;
+
+    /// Bound reranking to the highest ranked candidates that fit this call.
+    fn candidate_limit(&self) -> usize {
+        usize::MAX
+    }
+
+    /// Legacy judges receive the same inputs. Scoped judges can verify the
+    /// authenticated query before any recalled text leaves the engine.
+    fn score_recall<'a>(
+        &'a self,
+        query: &'a super::recall::Query<'_>,
+        texts: &'a [String],
+    ) -> BoxFuture<'a, Result<Vec<super::recall::RecallScore>, PortError>> {
+        let scores = self.score(query.question, texts, &query.cancel);
+        Box::pin(async move {
+            Ok(scores
+                .await?
+                .into_iter()
+                .map(|score| super::recall::RecallScore {
+                    score: Some(score),
+                    advice: None,
+                })
+                .collect())
+        })
+    }
 }

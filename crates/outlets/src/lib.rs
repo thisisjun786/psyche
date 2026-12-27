@@ -10,6 +10,7 @@ pub mod contract;
 pub mod embed;
 #[cfg(any(feature = "host", test))]
 pub mod host;
+pub mod judgment;
 pub mod model;
 #[path = "engine.rs"]
 pub mod outlets;

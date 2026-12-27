@@ -12,6 +12,7 @@ extern crate std;
 mod contracts;
 pub mod events;
 mod journal;
+pub mod judgment;
 pub use journal::*;
 mod history;
 pub use contracts::*;

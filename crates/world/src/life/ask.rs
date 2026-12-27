@@ -83,106 +83,102 @@ pub(super) fn points_in_time(text: &str) -> bool {
         || words.any(|w| ENGLISH.iter().any(|e| w.eq_ignore_ascii_case(e)))
 }
 
-/// Whether two texts say the same but for the words that name a day.
-pub(super) fn only_the_day_differs(a: &str, b: &str) -> bool {
-    const KOREAN: [&str; 22] = [
-        "그저께",
-        "엊그제",
-        "어저께",
-        "어젯밤",
-        "엊저녁",
-        "지난밤",
-        "사흘 전",
-        "나흘 전",
-        "며칠 전",
-        "오늘",
-        "어제",
-        "그제",
-        "내일",
-        "모레",
-        "지금",
-        "방금",
-        "아까",
-        "이따",
-        "간밤",
-        "첫날",
-        "전날",
-        "그날",
+/// Whether `new` is `old` read `days` later: a word for a day is still there or moved by that
+/// many days, and every other character is the same.
+pub(super) fn only_the_day_moved(old: &str, new: &str, days: i128) -> bool {
+    const DAYS: [(&str, i128); 13] = [
+        ("그저께", -2),
+        ("그제", -2),
+        ("어저께", -1),
+        ("어제", -1),
+        ("오늘", 0),
+        ("내일", 1),
+        ("모레", 2),
+        ("yesterday", -1),
+        ("today", 0),
+        ("tomorrow", 1),
+        ("Yesterday", -1),
+        ("Today", 0),
+        ("Tomorrow", 1),
     ];
-    // The particle after a day changes with the word before it.
-    const PARTICLES: [&str; 8] = ["은", "는", "이", "가", "을", "를", "과", "와"];
-    const ENGLISH: [&str; 12] = [
-        "today",
-        "tonight",
-        "yesterday",
-        "tomorrow",
-        "now",
-        "then",
-        "Today",
-        "Tonight",
-        "Yesterday",
-        "Tomorrow",
-        "Now",
-        "Then",
-    ];
-    // How much of a text that begins with a word is one that names a day, and whether more of
-    // the word follows.
-    fn day(text: &str) -> Option<(usize, bool)> {
-        if OTHERS.iter().any(|w| text.starts_with(w)) {
-            return None;
-        }
-        let word = |t: &str| t.find(|c: char| !c.is_alphanumeric()).unwrap_or(t.len());
-        if let Some(w) = KOREAN.iter().find(|w| text.starts_with(**w)) {
-            let after = &text[w.len()..];
-            let after = &after[..word(after)];
-            return Some(if PARTICLES.contains(&after) {
-                (w.len() + after.len(), false)
-            } else {
-                (w.len(), !after.is_empty())
-            });
-        }
-        let end = word(text);
-        ENGLISH.contains(&&text[..end]).then_some((end, false))
+    // A particle that changes with the word before it.
+    const PARTICLES: [[&str; 2]; 4] = [["은", "는"], ["이", "가"], ["을", "를"], ["과", "와"]];
+    let day = |text: &str| {
+        let (word, n) = *DAYS.iter().find(|(w, _)| text.starts_with(w))?;
+        let longer = OTHERS.iter().any(|w| text.starts_with(w));
+        let on = text[word.len()..].starts_with(|c: char| c.is_ascii_alphanumeric());
+        (!longer && !on).then_some((word, n))
+    };
+    fn split(text: &str) -> (&str, &str) {
+        text.split_at(
+            text.find(|c: char| !c.is_alphanumeric())
+                .unwrap_or(text.len()),
+        )
     }
-    // A capital within a sentence belongs to a name or a label. So may anything from the first
-    // quote or bracket on, and where that ends is anyone's guess. It has to stay as it is.
-    fn rest(text: &str) -> String {
-        let (mut plain, mut left) = (String::new(), text);
-        let mut in_word = false;
-        while let Some(c) = left.chars().next() {
-            let next = left[c.len_utf8()..].chars().next();
-            let apostrophe = matches!(c, '\'' | '’')
-                && in_word
-                && next.is_some_and(|n| n.is_ascii_alphanumeric());
-            if !(apostrophe || c.is_alphanumeric() || c.is_whitespace() || ",.!?;:-~…·".contains(c))
+    let (mut a, mut b) = (old, new);
+    let (mut last, mut sentence) = (None::<char>, true);
+    while let Some(c) = a.chars().next() {
+        let ascii = |c: Option<char>| c.is_some_and(|c| c.is_ascii_alphanumeric());
+        let apostrophe = matches!(c, '\'' | '’') && ascii(last) && ascii(a.chars().nth(1));
+        // From the first quote or bracket on it may be a label, and where that ends is anyone's
+        // guess. A capital within a sentence belongs to one too.
+        if !(apostrophe || c.is_alphanumeric() || c.is_whitespace() || ",.!?;:-~…·".contains(c))
+        {
+            break;
+        }
+        let free = !last.is_some_and(|l| l.is_alphanumeric() || matches!(l, '\'' | '’'))
+            && (sentence || !c.is_ascii_uppercase());
+        if let Some((was, n)) = day(a).filter(|_| free)
+            && let Some((is, m)) = day(b)
+            && was != is
+        {
+            if m != n - days
+                || was.is_ascii() != is.is_ascii()
+                || c.is_uppercase() != b.starts_with(char::is_uppercase)
             {
-                plain.push_str(left);
-                break;
+                return false;
             }
-            let sentence = matches!(
-                plain.trim_end().chars().last(),
-                None | Some('.' | '!' | '?')
-            );
-            let free = !in_word && (sentence || !c.is_ascii_uppercase());
-            let taken = if let Some((end, more)) = day(left).filter(|_| free) {
-                plain.truncate(plain.trim_end().len());
-                plain.extend(more.then_some('\0'));
-                in_word = true;
-                end
-            } else {
-                plain.push(c);
-                in_word = apostrophe || c.is_alphanumeric();
-                c.len_utf8()
-            };
-            left = &left[taken..];
+            let ((x, after), (y, rest)) = (split(&a[was.len()..]), split(&b[is.len()..]));
+            if x != y && !PARTICLES.iter().any(|p| p.contains(&x) && p.contains(&y)) {
+                return false;
+            }
+            (a, b) = (after, rest);
+            (last, sentence) = (is.chars().last(), false);
+            continue;
         }
-        plain.split_whitespace().collect::<Vec<_>>().join(" ")
+        if !b.starts_with(c) {
+            return false;
+        }
+        (a, b) = (&a[c.len_utf8()..], &b[c.len_utf8()..]);
+        sentence = matches!(c, '.' | '!' | '?') || (sentence && c.is_whitespace());
+        last = Some(c);
     }
-    rest(a) == rest(b)
+    a == b
 }
 
 /// Without the note `dated` adds, for words a model copied from what it was shown.
 pub(super) fn undated(text: &str) -> String {
+    renoted(text, |_, _| String::new())
+}
+
+/// The text as the one it is about tells it at `now`. A note of this very day says nothing new,
+/// and that a thing was written down is no part of their life.
+pub(super) fn as_told(setting: &Setting, text: &str, now: Ms) -> String {
+    let today = setting.stamp(now);
+    renoted(text, |before, note| {
+        let day = note.rsplit_once(' ').map_or(note, |(day, _)| day);
+        if !today.starts_with(day) {
+            format!(" (As of {day}.)")
+        } else if before.ends_with(char::is_alphanumeric) {
+            ".".into()
+        } else {
+            String::new()
+        }
+    })
+}
+
+/// Puts what `show` makes of the words before it and its stamp in place of every such note.
+fn renoted(text: &str, show: impl Fn(&str, &str) -> String) -> String {
     const WEEK: [&str; 7] = [
         "Monday",
         "Tuesday",
@@ -210,13 +206,19 @@ pub(super) fn undated(text: &str) -> String {
     let mut plain = parts.next().unwrap_or_default().to_owned();
     for part in parts {
         match part.split_once(')').filter(|(note, _)| stamp(note)) {
-            Some((_, rest)) => {
+            Some((note, rest)) => {
+                let apart = plain.ends_with(char::is_whitespace);
                 plain.truncate(plain.trim_end().len());
-                plain.push_str(if plain.is_empty() {
-                    rest.trim_start()
+                let shown = show(&plain, note);
+                plain.push_str(&shown);
+                if plain.is_empty() {
+                    plain.push_str(rest.trim_start());
                 } else {
-                    rest
-                });
+                    // The words on both sides stay two.
+                    let next = rest.chars().next().is_some_and(char::is_alphanumeric);
+                    plain.extend((apart && next).then_some(' '));
+                    plain.push_str(rest);
+                }
             }
             None => plain.extend([mark, part]),
         }

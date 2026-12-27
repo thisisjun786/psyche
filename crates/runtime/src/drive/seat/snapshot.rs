@@ -62,8 +62,21 @@ impl Snapshot {
             .write(true)
             .open(self.0.with_added_extension("lock"))
             .map_err(unsure)?;
-        file.lock().map_err(unsure)?;
-        Ok(file)
+        // A stopped peer can keep this inode locked indefinitely. Match the
+        // PostgreSQL seat's lock budget and never read around a busy writer.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        loop {
+            match file.try_lock() {
+                Ok(()) => return Ok(file),
+                Err(fs::TryLockError::Error(error)) => return Err(unsure(error)),
+                Err(fs::TryLockError::WouldBlock) if std::time::Instant::now() >= deadline => {
+                    return Err(Unsure(super::FileSeat::LOCK_TIMEOUT.into()));
+                }
+                Err(fs::TryLockError::WouldBlock) => {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+            }
+        }
     }
 
     fn load(&self) -> Result<State, Unsure> {

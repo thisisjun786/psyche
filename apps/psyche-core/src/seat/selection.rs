@@ -122,7 +122,21 @@ pub(crate) async fn select(
                 "this folder uses PostgreSQL engine storage; set PSYCHE_SEAT_POSTGRES",
             ));
         }
-        let file = FileSeat::open(path).map_err(unavailable)?;
+        let mut opening = tokio::task::spawn_blocking(move || FileSeat::open(path));
+        let result = tokio::select! {
+            result = &mut opening => result,
+            () = tokio::time::sleep(Duration::from_millis(250)) => {
+                eprintln!("psyche: waiting for engine storage (a write or withdrawal may be running)");
+                opening.await
+            }
+        };
+        let file = result.map_err(unavailable)?.map_err(|error| {
+            if error.0 == FileSeat::LOCK_TIMEOUT {
+                Failure::new(Exit::Session, FileSeat::LOCK_TIMEOUT)
+            } else {
+                unavailable(error)
+            }
+        })?;
         // Keep the shared lock until the last consumer drops the file seat.
         return Ok(Arc::new(file.with_kind_policy(
             move |engine, owner, kind| {

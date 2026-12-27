@@ -282,6 +282,9 @@ fn increment(n: u64) -> Result<u64, Unsure> {
 }
 
 impl FileSeat {
+    /// Fixed diagnostic for the host. Do not forward arbitrary file errors.
+    pub const LOCK_TIMEOUT: &'static str = "timed out waiting for an engine write or withdrawal";
+
     /// Check for persisted state without creating or upgrading the snapshot.
     /// Only the reserved lock file may be created. The lock is released on return.
     pub fn has_state(path: impl AsRef<Path>) -> Result<bool, Unsure> {

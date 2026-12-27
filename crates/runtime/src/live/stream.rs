@@ -31,6 +31,9 @@ pub(super) struct Report {
     pub text: String,
     /// Masked text already delivered, or None if no text delta arrived.
     pub shown: Option<String>,
+    /// A provider failure can make an optional summary unavailable. A local
+    /// privacy failure must stop the run before another request is sent.
+    pub provider_error: bool,
     pub error: Option<ModelError>,
 }
 
@@ -52,6 +55,7 @@ impl Attempt {
             },
             text: String::new(),
             shown: None,
+            provider_error: false,
             error: None,
         };
         if cancel.is_cancelled() || self.stop.is_cancelled() {
@@ -167,7 +171,10 @@ impl Attempt {
             .iter()
             .any(|b| matches!(b, Block::Call { .. }));
         report.error = match result {
-            Err(error) => Some(privacy.error(error)),
+            Err(error) => {
+                report.provider_error = true;
+                Some(privacy.error(error))
+            }
             Ok(_) if cancel.is_cancelled() => Some(ModelError::Cancelled),
             Ok(Stop::CutOff) => {
                 report.answer.end = Some(Stop::CutOff);

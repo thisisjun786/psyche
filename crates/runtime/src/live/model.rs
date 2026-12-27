@@ -196,12 +196,12 @@ impl Driver {
             self.receipt(&mut report).await?;
             return Err(error);
         }
-        // A transport failure leaves the request pending for repair. Provider
-        // refusals and length errors remain ordinary, explicit run outcomes.
-        // A separately configured summary route reports its own unavailability.
-        // It never replaces the foreground model.
-        let optional_summary = self.summary.is_some() && self.app.parts.summary_model.is_some();
-        if (matches!(report.error, Some(ModelError::Fatal(_))) && !optional_summary)
+        // Only a provider outage on a separate summary route can be deferred.
+        // Failed local protection must never trigger a foreground retry.
+        let summary_outage = report.provider_error
+            && self.summary.is_some()
+            && self.app.parts.summary_model.is_some();
+        if (matches!(report.error, Some(ModelError::Fatal(_))) && !summary_outage)
             || (matches!(report.error, Some(ModelError::Later { .. }))
                 && report.answer.end.is_none()
                 && !matches!(self.summary, Some(compact::Summary::Automatic(_)))

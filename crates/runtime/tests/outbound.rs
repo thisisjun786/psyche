@@ -21,6 +21,7 @@ type Script = Vec<Result<Piece, ModelError>>;
 
 #[derive(Default)]
 struct Capture {
+    summary_model: Option<String>,
     requests: Mutex<Vec<Request>>,
     sends: Mutex<Vec<Wire>>,
     replies: Mutex<VecDeque<Script>>,
@@ -354,6 +355,9 @@ async fn open_live(
         FileStore::open(&file).map_err(|e| StoreError::Unsure(e.to_string()))
     });
     parts.hidden = hidden;
+    if let Some(name) = &model.summary_model {
+        parts.summary_model = Some((name.clone(), model.clone()));
+    }
     let key = SessionKey {
         owner: run.owner,
         name: "chat".into(),
@@ -613,6 +617,35 @@ async fn configured_literals_split_between_finished_blocks_leave_no_fragments_on
         assert!(!text.contains("violet") && !text.contains("meadow"));
         assert!(text.contains("left «redacted-secret» right"));
     }
+}
+
+#[tokio::test]
+async fn a_blocked_summary_route_stops_before_a_foreground_retry() {
+    let model = Arc::new(Capture {
+        summary_model: Some("violet meadow".into()),
+        ..Default::default()
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("chat");
+    open_live(&model, private(), 1, &path, How::Create, vec![]).await;
+    model
+        .replies
+        .lock()
+        .unwrap()
+        .push_back(vec![Err(ModelError::TooLong)]);
+    let events = open_live(
+        &model,
+        private(),
+        1,
+        &path,
+        How::Resume,
+        vec!["violet meadow".into()],
+    )
+    .await;
+    // Just the initial answer and the length refusal reached the provider.
+    model.check(2);
+    assert!(events.contains(psyche_runtime::Module::Gateway.cause()));
+    assert!(!events.contains("violet meadow"));
 }
 
 #[tokio::test]

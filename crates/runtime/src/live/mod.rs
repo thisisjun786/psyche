@@ -155,6 +155,7 @@ impl std::error::Error for Error {}
 type Sessions = dyn Fn(&SessionKey) -> Result<Journal, StoreError> + Send + Sync;
 pub struct Parts {
     pub unfinished: Option<Arc<crate::advice::Outstanding>>,
+    pub turn_observer: Option<Arc<dyn crate::advice::TurnObserver>>,
     pub advisor: Option<Arc<dyn crate::advice::Advisor>>,
     pub model: Arc<dyn Model>,
     /// A core-selected, separately metered route for both kinds of summary.
@@ -195,6 +196,7 @@ impl Parts {
             summary_model: None,
             private_model: None,
             unfinished: None,
+            turn_observer: None,
             advisor: None,
             context_window: None,
             gate,
@@ -260,9 +262,23 @@ impl Icarus {
         how: How,
         first: Option<(String, Delivery)>,
     ) -> Result<Live, Error> {
+        self.open_with_health(key, opening, how, first, |_| {})
+            .await
+    }
+
+    /// Bind required provider failures to this run before any plug can start.
+    pub async fn open_with_health(
+        &self,
+        key: SessionKey,
+        opening: Opening,
+        how: How,
+        first: Option<(String, Delivery)>,
+        bind: impl FnOnce(RunHealth),
+    ) -> Result<Live, Error> {
         let (tx, rx) = mpsc::unbounded_channel();
         let feed = Feed::new();
         let health = self.health.fresh();
+        bind(health.clone());
         let app = Self {
             health: health.clone(),
             ..self.clone()

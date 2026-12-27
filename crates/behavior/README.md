@@ -57,7 +57,17 @@ Send only after `Placement::Recorded` and the usual source checks in `history::p
 
 For a direct turn, give `advice::Turn::decide` the current visible evidence, the core's verified skills and registered delegates, and its quiet preference. A single judgment batch checks response type, willingness and evidence. Abstention produces silence. Cancellation, a stale scope or an outage stops the decision. A proposal carries no execution authority.
 
+To choose from several notes, skills or delegates, pass `advice::Materials` to `advice::Turn::advise`. It sends at most three batches, each depending on answers from the one before:
+
+1. Check whether a response is welcome. Score each passage for relevance, ask separately whether it supports the turn, and score skill and delegate summaries.
+2. Read the top three skills and delegates in detail against the selected passages. Check that the evidence is sufficient, and ask separately whether none of the skills is needed.
+3. Choose one of the five actions, naming only targets that passed inspection.
+
+Without a clear need, no skill is proposed even if the final choice favors one. That choice becomes `Silence` with `Reason::Unavailable`. Late, missing or uncertain answers drop the candidate or end in silence. `Advice::evidence` ranks the selected passage IDs. Keep the host's ranking for IDs in `Advice::unjudged`. Each list is limited to the first `CANDIDATE_LIMIT` entries. The outlet may split a batch, so set one deadline in the scope for the whole call. Record the product's own baseline beside the advice, and use it for comparison before automating anything.
+
 For each case, including after resume, rebuild `adaptation::Core` from current decisions and direct source revisions. Resolve each original case only if the full target audience can still use that revision. Only methods can cross recipients, with separate approvals for both audiences. A conflict or withdrawal suspends the rule. Set the repetition threshold in the host.
+
+After a correction repeats, the host can call `Core::generalize`. It asks whether it holds for other cases and compares it with every other current correction visible to that audience. `Verdict::Supported` lets the host submit the rule for review. A recorded or judged conflict always gives `Verdict::Conflict`, and doubt gives `Verdict::Hold`. The verdict never changes `Core::evaluate`. On a judged conflict, ask the person and record `Status::Conflict` in the core to suspend the rule.
 
 Call `Phrasing::render` only after deciding the work. Pass the worker only the result of `worker_input` for that worker's grant. Keep the owner's voice, private material and mood outside the worker request.
 

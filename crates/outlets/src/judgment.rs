@@ -26,6 +26,10 @@ pub trait JudgmentProvider: Send + Sync {
     ) -> BoxFuture<'a, JudgmentResponse>;
 }
 
+/// Whether every original behind a request may still be used. False on
+/// withdrawal or uncertainty.
+pub type SourceCheck<'a> = dyn Fn() -> BoxFuture<'a, bool> + Send + Sync + 'a;
+
 /// Returns one advisory outcome per input, in input order. A batch error
 /// invalidates the entire result, including any earlier chunks.
 pub trait JudgmentOutlet: Send + Sync {
@@ -39,4 +43,24 @@ pub trait JudgmentOutlet: Send + Sync {
         request: JudgmentBatchRequest,
         cancel: &'a Cancel,
     ) -> BoxFuture<'a, Result<Vec<JudgmentOutcome>, JudgmentError>>;
+
+    /// Like `judge`, with originals that can be withdrawn at any time. An
+    /// outlet that splits a request must also check between its sends.
+    fn judge_while<'a>(
+        &'a self,
+        request: JudgmentBatchRequest,
+        standing: &'a SourceCheck<'a>,
+        cancel: &'a Cancel,
+    ) -> BoxFuture<'a, Result<Vec<JudgmentOutcome>, JudgmentError>> {
+        Box::pin(async move {
+            if !standing().await {
+                return Err(JudgmentError::StaleRevision);
+            }
+            let outcomes = self.judge(request, cancel).await?;
+            if !standing().await {
+                return Err(JudgmentError::StaleRevision);
+            }
+            Ok(outcomes)
+        })
+    }
 }

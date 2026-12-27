@@ -3,6 +3,7 @@
 //! authentication and supplies a question vector from the view's index space.
 //! No prompt, generation, or write occurs here.
 mod changes;
+mod cited;
 mod conformance;
 mod evidence;
 mod hints;
@@ -18,6 +19,7 @@ mod typed;
 mod usage;
 mod window;
 
+pub use cited::{Passage, Support};
 pub use typed::{ClaimAdvice, RecallAdvice, RecallScore, TypedJudge};
 pub use usage::{RankAudit, RankReason, Selection, Usage};
 
@@ -177,26 +179,22 @@ pub async fn recall(view: &dyn View, query: &Query<'_>) -> Result<Recall, Unsure
         if let Some(judge) = query.judge
             && !ranking.hits.is_empty()
         {
-            query.check(&evidence.sources()).await?;
-            let texts = ranking
+            let sources = evidence.sources();
+            query.check(&sources).await?;
+            let passages = ranking
                 .hits
                 .iter()
                 .take(judge.candidate_limit())
-                .map(|r| match &r.item {
-                    Item::Said(id) => {
-                        let line = &evidence.lines[id];
-                        format!("{}: {}", line.speaker, line.text)
-                    }
-                    Item::Claim(id) => evidence.claims[id].claim.text.clone(),
-                })
+                .map(|r| evidence.passage(&r.item))
                 .collect::<Vec<_>>();
-            let scores = until(deadline - budget / 10, judge.score_recall(query, &texts)).await;
+            let scoring = judge.score_recall(query, &passages, &sources);
+            let scores = until(deadline - budget / 10, scoring).await;
             ranking.judge = Some(match scores {
                 None => Status::Late,
                 Some(Err(error)) => Status::Failed(error.0),
                 Some(Ok(scores))
                     if !scores.is_empty()
-                        && scores.len() == texts.len()
+                        && scores.len() == passages.len()
                         && scores.iter().all(|s| s.score.is_none_or(f32::is_finite)) =>
                 {
                     let complete = scores.iter().all(|s| s.score.is_some());
@@ -207,8 +205,8 @@ pub async fn recall(view: &dyn View, query: &Query<'_>) -> Result<Recall, Unsure
                         hit.advice = score.advice;
                     }
                     if complete {
-                        ranking.hits.truncate(direct.max(texts.len()));
-                        let scored = &mut ranking.hits[..texts.len()];
+                        ranking.hits.truncate(direct.max(passages.len()));
+                        let scored = &mut ranking.hits[..passages.len()];
                         scored.sort_by(|a, b| {
                             b.judged
                                 .partial_cmp(&a.judged)
@@ -216,7 +214,7 @@ pub async fn recall(view: &dyn View, query: &Query<'_>) -> Result<Recall, Unsure
                         });
                         let relevance = evidence.rank_support(scored);
                         evidence.break_ties(scored, query, relevance);
-                        let rest = &mut ranking.hits[texts.len()..];
+                        let rest = &mut ranking.hits[passages.len()..];
                         evidence.break_ties(rest, query, |hit| hit.score);
                         Status::Complete
                     } else {

@@ -104,8 +104,18 @@ impl Work {
     }
 }
 
+type LiveJudge = dyn Fn(
+        &psyche_outlets::outlets::HeardIn,
+        &psyche_outlets::outlets::Cx,
+        super::ports::Mark,
+        super::ports::Scope,
+    ) -> Option<super::recall::TypedJudge>
+    + Send
+    + Sync;
+
 #[derive(Clone)]
 pub struct Engine {
+    live_judge: Option<Arc<LiveJudge>>,
     seat: Arc<dyn Commit>,
     past: Arc<dyn Past>,
     past_epoch: Moment,
@@ -139,6 +149,7 @@ impl Engine {
             person_label: None,
             embed: None,
             judge: None,
+            live_judge: None,
             sync: Arc::default(),
             sessions: Arc::default(),
             short_facts: None,
@@ -180,6 +191,24 @@ impl Engine {
 
     pub fn with_embed(mut self, embed: Arc<dyn Embed>) -> Self {
         self.embed = Some(embed);
+        self
+    }
+
+    /// Bind each live question after following the journal, using that
+    /// attempt's exact reference time, visibility, deadline and view mark.
+    pub fn with_live_judge(
+        mut self,
+        bind: impl Fn(
+            &psyche_outlets::outlets::HeardIn,
+            &psyche_outlets::outlets::Cx,
+            super::ports::Mark,
+            super::ports::Scope,
+        ) -> Option<super::recall::TypedJudge>
+        + Send
+        + Sync
+        + 'static,
+    ) -> Self {
+        self.live_judge = Some(Arc::new(bind));
         self
     }
 

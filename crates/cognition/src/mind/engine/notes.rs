@@ -308,7 +308,15 @@ impl Engine {
                         query.chars = chars;
                         query.cancel = cx.cancel.clone();
                         query.seat = Some(&seat);
-                        query.judge = self.judge.as_deref();
+                        let typed = self
+                            .live_judge
+                            .as_ref()
+                            .and_then(|bind| bind(i, cx, mark, query.scope));
+                        query.judge = match &typed {
+                            Some(judge) => Some(judge),
+                            None if self.live_judge.is_some() => None,
+                            None => self.judge.as_deref(),
+                        };
                         let invalid = self.corrected_claims(owner, replaced).await?;
                         let view = self
                             .combined(pairs.clone(), invalid)

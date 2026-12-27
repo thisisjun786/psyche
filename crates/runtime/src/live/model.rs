@@ -14,6 +14,60 @@ impl Driver {
             || self.app.health.required().contains(&Module::Cradle)
     }
 
+    async fn place(&mut self, id: MessageId) -> Result<(), Error> {
+        let start = self.session.items()?.len();
+        self.outlets().place(id).await?;
+        self.check_health()?;
+        let Some(observer) = self
+            .app
+            .parts
+            .turn_observer
+            .clone()
+            .filter(|_| !self.app.child)
+        else {
+            return Ok(());
+        };
+        self.sync_withdrawals(None).await?;
+        let items = self.session.items()?;
+        let gone = crate::host::history::known(items);
+        let Some((words, source)) = items.iter().find_map(|i| match &i.event {
+            Entry::Words(m) if m.id == id => Some((&m.text, self.session.line_source(i, 0))),
+            _ => None,
+        }) else {
+            return Ok(());
+        };
+        if gone.contains(&source) {
+            return Ok(());
+        }
+        let notes: Vec<_> = items[start..]
+            .iter()
+            .filter_map(|i| match &i.event {
+                Entry::Note(name, note)
+                    if name == "moirai.heard" && note.from.iter().all(|s| !gone.contains(s)) =>
+                {
+                    Some(note)
+                }
+                _ => None,
+            })
+            .collect();
+        let turn = crate::advice::TurnEvidence {
+            context: self.advice_context()?,
+            words,
+            sources: std::iter::once(source)
+                .chain(notes.iter().flat_map(|note| note.from.iter().cloned()))
+                .collect(),
+            notes,
+            health: &self.app.health,
+        };
+        tokio::select! {
+            biased;
+            _ = self.stop.token.cancelled() => (),
+            _ = self.app.health.stopped() => (),
+            _ = tokio::time::timeout(std::time::Duration::from_millis(1500), observer.observe(turn, &self.stop.token)) => (),
+        }
+        self.check_health()
+    }
+
     pub(super) async fn prepare(&mut self, attempt: u64) -> Result<(), Error> {
         if !self.app.task_sources.is_empty() {
             self.sync_withdrawals(None).await?;
@@ -23,7 +77,7 @@ impl Driver {
             let items = self.session.items()?;
             let placed = |id| items.iter().any(|i| i.event == Entry::Placed(id));
             if !placed(id) {
-                self.outlets().place(id).await?;
+                self.place(id).await?;
             } else {
                 // A cancelled request still reserves its original prompt.
                 // Include the interrupt in the replacement before Ready.
@@ -36,7 +90,7 @@ impl Driver {
                     })
                     .collect();
                 for next in pending {
-                    self.outlets().place(next).await?;
+                    self.place(next).await?;
                 }
             }
         }

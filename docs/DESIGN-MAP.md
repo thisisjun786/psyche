@@ -3,13 +3,13 @@
 
 - **Repository:** `thisisjun786/psyche`
 - **Policy:** ADR `constitutional-only` · Long spec docs `forbidden` · Verified proof `required`
-- **Totals:** 20 items — 겉핥기·보완 필요 1 · 진행 중 10 · 설계 전 9 · 깊이 검증됨 0
+- **Totals:** 21 items — 겉핥기·보완 필요 1 · 진행 중 11 · 설계 전 9 · 깊이 검증됨 0
 
 ## Status by Tier
 
 | Tier | Shallow | In Progress | Planned | Verified | Total |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| P0 | 1 | 5 | 1 | 0 | 7 |
+| P0 | 1 | 6 | 1 | 0 | 8 |
 | P1 | 0 | 5 | 7 | 0 | 12 |
 | P2 | 0 | 0 | 1 | 0 | 1 |
 
@@ -115,9 +115,11 @@ PostgreSQL·임베딩·대용량 파일을 한 시점으로 보관·복원하고
 | `pillar/cost-model-tier` | P1 | `planned` | 횡단 원칙 · 배경 LLM 비용 상한과 모델 티어 | Honcho Dreamer·Hindsight 성찰·월드처럼 LLM이 배경에서 계속 도는 구조에서도 토큰 폭주 없이 싼 모델 티어와 예산 상한 안에서 굴러간다. |
 | `pillar/licence-boundary` | P1 | `in_progress` | 횡단 원칙 · MIT 슬롯 vs SUL 코어 라이선스 경계 | 엔진과 코어 슬롯은 MIT로 열어두고 예시 코어(Psyche Core)만 SUL 1.0으로 지키며, 제3자 데이터 예외와 고지가 코드와 항상 일치한다. |
 | `pillar/naming-positioning` | P1 | `planned` | 횡단 원칙 · 네이밍 · 상표 충돌 · 용어 통일 | 공개 전 이름·상표 충돌과 미확정 엔진명(7번째 게이트웨이)을 정리하고, 코드·문서·CLI 어디서나 Core Slot·Outlet·Plug 용어를 하나로 쓴다. |
+| `pillar/ci-cd-delivery-gate` | P0 | `in_progress` | 횡단 원칙 · CI/CD 빠른 레인과 전달 게이트 | 문서 PR은 몇 초 만에 통과시키고 코드 PR은 병렬 Rust·캐시·의존성 검사와 비가역 변경 알림을 거쳐 main은 매번 전체 검증한다. |
 
 ## Decisions & Open Gates
 
+- **[정한 것] 2026-12-27 — CI 경로별 빠른 레인 · 병렬 Rust · 비가역 변경 요약 알림 정책:** PR은 psyche_lanes.py로 영향 레인만 병렬 실행(nextest·rust-cache)하고 비가역 경계 변경은 Step Summary 경고로 알린다. main 푸시·dispatch·빈 diff는 전체 실행한다.
 - **[정한 것] 2026-12-27 — 모이라이 Honcho 피어카드·2단계 Dreamer 추론 깊이 필수화:** 관찰자×대상 피어카드와 2단계 LLM Dreamer(연역→귀납) 없이 키워드·벡터 회상만 붙이는 구현은 shallow로 판정하고 완료를 금지한다.
 - **[정한 것] 2026-12-27 — 헌법 ADR 전용 및 .design-map 단일 진실원 정책 채택:** docs/decisions/에는 되돌리기 어려운 헌법 경계 ADR 8건만 유지하고, 기능 스펙·겉핥기 방지 기준은 .design-map/map.json으로 일원화한다.
 - **[바뀐 결정] 2026-12-26 — 취향·감정·친밀감 소유권을 크래들에서 모이라이로 이전:** 크래들은 일어난 사건 원본만 남기고, 그로 인한 취향·감정·우정·친밀감 변화는 모이라이가 맡는다. 월드를 꺼도 관계는 유지된다. _(was: 취향 형성, 다툼 뒤 감정 변화, 사용자와의 친밀감 변화를 크래들(월드)의 책임 범위에 두었다.)_

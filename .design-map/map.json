@@ -1242,6 +1242,57 @@
         "README와 docs/development/modules.md가 현재 21개 크레이트와 용어를 100% 일치시킨다 (check)"
       ],
       "issues": []
+    },
+    {
+      "id": "pillar/ci-cd-delivery-gate",
+      "kind": "pillar",
+      "tier": "P0",
+      "engine": "pillars",
+      "title": "횡단 원칙 · CI/CD 빠른 레인과 전달 게이트",
+      "refs": [],
+      "adrs": [
+        "0013",
+        "0037"
+      ],
+      "status": "in_progress",
+      "scene": "문서 PR은 몇 초 만에 통과시키고 코드 PR은 병렬 Rust·캐시·의존성 검사와 비가역 변경 알림을 거쳐 main은 매번 전체 검증한다.",
+      "must_keep": [
+        "문서·디자인맵·CI 스크립트 PR은 Rust·Postgres·Toolbox 레인을 건너뛰고 필수 체크 4종을 초 단위로 통과시킨다",
+        "main 푸시와 workflow_dispatch는 경로 필터를 끄고 전체 레인을 실행하며 PR diff 누락 시 fail-open으로 전부 돌린다",
+        "Rust 워크스페이스와 테스트 키트를 cargo-nextest로 병렬 실행하고 cargo deny·design-map 검사를 CI에 고정한다",
+        "마이그레이션·계약·권한·아웃렛·헌법 ADR 변경 시 비차단 Step Summary 경고로 리뷰어 주의를 끈다"
+      ],
+      "not_enough": [
+        "문서 한 줄 고칠 때마다 10분 이상 전체 Rust·PostgreSQL 스위트를 돌리거나 필수 체크 이름을 바꿔 브랜치 보호를 깨는 구성",
+        "경로 분류 실패 시 검사를 조용히 건너뛰거나 main 푸시에서도 일부 레인을 생략하는 구성"
+      ],
+      "current_gap": "PR 빠른 레인·병렬 Rust·nextest·cargo deny·design-map 게이트를 도입 중이며 main 자동 롤백 리허설과 Dependabot 연동은 남아 있다.",
+      "evidence": [],
+      "decision_lines": [
+        {
+          "name": "빠른 PR 레인 · 완전한 main 검증",
+          "line": "PR은 변경 경로에 맞는 레인만 병렬 실행하되, 빈 diff는 fail-open으로 전환하고 main은 항상 전체 검증한다."
+        },
+        {
+          "name": "비가역 경계 가시화",
+          "line": "마이그레이션·계약·권한·아웃렛·헌법 ADR 변경은 차단이 아닌 요약 경고로 리뷰어에게 먼저 알린다."
+        }
+      ],
+      "target_repo": "thisisjun786/psyche",
+      "live_paths": [
+        ".github/workflows/ci.yml",
+        "scripts/ci/psyche_lanes.py",
+        "deny.toml"
+      ],
+      "ignore_paths": [],
+      "done_when": [
+        "문서·.design-map 전용 PR에서 필수 체크 4종(Checks·Rust·PostgreSQL seat·Toolbox)이 빠르게 통과한다 (test)",
+        "push·workflow_dispatch와 빈 diff PR에서 모든 실행 레인이 true로 평가된다 (test)",
+        "Checks가 pinned design-map 검증을, Rust workspace가 cargo deny check를 통과시킨다 (check)"
+      ],
+      "issues": [
+        38
+      ]
     }
   ]
 }

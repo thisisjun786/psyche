@@ -2,6 +2,17 @@
   "version": 1,
   "entries": [
     {
+      "id": "ci-fast-lanes-and-irreversible-notice",
+      "kind": "decided",
+      "date": "2026-12-27",
+      "title": "CI 경로별 빠른 레인 · 병렬 Rust · 비가역 변경 요약 알림 정책",
+      "now": "PR은 psyche_lanes.py로 영향 레인만 병렬 실행(nextest·rust-cache)하고 비가역 경계 변경은 Step Summary 경고로 알린다. main 푸시·dispatch·빈 diff는 전체 실행한다.",
+      "item_ids": [
+        "pillar/ci-cd-delivery-gate",
+        "pillar/version-compat"
+      ]
+    },
+    {
       "id": "honcho-peer-card-dreamer-depth",
       "kind": "decided",
       "date": "2026-12-27",

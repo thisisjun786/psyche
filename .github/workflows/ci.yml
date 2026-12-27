@@ -32,6 +32,25 @@ env:
   BUN_VERSION: 1.4.5
 
 jobs:
+  changes:
+    name: Changes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      rust: ${{ steps.lanes.outputs.rust }}
+      postgres: ${{ steps.lanes.outputs.postgres }}
+      toolbox: ${{ steps.lanes.outputs.toolbox }}
+      irreversible: ${{ steps.lanes.outputs.irreversible }}
+    steps:
+      - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a # v7.0.1
+        with:
+          ref: ${{ inputs.target || github.sha }}
+          fetch-depth: 2 # HEAD^1 is the newest main
+          persist-credentials: false
+      - id: lanes
+        name: Classify changed paths
+        run: python3 scripts/ci/psyche_lanes.py --event "${{ github.event_name }}" --base HEAD^1 --head HEAD
+
   checks:
     name: Checks
     if: github.event_name != 'workflow_dispatch' || inputs.only == 'all' || inputs.only == 'checks'
@@ -94,6 +113,12 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
+      - name: Design map integrity and generated doc sync
+        run: |
+          git init "$RUNNER_TEMP/design-map"
+          git -C "$RUNNER_TEMP/design-map" fetch --depth 1 https://github.com/thisisjun786/design-map.git 5eac81cdaf193673f2b1620f03bd49842cc39697
+          git -C "$RUNNER_TEMP/design-map" checkout --detach FETCH_HEAD
+          node "$RUNNER_TEMP/design-map/bin/design-map.mjs" check --dir . --check-doc
       - name: Tests of the scripts
         # The files and tests named here cannot run yet. A new test file runs by itself.
         run: |
@@ -109,9 +134,10 @@ jobs:
             --deselect=tests/ci/test_check_release_migrations.py::test_real_repository_checkout_passes \
             --deselect=tests/ci/test_check_rust_fmt.py::CheckRustFmtTest::test_ci_format_command_rejects_unformatted_talk_files
 
-  rust:
-    name: Rust
-    if: github.event_name != 'workflow_dispatch' || inputs.only == 'all' || inputs.only == 'rust'
+  rust-workspace:
+    name: Rust workspace
+    needs: [changes]
+    if: (github.event_name != 'workflow_dispatch' || inputs.only == 'all' || inputs.only == 'rust') && needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
@@ -125,43 +151,136 @@ jobs:
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
+          key: workspace
           save-if: ${{ github.event_name == 'push' }}
+      - uses: taiki-e/install-action@fa9a24974447b01f323a039fb99616ba813a2037 # v2.91.10
+        with:
+          tool: nextest,cargo-deny
       - name: Check formatting
         run: cargo fmt --all -- --check
-      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
-      - run: cargo test --locked --workspace
+      - name: Check dependencies
+        run: cargo deny check advisories bans sources
+      - name: Lint workspace
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - name: Test workspace
+        run: cargo nextest run --locked --workspace
+      - name: Test workspace doctests
+        run: cargo test --locked --workspace --doc
+
+  rust-kits-icarus:
+    name: Rust kits (icarus)
+    needs: [changes]
+    if: (github.event_name != 'workflow_dispatch' || inputs.only == 'all' || inputs.only == 'rust') && needs.changes.outputs.rust == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+    steps:
+      - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a # v7.0.1
+        with:
+          ref: ${{ inputs.target || github.sha }}
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          key: kits-icarus
+          save-if: ${{ github.event_name == 'push' }}
+          workspaces: |
+            tests/icarus-replay
+            tests/icarus-kit
+      - uses: taiki-e/install-action@fa9a24974447b01f323a039fb99616ba813a2037 # v2.91.10
+        with:
+          tool: nextest
       - name: Check Icarus replay formatting
         run: cargo fmt --manifest-path tests/icarus-replay/Cargo.toml -- --check
       - name: Lint Icarus replay
         run: cargo clippy --manifest-path tests/icarus-replay/Cargo.toml --locked --all-targets -- -D warnings
       - name: Test Icarus replay
-        run: cargo test --manifest-path tests/icarus-replay/Cargo.toml --locked
+        run: cargo nextest run --manifest-path tests/icarus-replay/Cargo.toml --locked
       - name: Check Icarus kit formatting
         run: cargo fmt --manifest-path tests/icarus-kit/Cargo.toml --all -- --check
       - name: Lint Icarus kit
         run: cargo clippy --manifest-path tests/icarus-kit/Cargo.toml --locked --workspace --all-targets -- -D warnings
       - name: Test Icarus kit
-        run: cargo test --manifest-path tests/icarus-kit/Cargo.toml --locked --workspace
+        run: cargo nextest run --manifest-path tests/icarus-kit/Cargo.toml --locked --workspace
+
+  rust-kits-storage:
+    name: Rust kits (storage)
+    needs: [changes]
+    if: (github.event_name != 'workflow_dispatch' || inputs.only == 'all' || inputs.only == 'rust') && needs.changes.outputs.rust == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+    steps:
+      - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a # v7.0.1
+        with:
+          ref: ${{ inputs.target || github.sha }}
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          key: kits-storage
+          save-if: ${{ github.event_name == 'push' }}
+          workspaces: |
+            tests/seat-kit
+            tests/moirai-kit
+            tests/ledger-kit
+      - uses: taiki-e/install-action@fa9a24974447b01f323a039fb99616ba813a2037 # v2.91.10
+        with:
+          tool: nextest
       - name: Check seat kit formatting
         run: cargo fmt --manifest-path tests/seat-kit/Cargo.toml --all -- --check
       - name: Lint seat kit
         run: cargo clippy --manifest-path tests/seat-kit/Cargo.toml --locked --workspace --all-targets -- -D warnings
       - name: Test seat kit
-        run: cargo test --manifest-path tests/seat-kit/Cargo.toml --locked --workspace
+        run: cargo nextest run --manifest-path tests/seat-kit/Cargo.toml --locked --workspace
       - name: Test memory recovery and build the ledger verifier
         run: |
           for kit in moirai-kit ledger-kit; do
             manifest="tests/$kit/Cargo.toml"
             cargo fmt --manifest-path "$manifest" --all -- --check
             cargo clippy --manifest-path "$manifest" --locked --workspace --all-targets -- -D warnings
-            cargo test --manifest-path "$manifest" --locked --workspace
+            cargo nextest run --manifest-path "$manifest" --locked --workspace
           done
           cargo clippy --manifest-path tests/ledger-kit/Cargo.toml --locked --features postgres --all-targets -- -D warnings
-          cargo test --manifest-path tests/ledger-kit/Cargo.toml --locked --features postgres
+          cargo nextest run --manifest-path tests/ledger-kit/Cargo.toml --locked --features postgres
 
-  postgres-seat:
-    name: PostgreSQL seat
-    if: github.event_name != 'workflow_dispatch' || inputs.only == 'all' || inputs.only == 'rust'
+  rust:
+    name: Rust
+    needs: [changes, rust-workspace, rust-kits-icarus, rust-kits-storage]
+    if: "!cancelled() && (github.event_name != 'workflow_dispatch' || inputs.only == 'all' || inputs.only == 'rust')"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check Rust lane results
+        env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          RUN_RUST: ${{ needs.changes.outputs.rust }}
+          WORKSPACE_RESULT: ${{ needs.rust-workspace.result }}
+          ICARUS_KITS_RESULT: ${{ needs.rust-kits-icarus.result }}
+          STORAGE_KITS_RESULT: ${{ needs.rust-kits-storage.result }}
+        run: |
+          if [[ "$CHANGES_RESULT" != "success" ]]; then
+            echo "Changes job did not succeed ($CHANGES_RESULT)" >&2
+            exit 1
+          fi
+          if [[ "$RUN_RUST" != "true" ]]; then
+            echo "Rust lane skipped (no affected paths)."
+            exit 0
+          fi
+          if [[ "$WORKSPACE_RESULT" == "success" && "$ICARUS_KITS_RESULT" == "success" && "$STORAGE_KITS_RESULT" == "success" ]]; then
+            exit 0
+          fi
+          echo "Rust workspace=$WORKSPACE_RESULT, Rust kits (icarus)=$ICARUS_KITS_RESULT, Rust kits (storage)=$STORAGE_KITS_RESULT" >&2
+          exit 1
+
+  postgres-seat-run:
+    name: PostgreSQL seat run
+    needs: [changes]
+    if: (github.event_name != 'workflow_dispatch' || inputs.only == 'all' || inputs.only == 'rust') && needs.changes.outputs.postgres == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     services:
@@ -187,6 +306,13 @@ jobs:
           ref: ${{ inputs.target || github.sha }}
           persist-credentials: false
       - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          key: postgres-seat
+          save-if: ${{ github.event_name == 'push' }}
+          workspaces: |
+            .
+            tests/seat-kit
       - name: Check PostgreSQL migrations and seat contracts
         run: cargo test --locked -p psyche-seat-pg --test migrations --test erase --test conformance --test inputs --test settings --test transactions -- --ignored --test-threads=1
       - name: Kill and recover PostgreSQL clients
@@ -217,27 +343,63 @@ jobs:
       # Only the server suite requires control of the postmaster and its
       # persistent volume. Run it through the managed live.sh launcher.
 
+  postgres-seat:
+    name: PostgreSQL seat
+    needs: [changes, postgres-seat-run]
+    if: "!cancelled() && (github.event_name != 'workflow_dispatch' || inputs.only == 'all' || inputs.only == 'rust')"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check PostgreSQL seat lane result
+        env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          RUN_POSTGRES: ${{ needs.changes.outputs.postgres }}
+          POSTGRES_RESULT: ${{ needs.postgres-seat-run.result }}
+        run: |
+          if [[ "$CHANGES_RESULT" != "success" ]]; then
+            echo "Changes job did not succeed ($CHANGES_RESULT)" >&2
+            exit 1
+          fi
+          if [[ "$RUN_POSTGRES" != "true" ]]; then
+            echo "PostgreSQL seat lane skipped (no affected paths)."
+            exit 0
+          fi
+          if [[ "$POSTGRES_RESULT" == "success" ]]; then
+            exit 0
+          fi
+          echo "PostgreSQL seat run=$POSTGRES_RESULT" >&2
+          exit 1
+
   toolbox:
     name: Toolbox
+    needs: [changes]
     if: github.event_name != 'workflow_dispatch' || inputs.only == 'all' || inputs.only == 'toolbox'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a # v7.0.1
+        if: needs.changes.outputs.toolbox == 'true'
         with:
           ref: ${{ inputs.target || github.sha }}
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: needs.changes.outputs.toolbox == 'true'
         with:
           node-version: "24"
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        if: needs.changes.outputs.toolbox == 'true'
         with:
           bun-version: ${{ env.BUN_VERSION }}
       - name: Tests of the skills
+        if: needs.changes.outputs.toolbox == 'true'
         # The two tests named here cannot run yet. A new test file runs by itself.
         run: |
           git ls-files -z 'crates/method/skills/*/scripts/*.test.mjs' | xargs -0 node --test --test-reporter=tap \
             --test-skip-pattern='the base slot image recipe holds the base contract' \
             --test-skip-pattern='the word list is the app'
-      - run: bun test watch-pr
+      - if: needs.changes.outputs.toolbox == 'true'
+        run: bun test watch-pr
         working-directory: crates/method/skills/follow-playbook/scripts
+      - name: Skip notice
+        if: needs.changes.outputs.toolbox != 'true'
+        run: echo "Toolbox lane skipped (no affected paths)."

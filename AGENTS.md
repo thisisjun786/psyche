@@ -34,7 +34,13 @@ Read the nearest `README.md` or `AGENTS.md` before changing a crate.
 
 ## Run a focused check
 
-From the root, `cargo test --locked --workspace` covers all 21 workspace crates.
+During local iteration, stay fast with crate-scoped builds instead of rebuilding the whole workspace:
+
+- Type-check a single crate: `cargo check -p <crate>`
+- Run unit tests for one crate: `cargo nextest run -p <crate>` (or `cargo test -p <crate>`)
+- Cache compilations locally when installed: `RUSTC_WRAPPER=sccache`
+- Before opening a PR, run `cargo nextest run --locked --workspace` (or `cargo test --locked --workspace`) and `cargo test --locked --workspace --doc` to cover all 21 workspace crates and doctests.
+
 See [current gaps](docs/development/not-running-yet.md) for what still depends on legacy folders.
 
 For documentation and repo invariants:

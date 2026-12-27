@@ -9,7 +9,7 @@ fn a_sound_seat_breaks_no_rule() {
 }
 #[test]
 fn each_missing_rule_is_caught() {
-    let cases: [(&str, &str); 30] = [
+    let cases: [(&str, &str); 31] = [
         ("unseen", "a first claim registers an outside source"),
         ("higher", "a higher revision fences an earlier claim"),
         ("lower", "a lower revision after commit is changed"),
@@ -71,6 +71,10 @@ fn each_missing_rule_is_caught() {
             "only the dependent record falls in a batch",
         ),
         ("partial-refusal", "one refused proposal leaves no batch"),
+        (
+            "double-fall",
+            "a withdrawal crosses a diamond once and preserves standing relatives",
+        ),
         ("torn-write", "an interrupted batch is all or nothing"),
         (
             "forget-empty",

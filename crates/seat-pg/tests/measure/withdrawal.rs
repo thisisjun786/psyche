@@ -85,6 +85,7 @@ async fn with_waiter(db: &mut Client, cfg: &Config, id: i64) {
         finished.duration_since(released)
     );
     assert!(granted, "waiting claim failed: {result:?}");
+    assert!(elapsed < Duration::from_secs(3), "claim took {elapsed:?}");
 }
 
 pub async fn plan(db: &mut Client, id: i64, root: &str, expected: i64) {
@@ -175,6 +176,7 @@ async fn compare(admin: &Client, descendants: i64, stats: &str) {
     db.batch_execute(&format!(
             "ALTER TABLE psyche_seat.sources SET (autovacuum_enabled=false);
              ALTER TABLE psyche_seat.edges SET (autovacuum_enabled=false);
+             ALTER TABLE psyche_seat.records SET (autovacuum_enabled=false);
              ALTER TABLE psyche_seat.seats SET (autovacuum_enabled=false);
              BEGIN;
              UPDATE psyche_seat.seats SET last_record={descendants}+1, fence=4 WHERE id={id};
@@ -204,7 +206,8 @@ async fn compare(admin: &Client, descendants: i64, stats: &str) {
     }
     if stats == "analyzed" {
         db.batch_execute(
-            "ANALYZE psyche_seat.sources; ANALYZE psyche_seat.edges; ANALYZE psyche_seat.seats",
+            "ANALYZE psyche_seat.sources; ANALYZE psyche_seat.edges; ANALYZE psyche_seat.seats;
+             ANALYZE psyche_seat.records",
         )
         .await
         .unwrap();

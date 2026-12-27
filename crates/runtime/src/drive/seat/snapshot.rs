@@ -16,9 +16,20 @@ impl Snapshot {
     pub(super) fn open(path: &Path) -> Result<Self, Unsure> {
         let file = Self(std::path::absolute(path).map_err(unsure)?);
         let _lock = file.lock()?;
+        // The lock excludes any active publisher. Even a partial old stage
+        // can contain a complete body. Never promote it to the live file.
+        match fs::remove_file(file.0.with_added_extension("pending")) {
+            Ok(()) => file.sync_parent()?,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(unsure(e)),
+        }
         match fs::read(&file.0) {
             Ok(bytes) => {
-                serde_json::from_slice::<State>(&bytes).map_err(unsure)?;
+                let mut state = serde_json::from_slice::<State>(&bytes).map_err(unsure)?;
+                if state.erase_fallen() {
+                    state.upgrade();
+                    file.publish(&state)?;
+                }
             }
             Err(e) if e.kind() == io::ErrorKind::NotFound => file.publish(&State::default())?,
             Err(e) => return Err(unsure(e)),
@@ -79,6 +90,10 @@ impl Snapshot {
         file.write_all(&bytes).map_err(unsure)?;
         file.sync_all().map_err(unsure)?;
         fs::rename(stage, &self.0).map_err(unsure)?;
+        self.sync_parent()
+    }
+
+    fn sync_parent(&self) -> Result<(), Unsure> {
         #[cfg(unix)]
         File::open(self.0.parent().ok_or_else(|| unsure("missing parent"))?)
             .and_then(|dir| dir.sync_all())

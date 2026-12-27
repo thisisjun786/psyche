@@ -21,6 +21,9 @@ pub struct FileSeat {
 struct State {
     engines: BTreeMap<String, Engine>,
     sources: BTreeMap<String, Option<u64>>,
+    // Older writers require "fence". Refuse them after the first new
+    // publication so they cannot create a tombstone without erasure.
+    #[serde(rename = "fence_v2", alias = "fence")]
     fence: u64,
     pending: Vec<Attempt>,
     records: Vec<Row>,
@@ -165,6 +168,17 @@ impl Row {
 }
 
 impl State {
+    fn erase_fallen(&mut self) -> bool {
+        let mut changed = false;
+        for row in &mut self.records {
+            if !row.body.is_empty() && self.sources.get(&row.source()) == Some(&None) {
+                row.body.clear();
+                changed = true;
+            }
+        }
+        changed
+    }
+
     fn upgrade(&mut self) {
         if self.completed.is_empty() {
             self.completed
@@ -312,6 +326,7 @@ impl FileSeat {
                     }
                 }
             }
+            state.erase_fallen();
             Ok(())
         })
     }

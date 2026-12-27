@@ -98,7 +98,7 @@ db=$(docker create --network none --memory 1g --cpus 4 --shm-size 1g \
     -c max_parallel_workers_per_gather=2 -c fsync=on -c synchronous_commit=on -c full_page_writes=on)
 printf '%s\n' "$db" >"$work/container"
 start_db
-unset SEAT_MIGRATION_CHILD
+unset SEAT_MIGRATION_CHILD SEAT_ERASE_CHILD
 limits=$(docker inspect -f '{{.HostConfig.Memory}}|{{.HostConfig.NanoCpus}}|{{.HostConfig.ShmSize}}' "$db")
 check=$(docker exec "$db" psql -XAtq -v ON_ERROR_STOP=1 -U postgres -c \
     "CREATE EXTENSION vector;
@@ -126,6 +126,7 @@ if [[ ${1:-} == plans ]]; then
     exit 0
 fi
 run migrations cargo test --locked -p psyche-seat-pg --test migrations -- --ignored --nocapture
+run erasure cargo test --locked -p psyche-seat-pg --test erase -- --ignored --nocapture --test-threads=1
 run contracts cargo test --locked -p psyche-seat-pg --test conformance -- --ignored --nocapture --test-threads=1
 run inputs cargo test --locked -p psyche-seat-pg --test inputs -- --ignored --nocapture --test-threads=1
 run settings cargo test --locked -p psyche-seat-pg --test settings -- --ignored --nocapture --test-threads=1

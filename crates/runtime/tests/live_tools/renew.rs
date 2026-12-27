@@ -28,7 +28,7 @@ impl Plug<ActBefore> for Restrict {
     }
 }
 
-fn through(journal: &str, event: &str) -> String {
+pub(super) fn through(journal: &str, event: &str) -> String {
     let marker = format!(r#"\"event\":\"{event}\""#);
     let mut prefix = String::new();
     for batch in journal.split_inclusive('\n') {
@@ -44,6 +44,7 @@ enum Expected {
     Run(u64),
     Ask,
     Block,
+    Happened,
     Unknown,
 }
 
@@ -89,7 +90,11 @@ async fn reopen(prefix: &str, unattended: bool, narrow: Narrow, expected: Expect
     })
     .unwrap();
     let counts = Arc::new(Counts {
-        checked_effect: (!matches!(expected, Expected::Unknown)).then_some(Effect::DidNotHappen),
+        checked_effect: Some(match expected {
+            Expected::Unknown => Effect::Unknown,
+            Expected::Happened => Effect::Happened,
+            _ => Effect::DidNotHappen,
+        }),
         ..Default::default()
     });
     parts.hands = Some(Arc::new(Hands {
@@ -120,6 +125,7 @@ async fn reopen(prefix: &str, unattended: bool, narrow: Narrow, expected: Expect
             Outcome::Blocked
         }
         Expected::Block => Outcome::Blocked,
+        Expected::Happened => Outcome::Done,
         Expected::Unknown => Outcome::Unknown,
     };
     if !matches!(expected, Expected::Ask) {
@@ -136,6 +142,9 @@ async fn reopen(prefix: &str, unattended: bool, narrow: Narrow, expected: Expect
         ));
     }
     live.close().await.unwrap();
+    if matches!(expected, Expected::Happened | Expected::Unknown) {
+        assert_eq!(counts.checks.load(SeqCst), 1);
+    }
     let runs = usize::from(matches!(expected, Expected::Run(_)));
     assert_eq!(counts.launches.load(SeqCst), runs);
     assert_eq!(counts.releases.load(SeqCst), runs);
@@ -168,6 +177,7 @@ async fn only_an_approved_send_can_resume_under_a_current_grant() {
     resume(&yes, true, NoObjection, Run(0)).await;
     resume(&yes, false, NoObjection, Ask).await;
     resume(&launched, true, NoObjection, Unknown).await;
+    resume(&launched, true, NoObjection, Happened).await;
     let retried = resume(&launched, true, NoObjection, Run(1)).await;
     let checked = through(&retried, "checked");
     resume(&checked, true, NoObjection, Run(1)).await;

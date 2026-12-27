@@ -97,7 +97,9 @@ pub(crate) fn worker_tool(name: &str) -> bool {
 pub fn hands(key: SessionKey, folder: &str, dir: &Path) -> Result<Arc<dyn Tools>, Failure> {
     let root = Path::new(folder).canonicalize()?;
     let worker = checked_worker(&root, dir)?;
-    Ok(Arc::new(Hands::new(key, root, worker)))
+    Ok(Arc::new(
+        Hands::new(key, root, worker).with_confinement(true),
+    ))
 }
 
 pub(crate) fn checked_worker(root: &Path, dir: &Path) -> Result<std::path::PathBuf, Failure> {

@@ -963,7 +963,9 @@ fn held_previews(feed: &Feed) -> usize {
 fn live_over(feed: &Feed, opened: u64, start: usize) -> Live {
     Live {
         hidden: Default::default(),
-        tx: tokio::sync::mpsc::channel(1).0,
+        tx: tokio::sync::mpsc::unbounded_channel().0,
+        slots: std::sync::Arc::new(tokio::sync::Semaphore::new(1)),
+        stop: Default::default(),
         feed: feed.clone(),
         opened,
         start,

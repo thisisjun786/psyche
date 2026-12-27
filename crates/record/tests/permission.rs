@@ -531,3 +531,84 @@ async fn enter_run_checks_key_gate_and_failed_state_without_reopening() {
     ));
     assert_eq!(failed.run(), RUN);
 }
+
+#[test]
+fn a_file_or_stale_draft_cannot_approve_a_personal_delivery() {
+    struct Delivery;
+    impl Rules for Delivery {
+        fn may(&self, _: &SessionKey, _: &Call, _: bool) -> Option<bool> {
+            Some(true)
+        }
+        fn in_persons_name(&self, _: &SessionKey, call: &Call) -> bool {
+            call.tool == "deliver"
+        }
+    }
+    let gate = Gate::new(Box::new(Delivery));
+    let who = key("p", "s");
+    let draft = json!({
+        "recipient": "printer", "body": "Print 10", "attachment": "plan-v1", "amount": 25
+    });
+    let send = Call {
+        tool: "deliver".into(),
+        args: draft.to_string(),
+        ..call()
+    };
+    let file = Call {
+        tool: "write".into(),
+        ..send.clone()
+    };
+    let file_approval = Answer::new(&who, RUN, &file);
+    let approved = Answer::new(&who, RUN, &send);
+    let ask = |call, answer| {
+        assert!(matches!(
+            gate.decide(&who, RUN, call, answer),
+            Decision::Ask
+        ));
+    };
+    ask(send.clone(), None);
+    ask(send.clone(), Some(&file_approval));
+    for (field, value) in [
+        ("recipient", json!("venue")),
+        ("body", json!("Print 20")),
+        ("attachment", json!("plan-v2")),
+        ("amount", json!(50)),
+    ] {
+        let mut changed = draft.clone();
+        changed[field] = value;
+        ask(
+            Call {
+                args: changed.to_string(),
+                ..send.clone()
+            },
+            Some(&approved),
+        );
+    }
+    take(gate.decide(&who, RUN, send, Some(&approved)));
+}
+
+#[test]
+fn a_resume_grant_can_expire_between_delegation_and_release() {
+    use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+    struct Renew(std::sync::Arc<AtomicBool>);
+    impl Rules for Renew {
+        fn may(&self, _: &SessionKey, _: &Call, _: bool) -> Option<bool> {
+            Some(true)
+        }
+        fn may_resume(&self, _: &SessionKey, _: &Call) -> bool {
+            self.0.load(SeqCst)
+        }
+    }
+    let active = std::sync::Arc::new(AtomicBool::new(true));
+    let gate = Gate::new(Box::new(Renew(active.clone())));
+    let parent = key("p", "parent");
+    let child = key("p", "child");
+    let token = take(gate.resume_child(&parent, &child, RUN, call()));
+    let check = gate.recheck(&token, Some(&parent));
+    assert!(check(Some(&call())));
+    active.store(false, SeqCst);
+    assert!(!check(Some(&call())));
+    assert!(matches!(
+        gate.resume_child(&parent, &child, RUN, call()),
+        Decision::Denied
+    ));
+}

@@ -21,7 +21,8 @@ pub(super) struct State {
     proposed: HashMap<(RunId, u64), u64>,
     fallen: HashSet<SourceRef>,
     calls: HashMap<String, (RunId, u64)>,
-    results: HashSet<(RunId, u64)>,
+    // A reducer checkpoint alone settles a slot but proves no effect.
+    results: HashMap<(RunId, u64), bool>,
     deferred: HashSet<String>,
     arrived: HashSet<MessageId>,
     placed: HashSet<MessageId>,
@@ -57,7 +58,11 @@ impl State {
             && self.questions.len() == self.closed.len()
     }
     pub(super) fn completed(&self, run: RunId, id: u64) -> bool {
-        self.results.contains(&(run, id))
+        self.results.contains_key(&(run, id))
+    }
+
+    pub(super) fn succeeded(&self, run: RunId, id: u64) -> bool {
+        self.results.get(&(run, id)) == Some(&true)
     }
 
     fn can_defer(&self, id: &str) -> bool {
@@ -130,7 +135,9 @@ impl State {
                 }
                 self.running.remove(id);
                 self.approved.remove(id);
-                self.calls.remove(id);
+                if let Some(act) = self.calls.remove(id) {
+                    self.results.insert(act, end.how == ChildHow::Done);
+                }
                 if !self.deferred.remove(id) {
                     self.pending.pop_front();
                 }
@@ -175,7 +182,7 @@ impl State {
                     self.unknown.push((item.seq, id.clone()));
                 }
                 if let Some(act) = self.calls.remove(id) {
-                    self.results.insert(act);
+                    self.results.insert(act, *how == How::Done);
                 }
                 true
             }
@@ -223,7 +230,7 @@ impl State {
             }
             Entry::ModelChanged { reason, .. } => !reason.is_empty(),
             Entry::Loop(Event::Result { id }) => {
-                self.results.insert((item.run, *id));
+                self.results.entry((item.run, *id)).or_insert(false);
                 true
             }
             Entry::Withdrawn { source } => {

@@ -10,6 +10,8 @@ mod interrupt;
 mod paused;
 #[path = "live/rebuild_mask.rs"]
 mod rebuild_mask;
+#[path = "live/stop.rs"]
+mod stop;
 
 use psyche_outlets::{
     BoxFuture,

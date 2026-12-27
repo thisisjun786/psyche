@@ -121,6 +121,30 @@ fn run(root: &Path, format: Format, gateway: &Gateway, allow: &str, prompt: &str
 }
 
 #[test]
+fn an_approved_parent_shell_cannot_write_outside_its_grant_without_plugs() {
+    let root = tempfile::tempdir().unwrap();
+    let root = root.path();
+    fs::create_dir(root.join("work")).unwrap();
+    let format = Format::Messages;
+    let args = json!({"command":"printf inside > marker && printf outside > ../outside"});
+    let gateway = Gateway::new(vec![
+        reply(format, Some(("shell-call", "shell", args))),
+        reply(format, None),
+    ]);
+    let output = run(root, format, &gateway, "all", "check");
+    assert!(!root.join("outside").try_exists().unwrap(), "{output:?}");
+    let journal = Sessions::at(root.join("sessions"))
+        .entries(&parent_key())
+        .unwrap();
+    check_result(&journal, "shell-call", How::Failed);
+    if !root.join("work/marker").exists() {
+        assert!(journal.items.iter().any(|item| matches!(
+            &item.event, Entry::ToolResult { text, .. } if text.contains("shell confinement")
+        )));
+    }
+}
+
+#[test]
 fn an_unanswered_chat_question_is_not_an_approval() {
     use std::io::Write;
     use std::process::Stdio;

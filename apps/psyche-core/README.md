@@ -126,8 +126,12 @@ shell tools within its granted directory. It cannot delegate, change
 memory or ask for permission. In `chat` and `rpc`, a child can read and
 answer. Writes and commands require `run` with the corresponding `--allow`
 names, for example `--allow delegate,write` or `--allow delegate,shell`.
-The task must also grant the tool. A child shell
-requires operating system confinement and is refused when unavailable.
+The task must also grant the tool. Parent and child shell commands both
+require operating system confinement, even with `--allow all`. The worker
+refuses the command when confinement is unavailable. The current worker
+supports confined commands on native x86-64 Linux with Landlock ABI 6 and
+seccomp. See [shell execution](../../crates/tools/README.md#shell-execution)
+for the available programs and filesystem limits.
 Existing sessions keep the tools they opened with.
 
 Resume the parent to collect an interrupted child's answer. Child journals

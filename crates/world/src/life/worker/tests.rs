@@ -491,11 +491,16 @@ fn a_setting_with_impossible_hours_is_refused() {
 
 #[test]
 fn a_meeting_resumes_after_work_and_only_its_committed_result_reaches_the_return() {
+    for letter in ["Approve the visitor's transfer before noon.", "Kite & Reed"] {
+        resume_meeting(letter);
+    }
+}
+
+fn resume_meeting(letter: &str) {
     let mut s = setting();
     s.rules.turns = 2;
     let noon = at(0, 12, 0);
     let back = At(at(7, 12, 0));
-    let letter = "Approve the visitor's transfer before noon.";
     let mut pages = received(&s, letter, &["kite"]);
     let tick = Body::Tick(Tick {
         at: noon,
@@ -660,4 +665,75 @@ fn a_broken_or_foreign_record_stops_the_worker_until_repaired() {
         assert_eq!(life.known["reed"].len(), 1);
         assert_eq!(life.seq, 1);
     }
+}
+
+#[test]
+fn bedtime_protects_even_a_post_from_outside_in_the_characters_own_name() {
+    let s = setting();
+    let text = "The ferry leaves before sunrise.";
+    let mut pages = received(&s, text, &[]);
+    let Some(Body::In(mut post)) = body(&pages.rows[0]).unwrap() else {
+        panic!()
+    };
+    post.author = "reed".into();
+    pages.rows[0] = record(1, "post", s.begin, &Body::In(post));
+    let mut now = At(s.begin);
+    loop {
+        let living = Living::new(s.clone(), Arc::new(pages.clone())).unwrap();
+        match block(living.next(&s.owner, now)).unwrap() {
+            Some(Todo::Ask(step, runs)) if step.key.0 == "life/reed/0/sleep" => {
+                assert!(runs.first.input.contains(text));
+                assert!(step.basis.contains(&super::source(1)));
+                let answer = Json(json!({"summary":text}).to_string());
+                assert!(
+                    living
+                        .read(
+                            &step,
+                            &[Asked {
+                                run: &runs.first,
+                                answer: &answer
+                            }]
+                        )
+                        .is_err()
+                );
+                return;
+            }
+            Some(_) => go_on(&mut pages, &s, &mut now, 1),
+            None => now = block(living.wake_at(&s.owner, now)).unwrap().unwrap(),
+        }
+        assert!(now.0 < at(1, 0, 0));
+    }
+}
+
+#[test]
+fn two_letters_cannot_be_spliced_into_a_new_event() {
+    let s = setting();
+    let mut pages = received(&s, "Go find the silver compass", &["reed"]);
+    let mut second = received(&s, "behind pier three in the morning", &["reed"])
+        .rows
+        .remove(0);
+    second.seq = 2;
+    second.key.0 = "in/second@1".into();
+    pages.rows.push(second);
+    pages.done.push(2);
+    let (living, step, runs) = first_morning(&s, &mut pages);
+    assert!(
+        runs.first.input.contains("silver compass") && runs.first.input.contains("behind pier")
+    );
+    let answer = Json(
+        json!({"tries":[{"at":"10:00","until":"11:00","place":"pier",
+        "what":"Checks a silver compass behind pier gates.","with":[]}],"plans":[],"comments":[]})
+        .to_string(),
+    );
+    assert!(
+        living
+            .read(
+                &step,
+                &[Asked {
+                    run: &runs.first,
+                    answer: &answer
+                }]
+            )
+            .is_err()
+    );
 }

@@ -317,19 +317,50 @@ impl Living {
             (None, true) => day::give_up(&self.setting, life, due),
             (None, false) => meet::give_up(&self.setting, life, due),
         };
-        let notes: Vec<_> = remembered.iter().map(|(_, text)| text.as_str()).collect();
-        let written = serde_json::to_value(&body).map_err(|e| WorkerError(e.to_string()))?;
-        // A fallback holds nothing a model wrote, and without a record its step would come back for ever.
-        if asked.is_some()
-            && (memory::copied(&written, &notes, &[])
-                || outside_words(life, due, &minds(life, due))
-                    .into_values()
-                    .any(|text| memory::copied(&written, &[text], &[])))
-        {
-            return Err(WorkerError(memory::REASON.into()));
+        // Check the prose together so a quote split over two sources also counts.
+        // A fallback has no new prose and must be able to finish the step.
+        if asked.is_some() {
+            let mut notes: Vec<_> = remembered.iter().map(|(_, text)| text.as_str()).collect();
+            notes.extend(outside_words(life, due, &minds(life, due)).into_values());
+            if !notes.is_empty() {
+                let mut written =
+                    serde_json::to_value(&body).map_err(|e| WorkerError(e.to_string()))?;
+                omit_ids(&mut written);
+                if memory::copied(&written, &notes, &[]) {
+                    return Err(WorkerError(memory::REASON.into()));
+                }
+            }
         }
         // What they read stays with the step only: taking it back leaves their day as it was.
         self.proposal(&body, *at, vec![])
+    }
+}
+
+/// Identifiers come from the setting or the ledger. A letter naming both
+/// participants must not block every turn carrying their meeting key.
+fn omit_ids(value: &mut Value) {
+    match value {
+        Value::Object(fields) => {
+            fields.retain(|key, _| {
+                !matches!(
+                    key.as_str(),
+                    "kind"
+                        | "agent"
+                        | "agents"
+                        | "meeting"
+                        | "plan"
+                        | "place"
+                        | "matter"
+                        | "with"
+                        | "toward"
+                        | "from"
+                        | "sought_by"
+                )
+            });
+            fields.values_mut().for_each(omit_ids);
+        }
+        Value::Array(items) => items.iter_mut().for_each(omit_ids),
+        _ => {}
     }
 }
 
@@ -373,6 +404,7 @@ fn outside_words<'a>(life: &'a Life, due: &Due, minds: &[AgentId]) -> BTreeMap<S
     let mut words = BTreeMap::new();
     let mut posts = match due {
         Due::Wake { agent, .. } => post::unread(life, agent),
+        Due::Sleep { agent, .. } => post::posted(life, agent),
         _ => vec![],
     };
     for agent in minds {

@@ -640,3 +640,81 @@ fn the_opening_note_keeps_the_meeting_but_omits_the_private_diary() {
     assert!(!note.text.contains("private guess"));
     assert_eq!(numbers(&note), [1].into());
 }
+
+#[test]
+fn a_plan_cannot_mark_an_earlier_conversation_told_without_its_account() {
+    let s = setting();
+    let noon = at(0, 12, 0);
+    let sides = ["kite", "reed"].map(|id| Side {
+        agent: id.into(),
+        manner: None,
+        heard: vec![],
+        told: vec![],
+        matters: vec![],
+    });
+    let close = Body::Close(Close {
+        meeting: "meet/1/kite+reed".into(),
+        at: noon,
+        until: noon + MINUTE,
+        ending: Ending::Left,
+        what: Some("They discussed a missing chart.".into()),
+        agreed: vec![Offer {
+            plan: None,
+            aim: "Find the original.".into(),
+            next: None,
+            over: false,
+        }],
+        sides: sides.to_vec(),
+    });
+    let life = fold(
+        &s,
+        &[
+            ("meet/1/kite+reed/close".into(), noon, close),
+            wake(vec![]),
+            chat(1, "fern", Some("Waved hello.")),
+        ],
+    );
+    let opening = today(&s, &life, "reed").unwrap();
+    assert!(opening.text.contains("Find the original."));
+    assert!(opening.text.contains("2026-03-02 Monday 12:00"));
+    assert_eq!(
+        opening
+            .text
+            .matches("They discussed a missing chart.")
+            .count(),
+        1
+    );
+    assert!(tell(&s, &life, "reed", &numbers(&opening)).is_none());
+}
+
+#[test]
+fn an_old_diary_cannot_overwrite_the_action_in_a_return_note() {
+    let s = setting();
+    let mut life = fold(&s, &[trip(0, "Sorted charts.", Outcome::Went)]);
+    let night = at(0, 22, 0);
+    let mut row = record(
+        2,
+        "life/reed/0/sleep",
+        night,
+        &Body::Sleep(Sleep {
+            agent: "reed".into(),
+            day: 0,
+            at: night,
+            next_wake: at(1, 7, 30),
+            went: vec![],
+            summary: None,
+            post: None,
+            matters: vec![],
+        }),
+    );
+    let mut old: serde_json::Value = serde_json::from_str(&row.proposal.body.0).unwrap();
+    old["v"] = json!(1);
+    old["went"] = json!([{"tick":1,"text":"I imagined a treasure."}]);
+    old["shifts"] = json!([]);
+    row.proposal.body.0 = old.to_string();
+    life.apply(&s, &row).unwrap();
+    let note = today(&s, &life, "reed").unwrap();
+    assert!(note.text.contains("Sorted charts."));
+    assert!(!note.text.contains("treasure"));
+    assert_eq!(numbers(&note), [1].into());
+}

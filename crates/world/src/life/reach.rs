@@ -191,7 +191,7 @@ pub(crate) fn today(setting: &Setting, life: &Life, agent: &str) -> Option<Note>
     // What they wrote of something later replaces what they had set out to do.
     for k in lived[since..].iter().rev() {
         let long = k.what.chars().count();
-        if events.insert(k.event) && (long <= left || done.is_empty()) {
+        if (long <= left || done.is_empty()) && events.insert(k.event) {
             left = left.saturating_sub(long);
             records.extend([k.event, k.seq]);
             // What was written at night keeps the place where it happened.
@@ -277,6 +277,17 @@ pub(crate) fn today(setting: &Setting, life: &Life, agent: &str) -> Option<Note>
         date(day),
         done.concat()
     );
+    // Citing an agreement marks its source as told. Include the conversation
+    // even if it was before this waking day or did not fit in the day above.
+    for meeting in life.meetings(agent) {
+        if records.contains(&meeting.seq) && !events.contains(&meeting.seq) {
+            text.push_str(&format!(
+                "\nAbout a plan, {}: {}",
+                setting.stamp(meeting.occurred),
+                meeting.what
+            ));
+        }
+    }
     if !open.is_empty() {
         text.push_str("\nStill open:");
         text.push_str(&open);

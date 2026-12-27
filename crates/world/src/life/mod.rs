@@ -58,7 +58,7 @@ pub(crate) fn body(record: &Record) -> Result<Option<Body>, WorkerError> {
         return Ok(None);
     }
     let broken = |why: String| WorkerError(format!("record {}: {why}", record.seq));
-    let read: Recorded =
+    let mut read: Recorded =
         serde_json::from_str(&record.proposal.body.0).map_err(|e| broken(e.to_string()))?;
     // v1 also stored private reactions and relationship changes on sides and
     // at bedtime. Replay reads the event fields only, leaving the original intact.
@@ -80,6 +80,13 @@ pub(crate) fn body(record: &Record) -> Result<Option<Body>, WorkerError> {
     };
     if record.proposal.kind != kind {
         return Err(broken("world record kind does not match its body".into()));
+    }
+    // The first version explicitly invited imaginary details about successful
+    // activities. Keep the tick as the account of what happened on replay.
+    if read.v == 1
+        && let Body::Sleep(sleep) = &mut read.body
+    {
+        sleep.went.clear();
     }
     Ok(Some(read.body))
 }

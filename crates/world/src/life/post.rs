@@ -63,6 +63,20 @@ pub(super) fn apply(life: &mut Life, _before: &Life, _setting: &Setting, entry: 
     );
 }
 
+/// The same recent posts go into bedtime context and its withdrawal checks.
+pub(super) fn posted(life: &Life, agent: &str) -> Vec<Seq> {
+    let mut ids: Vec<_> = life
+        .posts
+        .iter()
+        .rev()
+        .filter(|(_, post)| post.author == agent)
+        .take(3)
+        .map(|(&id, _)| id)
+        .collect();
+    ids.reverse();
+    ids
+}
+
 pub(super) fn unread(life: &Life, agent: &str) -> Vec<Seq> {
     timeline(life, 0)
         .into_iter()

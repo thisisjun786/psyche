@@ -1,0 +1,467 @@
+// SPDX-License-Identifier: MIT
+//! Budget complete JSON values, including escaping, separators and framing.
+use super::{
+    Evidence, Quote, Ranking,
+    hints::{HAPPENED, occurrence, timestamp},
+    pages::Excerpt,
+    record, sequence,
+};
+use crate::mind::{
+    claim::{Kind, Ref, Standing, Why},
+    ports::{Item, Kept, Said},
+};
+use psyche_outlets::outlets::{Note, Seen, SourceRef};
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
+
+struct Group {
+    claims: Vec<u64>,
+    lines: Vec<Ref>,
+    change: bool,
+    disputed: bool,
+}
+
+impl Evidence {
+    fn groups(&self, ranking: &Ranking) -> Vec<Group> {
+        let mut edges = BTreeMap::<u64, Vec<u64>>::new();
+        for (&id, row) in &self.claims {
+            for other in row
+                .replaced_by
+                .into_iter()
+                .chain(row.repeats.iter().copied())
+                .chain(row.undecided.iter().copied())
+            {
+                if self
+                    .claims
+                    .get(&other)
+                    .is_some_and(|k| k.claim.fiction == row.claim.fiction)
+                {
+                    edges.entry(id).or_default().push(other);
+                    edges.entry(other).or_default().push(id);
+                }
+            }
+        }
+        let mut groups = Vec::new();
+        let mut seen = BTreeSet::new();
+        let mut originals = BTreeMap::new();
+        for (rank, hit) in ranking.hits.iter().enumerate() {
+            let mut group = Group {
+                claims: vec![],
+                lines: vec![],
+                change: false,
+                disputed: false,
+            };
+            match &hit.item {
+                Item::Said(line) => {
+                    originals.insert(line, rank);
+                    group.lines.push(line.clone());
+                }
+                Item::Claim(seq) => {
+                    if seen.contains(seq) {
+                        continue;
+                    }
+                    let mut todo = vec![*seq];
+                    while let Some(id) = todo.pop() {
+                        if !seen.insert(id) {
+                            continue;
+                        }
+                        let row = &self.claims[&id];
+                        group.claims.push(id);
+                        if let Some(related) = edges.get(&id) {
+                            group.change |= row.replaced_by.is_some_and(|p| related.contains(&p));
+                            group.disputed |= row.undecided.iter().any(|k| related.contains(k));
+                            todo.extend(related);
+                        }
+                    }
+                    if group.change || group.disputed {
+                        group.claims.sort();
+                    } else {
+                        // A later retelling can refer back to the first report.
+                        group.claims.sort_by_key(|id| {
+                            let c = &self.claims[id].claim;
+                            (c.said_at.unwrap_or(c.learned_at), *id)
+                        });
+                    }
+                    for &id in &group.claims {
+                        group.lines.extend(
+                            self.claims[&id]
+                                .claim
+                                .evidence
+                                .iter()
+                                .map(|q| q.line.clone()),
+                        );
+                        group
+                            .lines
+                            .extend(self.roots.get(&id).into_iter().flatten().cloned());
+                    }
+                }
+            }
+            groups.push((rank, group));
+        }
+        // A matching original can anchor a verdict, but must never
+        // introduce one side on its own if the pair does not fit.
+        for (rank, group) in &mut groups {
+            for line in &group.lines {
+                let identical = group.claims.first().is_some_and(|id| {
+                    let c = &self.claims[id].claim;
+                    self.lines.get(line).is_some_and(|l| {
+                        l.text == c.text && l.speaker == c.holder && Some(l.at) == c.said_at
+                    })
+                });
+                if (group.claims.len() > 1 || identical)
+                    && let Some(&position) = originals.get(line)
+                {
+                    *rank = (*rank).min(position);
+                }
+            }
+        }
+        groups.sort_by_key(|(rank, g)| (*rank, g.claims.is_empty()));
+        groups.into_iter().map(|(_, g)| g).collect()
+    }
+
+    fn raw(&self, line: &Said) -> Value {
+        let mut value = json!({"original":line.text,"who":line.speaker,"said":timestamp(line.at)});
+        if self.fiction.contains(&line.source) {
+            value["fiction"] = json!(true);
+        }
+        value
+    }
+}
+
+fn statement(row: &Kept, data: &Evidence, single: bool) -> Value {
+    let c = &row.claim;
+    let kind = json!(c.kind);
+    let mut value = json!({"who":c.holder});
+    if single && let Some(label) = kind.as_str() {
+        value[label] = json!(c.text);
+    } else {
+        value["kind"] = kind;
+        if data.covered.contains(&row.seq) {
+            value["already_visible"] = json!(true);
+        } else {
+            value["text"] = json!(c.text);
+        }
+    }
+    if c.fiction {
+        value["fiction"] = json!(true);
+    }
+    if let Some(origin) = &c.origin {
+        value["origin"] = json!(origin);
+    }
+    if let Some((why, _)) = data.outgoing(row) {
+        match why {
+            Why::Changed | Why::Ended => {}
+            Why::Corrected => value["status"] = json!("mistaken belief"),
+            Why::Reread => value["status"] = json!("earlier interpretation"),
+        }
+    }
+    if let Some(at) = c.said_at {
+        value["said"] = json!(timestamp(at));
+    }
+    if c.kind == Kind::Event {
+        if let Some(when) = occurrence(c.held) {
+            value[HAPPENED] = json!(when);
+        }
+        return value;
+    }
+    for (key, date) in [("since", c.held.from), ("until", data.end(row))] {
+        if let Some(at) = date {
+            value[key] = json!(timestamp(at));
+        }
+    }
+    value
+}
+
+impl Group {
+    // A page must not displace the leading direct answer or split a verdict.
+    fn reserve(&self, data: &Evidence, page: &Excerpt) -> Option<usize> {
+        let value = if self.claims.is_empty() {
+            let id = self.lines.first()?;
+            if page.verbatim.iter().any(|q| &q.line == id) {
+                return Some(0);
+            }
+            data.raw(data.lines.get(id)?)
+        } else if self.claims.iter().all(|id| page.shown.contains(id)) {
+            return Some(0);
+        } else {
+            self.value(data)
+        };
+        Some(value.to_string().chars().count() + 1)
+    }
+
+    fn value(&self, data: &Evidence) -> Value {
+        let mut entries = Vec::new();
+        let mut shown = BTreeSet::new();
+        for id in &self.claims {
+            if !shown.insert(*id) {
+                continue;
+            }
+            let row = &data.claims[id];
+            let mut value = statement(row, data, self.claims.len() == 1);
+            let incoming = data.incoming(row);
+            if let Some(why) = incoming {
+                value["change"] = json!(why);
+            }
+            if self.claims.len() == 1 {
+                return value;
+            }
+            let mut peers = BTreeSet::new();
+            let mut pending = row.repeats.clone();
+            while let Some(peer) = pending.pop() {
+                if self.claims.contains(&peer) && shown.insert(peer) {
+                    pending.extend(&data.claims[&peer].repeats);
+                    peers.insert(peer);
+                }
+            }
+            if !peers.is_empty() {
+                // A repeat verdict says the event is shared, not that all
+                // speakers supplied the same details. Pay once per wording.
+                let mut words = BTreeSet::new();
+                if !data.covered.contains(id) {
+                    words.insert(row.claim.text.split_whitespace().collect::<Vec<_>>());
+                }
+                let mut repeats = Vec::new();
+                for seq in self.claims.iter().filter(|seq| peers.contains(seq)) {
+                    let other = &data.claims[seq];
+                    let c = &other.claim;
+                    let mut peer = json!({"who":c.holder,"kind":c.kind});
+                    if let Some(origin) = &c.origin {
+                        peer["origin"] = json!(origin);
+                    }
+                    if let Some(at) = c.said_at {
+                        peer["said"] = json!(timestamp(at));
+                    }
+                    if !data.covered.contains(seq)
+                        && words.insert(c.text.split_whitespace().collect::<Vec<_>>())
+                    {
+                        peer = statement(other, data, false);
+                    }
+                    repeats.push(peer);
+                }
+                value["also_said"] = Value::Array(repeats);
+            }
+            let label = if row.replaced_by.is_some_and(|s| self.claims.contains(&s)) {
+                "before"
+            } else if self.disputed {
+                "alternative"
+            } else if incoming == Some(Why::Ended) {
+                "ended"
+            } else if self.change {
+                "now"
+            } else {
+                "claim"
+            };
+            entries.push(json!({(label):value}));
+        }
+        if self.disputed {
+            json!({"undecided":entries})
+        } else {
+            Value::Array(entries)
+        }
+    }
+}
+
+const OPEN: &str = "{\"memory_data\":[";
+const CLOSE: &str = "]}";
+
+struct Pack {
+    left: usize,
+    entries: Vec<String>,
+    from: BTreeSet<SourceRef>,
+    lines: BTreeSet<Ref>,
+}
+
+impl Pack {
+    fn push(&mut self, value: Value) -> bool {
+        let text = value.to_string();
+        let cost = text.chars().count() + usize::from(!self.entries.is_empty());
+        if cost > self.left {
+            return false;
+        }
+        self.left -= cost;
+        self.entries.push(text);
+        true
+    }
+
+    fn line(&mut self, data: &Evidence, line: &Said) -> bool {
+        if self.lines.contains(&line.source) {
+            return true;
+        }
+        if !self.push(data.raw(line)) {
+            return false;
+        }
+        self.lines.insert(line.source.clone());
+        self.from.insert((&line.source).into());
+        true
+    }
+}
+
+pub(super) fn select(
+    ranking: &Ranking,
+    data: &mut Evidence,
+    chars: usize,
+    page: Option<Excerpt>,
+) -> Option<(Note, Vec<Quote>)> {
+    let mut pack = Pack {
+        left: chars.checked_sub(OPEN.len() + CLOSE.len())?,
+        entries: vec![],
+        from: BTreeSet::new(),
+        lines: BTreeSet::new(),
+    };
+    let mut direct_first = false;
+    let mut protected = BTreeSet::new();
+    if let Some(page) = page
+        && let Some(first) = data.groups(ranking).first()
+        && let Some(cost) = first.reserve(data, &page)
+        && cost.saturating_add(page.value.to_string().chars().count()) <= pack.left
+        && pack.push(page.value)
+    {
+        direct_first = cost > 0;
+        pack.from.extend(page.from);
+        for quote in page.verbatim {
+            pack.lines.insert(quote.line.clone());
+            data.ranges.insert(quote.line.clone(), vec![quote]);
+        }
+        for row in data.claims.values_mut() {
+            row.repeats.retain(|seq| !page.shown.contains(seq));
+            if page.shown.contains(&row.seq) {
+                row.repeats.clear();
+                for quote in &row.claim.evidence {
+                    if let Some(line) = data.lines.get(&quote.line)
+                        && line.speaker == row.claim.holder
+                        && covers(&row.claim.text, line)
+                    {
+                        protected.insert(&line.source);
+                    }
+                }
+            }
+        }
+        data.covered.extend(page.shown);
+    }
+    let groups = data.groups(ranking);
+    let mut centers = Vec::new();
+    let mut context = Vec::new();
+    for group in &groups {
+        if group.claims.is_empty() {
+            if !protected.contains(&group.lines[0])
+                && let Some(line) = data.lines.get(&group.lines[0])
+                && pack.line(data, line)
+            {
+                centers.push(line);
+            }
+        } else {
+            if group.claims.iter().all(|id| data.covered.contains(id)) {
+                continue;
+            }
+            if !pack.push(group.value(data)) {
+                if group.change || group.disputed {
+                    protected.extend(&group.lines);
+                } else if group.claims.len() > 1 {
+                    // When the full group cannot fit, give each distinct
+                    // original a turn before another copy spends its space.
+                    let mut words = BTreeSet::new();
+                    for line in group.lines.iter().filter_map(|r| data.lines.get(r)) {
+                        if !protected.contains(&line.source)
+                            && words.insert(line.text.split_whitespace().collect::<Vec<_>>())
+                            && pack.line(data, line)
+                        {
+                            centers.push(line);
+                        }
+                    }
+                } else {
+                    context.extend(&group.lines);
+                }
+                continue;
+            }
+            for id in &group.claims {
+                let c = &data.claims[id].claim;
+                pack.from.insert((&record(*id)).into());
+                pack.from.extend(c.rests_on());
+                for q in &c.evidence {
+                    if let Some(line) = data.lines.get(&q.line) {
+                        if line.text == c.text
+                            && line.speaker == c.holder
+                            && Some(line.at) == c.said_at
+                        {
+                            pack.lines.insert(q.line.clone());
+                        } else if line.speaker == c.holder && covers(&c.text, line) {
+                            protected.insert(&q.line);
+                        }
+                    }
+                }
+            }
+            for (&seq, v) in &data.verdicts {
+                if sequence(&v.earlier).is_some_and(|id| group.claims.contains(&id))
+                    && sequence(&v.later).is_some_and(|id| group.claims.contains(&id))
+                    && v.standing != Standing::Together
+                {
+                    pack.from.insert((&record(seq)).into());
+                }
+            }
+            for line in group.lines.iter().filter_map(|r| data.lines.get(r)) {
+                centers.push(line);
+                context.push(&line.source);
+            }
+        }
+    }
+    for source in context {
+        if !protected.contains(source)
+            && let Some(line) = data.lines.get(source)
+        {
+            pack.line(data, line);
+        }
+    }
+    let mut ordered: Vec<_> = data.lines.values().collect();
+    ordered.sort_by_key(|line| (&line.session, line.place));
+    let selected: BTreeSet<_> = centers.iter().map(|l| &l.source).collect();
+    for (i, line) in ordered.iter().enumerate() {
+        if !protected.contains(&line.source)
+            && ordered[i.saturating_sub(1)..(i + 2).min(ordered.len())]
+                .iter()
+                .any(|c| c.session == line.session && selected.contains(&c.source))
+        {
+            pack.line(data, line);
+        }
+    }
+    if pack.entries.is_empty() {
+        return None;
+    }
+    if direct_first && pack.entries.len() > 1 {
+        pack.entries.swap(0, 1);
+    }
+    let delivered = pack
+        .lines
+        .iter()
+        .filter_map(|id| data.ranges.get(id))
+        .flatten()
+        .cloned()
+        .collect();
+    Some((
+        Note {
+            text: format!("{OPEN}{}{CLOSE}", pack.entries.join(",")),
+            from: pack.from.into_iter().collect(),
+            seen: Seen::ModelOnly,
+        },
+        delivered,
+    ))
+}
+
+// Only compare a claim with its own source. Punctuation, case and digits
+// can be part of the requested wording, even in a single token.
+fn covers(claim: &str, line: &Said) -> bool {
+    let source: Vec<_> = line.text.split_whitespace().collect();
+    let stated: Vec<_> = claim.split_whitespace().collect();
+    if source.is_empty() {
+        return false;
+    }
+    // A speaker substitution at the start ("I ..."/"Ada ...") is common
+    // in extracted statements. Require the entire rest in the same order.
+    stated.windows(source.len()).any(|w| w == source)
+        || (source.len() >= 4
+            && source[0].chars().all(char::is_alphabetic)
+            && !line.speaker.is_empty()
+            && claim.strip_prefix(&line.speaker).is_some_and(|rest| {
+                rest.starts_with(char::is_whitespace)
+                    && rest.split_whitespace().eq(source[1..].iter().copied())
+            }))
+}

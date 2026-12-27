@@ -1,0 +1,270 @@
+// SPDX-License-Identifier: MIT
+use super::{Query, hints, parallel::until};
+use crate::mind::{
+    claim::{Kind, Moment},
+    ports::{Hit, Item, View},
+};
+use psyche_outlets::{BoxFuture, Owner, commit::Unsure};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    future::poll_fn,
+    task::Poll,
+    time::Instant,
+};
+
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub enum Path {
+    Meaning,
+    Words,
+    Links,
+    Time,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Status {
+    Complete,
+    Late,
+    Failed(String),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Ranked {
+    pub item: Item,
+    /// One-based positions, at most one vote per path.
+    pub ranks: BTreeMap<Path, u32>,
+    pub score: f64,
+    pub judged: Option<f32>,
+}
+
+#[derive(Default, Debug, PartialEq)]
+pub struct Ranking {
+    /// Only attempted paths. Missing vectors and time hints are not failures.
+    pub paths: BTreeMap<Path, Status>,
+    pub judge: Option<Status>,
+    pub hits: Vec<Ranked>,
+}
+
+impl Ranking {
+    pub fn late(&self) -> usize {
+        self.paths.values().filter(|s| **s == Status::Late).count()
+    }
+
+    pub fn failed(&self) -> usize {
+        self.paths
+            .values()
+            .filter(|s| matches!(s, Status::Failed(_)))
+            .count()
+    }
+}
+
+type Search<'a> = BoxFuture<'a, Result<Vec<Hit>, Unsure>>;
+
+// Hydration separates timelines from direct evidence. Let a path look
+// up to twice as far so a timeline need not displace a direct hit.
+async fn direct(
+    view: &dyn View,
+    owner: &Owner,
+    known_by: Option<Moment>,
+    pending: Search<'_>,
+    limit: usize,
+) -> Result<Vec<Hit>, Unsure> {
+    let mut hits = pending.await?;
+    if limit == 0 || hits.len() <= limit {
+        return Ok(hits);
+    }
+    let ids = hits
+        .iter()
+        .filter_map(|hit| match hit.item {
+            Item::Claim(id) => Some(id),
+            Item::Said(_) => None,
+        })
+        .collect::<Vec<_>>();
+    if ids.is_empty() {
+        hits.truncate(limit);
+        return Ok(hits);
+    }
+    let pages = view
+        .claims_at(owner, &ids, known_by)
+        .await?
+        .into_iter()
+        .filter(|row| row.claim.kind == Kind::Page && row.claim.text.contains('\n'))
+        .map(|row| row.seq)
+        .collect::<BTreeSet<_>>();
+    let mut direct = hits
+        .iter()
+        .enumerate()
+        .filter(|(_, hit)| !matches!(hit.item, Item::Claim(id) if pages.contains(&id)));
+    if let Some((i, _)) = direct.nth(limit - 1) {
+        hits.truncate(i + 1);
+    }
+    Ok(hits)
+}
+
+pub(super) async fn search(view: &dyn View, q: &Query<'_>, deadline: Instant) -> Ranking {
+    let hint = hints(q.question, q.now);
+    let (o, s) = (q.owner, q.scope);
+    let limit = if q.per_path == 0 {
+        0
+    } else {
+        q.per_path.saturating_add(q.given.len().saturating_mul(2))
+    };
+    let n = limit.saturating_mul(2);
+    let mut paths = vec![
+        (Path::Words, view.by_words(o, q.question, s, n)),
+        (Path::Links, view.by_links(o, q.seeds, &hint.names, s, n)),
+    ];
+    if !q.vector.is_empty() {
+        paths.push((Path::Meaning, view.by_meaning(o, q.vector, s, n)));
+    }
+    if let Some(span) = hint.time {
+        paths.push((Path::Time, view.by_time(o, span, s, n)));
+    }
+    let paths = paths
+        .into_iter()
+        .map(|(path, pending)| {
+            (
+                path,
+                Box::pin(direct(view, o, s.known_by, pending, limit)) as Search<'_>,
+            )
+        })
+        .collect();
+    fuse(paths, deadline).await
+}
+
+pub(super) async fn expand(
+    view: &dyn View,
+    q: &Query<'_>,
+    ranking: &mut Ranking,
+    deadline: Instant,
+) {
+    // A first-person hit can identify a speaker the question never names.
+    // Use spare link slots for that speaker's other evidence. Only the
+    // reranker gets to promote these indirect matches over direct hits.
+    let used = ranking
+        .hits
+        .iter()
+        .filter(|h| h.ranks.contains_key(&Path::Links))
+        .count();
+    if used >= q.per_path || ranking.paths.get(&Path::Links) != Some(&Status::Complete) {
+        return;
+    }
+    let Some(seed) = ranking
+        .hits
+        .iter()
+        .find(|h| matches!(h.item, Item::Said(_)))
+    else {
+        return;
+    };
+    let search = view.by_links(
+        q.owner,
+        std::slice::from_ref(&seed.item),
+        &[],
+        q.scope,
+        q.per_path - used,
+    );
+    let Some(Ok(related)) = until(deadline, search).await else {
+        return;
+    };
+    let mut seen: std::collections::BTreeSet<_> =
+        ranking.hits.iter().map(|h| h.item.clone()).collect();
+    for (position, hit) in related.into_iter().enumerate() {
+        if seen.insert(hit.item.clone()) {
+            let rank = (used + position + 1) as u32;
+            ranking.hits.push(Ranked {
+                item: hit.item,
+                ranks: BTreeMap::from([(Path::Links, rank)]),
+                score: 1.0 / (60.0 + f64::from(rank)),
+                judged: None,
+            });
+        }
+    }
+}
+
+async fn fuse(mut paths: Vec<(Path, Search<'_>)>, deadline: Instant) -> Ranking {
+    let mut votes = BTreeMap::<Item, BTreeMap<Path, u32>>::new();
+    let mut ranking = Ranking::default();
+    // Completed paths write directly into votes, so dropping the unfinished
+    // futures at the shared deadline cannot discard a successful sibling.
+    until(
+        deadline,
+        poll_fn(|cx| {
+            paths.retain_mut(|(path, future)| {
+                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    future.as_mut().poll(cx)
+                }));
+                let status = match result {
+                    Ok(Poll::Pending) => return true,
+                    _ if Instant::now() >= deadline => Status::Late,
+                    Err(_) => Status::Failed("path panicked".into()),
+                    Ok(Poll::Ready(Err(error))) => Status::Failed(error.0),
+                    Ok(Poll::Ready(Ok(hits))) => {
+                        for (rank, hit) in (1_u32..).zip(hits) {
+                            votes
+                                .entry(hit.item)
+                                .or_default()
+                                .entry(*path)
+                                .or_insert(rank);
+                        }
+                        Status::Complete
+                    }
+                };
+                ranking.paths.insert(*path, status);
+                false
+            });
+            if paths.is_empty() {
+                Poll::Ready(())
+            } else {
+                Poll::Pending
+            }
+        }),
+    )
+    .await;
+    for (path, _) in paths {
+        ranking.paths.insert(path, Status::Late);
+    }
+    // Sum in path order, break ties in Item order, independent of wake order.
+    ranking.hits = votes
+        .into_iter()
+        .map(|(item, ranks)| Ranked {
+            item,
+            score: ranks.values().map(|&r| 1.0 / (60.0 + f64::from(r))).sum(),
+            ranks,
+            judged: None,
+        })
+        .collect();
+    ranking.hits.sort_by(|a, b| b.score.total_cmp(&a.score));
+    ranking
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mind::recall::tests::run;
+    use std::{
+        future::{pending, ready},
+        time::Duration,
+    };
+
+    #[test]
+    fn failed_and_stalled_paths_preserve_sibling_ranks() {
+        let hit = |id| Hit {
+            item: Item::Claim(id),
+            score: 0.0,
+        };
+        let paths: Vec<(Path, Search<'_>)> = vec![
+            (Path::Time, Box::pin(pending())),
+            (Path::Words, Box::pin(ready(Err(Unsure("offline".into()))))),
+            (
+                Path::Links,
+                Box::pin(ready(Ok(vec![hit(1), hit(2), hit(2)]))),
+            ),
+            (Path::Meaning, Box::pin(ready(Ok(vec![hit(2)])))),
+        ];
+        let r = run(fuse(paths, Instant::now() + Duration::from_millis(50)));
+        assert_eq!((r.failed(), r.late()), (1, 1));
+        assert_eq!(r.paths[&Path::Time], Status::Late);
+        assert_eq!(r.hits[0].item, Item::Claim(2));
+        assert_eq!(r.hits[0].ranks[&Path::Links], 2);
+        assert!((r.hits[0].score - (1.0 / 61.0 + 1.0 / 62.0)).abs() < 1e-12);
+    }
+}

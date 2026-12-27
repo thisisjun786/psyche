@@ -530,6 +530,51 @@ fn exact_clipped_quote_cannot_bypass_review() {
 }
 
 #[test]
+fn paraphrase_of_a_clipped_quote_needs_review() {
+    for (line, quote, text) in [
+        (
+            "It is not true that I speak French.",
+            "I speak French",
+            "Assistant speaks French.",
+        ),
+        (
+            "I never said that I moved to Oslo.",
+            "I moved to Oslo",
+            "Assistant moved to Oslo.",
+        ),
+        (
+            "I doubt that my sister lives in Oslo.",
+            "my sister lives in Oslo",
+            "Assistant's sister lives in Oslo.",
+        ),
+        (
+            "I will move to Oslo if I get the job.",
+            "I will move to Oslo",
+            "Assistant will move to Oslo.",
+        ),
+    ] {
+        let mut raw = item(1, text);
+        raw["quote"] = json!(quote);
+        let rows = lines(&[line]);
+        let draft = draw(&chunks(&rows, 0, false)[0], json!([raw]));
+        assert_eq!(draft.checks().len(), 1, "{line}");
+        let input: Value = serde_json::from_str(&draft.checks()[0].input).unwrap();
+        assert_eq!(input["lines"][0][2], line);
+    }
+    for (line, quote) in [
+        ("Hello! I speak French. Welcome.", "I speak French."),
+        ("Hello! I speak French. Welcome.", "I speak French"),
+        ("I speak French", "I speak French"),
+    ] {
+        let mut raw = item(1, "Assistant speaks French.");
+        raw["quote"] = json!(quote);
+        let rows = lines(&[line]);
+        let draft = draw(&chunks(&rows, 0, false)[0], json!([raw]));
+        assert!(draft.checks().is_empty(), "{line} / {quote}");
+    }
+}
+
+#[test]
 fn complete_sentence_inside_a_line_needs_no_extra_check() {
     let rows = lines(&["Hello! I speak French. Welcome."]);
     for quote in [&rows[0].text[..], "I speak French."] {

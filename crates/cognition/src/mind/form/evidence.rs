@@ -79,16 +79,16 @@ pub(super) fn lower(claim: &mut Claim) {
 
 // Anchor the copied words inside the cited passage, then look beyond both
 // edges of the quote. A different occurrence elsewhere may stand alone.
-// A paraphrase may not match the passage and can still bypass this check.
+// For a paraphrase, look beyond the quote itself.
 fn clipped(line: &str, start: u32, end: u32, text: &str) -> bool {
     let base = start as usize;
-    let words = text.trim_end_matches(|c: char| !c.is_alphanumeric());
+    let trim = |s: &str| s.trim_end_matches(|c: char| !c.is_alphanumeric()).len();
+    let words = &text[..trim(text)];
     if words.is_empty() {
         return false;
     }
-    let Some((first, last)) = locate(&line[base..end as usize], words) else {
-        return false;
-    };
+    let quote = &line[base..end as usize];
+    let (first, last) = locate(quote, words).unwrap_or((0, trim(quote) as u32));
     let stop = ['.', '!', '?', '。', '！', '？'];
     let before = &line[..base + first as usize];
     let after = &line[base + last as usize..];

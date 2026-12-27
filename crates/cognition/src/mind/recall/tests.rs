@@ -75,6 +75,7 @@ fn claim(n: u64, text: &str) -> Claim {
         },
         said_at: Some(source.at),
         utc_offset_min: source.utc_offset_min,
+        held_utc_offset_min: None,
         learned_at: source.at,
         fiction: false,
         always: false,
@@ -179,6 +180,29 @@ fn local_yesterday_ranks_by_the_askers_calendar() {
         let found = run(recall(&view, &q)).unwrap();
         assert_eq!(found.ranking.hits[0].item, Item::Said(line(id, "").source));
     }
+}
+
+#[test]
+fn a_note_dates_the_report_and_its_interval_on_their_own_calendars() {
+    // Noted for 2024-02-28 in UTC, corrected at 00:30 on 2024-03-01 at UTC+9.
+    let mut edited = claim(1, "Mira works in the orchard.");
+    edited.held.from = Some(Moment(1_709_078_400_000));
+    edited.said_at = Some(Moment(1_709_220_600_000));
+    edited.utc_offset_min = Some(540);
+    edited.held_utc_offset_min = Some(0);
+    let view = load(vec![line(1, &edited.text)], vec![(1, edited)]);
+    let o = owner("a");
+    let found = run(recall(
+        &view,
+        &Query::new(&o, "orchard", Moment(1_709_300_000_000)),
+    ))
+    .unwrap();
+    let text = found.note.unwrap().text;
+    assert!(
+        text.contains(r#""said":"2024-03-01T00:30+09:00""#),
+        "{text}"
+    );
+    assert!(text.contains(r#""since":"2024-02-28""#), "{text}");
 }
 
 #[test]

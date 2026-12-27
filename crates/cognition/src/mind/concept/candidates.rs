@@ -23,7 +23,7 @@ impl Candidate<'_> {
                 "speaker": k.claim.holder, "text": k.claim.text, "held": k.claim.held,
                 "fiction":k.claim.fiction
             });
-            if let Some(offset) = k.claim.utc_offset_min {
+            if let Some(offset) = k.claim.held_offset() {
                 value["utc_offset_min"] = json!(offset);
             }
             value
@@ -57,9 +57,9 @@ impl Candidate<'_> {
         if let Some(other) = self.other
             && (held.from != first.held.from || held.from.is_none() && held.to != first.held.to)
         {
-            return other.claim.utc_offset_min;
+            return other.claim.held_offset();
         }
-        first.utc_offset_min
+        first.held_offset()
     }
 }
 

@@ -223,6 +223,9 @@ pub(super) fn select(
         {
             value["utc_offset_min"] = json!(offset);
         }
+        if let Some(offset) = c.held_utc_offset_min {
+            value["held_utc_offset_min"] = json!(offset);
+        }
         // Append sources in entry order so later entries cannot change
         // the encoded width of an earlier range index.
         let mut sources = BTreeSet::from([record(row.seq)]);

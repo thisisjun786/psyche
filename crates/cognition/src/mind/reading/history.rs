@@ -96,6 +96,7 @@ mod tests {
                 held: Span::default(),
                 said_at: None,
                 utc_offset_min: None,
+                held_utc_offset_min: None,
                 learned_at: Moment(0),
                 fiction: false,
                 always: false,

@@ -30,6 +30,7 @@ fn claim(seq: u64, value: &str, start: i64) -> Kept {
             },
             said_at: Some(Moment(8)),
             utc_offset_min: None,
+            held_utc_offset_min: None,
             learned_at: Moment(start),
             fiction: false,
             always: false,

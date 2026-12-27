@@ -29,6 +29,7 @@ fn fact(seq: u64, text: &str, labels: &[&str]) -> Kept {
             held: Span::default(),
             said_at: Some(Moment(4)),
             utc_offset_min: None,
+            held_utc_offset_min: None,
             learned_at: Moment(7),
             fiction: false,
             always: false,

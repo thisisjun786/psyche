@@ -143,6 +143,9 @@ pub struct Claim {
     /// Minutes east of UTC at the source. Missing offsets use UTC for arithmetic.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub utc_offset_min: Option<i32>,
+    /// The calendar that set `held`, only when it differs from the source's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub held_utc_offset_min: Option<i32>,
     pub learned_at: Moment,
     /// It happened in the simulated world. Whatever rests on such a claim is fiction too, and none of it is evidence
     /// about the real person, their work or a permission.
@@ -156,6 +159,11 @@ pub struct Claim {
 }
 
 impl Claim {
+    /// The offset for showing `held`. `utc_offset_min` is for `said_at`.
+    pub(super) fn held_offset(&self) -> Option<i32> {
+        self.held_utc_offset_min.or(self.utc_offset_min)
+    }
+
     /// Everything it rests on. If any of the claims it was made from falls, it falls and is made again from the rest.
     pub fn rests_on(&self) -> Vec<SourceRef> {
         let mut all: Vec<SourceRef> = self

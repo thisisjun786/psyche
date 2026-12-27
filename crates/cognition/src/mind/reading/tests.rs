@@ -22,6 +22,7 @@ fn row(seq: u64, kind: Kind, text: &str) -> Kept {
             learned_at: Moment(-1),
             said_at: None,
             utc_offset_min: None,
+            held_utc_offset_min: None,
             fiction: false,
             relation: None,
             always: false,

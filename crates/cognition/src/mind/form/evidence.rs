@@ -231,6 +231,7 @@ impl Chunk<'_> {
             held: span.unwrap_or_default(),
             said_at: Some(line.at),
             utc_offset_min: line.utc_offset_min,
+            held_utc_offset_min: None,
             learned_at,
             fiction: self.fiction,
             always: raw["always"] == true

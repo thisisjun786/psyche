@@ -637,7 +637,7 @@
         "0034",
         "0035"
       ],
-      "status": "planned",
+      "status": "verified",
       "dialogue": "aligned",
       "scene": "Two reviews can run together. A report must wait for both. If the answer claims an unfinished review is done, Icarus flags it.",
       "must_keep": [
@@ -651,7 +651,7 @@
         "도구 경고가 없으면 승인으로 보거나 추천으로 의존 관계·예산을 무시하는 방식",
         "모든 답을 다시 쓰게 하거나 사용자 응답 대기를 비정상 중단으로 보는 방식"
       ],
-      "current_gap": "첫 출시의 규칙 기반 작업 조율은 유지한다. 0.1.0에서 배정 추천과 답변·도구·화면·월드 판정을 지점별로 평가한다.",
+      "current_gap": "Advisory only. No live paired win has been established for automatic branching.",
       "evidence": [
         "typed-judgment-module-map"
       ],
@@ -686,7 +686,14 @@
         "자유 발언 점수가 높아도 지목된 사람이 먼저 답하고 반응이 불필요하면 침묵한다 (test)",
         "동일 모델·예산 비교에서 개선이 없거나 퇴행한 지점의 자동 분기는 꺼져 있다 (test)"
       ],
-      "issues": []
+      "issues": [
+        309
+      ],
+      "proof": {
+        "commit": "3c22f09d80a610fa69ae45f5a487afba06674c48",
+        "checked_at": "2026-12-28",
+        "evidence": "Locked workspace nextest 2288 passed, 52 skipped. 19 doctests, Clippy and four repository checks passed. Offline coverage of dispatch, warnings, recovery, Cradle, Box and paired gates."
+      }
     },
     {
       "id": "psyche-core/t3-code-bridge",

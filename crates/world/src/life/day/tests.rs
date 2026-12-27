@@ -752,17 +752,14 @@ fn a_step_for_another_day_never_leans_on_the_day_it_was_written() {
     assert_eq!(what(0, "Fold.", mixed).unwrap(), mixed);
     assert_eq!(what(1, "Fold.", mixed).unwrap(), "앞줄에 앉아 본다.");
     // With nothing left there is no step yet. The purpose is private and never stands in.
-    for only in [
-        "막을 어제 높이에 건다.",
-        "조금 전 높이에 건다.",
-        "Hang it above Today's mark.",
-    ] {
+    for only in ["막을 어제 높이에 건다.", "Hang it above Today's mark."] {
         assert_eq!(what(1, "Find out whether to trust Kite.", only), None);
     }
     for plain in [
         "그제야 문을 연다.",
         "이따금 고개를 든다.",
         "아까운 종이를 모은다.",
+        "만조 조금 전에 물을 본다.",
         "Knock, then show what you know.",
     ] {
         assert_eq!(what(1, "Fold.", plain).unwrap(), plain);

@@ -156,11 +156,21 @@ impl Engine {
     /// Select up to `width` independent steps. The host must claim each one
     /// and recheck its basis before sending. Uncommitted steps remain selectable.
     pub async fn ready(&self, owner: &Owner, width: usize) -> Result<Vec<Todo>, WorkerError> {
+        Ok(self.ready_with_follow(owner, width).await?.0)
+    }
+
+    /// Return the projection result from this selection without an extra follow.
+    pub async fn ready_with_follow(
+        &self,
+        owner: &Owner,
+        width: usize,
+    ) -> Result<(Vec<Todo>, Followed), WorkerError> {
         if width == 0 {
-            return Ok(Vec::new());
+            return Ok((Vec::new(), Followed::default()));
         }
         let ended = self.past.ended(owner).await.map_err(|e| error(&e.0))?;
-        self.follow_ended(owner, &Cancel::default(), &ended, None)
+        let followed = self
+            .follow_ended(owner, &Cancel::default(), &ended, None)
             .await?;
         // Take ownership across awaits. On cancellation or a partial read,
         // the next selection can always reconstruct from the seat.
@@ -247,7 +257,7 @@ impl Engine {
                 }
             });
         }
-        Ok(todos)
+        Ok((todos, followed))
     }
 
     fn request(&self, step: &Step) -> Option<Arc<Pending>> {

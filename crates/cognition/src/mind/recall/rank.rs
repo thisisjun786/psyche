@@ -36,6 +36,13 @@ pub struct Ranked {
     pub judged: Option<f32>,
 }
 
+impl Ranked {
+    /// The contribution of a one-based path rank before reranking.
+    pub fn contribution(rank: u32) -> f64 {
+        1.0 / (60.0 + f64::from(rank))
+    }
+}
+
 #[derive(Default, Debug, PartialEq)]
 pub struct Ranking {
     /// Only attempted paths. Missing vectors and time hints are not failures.
@@ -173,7 +180,7 @@ pub(super) async fn expand(
             ranking.hits.push(Ranked {
                 item: hit.item,
                 ranks: BTreeMap::from([(Path::Links, rank)]),
-                score: 1.0 / (60.0 + f64::from(rank)),
+                score: Ranked::contribution(rank),
                 judged: None,
             });
         }
@@ -227,7 +234,7 @@ async fn fuse(mut paths: Vec<(Path, Search<'_>)>, deadline: Instant) -> Ranking 
         .into_iter()
         .map(|(item, ranks)| Ranked {
             item,
-            score: ranks.values().map(|&r| 1.0 / (60.0 + f64::from(r))).sum(),
+            score: ranks.values().copied().map(Ranked::contribution).sum(),
             ranks,
             judged: None,
         })

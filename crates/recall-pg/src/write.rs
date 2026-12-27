@@ -237,11 +237,13 @@ async fn reconcile_stretches(
     delta: &JournalDelta,
 ) -> Result<(), Unsure> {
     let ids: Vec<_> = delta.revisions.keys().collect();
+    let lines: Vec<_> = delta.origins.keys().map(|line| json!(line)).collect();
     let rows = tx
         .query(
             "SELECT ref,body->'stretch' FROM psyche_recall.docs
-         WHERE owner=$1 AND seq IS NULL AND NOT fallen AND body#>>'{stretch,id}'=ANY($2)",
-            &[&owner, &ids],
+         WHERE owner=$1 AND seq IS NULL AND NOT fallen AND
+             (body#>>'{stretch,id}'=ANY($2) OR (NOT body ? 'stretch' AND ref=ANY($3)))",
+            &[&owner, &ids, &lines],
         )
         .await
         .map_err(unsure)?;
@@ -249,11 +251,17 @@ async fn reconcile_stretches(
     let mut kept = Vec::new();
     for row in rows {
         let line: Ref = serde_json::from_value(row.get(0)).map_err(unsure)?;
-        let stretch: Ref = serde_json::from_value(row.get(1)).map_err(unsure)?;
-        if delta.superseded(&line, &stretch)? {
+        let stretch: Option<Ref> = row
+            .get::<_, Option<Value>>(1)
+            .map(serde_json::from_value)
+            .transpose()
+            .map_err(unsure)?;
+        if let Some(previous) = &stretch
+            && delta.superseded(&line, previous)?
+        {
             retired.push(json!(line));
         } else if let Some(current) = delta.origins.get(&line)
-            && current != &stretch
+            && Some(current) != stretch.as_ref()
         {
             kept.push(json!({"line":line,"stretch":current}));
         }

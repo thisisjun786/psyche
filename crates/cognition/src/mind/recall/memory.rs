@@ -377,11 +377,26 @@ impl View for MemoryView {
                     .keys()
                     .filter_map(|item| match item {
                         Item::Said(line) => {
-                            Some((line.clone(), index.stretches.get(line).cloned()))
+                            let Body::Line(said) = &index.doc(item)?.body else {
+                                return None;
+                            };
+                            Some((
+                                line.clone(),
+                                said.session.clone(),
+                                index.stretches.get(line).cloned(),
+                            ))
                         }
                         Item::Claim(_) => None,
                     })
                     .collect()
+            })
+        })
+    }
+
+    fn has_retired<'a>(&'a self, owner: &'a Owner, sources: &'a [Ref]) -> Reply<'a, bool> {
+        Box::pin(async move {
+            self.read(owner, |index| {
+                sources.iter().any(|r| index.fallen.contains(r))
             })
         })
     }

@@ -216,8 +216,8 @@ pub enum EmbeddingSpace {
     RebuildRequired,
 }
 
-/// An indexed line and its original stretch, if it came from the journal.
-pub type IndexedLine = (Ref, Option<Ref>);
+/// Identity, session and optional stretch. Older indexes stored only the session.
+pub type IndexedLine = (Ref, String, Option<Ref>);
 
 /// Read model over claims and lines. Every call stays within one owner. What has fallen is never returned.
 pub trait View: Send + Sync {
@@ -306,6 +306,14 @@ pub trait View: Send + Sync {
         _delta: &'a JournalDelta,
     ) -> BoxFuture<'a, Result<bool, Unsure>> {
         Box::pin(async { Err(Unsure("journal indexing unavailable".into())) })
+    }
+    /// Check the exact sources selected for publication in the shared projection.
+    fn has_retired<'a>(
+        &'a self,
+        _owner: &'a Owner,
+        _sources: &'a [Ref],
+    ) -> BoxFuture<'a, Result<bool, Unsure>> {
+        Box::pin(async { Err(Unsure("retirement check unavailable".into())) })
     }
     /// Record identities hidden by journal edits even if the seat still lists them.
     fn retired_records<'a>(&'a self, _owner: &'a Owner) -> BoxFuture<'a, Result<Vec<u64>, Unsure>> {

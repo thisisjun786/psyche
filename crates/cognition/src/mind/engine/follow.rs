@@ -377,7 +377,8 @@ impl Engine {
                 }
             }
         }
-        if !batch.said.is_empty() || (replay && !delta.revisions.is_empty()) {
+        // Even if all lines already exist, attach their stretch to pre-upgrade rows.
+        if !delta.revisions.is_empty() {
             if !self
                 .seat
                 .fallen_since(batch.upto.withdrawal, 1)

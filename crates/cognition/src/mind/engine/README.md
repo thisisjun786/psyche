@@ -40,6 +40,11 @@ reading. It retires the old quotations and dependent records from the view,
 including mixed-source pages, while keeping unrelated record numbers.
 Withdrawal still applies to every revision of an ID.
 
+For an older index without stretch identities, the first follow matches
+lines to the complete journal by session and source. It attaches stretch
+identities to survivors and retires missing lines from those sessions.
+Supplemental rows in sessions outside the journal remain independent.
+
 Before a reading or page is proposed, the worker traces its parents and
 checks quoted ranges against the journal again, including on resumed turns.
 The journal must serve those originals at the requested revisions.

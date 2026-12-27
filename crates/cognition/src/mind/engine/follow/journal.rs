@@ -10,7 +10,7 @@ use psyche_outlets::{
 
 #[derive(Clone)]
 pub(super) struct Position {
-    session: String,
+    pub(super) session: String,
     start: u64,
     end: u64,
     pub(super) lines: std::sync::Arc<[Ref]>,

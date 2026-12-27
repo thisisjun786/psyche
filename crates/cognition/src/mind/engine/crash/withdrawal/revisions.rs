@@ -94,8 +94,38 @@ fn observations(seat: &Seat, worker: &mut Engine) -> Vec<u64> {
 
 #[test]
 fn reopening_before_extraction_retires_a_replaced_line_even_when_its_id_changes() {
+    check_reopening(false);
+}
+
+#[test]
+fn reopening_before_extraction_reconciles_legacy_lines_without_a_stretch() {
+    check_reopening(true);
+}
+
+fn check_reopening(legacy: bool) {
     let (_dir, seat, mut worker) = setup();
     assert!(heard(&worker).contains("cats"));
+    if legacy {
+        let lines = block(worker.view.lines(
+            &owner(),
+            &[Ref {
+                id: "pets".into(),
+                revision: 1,
+            }],
+            2,
+        ))
+        .unwrap();
+        assert!(lines.iter().any(|l| l.source.id == "pets"));
+        block(worker.view.clear(&owner())).unwrap();
+        assert!(
+            block(
+                worker
+                    .view
+                    .supplement(&owner(), Default::default(), &lines, &[])
+            )
+            .unwrap()
+        );
+    }
     assert!(snapshot(&seat).rows.is_empty());
     revise(&mut worker, true);
     let restarted = Engine::new(

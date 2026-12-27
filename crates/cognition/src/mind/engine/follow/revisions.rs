@@ -140,9 +140,11 @@ impl Engine {
         let mut retired = saved.revisions.retired.clone();
         let previous = if saved.stretches.is_empty() {
             // A stretch can be edited before extraction leaves any receipts.
-            // Host-indexed lines without a stretch are not evidence of removal.
+            // For pre-upgrade lines, Past supplies the complete membership of
+            // each journal session. Leave independent host sessions alone.
+            let sessions: HashSet<_> = stretches.values().map(|p| p.session.as_str()).collect();
             let mut previous = Vec::new();
-            for (line, talk) in self.view.indexed_lines(owner).await.map_err(unsure)? {
+            for (line, session, talk) in self.view.indexed_lines(owner).await.map_err(unsure)? {
                 if let Some(s) = talk {
                     if let Some(current) = originals.talks.get(&talk_key(&s.id))
                         && *current < s.revision
@@ -150,7 +152,9 @@ impl Engine {
                         return Err(WorkerError("journal behind view".into()));
                     }
                     previous.push(line);
-                } else if originals.lines.contains_key(&line.id) {
+                } else if originals.lines.contains_key(&line.id)
+                    || sessions.contains(session.as_str())
+                {
                     previous.push(line);
                 }
             }

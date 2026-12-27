@@ -38,7 +38,16 @@ impl Edits {
                 .map_err(|_| Error::Changed)?
                 .mark(&mut claims);
         }
-        if view.mark(owner).await? != mark {
+        // A journal edit can retire a claim or verdict without advancing
+        // either seat cursor. Restart if the page spanned two projections.
+        if view.mark(owner).await? != mark
+            || view
+                .retired_records(owner)
+                .await?
+                .into_iter()
+                .collect::<std::collections::HashSet<_>>()
+                != retired
+        {
             return Err(Error::Changed);
         }
         Ok(Listing {

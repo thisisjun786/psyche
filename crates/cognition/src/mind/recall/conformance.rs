@@ -536,6 +536,11 @@ async fn revised_sources(view: &dyn View, owner: &Owner) {
     let mut mixed = depot(&old, "Rome", 1);
     mixed.evidence.extend(depot(&safe, "five", 1).evidence);
     let mark = Mark::default();
+    // An explicit record retirement can precede the first indexed quote.
+    assert!(view.retire(owner, mark, &[record(9)]).await.unwrap());
+    assert_eq!(view.retired_records(owner).await.unwrap(), [9]);
+    assert!(view.has_retired(owner, &[record(9)]).await.unwrap());
+    view.clear(owner).await.unwrap();
     // Persist the containing stretch even when extraction has not started.
     let first = Batch {
         said: vec![(old.clone(), vec![])],
@@ -557,7 +562,49 @@ async fn revised_sources(view: &dyn View, owner: &Owner) {
     );
     assert_eq!(
         view.indexed_lines(owner).await.unwrap(),
-        [(old.source.clone(), Some(stretch))]
+        [(old.source.clone(), old.session.clone(), Some(stretch))]
+    );
+    // Upgrade an existing supplement without re-inserting its words.
+    view.clear(owner).await.unwrap();
+    assert!(
+        view.supplement(owner, mark, std::slice::from_ref(&old), &[])
+            .await
+            .unwrap()
+    );
+    let talk = Ref {
+        id: "journal".into(),
+        revision: 1,
+    };
+    assert!(
+        view.apply_journal(owner, &Batch::default(), &journal(&talk, &old.source))
+            .await
+            .unwrap()
+    );
+    assert_eq!(
+        view.indexed_lines(owner).await.unwrap(),
+        [(old.source.clone(), old.session.clone(), Some(talk))]
+    );
+    assert!(
+        !view
+            .has_retired(owner, std::slice::from_ref(&old.source))
+            .await
+            .unwrap()
+    );
+    assert!(
+        view.retire(owner, mark, std::slice::from_ref(&old.source))
+            .await
+            .unwrap()
+    );
+    assert!(
+        view.has_retired(owner, std::slice::from_ref(&old.source))
+            .await
+            .unwrap()
+    );
+    assert!(
+        !view
+            .has_retired(owner, std::slice::from_ref(&current.source))
+            .await
+            .unwrap()
     );
     // Both writers saw the empty mark before extraction. The new stretch
     // replaces a line by a different ID. Check both commit orders.
@@ -598,7 +645,11 @@ async fn revised_sources(view: &dyn View, owner: &Owner) {
         }
         assert_eq!(
             view.indexed_lines(owner).await.unwrap(),
-            [(replacement.source.clone(), Some(later.clone()))]
+            [(
+                replacement.source.clone(),
+                replacement.session.clone(),
+                Some(later.clone())
+            )]
         );
         assert!(
             view.by_words(owner, "Rome", Scope::default(), 10)
@@ -619,7 +670,7 @@ async fn revised_sources(view: &dyn View, owner: &Owner) {
         }
         assert_eq!(
             view.indexed_lines(owner).await.unwrap(),
-            [(current.source.clone(), None)]
+            [(current.source.clone(), current.session.clone(), None)]
         );
         let batch = Batch {
             said: vec![(old.clone(), vec![]), (safe.clone(), vec![])],

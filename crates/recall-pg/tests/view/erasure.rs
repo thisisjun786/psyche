@@ -68,7 +68,10 @@ async fn retiring_one_revision_erases_its_dependents_and_keeps_the_next_revision
     assert!(!view.retire(owner, Mark::default(), &sources).await.unwrap());
     assert_eq!(
         view.indexed_lines(owner).await.unwrap(),
-        [(old.source.clone(), None), (safe.source.clone(), None)]
+        [
+            (old.source.clone(), old.session.clone(), None),
+            (safe.source.clone(), safe.session.clone(), None)
+        ]
     );
     assert_eq!(
         view.claims(owner, &[1]).await.unwrap()[0].replaced_by,
@@ -80,7 +83,7 @@ async fn retiring_one_revision_erases_its_dependents_and_keeps_the_next_revision
         assert_eq!(view.mark(owner).await.unwrap(), batch.upto);
         assert_eq!(
             view.indexed_lines(owner).await.unwrap(),
-            [(safe.source.clone(), None)]
+            [(safe.source.clone(), safe.session.clone(), None)]
         );
         let kept = view.claims(owner, &[1, 2, 3, 4, 6, 7]).await.unwrap();
         assert_eq!(kept.len(), 1);
@@ -186,7 +189,7 @@ async fn retiring_before_delivery_allows_new_revisions_until_withdrawal() {
     view.apply(owner, &batch).await.unwrap();
     assert_eq!(
         view.indexed_lines(owner).await.unwrap(),
-        [(current.source.clone(), None)]
+        [(current.source.clone(), current.session.clone(), None)]
     );
     assert_eq!(view.claims(owner, &[2]).await.unwrap().len(), 1);
     assert!(view.claims(owner, &[4]).await.unwrap().is_empty());

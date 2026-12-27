@@ -375,7 +375,7 @@ impl View for PgView {
     fn indexed_lines<'a>(&'a self, owner: &'a Owner) -> Reply<'a, Vec<IndexedLine>> {
         Box::pin(async move {
             self.rows(
-                "SELECT ref,body->'stretch' FROM psyche_recall.docs WHERE owner=$1 AND seq IS NULL AND NOT fallen
+                "SELECT ref,body->'stretch',body->>'session' FROM psyche_recall.docs WHERE owner=$1 AND seq IS NULL AND NOT fallen
                  ORDER BY ref->>'id' COLLATE \"C\",ref->'revision'",
                 &[&key(owner)],
             )
@@ -384,17 +384,31 @@ impl View for PgView {
             .map(|row| {
                 let source = serde_json::from_value(row.get(0)).map_err(unsure)?;
                 let stretch = row.get::<_, Option<serde_json::Value>>(1).map(serde_json::from_value).transpose().map_err(unsure)?;
-                Ok((source, stretch))
+                Ok((source, row.try_get(2).map_err(unsure)?, stretch))
             })
             .collect()
+        })
+    }
+    fn has_retired<'a>(&'a self, owner: &'a Owner, sources: &'a [Ref]) -> Reply<'a, bool> {
+        Box::pin(async move {
+            let keys: Vec<_> = sources
+                .iter()
+                .flat_map(|r| [json!(r), json!({"retired":r})])
+                .collect();
+            let hits = self
+                .rows(
+                    "SELECT 1 FROM psyche_recall.falls WHERE owner=$1 AND ref=ANY($2) LIMIT 1",
+                    &[&key(owner), &keys],
+                )
+                .await?;
+            Ok(!hits.is_empty())
         })
     }
     fn retired_records<'a>(&'a self, owner: &'a Owner) -> Reply<'a, Vec<u64>> {
         Box::pin(async move {
             self.rows(
                 "SELECT split_part(ref->>'id', ':', 2) FROM psyche_recall.falls
-                 WHERE owner=$1 AND ref->>'id' LIKE 'record:%'
-                   AND EXISTS (SELECT FROM psyche_recall.falls WHERE owner=$1 AND ref ? 'retired')",
+                 WHERE owner=$1 AND ref->>'id' ~ '^record:[0-9]+$' AND ref->'revision'='1'::jsonb",
                 &[&key(owner)],
             )
             .await?

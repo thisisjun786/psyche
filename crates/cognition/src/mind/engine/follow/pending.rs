@@ -73,6 +73,9 @@ impl View for Combined {
     fn indexed_lines<'a>(&'a self, o: &'a Owner) -> Reply<'a, Vec<IndexedLine>> {
         self.base.indexed_lines(o)
     }
+    fn has_retired<'a>(&'a self, o: &'a Owner, sources: &'a [Ref]) -> Reply<'a, bool> {
+        self.base.has_retired(o, sources)
+    }
     fn retired_records<'a>(&'a self, o: &'a Owner) -> Reply<'a, Vec<u64>> {
         self.base.retired_records(o)
     }

@@ -837,9 +837,9 @@
         253
       ],
       "proof": {
-        "commit": "330a05e9f5b050852c23e01d4cf978e2879681ed",
+        "commit": "b4f3c4fcfdf309306da9959bb744ced8b1b53ce6",
         "checked_at": "2026-12-28",
-        "evidence": "Locked workspace nextest passed 2619, skipped 63. All 20 doctests and four repository checks passed. Admission and replay evidence cover all eight guarantees. Both plug checks caught injected faults."
+        "evidence": "Locked workspace nextest passed 2620, skipped 63. All 20 doctests and four repository checks passed. Eight guarantees verified. Plug checks caught identity, reuse, cancellation and safety faults."
       }
     },
     {

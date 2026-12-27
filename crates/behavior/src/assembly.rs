@@ -58,6 +58,10 @@ pub struct Assembler<'a> {
 
 type Provenance<'a> = Vec<(&'a SourceRef, Option<(u32, u32)>)>;
 
+fn snapshot<'a>(plug: &'a str, note: &'a Note) -> (&'a str, &'a str, bool) {
+    (plug, &note.text, note.seen == Seen::Everyone)
+}
+
 impl Assembler<'_> {
     fn evidence<'n>(
         &self,
@@ -107,7 +111,7 @@ impl SelectNotes for Assembler<'_> {
         for (i, (plug, note)) in candidates.iter().enumerate() {
             if let Some((priority, sources)) = self.evidence(input, plug, note) {
                 if sources.is_empty() {
-                    offered.insert((plug, &note.text, note.seen == Seen::Everyone));
+                    offered.insert(snapshot(plug, note));
                 }
                 ranked.push((i, priority, sources));
             }
@@ -126,18 +130,17 @@ impl SelectNotes for Assembler<'_> {
         let mut changed = BTreeSet::new();
         if !ranked.is_empty() {
             for (plug, note) in retained.iter().rev() {
+                // Even an expired observation separates two equal snapshots.
+                if note.from.is_empty() && !offered.contains(&snapshot(plug, note)) {
+                    changed.insert(plug);
+                }
                 let Some((priority, sources)) = self.evidence(input, plug, note) else {
                     continue;
                 };
                 if sources.is_empty() {
                     // Duties persist across changes to the plug's optional snapshot.
-                    let key = (plug, &note.text, note.seen == Seen::Everyone);
-                    if !offered.contains(&key) {
-                        changed.insert(plug);
-                    } else if !matches!(priority, Priority::Optional { .. })
-                        || !changed.contains(plug)
-                    {
-                        snapshots.insert(key);
+                    if !matches!(priority, Priority::Optional { .. }) || !changed.contains(plug) {
+                        snapshots.insert(snapshot(plug, note));
                     }
                 } else {
                     texts.insert((&note.text, sources.clone()));
@@ -168,7 +171,7 @@ impl SelectNotes for Assembler<'_> {
             // Distinct duties can share a source. Do not let an ordinary
             // paraphrase displace a duty or repeat its provenance.
             if sources.is_empty() {
-                if !snapshots.insert((plug, &note.text, note.seen == Seen::Everyone)) {
+                if !snapshots.insert(snapshot(plug, note)) {
                     continue;
                 }
             } else if !texts.insert((&note.text, sources.clone())) {

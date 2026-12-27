@@ -299,10 +299,23 @@ fn a_retained_sourceless_obligation_leaves_room_for_omitted_evidence() {
 fn a_sourceless_snapshot_can_change_back_after_an_intervening_update() {
     let calm = offer("mood", "calm", &[]);
     let retained = [calm.clone(), offer("mood", "excited", &[])];
-    assert_eq!(
-        assembler(6).select(&input(), request(), &retained, &[calm]),
-        Ok(vec![0])
-    );
+    for expired in [false, true] {
+        let policy = Assembler {
+            classify: &|turn, plug, note| {
+                if expired && note.text == "excited" {
+                    None
+                } else {
+                    classify(turn, plug, note)
+                }
+            },
+            ..assembler(6)
+        };
+        assert_eq!(
+            policy.select(&input(), request(), &retained, std::slice::from_ref(&calm)),
+            Ok(vec![0]),
+            "expired={expired}"
+        );
+    }
 }
 
 #[test]

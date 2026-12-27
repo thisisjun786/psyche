@@ -26,7 +26,8 @@ use std::{
     sync::Arc,
 };
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Target {
     Observer,
     Person,
@@ -58,17 +59,39 @@ pub struct Dreamer {
     /// Allowed sessions. False permits only self-observation in that session.
     pub sessions: BTreeMap<String, bool>,
     pub experiences: BTreeMap<Ref, Experience>,
+    world: BTreeMap<Ref, Witnessed>,
     /// Raise after the driver exhausts a step to authorize another attempt.
     pub retry: u32,
 }
 
+#[derive(Clone)]
+struct Witnessed {
+    seq: u64,
+    at: At,
+    what: String,
+}
+
 impl Dreamer {
+    /// Bind the public account of a host-verified event to a direct response.
+    /// The source remains under its original owner. Never import private sides.
+    pub fn witnessed(&mut self, line: Ref, seq: u64, at: At, what: String) {
+        self.world.insert(line, Witnessed { seq, at, what });
+    }
+
+    fn witnesses(&self, entry: &PeerEntry) -> impl Iterator<Item = SourceRef> {
+        entry
+            .evidence
+            .iter()
+            .filter_map(|e| self.world.get(&e.line).map(|w| record(w.seq)))
+    }
+
     pub fn new(owner: Owner, now: At) -> Self {
         Self {
             owner,
             now,
             sessions: BTreeMap::new(),
             experiences: BTreeMap::new(),
+            world: BTreeMap::new(),
             retry: 0,
         }
     }
@@ -265,6 +288,7 @@ impl Engine {
                 }
                 for (seq, entry) in latest.values() {
                     basis.push(record(*seq));
+                    basis.extend(policy.witnesses(entry));
                     basis.extend(entry.sources().iter().map(SourceRef::from));
                 }
                 Ok(PeerCard {

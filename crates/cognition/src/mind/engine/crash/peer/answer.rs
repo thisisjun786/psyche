@@ -234,3 +234,62 @@ fn an_oversized_escaped_entry_is_omitted_whole() {
     assert_eq!(case.entries(&engine).len(), 1);
     assert!(answer(&engine, "tea", false).is_none());
 }
+
+#[test]
+fn withdrawing_a_reaction_keeps_the_world_event_and_removing_a_witness_hides_the_card() {
+    use psyche_outlets::commit::{Proposal, StepKey};
+    let mut case = Case::new(2);
+    let world = Owner::new("app", "Nia", "world").unwrap();
+    block(case.seat.start("world")).unwrap();
+    for i in 0..2 {
+        let step = Step {
+            owner: world.clone(),
+            engine: "world".into(),
+            seen: None,
+            key: StepKey(format!("meet/{i}")),
+            basis: vec![],
+        };
+        let Claimed::Yours(lease) = block(case.seat.claim(step, NOW, HOLD, 3)).unwrap() else {
+            panic!()
+        };
+        let proposal = Proposal {
+            at: At(1),
+            kind: "life_close".into(),
+            made_from: vec![],
+            body: Json(json!({"kind":"close", "what":"Shared tea at the garden."}).to_string()),
+        };
+        let Committed::Written(ids) = block(case.seat.commit(lease, vec![proposal])).unwrap()
+        else {
+            panic!()
+        };
+        case.policy.witnessed(
+            Ref::from(&case.past.0[i].lines[0].source),
+            ids[0],
+            At(1),
+            "Shared tea at the garden.".into(),
+        );
+    }
+    let events = || block(case.seat.read("world", &world, 0, 10)).unwrap();
+    let before = events();
+    let engine = case.open();
+    case.draw(&engine);
+    for _ in 0..2 {
+        assert!(
+            case.ask(&engine)
+                .1
+                .input
+                .contains("Shared tea at the garden.")
+        );
+        case.deduce(&engine, "relationship");
+    }
+    case.induce(&engine, "Enjoys sharing tea.");
+    let material = answer(&engine, "tea", true).unwrap();
+    assert!(material.sources.contains(&record(before[0].seq)));
+    let mut removed = case.policy.clone();
+    removed.sessions.clear();
+    let hidden = case.open().with_dreamer(removed);
+    assert!(answer(&hidden, "tea", true).is_none());
+    case.seat.withdraw("line-0");
+    assert!(answer(&case.open(), "tea", true).is_none());
+    assert_eq!(before, events());
+}

@@ -12,6 +12,7 @@ pub(super) struct Original {
     pub key: String,
     pub target: Target,
     pub quote: String,
+    pub witnessed: Option<String>,
 }
 
 #[derive(Default)]
@@ -127,12 +128,22 @@ impl Engine {
                 corrections.insert(a, (row.seq, b));
             }
         }
+        let refs: Vec<_> = policy.world.values().map(|w| record(w.seq)).collect();
+        let fallen = self.seat.fallen(&refs).await.map_err(|e| error(&e.0))?;
         let mut events = BTreeMap::new();
+        let mut witnessed = BTreeMap::new();
         for row in &rows {
             // A synthesis citing several events cannot identify them as one.
             if let [q] = row.claim.evidence.as_slice()
                 && let Some(event) = policy.experiences.get(&q.line)
                 && let Some(peer) = events.insert(event.id, row.seq)
+            {
+                links.entry(row.seq).or_default().push(peer);
+                links.entry(peer).or_default().push(row.seq);
+            }
+            if let [q] = row.claim.evidence.as_slice()
+                && let Some(world) = policy.world.get(&q.line)
+                && let Some(peer) = witnessed.insert(world.seq, row.seq)
             {
                 links.entry(row.seq).or_default().push(peer);
                 links.entry(peer).or_default().push(row.seq);
@@ -169,6 +180,12 @@ impl Engine {
             {
                 continue;
             }
+            let witness = policy.world.get(&q.line);
+            if witness.is_some_and(|w| {
+                moment(w.at) > line.at || !words(&w.what) || fallen.contains(&record(w.seq))
+            }) {
+                continue;
+            }
             let mut stack = vec![row.seq];
             while let Some(id) = stack.pop() {
                 if repeats.insert((event.target.name(owner), id))
@@ -181,10 +198,13 @@ impl Engine {
                 Target::Observer => "self",
                 Target::Person => "person",
             };
-            let key = format!(
+            let mut key = format!(
                 "deduce/1/{direction}/{}/{}/{}/{}",
                 row.seq, event.id, event.reason.start, event.reason.end
             );
+            if let Some(w) = witness {
+                key.push_str(&format!("/world/{}", w.seq));
+            }
             result.originals.insert(
                 row.seq,
                 Original {
@@ -199,6 +219,7 @@ impl Engine {
                     key,
                     target: event.target,
                     quote: quote.into(),
+                    witnessed: witness.map(|w| w.what.clone()),
                 },
             );
         }

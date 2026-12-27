@@ -43,6 +43,7 @@ fn reference(id: &str) -> Ref {
 fn line(id: &str, place: u64) -> Said {
     Said {
         of: None,
+        utc_offset_min: None,
         source: reference(id),
         session: "session".into(),
         place,
@@ -69,6 +70,7 @@ fn fact(name: &str, source: &str) -> Claim {
             to: None,
         },
         said_at: None,
+        utc_offset_min: None,
         learned_at: Moment(1),
         fiction: false,
         always: false,

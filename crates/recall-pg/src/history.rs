@@ -117,6 +117,8 @@ impl PgView {
                 };
                 Ok(Said {
                     of,
+                    utc_offset_min: serde_json::from_value(b["utc_offset_min"].take())
+                        .map_err(unsure)?,
                     source: serde_json::from_value(b["source"].take()).map_err(unsure)?,
                     place: b["place"].as_u64().ok_or_else(|| field("place"))?,
                     session: serde_json::from_value(b["session"].take()).map_err(unsure)?,

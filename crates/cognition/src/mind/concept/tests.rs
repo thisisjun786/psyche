@@ -28,6 +28,7 @@ fn fact(seq: u64, text: &str, labels: &[&str]) -> Kept {
             about: labels.iter().map(|s| s.to_string()).collect(),
             held: Span::default(),
             said_at: Some(Moment(4)),
+            utc_offset_min: None,
             learned_at: Moment(7),
             fiction: false,
             always: false,

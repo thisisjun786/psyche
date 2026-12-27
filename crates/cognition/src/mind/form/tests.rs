@@ -9,6 +9,7 @@ fn lines(texts: &[&str]) -> Vec<Said> {
         .enumerate()
         .map(|(i, text)| Said {
             of: None,
+            utc_offset_min: None,
             source: Ref {
                 id: format!("secret-{i}"),
                 revision: 7,

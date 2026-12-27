@@ -54,6 +54,7 @@ fn location(city: &str) -> Claim {
             to: None,
         },
         said_at: None,
+        utc_offset_min: None,
         learned_at: Moment(0),
         fiction: false,
         always: false,

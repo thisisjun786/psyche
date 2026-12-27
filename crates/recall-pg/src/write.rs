@@ -9,6 +9,9 @@ pub(super) const LOCK: &str = "INSERT INTO psyche_recall.marks(owner) VALUES($1)
 pub(super) fn line(l: &Said) -> Value {
     let mut body = json!({"source":l.source,"session":l.session,"place":l.place,
            "speaker":l.speaker,"at":l.at,"text":l.text});
+    if let Some(offset) = l.utc_offset_min {
+        body["utc_offset_min"] = json!(offset);
+    }
     if let Some(of) = &l.of {
         let (kind, source) = match of {
             Of::Copy(s) => ("copy", s),

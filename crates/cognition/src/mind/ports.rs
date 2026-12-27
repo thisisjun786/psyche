@@ -16,6 +16,8 @@ pub struct Said {
     pub place: u64,
     pub speaker: String,
     pub at: Moment,
+    /// Minutes east of UTC when the line was spoken, if recorded.
+    pub utc_offset_min: Option<i32>,
     pub text: String,
 }
 

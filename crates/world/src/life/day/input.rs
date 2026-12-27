@@ -122,6 +122,13 @@ impl Day<'_> {
                 _ => {}
             }
         }
+        // They can look for whoever they stood with, even without a name.
+        let stood = |a: &str, b: &str| self.life.chatted.contains_key(&format!("{a}+{b}"));
+        for p in &self.setting.cast {
+            if stood(id, &p.id) || stood(&p.id, id) {
+                ids.insert(&p.id);
+            }
+        }
         ids.retain(|a| *a != id && self.setting.person(a).is_some());
         ids
     }

@@ -4,10 +4,10 @@ use crate::life::{ask, bond, known, ledger::*};
 use contracts::run::{Runs, WorkerError};
 use serde_json::{Value, json};
 
-const CHAT: &str = "Tell a passing exchange for both people in one or two short sentences. Let their voices show in an ordinary remark or gesture tied to what they are doing. If together is true, they came to do this together: show it, and one small thing that came of it. If it is false, each is here on their own, however alike what they are doing sounds. When sought_by names one of them, that one has come to the other with it: show it brought up and how the other takes it, and settle whatever small thing can be settled on the spot. Stay with what both could see or hear. earlier is what the two last went through together: go on from there and never repeat what was already said or found out. No private thoughts, backstory, promises or changes of heart.";
-const TURN: &str = "Take one short turn in your own voice. React to the last line, or start with what brought you here. Say just what you would say aloud. If you only do something without a word, leave say empty. You can disagree, dodge, get bored or leave. No summary speech. In does put only your own visible act, if any. Never narrate the other person. If reason is first, you two have never met and share no past. A null name is one you do not know until they say it. Both of you stay in this place while you talk. Going elsewhere, or looking for, finding or repairing something, happens after the talk and its result is not yours to state. To do it together, offer it. Nobody has to fill the time: set leaves to true when you have said what you wanted, and always when turns_left is 1. If they leave, this is your last reply. Offer a shared aim only if you mean it. Both of you will know the aim if agreed. An optional future step uses a listed place, days counted from today with zero for today, and a local HH:MM still ahead. In next.what say plainly what the two of you would do together, naming no one and in nobody's voice, never a motive, secret or feeling. To move a plan you two already share, offer its id in plan with the new next, or over true to let it go together. For anything new plan is null and over false. Answer only their open offer by its turn number and your own yes or no. Use null for absent fields. In mentions list only record numbers you actually speak about. Never quote private memory.";
-const WITNESS: &str = "In one or two short sentences report only what both people could see or hear in these turns. Attribute claims to the speaker, and say whose each act, sound and thing is. A claim about the other person is no evidence of their response. Only agreed lists agreements. Leave out motives, feelings and invented history.";
-const SIDE: &str = "In your own voice give your private reaction in felt. In told keep what you said about your own life for tonight. In heard give the other speaker's version of records they mentioned, using their numbers in about. Keep claims distinct from facts. Only record real changes in your stance, with a note and causes (this for this meeting or a known record number). Empty lists are fine. Never speak for the other person or quote private memory.";
+const CHAT: &str = "Tell a passing exchange for both people in one or two short sentences. Let their voices show in an ordinary remark or gesture tied to what they are doing. If together is true, they came to do this together: show it, and one small thing that came of it. If it is false, each is here on their own, however alike what they are doing sounds. When sought_by names one of them, that one has come to the other with it: show it brought up and how the other takes it, and settle whatever small thing can be settled on the spot. Stay with what both could see or hear. earlier is what the two last went through together: go on from there and never repeat what was already said or found out. If a name is null, say who it is by what can be seen and let nobody use or learn that name. No private thoughts, backstory, promises or changes of heart.";
+const TURN: &str = "Take one short turn in your own voice. React to the last line, or start with what brought you here. Say just what you would say aloud. If you only do something without a word, leave say empty. You can disagree, dodge, get bored or leave. No summary speech. In does put only your own visible act, if any. Never narrate the other person. If reason is first, you two have never met and share no past. A null name is one you do not know until they say it. toward.manner is how you spoke to them last time: speak to them that way again, whatever your usual way is, unless one of you now asks to change it or something between you has. Both of you stay in this place while you talk. Going elsewhere, or looking for, finding or repairing something, happens after the talk and its result is not yours to state. To do it together, offer it. Nobody has to fill the time: set leaves to true when you have said what you wanted, and always when turns_left is 1. If they leave, this is your last reply. Offer a shared aim only if you mean it. Both of you will know the aim if agreed. An optional future step uses a listed place, days counted from today with zero for today, and a local HH:MM still ahead. In next.what say plainly what the two of you would do together, naming no one and in nobody's voice, never a motive, secret or feeling. To move a plan you two already share, offer its id in plan with the new next, or over true to let it go together. For anything new plan is null and over false. Answer only their open offer by its turn number and your own yes or no. Use null for absent fields. In mentions list only record numbers you actually speak about. Never quote private memory.";
+const WITNESS: &str = "In one or two short sentences report only what both people could see or hear in these turns. Attribute claims to the speaker, and say whose each act, sound and thing is. A claim about the other person is no evidence of their response. Only agreed lists agreements. If a name is null, say who it is by what can be seen. Leave out motives, feelings and invented history.";
+const SIDE: &str = "In your own voice give your private reaction in felt. In manner describe in a few words how you spoke to them by the end, how formal or familiar, and what you call them. Never quote a line there. In told keep what you said about your own life for tonight. In heard give the other speaker's version of records they mentioned, using their numbers in about. Keep claims distinct from facts. Only record real changes in your stance, with a note and causes (this for this meeting or a known record number). Empty lists are fine. Never speak for the other person or quote private memory.";
 
 fn scene(setting: &Setting, life: &Life, at: Ms, e: &Encounter) -> Value {
     let people = e.agents.each_ref().map(|id| {
@@ -19,6 +19,17 @@ fn scene(setting: &Setting, life: &Life, at: Ms, e: &Encounter) -> Value {
         json!({"id":id,"name":setting.person(id).map(|p|&p.name),"doing":doing})
     });
     json!({"at":at,"place":e.place,"people":people})
+}
+
+/// Takes out each name the other of the two has no way to know. Both keep what is written from this.
+fn unnamed(setting: &Setting, life: &Life, e: &Encounter, turns: &[Turn], scene: &mut Value) {
+    for (i, id) in e.agents.iter().enumerate() {
+        let spoke =
+            |t: &Turn| t.agent == *id && t.words.as_ref().is_some_and(|w| !w.say.trim().is_empty());
+        if !turns.iter().any(spoke) && !known::knows_name(setting, life, &e.agents[1 - i], id) {
+            scene["people"][i]["name"] = Value::Null;
+        }
+    }
 }
 
 /// The last things these two went through together, only as both know them.
@@ -82,6 +93,7 @@ pub(super) fn runs(
             let p = person(id)?;
             sheets.push(json!({"id":id,"character":p.character,"voice":p.voice}));
         }
+        unnamed(setting, life, encounter, &[], &mut input);
         input["sheets"] = Value::Array(sheets);
         input["together"] = json!(together(life, *at, encounter));
         input["sought_by"] = json!(encounter.sought_by);
@@ -151,12 +163,14 @@ pub(super) fn runs(
             )))
         }
         Due::Close { .. } if spoken(r) => {
+            let mut seen = common.clone();
+            unnamed(setting, life, e, &r.turns, &mut seen);
             let mut runs = Runs::one(ask::run(
                 setting,
                 "world_witness",
                 None,
                 ask::as_witness(WITNESS),
-                &common,
+                &seen,
                 &schema::what(),
             ));
             for id in &e.agents {

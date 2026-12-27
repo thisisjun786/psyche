@@ -48,6 +48,7 @@ fn apology() -> (String, Ms, Body) {
     let side = |agent: &str, other: &str| Side {
         agent: agent.into(),
         felt: "Hopeful.".into(),
+        manner: None,
         told: vec![],
         heard: vec![],
         shifts: vec![shift(other, vec![Cause::This])],

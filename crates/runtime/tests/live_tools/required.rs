@@ -479,6 +479,105 @@ async fn a_world_failure_during_receipt_sync_prevents_release() {
     );
 }
 
+async fn fail_during_answer_sync(path: &Path) -> (Icarus, Arc<Script>, Arc<Counts>) {
+    use psyche_runtime::{Error, Module};
+    let (mut parts, model, counts) = fixture(path, Script::new("send", How::Create), false);
+    parts.world = true;
+    let app = Icarus::new(parts);
+    let live = app
+        .open(key(), opening("send"), How::Create, None)
+        .await
+        .unwrap();
+    let failed = || live.worker_progress(Module::Cradle, Err(Module::Cradle));
+    assert_eq!(failed().await, Ok(1));
+    assert_eq!(failed().await, Ok(2));
+    counts.pause_at_answer.store(true, SeqCst);
+    live.say("go", Delivery::Immediate).await.unwrap();
+    timeout(Duration::from_secs(5), counts.first_started.notified())
+        .await
+        .unwrap();
+    assert_eq!(failed().await, Ok(3));
+    counts.last_finished.notify_one();
+    assert_eq!(live.close().await, Err(Error::Unavailable(Module::Cradle)));
+    (app, model, counts)
+}
+
+#[tokio::test]
+async fn a_durable_answer_waits_for_repair_even_when_the_reducer_has_ended() {
+    use psyche_runtime::{Error, Module};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("chat");
+    let (app, model, counts) = fail_during_answer_sync(&path).await;
+    let first = Some(("new prompt".into(), Delivery::Immediate));
+    assert!(matches!(
+        app.open(key(), opening("send"), How::Resume, first).await,
+        Err(Error::Busy)
+    ));
+    let reopen = || app.open(key(), opening("send"), How::Resume, None);
+    let live = reopen().await.unwrap();
+    assert!(live.pending_repair(Module::Cradle));
+    let mut events = live.events();
+    live.worker_progress(Module::Cradle, Err(Module::Cradle))
+        .await
+        .unwrap();
+    assert_eq!(live.close().await, Err(Error::Unavailable(Module::Cradle)));
+    assert_eq!(
+        events.recv().await.unwrap().kind,
+        EventKind::Failure(Module::Cradle.cause().into())
+    );
+    assert_eq!(events.recv().await, None);
+    let journal = FileStore::open(&path).unwrap().open(key()).await.unwrap();
+    assert!(
+        !journal
+            .lines
+            .iter()
+            .any(|line| line.0.contains(r#""ended""#))
+    );
+    drop(journal);
+
+    let live = reopen().await.unwrap();
+    let mut events = live.events();
+    assert_eq!(
+        live.say("new prompt", Delivery::Immediate).await,
+        Err(Error::Busy)
+    );
+    assert_eq!(live.worker_progress(Module::Cradle, Ok(())).await, Ok(0));
+    let limit = Duration::from_secs(3);
+    assert_eq!(
+        timeout(limit, events.recv()).await.unwrap().unwrap().kind,
+        EventKind::Text("finished".into())
+    );
+    assert!(
+        matches!(timeout(limit, events.recv()).await.unwrap().unwrap().kind,
+        EventKind::Ended { answer: Some(text), .. } if text == "finished")
+    );
+    live.close().await.unwrap();
+    assert_eq!(events.recv().await, None);
+    assert_eq!(model.sends.load(SeqCst), 2);
+    assert_eq!(counts.releases.load(SeqCst), 1);
+}
+
+#[tokio::test]
+async fn stopping_during_repair_discards_the_held_answer() {
+    let dir = tempfile::tempdir().unwrap();
+    let (app, _, _) = fail_during_answer_sync(&dir.path().join("chat")).await;
+    let live = app
+        .open(key(), opening("send"), How::Resume, None)
+        .await
+        .unwrap();
+    let mut events = live.events();
+    assert_eq!(live.stop().await, Ok(psyche_runtime::Stopped::Stopped));
+    live.close().await.unwrap();
+    assert_eq!(
+        events.recv().await.unwrap().kind,
+        EventKind::Ended {
+            why: "Stopped".into(),
+            answer: None
+        }
+    );
+    assert_eq!(events.recv().await, None);
+}
+
 #[tokio::test]
 async fn a_stop_during_preparation_keeps_the_release_gate_closed() {
     let dir = tempfile::tempdir().unwrap();

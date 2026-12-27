@@ -530,10 +530,7 @@ impl Driver {
     async fn drive(&mut self, mut rx: mpsc::UnboundedReceiver<Queued>) -> Result<(), Error> {
         // On recovery, only a successful probe clears an exhausted streak.
         // Accept incoming words and stop requests, but hold all queued effects.
-        while self
-            .worker_counts()
-            .any(|(_, count)| count >= Live::WORKER_FAILURE_LIMIT)
-        {
+        while self.needs_repair() {
             tokio::select! {
                 biased;
                 module = self.app.health.stopped() => return Err(Error::Unavailable(module)),

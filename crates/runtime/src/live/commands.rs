@@ -23,7 +23,12 @@ impl Driver {
             self.active = true;
             self.effects().await?;
         }
-        if self.run.state == State::Stopping || !self.children.unconfirmed.is_empty() {
+        // The reducer can be done while a worker probe still holds the
+        // previous answer. Starting another run would discard that answer.
+        if self.run.state == State::Stopping
+            || (self.active && self.run.state == State::Ended)
+            || !self.children.unconfirmed.is_empty()
+        {
             return Err(Error::Busy);
         }
         if self.run.why == Why::StillRunning && !self.cut().await? {
@@ -106,6 +111,12 @@ impl Driver {
             Command::Stop(next, r) => {
                 self.stop = next;
                 let confirmed = self.run.why == Why::StillRunning && self.cut().await?;
+                // A terminal reducer ignores Stop. Honor it here if repair
+                // still holds the unpublished answer.
+                if self.active && self.run.state == State::Ended && self.run.why == Why::Answer {
+                    self.run.why = Why::Stopped;
+                    self.answer = None;
+                }
                 if !self.children.unconfirmed.is_empty() {
                     self.children.unconfirmed.clear();
                     self.active = true;
@@ -208,6 +219,11 @@ impl Driver {
             .into_iter()
             .filter(|(part, _)| self.app.health.required().contains(part))
             .map(|(part, _)| (part, self.streak(part).expect("known worker").1))
+    }
+
+    pub(super) fn needs_repair(&self) -> bool {
+        self.worker_counts()
+            .any(|(_, count)| count >= Live::WORKER_FAILURE_LIMIT)
     }
 
     pub(super) async fn worker_progress(

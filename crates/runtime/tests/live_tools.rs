@@ -228,6 +228,7 @@ impl Model for Script {
 #[derive(Default)]
 struct Counts {
     pause_at_receipt: std::sync::atomic::AtomicBool,
+    pause_at_answer: std::sync::atomic::AtomicBool,
     syncs: AtomicUsize,
     during_launch: std::sync::Mutex<Option<psyche_runtime::Live>>,
     launches: AtomicUsize,
@@ -401,8 +402,10 @@ impl Store for Counted {
         Box::pin(async move {
             let seq = self.file.append(writer, after, lines).await?;
             self.counts.syncs.fetch_add(1, SeqCst);
-            if self.counts.pause_at_receipt.load(SeqCst)
-                && lines.iter().any(|line| line.0.contains(r#""launched""#))
+            if (self.counts.pause_at_receipt.load(SeqCst)
+                && lines.iter().any(|line| line.0.contains(r#""launched""#)))
+                || (self.counts.pause_at_answer.load(SeqCst)
+                    && lines.iter().any(|line| line.0.contains(r#""answered""#)))
             {
                 self.counts.first_started.notify_one();
                 self.counts.last_finished.notified().await;

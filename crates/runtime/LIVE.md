@@ -114,6 +114,11 @@ the duplicate warning visible after a restart. Unattended callers should
 decline both `Reason::Unknown` and `Reason::RetryPermission`, as well as any
 permission whose `proposed` sequence is at or below `live.opened_at()`.
 
+If a worker exhausts its retries while the final answer is being recorded,
+resume without new words so the worker can confirm recovery. Until then,
+the answer stays private and a new prompt returns `Error::Busy`. A successful
+probe releases the saved answer once. Stopping discards it.
+
 If a damaged final batch could have held a durable launch receipt, opening
 records `Unknown` for each unresolved outward call in proposal order.
 Calls still awaiting an answer keep their original questions. Reads may

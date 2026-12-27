@@ -435,8 +435,8 @@ are filtered by existing rules and cannot change them.
 Use a dedicated local database with named seats, registered product tables,
 published local Git repositories and the built-in file store. This path
 refuses unregistered tables and seats bound to file-backed conversations.
-Keep disposable recall projections in another database. Standalone sequences
-must be replaced with column-owned sequences before enrollment. This workflow
+Keep disposable recall projections in another database. Use ordinary local
+tables without inheritance or partitioning and column-owned sequences. This workflow
 cannot back up the default chat sessions folder or private Git drafts.
 A repair shop and a lab can register different tables with the same roles.
 

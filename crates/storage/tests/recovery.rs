@@ -1503,7 +1503,25 @@ async fn historical_inventory_survives_registration_changes_and_free_sequences_a
             .await
             .unwrap()
             .unwrap();
-        assert_eq!(backups.list().unwrap(), [new]);
+        assert_eq!(backups.list().unwrap(), [new.clone()]);
+        for layout in [
+            "CREATE TABLE app.dates(id text, due date) PARTITION BY RANGE(due);
+             CREATE TABLE app.extra PARTITION OF app.dates DEFAULT;",
+            "CREATE TABLE app.dates(id text, due date);
+             CREATE TABLE app.extra() INHERITS (app.dates);",
+        ] {
+            source
+                .batch_execute(&format!(
+                    "DROP TABLE app.extra; DROP TABLE app.dates;
+                {layout} INSERT INTO app.extra VALUES ('call','2030-01-01')"
+                ))
+                .await
+                .unwrap();
+            let duplicate = backups.run(&mut source, &files, true).await;
+            assert!(matches!(duplicate, Err(Error::Mismatch(name)) if name.contains("app.")));
+            assert_eq!(backups.list().unwrap(), [new.clone()]);
+            backups.verify(&new).await.unwrap();
+        }
     })
     .await;
 }

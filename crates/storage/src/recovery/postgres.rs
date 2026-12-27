@@ -155,7 +155,10 @@ impl Plan {
         expected.insert("psyche_seat.migrations");
         for row in db
             .query(
-                "SELECT n.nspname||'.'||c.relname
+                "SELECT n.nspname||'.'||c.relname,
+                 c.relkind='r' AND NOT EXISTS (
+                    SELECT FROM pg_catalog.pg_inherits i
+                    WHERE i.inhrelid=c.oid OR i.inhparent=c.oid)
              FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
              WHERE (c.relkind IN ('r','p','f') OR (c.relkind='S' AND NOT EXISTS (
                  SELECT FROM pg_catalog.pg_depend d WHERE d.classid='pg_class'::regclass
@@ -168,10 +171,15 @@ impl Plan {
             .await?
         {
             let name: &str = row.try_get(0)?;
-            if !expected.remove(name) {
+            // COPY reads descendants with the parent. Registering both
+            // would duplicate their rows and invalidate the only fallback.
+            if !row.try_get::<_, bool>(1)? {
                 return Err(Error::Mismatch(format!(
-                    "unregistered table or standalone sequence {name}"
+                    "partitioned, inherited or foreign table or standalone sequence {name}"
                 )));
+            }
+            if !expected.remove(name) {
+                return Err(Error::Mismatch(format!("unregistered table {name}")));
             }
         }
         if let Some(name) = expected.first() {

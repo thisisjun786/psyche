@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 //! A page must reach the screen before the next page or choice is available.
-use crate::editor::{printable, review_lines};
+use crate::editor::{Editor, printable, review_lines};
 use crossterm::event::KeyCode;
-use psyche_core::protocol::QuestionReason;
+use psyche_core::protocol::{QuestionReason, file_edit_preview};
 use std::time::{Duration, Instant};
 
 // A queued key may arrive after an idle notification but before the screen
@@ -49,6 +49,12 @@ impl ReviewKeys {
     }
 }
 
+enum Choice {
+    Refuse,
+    Allow,
+    Explain(Editor),
+}
+
 pub struct Question {
     text: String,
     reason: QuestionReason,
@@ -56,14 +62,22 @@ pub struct Question {
     lines: Vec<String>,
     offset: usize,
     painted: bool,
-    allow: bool,
+    choice: Choice,
+    pub cursor: Option<(usize, usize)>,
+    pub too_large: bool,
 }
 
 impl Question {
     pub fn new(tool: &str, arguments: &str, reason: QuestionReason) -> Self {
         // Invisible joiners and unusual spaces can distinguish two file names.
         let mut text = String::new();
-        for c in printable(&format!("{tool}\n{arguments}")).chars() {
+        let mut action = format!("{tool}\n");
+        if let Some(preview) = file_edit_preview(tool, arguments) {
+            action.push_str(&preview);
+            action.push('\n');
+        }
+        action.push_str(arguments);
+        for c in printable(&action).chars() {
             if c != '\n'
                 && c != ' '
                 && (c.is_whitespace() || unicode_width::UnicodeWidthChar::width(c) == Some(0))
@@ -80,17 +94,25 @@ impl Question {
             lines: Vec::new(),
             offset: 0,
             painted: false,
-            allow: false,
+            choice: Choice::Refuse,
+            cursor: None,
+            too_large: false,
         }
     }
 
     pub fn restart(&mut self) {
         self.size = (0, 0);
-        self.allow = false;
+        self.too_large = false;
+        self.choice = Choice::Refuse;
         self.painted = false;
     }
 
     pub fn fresh(&self, cols: usize, height: usize) -> bool {
+        // Resizing an open refusal editor cannot enable approval. Keep
+        // accepting its input even while the text reflows.
+        if matches!(self.choice, Choice::Explain(_)) {
+            return false;
+        }
         self.size != (cols, height)
             || (!self.painted && self.offset == self.last() && cols >= 38 && height >= 4)
     }
@@ -104,15 +126,34 @@ impl Question {
     }
 
     pub fn rows(&mut self, cols: usize, height: usize) -> Vec<String> {
+        self.cursor = None;
         if self.size != (cols, height) {
             self.size = (cols, height);
             self.offset = 0;
-            self.allow = false;
+            if matches!(self.choice, Choice::Allow) {
+                self.choice = Choice::Refuse;
+            }
             self.lines = review_lines(&self.text, cols.max(1));
         }
         if height < 4 || cols < 38 {
             self.painted = false;
             return vec!["Enlarge to review. Esc to refuse.".into()];
+        }
+        self.painted = true;
+        if let Choice::Explain(editor) = &self.choice {
+            let (lines, row, column) = editor.layout(cols);
+            let start = (row + 1).saturating_sub(self.page());
+            self.cursor = Some((column, row - start + 1));
+            let mut rows = vec!["Refusal reason (optional)".into()];
+            rows.extend(lines.into_iter().skip(start).take(self.page()));
+            rows.resize(height - 2, String::new());
+            rows.push(if self.too_large {
+                "Too large. Shorten the reason.".into()
+            } else {
+                "Enter to refuse with this reason.".into()
+            });
+            rows.push("Esc to refuse without a reason.".into());
+            return rows;
         }
         let (heading, choice) = match self.reason {
             QuestionReason::Permission => ("Permission for one action", "Allow once"),
@@ -140,38 +181,67 @@ impl Question {
             "Tab to choose. Enter to confirm.".into()
         });
         rows.push(if self.offset < self.last() {
-            format!("[ Refuse ]   {choice} locked")
-        } else if self.allow {
-            format!("  Refuse   [ {choice} ]")
+            format!("[Refuse] {choice} locked  r: note")
+        } else if matches!(self.choice, Choice::Allow) {
+            format!("  Refuse   [ {choice} ]  r: reason")
         } else {
-            format!("[ Refuse ]   {choice}")
+            format!("[ Refuse ]   {choice}  r: reason")
         });
-        self.painted = true;
         rows
+    }
+
+    pub fn note(&mut self) -> Option<&mut Editor> {
+        match &mut self.choice {
+            Choice::Explain(editor) => Some(editor),
+            _ => None,
+        }
     }
 
     pub fn key(&mut self, key: KeyCode) -> Option<bool> {
         use KeyCode::*;
         if key == Esc {
+            self.choice = Choice::Refuse;
             return Some(false);
         }
         if !self.painted {
             return None;
         }
+        if let Choice::Explain(editor) = &mut self.choice {
+            self.too_large = false;
+            match key {
+                Enter => return Some(false),
+                Char(c) => editor.insert(&c.to_string()),
+                Backspace => editor.backspace(),
+                Delete => editor.delete(),
+                Left => editor.left(),
+                Right => editor.right(),
+                Home => editor.home(),
+                End => editor.end(),
+                _ => (),
+            }
+            return None;
+        }
         let before = self.offset;
         match key {
-            Tab if before == self.last() => self.allow = !self.allow,
+            Char('r') => self.choice = Choice::Explain(Editor::default()),
+            Tab if before == self.last() => {
+                self.choice = if matches!(self.choice, Choice::Allow) {
+                    Choice::Refuse
+                } else {
+                    Choice::Allow
+                };
+            }
             Tab => (),
             Up => self.offset = before.saturating_sub(1),
             PageUp => self.offset = before.saturating_sub(self.page()),
             Down => self.offset = (before + 1).min(self.last()),
             PageDown => self.offset = (before + self.page()).min(self.last()),
             Home => self.offset = 0,
-            Enter => return Some(self.allow),
+            Enter => return Some(matches!(self.choice, Choice::Allow)),
             _ => return Some(false),
         }
         if self.offset != before {
-            self.allow = false;
+            self.choice = Choice::Refuse;
             self.painted = false;
         }
         None

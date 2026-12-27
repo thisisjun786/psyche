@@ -170,6 +170,7 @@ impl Screen {
             for (line, row) in frame.lines.iter_mut().zip(question.rows(cols, height)) {
                 line.left = clip(&row, cols);
             }
+            frame.cursor = question.cursor;
             return frame;
         }
         if height < 3 || cols < 10 {
@@ -257,8 +258,9 @@ impl Screen {
     pub fn key(&mut self, key: KeyEvent, cols: usize, height: usize) -> Option<Request> {
         use KeyCode::*;
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
-        if self.session.question().is_some() {
-            if !key.modifiers.is_empty() {
+        if let Some(question) = self.session.question() {
+            let typing = matches!(key.code, Char(_)) && question.note().is_some();
+            if !key.modifiers.is_empty() && !(typing && key.modifiers == KeyModifiers::SHIFT) {
                 return None;
             }
             return self.session.answer(key.code);

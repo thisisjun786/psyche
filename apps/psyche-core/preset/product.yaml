@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+format: unstable-1
+name: Psyche
+made_for: 0.1.0-alpha.2
+features: [world, feelings]

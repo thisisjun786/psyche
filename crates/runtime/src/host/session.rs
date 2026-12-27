@@ -286,7 +286,12 @@ impl<S: Store> SessionOutlets<'_, S> {
         Ok(())
     }
 
-    pub async fn child_ended(&mut self, child: String, how: How) -> Result<(), Error> {
+    pub async fn child_ended(
+        &mut self,
+        child: String,
+        how: How,
+        carry: Option<Json>,
+    ) -> Result<(), Error> {
         let OpeningIn {
             owner,
             session: parent,
@@ -299,10 +304,37 @@ impl<S: Store> SessionOutlets<'_, S> {
                     parent,
                     child,
                     how,
+                    carry,
                 },
                 self.cancel,
             )
             .await;
+        self.recorded(report).await
+    }
+
+    /// Tell of a stop, also when its end is not certain yet.
+    pub async fn stopped(&mut self, confirmed: bool) -> Result<(), Error> {
+        let OpeningIn { owner, session } = self.input();
+        let input = StoppedIn {
+            owner,
+            session,
+            confirmed,
+        };
+        let report = self.plugs.stopped(input, self.cancel).await;
+        self.recorded(report).await
+    }
+
+    /// Tell of an outward act whose recorded outcome is unknown. This permits no repeat.
+    pub async fn uncertain(&mut self, call_id: String, call: Call) -> Result<(), Error> {
+        let OpeningIn { owner, session } = self.input();
+        let input = UncertainIn {
+            owner,
+            session,
+            call_id,
+            tool: call.tool,
+            args: Json(call.args),
+        };
+        let report = self.plugs.uncertain(input, self.cancel).await;
         self.recorded(report).await
     }
 

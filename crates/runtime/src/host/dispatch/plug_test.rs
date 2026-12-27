@@ -2,48 +2,12 @@
 //! Public conformance checks for a plug with a known input and expected answer.
 //! Run `plug_test::check::<Heard>(Box::new(plug), input, expected).await`
 //! in a Tokio test with time enabled. Use a fresh fixture for each case.
+//! `psyche_outlets::plug_test::broken` checks more and needs neither this crate nor Tokio.
 
 use super::{Clock, Reason, Slot, SystemClock, call};
-use psyche_outlets::{Cancel, model::Instructions, outlets::*};
-use std::{fmt::Debug, sync::Arc};
-
-/// The text budget applies to a plug's entire contribution, in Unicode scalars.
-pub trait Answer: Send + Eq + Debug + 'static {
-    fn chars(&self) -> usize;
-}
-
-impl Answer for Instructions {
-    fn chars(&self) -> usize {
-        self.fixed.chars().count() + self.session.chars().count()
-    }
-}
-
-impl Answer for Vec<Note> {
-    fn chars(&self) -> usize {
-        self.iter().map(|note| note.text.chars().count()).sum()
-    }
-}
-
-impl Answer for Narrow {
-    fn chars(&self) -> usize {
-        match self {
-            Self::NoObjection => 0,
-            Self::Ask(text) | Self::Deny(text) => text.chars().count(),
-        }
-    }
-}
-
-impl Answer for Look {
-    fn chars(&self) -> usize {
-        0
-    }
-}
-
-impl Answer for () {
-    fn chars(&self) -> usize {
-        0
-    }
-}
+pub use psyche_outlets::outlets::Answer;
+use psyche_outlets::{Cancel, outlets::*};
+use std::sync::Arc;
 
 /// Check identity, cancellation before entry, deadline and size enforcement,
 /// and exact answer (including visibility and source revisions for notes).

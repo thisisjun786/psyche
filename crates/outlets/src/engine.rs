@@ -19,6 +19,50 @@ pub trait Outlet: 'static {
     const LIMIT_MS: u64;
     /// Over this the answer is refused whole. It is never cut: half a rule is another rule.
     const MAX_CHARS: usize;
+    /// On trial it may change without a new contract, so an assembly has to ask for it by name in `Plugs::trials`.
+    const TRIAL: bool = false;
+}
+/// What a plug gives back, as far as every host has to judge it.
+pub trait Answer: Send + Eq + std::fmt::Debug + 'static {
+    /// The whole answer counts against `Outlet::MAX_CHARS`, in Unicode scalars.
+    fn chars(&self) -> usize {
+        0
+    }
+    /// An objection that already stands still stands beside this answer.
+    fn keeps_floor(&self) -> bool {
+        true
+    }
+}
+impl Answer for () {}
+impl Answer for Look {}
+impl Answer for crate::model::Instructions {
+    fn chars(&self) -> usize {
+        self.fixed.chars().count() + self.session.chars().count()
+    }
+}
+impl Answer for Vec<Note> {
+    fn chars(&self) -> usize {
+        self.iter().map(|note| note.text.chars().count()).sum()
+    }
+}
+impl Answer for Narrow {
+    fn chars(&self) -> usize {
+        match self {
+            Self::NoObjection => 0,
+            Self::Ask(text) | Self::Deny(text) => text.chars().count(),
+        }
+    }
+    fn keeps_floor(&self) -> bool {
+        let beside = |floor: Self| floor.with(self.clone());
+        matches!(beside(Self::Deny(String::new())), Self::Deny(_))
+            && beside(Self::Ask(String::new())) != Self::NoObjection
+    }
+}
+/// Lower case, without spaces or control characters. A record names a plug this way for good.
+pub fn is_plug_name(name: &str) -> bool {
+    !name.is_empty()
+        && !name.chars().any(|c| c.is_control() || c.is_whitespace())
+        && name.to_lowercase() == name
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlugError(pub String);
@@ -92,6 +136,17 @@ pub enum Narrow {
     Ask(String),
     Deny(String),
 }
+impl Narrow {
+    /// The stricter of two answers. Of two equally strict ones the first stands.
+    pub fn with(self, other: Self) -> Self {
+        match (&self, &other) {
+            (Self::Deny(_), _) => self,
+            (_, Self::Deny(_)) => other,
+            (Self::Ask(_), _) => self,
+            _ => other,
+        }
+    }
+}
 impl Outlet for ActBefore {
     type In = ActIn;
     type Out = Narrow;
@@ -120,7 +175,7 @@ impl Outlet for ActsAfter {
     const LIMIT_MS: u64 = 1_500;
     const MAX_CHARS: usize = 16_000;
 }
-/// A long conversation is about to be shortened. What is given here is kept word for word beside the summary.
+/// A long session is about to be shortened. What is given here is kept word for word beside the summary.
 pub struct Shortening;
 pub struct ShorteningIn {
     pub owner: Owner,
@@ -129,7 +184,7 @@ pub struct ShorteningIn {
 impl Outlet for Shortening {
     type In = ShorteningIn;
     type Out = Vec<Note>;
-    const NAME: &'static str = "conversation.shortening";
+    const NAME: &'static str = "session.shortening";
     const WITHOUT: Without = Without::GoOn;
     const LIMIT_MS: u64 = 3_000;
     const MAX_CHARS: usize = 32_000;
@@ -162,11 +217,49 @@ pub struct ChildIn {
     pub parent: String,
     pub child: String,
     pub how: How,
+    /// What the product gave when the child started. Psyche hands it back unread.
+    pub carry: Option<crate::Json>,
 }
 impl Outlet for ChildEnded {
     type In = ChildIn;
     type Out = ();
     const NAME: &'static str = "child.ended";
+    const WITHOUT: Without = Without::GoOn;
+    const LIMIT_MS: u64 = 500;
+    const MAX_CHARS: usize = 0;
+}
+/// A run was stopped, and what it held was told to end. `run.ended` says so too, but only once the end is certain.
+/// This comes also when it is not. Nothing is given back, so a plug cannot start the run again from here.
+pub struct Stopped;
+pub struct StoppedIn {
+    pub owner: Owner,
+    pub session: String,
+    /// False while a command or a child of the run may still be at work. It is said once. A later stop then tells when it is certain.
+    pub confirmed: bool,
+}
+impl Outlet for Stopped {
+    type In = StoppedIn;
+    type Out = ();
+    const NAME: &'static str = "run.stopped";
+    const WITHOUT: Without = Without::GoOn;
+    const LIMIT_MS: u64 = 500;
+    const MAX_CHARS: usize = 0;
+}
+/// The record of an outward act now says that nobody knows whether it happened. A product can look into it or tell
+/// someone. Nothing is given back: a repeat is a new act, and only the person can accept its risk.
+pub struct Uncertain;
+pub struct UncertainIn {
+    pub owner: Owner,
+    pub session: String,
+    pub call_id: String,
+    pub tool: String,
+    /// As recorded, so a hidden value is masked.
+    pub args: crate::Json,
+}
+impl Outlet for Uncertain {
+    type In = UncertainIn;
+    type Out = ();
+    const NAME: &'static str = "act.uncertain";
     const WITHOUT: Without = Without::GoOn;
     const LIMIT_MS: u64 = 500;
     const MAX_CHARS: usize = 0;
@@ -182,4 +275,15 @@ pub struct Plugs {
     pub shortening: Vec<Box<dyn Plug<Shortening>>>,
     pub ended: Vec<Box<dyn Plug<Ended>>>,
     pub child_ended: Vec<Box<dyn Plug<ChildEnded>>>,
+    pub stopped: Vec<Box<dyn Plug<Stopped>>>,
+    pub uncertain: Vec<Box<dyn Plug<Uncertain>>>,
+    /// Names of the outlets on trial that this assembly asked for. A host refuses a plug in any other one.
+    pub trials: Vec<String>,
+}
+impl Plugs {
+    /// Ask for an outlet on trial by its `Outlet::NAME`. The name may stay when the trial is over.
+    pub fn allow_trial(&mut self, name: &str) -> &mut Self {
+        self.trials.push(name.into());
+        self
+    }
 }

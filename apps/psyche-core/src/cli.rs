@@ -29,6 +29,9 @@ Run and inspect a session:
 
 Use --sessions DIR to select the session directory for all session operations.
 The default is PSYCHE_HOME/sessions, with PSYCHE_HOME defaulting to $HOME/.psyche.
+PSYCHE_PRODUCT selects a trusted product folder (default: the bundled Psyche preset).
+PSYCHE_AGENT selects an agent by file stem (default: first ID in sorted order).
+PSYCHE_WORLD=off and PSYCHE_FEELINGS=off disable those features independently.
 PSYCHE_MODEL and PSYCHE_FORMAT select the model and request format at creation.
 
 OPTIONS for chat, run and rpc:

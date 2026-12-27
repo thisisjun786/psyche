@@ -18,10 +18,63 @@ Reject an oversized answer in full.
 | `Instructing` | Fixed and session instructions on first open | Do not start |
 | `Opening`, `Heard`, `ActsAfter`, `Shortening` | Notes at the corresponding point in the conversation | Continue |
 | `ActBefore` | No objection, a request to ask, or a denial | Deny |
-| `Ended`, `ChildEnded` | A hint to check for work, or an acknowledgement of child completion, respectively | Continue |
+| `Ended` | A hint to check for work | Continue |
+| `ChildEnded`, `Stopped`, `Uncertain` | Nothing. The plug is only told | Continue |
 
 `ActBefore` cannot approve or rewrite a call. The host still checks permission.
 On resume, use the recorded instructions and notes.
+
+`Stopped` comes after a stop. Its `confirmed` is false while a command or a
+child may still be at work, and a later stop tells when that is over.
+`Uncertain` comes when an outward action ended and nobody knows whether it
+happened. It carries the call, but no way to repeat it. Only the person can
+accept that risk. Both are told after the record is durable. A crash can lose
+the notice, so read the record for a complete list.
+
+`ChildIn::carry` is whatever the product gave when the child started. Psyche
+records it and hands it back unread.
+
+## Moments that are no outlet here
+
+An outlet belongs to a run that is open. These moments happen without one, so
+they would never reach a plug that waits in a session:
+
+| Moment | Where it belongs |
+| --- | --- |
+| The day begins or ends, a long silence, waking up | `Worker::wake_at` asks to be woken at a time |
+| Coming back after being off | A new scan by the `Worker`, which reads what it missed from `Past` |
+| Something was learned or forgotten | `Commit` writes and withdraws the record, and `fallen_since` tells what fell |
+| A feeling changed, or something happened in the World | The engine that owns the state commits it through its `Worker` |
+
+What such work leaves behind reaches the next conversation through `Opening`
+and `Heard`.
+
+## Try an outlet before it is a promise
+
+An outlet with `TRIAL = true` may change or go in any release. A host refuses
+a plug in it unless the product asked for that outlet by name:
+`plugs.allow_trial("outlet.name")`. No outlet is on trial now.
+
+## Check a plug
+
+`plug_test::broken` takes a way to make the plug, a way to make its input and
+the expected answer. It returns the rules that the plug breaks, and an empty
+list for a sound one. It checks the name, equal answers to equal input, the
+time and character limits, cancellation, an answer dropped half way, and that
+an `ActBefore` plug leaves a standing objection in place. Implement
+`plug_test::Bench` instead of the tuple if the plug needs a runtime of its own.
+[repair_shop](examples/repair_shop.rs) is a whole plug that uses nothing but
+this crate. Test it with `cargo test -p psyche-outlets --example repair_shop`.
+
+## Compare contracts
+
+[contracts/outlets.json](../../contracts/outlets.json) lists every outlet with
+its fields, limits and fallback. A test fails when the file and the code
+differ. Write it again with
+`cargo run -p psyche-outlets --example contract > contracts/outlets.json`.
+With the path of an earlier file the same example prints what changed and
+which part of the [release number](../../docs/development/versioning.md) rises.
+It cannot see that a field with the same name and type now means something else.
 
 `Cx::utc_offset_min` gives the person's local offset at `Cx::now`, in
 minutes ahead of UTC including daylight saving. It can change between

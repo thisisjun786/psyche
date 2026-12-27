@@ -1999,6 +1999,7 @@ dependencies = [
  "base16ct",
  "psyche-behavior",
  "psyche-cognition",
+ "psyche-contract",
  "psyche-model",
  "psyche-outlets",
  "psyche-permission",
@@ -2105,6 +2106,8 @@ name = "psyche-outlets"
 version = "0.1.0-alpha.2"
 dependencies = [
  "psyche-types",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

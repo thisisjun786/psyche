@@ -6,11 +6,13 @@ pub use psyche_types::{At, Cancel, Json, Owner};
 use std::{future::Future, pin::Pin};
 pub use store::Store;
 pub mod commit;
+pub mod contract;
 pub mod embed;
 pub mod model;
 #[path = "engine.rs"]
 pub mod outlets;
 pub mod past;
+pub mod plug_test;
 pub mod run;
 pub mod seat_test;
 pub mod store;

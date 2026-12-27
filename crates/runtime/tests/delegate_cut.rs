@@ -216,7 +216,12 @@ async fn scene(format: Format, open: bool) {
     let mut resets = 0;
     if let Some(child) = child {
         assert!(summary.contains("survey"));
+        // The cut keeps the words themselves, not only the list after them.
         assert_eq!(resumed.messages[3]["content"][0]["text"], update);
+        assert_eq!(
+            resumed.messages[3]["content"][1]["text"],
+            "Child work still running. Each result arrives later as a message:\n- \"east\" (call \"survey\")"
+        );
         resumed.answer("Waiting for the survey.");
         // Wait for the parent to commit its answer before releasing the child.
         loop {

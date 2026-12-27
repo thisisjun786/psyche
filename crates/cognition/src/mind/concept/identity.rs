@@ -83,6 +83,7 @@ pub(super) fn identifies(text: &str, a: &str, b: &str) -> bool {
         return false;
     };
     if prefix.contains(['.', ';', ':', '?', '!'])
+        || matches!(between, "-" | "–")
         || prefix.contains(last)
         || prefix.ends_with(char::is_alphanumeric)
         || between.starts_with(char::is_alphanumeric)
@@ -97,7 +98,9 @@ pub(super) fn identifies(text: &str, a: &str, b: &str) -> bool {
         return false;
     }
     let proper = name_shape(first) && name_shape(last);
-    let marked = gap.contains(['=', '—', '–', '-']);
+    // A dash inside a word is spelling; one standing alone can equate names.
+    let marked =
+        gap.contains(['=', '—']) || gap.split_whitespace().any(|word| matches!(word, "-" | "–"));
     if !proper {
         // A role can introduce a name. Do not infer the reverse from a
         // trailing description without an explicit equivalence marker.

@@ -192,6 +192,19 @@ fn lists_and_partial_names_cannot_establish_identity() {
 }
 
 #[test]
+fn a_hyphen_inside_a_word_does_not_link_two_names() {
+    for (text, labels) in [
+        ("Mary-Jane", ["Mary", "Jane"]),
+        ("I met Mary-Jane.", ["Mary", "Jane"]),
+        ("We flew Paris–London.", ["Paris", "London"]),
+        ("Mina joined a well-known choir.", ["Mina", "choir"]),
+    ] {
+        let m = material(vec![fact(1, text, &labels)]);
+        assert!(!super::identity::assertion(&m.fresh[0].claim), "{text}");
+    }
+}
+
+#[test]
 fn no_evidence_from_spelling_or_a_busy_neighbour() {
     let t = Concept::default();
     let list = material(vec![

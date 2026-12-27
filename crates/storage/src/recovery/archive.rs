@@ -24,6 +24,7 @@ type Objects = BTreeMap<String, u64>;
 pub(super) struct Manifest {
     pub tables: Vec<Part>,
     pub objects: Objects,
+    pub bundles: super::forge::backup::Bundles,
 }
 
 async fn sync_directory(folder: &Path) -> Result<()> {
@@ -81,6 +82,13 @@ async fn transfer(src: &LargeFiles, dest: &BuiltIn, key: &str, size: u64) -> Res
 }
 
 async fn check(path: &Path, hash: Sha256, size: Option<u64>) -> Result<()> {
+    if checksum(path, size).await? != hash {
+        return Err(Error::Mismatch(path.display().to_string()));
+    }
+    Ok(())
+}
+
+pub(super) async fn checksum(path: &Path, size: Option<u64>) -> Result<Sha256> {
     let bad = || Error::Mismatch(path.display().to_string());
     if !fs::symlink_metadata(path)
         .await
@@ -101,16 +109,16 @@ async fn check(path: &Path, hash: Sha256, size: Option<u64>) -> Result<()> {
         sum.update(&buf[..n]);
         len += n as u64;
     }
-    if size.is_some_and(|s| s != len) || sum.finalize()[..] != hash.0 {
+    if size.is_some_and(|s| s != len) {
         return Err(bad());
     }
-    Ok(())
+    Ok(Sha256(sum.finalize().into()))
 }
 
 impl Plan {
     pub(super) async fn objects(&self, tx: &Transaction<'_>) -> Result<Objects> {
         let mut objects = Objects::new();
-        for t in self.0.iter().filter(|t| t.role == Some(Role::Files)) {
+        for t in self.tables.iter().filter(|t| t.role == Some(Role::Files)) {
             for row in tx
                 .query(
                     &*format!("SELECT DISTINCT bucket,sha256,size FROM {}", t.name),
@@ -152,7 +160,7 @@ impl Plan {
         fs::create_dir(set).await?;
         let target = LargeFiles::built_in(set.to_owned());
         let mut manifest = String::from("psyche-backup-v2\n");
-        for t in &self.0 {
+        for t in &self.tables {
             let schema = t.schema(tx).await?;
             let (hash, rows) = t.export(tx, set).await?;
             manifest.push_str(&format!(
@@ -168,6 +176,7 @@ impl Plan {
             transfer(files, target.streamed().unwrap(), &key, len).await?;
             manifest.push_str(&format!("{key}\t{len}\n"));
         }
+        self.capture_git(tx, set, id, &mut manifest).await?;
         let mut file = File::create_new(set.join("manifest")).await?;
         file.write_all(manifest.as_bytes()).await?;
         file.flush().await?;
@@ -201,7 +210,7 @@ impl Plan {
             return Err(bad());
         }
         let mut tables = Vec::new();
-        for t in &self.0 {
+        for t in &self.tables {
             let line = lines.next().ok_or_else(bad)?;
             let fields: Vec<_> = line.split('\t').collect();
             let [name, role, schema, data, rows, positions @ ..] = fields.as_slice() else {
@@ -229,14 +238,28 @@ impl Plan {
             tables.push(part);
         }
         let mut objects = Objects::new();
+        let mut bundles = super::forge::backup::Bundles::new();
         for line in lines {
             let (key, len) = line.split_once('\t').ok_or_else(bad)?;
+            if let Some(id) = key.strip_prefix("git/") {
+                let id = uuid::Uuid::parse_str(id).map_err(|_| bad())?;
+                let hash = len.parse().map_err(|_| bad())?;
+                if self.forge.is_none() || bundles.insert(id, hash).is_some() {
+                    return Err(bad());
+                }
+                check(&set.join(key), hash, None).await?;
+                continue;
+            }
             let (_, hash) = object(key)?;
             let size = len.parse().map_err(|_| bad())?;
             check(&set.join(key), hash, Some(size)).await?;
             objects.insert(key.to_owned(), size);
         }
-        Ok(Manifest { tables, objects })
+        Ok(Manifest {
+            tables,
+            objects,
+            bundles,
+        })
     }
 
     pub(super) async fn restore_files(

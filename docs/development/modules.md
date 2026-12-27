@@ -1,57 +1,56 @@
-# Module names
+# Module map
 
 [Psyche](../../README.md) · [Development](README.md)
 
-Psyche has seven engines. `crates/` holds only code that compiles on its own or that core compiles, and each folder takes the crate name without the `psyche-` prefix. The names in parentheses are aliases used in prose. The [core](#core-and-terminal) sits beside the engines and checks what they propose before it becomes a record.
+Psyche has seven engines and a core slot. All live Rust packages live under `crates/`, and each folder takes the crate name without the `psyche-` prefix. The [core](#core-and-product-contract) sits beside the engines and checks what they propose before anything becomes a record ([0034](../decisions/0034-psyche-proposes-core-commits.md)).
 
-| Folder | Role | What is here today |
+## Engines
+
+| Folder | Role | What runs today |
 | --- | --- | --- |
-| [`agent-runtime/`](../../agent-runtime/) | Runtime (Icarus) | Sessions, model calls and tools. The runtime builds here. Its [checks run by hand](not-running-yet.md). |
-| [`crates/behavior/`](../../crates/behavior/) | Behavior engine (Pieria) | A product supplies its own agents and worker roles. [LINA's base texts](../../crates/behavior/base/) retain their original order. |
-| [`crates/cognition/`](../../crates/cognition/) | Cognition engine (Moirai) | Ontology, trust ranking and recall. Database-backed interpretation lives in `crates/cognition/src/memory/` outside the crate module list. |
-| [`crates/world/`](../../crates/world/) | World engine (Cradle) | `crates/world/src/world` holds the simulation. `core/src/world` keeps identity access when simulation is off. |
-| [`crates/storage/`](../../crates/storage/) | Storage engine (Mnemosyne) | Database schemas, migrations and the [PostgreSQL build](../../crates/storage/postgres/server/README.md) under `crates/storage/postgres/`, the store and large files under `crates/storage/src/`. The backup and restore code in `crates/storage/src/cli/` still depends on core. |
-| [`crates/method/`](../../crates/method/) | Method engine (Larnax) | Reviewed workflows, kits, skills and scenarios. The selection and pinning modules in `crates/method/src/` still depend on core. |
-| [`model-gateway/`](../../model-gateway/) | Model gateway (RIYA) | README only. The current gateway is external (Magpie). |
+| [`crates/runtime/`](../../crates/runtime/README.md) | Runtime (Icarus) | Live Rust runtime orchestrating sessions, outlets, compaction, child sessions, model calls and tools. |
+| [`crates/behavior/`](../../crates/behavior/README.md) | Behavior engine (Pieria) | Compiles agent instructions from product definitions and plugs into Icarus. |
+| [`crates/cognition/`](../../crates/cognition/README.md) | Cognition engine (Moirai) | Live memory ledger and worker (`crates/cognition/src/mind/`, `crates/cognition/src/moirai/`), ontology, trust ranking and recall, paired with [`crates/recall-pg/`](../../crates/recall-pg/README.md) and [`crates/embed/`](../../crates/embed/README.md). |
+| [`crates/world/`](../../crates/world/README.md) | World engine (Cradle) | Live autonomous life and daily drawing worker (`crates/world/src/life/`, `crates/world/src/draw/`). |
+| [`crates/storage/`](../../crates/storage/README.md) | Storage engine (Mnemosyne) | Database schemas, migrations, bundled PostgreSQL server build and large-file storage, paired with [`crates/seat-pg/`](../../crates/seat-pg/README.md). |
+| [`crates/method/`](../../crates/method/README.md) | Method engine (Larnax) | Reviewed workflows, kits, skills and scenarios. Selection code in `crates/method/src/` is not yet a standalone workspace crate. |
+| [`model-gateway/`](../../model-gateway/README.md) | Model gateway (RIYA) | Planned gateway. Tests use [`crates/mock-gateway/`](../../crates/mock-gateway/README.md); live runs connect to Magpie. |
 
-The behavior, cognition and world engines run on the runtime. The storage engine, method engine and model gateway serve all agents by fixed rules. [Decision 0034](../decisions/0034-psyche-proposes-core-commits.md) explains who owns each record.
+## Core and product contract
 
-## Rust run loop
-
-The [Rust workspace](../../Cargo.toml) contains the parts of a run loop.
-These libraries are separate from the runtime in `agent-runtime/`. A host
-must drive the loop, supply policy and connect storage, model transport and
-tools. There is no standalone runner in these six crates.
-
-| Crate | Start here to change |
+| Crate | Purpose |
 | --- | --- |
-| [psyche-types](../../crates/types/README.md) | Shared identities, calls, journal entries, child recovery and model data |
-| [psyche-loop](../../crates/loop/README.md) | How an event changes run state and which effects the host performs next |
-| [psyche-outlets](../../crates/outlets/README.md) | Interfaces for plugs, private runs, models, session storage and engine commits |
-| [psyche-model](../../crates/model/README.md) | Journal replay, provider request bytes, stream collection and usage receipts |
-| [psyche-permission](../../crates/permission/README.md) | How the gate checks an exact call and a person's answer against host policy |
-| [psyche-record](../../crates/record/README.md) | File-backed session journals, recovery and the durable record of an approved call |
+| [`crates/core/`](../../crates/core/README.md) | Built-in **Psyche Core** (`psyche` CLI, SUL 1.0) that assembles the engines through the public core slot. |
+| [`crates/contract/`](../../crates/contract/README.md) | Product declaration contract (`made_for`, features, agents, world, texts, methods) that any product supplies to a core. |
+| [`terminal/`](../../terminal/README.md) | Planned terminal screen for Psyche Core (README only). |
+| [`contracts/`](../../contracts/README.md) | Shared cross-module schemas and module graph. |
 
-For example, a tool call in a completed model answer still needs a permission
-decision. The host passes the gate's `Allowed` value to `Session::begin`.
-Only after the journal records the start does the host receive a `Begun`
-value to pass to the tool runner.
+## Icarus runtime workspace crates (MIT)
 
-## Core and terminal
+| Crate | Purpose |
+| --- | --- |
+| [`crates/types/`](../../crates/types/README.md) | Shared identities, calls, journal entries, child recovery and model data |
+| [`crates/outlets/`](../../crates/outlets/README.md) | Interfaces for plugs, private runs, models, session storage and engine commits |
+| [`crates/loop/`](../../crates/loop/README.md) | Pure state transitions for run events and host effects |
+| [`crates/permission/`](../../crates/permission/README.md) | Gate checking exact outward acts and person decisions against host policy |
+| [`crates/record/`](../../crates/record/README.md) | File-backed session journals, crash recovery and durable approval records |
+| [`crates/model/`](../../crates/model/README.md) | Journal replay, provider request bytes, stream collection and usage receipts |
+| [`crates/children/`](../../crates/children/README.md) | Child session lifecycle and recovery |
+| [`crates/compact/`](../../crates/compact/README.md) | Context compaction and continuation summaries |
+| [`crates/tools/`](../../crates/tools/README.md) | Tool runner and `psyche-worker` helper |
+| [`crates/masking/`](../../crates/masking/README.md) | Secret and personal data masking |
+| [`crates/runtime/`](../../crates/runtime/README.md) | Top-level Rust runtime combining the loop, outlets, journal, permissions and tools |
+| [`crates/seat-pg/`](../../crates/seat-pg/README.md) | PostgreSQL-backed seat storage implementing runtime and commit outlets |
+| [`crates/recall-pg/`](../../crates/recall-pg/README.md) | PostgreSQL + pgvector recall and embedding store for Moirai |
+| [`crates/embed/`](../../crates/embed/README.md) | Embedding client adapter for recall indexing |
+| [`crates/mock-gateway/`](../../crates/mock-gateway/README.md) | Local mock model gateway for deterministic tests |
 
-[`core/`](../../core/) holds parts of LINA's core, including permissions, memory, World records and backup. The default Psyche Core is still to be built. [Any core](../decisions/0035-lina-is-built-on-psyche.md) must define the agents, supply resources, decide permissions, check and commit results, and stop runs.
+## Legacy folders (inherited from LINA)
 
-[`terminal/`](../../terminal/) is the screen for Psyche Core. It has a README only. It will display the session and pass input to the core.
-
-[`contracts/`](../../contracts/) holds shared contracts. Product apps, services and the way LINA organizes conversations, goals and workers belong to LINA.
+- [`agent-runtime/`](../../agent-runtime/README.md): older TypeScript runtime still used by LINA; superseded in Psyche by `crates/runtime/`.
+- `core/`: excluded from `Cargo.toml`; holds unmigrated LINA core pieces tracked in [not-running-yet.md](not-running-yet.md).
+- `crates/cognition/src/memory/`, `crates/cognition/src/application/`, `crates/world/src/world/`, `crates/storage/src/cli/`: uncompiled legacy files kept beside the live crates until migration completes.
 
 ## Record ownership
 
-A shared event belongs to the world engine (Cradle). The cognition engine interprets an agent’s permitted observations and owns what they mean to it, including affection, friendship and tastes ([record 0034](../decisions/0034-psyche-proposes-core-commits.md)). The core checks access and provenance, commits each record and passes events on. Storage preserves the resulting data. Stopping simulation leaves identity and work available.
-
-## Compatibility and history
-
-The [folder rename](https://github.com/thisisjun786/psyche/issues/19) changed
-the names agents, storage and toolbox to `crates/behavior/`, `crates/storage/`
-and `crates/method/`. Earlier decisions and migrations retain historical names.
-See the [runtime guide](../../agent-runtime/AGENTS.md) for compatibility rules.
+A shared event belongs to the world engine (Cradle). The cognition engine (Moirai) interprets an agent's permitted observations and owns what they mean to it, including affection, friendship and tastes ([0034](../decisions/0034-psyche-proposes-core-commits.md)). The core checks access and provenance, commits each record and passes events on. Storage (Mnemosyne) preserves the resulting data. Stopping simulation leaves identity and work available.

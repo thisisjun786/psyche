@@ -1,6 +1,6 @@
 # Memory
 
-The database side of what agents remember: lines, pages, summaries, sources, corrections, the feed, forgetting, and the refiners that derive one from another. Behavior is described in [pages.md](../../../docs/core/pages.md), [learn.md](../../../docs/core/learn.md) and [feed.md](../../../docs/core/feed.md).
+The legacy database side of what agents remember: lines, pages, summaries, sources, corrections, the feed, forgetting, and the refiners that derive one from another. Live Moirai work belongs in [`crates/cognition/`](../../../crates/cognition/README.md) and [`crates/recall-pg/`](../../../crates/recall-pg/README.md).
 
 The core module list also loads interpretation, learning and recall from `crates/cognition/src/memory/`.
 

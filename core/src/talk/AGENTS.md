@@ -1,6 +1,6 @@
 # Talk
 
-This folder holds conversation records and reply checks used by memory and the core. The product owns the conversation loop. See the [core guide](../../AGENTS.md) for build status and the [engine page](../../../docs/core/engine.md) for frames.
+This folder holds legacy conversation records and reply checks inherited from LINA. The product owns the conversation loop. See the [core guide](../../AGENTS.md) for build status.
 
 ## Where to look
 

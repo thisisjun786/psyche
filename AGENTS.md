@@ -1,35 +1,51 @@
 # Working on Psyche
 
-Psyche supplies the parts a product needs to run an agent on one computer.
-There is no standalone application to start yet. Read the nearest AGENTS.md
-before changing a component.
+Psyche supplies the engines and core slot a product needs to run an agent on one computer.
+Read the nearest `README.md` or `AGENTS.md` before changing a crate.
 
-## Find the owner
+## Design map (single source of truth)
+
+- Architectural intent, anti-shallow acceptance criteria, and evidence live in [`.design-map/map.json`](.design-map/map.json) (rules in [`.design-map/POLICY.md`](.design-map/POLICY.md), generated summary in [docs/DESIGN-MAP.md](docs/DESIGN-MAP.md)).
+- Install the optional helper CLI from `https://github.com/thisisjun786/design-map` (`npm i -g git+https://github.com/thisisjun786/design-map.git`, or invoke `node <design-map>/bin/design-map.mjs`). Without the CLI installed, read `.design-map/map.json` and the referenced `.design-map/evidence/` JSON files directly to satisfy the same Pre-Code Gate.
+- Before implementing a mapped item, review its brief (`design-map brief <id> --agent` or `.design-map/map.json`) and satisfy its Pre-Code Gate. Do not write long spec docs; keep `docs/decisions/` constitutional-only.
+- Edit only paths under `live_paths`. Never treat `ignore_paths` as a specification.
+- After editing `.design-map/`, regenerate and verify with `design-map build --write-doc` and `design-map check --check-doc`.
+
+## Find the owner (live Rust workspace)
 
 | Change | Start here |
 | --- | --- |
-| Sessions, model calls, tools and wire frames | `agent-runtime/` |
-| Agent instructions and product definitions | `crates/behavior/` |
-| Recall and ranking | `crates/cognition/` |
-| Simulation | `crates/world/` |
-| Database, migrations, files and recovery | `crates/storage/` |
-| Skills, workflows, kits and scenarios | `crates/method/` |
-| Shared schemas and masking | `contracts/` and `crates/masking/` |
-| Inherited permission, memory and identity code | `core/` |
-| Plans for model routing and the screen | `model-gateway/` and `terminal/` |
+| Built-in Psyche Core CLI and assembly (`psyche`) | `crates/core/` |
+| Product declaration contract (`made_for`, agents, features) | `crates/contract/` |
+| Runtime orchestration (Icarus) | `crates/runtime/`, `crates/loop/`, `crates/outlets/`, `crates/types/` |
+| Session journal, permissions, model calls, compaction, children, tools | `crates/record/`, `crates/permission/`, `crates/model/`, `crates/compact/`, `crates/children/`, `crates/tools/` |
+| Agent instructions and behavior plugs (Pieria) | `crates/behavior/` |
+| Memory, recall, embeddings and PG recall store (Moirai) | `crates/cognition/` (`crates/cognition/src/mind/`, `crates/cognition/src/moirai/`), `crates/recall-pg/`, `crates/embed/` |
+| World simulation and daily life (Cradle) | `crates/world/` (`crates/world/src/life/`, `crates/world/src/draw/`) |
+| Database migrations, PG seat store and large files (Mnemosyne) | `crates/storage/`, `crates/seat-pg/` |
+| Reviewed skills, workflows and scenarios (Larnax) | `crates/method/` |
+| Shared schemas, masking and mock gateway | `contracts/`, `crates/masking/`, `crates/mock-gateway/` |
+| Plans for model gateway and terminal screen | `model-gateway/`, `terminal/` |
+
+## Legacy folders (do not use as specs for new work)
+
+- `core/` (excluded from `Cargo.toml`) and `agent-runtime/` (inherited TypeScript runtime) remain only until remaining pieces finish migrating.
+- Inside `crates/cognition/`, `crates/cognition/src/memory/` and `crates/cognition/src/application/` are legacy LINA code outside `lib.rs`. Inside `crates/world/`, `crates/world/src/world/` is legacy simulation code.
 
 ## Run a focused check
 
-From the root, `cargo test --locked --workspace` covers storage, cognition,
-masking and the mock gateway. The inherited core is excluded. World and the
-recovery CLI still depend on it. See [current gaps](docs/development/not-running-yet.md).
+From the root, `cargo test --locked --workspace` covers all 21 workspace crates.
+See [current gaps](docs/development/not-running-yet.md) for what still depends on legacy folders.
 
-For the separate runtime, enter `agent-runtime/`, run `bun install`, then
-`bun lina/build.ts` to build or `bun test lina/test` for protocol tests.
-The [runtime guide](agent-runtime/AGENTS.md) lists the package checks.
+For documentation and repo invariants:
 
-For documentation, run `python3 scripts/ci/check_doc_paths.py` from the root.
-For the checker itself, run `python3 -m pytest tests/ci/test_check_doc_paths.py`.
+```sh
+python3 scripts/ci/check_doc_paths.py
+python3 scripts/ci/check_psyche_alone.py
+python3 scripts/ci/check_ported_notices.py
+python3 scripts/ci/check_icarus_layers.py
+```
+
 The [workflow](.github/workflows/ci.yml) gives the full Checks and Toolbox commands.
 
 ## Decisions that need judgment
@@ -40,8 +56,7 @@ The [workflow](.github/workflows/ci.yml) gives the full Checks and Toolbox comma
   cannot grant permission. Preserve the core's ability to stop work.
 - If a call ends without a receipt, establish what happened before retrying
   an external action. Cover the uncertain outcome in a test.
-- Distinguish inherited behavior from what builds today. Mark planned work
-  explicitly and update affected guides when moving a component.
+- Keep MIT engine crates independent of `crates/core/` and `core/` ([0038](docs/decisions/0038-licence-boundary.md)).
 
 Use the [module map](docs/development/modules.md) for ownership details and
-the [decision records](docs/decisions/README.md) for their rationale.
+the [decision records](docs/decisions/README.md) for durable boundary rules.

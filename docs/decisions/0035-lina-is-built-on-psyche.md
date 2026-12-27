@@ -43,7 +43,7 @@ The rules give every core five duties:
 
 **LINA is not a special case.** It uses the same contracts as any product. When LINA needs something Psyche lacks, the shared part changes for every product, or the contract gains a setting that every product can use.
 
-**Psyche also runs by itself, in a terminal**, on Psyche Core. It starts with an agent that has a life and feelings of its own, in a small world that is not LINA's. A person can turn either off, and work goes on [as before](0007-world-and-work-independent.md).
+**Psyche also runs by itself, in a terminal**, on Psyche Core. It starts with an agent that has a life and feelings of its own, in a small world that is not LINA's. A person can turn either off, and work goes on as before.
 
 ## Alternatives
 

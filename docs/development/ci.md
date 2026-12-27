@@ -85,8 +85,8 @@ the check against temporary Cargo workspaces.
 ## Guide paths
 
 Run `python3 scripts/ci/check_doc_paths.py` before and after moving a folder.
-Checks reads AGENTS.md and README.md anywhere and Markdown under `docs/core/`
-and `docs/development/`. It checks local link targets and single paths in
+Checks reads AGENTS.md and README.md anywhere and Markdown under `docs/development/`.
+It checks local link targets and single paths in
 code spans. Include a slash in a code path, including a trailing slash for
 a directory. Use `./` or `../` for a path relative to the guide. An
 unprefixed path can also start at the repository root.

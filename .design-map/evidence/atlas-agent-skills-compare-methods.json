@@ -1,0 +1,9 @@
+{
+  "ref": "agent-skills",
+  "kind": "비교 제안",
+  "date": "2026-12-21",
+  "finding": "같은 폴더에 SKILL.md와 skill.md가 공존할 때 참조 도구는 대문자 파일을 먼저 고른다. 서로 다른 폴더에서 같은 이름이 발견되면 호스트의 우선순위가 결정한다.",
+  "question": "파일명 선택과 폴더 우선순위를 서로 다른 진단으로 보여 줄 수 있을까?",
+  "limit": "두 파일명의 공존을 허용하는 파일 시스템의 시험이다. 모든 호스트가 같은 폴더를 우선하는 것은 아니다.",
+  "url": "https://github.com/agentskills/agentskills/blob/83021e2be457a9b6679148719c1f6074f0ad975e/skills-ref/tests/test_parser.py#L128-L149"
+}

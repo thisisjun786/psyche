@@ -1,0 +1,9 @@
+{
+  "ref": "honcho",
+  "kind": "코드 대조",
+  "date": "2026-12-21",
+  "finding": "범위에서 세션을 뺀 시험에서는 복사본과 그 복사본에 의존한 연역에 삭제 시각이 찍힌다. 무관한 연역에는 삭제 시각이 없어야 한다.",
+  "question": "범위에 남은 사실만으로도 성립하는 해석을 다시 만들려면 무엇이 필요할까?",
+  "limit": "해당 범위의 논리 삭제를 검사한다. 원본 세션이나 모든 관찰자의 문장을 지웠다는 뜻으로 확대할 수 없다.",
+  "url": "https://github.com/plastic-labs/honcho/blob/ef2971307024d851fea9bf75d84133d041bb1b5d/tests/deriver/test_scope_backfill.py#L1114-L1195"
+}

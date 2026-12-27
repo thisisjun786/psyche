@@ -34,5 +34,5 @@ Shared services that the domains and adapters use. A platform module reaches a d
 | Do not | Why |
 | --- | --- |
 | Call the gateway in a loop, or with tools | `scripts/ci/check_core_calls.py` fails. That work belongs to the agent runtime. |
-| Change a string in `crypto/domain.rs` | Data made with it could no longer be opened or verified. Add a new version, and list it in `docs/core/crypto.md`, which a test compares. |
+| Change a string in `crypto/domain.rs` | Data made with it could no longer be opened or verified. Add a new version rather than changing an existing domain string. |
 | Read a kit or scenario from disk at run time | Only the reviewed files in the build count. |

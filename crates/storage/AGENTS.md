@@ -10,7 +10,7 @@ For a new table, column or stored function, follow `.agents/skills/store-migrati
 | --- | --- |
 | Pools, agent scope, the core lock | `crates/storage/src/store.rs` |
 | The `Store` the core uses, a wrapper of this one | `core/src/store.rs` |
-| Blobs by SHA-256, signed addresses, S3 | `crates/storage/src/large_files.rs`, [storage.md](../../docs/core/storage.md) |
+| Blobs by SHA-256, signed addresses, S3 | `crates/storage/src/large_files.rs`, [docs/store.md](../../docs/store.md) |
 | HTTP clients | `crates/storage/src/http_client.rs` |
 | First start: roles, extensions, row security | `crates/storage/postgres/initdb/10-lina-store.sh` |
 | Image and settings of the database | `crates/storage/postgres/compose.yaml` |

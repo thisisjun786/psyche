@@ -1,6 +1,6 @@
 # Psyche agent runtime (Icarus)
 
-The entry in `lina/`, a Bun workspace (`packages/*`) and a Cargo workspace (`crates/*`) build one headless program. The runtime was forked from oh-my-pi `19.4.6` at `e8c09171198f8efaff4aefd54c8ce892a529b742` for LINA and is now maintained here. Read [README.md](README.md) for the build and [engine.md](../docs/core/engine.md) for behaviour and the protocol.
+The entry in `lina/`, a Bun workspace (`packages/*`) and a Cargo workspace (`crates/*`) build one headless program. The runtime was forked from oh-my-pi `19.4.6` at `e8c09171198f8efaff4aefd54c8ce892a529b742` for LINA and is now maintained here. Read [README.md](README.md) for the build and [`lina/frames.ts`](lina/frames.ts) for the wire protocol.
 
 ## Structure
 

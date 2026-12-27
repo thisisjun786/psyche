@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: MIT
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 
 use psyche_outlets::{Cancel, run::Urgency};
-use tokio::sync::Notify;
 
 #[derive(Default)]
 pub(super) struct Priority(Mutex<Active>);
@@ -10,14 +9,13 @@ pub(super) struct Priority(Mutex<Active>);
 #[derive(Default)]
 struct Active {
     foreground: usize,
-    idle: Option<(Cancel, Arc<Notify>)>,
+    idle: Option<Cancel>,
 }
 
 pub(super) struct Admission<'a> {
     priority: &'a Priority,
     idle: bool,
     pub cancel: Cancel,
-    pub wake: Arc<Notify>,
 }
 
 impl Priority {
@@ -30,16 +28,17 @@ impl Priority {
             return None;
         }
         let admission = Admission::new(self, true);
-        active.idle = Some((admission.cancel.clone(), admission.wake.clone()));
+        active.idle = Some(admission.cancel.clone());
         Some(admission)
     }
 
     pub fn foreground(&self) -> Admission<'_> {
         let mut active = self.0.lock().unwrap();
         active.foreground += 1;
-        if let Some((cancel, wake)) = &active.idle {
+        let idle = active.idle.clone();
+        drop(active);
+        if let Some(cancel) = idle {
             cancel.cancel();
-            wake.notify_one();
         }
         Admission::new(self, false)
     }
@@ -51,7 +50,6 @@ impl<'a> Admission<'a> {
             priority,
             idle,
             cancel: Cancel::default(),
-            wake: Arc::default(),
         }
     }
 }

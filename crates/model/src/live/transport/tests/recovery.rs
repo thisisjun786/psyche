@@ -139,7 +139,7 @@ async fn reset_mid_stream_after_usage() {
         .unwrap();
 }
 
-#[tokio::test(start_paused = true)]
+#[tokio::test]
 async fn silent_tls_handshake_is_retryable_after_thirty_seconds() {
     let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
         .await
@@ -172,6 +172,8 @@ async fn silent_tls_handshake_is_retryable_after_thirty_seconds() {
         _ = &mut send => panic!("request finished before TLS handshake"),
     }
     assert_eq!(record_type, [22]);
+    // Auto-advance only after real socket readiness has proved TLS started.
+    tokio::time::pause();
     assert!(matches!(
         send.await,
         Err(ModelError::Later { after_ms: None })

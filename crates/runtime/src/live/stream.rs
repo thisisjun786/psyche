@@ -35,13 +35,6 @@ pub(super) fn now_ms() -> u64 {
         .as_millis() as u64
 }
 
-// Cancel is an atomic flag. Also observe it while send or next is pending.
-async fn cancelled(cancel: &Cancel) {
-    while !cancel.is_cancelled() {
-        sleep(Duration::from_millis(5)).await;
-    }
-}
-
 impl Attempt {
     pub async fn send(self, cancel: Cancel, mut preview: impl FnMut(String) + Send) -> Report {
         let mut report = Report {
@@ -106,7 +99,7 @@ impl Attempt {
         };
         let result = tokio::select! {
             biased;
-            _ = cancelled(&cancel) => Err(ModelError::Cancelled),
+            _ = cancel.cancelled() => Err(ModelError::Cancelled),
             _ = sleep(self.timeout) => {
                 cancel.cancel();
                 Err(ModelError::Later { after_ms: None })

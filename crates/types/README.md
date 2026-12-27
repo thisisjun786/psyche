@@ -2,7 +2,9 @@
 # psyche-types
 
 The run loop, permission gate, journal and model adapter share these values.
-The crate uses `no_std` with `alloc` and has no external dependencies.
+The crate uses `no_std` with `alloc` by default and has no external dependencies.
+The optional `std` feature adds `Cancel::cancelled()` for callers that await
+cancellation. The outlets crate enables it.
 [The crate root](src/lib.rs) exports the public types.
 
 ## Identify a run

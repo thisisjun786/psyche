@@ -195,15 +195,7 @@ impl Day<'_> {
         if let Due::Rethink { about, .. } = self.due {
             let doing = self.life.stays.get(id).filter(|s| s.busy_until > free);
             input["doing"] = json!(doing.map(|s| json!({"what":s.what,"until":s.busy_until})));
-            input["news"] = json!(
-                self.life
-                    .known
-                    .get(id)
-                    .into_iter()
-                    .flatten()
-                    .filter(|k| about.contains(&k.seq))
-                    .collect::<Vec<_>>()
-            );
+            input["news"] = json!(known::news(self.life, id, about));
         } else {
             input["posts"] = Value::Array(
                 self.shown_posts(&agenda.unread)

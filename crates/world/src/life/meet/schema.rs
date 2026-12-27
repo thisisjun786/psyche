@@ -42,13 +42,8 @@ pub(super) fn side() -> Value {
     let text = json!({"type":"string"});
     let number = json!({"type":"integer"});
     let heard = object(json!({"about":number,"text":text}));
-    let cause = json!({"anyOf":[{"type":"string","enum":["this"]},number]});
-    let shift = object(
-        json!({"toward":text,"way":{"type":"string","enum":["closer","cooler"]},
-        "because":list(cause),"note":text}),
-    );
     object(
-        json!({"felt":text,"manner":optional(text.clone()),"told":list(text.clone()),"heard":list(heard),
-        "shifts":list(shift),"matters":crate::life::bond::matters_schema()}),
+        json!({"manner":optional(text.clone()),"told":list(text.clone()),"heard":list(heard),
+        "matters":crate::life::bond::matters_schema()}),
     )
 }

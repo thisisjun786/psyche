@@ -1,19 +1,6 @@
 // SPDX-License-Identifier: MIT
 use super::*;
 
-fn shift(v: &Value) -> Option<Shift> {
-    let because: Vec<Seq> = serde_json::from_value(v["because"].clone()).ok()?;
-    if because.is_empty() {
-        return None;
-    }
-    Some(Shift {
-        toward: v["toward"].as_str()?.into(),
-        way: serde_json::from_value(v["way"].clone()).ok()?,
-        because: because.into_iter().map(Cause::Record).collect(),
-        note: text(&v["note"])?,
-    })
-}
-
 impl Day<'_> {
     fn ticks(&self) -> &[(Seq, Verdict)] {
         self.life.today.get(&self.who.id).map_or(&[], |t| &t.ticks)
@@ -46,16 +33,10 @@ impl Day<'_> {
             .map(|(key, m)| json!({"id":key,"toward":m.toward,"text":m.text}))
             .collect();
         // What they put up lately, so that nobody says the same thing twice.
-        let mut posted: Vec<_> = self
-            .life
-            .posts
-            .values()
-            .rev()
-            .filter(|p| p.author == *id)
-            .take(3)
-            .map(|p| json!({"at":p.at,"text":p.text}))
+        let posted: Vec<_> = self
+            .shown_posts(&post::posted(self.life, id))
+            .map(|(_, p)| json!({"at":p.at,"text":p.text}))
             .collect();
-        posted.reverse();
         json!({"posted":posted,"ticks":ticks,"meetings":today.map_or(&[][..],|t|&t.meetings),
             "told":today.map_or(&[][..],|t|&t.told),"matters":matters})
     }
@@ -78,13 +59,11 @@ impl Day<'_> {
             .collect();
         sleep.summary = text(&answer["summary"]);
         sleep.post = text(&answer["post"]);
-        let shifts = items(answer, "shifts").iter().filter_map(shift).collect();
         let matters = bond::moves(&answer["matters"]);
-        (sleep.shifts, sleep.matters) = bond::admit(self.life, &self.who.id, &[], shifts, matters);
+        sleep.matters = bond::admit(self.life, &self.who.id, &[], matters);
         if sleep.summary.is_none()
             && sleep.post.is_none()
             && sleep.went.is_empty()
-            && sleep.shifts.is_empty()
             && sleep.matters.is_empty()
         {
             return Err(unusable());

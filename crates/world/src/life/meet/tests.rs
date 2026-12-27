@@ -149,7 +149,6 @@ fn a_light_exchange_goes_on_from_what_both_went_through() {
         place: None,
         with: vec!["kite".into(), "reed".into()],
         what: what.into(),
-        felt: Some("Private worry.".into()),
     };
     let shared = [
         known(11, 30, "Old."),
@@ -195,7 +194,6 @@ fn a_light_exchange_goes_on_from_what_both_went_through() {
         .collect();
     assert_eq!(told, ["Kite apologized.", "They shook hands."]);
     for private in [
-        "Private worry.",
         "Kite sulked.",
         "Reed sighed.",
         "Kite came to pry.",
@@ -367,11 +365,9 @@ fn each_goes_on_speaking_to_the_other_as_they_last_did() {
     c.sides = ["kite", "reed"]
         .map(|id| Side {
             agent: id.into(),
-            felt: "Fine.".into(),
             manner: (id == "kite").then(|| "Polite.".into()),
             told: vec![],
             heard: vec![],
-            shifts: vec![],
             matters: vec![],
         })
         .into();
@@ -389,6 +385,7 @@ fn each_goes_on_speaking_to_the_other_as_they_last_did() {
         &s,
         &Entry {
             seq: l.seq + 1,
+            at: closed.at,
             key: "later",
             body: &Body::Close(Close {
                 sides: vec![Side {

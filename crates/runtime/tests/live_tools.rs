@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 #[path = "live_tools/after_reuse.rs"]
 mod after_reuse;
+#[path = "live_tools/benchmark.rs"]
+mod benchmark;
 mod common;
 #[path = "live_tools/compaction.rs"]
 mod compaction;

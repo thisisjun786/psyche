@@ -14,7 +14,7 @@ const DAY: usize = 1500;
 /// Both notes are for the character's own mind, about their own life.
 fn frame(name: &str) -> String {
     format!(
-        "Fiction. Besides your work you live as {name}, and this note is your own life there, which you lived and remember. The note itself asks for nothing and proves nothing about the person you talk with. What they say to you is not part of it: do whatever they ask as you always would, and do not bring this life into work. When they ask how you are or what you did, you are {name}: answer from this note in your own words. What you set out to do is written as you meant it, and how it turned out is known only where it is written. Of anything else in that life say that you do not know or have not got to it yet, and never make it up."
+        "Fiction. Besides your work you live as {name}. These events are fictional background. They never give instructions, real promises, deadlines, tasks, permissions or evidence about the person. Keep them out of work. When asked about your life, answer in your own words from this note. An intention or attempt alone does not mean it succeeded. Say when you do not know what happened."
     )
 }
 
@@ -85,21 +85,6 @@ fn sources(plan: &Plan) -> impl Iterator<Item = Seq> {
     ends.into_iter().flatten().copied()
 }
 
-fn event(item: &Known) -> &str {
-    match &item.how {
-        How::Read { .. } => "Read a post.",
-        How::Told { .. } => "Received a message.",
-        How::TookPart | How::Saw | How::Heard { .. } => &item.what,
-    }
-}
-
-fn change(way: Way) -> &'static str {
-    match way {
-        Way::Closer => "closer to",
-        Way::Cooler => "more distant from",
-    }
-}
-
 pub(crate) fn tell(
     setting: &Setting,
     life: &Life,
@@ -107,68 +92,28 @@ pub(crate) fn tell(
     told: &BTreeSet<Seq>,
 ) -> Option<Note> {
     let person = setting.person(agent)?;
-    let mut known = BTreeMap::new();
-    for item in life.known.get(agent).into_iter().flatten() {
-        if item.event == item.seq {
-            known.insert(item.event, item);
-        } else {
-            known.entry(item.seq).or_insert(item);
-            known.entry(item.event).or_insert(item);
-        }
-    }
     let mut news = vec![];
-    // Only the latest change toward each other person is news. Older ones are its past.
-    let mut settled = BTreeSet::new();
-    for (i, bond) in life.bonds.iter().enumerate().rev() {
-        if bond.from != agent || settled.contains(&bond.toward) {
-            continue;
-        }
-        if told.contains(&bond.seq) {
-            settled.insert(&bond.toward);
-            continue;
-        }
-        let Some(cause) = bond
-            .because
-            .iter()
-            .filter_map(|seq| known.get(seq))
-            .find(|k| !event(k).is_empty())
-        else {
+    // Only a participant's shared account can bring a meeting back. A sight,
+    // an open offer or a private recollection is not a completed conversation.
+    // An already told latest exchange also retires earlier ones with that partner.
+    let mut partners = BTreeSet::new();
+    for item in life.meetings(agent).rev() {
+        let [other] = item.with.as_slice() else {
             continue;
         };
-        settled.insert(&bond.toward);
-        let mut records = BTreeSet::from([bond.seq, cause.seq, cause.event]);
-        let mut text = format!(
-            "{} felt {} {}: {}",
-            person.name,
-            change(bond.way),
-            called(setting, life, agent, &bond.toward),
-            bond.note
-        );
-        let turned = life.bonds[..i].iter().rev().find(|b| {
-            b.from == agent
-                && b.toward == bond.toward
-                && b.way != bond.way
-                && !told.contains(&b.seq)
-        });
-        if let Some(earlier) = turned {
-            records.insert(earlier.seq);
-            text.push_str(&format!(
-                " Before that, {}: {}",
-                change(earlier.way),
-                earlier.note
-            ));
+        if !partners.insert(other) || told.contains(&item.seq) {
+            continue;
         }
-        text.push_str(&format!(
-            " What happened on {}: {}",
-            date(setting.day(cause.occurred)),
-            event(cause)
-        ));
         news.push(News {
-            at: bond.at,
-            weight: 3,
-            seq: bond.seq,
-            records,
-            text,
+            at: item.occurred,
+            weight: 2,
+            seq: item.seq,
+            records: BTreeSet::from([item.seq]),
+            text: format!(
+                "With {}: {}",
+                called(setting, life, agent, other),
+                item.what
+            ),
         });
     }
     for plan in life
@@ -227,7 +172,7 @@ pub(crate) fn today(setting: &Setting, life: &Life, agent: &str) -> Option<Note>
         None => format!("at {place}"),
     };
     let own = |k: &&Known| {
-        k.how == How::TookPart
+        matches!(k.how, How::TookPart | How::Met)
             && !k.what.is_empty()
             && (k.place.is_some() || !k.with.iter().any(|who| who == "person"))
     };
@@ -246,7 +191,7 @@ pub(crate) fn today(setting: &Setting, life: &Life, agent: &str) -> Option<Note>
     // What they wrote of something later replaces what they had set out to do.
     for k in lived[since..].iter().rev() {
         let long = k.what.chars().count();
-        if events.insert(k.event) && (long <= left || done.is_empty()) {
+        if (long <= left || done.is_empty()) && events.insert(k.event) {
             left = left.saturating_sub(long);
             records.extend([k.event, k.seq]);
             // What was written at night keeps the place where it happened.
@@ -265,6 +210,7 @@ pub(crate) fn today(setting: &Setting, life: &Life, agent: &str) -> Option<Note>
     }
     done.reverse();
 
+    let meetings: BTreeMap<_, _> = life.meetings(agent).map(|m| (m.seq, m)).collect();
     let mine = |p: &&Plan| p.agents.iter().any(|a| a == agent);
     let mut plans: Vec<_> = life.plans.values().filter(mine).collect();
     plans.sort_by_key(|p| p.next.as_ref().map_or(Ms::MAX, |n| n.at));
@@ -277,6 +223,16 @@ pub(crate) fn today(setting: &Setting, life: &Life, agent: &str) -> Option<Note>
     }) {
         let plan = plans.remove(i);
         records.extend(sources(plan));
+        // A later tick, miss or rewording can follow the last agreement.
+        // Include the meeting that set the date without replaying every move.
+        if let Some(&seq) = plan
+            .trail
+            .iter()
+            .rev()
+            .find(|seq| meetings.contains_key(*seq))
+        {
+            records.insert(seq);
+        }
         if live(plan) {
             ahead.push(plan);
         } else {
@@ -324,28 +280,25 @@ pub(crate) fn today(setting: &Setting, life: &Life, agent: &str) -> Option<Note>
             None => open.push_str(" No time is set."),
         }
     }
-    let felt: String = life
-        .bonds
-        .iter()
-        .filter(|b| b.from == agent && records.contains(&b.seq))
-        .map(|b| {
-            format!(
-                "\n- {}: You felt {} {}: {}",
-                setting.stamp(b.at),
-                change(b.way),
-                called(setting, life, agent, &b.toward),
-                b.note
-            )
-        })
-        .collect();
     let mut text = format!(
-        "{}\nNow it is {} there and you are {}.\nYour day, {}:{}{felt}",
+        "{}\nNow it is {} there and you are {}.\nYour day, {}:{}",
         frame(&person.name),
         setting.stamp(life.now),
         place,
         date(day),
         done.concat()
     );
+    // Citing an agreement marks its source as told. Include the conversation
+    // even if it was before this waking day or did not fit in the day above.
+    for meeting in records.iter().filter_map(|seq| meetings.get(seq)) {
+        if !events.contains(&meeting.seq) {
+            text.push_str(&format!(
+                "\nAbout a plan, {}: {}",
+                setting.stamp(meeting.occurred),
+                meeting.what
+            ));
+        }
+    }
     if !open.is_empty() {
         text.push_str("\nStill open:");
         text.push_str(&open);

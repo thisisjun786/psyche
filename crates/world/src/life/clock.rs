@@ -30,6 +30,21 @@ pub(super) fn wakes_after(setting: &Setting, person: &Character, at: Ms) -> Ms {
     setting.upcoming(earliest - 1, person.wakes)
 }
 
+/// When someone who falls asleep now gets up: at the usual hour, or in time for an earlier
+/// date of theirs, but not before they have slept enough.
+pub(super) fn rises(setting: &Setting, life: &Life, person: &Character, at: Ms) -> Ms {
+    let rested = at.saturating_add(setting.rules.min_sleep_ms.max(60_000));
+    life.plans
+        .values()
+        .filter(|p| p.state == PlanState::Open && p.active_for(&person.id))
+        .filter_map(|p| p.next.as_ref().filter(|n| n.at >= rested))
+        .map(|n| {
+            let way = setting.travel(&person.home, &n.place);
+            n.at.saturating_sub(way).max(rested)
+        })
+        .fold(wakes_after(setting, person, at), Ms::min)
+}
+
 /// Whether they will be up then, as they sleep night after night from now on. `talk` is
 /// the end of a talk they are in. A step set for their sleep would never be judged.
 pub(super) fn up_at(setting: &Setting, life: &Life, agent: &str, talk: Ms, at: Ms) -> bool {

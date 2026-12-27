@@ -16,6 +16,11 @@ pub trait JudgmentHost: Send + Sync {
     /// Authorize the full snapshot, including owner, visibility and revision.
     /// Return false on withdrawal or uncertainty.
     fn is_current(&self, scope: &JudgmentScope) -> bool;
+    /// Recheck withdrawals outside this process. The runner waits for this
+    /// before each send and again before releasing any answer.
+    fn is_standing<'a>(&'a self, _: &'a JudgmentScope) -> BoxFuture<'a, bool> {
+        Box::pin(async { true })
+    }
     /// Append to private usage accounting, never to the conversation.
     fn record(&self, scope: &JudgmentScope, receipt: &JudgmentReceipt);
     /// Notify the operator and stop the run and its external workers.
@@ -60,6 +65,20 @@ impl JudgmentRunner {
         self
     }
 
+    async fn verify(&self, scope: &JudgmentScope, cancel: &Cancel) -> Result<(), JudgmentError> {
+        self.check(scope, cancel)?;
+        let standing = tokio::select! {
+            standing = self.host.is_standing(scope) => standing,
+            _ = cancel.cancelled() => return Err(JudgmentError::Cancelled),
+            // The caller rechecks the clock and reports the timeout.
+            _ = self.clock.until(scope.deadline) => true,
+        };
+        if !standing {
+            return Err(JudgmentError::StaleRevision);
+        }
+        self.check(scope, cancel)
+    }
+
     fn check(&self, scope: &JudgmentScope, cancel: &Cancel) -> Result<(), JudgmentError> {
         if self.outage.is_cancelled() {
             cancel.cancel();
@@ -97,9 +116,14 @@ impl JudgmentRunner {
             groups[group].0.questions.push(question);
             groups[group].1.push(index);
         }
-        // Reject dependent work before making even the first paid call.
+        // Reject dependent work and protected values before the first paid call.
         for (request, _) in &groups {
             request.validate()?;
+            let mut sendable = request.questions.clone();
+            if !self.provider.as_ref().is_some_and(|p| p.supports_box()) {
+                sendable.retain(|q| !matches!(q.primitive, Primitive::Box { .. }));
+            }
+            self.mask(&mut sendable)?;
         }
         for (request, positions) in groups {
             for (index, outcome) in positions.into_iter().zip(self.run(request, cancel).await?) {
@@ -108,7 +132,7 @@ impl JudgmentRunner {
         }
         // A later group may have consumed an earlier one's remaining time.
         for scope in scopes.keys() {
-            self.check(scope, cancel)?;
+            self.verify(scope, cancel).await?;
         }
         let now = self.clock.now();
         for (outcome, deadline) in results.iter_mut().zip(deadlines) {
@@ -117,6 +141,12 @@ impl JudgmentRunner {
             }
         }
         Ok(results)
+    }
+
+    fn mask(&self, questions: &mut [JudgmentQuestion]) -> Result<(), JudgmentError> {
+        Privacy(&self.hidden)
+            .judgments(questions)
+            .map_err(|_| JudgmentError::InvalidRequest)
     }
 
     async fn run(
@@ -148,14 +178,12 @@ impl JudgmentRunner {
                 questions.push(q);
             }
         }
-        Privacy(&self.hidden)
-            .judgments(&mut questions)
-            .map_err(|_| JudgmentError::InvalidRequest)?;
+        self.mask(&mut questions)?;
         let cap = provider.batch_cap().get();
         for (offset, (chunk, indices)) in
             questions.chunks(cap).zip(positions.chunks(cap)).enumerate()
         {
-            self.check(&scope, cancel)?;
+            self.verify(&scope, cancel).await?;
             let now = self.clock.now();
             if now >= scope.deadline {
                 return Ok(timed_out());
@@ -183,11 +211,25 @@ impl JudgmentRunner {
                     .collect()),
                 Err(error) => Err(*error),
             };
-            for (&index, answer) in indices.iter().zip(result?) {
+            let answers = result?;
+            // One brief fault must not use up the whole outage allowance.
+            let failed = answers.iter().find_map(|answer| match answer {
+                Err(reason @ (FallbackReason::Transient | FallbackReason::TimedOut)) => {
+                    Some(*reason)
+                }
+                _ => None,
+            });
+            for (&index, answer) in indices.iter().zip(answers) {
                 outcomes[index] = answer;
             }
+            if let Some(reason) = failed {
+                for &index in positions.iter().skip((offset + 1) * cap) {
+                    outcomes[index] = Err(reason);
+                }
+                break;
+            }
         }
-        self.check(&scope, cancel)?;
+        self.verify(&scope, cancel).await?;
         if self.clock.now() >= scope.deadline {
             return Ok(timed_out());
         }

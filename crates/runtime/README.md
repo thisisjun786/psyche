@@ -177,7 +177,8 @@ deadline, then splits each group at the provider's cap.
 
 Set `Parts::turn_observer` to inspect each recorded message with its recalled
 notes before the writing call. The observer has 1.5 seconds and returns
-nothing to the turn. Bind its health with `Icarus::open_with_health` so a
+nothing to the turn. Implement `JudgmentHost::is_standing` to recheck its sources
+for withdrawal before each send. Bind its health with `Icarus::open_with_health` so a
 required provider can stop the run. Register `Dispatcher::with_delivery_restore`
 to advance a collector's delivered ranges only after the journal has them.
 

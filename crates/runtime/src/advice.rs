@@ -193,6 +193,9 @@ pub struct TurnEvidence<'a> {
     pub context: Context<'a>,
     pub words: &'a str,
     pub notes: Vec<&'a psyche_types::Note>,
+    /// The message and the originals behind its notes. Recheck these for
+    /// withdrawal before sending any of the text elsewhere.
+    pub sources: Vec<psyche_types::SourceRef>,
     pub health: &'a crate::RunHealth,
 }
 

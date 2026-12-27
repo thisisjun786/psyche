@@ -291,19 +291,7 @@ impl<'a, S: Store> SessionOutlets<'a, S> {
         }
         let batch = opening_batch(self.session.key(), self.plugs, self.cancel, settings).await?;
         self.session.record_batch(batch).await?;
-        self.restore_delivery()
-    }
-
-    // The live journal stages the opening. Only its final store append
-    // acknowledges the batch, including any recovered placements.
-    pub(crate) fn restore_delivery(&self) -> Result<(), Error> {
-        if let Some(restore) = &self.plugs.restore
-            && self.parent()?.is_none()
-        {
-            let items = self.session.items()?;
-            let notes = live_notes(items, &known(items), &self.note_names()?);
-            restore(self.session.key(), &notes);
-        }
+        // Each placement rebuilds the delivered ranges from the journal.
         Ok(())
     }
 

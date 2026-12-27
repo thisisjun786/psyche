@@ -320,7 +320,6 @@ impl Driver {
         if opened > 0 {
             d.purge_withdrawals().await?;
         }
-        d.outlets().restore_delivery()?;
         Ok(d)
     }
     pub(super) fn publish_open(&mut self) -> Result<usize, Error> {

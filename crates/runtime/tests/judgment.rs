@@ -576,3 +576,59 @@ async fn an_already_billed_reply_after_the_deadline_cannot_be_used() {
         Ok(vec![Err(FallbackReason::TimedOut)])
     );
 }
+
+#[tokio::test]
+async fn one_failed_call_spends_no_more_of_the_same_batch() {
+    for (mode, reason) in [
+        ("billed", FallbackReason::Transient),
+        ("pending", FallbackReason::TimedOut),
+    ] {
+        let (runner, host) = runner(mode);
+        let out = runner.judge(batch(5), &Cancel::default()).await.unwrap();
+        assert_eq!(out, vec![Err(reason); 5]);
+        assert_eq!(host.sends.load(SeqCst), 1);
+    }
+}
+
+#[tokio::test]
+async fn a_protected_value_in_any_group_stops_before_the_first_charge() {
+    let (runner, host) = runner("vision");
+    let mut later = question(2);
+    later.scope.visibility_scope = "shared".into();
+    later.primitive = Primitive::Choice {
+        options: vec!["password: spring882".into(), "other".into()],
+    };
+    assert_eq!(
+        runner
+            .judge_independent(vec![question(1), later], &Cancel::default())
+            .await,
+        Err(JudgmentError::InvalidRequest)
+    );
+    assert!(host.receipts.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_withdrawal_is_checked_before_every_send_and_before_release() {
+    struct Seat(Arc<Host>, usize);
+    impl JudgmentHost for Seat {
+        fn is_current(&self, _: &JudgmentScope) -> bool {
+            true
+        }
+        fn is_standing<'a>(&'a self, _: &'a JudgmentScope) -> BoxFuture<'a, bool> {
+            Box::pin(async { self.0.sends.load(SeqCst) < self.1 })
+        }
+        fn record(&self, _: &JudgmentScope, _: &JudgmentReceipt) {}
+        fn alert_and_stop(&self, _: &JudgmentScope) {}
+    }
+    for sends in 0..=4 {
+        let host = Arc::<Host>::default();
+        let provider = Arc::new(Script("vision", host.clone()));
+        let runner = JudgmentRunner::new(Some(provider), Arc::new(Seat(host.clone(), sends)));
+        let result = runner.judge(batch(5), &Cancel::default()).await;
+        assert_eq!(host.sends.load(SeqCst), sends.min(3));
+        assert_eq!(result.is_ok(), sends == 4);
+        if sends < 4 {
+            assert_eq!(result, Err(JudgmentError::StaleRevision));
+        }
+    }
+}

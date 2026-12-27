@@ -30,15 +30,16 @@ impl Driver {
         self.sync_withdrawals(None).await?;
         let items = self.session.items()?;
         let gone = crate::host::history::known(items);
-        let Some(words) = items.iter().find_map(|i| match &i.event {
-            Entry::Words(m) if m.id == id && !gone.contains(&self.session.line_source(i, 0)) => {
-                Some(&m.text)
-            }
+        let Some((words, source)) = items.iter().find_map(|i| match &i.event {
+            Entry::Words(m) if m.id == id => Some((&m.text, self.session.line_source(i, 0))),
             _ => None,
         }) else {
             return Ok(());
         };
-        let notes = items[start..]
+        if gone.contains(&source) {
+            return Ok(());
+        }
+        let notes: Vec<_> = items[start..]
             .iter()
             .filter_map(|i| match &i.event {
                 Entry::Note(name, note)
@@ -52,6 +53,9 @@ impl Driver {
         let turn = crate::advice::TurnEvidence {
             context: self.advice_context()?,
             words,
+            sources: std::iter::once(source)
+                .chain(notes.iter().flat_map(|note| note.from.iter().cloned()))
+                .collect(),
             notes,
             health: &self.app.health,
         };

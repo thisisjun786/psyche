@@ -29,6 +29,7 @@ pub(super) struct Route {
     budget: Arc<Budget>,
     hidden: Vec<String>,
     observer: Option<Arc<dyn JudgmentObserver>>,
+    seat: Arc<dyn Commit>,
     health: OnceLock<RunHealth>,
     skills: Vec<psyche_method::Pinned>,
     delegate: bool,
@@ -38,11 +39,21 @@ struct Snapshot {
     scope: JudgmentScope,
     health: RunHealth,
     observer: Option<Arc<dyn JudgmentObserver>>,
+    seat: Arc<dyn Commit>,
+    sources: Vec<SourceRef>,
 }
 
 impl JudgmentHost for Snapshot {
     fn is_current(&self, scope: &JudgmentScope) -> bool {
         scope == &self.scope && self.health.cause().is_none()
+    }
+
+    fn is_standing<'a>(&'a self, _: &'a JudgmentScope) -> BoxFuture<'a, bool> {
+        Box::pin(async {
+            psyche_runtime::host::fallen(self.seat.as_ref(), &self.sources)
+                .await
+                .is_ok_and(|gone| gone.is_empty())
+        })
     }
 
     fn record(&self, scope: &JudgmentScope, receipt: &JudgmentReceipt) {
@@ -63,11 +74,12 @@ impl Route {
         key: &SessionKey,
         tiers: &tiers::Tiers,
         observer: Option<Arc<dyn JudgmentObserver>>,
-        pieria: bool,
+        seat: Arc<dyn Commit>,
+        advise: bool,
         opening: &Opening,
     ) -> Self {
         let mut skills = vec![];
-        if pieria {
+        if advise {
             let library = psyche_method::Library::default();
             skills = library
                 .catalog("conversation")
@@ -82,6 +94,7 @@ impl Route {
             budget: tiers.budget.clone(),
             hidden: tiers.hidden.clone(),
             observer,
+            seat,
             health: OnceLock::new(),
             skills,
             delegate: opening.tools.iter().any(|tool| tool.name == "delegate"),
@@ -98,6 +111,7 @@ impl Route {
         revision: u64,
         now: At,
         deadline: At,
+        sources: Vec<SourceRef>,
     ) -> (JudgmentScope, JudgmentRunner) {
         let scope = JudgmentScope {
             owner: self.key.owner.clone(),
@@ -111,6 +125,8 @@ impl Route {
             scope: scope.clone(),
             health: self.health.get().expect("bound before opening").clone(),
             observer: self.observer.clone(),
+            seat: self.seat.clone(),
+            sources,
         };
         let runner = JudgmentRunner::new(Some(self.gateway.clone()), Arc::new(host))
             .with_budget(self.budget.clone())
@@ -132,6 +148,8 @@ impl Route {
                 mark.record,
                 cx.now,
                 cx.deadline,
+                // Recall checks its own sources around each request.
+                vec![],
             );
             Some(TypedJudge::new(
                 Arc::new(runner),
@@ -155,6 +173,7 @@ impl TurnObserver for Route {
                 turn.context.through,
                 now,
                 At(now.0.saturating_add(1400)),
+                turn.sources,
             );
             let skills: Vec<_> = self
                 .skills

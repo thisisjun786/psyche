@@ -1195,13 +1195,16 @@ impl Backend for App {
         )
         .map_err(|_| Failure::new(Exit::Config, "invalid gateway configuration"))?;
         let tiers = tiers::Tiers::open(dir, &key, gateway, &hidden)?;
+        // Without an observer nobody would receive the turn's advice.
+        let advise = pieria && self.judgments.is_some();
         let judgments = dedicated.map(|gateway| {
             Arc::new(judgments::Route::new(
                 gateway,
                 &key,
                 &tiers,
                 self.judgments.clone(),
-                pieria,
+                seat.clone(),
+                advise,
                 &opening,
             ))
         });
@@ -1249,7 +1252,7 @@ impl Backend for App {
         parts.summary_model = Some((tiers.background.clone(), tiers.background(Task::Summary)));
         parts.private_model = Some(tiers.background(Task::Periodic));
         parts.advisor = self.advisor.clone();
-        if pieria && let Some(route) = &judgments {
+        if advise && let Some(route) = &judgments {
             parts.turn_observer = Some(route.clone());
         }
         parts.unfinished = self.unfinished.clone();

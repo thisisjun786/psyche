@@ -184,14 +184,16 @@ To enable typed judgments in the CLI, set `PSYCHE_JUDGMENT_URL` and
 Without them nothing is sent and the existing order stands. An invalid
 setting stops the start. With the route set:
 
-- Moirai asks four questions about each recalled passage and reorders them.
-  It removes nothing.
-- Pieria spends at most 1.5 seconds per recorded message on a suggested next
-  step before the writing call. The writer never sees the suggestion. A host
-  reads it with `App::with_judgment_observer`.
-- Judgment calls share the background limits above. A deferred, late or
-  uncertain answer leaves the turn unchanged. Three failed calls in a row
-  stop the session with a gateway error before the next model or tool call.
+- With `PSYCHE_MIND=on`, Moirai asks four questions about each recalled
+  passage and reorders them. It removes nothing.
+- With `App::with_judgment_observer`, Pieria spends at most 1.5 seconds per
+  recorded message on a suggested next step before the writing call. Only
+  the host sees it. Without an observer, as in the CLI, nothing is asked.
+- Judgment calls share the token, cost and call limits above, but not the
+  retry limit. A deferred, late or uncertain answer leaves the turn
+  unchanged, and a failed call skips the rest of its batch. Three failed
+  calls in a row within one process stop the session with a gateway error
+  before the next model or tool call.
 
 No option turns these suggestions into automatic actions.
 `advice::Site::eligible` requires a win on paired cases with the same writer

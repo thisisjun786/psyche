@@ -145,3 +145,24 @@ fn unknown_or_exhausted_cost_and_damaged_ledger_never_grant_more_credit() {
         std::fs::remove_file(file).unwrap();
     }
 }
+
+#[test]
+fn failed_judgments_stay_admitted_so_their_gateway_can_report_the_outage() {
+    let file = path("judgment");
+    let limits = Limits {
+        calls: 10,
+        retries: 0,
+        ..LIMITS
+    };
+    let budget = Arc::new(Budget::open(&file, limits).unwrap());
+    for _ in 0..4 {
+        budget
+            .begin(Task::Judgment)
+            .unwrap()
+            .finish(charge(0), Completion::Failed);
+    }
+    drop(budget);
+    let budget = Arc::new(Budget::open(&file, limits).unwrap());
+    assert!(budget.begin(Task::Judgment).is_ok());
+    std::fs::remove_file(file).unwrap();
+}

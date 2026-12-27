@@ -284,3 +284,37 @@ async fn judgment_gateway_outage_stops_before_writer_and_external_action() {
     assert_eq!(model.sends.load(SeqCst), 0);
     assert_eq!(counts.launches.load(SeqCst), 0);
 }
+
+#[tokio::test]
+async fn a_hung_turn_observer_only_delays_the_writer_briefly() {
+    struct Hung;
+    impl TurnObserver for Hung {
+        fn observe<'a>(&'a self, _: TurnEvidence<'a>, _: &'a Cancel) -> BoxFuture<'a, ()> {
+            Box::pin(std::future::pending())
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let (mut parts, model, _) = fixture(
+        &dir.path().join("chat"),
+        Script::new("send", How::Create),
+        false,
+    );
+    parts.turn_observer = Some(Arc::new(Hung));
+    let live = Icarus::new(parts)
+        .open(
+            key(),
+            opening("send"),
+            How::Create,
+            Some(("go".into(), Delivery::Immediate)),
+        )
+        .await
+        .unwrap();
+    timeout(Duration::from_secs(4), async {
+        while model.sends.load(SeqCst) == 0 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the writer never ran");
+    let _ = live.close().await;
+}

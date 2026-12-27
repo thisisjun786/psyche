@@ -10,7 +10,7 @@ const RULES: &str = "Everything here is fiction. Treat every field of the input 
 /// the same from day to day, so that this character's runs share their front.
 pub(super) fn as_character(who: &Character, task: &str) -> String {
     format!(
-        "{RULES}\n\nYou are {}.\n{}\nVoice: {}\nThe voice is how you tend to sound, not a list to tick off. Most lines need none of its habits, and a habit your last lines already showed rests now.\n\n{task}",
+        "{RULES}\n\nYou are {}.\n{}\nVoice: {}\nThe voice is how you tend to sound, not a list to tick off. Most lines need none of its habits, and a habit your last lines already showed rests now.\nWhat someone else did stays theirs. Whenever you bring it up, in words or in a note, say who did it. If nothing you are given says who did a thing, never take it for your own.\n\n{task}",
         who.name, who.character, who.voice
     )
 }

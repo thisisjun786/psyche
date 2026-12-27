@@ -150,6 +150,23 @@ impl Evidence {
         }
     }
 
+    pub fn ranked_sources(&self, ranking: &Ranking) -> Vec<SourceRef> {
+        let mut refs = Vec::new();
+        for hit in &ranking.hits {
+            match &hit.item {
+                Item::Said(line) => refs.push(line.into()),
+                Item::Claim(id) => {
+                    refs.push((&record(*id)).into());
+                    refs.extend(self.claims[id].claim.rests_on());
+                    if let Some(roots) = self.roots.get(id) {
+                        refs.extend(roots.iter().map(SourceRef::from));
+                    }
+                }
+            }
+        }
+        refs
+    }
+
     pub fn sources(&self) -> Vec<SourceRef> {
         self.lines
             .keys()

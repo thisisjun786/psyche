@@ -658,6 +658,53 @@ async fn revised_sources(view: &dyn View, owner: &Owner) {
                 .is_empty()
         );
     }
+    // A newer empty stretch must fence earlier writers by itself.
+    for old_first in [false, true] {
+        view.clear(owner).await.unwrap();
+        if old_first {
+            assert!(
+                view.apply_journal(owner, &first, &journal(&earlier, &old.source))
+                    .await
+                    .unwrap()
+            );
+        }
+        let mut empty = crate::mind::ports::JournalDelta::default();
+        empty.include(later.clone(), &[]);
+        for _ in 0..2 {
+            assert!(
+                view.apply_journal(owner, &Batch::default(), &empty)
+                    .await
+                    .unwrap()
+            );
+        }
+        assert!(
+            view.apply_journal(owner, &first, &journal(&earlier, &old.source))
+                .await
+                .is_err()
+        );
+        assert!(view.indexed_lines(owner).await.unwrap().is_empty());
+        assert!(
+            view.by_words(owner, "Rome", Scope::default(), 10)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        let newest = Ref {
+            id: later.id.clone(),
+            revision: 3,
+        };
+        assert!(
+            view.apply_journal(owner, &next, &journal(&newest, &replacement.source))
+                .await
+                .unwrap()
+        );
+        assert_eq!(
+            view.lines(owner, std::slice::from_ref(&replacement.source), 0)
+                .await
+                .unwrap(),
+            [replacement.clone()]
+        );
+    }
     // A slow follower can race a newer supplement without moving the seat mark.
     for (first, second) in [(&current, &old), (&old, &current)] {
         view.clear(owner).await.unwrap();

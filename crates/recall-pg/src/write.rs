@@ -236,6 +236,17 @@ async fn reconcile_stretches(
     owner: &str,
     delta: &JournalDelta,
 ) -> Result<(), Unsure> {
+    let behind: bool = tx
+        .query_one(
+            include_str!("journal.sql"),
+            &[&owner, &json!(delta.revisions)],
+        )
+        .await
+        .map_err(unsure)?
+        .get(0);
+    if behind {
+        return Err(unsure("journal behind view"));
+    }
     let ids: Vec<_> = delta.revisions.keys().collect();
     let lines: Vec<_> = delta.origins.keys().map(|line| json!(line)).collect();
     let rows = tx

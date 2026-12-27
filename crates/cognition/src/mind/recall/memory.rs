@@ -106,6 +106,8 @@ struct Index {
     withdrawn_ids: HashSet<String>,
     latest: HashMap<String, u64>,
     stretches: HashMap<Ref, Ref>,
+    // A revision can outlive its last line.
+    stretch_revisions: HashMap<String, u64>,
     retired: HashSet<Ref>,
 }
 
@@ -226,6 +228,15 @@ impl MemoryView {
             return Ok(false);
         }
         if let Some(delta) = journal {
+            for (id, revision) in &delta.revisions {
+                if index
+                    .stretch_revisions
+                    .get(id)
+                    .is_some_and(|stored| stored > revision)
+                {
+                    return Err(Unsure("journal behind view".into()));
+                }
+            }
             let mut retired = Vec::new();
             for (line, stretch) in &index.stretches {
                 if delta.superseded(line, stretch)? {
@@ -250,6 +261,7 @@ impl MemoryView {
         }
         index.mark = batch.upto;
         if let Some(delta) = journal {
+            index.stretch_revisions.extend(delta.revisions.clone());
             for (line, stretch) in &delta.origins {
                 if index.slots.contains_key(&Item::Said(line.clone())) {
                     index.stretches.insert(line.clone(), stretch.clone());

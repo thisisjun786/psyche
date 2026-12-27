@@ -39,6 +39,7 @@ psyche-contract = { path = "../../crates/contract" }
 psyche-cognition = { path = "../../crates/cognition" }
 psyche-permission = { path = "../../crates/permission" }
 psyche-runtime = { path = "../../crates/runtime" }
+tokio-postgres = "0.7.18"
 psyche-seat-pg = { path = "../../crates/seat-pg" }
 psyche-storage = { path = "../../crates/storage" }
 psyche-tools = { path = "../../crates/tools" }
@@ -48,7 +49,6 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "syn
 [dev-dependencies]
 psyche-mock-magpie = { path = "../../crates/mock-gateway" }
 rustix = { version = "1", features = ["pty", "termios"] }
-tokio-postgres = "0.7.18"
 tokio = { version = "1", features = ["test-util"] }
 
 [[example]]

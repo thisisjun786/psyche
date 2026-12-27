@@ -2,7 +2,9 @@
 //! Installation recovery for the PostgreSQL seat and registered product tables.
 //! Only the trusted registration supplies SQL identifiers. Archive contents are data.
 mod archive;
+mod backups;
 mod copies;
+pub use backups::Backups;
 pub mod forge;
 mod ledger;
 mod postgres;
@@ -12,7 +14,10 @@ use crate::large_files::{LargeFiles, Sha256};
 use crate::products::identifier;
 pub use ledger::{Checkpoint, Ledger, Review};
 use sha2::Digest;
-use std::{io, path::Path};
+use std::{
+    fs, io,
+    path::{Path, PathBuf},
+};
 use tokio_postgres::{Client, IsolationLevel, Transaction};
 
 type Result<T> = std::result::Result<T, Error>;
@@ -49,7 +54,8 @@ fn digest(bytes: &[u8]) -> Sha256 {
 
 /// Conversation, Derived and Files rows have (seat bigint, source text).
 /// Originals have independent provenance, e.g. events in the simulated world.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Role {
     Conversation,
     Permission,
@@ -69,8 +75,29 @@ struct Table {
 
 #[derive(Clone)]
 pub struct Plan {
+    set_id: Option<String>,
     tables: Vec<Table>,
     forge: Option<forge::Forge>,
+}
+
+struct Scratch(PathBuf);
+impl Scratch {
+    fn new(root: &Path) -> Result<Self> {
+        let dir = root.join(format!(".stage-{}", uuid::Uuid::new_v4()));
+        let mut builder = fs::DirBuilder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            builder.mode(0o700);
+        }
+        builder.create(&dir)?;
+        Ok(Self(dir))
+    }
+}
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
 }
 
 impl Plan {
@@ -125,6 +152,7 @@ impl Plan {
             return Err(Error::Registration);
         }
         Ok(Self {
+            set_id: None,
             tables,
             forge: None,
         })
@@ -149,6 +177,10 @@ impl Plan {
         self.lock_tables(&tx, mode).await?;
         postgres::configure(&tx).await?;
         let plan = self.registered(&tx, mode).await?;
+        if self.set_id.is_some() {
+            plan.check_inventory(&tx).await?;
+            plan.check_sources(&tx, false).await?;
+        }
         Ok((tx, plan))
     }
 
@@ -164,12 +196,17 @@ impl Plan {
         let (tx, plan) = self.snapshot(db, false).await?;
         let seal = plan.write(&tx, files, set, log.id()).await?;
         tx.commit().await?;
-        log.lock()?.seal(seal)
+        log.capture_lock().await?.seal(seal)
     }
 
     /// Verify every database and file part without opening the target.
     pub async fn verify(&self, set: &Path, log: &Ledger) -> Result<()> {
-        self.inspect(set, &log.lock()?).await.map(|_| ())
+        // Offline hashing can take minutes. Withdrawals and dispatches only
+        // need to wait for the read of the append-only seals.
+        let seals = std::mem::take(&mut log.capture_lock().await?.seals);
+        self.inspect(set, &seals, self.set_id.is_none()).await?;
+        log.capture_lock().await?;
+        Ok(())
     }
 
     /// The caller supplies an offline, freshly migrated database and a new folder.
@@ -182,16 +219,33 @@ impl Plan {
         log: &Ledger,
     ) -> Result<Review> {
         let mut guard = log.lock()?;
-        let manifest = self.inspect(set, &guard).await?;
+        let manifest = self.inspect(set, &guard.seals, true).await?;
         let tx = target.transaction().await?;
         self.restore_target(&tx)
             .await?
             .load(&tx, set, &manifest, &guard, None)
             .await?;
-        self.restore_files(&tx, set, dest).await?;
-        self.restore_git(&tx, set, dest, &manifest.bundles, &guard)
+        // A failed transfer or interrupted Git rebuild must not publish a
+        // partially populated destination. Keep staging on its filesystem.
+        let dest = std::path::absolute(dest)?;
+        let parent = dest.parent().ok_or(Error::Occupied)?;
+        let scratch = Scratch::new(parent)?;
+        let staged = scratch.0.join("data");
+        self.restore_files(&tx, set, &staged).await?;
+        self.restore_git(&tx, set, &staged, &manifest.bundles, &guard)
             .await?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&staged, fs::Permissions::from_mode(0o700))?;
+        }
+        fs::File::open(&staged)?.sync_all()?;
+        // Reserve the name exclusively, even if another process created an
+        // empty directory while the transfer was running.
+        fs::create_dir(&dest)?;
         let review = guard.pause()?;
+        fs::rename(staged, &dest)?;
+        fs::File::open(parent)?.sync_all()?;
         tx.commit().await?;
         Ok(review)
     }
@@ -211,7 +265,7 @@ impl Plan {
         let (live, plan) = self.snapshot(source, true).await?;
         let mut guard = log.lock()?;
         guard.seal(plan.write(&live, files, set, log.id()).await?)?;
-        let manifest = self.inspect(set, &guard).await?;
+        let manifest = self.inspect(set, &guard.seals, true).await?;
         let trial = empty.transaction().await?;
         self.restore_target(&trial)
             .await?

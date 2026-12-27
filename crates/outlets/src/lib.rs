@@ -11,6 +11,7 @@ pub mod model;
 #[path = "engine.rs"]
 pub mod outlets;
 pub mod past;
+pub mod posts;
 pub mod run;
 pub mod seat_test;
 pub mod store;

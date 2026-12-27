@@ -515,3 +515,6 @@ async fn rare_terms_and_single_hop_outrank_common_names() {
     assert_eq!(weighted[0].item, Item::Claim(4));
     view.clear(a).await.unwrap();
 }
+
+#[path = "view/hygiene.rs"]
+mod hygiene;

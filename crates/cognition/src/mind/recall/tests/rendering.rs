@@ -517,6 +517,35 @@ fn a_speakers_other_session_can_supply_context_without_changing_fallback() {
     assert_eq!(ranked.ranking.hits[0].item, Item::Said(line(1, "").source));
     assert_eq!(ranked.ranking.hits[1].item, Item::Said(line(3, "").source));
     assert!(ranked.note.unwrap().text.contains("greenhouse"));
+    // Asking for usage must not switch support off. The audit includes it.
+    let usage = std::collections::BTreeMap::new();
+    q.usage = Some(&usage);
+    let audited = run(recall(&view, &q)).unwrap().ranking.hits;
+    let order = |hits: &[Ranked]| hits.iter().map(|h| h.item.clone()).collect::<Vec<_>>();
+    assert_eq!(order(&audited), order(&ranked.ranking.hits));
+    let relevance = |i: usize| audited[i].audit.unwrap().reason.relevance;
+    assert!(relevance(1) > 1. && relevance(1) > relevance(2));
+
+    // The most used hit of a judged tie must not pass one with more support.
+    let tie = Score(vec![0.5, 0.4, 0.5]);
+    q.judge = Some(&tie);
+    q.usage = None;
+    let plain = order(&run(recall(&view, &q)).unwrap().ranking.hits);
+    let count = Usage {
+        confirmed: 100,
+        last_used_at: Some(Moment(0)),
+        ..Usage::default()
+    };
+    let used = plain
+        .iter()
+        .map(|item| std::collections::BTreeMap::from([(item.clone(), count)]))
+        .collect::<Vec<_>>();
+    for usage in &used {
+        q.usage = Some(usage);
+        let hits = run(recall(&view, &q)).unwrap().ranking.hits;
+        assert_eq!(order(&hits), plain);
+    }
+    q.usage = None;
     let invalid = Score(vec![]);
     q.judge = Some(&invalid);
     let fallback = run(recall(&view, &q)).unwrap();

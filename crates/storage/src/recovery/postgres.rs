@@ -19,7 +19,7 @@ pub(super) async fn configure(tx: &Transaction<'_>) -> Result<()> {
         )
         .await?
         .try_get(0)?;
-    const SUPPORTED: [i32; 6] = [1, 2, 3, 4, 5, 6];
+    const SUPPORTED: [i32; 7] = [1, 2, 3, 4, 5, 6, 7];
     if versions != SUPPORTED {
         return Err(Error::Mismatch(format!(
             "unsupported seat schema {versions:?}, expected {SUPPORTED:?}"
@@ -162,6 +162,7 @@ impl Plan {
         // The host reapplies migrations and binds local logins on the target.
         // Registered product data itself must be present in the sealed plan.
         expected.extend([
+            super::MEMORIES,
             "psyche_seat.migrations",
             "psyche_product.history",
             "psyche_product.access",
@@ -239,10 +240,13 @@ impl Plan {
             } else if live.is_none()
                 && matches!(
                     t.name.as_str(),
-                    "psyche_seat.seats" | "psyche_seat.sources" | "psyche_seat.records"
+                    "psyche_seat.seats"
+                        | "psyche_seat.sources"
+                        | "psyche_seat.records"
+                        | super::MEMORIES
                 )
             {
-                // Only the seat cursor, tombstones and erased bodies may
+                // Only the seat cursor, tombstones and erased record or memory bodies may
                 // differ from the archive. Freeze their post-replay values too.
                 t.copy(tx, "t.*", "", None).await?
             } else {
@@ -267,22 +271,33 @@ impl Plan {
         // Exclude registration before the snapshot fixes the table list.
         tx.batch_execute(&format!(
             "LOCK TABLE psyche_product.history IN SHARE MODE NOWAIT;
-             LOCK TABLE {} IN {mode} MODE NOWAIT",
+             LOCK TABLE {}, {} IN {mode} MODE NOWAIT",
+            super::MEMORIES,
             self.names()
         ))
         .await?;
         Ok(())
     }
 
-    pub(super) async fn restore_target(&self, tx: &Transaction<'_>) -> Result<Self> {
+    pub(super) async fn restore_target(
+        &self,
+        tx: &Transaction<'_>,
+        manifest: &super::archive::Manifest,
+    ) -> Result<Self> {
         // An offline target may predate the registry or even the recovery table.
         // Report the unsupported version before touching either relation.
         configure(tx).await?;
         self.lock_tables(tx, "ACCESS EXCLUSIVE").await?;
-        self.registered(tx, "ACCESS EXCLUSIVE").await
+        self.registered(tx, "ACCESS EXCLUSIVE", Some(manifest))
+            .await
     }
 
-    pub(super) async fn registered(&self, tx: &Transaction<'_>, mode: &str) -> Result<Self> {
+    pub(super) async fn registered(
+        &self,
+        tx: &Transaction<'_>,
+        mode: &str,
+        manifest: Option<&super::archive::Manifest>,
+    ) -> Result<Self> {
         let mut plan = self.clone();
         let sql = r#"SELECT namespace, created_table FROM psyche_product.history
                      WHERE created_table IS NOT NULL
@@ -298,6 +313,21 @@ impl Plan {
                 name,
                 role: Some(Role::Derived),
                 registered: true,
+            });
+        }
+        // Empty memory stores preserve the exact pre-007 v2 inventory. A
+        // sealed archive can only add this one fixed, installation-owned table.
+        let populated = has_memories(tx).await?;
+        if manifest.is_some() && populated {
+            return Err(Error::Occupied);
+        }
+        if populated
+            || manifest.is_some_and(|m| m.tables.last().is_some_and(|t| t.name == super::MEMORIES))
+        {
+            plan.tables.push(Table {
+                name: super::MEMORIES.to_owned(),
+                role: None,
+                registered: false,
             });
         }
         Ok(plan)
@@ -412,6 +442,9 @@ impl Plan {
                 return Err(Error::Mismatch(t.name.clone()));
             }
         }
+        if !self.tables.iter().any(|t| t.name == super::MEMORIES) && has_memories(tx).await? {
+            return Err(Error::Mismatch(super::MEMORIES.into()));
+        }
         self.check_sources(tx, true).await?;
         if self.set_id.is_some() {
             self.install_copy_guards(tx).await?;
@@ -435,4 +468,11 @@ impl Plan {
         }
         Ok(())
     }
+}
+
+async fn has_memories(tx: &Transaction<'_>) -> Result<bool> {
+    Ok(tx
+        .query_opt("SELECT FROM psyche_seat.memories LIMIT 1", &[])
+        .await?
+        .is_some())
 }

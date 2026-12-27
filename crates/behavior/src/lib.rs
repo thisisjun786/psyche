@@ -6,6 +6,7 @@ use std::fmt;
 pub mod adaptation;
 pub mod advice;
 mod assembly;
+pub mod decision;
 mod plugs;
 pub use assembly::{Assembler, Evidence, Priority};
 pub use plugs::{Behavior, Context};

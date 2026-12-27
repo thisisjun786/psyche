@@ -123,18 +123,23 @@ impl Evidence {
     // The best match may introduce an unnamed participant. Other lines
     // by that speaker can resolve references across sessions. Weight this
     // clue by its rarity so a ubiquitous narrator contributes little.
-    pub fn rank_support(&self, hits: &mut [super::Ranked]) {
+    // The best judged match stays first. Returns the combined relevance.
+    pub fn rank_support<'a>(
+        &'a self,
+        hits: &mut [super::Ranked],
+    ) -> impl Fn(&super::Ranked) -> f64 + use<'a> {
         let speaker = |hit: &super::Ranked| match &hit.item {
             Item::Said(id) => self.lines[id].speaker.as_str(),
             Item::Claim(id) => self.claims[id].claim.holder.as_str(),
         };
         let anchor = speaker(&hits[0]);
-        if anchor.is_empty() {
-            return;
-        }
         let count = hits.iter().filter(|hit| speaker(hit) == anchor).count();
-        let weight = (hits.len() as f64 / count as f64).ln();
-        let clue = |hit: &super::Ranked| {
+        let weight = if anchor.is_empty() {
+            0.0
+        } else {
+            (hits.len() as f64 / count as f64).ln()
+        };
+        let clue = move |hit: &super::Ranked| {
             if speaker(hit) == anchor && hit.ranks.contains_key(&super::Path::Links) {
                 weight
             } else {
@@ -143,7 +148,7 @@ impl Evidence {
         };
         // Typed axes already weigh each passage, so there the clue only
         // breaks ties. It must never lift a suspected injection.
-        let score = |hit: &super::Ranked| {
+        let score = move |hit: &super::Ranked| {
             let judged = f64::from(hit.judged.unwrap());
             judged + if hit.advice.is_some() { 0.0 } else { clue(hit) }
         };
@@ -151,6 +156,7 @@ impl Evidence {
             let tie = || clue(b).total_cmp(&clue(a));
             score(b).total_cmp(&score(a)).then_with(tie)
         });
+        score
     }
 
     pub fn text(&self, item: &Item) -> Option<&str> {
@@ -175,6 +181,23 @@ impl Evidence {
                 support: self.support.get(id).cloned().unwrap_or(Support::Itself),
             },
         }
+    }
+
+    pub fn ranked_sources(&self, ranking: &Ranking) -> Vec<SourceRef> {
+        let mut refs = Vec::new();
+        for hit in &ranking.hits {
+            match &hit.item {
+                Item::Said(line) => refs.push(line.into()),
+                Item::Claim(id) => {
+                    refs.push((&record(*id)).into());
+                    refs.extend(self.claims[id].claim.rests_on());
+                    if let Some(roots) = self.roots.get(id) {
+                        refs.extend(roots.iter().map(SourceRef::from));
+                    }
+                }
+            }
+        }
+        refs
     }
 
     pub fn sources(&self) -> Vec<SourceRef> {

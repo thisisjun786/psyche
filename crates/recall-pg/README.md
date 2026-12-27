@@ -49,10 +49,38 @@ the original span. The metadata returned by `claims`, `versions` and
 `verdicts` describes the current state. Recheck withdrawals at the commit
 seat before showing evidence to a model.
 
-The engine supplies deltas from `Commit::read` and `fallen_since`. This
-crate never queries the commit seat. For a complete rebuild, stop view
+The engine supplies deltas from `Commit::read` and `fallen_since`. `PgView`
+never queries the commit seat. For a complete rebuild, stop view
 clients, drop only `psyche_recall`, reopen the pool and replay the journal
 and seat. Leave the shared extension installed.
+
+## Durable memories in the seat database
+
+`memory::MemoryBook` stores Moirai's originals in `psyche_seat.memories`, not
+in the disposable projection. Bind it to one authenticated seat, owner and
+project, and pass the live withdrawal authority, also for a restored database.
+
+- `resume` stores the pending buffer, removes due rows from the working set and
+  writes the next record in one transaction. Clear the buffer only on success.
+  It returns the items left out because their source was withdrawn or replaced.
+  An error that names an item means that it conflicts with the seat, the scope
+  or its stored copy, or that its text cannot be stored. Fix or remove it.
+- `demote` removes one exact record from the working set. It stays readable
+  under the same scope.
+- `record` applies one event confirmed by the host: an exposure, a use, a
+  handoff or a decision event. Give each event a stable ID and retry an
+  uncertain result with it. A record remembers its last 64
+  IDs, and separately those of its last 64 exposures.
+- `read` and `search` include archived rows. Pass rows with `Stored::due` to
+  Pieria. `Stored::doctor` is a warning and must not fail a health check.
+
+Each write asks the withdrawal authority before it locks the seat, so the
+authority may use the same database and pool.
+
+Every statement filters by scope. For enforcement by PostgreSQL too, connect as
+a role without `BYPASSRLS` that does not own the table. Grant it `USAGE` on the
+schema, `SELECT, UPDATE` on `seats`, `SELECT` on `sources` and `SELECT, INSERT,
+UPDATE` on `memories`. Withdrawal and recovery use the table owner.
 
 ## Claim visibility and editions
 
@@ -155,8 +183,8 @@ values satisfy the remaining non-null columns. The withdrawal log retains
 identities to prevent replay from restoring the content.
 
 While the view lags, raw `View` reads can still return old data. For delivery,
-set `Query.seat`. Recall checks evidence before judging and checks `Note.from`
-against the seat before returning a note. The engine checks again at publication.
+set `Query.seat`. Recall checks evidence before judging. Before returning, it
+checks `Note.from` and every ranked hit against the seat. The engine checks again at publication.
 An unavailable seat or a withdrawn reference blocks delivery. Recheck before
 reusing a previously delivered note.
 

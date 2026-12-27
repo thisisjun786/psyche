@@ -124,6 +124,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/004.sql"),
     include_str!("../migrations/005.sql"),
     include_str!("../migrations/006.sql"),
+    include_str!("../migrations/007_memory.sql"),
 ];
 
 async fn migrate(tx: &Transaction<'_>) -> Result<()> {

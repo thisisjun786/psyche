@@ -255,6 +255,8 @@ impl Plan {
                         return Err(Error::Registration);
                     }
                     t.role
+                } else if *name == super::MEMORIES {
+                    None
                 } else {
                     if !crate::products::relation(name) {
                         return Err(Error::Registration);

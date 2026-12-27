@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! Budget complete JSON values, including escaping, separators and framing.
 use super::{
-    Evidence, Quote, Ranking,
+    Evidence, Quote, Ranking, Selection,
     hints::{HAPPENED, occurrence, timestamp},
     pages::Excerpt,
     record, sequence,
@@ -331,7 +331,7 @@ impl Pack {
 }
 
 pub(super) fn select(
-    ranking: &Ranking,
+    ranking: &mut Ranking,
     data: &mut Evidence,
     chars: usize,
     page: Option<Excerpt>,
@@ -342,6 +342,7 @@ pub(super) fn select(
         from: BTreeSet::new(),
         lines: BTreeSet::new(),
     };
+    let mut shown = BTreeSet::<u64>::new();
     let mut direct_first = false;
     let mut protected = BTreeSet::new();
     // An excerpt can omit a branch. Render the complete group instead
@@ -378,6 +379,7 @@ pub(super) fn select(
                 }
             }
         }
+        shown.extend(&page.shown);
         data.covered.extend(page.shown);
     }
     let groups = data.groups(ranking);
@@ -415,6 +417,7 @@ pub(super) fn select(
                 }
                 continue;
             }
+            shown.extend(&group.claims);
             for id in &group.claims {
                 let c = &data.claims[id].claim;
                 pack.from.insert((&record(*id)).into());
@@ -463,6 +466,18 @@ pub(super) fn select(
                 .any(|c| c.session == line.session && selected.contains(&c.source))
         {
             pack.line(data, line);
+        }
+    }
+    // Note.from also includes dependencies whose text never reached the
+    // model. Decide from the actual packed statements and verbatim lines.
+    for hit in &mut ranking.hits {
+        if let Some(audit) = &mut hit.audit {
+            audit.selection = match &hit.item {
+                Item::Claim(id) if shown.contains(id) => Selection::Selected,
+                Item::Said(id) if pack.lines.contains(id) => Selection::Selected,
+                Item::Said(id) if protected.contains(id) => Selection::Suppressed,
+                _ => Selection::ExcludedByBudget,
+            };
         }
     }
     if pack.entries.is_empty() {

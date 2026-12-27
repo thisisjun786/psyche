@@ -160,6 +160,7 @@ async fn switching_world_off_preserves_work_and_memory_but_skips_the_visit() {
     let baseline = work(root, "plain", "moirai");
     let off = work_with_world(root, "visit", "moirai,cradle", "off");
     assert!(off[0]["input"].to_string().contains(memory));
+    assert_eq!(off.len(), baseline.len());
     for (expected, actual) in baseline.iter().zip(&off) {
         for name in ["instructions", "tools", "input"] {
             assert_eq!(actual[name], expected[name]);

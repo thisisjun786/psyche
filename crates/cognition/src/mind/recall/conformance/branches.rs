@@ -11,6 +11,7 @@ pub(super) async fn check(view: &dyn View, owner: &Owner) {
             let mut claim = depot(&line(id, 10, "dispatch"), word, 10);
             if inline {
                 claim.kind = Kind::Reading;
+                claim.holder = owner.agent().into();
                 if id == 3 {
                     claim.learned_at = Moment(30);
                     claim.replaces = Some(Replaces {

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-use super::{Kept, Kind, Moment, Standing, Verdict, Why, comparable, record};
+use super::{Kept, Kind, Link, Moment, Standing, Verdict, Why, comparable, record};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Project one subject and predicate from standing records, including earlier
@@ -59,7 +59,7 @@ pub fn timeline(
         {
             continue;
         }
-        edges.push((old, new, v));
+        edges.push(Link::new(&rows[&old], &rows[&new], v.standing, v.boundary));
         adjacent.entry(old).or_default().push(new);
         adjacent.entry(new).or_default().push(old);
     }
@@ -72,11 +72,12 @@ pub fn timeline(
 
     // Correction excludes a value from the answer. Only withdrawal or a
     // knowledge cutoff removes its standing verdict about a predecessor.
-    edges.sort_by_key(|&(_, new, _)| std::cmp::Reverse(super::reported(&rows[&new])));
+    edges.sort_by_key(|v| std::cmp::Reverse(super::reported(&rows[&v.later])));
     let mut invalid = BTreeSet::new();
     let mut stops = BTreeSet::new();
     let mut successors = BTreeMap::<u64, Vec<u64>>::new();
-    for &(old, new, v) in &edges {
+    for v in &edges {
+        let (old, new) = (v.earlier, v.later);
         match v.standing {
             Standing::Replaces(Why::Corrected) => {
                 invalid.insert(old);
@@ -106,7 +107,8 @@ pub fn timeline(
         }
     }
     rows.retain(|seq, _| topics.contains(seq) && !invalid.contains(seq) && !stops.contains(seq));
-    for (old, new, v) in edges {
+    for v in edges {
+        let (old, new) = (v.earlier, v.later);
         if !rows.contains_key(&old) || !rows.contains_key(&new) {
             continue;
         }

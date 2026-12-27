@@ -33,14 +33,19 @@ fn subjects(c: &Claim) -> impl Iterator<Item = (String, bool)> + '_ {
 }
 
 impl Index {
-    fn extend(&mut self, rows: &[Record], owner: &Owner) -> Result<(), WorkerError> {
+    fn extend(
+        &mut self,
+        rows: &[Record],
+        owner: &Owner,
+        hidden: &HashSet<u64>,
+    ) -> Result<(), WorkerError> {
         for (i, row) in rows.iter().enumerate().skip(self.through) {
-            if row.proposal.kind != kind::CLAIM {
+            if row.proposal.kind != kind::CLAIM || hidden.contains(&row.seq) {
                 continue;
             }
             let c: Claim = serde_json::from_str(&row.proposal.body.0)
                 .map_err(|_| error("invalid page source"))?;
-            if c.kind == Kind::Reading || (c.kind == Kind::Page && c.holder != owner.agent()) {
+            if !c.shared() || (c.kind == Kind::Page && c.holder != owner.agent()) {
                 continue;
             }
             for subject in subjects(&c) {
@@ -80,7 +85,7 @@ impl Engine {
         if touched.is_empty() {
             return Ok(m);
         }
-        ledger.pages.extend(&ledger.rows, owner)?;
+        ledger.pages.extend(&ledger.rows, owner, &ledger.hidden)?;
         let mut near = BTreeSet::new();
         let through = ids.iter().map(|n| numbers.id(*n)).max().unwrap_or_default();
         for subject in touched {

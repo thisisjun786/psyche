@@ -3,6 +3,7 @@ WITH RECURSIVE family(seq) AS (
     SELECT seq FROM psyche_recall.docs
     WHERE owner=$1 AND seq=ANY($2::bigint[]) AND NOT fallen
       AND ($4::bigint IS NULL OR known<=$4)
+      AND (NOT $5::boolean OR ref NOT IN (SELECT psyche_recall.restricted($1,false)))
     UNION
     SELECT CASE WHEN f.seq=e.earlier THEN e.later ELSE e.earlier END FROM family f
     JOIN psyche_recall.edges e ON e.owner=$1 AND f.seq IN (e.earlier,e.later)

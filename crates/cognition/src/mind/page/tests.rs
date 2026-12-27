@@ -53,6 +53,9 @@ fn scene(texts: &[&str]) -> Material {
             text: text.to_string(),
         });
         let claim = Claim {
+            confidence: None,
+            visibility: Default::default(),
+            revision_state: None,
             kind: Kind::Fact,
             holder: "ξ".into(),
             origin: None,

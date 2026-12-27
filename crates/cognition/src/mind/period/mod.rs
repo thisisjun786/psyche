@@ -58,6 +58,55 @@ fn comparable(a: &Claim, b: &Claim) -> bool {
         }
 }
 
+/// Keep a change in validity order even when replaying a verdict originally
+/// recorded in report order. A correction or an end has its own direction.
+pub(super) struct Link {
+    pub earlier: u64,
+    pub later: u64,
+    pub standing: Standing,
+    pub boundary: Option<Moment>,
+}
+
+impl Link {
+    pub fn new(a: &Kept, b: &Kept, standing: Standing, boundary: Option<Moment>) -> Self {
+        Self::between((a.seq, &a.claim), (b.seq, &b.claim), standing, boundary)
+    }
+
+    pub fn between(
+        (earlier, a): (u64, &Claim),
+        (later, b): (u64, &Claim),
+        standing: Standing,
+        boundary: Option<Moment>,
+    ) -> Self {
+        let mut link = Self {
+            earlier,
+            later,
+            standing,
+            boundary,
+        };
+        // An explicit revision chain orders editions, even when a later
+        // revision has retroactive effect or neither has a validity date.
+        if standing == Standing::Replaces(Why::Changed)
+            && !(a.revision_state.is_some() && b.revision_state.is_some())
+        {
+            match (a.held.from, b.held.from) {
+                (Some(first), Some(second)) if first > second => {
+                    link.earlier = later;
+                    link.later = earlier;
+                    link.boundary = Some(first);
+                }
+                // A reported event can explicitly change a state without a date.
+                // Two undated states alone cannot establish which came last.
+                (None, None) if boundary.is_none() && a.kind == b.kind => {
+                    link.standing = Standing::Undecided;
+                }
+                _ => {}
+            }
+        }
+        link
+    }
+}
+
 #[derive(Clone, Copy)]
 struct Pair<'a> {
     old: &'a Kept,
@@ -118,60 +167,73 @@ impl Pair<'_> {
                 }
             }
             Decision::Changed | Decision::Ended => {
-                if fresh
+                let ending = matches!(decision, Decision::Ended);
+                if old
                     .held
                     .from
-                    .is_none_or(|at| old.held.from.is_none_or(|from| from < at))
+                    .zip(fresh.held.from)
+                    .is_some_and(|(a, b)| a == b || (ending && a > b))
                 {
-                    boundary = fresh.held.from;
-                    Standing::Replaces(if matches!(decision, Decision::Ended) {
-                        Why::Ended
-                    } else {
-                        Why::Changed
-                    })
-                } else {
                     Standing::Undecided
+                } else {
+                    boundary = fresh.held.from;
+                    Standing::Replaces(if ending { Why::Ended } else { Why::Changed })
                 }
             }
         };
+        let link = Link::new(self.old, self.fresh, standing, boundary);
         offer.verdicts.push(Verdict {
-            earlier: record(self.old.seq),
-            later: record(self.fresh.seq),
-            standing,
-            boundary,
+            earlier: record(link.earlier),
+            later: record(link.later),
+            standing: link.standing,
+            boundary: link.boundary,
             learned_at: now,
         });
     }
 }
 
 // Redrawing a statement changes its seat number, not when it was said.
-fn reported(row: &Kept) -> (Moment, Moment, Option<Moment>, u64) {
+fn reported(row: &Kept) -> (Moment, Moment, u64) {
     let c = &row.claim;
-    (
-        c.said_at.or(c.held.from).unwrap_or(c.learned_at),
-        c.learned_at,
-        c.held.from,
-        row.seq,
-    )
+    (c.said_at.unwrap_or(c.learned_at), c.learned_at, row.seq)
 }
 
 fn pairs(material: &Material) -> impl Iterator<Item = (Pair<'_>, Option<Decision>)> {
-    let mut judged = BTreeSet::new();
-    let mut closed = BTreeSet::new();
-    for (_, v) in &material.verdicts {
-        judged.insert((&v.earlier, &v.later));
-        if matches!(v.standing, Standing::Replaces(_)) {
-            closed.insert(&v.earlier);
-        }
-        if v.standing == Standing::Replaces(Why::Ended) {
-            closed.insert(&v.later);
-        }
-    }
-    let candidates: BTreeMap<_, _> = material
+    let index: BTreeMap<_, _> = material
         .near
         .iter()
         .chain(&material.fresh)
-        .filter(|k| k.replaced_by.is_none() && !closed.contains(&record(k.seq)))
+        .map(|k| (record(k.seq), k))
+        .collect();
+    let mut judged = BTreeSet::new();
+    let mut closed = BTreeSet::new();
+    let mut changes = BTreeSet::new();
+    for (_, v) in &material.verdicts {
+        judged.insert((&v.earlier, &v.later));
+        if v.standing == Standing::Replaces(Why::Changed)
+            && let (Some(&a), Some(&b)) = (index.get(&v.earlier), index.get(&v.later))
+        {
+            changes.insert((a.seq, b.seq));
+            let link = Link::new(a, b, v.standing, v.boundary);
+            if matches!(link.standing, Standing::Replaces(_)) {
+                closed.insert(record(link.earlier));
+            }
+        } else if matches!(v.standing, Standing::Replaces(_)) {
+            closed.insert(v.earlier.clone());
+        }
+        if v.standing == Standing::Replaces(Why::Ended) {
+            closed.insert(v.later.clone());
+        }
+    }
+    // A projected replacement can still point in the original report order.
+    let open = move |k: &Kept| {
+        k.replaced_by
+            .is_none_or(|next| changes.contains(&(k.seq, next)))
+            && !closed.contains(&record(k.seq))
+    };
+    let candidates: BTreeMap<_, _> = index
+        .into_values()
+        .filter(|k| open(k))
         .map(|k| (k.seq, k))
         .collect();
     let topics = rank::Topics::new(candidates.values().copied());
@@ -179,23 +241,28 @@ fn pairs(material: &Material) -> impl Iterator<Item = (Pair<'_>, Option<Decision
     material
         .fresh
         .iter()
-        .filter(move |k| {
-            k.claim.replaces.is_none()
-                && k.replaced_by.is_none()
-                && !closed.contains(&record(k.seq))
-        })
+        .filter(move |k| k.claim.replaces.is_none() && open(k))
         .flat_map(move |fresh| {
             // Two incoming observations meet once, at the later report.
             // A newly drawn predecessor can also meet an existing successor.
             let eligible = candidates.values().filter_map(|&other| {
                 let (old, fresh) = if reported(other) < reported(fresh) {
                     (other, fresh)
-                } else if other.seq < fresh.seq && !incoming.contains(&other.seq) {
+                } else if !incoming.contains(&other.seq)
+                    && (other.seq < fresh.seq
+                        || other
+                            .claim
+                            .held
+                            .from
+                            .zip(fresh.claim.held.from)
+                            .is_some_and(|(a, b)| a < b))
+                {
                     (fresh, other)
                 } else {
                     return None;
                 };
-                (!judged.contains(&(&record(old.seq), &record(fresh.seq))))
+                let (a, b) = (record(old.seq), record(fresh.seq));
+                (!judged.contains(&(&a, &b)) && !judged.contains(&(&b, &a)))
                     .then_some(Pair { old, fresh })
             });
             topics.select(eligible)

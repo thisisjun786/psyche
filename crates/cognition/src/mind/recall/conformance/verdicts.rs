@@ -130,10 +130,12 @@ pub(super) async fn check(view: &dyn View, owner: &Owner) {
         let second = line(2, 30, "The depot is in Lima.");
         let old = Claim {
             kind,
+            holder: owner.agent().into(),
             ..depot(&first, "Rome", 5)
         };
         let new = Claim {
             kind,
+            holder: owner.agent().into(),
             replaces: Some(Replaces {
                 claim: record(11),
                 why: Why::Reread,

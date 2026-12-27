@@ -59,11 +59,46 @@ impl Index {
             return Vec::new();
         }
 
+        // Superseded names remain searchable as history, but cannot
+        // silently rename another entity in the current graph.
+        let names_scope = Scope {
+            replaced: false,
+            edition: None,
+            ..scope
+        };
+        let aliases = self
+            .scoped(names_scope)
+            .filter_map(|(doc, _)| {
+                let (Item::Claim(id), Body::Claim(c)) = (&doc.item, &doc.body) else {
+                    return None;
+                };
+                let r = c.relation.as_ref()?;
+                if !matches!(
+                    r.predicate.as_str(),
+                    "same_as" | "not_same_as" | "document_link"
+                ) || c.fiction
+                    || self
+                        .standing(*id, scope.known_by)
+                        .any(|e| e.standing == super::Standing::Undecided)
+                {
+                    return None;
+                }
+                Some((key(&r.subject), r.predicate.as_str(), key(&r.object)))
+            })
+            .collect::<Vec<_>>();
+        crate::mind::concept::expand_names(&mut direct, &aliases);
+
         // Keep the frontier separate so scan order cannot add another hop.
         let mut adjacent = HashSet::new();
         for (doc, _) in self.scoped(scope) {
             let Body::Claim(c) = &doc.body else { continue };
             let Some(r) = &c.relation else { continue };
+            if matches!(
+                r.predicate.as_str(),
+                "same_as" | "not_same_as" | "document_link"
+            ) {
+                continue;
+            }
             let a = key(&r.subject);
             let b = key(&r.object);
             if direct.contains(&a) && !b.is_empty() {

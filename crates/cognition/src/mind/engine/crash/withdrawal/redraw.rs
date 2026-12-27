@@ -92,10 +92,11 @@ fn changed_joint_claim_routes_by_position_and_never_supplies_evidence() {
     let rows=read(&worker,&compare,&run,&Json(json!({"answers":[{"id":0,"decision":"changed","correction":""}],"through":0,"others":"compatible"}).to_string()));
     write(&seat, compare, rows);
     assert!(block(worker.next(&owner(), NOW)).unwrap().is_none());
-    assert_eq!(
-        block(worker.view.claims(&owner(), &[6])).unwrap()[0].replaced_by,
-        Some(2)
-    );
+    // The surviving pair is still compared, but neither claim has a
+    // validity date. Redrawing one cannot make the other a successor.
+    let redrawn = block(worker.view.claims(&owner(), &[6])).unwrap();
+    assert_eq!(redrawn[0].replaced_by, None);
+    assert_eq!(redrawn[0].undecided, [2]);
 }
 
 fn joined(first: usize, overlap: bool) -> (Scratch, Arc<Seat>, Engine) {

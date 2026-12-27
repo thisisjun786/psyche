@@ -125,10 +125,50 @@ pub struct Replaces {
     pub why: Why,
 }
 
+/// Strength of the evidence, independent of an approval decision.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Confidence {
+    Low,
+    Medium,
+    High,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Visibility {
+    /// Shared within the authenticated owner's knowledge base.
+    #[default]
+    Shared,
+    /// For the named holder only.
+    Private,
+}
+
+impl Visibility {
+    fn shared(&self) -> bool {
+        *self == Self::Shared
+    }
+}
+
+/// Recorded by the host. A new edit does not grant delivery approval.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RevisionState {
+    Edited,
+    Approved,
+}
+
 /// One claim is one record, so that withdrawing one line takes only what rests on it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Claim {
     pub kind: Kind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confidence: Option<Confidence>,
+    #[serde(default, skip_serializing_if = "Visibility::shared")]
+    pub visibility: Visibility,
+    /// Absent on ordinary statements and on legacy records.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revision_state: Option<RevisionState>,
     /// Whose claim this is: a speaker's label or an agent.
     pub holder: String,
     pub origin: Option<String>,
@@ -159,6 +199,14 @@ pub struct Claim {
 }
 
 impl Claim {
+    pub fn shared(&self) -> bool {
+        self.visibility == Visibility::Shared && self.kind != Kind::Reading
+    }
+
+    pub fn visible_to(&self, holder: &str) -> bool {
+        self.shared() || (!holder.is_empty() && self.holder == holder)
+    }
+
     /// The offset for showing `held`. `utc_offset_min` is for `said_at`.
     pub(super) fn held_offset(&self) -> Option<i32> {
         self.held_utc_offset_min.or(self.utc_offset_min)

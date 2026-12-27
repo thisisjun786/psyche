@@ -39,6 +39,9 @@ fn rare_word_beats_repeated_common_word_and_cosine_ignores_scale() {
 
 fn location(city: &str) -> Claim {
     Claim {
+        confidence: None,
+        visibility: Default::default(),
+        revision_state: None,
         kind: Kind::Fact,
         holder: "Ada".into(),
         origin: None,
@@ -130,6 +133,7 @@ fn late_end_clips_only_known_history_and_preserves_the_ledger() {
                 to: Some(Moment(start + 1)),
             }),
             replaced,
+            ..Scope::default()
         };
         let hits = run(view.by_words(&owner, "Kyoto", scope, 10)).unwrap();
         let ids: Vec<_> = hits.into_iter().map(|hit| hit.item).collect();
@@ -215,6 +219,7 @@ fn sparse_return_to_same_value_loses_only_withdrawn_edges() {
                 to: None,
             }),
             known_by: None,
+            ..Scope::default()
         };
         let hits = run(view.by_words(&owner, "office", scope, 5)).unwrap();
         assert_eq!(

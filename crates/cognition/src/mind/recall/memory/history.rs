@@ -101,10 +101,37 @@ impl Index {
 
     pub(super) fn lines(&self, of: &[Ref], around: usize) -> Vec<Said> {
         let centers: HashSet<_> = of.iter().collect();
+        // A line with restricted citations is never an independent hit or
+        // a neighbor. A requested center can still supply its public spans.
+        let mut excerpts = BTreeMap::new();
+        for source in &centers {
+            if self.hidden_line(source)
+                && let Some(Body::Line(line)) =
+                    self.doc(&Item::Said((*source).clone())).map(|d| &d.body)
+            {
+                let quotes: Vec<_> = self
+                    .dependents
+                    .get(*source)
+                    .into_iter()
+                    .flatten()
+                    .filter(|id| !self.hidden.contains(id))
+                    .filter_map(|id| self.claim(*id))
+                    .flat_map(|c| &c.evidence)
+                    .filter(|q| &q.line == *source)
+                    .cloned()
+                    .collect();
+                if let Some(excerpt) = line.clone().quoted(&quotes) {
+                    excerpts.insert(*source, excerpt);
+                }
+            }
+        }
         let mut sessions = BTreeMap::<&str, Vec<&Said>>::new();
         for source in &centers {
             if let Some(doc) = self.doc(&Item::Said((*source).clone()))
                 && let Body::Line(line) = &doc.body
+                && let Some(line) = excerpts
+                    .get(*source)
+                    .or_else(|| (!self.hidden_line(source)).then_some(line))
             {
                 let session = sessions.entry(&line.session).or_default();
                 if around == 0 {
@@ -126,6 +153,9 @@ impl Index {
         }
         for doc in self.docs.iter().flatten() {
             if let Body::Line(line) = &doc.body
+                && let Some(line) = excerpts
+                    .get(&line.source)
+                    .or_else(|| (!self.hidden_line(&line.source)).then_some(line))
                 && let Some(lines) = sessions.get_mut(line.session.as_str())
             {
                 lines.push(line);

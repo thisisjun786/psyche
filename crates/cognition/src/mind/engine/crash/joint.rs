@@ -20,6 +20,9 @@ fn joint_proposals() {
     let mut rows = vec![];
     for (text, lines) in [(JOINT, &LINES[..2]), (CONTROL, &LINES[2..])] {
         let claim = Claim {
+            confidence: None,
+            visibility: Default::default(),
+            revision_state: None,
             kind: Kind::Fact,
             holder: "Ada".into(),
             origin: None,

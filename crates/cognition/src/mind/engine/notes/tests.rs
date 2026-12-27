@@ -201,6 +201,9 @@ fn final_withdrawal_uncertainty_cancellation_and_concurrent_restore_consume_noth
 
 fn opening_row(original: &Said, kind: Kind, learned_at: Moment) -> (Kept, Record) {
     let claim = Claim {
+        confidence: None,
+        visibility: Default::default(),
+        revision_state: None,
         kind,
         holder: "Vexa".into(),
         origin: None,

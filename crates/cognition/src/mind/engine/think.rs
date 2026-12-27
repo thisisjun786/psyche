@@ -57,9 +57,15 @@ impl Frozen {
             if row.proposal.kind == super::kind::TURN_INPUT
                 && matches!(parts(&row.key),Some(("think",key)) if key.split_once('/').is_some_and(|(n,_)|n==name))
             {
-                let frozen: Self = serde_json::from_str(&row.proposal.body.0)
+                let mut frozen: Self = serde_json::from_str(&row.proposal.body.0)
                     .map_err(|_| error("invalid turn input"))?;
-                return Ok((frozen.after == after && frozen.epoch == epoch).then_some(frozen));
+                // A saved turn can predate enforcement of holder visibility.
+                frozen.fresh.retain(|r| !ledger.hidden.contains(&r.seq));
+                frozen.near.retain(|r| !ledger.hidden.contains(&r.seq));
+                return Ok((frozen.after == after
+                    && frozen.epoch == epoch
+                    && !frozen.fresh.is_empty())
+                .then_some(frozen));
             }
         }
         Ok(None)
@@ -167,6 +173,7 @@ fn fresh(
         if row.seq <= through
             || seen.contains(&row.seq)
             || deferred.contains(&row.seq)
+            || ledger.hidden.contains(&row.seq)
             || row.proposal.kind != super::kind::CLAIM
         {
             continue;

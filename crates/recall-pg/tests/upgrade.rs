@@ -31,6 +31,7 @@ async fn earlier_documents_are_traversable_without_replay() {
         include_str!("../migrations/006.sql"),
         include_str!("../migrations/007.sql"),
         include_str!("../migrations/008.sql"),
+        include_str!("../migrations/009.sql"),
     ];
     for version in 1..=migrations.len() {
         upgrade(&pool, &migrations[..version]).await;
@@ -67,6 +68,21 @@ async fn upgrade(pool: &Pool, migrations: &[&str]) {
              '{"source":{"id":"old","revision":1},"speaker":"A","at":1,"place":1,"session":"s","text":"original"}',
              1,'{}','{}','{}','');
     "#).await.unwrap();
+    if migrations.len() == 9 {
+        // Old projections trusted the arrival order in a changed verdict.
+        db.batch_execute(r#"
+            INSERT INTO psyche_recall.marks(owner,record) VALUES('["p","reversed","a"]',3);
+            INSERT INTO psyche_recall.docs(owner,ref,seq,body,known,starts,names,evidence,parents,words,replaced_by,replaced_at,closed_at)
+            VALUES ('["p","reversed","a"]','{"id":"record:1","revision":1}',1,
+                    '{"kind":"fact","fiction":false}',10,6,'{}','{}','{}','',2,30,1),
+                   ('["p","reversed","a"]','{"id":"record:2","revision":1}',2,
+                    '{"kind":"fact","fiction":false}',20,1,'{}','{}','{}','',NULL,NULL,NULL);
+            INSERT INTO psyche_recall.verdicts(owner,ref,earlier,later,standing,boundary,learned_at)
+            VALUES ('["p","reversed","a"]','{"id":"record:3","revision":1}',
+                    '{"id":"record:1","revision":1}','{"id":"record:2","revision":1}',
+                    '{"replaces":"changed"}',1,30);
+        "#).await.unwrap();
+    }
     drop(db);
     let o = Owner::new("p", "older", "a").unwrap();
     let read = Inspection {
@@ -80,6 +96,18 @@ async fn upgrade(pool: &Pool, migrations: &[&str]) {
     };
     for _ in 0..2 {
         let v = PgView::new(pool.clone(), 2).await.unwrap();
+        if migrations.len() == 9 {
+            let owner = Owner::new("p", "reversed", "a").unwrap();
+            let hits = v
+                .by_time(&owner, Default::default(), Default::default(), 10)
+                .await
+                .unwrap();
+            assert_eq!(hits.len(), 1);
+            assert_eq!(hits[0].item, psyche_cognition::mind::ports::Item::Claim(1));
+            let verdict = v.verdicts(&owner, &[1]).await.unwrap();
+            assert_eq!(verdict[0].1.boundary, Some(Moment(6)));
+            assert_eq!(verdict[0].1.learned_at, Moment(30));
+        }
         let old = v
             .lines(
                 &o,

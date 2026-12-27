@@ -1035,7 +1035,7 @@
         "stale"
       ],
       "adrs": [],
-      "status": "planned",
+      "status": "verified",
       "dialogue": "aligned",
       "scene": "사실이 언제 유효했는지와 언제 알게 됐는지를 구분해, 수정본과 승인본이 다를 때 질문에 맞는 판본을 근거와 함께 꺼낸다.",
       "must_keep": [
@@ -1048,7 +1048,7 @@
         "생성 시각(created_at) 하나만 저장하고 유효 기간과 정정 이력을 덮어쓰는 구현",
         "수정본이 들어오면 이전 승인본을 삭제해 판본별 질의가 불가능한 구현"
       ],
-      "current_gap": "유효 시점·인지 시점 분리와 공동 지식 계보·판본 조회 구현은 착수 전이다.",
+      "current_gap": "정정 전 판단과 근거, 수정본과 승인본의 분리, 비공개 별칭과 타인 해석의 차단, 시점 미상과 과거 기록의 지연 도착을 검증했다.",
       "evidence": [
         "atlas-gbrain-aliases",
         "atlas-gbrain-arms",
@@ -1070,7 +1070,11 @@
       "live_paths": [
         "crates/cognition/src/mind/",
         "crates/cognition/src/ontology.rs",
-        "crates/recall-pg/"
+        "crates/recall-pg/",
+        "crates/mind-cli/src/search.rs",
+        "crates/mind-cli/src/search/tests.rs",
+        "crates/mind-cli/src/tests.rs",
+        "tests/ledger-kit/src/input.rs"
       ],
       "ignore_paths": [
         "crates/cognition/src/memory/",
@@ -1084,7 +1088,12 @@
       ],
       "issues": [
         258
-      ]
+      ],
+      "proof": {
+        "commit": "a1d6c6e20990f778f48516ba0630b4dab61ff6f8",
+        "checked_at": "2026-12-28",
+        "evidence": "cargo nextest --workspace 2050 passed, doctests 16, PostgreSQL 20. Privacy in recall, opening and thought batches, edition sources, correction, unknown order and late facts, 4 CI checks passed."
+      }
     },
     {
       "id": "moirai/three-loop-write-authority",

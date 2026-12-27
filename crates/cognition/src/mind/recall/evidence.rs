@@ -179,12 +179,20 @@ impl Evidence {
         let mut inline = BTreeMap::<u64, Vec<u64>>::new();
         while !ids.is_empty() {
             let batch: Vec<_> = std::mem::take(&mut ids).into_iter().collect();
-            let rows = view.claims_at(q.owner, &batch, q.scope.known_by).await?;
+            let rows = view
+                .recallable_at(q.owner, &batch, q.scope.known_by)
+                .await?;
             if rows.is_empty() {
                 continue;
             }
             let active: Vec<_> = rows.iter().map(|row| row.seq).collect();
-            let verdicts = view.verdicts(q.owner, &active).await?;
+            // A requested edition is the answer. Expanding its entire history
+            // would reintroduce another revision and its citations.
+            let verdicts = if q.scope.edition.is_none() {
+                view.verdicts(q.owner, &active).await?
+            } else {
+                vec![]
+            };
             for (seq, v) in verdicts {
                 if !known(v.learned_at) || v.standing == Standing::Together {
                     continue;
@@ -196,7 +204,17 @@ impl Evidence {
                 }
                 data.verdicts.insert(seq, v);
             }
-            for row in rows {
+            for mut row in rows {
+                if q.scope.edition.is_some() {
+                    // Limit this presentation copy to direct citations. The
+                    // committed record still depends on every ancestor for
+                    // withdrawal, but neither roots nor Note.from should
+                    // expose an earlier edition or its original lines.
+                    row.claim.derived_from.clear();
+                    refs.extend(row.claim.evidence.iter().map(|q| q.line.clone()));
+                    data.claims.insert(row.seq, row);
+                    continue;
+                }
                 // Keep timelines out of the direct ranking. Their words come
                 // from many different hits and can swamp a short question.
                 if row.claim.kind == Kind::Page && row.claim.text.contains('\n') {
@@ -254,7 +272,9 @@ impl Evidence {
             .collect();
         let mut bases = BTreeMap::new();
         while !frontier.is_empty() {
-            let rows = view.claims_at(q.owner, &frontier, q.scope.known_by).await?;
+            let rows = view
+                .recallable_at(q.owner, &frontier, q.scope.known_by)
+                .await?;
             frontier = parents(&rows, &mut seen);
             bases.extend(rows.into_iter().map(|row| (row.seq, row)));
         }
@@ -284,7 +304,8 @@ impl Evidence {
         }
         if !refs.is_empty() {
             let centers = refs.into_iter().collect::<Vec<_>>();
-            for line in view.lines(q.owner, &centers, 1).await? {
+            let around = usize::from(q.scope.edition.is_none());
+            for line in view.lines(q.owner, &centers, around).await? {
                 if known(line.at)
                     && q.scope.within.is_none_or(|s| {
                         s.from.is_none_or(|t| t <= line.at) && s.to.is_none_or(|t| line.at < t)

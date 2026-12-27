@@ -36,6 +36,24 @@ pub(super) fn mark(row: &Row) -> Result<Mark, Unsure> {
     })
 }
 
+pub(super) async fn refresh(
+    tx: &deadpool_postgres::Transaction<'_>,
+    owner: &str,
+    touched: &[Value],
+    predecessors: &[Value],
+) -> Result<(), Unsure> {
+    tx.execute(include_str!("orient.sql"), &[&owner, &touched])
+        .await
+        .map_err(unsure)?;
+    tx.execute(
+        include_str!("verdicts.sql"),
+        &[&owner, &touched, &predecessors],
+    )
+    .await
+    .map_err(unsure)?;
+    Ok(())
+}
+
 impl PgView {
     pub(super) fn check(&self, v: &[f32]) -> Result<(), Unsure> {
         if v.len() != usize::try_from(self.dims).map_err(unsure)?
@@ -159,12 +177,7 @@ impl PgView {
         }
         if has_edges {
             touched.extend(b.verdicts.iter().map(|(n, _)| record(*n)));
-            tx.execute(
-                include_str!("verdicts.sql"),
-                &[&owner, &touched, &predecessors],
-            )
-            .await
-            .map_err(unsure)?;
+            refresh(&tx, &owner, &touched, &predecessors).await?;
             if falls {
                 tx.execute(
                     "SELECT psyche_recall.erase_verdicts($1,$2)",

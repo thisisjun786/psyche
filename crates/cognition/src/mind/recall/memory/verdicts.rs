@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 use super::{Claim, Index, Moment, Standing, Verdict, record, sequence};
-use crate::mind::claim::Kind;
+use crate::mind::{claim::Kind, period::Link};
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy)]
@@ -70,28 +70,43 @@ impl Index {
     }
 
     // All consumers check the same live endpoints, including after a withdrawal.
-    pub(super) fn standing(&self, id: u64, cutoff: Option<Moment>) -> impl Iterator<Item = &Edge> {
+    pub(super) fn standing(&self, id: u64, cutoff: Option<Moment>) -> impl Iterator<Item = Edge> {
         self.edges
             .get(&id)
             .into_iter()
             .flatten()
-            .filter(move |edge| {
+            .filter_map(move |edge| {
                 if let Some(seq) = edge.verdict
                     && self
                         .verdicts
                         .get(&seq)
                         .is_none_or(|v| cutoff.is_some_and(|at| v.learned_at > at))
                 {
-                    return false;
+                    return None;
                 }
-                let (Some(old), Some(new)) = (self.claim(edge.earlier), self.claim(edge.later))
-                else {
-                    return false;
-                };
-                old.fiction == new.fiction
-                    && (edge.verdict.is_some()
-                        || (old.kind == new.kind && old.holder == new.holder))
-                    && cutoff.is_none_or(|at| old.learned_at <= at && new.learned_at <= at)
+                let (old, new) = (self.claim(edge.earlier)?, self.claim(edge.later)?);
+                if old.fiction != new.fiction
+                    || cutoff.is_some_and(|at| old.learned_at > at || new.learned_at > at)
+                {
+                    return None;
+                }
+                if edge.is_inline() {
+                    return (old.kind == new.kind && old.holder == new.holder).then_some(*edge);
+                }
+                // A verdict can be replayed before either of its endpoints.
+                let link = Link::between(
+                    (edge.earlier, old),
+                    (edge.later, new),
+                    edge.standing,
+                    edge.boundary,
+                );
+                Some(Edge {
+                    earlier: link.earlier,
+                    later: link.later,
+                    standing: link.standing,
+                    boundary: link.boundary,
+                    ..*edge
+                })
             })
     }
 
@@ -100,9 +115,13 @@ impl Index {
         for &id in seqs {
             for edge in self.standing(id, None) {
                 if let Some(seq) = edge.verdict {
-                    selected
-                        .entry(seq)
-                        .or_insert_with(|| self.verdicts[&seq].clone());
+                    selected.entry(seq).or_insert_with(|| Verdict {
+                        earlier: record(edge.earlier),
+                        later: record(edge.later),
+                        standing: edge.standing,
+                        boundary: edge.boundary,
+                        learned_at: self.verdicts[&seq].learned_at,
+                    });
                 }
             }
         }

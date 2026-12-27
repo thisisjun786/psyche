@@ -1,7 +1,7 @@
 -- SPDX-License-Identifier: MIT
 WITH candidates AS NOT MATERIALIZED (
     SELECT seq,subj,pred,obj,starts,ends,kind FROM psyche_recall.relations
-    WHERE owner=$1 AND fiction=$5
+    WHERE owner=$1 AND ref NOT IN (SELECT psyche_recall.restricted($1,true)) AND fiction=$5
       AND known<=$2 AND (replaced_at IS NULL OR replaced_at>$2)
       AND (ends IS NULL OR ends>coalesce(starts,'-9223372036854775808'::bigint))
 )

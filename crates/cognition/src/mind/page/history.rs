@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 use super::{Draft, Kept, Kind, Material, Moment, Sentence, Standing, Why, account, record};
+use crate::mind::period::Link;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) const PRESENT: &str = "Now";
@@ -71,9 +72,13 @@ pub(super) fn qualifies(rows: &[&Kept], m: &Material) -> Option<bool> {
         let decision = rows
             .iter()
             .any(|k| k.replaced_by.is_some() || !k.undecided.is_empty());
+        let undated_facts = rows
+            .iter()
+            .all(|k| k.claim.kind == Kind::Fact && k.claim.held.from.is_none());
         (separate.len() >= 3
             || decision
-            || (separate.len() >= 2 && rows.iter().all(|k| k.claim.kind == Kind::Event)))
+            || (separate.len() >= 2
+                && (undated_facts || rows.iter().all(|k| k.claim.kind == Kind::Event))))
         .then_some(true)
     } else if ends.len() > 1 {
         Some(false)
@@ -92,8 +97,7 @@ fn when(k: &Kept) -> Moment {
 
 // A bounded occurrence can overlap a more precise one. Order disjoint
 // intervals first, then use report order among equally possible next steps.
-fn chronology<'a>(rows: &[&'a Kept]) -> Vec<&'a Kept> {
-    let mut by_start = rows.to_vec();
+fn chronology(mut by_start: Vec<&Kept>) -> Vec<&Kept> {
     by_start.sort_by_key(|k| when(k));
     let mut ends = BTreeSet::new();
     let mut ready = BTreeMap::new();
@@ -106,7 +110,7 @@ fn chronology<'a>(rows: &[&'a Kept]) -> Vec<&'a Kept> {
             .unwrap_or_else(|| when(k))
             .max(when(k))
     };
-    for k in rows {
+    for k in &by_start {
         ends.insert((last(k), k.seq));
     }
     let mut it = by_start.into_iter().peekable();
@@ -126,9 +130,22 @@ fn chronology<'a>(rows: &[&'a Kept]) -> Vec<&'a Kept> {
 
 impl Draft<'_> {
     pub(super) fn timeline(&self, now: Moment) -> Vec<Sentence> {
-        let rows = chronology(&self.rows);
+        let unknown: BTreeSet<_> = self
+            .rows
+            .iter()
+            .filter(|k| k.claim.learned_at > now)
+            .map(|k| k.seq)
+            .collect();
+        let rows = chronology(
+            self.rows
+                .iter()
+                .copied()
+                .filter(|k| !unknown.contains(&k.seq))
+                .collect(),
+        );
         let index: BTreeMap<_, _> = rows.iter().map(|k| (record(k.seq), *k)).collect();
         let mut prior = BTreeMap::<u64, BTreeMap<u64, String>>::new();
+        let mut replacements = BTreeSet::new();
         let mut endings = BTreeSet::new();
         let mut disputed: BTreeMap<_, BTreeSet<_>> = BTreeMap::new();
         let mut dispute = |a, b| {
@@ -141,19 +158,17 @@ impl Draft<'_> {
                     dispute(peer, k.seq);
                 }
             }
-            if let Some(next) = k.replaced_by
-                && index.contains_key(&record(next))
-            {
-                prior
-                    .entry(k.seq)
-                    .or_default()
-                    .insert(next, "Earlier".to_owned());
-            }
         }
         for (_, v) in &self.verdicts {
-            let later = index[&v.later];
-            let (a, b) = (index[&v.earlier].seq, later.seq);
-            match v.standing {
+            let (Some(&old), Some(&new)) = (index.get(&v.earlier), index.get(&v.later)) else {
+                continue;
+            };
+            if matches!(v.standing, Standing::Replaces(_)) {
+                replacements.insert((old.seq, new.seq));
+            }
+            let link = Link::new(old, new, v.standing, v.boundary);
+            let (a, b) = (link.earlier, link.later);
+            match link.standing {
                 Standing::Undecided => dispute(a, b),
                 Standing::Replaces(why) => {
                     let label = match why {
@@ -161,8 +176,9 @@ impl Draft<'_> {
                             if why == Why::Ended {
                                 endings.insert(b);
                             }
-                            match v.boundary {
+                            match link.boundary {
                                 Some(at) => {
+                                    let later = index[&record(b)];
                                     let local = at.local(later.claim.held_offset());
                                     format!("Until {}", account::date(local))
                                 }
@@ -177,32 +193,54 @@ impl Draft<'_> {
                 Standing::Together | Standing::Repeats => {}
             }
         }
+        // A view may already reflect a judgment beyond this cutoff. Without
+        // its verdict, a hint cannot reverse known dates or rank undated facts.
+        let mut outside = BTreeSet::new();
+        let unresolved = |k: &Kept| k.undecided.iter().any(|peer| !unknown.contains(peer));
+        for k in &rows {
+            let Some(next) = k.replaced_by else { continue };
+            if unknown.contains(&next) || replacements.contains(&(k.seq, next)) {
+                continue;
+            }
+            let Some(peer) = index.get(&record(next)) else {
+                outside.insert(k.seq);
+                continue;
+            };
+            match (k.claim.held.from, peer.claim.held.from) {
+                (Some(a), Some(b)) if a > b => continue,
+                (None, None) if k.claim.kind == peer.claim.kind => continue,
+                _ => {}
+            }
+            prior
+                .entry(k.seq)
+                .or_default()
+                .insert(next, "Earlier".to_owned());
+        }
         let mut lines = Vec::new();
-        let visible = |k: &&&Kept| {
+        let visible = rows.iter().copied().filter(|k| {
             !prior.contains_key(&k.seq)
                 && !endings.contains(&k.seq)
                 && !disputed.contains_key(&k.seq)
-                && k.undecided.is_empty()
-                && k.replaced_by.is_none()
+                && !unresolved(k)
+                && !outside.contains(&k.seq)
                 && when(k) <= now
-        };
-        let current =
-            rows.iter().rev().filter(visible).find(|k| {
-                k.claim.kind == Kind::Fact && k.claim.held.to.is_none_or(|end| end > now)
-            });
+        });
+        // Report order keeps the citations readable, but cannot rank undated alternatives.
+        let unknown_order = visible
+            .clone()
+            .filter(|k| k.claim.held.from.is_none())
+            .nth(1)
+            .is_some();
+        let current = visible
+            .clone()
+            .rfind(|k| k.claim.kind == Kind::Fact && k.claim.held.to.is_none_or(|end| end > now));
         let highlight = current
-            .or_else(|| rows.iter().rev().find(visible))
+            .or_else(|| visible.clone().next_back())
             .map(|k| k.seq);
         let mut events = BTreeMap::new();
-        for &k in &rows {
+        for k in visible {
             if k.claim.kind == Kind::Event
                 && !self.repeats.retellings.contains_key(&k.seq)
-                && when(k) <= now
-                && !prior.contains_key(&k.seq)
-                && !disputed.contains_key(&k.seq)
-                && !endings.contains(&k.seq)
-                && k.replaced_by.is_none()
-                && k.undecided.is_empty()
                 && let Some(r) = &k.claim.relation
             {
                 events
@@ -242,12 +280,14 @@ impl Draft<'_> {
             } else if let Some(peers) = disputed.get(&k.seq) {
                 ids.extend(peers);
                 "Undecided"
-            } else if !k.undecided.is_empty() {
+            } else if unresolved(k) {
                 "Undecided"
-            } else if k.replaced_by.is_some() {
+            } else if outside.contains(&k.seq) {
                 "Earlier"
             } else if when(k) > now {
                 "Future"
+            } else if unknown_order && k.claim.held.from.is_none() {
+                "Unknown order"
             } else if highlight == Some(k.seq) {
                 // A report time alone cannot establish that a fact holds now.
                 match (current, k.claim.held.from) {

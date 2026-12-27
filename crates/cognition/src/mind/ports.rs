@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! What the mind needs from outside, apart from the outlets. Nothing here is a source of truth: a `View` can be dropped
 //! and filled again from the journal and the commit seat.
-use super::claim::{Claim, Moment, Ref, Span, Verdict};
+use super::claim::{Claim, Moment, Quote, Ref, Span, Verdict};
 use psyche_outlets::{BoxFuture, Cancel, Owner, commit::Unsure};
 pub use psyche_outlets::{Embed, PortError, Use};
 
@@ -21,6 +21,30 @@ pub struct Said {
     /// Minutes east of UTC when the line was spoken, if recorded.
     pub utc_offset_min: Option<i32>,
     pub text: String,
+}
+
+impl Said {
+    /// A line also cited by a restricted claim can support a visible claim
+    /// only at the bytes the latter actually quotes. Keep UTF-8 offsets stable.
+    pub fn quoted(mut self, quotes: &[Quote]) -> Option<Self> {
+        let mut bytes = vec![b' '; self.text.len()];
+        let mut any = false;
+        for q in quotes {
+            let range = q.start as usize..q.end as usize;
+            if q.line == self.source
+                && !range.is_empty()
+                && let Some(part) = self.text.get(range.clone())
+            {
+                bytes[range].copy_from_slice(part.as_bytes());
+                any = true;
+            }
+        }
+        if !any {
+            return None;
+        }
+        self.text = String::from_utf8(bytes).ok()?;
+        Some(self)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
@@ -54,6 +78,13 @@ pub struct Hit {
     pub score: f32,
 }
 
+/// Select a document along its recorded replacement chain.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Edition {
+    Latest,
+    Approved,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Scope {
     /// Only what was known by then. `None` is now.
@@ -62,6 +93,9 @@ pub struct Scope {
     pub within: Option<Span>,
     /// Also claims that were replaced. The answer to "what did we think before".
     pub replaced: bool,
+    /// Restrict all paths to a specific edition, including its own citations only.
+    /// Overrides `replaced`. Untagged statements cannot establish a revision.
+    pub edition: Option<Edition>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -258,6 +292,14 @@ pub trait View: Send + Sync {
     /// Claims and standing links known by the inclusive cutoff, or now for None.
     /// Withdrawals apply at every cutoff. Return each requested row once, in request order.
     fn claims_at<'a>(
+        &'a self,
+        owner: &'a Owner,
+        seqs: &'a [u64],
+        known_by: Option<Moment>,
+    ) -> BoxFuture<'a, Result<Vec<Kept>, Unsure>>;
+    /// Expand recall evidence without crossing a holder or a restricted parent.
+    /// Raw history remains available to the journal and inspection APIs.
+    fn recallable_at<'a>(
         &'a self,
         owner: &'a Owner,
         seqs: &'a [u64],

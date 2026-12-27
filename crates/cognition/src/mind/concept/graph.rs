@@ -75,6 +75,80 @@ fn reachable<'a>(links: &Links<'a>, seed: &'a str) -> BTreeSet<&'a str> {
     seen
 }
 
+/// Resolve a path in full, or by its filename when that name is unambiguous.
+/// Only the caller's visible, standing edges participate in either lookup.
+#[derive(Default)]
+struct Aliases<'a> {
+    links: Links<'a>,
+    distinct: Vec<(&'a str, &'a str)>,
+    paths: BTreeMap<&'a str, BTreeSet<&'a str>>,
+}
+
+impl<'a> Aliases<'a> {
+    fn connect(&mut self, a: &'a str, b: &'a str) {
+        self.links.entry(a).or_default().push(b);
+        self.links.entry(b).or_default().push(a);
+    }
+
+    fn add(&mut self, a: &'a str, predicate: &str, b: &'a str) {
+        if a.is_empty() || b.is_empty() {
+            return;
+        }
+        match predicate {
+            "same_as" => self.connect(a, b),
+            "document_link" => {
+                self.connect(a, b);
+                if let Some((_, file)) = b.rsplit_once('/')
+                    && !file.is_empty()
+                {
+                    self.paths.entry(file).or_default().insert(b);
+                }
+            }
+            "not_same_as" => self.distinct.push((a, b)),
+            _ => {}
+        }
+    }
+
+    fn resolve(mut self, check: bool) -> Links<'a> {
+        for (file, paths) in std::mem::take(&mut self.paths) {
+            if paths.len() == 1
+                && let Some(path) = paths.first()
+            {
+                self.connect(file, path);
+            }
+        }
+        // Across all times a denial can be disjoint from a possible cycle.
+        if check {
+            for (a, b) in self.distinct {
+                let component = reachable(&self.links, a);
+                if component.contains(b) {
+                    for name in component {
+                        self.links.remove(name);
+                    }
+                }
+            }
+        }
+        self.links
+    }
+}
+
+pub(crate) fn expand_names(
+    direct: &mut std::collections::HashSet<String>,
+    edges: &[(String, &str, String)],
+) {
+    let mut aliases = Aliases::default();
+    for (a, p, b) in edges {
+        aliases.add(a, p, b);
+    }
+    let links = aliases.resolve(true);
+    let more = direct
+        .iter()
+        .flat_map(|s| reachable(&links, s))
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
+    direct.extend(more);
+}
+
 fn holds(row: &Kept, successors: &[&Kept], at: Option<Moment>) -> bool {
     let claim = &row.claim;
     if !row.undecided.is_empty() || claim.replaces.as_ref().is_some_and(|r| r.why == Why::Ended) {
@@ -133,7 +207,7 @@ impl<'a> Graph<'a> {
                         .relation
                         .as_ref()
                         .is_some_and(|r| r.predicate == "kind_of")))
-                && (row.claim.kind != Kind::Reading || row.claim.holder == holder)
+                && row.claim.visible_to(holder)
         };
         let mut successors = BTreeMap::<&str, Vec<&Kept>>::new();
         for row in rows.iter().filter(visible) {
@@ -143,9 +217,8 @@ impl<'a> Graph<'a> {
                 successors.entry(&link.claim.id).or_default().push(row);
             }
         }
-        let mut aliases = Links::new();
+        let mut aliases = Aliases::default();
         let mut kinds = Vec::new();
-        let mut distinct = Vec::new();
         for row in rows.iter().filter(visible) {
             let claim = &row.claim;
             let Some(edge) = &claim.relation else {
@@ -158,31 +231,16 @@ impl<'a> Graph<'a> {
                 continue;
             }
             let (a, b) = (edge.subject.as_str(), edge.object.as_str());
-            match edge.predicate.as_str() {
-                "same_as" => {
-                    aliases.entry(a).or_default().push(b);
-                    aliases.entry(b).or_default().push(a);
-                }
-                "not_same_as" => distinct.push((a, b)),
-                "kind_of" if claim.holder.is_empty() || claim.holder == holder => {
-                    kinds.push((a, b))
-                }
-                _ => {}
+            if edge.predicate == "kind_of" && (claim.holder.is_empty() || claim.holder == holder) {
+                kinds.push((a, b));
+            } else {
+                aliases.add(a, &edge.predicate, b);
             }
         }
-        // No evidence chooses which link in a contradictory chain to discard.
-        // Across all times a denial can be disjoint from a possible cycle.
-        if at.is_some() {
-            for (a, b) in distinct {
-                let component = reachable(&aliases, a);
-                if component.contains(b) {
-                    for name in component {
-                        aliases.remove(name);
-                    }
-                }
-            }
+        Self {
+            aliases: aliases.resolve(at.is_some()),
+            kinds,
         }
-        Self { aliases, kinds }
     }
 
     fn hierarchy(mut self, direction: Direction) -> Links<'a> {

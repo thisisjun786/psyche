@@ -189,7 +189,7 @@ fn long_timeline_revises_and_rebuilds_after_middle_withdrawal() {
             .text
             .lines()
             .map(|line| {
-                assert!(line.starts_with("Earlier — ") || line.starts_with("Latest — "));
+                assert!(line.starts_with("Unknown order — "), "{line}");
                 line.split_once("parcel").unwrap().1[..3]
                     .parse::<u64>()
                     .unwrap()

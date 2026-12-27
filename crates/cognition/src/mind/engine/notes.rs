@@ -168,9 +168,11 @@ impl Engine {
                             .filter(|r| r.proposal.kind == super::kind::CLAIM)
                             .map(|r| r.seq)
                             .collect();
+                        // Filter inherited restrictions before standing requests
+                        // can participate in comparisons or consume the budget.
                         let mut rows = self
                             .view
-                            .claims(owner, &ids)
+                            .recallable_at(owner, &ids, None)
                             .await
                             .map_err(|e| PlugError(e.0))?;
                         // Keep the person's standing request even while its redrawn

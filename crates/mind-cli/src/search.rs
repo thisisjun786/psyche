@@ -289,6 +289,9 @@ async fn search_shows_the_same_pending_pair_as_heard() -> Result<()> {
     "#)?;
     for (seq, id, text) in [(4, "edit", "Seoul"), (7, "kept", "Oslo")] {
         let claim = Claim {
+            confidence: None,
+            visibility: Default::default(),
+            revision_state: None,
             kind: Kind::Fact,
             holder: "Ada".into(),
             origin: None,

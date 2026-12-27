@@ -1,6 +1,100 @@
 // SPDX-License-Identifier: MIT
 use super::*;
 
+fn homes(backfill: bool, reported: bool) -> Material {
+    let mut homes = [("Oslo", 1), ("Kyoto", 6)];
+    if backfill {
+        homes.reverse();
+    }
+    let report = |seq, (city, from)| {
+        let mut k = claim(seq, city, from);
+        k.claim.learned_at = Moment(if seq == 1 { 10 } else { 20 });
+        k.claim.said_at = reported.then_some(k.claim.learned_at);
+        k
+    };
+    Material {
+        near: vec![report(1, homes[0])],
+        fresh: vec![report(2, homes[1])],
+        ..Material::default()
+    }
+}
+
+#[test]
+fn neither_arrival_nor_report_order_can_resolve_two_undated_states() {
+    for backfill in [false, true] {
+        for reported in [false, true] {
+            let mut m = homes(backfill, reported);
+            for row in m.near.iter_mut().chain(&mut m.fresh) {
+                row.claim.held = Span::default();
+            }
+            let change = verdict(&m, "changed");
+            assert_eq!(change.standing, Standing::Undecided);
+            assert_eq!(change.boundary, None);
+            let rows = [m.near.remove(0), m.fresh.remove(0)];
+            let projected = history(&rows, &[change], None);
+            assert_eq!(projected.len(), 2);
+            for k in projected {
+                assert_eq!(k.replaced_by, None);
+                assert_eq!(k.claim.held, Span::default());
+                assert_eq!(k.undecided, [3 - k.seq]);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_move_clips_the_earlier_home_only_once_both_reports_and_the_change_are_known() {
+    for backfill in [false, true] {
+        for reported in [false, true] {
+            let mut m = homes(backfill, reported);
+            let change = verdict(&m, "changed");
+            let (past, current) = if backfill { (2, 1) } else { (1, 2) };
+            assert_eq!(change.standing, Standing::Replaces(Why::Changed));
+            assert_eq!(change.earlier, record(past));
+            assert_eq!(change.later, record(current));
+            assert_eq!(change.boundary, Some(Moment(6)));
+            let rows = [m.near.remove(0), m.fresh.remove(0)];
+            let links = [change];
+            assert_eq!(history(&rows, &links, Some(19)), rows[..1]);
+            let before = history(&rows, &links, Some(49));
+            assert_eq!(before.len(), 2);
+            assert!(
+                before
+                    .iter()
+                    .all(|k| k.replaced_by.is_none() && k.claim.held.to.is_none())
+            );
+            let after = history(&rows, &links, Some(NOW.0));
+            assert_eq!(after.len(), 2);
+            assert_eq!(after[0].seq, past);
+            assert_eq!(after[0].claim.held.to, Some(Moment(6)));
+            assert_eq!(after[0].replaced_by, Some(current));
+            assert_eq!(after[1].seq, current);
+            assert_eq!(after[1].replaced_by, None);
+            assert_eq!(after[1].claim.held.to, None);
+        }
+    }
+}
+
+#[test]
+fn an_explicit_correction_can_be_undated_or_reach_further_back() {
+    for dated in [false, true] {
+        for reported in [false, true] {
+            let mut m = homes(true, reported);
+            m.fresh[0].claim.text = "Kyoto was a mistake. Nia lived in Oslo.".into();
+            if !dated {
+                for row in m.near.iter_mut().chain(&mut m.fresh) {
+                    row.claim.held = Span::default();
+                }
+            }
+            let correction = verdict(&m, "corrected");
+            assert_eq!(correction.standing, Standing::Replaces(Why::Corrected));
+            assert_eq!(correction.boundary, None);
+            let rows = [m.near.remove(0), m.fresh.remove(0)];
+            assert_eq!(history(&rows, &[correction], None), rows[1..]);
+        }
+    }
+}
+
 #[test]
 fn all_undated_successors_follow_their_predecessor() {
     let mut rows = [

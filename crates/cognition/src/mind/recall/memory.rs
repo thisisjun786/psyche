@@ -97,6 +97,11 @@ struct Index {
     verdicts: HashMap<u64, Verdict>,
     dependents: HashMap<Ref, Vec<u64>>,
     evidence_count: HashMap<u64, usize>,
+    // Access follows required parents even if a child arrived first.
+    hidden: HashSet<u64>,
+    unshared: HashSet<u64>,
+    // Comparisons may span holders but never cross private ancestry.
+    private: HashSet<u64>,
     fallen: HashSet<Ref>,
     withdrawn_ids: HashSet<String>,
 }
@@ -326,6 +331,7 @@ impl View for MemoryView {
             let before = index.fallen.len();
             index.withdraw_revisions(batch);
             index.apply(batch);
+            index.restrict(owner.agent(), batch);
             if before != index.fallen.len()
                 || batch.verdicts.iter().any(|(_, v)| {
                     index.fallen.contains(&v.earlier) || index.fallen.contains(&v.later)
@@ -438,6 +444,21 @@ impl View for MemoryView {
         known_by: Option<Moment>,
     ) -> Reply<'a, Vec<Kept>> {
         Box::pin(async move { self.read(owner, |index| index.kept(seqs, known_by)) })
+    }
+
+    fn recallable_at<'a>(
+        &'a self,
+        owner: &'a Owner,
+        seqs: &'a [u64],
+        known_by: Option<Moment>,
+    ) -> Reply<'a, Vec<Kept>> {
+        Box::pin(async move {
+            self.read(owner, |index| {
+                let mut rows = index.kept(seqs, known_by);
+                rows.retain(|k| !index.hidden.contains(&k.seq));
+                rows
+            })
+        })
     }
 
     fn verdicts<'a>(&'a self, owner: &'a Owner, seqs: &'a [u64]) -> Reply<'a, Vec<(u64, Verdict)>> {

@@ -1,13 +1,42 @@
 -- SPDX-License-Identifier: MIT
 , seeds AS (
     SELECT ref,seq,names,evidence,parents,body->>'speaker' AS speaker FROM visible WHERE ref=ANY($8::jsonb[])
-), direct AS (
+), hints AS (
     SELECT unnest(names) AS name FROM seeds
     UNION SELECT lower(trim(speaker)) FROM seeds WHERE trim(speaker)<>''
     UNION SELECT lower(trim(n)) FROM unnest($9::text[]) n WHERE trim(n)<>''
+), identities AS (
+    SELECT subject AS a,object AS b,body#>>'{relation,predicate}' AS pred
+    FROM scoped d WHERE subject<>'' AND object<>''
+      AND body#>>'{relation,predicate}' IN ('same_as','not_same_as','document_link')
+      AND body->>'fiction' IS DISTINCT FROM 'true'
+      AND (replaced_at IS NULL OR replaced_at>$2)
+      AND (cardinality(undecided)=0 OR NOT EXISTS (
+          SELECT FROM psyche_recall.edges e WHERE e.owner=$1 AND e.kind='undecided'
+            AND d.ref IN (e.old_ref,e.new_ref) AND ($2 IS NULL OR e.known<=$2)
+      ))
+), namesakes(a,b) AS (
+    SELECT a,b FROM identities WHERE pred<>'not_same_as'
+    UNION ALL
+    -- A short filename identifies only a unique visible path.
+    SELECT split_part(b,'/',-1),min(b) FROM identities
+    WHERE pred='document_link' AND b LIKE '%/_%'
+    GROUP BY 1 HAVING count(DISTINCT b)=1
+), aliases(seed,name) AS (
+    SELECT name,name FROM hints
+    UNION
+    SELECT r.seed,CASE WHEN e.a=r.name THEN e.b ELSE e.a END
+    FROM aliases r JOIN namesakes e ON r.name IN (e.a,e.b)
+), conflicts AS (
+    SELECT x.seed FROM identities i JOIN aliases x ON i.a=x.name
+    JOIN aliases y ON i.b=y.name AND x.seed=y.seed WHERE i.pred='not_same_as'
+), direct AS (
+    SELECT DISTINCT name FROM aliases WHERE seed=name OR seed NOT IN (SELECT seed FROM conflicts)
 ), adjacent AS (
     SELECT DISTINCT CASE WHEN subject IN (SELECT name FROM direct) THEN object ELSE subject END AS name
-    FROM visible WHERE subject IS NOT NULL AND names && ARRAY(SELECT name FROM direct)
+    FROM visible WHERE subject IS NOT NULL
+      AND body#>>'{relation,predicate}' NOT IN ('same_as','not_same_as','document_link')
+      AND names && ARRAY(SELECT name FROM direct)
       AND (subject IN (SELECT name FROM direct) OR object IN (SELECT name FROM direct))
 ), frontier AS (
     SELECT name,2 AS strength FROM direct

@@ -17,6 +17,9 @@ fn kept(seq: u64, holder: &str, relation: Relation) -> Kept {
     Kept {
         seq,
         claim: Claim {
+            confidence: None,
+            visibility: Default::default(),
+            revision_state: None,
             kind: Kind::Fact,
             holder: holder.into(),
             origin: None,
@@ -195,11 +198,29 @@ fn correction_and_rereading_remove_the_old_edge_even_before_the_successor() {
         old.replaced_by = Some(2);
         let mut next = successor(1, why, 10);
         if why == Why::Reread {
+            old.claim.holder = "reader".into();
+            next.claim.holder = "reader".into();
             old.claim.kind = Kind::Reading;
             next.claim.kind = Kind::Reading;
         }
         let rows = [old, next];
-        assert!(above(&rows, "a", "", Moment(9)).is_empty());
-        assert_eq!(above(&rows, "a", "", Moment(10)), set(["c"]));
+        assert!(above(&rows, "a", "reader", Moment(9)).is_empty());
+        assert_eq!(above(&rows, "a", "reader", Moment(10)), set(["c"]));
     }
+}
+
+#[test]
+fn document_names_follow_only_visible_paths_and_aliases() {
+    let mut hidden = kept(1, "A", edge("Secret", "same_as", "Atlas"));
+    hidden.claim.visibility = crate::mind::claim::Visibility::Private;
+    let rows = [
+        hidden,
+        kept(2, "", edge("Atlas", "document_link", "spec/Launch.md")),
+    ];
+    assert_eq!(
+        names(&rows, "Launch.md", "B", Moment(101)),
+        set(["Atlas", "Launch.md", "spec/Launch.md"])
+    );
+    assert!(names(&rows, "Launch.md", "A", Moment(101)).contains("Secret"));
+    assert_eq!(names(&rows, "Secret", "", Moment(101)), set(["Secret"]));
 }

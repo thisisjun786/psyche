@@ -2,7 +2,7 @@
 //! A thought gets an independent chance to see the best match on each path.
 use super::{order::Numbers, record};
 use crate::mind::{
-    claim::{Kind, Ref},
+    claim::Ref,
     ports::{Hit, Item, Kept, Scope, Use},
     thought::Material,
 };
@@ -42,7 +42,7 @@ async fn ranked<F: Future<Output = Result<Vec<Hit>, Unsure>>>(
 }
 
 fn visible(row: &Kept, owner: &Owner, fallen: &BTreeSet<SourceRef>) -> bool {
-    (row.claim.kind != Kind::Reading || row.claim.holder == owner.agent())
+    row.claim.visible_to(owner.agent())
         && !fallen.contains(&record(row.seq))
         && !row.claim.rests_on().iter().any(|r| fallen.contains(r))
 }
@@ -88,7 +88,11 @@ impl super::Engine {
         if seqs.is_empty() {
             return Ok(BTreeMap::new());
         }
-        let rows = self.view.claims(owner, seqs).await.map_err(unsure)?;
+        let rows = self
+            .view
+            .recallable_at(owner, seqs, None)
+            .await
+            .map_err(unsure)?;
         // The view can lag a withdrawal. Check the seat after reading the text,
         // before any of it can go to the embedding port.
         let mut sources: Vec<_> = seqs.iter().copied().map(record).collect();
@@ -199,12 +203,15 @@ impl super::Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mind::claim::{Claim, Moment, Quote};
+    use crate::mind::claim::{Claim, Kind, Moment, Quote};
 
     fn row(seq: u64) -> Kept {
         Kept {
             seq,
             claim: Claim {
+                confidence: None,
+                visibility: Default::default(),
+                revision_state: None,
                 kind: Kind::Fact,
                 holder: "Nia".into(),
                 origin: None,

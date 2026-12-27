@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: MIT
-WITH effective AS NOT MATERIALIZED (
+WITH RECURSIVE effective AS NOT MATERIALIZED (
     SELECT d.*,least(ends,CASE WHEN $2::bigint IS NULL THEN closed_at
         WHEN replaced_at<=$2 THEN (
             SELECT min(s.boundary) FROM psyche_recall.edges s

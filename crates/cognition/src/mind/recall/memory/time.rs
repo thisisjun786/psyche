@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 use super::{Body, Claim, Document, Index, Item, Moment, Scope, Span, Standing, Why};
 
+use crate::mind::{claim::RevisionState, ports::Edition};
+
 // Inclusive millisecond endpoints let a point at i64::MAX participate too.
 #[derive(Clone, Copy)]
 pub(super) struct Interval {
@@ -70,10 +72,50 @@ impl Index {
         state
     }
 
+    // An edit supersedes the working copy, but not the last approval.
+    // Walk across intermediate edits until the approval itself is superseded.
+    fn approved(&self, id: u64, cutoff: Option<Moment>) -> bool {
+        let mut pending = vec![id];
+        let mut seen = std::collections::HashSet::new();
+        while let Some(current) = pending.pop() {
+            if !seen.insert(current) {
+                continue;
+            }
+            for e in self
+                .standing(current, cutoff)
+                .filter(|e| e.earlier == current)
+            {
+                let Standing::Replaces(why) = e.standing else {
+                    continue;
+                };
+                if e.later == id {
+                    continue;
+                }
+                // A hidden edit is not a visible decision, but a later public
+                // approval can still retire this edition through that edit.
+                pending.push(e.later);
+                if self.hidden.contains(&e.later) {
+                    continue;
+                }
+                if (current == id && matches!(why, Why::Corrected | Why::Ended))
+                    || self
+                        .claim(e.later)
+                        .is_some_and(|c| c.revision_state == Some(RevisionState::Approved))
+                {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
     pub(super) fn visible(&self, doc: &Document, scope: Scope) -> Option<Interval> {
         let interval = match &doc.body {
             Body::Line(line) => {
-                if scope.known_by.is_some_and(|at| line.at > at) {
+                if scope.edition.is_some()
+                    || self.hidden_line(&line.source)
+                    || scope.known_by.is_some_and(|at| line.at > at)
+                {
                     return None;
                 }
                 Interval::point(line.at)
@@ -85,9 +127,31 @@ impl Index {
                 let Item::Claim(seq) = &doc.item else {
                     return None;
                 };
-                let state = self.state(*seq, claim, scope.known_by);
-                if !scope.replaced && state.successor.is_some() {
+                if self.hidden.contains(seq) {
                     return None;
+                }
+                let mut state = self.state(*seq, claim, scope.known_by);
+                match scope.edition {
+                    Some(Edition::Approved) => {
+                        if claim.revision_state != Some(RevisionState::Approved)
+                            || !self.approved(*seq, scope.known_by)
+                        {
+                            return None;
+                        }
+                        state.held = claim.held;
+                    }
+                    Some(Edition::Latest)
+                        if claim.revision_state.is_none()
+                            || state.successor.is_some()
+                            || self.standing(*seq, scope.known_by).any(|edge| {
+                                edge.standing == Standing::Undecided
+                                    && !self.hidden.contains(&edge.peer(*seq))
+                            }) =>
+                    {
+                        return None;
+                    }
+                    None if !scope.replaced && state.successor.is_some() => return None,
+                    _ => {}
                 }
                 if state.held == Span::default() {
                     Interval::point(claim.said_at.unwrap_or(claim.learned_at))

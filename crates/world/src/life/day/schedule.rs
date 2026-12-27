@@ -41,10 +41,13 @@ impl Day<'_> {
     }
 
     fn next(&self, v: &Value) -> Option<Next> {
+        let at = ask::when(self.setting, self.at, v)?;
+        let same = self.setting.day(at) == self.setting.day(self.at) && at < self.until();
+        let what = text(&v["what"])?;
         Some(Next {
-            at: ask::when(self.setting, self.at, v)?,
+            at,
             place: self.setting.place(v["place"].as_str()?)?.id.clone(),
-            what: text(&v["what"])?,
+            what: if same { what } else { ask::on_its_day(what)? },
         })
     }
 

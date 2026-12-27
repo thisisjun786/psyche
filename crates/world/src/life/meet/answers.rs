@@ -40,22 +40,32 @@ fn offer(setting: &Setting, life: &Life, r: &Running, v: &Value) -> Option<Offer
         return None;
     }
     let next = &v["next"];
-    let step = || {
-        let place = setting.place(next["place"].as_str()?)?;
-        Some(Next {
-            at: ask::when(setting, at, next)?,
-            place: place.id.clone(),
-            what: text(&next["what"])?,
-        })
-    };
     let (plan, aim) = match shared {
         Some((id, aim)) => (Some(id), aim),
         None => (None, text(&v["aim"])?),
     };
+    let step = || {
+        let place = setting.place(next["place"].as_str()?)?;
+        let then = ask::when(setting, at, next)?;
+        let up = |a: &AgentId| life.days.get(a).is_none_or(|d| then < d.until);
+        let same = setting.day(then) == setting.day(at) && r.open.encounter.agents.iter().all(up);
+        let what = text(&next["what"])?;
+        Some(Next {
+            at: then,
+            place: place.id.clone(),
+            what: if same {
+                what
+            } else {
+                // Both know the aim, so it can stand in.
+                ask::on_its_day(what).or_else(|| ask::on_its_day(aim.clone()))?
+            },
+        })
+    };
+    let next = if over { None } else { step() };
     Some(Offer {
         plan,
         aim,
-        next: if over { None } else { step() },
+        next,
         over,
     })
 }

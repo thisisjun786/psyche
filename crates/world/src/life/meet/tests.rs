@@ -993,6 +993,25 @@ fn invalid_step_loses_only_the_step_and_bad_lines_retry() {
 }
 
 #[test]
+fn an_offer_for_another_day_never_leans_on_the_day_it_was_made() {
+    let s = setting();
+    for (at, kept) in [
+        (AT + HOUR, "Pass today's mark. Read the scale."),
+        (AT + 24 * HOUR, "Read the scale."),
+    ] {
+        let mut v = offer(at, "pier");
+        v["offer"]["next"]["what"] = json!("Pass today's mark. Read the scale.");
+        let made = speak(&s, &mut start(&s), v).offer.unwrap();
+        assert_eq!(made.next.unwrap().what, kept);
+    }
+    // Both know the aim, so the date they said aloud is kept with it.
+    let mut v = offer(AT + 24 * HOUR, "pier");
+    v["offer"]["next"]["what"] = json!("Pass today's mark.");
+    let made = speak(&s, &mut start(&s), v).offer.unwrap();
+    assert_eq!(made.next.unwrap().what, "check tide");
+}
+
+#[test]
 fn consecutive_silences_close_without_inventing_a_scene() {
     let s = setting();
     let mut l = start(&s);

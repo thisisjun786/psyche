@@ -7,7 +7,7 @@
 1. **Constitutional ADRs only (`adr_mode: constitutional-only`):** `docs/decisions/` keeps only durable boundary records (safety, withdrawal, core/product ownership, contract versioning, licensing). Never add feature specs or routine design notes there.
 2. **No long spec docs (`long_spec_docs: forbidden`):** Capture module mechanisms and cross-cutting guardrails in normalized `.design-map/map.json` cards within the strict length ceilings (`scene` <= 140, bullets <= 110, `current_gap` / decision lines <= 160).
 3. **Anti-shallow Pre-Code Gate:** Before implementing any mapped item:
-   - Run `design-map brief <id> --agent`.
+   - Run `design-map brief <id> --agent` (CLI: `npm i -g git+https://github.com/thisisjun786/design-map.git` or `node <design-map>/bin/design-map.mjs`; on a fresh checkout without the CLI, read `.design-map/map.json` and `.design-map/evidence/` directly).
    - Read every referenced `.design-map/evidence/*.json` file and map each mechanism 1:1 to types, functions, or outlets inside `live_paths`.
    - Address every `not_enough` failure mode structurally before writing code.
    - Write failing `(test)` cases for `done_when` first, then implement.

@@ -6,9 +6,10 @@ Read the nearest `README.md` or `AGENTS.md` before changing a crate.
 ## Design map (single source of truth)
 
 - Architectural intent, anti-shallow acceptance criteria, and evidence live in [`.design-map/map.json`](.design-map/map.json) (rules in [`.design-map/POLICY.md`](.design-map/POLICY.md), generated summary in [docs/DESIGN-MAP.md](docs/DESIGN-MAP.md)).
-- Before implementing a mapped item, run `design-map brief <id> --agent` and satisfy its Pre-Code Gate. Do not write long spec docs; keep `docs/decisions/` constitutional-only.
+- Install the optional helper CLI from `https://github.com/thisisjun786/design-map` (`npm i -g git+https://github.com/thisisjun786/design-map.git`, or invoke `node <design-map>/bin/design-map.mjs`). Without the CLI installed, read `.design-map/map.json` and the referenced `.design-map/evidence/` JSON files directly to satisfy the same Pre-Code Gate.
+- Before implementing a mapped item, review its brief (`design-map brief <id> --agent` or `.design-map/map.json`) and satisfy its Pre-Code Gate. Do not write long spec docs; keep `docs/decisions/` constitutional-only.
 - Edit only paths under `live_paths`. Never treat `ignore_paths` as a specification.
-- After editing `.design-map/`, run `design-map build --write-doc` and `design-map check --check-doc`.
+- After editing `.design-map/`, regenerate and verify with `design-map build --write-doc` and `design-map check --check-doc`.
 
 ## Find the owner (live Rust workspace)
 

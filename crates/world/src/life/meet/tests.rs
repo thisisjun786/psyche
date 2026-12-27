@@ -398,27 +398,57 @@ fn each_goes_on_speaking_to_the_other_as_they_last_did() {
         },
     );
     assert_eq!(manner(&same, "kite", "reed"), "Polite.");
-    // Both read a passing exchange, so it is not given what only one of them wrote.
-    let later = Tick {
-        at: AT + HOUR,
-        verdicts: vec![],
-        sights: vec![],
-        encounters: vec![encounter(Meaning::Everyday)],
+    let meets = |why| {
+        let later = Body::Tick(Tick {
+            at: AT + HOUR,
+            verdicts: vec![],
+            sights: vec![],
+            encounters: vec![encounter(why)],
+        });
+        let mut l = l.clone();
+        let later = record(l.seq + 1, "tick/2", AT + HOUR, &later);
+        l.apply(&s, &later).unwrap();
+        l
     };
-    let later = record(l.seq + 1, "tick/2", AT + HOUR, &Body::Tick(later));
-    l.apply(&s, &later).unwrap();
-    let run = ask(&s, &l, &due(&s, &l).unwrap(), &[]).unwrap().first;
-    assert!(!run.input.contains("Polite."));
-    // It may hold a name. Whoever no longer knows it is not given it.
+    // Both heard it, so in passing they speak to each other the same way.
+    let mut passing = meets(Meaning::Everyday);
+    let sheets = |s: &Setting, l: &Life| {
+        let run = ask(s, l, &due(s, l).unwrap(), &[]).unwrap().first;
+        let input: Value = serde_json::from_str(&run.input).unwrap();
+        [0, 1].map(|i| input["sheets"][i]["manner"].clone())
+    };
+    assert_eq!(sheets(&s, &passing), [json!("Polite."), Value::Null]);
+    // It may hold either name, so it is given only while both know the other's.
     let mut strangers = s.clone();
     strangers.ties.clear();
-    l.met.clear();
-    l.known.clear();
-    let toward =
-        |l: &Life| crate::life::bond::toward(&strangers, l, "kite", "reed")["manner"].clone();
-    assert_eq!(toward(&l), Value::Null);
-    l.met.insert(("kite".into(), "reed".into()));
-    assert_eq!(toward(&l), "Polite.");
+    passing.known.clear();
+    for (heard, given) in [
+        (vec![], false),
+        (vec![("kite", "reed")], false),
+        (vec![("reed", "kite")], false),
+        (vec![("kite", "reed"), ("reed", "kite")], true),
+    ] {
+        let heard = heard.into_iter().map(|(a, b)| (a.into(), b.into()));
+        passing.met = heard.collect();
+        let first = sheets(&strangers, &passing)[0].clone();
+        assert_eq!(first == "Polite.", given);
+        assert_eq!(first.is_null(), !given);
+    }
+    // In a talk nobody is asked with it but the one who spoke that way.
+    let mut talk = meets(Meaning::Sought);
+    let held = open(&s, &talk, AT + HOUR, &encounter(Meaning::Sought), &[]);
+    push(&s, &mut talk, &Body::Open(held));
+    for asked in [1, 1, 3] {
+        let runs = ask(&s, &talk, &due(&s, &talk).unwrap(), &[]).unwrap();
+        assert_eq!(runs.iter().count(), asked);
+        for run in runs.iter() {
+            let input: Value = serde_json::from_str(&run.input).unwrap();
+            assert_eq!(run.input.contains("Polite."), input["you"] == "kite");
+        }
+        if asked == 1 {
+            speak(&s, &mut talk, say("Again."));
+        }
+    }
     // Records from before this field still read.
     let old = json!({"agent":"kite","felt":"Fine.","told":[],"heard":[],"shifts":[],"matters":[]});
     assert_eq!(serde_json::from_value::<Side>(old).unwrap().manner, None);
@@ -675,10 +705,97 @@ fn about_one_plan_the_last_word_counts() {
         speak(&s, &mut l, answer(3, true));
         let c = finish(&s, &l);
         assert_eq!(c.agreed.len(), 1);
-        push(&s, &mut l, &Body::Close(c));
+        push(&s, &mut l, &Body::Close(c.clone()));
         let plan = &l.plans["promise#0"];
+        if next.is_some() {
+            // "Today" is the day they spoke, even where the talk ends after midnight.
+            assert_eq!((plan.worded, plan.set), (Some(c.at), c.until));
+        }
         assert_eq!(plan.state, state);
         assert_eq!(plan.next.as_ref().map(|n| n.at), next);
+    }
+}
+
+#[test]
+fn without_the_last_word_the_one_before_it_counts() {
+    let mut s = setting();
+    s.rules.turns = 4;
+    s.promises = vec![Promise {
+        agents: vec!["kite".into(), "reed".into()],
+        aim: "Read the gauge.".into(),
+        next: Next {
+            at: AT + 3 * HOUR,
+            place: "pier".into(),
+            what: "Reads the gauge.".into(),
+        },
+        since: MIDNIGHT,
+    }];
+    let first = start(&s);
+    let mut l = first.clone();
+    for (n, hours) in [(1, 2), (3, 4)] {
+        let mut moved = offer(AT + hours * HOUR, "pier");
+        moved["offer"]["plan"] = json!("promise#0");
+        speak(&s, &mut l, moved);
+        speak(&s, &mut l, answer(n, true));
+    }
+    let turns = l.meeting.as_ref().unwrap().turns.clone();
+    let (key, close) = (due(&s, &l).unwrap().key(), Body::Close(finish(&s, &l)));
+    for (gone, hours) in [
+        (&[][..], 4),
+        (&[3], 2),
+        (&[2], 2),
+        (&[1], 4),
+        (&[0], 4),
+        (&[1, 3], 3),
+    ] {
+        let mut left = first.clone();
+        for (_, t) in turns.iter().enumerate().filter(|(i, _)| !gone.contains(i)) {
+            push(&s, &mut left, &Body::Turn(t.clone()));
+        }
+        let end = record(left.seq + 1, &key, AT, &close);
+        left.apply(&s, &end).unwrap();
+        let next = left.plans["promise#0"].next.as_ref().unwrap();
+        assert_eq!(next.at, AT + hours * HOUR, "without {gone:?}");
+    }
+}
+
+#[test]
+fn what_is_left_of_a_talk_counts_as_if_nothing_else_was_said() {
+    let mut s = setting();
+    s.rules.turns = 6;
+    s.promises = [5, 7]
+        .map(|hours| Promise {
+            agents: vec!["kite".into(), "reed".into()],
+            aim: "Read the gauge.".into(),
+            next: Next {
+                at: AT + hours * HOUR,
+                place: "pier".into(),
+                what: "Reads the gauge.".into(),
+            },
+            since: MIDNIGHT,
+        })
+        .into();
+    let first = start(&s);
+    let mut l = first.clone();
+    // The first two collide, so their order decides which one the day holds.
+    for (n, plan, minutes) in [(1, 0, 120), (3, 1, 150), (5, 0, 240)] {
+        let mut moved = offer(AT + minutes * MINUTE, "pier");
+        moved["offer"]["plan"] = json!(format!("promise#{plan}"));
+        speak(&s, &mut l, moved);
+        speak(&s, &mut l, answer(n, true));
+    }
+    let turns = l.meeting.as_ref().unwrap().turns.clone();
+    let end = finish(&s, &l);
+    for gone in 0..6 {
+        let mut left = first.clone();
+        for (_, t) in turns.iter().enumerate().filter(|(i, _)| *i != gone) {
+            push(&s, &mut left, &Body::Turn(t.clone()));
+        }
+        let kept = standing(&s, &left, &end).into_iter().map(|(_, o)| o);
+        let r = left.meeting.as_ref().unwrap();
+        let afresh = agreed(&s, &left, r, end.until);
+        assert_eq!(kept.collect::<Vec<_>>(), afresh, "without line {gone}");
+        assert_eq!(afresh.len(), 2 - usize::from((2..4).contains(&gone)));
     }
 }
 
@@ -960,6 +1077,41 @@ fn invalid_step_loses_only_the_step_and_bad_lines_retry() {
             })
         );
     }
+}
+
+#[test]
+fn what_an_offer_leans_on_is_dated_for_reading_and_never_in_the_step() {
+    let mut s = setting();
+    s.rules.turns = 2;
+    let what = "Pass today's mark.";
+    let day = format!(" (Written on {}.)", s.stamp(AT));
+    let mut line = offer(AT + 24 * HOUR, "pier");
+    line["offer"]["aim"] = json!(what);
+    // A note copied from what they were shown is no part of the step.
+    line["offer"]["next"]["what"] = json!(format!("{what}{day}"));
+    let mut l = start(&s);
+    let mut copied = line.clone();
+    copied["offer"]["aim"] = json!(format!("{what}{day}"));
+    let made = speak(&s, &mut l, copied).offer.unwrap();
+    assert_eq!(
+        (made.aim.as_str(), made.next.unwrap().what.as_str()),
+        (what, what)
+    );
+    speak(&s, &mut l, answer(1, true));
+    let end = finish(&s, &l);
+    push(&s, &mut l, &Body::Close(end));
+    let (id, plan) = l.plans.iter().find(|(_, p)| p.aim == what).unwrap();
+    let on = |hours: u64| plan.coming(&s, AT + hours * HOUR).unwrap().what;
+    assert_eq!(on(1), what);
+    assert_eq!(on(24), format!("{what}{day}"));
+    // They name the plan again. Its aim keeps its date and is not taken for what they do.
+    let mut again = start(&s);
+    again.plans.insert(id.clone(), plan.clone());
+    line["offer"]["plan"] = json!(id);
+    line["offer"]["next"]["what"] = json!("Read the scale.");
+    let made = speak(&s, &mut again, line).offer.unwrap();
+    assert_eq!(made.aim, format!("{what}{day}"));
+    assert_eq!(made.next.unwrap().what, "Read the scale.");
 }
 
 #[test]

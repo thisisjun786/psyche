@@ -255,7 +255,7 @@ fn changes(
                 ),
             ),
             PlanMove::Drop { plan, why } => (plan, format!("Dropped: {why}")),
-            PlanMove::New { .. } | PlanMove::Done { .. } => continue,
+            PlanMove::New { .. } | PlanMove::Worded { .. } | PlanMove::Done { .. } => continue,
         };
         if let Some(plan) = before.plans.get(id).filter(|p| p.agents.contains(agent)) {
             for other in plan.agents.iter().filter(|a| *a != agent) {
@@ -267,7 +267,7 @@ fn changes(
                             about: seq,
                         },
                         with: vec![agent.clone()],
-                        ..Known::direct(seq, at, &format!("{}: {what}", plan.aim))
+                        ..Known::direct(seq, at, &format!("{}: {what}", plan.told(setting)))
                     },
                 );
             }

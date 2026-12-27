@@ -1,0 +1,16 @@
+# Psyche Documentation & Anti-Shallow Policy
+
+`.design-map/` is the single source of truth for Psyche's architectural intent, anti-shallow acceptance criteria, external code-matched evidence, and decision history. `docs/DESIGN-MAP.md` is generated directly from `.design-map/` and must never be edited by hand.
+
+## Rules
+
+1. **Constitutional ADRs only (`adr_mode: constitutional-only`):** `docs/decisions/` keeps only durable boundary records (safety, withdrawal, core/product ownership, contract versioning, licensing). Never add feature specs or routine design notes there.
+2. **No long spec docs (`long_spec_docs: forbidden`):** Capture module mechanisms and cross-cutting guardrails in normalized `.design-map/map.json` cards within the strict length ceilings (`scene` <= 140, bullets <= 110, `current_gap` / decision lines <= 160).
+3. **Anti-shallow Pre-Code Gate:** Before implementing any mapped item:
+   - Run `design-map brief <id> --agent`.
+   - Read every referenced `.design-map/evidence/*.json` file and map each mechanism 1:1 to types, functions, or outlets inside `live_paths`.
+   - Address every `not_enough` failure mode structurally before writing code.
+   - Write failing `(test)` cases for `done_when` first, then implement.
+4. **Live vs. legacy boundaries:** Edit only paths under `live_paths`. Never treat `ignore_paths` (`core/`, `agent-runtime/`, `crates/cognition/src/memory/`, `crates/cognition/src/application/`, `crates/world/src/world/`, `crates/storage/src/cli/`) as specifications.
+5. **Proof required for `verified` (`require_proof_for_verified: true`):** Never set an item's status to `verified` without `proof: { commit, checked_at, evidence }` citing a real commit SHA and passing verification output.
+6. **Zero drift:** Every Cargo workspace member in `Cargo.toml` must be covered by `engines[].live_paths`, and every `live_paths` entry must exist on disk. When `.design-map/` changes, regenerate `docs/DESIGN-MAP.md` with `design-map build --write-doc` and verify with `design-map check --check-doc`.

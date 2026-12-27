@@ -1,0 +1,9 @@
+{
+  "ref": "risuai",
+  "kind": "코드 대조",
+  "date": "2026-12-21",
+  "finding": "직전 화자만 후보로 남은 경우. 호출부는 활성 상태이고 발언 확률이 양수인 참가자를 추린다. 자유 순서에서는 groupOrder가 화자를 골라도 직전 발화자를 나중에 제외한다. 그 한 명만 뽑혔다면 sendChat을 한 번도 호출하지 않고도 성공을 반환할 수 있다.",
+  "question": "모두 대답하지 않은 장면을 허용할 때 의도한 침묵과 후보 선정 실패를 어디에서 구별할까?",
+  "limit": "index.svelte.ts 297~329행의 자유 순서 분기를 추적했다. 고정 순서에서는 이 두 단계를 건너뛴다. 앱 전체를 실행한 결과는 아니다.",
+  "url": "https://github.com/kwaroran/Risuai/blob/95b12369d10604849a8b9b0fb3c6f401dd146afb/src/ts/process/index.svelte.ts#L297-L345"
+}

@@ -1,0 +1,101 @@
+{
+  "version": 1,
+  "entries": [
+    {
+      "id": "honcho-peer-card-dreamer-depth",
+      "kind": "decided",
+      "date": "2026-12-27",
+      "title": "모이라이 Honcho 피어카드·2단계 Dreamer 추론 깊이 필수화",
+      "now": "관찰자×대상 피어카드와 2단계 LLM Dreamer(연역→귀납) 없이 키워드·벡터 회상만 붙이는 구현은 shallow로 판정하고 완료를 금지한다.",
+      "item_ids": [
+        "moirai/honcho-peer-reasoning",
+        "pillar/eval-and-trace"
+      ]
+    },
+    {
+      "id": "constitutional-adr-and-design-map",
+      "kind": "decided",
+      "date": "2026-12-27",
+      "title": "헌법 ADR 전용 및 .design-map 단일 진실원 정책 채택",
+      "now": "docs/decisions/에는 되돌리기 어려운 헌법 경계 ADR 8건만 유지하고, 기능 스펙·겉핥기 방지 기준은 .design-map/map.json으로 일원화한다.",
+      "item_ids": [
+        "pillar/version-compat",
+        "pillar/licence-boundary",
+        "pillar/naming-positioning"
+      ]
+    },
+    {
+      "id": "moirai-owns-taste-and-emotion",
+      "kind": "changed",
+      "date": "2026-12-26",
+      "title": "취향·감정·친밀감 소유권을 크래들에서 모이라이로 이전",
+      "was": "취향 형성, 다툼 뒤 감정 변화, 사용자와의 친밀감 변화를 크래들(월드)의 책임 범위에 두었다.",
+      "now": "크래들은 일어난 사건 원본만 남기고, 그로 인한 취향·감정·우정·친밀감 변화는 모이라이가 맡는다. 월드를 꺼도 관계는 유지된다.",
+      "item_ids": [
+        "moirai/honcho-peer-reasoning",
+        "cradle/people-autonomous-life"
+      ]
+    },
+    {
+      "id": "forget-keeps-world-events",
+      "kind": "changed",
+      "date": "2026-12-26",
+      "title": "철회 시 월드 사건 원본은 유지하고 원문·직접 파생만 삭제",
+      "was": "잊기로 한 원문을 드러내거나 민감한 사실을 담은 월드 사건까지 함께 철회하기로 했었다.",
+      "now": "월드에서 벌어진 사건 자체는 되감지 않고, 철회 요청된 원문과 그 원문에서 직접 파생된 복사본·요약·인용만 삭제한다.",
+      "item_ids": [
+        "moirai/hindsight-recall",
+        "mnemosyne/pg-single-backup",
+        "cradle/people-autonomous-life"
+      ]
+    },
+    {
+      "id": "psyche-core-slot-separation",
+      "kind": "changed",
+      "date": "2026-12-26",
+      "title": "제품 코어를 프시케 규격 슬롯으로 분리",
+      "was": "단일 코어를 프시케 시스템 밖에 고정 배치하고, 역할 분담과 다중 기기 관리까지 한곳에 묶어 두었다.",
+      "now": "프시케가 코어 슬롯 규격과 7개 엔진을 제공하고, 각 제품은 규격에 맞는 자체 코어를 붙여 쓴다. 다중 기기·제품 역할은 호스트 제품이 맡는다.",
+      "item_ids": [
+        "psyche-core/product-contract-host-api",
+        "psyche-core/propose-commit-safety",
+        "pieria/role-prompt-assembly"
+      ]
+    },
+    {
+      "id": "psyche-standalone-first",
+      "kind": "changed",
+      "date": "2026-12-26",
+      "title": "프시케 단독 완결 및 워크스페이스 일괄 분리",
+      "was": "기존 저장소에서 엔진을 하나씩 옮긴 뒤 관문 직전에 분리할 계획이었다.",
+      "now": "프시케 코드를 독립 저장소로 먼저 옮기고, 외부 제품 없이 혼자 동작하는 Rust 워크스페이스와 코어 규격을 1단계에서 완성한다.",
+      "item_ids": [
+        "icarus/rust-session-loop",
+        "psyche-core/product-contract-host-api",
+        "pillar/naming-positioning"
+      ]
+    },
+    {
+      "id": "riya-core-routed-gateway",
+      "kind": "decided",
+      "date": "2026-12-26",
+      "title": "모델 게이트웨이는 코어 지정 경로 전달과 영수증에 집중",
+      "now": "모델·계정 선택은 코어가 결정하고 게이트웨이 모듈은 전달·사용량 영수증 반환만 맡는다. 임의 모델 폴백은 금지한다.",
+      "item_ids": [
+        "riya/core-routed-gateway",
+        "pillar/cost-model-tier"
+      ]
+    },
+    {
+      "id": "cheap-model-paired-eval-gate",
+      "kind": "decided",
+      "date": "2026-12-26",
+      "title": "싼 모델 페어 비교 기반 품질 채택 기준",
+      "now": "새 추론·회상 방식은 저렴한 모델 페어 비교에서 개선이 확인될 때만 채택하며, 동일 조건의 회귀 지표와 후퇴 사례를 함께 기록한다.",
+      "item_ids": [
+        "pillar/eval-and-trace",
+        "pillar/cost-model-tier"
+      ]
+    }
+  ]
+}

@@ -2,7 +2,7 @@
 
 [Documentation map](../README.md)
 
-This folder holds only constitutional boundary decisions (safety, withdrawal, core/product ownership, contract versioning, licensing). Feature specs and implementation criteria live in .design-map/map.json, crate READMEs, and issues. Product-specific LINA records live in LINA's repository.
+This folder holds only constitutional boundary decisions (safety, withdrawal, core/product ownership, contract versioning, licensing). Feature specs and implementation criteria live in `.design-map/map.json`, crate READMEs, and issues. Product-specific LINA records live in LINA's repository.
 
 | Record | Decision | Status |
 | --- | --- | --- |
@@ -17,4 +17,4 @@ This folder holds only constitutional boundary decisions (safety, withdrawal, co
 
 ## Adding a record
 
-Add a record only for durable boundary choices (safety, withdrawal, core/product ownership, contract versioning, licensing) that would be costly to reverse later. Keep feature specs and implementation criteria in .design-map/map.json, crate READMEs, and issues.
+Add a record only for durable boundary choices (safety, withdrawal, core/product ownership, contract versioning, licensing) that would be costly to reverse later. Keep feature specs and implementation criteria in `.design-map/map.json`, crate READMEs, and issues.

@@ -3,6 +3,13 @@
 Psyche supplies the engines and core slot a product needs to run an agent on one computer.
 Read the nearest `README.md` or `AGENTS.md` before changing a crate.
 
+## Design map (single source of truth)
+
+- Architectural intent, anti-shallow acceptance criteria, and evidence live in [`.design-map/map.json`](.design-map/map.json) (rules in [`.design-map/POLICY.md`](.design-map/POLICY.md), generated summary in [docs/DESIGN-MAP.md](docs/DESIGN-MAP.md)).
+- Before implementing a mapped item, run `design-map brief <id> --agent` and satisfy its Pre-Code Gate. Do not write long spec docs; keep `docs/decisions/` constitutional-only.
+- Edit only paths under `live_paths`. Never treat `ignore_paths` as a specification.
+- After editing `.design-map/`, run `design-map build --write-doc` and `design-map check --check-doc`.
+
 ## Find the owner (live Rust workspace)
 
 | Change | Start here |

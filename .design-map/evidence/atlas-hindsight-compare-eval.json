@@ -1,0 +1,9 @@
+{
+  "ref": "hindsight",
+  "kind": "비교 제안",
+  "date": "2026-12-21",
+  "finding": "LongMemEval S에서 Hindsight 논문의 OSS-20B는 전체 문맥 대비 44.6%포인트, Honcho 공개 결과의 Haiku 4.5는 27.8%포인트, Gemini 3 Pro는 0.6%포인트 올랐다. 세 수치는 각 실행의 기준선과 비교한 변화다.",
+  "question": "동일한 추출·답변·판정 모델과 토큰 한도로 고정하면 정정 문항의 득실은 어떻게 바뀔까?",
+  "limit": "저자별 판정 조건과 모델이 다르고 Hindsight의 검색 토큰 예산은 미기재다. 시스템 간 우열이나 현행 커밋의 성능을 뜻하지 않는다.",
+  "url": "https://arxiv.org/html/2512.12818v1#S7.T3"
+}

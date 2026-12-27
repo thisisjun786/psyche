@@ -1,0 +1,9 @@
+{
+  "ref": "honcho",
+  "kind": "코드 대조",
+  "date": "2026-12-21",
+  "finding": "연역과 귀납의 성공 조합 네 가지를 나눈 시험에서 한 단계만 성공해도 처리 기록은 남긴다. 두 단계가 모두 성공해야 다음 위치로 넘어갈 조건을 넘긴다.",
+  "question": "일부 추론이 실패한 다음 실행에서 무엇을 다시 읽을까?",
+  "limit": "진행 위치 갱신 함수에 전달하는 인자를 검사한 시험이다. 모든 결론의 중복 방지를 실증하지 않는다.",
+  "url": "https://github.com/plastic-labs/honcho/blob/ef2971307024d851fea9bf75d84133d041bb1b5d/tests/dreamer/test_cursor_advance.py#L36-L81"
+}

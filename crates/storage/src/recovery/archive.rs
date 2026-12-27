@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: MIT
-use super::{Error, Plan, Result, Role, Sha256, digest, ledger::Locked};
+use super::{
+    Error, Plan, Result, Role, Sha256, digest,
+    ledger::{Locked, Seal},
+};
 use crate::large_files::{Bucket, BuiltIn, For, LargeFiles, LargeFilesError};
 use futures_util::{Stream, stream};
 use sha2::Digest;
@@ -14,11 +17,19 @@ use uuid::Uuid;
 pub(super) struct Part {
     pub schema: Sha256,
     pub data: Sha256,
+    pub rows: Sha256,
 }
 type Objects = BTreeMap<String, u64>;
 pub(super) struct Manifest {
     pub tables: Vec<Part>,
     pub objects: Objects,
+}
+
+async fn sync_directory(folder: &Path) -> Result<()> {
+    // The directory entry must survive even when no blob transfer ran.
+    File::open(folder).await?.sync_all().await?;
+    File::open(folder.join("..")).await?.sync_all().await?;
+    Ok(())
 }
 
 fn object(key: &str) -> Result<(Bucket, Sha256)> {
@@ -129,7 +140,7 @@ impl Plan {
         files: &LargeFiles,
         set: &Path,
         id: Uuid,
-    ) -> Result<Sha256> {
+    ) -> Result<Seal> {
         let bound = tx
             .query_opt("SELECT ledger FROM psyche_seat.recovery", &[])
             .await?;
@@ -142,8 +153,11 @@ impl Plan {
         let mut manifest = String::from("psyche-backup-v1\n");
         for t in &self.0 {
             let schema = t.schema(tx).await?;
-            let hash = t.export(tx, Some(set)).await?;
-            manifest.push_str(&format!("{}\t{:?}\t{schema}\t{hash}\n", t.name, t.role));
+            let (hash, rows) = t.export(tx, set).await?;
+            manifest.push_str(&format!(
+                "{}\t{:?}\t{schema}\t{hash}\t{rows}\n",
+                t.name, t.role
+            ));
         }
         for (key, len) in self.objects(tx).await? {
             transfer(files, target.streamed().unwrap(), &key, len).await?;
@@ -153,8 +167,20 @@ impl Plan {
         file.write_all(manifest.as_bytes()).await?;
         file.flush().await?;
         file.sync_all().await?;
-        File::open(set).await?.sync_all().await?;
-        Ok(digest(manifest.as_bytes()))
+        sync_directory(set).await?;
+        let cursors = tx
+            .query(
+                "SELECT name,last_record FROM psyche_seat.seats WHERE last_record>0",
+                &[],
+            )
+            .await?
+            .into_iter()
+            .map(|r| (r.get(0), r.get(1)))
+            .collect();
+        Ok(Seal {
+            hash: digest(manifest.as_bytes()),
+            cursors,
+        })
     }
 
     pub(super) async fn inspect(&self, set: &Path, guard: &Locked) -> Result<Manifest> {
@@ -173,7 +199,7 @@ impl Plan {
         for t in &self.0 {
             let line = lines.next().ok_or_else(bad)?;
             let fields: Vec<_> = line.split('\t').collect();
-            let [name, role, schema, data] = fields.as_slice() else {
+            let [name, role, schema, data, rows] = fields.as_slice() else {
                 return Err(bad());
             };
             if *name != t.name || *role != format!("{:?}", t.role) {
@@ -182,6 +208,7 @@ impl Plan {
             let part = Part {
                 schema: schema.parse().map_err(|_| bad())?,
                 data: data.parse().map_err(|_| bad())?,
+                rows: rows.parse().map_err(|_| bad())?,
             };
             check(&t.path(set), part.data, None).await?;
             tables.push(part);
@@ -211,6 +238,6 @@ impl Plan {
         for (key, len) in self.objects(tx).await? {
             transfer(&source, target.streamed().unwrap(), &key, len).await?;
         }
-        Ok(())
+        sync_directory(dest).await
     }
 }

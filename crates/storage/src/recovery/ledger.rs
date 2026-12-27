@@ -5,7 +5,7 @@ use super::{Error, Result, digest};
 use crate::large_files::Sha256;
 use base16ct::lower::{decode_vec, encode_string};
 use std::{
-    collections::HashSet,
+    collections::{BTreeMap, HashSet},
     fs::{File, OpenOptions},
     io::{self, BufRead, BufReader, Write},
     path::{Path, PathBuf},
@@ -29,12 +29,18 @@ pub struct Ledger {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Review(Uuid);
 
+pub(super) struct Seal {
+    pub hash: Sha256,
+    pub cursors: Vec<(String, i64)>,
+}
+
 pub(super) struct Locked {
     file: File,
     witness: PathBuf,
     head: Sha256,
     pub withdrawals: Vec<(String, String)>,
     pub seals: HashSet<Sha256>,
+    pub cursors: BTreeMap<String, i64>,
     starts: HashSet<Sha256>,
     review: Option<Review>,
 }
@@ -70,8 +76,19 @@ impl Locked {
         Ok(())
     }
 
-    pub fn seal(&mut self, hash: Sha256) -> Result<()> {
-        self.append(&format!("backup\t{hash}"))
+    // A later backup may still contain an independent record with this ID.
+    // The restored branch must never allocate it again, even before a forget.
+    pub fn seal(&mut self, seal: Seal) -> Result<()> {
+        let mut line = format!("backup\t{}", seal.hash);
+        for (name, cursor) in &seal.cursors {
+            line.push_str(&format!("\t{}:{cursor}", encode_string(name.as_bytes())));
+        }
+        self.append(&line)?;
+        self.seals.insert(seal.hash);
+        for (name, cursor) in seal.cursors {
+            reserve(&mut self.cursors, name, cursor);
+        }
+        Ok(())
     }
 
     pub fn pause(&mut self) -> Result<Review> {
@@ -79,6 +96,11 @@ impl Locked {
         self.append(&format!("restore\t{}", review.0))?;
         Ok(review)
     }
+}
+
+fn reserve(cursors: &mut BTreeMap<String, i64>, name: String, cursor: i64) {
+    let current = cursors.entry(name).or_default();
+    *current = (*current).max(cursor);
 }
 
 impl Ledger {
@@ -144,6 +166,7 @@ impl Ledger {
         let mut matched = head == self.floor.head;
         let mut withdrawals = Vec::new();
         let mut seals = HashSet::new();
+        let mut cursors = BTreeMap::new();
         let mut starts = HashSet::new();
         let mut review = None;
         loop {
@@ -161,10 +184,28 @@ impl Ledger {
             }
             matched |= head == self.floor.head;
             match event.split('\t').collect::<Vec<_>>().as_slice() {
-                ["backup", value] => {
+                ["backup", value, seats @ ..] => {
                     seals.insert(value.parse().map_err(|_| Error::Ledger)?);
+                    for item in seats {
+                        let (name, cursor) = item.split_once(':').ok_or(Error::Ledger)?;
+                        reserve(
+                            &mut cursors,
+                            decode(name)?,
+                            cursor.parse().map_err(|_| Error::Ledger)?,
+                        );
+                    }
                 }
-                ["forget", seat, id] => withdrawals.push((decode(seat)?, decode(id)?)),
+                ["forget", seat, id] => {
+                    let (name, source) = (decode(seat)?, decode(id)?);
+                    let cursor = source
+                        .strip_prefix("record:")
+                        .map(str::parse)
+                        .transpose()
+                        .map_err(|_| Error::Ledger)?
+                        .unwrap_or(0);
+                    reserve(&mut cursors, name.clone(), cursor);
+                    withdrawals.push((name, source));
+                }
                 ["start", key] => {
                     starts.insert(key.parse().map_err(|_| Error::Ledger)?);
                 }
@@ -183,6 +224,7 @@ impl Ledger {
             head,
             withdrawals,
             seals,
+            cursors,
             starts,
             review,
         })

@@ -486,3 +486,138 @@ async fn a_history_trigger_cannot_recreate_a_forgotten_memory_during_replay() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn first_rehearsal_of_each_new_snapshot_can_start_the_upgrade() {
+    databases(|mut source, mut target, dir| async move {
+        let (log, files, _) = seed(&mut source, &dir).await;
+        for i in 0..2 {
+            plan()
+                .upgrade(
+                    &mut source,
+                    &mut target,
+                    &files,
+                    &dir.0.join(format!("new-{i}")),
+                    &log,
+                    async |tx| {
+                        tx.execute("UPDATE app.work SET progress=progress+1", &[])
+                            .await?;
+                        Ok(())
+                    },
+                )
+                .await
+                .unwrap();
+        }
+        assert_eq!(
+            source
+                .query_one("SELECT progress FROM app.work", &[])
+                .await
+                .unwrap()
+                .get::<_, i32>(0),
+            37
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn recomputed_permission_drift_blocks_rehearsal_and_restore() {
+    databases(check_generated_permission).await;
+}
+
+async fn check_generated_permission(mut source: Client, mut target: Client, dir: Temp) {
+    let (log, files, _) = seed(&mut source, &dir).await;
+    for db in [&source, &target] {
+        db.batch_execute(
+                "CREATE FUNCTION app.check_mail(v boolean) RETURNS boolean LANGUAGE sql IMMUTABLE AS 'SELECT v';
+                 ALTER TABLE app.permissions ADD COLUMN can_send boolean GENERATED ALWAYS AS (app.check_mail(allowed)) STORED;
+                 CREATE OR REPLACE FUNCTION app.check_mail(v boolean) RETURNS boolean LANGUAGE sql IMMUTABLE AS 'SELECT NOT v'"
+            ).await.unwrap();
+    }
+    let set = dir.0.join("set");
+    plan()
+        .capture(&mut source, &files, &set, &log)
+        .await
+        .unwrap();
+    let restored = plan()
+        .restore(&mut target, &set, &dir.0.join("files"), &log)
+        .await;
+    assert!(matches!(restored,Err(Error::Mismatch(name)) if name=="app.permissions"));
+    let result: Result<(), Error> = plan()
+        .upgrade(
+            &mut source,
+            &mut target,
+            &files,
+            &dir.0.join("next"),
+            &log,
+            async |_| panic!("changed authorization admitted"),
+        )
+        .await;
+    assert!(matches!(result,Err(Error::Mismatch(name)) if name=="app.permissions"));
+}
+
+#[tokio::test]
+async fn restoring_an_older_branch_reserves_later_ids_including_absent_seats() {
+    databases(check_record_numbers).await;
+}
+
+async fn check_record_numbers(mut source: Client, mut target: Client, dir: Temp) {
+    let (log, files, _) = seed(&mut source, &dir).await;
+    let old = dir.0.join("old");
+    plan()
+        .capture(&mut source, &files, &old, &log)
+        .await
+        .unwrap();
+    source.batch_execute(
+            "UPDATE psyche_seat.seats SET last_record=4 WHERE id=1;
+             INSERT INTO psyche_seat.sources VALUES(1,'record:4',1,NULL);
+             INSERT INTO psyche_seat.records VALUES(1,4,'world','{product,owner,agent}','event','fact',4,'cafe','{}','{}')"
+        ).await.unwrap();
+    plan()
+        .capture(&mut source, &files, &dir.0.join("new"), &log)
+        .await
+        .unwrap();
+    log.withdraw(&log.id().to_string(), "after-backup", "record:7")
+        .unwrap();
+    plan()
+        .restore(&mut target, &old, &dir.0.join("files"), &log)
+        .await
+        .unwrap();
+    let reserved = target
+        .query(
+            "SELECT name,last_record FROM psyche_seat.seats ORDER BY name",
+            &[],
+        )
+        .await
+        .unwrap();
+    let ids: Vec<(&str, i64)> = reserved.iter().map(|r| (r.get(0), r.get(1))).collect();
+    assert_eq!(ids, [("after-backup", 7), ("one", 4), ("two", 0)]);
+}
+
+#[tokio::test]
+async fn database_only_backup_restores_from_a_separate_parent_directory() {
+    databases(|mut source, mut target, dir| async move {
+        let (log, files, _) = seed(&mut source, &dir).await;
+        source.batch_execute("DELETE FROM app.files").await.unwrap();
+        let parent = dir.0.join("database-only");
+        fs::create_dir(&parent).unwrap();
+        let set = parent.join("archive");
+        plan()
+            .capture(&mut source, &files, &set, &log)
+            .await
+            .unwrap();
+        plan()
+            .restore(&mut target, &set, &dir.0.join("out"), &log)
+            .await
+            .unwrap();
+        assert_eq!(
+            target
+                .query_one("SELECT progress FROM app.work", &[])
+                .await
+                .unwrap()
+                .get::<_, i32>(0),
+            35
+        );
+    })
+    .await;
+}

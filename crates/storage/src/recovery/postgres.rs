@@ -51,21 +51,32 @@ impl Table {
         Ok(digest(shape.as_bytes()))
     }
 
-    pub async fn export(&self, tx: &Transaction<'_>, dest: Option<&Path>) -> Result<Sha256> {
-        let mut file = match dest {
-            Some(dir) => Some(File::create_new(self.path(dir)).await?),
-            None => None,
+    pub async fn export(&self, tx: &Transaction<'_>, dest: &Path) -> Result<(Sha256, Sha256)> {
+        // Generated values cannot be imported. Seal the complete rows as well
+        // so a changed computation cannot silently change an authorization.
+        let row=tx.query_one(
+            "SELECT string_agg(quote_ident(attname),',' ORDER BY attnum) FILTER (WHERE attgenerated=''),
+                    bool_or(attgenerated<>'')
+             FROM pg_attribute WHERE attrelid=$1::text::regclass AND attnum>0 AND NOT attisdropped",
+            &[&self.name],
+        ).await?;
+        let columns: &str = row.try_get(0)?;
+        let file = File::create_new(self.path(dest)).await?;
+        let data = self.copy(tx, columns, Some(file)).await?;
+        let rows = if row.get::<_, bool>(1) {
+            self.copy(tx, "t.*", None).await?
+        } else {
+            data
         };
-        // COPY FROM recomputes generated columns. Exclude them on output too.
-        let columns: String = tx
-            .query_one(
-                "SELECT string_agg(quote_ident(attname),',' ORDER BY attnum)
-             FROM pg_attribute WHERE attrelid=$1::text::regclass AND attnum>0
-               AND NOT attisdropped AND attgenerated=''",
-                &[&self.name],
-            )
-            .await?
-            .try_get(0)?;
+        Ok((data, rows))
+    }
+
+    async fn copy(
+        &self,
+        tx: &Transaction<'_>,
+        columns: &str,
+        mut file: Option<File>,
+    ) -> Result<Sha256> {
         let sql = format!(
             "COPY (SELECT {columns} FROM {} AS t ORDER BY t::text COLLATE \"C\") TO STDOUT",
             self.name
@@ -153,7 +164,7 @@ impl Plan {
         manifest: &super::archive::Manifest,
     ) -> Result<()> {
         for (t, part) in self.0.iter().zip(&manifest.tables) {
-            if t.export(tx, None).await? != part.data {
+            if t.copy(tx, "t.*", None).await? != part.rows {
                 return Err(Error::Mismatch(t.name.clone()));
             }
         }
@@ -165,7 +176,7 @@ impl Plan {
         tx: &Transaction<'_>,
         set: &Path,
         manifest: &super::archive::Manifest,
-        withdrawals: &[(String, String)],
+        guard: &super::ledger::Locked,
     ) -> Result<()> {
         configure(tx).await?;
         tx.batch_execute(&format!(
@@ -196,23 +207,24 @@ impl Plan {
         if self.objects(tx).await? != manifest.objects {
             return Err(Error::Mismatch("object references".into()));
         }
-        for (name, source) in withdrawals {
-            let Some(row) = tx
-                .query_opt("SELECT id FROM psyche_seat.seats WHERE name=$1", &[name])
+        // Reserve all numbers seen in sealed branches and later withdrawals.
+        // A seat absent from the snapshot starts empty above its old cursor.
+        for (name, cursor) in &guard.cursors {
+            tx.execute(
+                "MERGE INTO psyche_seat.seats s USING (VALUES ($1::text,$2::bigint)) f(name,n)
+                 ON s.name=f.name
+                 WHEN MATCHED AND s.last_record<f.n THEN UPDATE SET last_record=f.n
+                 WHEN NOT MATCHED THEN INSERT(name,last_record) VALUES(f.name,f.n)",
+                &[name, cursor],
+            )
+            .await?;
+        }
+        for (name, source) in &guard.withdrawals {
+            let seat: i64 = tx
+                .query_one("SELECT id FROM psyche_seat.seats WHERE name=$1", &[name])
                 .await?
-            else {
-                continue;
-            };
-            let seat: i64 = row.get(0);
-            if let Some(number) = source.strip_prefix("record:") {
-                // Never reissue a withdrawn ID allocated after this snapshot.
-                let seq: i64 = number.parse().map_err(|_| Error::Ledger)?;
-                tx.execute(
-                    "UPDATE psyche_seat.seats SET last_record=$2 WHERE id=$1 AND last_record<$2",
-                    &[&seat, &seq],
-                )
-                .await?;
-            } else {
+                .get(0);
+            if !source.starts_with("record:") {
                 tx.execute(
                     "INSERT INTO psyche_seat.sources(seat,id,revision)
                      SELECT $1::bigint,$2::text,0 WHERE NOT EXISTS

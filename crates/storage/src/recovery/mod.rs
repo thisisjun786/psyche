@@ -172,7 +172,7 @@ impl Plan {
         let mut guard = log.lock()?;
         let manifest = self.inspect(set, &guard).await?;
         let tx = target.transaction().await?;
-        self.load(&tx, set, &manifest, &guard.withdrawals).await?;
+        self.load(&tx, set, &manifest, &guard).await?;
         self.restore_files(&tx, set, dest).await?;
         let review = guard.pause()?;
         tx.commit().await?;
@@ -196,8 +196,7 @@ impl Plan {
         guard.seal(self.write(&live, files, set, log.id()).await?)?;
         let manifest = self.inspect(set, &guard).await?;
         let trial = empty.transaction().await?;
-        self.load(&trial, set, &manifest, &guard.withdrawals)
-            .await?;
+        self.load(&trial, set, &manifest, &guard).await?;
         self.compare(&trial, &manifest).await?;
         let trial_files = set.with_file_name(format!("trial-{}", uuid::Uuid::new_v4()));
         self.restore_files(&trial, set, &trial_files).await?;

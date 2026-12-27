@@ -174,6 +174,7 @@ fn withdrawal_removes_dependents_and_preserves_independent_evidence() -> Result<
         held: Span::default(),
         said_at: None,
         utc_offset_min: None,
+        held_utc_offset_min: None,
         learned_at: Moment(0),
         fiction: true,
         always: false,

@@ -72,6 +72,7 @@ fn fact(name: &str, source: &str) -> Claim {
         },
         said_at: None,
         utc_offset_min: None,
+        held_utc_offset_min: None,
         learned_at: Moment(1),
         fiction: false,
         always: false,

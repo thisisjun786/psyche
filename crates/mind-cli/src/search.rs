@@ -299,6 +299,7 @@ async fn search_shows_the_same_pending_pair_as_heard() -> Result<()> {
             held: Span::default(),
             said_at: None,
             utc_offset_min: None,
+            held_utc_offset_min: None,
             learned_at: Moment(1),
             fiction: false,
             always: false,

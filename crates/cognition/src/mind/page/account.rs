@@ -129,7 +129,7 @@ impl<'a> Draft<'a> {
                 };
                 let at = change.and_then(|(_, boundary)| boundary);
                 let end = at
-                    .map(|t| date(t.local(new.claim.utc_offset_min)))
+                    .map(|t| date(t.local(new.claim.held_offset())))
                     .unwrap_or_else(|| "unknown date".into());
                 let why = change.map(|(why, _)| why);
                 let label = match why {

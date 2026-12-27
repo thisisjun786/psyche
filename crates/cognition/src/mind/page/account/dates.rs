@@ -59,7 +59,7 @@ fn occurrence(from: Moment, to: Moment) -> String {
 }
 
 pub(super) fn when(c: &Claim) -> String {
-    let held = c.held.local(c.utc_offset_min);
+    let held = c.held.local(c.held_offset());
     let said_at = c.said_at.map(|at| at.local(c.utc_offset_min));
     let mut when = match (c.kind, held.from, held.to) {
         (Kind::Event, Some(from), Some(to)) if to > from => occurrence(from, to),
@@ -70,12 +70,12 @@ pub(super) fn when(c: &Claim) -> String {
             None => format!("learned {}", date(c.learned_at.local(c.utc_offset_min))),
         },
     };
-    let report = held.from.zip(said_at).filter(|(a, b)| a != b);
+    let report = held.from.zip(said_at).filter(|_| c.held.from != c.said_at);
     if let Some((from, _)) = report
         && from.0.rem_euclid(DAY) != 0
         && (c.kind != Kind::Event || c.held.to.is_none())
     {
-        when.push_str(&format!(" {}", clock(from, c.utc_offset_min)));
+        when.push_str(&format!(" {}", clock(from, c.held_offset())));
     }
     if let Some(to) = held.to
         && c.kind != Kind::Event

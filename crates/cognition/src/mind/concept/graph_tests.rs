@@ -29,6 +29,7 @@ fn kept(seq: u64, holder: &str, relation: Relation) -> Kept {
             held: Span::default(),
             said_at: None,
             utc_offset_min: None,
+            held_utc_offset_min: None,
             learned_at: Moment(100),
             fiction: false,
             always: false,

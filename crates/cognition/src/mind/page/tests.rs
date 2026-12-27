@@ -65,6 +65,7 @@ fn scene(texts: &[&str]) -> Material {
             },
             said_at: Some(at),
             utc_offset_min: None,
+            held_utc_offset_min: None,
             learned_at: at,
             fiction: false,
             always: false,
@@ -85,6 +86,22 @@ fn scene(texts: &[&str]) -> Material {
         });
     }
     m
+}
+
+#[test]
+fn an_account_dates_the_report_and_its_interval_on_their_own_calendars() {
+    let mut m = scene(&["Orchard"]);
+    let claim = &mut m.fresh[0].claim;
+    claim.held.from = Some(Moment(1_709_078_400_000));
+    // 00:30 on 2024-03-01 at UTC+9, still the day before in UTC.
+    claim.said_at = Some(Moment(1_709_220_600_000));
+    claim.utc_offset_min = Some(540);
+    claim.held_utc_offset_min = Some(0);
+    let text = account::dated(&m.fresh[0]);
+    assert!(
+        text.starts_with("since 2024-02-28, said 2024-03-01 00:30"),
+        "{text}"
+    );
 }
 
 fn relations(objects: &[&str], kind: Kind) -> Material {

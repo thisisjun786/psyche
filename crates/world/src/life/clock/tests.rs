@@ -962,6 +962,50 @@ fn a_date_that_gave_way_to_another_stays_out_of_the_day() {
 }
 
 #[test]
+fn a_step_that_comes_back_after_its_hour_moves_nobody() {
+    let mut s = setting();
+    s.cast.retain(|p| p.id == "reed");
+    s.ties.clear();
+    s.seeds.clear();
+    // Called off in a line that was taken back later, the first is not in what was written.
+    s.promises = [15, 21]
+        .map(|hour| Promise {
+            agents: vec!["reed".into()],
+            aim: "Read the gauge.".into(),
+            next: date(at(0, hour, 0)),
+            since: MIDNIGHT,
+        })
+        .into();
+    let wake = Body::Wake(Wake {
+        agent: "reed".into(),
+        day: 0,
+        at: at(0, 7, 30),
+        until: at(0, 23, 30),
+        tries: vec![],
+        plans: vec![],
+        read: vec![],
+        comments: vec![],
+        gave_up: false,
+    });
+    let tick = Body::Tick(Tick {
+        at: at(0, 19, 0),
+        verdicts: vec![],
+        sights: vec![],
+        encounters: vec![],
+    });
+    let life = fold(
+        &s,
+        &[
+            ("life/reed/0/wake".into(), at(0, 7, 30), wake),
+            ("tick/1".into(), at(0, 19, 0), tick),
+        ],
+    );
+    let ahead = Due::Tick { at: at(0, 21, 0) };
+    assert_eq!(next(&s, &life, None, &[], at(0, 19, 5)), None);
+    assert_eq!(next(&s, &life, None, &[], at(0, 21, 0)), Some(ahead));
+}
+
+#[test]
 fn a_late_promise_ends_at_bedtime() {
     let mut life = Life::start(&setting());
     let day = DayState {

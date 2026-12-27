@@ -630,5 +630,15 @@ async fn a_withdrawal_is_checked_before_every_send_and_before_release() {
         if sends < 4 {
             assert_eq!(result, Err(JudgmentError::StaleRevision));
         }
+
+        // The caller's own originals get the same checks.
+        let (runner, host) = self::runner("vision");
+        let standing =
+            || -> BoxFuture<'_, bool> { Box::pin(async { host.sends.load(SeqCst) < sends }) };
+        let result = runner
+            .judge_while(batch(5), &standing, &Cancel::default())
+            .await;
+        assert_eq!(host.sends.load(SeqCst), sends.min(3));
+        assert_eq!(result.is_ok(), sends == 4);
     }
 }

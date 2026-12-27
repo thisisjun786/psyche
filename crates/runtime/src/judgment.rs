@@ -65,10 +65,22 @@ impl JudgmentRunner {
         self
     }
 
-    async fn verify(&self, scope: &JudgmentScope, cancel: &Cancel) -> Result<(), JudgmentError> {
+    async fn verify(
+        &self,
+        scope: &JudgmentScope,
+        caller: Option<&SourceCheck<'_>>,
+        cancel: &Cancel,
+    ) -> Result<(), JudgmentError> {
         self.check(scope, cancel)?;
+        let standing = async {
+            self.host.is_standing(scope).await
+                && match caller {
+                    Some(standing) => standing().await,
+                    None => true,
+                }
+        };
         let standing = tokio::select! {
-            standing = self.host.is_standing(scope) => standing,
+            standing = standing => standing,
             _ = cancel.cancelled() => return Err(JudgmentError::Cancelled),
             // The caller rechecks the clock and reports the timeout.
             _ = self.clock.until(scope.deadline) => true,
@@ -126,13 +138,16 @@ impl JudgmentRunner {
             self.mask(&mut sendable)?;
         }
         for (request, positions) in groups {
-            for (index, outcome) in positions.into_iter().zip(self.run(request, cancel).await?) {
+            for (index, outcome) in positions
+                .into_iter()
+                .zip(self.run(request, None, cancel).await?)
+            {
                 results[index] = outcome;
             }
         }
         // A later group may have consumed an earlier one's remaining time.
         for scope in scopes.keys() {
-            self.verify(scope, cancel).await?;
+            self.verify(scope, None, cancel).await?;
         }
         let now = self.clock.now();
         for (outcome, deadline) in results.iter_mut().zip(deadlines) {
@@ -152,6 +167,7 @@ impl JudgmentRunner {
     async fn run(
         &self,
         request: JudgmentBatchRequest,
+        standing: Option<&SourceCheck<'_>>,
         cancel: &Cancel,
     ) -> Result<Vec<JudgmentOutcome>, JudgmentError> {
         request.validate()?;
@@ -183,7 +199,7 @@ impl JudgmentRunner {
         for (offset, (chunk, indices)) in
             questions.chunks(cap).zip(positions.chunks(cap)).enumerate()
         {
-            self.verify(&scope, cancel).await?;
+            self.verify(&scope, standing, cancel).await?;
             let now = self.clock.now();
             if now >= scope.deadline {
                 return Ok(timed_out());
@@ -229,7 +245,7 @@ impl JudgmentRunner {
                 break;
             }
         }
-        self.verify(&scope, cancel).await?;
+        self.verify(&scope, standing, cancel).await?;
         if self.clock.now() >= scope.deadline {
             return Ok(timed_out());
         }
@@ -287,7 +303,16 @@ impl JudgmentOutlet for JudgmentRunner {
         request: JudgmentBatchRequest,
         cancel: &'a Cancel,
     ) -> BoxFuture<'a, Result<Vec<JudgmentOutcome>, JudgmentError>> {
-        Box::pin(self.run(request, cancel))
+        Box::pin(self.run(request, None, cancel))
+    }
+
+    fn judge_while<'a>(
+        &'a self,
+        request: JudgmentBatchRequest,
+        standing: &'a SourceCheck<'a>,
+        cancel: &'a Cancel,
+    ) -> BoxFuture<'a, Result<Vec<JudgmentOutcome>, JudgmentError>> {
+        Box::pin(self.run(request, Some(standing), cancel))
     }
 }
 

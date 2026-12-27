@@ -171,6 +171,8 @@ and recovery after an interrupted operation.
 The dedicated judgment runner masks prompts before sending any part of a
 batch. A protected value in a choice, image reference or scope blocks the
 whole batch. Use `JudgmentRunner::with_hidden` for product-specific literals.
+Pass originals that can be withdrawn through `judge_while`. The runner rechecks
+them before every split send and before releasing answers.
 `judge` requires one scope for the whole batch. `judge_independent` groups
 mixed questions by owner, visibility, reference time, revision, model path and
 deadline, then splits each group at the provider's cap.

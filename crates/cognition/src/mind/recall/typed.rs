@@ -11,7 +11,7 @@ use crate::mind::{
     period::settled,
     ports::PortError,
 };
-use psyche_outlets::{BoxFuture, Cancel, commit::Unsure, judgment::*};
+use psyche_outlets::{BoxFuture, Cancel, commit::Unsure, judgment::*, outlets::SourceRef};
 use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
@@ -88,6 +88,20 @@ impl TypedJudge {
             min_confidence: self.min_confidence,
             depends_on: None,
         }
+    }
+
+    /// A small provider cap can split one request into several sends, so the
+    /// originals are rechecked before each of them.
+    async fn ask(
+        &self,
+        q: &Query<'_>,
+        sources: &[SourceRef],
+        questions: Vec<JudgmentQuestion>,
+    ) -> Result<Vec<JudgmentOutcome>, JudgmentError> {
+        let standing =
+            || -> BoxFuture<'_, bool> { Box::pin(async { q.check(sources).await.is_ok() }) };
+        let request = JudgmentBatchRequest { questions };
+        self.outlet.judge_while(request, &standing, &q.cancel).await
     }
 
     /// Only current pairs that the ledger left undecided and no rule settles
@@ -180,8 +194,7 @@ impl TypedJudge {
         q.check(&sources).await?;
         if !questions.is_empty() {
             let count = questions.len();
-            let request = JudgmentBatchRequest { questions };
-            let result = self.outlet.judge(request, &q.cancel).await;
+            let result = self.ask(q, &sources, questions).await;
             q.check(&sources).await?;
             let supported = |outcome: &JudgmentOutcome| {
                 estimate(outcome).is_some_and(|yes| yes > 0.5 && yes >= self.min_confidence)
@@ -198,10 +211,8 @@ impl TypedJudge {
             describe(&a.claim),
             describe(&b.claim)
         );
-        let request = JudgmentBatchRequest {
-            questions: vec![self.question(1, prompt, primitive)],
-        };
-        let result = self.outlet.judge(request, &q.cancel).await;
+        let questions = vec![self.question(1, prompt, primitive)];
+        let result = self.ask(q, &sources, questions).await;
         q.check(&sources).await?;
         let Ok(outcomes) = result else {
             return Ok(None);
@@ -269,6 +280,7 @@ impl Judge for TypedJudge {
         &'a self,
         q: &'a Query<'_>,
         passages: &'a [Passage],
+        sources: &'a [SourceRef],
     ) -> BoxFuture<'a, Result<Vec<RecallScore>, PortError>> {
         Box::pin(async move {
             if !self.matches(q) {
@@ -302,8 +314,7 @@ impl Judge for TypedJudge {
             let outcomes = if count == 0 {
                 vec![]
             } else {
-                self.outlet
-                    .judge(JudgmentBatchRequest { questions }, &q.cancel)
+                self.ask(q, sources, questions)
                     .await
                     .map_err(|_| unavailable())?
             };

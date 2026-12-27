@@ -173,14 +173,16 @@ pub async fn recall(view: &dyn View, query: &Query<'_>) -> Result<Recall, Unsure
         if let Some(judge) = query.judge
             && !ranking.hits.is_empty()
         {
-            query.check(&evidence.sources()).await?;
+            let sources = evidence.sources();
+            query.check(&sources).await?;
             let passages = ranking
                 .hits
                 .iter()
                 .take(judge.candidate_limit())
                 .map(|r| evidence.passage(&r.item))
                 .collect::<Vec<_>>();
-            let scores = until(deadline - budget / 10, judge.score_recall(query, &passages)).await;
+            let scoring = judge.score_recall(query, &passages, &sources);
+            let scores = until(deadline - budget / 10, scoring).await;
             ranking.judge = Some(match scores {
                 None => Status::Late,
                 Some(Err(error)) => Status::Failed(error.0),

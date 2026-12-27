@@ -153,7 +153,7 @@ impl Route {
                 mark.record,
                 cx.now,
                 cx.deadline,
-                // Recall checks its own sources around each request.
+                // Recall passes its own sources with each request.
                 vec![],
             );
             Some(TypedJudge::new(

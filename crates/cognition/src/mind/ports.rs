@@ -467,11 +467,13 @@ pub trait Judge: Send + Sync {
 
     /// Legacy judges receive the question and texts only. Scoped judges can verify
     /// the authenticated query before any recalled text leaves the engine, and
-    /// compare an extraction with the words it cites.
+    /// compare an extraction with the words it cites. Recheck `sources` for
+    /// withdrawal before every request that carries these passages.
     fn score_recall<'a>(
         &'a self,
         query: &'a super::recall::Query<'_>,
         passages: &'a [super::recall::Passage],
+        _sources: &'a [psyche_outlets::outlets::SourceRef],
     ) -> BoxFuture<'a, Result<Vec<super::recall::RecallScore>, PortError>> {
         Box::pin(async move {
             let texts: Vec<_> = passages.iter().map(|p| p.text.clone()).collect();

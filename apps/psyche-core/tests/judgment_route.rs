@@ -384,3 +384,54 @@ fn full_recall_uses_the_route_without_an_observer() {
     assert!(!judged.is_empty() && judged[0].to_string().contains(FACT));
     assert!(written[0].to_string().contains(FACT));
 }
+
+#[test]
+fn a_split_recall_stops_sending_once_its_source_is_withdrawn() {
+    for withdraw in [false, true] {
+        let dir = folder();
+        let root = dir.path();
+        let ask = |judge: &Gateway, session: &str, prompt: &str| {
+            let writer = Gateway::new(vec![answer()]);
+            let mut command = support::binary();
+            settings(&mut command, root, &writer, judge);
+            let output = command
+                .env("PSYCHE_MIND", "on")
+                .env("PSYCHE_JUDGMENT_BATCH_CAP", "1")
+                .args(run("moirai", session, prompt))
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{}", errors(&output));
+            writer.requests()
+        };
+        ask(&healthy(0), "first", FACT);
+        let journal = Sessions::at(root.join("sessions"));
+        let key = SessionKey {
+            owner: Owner::new("psyche", "local", "core").unwrap(),
+            name: "first".into(),
+        };
+        let mut words = journal.entries(&key).unwrap().items.into_iter();
+        let seq = words
+            .find(|item| matches!(item.event, Entry::Words(_)))
+            .map(|item| item.seq)
+            .unwrap();
+        let session = json!({"product":"psyche","person":"local","agent":"core","name":"first"});
+        let source = format!("line/{session}/{seq}/0");
+        let path = root.join("sessions/engines.json");
+        let mut gone = false;
+        let judge = Gateway::routed(1000, move |request| {
+            if withdraw && !gone {
+                FileSeat::open(&path).unwrap().withdraw(&source).unwrap();
+                gone = true;
+            }
+            Some(favorable(request, 0))
+        });
+        let written = ask(&judge, "second", "Which centimetres lengths?");
+        let quoting = judge
+            .requests()
+            .iter()
+            .filter(|r| r.to_string().contains(FACT))
+            .count();
+        assert_eq!(quoting, if withdraw { 1 } else { 4 });
+        assert_eq!(written[0].to_string().contains(FACT), !withdraw);
+    }
+}

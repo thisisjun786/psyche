@@ -188,7 +188,7 @@ fn typed_fallback_preserves_fusion_and_mismatches_never_dispatch() {
                 different
             },
         ] {
-            assert!(run(judge.score_recall(&other, &passage)).is_err());
+            assert!(run(judge.score_recall(&other, &passage, &[])).is_err());
         }
         assert_eq!(script.calls.lock().unwrap().len(), 1);
     }
@@ -577,15 +577,14 @@ fn words_recorded_after_the_cutoff_never_reach_the_judge() {
     assert!(reader.prompts().is_empty());
 }
 
-/// Reports a withdrawal from the given check onward.
-struct WithdrawnAt(std::sync::atomic::AtomicUsize, usize);
-impl Withdrawals for WithdrawnAt {
+/// Reports a withdrawal once the judge has received this many batches.
+struct WithdrawnAfter(Arc<Reader>, usize);
+impl Withdrawals for WithdrawnAfter {
     fn fallen<'a>(
         &'a self,
         refs: &'a [SourceRef],
     ) -> BoxFuture<'a, Result<Vec<SourceRef>, Unsure>> {
-        let seen = self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        let gone = if seen >= self.1 {
+        let gone = if self.0.prompts().len() >= self.1 {
             refs.to_vec()
         } else {
             vec![]
@@ -608,10 +607,10 @@ fn compare(prompt: &str) -> JudgmentOutcome {
 fn a_withdrawal_stops_the_comparison_before_and_after_each_batch() {
     let o = owner("a");
     for calls in 0..=3 {
-        let seat = WithdrawnAt(Default::default(), calls);
+        let reader = Reader::new(compare);
+        let seat = WithdrawnAfter(reader.clone(), calls);
         let mut q = Query::new(&o, "gate", Moment(100));
         q.seat = Some(&seat);
-        let reader = Reader::new(compare);
         let judge = bind(&q, reader.clone());
         let result = run(judge.claim_advice(&q, &paraphrases(10), 1, 2));
         assert_eq!(result.is_err(), calls < 3, "after {calls} batches");
@@ -702,7 +701,7 @@ fn a_cancelled_query_never_reaches_the_judge() {
         text: "red".into(),
         support: Support::Itself,
     }];
-    assert!(run(judge.score_recall(&q, &passage)).is_err());
+    assert!(run(judge.score_recall(&q, &passage, &[])).is_err());
     assert_eq!(
         run(judge.claim_advice(&q, &paraphrases(10), 1, 2)).unwrap(),
         None

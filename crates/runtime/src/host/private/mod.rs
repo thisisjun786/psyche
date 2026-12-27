@@ -215,6 +215,9 @@ impl PrivateHost {
                         Err(ModelError::TooLong) => return PrivateEnd::TooLong,
                         Err(ModelError::Cancelled) => return PrivateEnd::Cancelled,
                         Err(ModelError::Refused(reason)) => return PrivateEnd::Refused(reason),
+                        Err(ModelError::BudgetDeferred(reason)) => {
+                            return PrivateEnd::BudgetDeferred(reason);
+                        }
                         Err(ModelError::Fatal(reason)) => return PrivateEnd::ModelFailed(reason),
                     }
                 }
@@ -252,9 +255,10 @@ impl Control<'_> {
     fn stopped(&self) -> Option<PrivateEnd> {
         if self.caller.is_cancelled() {
             Some(PrivateEnd::Cancelled)
-        } else if self.admission.cancel.is_cancelled() {
+        } else if self.admission.cancel.is_cancelled() && !self.admission.cancel.expired() {
             Some(PrivateEnd::Yielded)
         } else if self.started.elapsed() >= self.limit {
+            self.admission.cancel.expire();
             Some(if self.received.load(Ordering::Relaxed) {
                 PrivateEnd::Refused("private time limit during answer".into())
             } else {

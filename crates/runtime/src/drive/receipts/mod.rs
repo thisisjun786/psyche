@@ -158,6 +158,10 @@ impl Drop for SendGuard<'_> {
 }
 
 impl SendGuard<'_> {
+    pub(crate) fn deferred(&self) {
+        self.0.lock().unwrap().pending = false;
+    }
+
     pub(crate) fn rejected(&self) -> Option<bool> {
         self.0.lock().unwrap().rejected
     }

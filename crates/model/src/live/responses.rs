@@ -12,6 +12,7 @@ mod tests;
 pub(crate) struct Responses {
     model: String,
     pub(super) usage: Usage,
+    pub(super) prompt: Option<u64>,
 }
 
 #[derive(Deserialize)]
@@ -72,6 +73,7 @@ impl Responses {
         Self {
             model,
             usage: Usage::default(),
+            prompt: None,
         }
     }
 
@@ -101,6 +103,7 @@ impl Responses {
     ) -> Result<Vec<Piece>, ModelError> {
         let mut observations = Observations::new(Format::Responses);
         observations.observe(&response.usage);
+        self.prompt = response.usage["input_tokens"].as_u64();
         // A completed response can report usage even when its calls are invalid.
         self.usage = observations.usage(response.model, response.account);
         let counts = Piece::Usage(self.usage.clone());

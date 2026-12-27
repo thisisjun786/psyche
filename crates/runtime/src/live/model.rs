@@ -74,7 +74,7 @@ impl Driver {
     pub(super) fn launch_model(
         &mut self,
         format: Format,
-        request: psyche_types::Request,
+        mut request: psyche_types::Request,
         reset: Option<psyche_types::Reset>,
         override_items: Option<&[psyche_types::Item]>,
     ) -> Result<(), Error> {
@@ -94,8 +94,18 @@ impl Driver {
                 _ => None,
             })
             .unwrap_or(1);
+        let model = if self.summary.is_some()
+            && let Some((name, route)) = &self.app.parts.summary_model
+        {
+            request.model.clone_from(name);
+            request.effort = "low".into();
+            request.thinking = None;
+            route.clone()
+        } else {
+            self.app.parts.model.clone()
+        };
         let mut send = Attempt {
-            model: self.app.parts.model.clone(),
+            model,
             request,
             format,
             reset,
@@ -266,6 +276,10 @@ impl Driver {
             }
             ModelError::Fatal(reason) | ModelError::Refused(reason) => {
                 self.failure(self.session.stored_text(&reason));
+                Failure::Fatal
+            }
+            ModelError::BudgetDeferred(reason) => {
+                self.failure(format!("Background model deferred by budget ({reason:?})."));
                 Failure::Fatal
             }
             ModelError::Cancelled => Failure::Fatal,

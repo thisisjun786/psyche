@@ -559,3 +559,56 @@ fn repeated_pieria_additions_resume_but_changed_additions_are_refused() {
     assert!(run("Be brief.").status.success());
     assert_eq!(gateway.requests().len(), 2);
 }
+
+#[test]
+fn changing_the_interactive_model_honors_the_recorded_route_even_at_zero_background_budget() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::process::Stdio;
+    let f = Fixture::new(1);
+    let mut child = f
+        .command()
+        .env("ICARUS_BASE_URL", f.gateway.base_url())
+        .env("ICARUS_API_KEY", "local")
+        .env("PSYCHE_FORMAT", Format::Responses.name())
+        .env("PSYCHE_BACKGROUND_TOKENS", "0")
+        .env("PSYCHE_ENGINES", "none")
+        .args(["rpc", "--model", "first", "--session", "changed"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = child.stdin.take().unwrap();
+    let output = child.stdout.take().unwrap();
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        for line in BufReader::new(output).lines() {
+            if tx.send(line.unwrap()).is_err() {
+                break;
+            }
+        }
+    });
+    let until = |kind: &str| {
+        loop {
+            let line = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+            let event: serde_json::Value = serde_json::from_str(&line).unwrap();
+            assert_ne!(event["type"], "error", "{line}");
+            if event["type"] == kind {
+                break;
+            }
+        }
+    };
+    until("ready");
+    writeln!(
+        input,
+        "{}",
+        json!({"type":"change_model","id":1,"model":"second"})
+    )
+    .unwrap();
+    until("model_changed");
+    writeln!(input, "{}", json!({"type":"prompt","id":2,"text":"Hello"})).unwrap();
+    until("done");
+    writeln!(input, "{}", json!({"type":"close","id":3})).unwrap();
+    drop(input);
+    assert!(child.wait().unwrap().success());
+    assert_eq!(f.gateway.requests()[0]["model"], "second");
+}

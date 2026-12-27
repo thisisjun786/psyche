@@ -92,6 +92,7 @@ pub(crate) struct Background {
     pub wake: watch::Sender<()>,
     pub cancel: Stop,
     pub wait: bool,
+    pub window_seconds: Option<std::num::NonZeroU64>,
     jobs: Vec<JoinHandle<()>>,
 }
 
@@ -101,6 +102,7 @@ impl Background {
             wake: watch::channel(()).0,
             cancel: Stop::default(),
             wait,
+            window_seconds: None,
             jobs: Vec::new(),
         }
     }
@@ -141,6 +143,7 @@ impl Background {
         let mut wakes = self.wake.subscribe();
         let cancel = self.cancel.clone();
         let report_wait = self.wait;
+        let window = self.window_seconds;
         self.jobs.push(rt.spawn(async move {
             if seat.start(worker.name()).await.is_err() {
                 eprintln!("psyche: cannot start {} in engine storage", worker.name());
@@ -277,6 +280,20 @@ impl Background {
                         Outcome::ModelRefused(_, until) => {
                             refused_until = Some(until);
                             (MODEL_REFUSED, true)
+                        }
+                        Outcome::BudgetDeferred(psyche_types::BudgetStop::Busy) => ("background model busy", false),
+                        Outcome::BudgetDeferred(reason) => {
+                            eprintln!("psyche: {} deferred by background budget ({reason:?}). Leaving work pending.", worker.name());
+                            let Some(seconds) = window.filter(|_| reason != psyche_types::BudgetStop::Unconfirmed) else {
+                                return;
+                            };
+                            let width = seconds.get().saturating_mul(1000);
+                            let delay = width - clock.now().0 % width;
+                            tokio::select! {
+                                _ = cancel.cancelled() => return,
+                                _ = async { while wakes.changed().await.is_ok() {} } => return,
+                                _ = tokio::time::sleep(Duration::from_millis(delay)) => continue 'wake,
+                            }
                         }
                         Outcome::ModelFailed(_) => ("model unavailable", exhausted),
                         Outcome::Worker(_) => ("worker could not select work", exhausted),

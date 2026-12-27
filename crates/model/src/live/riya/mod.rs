@@ -106,8 +106,8 @@ impl Riya {
 
 pub(super) struct Billing<'a> {
     route: &'a Riya,
-    prompt: Option<u64>,
-    cost: Option<String>,
+    pub(super) prompt: Option<u64>,
+    pub(super) cost: Option<String>,
 }
 
 impl Billing<'_> {

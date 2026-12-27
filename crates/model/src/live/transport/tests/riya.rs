@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 use super::*;
+use crate::budget::{Budget, Deferred, Limits, Task};
 use psyche_types::{Block, Stop, Usage};
 use serde_json::json;
 use tokio::{net::TcpListener, sync::mpsc};
@@ -157,6 +158,69 @@ impl Fixture {
             observed,
         }
     }
+}
+
+fn metered(f: &mut Fixture, tokens: u64, cost: u64) -> Arc<Budget> {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let path = env::temp_dir().join(format!(
+        "riya-budget-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    let budget = Arc::new(
+        Budget::open(
+            &path,
+            Limits {
+                window_seconds: None,
+                tokens,
+                cost_micros: Some(cost),
+                calls: 8,
+                retries: 2,
+            },
+        )
+        .unwrap(),
+    );
+    std::fs::remove_file(path).unwrap();
+    f.gateway = f.gateway.metered(budget.clone(), Task::World, MODEL);
+    budget
+}
+
+#[tokio::test]
+async fn a_failed_send_and_a_completed_retry_share_the_cost_cap_without_a_route_change() {
+    let mut f = Fixture::new().await;
+    let budget = metered(&mut f, 100, 10);
+    let mut expensive = request();
+    expensive.model = "interactive".into();
+    let wrong = f.gateway.wire(&expensive).unwrap();
+    let cancel = Cancel::default();
+    assert!(matches!(
+        f.gateway.send(&wrong, &cancel).await,
+        Err(ModelError::Fatal(_))
+    ));
+    let error =
+        json!({"error":{"code":"server_error","usage":{"completion_tokens":2,"cost":0.0000015}}});
+    assert!(
+        f.exchange(&format!("{HEAD}data: {error}\n\n"))
+            .await
+            .result
+            .is_err()
+    );
+    assert!(f.exchange(&(chat() + DONE)).await.result.is_ok());
+    let totals = budget.totals(Task::World);
+    assert_eq!(
+        (totals.calls, totals.tokens, totals.cost_micros),
+        (2, 18, 10)
+    );
+    assert!(matches!(
+        f.gateway.send(&f.wire, &cancel).await,
+        Err(ModelError::BudgetDeferred(Deferred::Cost))
+    ));
+    assert!(f.bills.try_recv().is_err());
+    assert!(
+        tokio::time::timeout(Duration::from_millis(20), f.peer.accept())
+            .await
+            .is_err()
+    );
 }
 
 fn chat() -> String {
@@ -331,6 +395,7 @@ async fn stream_error_keeps_the_latest_counts_without_releasing_calls() {
 async fn cancellation_and_drop_close_the_stream_and_emit_one_partial_bill() {
     for stop in [true, false] {
         let mut f = Fixture::new().await;
+        let budget = metered(&mut f, 42, 100);
         let cancel = Cancel::default();
         let server = async {
             let (mut conn, _) = broken::receive(&f.peer).await;
@@ -365,6 +430,8 @@ async fn cancellation_and_drop_close_the_stream_and_emit_one_partial_bill() {
         })
         .await
         .unwrap();
+        assert_eq!(budget.totals(Task::World).tokens, 42);
+        assert_eq!(budget.begin(Task::Memory).err(), Some(Deferred::Tokens));
         let bill = f.receipt();
         assert_eq!(bill.prompt_tokens, Some(42));
         assert_eq!(bill.cost_usd.as_deref(), Some("0"));
@@ -474,6 +541,7 @@ async fn a_connection_loss_before_headers_still_identifies_the_attempt() {
 #[tokio::test]
 async fn refusal_withholds_calls_and_preserves_deepseek_counts() {
     let mut f = Fixture::new().await;
+    let budget = metered(&mut f, 100, 10);
     let choice = json!({"index":0,"delta":{"tool_calls":[{"index":0,"id":"r","function":{"name":"read","arguments":"{}"}}]}});
     let first = json!({"choices":[choice],"usage":{"prompt_cache_miss_tokens":15,"prompt_cache_hit_tokens":2}});
     let refusal = json!({"choices":[{"index":0,"delta":{"refusal":"declined"},"finish_reason":"tool_calls"}],"usage":{"completion_tokens":1}});
@@ -486,6 +554,8 @@ async fn refusal_withholds_calls_and_preserves_deepseek_counts() {
         (Some(15), Some(2), Some(1))
     );
     assert!(a.journal.rejected);
+    let totals = budget.totals(Task::World);
+    assert_eq!((totals.calls, totals.tokens), (1, 0));
     assert!(
         !a.observed
             .iter()
@@ -587,4 +657,41 @@ async fn reasoning_is_replayed_only_for_the_same_route_with_tool_results() {
     assert_eq!(request["messages"][1]["reasoning_content"], "opaque-item");
     assert_eq!(request["messages"][1]["tool_calls"][0]["id"], "t");
     assert_eq!(request["messages"][2]["tool_call_id"], "t");
+}
+
+#[tokio::test]
+async fn private_deadlines_exhaust_retries_even_if_the_host_drops_the_stream() {
+    let mut f = Fixture::new().await;
+    let budget = metered(&mut f, 100, 10);
+    for _ in 0..3 {
+        let cancel = Cancel::default();
+        let server = async {
+            let (mut conn, _) = broken::receive(&f.peer).await;
+            let event =
+                json!({"choices":[],"usage":{"prompt_tokens":1,"completion_tokens":0,"cost":0}});
+            conn.write_all(format!("{HEAD}data: {event}\n\n").as_bytes())
+                .await
+                .unwrap();
+            let mut byte = [0];
+            assert!(matches!(conn.read(&mut byte).await, Ok(0) | Err(_)));
+        };
+        let client = async {
+            let mut stream = f.gateway.send(&f.wire, &cancel).await.unwrap();
+            while let Some(Ok(Piece::Usage(usage))) = stream.next().await {
+                if usage.output == Some(0) {
+                    cancel.expire();
+                    cancel.cancel();
+                    return;
+                }
+            }
+            panic!("missing usage before deadline");
+        };
+        tokio::time::timeout(Duration::from_secs(5), async {
+            tokio::join!(server, client)
+        })
+        .await
+        .unwrap();
+    }
+    assert_eq!(budget.totals(Task::World).tokens, 3);
+    assert_eq!(budget.begin(Task::World).err(), Some(Deferred::Retries));
 }

@@ -70,6 +70,19 @@ fn each_run_sees_only_its_own_private_material() {
 }
 
 #[test]
+fn a_day_is_chosen_knowing_what_nobody_else_knows() {
+    let mut s = setting();
+    let shared = "The bridge is closed.".to_owned();
+    for person in &mut s.cast {
+        person.knows.push(shared.clone());
+    }
+    let reed = s.person("reed").unwrap();
+    assert!(reed.knows.contains(&shared));
+    let input: Value = parse(&request(&s, &Life::start(&s), &wake()).input).unwrap();
+    assert_eq!(input["only_you_know"], json!([reed.knows[0]]));
+}
+
+#[test]
 fn only_shown_posts_are_read_and_commentable() {
     let s = setting();
     let mut life = Life::start(&s);

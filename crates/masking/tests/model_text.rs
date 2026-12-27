@@ -42,3 +42,18 @@ fn model_text_uses_the_existing_url_and_control_character_rules() {
         assert!(!file_content(text, false).contains("winter774"));
     }
 }
+
+#[test]
+fn every_account_field_is_masked_in_diagnostics_and_duplicate_keys() {
+    for raw in [
+        r#"Request failed: {"account_number":"98237065432"}"#,
+        r#"Truncated: {"account_number":"98237065432"#,
+        r#"Request failed: {"account_numbers":["98237065432"]}"#,
+        r#"{"account_number":"98237065432","account_number":null}"#,
+        r#"before {"account\u005fnumber":"98237065432","account_number":null} after"#,
+    ] {
+        let masked = file_content(raw, false);
+        assert!(!masked.contains("98237"));
+        assert!(masked.contains(SECRET));
+    }
+}

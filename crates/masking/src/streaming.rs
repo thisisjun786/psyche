@@ -190,6 +190,22 @@ pub fn discardable_prefix(text: &str) -> usize {
 /// Offsets refer to the input before `file_content` replaces complete keys.
 pub fn undecided_start(text: &str) -> usize {
     let mut start = field_start(text).min(super::numbers::pending(text));
+    // Only an unfinished field needs to wait. A complete value can be
+    // masked even when the surrounding object is still being streamed.
+    if text.contains('{') {
+        for key in super::JSON_KEY.find_iter(text) {
+            let rest = &text[key.end()..];
+            if rest.starts_with(['"', '[', '{'])
+                && let Some(Err(error)) = serde_json::Deserializer::from_str(rest)
+                    .into_iter::<serde_json::Value>()
+                    .next()
+                && error.is_eof()
+            {
+                start = start.min(key.end());
+                break;
+            }
+        }
+    }
     if let Some(head) = text.strip_suffix('@') {
         start = start.min(field_start(head));
     }

@@ -244,7 +244,10 @@ impl Icarus {
         let mut driver = driver::Driver::open(app, key, opening, how, first, feed.clone())
             .await
             .map_err(|e| e.masked(&self.parts.hidden))?;
-        let repairs = driver.repairs().into();
+        let workers = driver
+            .worker_counts()
+            .map(|(module, n)| (module, std::sync::atomic::AtomicU32::new(n)))
+            .collect();
         let opened = driver.opened;
         let start = driver
             .publish_open()
@@ -268,7 +271,7 @@ impl Icarus {
             done.send_replace(Some(result));
         });
         Ok(Live {
-            repairs,
+            workers,
             health,
             hidden: self.parts.hidden.clone().into(),
             tx,
@@ -445,7 +448,7 @@ enum Command {
 }
 #[derive(Clone)]
 pub struct Live {
-    repairs: Arc<[Module]>,
+    workers: Arc<[(Module, std::sync::atomic::AtomicU32)]>,
     health: RunHealth,
     hidden: Arc<[String]>,
     tx: mpsc::Sender<Command>,
@@ -455,19 +458,50 @@ pub struct Live {
     closed: watch::Receiver<Option<Result<(), Error>>>,
 }
 impl Live {
-    /// Whether this opening needs a confirmed worker probe before dispatch.
+    pub const WORKER_FAILURE_LIMIT: u32 = 3;
+
     pub fn pending_repair(&self, module: Module) -> bool {
-        self.repairs.contains(&module)
+        self.workers.iter().any(|(part, n)| {
+            *part == module
+                && n.load(std::sync::atomic::Ordering::Acquire) >= Self::WORKER_FAILURE_LIMIT
+        })
     }
 
     pub fn health(&self) -> RunHealth {
         self.health.clone()
     }
-    /// Persist a background worker's failure streak before the next delay.
-    /// Worker reports confer no tool authority or permission to commit facts.
-    pub async fn worker_progress(&self, module: Module, success: bool) -> Result<u32, Error> {
-        self.request(|reply| Command::Worker(module, success, reply))
-            .await
+
+    /// Each active engine has one reporting worker. On exhaustion close the
+    /// release gate immediately, even when the writer is preparing an action.
+    /// The writer then records the terminal count before it parks.
+    pub async fn worker_progress(
+        &self,
+        module: Module,
+        outcome: Result<(), Module>,
+    ) -> Result<u32, Error> {
+        use std::sync::atomic::Ordering;
+        let (_, count) = self
+            .workers
+            .iter()
+            .find(|(part, _)| *part == module)
+            .ok_or(Error::Invalid("inactive background worker"))?;
+        if let Err(cause) = outcome
+            && count.load(Ordering::Acquire) >= Self::WORKER_FAILURE_LIMIT - 1
+        {
+            count.store(Self::WORKER_FAILURE_LIMIT, Ordering::Release);
+            let cause = if self.health.required().contains(&cause) {
+                cause
+            } else {
+                module
+            };
+            self.health.halt(cause, Some(module));
+            return Ok(Self::WORKER_FAILURE_LIMIT);
+        }
+        let n = self
+            .request(|reply| Command::Worker(module, outcome.is_ok(), reply))
+            .await?;
+        count.store(n, Ordering::Release);
+        Ok(n)
     }
 
     pub fn opened_at(&self) -> u64 {

@@ -32,11 +32,17 @@ impl Module {
     }
 }
 
+#[derive(Clone, Copy, Debug)]
+struct Stop {
+    cause: Module,
+    exhausted: Option<Module>,
+}
+
 /// Only the product enables memory and world. A graph index is never required.
 #[derive(Clone, Debug)]
 pub struct RunHealth {
     active: Vec<Module>,
-    stopped: watch::Sender<Option<Module>>,
+    stopped: watch::Sender<Option<Stop>>,
 }
 
 impl RunHealth {
@@ -63,19 +69,30 @@ impl RunHealth {
 
     /// The first cause wins. A new opening after repair gets a fresh signal.
     pub fn stop(&self, part: Module) {
+        self.halt(part, None);
+    }
+
+    pub(crate) fn halt(&self, part: Module, exhausted: Option<Module>) {
         if self.active.contains(&part) {
             self.stopped.send_if_modified(|cause| {
                 if cause.is_some() {
                     return false;
                 }
-                *cause = Some(part);
+                *cause = Some(Stop {
+                    cause: part,
+                    exhausted,
+                });
                 true
             });
         }
     }
 
     pub fn cause(&self) -> Option<Module> {
-        *self.stopped.borrow()
+        self.stopped.borrow().map(|stop| stop.cause)
+    }
+
+    pub(crate) fn exhausted(&self) -> Option<Module> {
+        self.stopped.borrow().and_then(|stop| stop.exhausted)
     }
 
     /// Serialize the last synchronous handoff with a concurrent stop. Never
@@ -92,7 +109,7 @@ impl RunHealth {
         let mut rx = self.stopped.subscribe();
         loop {
             if let Some(cause) = *rx.borrow_and_update() {
-                return cause;
+                return cause.cause;
             }
             rx.changed().await.expect("the run owns the sender");
         }

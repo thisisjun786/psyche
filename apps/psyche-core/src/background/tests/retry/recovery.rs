@@ -51,9 +51,17 @@ impl Journal {
     async fn reopen(&self, failures: u32, message: Option<&str>) -> Live {
         let live = self.open(How::Create, None).await;
         for count in 1..=failures {
-            assert_eq!(live.worker_progress(Module::Cradle, false).await, Ok(count));
+            assert_eq!(
+                live.worker_progress(Module::Cradle, Err(Module::Cradle))
+                    .await,
+                Ok(count)
+            );
         }
-        live.close().await.unwrap();
+        if failures >= Live::WORKER_FAILURE_LIMIT {
+            assert_eq!(live.close().await, Err(Error::Unavailable(Module::Cradle)));
+        } else {
+            live.close().await.unwrap();
+        }
         let live = self.open(How::Resume, message).await;
         assert_eq!(live.pending_repair(Module::Cradle), failures >= 3);
         live
@@ -157,7 +165,11 @@ async fn a_quiet_scan_or_committed_repair_releases_the_first_message_on_resume()
         .unwrap();
         assert_eq!(journal.calls(), slots + 1);
         assert_eq!(journal.done().await as u64, slots);
-        assert_eq!(live.worker_progress(Module::Cradle, false).await, Ok(1));
+        assert_eq!(
+            live.worker_progress(Module::Cradle, Err(Module::Cradle))
+                .await,
+            Ok(1)
+        );
         bg.finish(false).await;
         live.close().await.unwrap();
     }

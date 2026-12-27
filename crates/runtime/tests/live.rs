@@ -1933,13 +1933,20 @@ async fn consecutive_background_failures_survive_reopen_and_clear_only_after_suc
             .open(key(), opening(), how, None)
             .await
             .unwrap();
-        let count = live.worker_progress(Module::Cradle, false).await.unwrap();
+        let count = live
+            .worker_progress(Module::Cradle, Err(Module::Cradle))
+            .await
+            .unwrap();
         if how == How::Create {
             assert_eq!(count, 1);
         } else {
             assert_eq!(count, 2);
-            assert_eq!(live.worker_progress(Module::Cradle, true).await, Ok(0));
-            assert_eq!(live.worker_progress(Module::Cradle, false).await, Ok(1));
+            assert_eq!(live.worker_progress(Module::Cradle, Ok(())).await, Ok(0));
+            assert_eq!(
+                live.worker_progress(Module::Cradle, Err(Module::Cradle))
+                    .await,
+                Ok(1)
+            );
         }
         live.close().await.unwrap();
     }
@@ -1955,9 +1962,13 @@ async fn a_reopened_run_waits_for_a_successful_worker_probe() {
     let app = Icarus::new(parts);
     let live = app.open(key(), opening(), How::Create, None).await.unwrap();
     for i in 1..=3 {
-        assert_eq!(live.worker_progress(Module::Cradle, false).await, Ok(i));
+        assert_eq!(
+            live.worker_progress(Module::Cradle, Err(Module::Cradle))
+                .await,
+            Ok(i)
+        );
     }
-    live.close().await.unwrap();
+    assert_eq!(live.close().await, Err(Error::Unavailable(Module::Cradle)));
     let live = app
         .open(
             key(),
@@ -1975,7 +1986,7 @@ async fn a_reopened_run_waits_for_a_successful_worker_probe() {
             .is_err()
     );
     assert!(model.sent.lock().unwrap().is_empty());
-    assert_eq!(live.worker_progress(Module::Cradle, true).await, Ok(0));
+    assert_eq!(live.worker_progress(Module::Cradle, Ok(())).await, Ok(0));
     through_end(&mut events).await;
     live.close().await.unwrap();
     assert_eq!(model.sent.lock().unwrap().len(), 1);

@@ -397,7 +397,7 @@ mod tests {
         let history = revised_questions_and_late_output();
         let live = Live {
             health: crate::RunHealth::new(false, false),
-            repairs: std::sync::Arc::default(),
+            workers: std::sync::Arc::default(),
             hidden: Default::default(),
             tx: mpsc::channel(1).0,
             feed: Feed::new(),

@@ -29,7 +29,7 @@ mod tests;
 mod world;
 
 // Independent of the seat's try limit: an unavailable model refunds its try.
-const MAX_FAILURES: u32 = 3;
+const MAX_FAILURES: u32 = Live::WORKER_FAILURE_LIMIT;
 
 const MODEL_REFUSED: &str = "model refused the request";
 
@@ -211,7 +211,7 @@ impl Background {
                         | Outcome::Already => {
                             if (first || failures > 0)
                                 && let Some(live) = live
-                                && live.worker_progress(module, true).await.is_err()
+                                && live.worker_progress(module, Ok(())).await.is_err()
                             {
                                 return run.stop(Module::Mnemosyne);
                             }
@@ -240,7 +240,7 @@ impl Background {
                                 // A clean scan includes reading the schedule. A wake alone
                                 // cannot clear an exhausted streak, even during startup.
                                 if let Some(live) = repair.take() {
-                                    if live.worker_progress(module, true).await.is_err() {
+                                    if live.worker_progress(module, Ok(())).await.is_err() {
                                         return run.stop(Module::Mnemosyne);
                                     }
                                     first = false;
@@ -352,7 +352,7 @@ impl Background {
                             ))
                     ) {
                         let attempts = if let Some(live) = live {
-                            match live.worker_progress(module, false).await {
+                            match live.worker_progress(module, Err(cause)).await {
                                 Ok(attempts) => attempts,
                                 Err(_) => return run.stop(Module::Mnemosyne),
                             }

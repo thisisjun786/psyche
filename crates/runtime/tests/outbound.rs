@@ -627,3 +627,34 @@ async fn private_hosts_apply_product_hidden_values_before_encoding() {
         !String::from_utf8_lossy(&model.sends.lock().unwrap()[0].bytes).contains("violet meadow")
     );
 }
+
+#[tokio::test]
+async fn embedded_and_duplicate_fields_are_safe_in_previews_payloads_and_errors() {
+    for raw in [
+        r#"Request failed: {"account_number":"98237065432"}"#,
+        r#"Request failed: {"account_numbers":["98237065432"]}"#,
+        r#"{"account_number":"98237065432","account_number":null}"#,
+        r#"before {"account\u005fnumber":"98237065432","account_number":null} after"#,
+        "{\n  \"accountNumber\": \"98237065432\"\n}",
+    ] {
+        let mut stream = psyche_record::StreamingMasker::new(vec![]);
+        let mut shown = String::new();
+        for ch in raw.chars() {
+            shown.push_str(&stream.push(&ch.to_string()));
+            assert!(!shown.contains("98237"));
+        }
+        shown.push_str(&stream.finish());
+        check_safe(&shown);
+        let model = Arc::new(Capture::default());
+        model
+            .replies
+            .lock()
+            .unwrap()
+            .push_back(vec![Err(ModelError::Refused(raw.into()))]);
+        let mut run = private();
+        run.input = raw.into();
+        let result = execute(&model, run).await;
+        check_safe(&format!("{:?}", result.end));
+        model.check(1);
+    }
+}

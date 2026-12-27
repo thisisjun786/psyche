@@ -319,7 +319,17 @@ async fn a_stop_during_preparation_keeps_the_release_gate_closed() {
         .open(key(), opening("send"), How::Create, None)
         .await
         .unwrap();
-    *counts.during_launch.lock().unwrap() = Some(live.health());
+    for n in 1..=2 {
+        assert_eq!(
+            live.worker_progress(
+                psyche_runtime::Module::Cradle,
+                Err(psyche_runtime::Module::Cradle)
+            )
+            .await,
+            Ok(n)
+        );
+    }
+    *counts.during_launch.lock().unwrap() = Some(live.clone());
     let mut events = live.events();
     live.say("go", Delivery::Immediate).await.unwrap();
     while let Some(event) = timeout(Duration::from_secs(3), events.recv())

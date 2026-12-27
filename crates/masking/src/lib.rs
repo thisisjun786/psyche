@@ -571,6 +571,7 @@ pub fn file_content(text: &str, secret_file: bool) -> String {
         text = url_credentials(&text);
     }
     let text = masked_last(inline_credentials(&text));
+    let text = json_fields(&text);
     // Inspect decoded fields as well as the original spelling. Keep the
     // original bytes, including whitespace, whenever nothing changed.
     if text.trim_start().starts_with(['{', '['])
@@ -582,6 +583,66 @@ pub fn file_content(text: &str, secret_file: bool) -> String {
         }
     }
     numbers::mask(&text)
+}
+
+static JSON_KEY: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"(?:\{|,)\s*("(?:[^"\\]|\\.)*")\s*:\s*"#).unwrap());
+
+// Diagnostics often wrap a JSON object in prose. Inspect fields in
+// source order, before decoding a map could discard a duplicate key. Keep
+// unaffected whitespace and escapes verbatim, including in signed items.
+fn json_fields(text: &str) -> Cow<'_, str> {
+    if !text.contains('{') || !text.contains(':') {
+        return Cow::Borrowed(text);
+    }
+    let mut result = String::new();
+    let mut copied = 0;
+    for caps in JSON_KEY.captures_iter(text) {
+        let start = caps.get(0).unwrap().end();
+        let rest = &text[start..];
+        if start < copied
+            || !rest.starts_with(|c: char| matches!(c, '"' | '[' | '{') || c.is_ascii_digit())
+        {
+            continue;
+        }
+        let Ok(name) = serde_json::from_str::<String>(&caps[1]) else {
+            continue;
+        };
+        let mut fields = serde_json::Deserializer::from_str(rest).into_iter::<Value>();
+        let Some(Ok(value)) = fields.next() else {
+            continue;
+        };
+        let value = match value {
+            Value::String(s) => s,
+            Value::Number(n) => n.to_string(),
+            Value::Array(_) | Value::Object(_) => {
+                let wrapped = Value::Object([(name.clone(), value)].into_iter().collect());
+                let masked = captured_json(&wrapped);
+                if masked != wrapped {
+                    result.push_str(&text[copied..start]);
+                    result.push_str(&masked[&name].to_string());
+                    copied = start + fields.byte_offset();
+                }
+                continue;
+            }
+            _ => continue,
+        };
+        if numbers::named(&name, &value)
+            || Field::of(&name).is_some_and(|field| field.hides(&value))
+            || (rest[..fields.byte_offset()].contains('\\') && captured(&value) != value)
+        {
+            result.push_str(&text[copied..start]);
+            result.push('"');
+            result.push_str(SECRET);
+            result.push('"');
+            copied = start + fields.byte_offset();
+        }
+    }
+    if copied == 0 {
+        return Cow::Borrowed(text);
+    }
+    result.push_str(&text[copied..]);
+    Cow::Owned(result)
 }
 
 /// The rules that every caller runs last: a mask inside a longer secret would hide that one from the other rules and leave

@@ -202,18 +202,18 @@ impl Driver {
         Ok((prefix, prior))
     }
 
-    pub(super) fn repairs(&self) -> Vec<Module> {
+    pub(super) fn worker_counts(&self) -> impl Iterator<Item = (Module, u32)> + '_ {
         WORKERS
             .into_iter()
-            .filter_map(|(part, _)| {
-                (self.app.health.required().contains(&part)
-                    && self.streak(part).is_ok_and(|(_, n)| n >= 3))
-                .then_some(part)
-            })
-            .collect()
+            .filter(|(part, _)| self.app.health.required().contains(part))
+            .map(|(part, _)| (part, self.streak(part).expect("known worker").1))
     }
 
-    async fn worker_progress(&mut self, part: Module, success: bool) -> Result<u32, Error> {
+    pub(super) async fn worker_progress(
+        &mut self,
+        part: Module,
+        success: bool,
+    ) -> Result<u32, Error> {
         let (prefix, prior) = self.streak(part)?;
         let count = if success { 0 } else { prior.saturating_add(1) };
         if prior != count {

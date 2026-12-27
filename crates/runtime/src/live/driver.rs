@@ -425,8 +425,15 @@ impl Driver {
             if let Some(task) = self.flight.take() {
                 task.abort();
             }
-        } else if self.cut().await? && self.active {
-            self.session.note("parked").await?;
+        } else {
+            if !self.app.child
+                && let Some(worker) = self.app.health.exhausted()
+            {
+                self.worker_progress(worker, false).await?;
+            }
+            if self.cut().await? && self.active {
+                self.session.note("parked").await?;
+            }
         }
         result
     }
@@ -434,7 +441,10 @@ impl Driver {
     async fn drive(&mut self, mut rx: mpsc::Receiver<Command>) -> Result<(), Error> {
         // On recovery, only a successful probe clears an exhausted streak.
         // Accept incoming words and stop requests, but hold all queued effects.
-        while !self.repairs().is_empty() {
+        while self
+            .worker_counts()
+            .any(|(_, count)| count >= Live::WORKER_FAILURE_LIMIT)
+        {
             tokio::select! {
                 biased;
                 module = self.app.health.stopped() => return Err(Error::Unavailable(module)),

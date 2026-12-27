@@ -46,7 +46,7 @@ pub(super) fn when(setting: &Setting, now: Ms, step: &Value) -> Option<Ms> {
 
 /// Whether a text speaks of a day or an hour from where the writer stands.
 fn points_in_time(text: &str) -> bool {
-    const KOREAN: [&str; 16] = [
+    const KOREAN: [&str; 15] = [
         "오늘",
         "어제",
         "어저께",
@@ -62,7 +62,6 @@ fn points_in_time(text: &str) -> bool {
         "어젯밤",
         "엊저녁",
         "지난밤",
-        "조금 전",
     ];
     const ENGLISH: [&str; 5] = ["today", "tonight", "yesterday", "tomorrow", "now"];
     // Words that only begin like one of them.

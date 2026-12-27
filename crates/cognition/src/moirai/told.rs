@@ -370,6 +370,7 @@ mod tests {
 
     fn person(id: &str, text: &str) -> Line {
         Line {
+            utc_offset_min: None,
             of: None,
             source: SourceRef {
                 id: id.into(),

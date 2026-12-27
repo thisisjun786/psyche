@@ -16,6 +16,7 @@ struct Talk;
 fn conversation(k: u64) -> Stretch {
     let source = |id| SourceRef { id, revision: 1 };
     let line = |i: u64, by, text: &str| Line {
+        utc_offset_min: None,
         source: source(format!("line-{k}-{i}")),
         of: None,
         at: At(MIDNIGHT + k * HOUR + i),

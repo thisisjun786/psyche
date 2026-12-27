@@ -91,6 +91,7 @@ pub(super) fn citations(revision: u64) -> [SourceRef; 2] {
 
 fn person(source: SourceRef, text: String) -> Line {
     Line {
+        utc_offset_min: None,
         source,
         of: None,
         at: SPOKEN,
@@ -410,6 +411,7 @@ fn parse(text: &str) -> Value {
 
 fn context() -> Cx {
     Cx {
+        utc_offset_min: None,
         now: At(1),
         deadline: At(100),
         cancel: Cancel::default(),

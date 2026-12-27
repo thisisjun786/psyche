@@ -8,6 +8,7 @@ use std::collections::{BTreeSet, HashMap};
 
 pub(crate) fn resolve(
     items: &[Item],
+    offsets: &[Option<i32>],
     origins: &[(u64, SessionKey)],
     withdrawn: &BTreeSet<u64>,
     key: &SessionKey,
@@ -43,7 +44,15 @@ pub(crate) fn resolve(
                     .as_str()
                     .filter(|s| !s.trim().is_empty())
                     .ok_or("missing quote")?;
-                let line = supporting_line(&items[..index], origins, withdrawn, key, run, quote)?;
+                let line = supporting_line(
+                    &items[..index],
+                    offsets,
+                    origins,
+                    withdrawn,
+                    key,
+                    run,
+                    quote,
+                )?;
                 let call = Call {
                     act: *act,
                     tool: tool.clone(),
@@ -59,6 +68,7 @@ pub(crate) fn resolve(
 
 fn supporting_line(
     before: &[Item],
+    offsets: &[Option<i32>],
     origins: &[(u64, SessionKey)],
     withdrawn: &BTreeSet<u64>,
     key: &SessionKey,
@@ -90,6 +100,7 @@ fn supporting_line(
     }
     let (item, text) = newest.ok_or("no placed person message contains the quote")?;
     Ok(Line {
+        utc_offset_min: offsets.get(item.seq as usize - 1).copied().flatten(),
         source: source(key, item, origins),
         of: None,
         at: item.at,
@@ -211,7 +222,15 @@ mod tests {
         ];
         items.extend(proposal(6, 1));
         let select = |items: &[Item], act: &Act| {
-            resolve(items, &[], &BTreeSet::new(), &key("here"), RunId(1), act)
+            resolve(
+                items,
+                &[],
+                &[],
+                &BTreeSet::new(),
+                &key("here"),
+                RunId(1),
+                act,
+            )
         };
         let (call, line) = select(&items, &ACT).unwrap();
         assert_eq!(call.act, ACT);
@@ -222,6 +241,7 @@ mod tests {
         assert!(
             resolve(
                 &items,
+                &[],
                 &[],
                 &BTreeSet::from([3]),
                 &key("here"),
@@ -251,6 +271,7 @@ mod tests {
         let select = |run, withdrawn: &[u64]| {
             resolve(
                 &items,
+                &[],
                 &origins,
                 &withdrawn.iter().copied().collect(),
                 &key("fork"),

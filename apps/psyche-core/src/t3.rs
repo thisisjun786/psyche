@@ -13,7 +13,7 @@ use crate::session::Input;
 use psyche_permission::{Gate, Rules};
 use psyche_types::{Call, SessionKey};
 use serde_json::Value;
-use session::Session;
+use session::{Registration, Session};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::io::{self, BufRead, Read, Write};
@@ -263,12 +263,22 @@ impl Server<'_> {
         if self.sessions.len() >= 16 || self.sessions.contains_key(&name) {
             return invalid(&mut self.wire);
         }
-        let Some(mut session) = Session::open(&self.scope, self.dir, &name, load, self.tx.clone())
-        else {
+        let Some((session, events)) = Session::open(&self.scope, self.dir, &name, load) else {
             return self.wire.error(id, -32000, "Session unavailable");
         };
-        session.announce(&mut self.wire, id, &name, load)?;
-        self.sessions.insert(name, session);
+        let Some(session) = session.announce(&mut self.wire, id, &name, load)? else {
+            return Ok(());
+        };
+        // A failed load must never forward events into a later retry with the same ID.
+        let tx = self.tx.clone();
+        self.sessions.insert(name.clone(), session);
+        std::thread::spawn(move || {
+            for input in events {
+                if tx.send(Packet::Live(name.clone(), input)).is_err() {
+                    break;
+                }
+            }
+        });
         Ok(())
     }
 
@@ -279,8 +289,12 @@ impl Server<'_> {
                 Packet::Client(msg) => self.dispatch(msg)?,
                 Packet::Live(_, Input::Signal(exit)) => return Ok(exit),
                 Packet::Live(name, Input::Live(event)) => {
-                    if let Some(session) = self.sessions.get_mut(&name) {
-                        session.event(&mut self.wire, &name, *event)?;
+                    if let std::collections::hash_map::Entry::Occupied(mut slot) =
+                        self.sessions.entry(name.clone())
+                        && slot.get_mut().event(&mut self.wire, &name, *event)?
+                            == Registration::Close
+                    {
+                        slot.remove().close()?;
                     }
                 }
                 Packet::Live(..) => return Err(io::ErrorKind::BrokenPipe.into()),

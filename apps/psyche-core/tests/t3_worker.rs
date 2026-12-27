@@ -298,3 +298,44 @@ async fn coding_returns_a_verified_patch_without_applying_it_to_the_project() {
     ));
     assert!(!fixture.0.path().join("project/change.diff").exists());
 }
+
+#[tokio::test]
+async fn oversized_frames_are_rejected_before_reserving_the_session_key() {
+    let fixture = Fixture::new();
+    let worker = fixture.worker();
+    let prefix = "boundary:";
+    let frame = serde_json::json!({
+        "jsonrpc":"2.0", "id":"0".repeat(32), "method":"session/prompt",
+        "params":{"task":prefix,"outputs":["review.md"]}
+    });
+    let exact = format!("{prefix}{}", "x".repeat(4095 - frame.to_string().len()));
+    for task in [
+        format!("{exact}x"),
+        "x".repeat(4096),
+        "a\"".repeat(1500),
+        "a\n".repeat(1500),
+    ] {
+        assert!(matches!(
+            worker.dispatch(key("size"), &task, |_, _| true).await,
+            Err(Error::Invalid(_))
+        ));
+    }
+    // The longer patch filename alone puts this request over the limit.
+    assert!(matches!(
+        fixture
+            .worker()
+            .for_patch()
+            .dispatch(key("size"), &exact, |_, _| true)
+            .await,
+        Err(Error::Invalid(_))
+    ));
+    assert!(fixture.launches().is_empty());
+    let (job, _) = worker
+        .dispatch(key("size"), &exact, |_, _| true)
+        .await
+        .unwrap();
+    assert!(matches!(
+        job.finish().await.unwrap(),
+        Outcome::Verified { .. }
+    ));
+}

@@ -85,8 +85,9 @@ optional updates and one matching receipt on stdout, then exits cleanly.
 {"jsonrpc":"2.0","id":"a1","result":{"artifacts":[{"path":"review.md","text":"Check the empty branch."}]}}
 ```
 
-The encoded request must fit in 4096 bytes and all responses together
-must stay below 256 KiB. Icarus compares file bytes after reaping
+Dispatch rejects requests over 4096 bytes before reserving the session key.
+This includes the JSON-RPC envelope, escaped task, output path and final
+newline. All responses together must stay below 256 KiB. Icarus compares file bytes after reaping
 descendants. This single-turn protocol requires a compatible worker.
 The [subprocess tests](tests/t3_worker.rs) exercise a mock executable.
 Desktop interoperability and full ACP negotiation are outside this API.

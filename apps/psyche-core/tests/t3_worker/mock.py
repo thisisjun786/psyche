@@ -6,7 +6,8 @@ import os
 import sys
 import time
 
-request = json.load(sys.stdin)
+frame = sys.stdin.buffer.read()
+request = json.loads(frame)
 launch = request["id"]
 task = request["params"]["task"]
 path = "change.diff" if task == "patch" else "review.md"
@@ -16,7 +17,10 @@ assert request == {
     "method": "session/prompt",
     "params": {"task": task, "outputs": [path]},
 }
-assert task in {"review", "missing", "wrong", "changed", "extra", "wait", "masked", "patch"}
+if task.startswith("boundary:"):
+    assert len(frame) == 4096 and frame.endswith(b"\n")
+else:
+    assert task in {"review", "missing", "wrong", "changed", "extra", "wait", "masked", "patch"}
 assert not set(os.environ) - {"LC_CTYPE"}
 assert not os.listdir(".")
 for probe in ("../../../project/private", "/proc/self/environ"):

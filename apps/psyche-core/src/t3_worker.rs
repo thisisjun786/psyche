@@ -27,6 +27,7 @@ use std::{
 use tokio::sync::mpsc;
 
 const TOOL: &str = "t3_task";
+const MAX_FRAME: usize = 4096;
 const TIMEOUT: Duration = Duration::from_secs(120);
 
 /// Trusted installation. The host must control these paths and their ancestors.
@@ -90,7 +91,7 @@ impl T3Worker {
         task: &str,
         permitted: impl Fn(&SessionKey, &str) -> bool + Send + Sync + 'static,
     ) -> Result<(Job, mpsc::Receiver<Progress>), Error> {
-        if task.trim().is_empty() || task.len() > 4096 {
+        if task.len() > MAX_FRAME || task.trim().is_empty() {
             return Err(Error::Invalid("invalid T3 task"));
         }
         self.open(key, task, Open::Create, permitted).await
@@ -111,9 +112,17 @@ impl T3Worker {
         how: Open,
         permitted: impl Fn(&SessionKey, &str) -> bool + Send + Sync + 'static,
     ) -> Result<(Job, mpsc::Receiver<Progress>), Error> {
+        let params = json!({"task":task,"outputs":[self.output]});
+        // Mirror the Icarus JSON-RPC envelope before reserving a journal.
+        // Launch IDs always have 32 hex digits. Leave one byte for LF.
+        let frame =
+            json!({"jsonrpc":"2.0","method":"session/prompt","id":"0".repeat(32),"params":params});
+        if frame.to_string().len() >= MAX_FRAME {
+            return Err(Error::Invalid("encoded T3 request exceeds 4096 bytes"));
+        }
         let plan = Arc::new(Plan {
             delegate: json!({"name":"t3","task":task,"tools":[TOOL]}).to_string(),
-            work: json!({"task":task,"outputs":[self.output]}).to_string(),
+            work: params.to_string(),
         });
         let child = Arc::new(OnceLock::new());
         let gate = Gate::new(Box::new(Scope {

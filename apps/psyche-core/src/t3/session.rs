@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
-use super::{Input, Packet, Scope, Wire, nonce};
+use super::{Input, Scope, Wire, nonce};
 use crate::bridge::Bridge;
 use crate::cli::{
     Options,
@@ -20,8 +20,14 @@ struct Turn {
     stopping: bool,
 }
 
-pub(super) struct Session {
-    connection: Bridge,
+#[derive(Debug, PartialEq)]
+pub(super) enum Registration {
+    Keep,
+    Close,
+}
+
+pub(super) struct Session<C = Bridge> {
+    connection: C,
     scope: Scope,
     state: Controller,
     turn: Option<Turn>,
@@ -36,8 +42,7 @@ impl Session {
         dir: &Path,
         name: &str,
         resume: bool,
-        tx: mpsc::SyncSender<Packet>,
-    ) -> Option<Self> {
+    ) -> Option<(Self, impl Iterator<Item = Input> + Send + use<>)> {
         let options = Options {
             session: Some(name.into()),
             engines: Some("none".into()),
@@ -68,41 +73,39 @@ impl Session {
             state.observe(event);
             first = None;
         }
-        let key = name.to_owned();
-        std::thread::spawn(move || {
-            for input in first.into_iter().chain(rx) {
-                if tx.send(Packet::Live(key.clone(), input)).is_err() {
-                    break;
-                }
-            }
-        });
-        Some(Self {
-            connection,
-            scope,
-            state,
-            turn: None,
-            questions: HashMap::new(),
-        })
+        Some((
+            Self {
+                connection,
+                scope,
+                state,
+                turn: None,
+                questions: HashMap::new(),
+            },
+            first.into_iter().chain(rx),
+        ))
     }
+}
 
+impl<C: Connection> Session<C> {
     pub fn announce(
-        &mut self,
+        mut self,
         wire: &mut Wire<'_>,
         id: &Value,
         name: &str,
         resume: bool,
-    ) -> io::Result<()> {
+    ) -> io::Result<Option<Self>> {
         if resume && wire.mode == Acp {
-            for event in self.connection.send(Request::History { id: 1 })? {
-                let Event::History { messages, .. } = event else {
-                    return wire.error(id, -32000, "History unavailable");
-                };
-                for msg in messages {
-                    match msg.role {
-                        Role::User if msg.seq.is_none() => continue, // Never replay an injected note.
-                        Role::User => wire.text(name, &msg.text, true)?,
-                        Role::Assistant => wire.text(name, &msg.text, false)?,
-                    }
+            let events = self.connection.send(Request::History { id: 1 });
+            let Ok([Event::History { messages, .. }]) = events.as_deref() else {
+                self.close()?;
+                wire.error(id, -32000, "History unavailable")?;
+                return Ok(None);
+            };
+            for msg in messages {
+                match msg.role {
+                    Role::User if msg.seq.is_none() => continue, // Never replay an injected note.
+                    Role::User => wire.text(name, &msg.text, true)?,
+                    Role::Assistant => wire.text(name, &msg.text, false)?,
                 }
             }
         }
@@ -114,10 +117,10 @@ impl Session {
                 loading: true,
                 stopping: false,
             });
-            Ok(())
         } else {
-            wire.opened(id, name, resume, None)
+            wire.opened(id, name, resume, None)?;
         }
+        Ok(Some(self))
     }
 
     pub fn pending(&self, id: &Value) -> bool {
@@ -194,12 +197,17 @@ impl Session {
         self.connection.close().and(stopped)
     }
 
-    pub fn event(&mut self, wire: &mut Wire<'_>, name: &str, event: Event) -> io::Result<()> {
+    pub fn event(
+        &mut self,
+        wire: &mut Wire<'_>,
+        name: &str,
+        event: Event,
+    ) -> io::Result<Registration> {
         let Some(turn) = &mut self.turn else {
-            return Ok(());
+            return Ok(Registration::Keep);
         };
         let Some(active) = self.state.active() else {
-            return Ok(());
+            return Ok(Registration::Keep);
         };
         let run = match &event {
             Event::Text { run, .. }
@@ -208,10 +216,10 @@ impl Session {
             | Event::Done { run, .. }
             | Event::Stopped { run, .. }
             | Event::Error { run: Some(run), .. } => run,
-            _ => return Ok(()),
+            _ => return Ok(Registration::Keep),
         };
         if run != active {
-            return Ok(());
+            return Ok(Registration::Keep);
         }
         self.state.observe(&event);
         match &event {
@@ -256,32 +264,150 @@ impl Session {
                 self.questions.clear();
                 let turn = self.turn.take().unwrap();
                 let id = &turn.id;
+                let on_failure = if turn.loading {
+                    Registration::Close
+                } else {
+                    Registration::Keep
+                };
+                // Only notifications/cancelled discards an outstanding MCP request.
+                if wire.mode == Mcp && turn.stopping {
+                    return Ok(on_failure);
+                }
                 if matches!(event, Event::Error { .. }) {
-                    return wire.error(id, -32000, "Turn failed or termination unconfirmed");
-                }
-                if turn.stopping || matches!(event, Event::Stopped { .. }) {
-                    // MCP cancellation is a notification. The caller has discarded this request.
-                    if wire.mode == Mcp {
-                        return Ok(());
-                    }
+                    wire.error(id, -32000, "Turn failed or termination unconfirmed")?;
+                } else if turn.stopping || matches!(event, Event::Stopped { .. }) {
                     if turn.loading {
-                        return wire.error(id, -32000, "Recovery cancelled");
+                        wire.error(id, -32000, "Recovery stopped")?;
+                    } else if wire.mode == Mcp {
+                        wire.error(id, -32000, "Turn stopped")?;
+                    } else {
+                        wire.reply(id, json!({"stopReason":"cancelled"}))?;
                     }
-                    return wire.reply(id, json!({"stopReason":"cancelled"}));
-                }
-                if let Event::Done { answer, .. } = event {
+                } else if let Event::Done { answer, .. } = event {
                     if turn.loading {
-                        return wire.opened(id, name, true, Some(&answer));
+                        wire.opened(id, name, true, Some(&answer))?;
+                        return Ok(Registration::Keep);
                     }
                     let result = match wire.mode {
                         Acp => json!({"stopReason":"end_turn"}),
                         Mcp => json!({"content":[{"type":"text","text":answer}]}),
                     };
                     wire.reply(id, result)?;
+                    return Ok(Registration::Keep);
                 }
+                return Ok(on_failure);
             }
             _ => {}
         }
-        Ok(())
+        Ok(Registration::Keep)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+
+    struct Reader<'a>(&'a Cell<bool>);
+
+    impl Connection for Reader<'_> {
+        fn opened_at(&self) -> u64 {
+            0
+        }
+
+        fn send(&mut self, request: Request) -> io::Result<Vec<Event>> {
+            assert!(matches!(request, Request::History { .. }));
+            Ok(vec![Event::Error {
+                id: Some(1),
+                run: None,
+                code: "invalid".into(),
+                cause: "unavailable".into(),
+            }])
+        }
+
+        fn add_note(&mut self, _: String, _: &crate::guides::Snapshot) -> io::Result<()> {
+            unreachable!()
+        }
+
+        fn close(self) -> io::Result<()> {
+            self.0.set(true);
+            Ok(())
+        }
+    }
+
+    fn session(closed: &Cell<bool>) -> Session<Reader<'_>> {
+        Session {
+            connection: Reader(closed),
+            scope: Scope::new(Path::new(".")).unwrap(),
+            state: Controller::default(),
+            turn: None,
+            questions: HashMap::new(),
+        }
+    }
+
+    #[test]
+    fn a_failed_history_request_closes_the_writer_before_a_retry() {
+        let closed = Cell::new(false);
+        let mut bytes = Vec::new();
+        let mut wire = Wire {
+            mode: Acp,
+            out: &mut bytes,
+            elicit: false,
+        };
+        let loaded = session(&closed)
+            .announce(&mut wire, &json!(5), "s", true)
+            .unwrap();
+        assert!(loaded.is_none());
+        assert!(closed.get());
+        let reply: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(reply["id"], 5);
+        assert!(reply.get("error").is_some());
+    }
+
+    #[test]
+    fn mcp_reports_an_internal_stop_during_a_prompt_or_recovery() {
+        for loading in [false, true] {
+            let closed = Cell::new(false);
+            let mut s = session(&closed);
+            s.state.observe(&Event::Status {
+                id: 0,
+                run: Some("1".into()),
+            });
+            s.turn = Some(Turn {
+                id: json!(7),
+                loading,
+                stopping: false,
+                index: 0,
+                progress: Value::Null,
+            });
+            let mut bytes = Vec::new();
+            let mut wire = Wire {
+                mode: Mcp,
+                out: &mut bytes,
+                elicit: false,
+            };
+            let registration = s
+                .event(
+                    &mut wire,
+                    "s",
+                    Event::Stopped {
+                        seq: 3,
+                        run: "1".into(),
+                    },
+                )
+                .unwrap();
+            let reply: Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(reply["id"], 7);
+            assert!(reply.get("error").is_some());
+            assert!(!s.pending(&json!(7)));
+            assert_eq!(
+                registration,
+                if loading {
+                    Registration::Close
+                } else {
+                    Registration::Keep
+                }
+            );
+        }
     }
 }

@@ -246,7 +246,8 @@ end_turn. To interrupt, send the notification below during the turn.
 Wait for cancelled on the prompt. An error or a broken pipe leaves
 termination unconfirmed. On restart, use the load request in place of
 new. It replays visible user and assistant text and settles any unfinished
-turn before returning. External MCP server injection is unavailable.
+turn before returning. If history is unavailable, the load fails and
+releases the session for retry. External MCP server injection is unavailable.
 
 ```jsonl
 {"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":"S"}}
@@ -273,6 +274,8 @@ To interrupt request 4, send
 `{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":4}}`.
 Discard its result. Core suppresses the cancelled response and keeps
 the session busy until the turn ends. Other sessions remain available.
+If Core stops a prompt or recovery without client cancellation, the caller
+receives an error. A failed recovery releases the session for retry.
 
 ### Decisions
 

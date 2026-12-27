@@ -78,8 +78,22 @@ fn same_arguments(tool: &str, prior: &str, current: Option<&serde_json::Value>) 
     let (Ok(old), Some(new)) = (serde_json::from_str::<serde_json::Value>(prior), current) else {
         return false;
     };
+    if tool == super::delegation::NAME
+        && let Some(task) = old.get("task").and_then(|value| value.as_str())
+    {
+        // Erasure can replace just part of a delegated message.
+        return task.contains(psyche_record::WITHDRAWN) || new.get("task") == old.get("task");
+    }
     old == *new
-        || (tool == super::delegation::NAME
-            && old.get("task").is_some()
-            && old.get("task") == new.get("task"))
+}
+
+#[test]
+fn a_partially_withdrawn_task_cannot_rule_out_a_repeat() {
+    let prior = serde_json::json!({
+        "name": "old",
+        "task": format!("send {}", psyche_record::WITHDRAWN),
+    });
+    let now = serde_json::json!({"name": "new", "task": "send report"});
+    assert!(same_arguments("delegate", &prior.to_string(), Some(&now)));
+    assert!(!same_arguments("write", &prior.to_string(), Some(&now)));
 }

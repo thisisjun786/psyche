@@ -136,7 +136,7 @@ def check_source(root: Path, path: str, in_row: bool) -> list[str]:
 def check_mit_workspace(root: Path, tracked: list[str], run_tests: bool) -> list[str]:
     """Check the engines and slot with neither core directory on disk."""
     with tempfile.TemporaryDirectory(prefix="psyche-mit-") as directory:
-        workspace = Path(directory)
+        workspace = Path(directory).resolve()
         for path in tracked:
             if not path.startswith(("crates/", "contracts/")) and path not in {
                 "Cargo.lock", ".cargo/config.toml", "rust-toolchain.toml", "LICENSE",

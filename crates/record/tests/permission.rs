@@ -481,3 +481,53 @@ async fn notes_mask_recognized_and_configured_values_before_recording() {
     let mask = psyche_masking::SECRET;
     assert_eq!(note["note"], format!("visible {mask}\nPASSWORD=\"{mask}\""));
 }
+
+#[tokio::test]
+async fn enter_run_checks_key_gate_and_failed_state_without_reopening() {
+    let gate = Gate::new(Box::new(Anything));
+    let other_gate = Gate::new(Box::new(Anything));
+    let k = key("p", "s");
+    let other_owner = SessionKey {
+        owner: Owner::new("app", "other", "agent").unwrap(),
+        name: "s".into(),
+    };
+    let other_name = key("p", "other");
+    let mut s = Session::open(k.clone(), RUN, &gate, Memory::default())
+        .await
+        .unwrap();
+
+    assert_eq!(
+        s.enter_run(&other_owner, NEXT, &gate),
+        Err(StoreError::Taken)
+    );
+    assert_eq!(
+        s.enter_run(&other_name, NEXT, &gate),
+        Err(StoreError::Taken)
+    );
+    assert_eq!(s.enter_run(&k, NEXT, &other_gate), Err(StoreError::Taken));
+    assert_eq!(s.run(), RUN);
+
+    s.enter_run(&k, NEXT, &gate).unwrap();
+    assert_eq!(s.run(), NEXT);
+
+    let old_token = take(gate.decide(&k, RUN, call(), None));
+    assert!(matches!(
+        s.begin(vec![old_token]).await,
+        Err(Refused::OtherRun)
+    ));
+    let new_token = take(gate.decide(&k, NEXT, call(), None));
+    s.begin(vec![new_token]).await.unwrap();
+
+    let mut failed = Session::open(k.clone(), RUN, &gate, Memory { fail: true })
+        .await
+        .unwrap();
+    assert!(matches!(
+        failed.note("boom").await,
+        Err(StoreError::Unsure(_))
+    ));
+    assert!(matches!(
+        failed.enter_run(&k, NEXT, &gate),
+        Err(StoreError::Unsure(_))
+    ));
+    assert_eq!(failed.run(), RUN);
+}

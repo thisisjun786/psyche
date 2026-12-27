@@ -1,0 +1,99 @@
+// SPDX-License-Identifier: MIT
+use super::{Hit, Item, Owner, Param, PgView, Scope, Span, Unsure, key, unsure};
+
+pub(super) enum Path {
+    Meaning,
+    Words,
+    Links,
+    Time,
+}
+
+impl Path {
+    fn statements(self) -> (Option<&'static str>, &'static str) {
+        match self {
+            Self::Meaning => (
+                Some(include_str!("live_meaning.sql")),
+                include_str!("meaning.sql"),
+            ),
+            Self::Words => (None, include_str!("words.sql")),
+            Self::Links => (
+                Some(include_str!("live_links.sql")),
+                include_str!("links.sql"),
+            ),
+            Self::Time => (
+                Some(include_str!("live_time.sql")),
+                include_str!("time.sql"),
+            ),
+        }
+    }
+}
+
+pub(super) fn bounds(span: Span) -> Option<(i64, i64)> {
+    let start = span.from.map_or(i64::MIN, |t| t.0);
+    let last = match span.to {
+        Some(end) => end.0.checked_sub(1)?,
+        None => i64::MAX,
+    };
+    (start <= last).then_some((start, last))
+}
+
+impl PgView {
+    pub(super) async fn search(
+        &self,
+        owner: &Owner,
+        scope: Scope,
+        limit: usize,
+        path: Path,
+        extra: &[Param<'_>],
+    ) -> Result<Vec<Hit>, Unsure> {
+        let Some((start, last)) = bounds(scope.within.unwrap_or_default()) else {
+            return Ok(vec![]);
+        };
+        if limit == 0 {
+            return Ok(vec![]);
+        }
+        let k = i64::try_from(limit).unwrap_or(i64::MAX);
+        let owner = key(owner);
+        let cutoff = scope.known_by.map(|t| t.0);
+        let within = scope.within.is_some();
+        let historical = matches!(path, Path::Meaning) && !scope.replaced && !within;
+        let (live, general) = path.statements();
+        let rows = if historical && let Some(at) = cutoff {
+            let mut args: Vec<Param<'_>> = vec![&owner, &k, &at];
+            args.extend_from_slice(extra);
+            self.rows(include_str!("known_meaning.sql"), &args).await?
+        } else if let Some(sql) = live.filter(|_| scope == Scope::default()) {
+            let mut args: Vec<Param<'_>> = vec![&owner, &k];
+            args.extend_from_slice(extra);
+            self.rows(sql, &args).await?
+        } else {
+            let mut args: Vec<Param<'_>> =
+                vec![&owner, &cutoff, &scope.replaced, &within, &start, &last, &k];
+            args.extend_from_slice(extra);
+            // Only a visible superseded claim can have a verdict-clipped interval.
+            let source = if scope.replaced {
+                include_str!("versions.sql")
+            } else {
+                "WITH effective AS NOT MATERIALIZED (
+                    SELECT d.*,ends AS stop FROM psyche_recall.docs d
+                    WHERE owner=$1 AND NOT fallen AND ($2::bigint IS NULL OR known<=$2)
+                      AND ($3::boolean OR replaced_at IS NULL OR replaced_at>$2)
+                 )"
+            };
+            let sql = [source, include_str!("scope.sql"), general].concat();
+            self.rows(&sql, &args).await?
+        };
+        rows.iter()
+            .map(|r| {
+                let item = match r.get::<_, Option<i64>>(0) {
+                    Some(n) => Item::Claim(n.try_into().map_err(unsure)?),
+                    None => Item::Said(serde_json::from_value(r.get(1)).map_err(unsure)?),
+                };
+                Ok(Hit {
+                    item,
+                    score: r.get(2),
+                })
+            })
+            .collect()
+    }
+}

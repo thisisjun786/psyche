@@ -2,7 +2,7 @@
 //! Reads the committed records into a `Life` and keeps it current.
 use super::{body, ledger::*};
 use contracts::{commit::Commit, outlets::SourceRef, run::WorkerError};
-use std::sync::Arc;
+use std::{collections::BTreeSet, sync::Arc};
 
 // A file seat reads its whole file for every page.
 const PAGE: usize = 4096;
@@ -12,6 +12,8 @@ pub(super) struct Book {
     life: Life,
     seen: Seq,
     sources: Vec<SourceRef>,
+    /// Keys of every finished step, also of those whose record was withdrawn.
+    finished: Arc<BTreeSet<String>>,
     /// The last withdrawal taken into account.
     fallen: u64,
 }
@@ -23,8 +25,13 @@ impl Book {
             setting,
             seen: 0,
             sources: Vec::new(),
+            finished: Arc::default(),
             fallen: 0,
         }
+    }
+
+    pub(super) fn finished(&self) -> Arc<BTreeSet<String>> {
+        self.finished.clone()
     }
 
     fn start_over(&mut self) {
@@ -34,8 +41,9 @@ impl Book {
         };
     }
 
+    /// Whether something was withdrawn since the last look, so that reading starts over.
     /// Records can be withdrawn themselves, and `done` still lists their steps.
-    async fn forget(&mut self, seat: &dyn Commit) -> Result<(), WorkerError> {
+    async fn forget(&mut self, seat: &dyn Commit) -> Result<bool, WorkerError> {
         let mut through = self.fallen;
         while let Some((last, _)) = seat
             .fallen_since(through, PAGE)
@@ -45,20 +53,23 @@ impl Book {
         {
             through = *last;
         }
-        if through > self.fallen {
+        let new = through > self.fallen;
+        if new {
             self.fallen = through;
             self.start_over();
         }
-        Ok(())
+        Ok(new)
     }
 
     pub(super) async fn read(&mut self, seat: &dyn Commit) -> Result<(Life, Seq), WorkerError> {
         self.forget(seat).await?;
-        // The second pass starts clean. A source that has still fallen then was
-        // left in a standing record, and reading again would never end.
-        for _ in 0..2 {
+        let mut again = false;
+        loop {
             self.advance(seat).await?;
-            // Check after paging so a withdrawal during the read also counts.
+            // Look after paging too, so a withdrawal during the read also counts.
+            if self.forget(seat).await? {
+                continue;
+            }
             if self.sources.is_empty()
                 || seat
                     .fallen(&self.sources)
@@ -68,11 +79,16 @@ impl Book {
             {
                 return Ok((self.life.clone(), self.seen));
             }
+            // The second pass starts clean. A source that has still fallen then was
+            // left in a standing record, and reading again would never end.
+            if again {
+                return Err(WorkerError(
+                    "a standing record rests on a withdrawn source".into(),
+                ));
+            }
+            again = true;
             self.start_over();
         }
-        Err(WorkerError(
-            "a standing record rests on a withdrawn source".into(),
-        ))
     }
 
     async fn advance(&mut self, seat: &dyn Commit) -> Result<(), WorkerError> {
@@ -86,11 +102,12 @@ impl Book {
             if page.is_empty() {
                 break;
             }
-            for (seq, _) in page {
+            for (seq, key) in page {
                 if seq <= through {
                     return Err(WorkerError("unordered world progress".into()));
                 }
                 through = seq;
+                Arc::make_mut(&mut self.finished).insert(key.0);
             }
         }
 

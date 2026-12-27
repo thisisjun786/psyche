@@ -188,6 +188,18 @@ jobs:
           cargo test --locked -p psyche-core --test timeline posts_use_the_engine_storage_of_the_folder -- --exact --ignored
       - name: Check sparse pages, withdrawal plans and competing writers
         run: cargo test --locked -p psyche-seat-pg --test measure -- --ignored --nocapture --test-threads=1
+      # Each suite drops and rebuilds the recall schema, so each has its own database.
+      - name: Check the recall index, its upgrades and owner isolation
+        run: |
+          for db in recall_view recall_upgrade recall_isolation; do
+            psql -X -v ON_ERROR_STOP=1 -c "CREATE DATABASE $db"
+          done
+          DATABASE_URL="host=127.0.0.1 user=postgres dbname=recall_view" \
+            cargo test --locked -p psyche-recall-pg --test view -- --ignored --test-threads=1
+          RECALL_UPGRADE_URL="host=127.0.0.1 user=postgres dbname=recall_upgrade" \
+            cargo test --locked -p psyche-recall-pg --test upgrade -- --ignored
+          RECALL_ISOLATION_URL="host=127.0.0.1 user=postgres dbname=recall_isolation" \
+            cargo test --locked -p psyche-recall-pg --test isolation -- --ignored
       # Only the server suite requires control of the postmaster and its
       # persistent volume. Run it through the managed live.sh launcher.
 

@@ -3,6 +3,8 @@ members = [
     "crates/storage",
     "crates/seat-pg",
     "crates/cognition",
+    "crates/embed",
+    "crates/recall-pg",
     "crates/masking",
     "crates/mock-gateway",
     "crates/types",

@@ -1,0 +1,140 @@
+// SPDX-License-Identifier: MIT
+//! Local clues for the link and time paths. Neither is a restriction on other paths.
+mod calendar;
+mod time;
+
+use super::super::claim::{Moment, Span};
+use std::collections::HashSet;
+
+pub(super) use calendar::occurrence;
+pub(super) const HAPPENED: &str = "happened";
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Hints {
+    pub names: Vec<String>,
+    pub time: Option<Span>,
+}
+
+fn separator(c: char) -> bool {
+    !(c.is_alphanumeric() || matches!(c, '\'' | '’' | '-' | '\u{0300}'..='\u{036f}'))
+}
+
+fn candidate(word: &str, lower: &str) -> bool {
+    let Some(first) = word.chars().next() else {
+        return false;
+    };
+    if !first.is_alphabetic() || first.is_lowercase() {
+        return false;
+    }
+    !matches!(
+        lower,
+        "i" | "we"
+            | "you"
+            | "he"
+            | "she"
+            | "it"
+            | "they"
+            | "my"
+            | "our"
+            | "your"
+            | "a"
+            | "an"
+            | "the"
+            | "and"
+            | "or"
+            | "in"
+            | "on"
+            | "at"
+            | "to"
+            | "from"
+            | "what"
+            | "what's"
+            | "who"
+            | "who's"
+            | "whom"
+            | "whose"
+            | "where"
+            | "when"
+            | "which"
+            | "why"
+            | "how"
+            | "did"
+            | "do"
+            | "does"
+            | "was"
+            | "were"
+            | "is"
+            | "are"
+            | "has"
+            | "have"
+            | "had"
+            | "can"
+            | "could"
+            | "would"
+            | "should"
+            | "will"
+            | "tell"
+            | "show"
+            | "find"
+            | "please"
+            | "remember"
+            | "remind"
+            | "before"
+            | "after"
+            | "since"
+            | HAPPENED
+            | "during"
+            | "until"
+            | "by"
+            | "last"
+            | "next"
+            | "this"
+            | "today"
+            | "tomorrow"
+            | "yesterday"
+            | "monday"
+            | "tuesday"
+            | "wednesday"
+            | "thursday"
+            | "friday"
+            | "saturday"
+            | "sunday"
+    )
+}
+
+/// Extract distinct name candidates in source order and at most one UTC interval.
+/// Without an explicit year, calendar dates refer to the year of `now`.
+#[must_use]
+pub fn hints(question: &str, now: Moment) -> Hints {
+    let question = question.trim();
+    let words: Vec<_> = question
+        .split(separator)
+        .map(|w| w.trim_matches(['\'', '’', '-']))
+        .filter(|w| !w.is_empty())
+        .collect();
+    let lower: Vec<_> = words.iter().map(|w| w.to_lowercase()).collect();
+    let tokens: Vec<_> = lower.iter().map(String::as_str).collect();
+    let time = time::parse(&tokens, &calendar::Date::at(now));
+    let mut names = Vec::new();
+    let mut seen = HashSet::new();
+    for (i, (&word, &token)) in words.iter().zip(&tokens).enumerate() {
+        let name = word
+            .strip_suffix("'s")
+            .or_else(|| word.strip_suffix("’s"))
+            .unwrap_or(word);
+        if time::month(token).is_some() && (token != "may" || time.is_some() || i == 0) {
+            continue;
+        }
+        if candidate(name, token) && seen.insert(name.to_lowercase()) {
+            names.push(name.to_owned());
+        }
+    }
+    Hints { names, time }
+}
+
+pub(super) fn timestamp(moment: Moment) -> String {
+    calendar::render(moment)
+}
+
+#[cfg(test)]
+mod tests;

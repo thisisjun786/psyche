@@ -294,7 +294,8 @@ fn a_shared_step_waits_until_the_other_is_awake_to_hear_of_it() {
             "2026-03-02 Monday 08:00"
         );
         assert!(input["plans"]["seed#0"]["not_before"].is_null());
-        for (time, moved) in [("07:45", false), ("08:00", true)] {
+        // Kite needs a quarter of an hour to get there.
+        for (time, moved) in [("08:14", false), ("08:15", true)] {
             let Body::Wake(w) = answer(
                 &s,
                 &life,
@@ -306,7 +307,7 @@ fn a_shared_step_waits_until_the_other_is_awake_to_hear_of_it() {
                 panic!()
             };
             assert_eq!(w.plans.len(), usize::from(moved));
-            let first = if moved { at(0, 8, 0) } else { at(0, 20, 0) };
+            let first = if moved { at(0, 8, 15) } else { at(0, 20, 0) };
             assert_eq!(w.tries[0].at, first);
         }
     }

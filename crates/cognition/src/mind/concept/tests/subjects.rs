@@ -1,0 +1,76 @@
+// SPDX-License-Identifier: MIT
+use super::*;
+
+#[test]
+fn a_separate_mention_blocks_an_alias_with_a_wordless_reason() {
+    let mut m = material(vec![fact(1, "Nia is also called Nine.", &["Nia", "Nine"])]);
+    let t = Concept::default();
+    assert_eq!(t.ask(&m, NOW).len(), 1);
+    m.near
+        .push(fact(2, "Nia and Nine arrived.", &["Nia", "Nine"]));
+    assert!(t.ask(&m, NOW).is_empty());
+    assert_eq!(
+        t.settled(&m, NOW).left_out,
+        [(Item::Claim(1), "insufficient_evidence".into())]
+    );
+}
+
+#[test]
+fn only_the_described_name_can_gain_a_private_category() {
+    let t = Concept::new(["instruments"]);
+    let mut oboe = link(1, ["Aro", "played by", "Pia"]);
+    oboe.claim.about.reverse();
+    let mut cello = link(2, ["speaker", "plays", "the cello Brin"]);
+    cello.claim.about[1] = "Brin".into();
+    let harp = fact(3, "I tuned Lio, my harp.", &["speaker", "Lio"]);
+    let m = material(vec![oboe, cello, harp]);
+    let questions = t.ask(&m, NOW);
+    assert_eq!(questions.len(), 1);
+    let input: Value = serde_json::from_str(&questions[0].input).unwrap();
+    assert_eq!(input["cases"].as_array().unwrap().len(), 3);
+    let items: Vec<_> = m
+        .fresh
+        .iter()
+        .enumerate()
+        .map(|(i, row)| {
+            let mut item = decision(i, "kind_of", &row.claim.text);
+            item["category"] = json!("instruments");
+            item
+        })
+        .collect();
+    let output = t
+        .read(&m, &questions[0], &answer(json!(items)), NOW)
+        .unwrap();
+    let links: Vec<_> = output
+        .claims
+        .iter()
+        .map(|claim| {
+            let rel = claim.relation.as_ref().unwrap();
+            (rel.subject.as_str(), claim.derived_from.clone())
+        })
+        .collect();
+    assert_eq!(
+        links,
+        [
+            ("Aro", vec![record(1)]),
+            ("Brin", vec![record(2)]),
+            ("Lio", vec![record(3)])
+        ]
+    );
+}
+
+#[test]
+fn ambiguous_or_unsupported_subjects_leave_only_record_ids_and_codes() {
+    let t = Concept::new(["animals"]);
+    let mut m = material(vec![
+        fact(1, "Names: Kit, Pip.", &["Kit", "Pip"]),
+        link(2, ["animals", "followed", "Dee"]),
+        fact(3, "The speaker waited.", &["speaker", "Nora"]),
+    ]);
+    m.near.push(fact(4, "Names: Gem, Flo.", &["Gem", "Flo"]));
+    assert!(t.ask(&m, NOW).is_empty());
+    let expected: Vec<_> = (1..=3)
+        .map(|n| (Item::Claim(n), "insufficient_evidence".into()))
+        .collect();
+    assert_eq!(t.settled(&m, NOW).left_out, expected);
+}

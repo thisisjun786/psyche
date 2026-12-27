@@ -280,6 +280,30 @@ fn only_known_mentions_become_the_listeners_hearsay() {
 }
 
 #[test]
+fn how_one_spoke_is_kept_only_when_it_quotes_nobody() {
+    let mut s = setting();
+    s.rules.turns = 3;
+    let mut l = start(&s);
+    speak(&s, &mut l, say("The boat left the pier before six."));
+    speak(&s, &mut l, say("Really?"));
+    speak(&s, &mut l, say("네"));
+    let kept = |note: &str| {
+        let mut one = side("Fine.");
+        one["manner"] = json!(note);
+        let b = script(&s, &l, &[json!({"what":"They spoke."}), one, side("Fine.")]).unwrap();
+        let Body::Close(c) = b else { panic!() };
+        c.sides[0].manner.is_some()
+    };
+    assert!(kept("Plain and friendly, by first name."));
+    assert!(!kept("The boat left the pier before six."));
+    assert!(!kept("Said the boat left the pier before six, politely."));
+    assert!(!kept("Really?"));
+    assert!(!kept("I whispered “Really?” to Reed."));
+    assert!(!kept("“네” 하고 짧게 답했다."));
+    assert!(kept("네가 먼저 놓아서 편하게 말했다."));
+}
+
+#[test]
 fn every_schema_object_is_closed_and_requires_all_fields() {
     fn check(node: &Value) {
         match node {

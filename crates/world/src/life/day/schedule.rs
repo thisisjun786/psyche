@@ -21,12 +21,15 @@ fn plain(value: &Value) -> Option<String> {
 }
 
 impl Day<'_> {
-    /// The steps of today that were worded before it and speak of a day as theirs.
+    /// The steps of today that were worded before it and speak of a day as theirs. One past
+    /// midnight has another yesterday than this morning, so it keeps its words.
     pub(super) fn leaning(&self) -> impl Iterator<Item = (&PlanId, &Plan)> {
         let wakes = matches!(self.due, Due::Wake { .. });
         let today = self.at..self.until();
         self.life.plans.iter().filter(move |(_, p)| {
-            let due = p.next.as_ref().is_some_and(|n| today.contains(&n.at));
+            let same = |at: Ms| self.setting.day(at) == self.setting.day(self.at);
+            let due = p.next.as_ref();
+            let due = due.is_some_and(|n| today.contains(&n.at) && same(n.at));
             wakes && due && p.state == PlanState::Open && p.active_for(&self.who.id) && p.leans()
         })
     }

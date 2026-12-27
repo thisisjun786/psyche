@@ -1104,6 +1104,17 @@ fn a_new_date_leaves_room_for_what_was_planned_around_it() {
             }],
             vec![(true, 700, 760), (true, 840, 900)],
         ),
+        // All that a later date runs into wait for it, one after the other.
+        (
+            vec![
+                own("pier", 845, 855),
+                Attempt {
+                    what: "Eat.".into(),
+                    ..own("pier", 855, 920)
+                },
+            ],
+            vec![(true, 840, 900), (false, 900, 910), (false, 910, 975)],
+        ),
         // And time to get away from it.
         (
             vec![own("cafe", 855, 930)],

@@ -886,3 +886,79 @@ async fn the_person_posts_and_everyone_answers_once_until_it_is_taken_back() {
         assert!(!String::from_utf8_lossy(&wire.bytes).contains("The lighthouse is lit again."));
     }
 }
+
+/// Takes back the line that accepted an offer while the two are asked how the talk ended.
+struct TakesBack {
+    players: Players,
+    seat: PathBuf,
+    gone: Mutex<Option<u64>>,
+}
+
+impl Model for TakesBack {
+    fn wire(&self, request: &Request) -> Result<Wire, ModelError> {
+        self.players.wire(request)
+    }
+    fn send<'a>(
+        &'a self,
+        wire: &'a Wire,
+        cancel: &'a Cancel,
+    ) -> BoxFuture<'a, Result<Box<dyn Answering + 'a>, ModelError>> {
+        let input = input(wire);
+        let closing = input["you"].is_string() && input["turn"].is_null();
+        Box::pin(async move {
+            if closing && self.gone.lock().unwrap().is_none() {
+                let seat = FileSeat::open(&self.seat).unwrap();
+                let records = seat.read("world", &owner(), 0, usize::MAX).await.unwrap();
+                let said = records.iter().zip(bodies(&records)).rev();
+                let mut yes = said.filter(|(_, b)| b["words"]["answer"]["yes"] == true);
+                let accepted = yes.next().unwrap().0.seq;
+                seat.withdraw(&format!("record:{accepted}")).unwrap();
+                *self.gone.lock().unwrap() = Some(accepted);
+            }
+            self.players.send(wire, cancel).await
+        })
+    }
+}
+
+#[tokio::test]
+async fn a_line_taken_back_while_the_talk_is_closed_leaves_no_agreement() {
+    let home = tempfile::tempdir().unwrap();
+    let model = Arc::new(TakesBack {
+        players: Players::default(),
+        seat: home.path().join("seat"),
+        gone: Mutex::default(),
+    });
+    let town = Town::open(home.path(), model.clone(), vec![]).await;
+    let mut now = START;
+    let outcome = loop {
+        let outcome = town.wake(now).await;
+        if model.gone.lock().unwrap().is_some() {
+            break outcome;
+        }
+        match outcome {
+            Outcome::Committed(Committed::Written(_)) => {}
+            Outcome::Quiet => {
+                let living = town.worker(town.seat());
+                let At(next) = living.wake_at(&owner(), At(now)).await.unwrap().unwrap();
+                assert!(next > now && next < START + DAY, "nobody talked");
+                now = next;
+            }
+            other => panic!("at {now}: {other:?}"),
+        }
+    };
+    assert!(
+        !matches!(outcome, Outcome::Committed(_)),
+        "an end made from a line taken back was written: {outcome:?}"
+    );
+    assert_eq!(count(&town.records().await, "life_close"), 0);
+
+    town.settle(now).await;
+    let records = town.records().await;
+    let closes: Vec<_> = bodies(&records)
+        .into_iter()
+        .filter(|b| b["kind"] == "close")
+        .collect();
+    assert!(!closes.is_empty(), "the talk never ended");
+    assert_eq!(closes[0]["agreed"], json!([]));
+    sound(&records, &town.life().await);
+}

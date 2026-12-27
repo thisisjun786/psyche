@@ -431,38 +431,9 @@ async fn reopening_an_old_private_call_neither_reissues_it_nor_starts_the_child(
                 .await
                 .unwrap();
         }
-        let model = Arc::new(Survey {
-            requests: Mutex::default(),
-            tool: "delegate",
-            args: TASK.into(),
-        });
-        let mut parts = Parts::new(model.clone(), Gate::new(Box::new(Allow)), move |key| {
-            FileStore::open(root.join(&key.name)).map_err(|e| StoreError::Unsure(e.to_string()))
-        });
-        let root = copy.path().to_owned();
-        parts.child_hands = Some(Arc::new(move |_, _| Ok(Arc::new(Hands(root.clone())))));
         let mut settings = opening(d.path(), Format::Messages);
         settings.tail = "private session".into();
-        let live = Icarus::new(parts)
-            .open(parent(), settings, Open::Resume, None)
-            .await
-            .unwrap();
-        let mut events = live.events_after(0);
-        tokio::time::timeout(Duration::from_secs(5), async {
-            loop {
-                match events.recv().await.unwrap().kind {
-                    EventKind::Question { .. }
-                    | EventKind::QuestionClosed { .. }
-                    | EventKind::ToolStarted { .. } => panic!("private action reissued"),
-                    EventKind::Failure(e) => panic!("{e}"),
-                    EventKind::Ended { .. } => break,
-                    _ => {}
-                }
-            }
-        })
-        .await
-        .unwrap();
-        live.close().await.unwrap();
+        resume_parent_only(copy.path(), settings, None).await;
         if offset < 0 {
             assert!(
                 !journal(copy.path(), parent())
@@ -471,12 +442,88 @@ async fn reopening_an_old_private_call_neither_reissues_it_nor_starts_the_child(
                     .any(|i| matches!(i.event, Entry::Question { .. }))
             );
         }
-        let requests = model.requests.lock().unwrap();
-        assert!(!requests.is_empty());
+    }
+}
+
+// Replay the interrupted job on two copies. An unmarked legacy opening may
+// contain parent text. A marked one still needs a compatible current grant.
+pub(super) async fn check_interrupted_worker(dir: &Path, child: &SessionKey) {
+    use psyche_outlets::Store;
+    for legacy in [false, true] {
+        let copy = tempfile::tempdir().unwrap();
+        for key in [&parent(), child] {
+            let source = FileStore::open(dir.join(&key.name)).unwrap();
+            let mut lines = source.open(key.clone()).await.unwrap().lines;
+            if legacy && key == child {
+                let mut first: serde_json::Value = serde_json::from_str(&lines[0].0).unwrap();
+                assert_eq!(
+                    first.as_object_mut().unwrap().remove("dedicated_worker"),
+                    Some(true.into())
+                );
+                lines[0].0 = first.to_string();
+            }
+            let target = FileStore::open(copy.path().join(&key.name)).unwrap();
+            let mut opened = target.open(key.clone()).await.unwrap();
+            target.append(&mut opened.writer, 0, &lines).await.unwrap();
+        }
+        let worker = Some(psyche_runtime::Worker {
+            fixed: "Updated survey instructions.".into(),
+            kit_tools: Some(if legacy { vec!["read".into()] } else { vec![] }),
+        });
+        resume_parent_only(copy.path(), opening(dir, Format::Messages), worker).await;
         assert!(
-            requests
+            journal(copy.path(), parent())
+                .await
                 .iter()
-                .all(|request| request.affinity == Affinity::Session(parent()))
+                .any(|i| matches!(&i.event, Entry::ChildSettled(end) if end.how == ChildHow::Cut))
         );
     }
+}
+
+async fn resume_parent_only(dir: &Path, settings: Opening, worker: Option<psyche_runtime::Worker>) {
+    let root = dir.to_owned();
+    let model = Arc::new(Survey {
+        requests: Mutex::default(),
+        tool: "delegate",
+        args: TASK.into(),
+    });
+    let mut parts = Parts::new(model.clone(), Gate::new(Box::new(Allow)), move |key| {
+        FileStore::open(root.join(&key.name)).map_err(|e| StoreError::Unsure(e.to_string()))
+    });
+    let root = dir.to_owned();
+    parts.child_hands = Some(Arc::new(move |_, _| Ok(Arc::new(Hands(root.clone())))));
+    // An interrupted public task replays its original ToolStarted event.
+    let private = worker.is_none();
+    parts.worker = worker;
+    let live = Icarus::new(parts)
+        .open(parent(), settings, Open::Resume, None)
+        .await
+        .unwrap();
+    let mut events = live.events_after(0);
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            match events.recv().await.unwrap().kind {
+                EventKind::Question { .. }
+                | EventKind::QuestionClosed { .. }
+                | EventKind::ToolStarted { .. }
+                    if private =>
+                {
+                    panic!("private action reissued")
+                }
+                EventKind::Failure(e) => panic!("{e}"),
+                EventKind::Ended { .. } => break,
+                _ => {}
+            }
+        }
+    })
+    .await
+    .unwrap();
+    live.close().await.unwrap();
+    let requests = model.requests.lock().unwrap();
+    assert!(!requests.is_empty());
+    assert!(
+        requests
+            .iter()
+            .all(|request| request.affinity == Affinity::Session(parent()))
+    );
 }

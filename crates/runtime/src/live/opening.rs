@@ -252,7 +252,10 @@ impl Driver {
         if opened > 0 {
             d.record_withdrawals(None).await?;
         }
-        d.journal.commit_open(opened, caller_bytes).await?;
+        let dedicated_worker = opened == 0 && d.app.child && d.app.parts.worker.is_some();
+        d.journal
+            .commit_open(opened, caller_bytes, dedicated_worker)
+            .await?;
         if opened > 0 {
             d.purge_withdrawals().await?;
         }

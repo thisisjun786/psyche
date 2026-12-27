@@ -8,7 +8,9 @@ history, grants and entries, and `psyche_outlets` for the completion notice.
 A host can provide a `Worker` with its own fixed instructions and a kit's
 tool list. The runtime intersects that list with the parent grant and task
 restrictions. It refuses delegation if a required tool is missing and
-checks the recorded grant and instructions again before resuming a child.
+rechecks the grant before resuming a child. A dedicated worker keeps its
+recorded instructions across product edits. Older sessions that might
+contain private parent instructions still stop before replay.
 
 ## Dispatch and recovery
 

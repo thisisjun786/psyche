@@ -171,11 +171,20 @@ impl Job {
         let now = stream::now_ms();
         let remaining = self.expires.saturating_sub(now).min(grant.limits.ms);
         let initial = *control.borrow_and_update();
-        // Older journals may contain a parent's resolved instructions or
-        // notes. Reconcile the original worker above, then stop before any
-        // request or tool can reuse that history, including a derived summary.
+        // Only dedicated workers can reuse a different recorded prefix.
+        // Older journals may contain the parent's private instructions or notes.
+        let dedicated = driver
+            .session
+            .read()
+            .first()
+            .and_then(|line| serde_json::from_str::<serde_json::Value>(&line.0).ok())
+            .is_some_and(|line| line["dedicated_worker"] == true);
         let inherited = items.iter().any(|item| match &item.event {
-            Entry::Opened(o) => o.fixed != self.opening.fixed || !o.tail.is_empty(),
+            Entry::Opened(o) => {
+                !o.tail.is_empty()
+                    || (o.fixed != self.opening.fixed
+                        && (!dedicated || driver.session.stored_text(&o.fixed) != o.fixed))
+            }
             Entry::Note(..) => true,
             Entry::Shortened(s) => !s.notes.is_empty(),
             _ => false,

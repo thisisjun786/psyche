@@ -169,6 +169,7 @@ impl Model for Script {
             };
             let done = |text: &str| vec![Piece::Text(text.into()), Piece::End(Stop::Done)];
             let text = std::str::from_utf8(&wire.plain).unwrap();
+            assert!(!text.contains("Updated survey instructions."));
             let body: serde_json::Value = serde_json::from_slice(&wire.bytes).unwrap();
             let results: Vec<_> = match self.0 {
                 Format::Messages => body["messages"]
@@ -240,6 +241,16 @@ async fn drive(dir: &Path, format: Format, resume: bool) {
             FileStore::open(root.join(&key.name)).map_err(|e| StoreError::Unsure(e.to_string()))
         },
     );
+    // A text-only product update must not cancel or rewrite an interrupted job.
+    parts.worker = Some(psyche_runtime::Worker {
+        fixed: if resume {
+            "Updated survey instructions."
+        } else {
+            "Original survey instructions."
+        }
+        .into(),
+        kit_tools: Some(vec!["read".into()]),
+    });
     parts.classify = |_| Kind::Read;
     parts.hands = Some(Arc::new(Hands(dir.into())));
     let root = dir.to_owned();
@@ -319,6 +330,7 @@ async fn verify(dir: &Path, finished: bool) -> SessionKey {
     let child = journal(dir, start.child.clone()).await;
     assert!(matches!(&child[0].event, Entry::Opened(o)
         if o.parent == Some(start.first(&parent())) && o.grant == start.grant
+            && o.fixed == "Original survey instructions."
             && o.tools.len() == 1 && o.tools[0].name == "read"));
     let mut outcomes = Vec::new();
     let mut answers = Vec::new();
@@ -373,6 +385,9 @@ async fn exercise(format: Format, name: &str) {
     process.kill().unwrap();
     assert!(!process.wait().unwrap().success());
     let child = verify(dir.path(), false).await;
+    if format == Format::Messages {
+        isolation::check_interrupted_worker(dir.path(), &child).await;
+    }
     drive(dir.path(), format, true).await;
     assert_eq!(verify(dir.path(), true).await, child);
 }

@@ -158,6 +158,33 @@ fn local_midnights_include_fractional_hours_and_open_bounds() {
 }
 
 #[test]
+fn a_state_known_up_to_the_day_it_was_said_has_no_end() {
+    // 2024-03-01 local, still 2024-02-29 in UTC.
+    let text = "I have never been to Oslo.";
+    let mut rows = lines(&[text]);
+    rows[0].at = Moment(1_709_236_800_000);
+    rows[0].utc_offset_min = Some(540);
+    for (kind, from, through, ends) in [
+        ("fact", None, "2024-03-01", false),
+        ("opinion", None, "2024-03-01", false),
+        // A known start, another day or an occurrence keeps its end.
+        ("fact", Some("2024-03-01"), "2024-03-01", true),
+        ("fact", None, "2024-02-29", true),
+        ("fact", None, "2024-03", true),
+        ("event", None, "2024-03-01", true),
+    ] {
+        let mut raw = item(1, text);
+        raw["kind"] = json!(kind);
+        raw["from"] = json!(from);
+        raw["through"] = json!(through);
+        let draft = draw(&chunks(&rows, 0, false)[0], json!([raw]));
+        let held = draft.entries[0].claim.held;
+        assert_eq!(held.to.is_some(), ends, "{kind} {from:?} {through}");
+        assert_eq!(held.from.is_some(), from.is_some());
+    }
+}
+
+#[test]
 fn each_turn_once_as_new_with_bounded_context_and_stable_prefix() {
     let mut rows = lines(&["turn"; 54]);
     rows[25].text = "界".repeat(3000);

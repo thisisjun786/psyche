@@ -34,6 +34,7 @@ fn reject_invalid_lines_without_echo_or_loss_of_the_next_command() {
     bytes.extend_from_slice(br#"
 {"type":"decision","id":1,"run":"r","act":1,"revision":2,"permission":"p","allow":true,"arguments":"hidden"}
 {"type":"decision","id":2,"run":"r","act":1,"revision":2,"permission":"p","allow":true,"allow":false}
+{"type":"decision","id":3,"run":"r","act":1,"revision":2,"permission":"p","allow":true,"refusal_reason":"hidden"}
 {"type":"decision","id":3,"act":1,"revision":2,"permission":"p","allow":true}
 {"type":"words","id":3,"run":"r","when":"later","text":"hidden"}
 {"type":"prompt","id":4,"text":" "}
@@ -41,7 +42,7 @@ fn reject_invalid_lines_without_echo_or_loss_of_the_next_command() {
 {"type":"status","id":7}
 {"type":"prompt","id":8,"text":"hidden"}"#);
     let mut input = bytes.as_slice();
-    for _ in 0..7 {
+    for _ in 0..8 {
         let error = receive(&mut input).unwrap().unwrap().unwrap_err();
         assert!(!serde_json::to_string(&error).unwrap().contains("hidden"));
     }

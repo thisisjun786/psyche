@@ -55,6 +55,18 @@ impl Exclusions {
         Ok(words::filter(text, &kinds)?.stored)
     }
 
+    pub(crate) fn receipt(&self, words: String) -> Option<String> {
+        let filtered = self.summary(words).ok()?;
+        Some(self.mask(&filtered))
+    }
+
+    fn mask(&self, text: &str) -> String {
+        let mut mask = psyche_record::StreamingMasker::new(self.hidden.to_vec());
+        let mut safe = mask.push(text);
+        safe.push_str(&mask.finish());
+        safe
+    }
+
     pub(crate) fn input(
         &self,
         text: String,
@@ -117,7 +129,7 @@ impl Exclusions {
         // checked the ordinary request. Screen them before staging a send.
         if !turn.values.is_empty() {
             let values = turn.values.join(", ");
-            if self.masked(&values) != values {
+            if self.mask(&values) != values {
                 return Err("Cannot use a protected number in a private answer. Nothing sent.");
             }
         }
@@ -134,18 +146,11 @@ impl Exclusions {
         } else {
             // The writer can further mask a label (for example a password
             // field). Bind the send to the exact text the model will see.
-            let expected = self.masked(&turn.stored);
+            let expected = self.mask(&turn.stored);
             let stored = std::mem::replace(&mut turn.stored, expected);
             *self.pending.lock().map_err(|_| UNAVAILABLE)? = Some(Pending { turn, send: None });
             Ok((stored, Some(PRIVATE)))
         }
-    }
-
-    fn masked(&self, text: &str) -> String {
-        let mut mask = psyche_record::StreamingMasker::new(self.hidden.to_vec());
-        let mut output = mask.push(text);
-        output.push_str(&mask.finish());
-        output
     }
 
     pub(crate) fn clear(&self) {

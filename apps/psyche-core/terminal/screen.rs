@@ -170,6 +170,7 @@ impl Screen {
             for (line, row) in frame.lines.iter_mut().zip(question.rows(cols, height)) {
                 line.left = clip(&row, cols);
             }
+            frame.cursor = question.cursor;
             return frame;
         }
         if height < 3 || cols < 10 {
@@ -254,11 +255,23 @@ impl Screen {
         self.session.request_close(Some(id))
     }
 
+    pub fn paste(&mut self, text: &str) {
+        let editor = match self.session.question() {
+            Some(question) => question.note(),
+            None if !self.in_files => Some(&mut self.editor),
+            None => None,
+        };
+        if let Some(editor) = editor {
+            editor.insert(&text.replace("\r\n", "\n").replace('\r', "\n"));
+        }
+    }
+
     pub fn key(&mut self, key: KeyEvent, cols: usize, height: usize) -> Option<Request> {
         use KeyCode::*;
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
-        if self.session.question().is_some() {
-            if !key.modifiers.is_empty() {
+        if let Some(question) = self.session.question() {
+            let typing = matches!(key.code, Char(_)) && question.note().is_some();
+            if !key.modifiers.is_empty() && !(typing && key.modifiers == KeyModifiers::SHIFT) {
                 return None;
             }
             return self.session.answer(key.code);
@@ -440,8 +453,7 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_folding_key_cannot_move_a_permission_choice() {
+    fn reviewing() -> Screen {
         let mut screen = Screen::default();
         screen.session.name = "test".into();
         screen
@@ -459,6 +471,34 @@ mod tests {
                 call: "c".into(),
             })
             .unwrap();
+        screen
+    }
+
+    #[test]
+    fn pasting_a_reason_normalizes_line_breaks_without_touching_the_composer() {
+        let mut screen = reviewing();
+        screen.editor.insert("unsent");
+        screen.frame(160, 8);
+        screen.paste("ignored");
+        screen.key(KeyCode::Char('r').into(), 160, 8);
+        screen.paste("first\r\nsecond\rthird\nlast");
+        let frame = screen.frame(160, 8);
+        assert_eq!(
+            frame.lines[1..5]
+                .iter()
+                .map(|line| line.left.as_str())
+                .collect::<Vec<_>>(),
+            ["first", "second", "third", "last"]
+        );
+        assert!(matches!(screen.key(KeyCode::Enter.into(), 160, 8),
+            Some(Request::Decision { allow: false, refusal_reason: Some(words), .. })
+            if words == "first\nsecond\nthird\nlast"));
+        assert_eq!(screen.editor.text(), "unsent");
+    }
+
+    #[test]
+    fn a_folding_key_cannot_move_a_permission_choice() {
+        let mut screen = reviewing();
         let frame = screen.frame(160, 8);
         assert!(
             frame

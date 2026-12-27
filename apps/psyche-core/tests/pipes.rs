@@ -188,6 +188,7 @@ fn bare_decision_needs_exactly_one_live_question() {
                         revision: 1,
                         permission: "p2".into(),
                         allow,
+                        refusal_reason: None,
                     }
                 );
                 vec![Event::Closed { id: 3 }]
@@ -248,10 +249,15 @@ fn restored_permission_is_denied_even_when_new_acts_in_the_same_run_are_allowed(
                 revision: 1,
                 permission,
                 allow,
+                refusal_reason: None,
             } if run == "r1" => {
                 assert_ne!(id, 1, "the initial prompt owns ID 1");
                 decisions.push((act, permission, allow));
-                let mut events = vec![Event::Decision { id, taken: true }];
+                let mut events = vec![Event::Decision {
+                    id,
+                    taken: true,
+                    refusal_reason: None,
+                }];
                 if act == 3 {
                     events.push(Event::Done {
                         seq: 26,
@@ -367,10 +373,15 @@ fn unattended_shell_is_answered_immediately_and_refusals_survive_a_final_answer(
                 revision: 1,
                 permission,
                 allow,
+                refusal_reason: None,
             } if run == "r1" && permission == "p1" => {
                 assert_eq!(allow, granted);
                 vec![
-                    Event::Decision { id, taken: true },
+                    Event::Decision {
+                        id,
+                        taken: true,
+                        refusal_reason: None,
+                    },
                     Event::ToolEnded {
                         seq: 23,
                         run: run.clone(),
@@ -479,7 +490,12 @@ fn stale_approval_is_rejected_and_only_current_denial_reaches_runtime() {
             revision: 1,
             permission,
             allow: false,
-        } if run == "r1" && permission == "p1" => vec![Event::Decision { id: 3, taken: true }],
+            refusal_reason: None,
+        } if run == "r1" && permission == "p1" => vec![Event::Decision {
+            id: 3,
+            taken: true,
+            refusal_reason: None,
+        }],
         other => panic!("unexpected runtime request {other:?}"),
     };
     let (out, _) = script(Mode::Rpc, inputs, runtime, Exit::Success);

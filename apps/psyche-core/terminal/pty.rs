@@ -26,6 +26,11 @@ fn reply(item: serde_json::Value) -> String {
     format!("data: {event}\n\n")
 }
 
+fn answer(text: &str) -> String {
+    reply(json!({"type":"message","role":"assistant",
+        "content":[{"type":"output_text","text":text}]}))
+}
+
 fn launch(root: &Path, gateway: &support::Gateway) -> (File, File, LocalModes, Child) {
     let _core = support::binary(); // Install the worker alongside both programs.
     fs::create_dir(root.join("work")).unwrap();
@@ -125,15 +130,13 @@ fn only_a_deliberate_choice_reaches_the_real_core_and_the_terminal_is_restored()
         reply(json!({"type":"function_call","call_id":name,"name":"write",
         "arguments":json!({"path":name,"content":"approved"}).to_string()}))
     };
-    let answer = |text| {
-        reply(json!({"type":"message","role":"assistant",
-        "content":[{"type":"output_text","text":text}]}))
-    };
     let gateway = support::Gateway::new(vec![
         write("first.txt"),
         answer("First result"),
         write("second.txt"),
         answer("Second result"),
+        write("third.txt"),
+        answer("Third result"),
     ]);
 
     let (mut master, slave, before, mut child) = launch(root.path(), &gateway);
@@ -158,7 +161,80 @@ fn only_a_deliberate_choice_reaches_the_real_core_and_the_terminal_is_restored()
         fs::read_to_string(work.join("second.txt")).unwrap(),
         "approved"
     );
-    assert_eq!(gateway.requests().len(), 4);
+
+    master.write_all(b"Third\r").unwrap();
+    until("third.txt");
+    until("Tab to choose");
+    master.write_all(b"r").unwrap();
+    until("Refusal reason");
+    master.write_all(b"private review pending\r").unwrap();
+    until("Refusal reason received.");
+    until("Third result");
+    until("terminal-test");
+    assert!(!work.join("third.txt").exists());
+    let requests = gateway.requests();
+    assert_eq!(requests.len(), 6);
+    assert!(requests[1].to_string().contains("Permission denied."));
+    assert!(requests[5].to_string().contains("Permission denied."));
+    assert!(!requests[5].to_string().contains("private review pending"));
+    master.write_all(b"\x04").unwrap();
+    until("\x1b[?1049l");
+    assert!(child.wait().unwrap().success());
+    assert_eq!(tcgetattr(&slave).unwrap().local_modes, before);
+}
+
+#[test]
+fn undo_by_exact_edit_preserves_surrounding_text_and_requires_approval() {
+    let root = tempfile::tempdir().unwrap();
+    let arguments = json!({
+        "path":"notes.txt", "edits":[{"oldText":"draft","newText":"original"}]
+    })
+    .to_string();
+    let undo = |id: &str| {
+        reply(json!({"type":"function_call","call_id":id,"name":"edit","arguments":arguments}))
+    };
+    let gateway = support::Gateway::new(vec![
+        undo("first"),
+        answer("First result"),
+        undo("second"),
+        answer("Second result"),
+        undo("stale"),
+        answer("Stale result"),
+    ]);
+    let (mut master, slave, before, mut child) = launch(root.path(), &gateway);
+    let mut until = reader(master.try_clone().unwrap());
+    until("terminal-test");
+    let path = root.path().join("work/notes.txt");
+    let edited = "Title\nStatus: draft\nKeep this line.\n";
+    let newer = "Title\nStatus: revised\nKeep this line.\n";
+    let original = "Title\nStatus: original\nKeep this line.\n";
+    for (prompt, keys, result, expected) in [
+        ("Undo", "\r", "First result", edited),
+        ("Undo again", "\t\r", "Second result", original),
+        ("Undo stale", "\t\r", "Stale result", newer),
+    ] {
+        fs::write(&path, edited).unwrap();
+        write!(master, "{prompt}\r").unwrap();
+        until(r#"File: "notes.txt""#);
+        until(r#"Lose: "draft""#);
+        until(r#"Replace with: "original""#);
+        until(&arguments);
+        until("Tab to choose");
+        assert_eq!(fs::read_to_string(&path).unwrap(), edited);
+        if expected == newer {
+            // The user saved a different version while the question was open.
+            fs::write(&path, newer).unwrap();
+        }
+        master.write_all(keys.as_bytes()).unwrap();
+        until(result);
+        until("terminal-test");
+        assert_eq!(fs::read_to_string(&path).unwrap(), expected);
+    }
+    assert!(
+        gateway.requests()[1]
+            .to_string()
+            .contains("Permission denied.")
+    );
     master.write_all(b"\x04").unwrap();
     until("\x1b[?1049l");
     assert!(child.wait().unwrap().success());

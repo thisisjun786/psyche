@@ -962,6 +962,41 @@ fn a_date_that_gave_way_to_another_stays_out_of_the_day() {
 }
 
 #[test]
+fn nobody_wakes_into_an_instant_already_judged() {
+    let s = setting();
+    let t = at(0, 9, 0);
+    let row = |seq, key: &str, body: &Body| record(seq, key, t, body);
+    let tick = Body::Tick(Tick {
+        at: t,
+        verdicts: vec![],
+        sights: vec![],
+        encounters: vec![],
+    });
+    // The waking stands a second time, after the line that held it was taken back.
+    let woke = Body::Wake(Wake {
+        agent: "reed".into(),
+        day: 0,
+        at: t,
+        until: at(0, 23, 0),
+        tries: vec![attempt(t), attempt(t + HOUR)],
+        plans: vec![],
+        read: vec![],
+        comments: vec![],
+        gave_up: false,
+    });
+    for (judged, left) in [(false, vec![t, t + HOUR]), (true, vec![t + HOUR])] {
+        let mut life = Life::start(&s);
+        if judged {
+            life.apply(&s, &row(1, "tick/1", &tick)).unwrap();
+        }
+        life.apply(&s, &row(2, "life/reed/0/wake/after/1", &woke))
+            .unwrap();
+        let tries: Vec<_> = life.days["reed"].tries.iter().map(|a| a.at).collect();
+        assert_eq!(tries, left, "{judged}");
+    }
+}
+
+#[test]
 fn a_step_that_comes_back_after_its_hour_moves_nobody() {
     let mut s = setting();
     s.cast.retain(|p| p.id == "reed");

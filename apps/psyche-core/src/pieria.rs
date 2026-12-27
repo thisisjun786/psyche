@@ -269,6 +269,23 @@ mod tests {
     }
 
     #[test]
+    fn additions_to_the_five_door_courtyard_still_match() {
+        let product = Product::load().unwrap();
+        let tools = hands::tools();
+        for feelings in [true, false] {
+            let method = product.method(true, feelings);
+            let old = method
+                .split_once("\n- The Studio (Pieria)")
+                .unwrap()
+                .0
+                .replace("Seven doors", "Five doors");
+            let saved = product.definition(&old).compile(&names(&tools)).unwrap() + "\nMetric";
+            assert!(product.matches_additions(&saved, &tools, "Metric"));
+            assert!(!product.matches_additions(&saved, &tools, "Imperial"));
+        }
+    }
+
+    #[test]
     fn missing_required_tool_is_rejected_before_registration() {
         assert!(Product::load().unwrap().behavior(&[]).is_err());
     }

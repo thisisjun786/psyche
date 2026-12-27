@@ -1,9 +1,14 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 //! Only the two installed executables, a fresh home and a loopback model.
-use super::{rpc::Rpc, support};
+use super::{rpc::Rpc, support, village::village};
 use psyche_mock_magpie::{Magpie, Reply};
 use serde_json::{Value, json};
-use std::{fs, path::Path, process::Command};
+use std::{
+    fs,
+    path::Path,
+    process::Command,
+    time::{Duration, Instant},
+};
 
 fn response(item: Value) -> Reply {
     let event = json!({"type":"response.completed","response":{
@@ -64,6 +69,11 @@ fn standalone_approval_memory_and_usage_survive_a_restart() {
         cmd.env_clear().current_dir(&work).env("HOME", root);
         cmd
     };
+    let missing = local().args(["run", "Hello"]).output().unwrap();
+    assert_eq!(missing.status.code(), Some(3));
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("ICARUS_BASE_URL"));
+    assert!(!root.join(".psyche").exists());
+
     let fact = "The orchard is in Bristol";
     let memory = json!({"quote":fact});
     let write = json!({"path":"visit.txt","content":"Visit on Sunday."});
@@ -97,7 +107,7 @@ fn standalone_approval_memory_and_usage_survive_a_restart() {
         "aim",
     ]));
     assert_eq!(first.until("ready")["resumed"], false);
-    let run = first.prompt("Remember: The orchard is in Bristol.");
+    let run = first.prompt(&format!("Remember: {fact}."));
     approve(&mut first, &run, "remember", &memory);
     assert_eq!(first.until("done")["answer"], "Remembered.");
     close(first);
@@ -105,7 +115,15 @@ fn standalone_approval_memory_and_usage_survive_a_restart() {
     let mut resumed = Rpc::spawn(live().args(["rpc", "--session", "trip"]));
     assert_eq!(resumed.until("ready")["resumed"], true);
     let run = resumed.prompt("Write the visit note.");
+    let pending = resumed.until("permission");
+    assert_eq!(pending["tool"], "write");
     let note = work.join("visit.txt");
+    assert!(!note.exists());
+    // Kill the client while the job is waiting for consent.
+    drop(resumed);
+    let mut resumed = Rpc::spawn(live().args(["rpc", "--session", "trip"]));
+    assert_eq!(resumed.until("ready")["resumed"], true);
+    assert_eq!(resumed.until("status")["run"], run);
     assert!(!note.exists());
     approve(&mut resumed, &run, "write", &write);
     assert_eq!(resumed.until("done")["answer"], "Visit scheduled.");
@@ -113,19 +131,28 @@ fn standalone_approval_memory_and_usage_survive_a_restart() {
     assert_eq!(fs::read_to_string(note).unwrap(), "Visit on Sunday.");
 
     // A separate session cannot answer from the previous transcript.
-    let recall = live()
-        .env("PSYCHE_FORMAT", "openai-responses")
-        .args([
-            "run",
-            "--session",
-            "next",
-            "--model",
-            "fixture",
-            "Where is the orchard?",
-        ])
-        .output()
-        .unwrap();
-    assert!(recall.status.success(), "{recall:?}");
+    let home = root.join(".psyche");
+    fs::write(home.join("cradle.json"), village().to_string()).unwrap();
+    let mut recall = Rpc::spawn(
+        live()
+            .env("PSYCHE_FORMAT", "openai-responses")
+            .env("PSYCHE_ENGINES", "pieria,moirai,cradle")
+            .args(["rpc", "--session", "next", "--model", "fixture"]),
+    );
+    assert_eq!(recall.until("ready")["resumed"], false);
+    recall.prompt("Where is the orchard?");
+    assert_eq!(recall.until("done")["answer"], "Bristol.");
+    // Wait for Cradle's missed day, independent of any pending Moirai lease.
+    let seat = home.join("sessions/engines.json");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !fs::read_to_string(&seat).unwrap().contains("life_gap") {
+        assert!(
+            Instant::now() < deadline,
+            "Cradle did not record the missed day"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    close(recall);
     let requests = gateway.requests();
     assert_eq!(requests.len(), 5);
     for request in &requests {
@@ -135,11 +162,15 @@ fn standalone_approval_memory_and_usage_survive_a_restart() {
     let opening = requests[0].body["instructions"].as_str().unwrap();
     for part in [
         "You are Moirai, a Psyche agent.",
-        "Courtyard",
+        "Courtyard (Cradle)",
+        "Archive (Moirai)",
+        "Workshop (Larnax)",
+        "Records Room (Mnemosyne)",
+        "runway (Icarus)",
         "Larnax skill aim (Official,",
         "Read the data and propose the intent",
-        "Pieria",
-        "RIYA",
+        "Studio (Pieria)",
+        "Switchboard (RIYA)",
     ] {
         assert!(opening.contains(part), "missing {part}");
     }
@@ -172,7 +203,7 @@ fn standalone_approval_memory_and_usage_survive_a_restart() {
         assert_eq!(receipt["output"], 7);
         assert_eq!(receipt["rejected"], false);
     }
-    let seat = root.join(".psyche/sessions/engines.json");
+
     fs::write(&seat, "damaged").unwrap();
     let refused = live()
         .args(["run", "--session", "trip", "Continue."])

@@ -12,6 +12,7 @@ fn opening() -> (OpeningIn, Cx) {
         session: "draft".into(),
     };
     let cx = Cx {
+        utc_offset_min: None,
         now: At(1),
         deadline: At(1000),
         cancel: Cancel::default(),

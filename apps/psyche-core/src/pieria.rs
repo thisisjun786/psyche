@@ -85,7 +85,7 @@ impl Product {
         let world = enabled("PSYCHE_WORLD")? && contract.features.contains(&Feature::World);
         let feelings =
             enabled("PSYCHE_FEELINGS")? && contract.features.contains(&Feature::Feelings);
-        Ok(Self {
+        let product = Self {
             owner,
             agent,
             world,
@@ -93,7 +93,11 @@ impl Product {
             rules: contract.texts.every_agent.unwrap_or_default(),
             setting: contract.world,
             feelings,
-        })
+        };
+        // Offline commands and work records share the same owner. Validate
+        // the selection even when no session plug will be installed.
+        product.behavior(&crate::hands::tools())?;
+        Ok(product)
     }
 
     fn method(&self, world: bool, feelings: bool) -> String {

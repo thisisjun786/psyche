@@ -73,12 +73,19 @@ fn invalid_incompatible_and_agentless_products_never_start_a_session() {
         harbor(&folder, version, pilot);
         let gateway = Gateway::new(vec![answer()]);
         let output = pieria(root, &gateway, "refused")
-            .env("PSYCHE_PRODUCT", folder)
+            .env("PSYCHE_PRODUCT", &folder)
             .arg("Hello")
             .output()
             .unwrap();
         assert_eq!(output.status.code(), Some(3), "{case}: {output:?}");
         assert!(gateway.requests().is_empty(), "{case}");
+        let offline = crate::support::binary()
+            .env("PSYCHE_HOME", root)
+            .env("PSYCHE_PRODUCT", &folder)
+            .arg("sessions")
+            .output()
+            .unwrap();
+        assert_eq!(offline.status.code(), Some(3), "{case}: {offline:?}");
         let sessions = Sessions::at(root.join("sessions"));
         for (product, agent) in [("Harbor", "pilot"), ("psyche", "core")] {
             let owner = Owner::new(product, "local", agent).unwrap();

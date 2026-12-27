@@ -27,7 +27,7 @@ ALLOWED = {
     "psyche-seat-pg": {"psyche-types", "psyche-outlets", "psyche-runtime"},
     "psyche-recall-pg": {"psyche-outlets", "psyche-cognition"},
     "psyche-embed": {"psyche-outlets", "psyche-cognition"},
-    "psyche-core": {"psyche-types", "psyche-outlets", "psyche-model", "psyche-record", "psyche-permission", "psyche-runtime", "psyche-seat-pg", "psyche-tools", "psyche-cognition", "psyche-behavior", "psyche-world", "psyche-contract"},
+    "psyche-core": {"psyche-types", "psyche-outlets", "psyche-model", "psyche-record", "psyche-permission", "psyche-runtime", "psyche-seat-pg", "psyche-tools", "psyche-cognition", "psyche-behavior", "psyche-world", "psyche-contract", "psyche-method"},
 }
 OPTIONAL = {"psyche-compact", "psyche-children", "psyche-behavior", "psyche-runtime", "psyche-cognition", "psyche-tools", "psyche-world", "psyche-seat-pg", "psyche-recall-pg", "psyche-embed", "psyche-core"}
 
@@ -93,8 +93,11 @@ def check_repo(root: Path) -> list[str]:
             # Cargo keeps the original package name even for a renamed import.
             target = dep["name"]
             path = dep.get("path")
-            if path and target in allowed and Path(path).resolve() == paths.get(target):
-                continue
+            if path and Path(path).resolve() == paths.get(target):
+                if target in allowed:
+                    continue
+                if name == "psyche-core" and target == "psyche-mock-magpie" and dep["kind"] == "dev":
+                    continue
             if (not path and target not in members and dep["source"] is not None
                     and name not in {"psyche-types", "psyche-loop"}):
                 continue

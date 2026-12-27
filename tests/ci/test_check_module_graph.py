@@ -98,6 +98,17 @@ def test_live_core_and_engine_manifests_cannot_cross_boundaries(tmp_path: Path) 
     assert any("world-engine -> core" in err for err in errors), errors
 
 
+def test_core_mock_gateway_is_only_allowed_for_tests(tmp_path: Path) -> None:
+    _make_valid_repo(tmp_path)
+    manifest = tmp_path / "apps/psyche-core/Cargo.toml"
+    dep = 'mock = { path = "../../crates/mock-gateway" }'
+    manifest.write_text(f"[dev-dependencies]\n{dep}\n")
+    assert mod.check_repo(tmp_path) == []
+    manifest.write_text(f"[dev-dependencies]\n{dep}\n[dependencies]\n{dep}\n")
+    errors = mod.check_repo(tmp_path)
+    assert len(errors) == 1 and "core -> mock-gateway" in errors[0], errors
+
+
 def test_new_workspace_member_needs_a_module_owner(tmp_path: Path) -> None:
     _make_valid_repo(tmp_path)
     (tmp_path / "Cargo.toml").write_text('[workspace]\nmembers = ["crates/new"]\n')

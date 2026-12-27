@@ -32,6 +32,7 @@ serde_json = "1"
 sha2 = "0.11"
 tempfile = "3"
 
+psyche-method = { path = "../../crates/method" }
 psyche-model = { path = "../../crates/model" }
 psyche-behavior = { path = "../../crates/behavior" }
 psyche-contract = { path = "../../crates/contract" }
@@ -44,6 +45,7 @@ psyche-world = { path = "../../crates/world" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "sync", "time"] }
 
 [dev-dependencies]
+psyche-mock-magpie = { path = "../../crates/mock-gateway" }
 rustix = { version = "1", features = ["pty", "termios"] }
 tokio = { version = "1", features = ["test-util"] }
 

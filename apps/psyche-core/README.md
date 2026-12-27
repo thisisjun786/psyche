@@ -16,11 +16,22 @@ start the command interface. Put Cargo's install directory on your `PATH`.
 cargo install --locked --path crates/tools && cargo install --locked --path apps/psyche-core && psyche --help
 ```
 
-`psyche --version` works without settings. Live commands require
-`ICARUS_BASE_URL` and `ICARUS_API_KEY` and exit 3 if either is missing.
-`sessions`, `cache` and `fork` work offline. Keep `psyche-worker` beside
-`psyche`. Choose a working folder that contains neither the installed
-worker nor the sessions directory.
+Keep `psyche`, `psyche-worker` and [`psyche-terminal`](../../terminal/README.md)
+together. Once installed, the bundled product needs no checkout, Psyche
+account or database server. Start in an empty working folder. Keep the
+executables and sessions directory outside it.
+
+`psyche --version` works without settings. `sessions`, `cache` and `fork`
+work offline. For a first conversation, set `ICARUS_BASE_URL` and
+`ICARUS_API_KEY` for a compatible external gateway. The bundled agent
+also needs `PSYCHE_MODEL` and a [request format](#model-settings).
+Missing required settings cause exit 3. RIYA is still planned.
+
+```sh
+psyche chat --session tour "Show me the Courtyard."
+# Enter /close when idle, then reopen from the same working folder.
+psyche resume tour
+```
 
 Run the library and integration tests from the repository root.
 
@@ -29,7 +40,20 @@ cargo test --locked -p psyche-core
 ```
 
 The integration tests use the file journal and both request encoders.
-The scripted tests run without gateway credentials.
+The scripted tests run without gateway credentials. To exercise just
+the standalone installation layout, approvals, restart, memory and usage
+receipts against the local mock gateway, run
+`cargo test --locked -p psyche-core --test stop_work standalone`.
+
+## Use a reviewed skill
+
+Start a session with `psyche chat --skill aim` to clarify a goal or
+`psyche chat --skill tdd` to work from a failing test. Core reads the
+selected Larnax release from the binary. Each `--skill` appends its name,
+layer, revision hash and instructions in order alongside any
+`--append-instructions`. It grants no tool permissions. Resume without
+repeating the option to keep the recorded revision. Start a new session
+to change skills.
 
 ## Choose a product
 

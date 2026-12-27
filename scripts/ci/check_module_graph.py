@@ -76,16 +76,16 @@ def _module_for_path(repo: Path, target: Path, path_map: dict[str, str]) -> str 
     return None
 
 
-def _cargo_path_deps(data: dict, directory: Path, inherited: dict[str, Path]) -> list[Path]:
+def _cargo_path_deps(data: dict, directory: Path, inherited: dict[str, Path]) -> list[tuple[str, Path]]:
     paths = []
     for section in ("dependencies", "dev-dependencies", "build-dependencies"):
         for name, spec in data.get(section, {}).items():
             if not isinstance(spec, dict):
                 continue
             if spec.get("workspace") is True and name in inherited:
-                paths.append(inherited[name])
+                paths.append((section, inherited[name]))
             elif "path" in spec:
-                paths.append(directory / spec["path"])
+                paths.append((section, directory / spec["path"]))
     for cfg in data.get("target", {}).values():
         paths.extend(_cargo_path_deps(cfg, directory, inherited))
     return paths
@@ -115,6 +115,7 @@ def check_repo(repo: Path) -> list[str]:
             errors.append(f"{GRAPH_PATH}: unexpected module(s): {', '.join(extra)}")
 
     allowed: dict[str, list[str]] = {}
+    with_dev: dict[str, list[str]] = {}
     path_map: dict[str, str] = {}
     for name, entry in sorted(modules.items()):
         if not isinstance(entry, dict):
@@ -138,12 +139,17 @@ def check_repo(repo: Path) -> list[str]:
         if not isinstance(deps, list) or not all(isinstance(d, str) for d in deps):
             errors.append(f"{GRAPH_PATH}: module '{name}' allowed_dependencies must be a list of strings")
             continue
-        for dep in deps:
+        dev = entry.get("allowed_dev_dependencies", [])
+        if not isinstance(dev, list) or not all(isinstance(d, str) for d in dev):
+            errors.append(f"{GRAPH_PATH}: module '{name}' allowed_dev_dependencies must be a list of strings")
+            dev = []
+        with_dev[name] = deps + dev
+        for dep in with_dev[name]:
             if dep not in modules:
                 errors.append(f"{GRAPH_PATH}: module '{name}' references unknown dependency '{dep}'")
         allowed[name] = deps
 
-    cycle = _find_cycle(allowed)
+    cycle = _find_cycle(with_dev)
     if cycle:
         errors.append(f"{GRAPH_PATH}: cycle detected: {' -> '.join(cycle)}")
 
@@ -151,7 +157,7 @@ def check_repo(repo: Path) -> list[str]:
     isolated = list(invariants.get("isolated_group", ()))
     isolated_set = set(isolated)
     for mod in isolated:
-        forbidden = sorted(set(allowed.get(mod, ())) & (isolated_set - {mod}))
+        forbidden = sorted(set(with_dev.get(mod, ())) & (isolated_set - {mod}))
         if forbidden:
             errors.append(
                 f"{GRAPH_PATH}: invariant violated: '{mod}' may not depend on sibling(s) "
@@ -177,11 +183,12 @@ def check_repo(repo: Path) -> list[str]:
         if not manifest.is_file():
             continue
         parsed = tomllib.loads(manifest.read_text(encoding="utf-8"))
-        for dep_path in _cargo_path_deps(parsed, manifest.parent, inherited):
+        for section, dep_path in _cargo_path_deps(parsed, manifest.parent, inherited):
             target = _module_for_path(repo, dep_path, path_map)
             if target is None or target == owner:
                 continue
-            if target not in allowed.get(owner, ()):
+            permitted = with_dev if section == "dev-dependencies" else allowed
+            if target not in permitted.get(owner, ()):
                 errors.append(
                     f"{manifest_rel}: undeclared or forbidden dependency {owner} -> {target} "
                     f"(via path '{dep_path.resolve().relative_to(repo.resolve())}')"

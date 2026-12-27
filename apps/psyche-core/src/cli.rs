@@ -41,6 +41,7 @@ OPTIONS for chat, run and rpc:
   --name NAME                  Set the session name
   --instructions TEXT          Replace the default instructions
   --append-instructions TEXT   Append instructions in order (repeatable)
+  --skill NAME                 Append a Larnax skill (aim or tdd, repeatable)
 
 Psyche Core fills the Core Slot. A Plug adds behavior at a named Outlet.
 Icarus runs sessions. Pieria supplies instructions, Moirai recalls memories
@@ -286,6 +287,19 @@ fn option_value(value: Option<String>) -> Result<String, &'static str> {
     nonblank(value.filter(|s| !s.starts_with("--") && !s.contains(char::is_control)))
 }
 
+fn skill_instructions(name: &str) -> Result<String, &'static str> {
+    let skill = psyche_method::Library::default()
+        .select("conversation", name)
+        .map_err(|_| "unknown or unavailable Larnax skill")?;
+    let name = &skill.summary().name;
+    let layer = skill.layer();
+    let hash = base16ct::lower::encode_string(&skill.hash());
+    Ok(format!(
+        "Larnax skill {name} ({layer:?}, {hash})\n{}",
+        skill.body()
+    ))
+}
+
 fn allowed_tools(value: &str) -> Result<Vec<String>, &'static str> {
     let mut seen = std::collections::HashSet::new();
     value
@@ -343,6 +357,10 @@ fn conversation(
                 options.instructions = Some(nonblank(args.next())?);
             }
             "--append-instructions" => options.append_instructions.push(nonblank(args.next())?),
+            "--skill" => {
+                let name = option_value(args.next())?;
+                options.append_instructions.push(skill_instructions(&name)?);
+            }
             "--file" if mode != Mode::Rpc => {
                 input.push(Input::File(nonblank(args.next())?.into()));
             }
@@ -685,6 +703,41 @@ mod tests {
     }
 
     #[test]
+    fn skills_append_pinned_instructions_in_order_without_granting_tools() {
+        let expected = |name: &str| {
+            let skill = psyche_method::Library::default()
+                .select("conversation", name)
+                .unwrap();
+            format!(
+                "Larnax skill {name} (Official, {})\n{}",
+                base16ct::lower::encode_string(&skill.hash()),
+                skill.body()
+            )
+        };
+        assert_eq!(
+            parse_words(&[
+                "run",
+                "--skill",
+                "ａｉｍ",
+                "--append-instructions",
+                "between",
+                "--skill",
+                "tdd",
+                "go",
+            ]),
+            Ok(Command::Run {
+                options: Options {
+                    append_instructions: vec![expected("aim"), "between".into(), expected("tdd")],
+                    ..Options::default()
+                },
+                input: vec![Input::Text("go".into())],
+                jsonl: false,
+                allow: vec![],
+            })
+        );
+    }
+
+    #[test]
     fn prompt_sources_keep_argument_order() {
         assert_eq!(
             parse_words(&[
@@ -775,6 +828,10 @@ mod tests {
             &["chat", "--name", "a", "--name", "b"],
             &["chat", "--instructions", "a", "--instructions", "b"],
             &["chat", "--append-instructions"],
+            &["chat", "--skill"],
+            &["rpc", "--skill", " "],
+            &["run", "--skill", "--allow", "all", "go"],
+            &["chat", "--skill", "private-input"],
             &["sessions", "extra"],
             &["resume", " "],
             &["resume", "a", "b"],

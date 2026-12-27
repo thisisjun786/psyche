@@ -55,6 +55,7 @@
     },
     "core": {
       "path": "apps/psyche-core",
+      "allowed_dev_dependencies": ["mock-gateway"],
       "allowed_dependencies": [
         "contracts",
         "storage-engine",

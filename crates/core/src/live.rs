@@ -481,7 +481,7 @@ impl Backend for App {
                 .map_err(|_| Failure::new(Exit::Session, "cannot start memory storage"))?;
             let recall = psyche_cognition::moirai::Recall::new(seat.clone());
             if resumed {
-                let notes = db
+                let mut notes = db
                     .entries(&key)
                     .map_err(storage)?
                     .items
@@ -495,6 +495,13 @@ impl Backend for App {
                         _ => None,
                     })
                     .collect::<Vec<_>>();
+                // A withdrawn source takes its whole note out of the request.
+                // Leave that note out here so its other memories can return.
+                let sources: Vec<_> = notes.iter().flat_map(|n| n.from.clone()).collect();
+                let gone = rt
+                    .block_on(psyche_runtime::host::fallen(seat.as_ref(), &sources))
+                    .map_err(|_| Failure::new(Exit::Session, "cannot check memory sources"))?;
+                notes.retain(|n| n.from.iter().all(|source| !gone.contains(source)));
                 recall.restore(&key.owner, &key.name, &notes);
             }
             plugs.opening.push(Box::new(recall.clone()));

@@ -326,49 +326,54 @@ fn moirai_notes(root: &Path, session: &str, prompt: &str) -> (Vec<(String, Strin
     (notes.collect(), gateway.requests()[0]["input"].to_string())
 }
 
-#[tokio::test]
-async fn standing_memory_opens_a_new_session_once_until_withdrawn() {
+/// Record each fact as its own memory, each from its own source.
+async fn seed(path: &Path, facts: &[(&str, &str, bool)]) {
     use psyche_outlets::{
         At, Json,
         commit::{Claimed, Committed, Proposal, Step, StepKey},
         outlets::SourceRef,
     };
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let seat = FileSeat::open(path).unwrap();
+    seat.start("moirai").await.unwrap();
+    for (line, words, standing) in facts {
+        let source = SourceRef {
+            id: line.to_string(),
+            revision: 1,
+        };
+        let step = Step {
+            engine: "moirai".into(),
+            owner: Owner::new("psyche", "local", "core").unwrap(),
+            key: StepKey(format!("seed/{line}")),
+            basis: vec![source.clone()],
+            seen: None,
+        };
+        let Claimed::Yours(claim) = seat.claim(step, At(1), 100, 3).await.unwrap() else {
+            panic!("missing step");
+        };
+        let fact = json!({"date":"2026-12-27","message":line,"text":words,"quote":words,
+            "standing":standing,"start":0,"end":words.len()});
+        let memory = Proposal {
+            kind: "memory".into(),
+            at: At(1),
+            body: Json(json!({"facts":[fact]}).to_string()),
+            made_from: vec![source],
+        };
+        assert!(matches!(
+            seat.commit(claim, vec![memory]).await.unwrap(),
+            Committed::Written(_)
+        ));
+    }
+}
+
+#[tokio::test]
+async fn standing_memory_opens_a_new_session_once_until_withdrawn() {
     let words = "Lengths go in centimetres";
     for standing in [true, false] {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        std::fs::create_dir(root.join("sessions")).unwrap();
         let path = root.join("sessions/engines.json");
-        let source = SourceRef {
-            id: "line".into(),
-            revision: 1,
-        };
-        {
-            let seat = FileSeat::open(&path).unwrap();
-            seat.start("moirai").await.unwrap();
-            let step = Step {
-                engine: "moirai".into(),
-                owner: Owner::new("psyche", "local", "core").unwrap(),
-                key: StepKey("seed".into()),
-                basis: vec![source.clone()],
-                seen: None,
-            };
-            let Claimed::Yours(claim) = seat.claim(step, At(1), 100, 3).await.unwrap() else {
-                panic!("missing step");
-            };
-            let fact = json!({"date":"2026-12-27","message":"line","text":words,"quote":words,
-                "standing":standing,"start":0,"end":words.len()});
-            let memory = Proposal {
-                kind: "memory".into(),
-                at: At(1),
-                body: Json(json!({"facts":[fact]}).to_string()),
-                made_from: vec![source],
-            };
-            assert!(matches!(
-                seat.commit(claim, vec![memory]).await.unwrap(),
-                Committed::Written(_)
-            ));
-        }
+        seed(&path, &[("line", words, standing)]).await;
         // No word of the first message matches the memory. The second does.
         let (opened, sent) = moirai_notes(root, "later", "Hello");
         assert_eq!(opened.len(), usize::from(standing));
@@ -385,4 +390,20 @@ async fn standing_memory_opens_a_new_session_once_until_withdrawn() {
             assert!(!moirai_notes(root, session, prompt).1.contains(words));
         }
     }
+}
+
+#[tokio::test]
+async fn a_memory_that_shared_a_withdrawn_note_can_be_recalled_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let path = root.join("sessions/engines.json");
+    let (kept, dropped) = ("Lengths go in centimetres", "Replies stay formal");
+    seed(&path, &[("kept", kept, true), ("dropped", dropped, true)]).await;
+    let (opened, sent) = moirai_notes(root, "later", "Hello");
+    assert_eq!(opened.len(), 1);
+    assert!(sent.contains(kept) && sent.contains(dropped));
+    FileSeat::open(&path).unwrap().withdraw("dropped").unwrap();
+    let (_, sent) = moirai_notes(root, "later", "Which centimetres?");
+    assert!(sent.contains(kept), "{sent}");
+    assert!(!sent.contains(dropped));
 }

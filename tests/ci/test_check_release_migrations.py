@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -212,10 +213,21 @@ def test_misnumbered_migration_in_release_interval_fails_against_previous_tag(re
     assert f"{DIR}/0001_late.sql is numbered 0001, at or below 0001" in proc.stdout
 
 
-def test_real_repository_checkout_passes():
-    proc = _run(REPO)
+def test_checkout_migrations_survive_a_release(repo: Path):
+    # A shallow checkout may have no prior release tag. Tag the real SQL in isolation.
+    _git(repo, "rm", "-q", f"{DIR}/0001_init.sql")
+    migrations = sorted((REPO / DIR).glob("*.sql"))
+    assert migrations
+    (repo / DIR).mkdir(parents=True, exist_ok=True)
+    for migration in migrations:
+        shutil.copyfile(migration, repo / DIR / migration.name)
+    _git(repo, "add", DIR)
+    _commit(repo, {}, "release checkout migrations")
+    _git(repo, "tag", "v0.1.0")
+    _commit(repo, {}, "release candidate")
+    proc = _run(repo)
     assert proc.returncode == 0, proc.stdout + proc.stderr
-    assert "unchanged" in proc.stdout
+    assert f"all {len(migrations)} migration(s) from v0.1.0 are unchanged" in proc.stdout
 
 
 @pytest.mark.parametrize("legacy_dir", ["services/store/migrations", "storage/postgres/migrations", "storage-engine/postgres/migrations"])

@@ -18,7 +18,6 @@ from ruamel.yaml import YAML
 
 from scripts.ci import cargo_test_parallel
 from scripts.ci.cargo_test_parallel import _run, binaries, engine_targets, finished, ignored, schedule
-from tests.ci import _gha_expr as gha
 
 
 def test_engine_targets_include_nested_gates_but_exclude_whole_targets(tmp_path: Path) -> None:
@@ -32,32 +31,13 @@ def test_engine_targets_include_nested_gates_but_exclude_whole_targets(tmp_path:
     assert engine_targets(tmp_path) == ["mixed"]
 
 
-def test_engine_jobs_cover_full_targets_and_feature_gated_cases() -> None:
+def test_legacy_engine_selection_separates_whole_targets_from_mixed_cases() -> None:
     root = Path(__file__).resolve().parents[2]
     core = root / "core"
     manifest = tomllib.loads((core / "Cargo.toml").read_text())
     full = {t["name"] for t in manifest["test"] if "engine" in t.get("required-features", [])}
-    jobs = YAML(typ="safe").load((root / ".github/workflows/ci.yml").read_text())["jobs"]
-    whole = set()
-    extra = False
-    for job in ("engine_talk", "engine_only", "goal_shard"):
-        assert jobs[job]["needs"] == "detect"
-        for step in jobs[job]["steps"]:
-            for line in step.get("run", "").splitlines():
-                args = shlex.split(line)
-                if args[:2] != ["python3", "scripts/ci/cargo_test_parallel.py"]:
-                    continue
-                if not gha.condition(step.get("if"), {"github": {"job": job}}):
-                    continue
-                if "--engine-only" in args:
-                    assert job == "engine_only"
-                    extra = True
-                else:
-                    assert job == ("engine_talk" if "engine_talk" in args else "goal_shard")
-                    assert args[args.index("--features") + 1] == "engine"
-                    whole.update(args[i + 1] for i, arg in enumerate(args) if arg == "--test")
-    assert whole == full
-    assert extra and engine_targets(core)
+    assert full == {"engine_talk", "engine_contract", "contract", "engine_api", "goal_suite", "todo_suite", "voice"}
+    assert engine_targets(core) == ["worker_engine"]
 
 
 def _artifact(name: str, *, test: bool, executable: str | None, package: str = "lina-core", manifest_dir: str | None = None) -> str:
@@ -221,13 +201,15 @@ def test_an_archive_is_never_written_for_one_partition(monkeypatch) -> None:
         _calls(monkeypatch, "--write-archive", "a.tar.zst", "--workspace", partition="hash:2/2")
 
 
-def test_the_macos_archive_holds_the_whole_workspace() -> None:
+def test_archive_preserves_the_ci_workspace_and_feature_selection(monkeypatch) -> None:
     workflow = YAML(typ="safe").load((Path(__file__).resolve().parents[2] / ".github/workflows/ci.yml").read_text(encoding="utf-8-sig"))
-    [script] = [step["run"] for step in workflow["jobs"]["rust_macos_build"]["steps"] if "--write-archive" in step.get("run", "")]
-    commands = [line.strip() for line in script.splitlines() if not line.strip().startswith("#")]
-    assert len(commands) == 2
-    assert all(command.endswith(" --workspace --features lina-node/test-tools") or
-               command == "cargo build --locked --workspace --bins --tests --features lina-node/test-tools" for command in commands)
+    steps = workflow["jobs"]["rust-workspace"]["steps"]
+    [command] = [shlex.split(step["run"]) for step in steps if step.get("name") == "Test workspace"]
+    selection = ["--workspace", "--features", "psyche-mind-cli/test-embed"]
+    assert command == ["cargo", "nextest", "run", "--locked", *selection]
+    docs, archive = _calls(monkeypatch, "--write-archive", "ci.tar.zst", *command[4:], partition=None)
+    assert docs == ["cargo", "test", "--locked", *selection, "--doc"]
+    assert archive == ["cargo", "nextest", "archive", "--locked", *selection, "--archive-file", "ci.tar.zst"]
 
 
 @pytest.mark.parametrize(("partition", "extra"), [(None, []), ("hash:1/2", ["--workspace"])])

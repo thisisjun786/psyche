@@ -1,6 +1,6 @@
 # What does not run yet
 
-Psyche came out of LINA's repository, and some checks and tests still need files that stayed there. `.github/workflows/ci.yml` runs only what runs today. This page names the rest. No test was deleted or changed for this. What cannot run is left out of its job by name.
+Psyche came out of LINA's repository, and some checks and tests still need files that stayed there. `.github/workflows/ci.yml` runs only what runs today. This page names the rest. The Checks job runs the entire Python CI suite. Tests of legacy tools use isolated inputs where the original files are unavailable.
 
 When something here runs again, take it off this page and out of the list in `ci.yml` in the same pull request.
 
@@ -42,24 +42,9 @@ Database-backed interpretation and recall in `crates/cognition/src/memory/` and 
 | `check_changelog.py` | There is no changelog, so it would pass on nothing |
 | `ruff` | Needs a pinned download. It passes when run by hand |
 
-## Test files that are left out
-
-| File | On the day of the move | It reads |
-| --- | --- | --- |
-| `tests/ci/test_ci_stages.py` | 9 of 10 fail | LINA's `ci.yml` |
-| `tests/ci/test_codex_review_gate.py` | 7 of 137 fail | `codex-review-gate.yml` |
-
-## Single tests that are left out
-
-The other tests of these files run.
+## Skill tests that are left out
 
 | Test | It reads |
 | --- | --- |
-| `tests/ci/test_cargo_test_parallel.py::test_engine_jobs_cover_full_targets_and_feature_gated_cases` | the engine jobs of LINA's `ci.yml` |
-| `tests/ci/test_cargo_test_parallel.py::test_the_macos_archive_holds_the_whole_workspace` | the macOS job of LINA's `ci.yml` |
-| `tests/ci/test_check_anti_slop.py::test_regex_with_backtick_in_real_product_file_does_not_hide_later_code` | LINA's web Markdown renderer |
-| `tests/ci/test_check_module_graph.py::test_real_repository_checkout_passes` | the folders `apps` and `services` |
-| `tests/ci/test_check_release_migrations.py::test_real_repository_checkout_passes` | a release tag. Psyche has no release |
-| `tests/ci/test_check_rust_fmt.py::CheckRustFmtTest::test_ci_format_command_rejects_unformatted_talk_files` | the format step of LINA's `ci.yml` |
 | `crates/method/skills/container-image/scripts/check.test.mjs`: "the base slot image recipe holds the base contract" | LINA's slot image recipe |
 | `crates/method/skills/report-document/scripts/check.test.mjs`: "the word list is the app's" | LINA's client word list |

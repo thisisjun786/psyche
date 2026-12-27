@@ -9,9 +9,6 @@ use psyche_types::{Instructions, Owner, Tool};
 use sha2::{Digest, Sha256};
 use std::{env, fs, path::Path};
 
-// Separate caller text from the frozen product, even after the product changes.
-const ADDITIONS: &str = "\n\n# Additional instructions\n";
-
 pub(crate) struct Product {
     pub owner: Owner,
     pub agent: AgentEntry,
@@ -219,10 +216,7 @@ impl Product {
     }
 
     /// Only compare the complete addition. Never re-select a procedure on resume.
-    pub fn matches_additions(&self, saved: &str, additions: &str) -> bool {
-        if let Some((_, recorded)) = saved.split_once(ADDITIONS) {
-            return recorded == additions;
-        }
+    pub fn matches_legacy_additions(&self, saved: &str, additions: &str) -> bool {
         let Some(prefix) = saved
             .strip_suffix(additions)
             .and_then(|s| s.strip_suffix('\n'))
@@ -296,7 +290,7 @@ pub(crate) fn register(plugs: &mut Plugs, behavior: Behavior, caller: &mut Instr
     plugs.instructing.push(Box::new(behavior));
     // Icarus concatenates contributions verbatim.
     if !caller.fixed.is_empty() {
-        caller.fixed.insert_str(0, ADDITIONS);
+        caller.fixed.insert(0, '\n');
     }
 }
 
@@ -353,13 +347,12 @@ mod tests {
         };
         let product = Product::load().unwrap();
         let front = opening(&options, "/work").await;
-        assert!(product.matches_additions(&front.fixed, "one\n two\n"));
-        assert!(!product.matches_additions(&front.fixed, " two\n"));
+        assert!(front.fixed.ends_with("\none\n two\n"));
         options.instructions = Some("custom".into());
         let replaced = opening(&options, "/work").await;
         assert_eq!(replaced.fixed, "custom\none\n two\n");
         assert_eq!(replaced.session, front.session);
-        assert!(!product.matches_additions(&replaced.fixed, "one\n two\n"));
+        assert!(!product.matches_legacy_additions(&replaced.fixed, "one\n two\n"));
     }
 
     #[test]
@@ -371,8 +364,8 @@ mod tests {
             .trim_end()
             .to_owned()
             + "\none";
-        assert!(product.matches_additions(&saved, "one"));
-        assert!(!product.matches_additions(&saved, "two"));
+        assert!(product.matches_legacy_additions(&saved, "one"));
+        assert!(!product.matches_legacy_additions(&saved, "two"));
     }
 
     #[test]
@@ -388,10 +381,12 @@ mod tests {
             .unwrap()
             .0;
         let saved = format!(
-            "Chart tides.{old}Be precise.\n\nYou are Mara, a Harbor agent.\nYour domain: Sailing\n\nBe brief.\nWork within the available tools and permissions. Distinguish creating a file from confirming its delivery.\nMetric\nUnits"
+            "Chart tides.{old}Be precise.\n\nYou are Mara, a Harbor agent.\nYour domain: Sailing\n\nBe brief.\nWork within the available tools and permissions. Distinguish creating a file from confirming its delivery.\nMetric\n\n# Additional instructions\nUnits"
         );
-        assert!(product.matches_additions(&saved, "Metric\nUnits"));
-        assert!(!product.matches_additions(&saved, "Units"));
+        assert!(
+            product.matches_legacy_additions(&saved, "Metric\n\n# Additional instructions\nUnits")
+        );
+        assert!(!product.matches_legacy_additions(&saved, "Units"));
     }
 
     #[test]
@@ -412,8 +407,8 @@ mod tests {
                     "{previous}\n\n{old_rules}\n\nYou are Moirai, a Psyche agent.\nYour domain: {}\n\n{}\n{method}\nMetric",
                     product.agent.specialty, product.agent.voice
                 );
-                assert!(product.matches_additions(&saved, "Metric"));
-                assert!(!product.matches_additions(&saved, "Imperial"));
+                assert!(product.matches_legacy_additions(&saved, "Metric"));
+                assert!(!product.matches_legacy_additions(&saved, "Imperial"));
                 if world {
                     let five = saved
                         .split_once("\n- The Studio (Pieria)")
@@ -421,7 +416,7 @@ mod tests {
                         .0
                         .replace("Seven doors", "Five doors")
                         + "\nMetric";
-                    assert!(product.matches_additions(&five, "Metric"));
+                    assert!(product.matches_legacy_additions(&five, "Metric"));
                 }
             }
         }

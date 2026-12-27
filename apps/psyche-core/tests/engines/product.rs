@@ -606,27 +606,58 @@ fn live_non_coding_roles_stay_on_task() {
 
 #[test]
 fn unknown_workflow_does_not_reserve_a_session_name() {
+    for tools in ["[read, edit, shell]", "[read]"] {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("harbor");
+        harbor(
+            &folder,
+            VERSION,
+            Some(&format!(
+                "name: Pat\ntools: {tools}\ncapabilities: [coding]\ngoal: {{how: unknown, what: code, capability: coding, tools: [read, edit, shell]}}\n"
+            )),
+        );
+        let gateway = Gateway::new(vec![answer()]);
+        let output = pieria(dir.path(), &gateway, "invalid")
+            .env("PSYCHE_PRODUCT", folder)
+            .arg("Hello")
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(3));
+        let sessions = Sessions::at(dir.path().join("sessions"));
+        assert!(
+            sessions
+                .list(&Owner::new("Harbor", "local", "pilot").unwrap())
+                .unwrap()
+                .is_empty()
+        );
+        assert!(gateway.requests().is_empty());
+    }
+}
+
+#[test]
+fn markdown_headings_do_not_split_product_rules_or_caller_additions() {
     let dir = tempfile::tempdir().unwrap();
     let folder = dir.path().join("harbor");
-    harbor(
-        &folder,
-        VERSION,
-        Some(
-            "name: Pat\ncapabilities: [writing]\ngoal: {how: unknown, what: draft, capability: writing, tools: [read]}\n",
-        ),
-    );
-    let gateway = Gateway::new(vec![]);
-    let output = pieria(dir.path(), &gateway, "invalid")
-        .env("PSYCHE_PRODUCT", folder)
-        .arg("Hello")
-        .output()
-        .unwrap();
-    assert_eq!(output.status.code(), Some(3));
-    let sessions = Sessions::at(dir.path().join("sessions"));
-    assert!(
-        sessions
-            .list(&Owner::new("Harbor", "local", "pilot").unwrap())
+    harbor(&folder, VERSION, Some(PILOT));
+    fs::create_dir_all(folder.join("texts")).unwrap();
+    fs::write(
+        folder.join("texts/every-agent.md"),
+        "A rule.\n\n# Additional instructions\nUse metric units.",
+    )
+    .unwrap();
+    let additions = "Keep the original.\n\n# Additional instructions\nBe precise.";
+    let gateway = Gateway::new(vec![answer(), answer(), answer()]);
+    let run = |text: &str| {
+        pieria(dir.path(), &gateway, "heading")
+            .env("PSYCHE_PRODUCT", &folder)
+            .args(["--append-instructions", text, "Hello"])
+            .output()
             .unwrap()
-            .is_empty()
-    );
+    };
+    assert!(run(additions).status.success());
+    assert!(run(additions).status.success());
+    assert_eq!(run("Be precise.").status.code(), Some(4));
+    let requests = gateway.requests();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[0]["instructions"], requests[1]["instructions"]);
 }

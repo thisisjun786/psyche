@@ -95,7 +95,35 @@ impl Clock for Wall {
 // Reading the opening and passing the same descriptor to Icarus keeps the
 // exclusive lock across selection, validation and revival.
 #[derive(Clone)]
-struct Locked(Arc<FileStore>, crate::forget::Files);
+struct Locked {
+    file: Arc<FileStore>,
+    files: crate::forget::Files,
+    // Stored on the opening envelope. Markdown within either part is arbitrary.
+    addition_bytes: Option<usize>,
+}
+
+impl Locked {
+    fn new(file: FileStore, files: crate::forget::Files) -> Self {
+        Self {
+            file: Arc::new(file),
+            files,
+            addition_bytes: None,
+        }
+    }
+}
+
+fn recorded_addition_bytes(lines: &[Json]) -> Result<Option<usize>, Failure> {
+    let Some(first) = lines.first() else {
+        return Ok(None);
+    };
+    #[derive(serde::Deserialize)]
+    struct Envelope {
+        addition_bytes: Option<usize>,
+    }
+    serde_json::from_str::<Envelope>(&first.0)
+        .map(|line| line.addition_bytes)
+        .map_err(|_| storage(StoreError::Damaged { seq: 1 }))
+}
 
 #[cfg(test)]
 mod talks;
@@ -221,7 +249,7 @@ fn attach_cradle(
 
 impl Store for Locked {
     fn open(&self, key: SessionKey) -> BoxFuture<'_, Result<Opened, StoreError>> {
-        self.0.open(key)
+        self.file.open(key)
     }
     fn append<'a>(
         &'a self,
@@ -230,8 +258,18 @@ impl Store for Locked {
         lines: &'a [Json],
     ) -> BoxFuture<'a, Result<u64, StoreError>> {
         Box::pin(async move {
-            let tagged = self.1.attach(after, lines)?;
-            self.0
+            let mut tagged = self.files.attach(after, lines)?;
+            if after == 0
+                && let Some(bytes) = self.addition_bytes
+            {
+                let batch = tagged.get_or_insert_with(|| lines.to_vec());
+                let first = batch.first_mut().ok_or(StoreError::Damaged { seq: 1 })?;
+                let mut line: serde_json::Value =
+                    serde_json::from_str(&first.0).map_err(|_| StoreError::Damaged { seq: 1 })?;
+                line["addition_bytes"] = serde_json::json!(bytes);
+                first.0 = line.to_string();
+            }
+            self.file
                 .append(writer, after, tagged.as_deref().unwrap_or(lines))
                 .await
         })
@@ -293,6 +331,7 @@ fn settings(
     options: &Options,
     folder: &Folder,
     items: &[Item],
+    addition_bytes: Option<usize>,
     moirai: bool,
 ) -> Result<Opening, Failure> {
     if let Some(item) = items.first() {
@@ -335,9 +374,14 @@ fn settings(
             ));
         }
         let matches = |fixed: &str| {
+            if let Some(bytes) = addition_bytes {
+                return options.instructions.is_none()
+                    && fixed.len() == bytes
+                    && saved.fixed.ends_with(fixed);
+            }
             fixed == saved.fixed
                 || (options.instructions.is_none()
-                    && product.matches_additions(&saved.fixed, fixed))
+                    && product.matches_legacy_additions(&saved.fixed, fixed))
         };
         if (options.instructions.is_some() || !options.append_instructions.is_empty())
             && !matches(&folder.instructions.fixed)
@@ -592,8 +636,16 @@ impl Backend for App {
         }
         let pieria = engines.iter().any(|name| name == "pieria");
         let moirai = engines.iter().any(|name| name == "moirai");
-        let prepare = |items: &[Item]| {
-            let mut opening = settings(product, &key, &options, &folder, items, moirai)?;
+        let prepare = |items: &[Item], addition_bytes| {
+            let mut opening = settings(
+                product,
+                &key,
+                &options,
+                &folder,
+                items,
+                addition_bytes,
+                moirai,
+            )?;
             if self.bridge_scope.is_some() {
                 if opening.grant.folder != folder.path || !engines.is_empty() {
                     return Err(Failure::new(Exit::Session, "incompatible bridge session"));
@@ -625,13 +677,13 @@ impl Backend for App {
                 if e.kind() == std::io::ErrorKind::NotFound && !matches!(start, Start::Resume) =>
             {
                 // Validate before reserving a durable name for a new session.
-                fresh = Some(prepare(&[])?);
+                fresh = Some(prepare(&[], None)?);
                 db.create(&key)
                     .map_err(|e| Failure(Exit::Session, e.to_string()))?
             }
             Err(e) => return Err(Failure(Exit::Session, e.to_string())),
         };
-        let store = Locked(Arc::new(store), folder.files.clone());
+        let mut store = Locked::new(store, folder.files.clone());
         let gate = hands::gate();
         let journal = rt
             .block_on(Session::open(key.clone(), RunId(1), &gate, store.clone()))
@@ -651,6 +703,14 @@ impl Backend for App {
             ));
         }
         let items = journal.items().map_err(storage)?.to_vec();
+        let addition_bytes = recorded_addition_bytes(journal.read())?;
+        if items.is_empty()
+            && pieria
+            && options.instructions.is_none()
+            && !folder.instructions.fixed.is_empty()
+        {
+            store.addition_bytes = Some(journal.stored_text(&folder.instructions.fixed).len());
+        }
         folder.files.restore(journal.read()).map_err(storage)?;
         if index::parent(&items).is_some() {
             return Err(Failure::new(Exit::Session, "resume the parent session"));
@@ -666,7 +726,7 @@ impl Backend for App {
         let resumed = !items.is_empty();
         let (opening, behavior, worker_opening) = match fresh {
             Some(fresh) => fresh,
-            None => prepare(&items)?,
+            None => prepare(&items, addition_bytes)?,
         };
         let active = items.last().is_some_and(|last| {
             let mut run = items.iter().rev().take_while(|i| i.run == last.run);
@@ -719,7 +779,7 @@ impl Backend for App {
         let tiers = tiers::Tiers::open(dir, &key, gateway, &hidden)?;
         let gateway = tiers.foreground(&opening.model);
         let parent = key.clone();
-        let writer = Arc::downgrade(&store.0);
+        let writer = Arc::downgrade(&store.file);
         let sessions = db.clone();
         let model = crate::children::ChildGuidance {
             gateway,
@@ -740,7 +800,7 @@ impl Backend for App {
                 other => other,
             };
             child
-                .map(|file| Locked(Arc::new(file), Default::default()))
+                .map(|file| Locked::new(file, Default::default()))
                 .map_err(|e| StoreError::Unsure(e.to_string()))
         });
         parts.summary_model = Some((tiers.background.clone(), tiers.background(Task::Summary)));

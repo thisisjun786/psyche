@@ -43,25 +43,7 @@ impl Registration<'_> {
         {
             return Err(Error::Invalid("procedure requirements"));
         }
-        let kind = match self.procedure {
-            Conversation(_, target) | Goal(_, target) | Worker(target) => target,
-        };
-        let (capability, minimum): (_, &[&str]) = match kind {
-            "code" => ("coding", &["read", "edit", "shell"]),
-            "operations" => ("operations", &["read", "shell"]),
-            "browser" => ("browser", &["browser"]),
-            "research" => ("research", &["read", "web_search"]),
-            _ => (self.capability, &[]),
-        };
-        if self.capability != capability
-            || !declared.iter().any(|c| c == capability)
-            || !minimum
-                .iter()
-                .all(|name| self.tools.iter().any(|t| t == name))
-            || !self.tools.iter().all(|t| available.contains(&t.as_str()))
-        {
-            return Ok(None);
-        }
+        // Validate the selected procedure even when its tools are unavailable.
         let mut body = match self.procedure {
             Conversation(how, what) | Goal(how, what) => {
                 let method = parts!(
@@ -110,6 +92,25 @@ impl Registration<'_> {
             }
             Worker(_) => return Err(Error::Invalid("missing kit instructions")),
         };
+        let kind = match self.procedure {
+            Conversation(_, target) | Goal(_, target) | Worker(target) => target,
+        };
+        let (capability, minimum): (_, &[&str]) = match kind {
+            "code" => ("coding", &["read", "edit", "shell"]),
+            "operations" => ("operations", &["read", "shell"]),
+            "browser" => ("browser", &["browser"]),
+            "research" => ("research", &["read", "web_search"]),
+            _ => (self.capability, &[]),
+        };
+        if self.capability != capability
+            || !declared.iter().any(|c| c == capability)
+            || !minimum
+                .iter()
+                .all(|name| self.tools.iter().any(|t| t == name))
+            || !self.tools.iter().all(|t| available.contains(&t.as_str()))
+        {
+            return Ok(None);
+        }
         if !self.instructions.trim().is_empty() {
             if !body.is_empty() {
                 body.push_str("\n\n");

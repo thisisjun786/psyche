@@ -33,6 +33,7 @@ impl Plug<Sorting> for Sorter {
         match self.0 {
             "name" => "Sorter",
             "renamed" if self.1.load(SeqCst) > 0 => "sorter.two",
+            "lost_name" if self.1.load(SeqCst) > 0 => panic!("identity failed"),
             _ => "sorter",
         }
     }
@@ -62,6 +63,7 @@ impl Plug<Sorting> for Sorter {
                 label: match self.0 {
                     "long" => "123456789".into(),
                     "wrong" => "b".into(),
+                    "stateful" => before.to_string(),
                     "chance" => CALLS.fetch_add(1, SeqCst).to_string(),
                     _ => input.clone(),
                 },
@@ -100,6 +102,7 @@ fn each_missing_rule_is_caught() {
     let cases = [
         ("name", name),
         ("renamed", name),
+        ("lost_name", name),
         (
             "failed",
             "a known input gets an answer, not an error or a panic",
@@ -113,6 +116,10 @@ fn each_missing_rule_is_caught() {
         ("wrong", "the answer is the expected one"),
         (
             "chance",
+            "the same input at the same time gets the same answer",
+        ),
+        (
+            "stateful",
             "the same input at the same time gets the same answer",
         ),
         ("loose", "an objection that stands is not weakened"),
@@ -131,11 +138,10 @@ fn each_missing_rule_is_caught() {
             scope.spawn(move || {
                 let found = check(fault);
                 assert!(found.contains(&rule), "{fault}: {found:?}");
-                // An unconditional panic also breaks both early-exit rules.
-                let expected = if matches!(fault, "slow" | "panic") {
-                    3
-                } else {
-                    1
+                let expected = match fault {
+                    "slow" | "panic" => 3, // Both early exits also fail.
+                    "dropped" => 2,        // All second calls fail, even after a full answer.
+                    _ => 1,
                 };
                 assert_eq!(found.len(), expected, "{fault}: {found:?}");
             });

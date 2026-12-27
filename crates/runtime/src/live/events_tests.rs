@@ -475,6 +475,38 @@ fn make_app(
 }
 
 #[tokio::test]
+async fn no_turn_budget_blocks_model_and_tool_start() {
+    let stores = MemStores::default();
+    let key = key("no_budget");
+    let tools = GatedTools::fast();
+    let model =
+        Script::new(|_, _| vec![call_piece("first", "danger", "{}"), Piece::End(Stop::Calls)]);
+    let app = make_app(
+        model.clone(),
+        Box::new(AllowAll),
+        Some(tools.clone()),
+        None,
+        &stores,
+    );
+    let mut settings = opening(&key, "/tmp/equiv", vec![tool_def("danger")]);
+    settings.grant.limits.turns = 0;
+    let live = app
+        .open(
+            key,
+            settings,
+            How::Create,
+            Some(("go".into(), Delivery::Immediate)),
+        )
+        .await
+        .unwrap();
+    let end = wait_ended(&mut live.events()).await;
+    assert!(matches!(end.kind, EventKind::Ended { why, .. } if why == "Limit"));
+    live.close().await.unwrap();
+    assert_eq!(model.sent.load(SeqCst), 0);
+    assert_eq!(tools.launches(), 0);
+}
+
+#[tokio::test]
 async fn a_complete_outward_call_in_a_cut_off_answer_never_launches() {
     let stores = MemStores::default();
     let k = key("cut_off");

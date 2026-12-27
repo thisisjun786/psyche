@@ -72,8 +72,9 @@ a Plug in it unless the product asked for that Outlet by name:
 
 `plug_test::broken` takes a way to make the Plug, a way to make its input and
 the expected answer. It returns the rules that the Plug breaks, and an empty
-list for a sound one. It checks the name, equal answers to equal input, the
-time and character limits, cancellation, an answer dropped half way, and that
+list for a sound one. It checks the name before and after a call, equal answers
+to equal input on fresh and reused plugs, the time and character limits,
+cancellation, an answer dropped half way, and that
 an `ActBefore` Plug leaves a standing objection in place. A cancelled call
 or a call past its deadline may return `PlugError`. Panicking or hanging
 in either case fails the test. Implement

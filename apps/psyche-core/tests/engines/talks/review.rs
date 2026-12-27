@@ -3,7 +3,7 @@ use super::*;
 use std::{sync::mpsc, time::Duration};
 
 // Leave accepted, placed words with no answer or outstanding tools.
-fn pending(root: &Path) {
+fn pending(root: &Path, engines: &str) {
     let (sent, request) = mpsc::channel();
     let (release, wait) = mpsc::channel();
     let limit = Duration::from_secs(15);
@@ -13,7 +13,7 @@ fn pending(root: &Path) {
         None
     });
     let mut app = run(root, &gateway, "source")
-        .args(["--engines", "none", "Review the orchard"])
+        .args(["--engines", engines, "Review the orchard"])
         .spawn()
         .unwrap();
     let arrived = request.recv_timeout(limit);
@@ -82,11 +82,52 @@ async fn delegated_task_leaves_new_village_news_for_the_person() {
     ));
 }
 
+#[tokio::test]
+async fn an_interrupted_visit_still_requires_cradle_in_a_fork() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("cradle.json"), morning(root).await.to_string()).unwrap();
+    pending(root, "cradle");
+    let gateway = Gateway::new(vec![answer()]);
+    let command = |world: &str, args: &[&str]| {
+        support::binary()
+            .current_dir(root.join("work"))
+            .env("PSYCHE_HOME", root)
+            .env("PSYCHE_ENGINES", "cradle")
+            .env("PSYCHE_WORLD", world)
+            .env("ICARUS_BASE_URL", gateway.base_url())
+            .env("ICARUS_API_KEY", "local")
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let db = Sessions::at(root.join("sessions"));
+    let branch = key("branch");
+    assert!(
+        command("off", &["fork", "source", "branch"])
+            .status
+            .success()
+    );
+    for name in ["source", "branch"] {
+        assert!(db.unfinished_world_exchange(&key(name)).unwrap());
+        let stopped = command("off", &["resume", name]);
+        assert!(!stopped.status.success(), "{name} resumed without Cradle");
+        assert!(String::from_utf8_lossy(&stopped.stderr).contains("Cradle"));
+    }
+    assert!(gateway.requests().is_empty());
+    let resumed = command("on", &["resume", "branch"]);
+    assert!(resumed.status.success(), "{resumed:?}");
+    assert!(command("off", &["fork", "branch", "copy"]).status.success());
+    let visits = db.world_exchanges(&branch.owner).unwrap();
+    assert_eq!(visits.len(), 1);
+    assert!(visits[0].0.contains(r#""name":"branch""#));
+}
+
 #[test]
 fn resumed_fork_ends_an_exchange_without_new_words() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    pending(root);
+    pending(root, "none");
     let gateway = Gateway::new(vec![answer()]);
     let command = |args: &[&str]| {
         let output = support::binary()

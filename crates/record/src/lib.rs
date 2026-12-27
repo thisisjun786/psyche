@@ -199,8 +199,8 @@ impl<S: Store> Session<S> {
 }
 
 struct Validated {
-    // The host records required workers before accepting the first words.
-    world_runs: HashSet<RunId>,
+    // Only the host can opt an arrival into World. A mixed run stays private.
+    world_runs: HashMap<RunId, bool>,
     summary_omissions: HashMap<u64, [u8; 32]>,
     offsets: Vec<Option<i32>>,
     launches: Vec<Launch>,
@@ -212,7 +212,7 @@ struct Validated {
     origins: Vec<(u64, String)>,
 }
 fn validate(key: &SessionKey, lines: &[Json]) -> Result<Validated, StoreError> {
-    let mut world_runs = HashSet::new();
+    let mut world_runs = HashMap::new();
     let mut summary_omissions = HashMap::new();
     let mut offsets = Vec::with_capacity(lines.len());
     let mut begun = HashMap::new();
@@ -269,6 +269,9 @@ fn validate(key: &SessionKey, lines: &[Json]) -> Result<Validated, StoreError> {
             }
             checked.restore_owner(&mut item);
             if checked.check(key, &item, &items, &[], entry["recovery_pending"] == true) {
+                if matches!(item.event, psyche_types::Entry::Words(_)) {
+                    *world_runs.entry(item.run).or_insert(true) &= entry["world_exchange"] == true;
+                }
                 items.push(item);
             } else if items.is_empty() || !checked.invalid_child_transition(&item) {
                 return Err(damaged());
@@ -290,10 +293,6 @@ fn validate(key: &SessionKey, lines: &[Json]) -> Result<Validated, StoreError> {
                     .transpose()?,
                 receipt: serde_json::from_value(raw.clone()).map_err(|_| damaged())?,
             });
-        } else if entry["note"] == "requires Cradle" {
-            if let Some(run) = entry["run"].as_u64() {
-                world_runs.insert(RunId(run));
-            }
         } else if !["allowed", "note"].iter().any(|k| entry.get(k).is_some()) {
             return Err(damaged());
         }

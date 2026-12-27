@@ -99,25 +99,12 @@ impl Files {
         Ok(())
     }
 
-    pub fn attach(&self, after: u64, lines: &[Json]) -> Result<Option<Vec<Json>>, StoreError> {
+    pub fn attach(&self, seq: u64, envelope: &mut Value) {
         let mut files = self.0.lock().unwrap();
-        if files.next.is_none() {
-            return Ok(None);
+        if let Some(names) = files.next.take() {
+            envelope["input_files"] = serde_json::json!(&names);
+            files.by_seq.insert(seq, names);
         }
-        for (i, line) in lines.iter().enumerate() {
-            let seq = after + i as u64 + 1;
-            let mut value: Value =
-                serde_json::from_str(&line.0).map_err(|_| StoreError::Damaged { seq })?;
-            if value["item"]["kind"] == "words" {
-                let names = files.next.take().unwrap();
-                value["input_files"] = serde_json::json!(&names);
-                let mut edited = lines.to_vec();
-                edited[i] = Json(value.to_string());
-                files.by_seq.insert(seq, names);
-                return Ok(Some(edited));
-            }
-        }
-        Ok(None)
     }
 
     pub(super) fn matches(&self, seq: u64, name: &str) -> bool {

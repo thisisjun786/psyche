@@ -208,7 +208,7 @@ impl Sessions {
         self.exchanges(owner, false)
     }
 
-    /// Only runs that required Cradle when the person spoke. An unmarked
+    /// Only runs the host shared with World on every arrival. An unmarked
     /// exchange stays private to the conversation and ordinary memory.
     pub fn world_exchanges(&self, owner: &Owner) -> Result<Vec<(String, At)>, StoreError> {
         self.exchanges(owner, true)
@@ -222,7 +222,9 @@ impl Sessions {
             let mut finished = std::collections::HashSet::new();
             for item in journal.items {
                 match item.event {
-                    Entry::Words(_) if !world_only || journal.world_runs.contains(&item.run) => {
+                    Entry::Words(_)
+                        if !world_only || journal.world_runs.get(&item.run) == Some(&true) =>
+                    {
                         words.insert(item.run);
                     }
                     // A fork can finish inherited words. Remember copied ends
@@ -258,7 +260,7 @@ impl Sessions {
         let Some(last) = journal.items.last() else {
             return Ok(false);
         };
-        if world_only && !journal.world_runs.contains(&last.run) {
+        if world_only && journal.world_runs.get(&last.run) != Some(&true) {
             return Ok(false);
         }
         let mut run = journal.items.iter().rev().filter(|i| i.run == last.run);

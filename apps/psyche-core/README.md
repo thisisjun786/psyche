@@ -363,11 +363,13 @@ does not add another opening note. A new session without a plan leaves
 Cradle idle. If a run started with an active world, it needs that world
 to resume. A failed or timed-out startup stops the run.
 
-Only exchanges that started with Cradle active count as visits. Switching it
-on later cannot turn an earlier conversation into a visit, extend a visit
-or keep a resident out of a meeting. Work and memory still see the ordinary
-conversation. The village receives only a stable identifier and the first
-end time. Copied ends never count twice. Exchanges less than 30 minutes
+Each arrival records whether the speaker was an active village resident.
+Only exchanges marked throughout count as visits. Older unmarked exchanges
+and those with Cradle off cannot start or extend a visit or keep someone
+out of a meeting after a restart. Existing events stay on the ledger.
+Work and memory still see the ordinary conversation. The village
+receives only a stable identifier and the first end time.
+Copied ends never count twice. Exchanges less than 30 minutes
 apart form one visit, recorded on the next wake after 30 quiet minutes.
 Only the current process can signal an ongoing conversation.
 

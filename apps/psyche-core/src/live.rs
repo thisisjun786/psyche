@@ -479,6 +479,7 @@ impl Clock for Wall {
 struct Locked {
     file: Arc<FileStore>,
     files: crate::forget::Files,
+    world: bool,
     // Stored on the opening envelope. Markdown within either part is arbitrary.
     addition_bytes: Option<usize>,
 }
@@ -488,6 +489,7 @@ impl Locked {
         Self {
             file: Arc::new(file),
             files,
+            world: false,
             addition_bytes: None,
         }
     }
@@ -573,16 +575,19 @@ impl Plug<Heard> for ConversationNews {
     }
 }
 
-fn attach_cradle(
+#[derive(Default)]
+struct Cradle {
+    worker: Option<(psyche_types::Owner, crate::cradle::Engine)>,
+    talk: Option<crate::cradle::Talk>,
+}
+
+fn load_cradle(
     talks: JournalTalks,
     seat: Arc<dyn Commit>,
     model: String,
-    resumed: bool,
-    plugs: &mut psyche_outlets::outlets::Plugs,
-) -> Result<Option<(psyche_types::Owner, crate::cradle::Engine)>, Failure> {
+) -> Result<Cradle, Failure> {
     use crate::cradle::{Engine, Talk, worker};
     use psyche_outlets::outlets::{Opening, Outlet};
-    let key = talks.key.clone();
     // Dispatch bounds the note calls, but reading the configuration happens
     // before dispatch. A stalled read must not hold up startup or shutdown.
     let load = move || {
@@ -602,7 +607,10 @@ fn attach_cradle(
         } else {
             None
         };
-        Ok::<_, &'static str>((engine, talk))
+        Ok::<_, &'static str>(Cradle {
+            worker: engine,
+            talk,
+        })
     };
     let (send, receive) = std::sync::mpsc::sync_channel(1);
     let start = std::thread::Builder::new().spawn(move || {
@@ -613,18 +621,7 @@ fn attach_cradle(
             .recv_timeout(std::time::Duration::from_millis(Opening::LIMIT_MS))
             .map_err(|_| "Cradle did not start in time")?
     });
-    match result {
-        Ok((engine, talk)) => {
-            if let Some(talk) = talk {
-                if !resumed {
-                    plugs.opening.push(Box::new(talk.clone()));
-                }
-                plugs.heard.push(Box::new(ConversationNews { key, talk }));
-            }
-            Ok(engine)
-        }
-        Err(_) => Err(Failure::new(Exit::Session, Module::Cradle.cause())),
-    }
+    result.map_err(|_| Failure::new(Exit::Session, Module::Cradle.cause()))
 }
 
 impl Store for Locked {
@@ -638,7 +635,27 @@ impl Store for Locked {
         lines: &'a [Json],
     ) -> BoxFuture<'a, Result<u64, StoreError>> {
         Box::pin(async move {
-            let mut tagged = self.files.attach(after, lines)?;
+            let mut tagged = None;
+            // Dependency markers can survive a crash before words arrive and
+            // are dropped by forks. Bind participation to the arrival itself.
+            if self.world || self.files.pending() {
+                for (i, raw) in lines.iter().enumerate() {
+                    if !raw.0.contains(r#""words""#) {
+                        continue;
+                    }
+                    let seq = after + i as u64 + 1;
+                    let mut envelope: serde_json::Value =
+                        serde_json::from_str(&raw.0).map_err(|_| StoreError::Damaged { seq })?;
+                    if envelope["item"]["kind"] != "words" {
+                        continue;
+                    }
+                    self.files.attach(seq, &mut envelope);
+                    if self.world {
+                        envelope["world_exchange"] = true.into();
+                    }
+                    tagged.get_or_insert_with(|| lines.to_vec())[i] = Json(envelope.to_string());
+                }
+            }
             if after == 0
                 && let Some(bytes) = self.addition_bytes
             {
@@ -1170,6 +1187,24 @@ impl Backend for App {
             parent: opening.affinity.clone(),
         };
         let model = exclusions.wrap(opening.affinity.clone(), model);
+        let cradle = if product.world && engines.iter().any(|name| name == "cradle") {
+            load_cradle(
+                JournalTalks {
+                    db: db.clone(),
+                    key: key.clone(),
+                    writer,
+                },
+                seat.clone(),
+                tiers.background.clone(),
+            )?
+        } else {
+            Cradle::default()
+        };
+        store.world = cradle.talk.is_some();
+        // Forks keep the original words but discard worker dependency notes.
+        if active && !store.world && db.unfinished_world_exchange(&key).map_err(storage)? {
+            return Err(Failure::new(Exit::Session, Module::Cradle.cause()));
+        }
         let mut parts = Parts::new(Arc::new(model), gate, move |requested| {
             if requested == &parent {
                 return Ok(store.clone());
@@ -1281,22 +1316,16 @@ impl Backend for App {
                 plugs.heard.push(Box::new(recall));
             }
         }
-        let cradle = if product.world && engines.iter().any(|name| name == "cradle") {
-            attach_cradle(
-                JournalTalks {
-                    db: db.clone(),
-                    key: key.clone(),
-                    writer,
-                },
-                seat.clone(),
-                tiers.background.clone(),
-                resumed,
-                &mut plugs,
-            )?
-        } else {
-            None
-        };
-        parts.world = cradle.is_some();
+        if let Some(talk) = cradle.talk {
+            if !resumed {
+                plugs.opening.push(Box::new(talk.clone()));
+            }
+            plugs.heard.push(Box::new(ConversationNews {
+                key: key.clone(),
+                talk,
+            }));
+        }
+        parts.world = cradle.worker.is_some();
         parts.worker = worker_opening;
         if let Some(behavior) = behavior {
             crate::pieria::register(&mut plugs, behavior, &mut folder.instructions);
@@ -1377,7 +1406,7 @@ impl Backend for App {
                 memory,
             );
         }
-        if let Some((owner, engine)) = cradle {
+        if let Some((owner, engine)) = cradle.worker {
             use crate::cradle::Engine;
             let host = tiers.host(Task::World);
             match engine {

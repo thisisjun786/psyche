@@ -8,6 +8,8 @@ pub use store::Store;
 pub mod commit;
 pub mod contract;
 pub mod embed;
+#[cfg(any(feature = "host", test))]
+pub mod host;
 pub mod model;
 #[path = "engine.rs"]
 pub mod outlets;

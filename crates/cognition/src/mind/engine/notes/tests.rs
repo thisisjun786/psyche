@@ -71,7 +71,13 @@ fn search(sessions: &Sessions, view: &MemoryView) -> Option<(Note, Vec<Quote>)> 
     let visible = sessions.snapshot(&(owner.clone(), "here".into()), false);
     let mut query = Query::new(&owner, "orchid", Moment(6));
     query.given = &visible.ranges;
-    run(sessions.recall(view, query, Instant::now() + Duration::from_millis(1500))).unwrap()
+    run(sessions.recall(
+        view,
+        query,
+        &[],
+        Instant::now() + Duration::from_millis(1500),
+    ))
+    .unwrap()
 }
 
 #[test]

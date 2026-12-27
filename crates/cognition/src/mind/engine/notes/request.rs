@@ -125,6 +125,7 @@ impl Sessions {
         &self,
         view: &dyn View,
         mut query: Query<'_>,
+        shown: &[u64],
         deadline: Instant,
     ) -> Result<Option<(Note, Vec<Quote>)>, PlugError> {
         let budget = query.chars;
@@ -133,7 +134,9 @@ impl Sessions {
             if query.timeout.is_zero() || query.cancel.is_cancelled() {
                 return Ok(None);
             }
-            let result = recall(view, &query).await.map_err(|e| PlugError(e.0))?;
+            let result = after_opening(view, &query, shown)
+                .await
+                .map_err(|e| PlugError(e.0))?;
             self.counts
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)

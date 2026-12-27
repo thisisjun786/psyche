@@ -135,6 +135,14 @@ pub struct Recall {
 /// A late search or Judge loses only its own votes. Failure to verify
 /// evidence aborts delivery. Hosts must also check Note.from on later reuse.
 pub async fn recall(view: &dyn View, query: &Query<'_>) -> Result<Recall, Unsure> {
+    after_opening(view, query, &[]).await
+}
+
+pub(super) async fn after_opening(
+    view: &dyn View,
+    query: &Query<'_>,
+    shown: &[u64],
+) -> Result<Recall, Unsure> {
     let start = super::now();
     let budget = query.timeout;
     let deadline = start
@@ -159,6 +167,8 @@ pub async fn recall(view: &dyn View, query: &Query<'_>) -> Result<Recall, Unsure
         }
         let mut evidence = Evidence::load(view, query, &ranking).await?;
         evidence.exclude(query.given)?;
+        // A paraphrased request covers the claim, but not its original lines.
+        evidence.covered.extend(shown);
         let direct = ranking.hits[..direct]
             .iter()
             .filter(|r| evidence.text(&r.item).is_some())

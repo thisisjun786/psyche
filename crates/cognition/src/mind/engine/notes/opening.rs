@@ -70,6 +70,7 @@ fn requests(rows: &[Kept], now: Moment) -> BTreeSet<u64> {
 
 pub(super) struct Selection {
     pub note: Option<(Note, Vec<Quote>)>,
+    pub shown: Vec<u64>,
     pub omitted: usize,
 }
 
@@ -162,6 +163,7 @@ pub(super) fn select(
     });
 
     let mut entries = Vec::new();
+    let mut shown = Vec::new();
     let mut from = Vec::new();
     let mut indices = BTreeMap::new();
     let mut ranges = Vec::new();
@@ -257,6 +259,7 @@ pub(super) fn select(
         };
         left = remaining + notice;
         entries.push(value);
+        shown.push(row.seq);
         ranges.push(range);
         for source in sources {
             indices.insert(source.clone(), from.len());
@@ -275,6 +278,7 @@ pub(super) fn select(
     if from.is_empty() {
         return Ok(Selection {
             note: None,
+            shown,
             omitted,
         });
     }
@@ -285,6 +289,7 @@ pub(super) fn select(
     };
     Ok(Selection {
         note: Some((request::encode(note, &ranges)?, ranges)),
+        shown,
         omitted,
     })
 }

@@ -10,7 +10,7 @@ use super::{Engine, follow::NoteBudget, ledger::Ledger, link::Pairs, moment, rec
 use crate::mind::{
     claim::{Quote, Ref},
     ports::{EmbeddingSpace, Mark, Use},
-    recall::{Path, Query, Status, Withdrawals, recall, until},
+    recall::{Path, Query, Status, Withdrawals, after_opening, until},
 };
 use psyche_outlets::{
     BoxFuture, Owner,
@@ -162,6 +162,7 @@ impl Engine {
             let mut omitted = 0;
             let result = async {
                 let mut answers = Vec::new();
+                let mut shown = Vec::new();
                 if given.opening_owed {
                     let chars = match input {
                         Request::Opening(_, chars, _) => chars,
@@ -214,6 +215,7 @@ impl Engine {
                         now,
                     )?;
                     omitted = selection.omitted;
+                    shown = selection.shown;
                     answers.extend(selection.note);
                 }
                 if let Request::Heard(i) = input {
@@ -236,7 +238,11 @@ impl Engine {
                         .combined(owner, pairs.clone())
                         .map_err(|e| PlugError(e.0))?;
                     if query.chars > 0 {
-                        answers.extend(self.sessions.recall(view.as_ref(), query, deadline).await?);
+                        answers.extend(
+                            self.sessions
+                                .recall(view.as_ref(), query, &shown, deadline)
+                                .await?,
+                        );
                     }
                 }
                 if answers.is_empty() && !given.opening_owed {

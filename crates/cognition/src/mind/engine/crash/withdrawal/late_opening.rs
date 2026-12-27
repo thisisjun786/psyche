@@ -131,6 +131,45 @@ fn dropped_opening_precedes_recall_with_both_ranges_visible() {
 }
 
 #[test]
+fn matching_recall_does_not_repeat_the_recovered_request() {
+    let _clock = clock::freeze();
+    let (_dir, _, engine) = standing();
+    drop(engine.opening(&input(), &context(), Heard::MAX_CHARS));
+    let notes = listen(&engine, "new", "metric");
+    let text = notes.iter().map(|n| n.text.as_str()).collect::<String>();
+    assert_eq!(text.matches(REQUEST).count(), 1, "{text}");
+    let body: serde_json::Value = serde_json::from_str(&notes[0].text).unwrap();
+    assert_eq!(body["memory_data"][0]["text"], REQUEST);
+}
+
+#[test]
+fn cancelled_opening_retries_but_completed_empty_opening_does_not() {
+    let _clock = clock::freeze();
+    let (_dir, _, engine) = standing();
+    let cx = context();
+    cx.cancel.cancel();
+    assert!(
+        block(Plug::<Opening>::at(&engine, &input(), &cx))
+            .unwrap()
+            .is_empty()
+    );
+    let recovered = listen(&engine, "new", QUESTION);
+    assert!(recovered[0].text.contains(REQUEST));
+    // Everything is already visible, so this opening legitimately has no output.
+    assert!(
+        block(Plug::<Opening>::at(&engine, &input(), &context()))
+            .unwrap()
+            .is_empty()
+    );
+    engine.restore(&owner(), "new", &[]);
+    let fresh = listen(&engine, "fresh", "cats");
+    assert!(fresh[0].text.contains("cats"));
+    assert!(!fresh[0].text.contains(REQUEST));
+    assert_eq!(listen(&engine, "new", "cats"), fresh);
+    assert_eq!(engine.path_counts().opening_late, 0);
+}
+
+#[test]
 fn withdrawal_before_retry_reselects_only_surviving_requests() {
     let _clock = clock::freeze();
     let (_dir, seat, engine) = standing();

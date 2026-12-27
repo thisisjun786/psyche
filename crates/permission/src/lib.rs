@@ -119,20 +119,36 @@ impl Gate {
         self.rules.may_resume(who, call)
     }
 
-    /// A child cannot ask a person or borrow the parent's approval of
-    /// another act. A standing grant can answer a question, never a denial.
+    /// Delegation never transfers an answer. Only the parent's current
+    /// authority over this very call can cover it. A standing grant may
+    /// answer a question, never override a denial.
     pub fn permits_child(&self, parent: &SessionKey, child: &SessionKey, call: &Call) -> bool {
-        parent != child
-            && parent.owner == child.owner
-            && call.act.kind != Kind::Child
-            && self.rules.may(child, call, false) == Some(true)
-            && match self.rules.may(parent, call, false) {
-                Some(allowed) => allowed,
-                None => {
-                    self.rules.standing_grant(parent, call)
-                        && self.rules.may(parent, call, true) == Some(true)
-                }
-            }
+        self.child_policy(parent, child, call) == Some(true)
+    }
+
+    fn child_policy(&self, parent: &SessionKey, child: &SessionKey, call: &Call) -> Option<bool> {
+        if parent == child
+            || parent.owner != child.owner
+            || call.act.kind == Kind::Child
+            || !self.rules.may(child, call, false)?
+        {
+            return Some(false);
+        }
+        match self.rules.may(parent, call, false) {
+            None if self.rules.standing_grant(parent, call) => self.rules.may(parent, call, true),
+            other => other,
+        }
+    }
+
+    pub fn decide_child(
+        &self,
+        parent: &SessionKey,
+        child: &SessionKey,
+        run: RunId,
+        call: Call,
+    ) -> Decision {
+        let decision = self.child_policy(parent, child, &call);
+        self.verdict(child, run, call, decision)
     }
 
     pub fn decide(
@@ -149,7 +165,18 @@ impl Gate {
                 && a.rev == call.act.rev
                 && a.print == fingerprint(run, &call)
         });
-        match self.rules.may(who, &call, said_yes) {
+        let decision = self.rules.may(who, &call, said_yes);
+        self.verdict(who, run, call, decision)
+    }
+
+    fn verdict(
+        &self,
+        who: &SessionKey,
+        run: RunId,
+        call: Call,
+        decision: Option<bool>,
+    ) -> Decision {
+        match decision {
             Some(true) => Decision::Allowed(Allowed {
                 gate: self.id,
                 session: who.clone(),

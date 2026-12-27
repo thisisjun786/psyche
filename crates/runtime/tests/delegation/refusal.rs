@@ -353,18 +353,23 @@ async fn default_child_tools_keep_the_parent_catalog_except_delegate() {
     check_catalog(dir.path(), &["read", "remember", "correct"]).await;
 }
 
+// Crash after the parent synced ChildStarted, before the child opened.
+fn after_child_start(dir: &Path) -> tempfile::TempDir {
+    let journal = fs::read_to_string(dir.join("parent")).unwrap();
+    let start = journal.find(r#"\"kind\":\"child_started\""#).unwrap();
+    let end = start + journal[start..].find('\n').unwrap();
+    let copy = tempfile::tempdir().unwrap();
+    fs::write(copy.path().join("parent"), &journal[..=end]).unwrap();
+    copy
+}
+
 #[tokio::test]
 async fn wider_filter_cannot_expand_a_recorded_child_on_reopen() {
     let dir = tempfile::tempdir().unwrap();
     let settings = catalog(dir.path());
     finish(assembly(dir.path(), "delegate", true), settings.clone()).await;
     let key = check_catalog(dir.path(), &["read"]).await;
-    // Crash after the parent synced ChildStarted, before the child opened.
-    let journal = fs::read_to_string(dir.path().join("parent")).unwrap();
-    let start = journal.find(r#"\"kind\":\"child_started\""#).unwrap();
-    let end = start + journal[start..].find('\n').unwrap();
-    let copy = tempfile::tempdir().unwrap();
-    fs::write(copy.path().join("parent"), &journal[..=end]).unwrap();
+    let copy = after_child_start(dir.path());
     finish_with(
         assembly(copy.path(), "delegate", false),
         settings,
@@ -372,4 +377,19 @@ async fn wider_filter_cannot_expand_a_recorded_child_on_reopen() {
     )
     .await;
     assert_eq!(check_catalog(copy.path(), &["read"]).await, key);
+}
+
+#[tokio::test]
+async fn tightening_the_tool_filter_on_resume_blocks_a_recorded_grant() {
+    let dir = tempfile::tempdir().unwrap();
+    let settings = catalog(dir.path());
+    finish(assembly(dir.path(), "delegate", true), settings.clone()).await;
+    let key = check_catalog(dir.path(), &["read"]).await;
+    let copy = after_child_start(dir.path());
+    let mut parts = assembly(copy.path(), "read", true);
+    parts.child_tools = |_| false;
+    finish_with(parts, settings, How::Resume).await;
+    let child = items(copy.path(), key).await;
+    assert!(child.iter().any(|i| matches!(&i.event,
+        Entry::ToolResult { id, how: Outcome::Blocked, .. } if id == "attempt")));
 }

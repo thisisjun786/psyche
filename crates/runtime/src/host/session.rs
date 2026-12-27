@@ -87,7 +87,13 @@ pub async fn opening_batch(
     cancel: &Cancel,
     mut settings: Settings,
 ) -> Result<Vec<Entry>, Error> {
+    if settings.affinity.owner != key.owner {
+        return Err(Error::Sequence);
+    }
     if settings.parent.is_some() {
+        if cancel.is_cancelled() {
+            return Err(Error::Cancelled);
+        }
         // Both strings can contain private plug output. A child starts
         // with the task alone, even through the lower-level host API.
         settings.fixed.clear();

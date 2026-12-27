@@ -4,7 +4,7 @@
 
 use super::{Begun, Refused, Session, Store, identity};
 use psyche_outlets::{BoxFuture, store::StoreError};
-use psyche_types::{ActResult, RunId, SessionKey};
+use psyche_types::{ActResult, Entry, RunId, SessionKey};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -165,25 +165,18 @@ impl<S: Store> Session<S> {
         // Use the authenticated opening, never a parent supplied by the tool.
         // The adapter consumes Begun. Retain only the exact call for rechecking.
         let delegated = match self.items.first().map(|item| &item.event) {
-            Some(psyche_types::Entry::Opened(o)) if o.parent.is_some() => {
-                if !o.grant.tools.contains(&begun.call().tool) {
-                    return Err(LaunchError::Revoked);
-                }
-                Some(begun.call().clone())
-            }
+            Some(Entry::Opened(o)) => o.parent.as_ref().map(|first| {
+                (
+                    first.parent.clone(),
+                    begun.call().clone(),
+                    first.grant.tools.contains(&begun.call().tool),
+                )
+            }),
             _ => None,
         };
         let permitted = |session: &Self| {
-            let Some(call) = &delegated else {
-                return true;
-            };
-            let psyche_types::Entry::Opened(o) = &session.items[0].event else {
-                return false;
-            };
-            o.parent.as_ref().is_some_and(|first| {
-                session
-                    .gate
-                    .permits_child(&first.parent, session.key(), call)
+            delegated.as_ref().is_none_or(|(parent, call, listed)| {
+                *listed && session.gate.permits_child(parent, session.key(), call)
             })
         };
         if !permitted(self) {

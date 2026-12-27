@@ -196,6 +196,11 @@ impl Driver {
                     && risk::uncertain(items, &call);
                 let decision = if !available || matches!(objection, Narrow::Deny(_)) {
                     Judgment::Denied
+                } else if let Some(first) = &opening.parent {
+                    self.app
+                        .parts
+                        .gate
+                        .decide_child(&first.parent, self.session.key(), run, call)
                 } else {
                     self.app.parts.gate.decide(
                         self.session.key(),

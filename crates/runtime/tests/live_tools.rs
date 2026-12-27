@@ -769,3 +769,24 @@ async fn resumed_outward_call_reports_unknown_without_repeating_it() {
     .await
     .expect("outward recovery stalled");
 }
+
+#[tokio::test]
+async fn no_plugs_and_no_approval_never_release_an_outward_action() {
+    let dir = tempfile::tempdir().unwrap();
+    let (parts, _, counts) = fixture(
+        &dir.path().join("chat"),
+        Script::new("send", How::Create),
+        true,
+    );
+    let app = Icarus::new(parts);
+    for how in [How::Create, How::Resume] {
+        let first = (how == How::Create).then(|| ("go".into(), Delivery::Immediate));
+        let live = app.open(key(), opening("send"), how, first).await.unwrap();
+        let question = next_action(&mut live.events()).await;
+        assert!(matches!(question, EventKind::Question { call, .. }
+            if call.act.kind == Kind::Outward && call.args == ARGS));
+        live.close().await.unwrap();
+        assert_eq!(counts.launches.load(SeqCst), 0);
+        assert_eq!(counts.releases.load(SeqCst), 0);
+    }
+}

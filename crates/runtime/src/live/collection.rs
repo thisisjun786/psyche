@@ -46,6 +46,9 @@ impl Driver {
             })
             .collect();
         let mut opening = opening::current(settings(items)?, items);
+        // Do not even carry the parent's assembled instructions into the job.
+        opening.fixed = String::new();
+        opening.tail = String::new();
         opening.parent = Some(start.first(self.session.key()));
         opening.affinity = start.child.clone();
         opening.grant = start.grant.clone();

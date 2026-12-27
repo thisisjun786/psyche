@@ -189,7 +189,7 @@ async fn memory_and_village_notes_stay_out_of_delegation_and_its_approval() {
 
     // The task itself would trigger recall if the child could consult Moirai.
     let task = "Review the orchard map.";
-    let args = json!({"name":"critic","task":task,"tools":[]}).to_string();
+    let args = json!({"name":"critic","task":task}).to_string();
     let delegate = response(json!({
         "type":"function_call","call_id":"review","name":"delegate","arguments":args
     }));
@@ -212,7 +212,17 @@ async fn memory_and_village_notes_stay_out_of_delegation_and_its_approval() {
     assert_eq!(question["arguments"], args);
 
     let [parent, child, _]: [Value; 3] = gateway.requests().try_into().unwrap();
-    assert_eq!(child["tools"], json!([]));
+    for name in ["remember", "correct", "delegate"] {
+        let offers = |request: &Value| {
+            request["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|t| t["name"] == name)
+        };
+        assert!(offers(&parent));
+        assert!(!offers(&child));
+    }
     assert_eq!(child["input"][0]["content"][0]["text"], task);
     let input = parent["input"].to_string();
     let child = child.to_string();

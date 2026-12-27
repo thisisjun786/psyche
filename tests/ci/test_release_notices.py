@@ -57,6 +57,24 @@ def test_a_tree_whose_table_and_release_list_match_it_passes(tmp_path):
     assert cpn.check(_tree(tmp_path, {})) == []
 
 
+def test_mit_tests_do_not_reuse_a_deleted_workspace(tmp_path, monkeypatch):
+    root = _tree(tmp_path / "repo", {
+        "Cargo.toml": '[workspace]\nmembers = ["crates/engine"]\n',
+        "rust-toolchain.toml": (REPO / "rust-toolchain.toml").read_bytes(),
+        "crates/engine/Cargo.toml": '[package]\nname = "engine"\nversion = "0.1.0"\nlicense = "MIT"\n',
+        "crates/engine/src/lib.rs": '''
+#[test]
+fn example_is_available() {
+    assert!(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("example").exists());
+}
+''',
+        "crates/engine/example": "A test fixture\n",
+    })
+    monkeypatch.setenv("CARGO_TARGET_DIR", str(tmp_path / "shared-build"))
+    assert cpn.check(root, test_mit=True) == []
+    assert cpn.check(root, test_mit=True) == []
+
+
 @pytest.fixture
 def release(tmp_path):
     directory = tmp_path / "output"

@@ -171,8 +171,9 @@ def check_mit_workspace(root: Path, tracked: list[str], run_tests: bool) -> list
         ]
         if run_tests and not errors:
             # Removing the application lets Cargo prune its packages from the copy of Cargo.lock.
+            # A shared target can reuse binaries with CARGO_MANIFEST_DIR pointing at a deleted copy.
             for command in (["check", "--all-targets"], ["test", "--locked"]):
-                if subprocess.run(["cargo", *command, "--workspace"], cwd=workspace).returncode:
+                if subprocess.run(["cargo", *command, "--workspace", "--target-dir", "target"], cwd=workspace).returncode:
                     return [f"cargo {command[0]} failed without the core directories"]
         return errors
 

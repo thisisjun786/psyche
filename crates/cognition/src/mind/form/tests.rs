@@ -17,6 +17,7 @@ fn lines(texts: &[&str]) -> Vec<Said> {
             session: "one".into(),
             place: i.try_into().unwrap(),
             speaker: "Assistant".into(),
+            person: true,
             at: Moment(-1),
             text: (*text).into(),
         })
@@ -248,6 +249,7 @@ fn only_the_persons_standing_request_can_survive_review_as_always() {
         "Please use footnotes in future replies.",
     ]);
     rows[0].speaker = "Pip".into();
+    rows[0].person = false;
     rows[1].speaker = "Rio".into();
     let owner = Owner::new("studio", "Rio", "Pip").unwrap();
     let model = model(&owner);
@@ -291,6 +293,7 @@ fn earlier_context_can_resolve_a_value_without_becoming_its_source() {
     let mut rows = lines(&["We need a dozen crates.", "How many?", "Actually, sixteen."]);
     rows[0].speaker = "Rio".into();
     rows[1].speaker = "Pip".into();
+    rows[1].person = false;
     rows[2].speaker = "Rio".into();
     let owner = Owner::new("studio", "Rio", "Pip").unwrap();
     let chunk = &chunks(&rows, 2, false)[0];
@@ -561,6 +564,7 @@ fn changes_are_events_and_never_directly_replace_an_old_claim() {
 fn background_is_citable_once_and_available_to_independent_later_chunks() {
     let mut rows = lines(&["turn"; 26]);
     rows[0].speaker.clear();
+    rows[0].person = false;
     rows[0].text = "Mia is Leo's aunt".into();
     let all = chunks(&rows, 0, false);
     let mut raw = item(1, &rows[0].text);

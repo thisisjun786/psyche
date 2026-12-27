@@ -45,6 +45,7 @@ fn line(place: u64, text: &str) -> Said {
         session: "here".into(),
         place,
         speaker: "Zev".into(),
+        person: false,
         at: Moment(5),
         utc_offset_min: None,
         text: text.into(),

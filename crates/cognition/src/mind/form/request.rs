@@ -24,10 +24,10 @@ impl Model<'_> {
     fn line(&self, said: &Said) -> Value {
         let date = calendar::date(said.at.local(said.utc_offset_min));
         let mut row = json!({"speaker":said.speaker,"date":date,"text":said.text});
-        if said.speaker == self.owner.agent() {
-            row["role"] = json!("assistant");
-        } else if said.speaker == self.owner.person() {
+        if said.person {
             row["role"] = json!("person");
+        } else if said.speaker == self.owner.agent() {
+            row["role"] = json!("assistant");
         }
         row
     }

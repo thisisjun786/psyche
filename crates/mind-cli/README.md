@@ -55,6 +55,14 @@ overrides `--space`. The CLI groups input in memory until EOF and prints
 one JSON report per space as work finishes. Progress and errors go to
 standard error. `stats` alone counts spaces.
 
+Speaker names are labels. The input format cannot confirm which lines
+the owner spoke, even if a name matches the owner. The CLI therefore sends
+no line with the `person` role. New claims have `always: false` even when
+the model proposes a standing request. They remain searchable but do not
+appear as standing requests in the opening. The proposal alone triggers
+no extra review. Other reasons for review still apply. Opening an existing
+ledger does not rewrite previously stored claims.
+
 ## Storage and recovery
 
 The default storage directory is `$HOME/.psyche/mind`. Setting `PSYCHE_HOME`

@@ -54,6 +54,7 @@ fn line(n: u64, text: &str) -> Said {
         session: "s".into(),
         place: n,
         speaker: "Mira".into(),
+        person: false,
         at: Moment(i64::try_from(n).unwrap()),
         text: text.into(),
     }

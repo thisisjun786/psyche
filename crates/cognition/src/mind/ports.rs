@@ -15,6 +15,8 @@ pub struct Said {
     /// Place within the session, for reading what stood before and after.
     pub place: u64,
     pub speaker: String,
+    /// The host confirmed that the owner said this. Never infer it from `speaker`.
+    pub person: bool,
     pub at: Moment,
     /// Minutes east of UTC when the line was spoken, if recorded.
     pub utc_offset_min: Option<i32>,

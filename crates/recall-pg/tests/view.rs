@@ -48,6 +48,7 @@ fn line(id: &str, place: u64) -> Said {
         session: "session".into(),
         place,
         speaker: "A".into(),
+        person: false,
         at: Moment(-2),
         text: format!("dispatch {id}"),
     }

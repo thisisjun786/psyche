@@ -39,6 +39,7 @@ fn withdrawal_drops_private_postings_and_comparisons() {
         session: "s".into(),
         place: 1,
         speaker: "A".into(),
+        person: false,
         at: Moment(1),
         text: "amberorchid".into(),
     };

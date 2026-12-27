@@ -159,6 +159,8 @@ impl Ledger {
                     session: r.get(1)?,
                     place: number(r, 2)?,
                     speaker: r.get(3)?,
+                    // Imported speaker labels carry no proof of ownership.
+                    person: false,
                     at: Moment(r.get(4)?),
                     utc_offset_min: None,
                     text: r.get(5)?,

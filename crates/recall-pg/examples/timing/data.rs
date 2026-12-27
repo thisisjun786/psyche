@@ -137,6 +137,7 @@ impl Record {
             session: format!("session-{}", (seq - 1) / 50),
             place: (seq - 1) % 50,
             speaker: "user".into(),
+            person: false,
             at,
             text: format!("{text} Please update the team calendar."),
         };

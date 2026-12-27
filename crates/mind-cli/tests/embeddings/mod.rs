@@ -81,6 +81,44 @@ fn working_provider() {
 }
 
 #[test]
+fn a_speaker_label_cannot_create_a_standing_request() {
+    let dir = tempfile::tempdir().unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut child = command(&dir, &listener).spawn().unwrap();
+    let text = "Please always use metric units.";
+    let row = json!({"session":"s","id":"1","speaker":"Mira",
+        "at":"2025-01-01T00:00:00Z","text":text});
+    writeln!(child.stdin.take().unwrap(), "{row}").unwrap();
+    let mut proposed = claim(1);
+    proposed["claims"][0]["text"] = json!(text);
+    proposed["claims"][0]["quote"] = json!(text);
+    proposed["claims"][0]["always"] = json!(true);
+    reply(receive(&listener), &proposed.to_string());
+    drop(listener);
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success());
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["calls"]["attempts"], 1);
+    assert!(report["calls"]["by_stage"].get("check").is_none());
+    let out = Command::new(env!("CARGO_BIN_EXE_psyche-mind"))
+        .env_clear()
+        .env("PSYCHE_HOME", dir.path())
+        .env("PSYCHE_EMBED_MODEL", "fixture")
+        .args(["search", "--space", "restart", "--question", "metric"])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let found: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(found["opening"], "");
+    let items = found["items"].as_array().unwrap();
+    assert!(
+        items
+            .iter()
+            .any(|hit| hit["item"]["text"] == text && hit["item"]["always"] == false)
+    );
+}
+
+#[test]
 fn answer_sends_the_exact_search_text() {
     let dir = tempfile::tempdir().unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();

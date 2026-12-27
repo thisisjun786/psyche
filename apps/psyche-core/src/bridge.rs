@@ -149,7 +149,7 @@ impl Projection {
                 reason,
             },
             EventKind::SummaryUnavailable => {
-                eprintln!("psyche: Background summary unavailable. Continuing without shortening.");
+                eprintln!("psyche: Background summary unavailable.");
                 return Ok(None);
             }
             EventKind::SummaryDeferred(reason) => {

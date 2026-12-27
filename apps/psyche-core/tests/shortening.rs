@@ -107,22 +107,37 @@ fn exhausted_summary_budget_sends_only_the_original_foreground_request() {
 }
 
 #[test]
-fn a_real_length_refusal_can_recover_locally_when_no_summary_is_admitted() {
+fn a_real_length_refusal_can_recover_locally_without_a_summary() {
+    for failure in [None, Some("model_not_found"), Some("invalid_api_key")] {
+        local_recovery(failure);
+    }
+}
+
+fn local_recovery(failure: Option<&str>) {
     let root = tempfile::tempdir().unwrap();
     let work = root.path().join("work");
     std::fs::create_dir(&work).unwrap();
-    let server = Gateway::new(vec![
+    let mut replies = vec![
         reply(Format::Responses, "noted"),
         "data: {\"type\":\"error\",\"error\":{\"code\":\"context_length_exceeded\"}}\n\n".into(),
-        reply(Format::Responses, "recovered"),
-    ]);
+    ];
+    if let Some(code) = failure {
+        let error = json!({"type":"error","error":{"code":code}});
+        replies.push(format!("data: {error}\n\n"));
+    }
+    replies.push(reply(Format::Responses, "recovered"));
+    let server = Gateway::new(replies);
     for prompt in ["prior exchange", "current question"] {
         let output = support::binary()
             .current_dir(&work)
             .env("PSYCHE_HOME", root.path().join("home"))
             .env("PSYCHE_ENGINES", "none")
             .env("PSYCHE_FORMAT", "openai-responses")
-            .env("PSYCHE_BACKGROUND_CALLS", "0")
+            .env(
+                "PSYCHE_BACKGROUND_CALLS",
+                if failure.is_some() { "1" } else { "0" },
+            )
+            .env("PSYCHE_BACKGROUND_MODEL", "small")
             .env("ICARUS_BASE_URL", server.base_url())
             .env("ICARUS_API_KEY", "local")
             .args(["run", "--session", "long", "--model", "fixture", prompt])
@@ -132,12 +147,19 @@ fn a_real_length_refusal_can_recover_locally_when_no_summary_is_admitted() {
         if prompt == "current question" {
             assert!(String::from_utf8_lossy(&output.stdout).contains("recovered"));
             assert!(
-                String::from_utf8_lossy(&output.stderr).contains("Summary deferred"),
+                String::from_utf8_lossy(&output.stderr).contains(if failure.is_some() {
+                    "summary unavailable"
+                } else {
+                    "Summary deferred"
+                }),
                 "{output:?}"
             );
         }
     }
-    let sent = server.requests();
+    let mut sent = server.requests();
+    if failure.is_some() {
+        assert_eq!(sent.remove(2)["model"], "small");
+    }
     assert_eq!(sent.len(), 3);
     assert!(sent.iter().all(|r| r["model"] == "fixture"));
     assert!(sent[2].to_string().contains("Context limit reached"));

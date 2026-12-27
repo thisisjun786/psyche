@@ -94,7 +94,7 @@ struct Ledger {
 impl Ledger {
     fn advance(&mut self, at: u64) {
         if let Some(seconds) = self.window_seconds {
-            let window = at / seconds.get();
+            let window = at / seconds;
             if window > self.window {
                 self.window = window;
                 self.background = Totals::default();

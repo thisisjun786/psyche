@@ -308,28 +308,28 @@ impl Driver {
             self.cut_receipt = report.receipt;
             return Ok(());
         }
-        if let Some(ModelError::BudgetDeferred(reason)) = report.error {
-            self.feed.transient(
-                self.session.run(),
-                super::EventKind::SummaryDeferred(reason),
-            );
+        let unavailable = match &report.error {
+            Some(ModelError::BudgetDeferred(reason)) => {
+                Some(super::EventKind::SummaryDeferred(*reason))
+            }
+            Some(ModelError::Refused(_) | ModelError::Fatal(_))
+                if self.app.parts.summary_model.is_some() =>
+            {
+                Some(super::EventKind::SummaryUnavailable)
+            }
+            _ => None,
+        };
+        if let Some(event) = unavailable {
+            self.feed.transient(self.session.run(), event);
             if !overflow {
                 return self.send_unshortened(report).await;
             }
-            // No summary was sent. Use the original foreground length refusal
-            // and the accepted prefix for local recovery, without a fake receipt.
+            // The original foreground length refusal authorizes local recovery.
+            // Keep any actual summary receipt, never invent one on deferral.
             report.error = Some(ModelError::TooLong);
         }
         // A change in history invalidates summary text, never a provider wait.
         if let Some(error) = report.error.take_if(|e| !matches!(e, ModelError::TooLong)) {
-            if !overflow
-                && self.app.parts.summary_model.is_some()
-                && matches!(error, ModelError::Refused(_) | ModelError::Fatal(_))
-            {
-                self.feed
-                    .transient(self.session.run(), super::EventKind::SummaryUnavailable);
-                return self.send_unshortened(report).await;
-            }
             if !overflow && matches!(error, ModelError::Later { .. }) && !self.run.can_retry() {
                 return self.send_unshortened(report).await;
             }

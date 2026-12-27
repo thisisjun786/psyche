@@ -334,7 +334,7 @@ impl Gateway {
         } else {
             None
         };
-        let mut attempt = self.recorder.start(model, self.format);
+        let mut attempt = self.recorder.start(model, self.format, cancel);
         attempt.permit = permit;
         if let Some(route) = &self.riya {
             attempt.bind_riya(route);

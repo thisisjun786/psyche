@@ -370,13 +370,13 @@ async fn model_errors_and_deadlines_keep_one_receipt_per_attempt() {
     assert!(matches!(result.end, PrivateEnd::ModelFailed(_)));
     assert_eq!(start.elapsed(), Duration::from_millis(run().limits.ms));
     assert_eq!(result.usage, [Usage::default()]);
-    assert!(log.sends.lock().unwrap()[0].1.is_cancelled());
+    assert!(log.sends.lock().unwrap()[0].1.expired());
     let start = Instant::now();
     let result = runtime.private(run(), None, &Cancel::default()).await;
     assert!(matches!(result.end, PrivateEnd::Refused(_)));
     assert_eq!(start.elapsed(), Duration::from_millis(run().limits.ms));
     assert_eq!(result.usage, [report()]);
-    assert!(log.sends.lock().unwrap()[1].1.is_cancelled());
+    assert!(log.sends.lock().unwrap()[1].1.expired());
 }
 
 #[tokio::test(start_paused = true)]

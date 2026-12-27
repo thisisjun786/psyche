@@ -658,3 +658,40 @@ async fn reasoning_is_replayed_only_for_the_same_route_with_tool_results() {
     assert_eq!(request["messages"][1]["tool_calls"][0]["id"], "t");
     assert_eq!(request["messages"][2]["tool_call_id"], "t");
 }
+
+#[tokio::test]
+async fn private_deadlines_exhaust_retries_even_if_the_host_drops_the_stream() {
+    let mut f = Fixture::new().await;
+    let budget = metered(&mut f, 100, 10);
+    for _ in 0..3 {
+        let cancel = Cancel::default();
+        let server = async {
+            let (mut conn, _) = broken::receive(&f.peer).await;
+            let event =
+                json!({"choices":[],"usage":{"prompt_tokens":1,"completion_tokens":0,"cost":0}});
+            conn.write_all(format!("{HEAD}data: {event}\n\n").as_bytes())
+                .await
+                .unwrap();
+            let mut byte = [0];
+            assert!(matches!(conn.read(&mut byte).await, Ok(0) | Err(_)));
+        };
+        let client = async {
+            let mut stream = f.gateway.send(&f.wire, &cancel).await.unwrap();
+            while let Some(Ok(Piece::Usage(usage))) = stream.next().await {
+                if usage.output == Some(0) {
+                    cancel.expire();
+                    cancel.cancel();
+                    return;
+                }
+            }
+            panic!("missing usage before deadline");
+        };
+        tokio::time::timeout(Duration::from_secs(5), async {
+            tokio::join!(server, client)
+        })
+        .await
+        .unwrap();
+    }
+    assert_eq!(budget.totals(Task::World).tokens, 3);
+    assert_eq!(budget.begin(Task::World).err(), Some(Deferred::Retries));
+}

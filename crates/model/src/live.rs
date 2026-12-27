@@ -68,6 +68,7 @@ struct Recorder {
 }
 
 struct SendGuard<'a> {
+    cancel: &'a psyche_types::Cancel,
     permit: Option<crate::budget::Permit>,
     completion: crate::budget::Completion,
     prompt: Option<u64>,
@@ -83,8 +84,14 @@ struct SendGuard<'a> {
 }
 
 impl Recorder {
-    fn start(&self, model: String, format: Format) -> SendGuard<'_> {
+    fn start<'a>(
+        &'a self,
+        model: String,
+        format: Format,
+        cancel: &'a psyche_types::Cancel,
+    ) -> SendGuard<'a> {
         SendGuard {
+            cancel,
             permit: None,
             completion: crate::budget::Completion::Interrupted,
             prompt: None,
@@ -131,6 +138,11 @@ impl Drop for SendGuard<'_> {
                 // Pre-output refusal counts are diagnostic. Keep any explicit bill.
                 charge.tokens = 0;
                 charge.incomplete = false;
+            }
+            if self.cancel.expired()
+                && matches!(self.completion, crate::budget::Completion::Interrupted)
+            {
+                self.completion = crate::budget::Completion::Failed;
             }
             permit.finish(charge, self.completion);
         }

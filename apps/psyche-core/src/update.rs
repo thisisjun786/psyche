@@ -121,13 +121,21 @@ impl Update {
 
     /// Returns whether a finished update was kept.
     fn resolve(&self) -> Result<bool, String> {
-        let current = digest(&self.installed)?;
+        if !self
+            .installed
+            .symlink_metadata()
+            .map_err(at(&self.installed))?
+            .is_file()
+        {
+            return Err(at(&self.installed)("not a regular file"));
+        }
         match self.stage.symlink_metadata() {
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
             Ok(found) if found.is_dir() => {}
             Ok(_) => return Err(at(&self.stage)("not an update folder")),
             Err(error) => return Err(at(&self.stage)(error)),
         }
+        let current = digest(&self.installed)?;
         let mut found = Vec::new();
         for entry in self.stage.read_dir().map_err(at(&self.stage))? {
             let name = entry.map_err(at(&self.stage))?.file_name();

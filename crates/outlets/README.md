@@ -2,8 +2,20 @@
 # psyche-outlets
 
 This crate defines how a host connects a run to extensions, a model and
-storage. It depends only on [psyche-types](../types/README.md). The host
-supplies the implementations and drives the asynchronous calls.
+storage. The default build depends only on [psyche-types](../types/README.md).
+The host supplies the implementations and drives the asynchronous calls.
+
+## Serve a local session
+
+Enable the `host` feature for the [JSONL host pipe](../../contracts/host/README.md).
+Open one `host::Slot` per fresh session with the authenticated owner.
+Return a run-specific `Work` handle when a prompt starts. Deliver words to
+that handle and refuse them if it has closed. A stop asks it to cancel.
+Keep the slot occupied until `finish` accepts a terminal event from the core.
+
+The [Harbor example](examples/harbor.rs) assembles a note and returns it at EOF.
+A product can supply its own work without changing an engine. Keep durable
+records and permission decisions in the core.
 
 ## Extend a run
 

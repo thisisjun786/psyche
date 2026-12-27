@@ -68,7 +68,7 @@ impl<W: Work> Slot<W> {
         if meaning == "invalid" {
             return reject(None, "Invalid request.");
         }
-        let id = frame["id"].as_u64().unwrap();
+        let id = wire::integer(&frame["id"]).unwrap();
         if !self.seen.insert(id) {
             return reject(Some(id), "Duplicate request ID.");
         }

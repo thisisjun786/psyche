@@ -17,6 +17,7 @@
   ["request", {"type":"stop","id":8,"run":null}, "invalid"],
   ["request", {"type":"status","id":9007199254740991}, "inspect"],
   ["request", {"type":"status","id":9007199254740992}, "invalid"],
+  ["request", {"type":"status","id":1.0}, "inspect"],
   ["request", {"type":"status","id":1.5}, "invalid"],
   ["request", {"type":"future","id":1}, "invalid"],
   ["event", {"type":"ready","version":1,"session":"s1","resumed":false}, "ready"],

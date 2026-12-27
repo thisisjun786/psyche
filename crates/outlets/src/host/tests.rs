@@ -24,10 +24,14 @@ fn open() -> Slot<Mailbox> {
 struct Mailbox {
     received: Vec<(Delivery, String)>,
     stopping: bool,
+    closed: bool,
 }
 
 impl Work for Mailbox {
     fn words(&mut self, when: Delivery, text: &str) -> bool {
+        if self.closed {
+            return false;
+        }
         self.received.push((when, text.to_owned()));
         true
     }
@@ -57,6 +61,7 @@ fn only_the_named_live_run_can_receive_words_or_stop() {
         send(&mut slot, words(2, old, "follow")).unwrap()["run"],
         *old
     );
+    assert_eq!(slot.work().unwrap().received[1].0, Delivery::FollowUp);
     assert!(slot.finish(&json!({"type":"done","run":old,"seq":3,"answer":"high"})));
     let rejected =
         |event: Option<Value>| assert_eq!(decode(Direction::Event, &event.unwrap()), "rejected");
@@ -93,4 +98,27 @@ fn only_the_named_live_run_can_receive_words_or_stop() {
     assert!(!slot.finish(&json!({"type":"done","seq":5,"run":current,"answer":"late"})));
     assert!(slot.finish(&json!({"type":"stopped","seq":6,"run":current})));
     assert!(slot.work().is_none());
+}
+
+#[test]
+fn a_closed_recipient_cannot_turn_words_into_a_new_prompt() {
+    let mut slot = open();
+    let accepted = slot
+        .request(&json!({"type":"prompt","id":1,"text":"tide"}), |_, _, _| {
+            Some(Mailbox {
+                closed: true,
+                ..Mailbox::default()
+            })
+        })
+        .unwrap();
+    let run = &accepted["run"];
+    let late = json!({"type":"words","id":2,"run":run,"when":"follow","text":"late"});
+    let response = slot
+        .request(&late, |_, _, _| panic!("started another run"))
+        .unwrap();
+    assert_eq!(decode(Direction::Event, &response), "rejected");
+    assert!(slot.work().unwrap().received.is_empty());
+    let end = json!({"type":"error","run":run,"id":null,"code":"runtime","cause":"Closed."});
+    assert!(slot.finish(&end));
+    assert!(!slot.finish(&end));
 }

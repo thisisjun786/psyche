@@ -7,9 +7,8 @@ import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { createInterface } from 'node:readline'
 import { test, type TestContext } from 'node:test'
-import { decode } from './host.ts'
+import { connect, probe } from './probe.ts'
 
 assert(process.env.PSYCHE_BIN, 'Set PSYCHE_BIN to the built psyche executable')
 const psyche = resolve(process.env.PSYCHE_BIN)
@@ -34,11 +33,6 @@ function sandbox(t: TestContext) {
   return { cwd, env, cleanup }
 }
 
-function validate(direction: 'request' | 'event', frame: unknown) {
-  const result = decode(direction, frame)
-  assert(!['invalid', 'incompatible'].includes(result), `${result} ${direction} ${JSON.stringify(frame)}`)
-}
-
 for (const product of ['bundled', 'external']) {
   test(`Psyche Core v1 with the ${product} product`, { timeout: 15_000 }, async t => {
     const { cwd, env, cleanup } = sandbox(t)
@@ -59,62 +53,31 @@ for (const product of ['bundled', 'external']) {
         ...(product === 'external' && { PSYCHE_PRODUCT: example, PSYCHE_AGENT: 'mara' }),
       },
     })
-    await once(core, 'spawn')
-    core.stderr.pipe(process.stderr)
-    const closed = once(core, 'close')
-    cleanup.defer(async () => {
-      core.kill('SIGKILL')
-      await closed
-    })
-
-    const lines = createInterface({ input: core.stdout })[Symbol.asyncIterator]()
-    function send(frame: object) {
-      validate('request', frame)
-      core.stdin.write(JSON.stringify(frame) + '\n')
-    }
-    async function expect(expected: object) {
-      for (;;) {
-        const line = await lines.next()
-        assert(!line.done, `EOF waiting for ${JSON.stringify(expected)}`)
-        const event = JSON.parse(line.value)
-        if (event.type === 'usage') continue
-        validate('event', event)
-        assert.partialDeepStrictEqual(event, expected)
-        return event
-      }
-    }
-
-    await expect({ type: 'ready', version: 1, session: 'example', resumed: false })
-    send({ type: 'status', id: 1 })
-    await expect({ type: 'status', id: 1, run: null })
-
-    send({ type: 'prompt', id: 2, text: 'Read the guide.' })
-    const { run } = await expect({ type: 'accepted', id: 2 })
-    await modelRequest
-    const words = { type: 'words', run, when: 'follow', text: 'Summarize it.' }
-    send({ ...words, id: 3 })
-    await expect({ type: 'accepted', id: 3, run })
-
-    send({ type: 'stop', id: 4, run })
-    await expect({ type: 'stopped', run })
-    send({ ...words, id: 5 })
-    await expect({ type: 'error', id: 5, run: null, code: 'invalid' })
+    const { closed } = await connect(core, cleanup)
+    const { run, send, expect } = await probe(core, modelRequest)
+    send({ type: 'stop', id: 9, run })
+    await expect('stopped', { type: 'stopped', run })
     core.stdin.end()
     assert.deepEqual(await closed, [130, null]) // Confirmed stop.
   })
 }
 
-test('an incompatible product is refused before ready', t => {
-  const { cwd, env } = sandbox(t)
-  const product = join(env.HOME, 'product')
-  cpSync(example, product, { recursive: true })
-  writeFileSync(join(product, 'product.yaml'), 'format: unstable-1\nname: Harbor\nmade_for: 999.0.0\n')
-  const result = spawnSync(psyche, ['rpc'], {
-    cwd, encoding: 'utf8', timeout: 5_000, killSignal: 'SIGKILL',
-    env: { ...env, ICARUS_BASE_URL: 'http://127.0.0.1:1', PSYCHE_PRODUCT: product },
+for (const [fault, declaration] of [
+  ['incompatible version', 'made_for: 999.0.0'],
+  ['unknown field', 'made_for: 0.1.0-alpha.2\nstop: false'],
+]) {
+  test(`refuse a product with an ${fault} before ready`, t => {
+    const { cwd, env } = sandbox(t)
+    const product = join(env.HOME, 'product')
+    cpSync(example, product, { recursive: true })
+    writeFileSync(join(product, 'product.yaml'), `format: unstable-1\nname: Harbor\n${declaration}\n`)
+    const result = spawnSync(psyche, ['rpc'], {
+      cwd, encoding: 'utf8', timeout: 5_000, killSignal: 'SIGKILL',
+      env: { ...env, ICARUS_BASE_URL: 'http://127.0.0.1:1', PSYCHE_PRODUCT: product },
+    })
+    assert.ifError(result.error)
+    assert.equal(result.stdout, '')
+    assert.equal(result.status, 3)
+    assert.match(result.stderr, /invalid product contract|incompatible made_for/i)
   })
-  assert.ifError(result.error)
-  assert.equal(result.stdout, '')
-  assert.equal(result.status, 3)
-  assert.match(result.stderr, /incompatible|made_for/i)
-})
+}

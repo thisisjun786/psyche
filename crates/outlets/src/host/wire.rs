@@ -21,6 +21,14 @@ pub(super) fn token(s: &str) -> bool {
     !s.is_empty() && !s.chars().any(|c| c.is_whitespace() || c.is_control())
 }
 
+// JavaScript represents both 1 and 1.0 as the same number. Never round an
+// identifier into range or truncate a fractional value.
+pub(super) fn integer(value: &Value) -> Option<u64> {
+    let n = value.as_f64()?;
+    (n.fract() == 0.0 && (0.0..=SPEC["maxInteger"].as_f64().unwrap()).contains(&n))
+        .then_some(n as u64)
+}
+
 fn matches(rule: &Value, value: &Value) -> bool {
     if let Some(choices) = rule.as_array() {
         return choices.contains(value);
@@ -30,9 +38,8 @@ fn matches(rule: &Value, value: &Value) -> bool {
         return rule.ends_with('?');
     }
     match rule.trim_end_matches('?') {
-        "id" | "uint" => value
-            .as_u64()
-            .is_some_and(|n| (n > 0 || rule != "id") && n <= SPEC["maxInteger"].as_u64().unwrap()),
+        "id" => integer(value).is_some_and(|n| n > 0),
+        "uint" => integer(value).is_some(),
         "bool" => value.is_boolean(),
         "string" => value.is_string(),
         "strings" => value
@@ -62,7 +69,7 @@ pub fn decode(direction: Direction, frame: &Value) -> &str {
     {
         return "invalid";
     }
-    if frame["type"] == "ready" && frame["version"] != SPEC["version"] {
+    if frame["type"] == "ready" && integer(&frame["version"]) != SPEC["version"].as_u64() {
         return "incompatible";
     }
     if let Some(meaning) = shape["nullRun"].as_str()

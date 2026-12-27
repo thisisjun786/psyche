@@ -4,7 +4,10 @@
 pub use crate::drive::receipts::JudgmentReceipt;
 use crate::host::dispatch::{Clock, SystemClock};
 use psyche_outlets::{At, BoxFuture, Cancel, judgment::*};
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::HashMap,
+    sync::{Arc, Once},
+};
 
 /// Implement on a run-local host. Checks must be local and nonblocking.
 pub trait JudgmentHost: Send + Sync {
@@ -22,6 +25,7 @@ pub struct JudgmentRunner {
     host: Arc<dyn JudgmentHost>,
     clock: SystemClock,
     outage: Cancel,
+    alert: Once,
 }
 
 impl JudgmentRunner {
@@ -31,6 +35,7 @@ impl JudgmentRunner {
             host,
             clock: SystemClock::default(),
             outage: Cancel::default(),
+            alert: Once::new(),
         }
     }
 
@@ -103,6 +108,7 @@ impl JudgmentRunner {
         }
         Ok(outcomes)
     }
+
     async fn send(
         &self,
         provider: &dyn JudgmentProvider,
@@ -115,25 +121,24 @@ impl JudgmentRunner {
         let limit = At(now.0.saturating_add(500)).min(scope.deadline);
         let response = tokio::select! {
             biased;
-            _ = self.outage.cancelled() => Err(ProviderError::GatewayOutage),
+            _ = self.outage.cancelled() => {
+                cancel.cancel();
+                return Err(JudgmentError::GatewayOutage);
+            },
             _ = cancel.cancelled() => return Err(JudgmentError::Cancelled),
             _ = self.clock.until(limit) => return Ok(vec![Err(FallbackReason::TimedOut);chunk.len()]),
             response = provider.send(chunk, cancel) => response,
         };
-        let answers = match response {
+        attempt.receipt.usage = response.usage;
+        let answers = match response.answers {
             Err(ProviderError::GatewayOutage) => {
+                self.outage.cancel();
                 cancel.cancel();
-                if !self.outage.is_cancelled() {
-                    self.outage.cancel();
-                    self.host.alert_and_stop(scope);
-                }
+                self.alert.call_once(|| self.host.alert_and_stop(scope));
                 return Err(JudgmentError::GatewayOutage);
             }
             Err(ProviderError::Transient) => vec![Err(FallbackReason::Transient); chunk.len()],
-            Ok(response) => {
-                attempt.receipt.usage = Some(response.usage);
-                reconcile(chunk, response.answers)
-            }
+            Ok(answers) => reconcile(chunk, answers),
         };
         self.check(scope, cancel)?;
         if self.clock.now() >= limit {
@@ -144,6 +149,10 @@ impl JudgmentRunner {
 }
 
 impl JudgmentOutlet for JudgmentRunner {
+    fn batch_cap(&self) -> Option<std::num::NonZeroUsize> {
+        self.provider.as_ref().map(|provider| provider.batch_cap())
+    }
+
     fn judge<'a>(
         &'a self,
         request: JudgmentBatchRequest,

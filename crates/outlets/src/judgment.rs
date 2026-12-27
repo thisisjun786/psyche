@@ -10,14 +10,8 @@ use crate::{BoxFuture, Cancel};
 pub use psyche_types::judgment::*;
 use std::num::NonZeroUsize;
 
-/// The gateway owns health classification across calls and sessions.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ProviderError {
-    Transient,
-    GatewayOutage,
-}
-
 /// Product-bound path and limits. Dropping the future must stop the send.
+/// Count dropped sends when classifying persistent gateway failure.
 /// Never parse generated prose as a probability distribution.
 pub trait JudgmentProvider: Send + Sync {
     fn model_path(&self) -> &str;
@@ -29,12 +23,17 @@ pub trait JudgmentProvider: Send + Sync {
         &'a self,
         questions: &'a [JudgmentQuestion],
         cancel: &'a Cancel,
-    ) -> BoxFuture<'a, Result<JudgmentResponse, ProviderError>>;
+    ) -> BoxFuture<'a, JudgmentResponse>;
 }
 
 /// Returns one advisory outcome per input, in input order. A batch error
 /// invalidates the entire result, including any earlier chunks.
 pub trait JudgmentOutlet: Send + Sync {
+    /// The host can use this to fit interactive work into one send.
+    fn batch_cap(&self) -> Option<NonZeroUsize> {
+        None
+    }
+
     fn judge<'a>(
         &'a self,
         request: JudgmentBatchRequest,

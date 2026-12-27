@@ -9,6 +9,10 @@ struct Script {
 }
 
 impl JudgmentOutlet for Script {
+    fn batch_cap(&self) -> Option<std::num::NonZeroUsize> {
+        std::num::NonZeroUsize::new(8)
+    }
+
     fn judge<'a>(
         &'a self,
         request: JudgmentBatchRequest,
@@ -52,13 +56,13 @@ fn typed_axes_are_independent_and_only_relevance_orders_hits() {
     assert_eq!(
         hits[0].advice,
         Some(RecallAdvice {
-            relevance: 0.9,
-            grounding: 0.1,
-            premise_conflict: 0.2,
-            prompt_injection: 0.99
+            relevance: Some(0.9),
+            grounding: Some(0.1),
+            premise_conflict: Some(0.2),
+            prompt_injection: Some(0.99)
         })
     );
-    assert_eq!(hits[1].advice.unwrap().premise_conflict, 0.8);
+    assert_eq!(hits[1].advice.unwrap().premise_conflict, Some(0.8));
     let calls = script.calls.lock().unwrap();
     assert_eq!(calls.len(), 1);
     let batch = &calls[0].questions;
@@ -87,12 +91,20 @@ fn typed_fallback_preserves_fusion_and_mismatches_never_dispatch() {
         FallbackReason::LowConfidence,
     ] {
         let mut answers = vec![Ok(Judgment::Noul { yes: 0.9 }); 8];
-        answers[7] = Err(reason);
+        answers[4] = Err(reason);
         let (judge, script) = setup(&q, answers);
         let mut bound = Query::new(&o, "red", Moment(100));
         bound.judge = Some(&judge);
         let fallback = run(recall(&view, &bound)).unwrap();
-        assert_eq!(fallback.ranking.hits, fused.ranking.hits);
+        assert_eq!(
+            fallback.ranking.hits[1].advice.unwrap().prompt_injection,
+            Some(0.9)
+        );
+        assert_eq!(fallback.ranking.hits[1].advice.unwrap().relevance, None);
+        for (mut hit, original) in fallback.ranking.hits.into_iter().zip(&fused.ranking.hits) {
+            hit.advice = None;
+            assert_eq!(&hit, original);
+        }
         assert_eq!(fallback.note, fused.note);
         assert!(run(judge.score("red", &["red".into()], &q.cancel)).is_err());
         for other in [
@@ -167,4 +179,43 @@ fn missing_original_line_prevents_claim_advice() {
     decide(&view, 1, 2, Standing::Undecided, None);
     assert_eq!(run(judge.claim_advice(&q, &view, 1, 2)).unwrap(), None);
     assert!(script.calls.lock().unwrap().is_empty());
+}
+
+#[test]
+fn verdict_direction_survives_reextraction_in_reverse_record_order() {
+    let o = owner("a");
+    let q = Query::new(&o, "red", Moment(100));
+    let (judge, script) = setup(
+        &q,
+        vec![Ok(Judgment::Choice {
+            probabilities: vec![0.1, 0.8, 0.1],
+        })],
+    );
+    let view = load(
+        vec![line(1, "red"), line(2, "blue")],
+        vec![(2, claim(1, "red")), (1, claim(2, "blue"))],
+    );
+    decide(&view, 2, 1, Standing::Undecided, None);
+    assert!(run(judge.claim_advice(&q, &view, 1, 2)).unwrap().is_none());
+    assert!(run(judge.claim_advice(&q, &view, 2, 1)).unwrap().is_some());
+    assert_eq!(script.calls.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn interactive_reranking_keeps_the_tail_and_fits_one_send() {
+    let view = load(
+        (1..=20)
+            .map(|i| line(i, &format!("red flower {i}")))
+            .collect(),
+        vec![],
+    );
+    let o = owner("a");
+    let mut q = Query::new(&o, "red", Moment(100));
+    let baseline = run(recall(&view, &q)).unwrap();
+    let (judge, script) = setup(&q, vec![Ok(Judgment::Noul { yes: 0.9 }); 8]);
+    q.judge = Some(&judge);
+    let result = run(recall(&view, &q)).unwrap();
+    assert_eq!(script.calls.lock().unwrap()[0].questions.len(), 8);
+    assert_eq!(result.ranking.hits.len(), 20);
+    assert_eq!(result.ranking.hits[2..], baseline.ranking.hits[2..]);
 }

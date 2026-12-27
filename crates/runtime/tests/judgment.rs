@@ -51,7 +51,7 @@ fn rejects_mixed_or_dependent_work_before_sending() {
 #[derive(Default)]
 struct Host {
     stale: AtomicBool,
-    halted: AtomicBool,
+    alerts: std::sync::atomic::AtomicUsize,
     receipts: Mutex<Vec<JudgmentReceipt>>,
 }
 impl JudgmentHost for Host {
@@ -62,7 +62,7 @@ impl JudgmentHost for Host {
         self.receipts.lock().unwrap().push(receipt.clone());
     }
     fn alert_and_stop(&self, _: &JudgmentScope) {
-        self.halted.store(true, SeqCst);
+        self.alerts.fetch_add(1, SeqCst);
     }
 }
 
@@ -81,13 +81,18 @@ impl JudgmentProvider for Script {
         &'a self,
         questions: &'a [JudgmentQuestion],
         _: &'a Cancel,
-    ) -> BoxFuture<'a, Result<JudgmentResponse, ProviderError>> {
+    ) -> BoxFuture<'a, JudgmentResponse> {
         Box::pin(async move {
             match self.0 {
                 "pending" => std::future::pending().await,
+                "concurrent" if questions[0].id == 1 => std::future::pending().await,
                 "stale" => self.1.stale.store(true, SeqCst),
-                "down" => return Err(ProviderError::GatewayOutage),
-                "partial" if questions[0].id == 3 => return Err(ProviderError::Transient),
+                "partial" if questions[0].id == 3 => {
+                    return JudgmentResponse {
+                        answers: Err(ProviderError::Transient),
+                        usage: None,
+                    };
+                }
                 _ => (),
             }
             let mut answers = questions
@@ -123,16 +128,20 @@ impl JudgmentProvider for Script {
                 "alien" => answers[0].0 = 999,
                 _ => (),
             }
-            Ok(JudgmentResponse {
-                answers,
-                usage: JudgmentUsage {
+            JudgmentResponse {
+                answers: match self.0 {
+                    "down" | "concurrent" => Err(ProviderError::GatewayOutage),
+                    "billed" => Err(ProviderError::Transient),
+                    _ => Ok(answers),
+                },
+                usage: Some(JudgmentUsage {
                     tokens: psyche_types::Usage {
                         input: Some(questions.len() as u64),
                         ..Default::default()
                     },
                     cost_micros: Some(10),
-                },
-            })
+                }),
+            }
         })
     }
 }
@@ -194,6 +203,7 @@ async fn fallback_is_explicit_and_scoped() {
     for (mode, reason) in [
         ("none", FallbackReason::Unconfigured),
         ("pending", FallbackReason::TimedOut),
+        ("billed", FallbackReason::Transient),
         ("unsure", FallbackReason::LowConfidence),
         ("missing", FallbackReason::InvalidResponse),
         ("duplicate", FallbackReason::InvalidResponse),
@@ -204,6 +214,16 @@ async fn fallback_is_explicit_and_scoped() {
             runner.judge(batch(2), &Cancel::default()).await.unwrap(),
             vec![Err(reason); 2]
         );
+        if mode == "billed" {
+            assert_eq!(
+                host.receipts.lock().unwrap()[0]
+                    .usage
+                    .as_ref()
+                    .unwrap()
+                    .cost_micros,
+                Some(10)
+            );
+        }
         assert_eq!(
             host.receipts.lock().unwrap().len(),
             usize::from(mode != "none")
@@ -238,11 +258,11 @@ async fn stale_cancelled_or_outage_never_delivers_answers() {
             tokio::spawn(async move { token.cancel() });
         }
         assert_eq!(runner.judge(batch(3), &cancel).await, Err(err));
-        assert_eq!(host.halted.load(SeqCst), mode == "down");
+        assert_eq!(host.alerts.load(SeqCst), usize::from(mode == "down"));
         assert_eq!(cancel.is_cancelled(), mode != "stale");
         let receipts = host.receipts.lock().unwrap();
         assert_eq!(receipts.len(), 1);
-        assert_eq!(receipts[0].usage.is_some(), mode == "stale");
+        assert_eq!(receipts[0].usage.is_some(), mode != "pending");
     }
 }
 
@@ -297,4 +317,20 @@ async fn dropped_call_still_has_one_private_receipt() {
     assert_eq!(receipts.len(), 1);
     assert_eq!(receipts[0].outcomes, Err(JudgmentError::Cancelled));
     assert!(receipts[0].usage.is_none());
+}
+
+#[tokio::test]
+async fn outage_wakes_another_in_flight_call_and_alerts_once() {
+    let (runner, host) = runner("concurrent");
+    let first = Cancel::default();
+    let second = Cancel::default();
+    let (a, b) = tokio::join!(biased;
+        runner.judge(batch(1),&first),
+        runner.judge(JudgmentBatchRequest{questions:vec![question(2)]},&second)
+    );
+    assert_eq!(a, Err(JudgmentError::GatewayOutage));
+    assert_eq!(b, Err(JudgmentError::GatewayOutage));
+    assert!(first.is_cancelled() && second.is_cancelled());
+    assert_eq!(host.alerts.load(SeqCst), 1);
+    assert_eq!(host.receipts.lock().unwrap().len(), 2);
 }

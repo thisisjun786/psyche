@@ -188,10 +188,18 @@ pub struct JudgmentUsage {
     pub cost_micros: Option<u64>,
 }
 
+/// The gateway owns health classification across calls and sessions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProviderError {
+    Transient,
+    GatewayOutage,
+}
+
+/// Report known usage even if the send failed after billing.
 #[derive(Clone, Debug, PartialEq)]
 pub struct JudgmentResponse {
-    pub answers: Vec<(u64, Judgment)>,
-    pub usage: JudgmentUsage,
+    pub answers: Result<Vec<(u64, Judgment)>, ProviderError>,
+    pub usage: Option<JudgmentUsage>,
 }
 
 #[cfg(test)]

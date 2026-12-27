@@ -175,6 +175,7 @@ pub async fn recall(view: &dyn View, query: &Query<'_>) -> Result<Recall, Unsure
             let texts = ranking
                 .hits
                 .iter()
+                .take(judge.candidate_limit())
                 .map(|r| match &r.item {
                     Item::Said(id) => {
                         let line = &evidence.lines[id];
@@ -188,20 +189,29 @@ pub async fn recall(view: &dyn View, query: &Query<'_>) -> Result<Recall, Unsure
                 None => Status::Late,
                 Some(Err(error)) => Status::Failed(error.0),
                 Some(Ok(scores))
-                    if scores.len() == texts.len()
-                        && scores.iter().all(|s| s.score.is_finite()) =>
+                    if !scores.is_empty()
+                        && scores.len() == texts.len()
+                        && scores.iter().all(|s| s.score.is_none_or(f32::is_finite)) =>
                 {
+                    let complete = scores.iter().all(|s| s.score.is_some());
                     for (hit, score) in ranking.hits.iter_mut().zip(scores) {
-                        hit.judged = Some(score.score);
+                        if complete {
+                            hit.judged = score.score;
+                        }
                         hit.advice = score.advice;
                     }
-                    ranking.hits.sort_by(|a, b| {
-                        b.judged
-                            .partial_cmp(&a.judged)
-                            .unwrap_or(std::cmp::Ordering::Equal)
-                    });
-                    evidence.rank_support(&mut ranking.hits);
-                    Status::Complete
+                    if complete {
+                        ranking.hits.truncate(direct.max(texts.len()));
+                        ranking.hits[..texts.len()].sort_by(|a, b| {
+                            b.judged
+                                .partial_cmp(&a.judged)
+                                .unwrap_or(std::cmp::Ordering::Equal)
+                        });
+                        evidence.rank_support(&mut ranking.hits[..texts.len()]);
+                        Status::Complete
+                    } else {
+                        Status::Failed("incomplete relevance scores".into())
+                    }
                 }
                 Some(Ok(_)) => Status::Failed("invalid judge scores".into()),
             });

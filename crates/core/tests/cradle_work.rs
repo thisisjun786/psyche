@@ -100,9 +100,13 @@ fn work_is_the_same_with_and_without_a_village() {
             assert!(on.seat.contains(step), "{name} never ran: {}", on.seat);
             assert_eq!(on.code, off.code, "{name}: {}", on.warned);
             assert_eq!(on.said, off.said, "{name}");
-            // The village may say that its own step failed, and nothing else.
+            // The village may say that its own step failed or waits, and nothing else. It says
+            // that it waits only when the work outlasts its first retry.
             let warned: Vec<_> = on.warned.lines().collect();
-            let of_work = warned.iter().filter(|l| !l.starts_with("psyche: world "));
+            let of_work = warned.iter().filter(|l| {
+                !l.starts_with("psyche: world ")
+                    && !l.starts_with("psyche: waiting for world until ")
+            });
             assert!(of_work.copied().eq(off.warned.lines()), "{warned:?}");
             assert_eq!(on.file, off.file, "{name}");
             assert_eq!(on.requests, off.requests, "{name}");

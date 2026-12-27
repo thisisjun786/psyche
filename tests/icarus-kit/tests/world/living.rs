@@ -84,7 +84,7 @@ pub fn act(input: &Value) -> Value {
                 .into_iter()
                 .collect();
             // A manner that shares the line's date would count as a quote and be dropped.
-            return json!({"felt": private("felt"), "manner": format!("secret-{you}-manner"), "told": [], "heard": [],
+            return json!({"felt": private("felt"), "manner": format!("between-{you}-{}-manner", input["other"].as_str().unwrap()), "told": [], "heard": [],
                 "matters": {"held": held, "new": new},
                 "shifts": [{"toward": input["other"], "way": "closer", "because": ["this"], "note": private("note")}]});
         };
@@ -540,17 +540,30 @@ fn sound(records: &[Record], life: &Life) {
     }
 }
 
-/// A private text reaches no request but its owner's.
+/// A private text reaches no request but its owner's. How one spoke to another was heard by
+/// both, so it may also reach the one request that tells a passing exchange of these two.
 fn private(sent: &[Wire]) {
     let mut own = 0;
     for wire in sent {
         let input = input(wire);
         let mind = input["agent"].as_str().or(input["you"].as_str());
         let bytes = String::from_utf8_lossy(&wire.bytes);
+        let sheets = input["sheets"].as_array();
+        let pair: Vec<_> = sheets.into_iter().flatten().map(|s| &s["id"]).collect();
         for id in VILLAGERS {
             if bytes.contains(&format!("secret-{id}-")) {
                 assert_eq!(mind, Some(id), "a secret of {id} leaked");
                 own += 1;
+            }
+            for other in VILLAGERS {
+                if bytes.contains(&format!("between-{id}-{other}-")) {
+                    let theirs =
+                        pair.len() == 2 && [id, other].iter().all(|a| pair.contains(&&json!(a)));
+                    assert!(
+                        mind == Some(id) || theirs,
+                        "how {id} spoke to {other} leaked"
+                    );
+                }
             }
         }
     }

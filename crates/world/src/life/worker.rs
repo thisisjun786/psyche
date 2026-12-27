@@ -107,15 +107,20 @@ impl Living {
         }
     }
 
-    async fn read_book(&self) -> Result<(Life, Seq), WorkerError> {
+    async fn read_book(&self) -> Result<(Life, Seq, Arc<BTreeSet<String>>), WorkerError> {
         let held = self.book.lock().map_err(lost)?.take();
         let mut book = held.unwrap_or_else(|| Book::new(self.setting.clone()));
-        let read = book.read(self.seat.as_ref()).await?;
+        let (life, seen) = book.read(self.seat.as_ref()).await?;
+        let finished = book.finished();
         *self.book.lock().map_err(lost)? = Some(book);
-        Ok(read)
+        Ok((life, seen, finished))
     }
 
-    async fn outside(&self, now: At) -> Result<Vec<Outside>, WorkerError> {
+    async fn outside(
+        &self,
+        now: At,
+        finished: &BTreeSet<String>,
+    ) -> Result<Vec<Outside>, WorkerError> {
         let Some(news) = &self.news else {
             return Ok(Vec::new());
         };
@@ -127,7 +132,9 @@ impl Living {
             .fallen(&sources)
             .await
             .map_err(|e| WorkerError(e.0))?;
-        items.retain(|item| !fallen.contains(item.source()));
+        items.retain(|item| {
+            !fallen.contains(item.source()) && !finished.contains(&Due::Outside(item.clone()).key())
+        });
         Ok(items)
     }
 
@@ -186,21 +193,29 @@ impl Living {
     }
 
     async fn choose(&self, now: At) -> Result<Option<Todo>, WorkerError> {
-        let (life, seen) = self.read_book().await?;
-        let outside = self.outside(now).await?;
+        let (life, seen, finished) = self.read_book().await?;
+        let outside = self.outside(now, &finished).await?;
         let meeting = meet::due(&self.setting, &life);
         let Some(due) = clock::next(&self.setting, &life, meeting, &outside, now.0) else {
             return Ok(None);
         };
         let at = clock::instant(&life, &due);
+        // A finished step is due again only when a record was withdrawn. It is passed
+        // over under a new key, so that nobody writes what was withdrawn a second time.
+        let key = due.key();
+        let again = finished.contains(&key);
+        let key = std::iter::once(key.clone())
+            .chain((1..).map(|n| format!("{key}/after/{n}")))
+            .find(|key| !finished.contains(key))
+            .ok_or_else(|| lost(()))?;
         let mut step = Step {
             engine: self.name().into(),
             owner: self.setting.owner.clone(),
-            key: StepKey(due.key()),
+            key: StepKey(key),
             basis: vec![],
             seen: Some(seen),
         };
-        let mut made_from = vec![];
+        let mut made_from = said(&life, &due);
         let ready = match &due {
             Due::Tick { at } => Some(Body::Tick(super::judge::tick(&self.setting, &life, *at))),
             Due::Open { at, encounter } | Due::Chat { at, encounter } => {
@@ -208,7 +223,11 @@ impl Living {
                 let open = meet::open(&self.setting, &life, *at, encounter, &talking);
                 // A light exchange that can happen is one question, with nothing to open.
                 let light = matches!(due, Due::Chat { .. }) && open.held;
-                (!light).then_some(Body::Open(open))
+                match (light, again) {
+                    (false, _) => Some(Body::Open(open)),
+                    (true, true) => Some(meet::give_up(&self.setting, &life, &due)),
+                    (true, false) => None,
+                }
             }
             Due::Outside(Outside::Words {
                 source,
@@ -239,6 +258,12 @@ impl Living {
             Due::Close { .. } if !life.meeting.as_ref().is_some_and(meet::spoken) => {
                 Some(meet::give_up(&self.setting, &life, &due))
             }
+            Due::Wake { .. } | Due::Rethink { .. } | Due::Sleep { .. } if again => {
+                Some(day::give_up(&self.setting, &life, &due))
+            }
+            Due::Turn { .. } | Due::Close { .. } if again => {
+                Some(meet::give_up(&self.setting, &life, &due))
+            }
             _ => None,
         };
         if let Some(body) = ready {
@@ -247,7 +272,8 @@ impl Living {
             return Ok(Some(Todo::Ready(step, vec![proposal])));
         }
         let minds = minds(&life, &due);
-        step.basis = outside_records(&life, &minds);
+        step.basis = made_from;
+        step.basis.extend(outside_records(&life, &minds));
         let remembered = self.remember(&minds, at, &mut step.basis).await?;
         step.basis.sort();
         step.basis.dedup();
@@ -295,7 +321,8 @@ impl Living {
         if asked.is_some() && memory::copied(&written, &notes, &[]) {
             return Err(WorkerError(memory::REASON.into()));
         }
-        self.proposal(&body, *at, vec![])
+        // What they read stays with the step only: taking it back leaves their day as it was.
+        self.proposal(&body, *at, said(life, due))
     }
 }
 
@@ -315,6 +342,22 @@ fn minds(life: &Life, due: &Due) -> Vec<AgentId> {
     }
 }
 
+/// What the two said, from which the end of a talk is made. Withdrawing a line takes along
+/// what they agreed on and what they thought of it.
+fn said(life: &Life, due: &Due) -> Vec<SourceRef> {
+    match (due, &life.meeting) {
+        (Due::Close { .. }, Some(running)) => running.records.iter().map(|s| source(*s)).collect(),
+        _ => Vec::new(),
+    }
+}
+
+fn source(seq: Seq) -> SourceRef {
+    SourceRef {
+        id: format!("record:{seq}"),
+        revision: 1,
+    }
+}
+
 /// Records of outside words these characters may be shown. Withdrawing one
 /// while a model reads it refuses the commit.
 fn outside_records(life: &Life, minds: &[AgentId]) -> Vec<SourceRef> {
@@ -329,13 +372,7 @@ fn outside_records(life: &Life, minds: &[AgentId]) -> Vec<SourceRef> {
         .flatten()
         .filter(|known| matches!(known.how, How::Told { .. }))
         .map(|known| known.seq);
-    posts
-        .chain(told)
-        .map(|seq| SourceRef {
-            id: format!("record:{seq}"),
-            revision: 1,
-        })
-        .collect()
+    posts.chain(told).map(source).collect()
 }
 
 impl Worker for Living {
@@ -361,8 +398,8 @@ impl Worker for Living {
     ) -> BoxFuture<'a, Result<Option<At>, WorkerError>> {
         Box::pin(async move {
             self.owned(owner)?;
-            let (life, _) = self.read_book().await?;
-            let outside = self.outside(now).await?;
+            let (life, _, finished) = self.read_book().await?;
+            let outside = self.outside(now, &finished).await?;
             let meeting = meet::due(&self.setting, &life);
             Ok(clock::wake_at(&self.setting, &life, meeting.as_ref(), &outside, now.0).map(At))
         })

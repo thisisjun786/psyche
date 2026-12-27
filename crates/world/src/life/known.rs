@@ -203,6 +203,8 @@ fn day_so_far(life: &mut Life, entry: &Entry<'_>) {
     match entry.body {
         Body::Wake(wake) => {
             life.today.insert(wake.agent.clone(), Today::default());
+            let woke = life.woke.entry(wake.agent.clone()).or_default();
+            woke.push(wake.at);
         }
         Body::Gap(_) => life.today.clear(),
         Body::Tick(tick) => {

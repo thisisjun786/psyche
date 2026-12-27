@@ -606,6 +606,8 @@ pub struct Life {
     pub known: BTreeMap<AgentId, Vec<Known>>,
     /// `known`: each character's day since they last woke.
     pub today: BTreeMap<AgentId, Today>,
+    /// `known`: every waking of each character so far.
+    pub woke: BTreeMap<AgentId, Vec<Ms>>,
     /// `post`
     pub posts: BTreeMap<Seq, Post>,
 }
@@ -638,6 +640,8 @@ pub struct Stay {
 pub struct Running {
     pub open: Open,
     pub turns: Vec<Turn>,
+    /// The records of the turns.
+    pub records: Vec<Seq>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]

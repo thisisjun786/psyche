@@ -211,3 +211,39 @@ Recovery waits that interval again without recording another retry.
 
 `tests/live.rs` and `tests/live_tools.rs` contain runnable examples using
 scripted models, a gated tool adapter and real files.
+
+## External workers
+
+An editor can request a patch and a batch host can request a report.
+Bind [ExternalWorker](src/external/mod.rs) in `parts.child_hands` to the
+supplied key, one outward tool, a fixed executable, a private persistent
+state directory, a protocol and a bounded progress channel. Keep the
+executable and state outside writable project trees. The core validates
+the exact call and decides what to do with the returned files. The worker
+cannot edit the project. Keep secrets in `parts.hidden` and pass only
+approved task material. Never pass account settings as task text.
+
+The Linux transport requires x86-64, Landlock ABI 3, libseccomp and system
+Python 3. It fails closed without confinement. A trusted supervisor waits
+for journal release before starting the executable in an empty directory
+with only standard streams, no inherited environment and no network access.
+The sandbox permits the system Python runtime and a small set of shared
+libraries. Use a self-contained executable or a Python script.
+
+The tool takes `{"task":"review","outputs":["report.txt"]}`. Use unique
+file names without directories. The JSON Lines request adds a fresh `id`.
+Send zero or more `{"id":"…","percent":17}` lines and one final
+`{"id":"…","artifacts":[{"path":"report.txt","text":"reviewed"}]}` line.
+The JSON-RPC variant wraps the input in `session/prompt` with a top-level
+`id`, progress in `session/update` with `id` in `params`, and artifacts
+in `result` with the original top-level `id`. This is a single-request
+interface for protocol adapters. Product cores own full ACP negotiation.
+Requests fit in 4096 bytes and the whole response must be under 256 KiB.
+Slow consumers can miss progress. The durable result is independent of it.
+
+Icarus accepts only a clean exit and a matching receipt after reaping
+descendants. It compares each nonempty text file byte for byte and returns
+the verified contents in the journal result. Cancellation closes the control
+pipe. Missing termination evidence keeps the stop unconfirmed. A missing
+or invalid receipt leaves effects unknown and prevents automatic retry.
+Retain the per-launch proof alongside its journal for recovery.

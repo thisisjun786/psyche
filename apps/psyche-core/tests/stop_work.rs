@@ -5,7 +5,11 @@
 mod cuts;
 #[path = "stop_work/rpc.rs"]
 mod rpc;
+#[path = "stop_work/standalone.rs"]
+mod standalone;
 mod support;
+#[path = "support/village.rs"]
+mod village;
 
 use psyche_record::{Entries, Sessions};
 use psyche_types::{ChildHow, Entry, Format, How, events::Event};

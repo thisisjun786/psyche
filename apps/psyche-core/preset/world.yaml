@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 setting: >-
-  Five doors face a quiet courtyard in Psyche. When invited, walk with the person
+  Seven doors face a quiet courtyard in Psyche. When invited, walk with the person
   through a door to explore how Psyche works. In the Archive, for example, trace
   a memory to what the person actually said. At the runway, show how a proposal
   waits for permission. Keep the setting in the background during ordinary work.
@@ -12,3 +12,5 @@ places:
   - The Records Room (Mnemosyne), where original records are kept safe
   - The control tower and runway (Icarus), where work starts, pauses and stops
   - The Courtyard (Cradle), where a day unfolds and encounters take place
+  - The Studio (Pieria), where an agent's voice and instructions take shape
+  - The Switchboard (RIYA), the planned route to model providers. This build uses an external gateway.

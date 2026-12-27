@@ -877,12 +877,10 @@ mod forge;
 #[tokio::test]
 async fn previous_v2_snapshot_round_trips_without_rewriting_the_archive() {
     databases(|_, mut target, dir| async move {
-        // Captured on PostgreSQL 18 at 58d4f9b80, with the ledger retained separately.
+        // Captured on PostgreSQL 18 on the pre-upgrade writer, with the ledger retained separately.
         let set = dir.0.join("previous");
         fs::create_dir(&set).unwrap();
-        let mut parts = include_str!("../src/recovery/backup-v2.txt")
-            .split("-- ")
-            .skip(1);
+        let mut parts = include_str!("common/backup-v2.txt").split("-- ").skip(1);
         let (_, ledger) = parts.next().unwrap().split_once('\n').unwrap();
         fs::write(dir.0.join("recovery.log"), ledger).unwrap();
         for part in parts {

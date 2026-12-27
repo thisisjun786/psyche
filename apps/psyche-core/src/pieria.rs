@@ -65,8 +65,8 @@ impl Product {
             }
         };
         let version = env!("CARGO_PKG_VERSION").parse().expect("Cargo version");
-        let contract = Contract::read(folder, &version)
-            .map_err(|_| config("invalid product contract or incompatible made_for version"))?;
+        let contract =
+            Contract::for_startup(folder, &version).map_err(|error| config(&error.to_string()))?;
         let selected = env::var_os("PSYCHE_AGENT");
         let agent = contract
             .agents

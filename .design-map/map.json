@@ -2222,7 +2222,10 @@
         "crates/storage/tests/",
         "crates/record/",
         "crates/outlets/",
-        "apps/psyche-core/"
+        "apps/psyche-core/",
+        "crates/runtime/src/drive/seat/",
+        "crates/runtime/tests/seat.rs",
+        ".github/workflows/ci.yml"
       ],
       "ignore_paths": [],
       "done_when": [

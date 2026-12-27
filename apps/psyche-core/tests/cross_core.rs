@@ -345,3 +345,66 @@ fn an_act_with_an_unknown_outcome_is_not_repeated_by_either_core() {
     assert_eq!(store.results(), unknown);
     assert_eq!(log(), "risky\n");
 }
+
+#[test]
+fn a_replacement_requires_matching_effects_after_restart_and_rollback() {
+    use psyche_contract::compatibility::{Phase, Refusal, Tested, Versions};
+
+    let build = |core: &str| Versions {
+        app: env!("CARGO_PKG_VERSION").parse().unwrap(),
+        core: format!("{}+{core}", env!("CARGO_PKG_VERSION"))
+            .parse()
+            .unwrap(),
+        helper: env!("CARGO_PKG_VERSION").parse().unwrap(),
+    };
+    let previous = build("psyche");
+    let candidate = build("harbor");
+    let mut store = Store::new();
+    let tested = Tested::rehearse(
+        previous.clone(),
+        candidate.clone(),
+        &["first", "second", "last"],
+        |phase, version, jobs| {
+            if matches!(phase, Phase::Baseline | Phase::Candidate | Phase::Interrupt) {
+                store = Store::new();
+                let gateway = Gateway::new(vec![done()]);
+                finish(store.psyche(&gateway, "voyage", "Open the log."), &gateway);
+            }
+            for &job in jobs {
+                // The host dispatches only work without a durable receipt.
+                if store.results().iter().any(|(id, _)| id == job) {
+                    continue;
+                }
+                let command = |gateway: &Gateway| {
+                    if version == &previous {
+                        store.psyche(gateway, "voyage", job)
+                    } else {
+                        store.harbor(gateway, job, None)
+                    }
+                };
+                if phase == Phase::Interrupt {
+                    cut(log(job), command);
+                } else {
+                    let gateway = Gateway::new(vec![log(job), done()]);
+                    finish(command(&gateway), &gateway);
+                }
+            }
+            let receipts = store.results();
+            let effects = fs::read_to_string(store.work("crates.log")).ok()?;
+            if !effects
+                .lines()
+                .eq(receipts.iter().map(|(id, _)| id.as_str()))
+                || receipts.iter().any(|(_, how)| *how != How::Done)
+            {
+                return None;
+            }
+            Some(receipts)
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        tested.assign(&previous, "pier", "next").unwrap_err(),
+        Refusal::Untested
+    );
+    tested.assign(&candidate, "pier", "next").unwrap();
+}

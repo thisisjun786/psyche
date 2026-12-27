@@ -299,3 +299,12 @@ fn stable_and_unstable_version_boundaries() {
         assert_eq!(read.is_ok(), fits, "{made_for} on {version}: {read:?}");
     }
 }
+
+#[test]
+fn a_future_layout_is_refused_without_disclosing_its_contents() {
+    let folder = Folder::new(&[("product.yaml", "format: unstable-9\nprivate: unreported\n")]);
+    let error = Contract::for_startup(&folder.0, &running("1.0.0")).unwrap_err();
+    assert!(matches!(error, psyche_contract::StartupError::Format));
+    assert!(error.to_string().contains(psyche_contract::FORMAT));
+    assert!(!error.to_string().contains("unreported"));
+}

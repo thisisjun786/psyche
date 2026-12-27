@@ -197,11 +197,11 @@ def _fingerprint(job: str, row: dict, log: str) -> str:
             results = re.findall(
                 r"(?m)^ *FAIL +\[ *\d+(?:\.\d+)?s\] +(?:\( *\d+/ *\d+\) +)?((?!\()\S+ +\S+)$", log
             )
-        # A truncated log may lack the summary. Only plain FAIL has a known identity.
-        statuses = re.findall(r"(?m)^ *([A-Z][A-Z0-9 +/-]*?) +\[ *\d+(?:\.\d+)?s\]", log)
+        # Read the status even if the log ends partway through the duration.
+        statuses = re.findall(r"(?m)^ *([A-Z][A-Z0-9 +/-]*?) +\[", log)
         if set(statuses) - {"START", "PASS", "SKIP", "SLOW", "FAIL"}:
             raise Unproved("Unexpected nextest status.")
-        if len(results) != len(re.findall(r"(?m)^ *FAIL +\[", log)):
+        if len(results) != statuses.count("FAIL"):
             raise Unproved("Incomplete or unexpected nextest result.")
         evidence.extend(set(results))
         if command in ("test", "doctest"):

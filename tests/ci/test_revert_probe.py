@@ -200,6 +200,9 @@ def test_named_step_rejects_unproved_failure(actions, lane, step, log):
 
 
 @pytest.mark.parametrize("extra", [
+    "       XFAIL [   1.00",
+    " FAIL + LEAK [   1.00",
+    "     TIMEOUT [",
     "       XFAIL [   0.001s] ( 22/155) suite::unit tests::other",
     " TRY 2 XFAIL [   0.001s] ( 22/155) suite::unit tests::other",
     " FAIL + LEAK [   0.001s] ( 22/155) suite::unit tests::other",

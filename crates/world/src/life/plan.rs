@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //! What a character is after over several days.
-use super::{Entry, ledger::*};
+use super::{Entry, ledger::*, meet};
 
 #[cfg(test)]
 mod tests;
@@ -189,6 +189,9 @@ pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &E
                 .unwrap_or_else(|| close.sides.iter().map(|s| s.agent.clone()).collect());
             if agents.len() == 2 {
                 for (n, offer) in close.agreed.iter().enumerate() {
+                    if !meet::stands(setting, before, close, offer) {
+                        continue;
+                    }
                     if let Some(id) = &offer.plan {
                         let shared = |p: &&mut Plan| agents.iter().all(|a| p.active_for(a));
                         if let Some(plan) = life.plans.get_mut(id).filter(shared) {

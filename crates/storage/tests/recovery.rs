@@ -1337,3 +1337,191 @@ async fn unsupported_seat_history_stops_restore_before_import() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn rotation_only_prunes_verified_sets_and_keeps_foreign_directories() {
+    use psyche_storage::recovery::Backups;
+    databases(|mut source, _, dir| async move {
+        let (log, files, _) = seed(&mut source, &dir).await;
+        let folder = dir.0.join("sets");
+        fs::create_dir(&folder).unwrap();
+        let foreign = folder.join("personal");
+        fs::create_dir(&foreign).unwrap();
+        let mut backups = Backups::open(
+            &folder,
+            plan(),
+            log,
+            60.try_into().unwrap(),
+            2.try_into().unwrap(),
+        )
+        .unwrap();
+        source
+            .batch_execute("CREATE TABLE app.unregistered (message text)")
+            .await
+            .unwrap();
+        assert!(backups.run(&mut source, &files, false).await.is_err());
+        assert!(backups.list().unwrap().is_empty());
+        source
+            .batch_execute("DROP TABLE app.unregistered")
+            .await
+            .unwrap();
+        let first = backups
+            .run(&mut source, &files, false)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            backups
+                .run(&mut source, &files, false)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        let second = backups
+            .run(&mut source, &files, true)
+            .await
+            .unwrap()
+            .unwrap();
+        let third = backups
+            .run(&mut source, &files, true)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(foreign.exists());
+        assert!(!folder.join(first).exists());
+        assert_eq!(backups.list().unwrap(), [second.clone(), third.clone()]);
+        let extra = folder.join(&second).join("unrelated");
+        fs::write(&extra, "belongs to the operator").unwrap();
+        assert!(backups.run(&mut source, &files, true).await.is_err());
+        assert!(extra.exists());
+        fs::remove_file(extra).unwrap();
+        fs::write(folder.join(&third).join("app.chat.copy"), "damaged").unwrap();
+        assert!(backups.run(&mut source, &files, true).await.is_err());
+        assert!(folder.join(second).exists());
+        assert!(backups.verify("../personal").await.is_err());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn broken_source_or_file_cannot_displace_the_last_good_set_or_leak_staging() {
+    use psyche_storage::recovery::Backups;
+    databases(|mut source, mut target, dir| async move {
+        let (log, files, _) = seed(&mut source, &dir).await;
+        let root = dir.0.join("sets");
+        fs::create_dir(&root).unwrap();
+        let interval = 1.try_into().unwrap();
+        let keep = 1.try_into().unwrap();
+        let mut backups = Backups::open(&root, plan(), log, interval, keep).unwrap();
+        let good = backups
+            .run(&mut source, &files, true)
+            .await
+            .unwrap()
+            .unwrap();
+        source
+            .batch_execute("INSERT INTO app.chat VALUES (1, 'missing', 'orphan')")
+            .await
+            .unwrap();
+        let broken = backups.run(&mut source, &files, true).await;
+        assert!(matches!(broken, Err(Error::Mismatch(name)) if name.contains("app.chat")));
+        source
+            .batch_execute(
+                "DELETE FROM app.chat WHERE source='missing';
+            UPDATE app.files SET sha256=repeat('0',64)",
+            )
+            .await
+            .unwrap();
+        for _ in 0..2 {
+            assert!(backups.run(&mut source, &files, true).await.is_err());
+            assert_eq!(fs::read_dir(&root).unwrap().count(), 1);
+        }
+        let dest = dir.0.join("dest");
+        fs::create_dir(&dest).unwrap();
+        assert!(backups.restore(&mut target, &good, &dest).await.is_err());
+        fs::remove_dir(&dest).unwrap();
+        backups.restore(&mut target, &good, &dest).await.unwrap();
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn historical_inventory_survives_registration_changes_and_free_sequences_are_refused() {
+    use psyche_storage::recovery::Backups;
+    databases(|mut source, _, dir| async move {
+        let (log, files, _) = seed(&mut source, &dir).await;
+        let root = dir.0.join("sets");
+        fs::create_dir(&root).unwrap();
+        let open = |plan| {
+            Backups::open(
+                &root,
+                plan,
+                log.clone(),
+                1.try_into().unwrap(),
+                1.try_into().unwrap(),
+            )
+            .unwrap()
+        };
+        let first = open(plan())
+            .run(&mut source, &files, true)
+            .await
+            .unwrap()
+            .unwrap();
+        source
+            .batch_execute(
+                "CREATE SEQUENCE app.free;
+            ALTER TABLE app.work ALTER COLUMN progress SET DEFAULT nextval('app.free')",
+            )
+            .await
+            .unwrap();
+        assert!(open(plan()).run(&mut source, &files, true).await.is_err());
+        source
+            .batch_execute(
+                "ALTER TABLE app.work ALTER COLUMN progress DROP DEFAULT;
+            DROP SEQUENCE app.free; CREATE TABLE app.extra(body text)",
+            )
+            .await
+            .unwrap();
+        let mut backups = open(
+            Plan::new(&[
+                ("app.chat", Role::Conversation),
+                ("app.permissions", Role::Permission),
+                ("app.work", Role::Unfinished),
+                ("app.dates", Role::Schedule),
+                ("app.memories", Role::Derived),
+                ("app.files", Role::Files),
+                ("app.world", Role::Original),
+                ("app.extra", Role::Original),
+            ])
+            .unwrap(),
+        );
+        let (verified, dispatched) = tokio::join!(biased;
+            backups.verify(&first), async {log.dispatch("report", || Ok(()))});
+        verified.unwrap();
+        dispatched.unwrap();
+        let new = backups
+            .run(&mut source, &files, true)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(backups.list().unwrap(), [new.clone()]);
+        for layout in [
+            "CREATE TABLE app.dates(id text, due date) PARTITION BY RANGE(due);
+             CREATE TABLE app.extra PARTITION OF app.dates DEFAULT;",
+            "CREATE TABLE app.dates(id text, due date);
+             CREATE TABLE app.extra() INHERITS (app.dates);",
+        ] {
+            source
+                .batch_execute(&format!(
+                    "DROP TABLE app.extra; DROP TABLE app.dates;
+                {layout} INSERT INTO app.extra VALUES ('call','2030-01-01')"
+                ))
+                .await
+                .unwrap();
+            let duplicate = backups.run(&mut source, &files, true).await;
+            assert!(matches!(duplicate, Err(Error::Mismatch(name)) if name.contains("app.")));
+            assert_eq!(backups.list().unwrap(), [new.clone()]);
+            backups.verify(&new).await.unwrap();
+        }
+    })
+    .await;
+}

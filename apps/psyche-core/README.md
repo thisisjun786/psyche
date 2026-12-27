@@ -430,6 +430,90 @@ before the private request is sent, Core asks you to wait or stop the run.
 Only a direct instruction can set the rule. Quotes and attached documents
 are filtered by existing rules and cannot change them.
 
+## Recovery for a registered PostgreSQL product
+
+Use a dedicated local database with named seats, registered product tables,
+published local Git repositories and the built-in file store. This path
+refuses unregistered tables and seats bound to file-backed conversations.
+Keep disposable recall projections in another database. Use ordinary local
+tables without inheritance or partitioning and column-owned sequences. This workflow
+cannot back up the default chat sessions folder or private Git drafts.
+A repair shop and a lab can register different tables with the same roles.
+
+Use a private installation folder and separate, private absolute directories
+for the backup sets, live data, withdrawal ledger and host state. Create the
+directories first. Sets contain plaintext, including material withdrawn later.
+Retain the latest ledger and host state independently of each other and of the
+sets. Losing either blocks recovery. Never roll both back with an old set.
+
+Set `PSYCHE_RECOVERY` to a trusted JSON file like this one. Set
+`PSYCHE_SEAT_POSTGRES` to the local owner connection in the process environment.
+No gateway connection is required. Keep credentials out of product rows, files
+and Git. The commands never copy the environment or the settings file.
+
+```json
+{
+  "backups": "/private/sets",
+  "state": "/private/host",
+  "ledger": "/private/withdrawals",
+  "data": "/private/data",
+  "interval_seconds": 86400,
+  "keep": 7,
+  "tables": [
+    ["lab.chat", "conversation"],
+    ["lab.permissions", "permission"],
+    ["lab.work", "unfinished"],
+    ["lab.dates", "schedule"],
+    ["lab.files", "files"]
+  ]
+}
+```
+
+1. Apply the seat and product migrations. Register tables in foreign key
+   order using the [storage roles](../../crates/storage/README.md).
+   Product schemas created by `products::migrate` are discovered automatically.
+   Rerun their matching declarations on the target and bind local logins there.
+   Include canonical engine settings as product rows. Use `data/git` for
+   the Forge and `data` for large files. Stop writers and run
+   `psyche backup init` once. Before resuming, attach the tracked ledger
+   to **every** withdrawal writer and install the product copy protections
+   as described in the storage guide.
+2. Run `psyche backup watch` in the foreground, or call `psyche backup due`
+   from a timer more often than the configured interval to allow for jitter.
+   Both capture immediately when no set exists. A missed
+   interval is reported on catch-up. Repeated failures report once until
+   a successful tick. The timer command still exits nonzero on every failure.
+   Restart the watcher after changing settings. Use `psyche backup run` to
+   force a new set. Rotation checks every set before pruning.
+3. Run `psyche backup list` for IDs in time order. An ID is `set-` followed
+   by the capture time in Unix nanoseconds. Select a set and run
+   `psyche verify SET`. Recovery selects a whole snapshot, with every
+   subsequent withdrawal applied. Verification and retention use each set’s
+   sealed inventory. Keep the corresponding product schema and ordered table
+   registration for restoring sets captured before a schema change.
+4. Stop other clients. Set `PSYCHE_TARGET_POSTGRES` to a fresh local database
+   with matching empty product tables. Run `psyche restore SET NEW_FOLDER`.
+   Keep the target offline until success. On interruption, keep the old
+   installation untouched and use a fresh database and folder for a retry.
+   Restore reinstalls the registered copy protections before committing.
+   Switch the product to the recovered database and folder together.
+   Rebuild disposable indexes. Even a practice restore pauses delivery for
+   the entire installation. Delivery stays paused until the host shows
+   permissions and schedules to the operator and confirms the pending review.
+
+### Update the installed executable
+
+Stop other clients and configure the source and a separate empty target as
+above. Get the candidate and its SHA-256 from a trusted publisher.
+Run `psyche update CANDIDATE SHA256` from the installation to replace.
+It creates, verifies and rehearses a fresh set on the empty target before
+switching executables. The next backup tick rotates these sets too.
+The private candidate and installed program must both answer `--version`
+within ten seconds. A failed installed check restores the previous executable.
+After an interruption, rerun the update to resolve its on-disk record.
+This operation leaves the source schema and data in place. It does not run
+product migrations or install a database server.
+
 ## Confirm a file or delivery
 
 A chat answer ends a turn. For a host-authorized file task, use

@@ -5,7 +5,7 @@ pub(super) mod backup;
 mod history;
 mod worktree;
 
-use super::{Error, Ledger, Result, digest, ledger::Locked};
+use super::{Error, Ledger, Result, Scratch, digest, ledger::Locked};
 use std::collections::BTreeMap;
 use std::{
     fs,
@@ -173,20 +173,6 @@ async fn publish(
     )
     .await?;
     Ok(())
-}
-
-struct Scratch(PathBuf);
-impl Scratch {
-    fn new(root: &Path) -> Result<Self> {
-        let dir = root.join(Uuid::new_v4().to_string());
-        fs::create_dir(&dir)?;
-        Ok(Self(dir))
-    }
-}
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
 }
 
 impl Forge {

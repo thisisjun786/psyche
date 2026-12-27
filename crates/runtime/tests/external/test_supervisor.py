@@ -1,6 +1,5 @@
 # SPDX-License-Identifier: MIT
 """Run directly on Linux with /usr/bin/python3."""
-import os
 from pathlib import Path
 import secrets
 import select

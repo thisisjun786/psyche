@@ -147,6 +147,69 @@ struct Survivors {
 }
 
 impl Plan {
+    /// A managed backup must cover the dedicated product database. A folder
+    /// journal cannot be reconstructed from its PostgreSQL binding alone.
+    pub async fn check_registration(&self, db: &mut tokio_postgres::Client) -> Result<()> {
+        let (tx, plan) = self.snapshot(db, false).await?;
+        plan.check_inventory(&tx).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    pub(super) async fn check_inventory(&self, db: &Transaction<'_>) -> Result<()> {
+        let mut expected: std::collections::BTreeSet<_> =
+            self.tables.iter().map(|t| t.name.as_str()).collect();
+        // The host reapplies migrations and binds local logins on the target.
+        // Registered product data itself must be present in the sealed plan.
+        expected.extend([
+            "psyche_seat.migrations",
+            "psyche_product.history",
+            "psyche_product.access",
+        ]);
+        for row in db
+            .query(
+                "SELECT n.nspname||'.'||c.relname,
+                 c.relkind='r' AND NOT EXISTS (
+                    SELECT FROM pg_catalog.pg_inherits i
+                    WHERE i.inhrelid=c.oid OR i.inhparent=c.oid)
+             FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+             WHERE (c.relkind IN ('r','p','f') OR (c.relkind='S' AND NOT EXISTS (
+                 SELECT FROM pg_catalog.pg_depend d WHERE d.classid='pg_class'::regclass
+                 AND d.objid=c.oid AND d.refclassid='pg_class'::regclass
+                 AND d.refobjsubid>0 AND d.deptype IN ('a','i'))))
+             AND n.nspname !~ '^pg_'
+             AND n.nspname <> 'information_schema'",
+                &[],
+            )
+            .await?
+        {
+            let name: &str = row.try_get(0)?;
+            // COPY reads descendants with the parent. Registering both
+            // would duplicate their rows and invalidate the only fallback.
+            if !row.try_get::<_, bool>(1)? {
+                return Err(Error::Mismatch(format!(
+                    "partitioned, inherited or foreign table or standalone sequence {name}"
+                )));
+            }
+            if !expected.remove(name) {
+                return Err(Error::Mismatch(format!("unregistered table {name}")));
+            }
+        }
+        if let Some(name) = expected.first() {
+            return Err(Error::Mismatch(format!("missing table {name}")));
+        }
+        if db
+            .query_opt("SELECT FROM psyche_seat.journals LIMIT 1", &[])
+            .await?
+            .is_some()
+        {
+            return Err(Error::Mismatch(
+                "file-backed conversation journals need a separate recovery path".into(),
+            ));
+        }
+        Ok(())
+    }
+
     pub(super) fn names(&self) -> String {
         self.tables
             .iter()
@@ -256,6 +319,9 @@ impl Plan {
         {
             return Err(Error::Registration);
         }
+        if self.set_id.is_some() {
+            self.check_inventory(tx).await?;
+        }
         for (t, part) in self.tables.iter().zip(&manifest.tables) {
             if t.schema(tx).await? != part.schema {
                 return Err(Error::Mismatch(t.name.clone()));
@@ -345,16 +411,25 @@ impl Plan {
             {
                 return Err(Error::Mismatch(t.name.clone()));
             }
-            if !t.follows_source() {
-                continue;
-            }
+        }
+        self.check_sources(tx, true).await?;
+        if self.set_id.is_some() {
+            self.install_copy_guards(tx).await?;
+        }
+        Ok(())
+    }
+
+    // Fallen sources can still have old product rows at capture. Replay must
+    // remove them. A missing source can never be reconciled with the ledger.
+    pub(super) async fn check_sources(&self, tx: &Transaction<'_>, restored: bool) -> Result<()> {
+        for t in self.tables.iter().filter(|t| t.follows_source()) {
             let name = &t.name;
             let missing = format!(
                 "SELECT FROM {name} t WHERE NOT EXISTS
                 (SELECT FROM psyche_seat.sources s WHERE s.seat=t.seat
-                 AND s.id=t.source AND s.fallen IS NULL) LIMIT 1"
+                 AND s.id=t.source AND (NOT $1 OR s.fallen IS NULL)) LIMIT 1"
             );
-            if tx.query_opt(&*missing, &[]).await?.is_some() {
+            if tx.query_opt(&*missing, &[&restored]).await?.is_some() {
                 return Err(Error::Mismatch(name.clone()));
             }
         }

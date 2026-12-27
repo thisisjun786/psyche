@@ -470,11 +470,14 @@ impl Backend for App {
         )
         .map_err(|_| Failure::new(Exit::Config, "invalid gateway configuration"))?;
         let gateway = Arc::new(gateway);
-        let host = Arc::new(psyche_runtime::host::private::PrivateHost::recording(
-            gateway.clone(),
-            4096,
-            Arc::new(psyche_runtime::drive::receipts::FileReceipts::at(dir)),
-        ));
+        let host = Arc::new(
+            psyche_runtime::host::private::PrivateHost::recording(
+                gateway.clone(),
+                4096,
+                Arc::new(psyche_runtime::drive::receipts::FileReceipts::at(dir)),
+            )
+            .with_hidden(hidden.clone()),
+        );
         let parent = key.clone();
         let writer = Arc::downgrade(&store.0);
         let sessions = db.clone();
@@ -614,17 +617,6 @@ impl Backend for App {
             .block_on(app.open(key.clone(), opening, how, first))
             .map_err(|e| runtime_failure(e, &hidden))?;
         background.live = Some(live.clone());
-        if !active && let Some(note) = update.take() {
-            rt.block_on(live.add_note("folder".into(), input::guide_note(note)))
-                .map_err(|e| runtime_failure(e, &hidden))?;
-            if let Some((words, delivery)) = delayed {
-                rt.block_on(live.say(words, delivery))
-                    .map_err(|e| runtime_failure(e, &hidden))?;
-            }
-        }
-        if let Some(name) = options.name {
-            db.set_title(&key, &name)?;
-        }
         if moirai {
             let memory = psyche_cognition::moirai::Moirai::new(seat.clone(), model.clone(), effort)
                 .with_past(Arc::new(db.clone()));
@@ -640,6 +632,18 @@ impl Backend for App {
                     background.start(&rt, host, seat, owner, *world);
                 }
             }
+        }
+        // A resumed run can be waiting for a worker to confirm recovery.
+        if !active && let Some(note) = update.take() {
+            rt.block_on(live.add_note("folder".into(), input::guide_note(note)))
+                .map_err(|e| runtime_failure(e, &hidden))?;
+            if let Some((words, delivery)) = delayed {
+                rt.block_on(live.say(words, delivery))
+                    .map_err(|e| runtime_failure(e, &hidden))?;
+            }
+        }
+        if let Some(name) = options.name {
+            db.set_title(&key, &name)?;
         }
         Bridge::new(
             rt,

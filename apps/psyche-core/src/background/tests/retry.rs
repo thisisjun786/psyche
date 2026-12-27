@@ -5,6 +5,7 @@ use psyche_types::Block;
 use psyche_world::{Activity, Day, Participant, Schedule, World};
 
 mod halted;
+mod recovery;
 mod refusal;
 
 fn away(_: u64) -> Result<Piece, ModelError> {

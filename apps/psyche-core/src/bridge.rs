@@ -471,7 +471,7 @@ fn visible(item: Item) -> Option<VisibleMessage> {
     let (seq, role, text) = match item.event {
         Entry::Words(message) => (Some(item.seq), Role::User, message.text),
         Entry::Note(_, note) => (None, Role::User, note.text),
-        Entry::Answer { answer, .. } => {
+        Entry::Answer { answer, .. } if answer.end == Some(psyche_types::Stop::Done) => {
             let text = answer
                 .blocks
                 .into_iter()

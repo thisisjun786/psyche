@@ -125,6 +125,7 @@ impl Driver {
     }
 
     pub(super) async fn request(&mut self) -> Result<(Format, Request, Option<Reset>), Error> {
+        self.check_storage().await?;
         if !self.app.task_sources.is_empty() {
             self.sync_withdrawals(None).await?;
         }

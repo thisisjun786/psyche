@@ -127,11 +127,11 @@ impl Driver {
                 return Ok(());
             }
             Ok(Some(items)) => self.deliver_child(act, &start, items, stopping).await?,
+            Err(error @ (Error::Unavailable(_) | Error::Store(_))) => return Err(error),
             Err(_) if stopping && !start.grant.tools.is_empty() => {
                 self.children.unconfirmed.push(act);
                 return Ok(());
             }
-            Err(error @ (Error::Unavailable(_) | Error::Store(_))) => return Err(error),
             Ok(None) | Err(_) => {
                 let unresolved = items.is_ok();
                 if unresolved && stopping && self.run.why == psyche_loop::Why::Stopped {

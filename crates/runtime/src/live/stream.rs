@@ -11,6 +11,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::time::sleep;
 
 pub(super) struct Attempt {
+    pub health: crate::RunHealth,
     pub model: Arc<dyn Model>,
     pub request: Request,
     pub hidden: Vec<String>,
@@ -76,7 +77,14 @@ impl Attempt {
         let mut first_piece_ms = None;
         let mut deltas = String::new();
         let sent_ms = now_ms();
-        let send = self.model.send(&wire, &cancel);
+        // Encoding can take time. A stop during it must prevent submission.
+        let Some(send) = self
+            .health
+            .release(|| Some(self.model.send(&wire, &cancel)))
+        else {
+            report.error = Some(ModelError::Cancelled);
+            return report;
+        };
         let receive = async {
             let mut stream = send.await?;
             loop {
@@ -104,6 +112,10 @@ impl Attempt {
         };
         let result = tokio::select! {
             biased;
+            _ = self.health.stopped() => {
+                cancel.cancel();
+                Err(ModelError::Cancelled)
+            }
             _ = cancel.cancelled() => Err(ModelError::Cancelled),
             _ = sleep(self.timeout) => {
                 cancel.cancel();

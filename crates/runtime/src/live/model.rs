@@ -87,6 +87,7 @@ impl Driver {
             })
             .unwrap_or(1);
         let mut send = Attempt {
+            health: self.app.health.clone(),
             model: self.app.parts.model.clone(),
             hidden: self.app.parts.hidden.clone(),
             request,

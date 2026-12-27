@@ -51,6 +51,15 @@ impl Dispatcher {
     ) -> Result<Report<Vec<(String, Vec<Note>)>>, Error> {
         // A placement and all its contributions share a batch. PowerOn and
         // new boundary words cannot reset an outstanding search's budget.
+        // A masked slot name cannot identify a durable retry budget.
+        for slot in &self.heard {
+            if let Some(module) = Module::contribution(&slot.name)
+                && (session.stored_text(&slot.name) != slot.name
+                    || session.stored_text(Heard::NAME) != Heard::NAME)
+            {
+                return Err(Error::Unavailable(module));
+            }
+        }
         let prior: Vec<_> = session
             .items()?
             .iter()

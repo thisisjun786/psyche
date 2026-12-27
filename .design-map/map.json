@@ -2216,7 +2216,13 @@
       "live_paths": [
         "crates/contract/",
         "crates/storage/postgres/migrations/",
-        "Cargo.toml"
+        "Cargo.toml",
+        "crates/seat-pg/",
+        "crates/storage/src/recovery/",
+        "crates/storage/tests/",
+        "crates/record/",
+        "crates/outlets/",
+        "apps/psyche-core/"
       ],
       "ignore_paths": [],
       "done_when": [
@@ -2226,7 +2232,7 @@
         "시험하지 않은 조합은 새 일을 거부하고, 다시 연결된 이전 도우미의 기존 작업 상태 보고는 받는다 (test)"
       ],
       "issues": [
-        187
+        299
       ]
     },
     {

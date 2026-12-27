@@ -10,16 +10,15 @@ on:
       - '.github/workflows/sync-design-map-doc.yml'
   workflow_dispatch:
 
-# Coalesce bursts of merges. Even a queued run renders the latest main.
-concurrency:
-  group: sync-design-map-doc
-  cancel-in-progress: false
-
 permissions: {}
 
 jobs:
   sync:
     if: github.ref == 'refs/heads/main'
+    # A skipped non-main dispatch must not replace a pending main render.
+    concurrency:
+      group: sync-design-map-doc
+      cancel-in-progress: false
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:

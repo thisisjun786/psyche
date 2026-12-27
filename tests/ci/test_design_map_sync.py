@@ -30,8 +30,9 @@ def test_only_main_can_publish_and_only_the_summary_can_be_committed():
     assert sync["on"]["push"]["branches"] == ["main"]
     assert ".design-map/**" in sync["on"]["push"]["paths"]
     assert "pull_request" not in sync["on"]
-    assert sync["concurrency"]["cancel-in-progress"] is False
     job = sync["jobs"]["sync"]
+    assert job["if"] == "github.ref == 'refs/heads/main'"
+    assert job["concurrency"]["cancel-in-progress"] is False
     assert job["permissions"] == {"contents": "read"}
     steps = job["steps"]
     checkout, _, render, publish, merge = steps

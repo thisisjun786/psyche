@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+use psyche_model::budget::{Budget, Limits, Task};
 use psyche_outlets::{At, BoxFuture, Cancel, Owner, judgment::*};
 use psyche_runtime::judgment::*;
 use std::sync::{
@@ -50,6 +51,7 @@ fn rejects_mixed_or_dependent_work_before_sending() {
 
 #[derive(Default)]
 struct Host {
+    sends: std::sync::atomic::AtomicUsize,
     stale: AtomicBool,
     alerts: std::sync::atomic::AtomicUsize,
     receipts: Mutex<Vec<JudgmentReceipt>>,
@@ -82,6 +84,7 @@ impl JudgmentProvider for Script {
         questions: &'a [JudgmentQuestion],
         _: &'a Cancel,
     ) -> BoxFuture<'a, JudgmentResponse> {
+        self.1.sends.fetch_add(1, SeqCst);
         Box::pin(async move {
             match self.0 {
                 "pending" => std::future::pending().await,
@@ -157,6 +160,63 @@ fn batch(n: u64) -> JudgmentBatchRequest {
     JudgmentBatchRequest {
         questions: (1..=n).map(question).collect(),
     }
+}
+
+fn one_call_budget(dir: &tempfile::TempDir) -> Arc<Budget> {
+    Arc::new(
+        Budget::open(
+            &dir.path().join("budget"),
+            Limits {
+                tokens: 100,
+                cost_micros: None,
+                calls: 1,
+                retries: 1,
+            },
+        )
+        .unwrap(),
+    )
+}
+
+#[tokio::test]
+async fn budget_defers_before_the_second_chunk_and_preserves_the_first_charge() {
+    let dir = tempfile::tempdir().unwrap();
+    let budget = one_call_budget(&dir);
+    let (runner, host) = runner("vision");
+    let runner = runner.with_budget(budget.clone());
+    assert_eq!(
+        runner.judge(batch(3), &Cancel::default()).await,
+        Err(JudgmentError::BudgetDeferred)
+    );
+    let cancelled = Cancel::default();
+    cancelled.cancel();
+    assert_eq!(
+        runner.judge(batch(1), &cancelled).await,
+        Err(JudgmentError::Cancelled)
+    );
+    let mut expired = batch(1);
+    expired.questions[0].scope.deadline = At(0);
+    assert_eq!(
+        runner.judge(expired, &Cancel::default()).await.unwrap(),
+        vec![Err(FallbackReason::TimedOut)]
+    );
+    assert_eq!(host.sends.load(SeqCst), 1);
+    assert_eq!(host.receipts.lock().unwrap().len(), 1);
+    let totals = budget.totals(Task::Judgment);
+    assert_eq!((totals.tokens, totals.cost_micros), (2, 10));
+}
+
+#[tokio::test]
+async fn transient_failure_charges_reported_usage_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let budget = one_call_budget(&dir);
+    let (runner, _) = runner("billed");
+    let runner = runner.with_budget(budget.clone());
+    assert_eq!(
+        runner.judge(batch(1), &Cancel::default()).await.unwrap(),
+        vec![Err(FallbackReason::Transient)]
+    );
+    let totals = budget.totals(Task::Judgment);
+    assert_eq!((totals.tokens, totals.cost_micros), (1, 10));
 }
 
 #[tokio::test]
@@ -270,6 +330,8 @@ async fn stale_cancelled_or_outage_never_delivers_answers() {
 #[tokio::test]
 async fn outage_latches_even_with_a_fresh_token() {
     let (runner, host) = runner("down");
+    let dir = tempfile::tempdir().unwrap();
+    let runner = runner.with_budget(one_call_budget(&dir));
     for _ in 0..2 {
         assert_eq!(
             runner.judge(batch(1), &Cancel::default()).await,
@@ -343,6 +405,9 @@ async fn simultaneous_cancellation_discards_advice_but_keeps_billing_and_health(
         ("racing-outage", JudgmentError::GatewayOutage),
     ] {
         let (runner, host) = runner(mode);
+        let dir = tempfile::tempdir().unwrap();
+        let budget = one_call_budget(&dir);
+        let runner = runner.with_budget(budget.clone());
         let token = Cancel::default();
         let mut call = runner.judge(batch(1), &token);
         tokio::select! {
@@ -352,6 +417,8 @@ async fn simultaneous_cancellation_discards_advice_but_keeps_billing_and_health(
         }
         token.cancel();
         assert_eq!(call.await, Err(expected));
+        let totals = budget.totals(Task::Judgment);
+        assert_eq!((totals.tokens, totals.cost_micros), (1, 10));
         let receipts = host.receipts.lock().unwrap();
         assert_eq!(receipts[0].outcomes, Err(expected));
         assert_eq!(receipts[0].usage.as_ref().unwrap().cost_micros, Some(10));

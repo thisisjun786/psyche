@@ -3,6 +3,7 @@
 //! model path and owns source visibility, accounting and the stop signal.
 pub use crate::drive::receipts::JudgmentReceipt;
 use crate::host::dispatch::{Clock, SystemClock};
+use psyche_model::budget::{Budget, Charge, Permit, Task};
 use psyche_outlets::{At, BoxFuture, Cancel, judgment::*};
 use std::{
     collections::HashMap,
@@ -26,6 +27,7 @@ pub struct JudgmentRunner {
     clock: SystemClock,
     outage: Cancel,
     alert: Once,
+    budget: Option<Arc<Budget>>,
 }
 
 impl JudgmentRunner {
@@ -36,7 +38,14 @@ impl JudgmentRunner {
             clock: SystemClock::default(),
             outage: Cancel::default(),
             alert: Once::new(),
+            budget: None,
         }
+    }
+
+    /// Share the host's judgment allowance across provider calls.
+    pub fn with_budget(mut self, budget: Arc<Budget>) -> Self {
+        self.budget = Some(budget);
+        self
     }
 
     fn check(&self, scope: &JudgmentScope, cancel: &Cancel) -> Result<(), JudgmentError> {
@@ -89,7 +98,13 @@ impl JudgmentRunner {
             if now >= scope.deadline {
                 return Ok(timed_out());
             }
-            let mut attempt = Attempt::new(self.host.as_ref(), &scope, chunk);
+            let permit = self
+                .budget
+                .as_ref()
+                .map(|budget| budget.begin(Task::Judgment))
+                .transpose()
+                .map_err(|_| JudgmentError::BudgetDeferred)?;
+            let mut attempt = Attempt::new(self.host.as_ref(), &scope, chunk, permit);
             let result = self.send(provider, chunk, cancel, &mut attempt, now).await;
             attempt.receipt.outcomes = match &result {
                 Ok(answers) => Ok(answers
@@ -194,6 +209,7 @@ struct Attempt<'a> {
     host: &'a dyn JudgmentHost,
     scope: &'a JudgmentScope,
     receipt: JudgmentReceipt,
+    permit: Option<Permit>,
 }
 
 impl<'a> Attempt<'a> {
@@ -201,10 +217,12 @@ impl<'a> Attempt<'a> {
         host: &'a dyn JudgmentHost,
         scope: &'a JudgmentScope,
         questions: &[JudgmentQuestion],
+        permit: Option<Permit>,
     ) -> Self {
         Self {
             host,
             scope,
+            permit,
             receipt: JudgmentReceipt {
                 question_ids: questions.iter().map(|q| q.id).collect(),
                 outcomes: Err(JudgmentError::Cancelled),
@@ -216,6 +234,20 @@ impl<'a> Attempt<'a> {
 
 impl Drop for Attempt<'_> {
     fn drop(&mut self) {
+        if let Some(permit) = self.permit.take() {
+            let failed = match &self.receipt.outcomes {
+                Err(_) => true,
+                Ok(outcomes) => outcomes.iter().any(|outcome| {
+                    matches!(
+                        outcome,
+                        Err(FallbackReason::Transient
+                            | FallbackReason::TimedOut
+                            | FallbackReason::InvalidResponse)
+                    )
+                }),
+            };
+            permit.finish(Charge::judgment(self.receipt.usage.as_ref()), failed);
+        }
         self.host.record(self.scope, &self.receipt);
     }
 }

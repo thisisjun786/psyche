@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fail when a name that gave way to a name of ARCHITECTURE.md comes back.
+"""Check public Psyche terminology, workspace package names and retired identifiers.
 
     python3 scripts/ci/check_old_names.py [--root <checkout>]
 
@@ -22,6 +22,8 @@ import argparse
 import re
 import subprocess
 import sys
+import tomllib
+from collections import Counter
 from pathlib import Path
 from typing import NamedTuple
 
@@ -40,12 +42,12 @@ class Rule(NamedTuple):
 
 RULES = [
     Rule("program", re.compile(r"lina-runner|lina_runner|LINA_RUNNER|runner_tools|runner_suite|serve/runner|(?i:\brunner protocol\b)"),
-         "the program is lina-node (docs/core/nodes.md)"),
+         "the host supplies the node program"),
     Rule("worker", re.compile(r"lina-worker|lina_worker|LINA_WORKER|LINA Worker(?= \(| machines?\b| programs?\b| /)"),
-         "a machine and its program are a node, lina-node; a LINA worker is a run in one of a node's slots"),
-    Rule("header", re.compile(r"(?i)x-hermes-session-token"), "the header is X-Lina-Token"),
+         "distinguish the host node from a worker run"),
+    Rule("header", re.compile(r"(?i)x-hermes-session-token"), "use the authentication header defined by the host"),
     Rule("route", re.compile(r"/api/lina/runner\b|/runner/(join|poll|runs|large-files)\b|/work/items\b|/work/settings\b|/api/lina/devices\b"),
-         "the routes are /api/lina/node, /goals/items, /settings and /api/lina/nodes"),
+         "use the routes defined by the host"),
     Rule("field", re.compile(r"\b(no_machine|MachinesView|RecordMachine|byMachine)\b"),
          "the API names a node: no_node, NodesView, RecordNode, byNode"),
     Rule("file", re.compile(r"\b(?:board|desk|goals|push|settings|talk|work)-client\.yaml\b|\bapi/nodes\.yaml\b|\bapi/runner\.yaml\b|\bcore/runner\.md\b|\bcore/work\.md\b|\bcore/brain\.md\b|\bwork-machines\.md\b"),
@@ -53,16 +55,16 @@ RULES = [
     Rule("settings key", re.compile(r"devices\??\.workers\b"), "the settings key is devices.nodes"),
     Rule("module", re.compile(r"\b(crate|lina_core)::(work|brain|refine|policy|ask|keep|roster)\b"),
          "the module is under its domain: talk, goals, memory, world or permissions"),
-    # cognition-engine and world-engine are module names (docs/development/modules.md), Moirai and Cradle their aliases.
+    # See docs/development/modules.md for the seven engine names.
     Rule("engine", re.compile(r"(?i)\b(context|memory|brain|refine|refiner|goal|work|policy|dream) engine\b"
                               r"|(?i:\b(lachesis|clotho|atropos)\b)"),
          "name the domain or the module"),
     Rule("placeholder", re.compile(r"HERMES_SKILL_DIR|HERMES_SESSION_ID"),
-         "a skill's placeholders are ${LINA_SKILL_DIR} and ${LINA_SESSION_ID}"),
+         "use the skill directory and session ID supplied by the host"),
     Rule("home", re.compile(r"\bHERMES_[A-Z]|\$\{?hermes_home\b|~/\.hermes\b|(?<![\w.])\.hermes/"),
-         "the home is LINA_HOME (~/.lina)"),
+         "Psyche Core uses PSYCHE_HOME (~/.psyche)"),
     Rule("agent folder", re.compile(r"\bprofiles/<|\bprofiles/\{|join\(\"profiles\"\)|\bprofile_roots\b|LINA_HOME/profiles\b"),
-         "an agent's state is in LINA_HOME/agents/<agent>"),
+         "the host supplies the agent state directory"),
     Rule("events source", re.compile(r"VALUES \('work',|\bsource = 'work'|source === \"work\"|source: \"work\"|\"source\": \"work\""),
          "the goals domain's events carry source 'goals'"),
     Rule("tool field", re.compile(r"\b(invalid_runner|unknown_runner|NoRunner|MachineRunner)\b|machine-runner|of this runner\b|no runner of this name"),
@@ -293,6 +295,55 @@ def channel_misuses(path: str, text: str) -> list[tuple[int, str]]:
     return sorted(found)
 
 
+MODULES = "docs/development/modules.md"
+TERMS = ("Icarus", "Pieria", "Moirai", "Cradle", "Mnemosyne", "Larnax", "RIYA", "Core Slot", "Outlet", "Plug")
+GUIDES = {
+    "README.md": TERMS,
+    MODULES: TERMS,
+    "apps/psyche-core/src/cli.rs": TERMS,
+    "apps/psyche-core/README.md": TERMS,
+    "model-gateway/README.md": ("RIYA",),
+    "crates/runtime/README.md": ("Icarus",),
+    "crates/behavior/README.md": ("Pieria", "Outlet", "Plug"),
+    "crates/cognition/README.md": ("Moirai",),
+    "crates/world/README.md": ("Cradle",),
+    "crates/storage/README.md": ("Mnemosyne",),
+    "crates/method/README.md": ("Larnax",),
+    "crates/mock-gateway/README.md": ("RIYA",),
+    "crates/contract/README.md": ("Core Slot",),
+    "crates/outlets/README.md": ("Core Slot", "Outlet", "Plug"),
+}
+RETIRED = re.compile(r"\b(?:agent-engine|behavior-engine|cognition-engine|world-engine|storage-engine|method-engine|toolbox|riya)\b", re.I)
+
+
+def package_errors(root: Path, text: str) -> list[str]:
+    """Match the package, displayed folder and README link once per workspace member."""
+    members = tomllib.loads((root / "Cargo.toml").read_text(encoding="utf-8"))["workspace"]["members"]
+    expected = Counter()
+    for folder in members:
+        manifest = tomllib.loads((root / folder / "Cargo.toml").read_text(encoding="utf-8"))
+        name = manifest["package"]["name"]
+        expected[f"`{name}`", f"[`{folder}/`](../../{folder}/README.md)"] += 1
+
+    # Read every row in each package table, including malformed duplicates
+    # that lack the usual code spans or links.
+    actual = Counter()
+    in_packages = False
+    for line in text.splitlines():
+        cells = [cell.strip() for cell in line.strip().strip("|").split("|", 2)]
+        if len(cells) < 2:
+            in_packages = False
+        elif cells[:2] == ["Package", "Folder"]:
+            in_packages = True
+        elif in_packages and not re.fullmatch(r":?-+:?", cells[0]):
+            actual[cells[0], cells[1]] += 1
+    return [
+        f"{MODULES}: {kind} package row for {name} at {folder}"
+        for kind, rows in (("missing", expected - actual), ("unexpected or repeated", actual - expected))
+        for name, folder in rows
+    ]
+
+
 def check(root: Path) -> list[str]:
     tracked = [p for p in subprocess.run(
         ["git", "ls-files", "-z"], cwd=root, capture_output=True, text=True, encoding="utf-8", check=True
@@ -303,6 +354,10 @@ def check(root: Path) -> list[str]:
         if store:
             rules.append(store)
     errors = []
+    if "Cargo.toml" in tracked:
+        for guide in GUIDES:
+            if guide not in tracked or not (root / guide).is_file():
+                errors.append(f"{guide}: missing public naming reference")
     for path in tracked:
         if skipped(path):
             continue
@@ -313,6 +368,15 @@ def check(root: Path) -> list[str]:
             text = file.read_text(encoding="utf-8")
         except (UnicodeDecodeError, OSError):
             continue
+        if path in GUIDES or re.fullmatch(r"crates/[^/]+/README\.md", path):
+            for term in GUIDES.get(path, ()):
+                if not re.search(rf"\b{term}\b", text):
+                    errors.append(f"{path}: missing official term {term}")
+            for match in RETIRED.finditer(text):
+                if match[0] != "RIYA":
+                    errors.append(f"{path}: use the official engine name in place of {match[0]!r}")
+        if path == MODULES:
+            errors.extend(package_errors(root, text))
         allowed = ALLOWED.get(path, set())
         for number, line in enumerate(text.splitlines(), 1):
             for rule in rules:

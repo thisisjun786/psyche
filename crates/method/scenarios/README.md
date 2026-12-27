@@ -1,14 +1,13 @@
 # Official scenarios
 
-One YAML file per scenario, named by its ID, and `retired.txt` with the IDs that were removed. `lina-core` compiles
-them in and refuses a file that breaks a rule below ([`scenarios.rs`](../src/platform/assets/scenarios.rs)).
+These files use the inherited [host format](../src/platform/assets/scenarios.rs). The standalone [`psyche-method` library](../README.md#standalone-library) does not load this directory. Keep one YAML file per scenario, named by its ID, and list removed IDs in `retired.txt`.
 See [Scenario review](../README.md#scenario-review) for what a pull request that adds or changes one shows.
 
 A definition says what a person gets, what a run asks for and what it may do. The procedure stays in the
 [playbook](../workflows/) and the [kit](../kits/) it names. It holds no script, account, secret, schedule, approval or
 run result, and an unknown field is refused.
 
-`lina-core` knows a mail address, a phone number and an account number only by its shape, and some shapes pass. The
+The inherited checks recognize only some email, phone and account number formats. The
 reviewer reads every text for them, and for real names and street addresses.
 
 | Field | Holds |
@@ -25,7 +24,7 @@ reviewer reads every text for them, and for real names and street addresses.
 | `effects` | `reads` (`given_documents`, `public_web`), `changes_source`, `writes`, `delivers`, `charges`. The last three say exactly what the named kits declare. `changes_source` is `false` when no kit writes; when one does, the reviewer judges whether it changes what the person handed over. |
 | `modes` | One or more of `once`, `recurring`, `conditional`. |
 | `availability` | `status: runnable`, or `status: example_only` with a `reason`. |
-| `steps` | `by` (`lina` or `person`) and `text`, one line each. |
+| `steps` | `by` (`lina` is the inherited agent identifier, `person` the human) and `text`, one line each. |
 | `result` | An invented example: `synthetic: true` and `text`. |
 | `handoff` | Where the person takes over: `text`, and an official https `url` when there is one. |
 

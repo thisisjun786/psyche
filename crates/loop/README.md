@@ -13,7 +13,7 @@ the model, permission checks, storage, children and tools. The loop uses `core`,
   an answer, child result, message or wake without holding a worker.
   When checking an earlier unknown outcome, consult `Run::accepted_risk`
   for this act and revision. A yes to that specific risk suppresses the
-  repeated warning. Always apply the permission policy and plug vetoes.
+  repeated warning. Always apply the permission policy and Plug vetoes.
 * Give each `Said` a stable `MessageId`. Record `Immediate` words before
   interrupting the stream or cutting the whole running tool batch. Wait for
   the matching `Gone` before preparing another request. Check a confirmed

@@ -75,7 +75,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 -m scripts.ci.main_gate
-      - name: Psyche points to nothing of LINA beyond the known crossings
+      - name: Check Psyche public names and known product crossings
         run: python3 scripts/ci/check_psyche_alone.py --base HEAD^1
       - name: Paths in contributor guides exist
         run: python3 scripts/ci/check_doc_paths.py
@@ -127,7 +127,7 @@ jobs:
         run: |
           python3 -m venv "$RUNNER_TEMP/venv"
           "$RUNNER_TEMP/venv/bin/pip" install --quiet pytest==9.1.1 ruamel.yaml==0.18.16
-          "$RUNNER_TEMP/venv/bin/python" -m pytest tests/ci -q \
+          "$RUNNER_TEMP/venv/bin/python" -m pytest tests/ci scripts/ci/test_public_names.py -q \
             --ignore=tests/ci/test_ci_stages.py \
             --ignore=tests/ci/test_codex_review_gate.py \
             --deselect=tests/ci/test_cargo_test_parallel.py::test_engine_jobs_cover_full_targets_and_feature_gated_cases \

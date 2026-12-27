@@ -1,6 +1,6 @@
-# Runtime host and driver
+# Icarus runtime host and driver
 
-Run `cargo test -p psyche-runtime` to exercise scripted plugs, private model
+Run `cargo test -p psyche-runtime` to exercise scripted Plugs, private model
 streams, replay, retries, two concurrent drivers and process death. No model
 account is needed for these tests.
 
@@ -47,7 +47,7 @@ python3 crates/runtime/tests/gate/run.py --pi /path/to/psyche-agent-runtime
 - Stop timing ends when the stalled model stream drops. All nine samples
   in the serial release gate must be at most 1 ms. Parallel workspace tests
   apply the same limit to the median to tolerate scheduler preemption.
-  Any timer advance fails either run. A warmed plug must reuse its thread
+  Any timer advance fails either run. A warmed Plug must reuse its thread
   for 128 sequential calls.
 - A cold reopen validates the journal. Repeated launch recovery checks
   must parse only four new records after 32, 1,024 or 8,192 prior records.
@@ -70,11 +70,11 @@ separately. Warmup turns always use local responses.
 
 Build one `host::dispatch::Dispatcher` per assembly. Names are stable,
 lowercase and unique throughout the assembly. Keep the dispatcher across
-turns so blocked or panicking plugs remain quarantined. Each call takes one
+turns so blocked or panicking Plugs remain quarantined. Each call takes one
 input and a `Cancel`. A slot keeps up to four idle threads for reuse. Concurrent
 calls can start additional threads and each uses its caller's Tokio runtime.
 `host::session::SessionOutlets` records failures before returning contributions.
-A synchronous plug that blocks its own thread can outlive the deadline.
+A synchronous Plug that blocks its own thread can outlive the deadline.
 Its answers are discarded and that slot stays unavailable.
 
 | Method | Input | Output | Missing answer | Deadline |
@@ -93,9 +93,9 @@ Its answers are discarded and that slot stays unavailable.
 An error, panic, oversized response, deadline or cancellation discards the
 whole contribution. An empty `act_before` returns `NoObjection`. The
 permission gate still decides and the caller must journal authorization
-before executing. Test each plug with `psyche_outlets::plug_test::broken`, as
+before executing. Test each Plug with `psyche_outlets::plug_test::broken`, as
 `tests/matrix.rs` does. `host::dispatch::plug_test::check::<O>` runs one boxed
-plug through this dispatcher in a Tokio test. `tests/swap.rs` shows that
+Plug through this dispatcher in a Tokio test. `tests/swap.rs` shows that
 memory, feelings and a world can each be left out or exchanged alone.
 
 Borrow the current `psyche_record::Session`, dispatcher and cancellation
@@ -105,8 +105,8 @@ A required failure returns the list to the caller. On resume
 compare settings in the session owner and reuse the recorded opening.
 Record `Entry::Words` before acknowledging arrival. Call `place` by ID
 after pending result slots have been filled. A repeated answer from one
-heard plug is omitted while that entire answer remains in the request.
-Compare plug names and note text as stored by the journal. Equality also
+heard Plug is omitted while that entire answer remains in the request.
+Compare Plug names and note text as stored by the journal. Equality also
 includes note order, visibility and exact source revisions. When binding a
 dispatcher to a writer, call `SessionOutlets::validate_names`. If masking
 collapses two names from opening, heard or acts-after into one, the journal
@@ -164,7 +164,7 @@ permanent refusals consume attempts. Wait until `Held` expires and recheck
 problem before explicitly calling `DriverSeat::resume`.
 
 The [file seat](src/drive/seat/README.md) is for tests and proofs. A
-replacement must pass both the outlet seat kit and `drive::seat_test`.
+replacement must pass both the Outlet seat kit and `drive::seat_test`.
 
 ### Engine receipts
 

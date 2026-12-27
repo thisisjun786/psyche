@@ -2,8 +2,11 @@
 //! Private interpretations live on the same receipt stream as corrections.
 //! The host binds a reason and an independent experience ID to a journal
 //! revision. Neither a model nor the absence of a copy link grants that status.
+mod answer;
 mod dream;
 mod sources;
+
+pub use answer::AnswerCards;
 
 use super::{Engine, NAME, error, kind, moment, record};
 use crate::mind::{

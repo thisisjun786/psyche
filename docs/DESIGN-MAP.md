@@ -3,14 +3,14 @@
 
 - **Repository:** `thisisjun786/psyche`
 - **Policy:** ADR `constitutional-only` · Long spec docs `forbidden` · Verified proof `required`
-- **Totals:** 30 items — 대담 필요 0 · 겉핥기 1 · 구현 중 12 · 구현 전 11 · 검증됨 6
+- **Totals:** 31 items — 대담 필요 0 · 겉핥기 1 · 구현 중 12 · 구현 전 12 · 검증됨 6
 
 ## Status by Tier
 
 | Tier | Shallow | In Progress | Planned | Verified | Total |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | P0 | 1 | 7 | 0 | 2 | 10 |
-| P1 | 0 | 5 | 10 | 4 | 19 |
+| P1 | 0 | 5 | 11 | 4 | 20 |
 | P2 | 0 | 0 | 1 | 0 | 1 |
 
 ## Status by Milestone
@@ -18,7 +18,7 @@
 | Milestone | Verified / Total | Remaining | Note |
 | --- | ---: | ---: | --- |
 | 0.0.1 · 첫 출시 | 6 / 24 | 18 | Psyche runs by itself |
-| 0.1.0 · 다음 | 0 / 5 | 5 | The release after 0.0.1 |
+| 0.1.0 · 다음 | 0 / 6 | 6 | The release after 0.0.1 |
 | 후속 | 0 / 1 | 1 | Wanted, without a version yet |
 | 상시 | 0 / 0 | 0 | Upkeep that never ends |
 
@@ -34,7 +34,6 @@
 | --- | --- | --- | --- | --- | --- | --- |
 | `core-slot/propose-commit-safety` | P0 | 대담 완료 | `in_progress` | 0.0.1 · 첫 출시 | 코어 슬롯 · 안전 바닥선 (제안/확정 분리) | 모든 플러그를 빼도 승인 없는 행동은 실행 지점에서 거부되고, 중단은 즉시 먹히며, 크래시 뒤 결과 미상 외부 행동은 확인 전 재실행하지 않는다. |
 | `core-slot/product-contract-host-api` | P0 | 대담 완료 | `in_progress` | 0.0.1 · 첫 출시 | 제품 연결 규격 (Product Contract & Host API) | 새 앱을 프시케 위에 얹을 때 프시케 내부를 뜯지 않고 제품 계약(contract) 폴더와 고정 호스트 인터페이스만으로 바로 연결한다. |
-| `core-slot/external-worker-slot` | P1 | 대담 완료 | `planned` | 0.1.0 · 다음 | External workers and two-way T3 Code support | Psyche asks a T3 Code worker to review a change and checks its work. From T3 Code, a user can also start and stop a Psyche agent. |
 | `core-slot/inter-app-handoff` | P2 | 대담 완료 | `planned` | 후속 | 프시케 앱 간 에이전트 작업 핸드오프 | 한 컴퓨터에서 문서 앱이 표 계산을 다른 앱에 맡긴다. 필요한 표와 작업 목표만 건네고 받는 앱의 사용자가 승인해 코어가 수락하면 결과와 근거를 돌려받는다. |
 
 ### 프시케 코어 (Psyche Core · SUL 1.0) — `module`
@@ -47,6 +46,7 @@
 | --- | --- | --- | --- | --- | --- | --- |
 | `psyche-core/reference-assembly` | P0 | 대담 완료 | `verified` | 0.0.1 · 첫 출시 | 프시케 코어 · 공개 슬롯으로 조립하는 내장 예시 | 프시케 코어가 제품 선언을 읽고 공개 슬롯으로 엔진을 조립한다. 파일 생성과 발송을 따로 확인하고, 완료 후 오류가 발견되면 정정판을 남긴다. |
 | `psyche-core/work-orchestration` | P1 | 대담 완료 | `planned` | 0.0.1 · 첫 출시 | 한 컴퓨터에서 작업 분할·산출물 검증·중단 지점 재개 | 두 자료를 나눠 검토하다 한쪽이 멈추면 보고서 작성을 보류한다. 멈춘 검토를 재개해 코어가 두 결과물을 모두 확인한 뒤에만 보고서를 쓴다. |
+| `psyche-core/t3-code-bridge` | P1 | 대담 완료 | `planned` | 0.1.0 · 다음 | Two-way T3 Code integration in Psyche Core | Psyche Core asks a T3 Code worker to review a change and checks the result. A T3 Code user can also run a Psyche agent directly. |
 
 ### 이카루스 (Runtime) — `module`
 
@@ -57,6 +57,7 @@
 | ID | Tier | Dialogue | Code Status | Milestone | Title | Focus |
 | --- | --- | --- | --- | --- | --- | --- |
 | `icarus/rust-session-loop` | P0 | 대담 완료 | `in_progress` | 0.0.1 · 첫 출시 | Rust 실행 루프 · 파일 저널 복구 · 아웃렛 계약 | 세션 실행, 도구 호출, 크래시 복구와 자식 세션을 Rust 런루프로 돌리고, 모든 엔진은 아웃렛 계약으로만 갈아끼운다. |
+| `icarus/external-worker-adapter` | P1 | 대담 완료 | `planned` | 0.1.0 · 다음 | External workers with child session safeguards | A user stops an external worker. Icarus signals it immediately and waits for its child processes to exit before confirming the stop. |
 
 ### 피에리아 (Behavior) — `module`
 
@@ -146,7 +147,7 @@ PostgreSQL·임베딩·대용량 파일을 한 시점으로 보관·복원하고
 
 ## Decisions & Open Gates
 
-- **[정한 것] 2026-12-28 — The MIT core slot applies child session safeguards to external workers:** Psyche can start and stop T3 Code workers and verify their results. T3 Code can run Psyche agents through Psyche Core over ACP or MCP.
+- **[정한 것] 2026-12-28 — Icarus runs external workers and each product core owns its integrations:** Pieria proposes delegation. The core authorizes it. MIT Icarus enforces child session safeguards. Psyche Core owns the two-way ACP/MCP bridge under SUL 1.0.
 - **[정한 것] 2026-12-28 — One Psyche host runs PostgreSQL, an open-source Git Forge and large-file storage:** Design Map, issues and reviews run locally. GitHub is optional for sync, public mirrors and interim CI/CD. Psyche will also support self-hosted CI/CD.
 - **[정한 것] 2026-12-28 — LongMemEval and Icarus vs pi on deepseek-flash-latest (high) at equal budgets:** Moirai must beat Honcho-only and Hindsight-only in one thin runner and hold its score in Icarus. Retest latency, resources, recovery and safety until all pass.
 - **[정한 것] 2026-12-28 — 첫 공개 패키지는 psyche-system과 psys·psys-*:** 첫 공개(알파 단계)에 대표 패키지 psyche-system, CLI psys, 엔진 psys-*를 실제 기능과 함께 배포한다. 빈 선점과 -sys 접미사는 피한다. 공개 직전에 21개 크레이트 이름을 바꾸고 대상국 상표를 최종 확인한다.

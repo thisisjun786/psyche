@@ -2,15 +2,15 @@
   "version": 1,
   "entries": [
     {
-      "id": "external-workers-bidirectional-t3-code",
+      "id": "external-worker-ownership",
       "kind": "decided",
       "date": "2026-12-28",
-      "title": "The MIT core slot applies child session safeguards to external workers",
-      "now": "Psyche can start and stop T3 Code workers and verify their results. T3 Code can run Psyche agents through Psyche Core over ACP or MCP.",
+      "title": "Icarus runs external workers and each product core owns its integrations",
+      "now": "Pieria proposes delegation. The core authorizes it. MIT Icarus enforces child session safeguards. Psyche Core owns the two-way ACP/MCP bridge under SUL 1.0.",
       "item_ids": [
-        "core-slot/external-worker-slot",
-        "core-slot/propose-commit-safety",
-        "core-slot/product-contract-host-api"
+        "icarus/external-worker-adapter",
+        "psyche-core/t3-code-bridge",
+        "pieria/online-action-selection"
       ]
     },
     {

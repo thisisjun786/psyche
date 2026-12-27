@@ -409,59 +409,6 @@
       ]
     },
     {
-      "id": "core-slot/external-worker-slot",
-      "kind": "mechanism",
-      "tier": "P1",
-      "milestone": "next",
-      "engine": "core-slot",
-      "title": "External workers and two-way T3 Code support",
-      "en_title": "External worker adapter slot and bidirectional T3 Code support",
-      "refs": [],
-      "adrs": [
-        "0013",
-        "0014",
-        "0015",
-        "0034",
-        "0038"
-      ],
-      "status": "planned",
-      "dialogue": "aligned",
-      "scene": "Psyche asks a T3 Code worker to review a change and checks its work. From T3 Code, a user can also start and stop a Psyche agent.",
-      "must_keep": [
-        "MIT 코어 슬롯에 외부 명령줄 도구와 프로세스를 연결하는 공통 어댑터 규격을 둔다. Claude Code, Codex, OMP, ACP 호환 에이전트가 같은 규격을 쓴다",
-        "내부 자식 세션과 같은 권한 상한과 철회 규칙을 적용한다. 작업에 필요한 자료만 넘기고 사적 기억과 다른 세션의 기록은 차단한다",
-        "중단 지시는 즉시 전달한다. 하위 작업까지 실제로 종료됐는지 확인하고 중단 뒤 도착한 결과는 확정하지 않는다",
-        "작업별 영수증에 실행 상태와 산출물 근거를 남긴다. 코어가 대조해 완료를 판정하고 결과를 모르면 확인 전까지 재실행하지 않는다",
-        "프시케는 T3 Code 워커를 호출·중단·검증한다. 반대 방향에서는 프시케 코어가 ACP와 MCP로 요청을 받아 T3 Code 안에서 프시케 에이전트를 실행한다"
-      ],
-      "not_enough": [
-        "T3 Code 전용 호출 경로만 만들거나 한 방향에서만 실행되는 구현",
-        "외부 프로세스에 부모의 모든 권한과 대화 기록을 넘기거나 어댑터가 권한을 넓힐 수 있는 구현",
-        "중단 요청의 접수만으로 종료를 선언하거나 종료 코드만 보고 산출물 확인 없이 완료하는 구현"
-      ],
-      "current_gap": "외부 워커 공통 규격과 T3 Code 양방향 연결, 두 방향에 같은 권한·기억 격리·중단·영수증 검사를 적용하는 시험이 남아 있다.",
-      "evidence": [],
-      "target_repo": "thisisjun786/psyche",
-      "live_paths": [
-        "crates/outlets/",
-        "crates/contract/",
-        "contracts/"
-      ],
-      "ignore_paths": [
-        "core/",
-        "agent-runtime/"
-      ],
-      "done_when": [
-        "T3 Code와 다른 명령줄 워커가 같은 규격으로 요청을 받고 작업별 결과 영수증을 반환한다 (test)",
-        "프시케가 T3 Code 워커를 호출하고 실제 산출물을 확인한다. 다른 작업의 영수증이나 누락된 산출물은 완료로 인정하지 않는다 (test)",
-        "T3 Code가 ACP와 MCP 각각으로 프시케 코어에 연결해 에이전트를 시작하고 결과를 받거나 실행 중 중단한다 (test)",
-        "양방향 모두 내부 자식 세션과 똑같이 위임 범위 밖의 행동과 철회된 권한 사용을 거부하고 사적 기억을 전달하지 않는다 (test)",
-        "양방향 모두 중단을 즉시 전달하고 하위 작업이 남으면 종료로 표시하지 않는다. 뒤늦은 결과는 확정되지 않는다 (test)",
-        "외부 행동 직후 연결이 끊겨 영수증이 없으면 실제 결과를 확인하기 전까지 같은 행동을 반복하지 않는다 (test)"
-      ],
-      "issues": []
-    },
-    {
       "id": "core-slot/inter-app-handoff",
       "kind": "mechanism",
       "tier": "P2",
@@ -666,6 +613,60 @@
       "issues": []
     },
     {
+      "id": "psyche-core/t3-code-bridge",
+      "kind": "mechanism",
+      "tier": "P1",
+      "milestone": "next",
+      "engine": "psyche-core",
+      "title": "Two-way T3 Code integration in Psyche Core",
+      "en_title": "Bidirectional T3 Code first-class integration on Psyche Core",
+      "refs": [],
+      "adrs": [
+        "0013",
+        "0014",
+        "0015",
+        "0034",
+        "0038"
+      ],
+      "status": "planned",
+      "dialogue": "aligned",
+      "scene": "Psyche Core asks a T3 Code worker to review a change and checks the result. A T3 Code user can also run a Psyche agent directly.",
+      "must_keep": [
+        "SUL 1.0 프시케 코어가 T3 Code 연동을 맡는다. 전용 설정·프로토콜 변환은 앱에만 두고 MIT 엔진과 코어 슬롯은 그대로 쓴다",
+        "프시케 코어는 이카루스의 공통 외부 워커 어댑터로 T3 Code 워커를 호출·중단하고 영수증과 실제 산출물을 대조한다",
+        "프시케 코어가 ACP와 MCP로 요청을 받아 T3 Code 안에서 프시케 에이전트를 직접 시작·중단하고 결과를 돌려준다",
+        "두 방향 모두 작업과 세션을 구분한다. 권한 상한·사적 기억 차단·실제 종료 확인을 지키고 늦게 도착한 결과를 확정하지 않는다"
+      ],
+      "not_enough": [
+        "한쪽에서만 실행하거나 T3 Code 전용 분기를 MIT 엔진이나 코어 슬롯에 추가하는 구현",
+        "프시케 코어가 이카루스 실행 경로를 우회하거나 상대가 보낸 성공 문구만으로 완료를 확정하는 구현"
+      ],
+      "current_gap": "프시케 코어에서 이카루스의 공통 어댑터를 쓰는 T3 Code 연결과 반대 방향의 ACP·MCP 실행 및 중단 시험이 남아 있다.",
+      "evidence": [],
+      "decision_lines": [
+        {
+          "name": "T3 Code 양방향 연동",
+          "line": "프시케 코어가 icarus/external-worker-adapter 위에 T3 Code 워커를 연결하고, T3 Code에는 프시케 에이전트를 ACP와 MCP로 제공한다."
+        }
+      ],
+      "target_repo": "thisisjun786/psyche",
+      "live_paths": [
+        "apps/psyche-core/"
+      ],
+      "ignore_paths": [
+        "core/",
+        "agent-runtime/"
+      ],
+      "done_when": [
+        "프시케 코어가 이카루스를 통해 T3 Code 워커를 호출한다. 다른 작업의 영수증이나 누락된 산출물은 완료로 인정하지 않는다 (test)",
+        "프시케 코어에서 T3 Code 워커를 중단하면 하위 작업의 종료를 확인할 때까지 완료로 표시하지 않는다 (test)",
+        "T3 Code가 ACP와 MCP 각각으로 프시케 코어에 연결해 에이전트를 시작하고 결과를 받거나 실행 중 대상 세션만 중단한다 (test)",
+        "양방향 모두 위임 범위 밖의 행동과 철회된 권한 사용을 거부하고 사적 기억을 전달하지 않는다 (test)",
+        "연동을 제거해도 MIT 엔진과 코어 슬롯은 프시케 코어 없이 별도로 동작한다 (test)"
+      ],
+      "issues": []
+    },
+    {
       "id": "icarus/rust-session-loop",
       "kind": "mechanism",
       "tier": "P0",
@@ -745,6 +746,59 @@
         252,
         253
       ]
+    },
+    {
+      "id": "icarus/external-worker-adapter",
+      "kind": "mechanism",
+      "tier": "P1",
+      "milestone": "next",
+      "engine": "icarus",
+      "title": "External workers with child session safeguards",
+      "en_title": "Generic external worker adapter pipe with safety floor",
+      "refs": [],
+      "adrs": [
+        "0013",
+        "0014",
+        "0015",
+        "0034",
+        "0038"
+      ],
+      "status": "planned",
+      "dialogue": "aligned",
+      "scene": "A user stops an external worker. Icarus signals it immediately and waits for its child processes to exit before confirming the stop.",
+      "must_keep": [
+        "MIT 이카루스와 코어 슬롯은 외부 CLI·ACP 프로세스를 실행하고 결과를 회수하는 공통 규격만 제공한다. 제품별 연결은 각 코어가 맡는다",
+        "피에리아의 online-action-selection이 위임을 제안한다. 코어가 수락하고 배정을 기록한 뒤에만 이카루스가 워커를 실행한다",
+        "내부 자식 세션과 같은 권한 상한과 철회 규칙을 적용한다. 작업에 필요한 자료만 넘기고 사적 기억과 다른 세션의 기록은 차단한다",
+        "중단 지시는 즉시 전달한다. 하위 작업까지 실제로 종료됐는지 확인하고 중단 뒤 도착한 결과는 확정하지 않는다",
+        "작업별 영수증에 실행 상태와 산출물 근거를 남긴다. 코어가 대조해 완료를 판정하고 결과를 모르면 확인 전까지 재실행하지 않는다"
+      ],
+      "not_enough": [
+        "공통 실행 경로가 특정 제품에 의존하거나 워커 어댑터가 위임을 스스로 결정하는 구현",
+        "외부 프로세스에 부모의 모든 권한과 대화 기록을 넘기거나 어댑터가 권한을 넓힐 수 있는 구현",
+        "중단 요청의 접수만으로 종료를 선언하거나 종료 코드만 보고 산출물 확인 없이 완료하는 구현"
+      ],
+      "current_gap": "외부 CLI·ACP 워커를 공통 규격으로 실행하고 내부 자식 세션과 같은 권한·기억 격리·중단·결과 검사를 적용하는 경로가 필요하다.",
+      "evidence": [],
+      "target_repo": "thisisjun786/psyche",
+      "live_paths": [
+        "crates/runtime/",
+        "crates/children/",
+        "crates/outlets/"
+      ],
+      "ignore_paths": [
+        "core/",
+        "agent-runtime/"
+      ],
+      "done_when": [
+        "서로 다른 두 코어가 같은 어댑터로 CLI·ACP 워커를 실행하고 각 작업의 영수증과 산출물을 돌려받는다 (test)",
+        "위임 제안만으로 외부 프로세스가 시작되지 않으며 코어가 수락하고 배정을 기록하면 한 번만 시작된다 (test)",
+        "내부 자식과 외부 워커 모두 위임 범위 밖의 행동과 철회된 권한 사용을 거부하고 사적 기억을 전달하지 않는다 (test)",
+        "중단을 즉시 전달하고 하위 프로세스가 남으면 종료로 표시하지 않는다. 뒤늦은 결과는 확정되지 않는다 (test)",
+        "다른 작업의 영수증이나 실제 산출물과 맞지 않는 결과로는 완료를 확정하지 않는다 (test)",
+        "외부 행동 직후 연결이 끊겨 영수증이 없으면 실제 결과를 확인하기 전까지 같은 행동을 반복하지 않는다 (test)"
+      ],
+      "issues": []
     },
     {
       "id": "pieria/role-prompt-assembly",

@@ -167,8 +167,8 @@ jobs:
       - name: Test workspace doctests
         run: cargo test --locked --workspace --doc
 
-  rust-kits:
-    name: Rust kits
+  rust-kits-icarus:
+    name: Rust kits (icarus)
     needs: [changes]
     if: (github.event_name != 'workflow_dispatch' || inputs.only == 'all' || inputs.only == 'rust') && needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-24.04
@@ -184,14 +184,11 @@ jobs:
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          key: kits
+          key: kits-icarus
           save-if: ${{ github.event_name == 'push' }}
           workspaces: |
             tests/icarus-replay
             tests/icarus-kit
-            tests/seat-kit
-            tests/moirai-kit
-            tests/ledger-kit
       - uses: taiki-e/install-action@fa9a24974447b01f323a039fb99616ba813a2037 # v2.91.10
         with:
           tool: nextest
@@ -207,6 +204,33 @@ jobs:
         run: cargo clippy --manifest-path tests/icarus-kit/Cargo.toml --locked --workspace --all-targets -- -D warnings
       - name: Test Icarus kit
         run: cargo nextest run --manifest-path tests/icarus-kit/Cargo.toml --locked --workspace
+
+  rust-kits-storage:
+    name: Rust kits (storage)
+    needs: [changes]
+    if: (github.event_name != 'workflow_dispatch' || inputs.only == 'all' || inputs.only == 'rust') && needs.changes.outputs.rust == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+    steps:
+      - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a # v7.0.1
+        with:
+          ref: ${{ inputs.target || github.sha }}
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          key: kits-storage
+          save-if: ${{ github.event_name == 'push' }}
+          workspaces: |
+            tests/seat-kit
+            tests/moirai-kit
+            tests/ledger-kit
+      - uses: taiki-e/install-action@fa9a24974447b01f323a039fb99616ba813a2037 # v2.91.10
+        with:
+          tool: nextest
       - name: Check seat kit formatting
         run: cargo fmt --manifest-path tests/seat-kit/Cargo.toml --all -- --check
       - name: Lint seat kit
@@ -226,7 +250,7 @@ jobs:
 
   rust:
     name: Rust
-    needs: [changes, rust-workspace, rust-kits]
+    needs: [changes, rust-workspace, rust-kits-icarus, rust-kits-storage]
     if: "!cancelled() && (github.event_name != 'workflow_dispatch' || inputs.only == 'all' || inputs.only == 'rust')"
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -236,7 +260,8 @@ jobs:
           CHANGES_RESULT: ${{ needs.changes.result }}
           RUN_RUST: ${{ needs.changes.outputs.rust }}
           WORKSPACE_RESULT: ${{ needs.rust-workspace.result }}
-          KITS_RESULT: ${{ needs.rust-kits.result }}
+          ICARUS_KITS_RESULT: ${{ needs.rust-kits-icarus.result }}
+          STORAGE_KITS_RESULT: ${{ needs.rust-kits-storage.result }}
         run: |
           if [[ "$CHANGES_RESULT" != "success" ]]; then
             echo "Changes job did not succeed ($CHANGES_RESULT)" >&2
@@ -246,10 +271,10 @@ jobs:
             echo "Rust lane skipped (no affected paths)."
             exit 0
           fi
-          if [[ "$WORKSPACE_RESULT" == "success" && "$KITS_RESULT" == "success" ]]; then
+          if [[ "$WORKSPACE_RESULT" == "success" && "$ICARUS_KITS_RESULT" == "success" && "$STORAGE_KITS_RESULT" == "success" ]]; then
             exit 0
           fi
-          echo "Rust workspace=$WORKSPACE_RESULT, Rust kits=$KITS_RESULT" >&2
+          echo "Rust workspace=$WORKSPACE_RESULT, Rust kits (icarus)=$ICARUS_KITS_RESULT, Rust kits (storage)=$STORAGE_KITS_RESULT" >&2
           exit 1
 
   postgres-seat-run:

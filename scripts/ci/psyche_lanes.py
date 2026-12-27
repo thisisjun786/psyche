@@ -19,7 +19,7 @@ from dataclasses import dataclass
 
 PLAIN_DOC_SUFFIXES: tuple[str, ...] = (".md",)
 PLAIN_DOC_DIRS: tuple[str, ...] = ("docs/", ".design-map/", ".agents/")
-PLAIN_DOC_FILENAMES: frozenset[str] = frozenset({"README.md", "AGENTS.md"})
+PLAIN_DOC_FILENAMES: frozenset[str] = frozenset({"AGENTS.md"})
 
 WIDE_PATHS: tuple[str, ...] = (
     ".github/workflows/ci.yml",
@@ -30,7 +30,6 @@ RUST_EXCLUDED_PREFIXES: tuple[str, ...] = (
     ".design-map/",
     "tests/ci/",
     "scripts/ci/",
-    "crates/method/skills/",
 )
 RUST_EXCLUDED_FILES: frozenset[str] = frozenset({
     ".github/psyche-crossings.txt",
@@ -41,15 +40,27 @@ TOOLBOX_PREFIXES: tuple[str, ...] = (
     *WIDE_PATHS,
 )
 
+# Transitive workspace closure of psyche-seat-pg, psyche-recall-pg, psyche-core,
+# and tests/seat-kit, plus crates/storage/ migrations.
 POSTGRES_PREFIXES: tuple[str, ...] = (
-    "crates/storage/",
-    "crates/seat-pg/",
-    "crates/recall-pg/",
+    "crates/behavior/",
+    "crates/children/",
     "crates/cognition/",
+    "crates/compact/",
     "crates/core/",
+    "crates/loop/",
+    "crates/masking/",
+    "crates/model/",
     "crates/outlets/",
-    "crates/types/",
+    "crates/permission/",
+    "crates/recall-pg/",
+    "crates/record/",
     "crates/runtime/",
+    "crates/seat-pg/",
+    "crates/storage/",
+    "crates/tools/",
+    "crates/types/",
+    "crates/world/",
     "tests/seat-kit/",
     "Cargo.toml",
     "Cargo.lock",
@@ -125,6 +136,9 @@ def _needs_rust(path: str) -> bool:
     if path in RUST_EXCLUDED_FILES:
         return False
     if _matches_prefix(path, RUST_EXCLUDED_PREFIXES):
+        return False
+    # Skill runtime scripts (JS/TS) run in Toolbox only; SKILL.md files may be include_str!'d by crates/method tests.
+    if path.startswith("crates/method/skills/") and not path.endswith(".md"):
         return False
     return True
 

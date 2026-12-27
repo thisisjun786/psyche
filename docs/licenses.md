@@ -30,6 +30,12 @@ The Icarus types, outlets, loop, permission, record, model, tools, compact, chil
 are MIT licensed. This includes the permission checks and record mechanisms, even though
 each product's core decides what to allow and what counts as fact. An MIT crate must never
 depend on either core directory, even for builds and tests.
+
+The Checks job loads the workspace in a temporary directory without either core tree.
+Cargo must report MIT for each remaining package, including `crates/tools/`.
+Run `python3 scripts/ci/check_ported_notices.py --test-mit` to also check all targets
+and run the workspace tests and doctests there. Only the temporary lockfile changes.
+
 The terminal UI packages inherited from oh-my-pi in `agent-runtime/` keep their MIT terms.
 The documentation in `terminal/` describes the showroom and contains no app code.
 
@@ -63,8 +69,8 @@ by this project. [Decision 0038](decisions/0038-licence-boundary.md) explains th
 | Storage server notices | `crates/storage/postgres/server/licenses/` | PostgreSQL, pgvector and Snowball, pinned by the [storage build](../crates/storage/postgres/server/README.md) | PostgreSQL and BSD-3-Clause | `crates/storage/postgres/server/licenses/PostgreSQL.txt`, `crates/storage/postgres/server/licenses/pgvector.txt`, `crates/storage/postgres/server/licenses/Snowball-BSD-3-Clause.txt` | None | repository only | Neither LINA archive embeds the storage server. Its separate archive carries all three notices and the extracted PostgreSQL parts through `notices.sh`. |
 | Hermes Agent | `core/src/permissions/policy/command/`, `agent-runtime/packages/catalog/src/compat/rules/auth/xai-oauth.kdl` | [NousResearch/hermes-agent](https://github.com/NousResearch/hermes-agent). LINA began as a fork of it. The Rust core is written new; the command rules are ported from its Python approval-detection module, and the CI lanes follow its workflows. | MIT, Copyright (c) 2025 Nous Research | `LICENSES/Hermes-MIT.txt` | None | `lina-server` | Keep the notice for the whole repository and in the archive of the core, not only for the paths named here. |
 | Engine | `agent-runtime/` | [can1357/oh-my-pi](https://github.com/can1357/oh-my-pi), forked at `e8c09171198f8efaff4aefd54c8ce892a529b742` (19.4.6), changed by LINA. | MIT, Copyright (c) 2025 Mario Zechner, Copyright (c) 2025-2026 Can Bölük, Copyright (c) 2026 Stencil Labs, Inc. Code and data from others keep their own licence (MIT, Unlicense, Apache-2.0, the zsh licence, the Gemma Terms of Use, the Kimi licences and others), named in the notice files. See [Data in the engine](#data-in-the-engine). | `agent-runtime/LICENSE`, `agent-runtime/packages/coding-agent/THIRD-PARTY-NOTICES.txt`, `agent-runtime/packages/natives/THIRD-PARTY-NOTICES.txt`, `agent-runtime/crates/builtins/LICENSE`, `agent-runtime/crates/shell/NOTICE`, `agent-runtime/packages/coding-agent/src/markit/NOTICE` | None | `lina-server`, `lina-agent-runtime` | Keep every licence and notice file where upstream has it. Each archive that holds `lina-agent-runtime` carries the six files named here. LINA's changes are MIT licensed. |
-| LCM-X table layout | `crates/storage/postgres/migrations/0007_ctx_lcm.sql`, `crates/storage/postgres/migrations/0008_ctx_lcm_vectors.sql`, `crates/storage/postgres/migrations/0011_ctx_lcm_fts_match.sql`, `crates/storage/postgres/migrations/0012_ctx_lcm_like_match.sql` | [electricsheephq/lcm-x](https://github.com/electricsheephq/lcm-x). The migrations keep its table, column and index names and the effect of its triggers; the SQL functions are written for LINA. A later migration drops the tables. | MIT, Copyright (c) 2026 Stephen Schoettler | `LICENSES/LCM-X-MIT.txt` | None | `lina-server` | `lina-core` embeds every migration, so the archive carries the notice. |
-| Work-instruction skills | `crates/method/` | [LilMGenius/paperthin](https://github.com/LilMGenius/paperthin) (`1306ea4a`, v1.0.0) and [cursor/plugins](https://github.com/cursor/plugins/tree/main/pstack) (`eb55343a`, v0.15.50), adapted in `crates/method/skills/` and translated into conversation workflow parts in `crates/method/workflows/`. The writing rules in `crates/method/skills/report-document/references/korean-protocol/` come from [project820/korean-protocol](https://github.com/project820/korean-protocol) (`054f0aa2`, v0.10.1). | MIT for the three sources and LINA's text | `crates/method/NOTICES.md`, `LICENSES/Paperthin-MIT.txt`, `LICENSES/pstack-MIT.txt`, `LICENSES/Korean-Protocol-MIT.txt` | None | `lina-server` | `lina-core` compiles in `crates/method/` texts, so the `lina-server` archive carries `crates/method/NOTICES.md` and the three MIT licence files. The credit for `mattpocock/skills` is not carried: none of the three files it covers is in `crates/method/`. |
+| LCM-X table layout | `crates/storage/postgres/migrations/0007_ctx_lcm.sql`, `crates/storage/postgres/migrations/0008_ctx_lcm_vectors.sql`, `crates/storage/postgres/migrations/0011_ctx_lcm_fts_match.sql`, `crates/storage/postgres/migrations/0012_ctx_lcm_like_match.sql` | [electricsheephq/lcm-x](https://github.com/electricsheephq/lcm-x). The migrations keep its table, column and index names and the effect of its triggers; the SQL functions are written for LINA. A later migration drops the tables. | MIT, Copyright (c) 2026 Stephen Schoettler | `LICENSES/LCM-X-MIT.txt` | None | `lina-server` | Keep the notice with the migrations in the server archive. |
+| Work-instruction skills | `crates/method/` | [LilMGenius/paperthin](https://github.com/LilMGenius/paperthin) (`1306ea4a`, v1.0.0) and [cursor/plugins](https://github.com/cursor/plugins/tree/main/pstack) (`eb55343a`, v0.15.50), adapted in `crates/method/skills/` and translated into conversation workflow parts in `crates/method/workflows/`. The writing rules in `crates/method/skills/report-document/references/korean-protocol/` come from [project820/korean-protocol](https://github.com/project820/korean-protocol) (`054f0aa2`, v0.10.1). | MIT for the three sources and LINA's text | `crates/method/NOTICES.md`, `LICENSES/Paperthin-MIT.txt`, `LICENSES/pstack-MIT.txt`, `LICENSES/Korean-Protocol-MIT.txt` | None | `lina-server` | The server archive carries `crates/method/NOTICES.md` and the three MIT licence files. The credit for `mattpocock/skills` is not carried: none of the three files it covers is in `crates/method/`. |
 
 How to read the columns:
 
@@ -77,26 +83,29 @@ How to read the columns:
 
 ## Data in the engine
 
-The engine holds data as well as code. The notice files of its row have a text for each group below.
+The checker matches the two tables below against every vocabulary file in
+[the native data directory](../agent-runtime/crates/natives/data/).
+The [native package notices](../agent-runtime/packages/natives/THIRD-PARTY-NOTICES.txt)
+include the Gemma terms and both Kimi licences.
 `agent-runtime/TEST-DATA-NOTICES.txt` covers test data, which no archive holds.
 
 Origin and licence confirmed:
 
 | Data | Licence | What to know |
 | --- | --- | --- |
-| Vocabularies qwen2, qwen3, minimax, llama4 and gemma4 | Apache-2.0 | |
-| Vocabularies deepseek3 and ctok | MIT | |
-| Vocabulary glm5 | MIT, by its model card | Its repository has no licence file and names no copyright holder. |
-| Vocabulary kimi_k2 | Kimi K2 (Modified MIT) and Kimi K3 licences | The same file is published under both. Both set conditions for large commercial use. |
-| Vocabularies gemma3 and gemini4 | Gemma Terms of Use | Not an open-source licence: it restricts use, and whoever passes the files on must pass the terms on. |
-| Vocabularies jev_base and jev_whole | MIT | Measured and published by the oh-my-pi authors. |
+| `qwen2.bin.zst`, `qwen3.bin.zst`, `minimax.bin.zst`, `llama4.bin.zst`, `gemma4.bin.zst` | Apache-2.0 | |
+| `deepseek3.bin.zst`, `ctok_v3.bin.zst`, `ctok_v4_7.bin.zst` | MIT | |
+| `glm5.bin.zst` | MIT, by its model card | Its repository has no licence file and names no copyright holder. |
+| `kimi_k2.bin.zst` | Kimi K2 (Modified MIT) and Kimi K3 licences | The same file is published under both. Both set conditions for large commercial use. |
+| `gemma3.bin.zst`, `gemini4.bin.zst` | Gemma Terms of Use | Not an open-source licence: it restricts use, and whoever passes the files on must pass the terms on. |
+| `jev_base.bin.zst`, `jev_whole.bin.zst` | MIT | Measured and published by the oh-my-pi authors. |
 | Texts of direnv, watchexec, jq and zsh, the grammar of Codex, filters from RTK | MIT, Apache-2.0 and the zsh licence | |
 
 Origin or licence not fully confirmed:
 
 | Data | What is known | What is not |
 | --- | --- | --- |
-| Vocabularies cl100k_base and o200k_base | The same content is published under MIT (microsoft/phi-4) and Apache-2.0 (openai/gpt-oss-20b), compared entry by entry. | A licence statement for OpenAI's own vocabulary files. |
+| `cl100k_base.bin.zst`, `o200k_base.bin.zst` | The same content is published under MIT (microsoft/phi-4) and Apache-2.0 (openai/gpt-oss-20b), compared entry by entry. | A licence statement for OpenAI's own vocabulary files. |
 | Rules for providers and models, `agent-runtime/packages/catalog/src/compat/rules/` | First seen in oh-my-pi, commit `dd57045396`, signed by a copyright holder of that project, which was under MIT. | What the "o2 catalog census" is, which their README names as the source. |
 | Table of models and prices, `agent-runtime/packages/catalog/src/models.json` | Generated from models.dev (MIT) and the lists of the providers. | The terms of each provider's list. |
 | Terminal description `xterm-256color` | The code names ncurses 6.4, which has an MIT-style licence. | Who made this version: it differs from the entry in ncurses 6.4. |
@@ -115,24 +124,23 @@ Origin or licence not fully confirmed:
 
 ## What a release archive carries
 
-[`LICENSES/release-notices.txt`](../LICENSES/release-notices.txt) is the one list a release job reads. Each line is
-a path in this repository and the archives that must hold a copy of that file. An archive keeps the file under the
-same path, below a folder for licences, so that two files named `LICENSE` do not collide.
+[`LICENSES/release-notices.txt`](../LICENSES/release-notices.txt) lists the files for each
+inherited archive name. [The copy script](../scripts/release/add_notices.sh) keeps their
+repository paths under `licenses/` so files with the same name stay separate.
 
-| Archive | Holds | Files |
-| --- | --- | --- |
-| `lina-server` | For each Linux target: `lina-core`, `lina-node`, `lina-telegram`, the `lina-agent-runtime` built for it and the web app's build (`app/`). | `LICENSE`, `core/LICENSE`, `LICENSES/Hermes-MIT.txt`, `LICENSES/LCM-X-MIT.txt`, the six files of the engine row, `crates/method/NOTICES.md`, `LICENSES/Apache-2.0.txt`, the five files of the chat parts row, `LICENSES/Pretendard-OFL-1.1.txt`, `LICENSES/Lucide-ISC.txt`, and the two notice files the build makes (below) |
-| `lina-agent-runtime` | For macOS arm64: `lina-agent-runtime` alone. | `LICENSE`, the six files of the engine row |
+Both `lina-server` and `lina-agent-runtime` carry the root MIT licence and the six notices
+in the Engine row. The server also carries `core/LICENSE`, the Hermes and LCM-X notices,
+the four files in the Work-instruction skills row and the additional dependency and
+interface notices listed for that archive.
 
 ## What this page does not cover
 
-The packages a build resolves from a lockfile are dependencies, not slices of this tree. Most of their licences ask
-for their notice in a binary too, and no file in the tree can hold those notices, because the lockfile decides them.
-The release job makes that file at build time. What each build links, as the lockfiles stand:
+Dependency notices depend on the packages each build resolves from its lockfile.
 
 - **`lina-agent-runtime`.** The engine names its own in the two `THIRD-PARTY-NOTICES.txt` files of the engine row.
-- **Rust workspace binaries.** The crates of `Cargo.lock`. The release job generates
-  `CRATE-NOTICES.txt` for them, and `deny.toml` does not check licences.
+- **Rust workspace binaries.** Use the [cargo-about policy](../scripts/release/about.toml)
+  to generate `CRATE-NOTICES.txt` from `Cargo.lock` at release time.
+  The dependency checks in CI cover advisories, bans and sources.
 
 K-Skill ([NomaDamas/k-skill](https://github.com/NomaDamas/k-skill)) was read at a pinned commit for the
 [service reviews](../crates/method/reviews/README.md). None of its text or code is in the tree, so it has no row above. Its

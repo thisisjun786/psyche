@@ -189,14 +189,14 @@ pub fn act(input: &Value) -> Value {
 /// anew and leaves it at that.
 fn lean(input: &Value, answer: &mut Value, added: &str) {
     if answer["offer"]["next"].is_object() {
-        answer["offer"]["next"]["what"] = json!("Lays out today's chart.");
+        answer["offer"]["next"]["what"] = json!("Lays out the chart of today.");
     }
     let Some(asked) = input["reword"].as_array() else {
         return;
     };
     let plans = answer["plans"].as_array_mut().unwrap();
     plans.retain(|change| asked.iter().all(|item| item["plan"] != change["plan"]));
-    let what = format!("Lays out yesterday's chart.{added}");
+    let what = format!("Lays out the chart of yesterday.{added}");
     let what = what.replace("{agent}", input["agent"].as_str().unwrap());
     answer["reworded"] = asked
         .iter()
@@ -711,10 +711,9 @@ async fn new_words_for_a_date_bring_the_other_nothing_but_the_day() {
             "no date was worded before its day"
         );
         // Someone who was not asked for new words reads those of the other.
-        let read = sent
-            .iter()
-            .map(input)
-            .any(|i| i["reword"].is_null() && i["plans"].to_string().contains("yesterday's chart"));
+        let read = sent.iter().map(input).any(|i| {
+            i["reword"].is_null() && i["plans"].to_string().contains("chart of yesterday")
+        });
         assert_eq!(read, taken);
         let (records, life) = (town.records().await, town.life().await);
         sound(&records, &life);

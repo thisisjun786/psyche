@@ -168,11 +168,7 @@ fn agreed(setting: &Setting, life: &Life, r: &Running) -> Vec<Offer> {
     let until = ends(r.open.at, last(r));
     let mut agreed = answers::agreements(&r.turns);
     for offer in &mut agreed {
-        // Nobody can set out before the talk is over, so "right now" means as soon as they can be there.
-        if let Some(next) = &mut offer.next {
-            let way = setting.travel(&r.open.encounter.place, &next.place);
-            next.at = next.at.max(until.saturating_add(way));
-        }
+        offer.next = offer.next.as_ref().map(|n| soonest(setting, r, until, n));
         // A time at which one of them sleeps is no time yet. The plan stays.
         let pair = &r.open.encounter.agents;
         offer.next.take_if(|n| {
@@ -185,16 +181,37 @@ fn agreed(setting: &Setting, life: &Life, r: &Running) -> Vec<Offer> {
     agreed
 }
 
+/// The step as it stands when the talk is over. Nobody can set out before that, so
+/// "right now" means as soon as they can be there.
+fn soonest(setting: &Setting, r: &Running, until: Ms, next: &Next) -> Next {
+    let way = setting.travel(&r.open.encounter.place, &next.place);
+    Next {
+        at: next.at.max(until.saturating_add(way)),
+        ..next.clone()
+    }
+}
+
 /// Whether the lines in which they agreed on it are still there.
-pub(super) fn stands(before: &Life, close: &Close, offer: &Offer) -> bool {
+pub(super) fn stands(setting: &Setting, before: &Life, close: &Close, offer: &Offer) -> bool {
     let running = before.meeting.as_ref();
-    running
-        .filter(|r| r.open.meeting == close.meeting)
-        .is_none_or(|r| {
-            answers::agreements(&r.turns)
-                .iter()
-                .any(|o| (&o.plan, &o.aim, o.over) == (&offer.plan, &offer.aim, offer.over))
-        })
+    let Some(r) = running.filter(|r| r.open.meeting == close.meeting) else {
+        return true;
+    };
+    let same = |a: &Offer, b: &Offer| (&a.plan, &a.aim, a.over) == (&b.plan, &b.aim, b.over);
+    let dated = |said: &Offer, kept: &Offer| {
+        same(said, kept)
+            && said.next.as_ref().is_some_and(|n| {
+                Some(n) == kept.next.as_ref()
+                    || Some(soonest(setting, r, close.until, n)) == kept.next
+            })
+    };
+    // A time that could not be was left out. Those lines are the ones no kept date answers to.
+    let undated = |said: &Offer| {
+        offer.next.is_none() && same(said, offer) && !close.agreed.iter().any(|k| dated(said, k))
+    };
+    answers::agreements(&r.turns)
+        .iter()
+        .any(|said| dated(said, offer) || undated(said))
 }
 
 fn close(setting: &Setting, life: &Life, r: &Running) -> Close {

@@ -109,9 +109,6 @@ impl Day<'_> {
             if a == id {
                 ids.insert(b.as_str());
             }
-            if b == id {
-                ids.insert(a.as_str());
-            }
         }
         for plan in self.life.plans.values().filter(|p| p.agents.contains(id)) {
             ids.extend(plan.agents.iter().map(String::as_str));
@@ -150,7 +147,8 @@ impl Day<'_> {
                 let toward = bond::toward(self.setting, self.life, id, &p.id);
                 let seen = known::seen(self.life, id, &p.id)
                     .map(|(at, place)| json!({"at":at,"place":place}));
-                json!({"id":p.id,"name":p.name,"toward":toward,"seen":seen})
+                let name = known::knows_name(self.setting, self.life, id, &p.id).then_some(&p.name);
+                json!({"id":p.id,"name":name,"toward":toward,"seen":seen})
             })
             .collect();
         let plans: BTreeMap<_, _> = self

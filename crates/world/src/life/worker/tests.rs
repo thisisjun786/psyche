@@ -267,5 +267,6 @@ fn a_setting_with_impossible_hours_is_refused() {
     let mut overnight = setting();
     overnight.places[0].open = vec![(1320, 120)];
     check(&overnight).unwrap();
+    refused("a night without an end", |s| s.rules.min_sleep_ms = Ms::MAX);
     refused("a meeting without a turn", |s| s.rules.turns = 0);
 }

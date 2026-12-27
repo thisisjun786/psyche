@@ -712,6 +712,12 @@ fn no_step_is_set_over_another_date_or_into_sleep() {
         {"move":"drop","plan":"promise#1","why":"Rain."},
     ]));
     assert!(matches!(&twice[..], [PlanMove::Next { .. }]));
+    // Even when that word asked for a time that is taken.
+    let refused = moves(json!([
+        {"move":"next","plan":"promise#1","next":step("12:30")},
+        {"move":"drop","plan":"promise#1","why":"Rain."},
+    ]));
+    assert!(refused.is_empty());
 }
 
 #[test]
@@ -781,6 +787,25 @@ fn seeing_a_stranger_does_not_tell_who_they_are() {
     let input: Value = parse(&run.input).unwrap();
     assert_eq!(input["people"], json!([]));
     assert!(!run.input.contains("Maribel"));
+}
+
+#[test]
+fn a_partner_who_only_nodded_has_no_name() {
+    let mut s = promise();
+    s.ties.clear();
+    let mut life = Life::start(&s);
+    let name = |life: &Life| {
+        let input: Value = parse(&request(&s, life, &wake()).input).unwrap();
+        let [other] = &input["people"].as_array().unwrap()[..] else {
+            panic!("{input}")
+        };
+        assert_eq!(other["id"], "kite", "they may still be sought");
+        other["name"].clone()
+    };
+    life.met.insert(("kite".into(), "reed".into()));
+    assert_eq!(name(&life), Value::Null);
+    life.met.insert(("reed".into(), "kite".into()));
+    assert_eq!(name(&life), "kite");
 }
 
 #[test]

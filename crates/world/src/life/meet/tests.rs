@@ -286,6 +286,24 @@ fn everyone_is_told_the_time_that_is_kept() {
 }
 
 #[test]
+fn a_name_is_hidden_only_from_who_has_not_heard_it() {
+    let mut s = setting();
+    s.ties.clear();
+    let mut l = start(&s);
+    let name = |l: &Life, reader: usize| {
+        let run = ask(&s, l, &due(&s, l).unwrap(), &[]).unwrap().first;
+        let input: Value = serde_json::from_str(&run.input).unwrap();
+        assert_eq!(input["you"], ["kite", "reed"][reader]);
+        input["scene"]["people"][1 - reader]["name"].clone()
+    };
+    assert_eq!(name(&l, 0), Value::Null);
+    l.met.insert(("reed".into(), "kite".into()));
+    assert_eq!(name(&l, 0), Value::Null);
+    l.met.insert(("kite".into(), "reed".into()));
+    assert_eq!(name(&l, 0), "reed");
+}
+
+#[test]
 fn a_time_at_which_one_of_them_sleeps_is_no_time() {
     let mut s = setting();
     s.rules.turns = 2;
@@ -322,6 +340,41 @@ fn a_time_at_which_one_of_them_sleeps_is_no_time() {
     assert!(c.agreed.is_empty());
     push(&s, &mut l, &Body::Close(c));
     assert_eq!(l.plans["old"].next, Some(old));
+}
+
+#[test]
+fn a_talk_that_puts_off_sleep_can_cost_the_next_morning() {
+    let mut s = setting();
+    // Both go to bed a minute after noon. Not one minute less of sleep will do until 4:30.
+    let bed = AT + MINUTE;
+    for person in &mut s.cast {
+        (person.wakes, person.sleeps) = (270, 721);
+    }
+    s.rules.min_sleep_ms = at(1, 4, 30) - bed;
+    for (turns, dated) in [(2, true), (4, false)] {
+        s.rules.turns = turns;
+        let mut l = start(&s);
+        let day = DayState {
+            day: 0,
+            awake: true,
+            until: bed,
+            tries: vec![],
+        };
+        l.days.insert("kite".into(), day.clone());
+        l.days.insert("reed".into(), day);
+        speak(&s, &mut l, offer(at(1, 10, 0), "pier"));
+        speak(&s, &mut l, answer(1, true));
+        for _ in 2..turns {
+            speak(&s, &mut l, say("One more thing."));
+        }
+        let c = finish(&s, &l);
+        assert_eq!(
+            c.agreed[0].next.is_some(),
+            dated,
+            "ends {}",
+            s.stamp(c.until)
+        );
+    }
 }
 
 #[test]

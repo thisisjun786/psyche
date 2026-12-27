@@ -130,11 +130,14 @@ struct Server<'a> {
 impl Server<'_> {
     // Correlation tokens are echoed verbatim. Reject one that would require masking.
     fn token(&self, id: &Value) -> bool {
-        if id.is_i64() {
-            return true;
-        }
-        let Some(text) = id.as_str().filter(|s| !s.is_empty() && s.len() <= 256) else {
-            return false;
+        let number;
+        let text = match id {
+            Value::Number(n) if n.is_i64() => {
+                number = n.to_string();
+                number.as_str()
+            }
+            Value::String(text) if !text.is_empty() && text.len() <= 256 => text.as_str(),
+            _ => return false,
         };
         let mut masker = psyche_record::StreamingMasker::new(self.hidden.clone());
         let mut safe = masker.push(text);

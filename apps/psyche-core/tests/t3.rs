@@ -42,6 +42,15 @@ impl Client {
     }
 
     fn with_capabilities(root: &Path, gateway: &Gateway, mode: &str, capabilities: Value) -> Self {
+        Self::with_key(root, gateway, mode, capabilities, KEY)
+    }
+    fn with_key(
+        root: &Path,
+        gateway: &Gateway,
+        mode: &str,
+        capabilities: Value,
+        key: &'static str,
+    ) -> Self {
         let work = root.join("work");
         fs::create_dir_all(&work).unwrap();
         fs::write(work.join("AGENTS.md"), PRIVATE).unwrap();
@@ -52,7 +61,7 @@ impl Client {
             .env("PSYCHE_FORMAT", "openai-responses")
             .env("PSYCHE_MODEL", "fixture")
             .env("ICARUS_BASE_URL", gateway.base_url())
-            .env("ICARUS_API_KEY", KEY)
+            .env("ICARUS_API_KEY", key)
             .args(["t3", mode])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -63,7 +72,7 @@ impl Client {
         std::thread::spawn(move || {
             for line in BufReader::new(stdout).lines() {
                 let line = line.unwrap();
-                assert!(!line.contains(KEY) && !line.contains(PRIVATE));
+                assert!(!line.contains(key) && !line.contains(PRIVATE));
                 if tx.send(serde_json::from_str(&line).unwrap()).is_err() {
                     break;
                 }
@@ -425,4 +434,50 @@ fn identifiers_and_malformed_packets_cannot_echo_credentials() {
     c.call(4,"tools/call",json!({"name":"psyche_prompt","arguments":{"sessionId":s,"text":"test"},"_meta":{"progressToken":KEY}}));
     assert!(c.next().get("error").is_some());
     assert!(server.requests().is_empty());
+}
+
+#[test]
+fn rotating_the_key_prevents_replay_or_resending_previously_visible_credentials() {
+    let root = tempfile::tempdir().unwrap();
+    let server = Gateway::new(vec![text("recorded")]);
+    let mut c = Client::start(root.path(), &server, "acp");
+    let s = c.open(3, root.path());
+    c.prompt(4, &s, "remember synthetic-rotation-phrase");
+    c.finished(4, "recorded");
+    drop(c);
+    for mode in ["acp", "mcp"] {
+        let mut c = Client::with_key(
+            root.path(),
+            &server,
+            mode,
+            json!({}),
+            "synthetic-rotation-phrase",
+        );
+        if c.acp {
+            c.call(
+                3,
+                "session/load",
+                json!({"sessionId":s,"cwd":root.path().join("work"),"mcpServers":[]}),
+            );
+        } else {
+            c.call(
+                3,
+                "tools/call",
+                json!({"name":"psyche_open","arguments":{"sessionId":s}}),
+            );
+        }
+        assert!(c.next().get("error").is_some());
+        c.prompt(4, &s, "next");
+        assert!(c.next().get("error").is_some());
+    }
+    assert_eq!(server.requests().len(), 1);
+}
+
+#[test]
+fn numeric_request_ids_are_also_checked_before_echo() {
+    let root = tempfile::tempdir().unwrap();
+    let server = Gateway::new(vec![]);
+    let mut c = Client::with_key(root.path(), &server, "acp", json!({}), "83742913");
+    c.call(83742913, "ping", json!({}));
+    assert!(c.next()["id"].is_null());
 }

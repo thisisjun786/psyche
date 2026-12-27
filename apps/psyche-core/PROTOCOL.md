@@ -224,7 +224,10 @@ session IDs private. To resume after exit, use the same working directory,
 home, product and agent. A new directory at the same path has a different
 identity. Bridge journals live under the home directory in a separate
 workspace-specific store. Chat journals, automatic folder guides, memory
-recall and world simulation stay out of the bridge.
+recall and world simulation stay out of the bridge. If current masking
+rules would change saved records, Core refuses to reopen the session
+before replaying history or sending anything to the model. Start a new
+session with the current credentials in that case.
 
 ### Agent Client Protocol
 

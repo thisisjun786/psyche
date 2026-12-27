@@ -1724,6 +1724,7 @@
       "target_repo": "thisisjun786/psyche",
       "live_paths": [
         "apps/psyche-core/",
+        "crates/runtime/src/live/opening.rs",
         "crates/record/src/sessions.rs",
         "crates/record/src/lib.rs",
         "crates/world/src/life/",

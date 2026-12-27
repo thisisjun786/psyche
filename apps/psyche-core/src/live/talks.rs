@@ -67,7 +67,8 @@ async fn open(db: &Sessions, key: SessionKey, run: u64) -> (Session<Locked>, Jou
         db.resume(&key).unwrap()
     };
     let mut store = Locked::new(store, Default::default());
-    store.world = true;
+    store.world_required = true;
+    store.resident = true;
     let talks = JournalTalks {
         db: db.clone(),
         key: key.clone(),
@@ -373,7 +374,8 @@ async fn resuming_off_words_does_not_make_a_resident_busy() {
         .unwrap();
     drop(off);
     let mut store = Locked::new(db.resume(&key).unwrap(), Default::default());
-    store.world = true;
+    store.world_required = true;
+    store.resident = true;
     let talks = JournalTalks {
         db: db.clone(),
         key: key.clone(),

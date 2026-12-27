@@ -4,7 +4,7 @@ use psyche_outlets::store::StoreError;
 use psyche_record::{FileStore, Session};
 use psyche_runtime::{Error, EventKind, How, Icarus, Parts};
 use psyche_types::{ChildGrant, Delivery, Entry, Format, Lane, Limits, Opening, RunId};
-use tokio::time::timeout;
+use tokio::{sync::Notify, time::timeout};
 
 const LIMIT: Duration = Duration::from_secs(3);
 
@@ -40,7 +40,7 @@ impl Journal {
                     retries: 1,
                     deaths: 1,
                     all_deaths: 1,
-                    ms: 5000,
+                    ms: 30_000,
                 },
             },
             parent: None,
@@ -313,7 +313,20 @@ async fn a_clean_idle_scan_clears_a_partial_failure_streak_across_restarts() {
     }
 }
 
-struct Waiting;
+struct Draft(bool, Arc<Notify>);
+
+impl Answering for Draft {
+    fn next(&mut self) -> BoxFuture<'_, Option<Result<Piece, ModelError>>> {
+        if std::mem::take(&mut self.0) {
+            Box::pin(async { Some(Ok(Piece::Text("unfinished".into()))) })
+        } else {
+            self.1.notify_one();
+            Box::pin(std::future::pending())
+        }
+    }
+}
+
+struct Waiting(Arc<Notify>);
 impl Model for Waiting {
     fn wire(&self, request: &Request) -> Result<Wire, ModelError> {
         use psyche_model::wire::{affinity, wire};
@@ -329,7 +342,7 @@ impl Model for Waiting {
         _: &'a Wire,
         _: &'a Cancel,
     ) -> BoxFuture<'a, Result<Box<dyn Answering + 'a>, ModelError>> {
-        Box::pin(std::future::pending())
+        Box::pin(async { Ok(Box::new(Draft(true, self.0.clone())) as Box<dyn Answering>) })
     }
 }
 
@@ -342,10 +355,16 @@ async fn a_failed_world_stops_the_turn_until_repair_and_commits_once() {
             Piece::Text("repaired".into())
         })
     });
+    let drafted = Arc::new(Notify::new());
     let live = journal
-        .open_with(Arc::new(Waiting), How::Create, Some("hello"))
+        .open_with(
+            Arc::new(Waiting(drafted.clone())),
+            How::Create,
+            Some("hello"),
+        )
         .await;
     let mut events = live.events();
+    timeout(LIMIT, drafted.notified()).await.unwrap();
     // A schedule for a different owner fails selection on every attempt.
     let mut other = Journal::new(away);
     other.owner = Owner::new("app", "other", "world").unwrap();

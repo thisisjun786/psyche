@@ -5,6 +5,7 @@
 //!
 //! Each part owns one or more fields of `Life` and changes them in its `apply`.
 //! A part reads the other fields as they stood before the record.
+pub mod group;
 pub mod ledger;
 
 mod ask;

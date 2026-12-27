@@ -1214,7 +1214,7 @@
         "risuai"
       ],
       "adrs": [],
-      "status": "planned",
+      "status": "verified",
       "dialogue": "aligned",
       "scene": "여러 에이전트가 함께 있는 장면에서 호명과 발언 확률에 따라 자연스럽게 다음 화자를 고르고, 직전 화자만 남거나 전원이 빠져도 깨지지 않는다.",
       "must_keep": [
@@ -1260,7 +1260,12 @@
       ],
       "issues": [
         265
-      ]
+      ],
+      "proof": {
+        "commit": "3cb97229b67a140b92e9ce157ec6e22bda66ae57",
+        "checked_at": "2026-12-28",
+        "evidence": "Setting::group_turns와 GroupTurns::run의 호명·확률·직전 화자·빈 후보·중간 실패 검사 13개(512조합 포함) 통과. psyche-world 313개, 전체 1,975개 통과(기본 제외 47개), 문서 예제 15개 통과."
+      }
     },
     {
       "id": "mnemosyne/pg-single-backup",

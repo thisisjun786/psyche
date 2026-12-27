@@ -193,8 +193,11 @@ struct AnswerDisplay {
 // can only suppress the optional phrase.
 fn quotes_impression(phrase: &str, impression: &str) -> bool {
     use unicode_segmentation::UnicodeSegmentation;
+    if phrase.contains(impression) {
+        return true;
+    }
     let letters = |s: &str| {
-        s.to_lowercase()
+        s.to_uppercase()
             .graphemes(true)
             .filter(|g| g.chars().any(char::is_alphanumeric))
             .map(|g| {
@@ -224,6 +227,12 @@ fn display_rejects_repunctuated_and_decomposed_private_text() {
     assert!(quotes_impression(composed, decomposed));
     assert!(quotes_impression(decomposed, composed));
     assert!(!quotes_impression("I might have a cup.", composed));
+    // Greek final sigma has context-dependent lowercase forms.
+    assert!(quotes_impression(
+        "\u{039f}\u{03a3}.\u{039a}",
+        "\u{039f}\u{03a3}."
+    ));
+    assert!(quotes_impression("\u{03bf}\u{03c2}", "\u{03bf}\u{03c3}"));
 }
 
 impl AnswerDisplay {

@@ -189,10 +189,15 @@ struct AnswerDisplay {
 }
 
 impl AnswerDisplay {
-    fn question(&self, run: &str, seq: u64) -> Option<(String, SourceRef)> {
+    fn question(&self, run: &str, seq: u64, answer: &str) -> Option<(String, SourceRef)> {
         let log = self.db.entries(&self.key).ok()?;
         let last = log.items.last()?;
-        if last.seq != seq || last.run.0.to_string() != run {
+        // A guarded Done carries the later release receipt sequence. Require
+        // the latest visible end to match, including its released answer.
+        if last.seq > seq
+            || last.run.0.to_string() != run
+            || !matches!(&last.event, Entry::Ended { why, answer: Some(text) } if why == "Answer" && text == answer)
+        {
             return None;
         }
         let mut placed = None;
@@ -232,7 +237,7 @@ impl AnswerDisplay {
             return None;
         }
         use sha2::{Digest, Sha256};
-        let (question, line) = self.question(run, seq)?;
+        let (question, line) = self.question(run, seq, answer)?;
         let hash = base16ct::lower::encode_string(&Sha256::digest(question.as_bytes()));
         if !self.prompts.contains(&hash) || self.reactions.is_empty() {
             return None;
@@ -261,7 +266,7 @@ impl AnswerDisplay {
                     .private_answer(owner, &cards, &question, answer, &self.reactions);
             if request.input.len() > 32_768
                 || self.exclusions.receipt(request.input.clone())? != request.input
-                || self.question(run, seq)? != (question.clone(), line.clone())
+                || self.question(run, seq, answer)? != (question.clone(), line.clone())
             {
                 return None;
             }
@@ -288,7 +293,7 @@ impl AnswerDisplay {
             || text.chars().any(char::is_control)
             || text.chars().count() > 160
             || select().await.ok()?? != cards
-            || self.question(run, seq)? != (question, line)
+            || self.question(run, seq, answer)? != (question, line)
         {
             return None;
         }

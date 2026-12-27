@@ -12,7 +12,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-PRIVATE = "private-interpretation-851"
+PRIVATE = "Enjoys caf\u00e9 tea."
 WORDS = ["I love tea for its aroma.", "I enjoy tea because it is warm."]
 
 
@@ -22,6 +22,7 @@ def exercise(binary, home, *, product=False):
     requests = []
     actions = []
     private = []
+    invalid_reply = False
 
     class Endpoint(BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -34,6 +35,8 @@ def exercise(binary, home, *, product=False):
             if label == "moirai_answer":
                 private.append(body)
                 text = {"choice": 1}
+                if invalid_reply:
+                    text = {"aside": "Enjoys cafe\u0301 tea!"}
             elif label == "form_draw":
                 text = {
                     "claims": [
@@ -127,7 +130,7 @@ def exercise(binary, home, *, product=False):
         "experiences": [
             {
                 "session": f"past{i}",
-                "seq": 2,
+                "seq": 3,
                 "revision": 1,
                 "id": i,
                 "start": 0,
@@ -215,7 +218,7 @@ def exercise(binary, home, *, product=False):
         server.shutdown()
         server.server_close()
         return
-    assert len(private) == 1 and PRIVATE in json.dumps(private)
+    assert len(private) == 1 and PRIVATE in json.dumps(private, ensure_ascii=False)
     assert not private[0].get("tools")
     assert events[-1]["answer"] == "A cup?"
     assert (
@@ -303,7 +306,7 @@ def exercise(binary, home, *, product=False):
                 display = ""
                 while True:
                     event = messages.get(timeout=15)
-                    assert PRIVATE not in json.dumps(event)
+                    assert PRIVATE not in json.dumps(event, ensure_ascii=False)
                     if event["type"] == "text":
                         display += event["text"]
                     if event["type"] == "done":
@@ -313,6 +316,14 @@ def exercise(binary, home, *, product=False):
         finally:
             rpc.terminate()
     assert len(private) == 3
+    # Never render model-supplied prose, even when the only visible
+    # change to an impression is a different Unicode representation.
+    invalid_reply = True
+    events = run("chat", "Tea?", "A cup?", feelings=True)
+    assert "".join(e["text"] for e in events if e["type"] == "text") == "A cup?"
+    invalid_reply = False
+    assert len(private) > 3
+    before_correction = len(private)
     new = "I never loved tea. I meant coffee."
     run(
         "correct",
@@ -325,8 +336,8 @@ def exercise(binary, home, *, product=False):
     )
     assert any(i.get("output") == "saved" for i in requests[-1]["input"])
     run("chat", "Tea?", "Just coffee.", feelings=True)
-    assert len(private) == 3
-    assert PRIVATE not in json.dumps(requests)
+    assert len(private) == before_correction
+    assert PRIVATE not in json.dumps(requests, ensure_ascii=False)
     assert "I like the aroma, too." not in json.dumps(requests)
     server.shutdown()
     server.server_close()

@@ -113,7 +113,7 @@ impl Sim {
                 &due,
                 Body::Tick(Tick {
                     at: *at,
-                    verdicts: super::super::judge::tick(&self.setting, &self.life, *at).verdicts,
+                    verdicts: vec![],
                     sights: vec![],
                     encounters: vec![],
                 }),
@@ -941,12 +941,7 @@ fn a_date_that_gave_way_to_another_stays_out_of_the_day() {
     });
     let tick = Body::Tick(Tick {
         at: at(0, 9, 0),
-        verdicts: vec![Verdict {
-            agent: "reed".into(),
-            attempt: chosen.clone(),
-            result: Outcome::Went,
-            missed: vec![],
-        }],
+        verdicts: vec![],
         sights: vec![],
         encounters: vec![],
     });
@@ -967,7 +962,7 @@ fn a_date_that_gave_way_to_another_stays_out_of_the_day() {
 }
 
 #[test]
-fn a_tick_takes_only_the_steps_it_judged() {
+fn an_instant_is_judged_only_once() {
     let s = setting();
     let t = at(0, 15, 0);
     let mut life = Life::start(&s);
@@ -981,7 +976,8 @@ fn a_tick_takes_only_the_steps_it_judged() {
         life.days.insert(id.into(), day);
     }
     life.now = t;
-    // Reed's step came back after this was written.
+    // Reed's step came back after this was written. A second judgement could put someone in
+    // two places at once, so for Reed too the hour is over.
     let judged = Body::Tick(Tick {
         at: t,
         verdicts: vec![Verdict {
@@ -995,11 +991,11 @@ fn a_tick_takes_only_the_steps_it_judged() {
     });
     let row = record(life.seq + 1, "tick/1", t, &judged);
     life.apply(&s, &row).unwrap();
-    assert!(life.days["kite"].tries.is_empty());
-    assert_eq!(life.days["reed"].tries, [attempt(t)]);
-    let again = super::super::judge::tick(&s, &life, t);
-    assert_eq!(again.verdicts.len(), 1);
-    assert_eq!(again.verdicts[0].agent, "reed");
+    assert!(
+        ["kite", "reed"]
+            .iter()
+            .all(|id| life.days[*id].tries.is_empty())
+    );
 }
 
 #[test]

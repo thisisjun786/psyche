@@ -174,11 +174,10 @@ pub(crate) fn results(items: &[Item], run: RunId) -> Vec<Evidence<'_>> {
     let mut results = vec![];
     for item in items.iter().filter(|i| i.run == run) {
         match &item.event {
-            // A successful action for a previous request cannot ground this one.
-            Entry::Placed(_) => {
-                calls.clear();
-                results.clear();
-            }
+            // Drop earlier receipts but keep unanswered proposals. A Pending
+            // slot can span a new message. The journal prevents id reuse
+            // until its LateTool or ChildSettled consumes that slot.
+            Entry::Placed(_) => results.clear(),
             Entry::Answer { answer, .. } if answer.end == Some(Stop::Calls) => {
                 for block in &answer.blocks {
                     if let Block::Call { id, tool, .. } = block {
@@ -212,25 +211,26 @@ mod tests {
     use super::*;
     use psyche_types::{Answer, At, ChildHow, ChildSettled, Json};
 
-    #[test]
-    fn delegated_claims_need_a_successful_settlement_in_this_run() {
-        let run = RunId(1);
-        let item = |seq, event| Item {
+    fn item(seq: u64, event: Entry) -> Item {
+        Item {
             seq,
-            run,
+            run: RunId(1),
             event,
             revision: 1,
             at: At(0),
-        };
-        let call = item(
-            1,
+        }
+    }
+
+    fn proposal(seq: u64, tool: &str) -> Item {
+        item(
+            seq,
             Entry::Answer {
-                request: 1,
+                request: seq,
                 attempt: 1,
                 answer: Answer {
                     blocks: vec![Block::Call {
                         id: "review".into(),
-                        tool: "delegate".into(),
+                        tool: tool.into(),
                         item_id: None,
                         args: Json("{}".into()),
                     }],
@@ -238,7 +238,56 @@ mod tests {
                     native_stop: None,
                 },
             },
+        )
+    }
+
+    #[test]
+    fn pending_calls_survive_new_words_and_settle_before_id_reuse() {
+        let id = || "review".to_owned();
+        let items = [
+            proposal(1, "read"),
+            item(2, Entry::Pending { id: id() }),
+            item(3, Entry::Placed(psyche_types::MessageId(2))),
+            item(
+                4,
+                Entry::LateTool {
+                    id: id(),
+                    how: How::Done,
+                    text: "ok".into(),
+                    view: 0..2,
+                },
+            ),
+            proposal(5, "shell"),
+            item(
+                6,
+                Entry::ToolResult {
+                    id: id(),
+                    how: How::Failed,
+                    text: "no".into(),
+                    view: 0..2,
+                },
+            ),
+        ];
+        let evidence = results(&items, RunId(1));
+        assert_eq!(
+            evidence
+                .iter()
+                .map(|e| (e.seq, e.tool, e.how))
+                .collect::<Vec<_>>(),
+            [(4, "read", How::Done), (6, "shell", How::Failed)]
         );
+        let claim = Assessment {
+            claimed_results: vec![4],
+            ..Default::default()
+        };
+        assert!(!claim.recheck("Review read.", &evidence));
+        assert!(claim.recheck("Review read.", &results(&items[..3], RunId(1))));
+    }
+
+    #[test]
+    fn delegated_claims_need_a_successful_settlement_in_this_run() {
+        let run = RunId(1);
+        let call = proposal(1, "delegate");
         let claim = Assessment {
             claimed_results: vec![2],
             ..Default::default()

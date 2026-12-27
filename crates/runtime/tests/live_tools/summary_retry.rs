@@ -270,3 +270,24 @@ async fn kill_in_summary_backoff_resumes_only_the_remaining_delay() {
         }
     }
 }
+
+#[tokio::test(start_paused = true)]
+async fn summary_deadline_is_visible_before_the_gateway_settles_the_attempt() {
+    for window in WINDOWS {
+        let dir = tempfile::tempdir().unwrap();
+        let expired = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (live, _, _) = start_paused(
+            &dir.path().join("chat"),
+            Format::Responses,
+            window,
+            script(
+                window,
+                [Stall(expired.clone()), Text("handoff"), Text("finished")],
+            ),
+        )
+        .await;
+        retry(&live, 2000).await;
+        assert!(expired.load(SeqCst));
+        finish(live, 1).await;
+    }
+}

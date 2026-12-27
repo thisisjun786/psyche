@@ -818,7 +818,7 @@
       "adrs": [
         "0034"
       ],
-      "status": "in_progress",
+      "status": "verified",
       "dialogue": "aligned",
       "scene": "긴 대화에서도 방금 고친 수치와 오늘 약속한 보고를 먼저 챙긴다. 이번 답에 담지 못한 기억은 다음 질문에 필요하면 다시 고를 수 있다.",
       "must_keep": [
@@ -833,7 +833,7 @@
         "매 턴 바뀌는 기분·시각을 고정 지시 앞에 넣거나, 수집 순서대로 잘라 정정과 의무가 밀려나는 구현",
         "후보를 반환하자마자 전달 표시를 남겨 탈락·취소·기록 실패한 근거가 다음 턴에 사라지는 구현"
       ],
-      "current_gap": "Definition::compile과 Behavior·Context는 지시와 메모를 제공한다. 모이라이의 publish는 이카루스의 기록 전에 전달 범위를 갱신한다. 수집과 기록 사이의 통합 선별과 기록 확인이 필요하다.",
+      "current_gap": "Host selection is opt-in. The built-in app still uses plain placement. Prefix continuity is tested locally. Provider cache reuse is unmeasured.",
       "evidence": [
         "review-roo-code",
         "review-deepseek-kv-cache",
@@ -873,7 +873,12 @@
       ],
       "issues": [
         280
-      ]
+      ],
+      "proof": {
+        "commit": "1abc64f55790b1ac2a0c3b1ed6a88d4c2670b1f0",
+        "checked_at": "2026-12-28",
+        "evidence": "The workspace run passed 2139 tests, including 29 behavior and 5 placement tests, and skipped 50. All 17 doctests passed. Moirai re-offered an omitted range until the journal recorded it."
+      }
     },
     {
       "id": "pieria/online-action-selection",

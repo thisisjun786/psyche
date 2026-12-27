@@ -31,7 +31,7 @@ fn settings(
     original: &Opening,
     items: &[Item],
     mut supplied: Opening,
-    first: &Json,
+    [fixed, tail]: [usize; 2],
 ) -> Result<(), Error> {
     let actual = current(original, items);
     supplied.tools.sort_by(|a, b| a.name.cmp(&b.name));
@@ -39,15 +39,11 @@ fn settings(
     compare!(
         format, model, effort, thinking, max_output, tools, lane, shape, grant, parent
     );
-    let line: serde_json::Value =
-        serde_json::from_str(&first.0).map_err(|_| Error::Invalid("invalid opening"))?;
-    // Legacy journals only identify the complete frozen strings. Never
-    // guess a boundary by accepting arbitrary prefixes.
-    let [fixed, tail] = match line.get("caller_bytes") {
-        Some(value) => serde_json::from_value(value.clone())
-            .map_err(|_| Error::Invalid("invalid instruction lengths"))?,
-        None => [actual.fixed.len(), actual.tail.len()],
-    };
+    // A legacy child may still have workers to reconcile. Its old instructions
+    // are never replayed to a model (see Job::drive).
+    if actual.parent.is_some() {
+        return Ok(());
+    }
     let (Some(caller_fixed), Some(caller_tail)) =
         (actual.fixed.get(..fixed), actual.tail.get(..tail))
     else {
@@ -85,6 +81,9 @@ impl Driver {
         feed: Feed,
     ) -> Result<Self, Error> {
         let parts = &app.parts;
+        if opening.affinity.owner != key.owner {
+            return Err(Error::Setting("owner"));
+        }
         if opening.parent.is_some() != app.child {
             return Err(Error::Invalid("child sessions require their parent"));
         }
@@ -122,6 +121,7 @@ impl Driver {
         let mut run_id = RunId(1);
         let mut active = false;
         let mut caller_bytes = None;
+        let caller;
         if let Some(first) = items.first() {
             if how == How::Create {
                 return Err(Error::Exists);
@@ -129,7 +129,8 @@ impl Driver {
             let Entry::Opened(saved) = &first.event else {
                 return Err(Error::Invalid("missing opening"));
             };
-            settings(saved, &items, opening, &session.read()[0])?;
+            caller = session.caller_bytes()?;
+            settings(saved, &items, opening, caller)?;
             run_id = items.last().map_or(first.run, |item| item.run);
             active = items
                 .iter()
@@ -174,18 +175,24 @@ impl Driver {
             if how == How::Resume {
                 return Err(Error::Missing);
             }
-            let lengths = [opening.fixed.len(), opening.tail.len()];
+            let fixed = session.stored_text(&opening.fixed);
+            let tail = session.stored_text(&opening.tail);
+            caller = [fixed.len(), tail.len()];
             let batch = match creation {
                 Some(entries) => entries,
-                // The child inherits the parent's already resolved instructions.
-                // Appending plug text again would also break settings on revival.
-                None if app.child => vec![Entry::Opened(Box::new(opening))],
                 None => opening_batch(&key, &parts.plugs, &cancel, opening).await?,
             };
-            if let Some(Entry::Opened(saved)) = batch.first()
-                && [saved.fixed.len(), saved.tail.len()] != lengths
-            {
-                caller_bytes = Some(lengths);
+            if let Some(Entry::Opened(saved)) = batch.first() {
+                let full_fixed = session.stored_text(&saved.fixed);
+                let full_tail = session.stored_text(&saved.tail);
+                // A masked span can straddle the caller/plug boundary.
+                // Never treat bytes from the plug as shared instructions.
+                if !full_fixed.starts_with(&fixed) || !full_tail.starts_with(&tail) {
+                    return Err(Error::Invalid("ambiguous instruction boundary"));
+                }
+                if full_fixed != fixed || full_tail != tail {
+                    caller_bytes = Some(caller);
+                }
             }
             session.record_batch(batch).await?;
         }
@@ -206,6 +213,7 @@ impl Driver {
             app,
             session,
             journal,
+            caller,
             run,
             opened,
             feed,
@@ -264,7 +272,9 @@ impl Driver {
     }
     pub(super) fn publish_open(&mut self) -> Result<usize, Error> {
         let items = self.session.items()?;
-        let history = self.projector.advance(items, self.session.read());
+        let history = self
+            .projector
+            .advance(items, self.session.read(), self.caller);
         let start = history
             .iter()
             .take_while(|e| e.seq.is_some_and(|n| n <= self.opened))

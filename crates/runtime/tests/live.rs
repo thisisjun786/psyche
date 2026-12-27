@@ -1980,3 +1980,38 @@ async fn a_reopened_run_waits_for_a_successful_worker_probe() {
     live.close().await.unwrap();
     assert_eq!(model.sent.lock().unwrap().len(), 1);
 }
+
+#[tokio::test]
+async fn a_session_cannot_open_or_replay_another_owners_record_without_plugs() {
+    for missing in [
+        ("", "reader", "guide"),
+        ("app", " ", "guide"),
+        ("app", "reader", ""),
+    ] {
+        assert!(Owner::new(missing.0, missing.1, missing.2).is_none());
+    }
+    let d = tempfile::tempdir().unwrap();
+    let model = automatic(reply);
+    let app = runtime(&d, model.clone());
+    let live = app.open(key(), opening(), How::Create, None).await.unwrap();
+    live.close().await.unwrap();
+    let path = d.path().join(key().name);
+    let before = std::fs::read(&path).unwrap();
+    for (app_name, person, agent) in [
+        ("other", "reader", "guide"),
+        ("app", "other", "guide"),
+        ("app", "reader", "other"),
+    ] {
+        let mut other = key();
+        other.owner = Owner::new(app_name, person, agent).unwrap();
+        let mut settings = opening();
+        settings.affinity = other.clone();
+        // The store deliberately maps all three identities to the same file.
+        for (who, supplied) in [(other, settings.clone()), (key(), settings)] {
+            let words = Some(("must not arrive".into(), Delivery::Immediate));
+            assert!(app.open(who, supplied, How::Resume, words).await.is_err());
+        }
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+    }
+    assert!(model.sent.lock().unwrap().is_empty());
+}

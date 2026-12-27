@@ -18,6 +18,8 @@ pub(super) struct Driver {
     pub(super) app: Icarus,
     pub(super) session: Session<Journal>,
     pub(super) journal: Journal,
+    /// Byte boundaries before the instruction plugs contributed.
+    pub(super) caller: [usize; 2],
     pub(super) run: Run,
     pub(super) opened: u64,
     pub(super) feed: Feed,
@@ -67,7 +69,10 @@ impl Driver {
         let items = self.session.items()?;
         let latest = items.last().map_or(0, |i| i.seq);
         if latest > self.published {
-            for event in self.projector.advance(items, self.session.read()) {
+            for event in self
+                .projector
+                .advance(items, self.session.read(), self.caller)
+            {
                 if event.seq.is_some_and(|n| n > self.published) {
                     self.feed.push(event)
                 }
@@ -139,12 +144,19 @@ impl Driver {
                 let prior = self.run.acts[act.id as usize].0;
                 let (call_id, mut call) = self.call(prior)?;
                 call.act = *act;
-                entries.push(Entry::Question {
-                    id: QuestionId((self.session.read().len() + entries.len()) as u64 + 1),
-                    call_id,
-                    call,
-                    why,
-                });
+                if !psyche_record::copies_private_context(
+                    self.session.items()?,
+                    self.caller,
+                    &call_id,
+                    &call,
+                ) {
+                    entries.push(Entry::Question {
+                        id: QuestionId((self.session.read().len() + entries.len()) as u64 + 1),
+                        call_id,
+                        call,
+                        why,
+                    });
+                }
             }
         }
         if let Err(err) = self.session.record_batch(entries).await {
@@ -326,7 +338,10 @@ impl Driver {
             let text = match &mut stopped[index].1 {
                 // finish won the race. Let complete_slots record the original
                 // result (including its truncation boundary) alongside Gone.
-                ActResult::Completed(_) | ActResult::Failed(_) | ActResult::Truncated { .. } => {
+                ActResult::Blocked
+                | ActResult::Completed(_)
+                | ActResult::Failed(_)
+                | ActResult::Truncated { .. } => {
                     return Ok(());
                 }
                 ActResult::Stopped { text, .. } => std::mem::take(text),

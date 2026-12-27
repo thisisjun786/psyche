@@ -108,17 +108,141 @@ pub(super) fn stored(text: &str, hidden: &[String], cut: Option<usize>) -> Strin
 // acquire a different meaning. Check nested JSON strings without rewriting
 // any provider bytes or changing the permission fingerprint.
 pub(super) fn check(value: &Value, hidden: &[String], seq: u64) -> Result<(), StoreError> {
-    Inspect(hidden)
+    Inspect::new(hidden)
         .entry(value)
         .then_some(())
         .ok_or(StoreError::Damaged { seq })
 }
 
 pub(super) fn check_copy(line: &str, hidden: &[String], seq: u64) -> Result<(), StoreError> {
-    Inspect(hidden)
+    Inspect::new(hidden)
         .copied_entry(line)
         .then_some(())
         .ok_or(StoreError::Damaged { seq })
+}
+
+// A short heading or status is evidence only when copied as a whole
+// value. Longer passages can be recognized inside free-form arguments.
+const EMBEDDED_CHARS: usize = 8;
+
+// The model sees one concatenated tail. Check the complete text and
+// excerpts across the join. Longer excerpts contain an eight-character
+// window across it. Shorter ones only count as entire values.
+fn joined_tail(tail: &str, split: usize, out: &mut Vec<String>) {
+    let (left, right) = tail.split_at(split);
+    if left.is_empty() || right.is_empty() {
+        return;
+    }
+    out.push(tail.into());
+    for (n, (start, _)) in left
+        .char_indices()
+        .rev()
+        .take(EMBEDDED_CHARS - 1)
+        .enumerate()
+    {
+        if left[start..].trim().is_empty() {
+            continue;
+        }
+        for (i, c) in right.char_indices().take(EMBEDDED_CHARS - n - 1) {
+            let end = i + c.len_utf8();
+            if !right[..end].trim().is_empty() {
+                out.push(tail[start..split + end].into());
+            }
+        }
+    }
+}
+
+// A note can contain a collection of facts, or several labelled lines of
+// prose. Compare the individual texts as well as the original envelope.
+fn private_text(text: &str, sources: &[SourceRef], out: &mut Vec<String>) {
+    fn fields(value: Value, sources: &[SourceRef], out: &mut Vec<String>) {
+        match value {
+            // A correction can refer to a source by its recorded ID. Keep
+            // checking its contents, including the original quote.
+            Value::String(s) if !s.trim().is_empty() && !sources.iter().any(|r| r.id == s) => {
+                out.push(s)
+            }
+            Value::Array(values) => values.into_iter().for_each(|v| fields(v, sources, out)),
+            Value::Object(map) => map.into_values().for_each(|v| fields(v, sources, out)),
+            _ => {}
+        }
+    }
+    if text.trim().is_empty() {
+        return;
+    }
+    out.push(text.into());
+    if let Ok(value) = serde_json::from_str(text) {
+        fields(value, sources, out);
+    } else {
+        for line in text.lines().map(str::trim).filter(|s| !s.is_empty()) {
+            if line != text {
+                out.push(line.into());
+            }
+            if let Some((_, body)) = line.split_once(": ")
+                && !body.trim().is_empty()
+            {
+                out.push(body.trim().into());
+            }
+        }
+    }
+}
+
+impl<S: Store> Session<S> {
+    /// Byte lengths before instruction plugs contributed to the opening.
+    /// Legacy journals identify only the complete frozen strings.
+    pub fn caller_bytes(&self) -> Result<[usize; 2], StoreError> {
+        let invalid = StoreError::Damaged { seq: 1 };
+        let Some(Entry::Opened(opening)) = self.items()?.first().map(|i| &i.event) else {
+            return Err(invalid);
+        };
+        let first = self.read().first().ok_or_else(|| invalid.clone())?;
+        let line: Value = serde_json::from_str(&first.0).map_err(|_| invalid.clone())?;
+        match line.get("caller_bytes") {
+            Some(value) => serde_json::from_value(value.clone()).map_err(|_| invalid),
+            None => Ok([opening.fixed.len(), opening.tail.len()]),
+        }
+    }
+}
+
+/// Check direct copies before a call leaves its conversation. Only the
+/// shared host instructions are public. Caller boundaries come from the
+/// opening envelope. Inspect decoded strings without changing signed bytes.
+pub fn copies_private_context(items: &[Item], caller: [usize; 2], id: &str, call: &Call) -> bool {
+    let mut private = Vec::new();
+    for item in items {
+        let notes = match &item.event {
+            Entry::Opened(o) => {
+                if let (Some(extra), Some((tail, session))) =
+                    (o.fixed.get(caller[0]..), o.tail.split_at_checked(caller[1]))
+                {
+                    joined_tail(&o.tail, caller[1], &mut private);
+                    for text in [extra, tail, session] {
+                        private_text(text, &[], &mut private);
+                    }
+                } else {
+                    return true;
+                }
+                continue;
+            }
+            Entry::Note(_, note) => std::slice::from_ref(note),
+            Entry::Shortened(s) => &s.notes[..],
+            _ => continue,
+        };
+        for note in notes.iter().filter(|n| n.seen == Seen::ModelOnly) {
+            private_text(&note.text, &note.from, &mut private);
+        }
+    }
+    if private.is_empty() {
+        return false;
+    }
+    let (hidden, exact): (Vec<_>, Vec<_>) = private
+        .into_iter()
+        .partition(|s| s.trim().chars().nth(EMBEDDED_CHARS - 1).is_some());
+    let inspect = Inspect {
+        hidden: &hidden,
+        exact: &exact,
+    };
+    !inspect.value(id) || !inspect.clear(&call.tool) || !inspect.json(&call.args)
 }
 
 /// Reserved journal representation of a blocked call. Never dispatch it,
@@ -154,7 +278,7 @@ pub fn mask_answer(answer: &Answer, hidden: &[String]) -> Option<(Answer, Vec<us
         let Block::Call { args, .. } = block else {
             continue;
         };
-        if args.0 == MASKED_ARGUMENTS || !Inspect(hidden).json(&args.0) {
+        if args.0 == MASKED_ARGUMENTS || !Inspect::new(hidden).json(&args.0) {
             args.0 = MASKED_ARGUMENTS.into();
             blocked.push(index);
         }

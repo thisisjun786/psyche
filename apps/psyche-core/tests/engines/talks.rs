@@ -177,6 +177,62 @@ async fn only_active_resident_agents_receive_village_notes() {
 }
 
 #[tokio::test]
+async fn memory_and_village_notes_stay_out_of_delegation_and_its_approval() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("cradle.json"), morning(root).await.to_string()).unwrap();
+    let memory = "The orchard is in Bristol";
+    let path = root.join("sessions/engines.json");
+    seed(&path, &[("line", memory, true)]).await;
+
+    // The task itself would trigger recall if the child could consult Moirai.
+    let task = "Review the orchard map.";
+    let args = json!({"name":"critic","task":task}).to_string();
+    let delegate = response(json!({
+        "type":"function_call","call_id":"review","name":"delegate","arguments":args
+    }));
+    let gateway = Gateway::new(vec![delegate, answer(), answer()]);
+    let output = run(root, &gateway, "parent")
+        .args(["--engines", "moirai,cradle", "--jsonl"])
+        .args(["--allow", "delegate", "Ask for a review"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let question = stdout
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .find(|event| event["type"] == "permission")
+        .expect("delegation approval");
+    assert_eq!(question["tool"], "delegate");
+    assert_eq!(question["call"], "review");
+    assert_eq!(question["arguments"], args);
+
+    let [parent, child, _]: [Value; 3] = gateway.requests().try_into().unwrap();
+    for name in ["remember", "correct", "delegate"] {
+        let offers = |request: &Value| {
+            request["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|t| t["name"] == name)
+        };
+        assert!(offers(&parent));
+        assert!(!offers(&child));
+    }
+    assert_eq!(child["input"][0]["content"][0]["text"], task);
+    let input = parent["input"].to_string();
+    let child = child.to_string();
+    let question = question.to_string();
+    for private in [memory, "Waters the roses.", "Map the garden."] {
+        assert!(input.contains(private), "missing from parent: {private}");
+        assert!(!child.contains(private), "child received: {private}");
+        assert!(!question.contains(private), "approval exposed: {private}");
+    }
+}
+
+#[tokio::test]
 async fn only_village_notes_are_marked_as_background() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();

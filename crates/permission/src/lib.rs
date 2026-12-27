@@ -4,11 +4,18 @@
 
 use psyche_types::{Call, Kind, RunId, SessionKey};
 use sha2::{Digest, Sha256};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// The host's policy. Return `None` to request a human decision.
 pub trait Rules: Send + Sync {
     fn may(&self, who: &SessionKey, call: &Call, said_yes: bool) -> Option<bool>;
+
+    /// A current, explicit grant the host would apply to a new question
+    /// for this exact call. Never infer this from a previous approval.
+    fn standing_grant(&self, _who: &SessionKey, _call: &Call) -> bool {
+        false
+    }
 
     /// Does this invocation independently grant a previously approved,
     /// unstarted action? Interactive hosts ask again by default.
@@ -59,6 +66,7 @@ impl Answer {
 #[derive(Debug)]
 pub struct Allowed {
     gate: u64,
+    said_yes: bool,
     session: SessionKey,
     run: RunId,
     call: Call,
@@ -86,9 +94,10 @@ pub enum Decision {
     Ask,
 }
 
+#[derive(Clone)]
 pub struct Gate {
     id: u64,
-    rules: Box<dyn Rules>,
+    rules: Arc<dyn Rules>,
 }
 
 impl Gate {
@@ -97,7 +106,10 @@ impl Gate {
         let id = NEXT
             .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
             .expect("gate identifiers exhausted");
-        Self { id, rules }
+        Self {
+            id,
+            rules: rules.into(),
+        }
     }
 
     pub fn id(&self) -> u64 {
@@ -106,6 +118,54 @@ impl Gate {
 
     pub fn may_resume(&self, who: &SessionKey, call: &Call) -> bool {
         self.rules.may_resume(who, call)
+    }
+
+    /// The adapter consumes the single-use token before it has a worker.
+    /// Keep a read-only check on the original decision until release.
+    pub fn recheck(
+        &self,
+        token: &Allowed,
+        parent: Option<&SessionKey>,
+    ) -> impl Fn() -> bool + use<> {
+        let gate = self.clone();
+        let same_gate = self.id == token.gate;
+        let who = token.session.clone();
+        let call = token.call.clone();
+        let said_yes = token.said_yes;
+        let parent = parent.cloned();
+        move || {
+            same_gate
+                && match &parent {
+                    Some(parent) => gate.child_policy(parent, &who, &call),
+                    None => gate.rules.may(&who, &call, said_yes),
+                } == Some(true)
+        }
+    }
+
+    // A child's decision never borrows a prior approval of another act.
+    fn child_policy(&self, parent: &SessionKey, child: &SessionKey, call: &Call) -> Option<bool> {
+        if parent == child
+            || parent.owner != child.owner
+            || call.act.kind == Kind::Child
+            || !self.rules.may(child, call, false)?
+        {
+            return Some(false);
+        }
+        match self.rules.may(parent, call, false) {
+            None if self.rules.standing_grant(parent, call) => self.rules.may(parent, call, true),
+            other => other,
+        }
+    }
+
+    pub fn decide_child(
+        &self,
+        parent: &SessionKey,
+        child: &SessionKey,
+        run: RunId,
+        call: Call,
+    ) -> Decision {
+        let decision = self.child_policy(parent, child, &call);
+        self.verdict(child, run, call, false, decision)
     }
 
     pub fn decide(
@@ -122,9 +182,22 @@ impl Gate {
                 && a.rev == call.act.rev
                 && a.print == fingerprint(run, &call)
         });
-        match self.rules.may(who, &call, said_yes) {
+        let decision = self.rules.may(who, &call, said_yes);
+        self.verdict(who, run, call, said_yes, decision)
+    }
+
+    fn verdict(
+        &self,
+        who: &SessionKey,
+        run: RunId,
+        call: Call,
+        said_yes: bool,
+        decision: Option<bool>,
+    ) -> Decision {
+        match decision {
             Some(true) => Decision::Allowed(Allowed {
                 gate: self.id,
+                said_yes,
                 session: who.clone(),
                 run,
                 call,

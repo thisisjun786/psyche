@@ -13,7 +13,7 @@ mod sessions;
 mod text;
 mod trace;
 pub use sessions::{Entries, Launch, RebuildView, SessionInfo, Sessions};
-pub use text::{MASKED_ARGUMENTS, StreamingMasker, mask_answer};
+pub use text::{MASKED_ARGUMENTS, StreamingMasker, copies_private_context, mask_answer};
 pub use trace::{SummaryId, SummaryNode, SummaryPage, SummaryTrace};
 pub mod tools;
 pub use file::FileStore;
@@ -75,7 +75,7 @@ pub struct Session<S> {
     torn: bool,
     doubtful_tail: Option<u64>,
     failed: Option<StoreError>,
-    gate: u64,
+    gate: Gate,
     store: S,
 }
 
@@ -167,7 +167,7 @@ impl<S: Store> Session<S> {
             offset_at: utc_offset_min,
             torn,
             failed: None,
-            gate: gate.id(),
+            gate: gate.clone(),
             store,
         })
     }
@@ -182,7 +182,7 @@ impl<S: Store> Session<S> {
         if let Some(error) = &self.failed {
             return Err(error.clone());
         }
-        if self.writer.key() != key || self.gate != gate.id() {
+        if self.writer.key() != key || self.gate.id() != gate.id() {
             return Err(StoreError::Taken);
         }
         self.run = run;
@@ -409,7 +409,7 @@ impl<S: Store> Session<S> {
 
     /// Validate the entire batch before writing a single durable record.
     pub async fn begin(&mut self, all: Vec<Allowed>) -> Result<Vec<Begun>, Refused> {
-        if all.iter().any(|a| a.gate() != self.gate) {
+        if all.iter().any(|a| a.gate() != self.gate.id()) {
             return Err(Refused::OtherGate);
         }
         if all.iter().any(|a| a.session() != self.key()) {

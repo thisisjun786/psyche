@@ -8,7 +8,7 @@ mod tests;
 
 use super::{Engine, follow::NoteBudget, ledger::Ledger, link::Pairs, moment, record};
 use crate::mind::{
-    claim::{Quote, Ref},
+    claim::{Moment, Quote, Ref},
     ports::{EmbeddingSpace, Mark, Use},
     recall::{Path, Query, Status, Withdrawals, recall, until},
 };
@@ -77,8 +77,23 @@ impl Engine {
         cx: &Cx,
         max_chars: usize,
     ) -> Result<Vec<Note>, PlugError> {
-        self.notes(Request::Opening(input, max_chars.min(Heard::MAX_CHARS)), cx)
-            .await
+        self.opening_at(input, cx, max_chars, moment(cx.now)).await
+    }
+
+    /// Select memories at a historical instant, including before 1970.
+    /// The host clock in `cx` still controls the time budget.
+    pub async fn opening_at(
+        &self,
+        input: &OpeningIn,
+        cx: &Cx,
+        max_chars: usize,
+        as_of: Moment,
+    ) -> Result<Vec<Note>, PlugError> {
+        self.notes(
+            Request::Opening(input, max_chars.min(Heard::MAX_CHARS), as_of),
+            cx,
+        )
+        .await
     }
 
     async fn notes(&self, input: Request<'_>, cx: &Cx) -> Result<Vec<Note>, PlugError> {
@@ -86,7 +101,7 @@ impl Engine {
             return Ok(vec![]);
         }
         let (owner, session, limit) = match input {
-            Request::Opening(i, _) => (&i.owner, &i.session, Opening::LIMIT_MS),
+            Request::Opening(i, ..) => (&i.owner, &i.session, Opening::LIMIT_MS),
             Request::Heard(i) => (&i.owner, &i.session, Heard::LIMIT_MS),
         };
         let limit = Duration::from_millis(limit.min(cx.deadline.0.saturating_sub(cx.now.0)));
@@ -138,7 +153,7 @@ impl Engine {
             let mut omitted = 0;
             let result = async {
                 let answer = match input {
-                    Request::Opening(_, chars) => {
+                    Request::Opening(_, chars, now) => {
                         let mut ledger = Ledger::load(self.seat.as_ref(), owner)
                             .await
                             .map_err(|e| PlugError(e.0))?;
@@ -161,7 +176,6 @@ impl Engine {
                         // Keep the person's standing request even while its redrawn
                         // predecessor awaits comparison.
                         pairs.mark(&mut rows);
-                        let now = moment(cx.now);
                         for &(earlier, later) in &pairs.0 {
                             if rows.iter().any(|r| {
                                 r.seq == later
@@ -323,7 +337,7 @@ impl Engine {
 
 #[derive(Clone, Copy)]
 enum Request<'a> {
-    Opening(&'a OpeningIn, usize),
+    Opening(&'a OpeningIn, usize, Moment),
     Heard(&'a HeardIn),
 }
 

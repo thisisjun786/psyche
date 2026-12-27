@@ -41,11 +41,10 @@ async fn opening(
         owner: seat.owner.clone(),
         session: "cli".into(),
     };
-    let now = At(u64::try_from(now.0).unwrap_or_default());
     let cx = Cx {
         utc_offset_min: None,
-        now,
-        deadline: At(now.0.saturating_add(Opening::LIMIT_MS)),
+        now: At(0),
+        deadline: At(Opening::LIMIT_MS),
         cancel: Default::default(),
     };
     let mut best = (vec![], String::new(), vec![]);
@@ -55,7 +54,7 @@ async fn opening(
     // character interval, but only the serialized token count decides fit.
     for _ in 0..(2 + Heard::MAX_CHARS.ilog2()) {
         let notes = engine
-            .opening(&input, &cx, chars)
+            .opening_at(&input, &cx, chars, now)
             .await
             .map_err(|_| anyhow!("opening failed"))?;
         let size = notes.iter().map(|n| n.text.chars().count()).sum::<usize>();

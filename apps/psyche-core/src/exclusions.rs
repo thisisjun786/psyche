@@ -49,7 +49,7 @@ impl Exclusions {
     fn load(&self, initialize: bool) -> io::Result<(File, Kinds)> {
         // Lock a stable directory, not the file replaced by publication.
         let root = File::open(self.folder.parent().unwrap())?;
-        root.lock()?;
+        root.try_lock()?;
         let path = self.folder.join("kinds.json");
         let kinds = match self.folder.symlink_metadata() {
             Ok(meta) if meta.is_dir() && path.symlink_metadata()?.is_file() => {
@@ -81,7 +81,17 @@ impl Exclusions {
         File::open(&self.folder)?.sync_all()
     }
 
-    pub(crate) fn prepare(&self, text: String) -> Result<String, &'static str> {
+    pub(crate) fn input(&self, text: String, attached: bool) -> Result<String, &'static str> {
+        if attached {
+            // Files and pipes are data. They cannot change the owner's rules.
+            self.clear();
+            self.summary(text)
+        } else {
+            self.prepare(text)
+        }
+    }
+
+    fn prepare(&self, text: String) -> Result<String, &'static str> {
         let (_lock, mut kinds) = self.load(false).map_err(|_| UNAVAILABLE)?;
         let before = kinds.clone();
         let configured = self.hidden.iter().any(|secret| text.contains(secret));

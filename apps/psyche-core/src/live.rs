@@ -602,7 +602,7 @@ impl Backend for App {
         };
         let first = if let Start::Run(text) = start {
             let text = exclusions
-                .prepare(text)
+                .input(text, folder.files.pending())
                 .map_err(|cause| Failure::new(Exit::Session, cause))?;
             Some((text, Delivery::Immediate))
         } else {

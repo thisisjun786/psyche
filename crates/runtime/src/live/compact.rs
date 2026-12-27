@@ -139,7 +139,10 @@ impl Driver {
             |part| std::future::ready(Ok(extract(&part, &parts.hidden))),
         )
         .await
-        .map_err(|e| Error::Failure(format!("request preparation failed: {e:?}")))
+        .map_err(|e| match e {
+            history::Error::Source(_) => Error::ENGINE_STORAGE,
+            other => Error::Failure(format!("request preparation failed: {other:?}")),
+        })
     }
 
     pub(super) fn plan_summary(

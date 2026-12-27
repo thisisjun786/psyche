@@ -43,6 +43,12 @@ folder. If the setting is present and the server is unreachable, Psyche
 refuses to start the conversation before creating a session. It never
 switches to the file seat on a connection error.
 
+An invalid setting stops startup without printing its value. Once a
+folder uses PostgreSQL, you must supply the setting on every conversation
+open, even with all engines disabled. If the server goes away during a
+conversation, operations that need it report an engine storage error.
+Psyche stops before sending a request whose sources it cannot check.
+
 Psyche always masks the full setting. A database password shorter than
 eight bytes is **not masked in conversation text**. A password of eight
 bytes or more is masked wherever it occurs, even if it is a common word

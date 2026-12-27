@@ -171,3 +171,108 @@ async fn unsure_answer_append_stops_the_live_session() {
         .expect("unsure answer append stalled");
     }
 }
+
+struct LostResult {
+    file: FileStore,
+    saved: bool,
+}
+
+impl Store for LostResult {
+    fn open(&self, key: SessionKey) -> BoxFuture<'_, Result<Opened, StoreError>> {
+        self.file.open(key)
+    }
+
+    fn append<'a>(
+        &'a self,
+        writer: &'a mut Writer,
+        after: u64,
+        lines: &'a [Json],
+    ) -> BoxFuture<'a, Result<u64, StoreError>> {
+        Box::pin(async move {
+            if lines.iter().any(|line| {
+                let row: serde_json::Value = serde_json::from_str(&line.0).unwrap();
+                row["item"]["kind"] == "tool_result"
+            }) {
+                if self.saved {
+                    self.file.append(writer, after, lines).await?;
+                }
+                return Err(StoreError::Unsure("lost reply".into()));
+            }
+            self.file.append(writer, after, lines).await
+        })
+    }
+}
+
+#[tokio::test]
+async fn lost_result_stops_the_batch_and_reopening_checks_what_was_saved() {
+    use interruptions::{scenarios::scenario, settings};
+    const TOOLS: &[&str] = &["send", "notify"];
+    for saved in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("chat");
+        let (original, counts) = scenario(&path, &[TOOLS], false);
+        let journal = path.clone();
+        let mut parts = Parts::new(original.model, original.gate, move |_| {
+            Ok(LostResult {
+                file: FileStore::open(&journal).map_err(|e| StoreError::Unsure(e.to_string()))?,
+                saved,
+            })
+        });
+        parts.hands = original.hands;
+        let live = Icarus::new(parts)
+            .open(
+                key(),
+                settings(TOOLS),
+                How::Create,
+                Some(("go".into(), Delivery::Immediate)),
+            )
+            .await
+            .unwrap();
+        let mut events = live.events();
+        while !matches!(next_action(&mut events).await, EventKind::Failure(_)) {}
+        assert_eq!(
+            live.close().await,
+            Err(Error::Store(StoreError::Unsure("lost reply".into())))
+        );
+        assert_eq!(*counts.ledger.lock().unwrap(), ["send"]);
+
+        let (parts, counts) = scenario(&path, &[], false);
+        let live = Icarus::new(parts)
+            .open(key(), settings(TOOLS), How::Resume, None)
+            .await
+            .unwrap();
+        let mut events = live.events_after(0);
+        let mut outcomes = vec![];
+        loop {
+            match next_action(&mut events).await {
+                EventKind::ToolEnded { how, .. } => outcomes.push(how),
+                EventKind::Question {
+                    id,
+                    call,
+                    reason: Reason::Permission,
+                    ..
+                } => {
+                    assert_eq!(call.tool, "notify");
+                    assert_eq!(live.answer(id, Decision::No).await, Ok(Status::Taken));
+                }
+                EventKind::Ended { .. } => break,
+                EventKind::Failure(e) => panic!("{e}"),
+                _ => {}
+            }
+        }
+        live.close().await.unwrap();
+        assert_eq!(counts.checks.load(SeqCst), usize::from(!saved));
+        assert_eq!(counts.releases.load(SeqCst), 0);
+        assert_eq!(
+            outcomes,
+            [
+                if saved {
+                    Outcome::Done
+                } else {
+                    Outcome::Unknown
+                },
+                Outcome::Blocked
+            ]
+        );
+    }
+}

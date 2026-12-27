@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: MIT
-use psyche_types::{Block, Call, Entry, How, Item, Stop};
+use psyche_types::{Block, Call, Entry, How, Item, QuestionWhy, RunId, Stop};
 use std::collections::HashMap;
 
 // A new provider id does not make an uncertain outward operation safe to repeat.
 // Match arguments structurally so whitespace and object order cannot hide a retry.
-pub(super) fn uncertain(items: &[Item], call: &Call) -> bool {
+pub(super) fn uncertain(items: &[Item], run: RunId, call: &Call) -> bool {
     let mut proposals = HashMap::new();
+    let mut outstanding = false;
+    let mut question = None;
     let args = serde_json::from_str::<serde_json::Value>(&call.args).ok();
     for item in items {
         match &item.event {
@@ -34,11 +36,31 @@ pub(super) fn uncertain(items: &[Item], call: &Call) -> bool {
                                 .is_ok_and(|old| old == *value)
                         }))
                 {
-                    return true;
+                    outstanding = true;
+                    question = None;
                 }
+            }
+            // Asking for permission advances the revision. Only this act
+            // can carry its prior risk acknowledgement across that step.
+            Entry::Question {
+                id,
+                why: QuestionWhy::Unknown,
+                call: prior,
+                ..
+            } if item.run == run
+                && prior.act.id == call.act.id
+                && prior.act.rev.checked_add(1) == Some(call.act.rev)
+                && prior.act.kind == call.act.kind
+                && prior.tool == call.tool
+                && prior.args == call.args =>
+            {
+                question = Some(*id);
+            }
+            Entry::QuestionClosed { id, yes: true } if item.run == run && Some(*id) == question => {
+                outstanding = false;
             }
             _ => {}
         }
     }
-    false
+    outstanding
 }

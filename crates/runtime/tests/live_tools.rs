@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 #[path = "live_tools/after_reuse.rs"]
 mod after_reuse;
+#[path = "live_tools/approval.rs"]
+mod approval;
 #[path = "live_tools/benchmark.rs"]
 mod benchmark;
 mod common;
@@ -223,6 +225,7 @@ impl Model for Script {
 
 #[derive(Default)]
 struct Counts {
+    pause_at_receipt: std::sync::atomic::AtomicBool,
     syncs: AtomicUsize,
     during_launch: std::sync::Mutex<Option<psyche_runtime::Live>>,
     launches: AtomicUsize,
@@ -246,6 +249,10 @@ struct Waiting {
 }
 
 impl Pending for Waiting {
+    fn final_call(&self) -> Option<&Call> {
+        Some(self.begun.call())
+    }
+
     fn identity(&self) -> Identity {
         if self.begun.call().tool == "read_fast" {
             Identity {
@@ -330,6 +337,14 @@ impl Running for Process {
 }
 
 impl Tools for Hands {
+    fn prerequisites(&self, begun: &Begun) -> Option<Vec<u64>> {
+        match begun.call().tool.as_str() {
+            "follow_up" => Some(vec![0]),
+            "unclear" => None,
+            _ => Some(vec![]),
+        }
+    }
+
     fn launch(&self, begun: Begun) -> BoxFuture<'_, Result<Box<dyn Pending>, String>> {
         Box::pin(async move {
             assert_eq!(begun.call().args, ARGS);
@@ -384,6 +399,12 @@ impl Store for Counted {
         Box::pin(async move {
             let seq = self.file.append(writer, after, lines).await?;
             self.counts.syncs.fetch_add(1, SeqCst);
+            if self.counts.pause_at_receipt.load(SeqCst)
+                && lines.iter().any(|line| line.0.contains(r#""launched""#))
+            {
+                self.counts.first_started.notify_one();
+                self.counts.last_finished.notified().await;
+            }
             Ok(seq)
         })
     }
@@ -419,7 +440,7 @@ fn fixture_with_store<M: Model + 'static, S: Store + 'static>(
         "read" | "stream" | "read_slow" | "read_denied" | "read_fast" | "read_limited" => {
             Kind::Read
         }
-        "send" | "send_slow" | "notify" => Kind::Outward,
+        "send" | "send_slow" | "notify" | "follow_up" | "unclear" => Kind::Outward,
         _ => panic!("unexpected tool {name}"),
     };
     (parts, model, counts)
@@ -457,6 +478,7 @@ async fn run(path: &Path, tool: &'static str, ask: bool, how: How) -> Arc<Counts
                 assert_eq!(counts.launches.load(SeqCst), 0);
                 question = Some(id);
                 let decision = match reason {
+                    Reason::RetryPermission => panic!("no risk was accepted"),
                     Reason::Permission => {
                         assert!(ask && !recovering);
                         assert_eq!(call.tool, "read");

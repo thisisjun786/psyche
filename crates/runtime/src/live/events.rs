@@ -28,7 +28,31 @@ pub struct Event {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Reason {
     Permission,
+    /// Decide whether to consider another attempt. This grants no permission.
     Unknown,
+    /// Approve the exact retry, with the duplicate warning still visible.
+    RetryPermission,
+}
+
+impl Reason {
+    /// Reconstruct the warning from the same journal on live and replay paths.
+    /// Act numbers are unique within a run and stable across revisions.
+    pub fn for_question(earlier: &[Item], run: RunId, why: QuestionWhy, call: &Call) -> Self {
+        match why {
+            QuestionWhy::Unknown => Self::Unknown,
+            QuestionWhy::Permission
+                if earlier.iter().rev().any(|item| {
+                    item.run == run
+                        && matches!(&item.event, Entry::Question {
+                    why: QuestionWhy::Unknown, call: prior, ..
+                } if prior.act.id == call.act.id)
+                }) =>
+            {
+                Self::RetryPermission
+            }
+            QuestionWhy::Permission => Self::Permission,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -240,10 +264,7 @@ impl Projector {
                         call_id: call_id.clone(),
                         call: call.clone(),
                         proposed,
-                        reason: match why {
-                            QuestionWhy::Unknown => Reason::Unknown,
-                            QuestionWhy::Permission => Reason::Permission,
-                        },
+                        reason: Reason::for_question(&items[..item_index], item.run, *why, call),
                     });
                 }
                 Entry::QuestionClosed { id, yes } if !run.hidden.remove(id) => {
@@ -379,7 +400,7 @@ mod tests {
             EventKind::Question {
                 id: QuestionId(11),
                 proposed: 5,
-                reason: Reason::Permission,
+                reason: Reason::RetryPermission,
                 ..
             }
         ));
@@ -399,7 +420,9 @@ mod tests {
             health: crate::RunHealth::new(false, false),
             workers: std::sync::Arc::default(),
             hidden: Default::default(),
-            tx: mpsc::channel(1).0,
+            tx: mpsc::unbounded_channel().0,
+            slots: std::sync::Arc::new(tokio::sync::Semaphore::new(1)),
+            stop: Default::default(),
             feed: Feed::new(),
             opened: 12,
             start: history.len(),

@@ -20,6 +20,14 @@ function. The default treats tools as outward actions. Include each available
 tool in both the opening's definitions and its grant. A plug can narrow
 permission. The gate decides again after a person answers.
 
+Declare personal deliveries with `Rules::in_persons_name`. The worker must
+return the exact approved payload from `Pending::final_call` and release only
+that payload. A changed draft needs a new proposal and confirmation.
+Use `Tools::prerequisites` for dependencies from the host's plan. Each
+listed earlier act in this run must have a durable successful result.
+Return an empty list for independent work. Return `None` for an unclear
+link to hold outward work while reads can proceed.
+
 To enable delegation, include `psyche_runtime::delegate_tool()` in the
 parent's catalog and `delegate` in its grant. The runtime classifies this
 call as `Kind::Child`. The gate must allow it. A request supplies `name`
@@ -100,7 +108,10 @@ New words on an unfinished run
 arrive as `Boundary` before recovery. The writer reconciles recorded worker
 identities before publishing events. An unknown outward result stays in
 history. A repeat proposal with the same tool and arguments needs explicit
-risk consent. Unattended callers should decline `Reason::Unknown` and any
+risk consent and then a separate approval of the new attempt.
+The new question carries `Reason::RetryPermission` so a client can keep
+the duplicate warning visible after a restart. Unattended callers should
+decline both `Reason::Unknown` and `Reason::RetryPermission`, as well as any
 permission whose `proposed` sequence is at or below `live.opened_at()`.
 
 If a damaged final batch could have held a durable launch receipt, opening

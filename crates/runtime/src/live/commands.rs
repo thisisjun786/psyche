@@ -103,7 +103,8 @@ impl Driver {
             Command::Answer(id, d, r) => {
                 respond(r, self.decide(id, d).await)?;
             }
-            Command::Stop(r) => {
+            Command::Stop(next, r) => {
+                self.stop = next;
                 let confirmed = self.run.why == Why::StillRunning && self.cut().await?;
                 if !self.children.unconfirmed.is_empty() {
                     self.children.unconfirmed.clear();

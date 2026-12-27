@@ -234,21 +234,30 @@ impl Icarus {
         how: How,
         first: Option<(String, Delivery)>,
     ) -> Result<Live, Error> {
-        let (tx, rx) = mpsc::channel(64);
+        let (tx, rx) = mpsc::unbounded_channel();
         let feed = Feed::new();
         let health = self.health.fresh();
         let app = Self {
             health: health.clone(),
             ..self.clone()
         };
-        let mut driver = driver::Driver::open(app, key, opening, how, first, feed.clone())
-            .await
-            .map_err(|e| e.masked(&self.parts.hidden))?;
+        let mut driver = driver::Driver::open(
+            app,
+            key,
+            opening,
+            how,
+            first,
+            feed.clone(),
+            Default::default(),
+        )
+        .await
+        .map_err(|e| e.masked(&self.parts.hidden))?;
         let workers = driver
             .worker_counts()
             .map(|(module, n)| (module, std::sync::atomic::AtomicU32::new(n)))
             .collect();
         let opened = driver.opened;
+        let stop = Arc::new(Mutex::new(driver.stop.clone()));
         let start = driver
             .publish_open()
             .map_err(|e| e.masked(&self.parts.hidden))?;
@@ -275,6 +284,8 @@ impl Icarus {
             health,
             hidden: self.parts.hidden.clone().into(),
             tx,
+            slots: Arc::new(tokio::sync::Semaphore::new(64)),
+            stop,
             feed,
             opened,
             start,
@@ -434,11 +445,45 @@ const WORKERS: [(Module, &str); 2] = [
 ];
 
 type Reply<T> = oneshot::Sender<Result<T, Error>>;
+// Keep normal requests bounded even if their callers drop the reply.
+// Stops share the same FIFO but never wait for a free request slot.
+type Queued = (Command, Option<tokio::sync::OwnedSemaphorePermit>);
+
+#[derive(Default)]
+struct StopSignal {
+    token: psyche_types::Cancel,
+    children: Mutex<Vec<std::sync::Weak<Self>>>,
+}
+
+impl StopSignal {
+    // Each child can stop independently. A parent's stop must reach all
+    // open workers before the writer can block on its first stop append.
+    fn child(&self) -> Arc<Self> {
+        let child = Arc::new(Self::default());
+        let mut children = self.children.lock().expect("child signals");
+        if self.token.is_cancelled() {
+            child.token.cancel();
+        } else {
+            children.retain(|signal| signal.strong_count() > 0);
+            children.push(Arc::downgrade(&child));
+        }
+        child
+    }
+
+    fn cancel(&self) {
+        self.token.cancel();
+        let children = std::mem::take(&mut *self.children.lock().expect("child signals"));
+        for child in children.into_iter().filter_map(|signal| signal.upgrade()) {
+            child.token.cancel();
+        }
+    }
+}
+
 enum Command {
     Worker(Module, bool, Reply<u32>),
     Say(String, Delivery, Reply<MessageId>),
     Answer(QuestionId, Decision, Reply<Status>),
-    Stop(Reply<Stopped>),
+    Stop(Arc<StopSignal>, Reply<Stopped>),
     Close,
     TakeBack(MessageId, Reply<Status>),
     Forget(psyche_types::SourceRef, Reply<()>),
@@ -451,7 +496,9 @@ pub struct Live {
     workers: Arc<[(Module, std::sync::atomic::AtomicU32)]>,
     health: RunHealth,
     hidden: Arc<[String]>,
-    tx: mpsc::Sender<Command>,
+    tx: mpsc::UnboundedSender<Queued>,
+    slots: Arc<tokio::sync::Semaphore>,
+    stop: Arc<Mutex<Arc<StopSignal>>>,
     feed: Feed,
     opened: u64,
     start: usize,
@@ -558,7 +605,15 @@ impl Live {
     }
     async fn request<T>(&self, build: impl FnOnce(Reply<T>) -> Command) -> Result<T, Error> {
         let (send, recv) = oneshot::channel();
-        self.tx.send(build(send)).await.map_err(|_| Error::Closed)?;
+        let slot = self
+            .slots
+            .clone()
+            .acquire_owned()
+            .await
+            .map_err(|_| Error::Closed)?;
+        self.tx
+            .send((build(send), Some(slot)))
+            .map_err(|_| Error::Closed)?;
         recv.await
             .map_err(|_| Error::Closed)?
             .map_err(|e| e.masked(&self.hidden))
@@ -584,7 +639,19 @@ impl Live {
         self.request(|reply| Command::TakeBack(id, reply)).await
     }
     pub async fn stop(&self) -> Result<Stopped, Error> {
-        self.request(Command::Stop).await
+        // No await between signalling the whole tree and enqueueing its stop.
+        // Dropping the reply cannot strand the writer on a cancelled signal.
+        let (send, recv) = oneshot::channel();
+        {
+            let mut signal = self.stop.lock().expect("stop signal");
+            std::mem::take(&mut *signal).cancel();
+            self.tx
+                .send((Command::Stop(signal.clone(), send), None))
+                .map_err(|_| Error::Closed)?;
+        }
+        recv.await
+            .map_err(|_| Error::Closed)?
+            .map_err(|e| e.masked(&self.hidden))
     }
     pub async fn add_note(&self, plug: String, note: Note) -> Result<(), Error> {
         self.request(|reply| Command::Note(plug, note, reply)).await
@@ -604,7 +671,7 @@ impl Live {
     }
     pub async fn close(&self) -> Result<(), Error> {
         let mut closed = self.closed.clone();
-        let _ = self.tx.send(Command::Close).await;
+        let _ = self.tx.send((Command::Close, None));
         let end = closed
             .wait_for(Option::is_some)
             .await

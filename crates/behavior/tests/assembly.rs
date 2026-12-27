@@ -249,4 +249,9 @@ fn a_newer_retained_correction_blocks_an_older_offer_but_not_a_later_update() {
     let policy = assembler(100);
     assert_eq!(policy.select(&input(), request(), &new, &old), Ok(vec![]));
     assert_eq!(policy.select(&input(), request(), &old, &new), Ok(vec![0]));
+    let summary = [offer("", "25", &["new"])];
+    assert_eq!(
+        policy.select(&input(), request(), &summary, &old),
+        Ok(vec![])
+    );
 }

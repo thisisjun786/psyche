@@ -8,7 +8,7 @@ use psyche_record::{Session, Store};
 use psyche_types::{
     Call, Entry, Item, Kind, MessageId, Opening as Settings, SessionKey, Shortened,
 };
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 // For unranked answers each plug contributes one contiguous group.
 // Ranked offers can interleave, so also compare individual retained notes.
@@ -72,11 +72,17 @@ pub enum Placement {
 #[derive(Default)]
 struct Retained<'a> {
     notes: Notes,
+    summary_len: usize,
     sources: HashSet<&'a SourceRef>,
 }
 
 impl<'a> Retained<'a> {
-    fn read<S: Store>(session: &Session<S>, items: &'a [Item], gone: &Gone) -> Option<Self> {
+    fn read<S: Store>(
+        session: &Session<S>,
+        items: &'a [Item],
+        gone: &Gone,
+        names: &HashMap<String, &str>,
+    ) -> Option<Self> {
         let mut view = Self::default();
         let summary = items
             .iter()
@@ -104,15 +110,18 @@ impl<'a> Retained<'a> {
             for note in &summary.notes {
                 if survives(&note.from, gone) {
                     view.sources.extend(&note.from);
+                    view.notes.push((String::new(), note.clone()));
                 }
             }
+            view.summary_len = view.notes.len();
         }
         for item in items.iter().filter(|i| i.seq > cut) {
             if let Entry::Note(name, note) = &item.event
                 && survives(&note.from, gone)
             {
                 view.sources.extend(&note.from);
-                view.notes.push((name.clone(), note.clone()));
+                let plug = names.get(name).copied().unwrap_or(name);
+                view.notes.push((plug.to_owned(), note.clone()));
             }
         }
         Some(view)
@@ -120,6 +129,10 @@ impl<'a> Retained<'a> {
 
     fn allowed(&self, policy: &dyn SelectNotes, input: &HeardIn) -> bool {
         self.sources.iter().all(|s| policy.allows(input, s))
+    }
+
+    fn deliveries(&self) -> &[(String, Note)] {
+        &self.notes[self.summary_len..]
     }
 }
 
@@ -129,7 +142,7 @@ type Restore<'a> = dyn Fn(&SessionKey, &[(String, Note)]) + Sync + 'a;
 // dispatch is dropped or times out. The journal alone establishes delivery.
 struct Collection<'a> {
     key: &'a SessionKey,
-    retained: &'a Notes,
+    retained: &'a [(String, Note)],
     restore: &'a Restore<'a>,
 }
 
@@ -198,20 +211,23 @@ pub async fn opening_batch(
     Ok(batch)
 }
 
-impl<S: Store> SessionOutlets<'_, S> {
+impl<'a, S: Store> SessionOutlets<'a, S> {
     /// Check when binding a dispatcher to a writer. Only the writer knows
     /// which names would become indistinguishable after a restart.
     pub fn validate_names(&self) -> Result<(), Error> {
-        let mut names = HashSet::new();
-        if self
-            .plugs
-            .note_names()
-            .all(|name| names.insert(self.session.stored_text(name)))
-        {
-            Ok(())
-        } else {
-            Err(Error::AmbiguousNoteNames)
+        self.note_names().map(drop)
+    }
+
+    // Both selection and delivery use the dispatcher's names. Only the
+    // masked identifiers belong in the journal.
+    fn note_names(&self) -> Result<HashMap<String, &'a str>, Error> {
+        let mut names = HashMap::new();
+        for name in self.plugs.note_names() {
+            if names.insert(self.session.stored_text(name), name).is_some() {
+                return Err(Error::AmbiguousNoteNames);
+            }
         }
+        Ok(names)
     }
 
     fn input(&self) -> OpeningIn {
@@ -260,7 +276,7 @@ impl<S: Store> SessionOutlets<'_, S> {
         policy: Option<&dyn SelectNotes>,
         restore: &Restore<'_>,
     ) -> Result<Placement, Error> {
-        self.validate_names()?;
+        let names = self.note_names()?;
         let mut items = self.session.items()?.to_vec();
         super::history::Withdrawals::project(self.session, &mut items);
         let mut words = None;
@@ -294,16 +310,16 @@ impl<S: Store> SessionOutlets<'_, S> {
         let mut retained = Retained::default();
         let key = self.session.key();
         let guard = if let Some(policy) = policy {
-            let Some(view) =
-                Retained::read(self.session, &items, &gone).filter(|v| v.allowed(policy, &input))
+            let Some(view) = Retained::read(self.session, &items, &gone, &names)
+                .filter(|v| v.allowed(policy, &input))
             else {
                 return Ok(Placement::UnavailableHistory);
             };
             retained = view;
-            restore(key, &retained.notes);
+            restore(key, retained.deliveries());
             Some(Collection {
                 key,
-                retained: &retained.notes,
+                retained: retained.deliveries(),
                 restore,
             })
         } else {
@@ -352,9 +368,9 @@ impl<S: Store> SessionOutlets<'_, S> {
                 };
                 if !stored.from.is_empty()
                     && retained
-                        .notes
+                        .deliveries()
                         .iter()
-                        .any(|(plug, old)| plug == &stored_name && old == &stored)
+                        .any(|(plug, old)| plug == &name && old == &stored)
                 {
                     continue;
                 }
@@ -391,10 +407,13 @@ impl<S: Store> SessionOutlets<'_, S> {
             retained
                 .notes
                 .extend(recorded.into_iter().filter_map(|item| match item.event {
-                    Entry::Note(name, note) => Some((name, note)),
+                    Entry::Note(name, note) => {
+                        let plug = names.get(&name).copied().unwrap_or(&name);
+                        Some((plug.to_owned(), note))
+                    }
                     _ => None,
                 }));
-            restore(self.session.key(), &retained.notes);
+            restore(self.session.key(), retained.deliveries());
         }
         Ok(Placement::Recorded)
     }
@@ -672,10 +691,8 @@ mod selection_tests {
         }
     }
 
-    struct Pick<'a>(
-        &'a (dyn Fn() -> Result<(), NeedsCompaction> + Sync),
-        &'a (dyn Fn() -> bool + Sync),
-    );
+    type Inspect<'a> = dyn Fn(&[(String, Note)]) -> Result<(), NeedsCompaction> + Sync + 'a;
+    struct Pick<'a>(&'a Inspect<'a>, &'a (dyn Fn() -> bool + Sync));
     impl SelectNotes for Pick<'_> {
         fn allows(&self, _: &HeardIn, _: &SourceRef) -> bool {
             (self.1)()
@@ -684,14 +701,14 @@ mod selection_tests {
             &self,
             input: &HeardIn,
             request: Request,
-            _retained: &[(String, Note)],
+            retained: &[(String, Note)],
             candidates: &[(String, Note)],
         ) -> Result<Vec<usize>, NeedsCompaction> {
             assert_eq!(
                 request.messages.last().unwrap().blocks.last(),
                 Some(&Block::Text(input.words.clone()))
             );
-            (self.0)()?;
+            (self.0)(retained)?;
             Ok((0..candidates.len().min(1)).collect())
         }
     }
@@ -700,7 +717,7 @@ mod selection_tests {
     async fn only_recorded_ranges_survive_follow_up_withdrawal_and_compaction() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("journal");
-        let mut session = open(&path).await;
+        let mut session = open(&path).await.with_hidden(vec!["memory".into()]);
         let memory = Memory::default();
         let dispatcher = memory.dispatcher();
         let cancel = Cancel::default();
@@ -709,12 +726,24 @@ mod selection_tests {
             plugs: &dispatcher,
             cancel: &cancel,
         };
-        let restore = |key: &SessionKey, notes: &[(String, Note)]| memory.restore(key, notes);
+        let restore = |key: &SessionKey, notes: &[(String, Note)]| {
+            assert!(notes.iter().all(|(name, _)| name == "memory"));
+            memory.restore(key, notes)
+        };
         let mut requests = vec![];
         for id in 1..=4 {
             host.session.record(words(id)).await.unwrap();
             let old = memory.0.lock().unwrap().clone();
-            let check = || {
+            let check = |retained: &[(String, Note)]| {
+                let evidence: Vec<_> = retained
+                    .iter()
+                    .map(|(name, n)| (name.as_str(), n.text.as_str()))
+                    .collect();
+                match id {
+                    2 => assert_eq!(evidence, [("memory", "0..5")]),
+                    3 => assert_eq!(evidence, [("", "amount=25")]),
+                    _ => assert!(evidence.is_empty()),
+                }
                 if id <= 2 {
                     assert_eq!(*memory.0.lock().unwrap(), old)
                 }
@@ -743,7 +772,14 @@ mod selection_tests {
                         summary: "summary".into(),
                         views: vec![],
                         from: vec![],
-                        notes: vec![],
+                        notes: vec![Note {
+                            text: "amount=25".into(),
+                            seen: Seen::ModelOnly,
+                            from: vec![SourceRef {
+                                id: "line".into(),
+                                revision: 3,
+                            }],
+                        }],
                         anchors: Default::default(),
                         reason: "limit".into(),
                     })
@@ -791,7 +827,7 @@ mod selection_tests {
             let mut session = open(&path).await;
             session.record(words(1)).await.unwrap();
             let cancel = Cancel::default();
-            let interrupt = || {
+            let interrupt = |_: &[(String, Note)]| {
                 if stop {
                     cancel.cancel()
                 } else {
@@ -820,7 +856,7 @@ mod selection_tests {
                 plugs: &dispatcher,
                 cancel: &Cancel::default(),
             }
-            .place_with(MessageId(1), &Pick(&|| Ok(()), &|| true), &restore)
+            .place_with(MessageId(1), &Pick(&|_| Ok(()), &|| true), &restore)
             .await
             .unwrap();
             assert_eq!(outcome, Placement::Recorded);
@@ -841,7 +877,7 @@ mod selection_tests {
             cancel: &Cancel::default(),
         };
         host.session.record(words(1)).await.unwrap();
-        let compact = Pick(&|| Err(NeedsCompaction), &|| true);
+        let compact = Pick(&|_| Err(NeedsCompaction), &|| true);
         assert_eq!(
             host.place_with(MessageId(1), &compact, &restore)
                 .await
@@ -849,7 +885,7 @@ mod selection_tests {
             Placement::NeedsCompaction
         );
         assert!(memory.0.lock().unwrap().is_empty());
-        let accept = Pick(&|| Ok(()), &|| true);
+        let accept = Pick(&|_| Ok(()), &|| true);
         assert_eq!(
             host.place_with(MessageId(1), &accept, &restore)
                 .await
@@ -861,7 +897,7 @@ mod selection_tests {
         let allowed = std::sync::atomic::AtomicBool::new(true);
         use std::sync::atomic::Ordering::SeqCst;
         let may_read = || allowed.load(SeqCst);
-        let revoke = || {
+        let revoke = |_: &[(String, Note)]| {
             allowed.store(false, SeqCst);
             Ok(())
         };
@@ -907,7 +943,7 @@ mod selection_tests {
             .unwrap();
         host.session.record(words(2)).await.unwrap();
         let outcome = host
-            .place_with(MessageId(2), &Pick(&|| Ok(()), &|| true), &|_, _| {})
+            .place_with(MessageId(2), &Pick(&|_| Ok(()), &|| true), &|_, _| {})
             .await
             .unwrap();
         assert_eq!(outcome, Placement::UnavailableHistory);
@@ -917,7 +953,7 @@ mod selection_tests {
         .await
         .unwrap();
         assert_eq!(
-            host.place_with(MessageId(2), &Pick(&|| Ok(()), &|| true), &|_, _| {})
+            host.place_with(MessageId(2), &Pick(&|_| Ok(()), &|| true), &|_, _| {})
                 .await
                 .unwrap(),
             Placement::Recorded

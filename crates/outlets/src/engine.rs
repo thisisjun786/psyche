@@ -121,7 +121,8 @@ pub struct NeedsCompaction;
 
 /// Trusted host policy between collection and recording. The request is replayed
 /// through the new words. Retained notes are already in that request.
-/// Only indices into candidates may be returned,
+/// Active plugs use their registered names. An empty name identifies an
+/// anonymous summary note. Only indices into candidates may be returned,
 /// in the order they should follow those words. No write or tool authority.
 pub trait SelectNotes: Sync {
     /// Check the exact revision against the entire current audience.

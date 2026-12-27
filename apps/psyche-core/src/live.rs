@@ -525,7 +525,7 @@ impl crate::cradle::Talks for JournalTalks {
     fn ended(&self) -> Result<Vec<(SourceRef, At)>, String> {
         let ended = self
             .db
-            .ended_exchanges(&self.key.owner)
+            .world_exchanges(&self.key.owner)
             .map_err(|e| format!("cannot read exchanges: {e:?}"))?;
         Ok(ended
             .into_iter()
@@ -537,13 +537,15 @@ impl crate::cradle::Talks for JournalTalks {
             .collect())
     }
 
-    fn talking(&self) -> bool {
+    fn talking(&self) -> Result<bool, String> {
         // Only this driver's writer counts. A crash can leave unfinished
         // words on disk, and the background worker can outlive the driver.
         let Some(_writer) = self.writer.upgrade() else {
-            return false;
+            return Ok(false);
         };
-        self.db.unfinished_exchange(&self.key).unwrap_or(false)
+        self.db
+            .unfinished_world_exchange(&self.key)
+            .map_err(|e| format!("cannot check active exchange: {e:?}"))
     }
 }
 

@@ -169,9 +169,9 @@ pub(crate) fn owner(person: &Owner) -> Owner {
 pub(crate) trait Talks: Send + Sync {
     /// Notes this module left in any conversation with this character.
     fn told(&self) -> Result<Vec<Note>, String>;
-    /// Every conversation that has ended, without its content.
+    /// End times of exchanges that ran with World enabled, without their content.
     fn ended(&self) -> Result<Vec<(SourceRef, At)>, String>;
-    fn talking(&self) -> bool;
+    fn talking(&self) -> Result<bool, String>;
 }
 
 /// One conversation is many exchanges. Those less than half an hour apart count
@@ -210,12 +210,9 @@ impl News for Outlook {
                 .collect())
         })
     }
-    fn talking(&self) -> Vec<String> {
-        self.talks
-            .talking()
-            .then(|| self.agent.clone())
-            .into_iter()
-            .collect()
+    fn try_talking(&self) -> Result<Vec<String>, WorkerError> {
+        let busy = self.talks.talking().map_err(WorkerError)?;
+        Ok(busy.then(|| self.agent.clone()).into_iter().collect())
     }
 }
 
@@ -410,8 +407,8 @@ mod tests {
             let id = "talk/first".into();
             Ok(vec![(SourceRef { id, revision: 1 }, At(430 * 60_000))])
         }
-        fn talking(&self) -> bool {
-            true
+        fn talking(&self) -> Result<bool, String> {
+            Ok(true)
         }
     }
 

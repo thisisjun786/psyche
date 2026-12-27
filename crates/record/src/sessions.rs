@@ -174,7 +174,7 @@ impl Sessions {
     fn conversations(
         &self,
         owner: &Owner,
-    ) -> Result<impl Iterator<Item = (SessionKey, Vec<Item>, u64)>, StoreError> {
+    ) -> Result<impl Iterator<Item = (SessionKey, crate::Validated, u64)>, StoreError> {
         Ok(self.keys(owner)?.into_iter().filter_map(|key| {
             let journal = self.journal(&key).ok()?;
             if matches!(journal.items.first().map(|i| &i.event), Some(Entry::Opened(o)) if o.parent.is_some())
@@ -182,7 +182,7 @@ impl Sessions {
                 return None;
             }
             let through = journal.origins.last().map_or(0, |(seq, _)| *seq);
-            Some((key, journal.items, through))
+            Some((key, journal, through))
         }))
     }
 
@@ -190,8 +190,8 @@ impl Sessions {
     /// sources. Skip delegated tasks, damaged sessions and inherited copies.
     pub fn delivered_notes(&self, owner: &Owner, plugs: &[&str]) -> Result<Vec<Note>, StoreError> {
         let mut notes = Vec::new();
-        for (_, items, through) in self.conversations(owner)? {
-            for item in items.into_iter().filter(|item| item.seq > through) {
+        for (_, journal, through) in self.conversations(owner)? {
+            for item in journal.items.into_iter().filter(|item| item.seq > through) {
                 if let Entry::Note(name, note) = item.event
                     && plugs.contains(&name.as_str())
                 {
@@ -205,14 +205,24 @@ impl Sessions {
     /// Stable run identities and first end times, independent of later edits
     /// to evidence. Delegated tasks are not exchanges with the person.
     pub fn ended_exchanges(&self, owner: &Owner) -> Result<Vec<(String, At)>, StoreError> {
+        self.exchanges(owner, false)
+    }
+
+    /// Only runs that required Cradle when the person spoke. An unmarked
+    /// exchange stays private to the conversation and ordinary memory.
+    pub fn world_exchanges(&self, owner: &Owner) -> Result<Vec<(String, At)>, StoreError> {
+        self.exchanges(owner, true)
+    }
+
+    fn exchanges(&self, owner: &Owner, world_only: bool) -> Result<Vec<(String, At)>, StoreError> {
         let mut ended = Vec::new();
-        for (key, items, through) in self.conversations(owner)? {
+        for (key, journal, through) in self.conversations(owner)? {
             let session = crate::identity(&key);
             let mut words = std::collections::HashSet::new();
             let mut finished = std::collections::HashSet::new();
-            for item in items {
+            for item in journal.items {
                 match item.event {
-                    Entry::Words(_) => {
+                    Entry::Words(_) if !world_only || journal.world_runs.contains(&item.run) => {
                         words.insert(item.run);
                     }
                     // A fork can finish inherited words. Remember copied ends
@@ -234,11 +244,24 @@ impl Sessions {
     /// Whether the last run has accepted words but has no durable end.
     /// This says nothing about whether the writer is still alive.
     pub fn unfinished_exchange(&self, key: &SessionKey) -> Result<bool, StoreError> {
-        let items = self.items(key)?;
-        let Some(last) = items.last() else {
+        self.unfinished(key, false)
+    }
+
+    /// An interrupted exchange started without Cradle cannot block a meeting
+    /// when the host resumes it with Cradle enabled.
+    pub fn unfinished_world_exchange(&self, key: &SessionKey) -> Result<bool, StoreError> {
+        self.unfinished(key, true)
+    }
+
+    fn unfinished(&self, key: &SessionKey, world_only: bool) -> Result<bool, StoreError> {
+        let journal = self.journal(key)?;
+        let Some(last) = journal.items.last() else {
             return Ok(false);
         };
-        let mut run = items.iter().rev().filter(|i| i.run == last.run);
+        if world_only && !journal.world_runs.contains(&last.run) {
+            return Ok(false);
+        }
+        let mut run = journal.items.iter().rev().filter(|i| i.run == last.run);
         Ok(!run.clone().any(|i| matches!(i.event, Entry::Ended { .. }))
             && run.any(|i| matches!(i.event, Entry::Words(_))))
     }

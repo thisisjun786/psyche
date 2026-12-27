@@ -199,6 +199,8 @@ impl<S: Store> Session<S> {
 }
 
 struct Validated {
+    // The host records required workers before accepting the first words.
+    world_runs: HashSet<RunId>,
     summary_omissions: HashMap<u64, [u8; 32]>,
     offsets: Vec<Option<i32>>,
     launches: Vec<Launch>,
@@ -210,6 +212,7 @@ struct Validated {
     origins: Vec<(u64, String)>,
 }
 fn validate(key: &SessionKey, lines: &[Json]) -> Result<Validated, StoreError> {
+    let mut world_runs = HashSet::new();
     let mut summary_omissions = HashMap::new();
     let mut offsets = Vec::with_capacity(lines.len());
     let mut begun = HashMap::new();
@@ -287,6 +290,10 @@ fn validate(key: &SessionKey, lines: &[Json]) -> Result<Validated, StoreError> {
                     .transpose()?,
                 receipt: serde_json::from_value(raw.clone()).map_err(|_| damaged())?,
             });
+        } else if entry["note"] == "requires Cradle" {
+            if let Some(run) = entry["run"].as_u64() {
+                world_runs.insert(RunId(run));
+            }
         } else if !["allowed", "note"].iter().any(|k| entry.get(k).is_some()) {
             return Err(damaged());
         }
@@ -331,6 +338,7 @@ fn validate(key: &SessionKey, lines: &[Json]) -> Result<Validated, StoreError> {
         }
     }
     Ok(Validated {
+        world_runs,
         summary_omissions,
         offsets,
         launches,

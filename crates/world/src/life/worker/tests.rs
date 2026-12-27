@@ -334,6 +334,17 @@ impl News for Talking {
     }
 }
 
+struct Unavailable;
+
+impl News for Unavailable {
+    fn items<'a>(&'a self, _: At) -> BoxFuture<'a, Result<Vec<Outside>, WorkerError>> {
+        Box::pin(async { Ok(vec![]) })
+    }
+    fn try_talking(&self) -> Result<Vec<AgentId>, WorkerError> {
+        Err(WorkerError("journal unavailable".into()))
+    }
+}
+
 #[test]
 fn a_character_talking_with_the_person_joins_no_light_exchange() {
     let setting = setting();
@@ -357,6 +368,10 @@ fn a_character_talking_with_the_person_joins_no_light_exchange() {
     let open = |seat: &Pages| Living::new(setting.clone(), Arc::new(seat.clone())).unwrap();
     let next = |living: &Living| block(living.next(&setting.owner, At(noon))).unwrap();
     assert!(matches!(next(&open(&seat)), Some(Todo::Ask(..))));
+
+    let interrupted = open(&seat).with_news(Arc::new(Unavailable));
+    assert!(block(interrupted.next(&setting.owner, At(noon))).is_err());
+    assert_eq!(block(interrupted.life()).unwrap().seq, 1);
 
     let Some(Todo::Ready(step, proposals)) = next(&open(&seat).with_news(Arc::new(Talking))) else {
         panic!("asked for words of someone who is busy talking");

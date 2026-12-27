@@ -174,6 +174,7 @@ pub struct Parts {
     pub seat: Option<Arc<dyn SessionSeat>>,
     pub classify: fn(&str) -> Kind,
     pub hidden: Vec<String>,
+    pub(crate) external_tool: Option<String>,
     sessions: Box<Sessions>,
 }
 impl Parts {
@@ -198,6 +199,7 @@ impl Parts {
             seat: None,
             classify: |_| Kind::Outward,
             hidden: vec![],
+            external_tool: None,
             sessions: Box::new(move |key| sessions(key).map(Journal::new)),
         }
     }

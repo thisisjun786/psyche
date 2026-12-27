@@ -4,6 +4,7 @@
 
 mod calls;
 mod grant;
+pub mod worker;
 use calls::Calls;
 use psyche_outlets::outlets::{ChildEnded, ChildIn, Outlet};
 use psyche_types::events::Event;

@@ -1,0 +1,468 @@
+// SPDX-License-Identifier: MIT
+use super::*;
+use psyche_types::{Block, Stop, Usage};
+use serde_json::json;
+use tokio::{net::TcpListener, sync::mpsc};
+
+const MODEL: &str = "deepseek-flash-latest";
+const ACCOUNT: &str = "research";
+const SECRET: &str = "test-only-credential";
+const HEAD: &str = "HTTP/1.0 200 OK\r\nContent-Type: text/event-stream\r\n\r\n";
+const DONE: &str = "data: [DONE]\n\n";
+
+fn selected(
+    root: &str,
+    gateway: Option<&str>,
+    account: Option<&str>,
+    key: &str,
+) -> Result<Gateway, ModelError> {
+    Gateway::from_settings(
+        Format::Responses,
+        "same".into(),
+        Recorder {
+            clock: Arc::new(Ticks(AtomicU64::new(1))),
+            emit: Arc::new(|_| {}),
+        },
+        |name| {
+            match name {
+                "PSYCHE_GATEWAY" => gateway,
+                "RIYA_ACCOUNT" => account,
+                "ICARUS_BASE_URL" => Some(root),
+                "ICARUS_API_KEY" => Some(key),
+                _ => None,
+            }
+            .map(Into::into)
+        },
+    )
+}
+
+fn configured(root: &str, account: Option<&str>) -> Result<Gateway, ModelError> {
+    use std::io::Write;
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let path = env::temp_dir().join(format!(
+        "riya-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    let mut file = std::fs::File::create_new(&path).unwrap();
+    writeln!(file, "{SECRET}").unwrap();
+    drop(file);
+    let result = selected(
+        root,
+        Some("riya"),
+        account,
+        &format!("riya-file:{}", path.display()),
+    );
+    std::fs::remove_file(path).unwrap();
+    result
+}
+
+struct Fixture {
+    peer: TcpListener,
+    gateway: Gateway,
+    wire: Wire,
+    bills: mpsc::UnboundedReceiver<RiyaReceipt>,
+    samples: mpsc::UnboundedReceiver<Measurement>,
+}
+
+struct Attempt {
+    result: Result<Vec<Piece>, ModelError>,
+    bill: RiyaReceipt,
+    journal: Receipt,
+    body: Vec<u8>,
+    observed: Vec<Piece>,
+}
+
+impl Fixture {
+    async fn new() -> Self {
+        let peer = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let root = format!("http://{}/v1/", peer.local_addr().unwrap());
+        let (tx, bills) = mpsc::unbounded_channel();
+        let (record, samples) = mpsc::unbounded_channel();
+        let gateway = configured(&root, Some(ACCOUNT))
+            .unwrap()
+            .with_riya_receipts(move |m| tx.send(m).unwrap())
+            .with_observer(move |m| record.send(m).unwrap());
+        let mut call = request();
+        call.model = MODEL.into();
+        call.effort = "high".into();
+        let wire = gateway.wire(&call).unwrap();
+        Self {
+            peer,
+            gateway,
+            wire,
+            bills,
+            samples,
+        }
+    }
+
+    fn receipt(&mut self) -> RiyaReceipt {
+        let bill = self.bills.try_recv().unwrap();
+        let sample = self.samples.try_recv().unwrap();
+        assert_eq!(bill.measurement.usage, sample.usage);
+        assert_eq!(bill.measurement.model, MODEL);
+        assert_eq!(bill.measurement.usage.account.as_deref(), Some(ACCOUNT));
+        assert!(self.bills.try_recv().is_err() && self.samples.try_recv().is_err());
+        bill
+    }
+
+    async fn exchange(&mut self, reply: &str) -> Attempt {
+        let cancel = Cancel::default();
+        let mut counts = Usage::default();
+        let mut observed = vec![];
+        let client = async {
+            let mut stream = self.gateway.send(&self.wire, &cancel).await?;
+            crate::collect(&mut *stream, &cancel, |p| {
+                if let Piece::Usage(update) = p {
+                    crate::usage::merge(&mut counts, update.clone());
+                }
+                observed.push(p.clone());
+                Ok(())
+            })
+            .await
+        };
+        let server = async {
+            let (mut conn, headers, body) = broken::receive_request(&self.peer).await;
+            assert!(headers.starts_with("POST /v1/chat/completions HTTP/1.1\r\n"));
+            assert!(headers.contains(&format!("authorization: Bearer {SECRET}\r\n")));
+            assert!(!headers.contains("session_id") && !headers.contains("x-api-key"));
+            assert!(!std::str::from_utf8(&body).unwrap().contains(SECRET));
+            let request: Value = serde_json::from_slice(&body).unwrap();
+            assert_eq!(request["model"], MODEL);
+            assert_eq!(request["reasoning_effort"], "high");
+            assert_eq!(request["stream_options"]["include_usage"], true);
+            conn.write_all(reply.as_bytes()).await.unwrap();
+            body
+        };
+        let (result, body) = tokio::time::timeout(Duration::from_secs(5), async {
+            tokio::join!(client, server)
+        })
+        .await
+        .unwrap();
+        let bill = self.receipt();
+        assert_eq!(counts, bill.measurement.usage);
+        let journal = bill
+            .measurement
+            .clone()
+            .receipt((1, 1), &self.wire, None, None);
+        Attempt {
+            result,
+            bill,
+            journal,
+            body,
+            observed,
+        }
+    }
+}
+
+fn chat() -> String {
+    let part = json!({"model":MODEL,"choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}]});
+    let usage = json!({"model":MODEL,"choices":[],"usage":{"prompt_tokens":12,"prompt_tokens_details":{"cached_tokens":3},"completion_tokens":4,"cost":"0.000007000000000001"}});
+    format!("{HEAD}data: {part}\n\ndata: {usage}\n\n")
+}
+
+#[test]
+fn selection_fails_closed_and_preserves_the_external_default() {
+    let root = "https://host.invalid";
+    for mode in [None, Some("external")] {
+        let gateway = selected(root, mode, None, SECRET).unwrap();
+        assert_eq!(gateway.url, "https://host.invalid/v1/responses");
+    }
+    for invalid in [
+        selected(root, Some("riya"), Some(ACCOUNT), SECRET),
+        selected(root, None, Some(ACCOUNT), "riya-file:/private"),
+        selected(root, Some("typo"), Some(ACCOUNT), SECRET),
+        configured(root, None),
+        configured(root, Some(SECRET)),
+        configured("http://remote.invalid", Some(ACCOUNT)),
+    ] {
+        assert!(matches!(invalid, Err(ModelError::Fatal(_))));
+    }
+}
+
+#[tokio::test]
+async fn riya_refuses_a_substitute() {
+    let mut f = Fixture::new().await;
+    for wrong in [json!({"model":"substitute"}), json!({"account":"other"})] {
+        let mut event = wrong;
+        event["choices"] =
+            json!([{"index":0,"delta":{"content":"wrong route"},"finish_reason":"stop"}]);
+        let attempt = f.exchange(&format!("{HEAD}data: {event}\n\n{DONE}")).await;
+        assert!(matches!(attempt.result, Err(ModelError::Fatal(_))));
+        assert!(
+            attempt
+                .observed
+                .iter()
+                .all(|p| matches!(p, Piece::Usage(_)))
+        );
+    }
+    let attempt = f
+        .exchange("HTTP/1.0 404 Not Found\r\n\r\n{\"error\":{\"code\":\"model_not_found\"}}")
+        .await;
+    assert!(matches!(attempt.result, Err(ModelError::Refused(_))));
+    assert!(attempt.journal.rejected);
+    assert_eq!(attempt.bill.cost_usd, None);
+}
+
+#[tokio::test]
+async fn riya_accounts_for_completion_and_truncation() {
+    let mut f = Fixture::new().await;
+    for trailer in [DONE, ""] {
+        let attempt = f.exchange(&(chat() + trailer)).await;
+        let journal = attempt.journal;
+        assert_eq!(journal.output, Some(4));
+        assert_eq!(journal.plain, Some(9));
+        assert_eq!(journal.read, Some(3));
+        assert_eq!(journal.actual_model.as_deref(), Some(MODEL));
+        assert_eq!(journal.account.as_deref(), Some(ACCOUNT));
+        assert_eq!(attempt.bill.prompt_tokens, Some(12));
+        assert_eq!(
+            attempt.bill.cost_usd.as_deref(),
+            Some("0.000007000000000001")
+        );
+        if trailer.is_empty() {
+            assert_eq!(attempt.result, Err(later()));
+        } else {
+            let pieces = attempt.result.unwrap();
+            assert!(pieces.contains(&Piece::Text("ok".into())));
+            assert_eq!(pieces.last(), Some(&Piece::End(Stop::Done)));
+        }
+    }
+}
+
+#[tokio::test]
+async fn riya_recovers_only_on_a_new_attempt() {
+    let mut f = Fixture::new().await;
+    let reply = "HTTP/1.0 503 Unavailable\r\n\r\n{\"error\":{\"code\":\"gateway_unavailable\",\"usage\":{\"completion_tokens\":2,\"cost\":0.00000123456789123456789}}}";
+    let failed = f.exchange(reply).await;
+    assert_eq!(failed.result, Err(later()));
+    assert_eq!(failed.bill.measurement.retry_reason, Some(GATEWAY));
+    assert_eq!(failed.journal.output, Some(2));
+    assert_eq!(
+        failed.bill.cost_usd.as_deref(),
+        Some("0.00000123456789123456789")
+    );
+    let recovered = f.exchange(&(chat() + DONE)).await;
+    assert!(recovered.result.is_ok());
+    assert_eq!(failed.body, recovered.body);
+}
+
+#[tokio::test]
+async fn stream_error_keeps_the_latest_counts_without_releasing_calls() {
+    let mut f = Fixture::new().await;
+    let choice = json!({"index":0,"delta":{"tool_calls":[{"index":0,"id":"t","function":{"name":"read","arguments":"{}"}}]},"finish_reason":"tool_calls"});
+    let part =
+        json!({"choices":[choice],"usage":{"prompt_tokens":9,"completion_tokens":1,"cost":0.001}});
+    let error = json!({"error":{"code":"server_error","message":SECRET,"usage":{"prompt_cache_hit_tokens":2,"completion_tokens":4,"cost":0.002}}});
+    let attempt = f
+        .exchange(&format!("{HEAD}data: {part}\n\ndata: {error}\n\n{DONE}"))
+        .await;
+    assert_eq!(attempt.result, Err(later()));
+    assert_eq!(attempt.bill.cost_usd.as_deref(), Some("0.002"));
+    assert_eq!(attempt.journal.plain, Some(7));
+    assert_eq!(attempt.journal.output, Some(4));
+    assert!(!attempt.journal.rejected);
+    assert!(
+        attempt
+            .observed
+            .iter()
+            .all(|p| matches!(p, Piece::Usage(_)))
+    );
+    let complete = f.exchange(&format!("{HEAD}data: {part}\n\n{DONE}")).await;
+    assert!(
+        matches!(&complete.result.unwrap()[..], [.., Piece::Block(Block::Call {tool,..}),Piece::End(Stop::Calls)] if tool=="read")
+    );
+    assert_eq!(complete.journal.plain, None);
+    assert_eq!(complete.bill.prompt_tokens, Some(9));
+}
+
+#[tokio::test]
+async fn cancellation_and_drop_close_the_stream_and_emit_one_partial_bill() {
+    for stop in [true, false] {
+        let mut f = Fixture::new().await;
+        let cancel = Cancel::default();
+        let server = async {
+            let (mut conn, _) = broken::receive(&f.peer).await;
+            let event =
+                json!({"choices":[],"usage":{"prompt_tokens":42,"completion_tokens":0,"cost":0}});
+            conn.write_all(format!("{HEAD}data: {event}\n\n").as_bytes())
+                .await
+                .unwrap();
+            let mut byte = [0];
+            assert!(matches!(conn.read(&mut byte).await, Ok(0) | Err(_)));
+        };
+        let client = async {
+            let mut answer = f.gateway.send(&f.wire, &cancel).await.unwrap();
+            while let Some(Ok(Piece::Usage(usage))) = answer.next().await {
+                if usage.output == Some(0) {
+                    if stop {
+                        let mut read = answer.next();
+                        tokio::select! {
+                            biased;
+                            _ = &mut read => panic!("expected a pending read"),
+                            () = tokio::task::yield_now() => cancel.cancel()
+                        }
+                        assert_eq!(read.await, Some(Err(ModelError::Cancelled)));
+                    }
+                    return;
+                }
+            }
+            panic!("missed the partial counts");
+        };
+        tokio::time::timeout(Duration::from_secs(5), async {
+            tokio::join!(server, client)
+        })
+        .await
+        .unwrap();
+        let bill = f.receipt();
+        assert_eq!(bill.prompt_tokens, Some(42));
+        assert_eq!(bill.cost_usd.as_deref(), Some("0"));
+        assert!(!bill.measurement.rejected);
+        assert_eq!(bill.measurement.usage.output, Some(0));
+        assert_eq!(bill.measurement.usage.cache_read, None);
+    }
+}
+
+#[tokio::test]
+async fn no_retry_or_redirect_to_another_endpoint() {
+    let mut f = Fixture::new().await;
+    let trap = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let redirect = format!(
+        "HTTP/1.0 307 Redirect\r\nLocation: http://{}/v1/chat/completions\r\n\r\n",
+        trap.local_addr().unwrap()
+    );
+    tokio::select! {
+        biased;
+        _ = trap.accept() => panic!("request sent outside the route"),
+        failed = f.exchange(&redirect) => assert!(matches!(failed.result, Err(ModelError::Fatal(_)))),
+    }
+    let attempt = f.exchange("HTTP/1.0 401 Unauthorized\r\n\r\n{}").await;
+    assert!(matches!(attempt.result, Err(ModelError::Fatal(_))));
+    assert_eq!(attempt.journal.output, None);
+    assert_eq!(attempt.bill.cost_usd, None);
+}
+
+#[tokio::test]
+async fn a_reflected_credential_never_becomes_an_answer_or_a_record() {
+    let mut f = Fixture::new().await;
+    let mut stream = HEAD.to_string();
+    for fragment in ["test-only-", "credential"] {
+        let part = json!({"choices":[{"index":0,"delta":{"content":fragment}}]});
+        stream.push_str(&format!("data: {part}\n\n"));
+    }
+    let attempt = f.exchange(&stream).await;
+    assert!(matches!(attempt.result, Err(ModelError::Fatal(_))));
+    assert!(
+        attempt
+            .observed
+            .iter()
+            .all(|piece| matches!(piece, Piece::Usage(_)))
+    );
+    assert!(!format!("{:?} {:?}", attempt.journal, attempt.result).contains(SECRET));
+    let failed = f
+        .exchange(&format!(
+            "HTTP/1.0 401 Unauthorized\r\n\r\n{{\"error\":{{\"message\":\"{SECRET}\"}}}}"
+        ))
+        .await;
+    assert!(!format!("{:?} {:?}", failed.journal, failed.result).contains(SECRET));
+}
+
+#[tokio::test]
+async fn a_connection_loss_before_headers_still_identifies_the_attempt() {
+    let mut f = Fixture::new().await;
+    let lost = f.exchange("").await;
+    assert_eq!(lost.result, Err(later()));
+    assert_eq!(lost.bill.measurement.retry_reason, Some(CONNECTION));
+    assert_eq!(lost.journal.account.as_deref(), Some(ACCOUNT));
+    assert_eq!(lost.journal.actual_model, None);
+    assert_eq!(lost.bill.cost_usd, None);
+    let recovered = f.exchange(&(chat() + DONE)).await;
+    assert!(recovered.result.is_ok());
+    assert_eq!(lost.body, recovered.body);
+}
+
+#[tokio::test]
+async fn refusal_withholds_calls_and_preserves_deepseek_counts() {
+    let mut f = Fixture::new().await;
+    let choice = json!({"index":0,"delta":{"tool_calls":[{"index":0,"id":"r","function":{"name":"read","arguments":"{}"}}]}});
+    let first = json!({"choices":[choice],"usage":{"prompt_cache_miss_tokens":15,"prompt_cache_hit_tokens":2}});
+    let refusal = json!({"choices":[{"index":0,"delta":{"refusal":"declined"},"finish_reason":"tool_calls"}],"usage":{"completion_tokens":1}});
+    let a = f
+        .exchange(&format!("{HEAD}data: {first}\n\ndata: {refusal}\n\n{DONE}"))
+        .await;
+    assert!(matches!(a.result, Err(ModelError::Refused(_))));
+    assert_eq!(
+        (a.journal.plain, a.journal.read, a.journal.output),
+        (Some(15), Some(2), Some(1))
+    );
+    assert!(a.journal.rejected);
+    assert!(
+        !a.observed
+            .iter()
+            .any(|p| matches!(p, Piece::Block(Block::Call { .. })))
+    );
+}
+
+#[tokio::test]
+async fn a_missing_cost_does_not_erase_a_reported_amount() {
+    let mut f = Fixture::new().await;
+    let usage = json!({"choices":[],"usage":{"cost_usd":null,"cost":0.0123}});
+    let error = json!({"error":{"code":"server_error","usage":{"cost":null}}});
+    let attempt = f
+        .exchange(&format!("{HEAD}data: {usage}\n\ndata: {error}\n\n"))
+        .await;
+    assert_eq!(attempt.result, Err(later()));
+    assert_eq!(attempt.bill.cost_usd.as_deref(), Some("0.0123"));
+}
+
+#[tokio::test]
+async fn reasoning_is_replayed_only_for_the_same_route_with_tool_results() {
+    use psyche_types::{ConversationItem, Role};
+    let mut f = Fixture::new().await;
+    let first = json!({"choices":[{"index":0,"delta":{"reasoning_content":"opaque-"}}]});
+    let call = json!({"index":0,"id":"t","function":{"name":"read","arguments":"{}"}});
+    let next = json!({"choices":[{"index":0,"delta":{"reasoning_content":"item","tool_calls":[call]},"finish_reason":"tool_calls"}]});
+    let a = f
+        .exchange(&format!("{HEAD}data: {first}\n\ndata: {next}\n\n{DONE}"))
+        .await;
+    let mut blocks = vec![];
+    for piece in a.result.unwrap() {
+        match piece {
+            Piece::Block(block) => blocks.push(block),
+            Piece::Text(_) => panic!("private reasoning was shown"),
+            _ => {}
+        }
+    }
+    let mut follow = request();
+    follow.model = MODEL.into();
+    follow.effort = "high".into();
+    follow.messages.push(ConversationItem {
+        role: Role::Assistant,
+        blocks,
+    });
+    follow.messages.push(ConversationItem {
+        role: Role::User,
+        blocks: vec![Block::Result {
+            id: "t".into(),
+            text: "contents".into(),
+            error: false,
+        }],
+    });
+    let other = Fixture::new().await;
+    for wire in [
+        wire::wire(&follow, Format::Responses, "same").unwrap(),
+        other.gateway.wire(&follow).unwrap(),
+    ] {
+        assert!(
+            !std::str::from_utf8(&wire.bytes)
+                .unwrap()
+                .contains("opaque-item")
+        );
+    }
+    f.wire = f.gateway.wire(&follow).unwrap();
+    let result = f.exchange(&(chat() + DONE)).await;
+    let request: Value = serde_json::from_slice(&result.body).unwrap();
+    assert_eq!(request["messages"][1]["reasoning_content"], "opaque-item");
+    assert_eq!(request["messages"][1]["tool_calls"][0]["id"], "t");
+    assert_eq!(request["messages"][2]["tool_call_id"], "t");
+}

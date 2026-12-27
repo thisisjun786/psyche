@@ -20,6 +20,7 @@ use super::{
     anthropic::Anthropic,
     failure::{classify, later, malformed},
     responses::Responses,
+    riya::{self, Chat, Riya, RiyaReceipt, request::chat_body},
     sse::Frames,
 };
 
@@ -87,16 +88,23 @@ pub struct Gateway {
     client: Client,
     url: String,
     key: HeaderValue,
+    riya: Option<Riya>,
     pub(crate) format: Format,
     pub(crate) affinity: String,
 }
 
 impl Model for Gateway {
     fn wire(&self, request: &Request) -> Result<Wire, ModelError> {
-        wire::wire_after(request, self.format, &self.affinity, self.previous.as_ref())
+        self.wire_after(request, self.previous.as_ref())
     }
     fn wire_after(&self, request: &Request, prior: Option<&Receipt>) -> Result<Wire, ModelError> {
-        wire::wire_after(request, self.format, &self.affinity, prior)
+        wire::encode(
+            request,
+            self.format,
+            &self.affinity,
+            prior,
+            self.riya.as_ref().map(|route| route.provider.as_str()),
+        )
     }
     fn send<'a>(
         &'a self,
@@ -120,6 +128,7 @@ impl Gateway {
             previous: self.previous.clone(),
             url: self.url.clone(),
             key: self.key.clone(),
+            riya: self.riya.clone(),
             affinity: self.affinity.clone(),
             format: self.format,
             recorder: Recorder {
@@ -135,41 +144,82 @@ impl Gateway {
         clock: Arc<dyn Clock>,
         emit: impl Fn(Measurement) + Send + Sync + 'static,
     ) -> Result<Self, ModelError> {
-        let read = |name| {
-            env::var(name)
-                .ok()
-                .filter(|s| !s.trim().is_empty())
-                .ok_or_else(|| ModelError::Fatal(format!("Missing {name}")))
-        };
-        let base = read("ICARUS_BASE_URL")?;
-        let key = read("ICARUS_API_KEY")?;
-        Self::connect(
+        Self::from_settings(
             format,
             affinity,
-            (&base, &key),
             Recorder {
                 clock,
                 emit: Arc::new(emit),
             },
+            |name| env::var_os(name),
         )
     }
 
-    fn connect(
+    fn from_settings(
+        format: Format,
+        affinity: String,
+        recorder: Recorder,
+        lookup: impl Fn(&str) -> Option<std::ffi::OsString>,
+    ) -> Result<Self, ModelError> {
+        let read = |name: &str| {
+            lookup(name)
+                .and_then(|s| s.into_string().ok())
+                .filter(|s| !s.trim().is_empty() && !s.contains(char::is_control))
+                .ok_or_else(|| ModelError::Fatal(format!("Missing or invalid {name}")))
+        };
+        let base = read("ICARUS_BASE_URL")?;
+        let credential = read("ICARUS_API_KEY")?;
+        let selection = lookup("PSYCHE_GATEWAY").unwrap_or_else(|| "external".into());
+        let (key, riya) = match selection.to_str() {
+            Some("external") if !credential.starts_with(riya::KEY_FILE) => (credential, None),
+            Some("riya") if format == Format::Responses => {
+                let account = read("RIYA_ACCOUNT")?;
+                let key = riya::load_key(&credential)?;
+                if account.contains(&key) || base.contains(&key) {
+                    return Err(ModelError::Fatal("Invalid RIYA route".into()));
+                }
+                (key, Some(Riya::new(&base, account)))
+            }
+            _ => {
+                return Err(ModelError::Fatal(
+                    "Invalid gateway selection or format".into(),
+                ));
+            }
+        };
+        Self::open(format, affinity, (&base, &key), recorder, riya)
+    }
+
+    /// Bind a nonblocking, per-attempt core sink for RIYA's extended accounting.
+    /// The ordinary measurement observer remains active for existing journals.
+    pub fn with_riya_receipts(
+        mut self,
+        emit: impl Fn(RiyaReceipt) + Send + Sync + 'static,
+    ) -> Self {
+        if let Some(riya) = &mut self.riya {
+            riya.emit = Some(Arc::new(emit));
+        }
+        self
+    }
+
+    fn open(
         format: Format,
         affinity: String,
         (root, secret): (&str, &str),
         recorder: Recorder,
+        riya: Option<Riya>,
     ) -> Result<Self, ModelError> {
         let invalid = || ModelError::Fatal("Invalid model configuration".into());
         let base = root.trim_end_matches('/');
         let base = base.strip_suffix("/v1").unwrap_or(base);
         let (path, prefix) = match format {
             Format::Messages => ("messages", ""),
+            Format::Responses if riya.is_some() => ("chat/completions", "Bearer "),
             Format::Responses => ("responses", "Bearer "),
         };
         let url = format!("{base}/v1/{path}");
         let parsed = reqwest::Url::parse(&url).map_err(|_| invalid())?;
         if !matches!(parsed.scheme(), "https" | "http")
+            || (riya.is_some() && parsed.scheme() == "http" && !loopback(&parsed))
             || parsed.query().is_some()
             || parsed.fragment().is_some()
             || !parsed.username().is_empty()
@@ -202,6 +252,7 @@ impl Gateway {
             client,
             url,
             key,
+            riya,
             format,
             affinity,
             recorder,
@@ -222,63 +273,71 @@ impl Gateway {
             return Err(malformed());
         }
         let affinity = self.affinity.as_str();
-        let asked = model.clone();
         let request = self
             .client
             .post(&self.url)
             .header("content-type", "application/json")
-            .header("accept", "text/event-stream")
-            .body(wire.bytes.clone());
-        let (request, decoder) = match self.format {
-            Format::Messages => (
+            .header("accept", "text/event-stream");
+        let (request, decoder) = match (&self.riya, self.format) {
+            (Some(_), _) => {
+                let secret = self
+                    .key
+                    .to_str()
+                    .ok()
+                    .and_then(|key| key.strip_prefix("Bearer "))
+                    .ok_or_else(malformed)?;
+                let body = chat_body(wire)?;
+                if model.contains(char::is_control)
+                    || model.contains(secret)
+                    || body
+                        .windows(secret.len())
+                        .any(|part| part == secret.as_bytes())
+                {
+                    return Err(ModelError::Fatal("Invalid RIYA request".into()));
+                }
+                (
+                    request.header("authorization", &self.key).body(body),
+                    Decoder::Chat(Chat::default(), secret),
+                )
+            }
+            (None, Format::Messages) => (
                 request
                     .header("x-api-key", &self.key)
                     .header("anthropic-version", "2023-06-01")
-                    .header("x-session-affinity", affinity),
-                Decoder::Messages(Box::new(Anthropic::new(model))),
+                    .header("x-session-affinity", affinity)
+                    .body(wire.bytes.clone()),
+                Decoder::Messages(Box::new(Anthropic::new(model.clone()))),
             ),
-            Format::Responses => (
+            (None, Format::Responses) => (
                 request
                     .header("authorization", &self.key)
                     .header("session_id", affinity)
-                    .header("x-client-request-id", affinity),
-                Decoder::Responses(Responses::new(model)),
+                    .header("x-client-request-id", affinity)
+                    .body(wire.bytes.clone()),
+                Decoder::Responses(Responses::new(model.clone())),
             ),
         };
         let deadline = tokio::time::Instant::now() + MAX_ATTEMPT;
-        let mut attempt = self.recorder.start(asked, self.format);
-        let mut response = interruptible(cancel, request.send(), &mut attempt.retry_reason).await?;
-        let mut pending_error = None;
-        let mut pieces = VecDeque::new();
-        if !response.status().is_success() {
-            let mut bytes = Vec::new();
-            while let Some(chunk) =
-                interruptible(cancel, response.chunk(), &mut attempt.retry_reason).await?
-            {
-                if bytes.len() + chunk.len() > 65536 {
-                    break;
-                }
-                bytes.extend_from_slice(&chunk);
-            }
-            let retry = response
-                .headers()
-                .get(RETRY_AFTER)
-                .and_then(|s| s.to_str().ok());
-            let body = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
-            let error = classify(response.status().as_u16(), &body, retry);
-            // The journal also consumes the model through the streaming outlet.
-            // Give it reported counts before returning the same provider error.
-            if let Some(usage) = attempt.provider_error(&body, &error) {
-                pieces.push_back(usage);
-                pending_error = Some(error);
-            } else {
-                return Err(error);
-            }
+        let mut attempt = self.recorder.start(model, self.format);
+        if let Some(route) = &self.riya {
+            attempt.bind_riya(route);
         }
+        let result = attempt.dispatch(cancel, request).await;
+        // The core also journals through the streaming outlet. Deliver the
+        // route and any observed usage before surfacing a transport failure.
+        let mut pieces = VecDeque::new();
+        if attempt.usage != psyche_types::Usage::default() {
+            pieces.push_back(Piece::Usage(attempt.usage.clone()));
+        }
+        let (response, pending_error) = match result {
+            Ok(response) => (Some(response), None),
+            Err(error) if pieces.is_empty() || error == ModelError::Cancelled => return Err(error),
+            Err(error) => (None, Some(error)),
+        };
         Ok(Box::new(Answer {
             deadline,
             attempt: Some(attempt),
-            response: Some(response),
+            response,
             cancel,
             decoder,
             frames: Frames::default(),
@@ -335,29 +394,60 @@ fn transport_error(error: reqwest::Error, reason: &mut Option<&'static str>) -> 
 }
 
 impl SendGuard<'_> {
-    fn provider_error(&mut self, body: &Value, error: &ModelError) -> Option<Piece> {
+    async fn dispatch(
+        &mut self,
+        cancel: &Cancel,
+        request: reqwest::RequestBuilder,
+    ) -> Result<Response, ModelError> {
+        let mut response = interruptible(cancel, request.send(), &mut self.retry_reason).await?;
+        if response.status().is_success() {
+            return Ok(response);
+        }
+        let mut bytes = Vec::new();
+        while let Some(chunk) =
+            interruptible(cancel, response.chunk(), &mut self.retry_reason).await?
+        {
+            if bytes.len() + chunk.len() > 65536 {
+                break;
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        let retry = response
+            .headers()
+            .get(RETRY_AFTER)
+            .and_then(|s| s.to_str().ok());
+        let body = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+        Err(self.provider_error(response.status().as_u16(), &body, retry))
+    }
+
+    fn provider_error(&mut self, status: u16, body: &Value, retry: Option<&str>) -> ModelError {
+        if self.billing.is_some() {
+            if let Err(error) = self.observe_chat(body) {
+                return error;
+            }
+        } else {
+            let response = body.get("response").unwrap_or(body);
+            let mut counts = crate::usage::Observations::new(self.format);
+            counts.observe(&response["usage"]);
+            counts.observe(&response["error"]["usage"]);
+            let update = counts.usage(
+                response["model"].as_str().map(String::from),
+                response["account"].as_str().map(String::from),
+            );
+            crate::usage::merge(&mut self.usage, update);
+        }
+        let error = classify(status, body, retry);
         self.rejected = self.first_piece.is_none()
             && matches!(error, ModelError::TooLong | ModelError::Refused(_));
         if matches!(error, ModelError::Later { .. }) {
             self.retry_reason = Some(GATEWAY);
         }
-        let response = body.get("response").unwrap_or(body);
-        let mut counts = crate::usage::Observations::new(self.format);
-        counts.observe(&response["usage"]);
-        counts.observe(&response["error"]["usage"]);
-        let update = counts.usage(
-            response["model"].as_str().map(String::from),
-            response["account"].as_str().map(String::from),
-        );
-        if update == psyche_types::Usage::default() {
-            return None;
-        }
-        crate::usage::merge(&mut self.usage, update);
-        self.rejected.then(|| Piece::Usage(self.usage.clone()))
+        error
     }
 }
 
-enum Decoder {
+enum Decoder<'a> {
+    Chat(Chat, &'a str),
     Messages(Box<Anthropic>),
     Responses(Responses),
 }
@@ -367,13 +457,70 @@ struct Answer<'a> {
     attempt: Option<SendGuard<'a>>,
     response: Option<Response>,
     cancel: &'a Cancel,
-    decoder: Decoder,
+    decoder: Decoder<'a>,
     frames: Frames,
     pieces: VecDeque<Piece>,
     pending_error: Option<ModelError>,
 }
 
 impl Answer<'_> {
+    fn decode(&mut self, raw: &str) -> Result<(), ModelError> {
+        let attempt = self.attempt.as_mut().ok_or_else(later)?;
+        if raw == "[DONE]" {
+            let Decoder::Chat(chat, secret) = &mut self.decoder else {
+                return Err(later());
+            };
+            self.pieces = chat.finish(secret, attempt)?.into();
+            return Ok(());
+        }
+        if !matches!(self.decoder, Decoder::Chat(..)) {
+            #[derive(serde::Deserialize)]
+            struct Event<'a> {
+                r#type: &'a str,
+            }
+            let event: Event = serde_json::from_str(raw).map_err(|_| malformed())?;
+            if matches!(event.r#type, "error" | "response.failed") {
+                let failure: Value = serde_json::from_str(raw).map_err(|_| malformed())?;
+                self.pending_error = Some(attempt.provider_error(200, &failure, None));
+                if attempt.usage != psyche_types::Usage::default() {
+                    self.pieces.push_back(Piece::Usage(attempt.usage.clone()));
+                }
+                return Ok(());
+            }
+        }
+        match &mut self.decoder {
+            Decoder::Chat(chat, secret) => {
+                let event: Value = serde_json::from_str(raw).map_err(|_| malformed())?;
+                let previous = attempt.usage.clone();
+                let result = if !event["error"].is_null() {
+                    Err(attempt.provider_error(200, &event, None))
+                } else {
+                    attempt
+                        .observe_chat(&event)
+                        .and_then(|()| chat.event(&event, secret))
+                };
+                if attempt.usage != previous {
+                    self.pieces.push_back(Piece::Usage(attempt.usage.clone()));
+                }
+                match result {
+                    Ok(pieces) => self.pieces.extend(pieces),
+                    Err(error) => self.pending_error = Some(error),
+                }
+            }
+            Decoder::Messages(d) => self.pieces = d.event(raw)?.into(),
+            Decoder::Responses(d) => match d.event(raw) {
+                Ok(pieces) => self.pieces = pieces.into(),
+                Err(error) if d.usage != psyche_types::Usage::default() => {
+                    self.pieces
+                        .push_back(Piece::Usage(std::mem::take(&mut d.usage)));
+                    self.pending_error = Some(error);
+                }
+                Err(error) => return Err(error),
+            },
+        }
+        Ok(())
+    }
+
     async fn read(&mut self) -> Result<Piece, ModelError> {
         loop {
             if self.cancel.is_cancelled() {
@@ -393,34 +540,7 @@ impl Answer<'_> {
                 return Err(later());
             }
             if let Some(raw) = self.frames.ready.pop_front() {
-                if raw == "[DONE]" {
-                    return Err(later());
-                }
-                #[derive(serde::Deserialize)]
-                struct Event<'a> {
-                    r#type: &'a str,
-                }
-                let event: Event = serde_json::from_str(&raw).map_err(|_| malformed())?;
-                if matches!(event.r#type, "error" | "response.failed") {
-                    let failure: Value = serde_json::from_str(&raw).map_err(|_| malformed())?;
-                    let error = classify(200, &failure, None);
-                    if let Some(attempt) = &mut self.attempt
-                        && let Some(usage) = attempt.provider_error(&failure, &error)
-                    {
-                        self.pending_error = Some(error);
-                        return Ok(usage);
-                    }
-                    return Err(error);
-                }
-                self.pieces = match &mut self.decoder {
-                    Decoder::Messages(d) => d.event(&raw)?,
-                    Decoder::Responses(d) => d.event(&raw).inspect_err(|_| {
-                        if let Some(attempt) = &mut self.attempt {
-                            attempt.usage = std::mem::take(&mut d.usage);
-                        }
-                    })?,
-                }
-                .into();
+                self.decode(&raw)?;
                 if let Some(attempt) = &mut self.attempt {
                     for piece in &self.pieces {
                         match piece {
@@ -445,7 +565,7 @@ impl Answer<'_> {
 impl Answering for Answer<'_> {
     fn next(&mut self) -> BoxFuture<'_, Option<Result<Piece, ModelError>>> {
         Box::pin(async {
-            self.response.as_ref()?;
+            self.attempt.as_ref()?;
             let result = self.read().await;
             if let Some(attempt) = &mut self.attempt {
                 match result {

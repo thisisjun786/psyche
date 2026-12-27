@@ -32,7 +32,13 @@ impl Clock for Manual {
 }
 
 pub(super) async fn receive(socket: &TcpListener) -> (TcpStream, Vec<u8>) {
+    let (stream, _, body) = receive_request(socket).await;
+    (stream, body)
+}
+
+pub(super) async fn receive_request(socket: &TcpListener) -> (TcpStream, String, Vec<u8>) {
     let mut stream = BufReader::new(socket.accept().await.unwrap().0);
+    let mut headers = String::new();
     let mut len = None;
     loop {
         let mut line = String::new();
@@ -40,13 +46,14 @@ pub(super) async fn receive(socket: &TcpListener) -> (TcpStream, Vec<u8>) {
         if line == "\r\n" {
             break;
         }
+        headers.push_str(&line);
         if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
             len = Some(value.trim().parse::<usize>().unwrap());
         }
     }
     let mut body = vec![0; len.unwrap()];
     stream.read_exact(&mut body).await.unwrap();
-    (stream.into_inner(), body)
+    (stream.into_inner(), headers, body)
 }
 
 #[derive(Clone, Copy)]
@@ -217,8 +224,12 @@ async fn failed_response_preserves_reported_usage_without_releasing_a_call() {
     });
     let cancel = Cancel::default();
     let mut stream = gateway.send(&wire, &cancel).await.unwrap();
+    let Some(Ok(Piece::Usage(journal))) = stream.next().await else {
+        panic!("lost error usage from the journal stream");
+    };
     assert_eq!(stream.next().await, Some(Err(later())));
     let usage = rx.try_recv().unwrap().usage;
+    assert_eq!(journal, usage);
     assert_eq!(
         (
             usage.input,

@@ -5,7 +5,7 @@ mod live;
 pub mod replay;
 pub mod usage;
 pub mod wire;
-pub use live::{Clock, Gateway, Measurement};
+pub use live::{Clock, Gateway, Measurement, RiyaReceipt};
 use psyche_outlets::model::{Answering, ModelError, Piece, Stop};
 use psyche_types::Cancel;
 

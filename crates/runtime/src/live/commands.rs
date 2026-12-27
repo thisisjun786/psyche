@@ -20,6 +20,17 @@ impl Driver {
         if self.run.why == Why::StillRunning && !self.cut().await? {
             return Err(Error::Busy);
         }
+        if self.unsure {
+            let gone = match &mut self.workers {
+                Some(workers) => workers.objection().await.is_none(),
+                None => true,
+            };
+            if gone {
+                self.tell_confirmed().await?;
+            }
+            // From here on a stop is about the new run.
+            self.unsure = false;
+        }
         if self.run.state == State::Ended {
             let next = RunId(
                 self.session
@@ -98,6 +109,7 @@ impl Driver {
                 let _ = r.send(Ok(if uncertain || !survivors.is_empty() {
                     Stopped::StillRunning(survivors)
                 } else {
+                    self.tell_confirmed().await?;
                     Stopped::Stopped
                 }));
             }

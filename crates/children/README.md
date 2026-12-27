@@ -20,6 +20,8 @@ history, grants and entries, and `psyche_outlets` for the completion notice.
    with `Session::record` and return that exact `Item`. The host adapts the
    async store on a blocking worker. Each failed or interrupted write requires
    reopening and reading the journals before further dispatch.
+   `ChildStarted::carry` belongs to the product. This crate never reads it
+   and returns it in the notification.
 3. For each `pending()` child lock its recorded session and pass its key and
    complete items to `revive`. Only a successful empty read permits launch.
    The initialization callback records `Entry::Opened` with the supplied
@@ -31,6 +33,7 @@ history, grants and entries, and `psyche_outlets` for the completion notice.
    holding the result. Supply the updated snapshot to `revive`. Only
    `Action::Delivered` permits enqueueing its `notification` for `ChildEnded`.
    The runtime may lose that notification. Never replay it.
+   Only `PlugFailed` entries may follow the end.
 
 ```rust
 use psyche_children::{Action, Children};

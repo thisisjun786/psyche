@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-use super::{AssemblyError, Failure, Reason, Report, plug_test::Answer};
+use super::{AssemblyError, Failure, Reason, Report};
 use psyche_outlets::{At, BoxFuture, Cancel, outlets::*};
 use std::{
     future::poll_fn,
@@ -90,10 +90,7 @@ impl<O: Outlet> Slot<O> {
         std::thread::Builder::new()
             .spawn(move || {
                 let name = plug.name().to_owned();
-                let valid = !name.is_empty()
-                    && !name.chars().any(|c| c.is_control() || c.is_whitespace())
-                    && name.to_lowercase() == name
-                    && plug.name() == name;
+                let valid = is_plug_name(&name) && plug.name() == name;
                 let _ = tx.send(valid.then_some(name));
             })
             .map_err(|_| failure(Reason::Unavailable))?;

@@ -401,6 +401,7 @@ async fn queued_words_survive_a_crash_and_child_settlement_only_appends() {
             ..key()
         },
         grant: settings().grant,
+        carry: None,
     };
     for event in [
         Entry::Opened(Box::new(settings())),

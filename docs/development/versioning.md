@@ -2,7 +2,7 @@
 
 [Development](README.md) · Why it is this way: [decision 0037](../decisions/0037-release-number-names-the-contract.md)
 
-Psyche has no release yet, and nothing below is automated. `Cargo.toml` still carries the version that came from LINA, and `agent-runtime/` the one of the project it was taken from. The first release replaces both.
+Psyche has no release yet, and no release is made automatically. A test keeps the [contract file of the outlets](../../contracts/outlets.json) equal to the code. `Cargo.toml` still carries the version that came from LINA, and `agent-runtime/` the one of the project it was taken from. The first release replaces both.
 
 ## Version numbers
 
@@ -34,6 +34,15 @@ A release has three parts, and its tag is `v1.4.27`. What happened to the contra
 | The same call now means something else | First |
 
 When you are not sure, raise the first part.
+
+For the outlets, compare with the contract file of the last release:
+
+```sh
+git show v1.4.27:contracts/outlets.json > last.json
+cargo run -p psyche-outlets --example contract -- last.json
+```
+
+It prints each change and the part that rises. It does not see that the same field now means something else, and it knows nothing about the other contracts.
 
 ## Making a release
 

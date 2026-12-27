@@ -20,6 +20,10 @@ pub enum AssemblyError {
         outlet: &'static str,
         name: String,
     },
+    /// A plug stands in an outlet on trial that `Plugs::trials` does not name.
+    OnTrial {
+        outlet: &'static str,
+    },
     NameLookup {
         outlet: &'static str,
         reason: Reason,
@@ -31,6 +35,10 @@ impl std::fmt::Display for AssemblyError {
         match self {
             Self::InvalidName { outlet } => write!(f, "invalid or unstable plug name at {outlet}"),
             Self::DuplicateName { outlet, name } => write!(f, "duplicate plug {name} at {outlet}"),
+            Self::OnTrial { outlet } => write!(
+                f,
+                "{outlet} is on trial and may change. Ask for it by name to use it"
+            ),
             Self::NameLookup { outlet, reason } => {
                 write!(f, "plug name lookup at {outlet} failed ({reason:?})")
             }
@@ -80,6 +88,31 @@ pub struct Dispatcher {
     shortening: Vec<Slot<Shortening>>,
     ended: Vec<Slot<Ended>>,
     child_ended: Vec<Slot<ChildEnded>>,
+    stopped: Vec<Slot<Stopped>>,
+    uncertain: Vec<Slot<Uncertain>>,
+}
+
+fn slots<O: Outlet>(
+    plugs: Vec<Box<dyn Plug<O>>>,
+    trials: &[String],
+    names: &mut HashSet<String>,
+) -> Result<Vec<Slot<O>>, AssemblyError> {
+    if O::TRIAL && !plugs.is_empty() && !trials.iter().any(|name| name == O::NAME) {
+        return Err(AssemblyError::OnTrial { outlet: O::NAME });
+    }
+    plugs
+        .into_iter()
+        .map(|plug| {
+            let slot = Slot::new(plug)?;
+            if !names.insert(slot.name.clone()) {
+                return Err(AssemblyError::DuplicateName {
+                    outlet: O::NAME,
+                    name: slot.name,
+                });
+            }
+            Ok(slot)
+        })
+        .collect()
 }
 
 impl Dispatcher {
@@ -90,35 +123,20 @@ impl Dispatcher {
     }
 
     pub fn with_clock(plugs: Plugs, clock: Arc<dyn Clock>) -> Result<Self, AssemblyError> {
-        fn slots<O: Outlet>(
-            plugs: Vec<Box<dyn Plug<O>>>,
-            names: &mut HashSet<String>,
-        ) -> Result<Vec<Slot<O>>, AssemblyError> {
-            plugs
-                .into_iter()
-                .map(|plug| {
-                    let slot = Slot::new(plug)?;
-                    if !names.insert(slot.name.clone()) {
-                        return Err(AssemblyError::DuplicateName {
-                            outlet: O::NAME,
-                            name: slot.name,
-                        });
-                    }
-                    Ok(slot)
-                })
-                .collect()
-        }
         let mut names = HashSet::new();
+        let trials = &plugs.trials;
         Ok(Self {
             clock,
-            instructing: slots(plugs.instructing, &mut names)?,
-            opening: slots(plugs.opening, &mut names)?,
-            heard: slots(plugs.heard, &mut names)?,
-            act_before: slots(plugs.act_before, &mut names)?,
-            acts_after: slots(plugs.acts_after, &mut names)?,
-            shortening: slots(plugs.shortening, &mut names)?,
-            ended: slots(plugs.ended, &mut names)?,
-            child_ended: slots(plugs.child_ended, &mut names)?,
+            instructing: slots(plugs.instructing, trials, &mut names)?,
+            opening: slots(plugs.opening, trials, &mut names)?,
+            heard: slots(plugs.heard, trials, &mut names)?,
+            act_before: slots(plugs.act_before, trials, &mut names)?,
+            acts_after: slots(plugs.acts_after, trials, &mut names)?,
+            shortening: slots(plugs.shortening, trials, &mut names)?,
+            ended: slots(plugs.ended, trials, &mut names)?,
+            child_ended: slots(plugs.child_ended, trials, &mut names)?,
+            stopped: slots(plugs.stopped, trials, &mut names)?,
+            uncertain: slots(plugs.uncertain, trials, &mut names)?,
         })
     }
 
@@ -186,17 +204,9 @@ impl Dispatcher {
     /// The permission gate still decides. Equal objections keep the first reason.
     pub async fn act_before(&self, input: ActIn, cancel: &Cancel) -> Report<Narrow> {
         let Report { value, failures } = self.ask(&self.act_before, input, cancel).await;
-        let mut decision = Narrow::NoObjection;
-        for (_, objection) in value {
-            match objection {
-                Narrow::Deny(_) => {
-                    decision = objection;
-                    break;
-                }
-                Narrow::Ask(_) if decision == Narrow::NoObjection => decision = objection,
-                _ => {}
-            }
-        }
+        let mut decision = value
+            .into_iter()
+            .fold(Narrow::NoObjection, |all, (_, one)| all.with(one));
         if !failures.is_empty() && !matches!(decision, Narrow::Deny(_)) {
             decision = Narrow::Deny("act.before unavailable".into());
         }
@@ -216,7 +226,24 @@ impl Dispatcher {
     }
 
     pub async fn child_ended(&self, input: ChildIn, cancel: &Cancel) -> Report<()> {
-        let report = self.ask(&self.child_ended, input, cancel).await;
+        self.tell(&self.child_ended, input, cancel).await
+    }
+
+    pub async fn stopped(&self, input: StoppedIn, cancel: &Cancel) -> Report<()> {
+        self.tell(&self.stopped, input, cancel).await
+    }
+
+    pub async fn uncertain(&self, input: UncertainIn, cancel: &Cancel) -> Report<()> {
+        self.tell(&self.uncertain, input, cancel).await
+    }
+
+    async fn tell<O: Outlet<Out = ()>>(
+        &self,
+        slots: &[Slot<O>],
+        input: O::In,
+        cancel: &Cancel,
+    ) -> Report<()> {
+        let report = self.ask(slots, input, cancel).await;
         Report {
             value: (),
             failures: report.failures,
@@ -230,8 +257,66 @@ impl Dispatcher {
         cancel: &Cancel,
     ) -> Report<Vec<(String, O::Out)>>
     where
-        O::Out: plug_test::Answer,
+        O::Out: Answer,
     {
         call::dispatch(slots, Arc::new(input), cancel, &self.clock).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use psyche_outlets::BoxFuture;
+
+    struct Dawn;
+    impl Outlet for Dawn {
+        type In = ();
+        type Out = ();
+        const NAME: &'static str = "day.dawn";
+        const WITHOUT: Without = Without::GoOn;
+        const LIMIT_MS: u64 = 500;
+        const MAX_CHARS: usize = 0;
+        const TRIAL: bool = true;
+    }
+    struct Rooster;
+    impl<O: Outlet<Out = ()>> Plug<O> for Rooster {
+        fn name(&self) -> &str {
+            "rooster"
+        }
+        fn at<'a>(&'a self, _: &'a O::In, _: &'a Cx) -> BoxFuture<'a, Result<(), PlugError>> {
+            Box::pin(async { Ok(()) })
+        }
+    }
+
+    #[test]
+    fn a_plug_in_an_outlet_on_trial_needs_the_name_of_that_outlet() {
+        let dawn = |plugs: Vec<Box<dyn Plug<Dawn>>>, ask: &[&str]| {
+            let mut asked = Plugs::default();
+            for name in ask {
+                asked.allow_trial(name);
+            }
+            slots(plugs, &asked.trials, &mut HashSet::new()).map(|slots| slots.len())
+        };
+        let refused = Err(AssemblyError::OnTrial { outlet: Dawn::NAME });
+        assert_eq!(dawn(vec![Box::new(Rooster)], &[]), refused);
+        assert_eq!(
+            dawn(vec![Box::new(Rooster)], &["day.dusk", "rooster"]),
+            refused
+        );
+        assert_eq!(dawn(vec![Box::new(Rooster)], &[Dawn::NAME]), Ok(1));
+        // Without a plug there is nothing to ask for.
+        assert_eq!(dawn(vec![], &[]), Ok(0));
+    }
+
+    #[test]
+    fn a_stable_outlet_needs_no_name_and_a_kept_name_does_no_harm() {
+        for trials in [vec![], vec![Stopped::NAME.to_owned()]] {
+            let plugs = Plugs {
+                stopped: vec![Box::new(Rooster)],
+                trials,
+                ..Plugs::default()
+            };
+            assert!(Dispatcher::new(plugs).is_ok());
+        }
     }
 }

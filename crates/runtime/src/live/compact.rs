@@ -11,7 +11,7 @@ use psyche_types::{
     Anchors, Answer, Block, ChildHow, ConversationItem, Entry, Format, How, Item, ModelError,
     Receipt, Request, Reset, Role, Shortened, SourceRef, Stop,
 };
-use std::collections::BTreeSet;
+use std::{borrow::Cow, collections::BTreeSet};
 
 // Work backwards so a long opening cannot crowd out the last exchange.
 // Never turn signed blocks, call arguments or images into instructions.
@@ -163,7 +163,20 @@ pub(super) fn plan_summary(
     let costs = Costs::new(items);
     let used = costs.used(items, &request);
     let budget = budget(window, &request);
-    let reduction = match plan(items, (budget, Trigger::Automatic { used }), |i| {
+    // The newest group always survives a cut. That has to be what the person
+    // just said, so the list of running children after it does not count here.
+    let words = items
+        .iter()
+        .rposition(|i| matches!(i.event, Entry::Placed(_)))
+        .unwrap_or_default();
+    let listed = items[words..]
+        .iter()
+        .position(|i| matches!(&i.event, Entry::Note(name, _) if name == super::actions::RUNNING));
+    let planned = match listed {
+        Some(at) => Cow::Owned([&items[..words + at], &items[words + at + 1..]].concat()),
+        None => Cow::Borrowed(items),
+    };
+    let reduction = match plan(&planned, (budget, Trigger::Automatic { used }), |i| {
         costs.item(i)
     }) {
         Ok(Some(r)) => r,

@@ -13,6 +13,7 @@ Cross-module schemas, data formats, and versions owned by the `contracts` produc
 
 - [`openapi/`](openapi/) contains `memory.yaml`, `permissions.yaml` and `world.yaml`.
 - `module-graph.json`: machine-readable DAG of the ten product modules and their allowed dependencies (`python3 scripts/ci/check_module_graph.py`).
+- [`outlets.json`](outlets.json): every outlet a plug can stand in, with its fields, limits and fallback. It is written by [`psyche-outlets`](../crates/outlets/README.md#compare-contracts), so change the code and not the file.
 - `models/efforts.json` defines the shared reasoning-effort vocabulary.
 - [`crates/masking/`](../crates/masking/README.md) holds the `psyche-masking` crate and its test inputs.
 
@@ -20,4 +21,5 @@ Cross-module schemas, data formats, and versions owned by the `contracts` produc
 
 - `cargo check --workspace --tests`
 - `cargo test --locked -p psyche-masking`
+- `cargo test --locked -p psyche-outlets --test contract`
 - `python3 scripts/ci/check_module_graph.py`

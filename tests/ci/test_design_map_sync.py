@@ -1,7 +1,10 @@
 """Feature branches validate the map. Only the main publisher writes its summary."""
 
+import os
+import subprocess
 from pathlib import Path
 
+import pytest
 from ruamel.yaml import YAML
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -36,3 +39,23 @@ def test_only_main_can_publish_and_only_the_summary_can_be_committed():
     assert publish["with"]["base"] == "main"
     assert publish["with"]["branch"] != "main"
     assert "--auto" in merge["run"] and "--match-head-commit" in merge["run"]
+
+
+@pytest.mark.parametrize("publish", [False, True])
+def test_the_renderer_and_verifier_use_the_same_output(tmp_path, publish):
+    # Record the CLI boundary without fetching the external toolkit during unit tests.
+    script = ROOT / "scripts/ci/check_design_map.sh"
+    result = subprocess.run(
+        ["bash", "-c", """
+            git() { return 0; }
+            node() { shift; echo "$@"; }
+            source "$0"
+        """, str(script), *(["--write-doc"] if publish else [])],
+        env={**os.environ, "RUNNER_TEMP": str(tmp_path)},
+        text=True, capture_output=True, check=True,
+    )
+    check, build, verify = result.stdout.splitlines()
+    doc = "docs/DESIGN-MAP.md" if publish else str(tmp_path / "DESIGN-MAP.md")
+    assert check == "check --dir ."
+    assert build.startswith("build ") and f"--write-doc --doc {doc}" in build
+    assert verify == f"check --dir . --check-doc --doc {doc}"

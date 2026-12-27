@@ -15,7 +15,7 @@ Read the nearest `README.md` or `AGENTS.md` before changing a crate.
 
 | Change | Start here |
 | --- | --- |
-| Built-in Psyche Core CLI and assembly (`psyche`) | `crates/core/` |
+| Built-in Psyche Core CLI and assembly (`psyche`) | `apps/psyche-core/` |
 | Product declaration contract (`made_for`, agents, features) | `crates/contract/` |
 | Runtime orchestration (Icarus) | `crates/runtime/`, `crates/loop/`, `crates/outlets/`, `crates/types/` |
 | Session journal, permissions, model calls, compaction, children, tools | `crates/record/`, `crates/permission/`, `crates/model/`, `crates/compact/`, `crates/children/`, `crates/tools/` |
@@ -62,7 +62,7 @@ The [workflow](.github/workflows/ci.yml) gives the full Checks and Toolbox comma
   cannot grant permission. Preserve the core's ability to stop work.
 - If a call ends without a receipt, establish what happened before retrying
   an external action. Cover the uncertain outcome in a test.
-- Keep MIT engine crates independent of `crates/core/` and `core/` ([0038](docs/decisions/0038-licence-boundary.md)).
+- Keep MIT engine crates independent of `apps/psyche-core/` and `core/` ([0038](docs/decisions/0038-licence-boundary.md)).
 
 Use the [module map](docs/development/modules.md) for ownership details and
 the [decision records](docs/decisions/README.md) for durable boundary rules.

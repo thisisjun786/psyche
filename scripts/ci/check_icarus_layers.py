@@ -41,7 +41,7 @@ def packages(root: Path) -> list[dict]:
 
 
 def core_dependencies(root: Path, workspace: list[dict]) -> list[str]:
-    cores = (root / "core", root / "crates/core")
+    cores = (root / "core", root / "apps/psyche-core")
     errors = []
     seen = set()
 

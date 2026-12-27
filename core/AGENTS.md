@@ -1,6 +1,6 @@
 # Core sources
 
-`core/` holds legacy parts of LINA's server kept until remaining pieces finish migrating. The [workspace](../Cargo.toml) excludes this package because it [does not build yet](../docs/development/not-running-yet.md). The live built-in core is [`crates/core/`](../crates/core/README.md).
+`core/` holds legacy parts of LINA's server kept until remaining pieces finish migrating. The [workspace](../Cargo.toml) excludes this package because it [does not build yet](../docs/development/not-running-yet.md). The live built-in core is [`apps/psyche-core/`](../apps/psyche-core/README.md).
 
 ## Structure
 

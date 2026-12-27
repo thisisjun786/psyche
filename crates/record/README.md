@@ -86,6 +86,10 @@ Readers never consult the current time zone to fill them in. Use zero
 for date calculations when unknown. The item codec and model bytes
 are unchanged.
 
+A running process may keep using the previous time zone after the system
+time zone changes. Restart the process to pick up the new zone. Daylight
+saving transitions within the same zone need no restart.
+
 The final `sha256` member checks the original object before the member was
 added. Opening syncs a damaged or unterminated final batch to a new
 `.torn.N` file before truncating and reporting `torn`. Damage before the

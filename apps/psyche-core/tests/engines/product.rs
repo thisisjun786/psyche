@@ -279,3 +279,47 @@ fn switching_off_world_skips_the_simulation_even_when_selected() {
     assert!(!String::from_utf8_lossy(&output.stderr).contains("Cradle"));
     check_moirai(&gateway.requests()[0], false, true);
 }
+
+#[test]
+fn repeated_additions_match_the_saved_preset_when_switches_change() {
+    let dir = tempfile::tempdir().unwrap();
+    let original = ask(dir.path(), "saved", |cmd| {
+        cmd.args(["--append-instructions", "Use metric units."]);
+    });
+    let resumed = ask(dir.path(), "saved", |cmd| {
+        cmd.env("PSYCHE_WORLD", "off")
+            .env("PSYCHE_FEELINGS", "off")
+            .args(["--append-instructions", "Use metric units."]);
+    });
+    assert_eq!(resumed["instructions"], original["instructions"]);
+    let gateway = Gateway::new(vec![answer()]);
+    let output = pieria(dir.path(), &gateway, "saved")
+        .env("PSYCHE_WORLD", "off")
+        .args(["--append-instructions", "Different.", "Hello"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(4));
+    assert!(gateway.requests().is_empty());
+}
+
+#[test]
+fn an_agent_named_world_does_not_double_count_engine_usage() {
+    use psyche_runtime::drive::receipts::FileReceipts;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let folder = root.join("harbor");
+    harbor(&folder, VERSION, None);
+    fs::write(folder.join("agents/world.yaml"), PILOT).unwrap();
+    let files = FileReceipts::at(root.join("sessions"));
+    let path = files.path(&Owner::new("Harbor", "local", "world").unwrap());
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, "torn\n").unwrap();
+    let output = crate::support::binary()
+        .env("PSYCHE_HOME", root)
+        .env("PSYCHE_PRODUCT", &folder)
+        .arg("cache")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("skipped 1 damaged engine receipts"));
+}

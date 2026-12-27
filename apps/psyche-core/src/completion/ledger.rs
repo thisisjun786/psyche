@@ -6,7 +6,10 @@ use psyche_model::Clock;
 use psyche_outlets::commit::{Claimed, Commit, Committed, Proposal, Step, StepKey};
 use psyche_types::{Json, Owner, SourceRef};
 use serde::Serialize;
-use std::path::{Path, PathBuf};
+use std::{
+    os::unix::fs::MetadataExt,
+    path::{Path, PathBuf},
+};
 
 const ENGINE: &str = "completion";
 
@@ -17,10 +20,27 @@ pub(super) struct Ledger<'a> {
     pub directory: PathBuf,
 }
 
+#[derive(Default)]
 pub(super) struct Log {
-    pub seq: u64,
-    pub edition: Edition,
+    seq: Option<u64>,
+    retry: String,
+    pub edition: Option<Edition>,
     pub history: Vec<Report>,
+}
+
+impl Log {
+    fn next(&self) -> (&'static str, u64) {
+        let revision = self.history.len() as u64 + 1;
+        if self
+            .edition
+            .as_ref()
+            .is_some_and(|e| e.revision == revision)
+        {
+            ("completed", revision)
+        } else {
+            ("edition", revision)
+        }
+    }
 }
 
 impl<'a> Ledger<'a> {
@@ -50,9 +70,20 @@ impl<'a> Ledger<'a> {
         })
     }
 
+    pub fn location(&self) -> Result<[u64; 2]> {
+        let metadata = self
+            .directory
+            .symlink_metadata()
+            .map_err(|_| "cannot inspect output directory")?;
+        if !metadata.is_dir() {
+            return Err("invalid output directory");
+        }
+        Ok([metadata.dev(), metadata.ino()])
+    }
+
     pub async fn current(&self, revision: u64) -> Result<Log> {
         let log = self.read().await?;
-        if log.edition.revision != revision {
+        if log.edition.as_ref().map(|e| e.revision) != Some(revision) {
             return Err("work has changed; reopen it");
         }
         Ok(log)
@@ -61,9 +92,7 @@ impl<'a> Ledger<'a> {
     pub async fn read(&self) -> Result<Log> {
         let prefix = format!("{}/", self.id);
         let mut after = 0;
-        let mut seq = 0;
-        let mut edition = None;
-        let mut history = Vec::new();
+        let mut log = Log::default();
         loop {
             let records = self
                 .seat
@@ -78,55 +107,65 @@ impl<'a> Ledger<'a> {
                 let Some(key) = record.key.0.strip_prefix(&prefix) else {
                     continue;
                 };
-                let revision = history.len() as u64 + 1;
+                let (kind, revision) = log.next();
+                if key != format!("{kind}/{revision}{}", log.retry) {
+                    return Err("invalid completion sequence");
+                }
+                log.seq = Some(record.seq);
+                log.retry.clear();
                 let body = &record.proposal.body.0;
                 match record.proposal.kind.as_str() {
-                    "edition" if key == format!("edition/{revision}") => {
+                    "give_up" => log.retry = format!("/after/{}", record.seq),
+                    "edition" if kind == "edition" => {
                         let next: Edition =
                             serde_json::from_str(body).map_err(|_| "invalid edition")?;
                         if next.revision != revision || next.outputs.is_empty() {
                             return Err("invalid edition");
                         }
-                        edition = Some(next);
+                        log.edition = Some(next);
                     }
-                    "completed" if key == format!("completed/{revision}") => {
+                    "completed" if kind == "completed" => {
                         let report: Report =
                             serde_json::from_str(body).map_err(|_| "invalid report")?;
-                        let current = edition.as_ref().ok_or("missing edition")?;
+                        let current = log.edition.as_ref().ok_or("missing edition")?;
                         if !report.complete()
                             || report.revision != revision
                             || current.report(self, |dispatch| report.receipt(dispatch)) != report
                         {
                             return Err("invalid completion record");
                         }
-                        history.push(report);
+                        log.history.push(report);
                     }
                     _ => return Err("invalid completion history"),
                 }
-                seq = record.seq;
             }
         }
-        Ok(Log {
-            seq,
-            edition: edition.ok_or("work not found")?,
-            history,
-        })
+        if let Some(edition) = &log.edition
+            && edition.location != self.location()?
+        {
+            return Err("reopen work in its original output directory");
+        }
+        Ok(log)
     }
 
     pub async fn write<T: Serialize>(
         &self,
         kind: &str,
         revision: u64,
-        previous: Option<u64>,
+        log: &Log,
         prepare: impl FnOnce(u64) -> Result<T>,
     ) -> Result<T> {
         // Each predecessor has just one possible successor key. Other work
         // under this owner can advance independently of this chain.
+        if (kind, revision) != log.next() {
+            return Err("work already recorded");
+        }
         let step = Step {
             engine: ENGINE.into(),
             owner: self.owner.clone(),
-            key: StepKey(format!("{}/{kind}/{revision}", self.id)),
-            basis: previous
+            key: StepKey(format!("{}/{kind}/{revision}{}", self.id, log.retry)),
+            basis: log
+                .seq
                 .map(|seq| SourceRef {
                     id: format!("record:{seq}"),
                     revision: 1,
@@ -143,8 +182,20 @@ impl<'a> Ledger<'a> {
         {
             Claimed::Yours(claim) => claim,
             Claimed::GiveUp(claim) => {
-                let _ = self.seat.release(claim).await;
-                return Err("work exceeded its attempt limit");
+                // Close the failed step. Only a new host request can use
+                // the successor key scoped to this interruption record.
+                let stopped = Proposal {
+                    kind: "give_up".into(),
+                    at: Wall.now(),
+                    body: Json("{}".into()),
+                    made_from: claim.step().basis.clone(),
+                };
+                return match self.seat.commit(claim, vec![stopped]).await {
+                    Ok(Committed::Written(_)) => {
+                        Err("work interrupted repeatedly; retry explicitly")
+                    }
+                    _ => Err("cannot confirm interruption; reopen work to check"),
+                };
             }
             Claimed::Already => return Err("work already recorded"),
             Claimed::Held(_) => return Err("work in progress"),

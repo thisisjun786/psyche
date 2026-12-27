@@ -2,7 +2,7 @@
 //! One checked product per invocation, including offline session operations.
 use crate::{cli::Exit, program::Failure};
 use psyche_behavior::{Behavior, Definition};
-use psyche_contract::{AgentEntry, Contract, Feature};
+use psyche_contract::{AgentEntry, Contract, Feature, Setting};
 use psyche_outlets::outlets::Plugs;
 use psyche_types::{Instructions, Owner, Tool};
 use sha2::{Digest, Sha256};
@@ -14,7 +14,8 @@ pub(crate) struct Product {
     pub world: bool,
     name: String,
     rules: String,
-    method: String,
+    setting: Option<Setting>,
+    feelings: bool,
 }
 
 fn config(message: &str) -> Failure {
@@ -84,31 +85,36 @@ impl Product {
         let world = enabled("PSYCHE_WORLD")? && contract.features.contains(&Feature::World);
         let feelings =
             enabled("PSYCHE_FEELINGS")? && contract.features.contains(&Feature::Feelings);
-        let mut method = String::from(
-            "Work within the available tools and permissions. Distinguish creating a file from confirming its delivery.",
-        );
-        if feelings {
-            method.push_str("\nLet your own perspective and feelings show quietly when relevant. Never claim to remember an experience without a source.");
-        }
-        if world && let Some(setting) = contract.world {
-            method.push_str("\n\n");
-            method.push_str(&setting.setting);
-            for place in setting.places {
-                method.push_str("\n- ");
-                method.push_str(&place);
-            }
-        }
         Ok(Self {
             owner,
             agent,
             world,
             name: contract.name,
             rules: contract.texts.every_agent.unwrap_or_default(),
-            method,
+            setting: contract.world,
+            feelings,
         })
     }
 
-    fn definition(&self) -> Definition<'_> {
+    fn method(&self, world: bool, feelings: bool) -> String {
+        let mut method = String::from(
+            "Work within the available tools and permissions. Distinguish creating a file from confirming its delivery.",
+        );
+        if feelings {
+            method.push_str("\nLet your own perspective and feelings show quietly when relevant. Never claim to remember an experience without a source.");
+        }
+        if world && let Some(setting) = &self.setting {
+            method.push_str("\n\n");
+            method.push_str(&setting.setting);
+            for place in &setting.places {
+                method.push_str("\n- ");
+                method.push_str(place);
+            }
+        }
+        method
+    }
+
+    fn definition<'a>(&'a self, method: &'a str) -> Definition<'a> {
         fn default<'a>(text: &'a str, fallback: &'a str) -> &'a str {
             if text.trim().is_empty() {
                 fallback
@@ -125,14 +131,18 @@ impl Product {
                 "Answer clearly in the person's language.",
             ),
             duties: default(&self.agent.specialty, "Help the person with their request."),
-            method: &self.method,
+            method,
             needs: &["read"],
         }
     }
 
     pub fn behavior(&self, tools: &[Tool]) -> Result<Behavior, Failure> {
-        Behavior::new(self.owner.clone(), self.definition(), &names(tools))
-            .map_err(|_| config("invalid Pieria definition or missing tool"))
+        Behavior::new(
+            self.owner.clone(),
+            self.definition(&self.method(self.world, self.feelings)),
+            &names(tools),
+        )
+        .map_err(|_| config("invalid Pieria definition or missing tool"))
     }
 
     /// Repeating additions is allowed only after the exact product prefix
@@ -144,9 +154,16 @@ impl Product {
         else {
             return false;
         };
-        self.definition()
-            .compile(&names(tools))
-            .is_ok_and(|fixed| prefix == fixed)
+        // A saved session keeps its own features, even after a switch
+        // changes. Compare whole possible prefixes, never an arbitrary suffix.
+        let tools = names(tools);
+        [(true, true), (true, false), (false, true), (false, false)]
+            .into_iter()
+            .any(|(world, feelings)| {
+                self.definition(&self.method(world, feelings))
+                    .compile(&tools)
+                    .is_ok_and(|fixed| prefix == fixed)
+            })
             || matches!(
                 base16ct::lower::encode_string(&Sha256::digest(prefix)).as_str(),
                 "19ee202d90764b0c1a500898165f1e38f2784dd36b37736ff6b707cdbe41c906"

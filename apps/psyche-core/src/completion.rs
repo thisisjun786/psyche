@@ -98,6 +98,7 @@ struct Output {
 
 #[derive(Serialize, Deserialize)]
 struct Edition {
+    location: [u64; 2],
     revision: u64,
     reason: Option<String>,
     outputs: Vec<Output>,
@@ -152,7 +153,9 @@ impl Edition {
     }
 
     fn finish(self, ledger: &Ledger<'_>) -> Result<Self> {
-        #[cfg(unix)]
+        if self.location != ledger.location()? {
+            return Err("output directory changed");
+        }
         File::open(&ledger.directory)
             .and_then(|dir| dir.sync_all())
             .map_err(|_| "cannot save output directory")?;
@@ -165,6 +168,9 @@ impl Edition {
     }
 
     fn verify(&self, ledger: &Ledger<'_>) -> Result<()> {
+        if self.location != ledger.location()? {
+            return Err("output directory changed");
+        }
         for output in &self.outputs {
             for (id, revision) in &output.used {
                 if self.output(id)?.revision != *revision {
@@ -277,9 +283,11 @@ impl Records {
             return Err("empty recipe");
         }
         let ledger = Ledger::start(self.seat.as_ref(), self.owner.clone(), id, directory).await?;
+        let log = ledger.read().await?;
         let edition = ledger
-            .write("edition", 1, None, |fence| {
+            .write("edition", 1, &log, |fence| {
                 let mut edition = Edition {
+                    location: ledger.location()?,
                     revision: 1,
                     reason: None,
                     outputs: Vec::new(),
@@ -295,7 +303,7 @@ impl Records {
 
     pub async fn open(&self, id: &str, directory: &Path) -> Result<Work<'_>> {
         let ledger = Ledger::start(self.seat.as_ref(), self.owner.clone(), id, directory).await?;
-        let edition = ledger.read().await?.edition;
+        let edition = ledger.read().await?.edition.ok_or("work not found")?;
         Ok(Work { ledger, edition })
     }
 }
@@ -334,7 +342,7 @@ impl Work<'_> {
             return Ok(report);
         }
         self.ledger
-            .write("completed", report.revision, Some(log.seq), |_| {
+            .write("completed", report.revision, &log, |_| {
                 // Lookup may have taken time or changed the directory.
                 self.edition.verify(&self.ledger)?;
                 Ok(report)
@@ -362,8 +370,9 @@ impl Work<'_> {
         let mut changed = Vec::new();
         let edition = self
             .ledger
-            .write("edition", revision, Some(log.seq), |fence| {
+            .write("edition", revision, &log, |fence| {
                 let mut next = Edition {
+                    location: self.edition.location,
                     revision,
                     reason: Some(reason.into()),
                     outputs: Vec::new(),

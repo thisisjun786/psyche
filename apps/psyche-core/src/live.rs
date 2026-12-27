@@ -353,9 +353,12 @@ impl Backend for App {
         let files = psyche_runtime::drive::receipts::FileReceipts::at(dir);
         let owner = &self.product()?.owner;
         let mut report = files.read(owner)?;
-        let world = files.read(&crate::cradle::owner(owner))?;
-        report.attempts.extend(world.attempts);
-        report.damaged += world.damaged;
+        let world_owner = crate::cradle::owner(owner);
+        if &world_owner != owner {
+            let world = files.read(&world_owner)?;
+            report.attempts.extend(world.attempts);
+            report.damaged += world.damaged;
+        }
         Ok(report)
     }
     fn fork(&self, dir: &Path, from: &str, to: &str) -> Result<(), Failure> {

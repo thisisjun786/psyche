@@ -200,3 +200,82 @@ async fn an_unrelated_file_is_not_needed_to_issue_a_correction_but_still_require
     fs::write(&room, "B12").unwrap();
     assert!(work.check(delivered).await.unwrap().complete());
 }
+
+#[tokio::test]
+async fn reopening_cannot_split_an_edition_between_output_directories() {
+    let dir = tempfile::tempdir().unwrap();
+    let elsewhere = tempfile::tempdir().unwrap();
+    let seat = Arc::new(FileSeat::open(dir.path().join("ledger")).unwrap());
+    let records = Records::new(seat, owner());
+    let mut work = records
+        .create("meeting", dir.path(), steps())
+        .await
+        .unwrap();
+    work.check(delivered).await.unwrap();
+    assert!(records.open("meeting", elsewhere.path()).await.is_err());
+    assert_eq!(fs::read_dir(elsewhere.path()).unwrap().count(), 0);
+}
+
+#[tokio::test]
+async fn expired_claims_do_not_permanently_block_an_explicit_host_check() {
+    use psyche_outlets::commit::{Claimed, Commit, Step as ClaimStep, StepKey};
+    use psyche_types::{At, SourceRef};
+    let dir = tempfile::tempdir().unwrap();
+    let seat = Arc::new(FileSeat::open(dir.path().join("ledger")).unwrap());
+    let records = Records::new(seat.clone(), owner());
+    let mut work = records
+        .create("meeting", dir.path(), steps())
+        .await
+        .unwrap();
+    let step = ClaimStep {
+        engine: "completion".into(),
+        owner: owner(),
+        key: StepKey("meeting/completed/1".into()),
+        basis: vec![SourceRef {
+            id: "record:1".into(),
+            revision: 1,
+        }],
+        seen: None,
+    };
+    for now in [1, 3, 5] {
+        assert!(matches!(
+            seat.claim(step.clone(), At(now), 1, 3).await.unwrap(),
+            Claimed::Yours(_)
+        ));
+    }
+    // The exhausted attempt is closed without recording success. A new
+    // explicit request can proceed, including after restarting the host.
+    assert!(work.check(delivered).await.is_err());
+    assert!(work.history().await.unwrap().is_empty());
+    let records_so_far = seat.read("completion", &owner(), 0, 10).await.unwrap();
+    assert_eq!(records_so_far[1].proposal.kind, "give_up");
+    let mut work = records.open("meeting", dir.path()).await.unwrap();
+    assert!(work.check(delivered).await.unwrap().complete());
+    assert_eq!(work.history().await.unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn replacing_the_directory_with_a_copy_during_lookup_does_not_complete_work() {
+    let dir = tempfile::tempdir().unwrap();
+    let original = dir.path().join("original");
+    let path = dir.path().join("out");
+    fs::create_dir(&path).unwrap();
+    let seat = Arc::new(FileSeat::open(dir.path().join("ledger")).unwrap());
+    let records = Records::new(seat, owner());
+    let mut work = records.create("meeting", &path, steps()).await.unwrap();
+    let result = work
+        .check(|dispatch| {
+            fs::rename(&path, &original).unwrap();
+            fs::create_dir(&path).unwrap();
+            for file in fs::read_dir(&original).unwrap() {
+                let file = file.unwrap();
+                fs::copy(file.path(), path.join(file.file_name())).unwrap();
+            }
+            delivered(dispatch)
+        })
+        .await;
+    assert!(result.is_err());
+    fs::remove_dir_all(&path).unwrap();
+    fs::rename(&original, &path).unwrap();
+    assert!(work.history().await.unwrap().is_empty());
+}

@@ -140,9 +140,7 @@ impl Driver {
                 active = false;
             }
             if run_id != session.run() {
-                session = Session::open(key, run_id, &parts.gate, journal.clone())
-                    .await?
-                    .with_hidden(parts.hidden.clone());
+                session.enter_run(&key, run_id, &parts.gate)?;
             }
         } else {
             if how == How::Resume {

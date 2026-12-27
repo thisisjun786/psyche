@@ -94,7 +94,6 @@ fn june_move_learned_in_september_needs_the_period_link() {
     let mut m = material();
     let c = &mut m.fresh[0].claim;
     c.kind = Kind::Event;
-    c.holder = "Ben".into();
     c.about.clear();
     let r = c.relation.as_mut().unwrap();
     r.subject = "Nia Vale".into();
@@ -119,6 +118,32 @@ fn june_move_learned_in_september_needs_the_period_link() {
     assert_eq!(after[1].claim.learned_at, Moment(9));
     assert!(after.iter().all(|k| k.undecided.is_empty()));
     assert_eq!(rows[0].claim.held.to, None);
+}
+
+#[test]
+fn another_speaker_cannot_end_a_statement_but_a_person_speaks_for_themself() {
+    for why in ["changed", "ended", "corrected"] {
+        let mut m = material();
+        m.fresh[0].claim.holder = "Ben".into();
+        let offer = answer(
+            &m,
+            json!([{"id":0,"decision":why,"correction":"Nia moved from Oslo"}]),
+        );
+        assert_eq!(offer.verdicts[0].standing, Standing::Undecided, "{why}");
+        assert_eq!(offer.verdicts[0].boundary, None);
+
+        // Nia's own words do settle what someone else said about her.
+        let mut m = material();
+        m.near[0].claim.holder = "Ben".into();
+        let offer = answer(
+            &m,
+            json!([{"id":0,"decision":why,"correction":"Nia moved from Oslo"}]),
+        );
+        assert!(
+            matches!(offer.verdicts[0].standing, Standing::Replaces(_)),
+            "{why}"
+        );
+    }
 }
 
 #[test]

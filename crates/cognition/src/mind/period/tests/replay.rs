@@ -174,7 +174,7 @@ fn unresolvable_answers_do_not_grant_replacement_authority() {
     assert_eq!(o.left_out[0].0, Item::Claim(2));
     assert!(o.left_out[0].1.starts_with("unrelated"));
     let mut m = material();
-    m.fresh[0].claim.holder = "Other".into();
+    m.near[0].claim.holder = "Other".into();
     m.fresh[0].claim.text = "The original entry was a mistake. Nia never lived there.".into();
     assert_eq!(verdict(&m, "corrected").standing, Standing::Undecided);
     for (quote, expected) in [
@@ -230,6 +230,9 @@ fn shared_content_alone_can_link_an_event_to_a_fact_across_holders() {
     c.holder = "Else".into();
     c.kind = Kind::Event;
     c.text = "OSLO residency ended.".into();
+    // They meet, but another speaker's report leaves both standing.
+    assert_eq!(verdict(&m, "ended").standing, Standing::Undecided);
+    m.fresh[0].claim.holder = "Nia".into();
     let end = verdict(&m, "ended");
     assert_eq!(end.standing, Standing::Replaces(Why::Ended));
     let rows = [m.near.remove(0), m.fresh.remove(0)];

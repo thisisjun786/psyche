@@ -47,6 +47,17 @@ fn overlaps(a: Span, b: Span) -> bool {
     })
 }
 
+/// Being later does not let one speaker end another's statement. Only the same
+/// speaker can, or a person speaking about themself.
+fn can_end(old: &Claim, fresh: &Claim) -> bool {
+    old.holder == fresh.holder
+        || (!fresh.holder.is_empty()
+            && fresh
+                .relation
+                .as_ref()
+                .is_some_and(|r| r.subject == fresh.holder))
+}
+
 fn comparable(a: &Claim, b: &Claim) -> bool {
     a.fiction == b.fiction
         && match a.kind {
@@ -105,7 +116,9 @@ impl Pair<'_> {
             Decision::Unrelated => return self.skip(offer, "unrelated"),
             Decision::Repeat => Standing::Repeats,
             Decision::Undecided => Standing::Undecided,
-            Decision::Changed | Decision::Ended | Decision::Corrected if reported => {
+            Decision::Changed | Decision::Ended | Decision::Corrected
+                if reported || !can_end(old, fresh) =>
+            {
                 Standing::Undecided
             }
             Decision::Corrected => {

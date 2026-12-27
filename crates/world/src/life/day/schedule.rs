@@ -13,13 +13,6 @@ struct Changes {
     times: Vec<Ms>,
 }
 
-fn insert(tries: &mut Vec<Attempt>, attempt: Attempt) {
-    let i = tries.partition_point(|a| a.until <= attempt.at);
-    if attempt.at < attempt.until && tries.get(i).is_none_or(|a| attempt.until <= a.at) {
-        tries.insert(i, attempt);
-    }
-}
-
 /// What someone does or is after. The notes on written days are for reading only.
 fn plain(value: &Value) -> Option<String> {
     text(value)
@@ -101,7 +94,7 @@ impl Day<'_> {
                 && a.at >= self.at
             {
                 a.until = a.until.min(self.until());
-                insert(&mut tries, a);
+                clock::insert(&mut tries, a);
             }
         }
         tries
@@ -248,7 +241,7 @@ impl Day<'_> {
             .collect();
         let mut tries = self.promised(&done.plans);
         for a in self.dated(&plans) {
-            insert(&mut tries, a);
+            clock::insert(&mut tries, a);
         }
         for change in self.reworded(answer, &done) {
             let change = std::slice::from_ref(&change);
@@ -262,7 +255,7 @@ impl Day<'_> {
             .collect();
         ordinary.sort_by_key(|a| a.at);
         for a in ordinary {
-            insert(&mut tries, a);
+            clock::fit(&mut tries, a);
         }
         let tries = self.paced(tries);
         let read: Vec<_> = items(input, "posts")

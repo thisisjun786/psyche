@@ -787,8 +787,11 @@ fn agreement_replaces_collisions_for_both() {
     let (mut sim, id) = agreement();
     let t = at(0, 12, 30);
     for (agent, other) in [("fern", "kite"), ("kite", "fern")] {
+        let (own, rest) = sim.life.days[agent].tries.split_first().unwrap();
+        // What they were at before it lasts until then.
+        assert_eq!((own.at, own.until, &own.plan), (at(0, 12, 0), t, &None));
         assert_eq!(
-            sim.life.days[agent].tries,
+            rest,
             [Attempt {
                 at: t,
                 until: t + HOUR,
@@ -799,6 +802,8 @@ fn agreement_replaces_collisions_for_both() {
             }]
         );
     }
+    let noon = at(0, 12, 0);
+    assert_eq!(sim.step(t), Some(Due::Tick { at: noon }));
     assert_eq!(sim.step(t), Some(Due::Tick { at: t }));
     assert!(sim.life.days.values().all(|d| d.tries.is_empty()));
 }
@@ -907,6 +912,38 @@ fn a_day_thought_over_holds_the_steps_its_plans_have_now() {
     assert_eq!(life.days["reed"].tries[2].plan.as_ref(), Some(&own));
     let mut places = life.days["reed"].tries.iter().map(|a| a.place.as_str());
     assert!(places.all(|place| place == "cafe"));
+}
+
+#[test]
+fn a_new_date_leaves_room_for_what_was_planned_around_it() {
+    let own = |from: Ms, to: Ms| Attempt {
+        at: from,
+        until: to,
+        place: "cafe".into(),
+        what: "Draw.".into(),
+        with: vec![],
+        plan: None,
+    };
+    let step = |plan: &str| Attempt {
+        plan: Some(plan.into()),
+        place: "pier".into(),
+        ..own(100 * 60_000, 160 * 60_000)
+    };
+    let spans = |tries: Vec<Attempt>| {
+        let mut tries = tries;
+        super::date(&mut tries, step("new"));
+        let span = |a: &Attempt| (a.plan.is_some(), a.at / 60_000, a.until / 60_000);
+        tries.iter().map(span).collect::<Vec<_>>()
+    };
+    let m = 60_000;
+    assert_eq!(
+        spans(vec![own(80 * m, 110 * m), own(150 * m, 200 * m)]),
+        [(false, 80, 100), (true, 100, 150), (false, 150, 200)]
+    );
+    assert_eq!(
+        spans(vec![own(100 * m, 130 * m), step("old")]),
+        [(true, 100, 110), (false, 110, 130)]
+    );
 }
 
 #[test]
@@ -1147,12 +1184,14 @@ fn moving_then_dropping_changes_the_other_schedule() {
         );
         if t == at(0, 10, 0) {
             let tries = &sim.life.days["kite"].tries;
-            assert_eq!(tries.len(), 1);
-            assert_eq!(tries[0].at, moved);
-            assert_eq!(tries[0].with, ["fern"]);
+            let hours: Vec<_> = tries.iter().map(|a| (a.at, a.plan.is_some())).collect();
+            assert_eq!(hours, [(at(0, 12, 0), false), (moved, true)]);
+            assert_eq!(tries[1].with, ["fern"]);
         }
     }
-    assert!(sim.life.days["kite"].tries.is_empty());
+    let left = &sim.life.days["kite"].tries;
+    assert_eq!(left.len(), 1);
+    assert_eq!((left[0].at, &left[0].plan), (at(0, 12, 0), &None));
 }
 
 #[test]

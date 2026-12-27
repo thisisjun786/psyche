@@ -60,6 +60,44 @@ ledger directory and the core's latest `Checkpoint` outside every restore set.
 supplies the authenticated scope and HTTP client. A PostgreSQL fallback tells
 the core to schedule a rebuild. After an unconfirmed commit, read back first.
 
+## Hosting Git on the same computer
+
+The optional `recovery::forge::Forge` uses the installed Git executable and
+local filesystem transport. No network service or account is needed. The core
+owns the PostgreSQL owner connection, private directories and authorization
+for each operation. Keep the Forge root, ledger and archives inaccessible to
+agents. Run synchronous Git work on a blocking worker.
+
+1. Call `Forge::prepare` on the enrolled database and on each fresh recovery
+   target. Construct the Forge with its private root and a clone of the same
+   ledger. Add `with_forge(&forge)` to the recovery plan. After a successful
+   restore, use the new database and the `git` directory under the restored
+   large-file root. Keep the original installation offline.
+2. Use `create` then `checkout` for a private worktree per task. Pass a starting
+   branch to create a branch. The adapter accepts regular files, simple names,
+   public identifiers and generated commit messages. Use `write_from` for
+   originals, quotations and derivatives with their seat and source. It logs
+   fingerprints against every withdrawal ancestor. Reserve `write` for
+   independent files. Exact copies are blocked across repositories. The guard
+   also drops files containing a verbatim copy of at least eight bytes. Short
+   quotations and paraphrases require explicit links. Reopen stale worktrees.
+3. Commit and push to publish. Each push builds a fresh bare repository and
+   switches the catalog pointer only after Git writes are durable. Retain old
+   generations through all in-flight snapshots. Reclaim unreferenced directories
+   only during offline maintenance. Backups include all published branches,
+   excluding private drafts. The manifest seals each bundle with the database
+   and large files. Recovery rebuilds affected history in a fresh object store.
+4. Call `open_issue` with the design card ID, `review` with two published commit
+   IDs to inspect the patch, then `close_issue`. Review receipts preserve the
+   original IDs and track visible replacements after history is cleaned.
+5. A clone is an explicit export. Sync is off by default. Only give `sync` a
+   dedicated, core-approved destination. It replaces and prunes branches.
+   Start a local mirror with an empty bare repository and give the Forge
+   exclusive use. GitHub publication uses HTTPS, a host-supplied `GIT_ASKPASS`
+   program and a stable delivery ID. Reconcile remote refs after an uncertain
+   push. The core must confirm restored permissions before publication.
+   Independent clones and external hosts control retention of past exports.
+
 ## Verification
 
 - `cargo test --locked -p psyche-storage`

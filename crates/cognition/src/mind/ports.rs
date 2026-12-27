@@ -79,10 +79,14 @@ pub struct Batch {
     pub upto: Mark,
 }
 
+pub type PeerRows = Vec<(u64, super::engine::peer::PeerEntry)>;
+
 /// Membership of the changed stretches, including unchanged lines. The
 /// journal can advance independently of both seat cursors.
 #[derive(Default)]
 pub struct JournalDelta {
+    /// Kept outside the search index, under the same withdrawal and replay lock.
+    pub peers: PeerRows,
     pub expected: Mark,
     pub revisions: std::collections::HashMap<String, u64>,
     pub origins: std::collections::HashMap<Ref, Ref>,
@@ -305,6 +309,15 @@ pub trait View: Send + Sync {
         unavailable()
     }
     fn mark<'a>(&'a self, owner: &'a Owner) -> BoxFuture<'a, Result<Mark, Unsure>>;
+    /// Raw projection for the trusted engine only. None uses the seat directly.
+    /// Always revalidate against the seat and source scope before delivery.
+    fn peer_entries<'a>(
+        &'a self,
+        _owner: &'a Owner,
+        _target: &'a str,
+    ) -> BoxFuture<'a, Result<Option<PeerRows>, Unsure>> {
+        Box::pin(async { Ok(None) })
+    }
     /// Identities only, for reconciling a persisted view with Past on restart.
     fn indexed_lines<'a>(
         &'a self,

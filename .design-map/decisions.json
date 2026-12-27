@@ -2,6 +2,16 @@
   "version": 1,
   "entries": [
     {
+      "id": "moirai-peer-grounding",
+      "kind": "decided",
+      "date": "2026-12-28",
+      "title": "Private interpretations require independent experiences",
+      "now": "The host identifies separate experiences and their reasons. Each observer keeps its own interpretation. A direct correction supersedes earlier evidence.",
+      "item_ids": [
+        "moirai/honcho-peer-reasoning"
+      ]
+    },
+    {
       "id": "external-worker-ownership",
       "kind": "decided",
       "date": "2026-12-28",

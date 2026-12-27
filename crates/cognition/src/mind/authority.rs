@@ -69,8 +69,10 @@ impl WriteAuthority for Role {
         };
         match self {
             Self::Past => {
-                matches!(action, "form" | "check" | "think" | "turn" | "compare")
-                    && !rest.starts_with("edit:")
+                matches!(
+                    action,
+                    "form" | "check" | "think" | "turn" | "compare" | "deduce" | "induce"
+                ) && !rest.starts_with("edit:")
             }
             Self::Present => false,
             Self::Future => {
@@ -86,6 +88,9 @@ impl WriteAuthority for Role {
 
     fn permits_batch(&self, step: &Step, rows: &[Proposal]) -> bool {
         match self {
+            Self::Past if super::engine::peer::is_step(step) => {
+                super::engine::peer::permits(step, rows)
+            }
             Self::Past => rows.iter().all(|p| {
                 matches!(Kind::of(step, p), Some(Kind::Fact | Kind::Memory))
                     && p.made_from.iter().all(|r| step.basis.contains(r))

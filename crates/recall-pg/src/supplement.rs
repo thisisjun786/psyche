@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-use super::{EmbeddingSpace, Item, Mark, PgView, Said, Unsure, unsure, write};
+use super::{EmbeddingSpace, Item, Mark, Owner, PgView, Said, Unsure, key, peers, unsure, write};
 use serde_json::json;
 use std::collections::HashSet;
 
@@ -51,13 +51,14 @@ impl PgView {
     }
     pub(super) async fn fill(
         &self,
-        owner: String,
+        identity: &Owner,
         expected: Mark,
         lines: &[Said],
         vectors: &[(Item, Vec<f32>)],
     ) -> Result<bool, Unsure> {
         let mut client = self.pool.get().await.map_err(unsure)?;
         let tx = client.transaction().await.map_err(unsure)?;
+        let owner = key(identity);
         let row = tx.query_one(write::LOCK, &[&owner]).await.map_err(unsure)?;
         if write::mark(&row)? != expected {
             tx.rollback().await.map_err(unsure)?;
@@ -75,7 +76,9 @@ impl PgView {
                 &[&owner, &bodies],
             ).await.map_err(unsure)?;
         }
-        write::retire_older(&tx, &owner, lines.iter()).await?;
+        if write::retire_older(&tx, &owner, lines.iter()).await? && row.get(2) {
+            peers::purge(&tx, &owner, identity.agent()).await?;
+        }
         let mut seen = HashSet::new();
         let mut keys = Vec::new();
         let mut values = Vec::new();

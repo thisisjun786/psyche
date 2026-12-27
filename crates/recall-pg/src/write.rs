@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: MIT
-use super::{Batch, JournalDelta, Mark, PgView, Ref, Row, Said, Unsure, number, unsure};
+use super::{
+    Batch, JournalDelta, Mark, Owner, PgView, Ref, Row, Said, Unsure, key, number, peers, unsure,
+};
 use deadpool_postgres::Transaction;
 use psyche_outlets::past::Of;
 use serde_json::{Value, json};
 
 pub(super) const LOCK: &str = "INSERT INTO psyche_recall.marks(owner) VALUES($1)
-    ON CONFLICT(owner) DO UPDATE SET owner=excluded.owner RETURNING record,withdrawal";
+    ON CONFLICT(owner) DO UPDATE SET owner=excluded.owner RETURNING record,withdrawal,has_peers";
 
 pub(super) fn line(l: &Said) -> Value {
     let mut body = json!({"source":l.source,"session":l.session,"place":l.place,
@@ -104,10 +106,11 @@ impl PgView {
 
     pub(super) async fn store(
         &self,
-        owner: String,
+        identity: &Owner,
         b: &Batch,
         journal: Option<&JournalDelta>,
     ) -> Result<bool, Unsure> {
+        let owner = key(identity);
         let mut client = self.pool.get().await.map_err(unsure)?;
         let tx = client.transaction().await.map_err(unsure)?;
         let row = tx.query_one(LOCK, &[&owner]).await.map_err(unsure)?;
@@ -190,9 +193,19 @@ impl PgView {
             None
         };
         reconcile(&tx, &owner, touched, withdrawn, has_edges).await?;
+        let incoming = journal.map_or(&[][..], |delta| delta.peers.as_slice());
+        peers::reconcile(
+            &tx,
+            &owner,
+            identity,
+            falls && row.get(2),
+            incoming,
+            b.upto.record,
+        )
+        .await?;
         tx.execute(
-            "UPDATE psyche_recall.marks SET record=$2,withdrawal=$3 WHERE owner=$1",
-            &[&owner, &number(b.upto.record)?, &number(b.upto.withdrawal)?],
+            "UPDATE psyche_recall.marks SET record=$2,withdrawal=$3,has_peers=has_peers OR $4 WHERE owner=$1",
+            &[&owner, &number(b.upto.record)?, &number(b.upto.withdrawal)?, &!incoming.is_empty()],
         )
         .await
         .map_err(unsure)?;
@@ -202,10 +215,11 @@ impl PgView {
 
     pub(super) async fn retire_sources(
         &self,
-        owner: String,
+        identity: &Owner,
         expected: Mark,
         sources: &[Ref],
     ) -> Result<bool, Unsure> {
+        let owner = key(identity);
         let mut client = self.pool.get().await.map_err(unsure)?;
         let tx = client.transaction().await.map_err(unsure)?;
         let row = tx.query_one(LOCK, &[&owner]).await.map_err(unsure)?;
@@ -229,6 +243,9 @@ impl PgView {
             }
         }
         retire(&tx, &owner, originals, records).await?;
+        if row.get(2) {
+            peers::purge(&tx, &owner, identity.agent()).await?;
+        }
         tx.commit().await.map_err(unsure)?;
         Ok(true)
     }
@@ -302,10 +319,10 @@ pub(super) async fn retire_older<'a>(
     tx: &Transaction<'_>,
     owner: &str,
     lines: impl Iterator<Item = &'a Said>,
-) -> Result<(), Unsure> {
+) -> Result<bool, Unsure> {
     let ids: Vec<_> = lines.map(|line| &line.source.id).collect();
     if ids.is_empty() {
-        return Ok(());
+        return Ok(false);
     }
     let rows = tx.query(
         "SELECT ref FROM (
@@ -317,7 +334,7 @@ pub(super) async fn retire_older<'a>(
     if !rows.is_empty() {
         retire(tx, owner, rows.iter().map(|r| r.get(0)).collect(), vec![]).await?;
     }
-    Ok(())
+    Ok(!rows.is_empty())
 }
 
 async fn retire(

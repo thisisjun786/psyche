@@ -5,6 +5,7 @@
 use deadpool_postgres::Pool;
 use psyche_cognition::mind::{
     claim::{Moment, Ref, Span, Verdict},
+    engine::peer::PeerEntry,
     ports::{
         Batch, Difference, EmbeddingSpace, Hit, Impact, IndexedLine, Inspection, Item,
         JournalDelta, Kept, Mark, Said, Scope, View, Walk,
@@ -16,6 +17,7 @@ use tokio_postgres::{Row, types::ToSql};
 
 mod history;
 mod inspection;
+mod peers;
 mod search;
 mod supplement;
 mod write;
@@ -245,6 +247,19 @@ impl PgView {
                 .await
                 .map_err(unsure)?;
         }
+        if !tx
+            .query_one(
+                "SELECT to_regclass('psyche_recall.peer_entries') IS NOT NULL",
+                &[],
+            )
+            .await
+            .map_err(unsure)?
+            .get::<_, bool>(0)
+        {
+            tx.batch_execute(include_str!("../migrations/012_peer_entries.sql"))
+                .await
+                .map_err(unsure)?;
+        }
         tx.commit().await.map_err(unsure)?;
         Ok(Self {
             pool,
@@ -366,17 +381,17 @@ impl View for PgView {
         })
     }
     fn clear<'a>(&'a self, owner: &'a Owner) -> Reply<'a, ()> {
-        Box::pin(async move {
-            self.rows(
-                "DELETE FROM psyche_recall.marks WHERE owner=$1",
-                &[&key(owner)],
-            )
-            .await?;
-            Ok(())
-        })
+        Box::pin(self.clear_owner(owner))
+    }
+    fn peer_entries<'a>(
+        &'a self,
+        owner: &'a Owner,
+        target: &'a str,
+    ) -> Reply<'a, Option<Vec<(u64, PeerEntry)>>> {
+        Box::pin(self.peers(owner, target))
     }
     fn apply<'a>(&'a self, owner: &'a Owner, batch: &'a Batch) -> Reply<'a, ()> {
-        Box::pin(async move { self.store(key(owner), batch, None).await.map(|_| ()) })
+        Box::pin(async move { self.store(owner, batch, None).await.map(|_| ()) })
     }
     fn apply_journal<'a>(
         &'a self,
@@ -384,7 +399,7 @@ impl View for PgView {
         batch: &'a Batch,
         delta: &'a JournalDelta,
     ) -> Reply<'a, bool> {
-        Box::pin(self.store(key(owner), batch, Some(delta)))
+        Box::pin(self.store(owner, batch, Some(delta)))
     }
     fn indexed_lines<'a>(&'a self, owner: &'a Owner) -> Reply<'a, Vec<IndexedLine>> {
         Box::pin(async move {
@@ -437,7 +452,7 @@ impl View for PgView {
         expected: Mark,
         sources: &'a [Ref],
     ) -> Reply<'a, bool> {
-        Box::pin(self.retire_sources(key(owner), expected, sources))
+        Box::pin(self.retire_sources(owner, expected, sources))
     }
     fn supplement<'a>(
         &'a self,
@@ -446,7 +461,7 @@ impl View for PgView {
         lines: &'a [Said],
         vectors: &'a [(Item, Vec<f32>)],
     ) -> Reply<'a, bool> {
-        Box::pin(self.fill(key(owner), expected, lines, vectors))
+        Box::pin(self.fill(owner, expected, lines, vectors))
     }
     fn claims_at<'a>(
         &'a self,

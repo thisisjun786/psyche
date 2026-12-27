@@ -96,6 +96,22 @@ ledger directory and the core's latest `Checkpoint` outside every restore set.
    locks only after the restored contents match. Keep the rehearsal database
    separate from the source.
 
+For managed sets, create the ledger with `Ledger::create_tracked` and reopen
+it with `Ledger::open_tracked(ledger_dir, &state_dir.join("checkpoint"))`.
+Use that handle for the Forge, seat withdrawal callback and `Backups::open`.
+Each acknowledged event advances the separate checkpoint under the ledger
+lock. A mismatch blocks access. Keep all three files on reliable storage.
+Never replace a missing checkpoint with one read from a backup.
+
+`Backups::run` handles a single scheduled or forced capture. Give it exclusive
+use of a private backup root. Only sealed timestamped sets count toward
+retention. Unknown files inside a set block pruning. Inspect hidden staging
+and retired directories after an interruption before removing them offline.
+Use `Backups::restore` with the same ordered table roles and an empty target.
+Managed restore and upgrade rehearsal install the copy protections in the
+import transaction after checking the surviving rows.
+`Backups::upgrade` publishes the rehearsed set before invoking the installer.
+
 `links::Neo4j` uses the Query API of a dedicated graph database. The caller
 supplies the authenticated scope and HTTP client. A PostgreSQL fallback tells
 the core to schedule a rebuild. After an unconfirmed commit, read back first.

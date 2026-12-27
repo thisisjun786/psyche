@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 #![forbid(unsafe_code)]
 
+mod maintenance;
+mod update;
+
 use psyche_core::cli::{self, Command, Exit};
 use psyche_core::config;
 use psyche_core::program::{self, Failure};
@@ -15,6 +18,12 @@ fn start() -> Result<Exit, Failure> {
                 .map_err(|_| Failure::new(Exit::Usage, "arguments must be UTF-8"))
         })
         .collect::<Result<Vec<_>, _>>()?;
+    if matches!(
+        args.first().map(String::as_str),
+        Some("backup" | "verify" | "restore" | "update")
+    ) {
+        return maintenance::execute(&args);
+    }
     let command = cli::parse(args).map_err(|message| Failure::new(Exit::Usage, message))?;
     if matches!(
         command,

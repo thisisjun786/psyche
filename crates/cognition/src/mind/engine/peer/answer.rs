@@ -10,23 +10,26 @@ const FADE_MS: i64 = 30 * 86_400_000;
 /// dispatch, and guard the call with all the sources of the selected entries.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AnswerCards {
-    pub input: String,
+    pub input: serde_json::Value,
     pub sources: Vec<SourceRef>,
 }
 
 impl AnswerCards {
     /// Do not repeat a private entry verbatim in the displayed reaction.
     pub fn quotes_entry(&self, text: &str) -> bool {
-        let Ok(input) = serde_json::from_str::<serde_json::Value>(&self.input) else {
-            return true;
+        let words = |s: &str| {
+            s.chars()
+                .filter(|c| c.is_alphanumeric())
+                .flat_map(char::to_lowercase)
+                .collect::<String>()
         };
-        let text = text.to_lowercase();
+        let text = words(text);
         ["observer", "person"].iter().any(|key| {
-            input[key]["entries"].as_array().is_none_or(|entries| {
+            self.input[key]["entries"].as_array().is_none_or(|entries| {
                 entries.iter().any(|entry| {
                     entry["text"]
                         .as_str()
-                        .is_none_or(|s| text.contains(&s.to_lowercase()))
+                        .is_none_or(|s| text.contains(&words(s)))
                 })
             })
         })
@@ -114,10 +117,7 @@ impl Engine {
         }
         sources.sort();
         sources.dedup();
-        Ok((!sources.is_empty()).then(|| AnswerCards {
-            input: input.to_string(),
-            sources,
-        }))
+        Ok((!sources.is_empty()).then_some(AnswerCards { input, sources }))
     }
 
     /// An independent, single-turn request without session history or actions.

@@ -62,6 +62,8 @@ pub struct Dreamer {
     world: BTreeMap<Ref, Witnessed>,
     /// Raise after the driver exhausts a step to authorize another attempt.
     pub retry: u32,
+    /// The host must opt in before the model may infer or deliver affect.
+    pub feelings: bool,
 }
 
 #[derive(Clone)]
@@ -93,6 +95,7 @@ impl Dreamer {
             experiences: BTreeMap::new(),
             world: BTreeMap::new(),
             retry: 0,
+            feelings: false,
         }
     }
 }

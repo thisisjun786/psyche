@@ -14,7 +14,7 @@ PRIVATE = "private-interpretation-851"
 WORDS = ["I love tea for its aroma.", "I enjoy tea because it is warm."]
 
 
-def exercise(binary, home):
+def exercise(binary, home, *, product=False):
     work = home / "work"
     (work / "sub").mkdir(parents=True)
     requests = []
@@ -52,6 +52,8 @@ def exercise(binary, home):
                         if w in data
                     ][:1]
                 }
+            elif label == "moirai_deduce" and "taste" not in data:
+                text = {"observations": []}
             elif label == "moirai_deduce":
                 text = {
                     "observations": [
@@ -97,9 +99,16 @@ def exercise(binary, home):
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Endpoint)
     threading.Thread(target=server.serve_forever, daemon=True).start()
+    if product:
+        folder = home / "product"
+        (folder / "agents").mkdir(parents=True)
+        (folder / "product.yaml").write_text(
+            "format: unstable-1\nname: Harbor\nmade_for: 0.1.0-alpha.2\nfeatures: []\n"
+        )
+        (folder / "agents/core.yaml").write_text("name: Mara\n")
     policy = {
         "answers": ["chat", "work"],
-        "owner": ["psyche", "local", "core"],
+        "owner": ["Harbor" if product else "psyche", "local", "core"],
         "sessions": {"past0": True, "past1": True},
         "experiences": [
             {
@@ -115,7 +124,15 @@ def exercise(binary, home):
         ],
     }
 
-    def run(session, prompt, *replies, allow="delegate", feelings=False, prepare=False):
+    def run(
+        session,
+        prompt,
+        *replies,
+        allow="delegate",
+        feelings=False,
+        prepare=False,
+        mind=True,
+    ):
         actions.extend(replies)
         args = [
             binary,
@@ -137,10 +154,12 @@ def exercise(binary, home):
             PSYCHE_FORMAT="openai-responses",
             ICARUS_BASE_URL=f"http://127.0.0.1:{server.server_port}/v1",
             ICARUS_API_KEY="fixture-only",
-            PSYCHE_MIND="on",
+            PSYCHE_MIND="on" if mind else "off",
             PSYCHE_PEER_POLICY=json.dumps(policy),
             PSYCHE_PEER_FEELINGS="on" if feelings else "off",
         )
+        if product:
+            env["PSYCHE_PRODUCT"] = str(folder)
         result = subprocess.run(
             [*args, prompt],
             env=env,
@@ -154,14 +173,40 @@ def exercise(binary, home):
         assert PRIVATE not in result.stdout + result.stderr
         return [json.loads(line) for line in result.stdout.splitlines()]
 
-    for i, words in enumerate(WORDS):
-        run(f"past{i}", words, "Understood.", prepare=True)
+    # Start with an explicit saved fact, then switch the host to Mind.
+    run(
+        "past0",
+        WORDS[0],
+        ("remember", {"quote": WORDS[0]}),
+        "OK",
+        allow="remember",
+        mind=False,
+    )
+    assert any(i.get("output") == "saved" for i in requests[-1]["input"])
+    run("before", "What do I love?", "OK", mind=False)
+    recalled = json.loads(requests[-1]["input"][0]["content"][0]["text"])
+    old = {k: recalled["facts"][0][k] for k in ("message", "start", "end")}
+    old["record"] = recalled["ids"][0][0]
+    run("past1", WORDS[1], "Understood.", prepare=True, feelings=True)
+    run("prepare", "Understood.", "OK.", prepare=True, feelings=True)
     run("chat", "Tea?", "A cup?", prepare=True)
     assert not private
     events = run("chat", "Tea?", "A cup?", feelings=True)
+    if product:
+        assert not private and events[-1]["answer"] == "A cup?"
+        server.shutdown()
+        server.server_close()
+        return
     assert len(private) == 1 and PRIVATE in json.dumps(private)
     assert not private[0].get("tools")
-    assert events[-1]["answer"] == "A cup? I like the aroma, too."
+    assert events[-1]["answer"] == "A cup?"
+    assert (
+        "".join(e["text"] for e in events if e["type"] == "text")
+        == "A cup? I like the aroma, too."
+    )
+    result = run("chat", "Return only tea inventory JSON.", '{"tea":3}', feelings=True)
+    assert result[-1]["answer"] == '{"tea":3}'
+    assert len(private) == 1
     run("chat", "What is two plus two?", "Four.", feelings=True)
     assert "memory_data" in json.dumps(requests)
     run("unauthorized", "Tea?", "No aside.", feelings=True)
@@ -206,6 +251,19 @@ def exercise(binary, home):
             )
         assert outcomes[0] == outcomes[1]
     assert len(private) == 1
+    new = "I never loved tea. I meant coffee."
+    run(
+        "correct",
+        "Correction: " + new,
+        ("correct", {"quote": new, "old": old}),
+        "OK",
+        allow="correct",
+        prepare=True,
+        feelings=True,
+    )
+    assert any(i.get("output") == "saved" for i in requests[-1]["input"])
+    run("chat", "Tea?", "Just coffee.", feelings=True)
+    assert len(private) == 1
     assert PRIVATE not in json.dumps(requests)
     assert "I like the aroma, too." not in json.dumps(requests)
     server.shutdown()
@@ -215,4 +273,6 @@ def exercise(binary, home):
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as root:
         exercise(Path(sys.argv[1]).resolve(), Path(root))
+    with tempfile.TemporaryDirectory() as root:
+        exercise(Path(sys.argv[1]).resolve(), Path(root), product=True)
     print("Parent answers, child writes, permissions and isolation passed.")

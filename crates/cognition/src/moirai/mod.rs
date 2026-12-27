@@ -19,6 +19,7 @@ mod drawing;
 mod notes;
 mod told;
 pub use notes::Recall;
+pub(crate) use told::replaced;
 pub use told::{FactPlace, Remember};
 
 const ENGINE: &str = "moirai";

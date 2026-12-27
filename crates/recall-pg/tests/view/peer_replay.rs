@@ -110,6 +110,7 @@ async fn private_patterns_recheck_the_live_seat_before_serving_an_old_projection
     let seat = Arc::new(recovery::seat::Seat::open(&dir));
     seat.start(NAME).await.unwrap();
     let mut policy = Dreamer::new(owner.clone(), At(10));
+    policy.feelings = true;
     policy.sessions.insert("break".into(), true);
     for (i, text) in WORDS.iter().enumerate() {
         policy.experiences.insert(

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
 use super::*;
 use crate::mind::engine::{peer::AnswerCards, record};
-use serde_json::Value;
 
 const AT: Moment = Moment(1000);
 const DAY: i64 = 86_400_000;
@@ -39,7 +38,9 @@ fn answer_separates_perspectives_and_guards_each_revision_without_quoting_reason
         .unwrap()
         .unwrap();
     let material = answer(&engine, "Tea?", false).unwrap();
-    let input: Value = serde_json::from_str(&material.input).unwrap();
+    assert!(material.quotes_entry("enjoys tea with snacks!"));
+    assert!(!material.quotes_entry("I might have a cup."));
+    let input = &material.input;
     assert_eq!(input["as_of"], 1000);
     assert_eq!(
         input["sessions"],
@@ -66,7 +67,7 @@ fn answer_separates_perspectives_and_guards_each_revision_without_quoting_reason
         assert_eq!(input[key]["entries"][0]["confidence"], "high");
         expected.push(record(*revision));
         for support in &entry.evidence {
-            assert!(!material.input.contains(&support.reason));
+            assert!(!material.input.to_string().contains(&support.reason));
             expected.extend([
                 record(support.claim),
                 record(support.deduction),
@@ -149,8 +150,8 @@ fn a_whole_topic_matches_across_case_but_an_unrelated_quarrel_stays_private() {
         assert!(answer(&engine, question, true).is_none(), "{question}");
     }
     let material = answer(&engine, "More CAFÉ NOIR?", true).unwrap();
-    assert!(material.input.contains("Enjoys black coffee."));
-    assert!(!material.input.contains("quarrel"));
+    assert!(material.input.to_string().contains("Enjoys black coffee."));
+    assert!(!material.input.to_string().contains("quarrel"));
     assert!(!material.sources.contains(&source("line-2".into())));
     assert_eq!(material.sources.len(), 7);
     assert!(answer(&engine, "quarrel?", true).is_some());
@@ -166,7 +167,7 @@ fn feelings_require_opt_in_and_fade_without_changing_the_saved_interpretation() 
         };
         assert!(read(0, false).is_none());
         let strength = |days| {
-            let input: Value = serde_json::from_str(&read(days, true).unwrap().input).unwrap();
+            let input = read(days, true).unwrap().input;
             let entry = &input["person"]["entries"][0];
             assert_eq!(entry["kind"], kind);
             assert_eq!(entry["confidence"], "high");
@@ -292,4 +293,40 @@ fn withdrawing_a_reaction_keeps_the_world_event_and_removing_a_witness_hides_the
     case.seat.withdraw("line-0");
     assert!(answer(&case.open(), "tea", true).is_none());
     assert_eq!(before, events());
+}
+
+#[test]
+fn disabled_feelings_do_not_write_private_moods_or_consume_the_opt_in_pass() {
+    let mut case = Case::new(2);
+    case.policy.feelings = false;
+    let engine = case.open();
+    case.draw(&engine);
+    for _ in 0..2 {
+        let (step, run) = case.ask(&engine);
+        assert!(!run.shape.schema.0.contains("taste"));
+        let invalid = Json(
+            json!({"observations":[{"kind":"taste","topic":"tea","text":"Floral."}]}).to_string(),
+        );
+        assert!(
+            engine
+                .read(
+                    &step,
+                    &[Asked {
+                        run: &run,
+                        answer: &invalid
+                    }]
+                )
+                .is_err()
+        );
+        case.settle(&engine, "moirai_deduce", json!({"observations":[]}));
+    }
+    assert!(block(engine.next(&owner(), NOW)).unwrap().is_none());
+    case.policy.feelings = true;
+    let enabled = case.open();
+    for _ in 0..2 {
+        case.deduce(&enabled, "taste");
+    }
+    case.induce(&enabled, "Enjoys tea.");
+    assert!(answer(&enabled, "tea", true).is_some());
+    assert!(answer(&engine, "tea", true).is_none());
 }

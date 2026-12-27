@@ -141,6 +141,23 @@ impl PeerPolicy {
     }
 }
 
+// A launcher can narrow a product's declaration but cannot add a feature.
+fn peer_feelings() -> Result<bool, Failure> {
+    use psyche_contract::{Contract, Feature};
+    if !switch("PSYCHE_PEER_FEELINGS")?
+        || std::env::var_os("PSYCHE_FEELINGS").as_deref() == Some(std::ffi::OsStr::new("off"))
+    {
+        return Ok(false);
+    }
+    let Some(path) = std::env::var_os("PSYCHE_PRODUCT") else {
+        // The bundled preset declares feelings.
+        return Ok(true);
+    };
+    let version = env!("CARGO_PKG_VERSION").parse().expect("Cargo version");
+    Ok(Contract::for_startup(Path::new(&path), &version)
+        .is_ok_and(|contract| contract.features.contains(&Feature::Feelings)))
+}
+
 fn switch(name: &str) -> Result<bool, Failure> {
     match std::env::var_os(name)
         .as_deref()
@@ -204,6 +221,12 @@ impl AnswerDisplay {
 
     async fn aside(&self, run: &str, seq: u64, answer: &str) -> Option<String> {
         use psyche_outlets::run::{Host, PrivateEnd};
+        if answer.trim().is_empty()
+            || answer.contains("```")
+            || serde_json::from_str::<serde_json::Value>(answer).is_ok()
+        {
+            return None;
+        }
         let (question, line) = self.question(run, seq)?;
         let owner = &self.key.owner;
         let at = Moment(Wall.now().0.try_into().ok()?);
@@ -262,7 +285,7 @@ impl AnswerDisplay {
                         .flatten()
                     })
                 {
-                    answer.push_str(&text);
+                    // The durable answer and machine-readable result stay byte-identical.
                     if events
                         .send(Input::live(Event::Text {
                             run: run.clone(),
@@ -1127,10 +1150,9 @@ impl Backend for App {
                             Failure::new(Exit::Config, "invalid peer observation policy")
                         })?;
                     let allowed = policy.answers.contains(&key.name);
-                    let feelings = switch("PSYCHE_PEER_FEELINGS")?
-                        && std::env::var_os("PSYCHE_FEELINGS").as_deref()
-                            != Some(std::ffi::OsStr::new("off"));
-                    let policy = rt.block_on(policy.bind(&db, &key, seat.as_ref()))?;
+                    let feelings = peer_feelings()?;
+                    let mut policy = rt.block_on(policy.bind(&db, &key, seat.as_ref()))?;
+                    policy.feelings = feelings;
                     engine = engine.with_dreamer(policy);
                     if allowed {
                         display = Some(AnswerDisplay {

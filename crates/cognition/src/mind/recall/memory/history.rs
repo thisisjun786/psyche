@@ -106,11 +106,23 @@ impl Index {
             if let Some(doc) = self.doc(&Item::Said((*source).clone()))
                 && let Body::Line(line) = &doc.body
             {
-                sessions.entry(&line.session).or_default();
+                let session = sessions.entry(&line.session).or_default();
+                if around == 0 {
+                    session.push(line);
+                }
             }
         }
         if sessions.is_empty() {
             return Vec::new();
+        }
+        if around == 0 {
+            return sessions
+                .into_values()
+                .flat_map(|mut lines| {
+                    lines.sort_unstable_by_key(|line| (line.place, &line.source));
+                    lines.into_iter().cloned()
+                })
+                .collect();
         }
         for doc in self.docs.iter().flatten() {
             if let Body::Line(line) = &doc.body

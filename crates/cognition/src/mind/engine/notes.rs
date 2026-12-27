@@ -6,10 +6,10 @@ mod request;
 #[cfg(test)]
 mod tests;
 
-use super::{Engine, ledger::Ledger, link::Pairs, moment, record};
+use super::{Engine, follow::NoteBudget, ledger::Ledger, link::Pairs, moment, record};
 use crate::mind::{
     claim::{Quote, Ref},
-    ports::{Mark, Use},
+    ports::{EmbeddingSpace, Mark, Use},
     recall::{Path, Query, Status, Withdrawals, recall, until},
 };
 use psyche_outlets::{
@@ -38,6 +38,8 @@ pub struct PathCounts {
     pub judge_failed: usize,
     pub embed_late: usize,
     pub embed_failed: usize,
+    /// Notes served without vectors because the model changed or was unknown.
+    pub embedding_mismatch: usize,
     /// Standing requests left out for lack of space across completed openings.
     pub opening_omitted: usize,
 }
@@ -92,19 +94,39 @@ impl Engine {
         let deadline = start + limit;
         // The question goes first. Stored text it leaves no time for is
         // embedded by the background follower.
-        let embed_by = start + limit / 3;
-        let vector = match input {
-            Request::Opening(..) => vec![],
-            Request::Heard(i) => self.question_vector(&i.words, cx, embed_by).await,
+        let embed_by = match self
+            .embedding_space(owner)
+            .await
+            .map_err(|e| PlugError(e.0))?
+        {
+            EmbeddingSpace::Compatible => Some(start + limit / 3),
+            EmbeddingSpace::RebuildRequired => {
+                let mut counts = self
+                    .sessions
+                    .counts
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner);
+                counts.embedding_mismatch = counts.embedding_mismatch.saturating_add(1);
+                None
+            }
+        };
+        let vector = match (input, embed_by) {
+            (Request::Heard(i), Some(by)) => self.question_vector(&i.words, cx, by).await,
+            _ => vec![],
         };
         let key = (owner.clone(), session.clone());
         let given = self.sessions.snapshot(&key);
         let seat = Seat(self.seat.as_ref());
         for attempt in 0..2 {
             let ended = self.past.ended(owner).await.map_err(|e| PlugError(e.0))?;
-            self.follow_ended(owner, &cx.cancel, &ended, Some(embed_by))
-                .await
-                .map_err(|e| PlugError(e.0))?;
+            self.follow_ended(
+                owner,
+                &cx.cancel,
+                &ended,
+                Some(NoteBudget { deadline, embed_by }),
+            )
+            .await
+            .map_err(|e| PlugError(e.0))?;
             if stopped(cx) || crate::mind::now() >= deadline {
                 return Ok(vec![]);
             }

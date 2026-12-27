@@ -4,12 +4,13 @@ use super::{parallel::compute, record, sequence};
 use crate::mind::{
     claim::{Claim, Moment, Ref, Span, Standing, Verdict, Why},
     ports::{
-        Batch, Difference, Hit, Impact, Inspection, Item, Kept, Mark, Said, Scope, View, Walk,
+        Batch, Difference, EmbeddingSpace, Hit, Impact, Inspection, Item, Kept, Mark, Said, Scope,
+        View, Walk,
     },
 };
 use psyche_outlets::{BoxFuture, Owner, commit::Unsure};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeSet, HashMap, HashSet},
     sync::{Arc, RwLock},
 };
 
@@ -86,6 +87,8 @@ pub struct MemoryView {
 
 #[derive(Default)]
 struct Index {
+    embedding: Option<(String, usize)>,
+    missing: BTreeSet<Item>,
     mark: Mark,
     slots: HashMap<Item, usize>,
     docs: Vec<Option<Document>>,
@@ -233,6 +236,42 @@ impl MemoryView {
 }
 
 impl View for MemoryView {
+    fn bind_embedding<'a>(
+        &'a self,
+        owner: &'a Owner,
+        name: &'a str,
+        dims: usize,
+    ) -> Reply<'a, EmbeddingSpace> {
+        Box::pin(async move {
+            let mut owners = self.owners.write().map_err(poisoned)?;
+            let i = owners.entry(owner.clone()).or_default();
+            match &i.embedding {
+                Some((n, d)) if n == name && *d == dims => Ok(EmbeddingSpace::Compatible),
+                None if !name.is_empty() && dims > 0 && i.slots.len() == i.missing.len() => {
+                    i.embedding = Some((name.to_owned(), dims));
+                    Ok(EmbeddingSpace::Compatible)
+                }
+                _ => Ok(EmbeddingSpace::RebuildRequired),
+            }
+        })
+    }
+    fn missing<'a>(
+        &'a self,
+        owner: &'a Owner,
+        after: Option<&'a Item>,
+        limit: usize,
+    ) -> Reply<'a, Vec<Item>> {
+        use std::ops::Bound::{Excluded, Unbounded};
+        Box::pin(async move {
+            self.read(owner, |i| {
+                i.missing
+                    .range((after.map_or(Unbounded, Excluded), Unbounded))
+                    .take(limit)
+                    .cloned()
+                    .collect()
+            })
+        })
+    }
     fn walk<'a>(
         &'a self,
         o: &'a Owner,
@@ -330,6 +369,7 @@ impl View for MemoryView {
                     if norm > 0. && norm.is_finite() {
                         doc.vector.clone_from(vector);
                         doc.norm = norm;
+                        index.missing.remove(item);
                     }
                 }
             }

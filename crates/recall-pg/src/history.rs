@@ -98,9 +98,19 @@ impl PgView {
     ) -> Result<Vec<Said>, Unsure> {
         let refs: Vec<_> = of.iter().map(|r| json!(r)).collect();
         let count = i64::try_from(around).unwrap_or(i64::MAX);
-        self.rows(include_str!("lines.sql"), &[&key(owner), &refs, &count])
+        let rows = if around == 0 {
+            self.rows(
+                "SELECT body FROM psyche_recall.docs WHERE owner=$1 AND ref=ANY($2::jsonb[])
+                AND seq IS NULL AND NOT fallen ORDER BY body->>'session' COLLATE \"C\",
+                (body->>'place')::numeric,ref->>'id' COLLATE \"C\",ref->'revision'",
+                &[&key(owner), &refs],
+            )
             .await?
-            .iter()
+        } else {
+            self.rows(include_str!("lines.sql"), &[&key(owner), &refs, &count])
+                .await?
+        };
+        rows.iter()
             .map(|row| {
                 let mut b: Value = row.get(0);
                 let field = |k: &str| unsure(format!("invalid stored line field {k}"));

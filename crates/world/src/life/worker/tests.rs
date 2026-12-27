@@ -12,7 +12,7 @@ use crate::{
 };
 use contracts::{
     At, BoxFuture, Json, Owner,
-    commit::Record,
+    commit::{Record, Step},
     outlets::SourceRef,
     run::{Asked, Todo, Worker, WorkerError},
     seat_test::block,
@@ -299,6 +299,98 @@ fn outside_words_are_never_recorded_word_for_word() {
     assert!(
         proposal.body.0.contains("Watches the water.") && proposal.body.0.contains("Learn to row.")
     );
+}
+
+/// The next step of a character's first morning, whatever the others do before it.
+fn first_morning(setting: &Setting, seat: &mut Pages) -> (Living, Step, contracts::run::Runs) {
+    let mut now = At(setting.begin);
+    loop {
+        let living = Living::new(setting.clone(), Arc::new(seat.clone())).unwrap();
+        match block(living.next(&setting.owner, now)).unwrap() {
+            Some(Todo::Ask(step, runs)) if step.key.0 == "life/reed/0/wake" => {
+                return (living, step, runs);
+            }
+            Some(_) => go_on(seat, setting, &mut now, 1),
+            None => now = block(living.wake_at(&setting.owner, now)).unwrap().unwrap(),
+        }
+    }
+}
+
+fn posted(setting: &Setting, text: &str) -> Pages {
+    let post = Body::In(In {
+        source: "post".into(),
+        revision: 1,
+        author: "visitor".into(),
+        to: vec![],
+        text: text.into(),
+        at: setting.begin,
+    });
+    Pages {
+        rows: vec![record(1, "in/post@1", setting.begin, &post)],
+        done: vec![1],
+        ..Pages::default()
+    }
+}
+
+#[test]
+fn what_the_world_said_first_is_no_copy() {
+    let mut setting = setting();
+    let line = "Meet Kite at the pier and read the gauge at six.";
+    setting.promises = vec![Promise {
+        agents: vec!["reed".into(), "kite".into()],
+        aim: line.into(),
+        next: Next {
+            at: at(0, 18, 0),
+            place: "pier".into(),
+            what: line.into(),
+        },
+        since: setting.begin,
+    }];
+    let (living, step, runs) = first_morning(&setting, &mut posted(&setting, line));
+    let answer = json!({"tries":[],"plans":[],"comments":[]});
+    let asked = [Asked {
+        run: &runs.first,
+        answer: &Json(answer.to_string()),
+    }];
+    let [proposal] = <[_; 1]>::try_from(living.read(&step, &asked).unwrap()).unwrap();
+    assert!(proposal.body.0.contains(line), "their own promise is kept");
+}
+
+#[test]
+fn without_outside_words_every_answer_is_recorded_as_it_was_given() {
+    let setting = setting();
+    let (living, step, runs) = first_morning(&setting, &mut Pages::default());
+    let line = "The ferry is late until the storm is over.";
+    let answer = json!({"tries":[{"at":"10:00","until":"11:00","place":"pier","what":line,"with":[]}],
+        "plans":[{"move":"new","purpose":line,"next":null}],"comments":[]});
+    let asked = [Asked {
+        run: &runs.first,
+        answer: &Json(answer.to_string()),
+    }];
+    let [proposal] = <[_; 1]>::try_from(living.read(&step, &asked).unwrap()).unwrap();
+    assert_eq!(proposal.body.0.matches(line).count(), 2);
+}
+
+#[test]
+fn a_post_taken_back_leaves_every_request_as_if_it_had_never_been() {
+    let setting = setting();
+    let asked = |mut seat: Pages| {
+        let (_, _, runs) = first_morning(&setting, &mut seat);
+        let all: Vec<_> = runs
+            .iter()
+            .map(|r| (r.instructions.clone(), r.input.clone()))
+            .collect();
+        all
+    };
+    let mut seat = posted(&setting, "The ferry is late until the storm is over.");
+    let never = asked(Pages::default());
+    assert_ne!(asked(seat.clone()), never);
+    seat.rows.clear();
+    seat.withdrawn = Some(SourceRef {
+        id: "record:1".into(),
+        revision: 1,
+    });
+    assert_eq!(asked(seat), never);
 }
 
 struct Talking;

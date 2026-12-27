@@ -323,8 +323,8 @@ impl Living {
         if asked.is_some() && memory::copied(&written, &notes, &[]) {
             return Err(WorkerError(memory::REASON.into()));
         }
-        let words = copies::outside(life);
-        if asked.is_some() && copies::has(&body, &words) {
+        let words = copies::Outside::new(&self.setting, life);
+        if asked.is_some() && words.copied_in(&body) {
             // Asked once to say it in their own words. After that only the copy is left out.
             let mut rewriting = self.rewriting.lock().map_err(lost)?;
             if rewriting.as_ref() != Some(&step.key) {

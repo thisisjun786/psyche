@@ -189,7 +189,7 @@ pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &E
                 .unwrap_or_else(|| close.sides.iter().map(|s| s.agent.clone()).collect());
             if agents.len() == 2 {
                 for (n, offer) in close.agreed.iter().enumerate() {
-                    if !meet::stands(before, close, offer) {
+                    if !meet::stands(setting, before, close, offer) {
                         continue;
                     }
                     if let Some(id) = &offer.plan {

@@ -207,7 +207,7 @@ pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &E
             {
                 let agents = &m.open.encounter.agents;
                 for (n, offer) in c.agreed.iter().enumerate() {
-                    if !meet::stands(before, c, offer) {
+                    if !meet::stands(setting, before, c, offer) {
                         continue;
                     }
                     if offer.plan.is_some() && (offer.over || offer.next.is_some()) {

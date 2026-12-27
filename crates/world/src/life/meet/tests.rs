@@ -506,6 +506,47 @@ fn a_line_taken_back_leaves_what_the_two_agreed_on_after_it() {
 }
 
 #[test]
+fn of_two_dates_for_one_aim_only_the_one_taken_back_goes() {
+    let mut s = setting();
+    s.rules.turns = 4;
+    // Whoever names an hour that is over has agreed on something without a time.
+    for hours in [[13, 18], [18, 13], [18, 23]] {
+        let mut first = start(&s);
+        let day = DayState {
+            day: 0,
+            awake: true,
+            until: at(0, 23, 30),
+            tries: vec![],
+        };
+        first.days.insert("reed".into(), day);
+        let mut l = first.clone();
+        for (n, hour) in [(1, hours[0]), (3, hours[1])] {
+            let minute = if hour == 23 { 45 } else { 0 };
+            speak(&s, &mut l, offer(at(0, hour, minute), "pier"));
+            speak(&s, &mut l, answer(n, true));
+        }
+        let turns = l.meeting.as_ref().unwrap().turns.clone();
+        let close = finish(&s, &l);
+        assert_eq!(close.agreed.len(), 2);
+        let key = due(&s, &l).unwrap().key();
+        for gone in [1, 3] {
+            let mut left = first.clone();
+            for t in turns.iter().filter(|t| t.n != gone) {
+                push(&s, &mut left, &Body::Turn(t.clone()));
+            }
+            let end = record(left.seq + 1, &key, AT, &Body::Close(close.clone()));
+            left.apply(&s, &end).unwrap();
+            let there = |n: usize| left.plans.contains_key(&format!("{key}#{n}"));
+            assert_eq!([there(0), there(1)], [gone == 3, gone == 1], "{hours:?}");
+            // Nor does it stay in what they mean to do today.
+            let tries = left.days["reed"].tries.iter();
+            let today = tries.filter_map(|t| t.plan.clone());
+            assert!(today.into_iter().all(|id| left.plans.contains_key(&id)));
+        }
+    }
+}
+
+#[test]
 fn two_silences_with_a_line_taken_back_between_them_end_nothing() {
     let mut s = setting();
     s.rules.turns = 6;

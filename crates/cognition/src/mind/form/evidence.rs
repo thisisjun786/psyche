@@ -77,6 +77,28 @@ pub(super) fn lower(claim: &mut Claim) {
     claim.relation = None;
 }
 
+// Anchor the copied words inside the cited passage, then look beyond both
+// edges of the quote. A different occurrence elsewhere may stand alone.
+// A paraphrase may not match the passage and can still bypass this check.
+fn clipped(line: &str, start: u32, end: u32, text: &str) -> bool {
+    let base = start as usize;
+    let words = text.trim_end_matches(|c: char| !c.is_alphanumeric());
+    if words.is_empty() {
+        return false;
+    }
+    let Some((first, last)) = locate(&line[base..end as usize], words) else {
+        return false;
+    };
+    let stop = ['.', '!', '?', '。', '！', '？'];
+    let before = &line[..base + first as usize];
+    let after = &line[base + last as usize..];
+    let has_words = |s: &str| s.contains(char::is_alphanumeric);
+    before.rsplit(stop).next().is_some_and(has_words)
+        || after.split(stop).next().is_some_and(has_words)
+        || (after.trim_start().starts_with(['?', '？'])
+            && !text[words.len()..].contains(['?', '？']))
+}
+
 // A rendered calendar bound can add digits even in a faithful paraphrase.
 // Other new numbers and low overlap merit review, never automatic rejection.
 fn doubtful(claim: &Claim, quote: &str, raw: &Value) -> bool {
@@ -199,7 +221,8 @@ impl Chunk<'_> {
         let review = wrong_holder
             || claim.always
             || (line.speaker.is_empty() && text != quote)
-            || doubtful(&claim, quote, raw);
+            || doubtful(&claim, quote, raw)
+            || clipped(&line.text, start, end, text);
         Ok((claim, review))
     }
 }

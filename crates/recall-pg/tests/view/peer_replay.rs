@@ -72,7 +72,7 @@ async fn private_patterns_recheck_the_live_seat_before_serving_an_old_projection
         policy.experiences.insert(
             reference(&format!("cup{i}")),
             Experience {
-                id: format!("break-{i}"),
+                id: i as u64,
                 target: Target::Person,
                 reason: 0..text.len(),
             },

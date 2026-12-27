@@ -41,7 +41,7 @@ impl Target {
 #[derive(Clone)]
 pub struct Experience {
     /// Stable host identity across retellings, independent of message IDs.
-    pub id: String,
+    pub id: u64,
     /// UTF-8 bytes in a confirmed person line that explain the reaction.
     pub reason: Range<usize>,
     pub target: Target,
@@ -88,7 +88,7 @@ pub struct Support {
     pub line: Ref,
     pub session: String,
     pub reason: String,
-    pub experience: String,
+    pub experience: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -144,7 +144,6 @@ impl PeerEntry {
                     && records.insert(e.deduction)
                     && !e.line.id.starts_with("record:")
                     && words(&e.reason)
-                    && words(&e.experience)
                     && events.insert(&e.experience)
                     && lines.insert(&e.line.id)
             })
@@ -236,7 +235,18 @@ impl Engine {
             |target: &str, projected: Option<PeerRows>| -> Result<PeerCard, WorkerError> {
                 let mut latest = BTreeMap::new();
                 let projected = projected.map(|rows| rows.into_iter().collect::<BTreeMap<_, _>>());
-                for row in ledger.rows.iter().filter(|r| r.proposal.kind == kind::PEER) {
+                for row in &ledger.rows {
+                    if row.proposal.kind == kind::LEFT_OUT
+                        && row.key.0.starts_with("induce/")
+                        && moment(row.proposal.at) <= as_of
+                        && let Some(d) = eligible.rejected_pattern(&row.proposal)
+                        && d.target == target
+                    {
+                        latest.remove(&(d.observation.kind, d.observation.topic.clone()));
+                    }
+                    if row.proposal.kind != kind::PEER {
+                        continue;
+                    }
                     let entry = PeerEntry::decode(owner, &row.proposal)
                         .ok_or_else(|| error("invalid peer record"))?;
                     if entry.target != target

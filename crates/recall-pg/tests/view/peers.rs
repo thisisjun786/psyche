@@ -8,9 +8,9 @@ fn entry(observer: &str, target: &str, n: u64) -> PeerEntry {
         "observer":observer, "target":target, "kind":"taste", "topic":"tea",
         "text":format!("oolong {observer} {n}"), "confidence":"medium", "learned_at":20,
         "evidence":[{"claim":n-2,"deduction":n-1,"line":reference(&format!("line-{n}")),
-                     "session":"s","reason":"asked twice","experience":"shared tea"},
+                     "session":"s","reason":"asked twice","experience":1},
                     {"claim":n-4,"deduction":n-3,"line":reference(&format!("other-{n}")),
-                     "session":"s","reason":"liked the scent","experience":"earlier tea"}]
+                     "session":"s","reason":"liked the scent","experience":2}]
     }))
     .unwrap()
 }

@@ -35,8 +35,7 @@ impl Deduction {
             && [owner.agent(), owner.person()].contains(&d.target.as_str())
             && words(&d.observation.text)
             && words(&d.observation.topic)
-            && words(&d.support.reason)
-            && words(&d.support.experience))
+            && words(&d.support.reason))
         .then_some(d)
     }
 }
@@ -79,7 +78,22 @@ fn one<T: serde::de::DeserializeOwned>(
     Ok(result)
 }
 
-// The completion key depends only on the input record identities. A give-up
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct NoPattern {
+    pub deductions: Vec<u64>,
+}
+
+fn no_pattern(now: At, basis: &[SourceRef], deductions: Vec<u64>) -> Proposal {
+    Proposal {
+        kind: kind::LEFT_OUT.into(),
+        at: now,
+        made_from: basis.to_vec(),
+        body: Json(json!(NoPattern { deductions }).to_string()),
+    }
+}
+
+// The completion key depends on the input identities and ranges. A give-up
 // consumes a driver attempt, never the successful induction checkpoint.
 fn pending(ledger: &Ledger, key: &str, retry: u32) -> bool {
     let attempt = format!("{key}/{retry}");
@@ -92,8 +106,7 @@ fn pending(ledger: &Ledger, key: &str, retry: u32) -> bool {
             .rsplit_once('/')
             .is_some_and(|(input, _)| input == key)
             && (r.proposal.kind != kind::LEFT_OUT
-                || serde_json::from_str::<Value>(&r.proposal.body.0)
-                    .is_ok_and(|v| v["reason"] == "no_pattern"))
+                || serde_json::from_str::<NoPattern>(&r.proposal.body.0).is_ok())
     })
 }
 
@@ -107,11 +120,7 @@ impl Engine {
         let now = policy.now;
         let sources = self.peer_sources(policy, ledger, moment(now)).await?;
         for (seq, original) in sources.originals {
-            let direction = match original.target {
-                Target::Observer => "self",
-                Target::Person => "person",
-            };
-            let key = format!("deduce/1/{direction}/{seq}");
+            let key = original.key;
             if !pending(ledger, &key, policy.retry) {
                 continue;
             }
@@ -138,7 +147,7 @@ impl Engine {
                 Box::new(move |asked| {
                     let Some(observation) = one::<Observation>(asked[0].answer, "observations")?
                     else {
-                        return Ok(vec![super::super::ledger::omitted(&basis, "no_pattern")]);
+                        return Ok(vec![no_pattern(now, &basis, vec![])]);
                     };
                     let d = Deduction {
                         target: target.clone(),
@@ -212,7 +221,11 @@ impl Engine {
                 run,
                 Box::new(move |asked| {
                     let Some(pattern) = one::<Pattern>(asked[0].answer, "patterns")? else {
-                        return Ok(vec![super::super::ledger::omitted(&basis, "no_pattern")]);
+                        return Ok(vec![no_pattern(
+                            now,
+                            &basis,
+                            entry.evidence.iter().map(|e| e.deduction).collect(),
+                        )]);
                     };
                     let entry = PeerEntry {
                         text: pattern.text,

@@ -84,7 +84,7 @@ impl Case {
                 policy.experiences.insert(
                     Ref::from(&talk.lines[0].source),
                     Experience {
-                        id: format!("event-{i}"),
+                        id: i as u64,
                         reason: 0..text.len(),
                         target: Target::Person,
                     },
@@ -241,7 +241,7 @@ fn copies_relays_repeated_experiences_and_visits_cannot_create_a_pattern() {
     let first = case.past.0[0].lines[0].source.clone();
     case.past.0[1].lines[0].of = Some(Of::Copy(first.clone()));
     case.past.0[2].lines[0].of = Some(Of::Relay(first));
-    case.policy.experiences.values_mut().last().unwrap().id = "event-0".into();
+    case.policy.experiences.values_mut().last().unwrap().id = 0;
     let engine = case.open();
     case.draw(&engine);
     case.deduce(&engine, "feeling");
@@ -460,4 +460,93 @@ fn exhausted_induction_retries_without_a_second_deduction_or_a_false_checkpoint(
     case.induce(&reopened, "Enjoys tea.");
     assert!(block(reopened.next(&owner(), NOW)).unwrap().is_none());
     assert_eq!(case.entries(&reopened).len(), 1);
+}
+
+#[test]
+fn an_empty_reassessment_retires_the_prior_pattern_only_from_that_time() {
+    let mut case = Case::new(3);
+    case.policy.sessions.remove("chat-2");
+    let engine = case.open();
+    case.draw(&engine);
+    for _ in 0..2 {
+        case.deduce(&engine, "taste");
+    }
+    case.induce(&engine, "Enjoys tea.");
+    case.policy.sessions.insert("chat-2".into(), true);
+    case.policy.now = At(1010);
+    let engine = case.open();
+    case.deduce(&engine, "taste");
+    case.settle(&engine, "moirai_induce", json!({"patterns":[]}));
+    let reopened = case.open();
+    assert_eq!(case.entries(&reopened).len(), 1);
+    assert!(
+        block(reopened.peer_cards(&owner(), Audience::Answer, Moment(1010)))
+            .unwrap()
+            .unwrap()
+            .person
+            .entries
+            .is_empty()
+    );
+    assert!(block(reopened.next(&owner(), NOW)).unwrap().is_none());
+}
+
+#[test]
+fn a_changed_reason_reopens_only_its_own_deduction() {
+    let mut case = Case::new(2);
+    let engine = case.open();
+    case.draw(&engine);
+    for _ in 0..2 {
+        case.deduce(&engine, "taste");
+    }
+    case.induce(&engine, "Enjoys tea.");
+    case.policy.experiences.values_mut().next().unwrap().reason = 15..24;
+    let changed = case.open();
+    assert!(case.entries(&changed).is_empty());
+    case.deduce(&changed, "taste");
+    case.induce(&changed, "Enjoys the scent of tea.");
+    assert!(
+        case.entries(&case.open())[0]
+            .1
+            .evidence
+            .iter()
+            .any(|e| e.reason == "its scent")
+    );
+}
+
+#[test]
+fn repeat_chains_are_one_experience_even_with_different_wording() {
+    use super::super::record;
+    use crate::mind::claim::{Standing, Verdict};
+    let case = Case::new(3);
+    let engine = case.open();
+    case.draw(&engine);
+    for (a, b) in [(1, 3), (3, 5)] {
+        let verdict = Verdict {
+            earlier: Ref::from(&record(a)),
+            later: Ref::from(&record(b)),
+            standing: Standing::Repeats,
+            boundary: None,
+            learned_at: Moment(10),
+        };
+        let step = block(engine.ledger(&owner())).unwrap().step(
+            &owner(),
+            format!("compare/1/{a}/{b}"),
+            verdict.rests_on(),
+        );
+        let Claimed::Yours(lease) = block(case.seat.claim(step, NOW, HOLD, 3)).unwrap() else {
+            panic!()
+        };
+        let proposal = psyche_outlets::commit::Proposal {
+            kind: kind::VERDICT.into(),
+            at: NOW,
+            body: Json(json!(verdict).to_string()),
+            made_from: verdict.rests_on(),
+        };
+        assert!(matches!(
+            block(case.seat.commit(lease, vec![proposal])).unwrap(),
+            Committed::Written(_)
+        ));
+    }
+    case.deduce(&engine, "taste");
+    assert!(block(engine.next(&owner(), NOW)).unwrap().is_none());
 }

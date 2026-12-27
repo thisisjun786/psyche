@@ -8,6 +8,7 @@ use crate::mind::{
 
 pub(super) struct Original {
     pub support: Support,
+    pub key: String,
     pub target: Target,
     pub quote: String,
 }
@@ -19,6 +20,15 @@ pub(super) struct Sources {
 }
 
 impl Sources {
+    /// A successful empty induction supersedes an earlier pattern while
+    /// the entire reassessment still stands. A failed call never does.
+    pub fn rejected_pattern(&self, p: &Proposal) -> Option<&Deduction> {
+        let result: dream::NoPattern = serde_json::from_str(&p.body.0).ok()?;
+        let mut active = result.deductions.iter().map(|id| self.deductions.get(id));
+        let first = active.next()??;
+        active.all(|d| d.is_some()).then_some(first)
+    }
+
     pub fn matches(&self, entry: &PeerEntry, support: &Support) -> bool {
         self.deductions.get(&support.deduction).is_some_and(|d| {
             d.target == entry.target
@@ -94,13 +104,27 @@ impl Engine {
             })
             .map(|l| (l.source.clone(), l))
             .collect();
-        let mut seen = HashSet::new();
+        // Walk every repeat edge, even through a retelling that cannot
+        // itself be a witness. A -- B -- C counts once in either order.
+        let mut links = BTreeMap::<u64, Vec<u64>>::new();
+        let mut events = BTreeMap::new();
+        for row in &rows {
+            for &peer in &row.repeats {
+                links.entry(row.seq).or_default().push(peer);
+                links.entry(peer).or_default().push(row.seq);
+            }
+            for q in &row.claim.evidence {
+                if let Some(event) = policy.experiences.get(&q.line)
+                    && let Some(peer) = events.insert(event.id, row.seq)
+                {
+                    links.entry(row.seq).or_default().push(peer);
+                    links.entry(peer).or_default().push(row.seq);
+                }
+            }
+        }
         let mut repeats = HashSet::new();
         for row in rows {
-            if !direct(&row, as_of)
-                || claims.get(&row.seq) != Some(&row.claim)
-                || repeats.contains(&row.seq)
-            {
+            if !direct(&row, as_of) || claims.get(&row.seq) != Some(&row.claim) {
                 continue;
             }
             let q = &row.claim.evidence[0];
@@ -125,12 +149,26 @@ impl Engine {
                 || event.reason.end > range.end
                 || !words(reason)
                 || !words(quote)
-                || !words(&event.id)
-                || !seen.insert((event.target.name(owner), &event.id))
+                || repeats.contains(&(event.target.name(owner), row.seq))
             {
                 continue;
             }
-            repeats.extend(row.repeats);
+            let mut stack = vec![row.seq];
+            while let Some(id) = stack.pop() {
+                if repeats.insert((event.target.name(owner), id))
+                    && let Some(peers) = links.get(&id)
+                {
+                    stack.extend(peers);
+                }
+            }
+            let direction = match event.target {
+                Target::Observer => "self",
+                Target::Person => "person",
+            };
+            let key = format!(
+                "deduce/1/{direction}/{}/{}/{}/{}",
+                row.seq, event.id, event.reason.start, event.reason.end
+            );
             result.originals.insert(
                 row.seq,
                 Original {
@@ -140,8 +178,9 @@ impl Engine {
                         line: q.line.clone(),
                         session: line.session.clone(),
                         reason: reason.into(),
-                        experience: event.id.clone(),
+                        experience: event.id,
                     },
+                    key,
                     target: event.target,
                     quote: quote.into(),
                 },
@@ -169,11 +208,11 @@ impl Engine {
                 *cutoff = through.max(*cutoff);
                 continue;
             }
-            if result
-                .originals
-                .get(&d.support.claim)
-                .is_some_and(|o| o.support == d.support && d.target == o.target.name(owner))
-            {
+            if result.originals.get(&d.support.claim).is_some_and(|o| {
+                o.support == d.support
+                    && d.target == o.target.name(owner)
+                    && row.key.0.rsplit_once('/').is_some_and(|(k, _)| k == o.key)
+            }) {
                 d.support.deduction = row.seq;
                 result.deductions.insert(row.seq, d);
             }

@@ -349,9 +349,9 @@
         52
       ],
       "proof": {
-        "commit": "34583c63c291040fc056e652ae6a55c2f414f0de",
+        "commit": "448a63efdfcde26a96696fab0ea236a1e5c3745b",
         "checked_at": "2026-12-28",
-        "evidence": "cargo nextest run --locked --workspace 2141 passed, 50 skipped. 17 doctests passed. Exact drafts, revocation, child grants, crash recovery and stop covered. Seven stop tests passed 25 runs."
+        "evidence": "cargo nextest run --locked --workspace 2163 passed, 50 skipped. 17 doctests and 72 Icarus cases passed. Exact draft, revocation, child grants, crash recovery and stop covered."
       }
     },
     {

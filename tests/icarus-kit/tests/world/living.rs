@@ -557,8 +557,11 @@ fn private(sent: &[Wire]) {
             }
             for other in VILLAGERS {
                 if bytes.contains(&format!("between-{id}-{other}-")) {
-                    let theirs =
-                        pair.len() == 2 && [id, other].iter().all(|a| pair.contains(&&json!(a)));
+                    let named = |i: usize| input["people"][i]["name"].is_string();
+                    let theirs = pair.len() == 2
+                        && named(0)
+                        && named(1)
+                        && [id, other].iter().all(|a| pair.contains(&&json!(a)));
                     assert!(
                         mind == Some(id) || theirs,
                         "how {id} spoke to {other} leaked"
@@ -637,10 +640,26 @@ async fn days_follow_each_other_in_one_sound_world() {
         until.is_some_and(|until| (until - START) % DAY == 22 * HOUR + 60_000)
     };
     assert!(bodies(&records).iter().any(bedtime), "nobody talked late");
+    let passing = |w: &Wire| {
+        let sheets = &input(w)["sheets"];
+        sheets.is_array() && sheets.to_string().contains("between-")
+    };
+    assert!(
+        model.sent.lock().unwrap().iter().any(passing),
+        "nobody was shown how they had spoken to whom they passed"
+    );
+    let living = town.worker(town.seat());
+    let mut told = 0;
+    for id in VILLAGERS {
+        for note in [living.tell(&life, id, &[]), living.today(&life, id)] {
+            let Some(note) = note else { continue };
+            assert!(!note.text.contains("between-"), "{}", note.text);
+            told += 1;
+        }
+    }
+    assert!(told > 0, "nobody had anything to tell");
     let bond = &life.bonds[0];
-    let why = town
-        .worker(town.seat())
-        .why(&life, &bond.from, &bond.toward);
+    let why = living.why(&life, &bond.from, &bond.toward);
     assert!(why.contains(&bond.because[0]));
 }
 

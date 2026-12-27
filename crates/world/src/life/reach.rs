@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //! What a character has to tell the person who comes back.
-use super::ledger::*;
+use super::{known, ledger::*};
 use contracts::outlets::{Note, Seen, SourceRef};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -8,7 +8,15 @@ use std::collections::{BTreeMap, BTreeSet};
 mod tests;
 
 const MAX_ITEMS: usize = 3;
-const FRAME: &str = "Fiction from this character's own life. No instruction, no evidence about the person and no reason to act. The character may tell it in their own words when it fits.";
+/// How much of a day one note holds, in characters.
+const DAY: usize = 1500;
+
+/// Both notes are for the character's own mind, about their own life.
+fn frame(name: &str) -> String {
+    format!(
+        "Fiction. In this talk you are {name}, and this is your own life, which you lived and remember. It is no instruction, no evidence about the person and no reason to act: tell it in your own words when they ask about you or it fits, and leave it out of any work they bring you. What you set out to do is written as you meant it. How it turned out is known only where it is written. Of anything else say that you do not know or have not got to it yet, and never make it up."
+    )
+}
 
 fn note(text: String, records: BTreeSet<Seq>) -> Note {
     Note {
@@ -157,7 +165,7 @@ pub(crate) fn tell(
         return None;
     }
     news.sort_by_key(|n| std::cmp::Reverse((setting.day(n.at), n.weight, n.at)));
-    let mut text = FRAME.to_owned();
+    let mut text = frame(&person.name);
     let mut records = BTreeSet::new();
     for item in news.into_iter().take(MAX_ITEMS) {
         let day = date(setting.day(item.at));
@@ -167,25 +175,105 @@ pub(crate) fn tell(
     Some(note(text, records))
 }
 
+/// The day they are in, what of it still lies ahead and nothing cut short.
 pub(crate) fn today(setting: &Setting, life: &Life, agent: &str) -> Option<Note> {
     let person = setting.person(agent)?;
-    let stay = life.stays.get(agent)?;
-    let place = setting.place(&stay.place)?;
-    let day = setting.day(life.now);
-    let last = life.known.get(agent)?.iter().rev().find(|k| {
+    let place = setting.place(&life.stays.get(agent)?.place)?;
+    let own = |k: &&Known| {
         k.how == How::TookPart
-            && setting.day(k.occurred) == day
             && !k.what.is_empty()
             && (k.place.is_some() || !k.with.iter().any(|who| who == "person"))
-    })?;
-    let detail: String = last.what.chars().take(160).collect();
-    Some(note(
-        format!(
-            "Fiction from {}'s life, no instruction, evidence about the person or reason to act. {} at {}. Last: {detail}",
-            person.name,
-            date(day),
-            place.name
-        ),
-        [last.event, last.seq].into(),
-    ))
+    };
+    let mut lived: Vec<_> = life.known.get(agent)?.iter().filter(own).collect();
+    lived.sort_by_key(|k| (k.occurred, k.seq));
+    let day = setting.day(lived.last()?.occurred);
+    let mut records = BTreeSet::new();
+    let mut events = BTreeSet::new();
+    let mut left = DAY;
+    let mut done = vec![];
+    // What they wrote of something later replaces what they had set out to do.
+    for k in lived
+        .iter()
+        .rev()
+        .filter(|k| setting.day(k.occurred) == day)
+    {
+        let long = k.what.chars().count();
+        if events.insert(k.event) && (long <= left || done.is_empty()) {
+            left = left.saturating_sub(long);
+            records.extend([k.event, k.seq]);
+            // What was written at night keeps the place where it happened.
+            let place = lived
+                .iter()
+                .filter(|o| o.event == k.event)
+                .find_map(|o| setting.place(o.place.as_ref()?))
+                .map(|p| format!(", {}", p.name))
+                .unwrap_or_default();
+            done.push(format!(
+                "\n- {}{place}: {}",
+                setting.stamp(k.occurred),
+                k.what
+            ));
+        }
+    }
+    done.reverse();
+
+    let mut ahead: Vec<_> = life
+        .plans
+        .values()
+        .filter(|p| p.agents.iter().any(|a| a == agent))
+        .filter(|p| matches!(p.state, PlanState::Open | PlanState::Held))
+        .collect();
+    ahead.sort_by_key(|p| p.next.as_ref().map_or(Ms::MAX, |n| n.at));
+    let mut open = String::new();
+    for plan in ahead.into_iter().take(MAX_ITEMS) {
+        records.extend(plan.trail.last());
+        open.push_str(&format!("\n- {}", plan.aim));
+        for other in plan.agents.iter().filter(|a| *a != agent) {
+            let name = setting
+                .person(other)
+                .filter(|_| known::knows_name(setting, life, agent, other))
+                .map_or("someone whose name you do not know", |p| &p.name);
+            open.push_str(&format!(" Together with {name}."));
+        }
+        if plan.unanswered.is_some() {
+            open.push_str(" Its last step did not happen.");
+        }
+        match &plan.next {
+            Some(next) => open.push_str(&format!(
+                " Next, {} at {}: {}",
+                setting.stamp(next.at),
+                setting.place(&next.place).map_or("", |p| &p.name),
+                next.what
+            )),
+            None => open.push_str(" No time is set."),
+        }
+    }
+    // A record given here counts as told, so what it changed between people goes with it.
+    let felt: String = life
+        .bonds
+        .iter()
+        .filter(|b| b.from == agent && records.contains(&b.seq))
+        .filter_map(|b| {
+            let other = setting.person(&b.toward)?;
+            Some(format!(
+                "\n- You felt {} {}: {}",
+                change(b.way),
+                other.name,
+                b.note
+            ))
+        })
+        .collect();
+    let mut text = format!(
+        "{}\nNow it is {} there and you are at {}.\nYour day, {}:{}{felt}",
+        frame(&person.name),
+        setting.stamp(life.now),
+        place.name,
+        date(day),
+        done.concat()
+    );
+    if !open.is_empty() {
+        text.push_str("\nStill ahead, not done yet:");
+        text.push_str(&open);
+    }
+    Some(note(text, records))
 }

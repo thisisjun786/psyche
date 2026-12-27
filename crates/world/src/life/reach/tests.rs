@@ -303,7 +303,7 @@ fn three_recent_items_put_a_bond_before_a_same_day_miss() {
 }
 
 #[test]
-fn today_pairs_current_place_with_the_last_action_only() {
+fn today_pairs_current_place_with_that_day_only() {
     let s = setting();
     let life = fold(
         &s,
@@ -316,8 +316,82 @@ fn today_pairs_current_place_with_the_last_action_only() {
     assert_eq!(numbers(&note), [2].into());
     assert_eq!(note.seen, Seen::ModelOnly);
     assert!(note.text.contains("pier") && note.text.contains("Drew maps."));
-    assert!(!note.text.contains("nets") && !note.text.contains('\n'));
+    assert!(!note.text.contains("nets"));
+    assert!(note.text.contains("you are reed") && note.text.contains("Fiction"));
     assert_eq!(today(&s, &life, "kite"), None);
+}
+
+#[test]
+fn a_day_is_never_cut_and_only_what_was_shown_counts_as_told() {
+    let s = setting();
+    let long = |c: &str| format!("{}.", c.repeat(DAY - 1));
+    let mut life = fold(&s, &[trip(0, "Oiled the hinge.", Outcome::Went)]);
+    let mut add = |seq: Seq, minute: u64, what: String| {
+        let item = Known {
+            seq,
+            event: seq,
+            occurred: at(0, 1, minute),
+            what,
+            ..life.known["reed"][0].clone()
+        };
+        life.known.get_mut("reed").unwrap().push(item);
+    };
+    add(2, 0, long("a"));
+    add(3, 1, "Fed the gulls.".into());
+    life.bonds.extend([shift(2, 1), shift(3, 1)]);
+    let note = today(&s, &life, "reed").unwrap();
+    assert_eq!(numbers(&note), [1, 3].into());
+    assert!(note.text.contains("Oiled the hinge.") && note.text.contains("Fed the gulls."));
+    assert!(!note.text.contains("aaa"));
+    // The change of heart of a shown record is shown, another waits to be told.
+    assert_eq!(note.text.matches("You felt closer to kite").count(), 1);
+    assert!(tell(&s, &life, "reed", &numbers(&note)).is_none());
+    // One thing alone is shown whole, however long.
+    life.known.get_mut("reed").unwrap().truncate(2);
+    life.known.get_mut("reed").unwrap()[1].what = long("bc");
+    assert!(today(&s, &life, "reed").unwrap().text.contains(&long("bc")));
+}
+
+#[test]
+fn each_thing_keeps_its_own_time_and_place() {
+    let s = setting();
+    let mut life = fold(&s, &[trip(0, "Set out to mend nets.", Outcome::Went)]);
+    let written = Known {
+        seq: 9,
+        place: None,
+        what: "Two nets are whole again.".into(),
+        ..life.known["reed"][0].clone()
+    };
+    life.known.get_mut("reed").unwrap().push(written);
+    life.stays.get_mut("reed").unwrap().place = "cafe".into();
+    let text = today(&s, &life, "reed").unwrap().text;
+    assert!(text.contains("- 2026-03-02 Monday 00:05, pier: Two nets are whole again."));
+    assert!(text.contains("you are at cafe.") && !text.contains("Set out to mend"));
+}
+
+#[test]
+fn today_says_what_is_still_ahead_with_whom_and_when() {
+    let mut s = setting();
+    s.ties.clear();
+    let mut both = promise("Look for the knife.");
+    both.agents = vec!["reed".into(), "kite".into()];
+    both.next.at = at(1, 10, 0);
+    s.promises = vec![both, promise("Chart.")];
+    s.cast.iter_mut().find(|p| p.id == "kite").unwrap().name = "Maribel".into();
+    let step = trip(0, "Mended nets.", Outcome::Went);
+    let mut life = fold(&s, &[step]);
+    life.plans.get_mut("promise#1").unwrap().state = PlanState::Done;
+    let text = today(&s, &life, "reed").unwrap().text;
+    let (_, ahead) = text.split_once("Still ahead").unwrap();
+    assert!(ahead.contains("Look for the knife.") && ahead.contains("2026-03-03 Tuesday 10:00"));
+    assert!(!ahead.contains("Chart.") && !text.contains("Maribel"));
+    life.met.insert(("reed".into(), "kite".into()));
+    assert!(
+        today(&s, &life, "reed")
+            .unwrap()
+            .text
+            .contains("Together with Maribel.")
+    );
 }
 
 #[test]

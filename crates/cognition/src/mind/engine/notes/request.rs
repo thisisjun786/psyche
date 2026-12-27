@@ -20,6 +20,9 @@ impl Engine {
         notes: &[Note],
         ranges: &[Quote],
     ) {
+        if let Some(facts) = &self.short_facts {
+            facts.restore(owner, session, notes);
+        }
         self.sessions
             .replace((owner.clone(), session.into()), notes, ranges);
     }
@@ -103,6 +106,7 @@ impl Sessions {
         mut query: Query<'_>,
         deadline: Instant,
     ) -> Result<Option<(Note, Vec<Quote>)>, PlugError> {
+        let limit = query.chars;
         loop {
             query.timeout = deadline.saturating_duration_since(crate::mind::now());
             if query.timeout.is_zero() || query.cancel.is_cancelled() {
@@ -119,12 +123,12 @@ impl Sessions {
             let original = note.text.chars().count();
             let note = encode(note, &result.delivered)?;
             let total = note.text.chars().count();
-            if total <= Heard::MAX_CHARS {
+            if total <= limit {
                 return Ok(Some((note, result.delivered)));
             }
             // Re-select whole entries with the measured framing cost. Never
             // truncate JSON or reuse provenance from a discarded selection.
-            query.chars = Heard::MAX_CHARS.saturating_sub(total.saturating_sub(original));
+            query.chars = limit.saturating_sub(total.saturating_sub(original));
             if query.chars == 0 {
                 return Ok(None);
             }

@@ -6,15 +6,15 @@ use crate::mind::{
     claim::{Moment, Span, Verdict},
     ports::{Difference, Hit, Impact, IndexedLine, Inspection, Item, Kept, Scope, View, Walk},
 };
-use psyche_outlets::BoxFuture;
-use std::sync::Arc;
+use psyche_outlets::{BoxFuture, outlets::SourceRef};
+use std::{collections::HashSet, sync::Arc};
 
 impl Engine {
     pub(in crate::mind::engine) fn read_view(
         &self,
-        owner: &Owner,
+        _owner: &Owner,
     ) -> Result<Arc<dyn View>, WorkerError> {
-        self.combined(owner, Pairs::default())
+        self.combined(Pairs::default(), HashSet::new())
     }
 
     /// Read current claims after `follow`. Use this for recall, not the raw
@@ -23,7 +23,7 @@ impl Engine {
     /// cutoff only the underlying view's dated verdicts establish a dispute.
     pub async fn recall_view(&self, owner: &Owner) -> Result<Arc<dyn View>, WorkerError> {
         let mark = self.view.mark(owner).await.map_err(unsure)?;
-        self.combined(owner, self.pairs_at(owner, mark).await?)
+        self.combined(self.pairs_at(owner, mark).await?, HashSet::new())
     }
 
     pub(in crate::mind::engine) async fn pairs_at(
@@ -48,13 +48,14 @@ impl Engine {
 
     pub(in crate::mind::engine) fn combined(
         &self,
-        _owner: &Owner,
         pairs: Pairs,
+        invalid: HashSet<SourceRef>,
     ) -> Result<Arc<dyn View>, WorkerError> {
-        Ok(if !pairs.0.is_empty() {
+        Ok(if !pairs.0.is_empty() || !invalid.is_empty() {
             Arc::new(Combined {
                 base: self.view.clone(),
                 pairs,
+                invalid,
             })
         } else {
             self.view.clone()
@@ -65,6 +66,7 @@ impl Engine {
 struct Combined {
     base: Arc<dyn View>,
     pairs: Pairs,
+    invalid: HashSet<SourceRef>,
 }
 
 type Reply<'a, T> = BoxFuture<'a, Result<T, Unsure>>;
@@ -185,6 +187,9 @@ impl View for Combined {
     ) -> Reply<'a, Vec<Kept>> {
         Box::pin(async move {
             let mut rows = self.base.recallable_at(o, q, known_by).await?;
+            if !self.invalid.is_empty() {
+                rows.retain(|row| !self.invalid.contains(&super::super::record(row.seq)));
+            }
             if known_by.is_none() {
                 self.pairs.mark(&mut rows);
             }
@@ -267,6 +272,7 @@ mod tests {
         block(base.apply(&owner, &batch)).unwrap();
         let view = Combined {
             base,
+            invalid: HashSet::new(),
             pairs: Pairs([(1, 2)].into()),
         };
         (owner, view)
@@ -314,6 +320,7 @@ mod tests {
         block(base.apply(&owner, &batch)).unwrap();
         let view = Combined {
             base,
+            invalid: HashSet::new(),
             pairs: Pairs::default(),
         };
         let read = Inspection {

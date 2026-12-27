@@ -99,8 +99,67 @@ work and permission decisions. Recheck the seat records and source
 revisions before dispatch. An edit supersedes prior evidence for the
 affected topic. Removing a session invalidates entries that depended on
 it and permits fresh induction from survivors. Restore the seat and its
-withdrawal log before opening a restored view. The answer outlet still
-needs host integration and relevance filtering.
+withdrawal log before opening a restored view.
+
+### Use a card in a conversation
+
+In Psyche Core, select Moirai and set `PSYCHE_MIND=on` to run this worker
+and its opening, heard and ended plugs. It rebuilds a memory view from
+the seat and journal. Leave this unset to keep the short-fact worker.
+Core uses `with_short_facts()` to keep the locations needed by remember and
+correct available across sessions. Editable facts and invalidations take
+priority within the shared note budget. Mind skips their delivered or
+corrected source ranges during recall. A correction also retires claims
+that cite any part of the corrected range and interpretations based on
+those claims, including paraphrased requests at the start of a session.
+
+The trusted launcher can additionally supply `PSYCHE_PEER_POLICY` as JSON.
+This example authorizes one observation. A pattern needs at least one
+more independent experience. Only the exact question `Tea?` in the
+`chat` session is eligible for a reaction.
+
+```json
+{
+  "owner": ["psyche", "local", "core"],
+  "answers": {"chat": ["039a7de45a806263b24546690ebedd0f5ffab636ff906e84ba17bcc2e54689b3"]},
+  "reactions": ["I like the aroma, too.", "Thank you for asking."],
+  "sessions": {"past0": true},
+  "experiences": [
+    {"session":"past0", "seq":3, "revision":1, "id":17,
+     "start":0, "end":24, "target":"person"}
+  ]
+}
+```
+
+In `answers`, map each conversational session to lowercase SHA-256
+digests of the permitted UTF-8 prompts. Keep work requests out of this
+list. Supply short, public phrases in the conversation language. The
+private model may choose a phrase by number or abstain. It cannot write
+text to the display.
+
+Use the original journal sequence and revision, a stable event ID and
+the half-open UTF-8 range containing the reason. Use `observer` for self.
+A false session flag permits self-observation only. Reopen with an updated
+policy after adding or removing witnesses. An optional `world_record` must
+name a current Cradle meeting close witnessed by this agent. Only its
+shared account accompanies the person's words. Moirai never writes back
+to Cradle. Ordinary conversations work with World off.
+
+Traits can be inferred independently. Set `PSYCHE_PEER_FEELINGS=on` to
+also infer and use tastes, feelings and relationships for a product with
+feelings enabled. `PSYCHE_FEELINGS=off` takes precedence. Their strength
+falls linearly to zero over 30 days from the latest supporting experience.
+Rebuilding an interpretation after withdrawal does not reset this clock.
+The stored entry and confidence stay unchanged.
+
+After a parent answer with no actions, `answer_cards` matches whole topics
+in the latest placed question, up to four per perspective and 8 KiB total.
+Only sessions supporting those entries go to the tool-free background
+model. Its choice can add a phrase to the live text stream. No reaction enters
+the final result, history, factual notes, child or permission requests.
+If the sources change or the eight-second limit expires, omit the reaction.
+Run `python3 crates/cognition/src/mind/engine/crash/peer_live.py target/debug/psyche`
+after building both Core and the sibling worker to exercise this path.
 
 ## Recover from an embedding model change
 

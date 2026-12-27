@@ -159,8 +159,22 @@ impl Recall {
         heard: Option<&str>,
         cx: &Cx,
     ) -> Result<Vec<Note>, PlugError> {
+        Ok(self
+            .prepare(owner, session, heard, cx, false)
+            .await?
+            .map_or_else(Vec::new, |delivery| delivery.publish(cx)))
+    }
+
+    pub(crate) async fn prepare(
+        &self,
+        owner: &Owner,
+        session: &str,
+        heard: Option<&str>,
+        cx: &Cx,
+        combined: bool,
+    ) -> Result<Option<Delivery>, PlugError> {
         if stopped(cx) {
-            return Ok(vec![]);
+            return Ok(None);
         }
         let query = heard.map(|s| words(s).collect::<HashSet<_>>());
         let index = self.session(owner, session);
@@ -169,7 +183,7 @@ impl Recall {
             .await
             .map_err(|e| PlugError(e.0))?;
         if stopped(cx) {
-            return Ok(vec![]);
+            return Ok(None);
         }
         // Receipts outlive the correcting record. Read them after the live rows.
         let mut replaced: Vec<_> = super::finished(self.seat.as_ref(), owner)
@@ -184,9 +198,9 @@ impl Recall {
                 .iter()
                 .any(|(line, start, end)| p.line == *line && p.start < *end && *start < p.end)
         };
-        let mut state = index.lock().unwrap_or_else(PoisonError::into_inner);
+        let state = index.lock().unwrap_or_else(PoisonError::into_inner);
         if state.epoch != epoch || stopped(cx) {
-            return Ok(vec![]);
+            return Ok(None);
         }
 
         let mut notes = Vec::new();
@@ -202,7 +216,7 @@ impl Recall {
                 .collect();
             for (seq, position) in pending {
                 if stopped(cx) {
-                    return Ok(vec![]);
+                    return Ok(None);
                 }
                 let text =
                     json!({"kind":"moirai.invalidation","seq":seq,"position":position,"text":INVALIDATION}).to_string();
@@ -227,6 +241,7 @@ impl Recall {
         let mut places = Vec::new();
         let mut from = Vec::new();
         let mut packed = Vec::new();
+        let mut covered = Vec::new();
         let mut chars = json!({"kind":"moirai","facts":[],"ids":[]})
             .to_string()
             .len();
@@ -242,22 +257,39 @@ impl Recall {
             let Some(facts) = body["facts"].as_array() else {
                 continue;
             };
+            let mut cover = |place: &super::FactPlace| {
+                if combined
+                    && let Some(source) = proposal.made_from.iter().find(|r| r.id == place.line)
+                {
+                    covered.push((source.clone(), place.start, place.end));
+                }
+            };
             // Consume dependencies only when the first fact from this record fits.
             let mut sources = proposal
                 .made_from
-                .into_iter()
+                .iter()
+                .cloned()
                 .chain(std::iter::once_with(|| SourceRef {
                     id: format!("record:{}", record.seq),
                     revision: 1,
                 }));
             for (position, fact) in facts.iter().enumerate() {
                 if stopped(cx) {
-                    return Ok(vec![]);
+                    return Ok(None);
                 }
                 let id = (record.seq, position);
                 let Some(place) = super::FactPlace::from_fact(record.seq, fact) else {
                     continue;
                 };
+                // Never reintroduce a corrected quote or repeat a delivered
+                // fact through the other recall path, even when this note is full.
+                if state.said.contains_key(&id) || obsolete(&place) {
+                    cover(&place);
+                    continue;
+                }
+                if packed.len() == MAX_FACTS {
+                    continue;
+                }
                 let (Some(date), Some(text), Some(quote), Some(standing)) = (
                     fact["date"].as_str(),
                     fact["text"].as_str(),
@@ -270,8 +302,6 @@ impl Recall {
                     || text.trim().is_empty()
                     || !fact["message"].is_string()
                     || fact.as_object().is_none_or(|fields| fields.len() != 7)
-                    || state.said.contains_key(&id)
-                    || obsolete(&place)
                 {
                     continue;
                 }
@@ -292,13 +322,14 @@ impl Recall {
                 chars = next;
                 packed.push(fact.clone());
                 ids.push(id);
+                cover(&place);
                 places.push(place);
                 for source in sources.by_ref() {
                     if !from.contains(&source) {
                         from.push(source);
                     }
                 }
-                if packed.len() == MAX_FACTS {
+                if !combined && packed.len() == MAX_FACTS {
                     break 'records;
                 }
             }
@@ -313,7 +344,51 @@ impl Recall {
                 },
             );
         }
-        // No await after taking the session lock. Undo only this attempt's additions.
+        drop(state);
+        Ok(Some(Delivery {
+            index,
+            epoch,
+            ids,
+            places,
+            invalidated,
+            notes,
+            covered,
+            replaced,
+        }))
+    }
+}
+
+// Only suppress the facts once all contributions to this outlet succeeded.
+pub(crate) struct Delivery {
+    index: Arc<Mutex<Session>>,
+    epoch: u64,
+    ids: Vec<FactId>,
+    places: Vec<super::FactPlace>,
+    invalidated: Vec<FactId>,
+    pub notes: Vec<Note>,
+    pub covered: Vec<(SourceRef, usize, usize)>,
+    pub replaced: Vec<(String, usize, usize)>,
+}
+
+impl Delivery {
+    pub fn publish(self, cx: &Cx) -> Vec<Note> {
+        let Self {
+            index,
+            epoch,
+            ids,
+            places,
+            invalidated,
+            notes,
+            ..
+        } = self;
+        let mut state = index.lock().unwrap_or_else(PoisonError::into_inner);
+        if state.epoch != epoch
+            || stopped(cx)
+            || ids.iter().any(|id| state.said.contains_key(id))
+            || invalidated.iter().any(|id| state.invalidated.contains(id))
+        {
+            return vec![];
+        }
         state.said.extend(ids.iter().copied().zip(places));
         state.invalidated.extend(invalidated.iter().copied());
         if stopped(cx) {
@@ -323,9 +398,9 @@ impl Recall {
             for seq in invalidated {
                 state.invalidated.remove(&seq);
             }
-            return Ok(vec![]);
+            return vec![];
         }
-        Ok(notes)
+        notes
     }
 }
 

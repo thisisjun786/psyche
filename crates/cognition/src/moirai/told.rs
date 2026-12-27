@@ -56,7 +56,7 @@ pub(super) fn replacement_key(old: &str, start: usize, end: usize, new: &str) ->
     ))
 }
 
-pub(super) fn replaced(key: &StepKey) -> Option<(String, usize, usize)> {
+pub(crate) fn replaced(key: &StepKey) -> Option<(String, usize, usize)> {
     let (old, rest) = key.0.strip_prefix("replace/")?.split_once('/')?;
     let (range, new) = rest.split_once('/')?;
     let (start, end) = range.split_once('-')?;

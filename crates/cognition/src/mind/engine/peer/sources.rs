@@ -11,7 +11,9 @@ pub(super) struct Original {
     pub support: Support,
     pub key: String,
     pub target: Target,
+    pub at: Moment,
     pub quote: String,
+    pub witnessed: Option<String>,
 }
 
 #[derive(Default)]
@@ -127,7 +129,19 @@ impl Engine {
                 corrections.insert(a, (row.seq, b));
             }
         }
+        for (cutoff, line, start, end) in ledger.replacements() {
+            for (&id, claim) in &claims {
+                if claim.evidence.iter().any(|q| {
+                    q.line.id == line && (q.start as usize) < end && start < q.end as usize
+                }) {
+                    corrections.insert(id, (cutoff, 0));
+                }
+            }
+        }
+        let refs: Vec<_> = policy.world.values().map(|w| record(w.seq)).collect();
+        let fallen = self.seat.fallen(&refs).await.map_err(|e| error(&e.0))?;
         let mut events = BTreeMap::new();
+        let mut witnessed = BTreeMap::new();
         for row in &rows {
             // A synthesis citing several events cannot identify them as one.
             if let [q] = row.claim.evidence.as_slice()
@@ -137,10 +151,20 @@ impl Engine {
                 links.entry(row.seq).or_default().push(peer);
                 links.entry(peer).or_default().push(row.seq);
             }
+            if let [q] = row.claim.evidence.as_slice()
+                && let Some(world) = policy.world.get(&q.line)
+                && let Some(peer) = witnessed.insert(world.seq, row.seq)
+            {
+                links.entry(row.seq).or_default().push(peer);
+                links.entry(peer).or_default().push(row.seq);
+            }
         }
         let mut repeats = HashSet::new();
         for row in rows {
-            if !direct(&row, as_of) || claims.get(&row.seq) != Some(&row.claim) {
+            if corrections.contains_key(&row.seq)
+                || !direct(&row, as_of)
+                || claims.get(&row.seq) != Some(&row.claim)
+            {
                 continue;
             }
             let q = &row.claim.evidence[0];
@@ -169,6 +193,12 @@ impl Engine {
             {
                 continue;
             }
+            let witness = policy.world.get(&q.line);
+            if witness.is_some_and(|w| {
+                moment(w.at) > line.at || !words(&w.what) || fallen.contains(&record(w.seq))
+            }) {
+                continue;
+            }
             let mut stack = vec![row.seq];
             while let Some(id) = stack.pop() {
                 if repeats.insert((event.target.name(owner), id))
@@ -181,10 +211,13 @@ impl Engine {
                 Target::Observer => "self",
                 Target::Person => "person",
             };
-            let key = format!(
+            let mut key = format!(
                 "deduce/1/{direction}/{}/{}/{}/{}",
                 row.seq, event.id, event.reason.start, event.reason.end
             );
+            if let Some(w) = witness {
+                key.push_str(&format!("/world/{}", w.seq));
+            }
             result.originals.insert(
                 row.seq,
                 Original {
@@ -195,10 +228,13 @@ impl Engine {
                         session: line.session.clone(),
                         reason: reason.into(),
                         experience: event.id,
+                        world_record: witness.map(|w| w.seq),
                     },
                     key,
                     target: event.target,
+                    at: line.at,
                     quote: quote.into(),
+                    witnessed: witness.map(|w| w.what.clone()),
                 },
             );
         }
@@ -221,7 +257,12 @@ impl Engine {
             if result.originals.get(&d.support.claim).is_some_and(|o| {
                 o.support == d.support
                     && d.target == o.target.name(owner)
-                    && row.key.0.rsplit_once('/').is_some_and(|(k, _)| k == o.key)
+                    && (policy.feelings || d.observation.kind == Facet::Trait)
+                    && row.key.0.rsplit_once('/').is_some_and(|(k, _)| {
+                        k == o.key
+                            || (d.observation.kind == Facet::Trait
+                                && k.strip_suffix("/traits") == Some(o.key.as_str()))
+                    })
             }) {
                 d.support.deduction = row.seq;
                 result.deductions.insert(row.seq, d);

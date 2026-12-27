@@ -5,6 +5,14 @@ use crate::pieria::Product;
 use crate::program::{Backend, Failure, Folder, Start};
 use crate::{assembly, bridge::Bridge, config, hands, index, input, listing, session};
 mod tiers;
+use psyche_cognition::mind::{
+    claim::Moment,
+    engine::{
+        Engine as Mind,
+        peer::{Dreamer, Experience, Target},
+    },
+    recall::MemoryView,
+};
 use psyche_model::{Clock, Gateway, budget::Task};
 use psyche_outlets::commit::Commit;
 use psyche_outlets::outlets::{Cx, Heard, HeardIn, Plug, PlugError};
@@ -20,6 +28,379 @@ use sha2::{Digest, Sha256};
 use std::path::Path;
 use std::sync::{Arc, OnceLock, mpsc::SyncSender};
 use std::time::{SystemTime, UNIX_EPOCH};
+
+// Policy comes from the trusted launcher, never model output or the work folder.
+// Bind exact, original journal revisions. A missing or retired witness grants nothing.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PeerPolicy {
+    owner: [String; 3],
+    sessions: std::collections::BTreeMap<String, bool>,
+    // Only a trusted host can opt a specific conversational prompt in.
+    answers: std::collections::BTreeMap<String, Vec<String>>,
+    reactions: Vec<String>,
+    experiences: Vec<Witness>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Witness {
+    session: String,
+    seq: u64,
+    revision: u64,
+    id: u64,
+    start: usize,
+    end: usize,
+    target: Target,
+    world_record: Option<u64>,
+}
+
+impl PeerPolicy {
+    async fn bind(
+        self,
+        db: &Sessions,
+        key: &SessionKey,
+        seat: &dyn Commit,
+    ) -> Result<Dreamer, Failure> {
+        let owner = &key.owner;
+        let invalid = || Failure::new(Exit::Config, "invalid peer observation policy");
+        if self.owner != [owner.product(), owner.person(), owner.agent()] {
+            return Err(invalid());
+        }
+        let mut policy = Dreamer::new(owner.clone(), Wall.now());
+        policy.sessions = self.sessions;
+        for witness in self.experiences {
+            if !policy.sessions.contains_key(&witness.session) {
+                continue;
+            }
+            let origin = index::session(owner, &witness.session);
+            let Ok(history) = db.entries(&origin) else {
+                continue;
+            };
+            if index::parent(&history.items).is_some()
+                || history.withdrawn.contains(&witness.seq)
+                || history.origins.iter().any(|(end, _)| witness.seq <= *end)
+            {
+                continue;
+            }
+            let Some(item) = history
+                .items
+                .iter()
+                .find(|i| i.seq == witness.seq && i.revision == witness.revision)
+            else {
+                continue;
+            };
+            let Entry::Words(words) = &item.event else {
+                continue;
+            };
+            let reason = witness.start..witness.end;
+            if words
+                .text
+                .get(reason.clone())
+                .is_none_or(|s| s.trim().is_empty())
+            {
+                return Err(invalid());
+            }
+            let source = crate::evidence::source(&origin, item, &[]);
+            if let Some(seq) = witness.world_record {
+                use psyche_world::life::ledger::{Body, VERSION};
+                let world = crate::cradle::owner(owner);
+                let rows = seat
+                    .read("world", &world, seq.saturating_sub(1), 1)
+                    .await
+                    .map_err(|_| invalid())?;
+                let Some(row) = rows
+                    .first()
+                    .filter(|r| r.seq == seq && r.proposal.kind == "life_close")
+                else {
+                    continue;
+                };
+                let value: serde_json::Value =
+                    serde_json::from_str(&row.proposal.body.0).map_err(|_| invalid())?;
+                if value["v"] != VERSION {
+                    continue;
+                }
+                let Body::Close(close) = serde_json::from_value(value).map_err(|_| invalid())?
+                else {
+                    continue;
+                };
+                if !close.sides.iter().any(|side| side.agent == owner.agent()) {
+                    continue;
+                }
+                let Some(what) = close.what else { continue };
+                policy.witnessed((&source).into(), seq, row.proposal.at, what);
+            }
+            let event = Experience {
+                id: witness.id,
+                target: witness.target,
+                reason,
+            };
+            if policy.experiences.insert((&source).into(), event).is_some() {
+                return Err(invalid());
+            }
+        }
+        Ok(policy)
+    }
+}
+
+// A launcher can narrow a product's declaration but cannot add a feature.
+fn peer_feelings() -> Result<bool, Failure> {
+    use psyche_contract::{Contract, Feature};
+    if !switch("PSYCHE_PEER_FEELINGS")?
+        || std::env::var_os("PSYCHE_FEELINGS").as_deref() == Some(std::ffi::OsStr::new("off"))
+    {
+        return Ok(false);
+    }
+    let Some(path) = std::env::var_os("PSYCHE_PRODUCT") else {
+        // The bundled preset declares feelings.
+        return Ok(true);
+    };
+    let version = env!("CARGO_PKG_VERSION").parse().expect("Cargo version");
+    Ok(Contract::for_startup(Path::new(&path), &version)
+        .is_ok_and(|contract| contract.features.contains(&Feature::Feelings)))
+}
+
+fn switch(name: &str) -> Result<bool, Failure> {
+    match std::env::var_os(name)
+        .as_deref()
+        .map(std::ffi::OsStr::to_str)
+    {
+        None | Some(Some("off")) => Ok(false),
+        Some(Some("on")) => Ok(true),
+        _ => Err(Failure::new(
+            Exit::Config,
+            format!("{name} must be on or off"),
+        )),
+    }
+}
+
+// Only the parent display receives the optional aside. It never becomes a
+// journal item, tool-capable request, permission argument or replay input.
+struct AnswerDisplay {
+    engine: Mind,
+    host: Arc<psyche_runtime::host::private::PrivateHost>,
+    seat: Arc<dyn Commit>,
+    db: Sessions,
+    key: SessionKey,
+    feelings: bool,
+    prompts: Vec<String>,
+    reactions: Vec<String>,
+    exclusions: crate::exclusions::Exclusions,
+}
+
+// Compare visible letters, ignoring case and punctuation. Treat a compound
+// grapheme as a possible match for a single composed letter. A false match
+// can only suppress the optional phrase.
+fn quotes_impression(phrase: &str, impression: &str) -> bool {
+    use unicode_segmentation::UnicodeSegmentation;
+    if phrase.contains(impression) {
+        return true;
+    }
+    let letters = |s: &str| {
+        // Lowercase each scalar without word context, then expand uppercase
+        // forms so both sharp S spellings and both sigmas compare alike.
+        s.chars()
+            .flat_map(char::to_lowercase)
+            .flat_map(char::to_uppercase)
+            .collect::<String>()
+            .graphemes(true)
+            .filter(|g| g.chars().any(char::is_alphanumeric))
+            .map(|g| {
+                let mut chars = g.chars();
+                let first = chars.next();
+                if chars.next().is_some() { None } else { first }
+            })
+            .collect::<Vec<_>>()
+    };
+    let needle = letters(impression);
+    needle.is_empty()
+        || letters(phrase).windows(needle.len()).any(|part| {
+            part.iter()
+                .zip(&needle)
+                .all(|(a, b)| a.is_none() || b.is_none() || a == b)
+        })
+}
+
+#[test]
+fn display_rejects_repunctuated_and_decomposed_private_text() {
+    let composed = "Enjoys caf\u{e9} tea.";
+    let decomposed = "Enjoys cafe\u{301} tea!";
+    assert!(quotes_impression(
+        "enjoys tea with snacks!",
+        "Enjoys tea with snacks."
+    ));
+    assert!(quotes_impression(composed, decomposed));
+    assert!(quotes_impression(decomposed, composed));
+    assert!(!quotes_impression("I might have a cup.", composed));
+    // German sharp S has both a capital form and a two-letter expansion.
+    let original = "Er mag s\u{fc}\u{df}en Tee.";
+    for upper in ["ER MAG S\u{dc}\u{1e9e}EN TEE!", "ER MAG S\u{dc}SSEN TEE!"] {
+        assert!(quotes_impression(upper, original));
+        assert!(quotes_impression(original, upper));
+    }
+    // Greek final sigma has context-dependent lowercase forms.
+    assert!(quotes_impression(
+        "\u{039f}\u{03a3}.\u{039a}",
+        "\u{039f}\u{03a3}."
+    ));
+    assert!(quotes_impression("\u{03bf}\u{03c2}", "\u{03bf}\u{03c3}"));
+}
+
+impl AnswerDisplay {
+    fn question(&self, run: &str, seq: u64, answer: &str) -> Option<(String, SourceRef)> {
+        let log = self.db.entries(&self.key).ok()?;
+        let last = log.items.last()?;
+        // A guarded Done carries the later release receipt sequence. Require
+        // the latest visible end to match, including its released answer.
+        if last.seq > seq
+            || last.run.0.to_string() != run
+            || !matches!(&last.event, Entry::Ended { why, answer: Some(text) } if why == "Answer" && text == answer)
+        {
+            return None;
+        }
+        let mut placed = None;
+        for item in log.items.iter().filter(|i| i.run == last.run) {
+            match &item.event {
+                Entry::Placed(id) => placed = Some(id),
+                Entry::Question { .. } | Entry::ChildStarted(_) | Entry::ToolResult { .. } => {
+                    return None;
+                }
+                Entry::Answer { answer, .. }
+                    if answer
+                        .blocks
+                        .iter()
+                        .any(|b| matches!(b, psyche_types::Block::Call { .. })) =>
+                {
+                    return None;
+                }
+                _ => {}
+            }
+        }
+        let id = placed?;
+        log.items.iter().find_map(|i| match &i.event {
+            Entry::Words(m) if m.id == *id && !log.withdrawn.contains(&i.seq) => Some((
+                m.text.clone(),
+                crate::evidence::source(&self.key, i, &log.origins),
+            )),
+            _ => None,
+        })
+    }
+
+    async fn aside(&self, run: &str, seq: u64, answer: &str) -> Option<String> {
+        use psyche_outlets::run::{Host, PrivateEnd};
+        if answer.trim().is_empty()
+            || answer.contains("```")
+            || serde_json::from_str::<serde_json::Value>(answer).is_ok()
+        {
+            return None;
+        }
+        use sha2::{Digest, Sha256};
+        let (question, line) = self.question(run, seq, answer)?;
+        let hash = base16ct::lower::encode_string(&Sha256::digest(question.as_bytes()));
+        if !self.prompts.contains(&hash) || self.reactions.is_empty() {
+            return None;
+        }
+        let owner = &self.key.owner;
+        let at = Moment(Wall.now().0.try_into().ok()?);
+        let select = || {
+            self.engine
+                .answer_cards(owner, &question, at, self.feelings)
+        };
+        // The background worker may still hold the one memory slot for this
+        // turn. Retry only before dispatch, against a fresh source snapshot.
+        let (cards, json) = loop {
+            let cards = match select().await {
+                Ok(cards) => cards?,
+                Err(e) if e.0 == "peer sources changed" => {
+                    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                    continue;
+                }
+                Err(_) => return None,
+            };
+            let mut sources = cards.sources.clone();
+            sources.push(line.clone());
+            let request =
+                self.engine
+                    .private_answer(owner, &cards, &question, answer, &self.reactions);
+            if request.input.len() > 32_768
+                || self.exclusions.receipt(request.input.clone())? != request.input
+                || self.question(run, seq, answer)? != (question.clone(), line.clone())
+            {
+                return None;
+            }
+            let host = self.host.guarded(self.seat.clone(), sources);
+            match host.private(request, None, &Default::default()).await.end {
+                PrivateEnd::Answer(json) => break (cards, json),
+                PrivateEnd::BudgetDeferred(psyche_types::BudgetStop::Busy) => {
+                    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                }
+                _ => return None,
+            }
+        };
+        // Private model text never crosses the display boundary. Only a
+        // one-based index into the host's public phrases is accepted.
+        #[derive(serde::Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Choice {
+            choice: usize,
+        }
+        let choice = serde_json::from_str::<Choice>(&json.0).ok()?.choice;
+        let text = self.reactions.get(choice.checked_sub(1)?)?.trim();
+        if text.is_empty()
+            || cards
+                .impressions()
+                .any(|entry| quotes_impression(text, entry))
+            || text.chars().any(char::is_control)
+            || text.chars().count() > 160
+            || select().await.ok()?? != cards
+            || self.question(run, seq, answer)? != (question, line)
+        {
+            return None;
+        }
+        self.exclusions.receipt(format!(" {text}"))
+    }
+
+    fn connect(
+        self,
+        rt: &tokio::runtime::Runtime,
+        events: SyncSender<session::Input>,
+    ) -> Result<SyncSender<session::Input>, Failure> {
+        use crate::{protocol::Event, session::Input};
+        let (tx, rx) = std::sync::mpsc::sync_channel(16);
+        let handle = rt.handle().clone();
+        std::thread::Builder::new().spawn(move || {
+            for mut message in rx {
+                if let Input::Live(event) = &mut message
+                    && let Event::Done { seq, run, answer } = &mut **event
+                    && let Some(text) = handle.block_on(async {
+                        tokio::time::timeout(
+                            std::time::Duration::from_secs(8),
+                            self.aside(run, *seq, answer),
+                        )
+                        .await
+                        .ok()
+                        .flatten()
+                    })
+                {
+                    // The durable answer and machine-readable result stay byte-identical.
+                    if events
+                        .send(Input::live(Event::Text {
+                            run: run.clone(),
+                            text,
+                        }))
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+                if events.send(message).is_err() {
+                    break;
+                }
+            }
+        })?;
+        Ok(tx)
+    }
+}
 
 #[derive(Default)]
 pub struct App {
@@ -823,10 +1204,12 @@ impl Backend for App {
             seat.clone(),
             moirai,
         ));
+        let mut mind = None;
+        let mut display = None;
         if moirai {
             rt.block_on(seat.start("moirai"))
                 .map_err(|_| Failure::new(Exit::Session, Module::Mnemosyne.cause()))?;
-            let recall = psyche_cognition::moirai::Recall::new(seat.clone());
+            let mut retained = Vec::new();
             if resumed {
                 let mut notes = db
                     .entries(&key)
@@ -849,10 +1232,52 @@ impl Backend for App {
                     .block_on(psyche_runtime::host::fallen(seat.as_ref(), &sources))
                     .map_err(|_| Failure::new(Exit::Session, Module::Mnemosyne.cause()))?;
                 notes.retain(|n| n.from.iter().all(|source| !gone.contains(source)));
-                recall.restore(&key.owner, &key.name, &notes);
+                retained = notes;
             }
-            plugs.opening.push(Box::new(recall.clone()));
-            plugs.heard.push(Box::new(recall));
+            if switch("PSYCHE_MIND")? {
+                let mut engine = Mind::new(
+                    seat.clone(),
+                    Arc::new(db.clone()),
+                    Arc::new(MemoryView::default()),
+                    tiers.background.clone(),
+                )
+                .with_short_facts();
+                if let Some(raw) = std::env::var_os("PSYCHE_PEER_POLICY") {
+                    let mut policy: PeerPolicy = serde_json::from_slice(raw.as_encoded_bytes())
+                        .map_err(|_| {
+                            Failure::new(Exit::Config, "invalid peer observation policy")
+                        })?;
+                    let prompts = policy.answers.remove(&key.name);
+                    let reactions = std::mem::take(&mut policy.reactions);
+                    let feelings = peer_feelings()?;
+                    let mut policy = rt.block_on(policy.bind(&db, &key, seat.as_ref()))?;
+                    policy.feelings = feelings;
+                    engine = engine.with_dreamer(policy);
+                    if let Some(prompts) = prompts {
+                        display = Some(AnswerDisplay {
+                            engine: engine.clone(),
+                            host: tiers.host(Task::Memory),
+                            seat: seat.clone(),
+                            db: db.clone(),
+                            key: key.clone(),
+                            exclusions: exclusions.clone(),
+                            feelings,
+                            reactions,
+                            prompts,
+                        });
+                    }
+                }
+                engine.restore(&key.owner, &key.name, &retained);
+                plugs.opening.push(Box::new(engine.clone()));
+                plugs.heard.push(Box::new(engine.clone()));
+                plugs.ended.push(Box::new(engine.clone()));
+                mind = Some(engine);
+            } else {
+                let recall = psyche_cognition::moirai::Recall::new(seat.clone());
+                recall.restore(&key.owner, &key.name, &retained);
+                plugs.opening.push(Box::new(recall.clone()));
+                plugs.heard.push(Box::new(recall));
+            }
         }
         let cradle = if product.world && engines.iter().any(|name| name == "cradle") {
             attach_cradle(
@@ -927,7 +1352,15 @@ impl Backend for App {
             .block_on(app.open(key.clone(), opening, how, first))
             .map_err(|e| runtime_failure(e, &hidden))?;
         background.live = Some(live.clone());
-        if moirai {
+        if let Some(engine) = mind {
+            background.start(
+                &rt,
+                tiers.host(Task::Memory),
+                seat.clone(),
+                key.owner.clone(),
+                engine,
+            );
+        } else if moirai {
             let memory = psyche_cognition::moirai::Moirai::new(
                 seat.clone(),
                 tiers.background.clone(),
@@ -975,6 +1408,10 @@ impl Backend for App {
         if let Some(name) = options.name {
             db.set_title(&key, &name)?;
         }
+        let events = match display {
+            Some(display) => display.connect(&rt, events)?,
+            None => events,
+        };
         Bridge::new(
             rt,
             live,

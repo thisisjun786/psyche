@@ -48,6 +48,23 @@ pub(super) fn parts(key: &StepKey) -> Option<(&str, &str)> {
 }
 
 impl Ledger {
+    /// Core's person-directed corrections share this receipt stream. A
+    /// withdrawn correction still retires the old span. A failed one does not.
+    pub fn replacements(&self) -> impl Iterator<Item = (u64, String, usize, usize)> {
+        self.through
+            .iter()
+            .zip(&self.done)
+            .filter_map(|(&seq, key)| {
+                let (line, start, end) = crate::moirai::replaced(key)?;
+                if let Ok(i) = self.rows.binary_search_by_key(&seq, |row| row.seq)
+                    && self.rows[i].proposal.kind == "give_up"
+                {
+                    return None;
+                }
+                Some((seq, line, start, end))
+            })
+    }
+
     pub fn through(&self) -> u64 {
         self.through.last().copied().unwrap_or_default()
     }

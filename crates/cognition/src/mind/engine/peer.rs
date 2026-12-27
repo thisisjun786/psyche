@@ -2,8 +2,11 @@
 //! Private interpretations live on the same receipt stream as corrections.
 //! The host binds a reason and an independent experience ID to a journal
 //! revision. Neither a model nor the absence of a copy link grants that status.
+mod answer;
 mod dream;
 mod sources;
+
+pub use answer::AnswerCards;
 
 use super::{Engine, NAME, error, kind, moment, record};
 use crate::mind::{
@@ -23,7 +26,8 @@ use std::{
     sync::Arc,
 };
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Target {
     Observer,
     Person,
@@ -55,18 +59,36 @@ pub struct Dreamer {
     /// Allowed sessions. False permits only self-observation in that session.
     pub sessions: BTreeMap<String, bool>,
     pub experiences: BTreeMap<Ref, Experience>,
+    world: BTreeMap<Ref, Witnessed>,
     /// Raise after the driver exhausts a step to authorize another attempt.
     pub retry: u32,
+    /// The host must opt in before the model may infer or deliver affect.
+    pub feelings: bool,
+}
+
+#[derive(Clone)]
+struct Witnessed {
+    seq: u64,
+    at: At,
+    what: String,
 }
 
 impl Dreamer {
+    /// Bind the public account of a host-verified event to a direct response.
+    /// The source remains under its original owner. Never import private sides.
+    pub fn witnessed(&mut self, line: Ref, seq: u64, at: At, what: String) {
+        self.world.insert(line, Witnessed { seq, at, what });
+    }
+
     pub fn new(owner: Owner, now: At) -> Self {
         Self {
             owner,
             now,
             sessions: BTreeMap::new(),
             experiences: BTreeMap::new(),
+            world: BTreeMap::new(),
             retry: 0,
+            feelings: false,
         }
     }
 }
@@ -89,6 +111,17 @@ pub struct Support {
     pub session: String,
     pub reason: String,
     pub experience: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub world_record: Option<u64>,
+}
+
+impl Support {
+    fn basis(&self) -> Vec<SourceRef> {
+        let mut refs = vec![record(self.claim), (&self.line).into()];
+        refs.extend(self.world_record.map(record));
+        refs.sort();
+        refs
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -115,11 +148,10 @@ impl PeerEntry {
             .evidence
             .iter()
             .flat_map(|e| {
-                [
-                    Ref::from(&record(e.claim)),
-                    Ref::from(&record(e.deduction)),
-                    e.line.clone(),
-                ]
+                e.basis()
+                    .into_iter()
+                    .chain([record(e.deduction)])
+                    .map(|r| Ref::from(&r))
             })
             .collect();
         refs.sort();
@@ -140,6 +172,8 @@ impl PeerEntry {
             && self.evidence.iter().all(|e| {
                 e.claim > 0
                     && e.claim < e.deduction
+                    && e.world_record
+                        .is_none_or(|id| id > 0 && id < e.deduction && records.insert(id))
                     && records.insert(e.claim)
                     && records.insert(e.deduction)
                     && !e.line.id.starts_with("record:")
@@ -204,6 +238,7 @@ pub struct Cards {
     pub sessions: Vec<String>,
     pub observer: PeerCard,
     pub person: PeerCard,
+    experienced: BTreeMap<u64, Moment>,
 }
 
 impl Engine {
@@ -301,6 +336,11 @@ impl Engine {
         }
         Ok(Some(Cards {
             as_of,
+            experienced: eligible
+                .originals
+                .into_iter()
+                .map(|(id, o)| (id, o.at))
+                .collect(),
             sessions: policy.sessions.keys().cloned().collect(),
             observer,
             person,

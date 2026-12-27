@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+mod answer;
 use super::*;
 use crate::mind::{
     claim::{Confidence, Moment, Ref},
@@ -68,6 +69,7 @@ impl Case {
         let seat = Arc::new(Seat::open(&dir.0));
         block(seat.start(NAME)).unwrap();
         let mut policy = Dreamer::new(owner(), NOW);
+        policy.feelings = true;
         let past = Journal(
             [
                 "I like tea for its scent.",

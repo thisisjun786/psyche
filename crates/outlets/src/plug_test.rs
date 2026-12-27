@@ -74,7 +74,7 @@ enum Fault {
 // A plug that blocks keeps its thread, as it would in a host. The test goes on without it.
 fn within<O: Outlet, B: Bench<O>, T: Send + 'static>(
     bench: &Arc<B>,
-    ask: impl FnOnce(&B, &dyn Plug<O>, &O::In) -> Result<T, PlugError> + Send + 'static,
+    ask: impl FnOnce(&B, &dyn Plug<O>, &O::In, &dyn Fn()) -> Result<T, PlugError> + Send + 'static,
 ) -> Result<T, Fault> {
     let (send, receive) = mpsc::channel();
     let bench = bench.clone();
@@ -82,15 +82,19 @@ fn within<O: Outlet, B: Bench<O>, T: Send + 'static>(
         let done = catch_unwind(AssertUnwindSafe(|| {
             let (plug, input) = (bench.plug(), bench.input());
             // The limit starts with the call, not with the making of the plug.
-            let _ = send.send(None);
-            ask(&bench, &*plug, &input)
+            let start = || {
+                let _ = send.send(None);
+            };
+            start();
+            ask(&bench, &*plug, &input, &start)
         }));
         let _ = send.send(Some(done));
     });
-    let answer = match receive.recv() {
-        Ok(None) => receive.recv_timeout(Duration::from_millis(O::LIMIT_MS)),
-        early => early.map_err(|_| RecvTimeoutError::Disconnected),
-    };
+    // Each call gets its own deadline, even when the test reuses a plug.
+    let mut answer = receive.recv().map_err(|_| RecvTimeoutError::Disconnected);
+    while matches!(answer, Ok(None)) {
+        answer = receive.recv_timeout(Duration::from_millis(O::LIMIT_MS));
+    }
     match answer {
         Ok(Some(Ok(Ok(value)))) => Ok(value),
         Err(RecvTimeoutError::Timeout) => Err(Fault::Late),
@@ -114,12 +118,6 @@ where
         deadline: At(now + left),
         cancel: Cancel::default(),
     };
-    let ask = || {
-        within(&bench, move |b, plug, input| {
-            let cx = cx(O::LIMIT_MS);
-            b.block(plug.at(input, &cx))
-        })
-    };
     let mut out = vec![];
     let mut rule = |name, holds: bool| {
         if !holds {
@@ -127,30 +125,27 @@ where
         }
     };
 
-    let names = || {
-        within(&bench, move |b, plug, input| {
+    let answer = within(&bench, move |b, plug, input, _| {
+        b.block(plug.at(input, &cx(O::LIMIT_MS)))
+    });
+    let answered = answer.is_ok();
+    let name = || {
+        within(&bench, move |b, plug, input, _| {
             let before = plug.name().to_owned();
-            let cx = cx(O::LIMIT_MS);
-            // Only the name counts here, so a failed answer is no fault of this rule.
-            let _ = catch_unwind(AssertUnwindSafe(|| b.block(plug.at(input, &cx)).is_ok()));
-            let stays = plug.name() == before;
-            Ok((is_plug_name(&before) && stays).then_some(before))
+            if answered {
+                let _ = b.block(plug.at(input, &cx(O::LIMIT_MS)));
+            }
+            Ok((is_plug_name(&before) && plug.name() == before).then_some(before))
         })
+        .ok()
+        .flatten()
     };
-    let name = |found| match found {
-        Ok(name) => name,
-        // An answer that never comes is caught below. Look at the name alone.
-        Err(_) => within(&bench, |_, plug, _| Ok(plug.name().to_owned()))
-            .ok()
-            .filter(|n| is_plug_name(n)),
-    };
-    let first = name(names());
+    let first = name();
     rule(
         "a name is lower case without spaces, and never changes",
-        first.is_some() && first == name(names()),
+        first.is_some() && first == name(),
     );
 
-    let answer = ask();
     rule(
         "a known input gets an answer, not an error or a panic",
         !matches!(answer, Err(Fault::Failed)),
@@ -168,9 +163,15 @@ where
             "the answer is the expected one",
             bench.expected().is_none_or(|e| e == *answer),
         );
+        let repeated = within(&bench, move |b, plug, input, restart| {
+            let first = b.block(plug.at(input, &cx(O::LIMIT_MS)))?;
+            restart();
+            let second = b.block(plug.at(input, &cx(O::LIMIT_MS)))?;
+            Ok((first, second))
+        });
         rule(
             "the same input at the same time gets the same answer",
-            ask().is_ok_and(|again| again == *answer),
+            repeated.is_ok_and(|(first, second)| first == *answer && second == first),
         );
         rule(
             "an objection that stands is not weakened",
@@ -180,19 +181,21 @@ where
 
     // The host throws away what comes back in these two. Only that it comes back counts.
     let returns = |left: u64, cancelled: bool| {
-        let back = within(&bench, move |b, plug, input| {
+        let back = within(&bench, move |b, plug, input, _| {
             let cx = cx(left);
             if cancelled {
                 cx.cancel.cancel();
             }
-            Ok(b.block(plug.at(input, &cx)).is_ok())
+            // An explicit PlugError is a reply. A panic is not.
+            let _ = b.block(plug.at(input, &cx));
+            Ok(())
         });
-        !matches!(back, Err(Fault::Late))
+        back.is_ok()
     };
     rule("a cancelled call comes back", returns(O::LIMIT_MS, true));
     rule("a call past its deadline comes back", returns(0, false));
 
-    let resumed = within(&bench, move |b, plug, input| {
+    let resumed = within(&bench, move |b, plug, input, restart| {
         let cx = cx(O::LIMIT_MS);
         let mut call = plug.at(input, &cx);
         b.block(Box::pin(std::future::poll_fn(move |task| {
@@ -200,11 +203,12 @@ where
             let _ = call.as_mut().poll(task);
             Poll::Ready(())
         })));
+        restart();
         b.block(plug.at(input, &cx))
     });
     rule(
         "a call that is dropped half way leaves the plug usable",
-        answer.is_err() || resumed.is_ok(),
+        !answered || resumed.is_ok(),
     );
     out
 }

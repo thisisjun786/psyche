@@ -12,6 +12,16 @@
       ]
     },
     {
+      "id": "icarus-session-outlet-checks",
+      "kind": "decided",
+      "date": "2026-12-28",
+      "title": "Plug checks preserve objections and require a reply on cancellation",
+      "now": "An explicit plug error can end a cancelled or expired call. A panic or timeout fails conformance. An expected answer must still preserve existing objections.",
+      "item_ids": [
+        "icarus/rust-session-loop"
+      ]
+    },
+    {
       "id": "moirai-peer-grounding",
       "kind": "decided",
       "date": "2026-12-28",

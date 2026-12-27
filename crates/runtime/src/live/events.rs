@@ -19,8 +19,8 @@ pub(crate) fn child_outcome(how: ChildHow) -> How {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Event {
     pub run: RunId,
-    /// A cursor covers a whole journal item. Consume ToolOutput and ToolEnded
-    /// together before resuming after their shared sequence.
+    /// A cursor covers a whole journal item. Advance after ToolEnded for
+    /// ToolOutput and after Ended for all preceding Unread events.
     pub seq: Option<u64>,
     pub kind: EventKind,
 }

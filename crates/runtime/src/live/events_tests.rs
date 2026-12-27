@@ -303,6 +303,10 @@ struct GatedTools {
 }
 
 impl GatedTools {
+    fn launches(&self) -> u64 {
+        self.next.load(SeqCst) - 1
+    }
+
     fn fast() -> Arc<Self> {
         Arc::new(Self {
             next: 1.into(),
@@ -468,6 +472,78 @@ fn make_app(
     parts.classify = classify;
     parts.child_tools = |_| true;
     Icarus::new(parts)
+}
+
+#[tokio::test]
+async fn no_turn_budget_blocks_model_and_tool_start() {
+    let stores = MemStores::default();
+    let key = key("no_budget");
+    let tools = GatedTools::fast();
+    let model =
+        Script::new(|_, _| vec![call_piece("first", "danger", "{}"), Piece::End(Stop::Calls)]);
+    let app = make_app(
+        model.clone(),
+        Box::new(AllowAll),
+        Some(tools.clone()),
+        None,
+        &stores,
+    );
+    let mut settings = opening(&key, "/tmp/equiv", vec![tool_def("danger")]);
+    settings.grant.limits.turns = 0;
+    let live = app
+        .open(
+            key,
+            settings,
+            How::Create,
+            Some(("go".into(), Delivery::Immediate)),
+        )
+        .await
+        .unwrap();
+    let end = wait_ended(&mut live.events()).await;
+    assert!(matches!(end.kind, EventKind::Ended { why, .. } if why == "Limit"));
+    live.close().await.unwrap();
+    assert_eq!(model.sent.load(SeqCst), 0);
+    assert_eq!(tools.launches(), 0);
+}
+
+#[tokio::test]
+async fn a_complete_outward_call_in_a_cut_off_answer_never_launches() {
+    let stores = MemStores::default();
+    let k = key("cut_off");
+    let tools = GatedTools::fast();
+    let model = Script::new(|_, _| {
+        vec![
+            call_piece("first", "danger", "{}"),
+            Piece::Text("unfinished".into()),
+            Piece::End(Stop::CutOff),
+        ]
+    });
+    let app = make_app(
+        model,
+        Box::new(AllowAll),
+        Some(tools.clone()),
+        None,
+        &stores,
+    );
+    let live = app
+        .open(
+            k.clone(),
+            opening(&k, "/tmp/equiv", vec![tool_def("danger")]),
+            How::Create,
+            Some(("go".into(), Delivery::Immediate)),
+        )
+        .await
+        .unwrap();
+    let end = wait_ended(&mut live.events()).await;
+    assert!(matches!(end.kind, EventKind::Ended { why, .. } if why == "CutOff"));
+    live.close().await.unwrap();
+    assert_eq!(tools.launches(), 0);
+    let (items, _) = load_session(&k, stores.get(&k)).await;
+    assert!(
+        !items
+            .iter()
+            .any(|i| matches!(i.event, Entry::Question { .. }))
+    );
 }
 
 #[tokio::test]
@@ -906,6 +982,7 @@ async fn publish_matches_project_opening_publishes_history_once() {
         let stores = MemStores::default();
         let k = key("open_once_question");
         let op = opening(&k, "/tmp/equiv", vec![tool_def("danger")]);
+        let tools = GatedTools::fast();
         let q_seq = {
             let model = Script::new(|turn, _| match turn {
                 0 => vec![call_piece("c_out", "danger", "{}"), Piece::End(Stop::Calls)],
@@ -914,7 +991,7 @@ async fn publish_matches_project_opening_publishes_history_once() {
             let app = make_app(
                 model,
                 Box::new(AskDanger),
-                Some(GatedTools::fast()),
+                Some(tools.clone()),
                 None,
                 &stores,
             );
@@ -929,6 +1006,20 @@ async fn publish_matches_project_opening_publishes_history_once() {
                 .unwrap();
             let mut ev = live.events();
             wait_question(&mut ev).await;
+            let other = key("independent");
+            let second = app
+                .open(
+                    other.clone(),
+                    opening(&other, "/tmp/equiv", vec![]),
+                    How::Create,
+                    Some(("another question".into(), Delivery::Immediate)),
+                )
+                .await
+                .unwrap();
+            let end = wait_ended(&mut second.events()).await;
+            assert!(matches!(end.kind, EventKind::Ended { answer: Some(a), .. } if a == "after"));
+            second.close().await.unwrap();
+            assert_eq!(tools.launches(), 0);
             live.close().await.unwrap();
             let (items, _) = load_session(&k, stores.get(&k)).await;
             items
@@ -942,7 +1033,7 @@ async fn publish_matches_project_opening_publishes_history_once() {
         let app = make_app(
             model,
             Box::new(AskDanger),
-            Some(GatedTools::fast()),
+            Some(tools.clone()),
             None,
             &stores,
         );
@@ -968,7 +1059,9 @@ async fn publish_matches_project_opening_publishes_history_once() {
             live.answer(qid, Decision::Yes).await.unwrap(),
             Status::Taken
         );
+        assert_eq!(live.answer(qid, Decision::Yes).await.unwrap(), Status::Late);
         assert_eq!(wait_ended(&mut ev).await.run, RunId(1));
+        assert_eq!(tools.launches(), 1);
         live.close().await.unwrap();
 
         let (final_items, final_lines) = load_session(&k, stores.get(&k)).await;

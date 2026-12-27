@@ -161,12 +161,21 @@ impl Fixture {
 }
 
 fn metered(f: &mut Fixture, tokens: u64, cost: u64) -> Arc<Budget> {
+    metered_with_ledger(f, tokens, cost, b"")
+}
+
+fn metered_with_ledger(f: &mut Fixture, tokens: u64, cost: u64, ledger: &[u8]) -> Arc<Budget> {
+    use std::io::Write;
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let path = env::temp_dir().join(format!(
         "riya-budget-{}-{}",
         std::process::id(),
         NEXT.fetch_add(1, Ordering::Relaxed)
     ));
+    std::fs::File::create_new(&path)
+        .unwrap()
+        .write_all(ledger)
+        .unwrap();
     let budget = Arc::new(
         Budget::open(
             &path,
@@ -183,6 +192,22 @@ fn metered(f: &mut Fixture, tokens: u64, cost: u64) -> Arc<Budget> {
     std::fs::remove_file(path).unwrap();
     f.gateway = f.gateway.metered(budget.clone(), Task::World, MODEL);
     budget
+}
+
+#[tokio::test]
+async fn an_unconfirmed_world_budget_blocks_the_gateway_before_connecting() {
+    let mut f = Fixture::new().await;
+    metered_with_ledger(&mut f, 100, 10, b"{");
+    assert!(matches!(
+        f.gateway.send(&f.wire, &Cancel::default()).await,
+        Err(ModelError::BudgetDeferred(Deferred::Unconfirmed))
+    ));
+    assert!(f.bills.try_recv().is_err());
+    assert!(
+        tokio::time::timeout(Duration::from_millis(20), f.peer.accept())
+            .await
+            .is_err()
+    );
 }
 
 #[tokio::test]

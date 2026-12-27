@@ -5,7 +5,7 @@ mod child;
 mod collection;
 mod commands;
 mod delegation;
-pub use delegation::{ChildHands, delegate_tool};
+pub use delegation::{ChildCarry, ChildHands, delegate_tool};
 mod compact;
 mod driver;
 mod events;
@@ -160,6 +160,9 @@ pub struct Parts {
     /// Tools a child may be given at all. The runtime still removes delegate
     /// and narrows by the parent's grant and the call.
     pub child_tools: fn(&str) -> bool,
+    /// Asked once a delegation is approved. The answer is recorded with the child and comes back unread in
+    /// `ChildIn::carry`. A delegation whose answer holds a hidden value is blocked, since it could not be kept whole.
+    pub child_carry: Option<Arc<ChildCarry>>,
     pub plugs: Dispatcher,
     pub seat: Option<Arc<dyn SessionSeat>>,
     pub classify: fn(&str) -> Kind,
@@ -179,6 +182,7 @@ impl Parts {
             hands: None,
             child_hands: None,
             child_tools: |_| true,
+            child_carry: None,
             plugs: Dispatcher::new(Default::default()).expect("empty assembly"),
             seat: None,
             classify: |_| Kind::Outward,

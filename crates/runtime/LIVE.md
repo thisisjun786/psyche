@@ -43,6 +43,18 @@ together. Each records its end before the parent delivers the result once.
 Reopening uses the recorded key. An inaccessible child yields `Unknown`.
 Stopping the parent waits for its children and discards late answers.
 
+When the person speaks with `Immediate` while children are at work, the next
+request lists those children after the words. The list is a model-only note
+with the name and call ID of each child in the order they were called. It is
+appended, so the earlier part of the request stays the same for the prompt
+cache. No child at work means no note.
+
+Set `parts.child_carry` to give each child a value of your own, such as the
+number of an order. The runtime asks for it once the delegation is approved,
+records it with the child and returns it in `ChildIn::carry`, also after a
+restart. Neither the runtime nor the model reads it. A delegation is blocked
+if its value contains hidden text, since it could not be returned whole.
+
 ```rust,ignore
 let first = Some((text, Delivery::Boundary));
 let live = runtime.open(key, opening, How::Either, first).await?;
@@ -97,7 +109,7 @@ Psyche then stops watching that command and does not block new outward actions b
 
 Clone `Live` to send commands from several tasks. `say` returns a durable
 message ID. `take_back` accepts queued words until reserved. `stop` waits
-for termination or reports survivors. `close` parks the session and releases
+for termination or reports survivors. A `Stopped` plug hears of both. `close` parks the session and releases
 the writer. A new `say` after `Ended` starts another run on the same handle.
 Change settings, add notes or supply a summary while idle.
 

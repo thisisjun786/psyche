@@ -34,14 +34,18 @@ Its answers are discarded and that slot stays unavailable.
 | `act_before` | owner, session, tool, arguments, outward flag | strictest objection | deny | 2 s |
 | `acts_after` | owner, session, settled acts | notes | omit | 1.5 s |
 | `shortening` | owner, session | notes beside summary | omit | 3 s |
-| `child_ended` | owner, parent, child, outcome | none | continue | 0.5 s |
+| `child_ended` | owner, parent, child, outcome, product's own field | none | continue | 0.5 s |
+| `stopped` | owner, session, whether the end is certain | none | continue | 0.5 s |
+| `uncertain` | owner, session, call ID, tool, arguments | none | continue | 0.5 s |
 | `ended` | owner, optional session, label | wake hint | continue | 0.5 s |
 
 An error, panic, oversized response, deadline or cancellation discards the
 whole contribution. An empty `act_before` returns `NoObjection`. The
 permission gate still decides and the caller must journal authorization
-before executing. Run `host::dispatch::plug_test::check::<O>` with a fresh
-boxed plug, input and expected output in a Tokio test. See `tests/matrix.rs`.
+before executing. Test each plug with `psyche_outlets::plug_test::broken`, as
+`tests/matrix.rs` does. `host::dispatch::plug_test::check::<O>` runs one boxed
+plug through this dispatcher in a Tokio test. `tests/swap.rs` shows that
+memory, feelings and a world can each be left out or exchanged alone.
 
 Borrow the current `psyche_record::Session`, dispatcher and cancellation
 flag in `SessionOutlets`. For creation resolve `session::opening_batch`
@@ -65,8 +69,8 @@ acts from the answer have settled. Supply `shorten` a complete `Shortened`
 with its source revisions and anchors. Key each view by the result entry's
 journal sequence and supply a byte range within its masked text. Runs can
 reuse provider call IDs. Withdrawal preserves the recorded views.
-Notify `ended` and `child_ended`
-after the outcome is durable. Reopen after an uncertain write.
+Notify `ended`, `child_ended`, `stopped`
+and `uncertain` after the outcome is durable. Reopen after an uncertain write.
 Optional failures use `PlugFailed`. Each opening or placement and its notes
 share one durable batch, as do withdrawal and replacement.
 

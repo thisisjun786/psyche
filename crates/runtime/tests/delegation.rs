@@ -4,6 +4,8 @@ mod common;
 mod parallel;
 #[path = "delegation/refusal.rs"]
 mod refusal;
+#[path = "delegation/status.rs"]
+mod status;
 
 use psyche_outlets::{
     BoxFuture, Store,

@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: MIT
+#[path = "child_actions/uncertain.rs"]
+mod uncertain;
 #[path = "child_actions/unconfirmed.rs"]
 mod unconfirmed;
 

@@ -13,6 +13,9 @@ pub(super) const NAME: &str = "delegate";
 pub type ChildHands =
     dyn Fn(&SessionKey, &ChildGrant) -> Result<Arc<dyn Tools>, Error> + Send + Sync;
 
+/// What the product wants to have back when this child ends. The parent's key and the approved call come in.
+pub type ChildCarry = dyn Fn(&SessionKey, &Call) -> Option<Json> + Send + Sync;
+
 /// Include this definition in both the opening catalog and the root grant.
 pub fn delegate_tool() -> Tool {
     Tool {
@@ -33,7 +36,7 @@ pub fn delegate_tool() -> Tool {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Task {
-    name: String,
+    pub(super) name: String,
     pub(super) task: String,
     #[serde(default, deserialize_with = "specified")]
     folder: Option<String>,
@@ -162,6 +165,7 @@ impl Driver {
         &mut self,
         allowed: psyche_permission::Allowed,
         grant: ChildGrant,
+        carry: Option<Json>,
     ) -> Result<(), Error> {
         let act = allowed.call().act;
         let (call_id, call) = self.call(act)?;
@@ -170,6 +174,7 @@ impl Driver {
             call_id,
             child: task.key(self.session.key())?,
             grant,
+            carry,
         };
         let mut book = self.children_book(self.session.items()?)?;
         match self.session.begin(vec![allowed]).await {

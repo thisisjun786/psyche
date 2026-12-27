@@ -32,12 +32,13 @@ impl Driver {
                     self.outlets().place(next).await?;
                 }
             }
-            // Append the parent's running-child list here after Immediate
-            // words once child control is available. Keep prior messages frozen.
         }
+        // Committed with Ready, the list follows the words and their notes.
+        // Nothing before them changes, so the cached prefix stays valid.
+        let mut entries: Vec<_> = self.running_children()?.into_iter().collect();
         // Every route to the next request has now filled its result slots.
         // Commit the notes with Ready so replay can never see just one.
-        let entries = self.after_entries().await?;
+        entries.extend(self.after_entries().await?);
         self.transition(Input::Ready { attempt }, entries).await
     }
     pub(super) async fn send(&mut self, attempt: u64) -> Result<(), Error> {

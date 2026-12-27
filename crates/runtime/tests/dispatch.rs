@@ -370,6 +370,7 @@ async fn optional_outlets_keep_successful_siblings() {
                 parent: "p".into(),
                 child: "c".into(),
                 how: How::Done,
+                carry: None,
             },
             &cancel,
         )

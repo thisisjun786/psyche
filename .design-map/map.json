@@ -452,7 +452,7 @@
         "0035",
         "0038"
       ],
-      "status": "in_progress",
+      "status": "verified",
       "dialogue": "aligned",
       "scene": "프시케 코어가 제품 선언을 읽고 공개 슬롯으로 엔진을 조립한다. 파일 생성과 발송을 따로 확인하고, 완료 후 오류가 발견되면 정정판을 남긴다.",
       "must_keep": [
@@ -467,7 +467,6 @@
         "모델의 성공 보고나 파일 생성만으로 전달까지 완료 처리하거나 정정으로 원래 완료 기록을 덮어쓰는 구현",
         "코딩 실무자 Core를 이름만 바꿔 기본 에이전트로 남기거나, 세계와 감정을 끄면 시작하지 못하는 구현"
       ],
-      "current_gap": "apps/psyche-core/src/pieria.rs에 임시 코딩 실무자 Core가 하드코딩돼 있다. 이를 대체할 제품 계약 폴더 로딩(psyche-contract 연결)과 확정한 기본 프리셋은 아직 없다.",
       "evidence": [
         "review-openai-agentkit"
       ],
@@ -488,7 +487,10 @@
       "target_repo": "thisisjun786/psyche",
       "live_paths": [
         "apps/psyche-core/",
-        "terminal/"
+        "terminal/",
+        "Cargo.lock",
+        "scripts/ci/check_icarus_layers.py",
+        "tests/ci/test_check_icarus_layers.py"
       ],
       "ignore_paths": [
         "core/"
@@ -501,7 +503,14 @@
         "별도 제품 선언 없이 시작하면 기본 프리셋도 외부 제품과 같은 계약 폴더 경로로 읽히고 코드에 박힌 에이전트는 없다 (test)",
         "기본 프리셋에서 세계나 감정을 꺼도 같은 에이전트와 대화하고 작업할 수 있다 (test)"
       ],
-      "issues": []
+      "issues": [
+        256
+      ],
+      "proof": {
+        "commit": "ba25e4897e8581e449a9de37dd681f2ee2d808bd",
+        "checked_at": "2026-12-28",
+        "evidence": "cargo nextest run --locked --workspace 1983 passed, 47 skipped. 문서 예제 16개 통과. 제품 교체·잘못된 선언 거부, 세계·감정 해제 후 파일 읽기, 판본·영수증·실제 사용 확인과 선택적 정정 및 재개를 검증했다."
+      }
     },
     {
       "id": "psyche-core/work-orchestration",

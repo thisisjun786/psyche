@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+#[path = "engines/product.rs"]
+mod product;
 mod support;
 #[path = "engines/talks.rs"]
 mod talks;
@@ -66,7 +68,7 @@ fn check(request: &Value, pieria: bool, moirai: bool) {
         request["instructions"]
             .as_str()
             .unwrap()
-            .contains("You are Core, a Psyche agent."),
+            .contains("You are Moirai, a Psyche agent."),
         pieria
     );
     let tools = request["tools"].as_array().unwrap();

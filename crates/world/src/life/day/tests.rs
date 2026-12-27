@@ -877,6 +877,12 @@ fn only_the_note_of_a_day_is_taken_out_of_a_step() {
     assert_eq!(ask::undated(stamp), "");
     assert_eq!(ask::undated(&format!("{stamp} Read it.")), "Read it.");
     assert_eq!(ask::undated(&format!("Read {stamp} it.")), "Read it.");
+    let stuck = format!("Visit the green {stamp}house.");
+    assert_eq!(ask::undated(&stuck), "Visit the green house.");
+    assert_eq!(
+        ask::undated(&format!("Read it {stamp}. Go.")),
+        "Read it. Go."
+    );
     let noted = ask::dated(&s, label.into(), MIDNIGHT);
     assert_ne!(noted, label);
     assert_eq!(ask::undated(&noted), label);
@@ -890,97 +896,112 @@ fn only_the_note_of_a_day_is_taken_out_of_a_step() {
 }
 
 #[test]
-fn only_the_day_differs_when_nothing_else_was_said() {
-    for (old, new, same) in [
-        ("오늘날 종이를 본다.", "어제날 종이를 본다.", false),
-        ("오늘은「오늘」을 쓴다.", "어제는「모레」을 쓴다.", false),
+fn a_shared_step_only_moves_its_day_words_to_its_day() {
+    for (days, old, new, kept) in [
+        (1, "막을 오늘보다 올린다.", "막을 어제보다 올린다.", true),
         (
-            "오늘은 [오늘] 칸을 본다.",
-            "어제는 [어제] 칸을 본다.",
-            false,
-        ),
-        (
-            "Read today's sign 'Visitors' entrance now'.",
-            "Read yesterday's sign 'Visitors' entrance then'.",
-            false,
-        ),
-        (
-            "Read today's sign ‘Visitors’ entrance now’.",
-            "Read yesterday's sign ‘Visitors’ entrance then’.",
-            false,
-        ),
-        (
-            "Read today's sign'now'.",
-            "Read yesterday's sign'then'.",
-            false,
-        ),
-        (
-            "Read today’s sign ‘Visitors’ entrance now’.",
-            "Read yesterday’s sign ‘Visitors’ entrance now’.",
-            true,
-        ),
-        ("이따금 고개를 든다.", "어제금 고개를 든다.", false),
-        ("막을 오늘보다 올린다.", "막을 어제보다 올린다.", true),
-        (
+            1,
             "오늘은 어제와 오늘 표시를 본다.",
             "어제는 그제와 어제 표시를 본다.",
             true,
         ),
-        ("오늘 적은 시각을 본다.", "적은 시각을 본다.", true),
+        (2, "오늘은 내일을 그린다.", "그저께는 어제를 그린다.", true),
         (
-            "Pass today's mark now.",
-            "Pass yesterday's mark then.",
+            1,
+            "Today read tomorrow's chart.",
+            "Yesterday read today's chart.",
             true,
         ),
-        ("오늘 잰 값을 본다.", "어제 유진이 잰 값을 본다.", false),
-        ("오늘 잰 값을 본다.", "어제 잰 값을 본다. 몰래.", false),
-        ("Pass today's mark.", "Pass yesterday's broken mark.", false),
-        ("한 뼘 올린다.", "두 뼘 올린다.", false),
-        ("Check it today.", "Check it.", true),
         (
-            "Read today's card marked NOW.",
-            "Read yesterday's card marked THEN.",
-            false,
+            1,
+            "Read today’s sign ‘Visitors’ entrance now’.",
+            "Read yesterday’s sign ‘Visitors’ entrance now’.",
+            true,
         ),
         (
+            1,
+            "오늘 ‘할 일’ 쪽지를 든다.",
+            "어제 ‘할 일’ 쪽지를 든다.",
+            true,
+        ),
+        // One that already spoke of this day stays.
+        (1, "오늘 어제 표시를 본다.", "오늘 그제 표시를 본다.", true),
+        // Another day than the one it was.
+        (
+            1,
+            "Read tomorrow's chart.",
+            "Read yesterday's chart.",
+            false,
+        ),
+        (1, "내일의 표를 읽는다.", "어제의 표를 읽는다.", false),
+        (2, "오늘 표를 읽는다.", "어제 표를 읽는다.", false),
+        (0, "오늘 표를 읽는다.", "어제 표를 읽는다.", false),
+        // Anything else.
+        (
+            1,
+            "오늘 정한 사흘 전시를 본다.",
+            "어제 정한 나흘 전시를 본다.",
+            false,
+        ),
+        (1, "오늘 잰 값을 본다.", "어제 유진이 잰 값을 본다.", false),
+        (1, "오늘 잰 값을 본다.", "어제 잰 값을 본다. 몰래.", false),
+        (1, "오늘 잰 값을 본다. 몰래.", "어제 잰 값을 본다.", false),
+        (1, "오늘 적은 시각을 본다.", "적은 시각을 본다.", false),
+        (1, "한 뼘 올린다.", "두 뼘 올린다.", false),
+        (
+            1,
             "Draw today's greenhouse.",
             "Draw yesterday's green house.",
             false,
         ),
         (
+            1,
+            "Pass today's mark now.",
+            "Pass yesterday's mark then.",
+            false,
+        ),
+        // Words that only begin like a day, and labels.
+        (1, "오늘날 종이를 본다.", "어제날 종이를 본다.", false),
+        (1, "이따금 고개를 든다.", "어제금 고개를 든다.", false),
+        (
+            1,
             "오늘 표시 카드를 든다.",
             "어제 표시이따 카드를 든다.",
             false,
         ),
         (
-            "Read today's card marked 'Now'.",
-            "Read yesterday's card marked 'Then'.",
+            1,
+            "Read today's card marked Today.",
+            "Read yesterday's card marked Yesterday.",
+            false,
+        ),
+        (1, "오늘은「오늘」을 쓴다.", "어제는「어제」을 쓴다.", false),
+        (
+            1,
+            "오늘 받은 표에'today'를 쓴다.",
+            "어제 받은 표에'yesterday'를 쓴다.",
             false,
         ),
         (
-            "Read today's card marked Now.",
-            "Read yesterday's card marked Then.",
+            1,
+            "Read today's sign 'Visitors' entrance today'.",
+            "Read yesterday's sign 'Visitors' entrance yesterday'.",
             false,
         ),
         (
-            "Now read the boys' card.",
-            "Then read the boys' card.",
-            true,
-        ),
-        ("오늘 ‘금’을 쓴다.", "어제 ‘이따금’을 쓴다.", false),
-        ("오늘 ‘시’를 쓴다.", "어제 ‘아까시’를 쓴다.", false),
-        (
-            "오늘 ‘할 일 오늘’ 쪽지를 든다.",
-            "어제 ‘할 일 어제’ 쪽지를 든다.",
+            1,
+            "Copy today's password [A B].",
+            "Copy yesterday's password [A\tB].",
             false,
         ),
         (
-            "오늘 ‘할 일’ 쪽지를 든다.",
-            "어제 ‘할 일’ 쪽지를 든다.",
-            true,
+            1,
+            "Copy today's password [A B].",
+            "Copy yesterday's password [A  B].",
+            false,
         ),
     ] {
-        assert_eq!(ask::only_the_day_differs(old, new), same, "{old} {new}");
+        assert_eq!(ask::only_the_day_moved(old, new, days), kept, "{old} {new}");
     }
 }
 

@@ -49,7 +49,8 @@ impl Day<'_> {
             .filter_map(|(id, p)| {
                 let (plan, step, what) = (id.clone(), p.next.clone()?, new(id)?);
                 // The one who wakes first words it for both, with only their own mind before them.
-                if p.agents.len() > 1 && !ask::only_the_day_differs(&what, &step.what) {
+                let days = self.setting.day(self.at) - self.setting.day(p.worded?);
+                if p.agents.len() > 1 && !ask::only_the_day_moved(&step.what, &what, days) {
                     return None;
                 }
                 Some(PlanMove::Worded { plan, step, what })

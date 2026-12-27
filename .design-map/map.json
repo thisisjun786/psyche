@@ -578,9 +578,9 @@
         281
       ],
       "proof": {
-        "commit": "eba240c12d64297923833029b9c510435dc425aa",
+        "commit": "dea9833036616012da2a88af43538a014d2cc1b8",
         "checked_at": "2026-12-28",
-        "evidence": "cargo nextest run --locked --workspace: 2113 passed, 47 skipped. 18 doctests passed. Verified parallel reviews, file and receipt checks, stop, resume and alternate core order."
+        "evidence": "cargo nextest run --locked --workspace passed 2115 tests, 47 skipped. 18 doctests passed. Verified parallel reviews, ancestor checks, pending receipts, stop, resume and alternate core order."
       }
     },
     {

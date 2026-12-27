@@ -81,6 +81,56 @@ fn opening_keeps_a_reading_about_the_confirmed_person_label() {
 }
 
 #[test]
+fn opening_excludes_standing_requests_with_a_private_ancestor() {
+    use crate::mind::claim::{Claim, Kind, Ref, Visibility};
+    use psyche_outlets::outlets::OpeningIn;
+
+    let (_dir, seat, worker) = setup();
+    advance(&seat, &worker);
+    let original: Claim = serde_json::from_str(&snapshot(&seat).rows[0].proposal.body.0).unwrap();
+    let save = |key: &str, c: &Claim| {
+        let step = super::super::step(&owner(), format!("think/1/{key}/1"), c.rests_on());
+        write(&seat, step, vec![super::super::ledger::claim_record(c)]);
+        snapshot(&seat).rows.last().unwrap().seq
+    };
+    let mut private = original.clone();
+    private.holder = "other".into();
+    private.visibility = Visibility::Private;
+    private.text = "Private basis".into();
+    let parent = save("basis", &private);
+    let mut child = original.clone();
+    child.kind = Kind::Fact;
+    child.always = true;
+    child.text = "Hidden request".into();
+    child.evidence.clear();
+    child.derived_from = vec![Ref::from(&super::super::record(parent))];
+    let restricted = save("derived", &child);
+    let mut visible = original;
+    visible.always = true;
+    visible.text = "Public request".into();
+    let shown = save("public", &visible);
+    let input = OpeningIn {
+        owner: owner(),
+        session: "private-parent".into(),
+    };
+    let cx = Cx {
+        now: NOW,
+        utc_offset_min: None,
+        deadline: At(4000),
+        cancel: Cancel::default(),
+    };
+    let notes = block(worker.opening(&input, &cx, 4096)).unwrap();
+    assert_eq!(notes.len(), 1);
+    let note = &notes[0];
+    assert!(note.text.contains("Public request"), "{}", note.text);
+    assert!(!note.text.contains("Hidden request"), "{}", note.text);
+    assert!(note.from.contains(&super::super::record(shown)));
+    for n in [parent, restricted] {
+        assert!(!note.from.contains(&super::super::record(n)));
+    }
+}
+
+#[test]
 fn opening_counts_whole_unicode_entries_and_only_marks_delivered_ranges() {
     use crate::mind::claim::{Claim, Kind};
     use psyche_outlets::outlets::{Opening, OpeningIn};

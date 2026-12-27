@@ -204,8 +204,13 @@ impl Evidence {
                 }
                 data.verdicts.insert(seq, v);
             }
-            for row in rows {
+            for mut row in rows {
                 if q.scope.edition.is_some() {
+                    // Limit this presentation copy to direct citations. The
+                    // committed record still depends on every ancestor for
+                    // withdrawal, but neither roots nor Note.from should
+                    // expose an earlier edition or its original lines.
+                    row.claim.derived_from.clear();
                     refs.extend(row.claim.evidence.iter().map(|q| q.line.clone()));
                     data.claims.insert(row.seq, row);
                     continue;

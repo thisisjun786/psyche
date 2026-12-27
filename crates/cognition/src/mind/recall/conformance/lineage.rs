@@ -19,6 +19,14 @@ pub(super) async fn editions(v: &dyn View, o: &Owner) {
         let mut c = depot(&source, color, at);
         c.text.clone_from(&source.text);
         c.about = vec!["Atlas".into()];
+        // The selected edition also depends on its predecessor. Only its
+        // direct quote belongs in the answer, even across multiple bases.
+        if id == 2 {
+            c.derived_from.push(record(9));
+        }
+        if id == 7 {
+            c.derived_from.push(record(2));
+        }
         c.revision_state = Some(state);
         c.confidence = Some(Confidence::High);
         batch.claims.push((id, c, vec![1., 0.]));
@@ -46,7 +54,8 @@ pub(super) async fn editions(v: &dyn View, o: &Owner) {
             "{question} {cutoff}: {}",
             note.text
         );
-        for id in [2, 7, 9] {
+        for (id, name) in [(2, "blue"), (7, "green"), (9, "red")] {
+            assert_eq!(note.text.contains(name), id == selected, "{}", note.text);
             assert_eq!(
                 note.from.contains(&SourceRef::from(&record(id))),
                 id == selected,
@@ -102,6 +111,26 @@ pub(super) async fn editions(v: &dyn View, o: &Owner) {
             .collect::<Vec<_>>(),
         [9, 2]
     );
+    // Hiding a citation in one answer must not remove the stored dependency.
+    assert_eq!(
+        v.claims(o, &[2]).await.unwrap()[0].claim.derived_from,
+        [record(9)]
+    );
+    v.apply(
+        o,
+        &Batch {
+            fallen: vec![record(9)],
+            upto: Mark {
+                record: 11,
+                withdrawal: 2,
+            },
+            ..Batch::default()
+        },
+    )
+    .await
+    .unwrap();
+    q.scope.edition = Some(crate::mind::ports::Edition::Latest);
+    assert!(recall(v, &q).await.unwrap().note.is_none());
     v.clear(o).await.unwrap();
 }
 

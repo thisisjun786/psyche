@@ -918,6 +918,29 @@ fn a_day_thought_over_holds_the_steps_its_plans_have_now() {
 }
 
 #[test]
+fn only_time_added_by_the_clock_is_cut_at_closing() {
+    let s = setting();
+    let close = at(0, 22, 0);
+    let visit = |start, end| Attempt {
+        place: "cafe".into(),
+        until: end,
+        ..attempt(start)
+    };
+    let day = |free, tries| super::lay(&s, ("pier", free), at(0, 23, 0), vec![], tries, None);
+    let short = visit(at(0, 21, 35), at(0, 21, 55));
+    let later = attempt(at(0, 22, 20));
+    let tries = day(at(0, 21, 30), vec![short.clone(), later.clone()]);
+    assert_eq!(tries[0], visit(at(0, 21, 50), close));
+    assert_eq!(tries[1].at, later.at);
+
+    // A closed door still gets a verdict, as does a visit written past closing.
+    let late = day(at(0, 21, 40), vec![short]);
+    assert_eq!(late, [visit(close, at(0, 22, 20))]);
+    let long = visit(at(0, 21, 50), at(0, 22, 10));
+    assert_eq!(day(at(0, 21, 30), vec![long.clone()]), [long]);
+}
+
+#[test]
 fn a_new_date_leaves_room_for_what_was_planned_around_it() {
     const M: Ms = 60_000;
     let s = setting();

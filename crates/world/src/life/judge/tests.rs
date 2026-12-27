@@ -285,6 +285,29 @@ fn three_share_a_sight_but_only_one_pair_meets() {
 }
 
 #[test]
+fn the_last_open_minute_leaves_time_for_a_brief_exchange() {
+    let s = setting();
+    let close = at(0, 22, 0);
+    for (left, why) in [
+        (2 * MINUTE, Some(Meaning::Sought)),
+        (MINUTE, Some(Meaning::Everyday)),
+        (MINUTE - 1, None),
+    ] {
+        let t = close - left;
+        let mut life = awake(&s, t - HOUR);
+        for (id, other) in [("kite", "reed"), ("reed", "kite")] {
+            let mut step = visit("cafe", t, &[other]);
+            step.plan = Some("promise#0".into());
+            plan(&mut life, id, step);
+        }
+        let result = tick(&s, &life, t);
+        assert_eq!(result.encounters.first().map(|e| e.why), why);
+        assert_eq!(result.sights.len(), 1);
+        assert!(result.verdicts.iter().all(|v| v.attempt.until == close));
+    }
+}
+
+#[test]
 fn open_matter_beats_a_visit_and_everyday_in_either_direction() {
     let s = setting();
     let t = at(0, 10, 0);

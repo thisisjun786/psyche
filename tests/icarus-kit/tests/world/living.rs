@@ -78,10 +78,8 @@ pub fn act(input: &Value) -> Value {
             let private = |what: &str| format!("secret-{you}-{what}-{at}");
             // What stands between them at one meeting is over at the next.
             let held = held(&input["toward"]["matters"], true);
-            // Two of them never leave anything between them, so later they may just pass.
-            let two = [you, input["other"].as_str().unwrap()];
-            let easy = ["moss", "wren"].iter().all(|id| two.contains(id));
-            let new: Vec<_> = (held.is_empty() && !easy)
+            let new: Vec<_> = held
+                .is_empty()
                 .then(|| json!({"toward": input["other"], "text": private("matter")}))
                 .into_iter()
                 .collect();

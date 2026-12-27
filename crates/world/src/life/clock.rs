@@ -399,6 +399,7 @@ pub(super) fn lay(
     let mut place = place.to_owned();
     let mut day: Vec<Attempt> = vec![];
     for mut a in ordinary {
+        let requested_end = a.until;
         let length = a.until - a.at;
         let put_off = |a: &mut Attempt, ready: Ms| {
             a.at = ready.div_ceil(60_000) * 60_000;
@@ -461,6 +462,13 @@ pub(super) fn lay(
         begin(&mut a, ready);
         a.until = a.until.min(until);
         if a.at < a.until {
+            // Moving the visit may have added time past closing. Keep the part that fits.
+            if a.until > requested_end
+                && let Some(end) = judge::closing_time(setting, &a)
+                && end >= requested_end
+            {
+                a.until = end;
+            }
             place.clone_from(&a.place);
             free = a.until;
             day.push(a);

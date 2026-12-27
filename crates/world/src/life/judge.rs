@@ -123,14 +123,14 @@ pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &E
     }
 }
 
-/// The first minute of the attempt at which the doors are closed.
-fn closed_at(setting: &Setting, place: &Place, attempt: &Attempt) -> Option<Ms> {
-    if place.open.is_empty() {
+/// The first minute in the interval at which the doors are closed.
+fn closed_at(setting: &Setting, place: &Place, at: Ms, until: Ms) -> Option<Ms> {
+    if until <= at || place.open.is_empty() {
         return None;
     }
     // Check every touched local minute, at most one complete repeating day.
-    let start = attempt.at / 60_000;
-    let last = (attempt.until - 1) / 60_000 - start;
+    let start = at / 60_000;
+    let last = (until - 1) / 60_000 - start;
     (0..=last.min(1439))
         .map(|offset| (start + offset) * 60_000)
         .find(|&at| {
@@ -145,13 +145,17 @@ fn closed_at(setting: &Setting, place: &Place, attempt: &Attempt) -> Option<Ms> 
         })
 }
 
+/// A visit can end at closing only if the doors were open on arrival.
+pub(super) fn closing_time(setting: &Setting, attempt: &Attempt) -> Option<Ms> {
+    let place = setting.place(&attempt.place)?;
+    closed_at(setting, place, attempt.at, attempt.until).filter(|&end| end > attempt.at)
+}
+
 /// The hour of a dated step is ours, not the character's: closing time ends it.
 fn clipped(setting: &Setting, attempt: &Attempt) -> Attempt {
     let mut attempt = attempt.clone();
     if attempt.plan.is_some()
-        && attempt.until > attempt.at
-        && let Some(place) = setting.place(&attempt.place)
-        && let Some(end) = closed_at(setting, place, &attempt).filter(|t| *t > attempt.at)
+        && let Some(end) = closing_time(setting, &attempt)
     {
         attempt.until = end;
     }
@@ -165,7 +169,7 @@ fn outcome(setting: &Setting, (origin, free): (&str, Ms), attempt: &Attempt) -> 
     let Some(place) = setting.place(&attempt.place) else {
         return Outcome::UnknownPlace;
     };
-    if closed_at(setting, place, attempt).is_some() {
+    if closed_at(setting, place, attempt.at, attempt.until).is_some() {
         Outcome::Closed
     } else if attempt.at - free < setting.travel(origin, &place.id) {
         Outcome::TooFar
@@ -365,6 +369,13 @@ fn encounters(
     const APART: Ms = 30 * 60_000;
     let mut candidates = Vec::new();
     for sight in sights {
+        // A passing exchange takes a whole minute. With less time they only see each other.
+        let closing = setting
+            .place(&sight.place)
+            .and_then(|place| closed_at(setting, place, at, at.saturating_add(2 * 60_000)));
+        if closing.is_some_and(|end| end < at.saturating_add(60_000)) {
+            continue;
+        }
         for (a, b) in pairs(&sight.agents) {
             // World time stands at the start of a talk until it is over for the two in it.
             if [a, b]
@@ -403,6 +414,11 @@ fn encounters(
                 continue;
             } else {
                 (3, Meaning::Everyday)
+            };
+            let why = if closing.is_some() {
+                Meaning::Everyday
+            } else {
+                why
             };
             candidates.push((priority, a, b, &sight.place, why));
         }

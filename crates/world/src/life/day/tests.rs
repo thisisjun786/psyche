@@ -738,6 +738,27 @@ fn what_the_way_there_would_eat_begins_on_arrival() {
 }
 
 #[test]
+fn a_visit_delayed_by_travel_still_fits_before_closing() {
+    let s = setting();
+    let mut life = Life::start(&s);
+    let mut pier = attempt("21:00", "21:30");
+    pier["place"] = json!("pier");
+    let v = json!({"tries":[pier, attempt("21:35", "21:55")], "plans":[], "comments":[]});
+    let morning = answer(&s, &life, &wake(), v).unwrap();
+    life.apply(&s, &record(1, &wake().key(), at(0, 7, 30), &morning))
+        .unwrap();
+    let t = at(0, 21, 0);
+    let first = judge::tick(&s, &life, t);
+    life.apply(&s, &record(2, "tick", t, &Body::Tick(first)))
+        .unwrap();
+
+    let arrival = at(0, 21, 50);
+    let visit = &judge::tick(&s, &life, arrival).verdicts[0];
+    assert_eq!(visit.result, Outcome::Went);
+    assert_eq!(visit.attempt.until, at(0, 22, 0));
+}
+
+#[test]
 fn no_step_is_set_over_another_date_or_into_sleep() {
     let (s, life) = booked();
     let moves = |plans: Value| {

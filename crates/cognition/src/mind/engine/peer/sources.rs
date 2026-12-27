@@ -109,6 +109,7 @@ impl Engine {
         // Read the full graph of standing repeat verdicts by record number
         // without exposing the intervening claims to either model request.
         let mut links = BTreeMap::<u64, Vec<u64>>::new();
+        let mut corrections = BTreeMap::new();
         for row in ledger
             .rows
             .iter()
@@ -116,22 +117,25 @@ impl Engine {
         {
             let verdict: Verdict = serde_json::from_str(&row.proposal.body.0)
                 .map_err(|_| error("invalid peer verdict"))?;
-            if verdict.standing == Standing::Repeats
-                && let (Some(a), Some(b)) = (sequence(&verdict.earlier), sequence(&verdict.later))
-            {
+            let (Some(a), Some(b)) = (sequence(&verdict.earlier), sequence(&verdict.later)) else {
+                continue;
+            };
+            if verdict.standing == Standing::Repeats {
                 links.entry(a).or_default().push(b);
                 links.entry(b).or_default().push(a);
+            } else if row.key.0.starts_with("correct/") {
+                corrections.insert(a, (row.seq, b));
             }
         }
         let mut events = BTreeMap::new();
         for row in &rows {
-            for q in &row.claim.evidence {
-                if let Some(event) = policy.experiences.get(&q.line)
-                    && let Some(peer) = events.insert(event.id, row.seq)
-                {
-                    links.entry(row.seq).or_default().push(peer);
-                    links.entry(peer).or_default().push(row.seq);
-                }
+            // A synthesis citing several events cannot identify them as one.
+            if let [q] = row.claim.evidence.as_slice()
+                && let Some(event) = policy.experiences.get(&q.line)
+                && let Some(peer) = events.insert(event.id, row.seq)
+            {
+                links.entry(row.seq).or_default().push(peer);
+                links.entry(peer).or_default().push(row.seq);
             }
         }
         let mut repeats = HashSet::new();
@@ -201,12 +205,6 @@ impl Engine {
         // A correction repudiates the earlier interpretation, whereas removal
         // merely removes a witness. Do not rebuild a corrected topic from a
         // subset of the same pre-correction experiences.
-        let corrections: BTreeMap<_, _> = ledger
-            .rows
-            .iter()
-            .filter(|r| r.proposal.kind == kind::VERDICT && r.key.0.starts_with("correct/"))
-            .filter_map(|r| Some((r.proposal.made_from.first()?, r.seq)))
-            .collect();
         let mut corrected = BTreeMap::new();
         for row in &ledger.rows {
             if row.proposal.kind != kind::DEDUCTION || moment(row.proposal.at) > as_of {
@@ -214,9 +212,9 @@ impl Engine {
             }
             let mut d = Deduction::decode(owner, &row.proposal)
                 .ok_or_else(|| error("invalid deduction"))?;
-            if let Some(&through) = corrections.get(&record(d.support.claim)) {
+            if let Some(&through) = corrections.get(&d.support.claim) {
                 let key = (d.target, d.observation.kind, d.observation.topic);
-                let cutoff = corrected.entry(key).or_insert(0);
+                let cutoff = corrected.entry(key).or_insert(through);
                 *cutoff = through.max(*cutoff);
                 continue;
             }
@@ -235,9 +233,11 @@ impl Engine {
                 d.observation.kind,
                 d.observation.topic.clone(),
             );
-            corrected
-                .get(&key)
-                .is_none_or(|&cutoff| d.support.claim > cutoff)
+            // Edits writes the replacement before its verdict, potentially
+            // across a restart. Only that exact earlier claim is exempt.
+            corrected.get(&key).is_none_or(|&(cutoff, replacement)| {
+                d.support.claim == replacement || d.support.claim > cutoff
+            })
         });
         Ok(result)
     }

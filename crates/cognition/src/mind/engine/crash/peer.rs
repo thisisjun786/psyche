@@ -554,3 +554,102 @@ fn repeat_chains_are_one_experience_even_with_different_wording() {
     case.deduce(&engine, "taste");
     assert!(block(engine.next(&owner(), NOW)).unwrap().is_none());
 }
+
+#[test]
+fn an_authorized_correction_and_a_new_experience_can_reverse_a_taste() {
+    let mut case = Case::new(2);
+    let engine = case.open();
+    case.draw(&engine);
+    for _ in 0..2 {
+        case.deduce(&engine, "taste");
+    }
+    case.induce(&engine, "Enjoys tea.");
+    let revision = case.entries(&engine)[0].0;
+    let mut add = |id: usize, text: &str| {
+        let talk = stretch(id, text);
+        case.policy.sessions.insert(talk.session.clone(), true);
+        case.policy.experiences.insert(
+            Ref::from(&talk.lines[0].source),
+            Experience {
+                id: id as u64,
+                reason: 0..text.len(),
+                target: Target::Person,
+            },
+        );
+        case.past.0.push(talk);
+    };
+    add(2, "I actually dislike the bitterness of tea.");
+    add(3, "I skipped tea because it tasted bitter.");
+    let corrected = block(Edits(case.seat.clone()).correct(
+        &owner(),
+        &case.past,
+        Correction {
+            seq: 1,
+            seen: revision,
+            stretch: &case.past.0[2].source,
+            held: None,
+            now: NOW,
+        },
+    ))
+    .unwrap();
+    let engine = case.open();
+    assert!(case.entries(&engine).is_empty());
+    let text = "I skipped tea because it tasted bitter.";
+    case.settle(
+        &engine,
+        "form_draw",
+        json!({"claims":[{"line":1,"text":text,"quote":text,"holder":"Nia","kind":"fact"}]}),
+    );
+    for _ in 0..2 {
+        case.settle(
+            &engine,
+            "moirai_deduce",
+            json!({"observations":[{"kind":"taste","topic":"tea","text":"Dislikes bitter tea."}]}),
+        );
+    }
+    case.induce(&engine, "Dislikes bitter tea.");
+    let rows = case.entries(&case.open());
+    let entry = &rows[0].1;
+    assert_eq!(entry.text, "Dislikes bitter tea.");
+    assert_eq!(entry.evidence.len(), 2);
+    assert_eq!(entry.evidence[0].claim, corrected);
+    assert_eq!(entry.evidence[1].experience, 3);
+}
+
+#[test]
+fn citing_two_experiences_together_does_not_make_them_repeats() {
+    use crate::mind::claim::Claim;
+    let case = Case::new(2);
+    let engine = case.open();
+    case.draw(&engine);
+    let mut claims = snapshot(&case.seat)
+        .rows
+        .into_iter()
+        .filter(|r| r.proposal.kind == kind::CLAIM)
+        .map(|r| serde_json::from_str::<Claim>(&r.proposal.body.0).unwrap());
+    let mut joint = claims.next().unwrap();
+    joint.evidence.extend(claims.next().unwrap().evidence);
+    let step = block(engine.ledger(&owner())).unwrap().step(
+        &owner(),
+        "joint/1/test".into(),
+        joint.rests_on(),
+    );
+    let Claimed::Yours(lease) = block(case.seat.claim(step, NOW, HOLD, 3)).unwrap() else {
+        panic!()
+    };
+    let proposal = psyche_outlets::commit::Proposal {
+        kind: kind::CLAIM.into(),
+        at: NOW,
+        body: Json(json!(joint).to_string()),
+        made_from: joint.rests_on(),
+    };
+    assert!(matches!(
+        block(case.seat.commit(lease, vec![proposal])).unwrap(),
+        Committed::Written(_)
+    ));
+    for _ in 0..2 {
+        case.deduce(&engine, "taste");
+    }
+    case.induce(&engine, "Enjoys tea.");
+    assert_eq!(case.entries(&engine)[0].1.evidence.len(), 2);
+}

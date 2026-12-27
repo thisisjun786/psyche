@@ -1,0 +1,130 @@
+// SPDX-License-Identifier: MIT
+use super::{Batch, Cancel, Engine, HashSet, SourceRef, WorkerError, record, running, unsure};
+use crate::mind::ports::Use;
+
+const GROUP: usize = 64;
+
+struct Input<'a> {
+    source: SourceRef,
+    support: Vec<SourceRef>,
+    text: &'a str,
+    vector: &'a mut Vec<f32>,
+}
+
+fn assign(inputs: Vec<Input<'_>>, vectors: Vec<Vec<f32>>, dims: usize) {
+    // A partial answer gives no indication which sentence was skipped.
+    if inputs.len() != vectors.len() {
+        return;
+    }
+    for (input, vector) in inputs.into_iter().zip(vectors) {
+        if vector.len() == dims && vector.iter().all(|n| n.is_finite()) {
+            *input.vector = vector;
+        }
+    }
+}
+
+impl Engine {
+    pub(super) async fn index_vectors(
+        &self,
+        batch: &mut Batch,
+        cancel: &Cancel,
+    ) -> Result<(), WorkerError> {
+        let mut fallen: HashSet<_> = batch.fallen.iter().map(|r| r.id.clone()).collect();
+        let lines = batch.said.iter_mut().map(|(line, vector)| Input {
+            source: (&line.source).into(),
+            support: Vec::new(),
+            text: &line.text,
+            vector,
+        });
+        let claims = batch.claims.iter_mut().map(|(seq, claim, vector)| Input {
+            source: record(*seq),
+            support: claim.rests_on(),
+            text: &claim.text,
+            vector,
+        });
+        let mut inputs = lines.chain(claims);
+        loop {
+            let mut group: Vec<_> = inputs.by_ref().take(GROUP).collect();
+            if group.is_empty() {
+                break;
+            }
+            running(cancel)?;
+            let sources: Vec<_> = group
+                .iter()
+                .flat_map(|input| {
+                    std::iter::once(input.source.clone()).chain(input.support.iter().cloned())
+                })
+                .collect();
+            fallen.extend(
+                self.seat
+                    .fallen(&sources)
+                    .await
+                    .map_err(unsure)?
+                    .into_iter()
+                    .map(|r| r.id),
+            );
+            for input in &group {
+                if input.support.iter().any(|r| fallen.contains(&r.id)) {
+                    fallen.insert(input.source.id.clone());
+                }
+            }
+            let Some(embed) = &self.embed else {
+                continue;
+            };
+            group.retain(|input| input.vector.is_empty() && !fallen.contains(&input.source.id));
+            if group.is_empty() {
+                continue;
+            }
+            running(cancel)?;
+            let texts: Vec<_> = group.iter().map(|input| input.text.to_owned()).collect();
+            // An unavailable model leaves empty slots for the next follow.
+            if let Ok(vectors) = embed.embed(&texts, Use::Stored, cancel).await {
+                assign(group, vectors, embed.dims());
+            }
+        }
+        batch
+            .said
+            .retain(|(line, _)| !fallen.contains(&line.source.id));
+        batch
+            .claims
+            .retain(|(seq, _, _)| !fallen.contains(&record(*seq).id));
+        batch.verdicts.retain(|(seq, verdict)| {
+            !fallen.contains(&record(*seq).id)
+                && !fallen.contains(&verdict.earlier.id)
+                && !fallen.contains(&verdict.later.id)
+        });
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fill(vectors: Vec<Vec<f32>>) -> [Vec<f32>; 3] {
+        let mut slots = [vec![], vec![], vec![]];
+        let inputs = slots
+            .iter_mut()
+            .map(|vector| Input {
+                source: record(1),
+                support: Vec::new(),
+                text: "line",
+                vector,
+            })
+            .collect();
+        assign(inputs, vectors, 2);
+        slots
+    }
+
+    #[test]
+    fn malformed_vectors_leave_only_their_own_slots_for_retry() {
+        let slots = fill(vec![vec![1.0], vec![0.0, f32::NAN], vec![0.0, 1.0]]);
+        assert_eq!(slots, [vec![], vec![], vec![0.0, 1.0]]);
+    }
+
+    #[test]
+    fn truncated_response_cannot_shift_vectors_to_the_wrong_lines() {
+        let slots = fill(vec![vec![1.0, 0.0], vec![0.0, 1.0]]);
+        assert!(slots.iter().all(Vec::is_empty));
+    }
+}

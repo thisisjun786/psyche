@@ -1,0 +1,405 @@
+// SPDX-License-Identifier: MIT
+use super::*;
+use crate::mind::{
+    claim::{Claim, Kind},
+    page::Page,
+    ports::Scope,
+    recall::MemoryView,
+};
+use psyche_outlets::{
+    BoxFuture, Cancel, Embed, Json, PortError, Use,
+    outlets::SourceRef,
+    past::{By, Line, Past, Stretch, What},
+};
+use serde_json::{Value, json};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+struct Talks(Vec<Stretch>);
+
+fn source(id: &str) -> SourceRef {
+    SourceRef {
+        id: id.into(),
+        revision: 1,
+    }
+}
+
+impl Past for Talks {
+    fn ended<'a>(&'a self, _: &'a Owner) -> BoxFuture<'a, Result<Vec<(SourceRef, At)>, Unsure>> {
+        Box::pin(async {
+            Ok(self
+                .0
+                .iter()
+                .map(|s| (s.source.clone(), s.lines[0].at))
+                .collect())
+        })
+    }
+    fn stretch<'a>(
+        &'a self,
+        _: &'a Owner,
+        s: &'a SourceRef,
+    ) -> BoxFuture<'a, Result<Option<Stretch>, Unsure>> {
+        Box::pin(async move { Ok(self.0.iter().find(|r| r.source == *s).cloned()) })
+    }
+}
+
+fn talks(count: usize) -> Arc<Talks> {
+    Arc::new(Talks(
+        (1..=count)
+            .map(|n| Stretch {
+                source: source(&format!("talk/{n}")),
+                session: "s".into(),
+                lines: vec![Line {
+                    of: None,
+                    source: source(&format!("line{n}")),
+                    at: At(n.try_into().unwrap()),
+                    what: What::Said {
+                        by: By::Person,
+                        text: format!("Nia collected {n} kg"),
+                    },
+                }],
+            })
+            .collect(),
+    ))
+}
+
+fn setup() -> (Scratch, Arc<Seat>) {
+    let dir = Scratch::new();
+    let seat = Arc::new(Seat::open(&dir.0));
+    block(seat.start(NAME)).unwrap();
+    (dir, seat)
+}
+
+fn commit(
+    seat: &Seat,
+    step: psyche_outlets::commit::Step,
+    proposals: Vec<psyche_outlets::commit::Proposal>,
+) {
+    let Claimed::Yours(c) = block(seat.claim(step, NOW, HOLD, 3)).unwrap() else {
+        panic!()
+    };
+    assert!(matches!(
+        block(seat.commit(c, proposals)).unwrap(),
+        Committed::Written(_)
+    ));
+}
+
+fn draw(engine: &Engine, seat: &Seat, n: usize) {
+    let Some(Todo::Ask(step, runs)) = block(engine.next(&owner(), NOW)).unwrap() else {
+        panic!()
+    };
+    let text = format!("Nia collected {n} kg");
+    assert!(runs.first.input.contains(&text));
+    let answer = Json(
+        json!({"claims":[{"line":1,"text":text,"quote":text,"kind":"event","holder":"Nia",
+        "about":["Nia"],"relation":["Nia","collected",format!("{n} kg")]}]})
+        .to_string(),
+    );
+    let rows = engine
+        .read(
+            &step,
+            &[Asked {
+                run: &runs.first,
+                answer: &answer,
+            }],
+        )
+        .unwrap();
+    commit(seat, step, rows);
+}
+
+#[test]
+fn legacy_rows_between_new_claims_only_advance_the_cursor() {
+    use crate::mind::ports::View;
+    let (_dir, seat) = setup();
+    let view = Arc::new(MemoryView::default());
+    let worker = Engine::new(seat.clone(), talks(2), view.clone(), "fixture".into());
+    draw(&worker, &seat, 1);
+    let legacy = ["memory", "draft", "give_up", "selection", "replace"].map(|name| {
+        psyche_outlets::commit::Proposal {
+            kind: name.into(),
+            made_from: vec![],
+            at: NOW,
+            body: Json(json!({"text":"quartz"}).to_string()),
+        }
+    });
+    commit(
+        &seat,
+        super::super::step(&owner(), "told/legacy/0-6".into(), vec![]),
+        legacy.into(),
+    );
+    draw(&worker, &seat, 2);
+    assert!(block(worker.next(&owner(), NOW)).unwrap().is_none());
+    let rows = snapshot(&seat).rows;
+    assert_eq!(
+        block(view.mark(&owner())).unwrap().record,
+        rows.last().unwrap().seq
+    );
+    let ids: Vec<_> = rows.iter().map(|r| r.seq).collect();
+    let claims = block(view.claims(&owner(), &ids)).unwrap();
+    assert_eq!(claims.len(), 2);
+    assert!(
+        claims
+            .iter()
+            .all(|r| r.claim.text.starts_with("Nia collected"))
+    );
+    assert!(
+        block(view.by_words(&owner(), "quartz", Scope::default(), 10))
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn period_asks_selected_pairs_once_even_when_reopened_between_batches() {
+    let (_dir, seat) = setup();
+    let embed = Arc::new(Flaky::default());
+    let open = || {
+        Engine::new(
+            seat.clone(),
+            talks(16),
+            Arc::new(MemoryView::default()),
+            "test".into(),
+        )
+        .with_thought(Arc::new(crate::mind::period::Period))
+        .with_embed(embed.clone())
+    };
+    let worker = open();
+    for n in 1..=16 {
+        draw(&worker, &seat, n);
+    }
+    let mut pairs = std::collections::HashSet::new();
+    let mut calls = 0;
+    loop {
+        let worker = open();
+        match block(worker.next(&owner(), At(1000 + calls))).unwrap() {
+            Some(Todo::Ask(step, runs)) => {
+                calls += 1;
+                let batch: Vec<Value> = serde_json::from_str(&runs.first.input).unwrap();
+                for p in &batch {
+                    let pair = (p["old"]["text"].clone(), p["fresh"]["text"].clone());
+                    assert!(pairs.insert(pair.clone()), "asked twice: {pair:?}");
+                }
+                let answer = Json(json!({"answers":[],"through":batch.last().unwrap()["id"],"others":"compatible"}).to_string());
+                let rows = worker
+                    .read(
+                        &step,
+                        &[Asked {
+                            run: &runs.first,
+                            answer: &answer,
+                        }],
+                    )
+                    .unwrap();
+                commit(&seat, step, rows);
+            }
+            Some(Todo::Ready(step, rows)) => commit(&seat, step, rows),
+            None => break,
+        }
+    }
+    assert_eq!(calls, 3);
+    assert_eq!(pairs, super::width::selected(16));
+    assert!(
+        !snapshot(&seat)
+            .rows
+            .iter()
+            .any(|r| r.proposal.kind == kind::VERDICT)
+    );
+    assert_eq!(embed.asked.load(Ordering::SeqCst), 16);
+}
+
+#[test]
+fn a_lost_page_is_rebuilt_after_restart_using_surviving_claims() {
+    let (_dir, seat) = setup();
+    let open = || {
+        Engine::new(
+            seat.clone(),
+            talks(3),
+            Arc::new(MemoryView::default()),
+            "test".into(),
+        )
+        .with_thought(Arc::new(Page))
+    };
+    let worker = open();
+    for n in 1..=3 {
+        draw(&worker, &seat, n);
+    }
+    let finish = |worker: &Engine| {
+        for _ in 0..2 {
+            let Some(Todo::Ready(step, proposals)) = block(worker.next(&owner(), NOW)).unwrap()
+            else {
+                panic!("missing page or turn")
+            };
+            commit(&seat, step, proposals);
+        }
+        assert!(block(worker.next(&owner(), NOW)).unwrap().is_none());
+        let pages: Vec<_> = snapshot(&seat)
+            .rows
+            .into_iter()
+            .filter(|r| r.proposal.kind == kind::CLAIM)
+            .map(|r| serde_json::from_str::<Claim>(&r.proposal.body.0).unwrap())
+            .filter(|c| c.kind == Kind::Page)
+            .collect();
+        assert_eq!(pages.len(), 1);
+        pages.into_iter().next().unwrap()
+    };
+    let first = finish(&worker);
+    assert!(first.text.contains("total 6 kg"));
+    assert_eq!(first.rests_on().len(), 3);
+    seat.withdraw("line2");
+    let selection = |engine: &Engine| {
+        let Some(Todo::Ready(step, proposals)) = block(engine.next(&owner(), NOW)).unwrap() else {
+            panic!("missing replacement page")
+        };
+        (step, proposals)
+    };
+    let live = selection(&worker);
+    assert_eq!(live, selection(&open()));
+    let full = block(super::super::ledger::Ledger::load(seat.as_ref(), &owner())).unwrap();
+    {
+        let cached = worker.ledgers.lock().unwrap();
+        let updated = &cached[&owner()];
+        assert_eq!(updated.done, full.done);
+        assert_eq!(updated.rows, full.rows);
+        assert_eq!(updated.lost, full.lost);
+        assert!(!updated.lost.is_empty());
+    }
+    let rebuilt = finish(&open());
+    assert!(rebuilt.text.contains("total 4 kg"));
+    assert!(!rebuilt.text.contains("2 kg"));
+    assert_eq!(rebuilt.rests_on().len(), 2);
+}
+
+#[test]
+fn empty_broken_and_overlong_answers_leave_the_next_talk_runnable() {
+    let (_dir, seat) = setup();
+    let worker = Engine::new(
+        seat.clone(),
+        talks(4),
+        Arc::new(MemoryView::default()),
+        "test".into(),
+    );
+    let mut front = None;
+    for (i, answer) in ["", "{", "endless"].into_iter().enumerate() {
+        let Some(Todo::Ask(step, runs)) = block(worker.next(&owner(), NOW)).unwrap() else {
+            panic!()
+        };
+        assert!(
+            runs.first
+                .input
+                .contains(&format!("collected {} kg", i + 1))
+        );
+        assert_eq!(
+            front.get_or_insert(runs.first.instructions.clone()),
+            &runs.first.instructions
+        );
+        assert!(runs.first.limits.ms > 0 && runs.first.limits.ms <= 300_000);
+        if answer == "endless" {
+            assert!(worker.shorter(&step, &runs.first).is_none());
+        } else {
+            assert!(
+                worker
+                    .read(
+                        &step,
+                        &[Asked {
+                            run: &runs.first,
+                            answer: &Json(answer.into())
+                        }]
+                    )
+                    .is_err()
+            );
+        }
+        let Claimed::GiveUp(lease) = block(seat.claim(step.clone(), NOW, HOLD, 0)).unwrap() else {
+            panic!()
+        };
+        let proposals = worker.give_up(&step);
+        assert!(matches!(
+            block(seat.commit(lease, proposals)).unwrap(),
+            Committed::Written(_)
+        ));
+    }
+    draw(&worker, &seat, 4);
+    let rows = snapshot(&seat).rows;
+    assert!(
+        rows[..3]
+            .iter()
+            .all(|r| r.proposal.kind == kind::LEFT_OUT && !r.proposal.body.0.contains("collected"))
+    );
+    assert_eq!(
+        serde_json::from_str::<Value>(&rows[3].proposal.body.0).unwrap()["text"],
+        "Nia collected 4 kg"
+    );
+}
+
+#[derive(Default)]
+struct Flaky {
+    offline: AtomicBool,
+    stored: AtomicUsize,
+    asked: AtomicUsize,
+}
+impl Embed for Flaky {
+    fn name(&self) -> &str {
+        "flaky"
+    }
+    fn dims(&self) -> usize {
+        2
+    }
+    fn embed<'a>(
+        &'a self,
+        texts: &'a [String],
+        purpose: Use,
+        _: &'a Cancel,
+    ) -> BoxFuture<'a, Result<Vec<Vec<f32>>, PortError>> {
+        Box::pin(async move {
+            let counter = match purpose {
+                Use::Asked => &self.asked,
+                Use::Stored => &self.stored,
+            };
+            counter.fetch_add(texts.len(), Ordering::SeqCst);
+            if self.offline.swap(false, Ordering::SeqCst) {
+                Err(PortError("offline".into()))
+            } else {
+                Ok(vec![vec![1., 0.]; texts.len()])
+            }
+        })
+    }
+}
+
+#[test]
+fn failed_vectors_are_found_by_words_then_by_meaning_without_a_seat_write() {
+    let (_dir, seat) = setup();
+    let embed = Arc::new(Flaky {
+        offline: AtomicBool::new(true),
+        ..Flaky::default()
+    });
+    let worker = Engine::new(
+        seat.clone(),
+        talks(1),
+        Arc::new(MemoryView::default()),
+        "test".into(),
+    )
+    .with_embed(embed.clone());
+    let owner = owner();
+    let cancel = Cancel::default();
+    let follow = || {
+        block(worker.follow(&owner, &cancel))
+            .unwrap()
+            .missing_vectors
+    };
+    let view = || worker.read_view(&owner).unwrap();
+    let hits = || block(view().by_meaning(&owner, &[1., 0.], Scope::default(), 4)).unwrap();
+    assert_eq!(follow(), 1);
+    assert_eq!(
+        block(view().by_words(&owner, "collected", Scope::default(), 4))
+            .unwrap()
+            .len(),
+        1
+    );
+    assert!(hits().is_empty());
+    assert_eq!(follow(), 0);
+    assert_eq!(hits().len(), 1);
+    draw(&worker, &seat, 1);
+    follow();
+    assert_eq!(embed.stored.load(Ordering::SeqCst), 3);
+    assert_eq!(hits().len(), 2);
+    seat.withdraw("line1");
+    follow();
+    assert!(hits().is_empty());
+}

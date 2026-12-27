@@ -34,7 +34,9 @@ use psyche_outlets::{
     commit::{Commit, Unsure},
     outlets::{Heard, Note, Outlet, SourceRef},
 };
-use std::time::{Duration, Instant};
+use std::time::Duration;
+#[cfg(test)]
+use std::time::Instant;
 
 fn record(seq: u64) -> Ref {
     Ref {
@@ -130,7 +132,7 @@ pub struct Recall {
 /// A late search or Judge loses only its own votes. Failure to verify
 /// evidence aborts delivery. Hosts must also check Note.from on later reuse.
 pub async fn recall(view: &dyn View, query: &Query<'_>) -> Result<Recall, Unsure> {
-    let start = Instant::now();
+    let start = super::now();
     let budget = query.timeout;
     let deadline = start
         .checked_add(budget)

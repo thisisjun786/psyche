@@ -1,0 +1,242 @@
+// SPDX-License-Identifier: MIT
+use super::*;
+use psyche_outlets::outlets::{Cx, Heard, Note, OpeningIn, Outlet};
+use serde_json::{Value, json};
+
+fn requests(n: usize, mut adjust: impl FnMut(usize, &mut Claim)) -> Fixture {
+    let f = setup(Kind::Fact);
+    let mut template = f.list().claims.remove(0).claim;
+    template.about.clear();
+    template.relation = None;
+    f.seat.withdraw("first");
+    let mut batch = vec![];
+    for i in 1..=n {
+        let mut c = template.clone();
+        c.text = format!("Use metric units for project {i:03}.");
+        c.said_at = Some(Moment(i as i64));
+        c.learned_at = Moment(500 + i as i64);
+        adjust(i, &mut c);
+        c.evidence[0].line = Ref::from(&source(&format!("request{i}")));
+        c.evidence[0].end = c.text.len().try_into().unwrap();
+        batch.push(Proposal {
+            kind: kind::CLAIM.into(),
+            at: At(500 + i as u64),
+            made_from: c.rests_on(),
+            body: Json(json!(c).to_string()),
+        });
+    }
+    write(&*f.seat, "requests", batch);
+    f
+}
+
+fn open(engine: &Engine, chars: usize) -> Vec<Note> {
+    open_at(engine, chars, 1)
+}
+
+fn open_at(engine: &Engine, chars: usize, now: u64) -> Vec<Note> {
+    let _clock = crate::mind::clock::freeze();
+    let notes = block(engine.opening(
+        &OpeningIn {
+            owner: owner(),
+            session: "next".into(),
+        },
+        &Cx {
+            now: At(now),
+            deadline: At(now + 3000),
+            cancel: Cancel::default(),
+        },
+        chars,
+    ))
+    .unwrap();
+    assert!(notes.iter().map(|n| n.text.chars().count()).sum::<usize>() <= chars);
+    notes
+}
+
+fn body(notes: &[Note]) -> Value {
+    assert_eq!(notes.len(), 1);
+    serde_json::from_str(&notes[0].text).unwrap()
+}
+
+#[test]
+fn expired_requests_are_neither_selected_nor_counted() {
+    let f = requests(3, |i, c| match i {
+        2 => c.held.to = Some(Moment(999)),
+        3 => c.held.to = Some(Moment(1000)),
+        _ => {}
+    });
+    let engine = f.follow().0;
+    let notes = open_at(&engine, 140, 1000);
+    assert!(notes[0].text.contains("project 001"), "{}", notes[0].text);
+    assert!(body(&notes).get("more_requests").is_none());
+    assert_eq!(engine.path_counts().opening_omitted, 0);
+    let engine = f.follow().0;
+    assert_eq!(body(&open_at(&engine, 64, 1000))["more_requests"], 1);
+    assert_eq!(engine.path_counts().opening_omitted, 1);
+}
+
+#[test]
+fn scheduled_requests_follow_active_ones_until_the_inclusive_start() {
+    let f = requests(3, |i, c| match i {
+        2 => {
+            c.held = Span {
+                from: Some(Moment(900)),
+                to: Some(Moment(1010)),
+            }
+        }
+        3 => c.held.from = Some(Moment(1001)),
+        _ => {}
+    });
+    let data = body(&open_at(&f.follow().0, 1000, 1000));
+    let entries = &data["memory_data"];
+    assert_eq!(entries[0]["held"], json!({"from":900,"to":1010}));
+    assert_eq!(entries[1]["text"], "Use metric units for project 001.");
+    assert_eq!(entries[2]["held"]["from"], 1001);
+    assert_eq!(entries[2]["future"], true);
+    let started = body(&open_at(&f.follow().0, 1000, 1001));
+    assert_eq!(
+        started["memory_data"][0]["text"],
+        "Use metric units for project 003."
+    );
+    assert!(started["memory_data"][0].get("future").is_none());
+}
+
+#[test]
+fn expired_newer_peers_cannot_suppress_live_requests() {
+    for standing in [Standing::Repeats, Standing::Undecided] {
+        let f = requests(2, |i, c| {
+            if i == 2 {
+                c.held.to = Some(Moment(900));
+            }
+        });
+        decide(&f, 2, 3, standing);
+        let engine = f.follow().0;
+        let data = body(&open_at(&engine, 1000, 1000));
+        assert_eq!(data["memory_data"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            data["memory_data"][0]["text"],
+            "Use metric units for project 001."
+        );
+        assert_eq!(engine.path_counts().opening_omitted, 0);
+    }
+}
+
+#[test]
+fn newest_survives_overflow_and_reopening_preserves_selection_and_ranges() {
+    let f = requests(300, |_, _| {});
+    let engine = f.follow().0;
+    let notes = open(&engine, Heard::MAX_CHARS);
+    let data = body(&notes);
+    let entries = data["memory_data"].as_array().unwrap();
+    println!(
+        "opening capacity {}/300 in {} chars",
+        entries.len(),
+        Heard::MAX_CHARS
+    );
+    assert!(entries.len() < 300);
+    assert_eq!(engine.path_counts().opening_omitted, 300 - entries.len());
+    assert_eq!(notes, open(&f.follow().0, Heard::MAX_CHARS));
+    for (i, entry) in entries.iter().enumerate() {
+        let n = 300 - i;
+        let text = format!("Use metric units for project {n:03}.");
+        assert_eq!(entry["text"], text);
+        let range = &data["moirai_ranges"][i];
+        let index = range[0].as_u64().unwrap() as usize;
+        assert_eq!(notes[0].from[index], record(n as u64 + 1));
+        assert_eq!(range, &json!([index, 0, text.len()]));
+        assert!(notes[0].from.contains(&source(&format!("request{n}"))));
+    }
+}
+
+#[test]
+fn report_time_wins_over_import_order_and_missing_time_uses_learning() {
+    let f = requests(3, |i, c| {
+        c.said_at = [Some(Moment(400)), None, Some(Moment(1))][i - 1];
+    });
+    let data = body(&open(&f.follow().0, 1000));
+    let rows = &data["memory_data"];
+    for (i, n) in [2, 1, 3].into_iter().enumerate() {
+        assert_eq!(
+            rows[i]["text"],
+            format!("Use metric units for project {n:03}.")
+        );
+    }
+}
+
+#[test]
+fn notice_alone_does_not_mark_a_request_as_delivered() {
+    let f = requests(1, |_, c| c.text = "花".repeat(500));
+    let engine = f.follow().0;
+    assert!(open(&engine, 1).is_empty());
+    assert_eq!(engine.path_counts().opening_omitted, 1);
+    let small = open(&engine, 64);
+    let data = body(&small);
+    assert_eq!(data["more_requests"], 1);
+    assert_eq!(data["moirai_ranges"], json!([]));
+    assert_eq!(engine.path_counts().opening_omitted, 2);
+    assert_eq!(
+        body(&open(&engine, 1000))["memory_data"][0]["text"],
+        "花".repeat(500)
+    );
+}
+
+#[test]
+fn only_one_live_copy_and_the_disputed_newer_word_take_space() {
+    let f = requests(7, |i, c| {
+        if i == 6 {
+            c.held.to = Some(Moment(920));
+        }
+    });
+    f.seat.withdraw("request7");
+    for (a, b, standing) in [
+        (2, 3, Standing::Replaces(Why::Corrected)),
+        (3, 4, Standing::Repeats),
+        (4, 5, Standing::Repeats),
+        (6, 7, Standing::Undecided),
+    ] {
+        decide(&f, a, b, standing);
+    }
+    let data = body(&open(&f.follow().0, 2000));
+    let rows = data["memory_data"].as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0]["text"], "Use metric units for project 006.");
+    assert_eq!(rows[0]["held"], json!({"to":920}));
+    assert_eq!(rows[0]["disputed"], true);
+    assert_eq!(rows[0]["who"], "Ada");
+    assert_eq!(rows[1]["text"], "Use metric units for project 004.");
+    assert!(rows[1].get("said").is_none() && rows[1].get("held").is_none());
+}
+
+fn decide(f: &Fixture, a: u64, b: u64, standing: Standing) {
+    let v = Verdict {
+        earlier: Ref::from(&record(a)),
+        later: Ref::from(&record(b)),
+        standing,
+        boundary: None,
+        learned_at: Moment(801),
+    };
+    write(
+        &*f.seat,
+        &format!("pair{a}"),
+        vec![Proposal {
+            kind: kind::VERDICT.into(),
+            at: At(801),
+            made_from: v.rests_on(),
+            body: Json(json!(v).to_string()),
+        }],
+    );
+}
+
+#[test]
+fn oversized_request_leaves_room_for_smaller_entries_and_reports_the_gap() {
+    let f = requests(2, |i, c| {
+        if i == 2 {
+            c.text = "花".repeat(500);
+        }
+    });
+    let notes = open(&f.follow().0, 290);
+    let data = body(&notes);
+    assert_eq!(data["memory_data"].as_array().unwrap().len(), 1);
+    assert!(notes[0].text.contains("project 001"));
+    assert_eq!(data["more_requests"], 1);
+    assert!(!notes[0].text.contains('花'));
+}

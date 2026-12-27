@@ -148,6 +148,16 @@ jobs:
         run: cargo clippy --manifest-path tests/seat-kit/Cargo.toml --locked --workspace --all-targets -- -D warnings
       - name: Test seat kit
         run: cargo test --manifest-path tests/seat-kit/Cargo.toml --locked --workspace
+      - name: Check memory recovery and the ledger verifier
+        run: |
+          for kit in moirai-kit ledger-kit; do
+            manifest="tests/$kit/Cargo.toml"
+            cargo fmt --manifest-path "$manifest" --all -- --check
+            cargo clippy --manifest-path "$manifest" --locked --workspace --all-targets -- -D warnings
+            cargo test --manifest-path "$manifest" --locked --workspace
+          done
+          cargo clippy --manifest-path tests/ledger-kit/Cargo.toml --locked --features postgres --all-targets -- -D warnings
+          cargo test --manifest-path tests/ledger-kit/Cargo.toml --locked --features postgres
 
   postgres-seat:
     name: PostgreSQL seat
@@ -199,6 +209,11 @@ jobs:
             cargo test --locked -p psyche-recall-pg --test upgrade -- --ignored
           RECALL_ISOLATION_URL="host=127.0.0.1 user=postgres dbname=recall_isolation" \
             cargo test --locked -p psyche-recall-pg --test isolation -- --ignored
+      - name: Withdraw either original on both seats with the PostgreSQL index
+        run: |
+          psql -X -v ON_ERROR_STOP=1 -c "CREATE DATABASE recall_joint"
+          CARGO_TARGET_DIR="$PWD/target" PSYCHE_JOINT_DB="host=127.0.0.1 user=postgres dbname=recall_joint" \
+            bash crates/cognition/src/mind/engine/crash/live.sh --joint
       # Only the server suite requires control of the postmaster and its
       # persistent volume. Run it through the managed live.sh launcher.
 

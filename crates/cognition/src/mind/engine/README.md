@@ -1,0 +1,75 @@
+<!-- SPDX-License-Identifier: MIT -->
+# Moirai in the cognition engine
+
+`Engine` reads closed conversations and proposes records. The host owns the
+original lines, permissions and model calls. The commit seat stores the
+records and receipts. The search index can be rebuilt from the journal and
+the surviving records.
+
+## Connect a host
+
+1. Authenticate the owner. Start the seat with `engine::NAME` and restrict
+   writes to the owner's engine and its record kinds. Supply stable source
+   IDs and revisions through `Past`. Keep quoted text available at its
+   original UTF-8 byte offsets until withdrawal.
+2. Construct `Engine::new(seat, past, view, model)` and share clones between
+   the worker and the `Opening`, `Heard` and `Ended` plugs. Register optional
+   thoughts with `with_thought`. `Ended` requests a wake. The host must
+   schedule it and drive `Worker` until quiet.
+3. Use the runtime `Driver` or claim each selected step, verify its basis
+   before sending, and commit the proposals under that lease. A receipt
+   prevents replaying the same committed step. A process can still die
+   after sending a model request and before recording its answer.
+4. For direct queries, call `follow`, then `recall_view`, and pass the seat
+   in `Query`. A raw index can still contain a claim while withdrawal is
+   being applied. The plugs check sources again before publishing.
+5. Before replay or compaction, discard any note with a withdrawn `from`
+   reference. Call `restore` with the retained notes, or `restore_with_ranges`
+   to include original lines still visible in the request.
+
+The [Icarus test](../../../../../tests/moirai-kit/tests/support/mod.rs)
+shows the host connections with a file seat and an in-memory index.
+
+## Correct a claim
+
+Follow the seat and call `Edits::list` starting at zero. Continue from
+`after` even across an empty page. Refresh on `Changed` and follow again
+on `Behind`. Show the selected claim's evidence and any undecided peers.
+Correct the sources of a reading or page.
+
+Persist a fresh single-line stretch containing the person's words and a
+pending intent with the target sequence, listing cursor (`through`) and
+optional validity interval. Register the sources. Make the stretch available
+through `Past::stretch` and withhold it from `Past::ended`.
+
+`Edits::correct` needs no model. It commits the new claim, then the verdict
+and its link together. **Both claims can stand between those commits.**
+After a crash, replay the same intent with a fresh clock after any lease
+expires. The first receipt lets the engine finish without duplicating the
+claim. Publish the stretch to background extraction only after success.
+Refresh a rejected edit and keep its line out of extraction.
+
+Withdrawing the correction removes the verdict. The earlier claim can
+stand again if its own evidence survives. Forget its original lines to
+remove it too.
+
+## Limits
+
+- Losing either original invalidates a jointly supported claim. A replacement
+  link retains record numbers, the reason and positions for another
+  comparison. It supplies no evidence. A redrawn predecessor and its
+  surviving replacement remain unsettled until compared. Opening keeps the
+  surviving request. Older verdicts without links cannot trigger this
+  comparison. Historical reads omit pending marks whose onset is unknown.
+- Opening prioritizes active standing requests by when they were said,
+  falling back to when they were learned. Future requests follow active
+  ones. Expired requests are excluded. Entries must fit whole. The host
+  can read the cumulative `path_counts().opening_omitted` counter. The note
+  includes `more_requests` when space permits.
+- A missed deadline or unverified source can prevent delivery. Extraction
+  and comparisons depend on model answers. A receipt does not certify
+  that an answer is true.
+- The [withdrawal test](crash/erasure.rs) checks visible PostgreSQL rows
+  and derived search columns after the follower catches up. Erased text
+  can remain in WAL, old row versions before `VACUUM`, and backups.
+  Physical erasure and backup retention are outside the engine.

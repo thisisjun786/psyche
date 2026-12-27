@@ -1,0 +1,286 @@
+// SPDX-License-Identifier: MIT
+use super::{Note, Owner, PlugError, Quote, Ref, Seen, SourceRef, moment, record, request};
+use crate::mind::{
+    claim::{Kind, Moment, Standing, Verdict},
+    ports::Kept,
+};
+use psyche_outlets::commit::Record;
+use serde_json::json;
+use std::{
+    cmp::Reverse,
+    collections::{BTreeMap, BTreeSet, HashSet},
+};
+
+fn reported(row: &Kept) -> Moment {
+    row.claim.said_at.unwrap_or(row.claim.learned_at)
+}
+
+// Collapse connected retellings, not just adjacent pairs. Never report a
+// second copy when the first was already delivered in this session.
+fn requests(rows: &[Kept], now: Moment) -> BTreeSet<u64> {
+    let live: BTreeMap<_, _> = rows
+        .iter()
+        .filter(|r| {
+            r.claim.always
+                && r.claim.held.to.is_none_or(|end| now < end)
+                && r.replaced_by.is_none()
+                && !r.claim.fiction
+                && !r.claim.text.trim().is_empty()
+        })
+        .map(|r| (r.seq, r))
+        .collect();
+    let priority = |row: &Kept| {
+        (
+            row.claim.held.from.is_none_or(|start| start <= now),
+            reported(row),
+            row.seq,
+        )
+    };
+    let mut selected = BTreeSet::new();
+    let mut seen = BTreeSet::new();
+    for &row in live.values() {
+        if !seen.insert(row.seq) {
+            continue;
+        }
+        let mut newest = row;
+        let mut stack = vec![row];
+        while let Some(peer) = stack.pop() {
+            if priority(peer) > priority(newest) {
+                newest = peer;
+            }
+            for id in &peer.repeats {
+                if let Some(&next) = live.get(id)
+                    && seen.insert(*id)
+                {
+                    stack.push(next);
+                }
+            }
+        }
+        if !newest
+            .undecided
+            .iter()
+            .filter_map(|id| live.get(id))
+            .any(|other| priority(other) > priority(newest))
+        {
+            selected.insert(newest.seq);
+        }
+    }
+    selected
+}
+
+pub(super) struct Selection {
+    pub note: Option<(Note, Vec<Quote>)>,
+    pub omitted: usize,
+}
+
+pub(super) fn select(
+    owner: &Owner,
+    talks: &[super::super::follow::Talk],
+    rows: &[Kept],
+    ledger: &[Record],
+    given: &[Quote],
+    chars: usize,
+    now: Moment,
+) -> Result<Selection, PlugError> {
+    let last = talks.iter().map(|talk| moment(talk.at)).max();
+    let lines: BTreeMap<_, _> = talks
+        .iter()
+        .flat_map(|talk| &talk.lines)
+        .map(|line| (&line.source, line.text.as_str()))
+        .collect();
+    let mut changes = BTreeMap::<Ref, Vec<_>>::new();
+    let mut claims = BTreeMap::new();
+    for row in ledger {
+        match row.proposal.kind.as_str() {
+            super::super::kind::CLAIM => {
+                claims.insert(row.seq, row);
+            }
+            super::super::kind::VERDICT => {
+                let verdict: Verdict = serde_json::from_str(&row.proposal.body.0)
+                    .map_err(|_| PlugError("invalid verdict".into()))?;
+                if let Standing::Replaces(why) = verdict.standing {
+                    changes.entry(verdict.later).or_default().push((row, why));
+                }
+            }
+            _ => {}
+        }
+    }
+    let standing = requests(rows, now);
+    let mut candidates = Vec::new();
+    for row in rows {
+        let c = &row.claim;
+        let Some(source) = claims.get(&row.seq) else {
+            continue;
+        };
+        let id = Ref::from(&record(row.seq));
+        let edges = changes.get(&id).map_or(&[][..], Vec::as_slice);
+        let reading = c.kind == Kind::Reading;
+        let changed = last.is_some_and(|cut| {
+            (c.replaces.is_some() && c.learned_at > cut)
+                || edges.iter().any(|(edge, _)| moment(edge.proposal.at) > cut)
+        });
+        if row.replaced_by.is_some()
+            || (c.always && !standing.contains(&row.seq))
+            || c.fiction
+            || c.text.trim().is_empty()
+            || (reading && c.holder != owner.agent())
+            || !(c.always
+                || (reading && c.about.iter().any(|name| name == owner.person()))
+                || changed)
+        {
+            continue;
+        }
+        // Only a cited, byte-identical slice can establish verbatim delivery.
+        let Ok(end) = u32::try_from(c.text.len()) else {
+            continue;
+        };
+        let range = c
+            .evidence
+            .iter()
+            .find(|q| {
+                lines
+                    .get(&q.line)
+                    .and_then(|text| text.get(q.start as usize..q.end as usize))
+                    == Some(c.text.as_str())
+            })
+            .cloned()
+            .unwrap_or(Quote {
+                line: id,
+                start: 0,
+                end,
+            });
+        candidates.push((row, source, edges, range));
+    }
+    candidates.sort_by_key(|(row, ..)| {
+        (
+            !row.claim.always,
+            row.claim.always && row.claim.held.from.is_some_and(|start| now < start),
+            Reverse(row.claim.always.then(|| reported(row))),
+            row.claim.kind != Kind::Reading,
+            row.seq,
+        )
+    });
+
+    let mut entries = Vec::new();
+    let mut from = Vec::new();
+    let mut indices = BTreeMap::new();
+    let mut ranges = Vec::new();
+    let mut wording = HashSet::new();
+    let mut missing = Vec::new();
+    let mut left = chars.saturating_sub(r#"{"memory_data":[],"moirai_ranges":[]}"#.len());
+    for (row, source, edges, range) in candidates {
+        let c = &row.claim;
+        if c.always
+            && !wording.insert((
+                &c.holder,
+                &c.text,
+                c.held.from,
+                c.held.to,
+                &c.origin,
+                c.kind,
+            ))
+        {
+            continue;
+        }
+        if given.contains(&range) {
+            continue;
+        }
+        let change = c
+            .replaces
+            .as_ref()
+            .map(|r| r.why)
+            .or_else(|| edges.first().map(|(_, why)| *why));
+        let value = if c.always {
+            let mut value = json!({"who":c.holder,"text":c.text});
+            if c.kind != Kind::Fact {
+                value["kind"] = json!(c.kind);
+            }
+            if let Some(origin) = &c.origin {
+                value["origin"] = json!(origin);
+            }
+            if let Some(change) = change {
+                value["change"] = json!(change);
+            }
+            if let Some(start) = c.held.from {
+                value["held"]["from"] = json!(start);
+                if now < start {
+                    value["future"] = json!(true);
+                }
+            }
+            if let Some(end) = c.held.to {
+                value["held"]["to"] = json!(end);
+            }
+            if !row.undecided.is_empty() {
+                value["disputed"] = json!(true);
+            }
+            value
+        } else {
+            json!({"kind":c.kind,"who":c.holder,"origin":c.origin,"text":c.text,
+                "held":c.held,"said":c.said_at,"change":change,"disputed":!row.undecided.is_empty()})
+        };
+        // Append sources in entry order so later entries cannot change
+        // the encoded width of an earlier range index.
+        let mut sources = BTreeSet::from([record(row.seq)]);
+        sources.extend(c.rests_on());
+        sources.extend(source.proposal.made_from.iter().cloned());
+        for (edge, _) in edges {
+            sources.insert(record(edge.seq));
+            sources.extend(edge.proposal.made_from.iter().cloned());
+        }
+        sources.retain(|s| !indices.contains_key(s));
+        let line = SourceRef::from(&range.line);
+        let index = indices
+            .get(&line)
+            .copied()
+            .unwrap_or_else(|| from.len() + sources.range(..line).count());
+        let cost = value.to_string().chars().count()
+            + json!([index, range.start, range.end]).to_string().len()
+            + 2 * usize::from(!entries.is_empty());
+        let notice = if !c.always && !missing.is_empty() {
+            notice_size(missing.len()).min(left)
+        } else {
+            0
+        };
+        let Some(remaining) = left.checked_sub(cost + notice) else {
+            if c.always {
+                missing.push(record(row.seq));
+            }
+            continue;
+        };
+        left = remaining + notice;
+        entries.push(value);
+        ranges.push(range);
+        for source in sources {
+            indices.insert(source.clone(), from.len());
+            from.push(source);
+        }
+    }
+    let omitted = missing.len();
+    let mut body = json!({"memory_data":entries,"moirai_ranges":[]});
+    if !missing.is_empty() && notice_size(missing.len()) <= left {
+        body["more_requests"] = json!(missing.len());
+        if from.is_empty() {
+            // A notice has sources, but delivers no words.
+            from = missing;
+        }
+    }
+    if from.is_empty() {
+        return Ok(Selection {
+            note: None,
+            omitted,
+        });
+    }
+    let note = Note {
+        text: body.to_string(),
+        from,
+        seen: Seen::ModelOnly,
+    };
+    Ok(Selection {
+        note: Some((request::encode(note, &ranges)?, ranges)),
+        omitted,
+    })
+}
+
+fn notice_size(count: usize) -> usize {
+    r#","more_requests":"#.len() + count.to_string().len()
+}

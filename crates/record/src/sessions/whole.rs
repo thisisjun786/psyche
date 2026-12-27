@@ -10,11 +10,16 @@ pub struct Launch {
     pub receipt: crate::tools::Launched,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Entries {
+/// Withdrawal-checked inputs for a new handoff, tied to one journal snapshot.
+pub struct RebuildView {
+    pub entries: Entries,
     pub(crate) key: SessionKey,
     pub(crate) through: usize,
     pub(crate) omissions: [u8; 32],
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Entries {
     pub items: Vec<Item>,
     /// Recorded offsets by raw sequence minus one, including any gaps.
     pub utc_offsets: Vec<Option<i32>>,
@@ -58,6 +63,11 @@ impl Sessions {
 
     /// Trusted application view. Sequence numbers include gaps for raw records.
     pub fn entries(&self, key: &SessionKey) -> Result<Entries, StoreError> {
+        Ok(self.rebuild_view(key)?.entries)
+    }
+
+    /// Like `entries`, retaining the basis for [`crate::Session::record_rebuilt`].
+    pub fn rebuild_view(&self, key: &SessionKey) -> Result<RebuildView, StoreError> {
         let journal = self.journal(key)?;
         let mut items = journal.items;
         let (fallen, through) = self.related(key, &items)?;
@@ -177,15 +187,17 @@ impl Sessions {
         if !withdrawn.is_empty() {
             redact_pending_handoffs(&mut items, &mut withdrawn);
         }
-        Ok(Entries {
+        Ok(RebuildView {
             key: key.clone(),
             through: journal.offsets.len(),
             omissions: omissions(&unacknowledged),
-            items,
-            utc_offsets: journal.offsets,
-            origins,
-            withdrawn,
-            launches: journal.launches,
+            entries: Entries {
+                items,
+                utc_offsets: journal.offsets,
+                origins,
+                withdrawn,
+                launches: journal.launches,
+            },
         })
     }
 }

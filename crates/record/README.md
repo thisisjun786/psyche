@@ -52,8 +52,8 @@ surviving originals. IDs are local to the session. Refresh the snapshot and
 check sources again before use after a withdrawal.
 
 A withdrawal in another session or an unavailable original can invalidate
-a copied handoff. Rebuild from the surviving originals in a fresh
-`entries(&key)?` view and call `record_rebuilt(&view, summary).await`.
+a copied handoff. Obtain a fresh `view` with `rebuild_view(&key)?`. Rebuild
+from the originals in `view.entries` and call `record_rebuilt(&view, summary).await`.
 The same append records which omissions the rebuild accounted for. A later
 loss invalidates that handoff again. This does not revoke the original.
 

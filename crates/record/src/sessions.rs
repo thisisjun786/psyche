@@ -13,7 +13,7 @@ use std::{
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
 };
-pub use whole::{Entries, Launch};
+pub use whole::{Entries, Launch, RebuildView};
 
 #[derive(Clone)]
 pub struct Sessions {

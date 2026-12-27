@@ -439,9 +439,10 @@ async fn rebuilding_in_a_fork_acknowledges_only_losses_seen_by_that_snapshot() {
                 .unwrap();
             drop(root);
         }
-        let view = db.entries(&copy).unwrap();
+        let view = db.rebuild_view(&copy).unwrap();
         assert!(
-            view.clone()
+            view.entries
+                .clone()
                 .summary_trace()
                 .latest()
                 .unwrap()

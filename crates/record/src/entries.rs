@@ -296,7 +296,7 @@ impl<S: Store> Session<S> {
     /// foreign omissions alongside the handoff, never as global withdrawals.
     pub async fn record_rebuilt(
         &mut self,
-        view: &crate::Entries,
+        view: &crate::RebuildView,
         summary: Shortened,
     ) -> Result<Item, StoreError> {
         if self.key() != &view.key || self.lines.len() != view.through {

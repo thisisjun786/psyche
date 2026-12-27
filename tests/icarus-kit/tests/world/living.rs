@@ -440,6 +440,13 @@ fn sound(records: &[Record], life: &Life) {
                     next.is_none_or(|next| free + way <= next),
                     "{who} set out before deciding to: {body}"
                 );
+            } else if change["move"] == "worded" {
+                // Other words for a date leave its hour as the two agreed on it.
+                let step = change["plan"].as_str().and_then(|id| agreed.get(id));
+                assert!(
+                    step.is_none_or(|step| change["step"]["at"] == *step),
+                    "new words for what is not agreed on: {body}"
+                );
             } else if change["move"] != "drop" {
                 let step = change["plan"].as_str().and_then(|id| agreed.get(id));
                 assert!(
@@ -709,7 +716,10 @@ async fn new_words_for_a_date_bring_the_other_nothing_but_the_day() {
             .map(input)
             .any(|i| i["reword"].is_null() && i["plans"].to_string().contains("yesterday's chart"));
         assert_eq!(read, taken);
-        let life = town.life().await;
+        let (records, life) = (town.records().await, town.life().await);
+        sound(&records, &life);
+        let worded = |b: &Value| b["plans"].to_string().contains(r#""move":"worded""#);
+        assert_eq!(bodies(&records).iter().any(worded), taken);
         let living = town.worker(town.seat());
         for id in VILLAGERS {
             for note in [living.tell(&life, id, &[]), living.today(&life, id)] {

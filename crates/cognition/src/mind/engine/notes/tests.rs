@@ -212,6 +212,7 @@ fn opening_keeps_record_and_support_without_hiding_the_paraphrased_line() {
         held: Default::default(),
         said_at: None,
         utc_offset_min: None,
+        held_utc_offset_min: None,
         learned_at: Moment(6),
         fiction: false,
         always: false,

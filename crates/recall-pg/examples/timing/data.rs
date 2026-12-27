@@ -161,6 +161,7 @@ impl Record {
             held,
             said_at: Some(at),
             utc_offset_min: line.utc_offset_min,
+            held_utc_offset_min: None,
             learned_at: at,
             always: false,
             derived_from: Vec::new(),

@@ -54,6 +54,7 @@ fn batch(n: u64) -> Result<Batch> {
             held: Span::default(),
             said_at: Some(line.at),
             utc_offset_min: line.utc_offset_min,
+            held_utc_offset_min: None,
             learned_at: line.at,
             fiction: false,
             always: false,

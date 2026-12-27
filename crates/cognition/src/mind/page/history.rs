@@ -163,7 +163,7 @@ impl Draft<'_> {
                             }
                             match v.boundary {
                                 Some(at) => {
-                                    let local = at.local(later.claim.utc_offset_min);
+                                    let local = at.local(later.claim.held_offset());
                                     format!("Until {}", account::date(local))
                                 }
                                 None => "Earlier".into(),

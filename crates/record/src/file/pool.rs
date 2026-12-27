@@ -1,20 +1,25 @@
 // SPDX-License-Identifier: MIT
 //! Share a few blocking workers across journals, independent of the host executor.
-use super::{StoreError, unsure};
+use super::{Journal, StoreError, unsure};
 use std::future::poll_fn;
 use std::io;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::{Arc, LazyLock, Mutex, mpsc};
+use std::sync::{Arc, Mutex, mpsc};
 use std::task::{Poll, Waker};
 
 type Job = Box<dyn FnOnce() + Send>;
 
-static POOL: LazyLock<io::Result<mpsc::Sender<Job>>> = LazyLock::new(|| {
+fn pool() -> io::Result<mpsc::Sender<Job>> {
+    static POOL: Mutex<Option<mpsc::Sender<Job>>> = Mutex::new(None);
+    let mut pool = POOL.lock().unwrap();
+    if let Some(sender) = &*pool {
+        return Ok(sender.clone());
+    }
     let (sender, receiver) = mpsc::channel::<Job>();
     let queue = Arc::new(Mutex::new(receiver));
-    for _ in 0..4 {
+    for i in 0..4 {
         let queue = queue.clone();
-        std::thread::Builder::new()
+        let worker = std::thread::Builder::new()
             .name("psyche-journal".into())
             .spawn(move || {
                 loop {
@@ -24,10 +29,17 @@ static POOL: LazyLock<io::Result<mpsc::Sender<Job>>> = LazyLock::new(|| {
                     };
                     job();
                 }
-            })?;
+            });
+        if let Err(error) = worker {
+            if i == 0 {
+                return Err(error);
+            }
+            break;
+        }
     }
+    *pool = Some(sender.clone());
     Ok(sender)
-});
+}
 
 struct Reply<T> {
     result: Option<Result<T, StoreError>>,
@@ -37,17 +49,28 @@ struct Reply<T> {
 // Once submitted, a write can finish even if the caller stops waiting.
 // Session marks the write uncertain until it receives our acknowledgement.
 pub(super) async fn run<T: Send + 'static>(
-    work: impl FnOnce() -> Result<T, StoreError> + Send + 'static,
+    journal: Arc<Mutex<Journal>>,
+    work: impl FnOnce(&mut Journal) -> Result<T, StoreError> + Send + 'static,
 ) -> Result<T, StoreError> {
-    let pool = POOL.as_ref().map_err(unsure)?;
+    let pool = pool().map_err(unsure)?;
     let reply = Arc::new(Mutex::new(Reply {
         result: None,
         waker: None,
     }));
     let worker = Arc::downgrade(&reply);
     pool.send(Box::new(move || {
-        let result = catch_unwind(AssertUnwindSafe(work))
-            .unwrap_or_else(|_| Err(unsure("Session file operation panicked.")));
+        let result = catch_unwind(AssertUnwindSafe(|| {
+            let mut locked = journal.lock().map_err(unsure)?;
+            // A queued open must not revoke a newer writer after the caller
+            // stopped waiting. Once started, finish the operation under lock.
+            if worker.strong_count() == 0 {
+                return Err(unsure("Session file operation cancelled."));
+            }
+            work(&mut locked)
+        }))
+        .unwrap_or_else(|_| Err(unsure("Session file operation panicked.")));
+        // An immediate reopen after the reply must not see our old file lock.
+        drop(journal);
         let Some(worker) = worker.upgrade() else {
             return;
         };

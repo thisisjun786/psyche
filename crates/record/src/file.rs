@@ -99,7 +99,22 @@ fn verified(line: &[u8]) -> bool {
     hex == checksum(payload)
 }
 
+const MISSING: &str = "Session file was deleted or moved. Saving stopped.";
+const REPLACED: &str = "Session file was replaced. Saving stopped.";
+
 impl FileStore {
+    /// Fixed diagnostics callers can show without exposing arbitrary I/O details.
+    pub fn path_message(error: &StoreError) -> Option<&'static str> {
+        let StoreError::Unsure(reason) = error else {
+            return None;
+        };
+        match reason.as_str() {
+            MISSING => Some(MISSING),
+            REPLACED => Some(REPLACED),
+            _ => None,
+        }
+    }
+
     pub fn open(path: impl AsRef<Path>) -> io::Result<Self> {
         Self::options(path.as_ref(), true, false)
     }
@@ -158,25 +173,25 @@ impl Drop for Journal {
 impl Journal {
     // A locked descriptor can outlive its directory entry. Check both before
     // touching the journal and after the sync, before acknowledging success.
-    fn check_path(&mut self) -> Result<(), StoreError> {
+    fn verify_path(&self) -> io::Result<()> {
         match std::fs::metadata(&self.path) {
             #[cfg(unix)]
             Ok(found) if (found.dev(), found.ino()) != self.file_id => {
-                self.fence = None;
-                Err(unsure("Session file was replaced. Saving stopped."))
+                Err(io::Error::other(REPLACED))
             }
             Ok(_) => Ok(()),
-            Err(error) => {
-                self.fence = None;
-                if error.kind() == io::ErrorKind::NotFound {
-                    Err(unsure("Session file was deleted or moved. Saving stopped."))
-                } else {
-                    Err(unsure(format!(
-                        "Cannot verify the session file. Saving stopped. {error}"
-                    )))
-                }
-            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Err(io::Error::other(MISSING)),
+            Err(e) => Err(io::Error::other(format!(
+                "Cannot verify the session file. Saving stopped. {e}"
+            ))),
         }
+    }
+
+    fn check_path(&mut self) -> Result<(), StoreError> {
+        self.verify_path().map_err(|e| {
+            self.fence = None;
+            unsure(e)
+        })
     }
 
     // Discover saved tails under the writer lock. A short write during
@@ -232,6 +247,7 @@ impl Journal {
         for id in first..=u64::MAX {
             let mut path = self.path.as_os_str().to_owned();
             path.push(format!(".torn.{id}"));
+            self.verify_path()?;
             let mut copy = match options.open(&path) {
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
                 result => result?,
@@ -239,6 +255,7 @@ impl Journal {
             copy.write_all(tail)?;
             copy.sync_all()?;
             sync_parent(&self.path)?;
+            self.verify_path()?;
             return self.file.set_len(offset);
         }
         Err(io::Error::other("tail numbers exhausted"))
@@ -408,8 +425,7 @@ impl Journal {
 
 impl Store for FileStore {
     fn open(&self, key: SessionKey) -> BoxFuture<'_, Result<Opened, StoreError>> {
-        let journal = self.0.clone();
-        Box::pin(pool::run(move || journal.lock().map_err(unsure)?.open(key)))
+        Box::pin(pool::run(self.0.clone(), move |journal| journal.open(key)))
     }
 
     fn append<'a>(
@@ -419,15 +435,11 @@ impl Store for FileStore {
         lines: &'a [Json],
     ) -> BoxFuture<'a, Result<u64, StoreError>> {
         Box::pin(async move {
-            let journal = self.0.clone();
             let key = writer.key().clone();
             let fence = writer.fence();
             let lines = lines.to_vec();
-            pool::run(move || {
-                journal
-                    .lock()
-                    .map_err(unsure)?
-                    .append(&key, fence, after, &lines)
+            pool::run(self.0.clone(), move |journal| {
+                journal.append(&key, fence, after, &lines)
             })
             .await
         })
@@ -528,6 +540,58 @@ mod executor_tests {
         assert_eq!(holder.join().unwrap(), Ok(()), "the executor stalled");
         progress.await.unwrap().unwrap();
         result
+    }
+
+    #[test]
+    fn repair_skips_a_journal_moved_after_the_scan_started() {
+        let path = std::env::temp_dir().join(format!("psyche-repair-{}.jsonl", std::process::id()));
+        let moved = path.with_extension("moved");
+        let store = FileStore::options(&path, true, true).unwrap();
+        std::fs::write(&path, b"partial").unwrap();
+        std::fs::rename(&path, &moved).unwrap();
+        let result = store.0.lock().unwrap().save_tail(b"partial", 0);
+        let bytes = std::fs::read(&moved).unwrap();
+        std::fs::remove_file(&moved).unwrap();
+        let backup = path.with_extension("jsonl.torn.0");
+        let created = backup.exists();
+        if created {
+            std::fs::remove_file(backup).unwrap();
+        }
+        assert!(result.is_err());
+        assert_eq!(bytes, b"partial");
+        assert!(!created);
+    }
+
+    #[tokio::test]
+    async fn abandoned_open_cannot_fence_a_live_writer_after_waiting_for_the_lock() {
+        use std::task::{Context, Waker};
+        let path = std::env::temp_dir().join(format!("psyche-cancel-{}.jsonl", std::process::id()));
+        let store = FileStore::options(&path, true, true).unwrap();
+        let key = SessionKey {
+            owner: Owner::new("app", "p", "a").unwrap(),
+            name: "s".into(),
+        };
+        let mut writer = store.open(key.clone()).await.unwrap().writer;
+        {
+            let _guard = store.0.lock().unwrap();
+            let mut pending = store.open(key);
+            assert!(
+                pending
+                    .as_mut()
+                    .poll(&mut Context::from_waker(Waker::noop()))
+                    .is_pending()
+            );
+        }
+        // Wait for the queued job to release its journal reference.
+        let until = std::time::Instant::now() + Duration::from_secs(2);
+        while Arc::strong_count(&store.0) > 1 {
+            assert!(std::time::Instant::now() < until);
+            tokio::task::yield_now().await;
+        }
+        let written = store.append(&mut writer, 0, &[Json("1".into())]).await;
+        drop(store);
+        std::fs::remove_file(path).unwrap();
+        assert_eq!(written, Ok(1));
     }
 
     #[tokio::test(flavor = "current_thread")]

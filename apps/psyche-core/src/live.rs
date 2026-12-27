@@ -190,7 +190,9 @@ fn storage(error: StoreError) -> Failure {
             StoreError::Taken => "session is already open",
             StoreError::Damaged { .. } => "damaged session",
             StoreError::Newer { .. } => "session requires a newer version",
-            StoreError::Unsure(_) => "session storage unavailable",
+            StoreError::Unsure(_) => {
+                FileStore::path_message(&error).unwrap_or("session storage unavailable")
+            }
         },
     )
 }
@@ -642,4 +644,18 @@ fn runtime_open_reports_the_host_cause_and_redacts_credentials() {
     assert!(message.contains("rejected"));
     assert_eq!(message, "rejected [redacted]");
     assert!(!message.contains("private-marker"));
+}
+
+#[test]
+fn journal_path_errors_reach_the_cli_without_arbitrary_details() {
+    for message in [
+        "Session file was deleted or moved. Saving stopped.",
+        "Session file was replaced. Saving stopped.",
+    ] {
+        let Failure(code, shown) = storage(StoreError::Unsure(message.into()));
+        assert_eq!(code, Exit::Session);
+        assert_eq!(shown, message);
+    }
+    let Failure(_, shown) = storage(StoreError::Unsure("/private/data".into()));
+    assert_eq!(shown, "session storage unavailable");
 }

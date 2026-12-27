@@ -268,6 +268,24 @@ fn opening() -> Opening {
 }
 
 #[tokio::test]
+async fn a_missing_journal_reports_the_loss_before_sending_any_words() {
+    let dir = tempfile::tempdir().unwrap();
+    let model = automatic(reply);
+    let live = runtime(&dir, model.clone())
+        .open(key(), opening(), How::Create, None)
+        .await
+        .unwrap();
+    let path = dir.path().join(key().name);
+    std::fs::remove_file(&path).unwrap();
+    let error = live.say("hello", Delivery::Immediate).await.unwrap_err();
+    assert!(matches!(error, Error::Store(StoreError::Unsure(_))));
+    assert!(error.to_string().contains("deleted or moved"));
+    live.close().await.unwrap();
+    assert!(model.sent.lock().unwrap().is_empty());
+    assert!(!path.exists());
+}
+
+#[tokio::test]
 async fn opening_words_stream_and_resume_with_the_same_prefix() {
     let dir = tempfile::tempdir().unwrap();
     let model = Arc::new(Script::default());

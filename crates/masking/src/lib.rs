@@ -503,7 +503,7 @@ static YAML_SCALAR: LazyLock<Regex> = LazyLock::new(|| {
     let name = format!(r#"["']?(?P<name>{FIELD_NAME}|{KOREAN_NAME})["']?"#);
     let word = r#"[^=!&*#\s,;|"'{}\[\]][^\s,;|"'{}\[\]]*"#;
     Regex::new(&format!(
-        r"(?m)^(?:\d+\|)?[ \t]*(?:-[ \t]+)?{name}[ \t]*:[ \t]+(?P<marks>{marks})[ \t]+(?P<value>{word})[ \t]*\r?(?:$|[,;])"
+        r"(?m)^(?:\d+\|)?[ \t]*(?:-[ \t]+)?{name}[ \t]*:[ \t]+(?P<marks>{marks})[ \t]+(?P<value>{word})(?:[ \t]*\r?$|(?P<more>[ \t,;]))"
     )).unwrap()
 });
 
@@ -1160,7 +1160,7 @@ fn yaml_tag(text: &str, value: Match) -> bool {
     static BUILTIN: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(&format!(r"\A{SCALAR_TAG}\z")).unwrap());
     static REFERENCE: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r#"(?m)\A[ \t]+(?:&[A-Za-z0-9_.-]+[ \t]+)?(?:["']|[A-Za-z0-9_./-]+[ \t]*\r?$)"#)
+        Regex::new(r#"(?m)\A[ \t]+(?:&[A-Za-z0-9_.-]+[ \t]+)?(?:["']|[A-Za-z0-9_./-]+(?:[ \t]*\r?$|[ \t]+#))"#)
             .unwrap()
     });
     value.as_str().starts_with('!')
@@ -1176,10 +1176,19 @@ fn mask_fields<'a>(text: &'a str, pattern: &Regex, reject_clock: bool) -> Cow<'a
         if yaml_tag(text, value)
             || caps.name("marks").is_some_and(|m| {
                 matches!(m.as_str(), "&mut" | "&dyn")
-                    || (m.as_str().contains('&') && whole.as_str().ends_with([',', ';']))
+                    || (m.as_str().contains('&') && caps.name("more").is_some())
             })
         {
             return whole.as_str().to_owned();
+        }
+        // A Korean particle stays outside a tagged value, as it does for
+        // an ordinary label. A word entirely in Hangul stays readable.
+        if caps.name("marks").is_some()
+            && let Some(at) = val.find(|c: char| ('가'..='힣').contains(&c))
+            && Field::of(&caps["name"]).is_some_and(|field| field.korean)
+        {
+            val = &val[..at];
+            end = value.start() + at;
         }
         // Sentence punctuation at the end stays outside the value.
         if reject_clock && matches!(val.as_bytes().last(), Some(b'.' | b'!' | b'?')) {
@@ -2091,6 +2100,27 @@ mod tests {
             ("password: !Passw0rd & user: kim", "password: {S} & user: kim"),
         ] {
             assert_eq!(file_content(input, false), expected.replace("{S}", SECRET), "{input}");
+        }
+    }
+
+    #[test]
+    fn scalar_tags_keep_the_value_hidden_before_following_text() {
+        for name in ["password", "비밀번호", "개인 키", "private_key"] {
+            for rest in [" # comment", " in prose", "\t입니다", ". 다음 줄\r\n"] {
+                let input = format!("{name}: !!str summer{rest}");
+                assert_eq!(file_content(&input, false), format!("{name}: !!str {SECRET}{rest}"));
+            }
+        }
+        assert_eq!(file_content("로그인 코드: !!int 483921입니다.", false), format!("로그인 코드: !!int {SECRET}입니다."));
+        for input in [
+            "비밀번호: !!str 필수 항목",
+            "비밀번호: &login summer in prose",
+            "password: !!str &login summer # comment",
+            "password: &login !!str summer, id: 2",
+            "password: !secret name # reference",
+            "비밀번호: !secret name # reference",
+        ] {
+            assert_eq!(file_content(input, false), input, "{input}");
         }
     }
 

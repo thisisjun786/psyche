@@ -10,9 +10,10 @@ For a single unquoted word, the field must start a line, optionally after
 indentation, a list dash or a displayed line number. The name can be in
 quotes. The marker and value must follow the colon on that line.
 
-- The built-in scalar tags `!!str`, `!!int`, `!!float`, `!!bool`, `!!null`,
-  `!!binary` and `!!timestamp` can precede a value ending at the line
-  boundary, a comma or a semicolon.
+- After a built-in scalar tag (`!!str`, `!!int`, `!!float`, `!!bool`,
+  `!!null`, `!!binary` or `!!timestamp`), the first word is the value.
+  A space, tab, comma, semicolon or line ending closes it. For example,
+  `비밀번호: !!str summer # note` becomes `비밀번호: !!str «redacted-secret» # note`.
 - An anchor such as `&login` requires the value to end the line, allowing
   trailing spaces or tabs. A built-in tag may appear on either side of it.
   Without a tag, the Rust borrow forms `&mut` and `&dyn` stay readable.

@@ -32,6 +32,9 @@ pub struct JudgmentRunner {
 
 impl JudgmentRunner {
     pub fn new(provider: Option<Arc<dyn JudgmentProvider>>, host: Arc<dyn JudgmentHost>) -> Self {
+        if provider.is_some() {
+            Privacy::prepare();
+        }
         Self {
             provider,
             host,

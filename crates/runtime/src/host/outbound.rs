@@ -12,6 +12,15 @@ fn blocked() -> ModelError {
 }
 
 impl Privacy<'_> {
+    /// Compile the shared masking patterns before the first timed judgment.
+    /// No user input or provider call is needed to initialize them.
+    pub(crate) fn prepare() {
+        static INIT: std::sync::Once = std::sync::Once::new();
+        INIT.call_once(|| {
+            let _ = Privacy(&[]).text("");
+        });
+    }
+
     /// Screen the full batch before the first send. Options identify answers
     /// by position and image references identify existing objects, so neither
     /// can be rewritten. The runner has already validated a single scope.

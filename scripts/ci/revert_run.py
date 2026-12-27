@@ -14,11 +14,12 @@ from pathlib import Path
 
 from scripts.ci.auto_revert import MOVED, Merge, Run, blocker, reproduction
 from scripts.ci.nightly_issue import Api, _gh, _paged, nightly_failure, record_failure, report
+from scripts.ci.revert_status import failed_jobs
 
 
 def failures(api: Api, path: str, attempt: int) -> set[str]:
     jobs = _paged(api, f"{path}/attempts/{attempt}/jobs", "jobs")
-    return {job["name"] for job in jobs if job["conclusion"] in ("failure", "timed_out")}
+    return failed_jobs(jobs)
 
 
 def retry_once(api: Api, repo: str, run: Run) -> str | None:

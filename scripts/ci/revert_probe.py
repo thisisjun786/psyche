@@ -13,8 +13,15 @@ from urllib.parse import quote
 from scripts.ci.flaky_checks import _job_log
 from scripts.ci.nightly_issue import patiently
 from scripts.ci.revert_search import Unproved
+from scripts.ci.revert_status import RUST_LANES, failed_jobs
 
-JOBS = {"checks": "Checks", "rust": "Rust", "toolbox": "Toolbox", "runtime": "Runtime"}
+EXECUTION_JOBS = {
+    "checks": "Checks",
+    "toolbox": "Toolbox",
+    **{key: name for key, (name, _) in RUST_LANES.items()},
+}
+# Older attempts have an unsplit Rust job. Its name now belongs to the summary.
+JOBS = {**EXECUTION_JOBS, "rust": "Rust", "runtime": "Runtime"}
 SHA = re.compile(r"[0-9a-f]{40}")
 
 
@@ -71,6 +78,8 @@ def _job(repo: str, run_id: int, attempt: int, job: str) -> dict:
     if (not _positive(row.get("id")) or row.get("run_id") != run_id or row.get("run_attempt") != attempt
             or row.get("status") != "completed" or row.get("conclusion") not in ("success", "failure")):
         raise Unproved("No definitive job result for this attempt.")
+    if job in RUST_LANES and row["conclusion"] == "failure" and failed_jobs(jobs) != {row["name"]}:
+        raise Unproved("Expected a single failing execution lane.")
     return row
 
 
@@ -122,6 +131,36 @@ def _tap_failures(log: str) -> list[tuple[str, str]]:
     return failures
 
 
+# Only these ci.yml steps compile or run Rust tests. The log covers the whole job.
+_RUST_STEPS = {
+    "rust-workspace": {
+        "Lint workspace": "clippy",
+        "Test workspace": "nextest",
+        "Test workspace doctests": "doctest",
+    },
+    "rust-kits-icarus": {
+        "Lint Icarus replay": "clippy",
+        "Test Icarus replay": "nextest",
+        "Lint Icarus kit": "clippy",
+        "Test Icarus kit": "nextest",
+    },
+    "rust-kits-storage": {
+        "Lint seat kit": "clippy",
+        "Test seat kit": "nextest",
+        "Test memory recovery and build the ledger verifier": "nextest",
+    },
+    "postgres-seat-run": {
+        "Check PostgreSQL migrations and seat contracts": "test",
+        "Kill and recover PostgreSQL clients": "test",
+        "Check local engine storage selection": "test",
+        "Check sparse pages, withdrawal plans and competing writers": "test",
+        "Check the recall index, its upgrades and owner isolation": "test",
+        "Preserve conversation order after withdrawal and restart": "test",
+        "Withdraw either original on both seats with the PostgreSQL index": "test",
+    },
+}
+
+
 def _fingerprint(job: str, row: dict, log: str) -> str:
     steps = row.get("steps")
     if not isinstance(steps, list) or not all(isinstance(step, dict) for step in steps):
@@ -133,30 +172,62 @@ def _fingerprint(job: str, row: dict, log: str) -> str:
     if re.search(r"(?i)no space left on device|out of memory|signal: 9|connection reset|"
                  r"operation was canceled|runner lost communication|process completed with exit code 137", log):
         raise Unproved("Possible runner failure.")
+    if job == "postgres-seat-run" and "connection refused" in log.lower():
+        raise Unproved("Possible database outage.")
 
     # Keep source coordinates and test identities. Ignore runner clocks, TAP ordinals,
     # build hashes and nextest durations. A repeated nextest summary counts once.
     evidence = []
-    if job in ("rust", "runtime") and step.startswith(("Run cargo clippy ", "Run cargo test ", "Run cargo nextest ")):
+    command = _RUST_STEPS.get(job, {}).get(step)
+    if job in ("rust", "runtime") and (legacy := re.match(r"Run cargo (clippy|test|nextest) ", step)):
+        command = legacy[1]
+    if command:
+        # A truncated log may name just one of the failures counted in the summary.
+        if re.search(r"(?m)^error: .* previous errors\b|"
+                     r"^(?:test result: | *Summary ).*\b(?:[2-9]|\d{2,}) failed\b", log):
+            raise Unproved("Multiple Rust failures.")
+        # nextest counts tests it could not run separately from ordinary failures.
+        if re.search(r"(?m)^ *Summary .*\b[1-9]\d* (?:exec failed|timed out)\b", log):
+            raise Unproved("Incomplete nextest run.")
         errors = re.findall(r"(?m)^error\[(E\d{4})\]: (.+)\n +--> (\S+\.rs:\d+:\d+)$", log)
-        if len(errors) != len(re.findall(r"(?m)^error\[", log)):
+        if len(errors) != len(re.findall(r"(?m)^error(?:\[|: .+\n +-->)", log)):
             raise Unproved("Incomplete compiler diagnostic.")
-        evidence.extend(errors)
-        if step.startswith("Run cargo nextest "):
-            results = re.findall(r"(?m)^ *FAIL +\[[ \d.]+s\] +(?:\( *\d+/\d+\) +)?(\S+ +\S+)$", log)
-            if len(results) != len(re.findall(r"(?m)^ *FAIL +\[", log)):
-                raise Unproved("Incomplete nextest result.")
-            evidence.extend(set(results))
-        if step.startswith("Run cargo test "):
+        results = []
+        if command == "nextest":
+            results = re.findall(
+                r"(?m)^ *FAIL +\[ *\d+(?:\.\d+)?s\] +(?:\( *\d+/ *\d+\) +)?((?!\()\S+ +\S+)$", log
+            )
+        # Read the status even if the log ends partway through the duration.
+        statuses = re.findall(r"(?m)^ *([A-Z][A-Z0-9 +/-]*?) +\[", log)
+        if set(statuses) - {"START", "PASS", "SKIP", "SLOW", "FAIL"}:
+            raise Unproved("Unexpected nextest status.")
+        if len(results) != statuses.count("FAIL"):
+            raise Unproved("Incomplete or unexpected nextest result.")
+        evidence.extend(set(results))
+        if command in ("test", "doctest"):
+            if command == "doctest":
+                suite = r"^ *Doc-tests ([\w-]+)$"
+                name = r"test (\S+\.rs - (?:\S+ )?\(line \d+\)) \.\.\. FAILED"
+            else:
+                suite = r"/deps/([\w-]+)-[a-f0-9]+\)$"
+                name = r"test ([\w:]+) \.\.\. FAILED"
             binary = None
             for line in log.splitlines():
-                if line.lstrip().startswith("Running "):
-                    binary = re.search(r"/deps/([\w-]+)-[a-f0-9]+\)$", line)
+                if line.lstrip().startswith(("Running ", "Doc-tests ")):
+                    binary = re.search(suite, line)
                 if line.startswith("test ") and line.endswith(" ... FAILED"):
-                    test = re.fullmatch(r"test ([\w:]+) \.\.\. FAILED", line)
+                    test = re.fullmatch(name, line)
                     if not binary or not test:
                         raise Unproved("Missing Rust test identity.")
-                    evidence.append((binary[1], test[1]))
+                    # rustdoc prints a compile error inside the failing example's output.
+                    if (command == "doctest" and len(errors) == 1
+                            and f"\n---- {test[1]} stdout ----\nerror[" in log):
+                        evidence.append((binary[1], test[1], errors.pop()))
+                    else:
+                        evidence.append((binary[1], test[1]))
+        elif re.search(r"(?m)^test .+ \.\.\. FAILED$", log):
+            raise Unproved("Unexpected Rust test result.")
+        evidence.extend(errors)
     elif job == "checks" and step == "Tests of the scripts":
         evidence.extend(re.findall(r"(?m)^FAILED (tests/ci/\S+\.py::[^\n]+)$", log))
         if len(evidence) != len(re.findall(r"(?m)^(?:FAILED|ERROR) ", log)):
@@ -189,7 +260,8 @@ def probe(repo: str, branch: str, sha: str, job: str) -> str:
         raise Unproved("Missing default branch commit.")
     head = ref["sha"]
     response = _api(f"{root}/actions/workflows/ci.yml/dispatches", {
-        "ref": branch, "inputs": {"only": job, "target": sha}, "return_run_details": True,
+        "ref": branch, "inputs": {"only": "rust" if job in RUST_LANES else job, "target": sha},
+        "return_run_details": True,
     })
     run_id = response.get("workflow_run_id")
     if not _positive(run_id):

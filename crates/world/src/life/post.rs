@@ -63,10 +63,27 @@ pub(super) fn apply(life: &mut Life, _before: &Life, _setting: &Setting, entry: 
     );
 }
 
+/// The same recent posts go into bedtime context and its withdrawal checks.
+pub(super) fn posted(life: &Life, agent: &str) -> Vec<Seq> {
+    let mut ids: Vec<_> = life
+        .posts
+        .iter()
+        .rev()
+        .filter(|(_, post)| post.author == agent)
+        .take(3)
+        .map(|(&id, _)| id)
+        .collect();
+    ids.reverse();
+    ids
+}
+
 pub(super) fn unread(life: &Life, agent: &str) -> Vec<Seq> {
     timeline(life, 0)
         .into_iter()
         .filter(|(_, post)| post.author != agent && !post.read_by.contains(agent))
+        // One morning has room for 24 comments. Later posts stay unread
+        // until the next waking, in their original publication order.
+        .take(24)
         .map(|(seq, _)| seq)
         .collect()
 }

@@ -210,6 +210,9 @@ impl Fixture {
             why,
         });
         let claim = Claim {
+            confidence: None,
+            visibility: Default::default(),
+            revision_state: None,
             kind: c.kind,
             holder: c.holder,
             origin: None,
@@ -275,6 +278,9 @@ impl Fixture {
             let child = format!("concept:{}", v["id"]);
             let holder = v["holder"].as_str().unwrap_or_default();
             let claim = Claim {
+                confidence: None,
+                visibility: Default::default(),
+                revision_state: None,
                 kind: if holder.is_empty() {
                     Kind::Fact
                 } else {

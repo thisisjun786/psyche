@@ -20,6 +20,47 @@ impl Row {
     }
 }
 
+/// A post on the timeline with its comments, each as author, time and text.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Posted {
+    /// Only the person's own posts can be taken back, by this number.
+    pub number: Option<u64>,
+    pub at: u64,
+    pub author: String,
+    pub text: String,
+    pub comments: Vec<(String, u64, String)>,
+}
+
+/// One physical line each. A comment follows its post and has a `>` for a number.
+pub fn timeline(out: &mut impl Write, posts: &[Posted]) -> io::Result<()> {
+    let line = |text: &str| -> String {
+        text.chars()
+            .flat_map(|c| {
+                if c.is_control() {
+                    c.escape_debug().collect()
+                } else {
+                    vec![c]
+                }
+            })
+            .collect()
+    };
+    writeln!(out, "#\tAT\tAUTHOR\tTEXT")?;
+    for post in posts {
+        let number = post.number.map(|n| n.to_string()).unwrap_or_default();
+        writeln!(
+            out,
+            "{number}\t{}\t{}\t{}",
+            post.at,
+            line(&post.author),
+            line(&post.text)
+        )?;
+        for (author, at, text) in &post.comments {
+            writeln!(out, ">\t{at}\t{}\t{}", line(author), line(text))?;
+        }
+    }
+    out.flush()
+}
+
 fn ordered(rows: &[Row]) -> Vec<&Row> {
     let mut view: Vec<_> = rows.iter().collect();
     view.sort_by(|a, b| b.last.cmp(&a.last).then_with(|| a.id.cmp(&b.id)));

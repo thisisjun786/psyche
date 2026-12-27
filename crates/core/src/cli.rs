@@ -17,6 +17,10 @@ Usage:
                                        Copy a session to a fresh ID
   psyche cache [--sessions DIR] [[--session] ID] [--jsonl]
                                        Show cache use for one or all sessions
+  psyche post [--sessions DIR] TEXT     Post to the timeline of the Cradle village
+  psyche post [--sessions DIR] --withdraw NUMBER
+                                       Take one of your posts off the timeline
+  psyche timeline [--sessions DIR]      List posts and comments
   psyche -h, --help                     Show this help
   psyche -V, --version                  Show the version
 
@@ -79,6 +83,11 @@ If several apply, the first of 1, 7, 6 wins. Run reports all problems on
 stderr, naming refused tools and tools with unknown outcomes. A complete
 answer still goes to stdout with exit code 6 or 7.
 
+Posting works while a chat is open. The village reads a post the next time it
+runs with --engines cradle. A post taken off the timeline disappears with its
+comments. What a character already wrote about it in their own day stays, and
+the text itself may remain on disk.
+
 Use --jsonl with cache for one JSON object per attempt. A session filter
 shows just that conversation. Omit it to include private engine calls.
 Use /history in chat to find a user message number, then /forget SEQ.
@@ -124,6 +133,17 @@ pub enum Command {
         /// An omitted ID selects all sessions and is represented by "".
         session: String,
         jsonl: bool,
+    },
+    Post {
+        sessions: Option<PathBuf>,
+        text: String,
+    },
+    Withdraw {
+        sessions: Option<PathBuf>,
+        number: u64,
+    },
+    Timeline {
+        sessions: Option<PathBuf>,
     },
     Help,
     Version,
@@ -202,9 +222,10 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Command, &'static
         None | Some("chat") => return conversation(Mode::Chat, args),
         Some("run") => return conversation(Mode::Run, args),
         Some("rpc") => return conversation(Mode::Rpc, args),
-        Some(action @ ("sessions" | "resume" | "fork" | "cache")) => {
+        Some(action @ ("sessions" | "resume" | "fork" | "cache" | "timeline")) => {
             return session_command(action, args);
         }
+        Some("post") => return post_command(args),
         Some("-h" | "--help") => Command::Help,
         Some("-V" | "--version") => Command::Version,
         Some(flag) if flag.starts_with('-') => {
@@ -236,13 +257,16 @@ fn session_command(
             }
             "--jsonl" if action == "cache" && !jsonl => jsonl = true,
             flag if flag.starts_with("--") => return Err("unexpected or repeated option"),
-            _ if action != "sessions" && session.is_none() => session = Some(arg),
+            _ if !matches!(action, "sessions" | "timeline") && session.is_none() => {
+                session = Some(arg);
+            }
             _ if action == "fork" && new_id.is_none() => new_id = Some(arg),
             _ => return Err("unexpected extra argument"),
         }
     }
     match action {
         "sessions" => Ok(Command::Sessions { sessions }),
+        "timeline" => Ok(Command::Timeline { sessions }),
         "resume" => Ok(Command::Resume {
             sessions,
             selector: session.map(session_name).transpose()?,
@@ -258,6 +282,31 @@ fn session_command(
             jsonl,
         }),
         _ => Err("unknown session command"),
+    }
+}
+
+fn post_command(mut args: impl Iterator<Item = String>) -> Result<Command, &'static str> {
+    let (mut sessions, mut number, mut text) = (None, None, None);
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--sessions" if sessions.is_none() => {
+                sessions = Some(option_value(args.next())?.into());
+            }
+            "--withdraw" if number.is_none() => {
+                let value = option_value(args.next())?;
+                number = Some(value.parse().map_err(|_| "expected a post number")?);
+            }
+            "--" if text.is_none() => text = Some(nonblank(args.next())?),
+            words if text.is_none() && !words.starts_with('-') => {
+                text = Some(nonblank(Some(arg))?);
+            }
+            _ => return Err("unexpected or repeated argument"),
+        }
+    }
+    match (number, text) {
+        (None, Some(text)) => Ok(Command::Post { sessions, text }),
+        (Some(number), None) => Ok(Command::Withdraw { sessions, number }),
+        _ => Err("post requires either TEXT or --withdraw NUMBER"),
     }
 }
 
@@ -537,6 +586,26 @@ mod tests {
             })
         );
         assert_eq!(
+            parse_words(&["timeline", "--sessions", "DIR"]),
+            Ok(Command::Timeline {
+                sessions: sessions.clone(),
+            })
+        );
+        assert_eq!(
+            parse_words(&["post", "--sessions", "DIR", "--", "--withdraw"]),
+            Ok(Command::Post {
+                sessions: sessions.clone(),
+                text: "--withdraw".into(),
+            })
+        );
+        assert_eq!(
+            parse_words(&["post", "--withdraw", "3", "--sessions", "DIR"]),
+            Ok(Command::Withdraw {
+                sessions: sessions.clone(),
+                number: 3,
+            })
+        );
+        assert_eq!(
             parse_words(&["cache", "old", "--jsonl", "--sessions", "DIR"]),
             Ok(Command::Cache {
                 sessions,
@@ -804,6 +873,16 @@ mod tests {
             &["run", "--private-input"],
             &["run", " \t\n"],
             &["run", "go", "private-input"],
+            &["post"],
+            &["post", " "],
+            &["post", "--"],
+            &["post", "a", "b"],
+            &["post", "--private-input"],
+            &["post", "--withdraw"],
+            &["post", "--withdraw", "private-input"],
+            &["post", "--withdraw", "3", "private-input"],
+            &["timeline", "private-input"],
+            &["timeline", "--jsonl"],
             &["--help", "private-input"],
             &["--version", "private-input"],
         ];

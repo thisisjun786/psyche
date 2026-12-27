@@ -90,6 +90,10 @@ pub trait Backend {
         Ok(Default::default())
     }
     fn fork(&self, dir: &Path, from: &str, to: &str) -> Result<(), Failure>;
+    /// Returns the number that can take the post back.
+    fn post(&self, dir: &Path, text: String) -> Result<u64, Failure>;
+    fn withdraw(&self, dir: &Path, number: u64) -> Result<(), Failure>;
+    fn timeline(&self, dir: &Path) -> Result<Vec<listing::Posted>, Failure>;
     /// Queue Ready, then Accepted (ID 1) for Run after settling survivors.
     fn open(
         &self,
@@ -135,6 +139,19 @@ pub fn execute(
         }
         Command::Sessions { sessions } => {
             listing::sessions(out, &backend.list(&folder(sessions)?)?)?;
+            return Ok(Exit::Success);
+        }
+        Command::Post { sessions, text } => {
+            writeln!(out, "{}", backend.post(&folder(sessions)?, text)?)?;
+            return Ok(Exit::Success);
+        }
+        Command::Withdraw { sessions, number } => {
+            backend.withdraw(&folder(sessions)?, number)?;
+            writeln!(out, "taken off the timeline")?;
+            return Ok(Exit::Success);
+        }
+        Command::Timeline { sessions } => {
+            listing::timeline(out, &backend.timeline(&folder(sessions)?)?)?;
             return Ok(Exit::Success);
         }
         Command::Cache {

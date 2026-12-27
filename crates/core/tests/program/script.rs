@@ -3,7 +3,7 @@
 use psyche_core::cli::{Exit, Options};
 use psyche_core::guides::Snapshot;
 use psyche_core::input;
-use psyche_core::listing::{CacheReceipt, Row};
+use psyche_core::listing::{CacheReceipt, Posted, Row};
 use psyche_core::program::{Backend, Connection, Failure, Folder, Start};
 use psyche_core::protocol::{self, Event, Outcome, QuestionReason, Request};
 use psyche_core::session::Input;
@@ -503,6 +503,18 @@ impl Backend for Script {
                 _ => None,
             })
             .collect())
+    }
+
+    fn post(&self, _: &Path, _: String) -> Result<u64, Failure> {
+        unreachable!("the scripted program has no timeline")
+    }
+
+    fn withdraw(&self, _: &Path, _: u64) -> Result<(), Failure> {
+        unreachable!("the scripted program has no timeline")
+    }
+
+    fn timeline(&self, _: &Path) -> Result<Vec<Posted>, Failure> {
+        unreachable!("the scripted program has no timeline")
     }
 
     fn fork(&self, dir: &Path, from: &str, to: &str) -> Result<(), Failure> {

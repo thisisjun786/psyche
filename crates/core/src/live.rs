@@ -2,10 +2,13 @@
 //! Assemble the installed command around one exclusive session writer.
 use crate::cli::{Exit, Options};
 use crate::program::{Backend, Failure, Folder, Start};
-use crate::{assembly, bridge::Bridge, config, hands, index, input, listing, session};
+use crate::{
+    assembly, bridge::Bridge, config, hands, index, input, listing, session, timeline::Timeline,
+};
 use psyche_model::{Clock, Gateway};
 use psyche_outlets::commit::Commit;
 use psyche_outlets::outlets::{Cx, Heard, HeardIn, Plug, PlugError};
+use psyche_outlets::posts::{PostError, Posts};
 use psyche_outlets::store::{Opened, StoreError, Writer};
 use psyche_outlets::{BoxFuture, Store};
 use psyche_record::{FileStore, Session, Sessions};
@@ -114,7 +117,7 @@ impl Plug<Heard> for ConversationNews {
 
 fn attach_cradle(
     talks: JournalTalks,
-    seat: Arc<dyn Commit>,
+    seat: Arc<dyn psyche_runtime::SessionSeat>,
     model: String,
     resumed: bool,
     plugs: &mut psyche_outlets::outlets::Plugs,
@@ -127,6 +130,7 @@ fn attach_cradle(
     let load = move || {
         let home = config::home()?;
         let owner = talks.key.owner.clone();
+        let posts = Timeline::new(talks.db.clone(), &owner, seat.clone());
         let talks = Arc::new(talks);
         let engine = worker(
             true,
@@ -135,6 +139,7 @@ fn attach_cradle(
             seat.clone(),
             &model,
             Some(talks.clone()),
+            Some(Arc::new(posts)),
         )?;
         let talk = if matches!(engine, Some((_, Engine::Living(_)))) {
             Talk::new(&home, &owner, seat, &model, talks)?
@@ -180,6 +185,23 @@ impl Store for Locked {
         lines: &'a [Json],
     ) -> BoxFuture<'a, Result<u64, StoreError>> {
         self.0.append(writer, after, lines)
+    }
+}
+
+fn timer() -> std::io::Result<tokio::runtime::Runtime> {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+}
+
+fn posting(error: PostError) -> Failure {
+    match error {
+        PostError::Busy => Failure::new(Exit::Session, "the timeline is busy, try again"),
+        PostError::Missing => Failure::new(Exit::Usage, "none of your posts has this number"),
+        PostError::Unsure(cause) => Failure(
+            Exit::Failed,
+            format!("look at psyche timeline before posting again: {cause}"),
+        ),
     }
 }
 
@@ -328,6 +350,36 @@ impl Backend for App {
     }
     fn fork(&self, dir: &Path, from: &str, to: &str) -> Result<(), Failure> {
         index::fork(dir, from, to)
+    }
+    fn post(&self, dir: &Path, text: String) -> Result<u64, Failure> {
+        let timeline = Timeline::at(dir)?;
+        let post = timer()?.block_on(timeline.post(text));
+        post.map(|post| post.id).map_err(posting)
+    }
+    fn withdraw(&self, dir: &Path, number: u64) -> Result<(), Failure> {
+        let timeline = Timeline::at(dir)?;
+        timer()?
+            .block_on(timeline.withdraw(number))
+            .map_err(|e| match e {
+                PostError::Unsure(cause) => {
+                    let cause = format!("repeat this to finish taking the post back: {cause}");
+                    Failure(Exit::Failed, cause)
+                }
+                other => posting(other),
+            })
+    }
+    fn timeline(&self, dir: &Path) -> Result<Vec<listing::Posted>, Failure> {
+        let home = config::home().map_err(|e| Failure::new(Exit::Config, e))?;
+        let posts = Timeline::at(dir)?;
+        let seat = posts.seat();
+        timer()?
+            .block_on(crate::cradle::timeline(
+                &home,
+                &index::owner(),
+                seat,
+                &posts,
+            ))
+            .map_err(|e| Failure(Exit::Failed, e))
     }
     fn open(
         &self,

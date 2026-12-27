@@ -26,3 +26,4 @@ pub mod protocol;
 mod seat;
 pub mod session;
 mod signals;
+mod timeline;

@@ -191,6 +191,7 @@ async fn record_talks(home: &std::path::Path, talks: JournalTalks) -> Vec<String
         seat.clone(),
         "model",
         Some(Arc::new(talks)),
+        None,
     )
     .unwrap() else {
         panic!("expected a village");

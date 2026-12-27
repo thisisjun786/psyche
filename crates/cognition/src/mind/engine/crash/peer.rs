@@ -517,10 +517,14 @@ fn a_changed_reason_reopens_only_its_own_deduction() {
 fn repeat_chains_are_one_experience_even_with_different_wording() {
     use super::super::record;
     use crate::mind::claim::{Standing, Verdict};
-    let case = Case::new(3);
+    let mut case = Case::new(4);
+    // The middle two claims are unavailable as direct witnesses.
+    case.policy
+        .experiences
+        .retain(|_, e| e.id == 0 || e.id == 3);
     let engine = case.open();
     case.draw(&engine);
-    for (a, b) in [(1, 3), (3, 5)] {
+    for (a, b) in [(1, 3), (3, 5), (5, 7)] {
         let verdict = Verdict {
             earlier: Ref::from(&record(a)),
             later: Ref::from(&record(b)),

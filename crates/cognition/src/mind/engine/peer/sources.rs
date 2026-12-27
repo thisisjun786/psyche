@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: MIT
 use super::{dream::Deduction, *};
 use crate::mind::{
-    claim::{Claim, Kind},
+    claim::{Claim, Kind, Standing, Verdict},
     engine::ledger::Ledger,
     ports::Kept,
+    recall::sequence,
 };
 
 pub(super) struct Original {
@@ -104,15 +105,26 @@ impl Engine {
             })
             .map(|l| (l.source.clone(), l))
             .collect();
-        // Walk every repeat edge, even through a retelling that cannot
-        // itself be a witness. A -- B -- C counts once in either order.
+        // Only the endpoints of a chain may be authorized experiences.
+        // Read the full graph of standing repeat verdicts by record number
+        // without exposing the intervening claims to either model request.
         let mut links = BTreeMap::<u64, Vec<u64>>::new();
+        for row in ledger
+            .rows
+            .iter()
+            .filter(|r| r.proposal.kind == kind::VERDICT)
+        {
+            let verdict: Verdict = serde_json::from_str(&row.proposal.body.0)
+                .map_err(|_| error("invalid peer verdict"))?;
+            if verdict.standing == Standing::Repeats
+                && let (Some(a), Some(b)) = (sequence(&verdict.earlier), sequence(&verdict.later))
+            {
+                links.entry(a).or_default().push(b);
+                links.entry(b).or_default().push(a);
+            }
+        }
         let mut events = BTreeMap::new();
         for row in &rows {
-            for &peer in &row.repeats {
-                links.entry(row.seq).or_default().push(peer);
-                links.entry(peer).or_default().push(row.seq);
-            }
             for q in &row.claim.evidence {
                 if let Some(event) = policy.experiences.get(&q.line)
                     && let Some(peer) = events.insert(event.id, row.seq)

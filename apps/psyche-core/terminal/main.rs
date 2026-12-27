@@ -294,15 +294,7 @@ fn drive(
                     break;
                 }
                 _ if asking && !review_keys.accepts(read_at) => (),
-                Input::Paste(text) if asking => {
-                    if let Some(editor) = app.session.question().and_then(|q| q.note()) {
-                        editor.insert(&text);
-                    }
-                }
-                Input::Paste(text) if !app.in_files => {
-                    app.editor
-                        .insert(&text.replace("\r\n", "\n").replace('\r', "\n"));
-                }
+                Input::Paste(text) => app.paste(&text),
                 Input::Key(key)
                     if key.kind == KeyEventKind::Press
                         || (!asking && key.kind == KeyEventKind::Repeat) =>

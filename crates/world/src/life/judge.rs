@@ -265,6 +265,44 @@ pub(super) fn turn_back(life: &mut Life, before: &Life, setting: &Setting, at: M
     }
 }
 
+impl Setting {
+    /// Rank each pending activity against the current location and
+    /// commitments. This neither reschedules attempts nor forecasts later moves.
+    /// Return a score in (0, 1] to recommend a candidate, or None to abstain.
+    pub fn advise_continuations(
+        &self,
+        life: &Life,
+        agent: &str,
+        score: impl FnMut(&Attempt) -> Option<f64>,
+    ) -> Vec<Attempt> {
+        let (Some(person), Some(day)) = (self.person(agent), life.days.get(agent)) else {
+            return vec![];
+        };
+        if !day.awake
+            || life
+                .meeting
+                .as_ref()
+                .is_some_and(|m| m.open.held && m.open.encounter.agents.contains(&person.id))
+        {
+            return vec![];
+        }
+        let (place, available) = life
+            .stays
+            .get(agent)
+            .map_or((&person.home, life.now), |s| (&s.place, s.busy_until));
+        let candidates = day
+            .tries
+            .iter()
+            .filter(|t| t.at >= life.now && t.at < day.until && life.judged != Some(t.at))
+            .map(|t| clipped(self, t))
+            .filter(|step| {
+                let free = leaves(life, agent, step, available);
+                outcome(self, (place, free), step) == Outcome::Went
+            });
+        super::rank(candidates, score)
+    }
+}
+
 pub(super) fn tick(setting: &Setting, life: &Life, at: Ms) -> Tick {
     let mut verdicts = Vec::new();
     let mut present = BTreeMap::new();

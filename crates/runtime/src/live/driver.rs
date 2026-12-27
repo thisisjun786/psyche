@@ -58,6 +58,14 @@ pub(super) struct Notices {
     ended: Option<String>,
 }
 impl Driver {
+    pub(super) fn advice_context(&self) -> Result<crate::advice::Context<'_>, Error> {
+        Ok(crate::advice::Context {
+            session: self.session.key(),
+            run: self.session.run(),
+            through: self.session.items()?.last().map_or(0, |item| item.seq),
+        })
+    }
+
     pub(super) fn outlets(&mut self) -> SessionOutlets<'_, Journal> {
         SessionOutlets {
             session: &mut self.session,
@@ -262,6 +270,20 @@ impl Driver {
             }
         }
         if self.active && self.run.state == State::Ended {
+            if let Some(advisor) = &self.app.parts.advisor
+                && matches!(
+                    self.run.why,
+                    Why::CutOff | Why::ModelFailed | Why::KeepsDying | Why::Limit
+                )
+            {
+                let context = self.advice_context()?;
+                let why = self.run.why;
+                let score = advisor.stop_score(context, why).filter(|v| *v <= 100);
+                advisor.warn(
+                    context,
+                    crate::advice::Warning::UnexpectedStop { why, score },
+                );
+            }
             self.stop_children().await?;
             // Leave the journal open for recovery. An Ended entry would
             // bypass launch reconciliation on the next child opening.
@@ -312,6 +334,17 @@ impl Driver {
             } else {
                 None
             };
+            if let (Some(advisor), Some(text)) = (&self.app.parts.advisor, &answer) {
+                let context = self.advice_context()?;
+                let safe = self.session.stored_text(text);
+                let evidence = crate::advice::results(self.session.items()?, context.run);
+                if advisor
+                    .assess(context, &safe, &evidence)
+                    .recheck(&safe, &evidence)
+                {
+                    advisor.warn(context, crate::advice::Warning::RecheckAnswer);
+                }
+            }
             entries.push(Entry::Ended {
                 why: why.clone(),
                 answer,

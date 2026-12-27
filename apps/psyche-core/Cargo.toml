@@ -19,7 +19,7 @@ path = "terminal/main.rs"
 crossterm = { version = "0.29", default-features = false, features = ["bracketed-paste", "events"] }
 flowdown = { git = "https://github.com/localixai/flowdown", rev = "52e2b792c16e50915c24a5edb9fca35cb4b3d7fb" }
 flowdown-widgets = { git = "https://github.com/localixai/flowdown", rev = "52e2b792c16e50915c24a5edb9fca35cb4b3d7fb" }
-rustix = { version = "1", features = ["fs"] }
+rustix = { version = "1", features = ["event", "fs"] }
 signal-hook = "0.3"
 unicode-segmentation = "1"
 unicode-width = "0.2"
@@ -32,6 +32,7 @@ serde_json = "1"
 sha2 = "0.11"
 tempfile = "3"
 
+psyche-method = { path = "../../crates/method" }
 psyche-model = { path = "../../crates/model" }
 psyche-behavior = { path = "../../crates/behavior" }
 psyche-contract = { path = "../../crates/contract" }
@@ -44,6 +45,7 @@ psyche-world = { path = "../../crates/world" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "sync", "time"] }
 
 [dev-dependencies]
+psyche-mock-magpie = { path = "../../crates/mock-gateway" }
 rustix = { version = "1", features = ["pty", "termios"] }
 tokio = { version = "1", features = ["test-util"] }
 

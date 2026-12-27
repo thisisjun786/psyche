@@ -4,6 +4,8 @@
 pub mod fold;
 mod journal;
 pub use journal::{Reduction, plan, plan as prepare};
+mod retention;
+pub use retention::{RetentionCandidate, RetentionScore, Unfinished, retain_unfinished};
 mod overflow;
 pub use overflow::{Accepted, Recovery, recover};
 mod replay;

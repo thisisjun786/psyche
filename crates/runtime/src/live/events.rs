@@ -6,7 +6,7 @@ use psyche_types::{
 };
 use std::collections::HashMap;
 
-pub(super) fn child_outcome(how: ChildHow) -> How {
+pub(crate) fn child_outcome(how: ChildHow) -> How {
     match how {
         ChildHow::Done => How::Done,
         ChildHow::Failed => How::Failed,

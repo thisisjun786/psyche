@@ -225,3 +225,30 @@ append order and the number of `damaged` lines skipped. The reader does
 not open a conversation. `Outcome::Quiet` means idle. After a written
 step, wake again to find further work. Report failures separately.
 Cancellation releases the step for a later wake with a fresh token.
+
+## Evaluating warnings
+
+Set `Parts::advisor` to a local [Advisor](src/advice.rs) to observe a session.
+The application can install it with `App::with_advisor`. Keep callbacks local
+and nonblocking. Match any prepared judgments to the session, run and journal
+frontier. A child has its own key. The host controls who may see each warning.
+
+- Before a tool decision, `object` can request a second look. Approval still
+  goes through the permission gate. An objection cannot narrow or widen a grant.
+- Before publishing the final answer, `assess` receives masked text and tool
+  result sequences from the current request. Link claims to the specific results
+  they require. Report missing support or a conflict with other visible sources.
+  The fallback recognizes simple English execution claims. It cannot establish
+  semantic agreement between a command and its output. The warning leaves the
+  answer and any streamed previews intact.
+- Terminal failures, exhausted limits and cutoffs produce an interruption
+  warning. Waiting for a decision and an intentional stop do not.
+- An automatic reduction offers the dropped exchanges for scoring. Separately,
+  `Parts::unfinished` can supply the trusted outstanding work and remaining
+  note allowance in tokens on each cut. Include all source revisions. The
+  driver masks the text and charges the same framing estimate as other notes.
+  Invalid work or insufficient room fails the cut. Children receive no such notes.
+
+Every `Site` has an advisory mode. `eligible` requires an explicit paired win
+for that site, the same writing model and budget, and zero regressions. No
+site automatically changes behavior when an evaluation is recorded.

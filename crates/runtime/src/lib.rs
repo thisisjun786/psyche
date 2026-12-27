@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+pub mod advice;
 pub mod drive;
 mod failure;
 pub use failure::{Module, RunHealth};

@@ -594,3 +594,79 @@ async fn kill_during_or_after_summary_replays_one_cut() {
         }
     }
 }
+
+#[tokio::test]
+async fn retention_advice_cannot_drop_the_hosts_outstanding_review() {
+    use psyche_compact::{RetentionCandidate, RetentionScore, Unfinished};
+    use psyche_runtime::advice::{Advisor, Context, Warning};
+    struct Rank(AtomicUsize);
+    impl Advisor for Rank {
+        fn retention(&self, _: Context<'_>, _: &RetentionCandidate) -> Option<u8> {
+            Some(0)
+        }
+        fn ranked(&self, context: Context<'_>, scores: &[RetentionScore]) {
+            assert_eq!(context.session, &key());
+            assert!(
+                scores
+                    .iter()
+                    .any(|s| s.value == 0 && s.first <= context.through)
+            );
+            self.0.fetch_add(1, SeqCst);
+        }
+        fn warn(&self, _: Context<'_>, warning: Warning) {
+            panic!("{warning:?}")
+        }
+    }
+    for (window, steps) in [
+        (
+            WINDOW,
+            vec![Batch("one"), Text("All done"), Text("finished")],
+        ),
+        (
+            None,
+            vec![Batch("one"), Long, Text("All done"), Text("finished")],
+        ),
+        (None, vec![Batch("one"), Long, Long, Text("finished")]),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut parts, script, _) = fixture(
+            &dir.path().join("chat"),
+            Scenario {
+                format: Format::Messages,
+                steps: Mutex::new(steps.into()),
+                sent: Mutex::default(),
+                entered: Notify::new(),
+                release: Notify::new(),
+            },
+            false,
+        );
+        let rank = Arc::new(Rank(AtomicUsize::new(0)));
+        parts.advisor = Some(rank.clone());
+        parts.context_window = window;
+        parts.unfinished = Some(Arc::new(|cx| {
+            assert_eq!(cx.session, &key());
+            (
+                50,
+                vec![Unfinished {
+                    obligation: "Get the other review".into(),
+                    evidence: "Only one reply".into(),
+                    from: vec![],
+                }],
+            )
+        }));
+        let live = Icarus::new(parts)
+            .open(
+                key(),
+                opening("read"),
+                How::Create,
+                Some((GOAL.repeat(340), Delivery::Immediate)),
+            )
+            .await
+            .unwrap();
+        finish(live, 1).await;
+        assert_eq!(rank.0.load(SeqCst), usize::from(window.is_some()));
+        let sent = script.sent.lock().unwrap();
+        let replay = body(sent.last().unwrap());
+        assert!(replay.contains("Get the other review") && replay.contains("Only one reply"));
+    }
+}

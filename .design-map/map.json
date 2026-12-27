@@ -637,7 +637,7 @@
         "0034",
         "0035"
       ],
-      "status": "planned",
+      "status": "verified",
       "dialogue": "aligned",
       "scene": "Two reviews can run together. A report must wait for both. If the answer claims an unfinished review is done, Icarus flags it.",
       "must_keep": [
@@ -651,7 +651,7 @@
         "도구 경고가 없으면 승인으로 보거나 추천으로 의존 관계·예산을 무시하는 방식",
         "모든 답을 다시 쓰게 하거나 사용자 응답 대기를 비정상 중단으로 보는 방식"
       ],
-      "current_gap": "첫 출시의 규칙 기반 작업 조율은 유지한다. 0.1.0에서 배정 추천과 답변·도구·화면·월드 판정을 지점별로 평가한다.",
+      "current_gap": "Advisory only. No live paired win has been established for automatic branching.",
       "evidence": [
         "typed-judgment-module-map"
       ],
@@ -686,7 +686,14 @@
         "자유 발언 점수가 높아도 지목된 사람이 먼저 답하고 반응이 불필요하면 침묵한다 (test)",
         "동일 모델·예산 비교에서 개선이 없거나 퇴행한 지점의 자동 분기는 꺼져 있다 (test)"
       ],
-      "issues": []
+      "issues": [
+        309
+      ],
+      "proof": {
+        "commit": "3c22f09d80a610fa69ae45f5a487afba06674c48",
+        "checked_at": "2026-12-28",
+        "evidence": "Locked workspace nextest 2288 passed, 52 skipped. 19 doctests, Clippy and four repository checks passed. Offline coverage of dispatch, warnings, recovery, Cradle, Box and paired gates."
+      }
     },
     {
       "id": "psyche-core/t3-code-bridge",
@@ -967,7 +974,7 @@
       "adrs": [
         "0034"
       ],
-      "status": "in_progress",
+      "status": "verified",
       "dialogue": "aligned",
       "scene": "긴 대화에서도 방금 고친 수치와 오늘 약속한 보고를 먼저 챙긴다. 이번 답에 담지 못한 기억은 다음 질문에 필요하면 다시 고를 수 있다.",
       "must_keep": [
@@ -982,7 +989,7 @@
         "매 턴 바뀌는 기분·시각을 고정 지시 앞에 넣거나, 수집 순서대로 잘라 정정과 의무가 밀려나는 구현",
         "후보를 반환하자마자 전달 표시를 남겨 탈락·취소·기록 실패한 근거가 다음 턴에 사라지는 구현"
       ],
-      "current_gap": "Definition::compile과 Behavior·Context는 지시와 메모를 제공한다. 모이라이의 publish는 이카루스의 기록 전에 전달 범위를 갱신한다. 수집과 기록 사이의 통합 선별과 기록 확인이 필요하다.",
+      "current_gap": "Host selection is opt-in. The built-in app still uses plain placement. Prefix continuity is tested locally. Provider cache reuse is unmeasured.",
       "evidence": [
         "review-roo-code",
         "review-deepseek-kv-cache",
@@ -1020,7 +1027,14 @@
         "선택 후 취소되거나 기록에 실패하면 전달 표시가 생기지 않고 재개 뒤에도 해당 근거를 다시 고를 수 있다 (test)",
         "수신자에게 허용되지 않거나 철회된 원문과 그 인용은 재선택 때도 모델 입력에 들어가지 않는다 (test)"
       ],
-      "issues": []
+      "issues": [
+        280
+      ],
+      "proof": {
+        "commit": "8e081c0ef88b7f39f4f536c875ccbea18fd57870",
+        "checked_at": "2026-12-28",
+        "evidence": "2,280 workspace tests passed, including 35 behavior and 6 placement tests. 52 skipped. All 19 doctests passed. Omitted ranges returned. Only public copies appeared in exports after restart."
+      }
     },
     {
       "id": "pieria/online-action-selection",
@@ -2300,19 +2314,18 @@
       "adrs": [
         "0038"
       ],
-      "status": "in_progress",
+      "status": "verified",
       "dialogue": "aligned",
       "scene": "엔진과 코어 슬롯은 MIT로 열어두고 예시 코어(Psyche Core)만 SUL 1.0으로 지키며, 제3자 데이터 예외와 고지가 코드와 항상 일치한다.",
       "must_keep": [
         "모든 MIT 엔진 크레이트는 SUL 영역(apps/psyche-core/, core/) 없이 단독 빌드·테스트돼야 한다",
-        "docs/licenses.md와 LICENSES 고지가 실제 폴더·제3자 어휘 파일(Gemma·Kimi 등)과 일치한다",
+        "docs/licenses.md와 LICENSES 고지가 실제 폴더·제3자 자료(Hermes·LCM-X 등)과 일치한다",
         "구 core/에서 엔진 크레이트로 파일이 이동할 때마다 라이선스 헤더와 목록을 같은 PR에서 맞춘다"
       ],
       "not_enough": [
         "MIT 크레이트가 apps/psyche-core/에 역의존해 라이선스 경계가 오염되는 상태",
         "폴더 구조가 바뀌었는데 docs/licenses.md가 구경로·planned 문구로 방치되는 상태"
       ],
-      "current_gap": "구 core/의 잔여 파일과 예외 목록을 엔진 크레이트로 마저 옮겨야 하며, MIT 단독 빌드 게이트를 고정해야 한다.",
       "evidence": [],
       "decision_lines": [
         {
@@ -2324,17 +2337,28 @@
       "live_paths": [
         "LICENSE",
         "core/LICENSE",
+        "apps/psyche-core/LICENSE",
+        "LICENSES/release-notices.txt",
         "docs/licenses.md",
-        "scripts/ci/check_ported_notices.py"
+        "scripts/ci/check_ported_notices.py",
+        "scripts/release/add_notices.sh",
+        "scripts/release/pack_archives.sh",
+        "tests/ci/test_release_notices.py"
       ],
       "ignore_paths": [],
       "done_when": [
         "모든 MIT 엔진 크레이트가 apps/psyche-core 없이 cargo test를 통과한다 (check)",
-        "docs/licenses.md와 라이선스 검사 스크립트가 현재 디렉터리 구조와 100% 일치한다 (check)"
+        "docs/licenses.md와 라이선스 검사 스크립트가 현재 디렉터리 구조와 100% 일치한다 (check)",
+        "배포 압축 파일 중 하나라도 필수 고지가 빠지거나 원본과 다르면 배포를 중단한다 (test)"
       ],
       "issues": [
         187
-      ]
+      ],
+      "proof": {
+        "commit": "00baea6a104056cb3fb32a8e21c1d230b4736671",
+        "checked_at": "2026-12-28",
+        "evidence": "check_ported_notices.py --test-mit passed for 22 MIT crates without either core. Both Linux targets passed. Rejected 34 omissions, 32 one-byte edits and 2 blank generated notices."
+      }
     },
     {
       "id": "pillar/naming-positioning",

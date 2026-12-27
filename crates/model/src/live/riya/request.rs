@@ -108,18 +108,22 @@ fn message(item: &Value) -> Result<Value, ModelError> {
     Ok(json!({"role":role,"content":content}))
 }
 
-fn call<'a>(item: &'a Value, pending: &mut BTreeSet<&'a str>) -> Result<Value, ModelError> {
+fn call<'a>(
+    item: &'a Value,
+    pending: &mut BTreeSet<&'a str>,
+    secret: &str,
+) -> Result<Value, ModelError> {
     let id = string(&item["call_id"])?;
     let name = string(&item["name"])?;
     let args = string(&item["arguments"])?;
-    crate::live::validate_arguments(args).map_err(|_| invalid())?;
+    super::check_arguments(args, secret).map_err(|_| invalid())?;
     if id.trim().is_empty() || name.trim().is_empty() || !pending.insert(id) {
         return Err(invalid());
     }
     Ok(json!({"type":"function","id":id,"function":{"name":name,"arguments":args}}))
 }
 
-fn messages(instructions: &str, input: &[Value]) -> Result<Vec<Value>, ModelError> {
+fn messages(instructions: &str, input: &[Value], secret: &str) -> Result<Vec<Value>, ModelError> {
     let mut messages = Vec::new();
     if !instructions.is_empty() {
         messages.push(json!({"role":"system","content":instructions}));
@@ -140,9 +144,9 @@ fn messages(instructions: &str, input: &[Value]) -> Result<Vec<Value>, ModelErro
             }
             Some("function_call") if pending.is_empty() => {
                 // Responses splits a single assistant turn into text and individual calls.
-                let mut calls = vec![call(item, &mut pending)?];
+                let mut calls = vec![call(item, &mut pending, secret)?];
                 while let Some(next) = items.next_if(|next| next["type"] == "function_call") {
-                    calls.push(call(next, &mut pending)?);
+                    calls.push(call(next, &mut pending, secret)?);
                 }
                 if let Some(last) = messages.last_mut().filter(|m| m["role"] == "assistant") {
                     last["tool_calls"] = Value::Array(calls);
@@ -169,7 +173,7 @@ fn messages(instructions: &str, input: &[Value]) -> Result<Vec<Value>, ModelErro
     Ok(messages)
 }
 
-pub(in crate::live) fn chat_body(wire: &Wire) -> Result<Vec<u8>, ModelError> {
+pub(in crate::live) fn chat_body(wire: &Wire, secret: &str) -> Result<Vec<u8>, ModelError> {
     let r: Responses = serde_json::from_slice(&wire.bytes).map_err(|_| invalid())?;
     if !r.stream
         || r.model.trim().is_empty()
@@ -183,12 +187,12 @@ pub(in crate::live) fn chat_body(wire: &Wire) -> Result<Vec<u8>, ModelError> {
     {
         return Err(invalid());
     }
-    serde_json::to_vec(&Chat {
+    let body = serde_json::to_string(&Chat {
         model: r.model,
         stream: true,
         stream_options: json!({"include_usage":true}),
         max_tokens: r.max_output_tokens,
-        messages: messages(&r.instructions, &r.input)?,
+        messages: messages(&r.instructions, &r.input, secret)?,
         reasoning_effort: r.reasoning.map(|reasoning| reasoning.effort),
         tools: r
             .tools
@@ -199,7 +203,9 @@ pub(in crate::live) fn chat_body(wire: &Wire) -> Result<Vec<u8>, ModelError> {
             json_schema: text.format,
         }),
     })
-    .map_err(|_| invalid())
+    .map_err(|_| invalid())?;
+    super::check_json(&body, secret).map_err(|_| invalid())?;
+    Ok(body.into_bytes())
 }
 
 #[cfg(test)]
@@ -208,6 +214,8 @@ mod tests {
     use crate::wire::wire;
     use psyche_types::*;
     use serde_json::{Value, json};
+
+    const KEY: &str = "test-only-credential";
 
     fn request() -> Request {
         Request {
@@ -252,8 +260,8 @@ mod tests {
             tries: 2,
         });
         let wire = encode(&r);
-        let bytes = chat_body(&wire).unwrap();
-        assert_eq!(chat_body(&wire).unwrap(), bytes);
+        let bytes = chat_body(&wire, KEY).unwrap();
+        assert_eq!(chat_body(&wire, KEY).unwrap(), bytes);
         assert!(std::str::from_utf8(&bytes).unwrap().contains(schema));
         assert_eq!(
             serde_json::from_slice::<Value>(&bytes).unwrap(),
@@ -272,6 +280,22 @@ mod tests {
     }
 
     const ARGS: &str = r#" { "x":1e3 } "#;
+
+    #[test]
+    fn escaped_schema_fields_are_checked_without_rewriting_safe_strings() {
+        let mut r = request();
+        let schema =
+            r#"{"type":"object","properties":{"test-only-\u0063redential":{"type":"string"}}}"#;
+        r.tools.push(Tool {
+            name: "read".into(),
+            about: "Read a file".into(),
+            schema: Json(schema.into()),
+        });
+        let wire = encode(&r);
+        assert!(matches!(chat_body(&wire, KEY), Err(ModelError::Fatal(_))));
+        let safe = chat_body(&wire, r#"another"key\value"#).unwrap();
+        assert!(std::str::from_utf8(&safe).unwrap().contains(schema));
+    }
 
     fn call(id: &str) -> Block {
         Block::Call {
@@ -306,13 +330,16 @@ mod tests {
     #[test]
     fn a_batch_without_assistant_text_must_finish_before_the_next_batch() {
         let mut r = parallel_request();
-        let body: Value = serde_json::from_slice(&chat_body(&encode(&r)).unwrap()).unwrap();
+        let body: Value = serde_json::from_slice(&chat_body(&encode(&r), KEY).unwrap()).unwrap();
         assert_eq!(
             body["messages"][2]["tool_calls"].as_array().unwrap().len(),
             2
         );
         r.messages[2].blocks.splice(1..1, [call("c"), result("c")]);
-        assert!(matches!(chat_body(&encode(&r)), Err(ModelError::Fatal(_))));
+        assert!(matches!(
+            chat_body(&encode(&r), KEY),
+            Err(ModelError::Fatal(_))
+        ));
     }
 
     #[test]
@@ -338,7 +365,7 @@ mod tests {
             }),
         );
         r.messages[1].blocks.insert(0, text);
-        let body: Value = serde_json::from_slice(&chat_body(&encode(&r)).unwrap()).unwrap();
+        let body: Value = serde_json::from_slice(&chat_body(&encode(&r), KEY).unwrap()).unwrap();
         assert_eq!(
             body,
             json!({
@@ -376,7 +403,7 @@ mod tests {
                 blocks: vec![opaque(&r, item)],
             });
             assert!(
-                matches!(chat_body(&encode(&r)), Err(ModelError::Fatal(message))
+                matches!(chat_body(&encode(&r), KEY), Err(ModelError::Fatal(message))
                 if !message.contains("private"))
             );
         }

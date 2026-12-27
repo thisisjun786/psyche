@@ -2,8 +2,8 @@
 use super::super::{
     MAX_CALLS,
     failure::{later, malformed},
-    validate_arguments,
 };
+use super::check_arguments;
 use psyche_types::{Block, Json, ModelError, Piece, Stop};
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -13,30 +13,6 @@ struct Call {
     id: String,
     tool: String,
     arguments: String,
-}
-
-fn check_arguments(mut raw: &str, secret: &str) -> Result<(), ModelError> {
-    validate_arguments(raw)?;
-    if raw.contains(secret) {
-        return Err(malformed());
-    }
-    // Tools see decoded strings. Inspect every key and value, including
-    // duplicate fields that deserializing into a map would discard.
-    if raw.contains('\\') {
-        while let Some(start) = raw.find('"') {
-            raw = &raw[start..];
-            let mut strings = serde_json::Deserializer::from_str(raw).into_iter::<String>();
-            let decoded = strings
-                .next()
-                .ok_or_else(malformed)?
-                .map_err(|_| malformed())?;
-            if decoded.contains(secret) {
-                return Err(malformed());
-            }
-            raw = &raw[strings.byte_offset()..];
-        }
-    }
-    Ok(())
 }
 
 /// A finish reason can precede a separate usage chunk. Only [DONE] releases

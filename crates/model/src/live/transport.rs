@@ -286,15 +286,10 @@ impl Gateway {
                     .ok()
                     .and_then(|key| key.strip_prefix("Bearer "))
                     .ok_or_else(malformed)?;
-                let body = chat_body(wire)?;
-                if model.contains(char::is_control)
-                    || model.contains(secret)
-                    || body
-                        .windows(secret.len())
-                        .any(|part| part == secret.as_bytes())
-                {
+                if model.contains(char::is_control) {
                     return Err(ModelError::Fatal("Invalid RIYA request".into()));
                 }
+                let body = chat_body(wire, secret)?;
                 (
                     request.header("authorization", &self.key).body(body),
                     Decoder::Chat(Chat::default(), secret),

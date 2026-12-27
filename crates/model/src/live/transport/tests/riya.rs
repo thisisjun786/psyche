@@ -37,6 +37,10 @@ fn selected(
 }
 
 fn configured(root: &str, account: Option<&str>) -> Result<Gateway, ModelError> {
+    with_key(root, account, SECRET)
+}
+
+fn with_key(root: &str, account: Option<&str>, key: &str) -> Result<Gateway, ModelError> {
     use std::io::Write;
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let path = env::temp_dir().join(format!(
@@ -45,7 +49,7 @@ fn configured(root: &str, account: Option<&str>) -> Result<Gateway, ModelError> 
         NEXT.fetch_add(1, Ordering::Relaxed)
     ));
     let mut file = std::fs::File::create_new(&path).unwrap();
-    writeln!(file, "{SECRET}").unwrap();
+    writeln!(file, "{key}").unwrap();
     drop(file);
     let result = selected(
         root,
@@ -177,6 +181,51 @@ fn selection_fails_closed_and_preserves_the_external_default() {
         configured("http://remote.invalid", Some(ACCOUNT)),
     ] {
         assert!(matches!(invalid, Err(ModelError::Fatal(_))));
+    }
+}
+
+#[tokio::test]
+async fn escaped_credentials_in_history_fail_before_connecting() {
+    use psyche_types::{ConversationItem, Json, Role};
+    let peer = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let root = format!("http://{}", peer.local_addr().unwrap());
+    let cancel = Cancel::default();
+    for key in [r#"test"credential"#, r"test\credential"] {
+        let gateway = with_key(&root, Some(ACCOUNT), key).unwrap();
+        for (instructions, message, path, result) in [
+            (key, "read", "file", "ok"),
+            ("help", key, "file", "ok"),
+            ("help", "read", key, "ok"),
+            ("help", "read", "file", key),
+        ] {
+            let mut r = request();
+            r.instructions.fixed = instructions.into();
+            r.messages[0].blocks = vec![Block::Text(message.into())];
+            r.messages.push(ConversationItem {
+                role: Role::Assistant,
+                blocks: vec![Block::Call {
+                    id: "t".into(),
+                    item_id: None,
+                    tool: "read".into(),
+                    args: Json(json!({"path":path}).to_string()),
+                }],
+            });
+            r.messages.push(ConversationItem {
+                role: Role::User,
+                blocks: vec![Block::Result {
+                    id: "t".into(),
+                    text: result.into(),
+                    error: false,
+                }],
+            });
+            let wire = gateway.wire(&r).unwrap();
+            tokio::select! {
+                _ = peer.accept() => panic!("credential reached the dispatch path"),
+                sent = gateway.send(&wire, &cancel) => {
+                    assert!(matches!(sent, Err(ModelError::Fatal(reason)) if !reason.contains(key)));
+                }
+            }
+        }
     }
 }
 

@@ -1,28 +1,77 @@
 use crate::{Definition, Invalid};
 use psyche_outlets::{
     BoxFuture, Owner,
-    model::Instructions,
+    model::{Instructions, Tool},
     outlets::{Cx, Heard, HeardIn, Instructing, Note, OpeningIn, Outlet, Plug, PlugError},
 };
 
-/// A product's stable instructions, scoped to one owner across sessions.
+/// A product's stable instructions for one owner, optionally bound to a single session.
 pub struct Behavior {
     owner: Owner,
-    fixed: String,
+    session_name: Option<String>,
+    instructions: Instructions,
 }
 
 impl Behavior {
-    /// Bind the product's display names to the host's opaque owner identifiers.
+    /// Use the same fixed instructions for every session of this owner.
     ///
     /// # Errors
     /// Returns the field or tool that prevented compilation.
     pub fn new(owner: Owner, definition: Definition<'_>, tools: &[&str]) -> Result<Self, Invalid> {
-        let fixed = definition.compile(tools)?;
-        if fixed.chars().count() > Instructing::MAX_CHARS {
-            return Err(Invalid::Oversize);
-        }
-        Ok(Self { owner, fixed })
+        Ok(Self {
+            owner,
+            session_name: None,
+            instructions: freeze(definition, tools, "")?,
+        })
     }
+
+    /// Bind the compiled role and the exact `instructions` text to this owner
+    /// and session. Denials apply to the host's inventory before checking
+    /// required tools. The remaining tools are sorted by name. The host
+    /// still decides permissions.
+    ///
+    /// # Errors
+    /// An invalid definition, unavailable tool or oversized combined answer
+    /// leaves the inventory unchanged.
+    pub fn for_session(
+        owner: Owner,
+        session: &str,
+        definition: Definition<'_>,
+        tools: &mut Vec<Tool>,
+        denied: &[&str],
+        instructions: &str,
+    ) -> Result<Self, Invalid> {
+        let allowed = |tool: &Tool| !denied.contains(&tool.name.as_str());
+        let names: Vec<_> = tools
+            .iter()
+            .filter(|tool| allowed(tool))
+            .map(|tool| tool.name.as_str())
+            .collect();
+        let instructions = freeze(definition, &names, instructions)?;
+        tools.retain(allowed);
+        tools.sort_by(|a, b| a.name.cmp(&b.name));
+        Ok(Self {
+            owner,
+            session_name: Some(session.to_owned()),
+            instructions,
+        })
+    }
+}
+
+fn freeze(
+    definition: Definition<'_>,
+    tools: &[&str],
+    session: &str,
+) -> Result<Instructions, Invalid> {
+    let fixed = definition.compile(tools)?;
+    let mut combined = fixed.chars().chain(session.chars());
+    if combined.nth(Instructing::MAX_CHARS).is_some() {
+        return Err(Invalid::Oversize);
+    }
+    Ok(Instructions {
+        fixed,
+        session: session.to_owned(),
+    })
 }
 
 fn check(owner: &Owner, actual: &Owner, cx: &Cx) -> Result<(), PlugError> {
@@ -50,10 +99,12 @@ impl Plug<Instructing> for Behavior {
     ) -> BoxFuture<'a, Result<Instructions, PlugError>> {
         Box::pin(async move {
             check(&self.owner, &input.owner, cx)?;
-            Ok(Instructions {
-                fixed: self.fixed.clone(),
-                session: String::new(),
-            })
+            if let Some(session) = &self.session_name
+                && session != &input.session
+            {
+                return Err(PlugError("select the definition for this session".into()));
+            }
+            Ok(self.instructions.clone())
         })
     }
 }

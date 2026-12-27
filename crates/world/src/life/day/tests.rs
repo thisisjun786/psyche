@@ -952,6 +952,14 @@ fn only_the_note_of_a_day_is_taken_out_of_a_step() {
         ask::undated(&format!("Read it {stamp}. Go.")),
         "Read it. Go."
     );
+    let far = "Read today's chart. (Written on 10000-01-01 Saturday 07:30.)";
+    assert_eq!(ask::undated(far), "Read today's chart.");
+    let quoted = format!("Read {stamp}'Ada'.");
+    assert_eq!(ask::undated(&quoted), "Read 'Ada'.");
+    let told =
+        |rest: &str| ask::as_told(&s, &format!("Keep today's chart {stamp}{rest}"), MIDNIGHT);
+    assert_eq!(told(""), "Keep today's chart.");
+    assert_eq!(told(": Rain."), "Keep today's chart: Rain.");
     let noted = ask::dated(&s, label.into(), MIDNIGHT);
     assert_ne!(noted, label);
     assert_eq!(ask::undated(&noted), label);
@@ -993,8 +1001,6 @@ fn a_shared_step_only_moves_its_day_words_to_its_day() {
             "어제 ‘할 일’ 쪽지를 든다.",
             true,
         ),
-        // One that already spoke of this day stays.
-        (1, "오늘 어제 표시를 본다.", "오늘 그제 표시를 본다.", true),
         // Another day than the one it was.
         (
             1,
@@ -1005,6 +1011,32 @@ fn a_shared_step_only_moves_its_day_words_to_its_day() {
         (1, "내일의 표를 읽는다.", "어제의 표를 읽는다.", false),
         (2, "오늘 표를 읽는다.", "어제 표를 읽는다.", false),
         (0, "오늘 표를 읽는다.", "어제 표를 읽는다.", false),
+        // One of two words moved. Which day the other means nobody can tell.
+        (
+            1,
+            "Compare today's Monday table with tomorrow's Tuesday table.",
+            "Compare today's Monday table with today's Tuesday table.",
+            false,
+        ),
+        (
+            1,
+            "오늘 월요일 표와 내일 화요일 표를 본다.",
+            "어제 월요일 표와 내일 화요일 표를 본다.",
+            false,
+        ),
+        (
+            1,
+            "오늘 ‘표’를 내일 표와 본다.",
+            "어제 ‘표’를 내일 표와 본다.",
+            false,
+        ),
+        (1, "Read tomorrow's chart.", "Read tomorrow's chart.", true),
+        (
+            1,
+            "Copy today's label'Open tomorrow'.",
+            "Copy yesterday's label'Open today'.",
+            false,
+        ),
         // Anything else.
         (
             1,

@@ -255,3 +255,27 @@ fn a_newer_retained_correction_blocks_an_older_offer_but_not_a_later_update() {
         Ok(vec![])
     );
 }
+
+#[test]
+fn an_existing_quote_leaves_the_last_slot_for_a_new_range() {
+    let policy = Assembler {
+        classify: &|turn, plug, note| {
+            let mut evidence = classify(turn, plug, note)?;
+            let start = if note.text == "new" { 5 } else { 0 };
+            evidence.ranges.push((0, start, start + 5));
+            Some(evidence)
+        },
+        ..assembler(5)
+    };
+    for (plug, repeated) in [("memory", "alt"), ("", "old")] {
+        let retained = [offer(plug, "old", &["page"])];
+        let candidates = [
+            offer("memory", repeated, &["page"]),
+            offer("world", "new", &["page"]),
+        ];
+        assert_eq!(
+            policy.select(&input(), request(), &retained, &candidates),
+            Ok(vec![1])
+        );
+    }
+}

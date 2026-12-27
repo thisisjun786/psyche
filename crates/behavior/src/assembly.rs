@@ -51,8 +51,39 @@ pub struct Assembler<'a> {
     pub window: u64,
     pub input_tokens: &'a (dyn Fn(&Request) -> u64 + Sync),
     pub allows: &'a (dyn Fn(&HeardIn, &SourceRef) -> bool + Sync),
-    /// Return None for inapplicable, expired or untrusted offers.
+    /// Classify both replayed notes and new offers from trusted metadata.
+    /// Return None for inapplicable, expired or untrusted evidence.
     pub classify: &'a Classify<'a>,
+}
+
+type Provenance<'a> = Vec<(&'a SourceRef, Option<(u32, u32)>)>;
+
+impl Assembler<'_> {
+    fn evidence<'n>(
+        &self,
+        input: &HeardIn,
+        plug: &str,
+        note: &'n Note,
+    ) -> Option<(Priority, Provenance<'n>)> {
+        if note.text.is_empty() || !note.from.iter().all(|s| self.allows(input, s)) {
+            return None;
+        }
+        let Evidence { priority, ranges } = (self.classify)(input, plug, note)?;
+        let mut sources = Vec::new();
+        if ranges.is_empty() {
+            sources.extend(note.from.iter().map(|s| (s, None)));
+        } else {
+            for (index, start, end) in ranges {
+                if start >= end {
+                    return None;
+                }
+                sources.push((note.from.get(index)?, Some((start, end))));
+            }
+        }
+        sources.sort_unstable();
+        sources.dedup();
+        Some((priority, sources))
+    }
 }
 
 impl SelectNotes for Assembler<'_> {
@@ -73,52 +104,40 @@ impl SelectNotes for Assembler<'_> {
             .ok_or(NeedsCompaction)?;
         let mut ranked = Vec::new();
         for (i, (plug, note)) in candidates.iter().enumerate() {
-            if note.text.is_empty() || !note.from.iter().all(|s| self.allows(input, s)) {
-                continue;
+            if let Some((priority, sources)) = self.evidence(input, plug, note) {
+                ranked.push((i, priority, sources));
             }
-            let Some(evidence) = (self.classify)(input, plug, note) else {
-                continue;
-            };
-            if evidence
-                .ranges
-                .iter()
-                .any(|&(index, start, end)| index >= note.from.len() || start >= end)
-            {
-                continue;
-            }
-            ranked.push((i, evidence));
         }
-        ranked.sort_by_key(|(i, evidence)| {
+        ranked.sort_by_key(|(i, priority, _)| {
             let (plug, note) = &candidates[*i];
-            (evidence.priority.order(), plug, &note.from, &note.text)
+            (priority.order(), plug, &note.from, &note.text)
         });
 
-        // A collector may suppress an already delivered correction and still
-        // offer its predecessor. Keep the version floor from the replay.
+        // Replayed notes can outlive the collector that originally offered
+        // them. Keep their correction versions and exact quote ranges.
         let mut corrected = BTreeMap::<String, u64>::new();
-        if ranked
-            .first()
-            .is_some_and(|(_, e)| matches!(e.priority, Priority::Correction { .. }))
-        {
+        let mut provenance = BTreeSet::new();
+        let mut texts = BTreeSet::new();
+        if !ranked.is_empty() {
             for (plug, note) in retained {
-                if note.from.iter().all(|s| self.allows(input, s))
-                    && let Some(Evidence {
-                        priority: Priority::Correction { subject, version },
-                        ..
-                    }) = (self.classify)(input, plug, note)
-                {
+                let Some((priority, sources)) = self.evidence(input, plug, note) else {
+                    continue;
+                };
+                if let Priority::Correction { subject, version } = priority {
                     corrected
                         .entry(subject)
                         .and_modify(|v| *v = (*v).max(version))
                         .or_insert(version);
                 }
+                if !sources.is_empty() {
+                    texts.insert((&note.text, sources.clone()));
+                    provenance.insert(sources);
+                }
             }
         }
-        let mut provenance = BTreeSet::new();
-        let mut texts = BTreeSet::new();
         let mut chosen = vec![];
         let mut required = 0;
-        for (i, Evidence { priority, ranges }) in ranked {
+        for (i, priority, sources) in ranked {
             let note = &candidates[i].1;
             let optional = matches!(priority, Priority::Optional { .. });
             if let Priority::Correction { subject, version } = priority {
@@ -130,16 +149,6 @@ impl SelectNotes for Assembler<'_> {
                 }
                 corrected.insert(subject, version);
             }
-            let mut sources: Vec<_> = if ranges.is_empty() {
-                note.from.iter().map(|s| (s, None)).collect()
-            } else {
-                ranges
-                    .into_iter()
-                    .map(|(index, start, end)| (&note.from[index], Some((start, end))))
-                    .collect()
-            };
-            sources.sort_unstable();
-            sources.dedup();
             // Distinct duties can share a source. Do not let an ordinary
             // paraphrase displace a duty or repeat its provenance.
             if !texts.insert((&note.text, sources.clone())) {

@@ -209,6 +209,11 @@ pub(crate) fn tell(
     Some(note(text, records))
 }
 
+/// Whether the hour of a dated step has passed. The date stays on the plan until bedtime.
+fn over_by_now(life: &Life, at: Ms) -> bool {
+    at < life.now || life.judged == Some(at)
+}
+
 /// The day they are in, what of it still lies ahead and nothing cut short.
 pub(crate) fn today(setting: &Setting, life: &Life, agent: &str) -> Option<Note> {
     let person = setting.person(agent)?;
@@ -291,12 +296,23 @@ pub(crate) fn today(setting: &Setting, life: &Life, agent: &str) -> Option<Note>
             open.push_str(" On hold since a gap.");
         }
         match &plan.next {
-            Some(next) => open.push_str(&format!(
-                " Next, {} at {}: {}",
-                setting.stamp(next.at),
-                setting.place(&next.place).map_or("", |p| &p.name),
-                next.what
-            )),
+            Some(next) => {
+                let (lead, end) = if over_by_now(life, next.at) {
+                    ("It was set for", " That hour is over.")
+                } else {
+                    ("Next,", "")
+                };
+                open.push_str(&format!(
+                    " {lead} {} at {}: {}{end}",
+                    setting.stamp(next.at),
+                    setting.place(&next.place).map_or("", |p| &p.name),
+                    if end.is_empty() {
+                        next.what.clone()
+                    } else {
+                        sentence(&next.what)
+                    }
+                ));
+            }
             None => open.push_str(" No time is set."),
         }
     }

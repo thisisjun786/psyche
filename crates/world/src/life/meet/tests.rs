@@ -398,6 +398,27 @@ fn each_goes_on_speaking_to_the_other_as_they_last_did() {
         },
     );
     assert_eq!(manner(&same, "kite", "reed"), "Polite.");
+    // Both read a passing exchange, so it is not given what only one of them wrote.
+    let later = Tick {
+        at: AT + HOUR,
+        verdicts: vec![],
+        sights: vec![],
+        encounters: vec![encounter(Meaning::Everyday)],
+    };
+    let later = record(l.seq + 1, "tick/2", AT + HOUR, &Body::Tick(later));
+    l.apply(&s, &later).unwrap();
+    let run = ask(&s, &l, &due(&s, &l).unwrap(), &[]).unwrap().first;
+    assert!(!run.input.contains("Polite."));
+    // It may hold a name. Whoever no longer knows it is not given it.
+    let mut strangers = s.clone();
+    strangers.ties.clear();
+    l.met.clear();
+    l.known.clear();
+    let toward =
+        |l: &Life| crate::life::bond::toward(&strangers, l, "kite", "reed")["manner"].clone();
+    assert_eq!(toward(&l), Value::Null);
+    l.met.insert(("kite".into(), "reed".into()));
+    assert_eq!(toward(&l), "Polite.");
     // Records from before this field still read.
     let old = json!({"agent":"kite","felt":"Fine.","told":[],"heard":[],"shifts":[],"matters":[]});
     assert_eq!(serde_json::from_value::<Side>(old).unwrap().manner, None);
@@ -503,6 +524,125 @@ fn a_line_taken_back_leaves_what_the_two_agreed_on_after_it() {
         (rest.agreed, rest.until, rest.ending),
         (whole.agreed, whole.until, whole.ending)
     );
+}
+
+#[test]
+fn of_two_dates_for_one_aim_only_the_one_taken_back_goes() {
+    let mut s = setting();
+    s.rules.turns = 4;
+    // Whoever names an hour that is over has agreed on something without a time.
+    for hours in [[13, 18], [18, 13], [18, 23]] {
+        let mut first = start(&s);
+        let day = DayState {
+            day: 0,
+            awake: true,
+            until: at(0, 23, 30),
+            tries: vec![],
+        };
+        first.days.insert("reed".into(), day);
+        let mut l = first.clone();
+        for (n, hour) in [(1, hours[0]), (3, hours[1])] {
+            let minute = if hour == 23 { 45 } else { 0 };
+            speak(&s, &mut l, offer(at(0, hour, minute), "pier"));
+            speak(&s, &mut l, answer(n, true));
+        }
+        let turns = l.meeting.as_ref().unwrap().turns.clone();
+        let close = finish(&s, &l);
+        assert_eq!(close.agreed.len(), 2);
+        let key = due(&s, &l).unwrap().key();
+        for gone in [1, 3] {
+            let mut left = first.clone();
+            for t in turns.iter().filter(|t| t.n != gone) {
+                push(&s, &mut left, &Body::Turn(t.clone()));
+            }
+            let end = record(left.seq + 1, &key, AT, &Body::Close(close.clone()));
+            left.apply(&s, &end).unwrap();
+            let there = |n: usize| left.plans.contains_key(&format!("{key}#{n}"));
+            assert_eq!([there(0), there(1)], [gone == 3, gone == 1], "{hours:?}");
+            // Nor does it stay in what they mean to do today.
+            let tries = left.days["reed"].tries.iter();
+            let today = tries.filter_map(|t| t.plan.clone());
+            assert!(today.into_iter().all(|id| left.plans.contains_key(&id)));
+        }
+    }
+}
+
+#[test]
+fn what_they_agreed_on_twice_is_one_plan_until_both_are_taken_back() {
+    let mut s = setting();
+    s.rules.turns = 4;
+    // Two hours that pass while they talk both become the end of the talk.
+    for times in [[(18, 0), (18, 0)], [(12, 1), (12, 2)]] {
+        let first = start(&s);
+        let mut l = first.clone();
+        for (n, (hour, minute)) in [(1, times[0]), (3, times[1])] {
+            speak(&s, &mut l, offer(at(0, hour, minute), "pier"));
+            speak(&s, &mut l, answer(n, true));
+        }
+        let turns = l.meeting.as_ref().unwrap().turns.clone();
+        let close = finish(&s, &l);
+        assert_eq!(close.agreed.len(), 1, "{times:?}");
+        let key = due(&s, &l).unwrap().key();
+        for (gone, plans) in [(vec![], 1), (vec![1], 1), (vec![3], 1), (vec![1, 3], 0)] {
+            let mut left = first.clone();
+            for t in turns.iter().filter(|t| !gone.contains(&t.n)) {
+                push(&s, &mut left, &Body::Turn(t.clone()));
+            }
+            let end = record(left.seq + 1, &key, AT, &Body::Close(close.clone()));
+            left.apply(&s, &end).unwrap();
+            let made = left.plans.keys().filter(|id| id.starts_with(&key));
+            assert_eq!(made.count(), plans, "{times:?} without {gone:?}");
+        }
+    }
+}
+
+#[test]
+fn two_silences_with_a_line_taken_back_between_them_end_nothing() {
+    let mut s = setting();
+    s.rules.turns = 6;
+    let mut l = start(&s);
+    let first = l.clone();
+    let quiet = give_up(&s, &l, &due(&s, &l).unwrap());
+    push(&s, &mut l, &quiet);
+    speak(&s, &mut l, say("Hm?"));
+    let quiet = give_up(&s, &l, &due(&s, &l).unwrap());
+    push(&s, &mut l, &quiet);
+    speak(&s, &mut l, offer(at(0, 15, 0), "pier"));
+    speak(&s, &mut l, answer(4, true));
+    let turns = l.meeting.as_ref().unwrap().turns.clone();
+    let mut left = first;
+    for t in turns.iter().filter(|t| t.n != 2) {
+        push(&s, &mut left, &Body::Turn(t.clone()));
+    }
+    assert_eq!(left.meeting.as_ref().unwrap().turns.len(), 4);
+    speak(&s, &mut left, say("Bye."));
+    assert_eq!(finish(&s, &left).agreed.len(), 1);
+}
+
+#[test]
+fn a_kept_agreement_outlives_the_goodbye_but_not_its_own_words() {
+    let mut s = setting();
+    s.rules.turns = 4;
+    let first = start(&s);
+    let mut l = first.clone();
+    speak(&s, &mut l, offer(at(0, 15, 0), "pier"));
+    speak(&s, &mut l, answer(1, true));
+    speak(&s, &mut l, say("See you."));
+    speak(&s, &mut l, say("Bye."));
+    let turns = l.meeting.as_ref().unwrap().turns.clone();
+    let (key, close) = (due(&s, &l).unwrap().key(), Body::Close(finish(&s, &l)));
+    let id = format!("{key}#0");
+    for (gone, stands) in [(3, true), (2, true), (1, false), (0, false)] {
+        let mut left = first.clone();
+        let rest = turns.iter().enumerate().filter(|(i, _)| *i != gone);
+        for (_, t) in rest {
+            push(&s, &mut left, &Body::Turn(t.clone()));
+        }
+        let end = record(left.seq + 1, &key, AT, &close);
+        left.apply(&s, &end).unwrap();
+        assert_eq!(left.plans.contains_key(&id), stands, "without line {gone}");
+        assert!(left.meeting.is_none());
+    }
 }
 
 #[test]

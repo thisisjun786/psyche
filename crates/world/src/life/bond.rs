@@ -246,7 +246,9 @@ pub(super) fn toward(setting: &Setting, life: &Life, from: &str, to: &str) -> Va
         .take(LIMIT)
         .map(|(id, m)| json!({"id": id, "text": m.text, "opened": m.opened}))
         .collect();
+    // It may say what they call the other, so it is only for who still knows the name.
     let manner = life.manners.get(from).and_then(|m| m.get(to));
+    let manner = manner.filter(|_| known::knows_name(setting, life, from, to));
     json!({"stance": stance, "manner": manner, "shifts": shifts, "matters": open})
 }
 

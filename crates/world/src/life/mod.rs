@@ -91,6 +91,12 @@ impl Life {
         }
         self.seq = record.seq;
         self.now = self.now.max(record.proposal.at.0);
+        // Records come in the order of World time. A step left behind came back when the line
+        // that had called it off was taken back, and its hour is over. An instant is judged once.
+        for day in self.days.values_mut() {
+            day.tries
+                .retain(|a| a.at >= self.now && self.judged != Some(a.at));
+        }
         for plan in self.plans.values_mut() {
             if plan.trail.last() == Some(&record.seq) {
                 plan.changed = self.now;

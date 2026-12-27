@@ -576,6 +576,8 @@ pub struct Life {
     pub seq: Seq,
     /// World time. It never goes back.
     pub now: Ms,
+    /// `clock`: the last instant judged. It was judged once, for everyone.
+    pub judged: Option<Ms>,
     /// `clock`
     pub days: BTreeMap<AgentId, DayState>,
     /// `clock`: keys of the outside items already recorded.

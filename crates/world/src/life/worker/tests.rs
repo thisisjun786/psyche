@@ -10,12 +10,13 @@ use crate::{
     },
 };
 use contracts::{
-    At, BoxFuture, Owner,
-    commit::Record,
+    At, BoxFuture, Json, Owner,
+    commit::{Record, Step},
     outlets::SourceRef,
-    run::{Todo, Worker, WorkerError},
+    run::{Asked, Todo, Worker, WorkerError},
     seat_test::block,
 };
+use serde_json::json;
 use std::sync::Arc;
 
 struct Recalled(&'static str);
@@ -84,6 +85,13 @@ fn a_silent_meeting_ends(recalled: &'static str) {
         let seq = seat.done.len() as Seq + 1;
         assert_eq!(step.seen, Some(seq - 1));
         let [proposal] = <[_; 1]>::try_from(proposals).unwrap();
+        // Every line so far is behind the step, so that none can be taken back while it is
+        // out. Once written, it stands without them.
+        let cited = step.basis.iter().map(|s| s.id.clone());
+        let cited: Vec<_> = cited.filter(|id| id.starts_with("record:")).collect();
+        let said: Vec<_> = (3..seq).map(|n| format!("record:{n}")).collect();
+        assert_eq!(cited, said);
+        assert!(proposal.made_from.is_empty());
         let written = Record {
             seq,
             engine: step.engine,
@@ -219,12 +227,6 @@ fn life_goes_on_whichever_record_is_withdrawn() {
     let kinds: std::collections::BTreeSet<_> =
         seat.rows.iter().map(|r| r.proposal.kind.clone()).collect();
     assert!(kinds.len() >= 7, "{kinds:?}");
-    let of = |kind: &'static str| seat.rows.iter().filter(move |r| r.proposal.kind == kind);
-    let lines: Vec<_> = of("life_turn")
-        .map(|r| format!("record:{}", r.seq))
-        .collect();
-    let end = &of("life_close").next().unwrap().proposal.made_from;
-    assert!(!lines.is_empty() && end.iter().map(|s| &s.id).eq(&lines));
     for seq in 1..=seat.done.len() as Seq {
         let mut left = seat.clone();
         let gone = SourceRef {
@@ -236,14 +238,11 @@ fn life_goes_on_whichever_record_is_withdrawn() {
             .retain(|r| r.seq != seq && !r.proposal.made_from.contains(&gone));
         left.withdrawn = Some(gone.clone());
         let mail = seat.keys[&seq].0.starts_with("in/");
-        if mail {
-            let kept = left.rows.len() + 1;
-            assert_eq!(
-                kept,
-                seat.rows.len(),
-                "words taken back leave the days of those who read them"
-            );
-        }
+        assert_eq!(
+            left.rows.len() + 1,
+            seat.rows.len(),
+            "whatever is taken back leaves the rest of the days as they were"
+        );
         go_on(&mut left, &setting, &mut now.clone(), 20);
         let stuck = left.keys.values().find(|key| key.0.ends_with("/after/2"));
         assert_eq!(stuck, None, "passed over once and still due");
@@ -253,6 +252,75 @@ fn life_goes_on_whichever_record_is_withdrawn() {
             .any(|r| r.proposal.body.0.contains("The ferry is late."));
         assert_eq!(text, !mail, "withdrawn words stay out");
     }
+}
+
+/// The next step of a character's first morning, whatever the others do before it.
+fn first_morning(setting: &Setting, seat: &mut Pages) -> (Living, Step, contracts::run::Runs) {
+    let mut now = At(setting.begin);
+    loop {
+        let living = Living::new(setting.clone(), Arc::new(seat.clone())).unwrap();
+        match block(living.next(&setting.owner, now)).unwrap() {
+            Some(Todo::Ask(step, runs)) if step.key.0 == "life/reed/0/wake" => {
+                return (living, step, runs);
+            }
+            Some(_) => go_on(seat, setting, &mut now, 1),
+            None => now = block(living.wake_at(&setting.owner, now)).unwrap().unwrap(),
+        }
+    }
+}
+
+fn posted(setting: &Setting, text: &str) -> Pages {
+    let post = Body::In(In {
+        source: "post".into(),
+        revision: 1,
+        author: "visitor".into(),
+        to: vec![],
+        text: text.into(),
+        at: setting.begin,
+    });
+    Pages {
+        rows: vec![record(1, "in/post@1", setting.begin, &post)],
+        done: vec![1],
+        ..Pages::default()
+    }
+}
+
+#[test]
+fn what_a_letter_asks_for_can_be_set_down_in_its_own_words() {
+    let setting = setting();
+    // An appointment has the name the letter gave it.
+    let line = "Count the postcards for after the show.";
+    let (living, step, runs) = first_morning(&setting, &mut posted(&setting, line));
+    let answer = json!({"tries":[{"at":"10:00","until":"11:00","place":"pier","what":line,"with":[]}],
+        "plans":[{"move":"new","purpose":line,"next":null}],"comments":[]});
+    let asked = [Asked {
+        run: &runs.first,
+        answer: &Json(answer.to_string()),
+    }];
+    let [proposal] = <[_; 1]>::try_from(living.read(&step, &asked).unwrap()).unwrap();
+    assert_eq!(proposal.body.0.matches(line).count(), 2);
+}
+
+#[test]
+fn a_post_taken_back_leaves_every_request_as_if_it_had_never_been() {
+    let setting = setting();
+    let asked = |mut seat: Pages| {
+        let (_, _, runs) = first_morning(&setting, &mut seat);
+        let all: Vec<_> = runs
+            .iter()
+            .map(|r| (r.instructions.clone(), r.input.clone()))
+            .collect();
+        all
+    };
+    let mut seat = posted(&setting, "The ferry is late until the storm is over.");
+    let never = asked(Pages::default());
+    assert_ne!(asked(seat.clone()), never);
+    seat.rows.clear();
+    seat.withdrawn = Some(SourceRef {
+        id: "record:1".into(),
+        revision: 1,
+    });
+    assert_eq!(asked(seat), never);
 }
 
 struct Talking;

@@ -1,0 +1,11 @@
+{
+  "ref": "senpi",
+  "kind": "코드 대조",
+  "date": "2026-12-21",
+  "finding": "길이 제한으로 도구 인수가 잘린 시험에서는 도구를 실행하지 않고 오류 결과를 남긴 뒤 모델을 다시 호출한다.",
+  "takeaway": "잘린 도구 인수는 실행하지 말고 오류 결과를 남긴 뒤 모델을 다시 호출한다.",
+  "avoid": "시작과 종료 신호가 모두 있어도 도구가 실제로 실행됐다고 판단하지 않는다.",
+  "question": "인수가 불완전할 때 실행 건수와 오류 건수를 어떻게 구분할까?",
+  "limit": "시작과 종료 신호가 모두 있어도 도구가 실행됐다고 볼 수 없다.",
+  "url": "https://github.com/code-yeongyu/senpi/blob/b0cc24dec5d2852e26f348dc0e3f43dee5cbccab/packages/agent/test/agent-loop.test.ts#L1053-L1123"
+}

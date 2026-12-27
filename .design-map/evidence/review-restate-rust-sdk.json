@@ -1,0 +1,11 @@
+{
+  "ref": "restate-rust-sdk",
+  "kind": "코드 대조",
+  "date": "2026-12-21",
+  "finding": "기록된 작업을 다시 실행할 때는 저널에 저장한 반환값을 재사용할 수 있다.",
+  "takeaway": "결과 기록 경계를 정하고 외부 쓰기 중복은 같은 요청 식별자로 막는다.",
+  "avoid": "외부 쓰기가 끝나고 결과를 기록하기 전에 중단되면 쓰기가 반복될 수 있음을 잊지 않는다.",
+  "question": "주문을 저장한 직후 중단되면 어떤 식별자로 같은 주문의 중복 생성을 막을까?",
+  "limit": "외부 쓰기가 끝나고 결과를 기록하기 전에 중단되면 쓰기가 반복될 수 있다.",
+  "url": "https://github.com/restatedev/sdk-rust/blob/f9b96cb7162d8cf25468fccead208f7f22f4f7ed/src/context/mod.rs#L907-L1005"
+}

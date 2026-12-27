@@ -3,6 +3,8 @@
   "kind": "코드 대조",
   "date": "2026-12-21",
   "finding": "문서 뒷부분만 교체한 시험은 다음 통합을 실행하기 전에 바뀐 조각의 사실과 그 사실을 한 번이라도 인용한 관찰이 사라졌는지 확인한다. 바뀌지 않은 조각만 인용한 관찰은 원래 ID를 유지해야 한다.",
+  "takeaway": "문서 일부 교체 시 바뀐 조각과 그 조각을 인용한 관찰만 지우고 나머지 ID를 유지한다.",
+  "avoid": "문서 전체를 다시 색인해 바뀌지 않은 조각의 관찰 ID까지 새로 만들지 않는다.",
   "question": "주소만 바꿨을 때 시간에 관한 관찰의 ID가 그대로 남았는지 어떻게 확인할까?",
   "limit": "여러 조각이 실제로 나뉘고 일부가 유지된 시험이다. 문서 전체 교체에는 별도 시험이 있다.",
   "url": "https://github.com/hindsightai/hindsight/blob/8fab6bae82c5f10056434c5b014df2dbd7fc7b5c/hindsight-api-slim/tests/test_delta_retain_orphan_observations.py#L128-L190"

@@ -1,0 +1,11 @@
+{
+  "ref": "openai-agentkit",
+  "kind": "문서 대조",
+  "date": "2026-12-21",
+  "finding": "Agent Builder 종료 전에 내보낸 SDK 코드가 있으면 앱에서 실행할 수 있다. 코드가 없으면 남은 요구사항과 시험 기록으로 흐름을 재구성해야 한다.",
+  "takeaway": "그림만 남기지 말고 내보낸 코드나 실행 가능한 요구사항·시험 기록을 함께 보관한다.",
+  "avoid": "시각적 흐름도를 내보낸 코드나 시험 기록 없이 저장했다고 믿지 않는다.",
+  "question": "시각적 흐름도 외에 무엇을 남겨야 이전 뒤 같은 실행을 확인할까?",
+  "limit": "실행 순서가 엄격한 흐름을 자연어 기반 에이전트로 옮길 때 같은 동작을 보장할 수 없다.",
+  "url": "https://developers.openai.com/api/docs/guides/agent-builder/migrate-from-agent-builder"
+}

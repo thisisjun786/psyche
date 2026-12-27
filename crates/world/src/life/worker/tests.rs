@@ -196,28 +196,29 @@ fn life_goes_on_whichever_record_is_withdrawn() {
     let mut seat = Pages::default();
     let mut now = At(setting.begin);
     go_on(&mut seat, &setting, &mut now, 6);
-    // Two of them meet, which nobody plans when no model answers.
+    // Two of them pass each other and then meet, which nobody plans when no model answers.
+    let met = |why| Encounter {
+        place: "cafe".into(),
+        agents: ["kite".into(), "reed".into()],
+        why,
+        sought_by: None,
+    };
     let seq = seat.done.len() as Seq + 1;
     let tick = Body::Tick(Tick {
         at: noon.max(now.0),
         verdicts: vec![],
         sights: vec![],
-        encounters: vec![Encounter {
-            place: "cafe".into(),
-            agents: ["kite".into(), "reed".into()],
-            why: Meaning::Unsettled,
-            sought_by: None,
-        }],
+        encounters: vec![met(Meaning::Everyday), met(Meaning::Unsettled)],
     });
     now = At(noon.max(now.0));
     seat.rows.push(record(seq, "tick/met", now.0, &tick));
     seat.done.push(seq);
     seat.keys
         .insert(seq, contracts::commit::StepKey("tick/met".into()));
-    go_on(&mut seat, &setting, &mut now, 8);
+    go_on(&mut seat, &setting, &mut now, 9);
     let kinds: std::collections::BTreeSet<_> =
         seat.rows.iter().map(|r| r.proposal.kind.clone()).collect();
-    assert!(kinds.len() >= 6, "{kinds:?}");
+    assert!(kinds.len() >= 7, "{kinds:?}");
     for seq in 1..=seat.done.len() as Seq {
         let mut left = seat.clone();
         left.rows.retain(|r| r.seq != seq);
@@ -227,6 +228,8 @@ fn life_goes_on_whichever_record_is_withdrawn() {
         });
         let mail = seat.keys[&seq].0.starts_with("in/");
         go_on(&mut left, &setting, &mut now.clone(), 20);
+        let stuck = left.keys.values().find(|key| key.0.ends_with("/after/2"));
+        assert_eq!(stuck, None, "passed over once and still due");
         let text = left
             .rows
             .iter()

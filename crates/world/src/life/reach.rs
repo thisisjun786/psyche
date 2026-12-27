@@ -228,6 +228,9 @@ pub(crate) fn today(setting: &Setting, life: &Life, agent: &str) -> Option<Note>
     for plan in ahead.into_iter().take(MAX_ITEMS) {
         records.extend(plan.trail.last());
         open.push_str(&format!("\n- {}", plan.aim));
+        if plan.aim.ends_with(char::is_alphanumeric) {
+            open.push('.');
+        }
         for other in plan.agents.iter().filter(|a| *a != agent) {
             let name = setting
                 .person(other)

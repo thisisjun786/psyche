@@ -10,7 +10,7 @@ use psyche_outlets::{Cancel, outlets::*};
 use std::sync::Arc;
 
 /// Check identity, cancellation before entry, deadline and size enforcement,
-/// and exact answer (including visibility and source revisions for notes).
+/// standing objections and the exact answer, including note visibility and sources.
 pub async fn check<O: Outlet>(plug: Box<dyn Plug<O>>, input: O::In, expected: O::Out)
 where
     O::Out: Answer,
@@ -33,4 +33,8 @@ where
         slot.name
     );
     assert_eq!(report.value, [(slot.name.clone(), expected)]);
+    assert!(
+        report.value[0].1.keeps_floor(),
+        "an objection that stands is not weakened"
+    );
 }

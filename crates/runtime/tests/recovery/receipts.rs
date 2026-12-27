@@ -341,9 +341,8 @@ async fn receipt_paths_are_private_on_creation_and_reopen() {
 async fn engine_work_does_not_change_the_session_or_its_request() {
     use psyche_permission::{Gate, Rules};
     use psyche_record::{Session, Sessions};
-    use psyche_types::{
-        Call, ChildGrant, Delivery, Entry, Message, MessageId, Opening, RunId, SessionKey,
-    };
+    use psyche_runtime::{EventKind, How, Icarus, Parts};
+    use psyche_types::{Call, ChildGrant, Delivery, Opening, RunId, SessionKey};
 
     struct Deny;
     impl Rules for Deny {
@@ -358,14 +357,6 @@ async fn engine_work_does_not_change_the_session_or_its_request() {
         owner: owner(),
         name: "chat".into(),
     };
-    let mut session = Session::open(
-        key.clone(),
-        RunId(1),
-        &Gate::new(Box::new(Deny)),
-        db.create(&key).unwrap(),
-    )
-    .await
-    .unwrap();
     let opening = Opening {
         affinity: key.clone(),
         format: Format::Messages,
@@ -391,22 +382,31 @@ async fn engine_work_does_not_change_the_session_or_its_request() {
             },
         },
     };
-    session
-        .record(Entry::Opened(Box::new(opening)))
+    let root = dir.path().to_owned();
+    let model = Arc::new(Provider {
+        script: Arc::new(Mutex::new(vec![Reply::Answer].into_iter())),
+        emit: None,
+    });
+    let parts = Parts::new(model, Gate::new(Box::new(Deny)), move |key| {
+        Sessions::at(&root)
+            .create(key)
+            .map_err(|e| psyche_outlets::store::StoreError::Unsure(e.to_string()))
+    });
+    let live = Icarus::new(parts)
+        .open(
+            key.clone(),
+            opening,
+            How::Create,
+            Some(("When is high tide?".into(), Delivery::Immediate)),
+        )
         .await
         .unwrap();
-    session
-        .record_batch(vec![
-            Entry::Words(Message {
-                id: MessageId(1),
-                text: "When is high tide?".into(),
-                delivery: Delivery::Immediate,
-            }),
-            Entry::Placed(MessageId(1)),
-        ])
-        .await
-        .unwrap();
-    drop(session);
+    let mut events = live.events();
+    while !matches!(events.recv().await.unwrap().kind, EventKind::Ended { .. }) {}
+    live.close().await.unwrap();
+    let chat = db.receipts(&key).unwrap();
+    assert_eq!(chat.len(), 1);
+    assert_eq!((chat[0].plain, chat[0].output), (Some(17), Some(2)));
     let journal = fs::read_dir(dir.path())
         .unwrap()
         .map(|e| e.unwrap().path())
@@ -445,15 +445,17 @@ async fn engine_work_does_not_change_the_session_or_its_request() {
         .outcome,
         written()
     );
+    let engine = FileReceipts::at(dir.path())
+        .read(&key.owner)
+        .unwrap()
+        .attempts;
+    assert_eq!(engine.len(), 2);
+    assert_eq!(engine[1].engine, ENGINE);
     assert_eq!(
-        FileReceipts::at(dir.path())
-            .read(&key.owner)
-            .unwrap()
-            .attempts
-            .len(),
-        2
+        (engine[1].receipt.plain, engine[1].receipt.output),
+        (Some(17), Some(2))
     );
-    assert!(db.receipts(&key).unwrap().is_empty());
+    assert_eq!(db.receipts(&key).unwrap(), chat);
     assert_eq!(db.list(&key.owner).unwrap().len(), 1);
     assert_eq!(snapshot().await, before);
 }

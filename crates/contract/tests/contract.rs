@@ -185,6 +185,41 @@ fn a_field_that_is_written_has_a_value() {
 }
 
 #[test]
+fn optional_agent_fields_may_be_omitted_but_not_blank() {
+    let folder = Folder::new(&[
+        ("product.yaml", PRODUCT),
+        ("agents/mara.yaml", "name: Mara\n"),
+        (
+            "agents/oskar.yaml",
+            "name: Oskar\nmodel: local\neffort: high\ntimezone: UTC\n",
+        ),
+    ]);
+    let contract = folder.read().unwrap();
+    let [mara, oskar] = &contract.agents[..] else {
+        panic!("two agents: {:?}", contract.agents)
+    };
+    assert_eq!(mara.model, None);
+    assert_eq!(mara.effort, None);
+    assert_eq!(mara.timezone, None);
+    assert!(mara.specialty.is_empty() && mara.voice.is_empty());
+    assert_eq!(oskar.model.as_deref(), Some("local"));
+    assert_eq!(oskar.effort.as_deref(), Some("high"));
+    assert_eq!(oskar.timezone.as_deref(), Some("UTC"));
+
+    for field in ["model", "effort", "timezone", "specialty", "voice"] {
+        for blank in ["''", "'  '"] {
+            let agent = format!("name: Mara\n{field}: {blank}\n");
+            let (files, text) = refused(&[("product.yaml", PRODUCT), ("agents/mara.yaml", &agent)]);
+            assert_eq!(files, ["agents/mara.yaml"], "{text}");
+            assert!(
+                text.contains(&format!("{field} must not be empty")),
+                "{text}"
+            );
+        }
+    }
+}
+
+#[test]
 fn missing_color_does_not_hide_an_empty_name() {
     let (files, text) = refused(&[
         ("product.yaml", PRODUCT),
@@ -231,9 +266,14 @@ fn a_contract_fits_the_version_it_was_made_for_and_later_ones_of_the_same_minor(
         ),
         ("1.1.0", "raise made_for to 1.1.0 or an earlier one of 1.1"),
     ] {
-        let text = Contract::read(&folder.0, &running(version))
-            .unwrap_err()
-            .to_string();
+        let refusal = Contract::read(&folder.0, &running(version)).unwrap_err();
+        let text = refusal.to_string();
+        assert_eq!(refusal.0[0].file, "product.yaml");
+        assert!(text.contains("made_for is 0.1.0-alpha.2"), "{text}");
+        assert!(
+            text.contains(&format!("running version is {version}")),
+            "{text}"
+        );
         assert!(text.contains(remedy), "{version}: {text}");
     }
     let build = PRODUCT.replace("alpha.2", "alpha.2+zzz");

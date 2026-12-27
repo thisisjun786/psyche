@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "maxRequestBytes": 1048576,
+  "maxInteger": 9007199254740991,
+  "request": {
+    "prompt": { "fields": { "id": "id", "text": "nonblank" }, "meaning": "start" },
+    "words": { "fields": { "id": "id", "run": "token", "when": ["interrupt", "follow"], "text": "nonblank" }, "meaning": "$when" },
+    "stop": { "fields": { "id": "id", "run": "token" }, "meaning": "cancel" },
+    "status": { "fields": { "id": "id" }, "meaning": "inspect" }
+  },
+  "event": {
+    "ready": { "fields": { "version": "uint", "session": "token", "resumed": "bool" }, "meaning": "ready" },
+    "accepted": { "fields": { "id": "id", "run": "token", "message": "token" }, "meaning": "running" },
+    "text": { "fields": { "run": "token", "text": "string" }, "meaning": "preview" },
+    "status": { "fields": { "id": "uint", "run": "token?" }, "meaning": "running", "nullRun": "idle" },
+    "still_running": { "fields": { "id": "id", "run": "token", "calls": "strings" }, "meaning": "stopping" },
+    "done": { "fields": { "seq": "id", "run": "token", "answer": "string" }, "meaning": "completed" },
+    "stopped": { "fields": { "seq": "id", "run": "token" }, "meaning": "stopped" },
+    "error": { "fields": { "id": "uint?", "run": "token?", "code": "token", "cause": "string" }, "meaning": "failed", "nullRun": "rejected" }
+  }
+}

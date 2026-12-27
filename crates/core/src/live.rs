@@ -354,12 +354,13 @@ impl Backend for App {
                     })
             })
             .transpose()?;
-        let mut hidden = vec![credentials.base_url];
-        // A local gateway may accept an ordinary word or a single letter.
-        // Limit only automatic key registration, never caller-supplied masks.
-        if credentials.api_key.len() >= 8 {
-            hidden.push(credentials.api_key);
-        }
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()?;
+        let mut hidden = credentials.into_hidden();
+        let setting = std::env::var_os("PSYCHE_SEAT_POSTGRES");
+        let seat = rt.block_on(crate::seat::select(dir, setting.as_deref(), &mut hidden))?;
         let db = Sessions::at(dir).with_hidden(hidden.clone());
         let name = options
             .session
@@ -395,10 +396,6 @@ impl Backend for App {
         };
         let store = Locked(Arc::new(store));
         let gate = hands::live_gate(key.clone(), std::mem::take(&mut folder.child_allow));
-        let rt = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(2)
-            .enable_all()
-            .build()?;
         let journal = rt
             .block_on(Session::open(key.clone(), RunId(1), &gate, store.clone()))
             .map_err(storage)?;
@@ -471,10 +468,6 @@ impl Backend for App {
         parts.child_tools = hands::worker_tool;
         parts.classify = hands::classify;
         let mut plugs = psyche_outlets::outlets::Plugs::default();
-        let seat = Arc::new(
-            crate::seat::open(dir.join("engines.json"))
-                .map_err(|_| Failure::new(Exit::Session, "cannot open engine storage"))?,
-        );
         parts.seat = Some(seat.clone());
         parts.hands = Some(crate::memory_tools::wrap(
             worker,

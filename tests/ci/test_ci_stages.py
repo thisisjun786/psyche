@@ -1,8 +1,4 @@
-"""Every CI job has a declared stage and expected time, and no stage passes its budget (.github/ci-stages.yml).
-
-A job added or moved without its row, or a stage whose longest chain of jobs grows past its budget, fails here, so CI
-cannot slowly grow back (docs/development/ci.md#stages-and-budgets).
-"""
+"""Check CI event coverage and dependency-chain budgets against the live workflow."""
 
 from __future__ import annotations
 
@@ -11,23 +7,58 @@ from pathlib import Path
 import pytest
 from ruamel.yaml import YAML
 
+from scripts.ci import psyche_lanes
 from tests.ci import _gha_expr as gha
 
 _REPO = Path(__file__).resolve().parents[2]
-_JOBS = YAML(typ="safe").load((_REPO / ".github/workflows/ci.yml").read_text(encoding="utf-8-sig"))["jobs"]
+_WORKFLOW = YAML(typ="safe").load((_REPO / ".github/workflows/ci.yml").read_text(encoding="utf-8-sig"))
+_JOBS = _WORKFLOW["jobs"]
 _DECLARED = YAML(typ="safe").load((_REPO / ".github/ci-stages.yml").read_text(encoding="utf-8"))
-_STAGES = ("pull_request", "merge_group", "push", "schedule")
-_LANES = {lane: "true" for lane in ("core", "macos", "arm64", "helper", "ci_scripts", "app", "library",
-                                     "browser", "talk", "glasses")}
+_STAGES = ("pull_request", "push", "workflow_dispatch")
+_SELECTIONS = {
+    "all": set(_JOBS),
+    "checks": {"changes", "checks"},
+    "rust": {
+        "changes", "rust-workspace", "rust-kits-icarus", "rust-kits-storage",
+        "rust", "postgres-seat-run", "postgres-seat",
+    },
+    "toolbox": {"changes", "toolbox"},
+}
 
 
-def started(event: str) -> set[str]:
-    """The jobs an event starts when every lane is on, the dependencies succeed and nothing passed before."""
-    ctx = {"github": {"event_name": event},
-           "needs": {**{name: {"result": "success"} for name in _JOBS},
-                     "detect": {"result": "success", "outputs": {**_LANES, "dev_red_fix": "false", "tested": "[]"}}},
-           "__status__": {"cancelled": False, "always": True}}
+def started(event: str, only: str = "all", path: str = ".github/workflows/ci.yml") -> set[str]:
+    """Replay job conditions with the real classifier and successful prerequisites."""
+    outputs = psyche_lanes.classify([path], event=event).outputs()
+    needs = {name: {"result": "success"} for name in _JOBS}
+    needs["changes"]["outputs"] = {key: outputs[key] for key in _JOBS["changes"]["outputs"]}
+    ctx = {
+        "github": {"event_name": event},
+        "inputs": {"only": only} if event == "workflow_dispatch" else {},
+        "needs": needs,
+        "__status__": {"cancelled": False, "always": True},
+    }
     return {name for name, job in _JOBS.items() if gha.condition(job.get("if", "true"), ctx)}
+
+
+def test_events_and_manual_choices_match_the_workflow():
+    assert set(_WORKFLOW["on"]) == set(_DECLARED["budgets"]) == set(_STAGES)
+    only = _WORKFLOW["on"]["workflow_dispatch"]["inputs"]["only"]
+    assert only["default"] == "all"
+    assert set(only["options"]) == set(_SELECTIONS)
+
+
+@pytest.mark.parametrize("only", _SELECTIONS)
+def test_manual_selection_starts_only_requested_jobs(only):
+    assert started("workflow_dispatch", only) == _SELECTIONS[only]
+
+
+def test_design_map_pull_request_keeps_summary_jobs_and_skips_heavy_rust_jobs():
+    # A status check overrides the implicit success() when a dependency is skipped.
+    for summary in ("rust", "postgres-seat"):
+        assert "!cancelled()" in _JOBS[summary]["if"]
+    assert started("pull_request", path=".design-map/map.json") == {
+        "changes", "checks", "rust", "postgres-seat", "toolbox",
+    }
 
 
 def longest_chain(event: str) -> tuple[int, list[str]]:
@@ -44,11 +75,11 @@ def longest_chain(event: str) -> tuple[int, list[str]]:
     return max(chain(name) for name in running)
 
 
-def test_every_job_has_one_row_with_its_stages_and_expected_minutes():
+def test_every_job_has_one_row_with_its_stages_and_reserved_minutes():
     assert set(_DECLARED["jobs"]) == set(_JOBS)
     for name, row in _DECLARED["jobs"].items():
-        assert set(row["stages"]) <= set(_STAGES), name
-        assert 0 < row["minutes"] <= _JOBS[name]["timeout-minutes"], name
+        assert set() < set(row["stages"]) <= set(_STAGES), name
+        assert 0 < row["minutes"] == _JOBS[name]["timeout-minutes"], name
 
 
 @pytest.mark.parametrize("event", _STAGES)

@@ -314,7 +314,6 @@ GUIDES = {
     "crates/outlets/README.md": ("Core Slot", "Outlet", "Plug"),
 }
 RETIRED = re.compile(r"\b(?:agent-engine|behavior-engine|cognition-engine|world-engine|storage-engine|method-engine|toolbox|riya)\b", re.I)
-PACKAGE_ROW = re.compile(r"^\|[ \t]*`([^`]+)`[ \t]*\|[ \t]*\[`([^`]+)`\]\(([^)]+)\)[ \t]*\|", re.M)
 
 
 def package_errors(root: Path, text: str) -> list[str]:
@@ -323,12 +322,25 @@ def package_errors(root: Path, text: str) -> list[str]:
     expected = Counter()
     for folder in members:
         manifest = tomllib.loads((root / folder / "Cargo.toml").read_text(encoding="utf-8"))
-        expected[manifest["package"]["name"], folder + "/", f"../../{folder}/README.md"] += 1
-    actual = Counter(PACKAGE_ROW.findall(text))
+        name = manifest["package"]["name"]
+        expected[f"`{name}`", f"[`{folder}/`](../../{folder}/README.md)"] += 1
+
+    # Read every row in each package table, including malformed duplicates
+    # that lack the usual code spans or links.
+    actual = Counter()
+    in_packages = False
+    for line in text.splitlines():
+        cells = [cell.strip() for cell in line.strip().strip("|").split("|", 2)]
+        if len(cells) < 2:
+            in_packages = False
+        elif cells[:2] == ["Package", "Folder"]:
+            in_packages = True
+        elif in_packages and not re.fullmatch(r":?-+:?", cells[0]):
+            actual[cells[0], cells[1]] += 1
     return [
-        f"{MODULES}: {kind} package row for {name} at {folder} ({link})"
+        f"{MODULES}: {kind} package row for {name} at {folder}"
         for kind, rows in (("missing", expected - actual), ("unexpected or repeated", actual - expected))
-        for name, folder, link in rows
+        for name, folder in rows
     ]
 
 

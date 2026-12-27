@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-use super::{Note, Owner, PlugError, Quote, Ref, Seen, SourceRef, moment, record, request};
+use super::{Note, PlugError, Quote, Ref, Seen, SourceRef, moment, record, request};
 use crate::mind::{
     claim::{Kind, Moment, Standing, Verdict},
     ports::Kept,
@@ -74,7 +74,7 @@ pub(super) struct Selection {
 }
 
 pub(super) fn select(
-    owner: &Owner,
+    (agent, person): (&str, &str),
     talks: &[super::super::follow::Talk],
     rows: &[Kept],
     ledger: &[Record],
@@ -123,10 +123,8 @@ pub(super) fn select(
             || (c.always && !standing.contains(&row.seq))
             || c.fiction
             || c.text.trim().is_empty()
-            || (reading && c.holder != owner.agent())
-            || !(c.always
-                || (reading && c.about.iter().any(|name| name == owner.person()))
-                || changed)
+            || (reading && c.holder != agent)
+            || !(c.always || (reading && c.about.iter().any(|name| name == person)) || changed)
         {
             continue;
         }

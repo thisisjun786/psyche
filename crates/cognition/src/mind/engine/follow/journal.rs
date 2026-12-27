@@ -102,11 +102,7 @@ impl Engine {
         let mut positions = HashMap::with_capacity(ended.len());
         let mut places = HashMap::<String, u64>::new();
         let mut talks = Vec::new();
-        let person_label = self
-            .person_label
-            .as_ref()
-            .filter(|(key, _)| key == owner)
-            .map_or(owner.person(), |(_, label)| label.as_str());
+        let person_label = self.person_label(owner);
         // Past gives end order. A late insertion can move the positions of
         // later stretches of that session, but never of another session.
         for (source, at) in ended.iter().cloned() {

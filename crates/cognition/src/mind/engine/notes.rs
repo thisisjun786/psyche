@@ -174,7 +174,7 @@ impl Engine {
                             rows.retain(|r| r.seq != earlier);
                         }
                         let selection = opening::select(
-                            owner,
+                            (owner.agent(), self.person_label(owner)),
                             &talks,
                             &rows,
                             &ledger.rows,

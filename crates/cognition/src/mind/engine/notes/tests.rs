@@ -239,7 +239,7 @@ fn opening_keeps_record_and_support_without_hiding_the_paraphrased_line() {
         repeats: vec![],
     };
     let (note, _) = opening::select(
-        &owner(),
+        (owner().agent(), owner().person()),
         &[],
         &[row],
         &[source],

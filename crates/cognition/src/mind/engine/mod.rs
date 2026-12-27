@@ -142,6 +142,15 @@ impl Engine {
         self
     }
 
+    /// The confirmed display label for this owner's person lines, falling back
+    /// to the permanent identity. It never changes attribution or storage keys.
+    fn person_label<'a>(&'a self, owner: &'a Owner) -> &'a str {
+        self.person_label
+            .as_ref()
+            .filter(|(key, _)| key == owner)
+            .map_or(owner.person(), |(_, label)| label.as_str())
+    }
+
     pub fn with_embed(mut self, embed: Arc<dyn Embed>) -> Self {
         self.embed = Some(embed);
         self

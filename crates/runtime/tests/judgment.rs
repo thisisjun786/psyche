@@ -85,6 +85,7 @@ impl JudgmentProvider for Script {
         Box::pin(async move {
             match self.0 {
                 "pending" => std::future::pending().await,
+                "racing" | "racing-outage" => tokio::task::yield_now().await,
                 "concurrent" if questions[0].id == 1 => std::future::pending().await,
                 "stale" => self.1.stale.store(true, SeqCst),
                 "partial" if questions[0].id == 3 => {
@@ -130,7 +131,7 @@ impl JudgmentProvider for Script {
             }
             JudgmentResponse {
                 answers: match self.0 {
-                    "down" | "concurrent" => Err(ProviderError::GatewayOutage),
+                    "down" | "concurrent" | "racing-outage" => Err(ProviderError::GatewayOutage),
                     "billed" => Err(ProviderError::Transient),
                     _ => Ok(answers),
                 },
@@ -333,4 +334,30 @@ async fn outage_wakes_another_in_flight_call_and_alerts_once() {
     assert!(first.is_cancelled() && second.is_cancelled());
     assert_eq!(host.alerts.load(SeqCst), 1);
     assert_eq!(host.receipts.lock().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn simultaneous_cancellation_discards_advice_but_keeps_billing_and_health() {
+    for (mode, expected) in [
+        ("racing", JudgmentError::Cancelled),
+        ("racing-outage", JudgmentError::GatewayOutage),
+    ] {
+        let (runner, host) = runner(mode);
+        let token = Cancel::default();
+        let mut call = runner.judge(batch(1), &token);
+        tokio::select! {
+            biased;
+            _ = &mut call => panic!("provider should yield before replying"),
+            _ = std::future::ready(()) => (),
+        }
+        token.cancel();
+        assert_eq!(call.await, Err(expected));
+        let receipts = host.receipts.lock().unwrap();
+        assert_eq!(receipts[0].outcomes, Err(expected));
+        assert_eq!(receipts[0].usage.as_ref().unwrap().cost_micros, Some(10));
+        assert_eq!(
+            host.alerts.load(SeqCst),
+            usize::from(mode == "racing-outage")
+        );
+    }
 }

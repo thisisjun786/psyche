@@ -121,13 +121,15 @@ impl JudgmentRunner {
         let limit = At(now.0.saturating_add(500)).min(scope.deadline);
         let response = tokio::select! {
             biased;
+            // Collect already available billing and gateway health first.
+            // Cancellation and time are checked again before releasing advice.
+            response = provider.send(chunk, cancel) => response,
             _ = self.outage.cancelled() => {
                 cancel.cancel();
                 return Err(JudgmentError::GatewayOutage);
             },
             _ = cancel.cancelled() => return Err(JudgmentError::Cancelled),
             _ = self.clock.until(limit) => return Ok(vec![Err(FallbackReason::TimedOut);chunk.len()]),
-            response = provider.send(chunk, cancel) => response,
         };
         attempt.receipt.usage = response.usage;
         let answers = match response.answers {

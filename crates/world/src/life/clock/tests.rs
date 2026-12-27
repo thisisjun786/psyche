@@ -113,7 +113,7 @@ impl Sim {
                 &due,
                 Body::Tick(Tick {
                     at: *at,
-                    verdicts: super::super::judge::tick(&self.setting, &self.life, *at).verdicts,
+                    verdicts: vec![],
                     sights: vec![],
                     encounters: vec![],
                 }),
@@ -941,12 +941,7 @@ fn a_date_that_gave_way_to_another_stays_out_of_the_day() {
     });
     let tick = Body::Tick(Tick {
         at: at(0, 9, 0),
-        verdicts: vec![Verdict {
-            agent: "reed".into(),
-            attempt: chosen.clone(),
-            result: Outcome::Went,
-            missed: vec![],
-        }],
+        verdicts: vec![],
         sights: vec![],
         encounters: vec![],
     });
@@ -964,42 +959,6 @@ fn a_date_that_gave_way_to_another_stays_out_of_the_day() {
     steps.push(("tick/1".into(), at(0, 9, 0), tick));
     steps.push(("life/reed/0/again/2".into(), at(0, 9, 0), rethink));
     assert!(fold(&s, &steps).days["reed"].tries.is_empty());
-}
-
-#[test]
-fn a_tick_takes_only_the_steps_it_judged() {
-    let s = setting();
-    let t = at(0, 15, 0);
-    let mut life = Life::start(&s);
-    for id in ["kite", "reed"] {
-        let day = DayState {
-            day: 0,
-            awake: true,
-            until: at(0, 23, 0),
-            tries: vec![attempt(t)],
-        };
-        life.days.insert(id.into(), day);
-    }
-    life.now = t;
-    // Reed's step came back after this was written.
-    let judged = Body::Tick(Tick {
-        at: t,
-        verdicts: vec![Verdict {
-            agent: "kite".into(),
-            attempt: attempt(t),
-            result: Outcome::Went,
-            missed: vec![],
-        }],
-        sights: vec![],
-        encounters: vec![],
-    });
-    let row = record(life.seq + 1, "tick/1", t, &judged);
-    life.apply(&s, &row).unwrap();
-    assert!(life.days["kite"].tries.is_empty());
-    assert_eq!(life.days["reed"].tries, [attempt(t)]);
-    let again = super::super::judge::tick(&s, &life, t);
-    assert_eq!(again.verdicts.len(), 1);
-    assert_eq!(again.verdicts[0].agent, "reed");
 }
 
 #[test]

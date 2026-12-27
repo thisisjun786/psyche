@@ -1,0 +1,9 @@
+{
+  "ref": "release-name-install",
+  "date": "2026-12-28",
+  "kind": "Local installation check",
+  "finding": "KST. At 49f130cc1, cargo install --debug --locked --offline --path for tools, psyche-core, mind-cli and mock-gateway installed five binaries in a clean prefix. Both help screens opened. The worker read Cargo.toml and mind reported zero spaces. A local scripted RIYA call returned an answer and one usage receipt.",
+  "takeaway": "The installed psyche help has all ten terms. It and the mock server guide still describe RIYA as planned.",
+  "limit": "The separate model-gateway/smoke.py recovery check failed. After four failures, resume used the fifth scripted reply for request 1 and request 2 had no reply. No public packages were installed. All 23 manifests disable publishing.",
+  "url": "https://github.com/thisisjun786/psyche/issues/19"
+}

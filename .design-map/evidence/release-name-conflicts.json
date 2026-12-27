@@ -1,0 +1,9 @@
+{
+  "ref": "release-name-conflicts",
+  "date": "2026-12-28",
+  "kind": "Public use review",
+  "finding": "KST. Nous Research describes the Psyche Network for distributed AI training at https://nousresearch.com/nous-psyche. Its repository now resolves to https://github.com/PsycheFoundation/nousnet. SnoutData calls its Rust AI gateway Psyche at https://docs.snoutdata.com/stack/psyche/ and maintains https://github.com/snoutdata/snout-psyche.",
+  "takeaway": "Both names can confuse AI users. SnoutData overlaps directly with the gateway function.",
+  "limit": "Public product use alone establishes neither registration nor clearance. Review related software and services in each launch market.",
+  "url": "https://docs.snoutdata.com/stack/psyche/"
+}

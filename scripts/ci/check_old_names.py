@@ -19,6 +19,7 @@ a string literal. Comments are found with one regular expression per language, n
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import subprocess
 import sys
@@ -303,6 +304,7 @@ GUIDES = {
     "apps/psyche-core/src/cli.rs": TERMS,
     "apps/psyche-core/README.md": TERMS,
     "model-gateway/README.md": ("RIYA",),
+    "crates/model/README.md": ("RIYA", "Outlet"),
     "crates/runtime/README.md": ("Icarus",),
     "crates/behavior/README.md": ("Pieria", "Outlet", "Plug"),
     "crates/cognition/README.md": ("Moirai",),
@@ -316,31 +318,63 @@ GUIDES = {
 RETIRED = re.compile(r"\b(?:agent-engine|behavior-engine|cognition-engine|world-engine|storage-engine|method-engine|toolbox|riya)\b", re.I)
 
 
+def table_cells(line: str) -> list[str]:
+    row = line.strip().removeprefix("|").removesuffix("|")
+    return [cell.strip() for cell in row.split("|")]
+
+
 def package_errors(root: Path, text: str) -> list[str]:
-    """Match the package, displayed folder and README link once per workspace member."""
-    members = tomllib.loads((root / "Cargo.toml").read_text(encoding="utf-8"))["workspace"]["members"]
+    """Check the module map against Cargo, engine ownership and the licence boundary."""
+    workspace = tomllib.loads((root / "Cargo.toml").read_text(encoding="utf-8"))["workspace"]
+    engines = json.loads((root / ".design-map/map.json").read_text(encoding="utf-8"))["engines"]
+    labels = {"core-slot": "Core Slot", "psyche-core": "Psyche Core", "riya": "RIYA"}
     expected = Counter()
-    for folder in members:
-        manifest = tomllib.loads((root / folder / "Cargo.toml").read_text(encoding="utf-8"))
-        name = manifest["package"]["name"]
-        expected[f"`{name}`", f"[`{folder}/`](../../{folder}/README.md)"] += 1
+    errors = []
+    for folder in workspace["members"]:
+        package = tomllib.loads((root / folder / "Cargo.toml").read_text(encoding="utf-8"))["package"]
+        owners = sorted(
+            labels.get(engine["id"], engine["id"].capitalize())
+            for engine in engines
+            if any(path.startswith(f"{folder}/") for path in engine["live_paths"])
+        )
+        if not owners:
+            errors.append(f"{MODULES}: no engine or core owns {folder}")
+        if folder == "apps/psyche-core":
+            licence = "SUL 1.0"
+            if package.get("license-file") != "LICENSE" or "license" in package:
+                errors.append(f"{folder}: Psyche Core must use its own LICENSE")
+        else:
+            licence = "MIT"
+            declared = package.get("license")
+            if declared == {"workspace": True}:
+                declared = workspace["package"]["license"]
+            if declared != licence or "license-file" in package:
+                errors.append(f"{folder}: engine packages must use MIT")
+        link = f"[`{folder}/`](../../{folder}/README.md)"
+        expected[f"`{package['name']}`", link, ", ".join(owners), licence] += 1
 
     # Read every row in each package table, including malformed duplicates
     # that lack the usual code spans or links.
     actual = Counter()
-    in_packages = False
-    for line in text.splitlines():
-        cells = [cell.strip() for cell in line.strip().strip("|").split("|", 2)]
-        if len(cells) < 2:
-            in_packages = False
-        elif cells[:2] == ["Package", "Folder"]:
-            in_packages = True
-        elif in_packages and not re.fullmatch(r":?-+:?", cells[0]):
-            actual[cells[0], cells[1]] += 1
-    return [
-        f"{MODULES}: {kind} package row for {name} at {folder}"
+    header = ["Package", "Folder", "Owner", "Licence", "Purpose"]
+    lines = iter(text.splitlines())
+    for line in lines:
+        cells = table_cells(line)
+        if cells[:2] != header[:2]:
+            continue
+        if cells != header:
+            errors.append(f"{MODULES}: expected columns {', '.join(header)}")
+        divider = table_cells(next(lines, ""))
+        if len(divider) != len(header) or not all(re.fullmatch(r":?-+:?", cell) for cell in divider):
+            errors.append(f"{MODULES}: malformed package table divider")
+        for row in lines:
+            if not row.strip():
+                break
+            actual[tuple(table_cells(row)[:4])] += 1
+    return errors + [
+        f"{MODULES}: {kind} package row: {' | '.join(row)}"
         for kind, rows in (("missing", expected - actual), ("unexpected or repeated", actual - expected))
-        for name, folder in rows
+        for row in rows
     ]
 
 

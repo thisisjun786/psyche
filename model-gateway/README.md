@@ -2,6 +2,7 @@
 # RIYA
 
 RIYA is Psyche’s built-in model gateway.
+It runs inside [`psyche-model`](../crates/model/README.md) at the model Outlet used by Icarus.
 The core selects a model, endpoint and account. RIYA sends one request
 to that endpoint with the selected account's key. It never follows redirects,
 selects an alternative or retries on its own. Only the core decides whether
@@ -60,9 +61,17 @@ inclusive prompt tokens and the provider's decimal USD charge from
 timings and normalized counts. Its current format has no monetary field.
 Only the [core](../docs/decisions/0034-psyche-proposes-core-commits.md) commits records.
 
-Run the local [end-to-end check](smoke.py) from the workspace root.
-It exhausts the retry budget against the [mock server](../crates/mock-gateway/README.md),
-starts another run and reads the five receipts back from the session.
+Run the gateway and [core integration tests](../apps/psyche-core/tests/background.rs)
+against local test providers from the workspace root.
+
+```sh
+cargo test --locked -p psyche-model --lib
+cargo test --locked -p psyche-core --test background
+```
+
+The separate [recovery check](smoke.py) expects four failed attempts
+followed by a successful second run. It can fail when resuming the session
+consumes the scripted success before the new request.
 
 ```sh
 cargo build --locked -p psyche-core -p psyche-tools -p psyche-mock-magpie

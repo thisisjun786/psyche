@@ -2692,7 +2692,12 @@
       "title": "횡단 원칙 · 첫 공개 패키지 이름과 상표·용어 점검",
       "refs": [
         "crates-io-policies",
-        "cargo-sys-packages"
+        "cargo-sys-packages",
+        "release-name-registry",
+        "release-name-github",
+        "release-name-conflicts",
+        "release-name-trademarks",
+        "release-name-install"
       ],
       "adrs": [
         "0035",
@@ -2703,7 +2708,7 @@
       "scene": "첫 공개 때 crates.io에서 대표 패키지 psyche-system을 찾고, 명령줄은 psys로, 필요한 엔진은 psys-* 패키지로 설치할 수 있다.",
       "must_keep": [
         "첫 공개(알파 단계)에 실제 기능을 담은 psyche-system·psys·psys-*를 함께 배포한다. 빈 패키지로 이름을 선점하지 않는다",
-        "공개 직전에 대상국 상표와 패키지 이름을 최종 확인하고 crates/ 아래 21개 크레이트의 실제 이름을 바꾼다",
+        "Before release, recheck names and target-country marks and rename the packages under crates/.",
         "7번째 엔진(모델 게이트웨이)의 공식 이름은 RIYA(리야)다. 문서와 코드에 임시·미정 표기를 남기지 않는다",
         "README·modules.md·크레이트 문서·CLI 도움말이 같은 7엔진·Core Slot·Outlet·Plug 용어를 쓴다"
       ],
@@ -2712,10 +2717,15 @@
         "이름만 확보하려고 빈 패키지를 먼저 올리거나 C 라이브러리 연동으로 오해할 수 있는 -sys 접미사를 쓰는 상태",
         "문서마다 구 이름(agent-engine, toolbox)과 새 이름(behavior, method)이 섞여 에이전트를 헷갈리게 하는 상태"
       ],
-      "current_gap": "CI checks public names and workspace packages. Trademark and registry checks, renaming, installation and functional tests remain for the first public release.",
+      "current_gap": "Correct the planned RIYA wording in CLI help and the mock guide. Repeat registry and country checks, rename packages and test the published set.",
       "evidence": [
         "review-crates-io-policies",
-        "review-cargo-sys-packages"
+        "review-cargo-sys-packages",
+        "release-name-registry",
+        "release-name-github",
+        "release-name-conflicts",
+        "release-name-trademarks",
+        "release-name-install"
       ],
       "decision_lines": [
         {
@@ -2735,7 +2745,9 @@
       "live_paths": [
         "README.md",
         "docs/development/modules.md",
-        "model-gateway/README.md"
+        "model-gateway/README.md",
+        "scripts/ci/check_old_names.py",
+        "scripts/ci/test_public_names.py"
       ],
       "ignore_paths": [],
       "done_when": [

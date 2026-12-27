@@ -19,10 +19,12 @@ Authorization and launch receipts must reach disk before releasing a worker.
 
 Build one `host::dispatch::Dispatcher` per assembly. Names are stable,
 lowercase and unique throughout the assembly. Keep the dispatcher across
-turns so blocked plugs remain quarantined. Each call takes one input and a
-`Cancel`. `host::session::SessionOutlets` records failures before returning
-contributions. A synchronous plug that blocks its own thread can outlive
-the deadline. Its answers are discarded and that slot stays unavailable.
+turns so blocked or panicking plugs remain quarantined. Each call takes one
+input and a `Cancel`. A slot keeps up to four idle threads for reuse. Concurrent
+calls can start additional threads and each uses its caller's Tokio runtime.
+`host::session::SessionOutlets` records failures before returning contributions.
+A synchronous plug that blocks its own thread can outlive the deadline.
+Its answers are discarded and that slot stays unavailable.
 
 | Method | Input | Output | Missing answer | Deadline |
 | --- | --- | --- | --- | --- |

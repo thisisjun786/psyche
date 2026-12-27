@@ -133,7 +133,7 @@ impl Job {
             self.opening.clone(),
             How::Either,
             Some((std::mem::take(&mut self.task), Delivery::Immediate)),
-            Feed::new(),
+            Feed::sink(),
         )
         .await?;
         let items = driver.session.items()?.to_vec();

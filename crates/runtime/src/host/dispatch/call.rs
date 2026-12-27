@@ -3,8 +3,9 @@ use super::{AssemblyError, Failure, Reason, Report, plug_test::Answer};
 use psyche_outlets::{At, BoxFuture, Cancel, outlets::*};
 use std::{
     future::poll_fn,
+    panic::{AssertUnwindSafe, catch_unwind},
     sync::{
-        Arc,
+        Arc, Mutex, Weak,
         atomic::{AtomicBool, AtomicU8, Ordering::SeqCst},
         mpsc,
     },
@@ -62,7 +63,8 @@ impl Clock for SystemClock {
 pub(super) struct Slot<O: Outlet> {
     plug: Arc<dyn Plug<O>>,
     pub(super) name: String,
-    quarantined: AtomicBool,
+    quarantined: Arc<AtomicBool>,
+    idle: Arc<Mutex<Vec<WorkerTx<O>>>>,
 }
 
 impl<O: Outlet> Slot<O> {
@@ -72,7 +74,8 @@ impl<O: Outlet> Slot<O> {
         Ok(Self {
             name,
             plug,
-            quarantined: AtomicBool::new(false),
+            quarantined: Arc::default(),
+            idle: Arc::default(),
         })
     }
 
@@ -107,6 +110,31 @@ impl<O: Outlet> Slot<O> {
     pub(super) fn check_name(&self) -> Result<String, AssemblyError> {
         Self::lookup(self.plug.clone())
     }
+
+    fn worker(&self) -> Result<WorkerTx<O>, Reason>
+    where
+        O::Out: Answer,
+    {
+        {
+            let mut idle = self.idle.lock().unwrap();
+            if self.quarantined.load(SeqCst) {
+                return Err(Reason::Quarantined);
+            }
+            if let Some(worker) = idle.pop() {
+                return Ok(worker);
+            }
+        }
+        let (worker, jobs) = mpsc::channel();
+        let plug = self.plug.clone();
+        let quarantined = self.quarantined.clone();
+        let idle = Arc::downgrade(&self.idle);
+        // Even constructing a future can block. Detached threads cannot
+        // starve the host executor or hold its shutdown open.
+        std::thread::Builder::new()
+            .spawn(move || Job::work(jobs, plug, quarantined, idle))
+            .map_err(|_| Reason::Unavailable)?;
+        Ok(worker)
+    }
 }
 
 // A pending future can be dropped. A poll that has not returned may own
@@ -116,22 +144,122 @@ const POLLING: u8 = 1;
 const STOPPED: u8 = 2;
 const FINISHED: u8 = 3;
 
-struct Call<'a, T> {
-    reply: oneshot::Receiver<Result<T, Reason>>,
+struct Call<'a, O: Outlet> {
+    reply: oneshot::Receiver<Result<O::Out, Reason>>,
     cancel: Cancel,
     state: Arc<AtomicU8>,
-    quarantined: &'a AtomicBool,
+    slot: &'a Slot<O>,
 }
 
-impl<T> Drop for Call<'_, T> {
+impl<O: Outlet> Drop for Call<'_, O> {
     fn drop(&mut self) {
         match self.state.swap(STOPPED, SeqCst) {
             FINISHED => return,
-            POLLING => self.quarantined.store(true, SeqCst),
+            POLLING => {
+                self.slot.quarantined.store(true, SeqCst);
+                self.slot.idle.lock().unwrap().clear();
+            }
             _ => {}
         }
         self.cancel.cancel();
         // Dropping the receiver wakes a pending worker via Sender::closed.
+    }
+}
+
+// Only idle threads are bounded. A busy slot always gets another isolated
+// thread, so concurrent calls never queue behind a blocked plug.
+const MAX_IDLE: usize = 4;
+type WorkerTx<O> = mpsc::Sender<Job<O>>;
+
+struct Job<O: Outlet> {
+    runtime: Handle,
+    input: Arc<O::In>,
+    cx: Cx,
+    clock: Arc<dyn Clock>,
+    state: Arc<AtomicU8>,
+    sender: oneshot::Sender<Result<O::Out, Reason>>,
+    worker: WorkerTx<O>,
+}
+
+impl<O: Outlet> Job<O>
+where
+    O::Out: Answer,
+{
+    fn run(&mut self, plug: &dyn Plug<O>) -> Option<Result<O::Out, Reason>> {
+        self.runtime.block_on(async {
+            let mut answer = std::pin::pin!(async {
+                let value = plug
+                    .at(&self.input, &self.cx)
+                    .await
+                    .map_err(|_| Reason::Failed)?;
+                if value.chars() > O::MAX_CHARS {
+                    return Err(Reason::Oversized);
+                }
+                Ok(value)
+            });
+            let guarded = poll_fn(|context| {
+                if self
+                    .state
+                    .compare_exchange(WAITING, POLLING, SeqCst, SeqCst)
+                    .is_err()
+                {
+                    return Poll::Pending;
+                }
+                let result = if self.clock.now() >= self.cx.deadline {
+                    Poll::Ready(Err(Reason::Late))
+                } else {
+                    answer.as_mut().poll(context)
+                };
+                self.state
+                    .compare_exchange(POLLING, WAITING, SeqCst, SeqCst)
+                    .ok();
+                result
+            });
+            tokio::select! {
+                biased;
+                _ = self.sender.closed() => None,
+                result = guarded => Some(result),
+            }
+        })
+    }
+
+    fn work(
+        jobs: mpsc::Receiver<Self>,
+        plug: Arc<dyn Plug<O>>,
+        quarantined: Arc<AtomicBool>,
+        idle: Weak<Mutex<Vec<WorkerTx<O>>>>,
+    ) {
+        // Neither a strong reference to the stack nor a sender survives
+        // across recv(). Dropping the slot disconnects every idle thread.
+        while let Ok(mut job) = jobs.recv() {
+            let result = match catch_unwind(AssertUnwindSafe(|| job.run(&*plug))) {
+                Ok(Some(result)) => result,
+                Ok(None) => break,
+                Err(_) => {
+                    quarantined.store(true, SeqCst);
+                    if let Some(idle) = idle.upgrade() {
+                        idle.lock().unwrap().clear();
+                    }
+                    let _ = job.sender.send(Err(Reason::Panic));
+                    break;
+                }
+            };
+            if job.clock.now() >= job.cx.deadline {
+                let _ = job.sender.send(Err(Reason::Late));
+                break;
+            }
+            // Publish before replying so an immediate next call can reuse us.
+            if let Some(idle) = idle.upgrade() {
+                let mut stack = idle.lock().unwrap();
+                if stack.len() < MAX_IDLE
+                    && !quarantined.load(SeqCst)
+                    && job.state.load(SeqCst) != STOPPED
+                {
+                    stack.push(job.worker);
+                }
+            }
+            let _ = job.sender.send(result);
+        }
     }
 }
 
@@ -141,14 +269,12 @@ fn start<O: Outlet>(
     now: At,
     deadline: At,
     clock: Arc<dyn Clock>,
-) -> Result<Call<'_, O::Out>, Reason>
+) -> Result<Call<'_, O>, Reason>
 where
     O::Out: Answer,
 {
-    if slot.quarantined.load(SeqCst) {
-        return Err(Reason::Quarantined);
-    }
-    let (mut sender, reply) = oneshot::channel();
+    let worker = slot.worker()?;
+    let (sender, reply) = oneshot::channel();
     let state = Arc::new(AtomicU8::new(WAITING));
     let cx = Cx {
         utc_offset_min: clock.utc_offset_min(now),
@@ -160,66 +286,20 @@ where
         reply,
         cancel: cx.cancel.clone(),
         state: state.clone(),
-        quarantined: &slot.quarantined,
+        slot,
     };
-    let plug = slot.plug.clone();
-    let runtime = Handle::current();
-    // A detached thread cannot starve the host executor or hold its shutdown
-    // open. Even constructing the plug future may block or panic.
-    std::thread::Builder::new()
-        .spawn(move || {
-            let result = runtime.block_on(async {
-                let mut answer = std::pin::pin!(async {
-                    let value = plug.at(&input, &cx).await.map_err(|_| Reason::Failed)?;
-                    if value.chars() > O::MAX_CHARS {
-                        return Err(Reason::Oversized);
-                    }
-                    Ok(value)
-                });
-                let guarded = poll_fn(|context| {
-                    if state
-                        .compare_exchange(WAITING, POLLING, SeqCst, SeqCst)
-                        .is_err()
-                    {
-                        return Poll::Pending;
-                    }
-                    let result = if clock.now() >= deadline {
-                        Poll::Ready(Err(Reason::Late))
-                    } else {
-                        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                            answer.as_mut().poll(context)
-                        }))
-                        .unwrap_or(Poll::Ready(Err(Reason::Panic)))
-                    };
-                    state
-                        .compare_exchange(POLLING, WAITING, SeqCst, SeqCst)
-                        .ok();
-                    result
-                });
-                tokio::select! {
-                    biased;
-                    _ = sender.closed() => None,
-                    result = guarded => Some(result),
-                }
-            });
-            if let Some(result) = result {
-                let _ = sender.send(if clock.now() >= deadline {
-                    Err(Reason::Late)
-                } else {
-                    result
-                });
-            }
+    worker
+        .send(Job {
+            runtime: Handle::current(),
+            input,
+            cx,
+            clock,
+            state,
+            sender,
+            worker: worker.clone(),
         })
         .map_err(|_| Reason::Unavailable)?;
     Ok(call)
-}
-
-// The contract's Cancel is a flag without a waker. Check it independently
-// of the deadline clock, including when that clock is held still in a test.
-async fn cancelled(cancel: &Cancel) {
-    while !cancel.is_cancelled() {
-        tokio::time::sleep(Duration::from_millis(1)).await;
-    }
 }
 
 pub(super) async fn dispatch<O: Outlet>(
@@ -253,7 +333,7 @@ where
             Err(reason) => Err(reason),
             Ok(mut call) => tokio::select! {
                 biased;
-                _ = cancelled(cancel) => Err(Reason::Cancelled),
+                _ = cancel.cancelled() => Err(Reason::Cancelled),
                 result = &mut call.reply => {
                     let answer = result.unwrap_or(Err(Reason::Panic));
                     if answer != Err(Reason::Late) {

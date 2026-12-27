@@ -28,8 +28,9 @@ canonical parent directory. The child cannot delegate or ask a person.
 Only the parent's remaining turns are available, and the child's deadline
 runs from its recorded start, including time spent offline.
 
-The store factory must open or create a separate journal for each supplied
-same-owner key. Set `parts.child_hands` to a factory that binds a fresh
+Icarus calls the synchronous store factory on a blocking thread. It must open
+or create a separate journal for each supplied same-owner key.
+Set `parts.child_hands` to a factory that binds a fresh
 tool adapter to the child key and confines it to the granted directory.
 The host must verify directory identity on reopen and enforce confinement
 on every access. Without this factory a child can only use the model.
@@ -110,8 +111,12 @@ reads the durable history after cursor `n` without repeating reminders.
 Consume `ToolOutput` and `ToolEnded` together before advancing their shared
 cursor. Only journaled, masked tool output is published. Text previews and
 failure notifications have no durable cursor. Use `Ended.answer` for the
-finished answer. Slow readers do not block the writer. The handle keeps its
-event history in memory for its lifetime.
+finished answer. Slow readers do not block the writer. The handle keeps
+every event except text previews in memory for its lifetime, so `events_after`
+can always replay. A preview is released once all current readers have passed
+it. At most 1,024 unread previews are held, and a reader further behind loses
+the oldest of them. With no reader, a run's end also releases the previews of
+earlier runs. Child sessions publish no events of their own.
 
 Set `parts.context_window = Some(tokens)` before assembly to shorten long
 conversations before sending. The driver uses provider totals and estimates

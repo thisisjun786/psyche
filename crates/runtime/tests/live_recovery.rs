@@ -2,9 +2,9 @@
 mod common;
 
 use psyche_outlets::{
-    BoxFuture,
+    BoxFuture, Store,
     model::{Answering, Model},
-    store::StoreError,
+    store::{Opened, StoreError, Writer},
 };
 use psyche_permission::{Gate, Rules};
 use psyche_record::{Begun, FileStore, tools::*};
@@ -159,8 +159,38 @@ impl Model for Adapter {
     }
 }
 
+struct Journal {
+    file: FileStore,
+    stop_saved: Arc<Notify>,
+}
+
+impl Store for Journal {
+    fn open(&self, key: SessionKey) -> BoxFuture<'_, Result<Opened, StoreError>> {
+        self.file.open(key)
+    }
+
+    fn append<'a>(
+        &'a self,
+        writer: &'a mut Writer,
+        after: u64,
+        lines: &'a [Json],
+    ) -> BoxFuture<'a, Result<u64, StoreError>> {
+        Box::pin(async move {
+            let end = self.file.append(writer, after, lines).await?;
+            if lines.iter().any(|line| {
+                let raw: serde_json::Value = serde_json::from_str(&line.0).unwrap();
+                raw["item"]["data"]["event"] == "stop"
+            }) {
+                self.stop_saved.notify_one();
+            }
+            Ok(end)
+        })
+    }
+}
+
 struct Session {
     _dir: tempfile::TempDir,
+    stop_saved: Arc<Notify>,
     adapter: Arc<Adapter>,
     app: Icarus,
     opening: Opening,
@@ -174,8 +204,13 @@ impl Session {
             stopping,
             ..Default::default()
         });
+        let stop_saved = Arc::new(Notify::new());
+        let signal = stop_saved.clone();
         let mut parts = Parts::new(adapter.clone(), Gate::new(Box::new(Allow)), move |_| {
-            FileStore::open(&path).map_err(|e| StoreError::Unsure(e.to_string()))
+            Ok(Journal {
+                file: FileStore::open(&path).map_err(|e| StoreError::Unsure(e.to_string()))?,
+                stop_saved: signal.clone(),
+            })
         });
         parts.hands = Some(adapter.clone());
         if kind == Kind::Read {
@@ -215,6 +250,7 @@ impl Session {
         };
         Self {
             _dir: dir,
+            stop_saved,
             adapter,
             app: Icarus::new(parts),
             opening,
@@ -328,7 +364,9 @@ fn opening_with_words_finishes_interrupted_stop_then_answers_in_a_new_run() {
         let (live, _) = session.start().await;
         tokio::select! {
             result = live.stop() => panic!("stop returned before worker exit: {result:?}"),
-            () = stopping.notified() => {}
+            // The stop signal precedes the write. Crash after both, while
+            // the worker is still blocked and the stop remains unfinished.
+            _ = async { tokio::join!(stopping.notified(), session.stop_saved.notified()) } => {}
         }
     });
     host(session.resume(Some("next"), &[(RunId(1), "Stopped"), (RunId(2), "Answer")]));

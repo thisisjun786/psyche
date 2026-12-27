@@ -119,9 +119,21 @@ Pass an empty vector if none qualify. The marker, outcomes and any earlier
 pending slots are synced together. Reads may resume. Ask about an unknown
 action only if it is proposed again.
 
-`append` checks the current writer and sequence, then syncs before success.
-This file adapter does synchronous file I/O when polled. After `Unsure`,
-reopen and read the journal before reconciling any uncertain action.
+`FileStore::open` creates or opens the file handle synchronously. The async
+`Store::open` and `Store::append` methods use a small, lazily started pool of
+standard threads for locking, scanning, repair, writing and syncing. Other
+tasks can run while the disk is busy, even on a single-threaded executor.
+`append` checks the current writer and sequence and waits for the whole batch
+to sync before reporting success. A submitted write may finish after the
+caller stops waiting.
+
+Before opening the journal or appending, and again after syncing, the writer
+checks that its path still exists. On Unix it also checks the device and inode
+against the open handle. If the file has disappeared, moved away or been
+replaced (Unix), saving stops with `StoreError::Unsure` and a reason to show
+the user. The writer neither recreates the file nor writes to a replacement.
+After `Unsure`, locate the original journal, reopen it and read it before
+reconciling any uncertain action.
 
 `Session::items` returns typed entries in journal order. The session key
 and sequence identify an immutable line. Its revision starts at one.

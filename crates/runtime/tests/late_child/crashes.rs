@@ -6,22 +6,24 @@ use std::{
     sync::mpsc,
     time::{Duration, SystemTime},
 };
+#[path = "../common/write_order.rs"]
+mod write_order;
+use write_order::{AFTER_APPEND, WriteOrder};
 
 const POINT: &str = "ICARUS_LATE_CHILD_APPEND";
 const LIMIT: Duration = Duration::from_secs(8);
-const AFTER_APPEND: i32 = 86;
 pub(super) const AT_GATE: i32 = 87;
 
 pub(super) struct Disk {
     dir: PathBuf,
-    kill: Option<usize>,
+    turns: WriteOrder,
 }
 
 impl Disk {
     pub fn new(dir: &Path, kill: Option<usize>) -> Self {
         Self {
             dir: dir.into(),
-            kill,
+            turns: WriteOrder::new(dir, kill),
         }
     }
 
@@ -32,7 +34,7 @@ impl Disk {
             file,
             dir: self.dir.clone(),
             root: key == &parent(),
-            kill: self.kill,
+            turns: self.turns.clone(),
         })
     }
 }
@@ -41,7 +43,7 @@ pub(super) struct Journal {
     file: FileStore,
     dir: PathBuf,
     root: bool,
-    kill: Option<usize>,
+    turns: WriteOrder,
 }
 
 impl Store for Journal {
@@ -56,6 +58,7 @@ impl Store for Journal {
         lines: &'a [Json],
     ) -> BoxFuture<'a, Result<u64, StoreError>> {
         Box::pin(async move {
+            self.turns.before(self.root).await;
             let who = if self.root { "parent" } else { "child" };
             let mut labels = vec![];
             for line in lines {
@@ -101,18 +104,14 @@ impl Store for Journal {
                     }
                 }
             }
-            // The single-threaded host does not yield between a successful
-            // append and exit. Count physical batches across both journals
-            // and across the deliberate host exit at the permission gate.
+            // Record the actual batch before releasing the other writer.
             let mut trace = fs::OpenOptions::new()
                 .create(true)
                 .append(true)
                 .open(self.dir.join("trace"))
                 .unwrap();
             writeln!(trace, "{batch}").unwrap();
-            if self.kill.is_some_and(|n| n == boundaries(&self.dir).len()) {
-                std::process::exit(AFTER_APPEND);
-            }
+            self.turns.after(self.root);
             Ok(seq)
         })
     }
@@ -127,8 +126,7 @@ fn boundaries(dir: &Path) -> Vec<String> {
 }
 
 fn stall(dir: &Path) -> (String, bool) {
-    // A blocked first append has no completed trace yet. Both files span
-    // the same gate exits, and this host performs one file append at a time.
+    // A blocked first append has no completed trace yet.
     let trace = fs::read_to_string(dir.join("trace")).unwrap_or_default();
     let completed: Vec<_> = trace.lines().collect();
     let starts = fs::read_to_string(dir.join("append-starts")).unwrap_or_default();
@@ -169,8 +167,7 @@ pub(super) async fn sweep(name: &str, drive: impl AsyncFn(&Path, Option<usize>))
     if let Ok(point) = std::env::var(POINT) {
         let n = point.parse::<usize>().unwrap();
         let dir = std::env::current_dir().unwrap();
-        // FileStore syncs on the executor thread. If that thread blocks,
-        // the Tokio timer cannot report the stall. Only this host exits.
+        // Keep a watchdog independent of the executor in this host.
         let (done, wait) = mpsc::channel::<()>();
         let scene = name.to_owned();
         let path = dir.clone();
@@ -196,6 +193,7 @@ pub(super) async fn sweep(name: &str, drive: impl AsyncFn(&Path, Option<usize>))
     for (index, label) in path.iter().enumerate() {
         let point = index + 1;
         let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("order"), path.join("\n")).unwrap();
         eprintln!("{name} append {point} {label}");
         assert_eq!(play(name, dir.path(), point), AFTER_APPEND);
         assert_eq!(boundaries(dir.path()), path[..point]);

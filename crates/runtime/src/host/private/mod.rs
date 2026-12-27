@@ -271,11 +271,11 @@ impl Control<'_> {
                 self.admission.cancel.cancel();
                 return end;
             }
-            // The caller's Cancel is an atomic flag without a wake mechanism.
             let left = self.limit.saturating_sub(self.started.elapsed());
             tokio::select! {
-                _ = self.admission.wake.notified() => {}
-                _ = sleep(left.min(Duration::from_millis(5))) => {}
+                _ = self.caller.cancelled() => {}
+                _ = self.admission.cancel.cancelled() => {}
+                _ = sleep(left) => {}
             }
         }
     }

@@ -18,6 +18,23 @@ impl Clock for Ticks {
 }
 
 #[tokio::test(start_paused = true)]
+async fn cancellation_wakes_a_pending_read_without_advancing_time() {
+    let cancel = Cancel::default();
+    // Cancel after the first poll of the cancellation branch. The read
+    // itself never wakes the task, so a lost wake would reach the timeout.
+    let read = async {
+        cancel.cancel();
+        std::future::pending().await
+    };
+    let start = tokio::time::Instant::now();
+    assert_eq!(
+        interruptible::<()>(&cancel, read, &mut None).await,
+        Err(ModelError::Cancelled)
+    );
+    assert_eq!(start.elapsed(), Duration::ZERO);
+}
+
+#[tokio::test(start_paused = true)]
 async fn silent_read_closes_at_five_minutes_and_cancel_wins_over_ready_data() {
     let cancel = Cancel::default();
     let mut reason = None;

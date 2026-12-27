@@ -401,12 +401,11 @@ async fn wait_question(events: &mut crate::live::Events) -> (QuestionId, String)
 }
 
 fn persisted_events(feed: &Feed) -> Vec<Event> {
-    feed.entries
-        .lock()
-        .unwrap()
+    let log = feed.log.lock().unwrap();
+    log.kept
         .iter()
-        .filter(|e| e.seq.is_some())
-        .cloned()
+        .filter(|(_, e)| e.seq.is_some())
+        .map(|(_, e)| e.clone())
         .collect()
 }
 
@@ -955,4 +954,273 @@ async fn publish_matches_project_opening_publishes_history_once() {
         assert_eq!(reminder.seq, Some(q_seq));
         assert_eq!(final_actual, final_expected);
     }
+}
+
+fn held_previews(feed: &Feed) -> usize {
+    feed.log.lock().unwrap().previews.len()
+}
+
+fn live_over(feed: &Feed, opened: u64, start: usize) -> Live {
+    Live {
+        hidden: Default::default(),
+        tx: tokio::sync::mpsc::channel(1).0,
+        feed: feed.clone(),
+        opened,
+        start,
+        closed: tokio::sync::watch::channel(Some(Ok(()))).1,
+    }
+}
+
+fn text(run: u64, n: usize) -> Event {
+    Event {
+        run: RunId(run),
+        seq: None,
+        kind: EventKind::Text(format!("{run}:{n}")),
+    }
+}
+
+fn durable(run: u64, seq: u64) -> Event {
+    Event {
+        run: RunId(run),
+        seq: Some(seq),
+        kind: EventKind::Shortened {
+            reason: seq.to_string(),
+        },
+    }
+}
+
+fn ended(run: u64, seq: u64) -> Event {
+    Event {
+        run: RunId(run),
+        seq: Some(seq),
+        kind: EventKind::Ended {
+            why: "Answer".into(),
+            answer: None,
+        },
+    }
+}
+
+/// The feeds above are closed, so an empty log ends the stream.
+async fn drain(events: &mut crate::live::Events) -> Vec<Event> {
+    let mut seen = Vec::new();
+    while let Some(event) = events.recv().await {
+        seen.push(event);
+    }
+    seen
+}
+
+fn only_durable(events: &[Event]) -> Vec<Event> {
+    events.iter().filter(|e| e.seq.is_some()).cloned().collect()
+}
+
+#[tokio::test]
+async fn a_long_session_releases_previews_once_read() {
+    let feed = Feed::new();
+    let live = live_over(&feed, 0, 0);
+    let mut events = live.events();
+    let mut pushed = Vec::new();
+    let mut seen = Vec::new();
+    for run in 1..=40 {
+        for n in 0..500 {
+            pushed.push(text(run, n));
+        }
+        pushed.push(durable(run, run * 2));
+        pushed.push(ended(run, run * 2 + 1));
+        for event in &pushed[pushed.len() - 502..] {
+            feed.push(event.clone());
+        }
+        seen.extend(drain(&mut events).await);
+        assert_eq!(held_previews(&feed), 0, "run {run} left read previews");
+    }
+    assert_eq!(seen, pushed, "a timely reader sees everything in order");
+    assert_eq!(persisted_events(&feed), only_durable(&pushed));
+    assert_eq!(
+        drain(&mut live.events_after(0)).await,
+        only_durable(&pushed)
+    );
+}
+
+#[tokio::test]
+async fn unread_previews_are_bounded_without_losing_durable_events() {
+    // An idle reader and no reader at all are held to the same limit.
+    for idle in [false, true] {
+        let feed = Feed::new();
+        let live = live_over(&feed, 0, 0);
+        let mut reader = idle.then(|| live.events());
+        let mut history = Vec::new();
+        for n in 0..5000 {
+            feed.push(text(1, n));
+            if n % 10 == 0 {
+                history.push(durable(1, n as u64 + 1));
+                feed.push(history.last().unwrap().clone());
+            }
+            assert!(held_previews(&feed) <= 1024, "held too many at {n}");
+        }
+        let mut reader = reader.take().unwrap_or_else(|| live.events());
+        let seen = drain(&mut reader).await;
+        assert_eq!(only_durable(&seen), history);
+        let previews: Vec<_> = seen.into_iter().filter(|e| e.seq.is_none()).collect();
+        let newest: Vec<_> = (5000 - 1024..5000).map(|n| text(1, n)).collect();
+        assert_eq!(previews, newest);
+        assert_eq!(held_previews(&feed), 0);
+    }
+}
+
+#[tokio::test]
+async fn a_run_end_without_readers_drops_previews_of_earlier_runs() {
+    let feed = Feed::new();
+    let live = live_over(&feed, 0, 0);
+    for run in 1..=3 {
+        for n in 0..5 {
+            feed.push(text(run, n));
+        }
+        feed.push(ended(run, run));
+        assert_eq!(held_previews(&feed), 5, "only run {run} may remain");
+    }
+    // A caller that subscribes just after a quick run still sees its text.
+    let mut expected = vec![ended(1, 1), ended(2, 2)];
+    expected.extend((0..5).map(|n| text(3, n)));
+    expected.push(ended(3, 3));
+    assert_eq!(drain(&mut live.events()).await, expected);
+}
+
+#[tokio::test]
+async fn readers_share_previews_and_a_dropped_reader_releases_them() {
+    let feed = Feed::new();
+    let live = live_over(&feed, 0, 0);
+    let mut fast = live.events();
+    let mut slow = live.events();
+    let dropped = live.events();
+    let mut pushed: Vec<_> = (0..100).map(|n| text(1, n)).collect();
+    pushed.insert(50, durable(1, 1));
+    pushed.push(ended(1, 2));
+    for event in &pushed {
+        feed.push(event.clone());
+    }
+    assert_eq!(drain(&mut fast).await, pushed);
+    for event in &pushed[..60] {
+        assert_eq!(slow.recv().await.as_ref(), Some(event));
+    }
+    assert_eq!(held_previews(&feed), 100, "one reader has read nothing");
+    drop(dropped);
+    assert_eq!(held_previews(&feed), 41, "only the slow reader remains");
+    assert_eq!(drain(&mut slow).await, pushed[60..]);
+    assert_eq!(held_previews(&feed), 0);
+
+    // Reconnecting picks up what arrived after the last reader left.
+    drop((fast, slow));
+    feed.push(text(2, 0));
+    feed.push(durable(2, 3));
+    assert_eq!(
+        drain(&mut live.events_after(2)).await,
+        [text(2, 0), durable(2, 3)]
+    );
+}
+
+#[tokio::test]
+async fn reconnecting_after_pruning_repeats_and_skips_nothing() {
+    let feed = Feed::new();
+    let history: Vec<_> = (1..=20).map(|seq| durable(1, seq)).collect();
+    for event in &history {
+        feed.push(event.clone());
+    }
+    // Opening repeats two outstanding questions after the history.
+    for reminder in [&history[4], &history[11]] {
+        feed.push(reminder.clone());
+    }
+    let live = live_over(&feed, 20, 20);
+    let mut reader = live.events();
+    let mut whole = history.clone();
+    for seq in 21..=60 {
+        for n in 0..100 {
+            feed.push(text(2, n));
+        }
+        whole.push(durable(2, seq));
+        feed.push(whole.last().unwrap().clone());
+        if seq % 2 == 0 {
+            drain(&mut reader).await;
+        }
+        // Another reader starts partway through and leaves midstream.
+        let mut brief = live.events_after(seq - 1);
+        assert!(brief.recv().await.is_some());
+    }
+    assert_eq!(held_previews(&feed), 0);
+    for cursor in 0..=60u64 {
+        let mut replay = live.events_after(cursor);
+        assert_eq!(drain(&mut replay).await, whole[cursor as usize..]);
+    }
+    let mut expected = vec![history[4].clone(), history[11].clone()];
+    expected.extend_from_slice(&whole[20..]);
+    assert_eq!(drain(&mut live.events()).await, expected);
+}
+
+#[tokio::test]
+async fn a_child_sink_keeps_nothing() {
+    let feed = Feed::sink();
+    for n in 0..5000 {
+        feed.push(text(1, n));
+    }
+    feed.push(ended(1, 1));
+    feed.transient(RunId(1), EventKind::Failure("child".into()));
+    assert_eq!(held_previews(&feed), 0);
+    assert_eq!(drain(&mut live_over(&feed, 0, 0).events()).await, []);
+}
+
+#[tokio::test]
+async fn a_streaming_session_is_bounded_and_loses_no_previews() {
+    const CHUNKS: usize = 3000;
+    let stores = MemStores::default();
+    let k = key("long_stream");
+    let model = Script::new(|_, _| {
+        let mut pieces: Vec<_> = (0..CHUNKS).map(|_| Piece::Text("x".into())).collect();
+        pieces.push(Piece::End(Stop::Done));
+        pieces
+    });
+    let app = make_app(model, Box::new(AllowAll), None, None, &stores);
+    let op = opening(&k, "/tmp/equiv", vec![]);
+    let live = app.open(k.clone(), op, How::Create, None).await.unwrap();
+    let mut events = live.events();
+    for run in 1..=4 {
+        live.say("go", Delivery::Immediate).await.unwrap();
+        let answer = timeout(Duration::from_secs(10), async {
+            let mut preview = String::new();
+            loop {
+                match events.recv().await.unwrap().kind {
+                    EventKind::Text(chunk) => preview.push_str(&chunk),
+                    EventKind::Ended { answer, .. } => {
+                        assert_eq!(answer.as_ref(), Some(&preview));
+                        break preview;
+                    }
+                    _ => {}
+                }
+                assert!(held_previews(&live.feed) <= 1024);
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(answer.len(), CHUNKS);
+        assert_eq!(held_previews(&live.feed), 0, "run {run}");
+    }
+    // Nobody reads this run. A later join still gets its durable events.
+    drop(events);
+    live.say("unwatched", Delivery::Immediate).await.unwrap();
+    let mut last = live.events_after(0);
+    while wait_ended(&mut last).await.run != RunId(5) {}
+    live.close().await.unwrap();
+    let (_, whole) = assert_matches_full_project(&live, &k, stores.get(&k)).await;
+    assert_eq!(drain(&mut live.events_after(0)).await, whole);
+}
+
+#[tokio::test]
+async fn text_with_a_journal_sequence_is_never_a_disposable_preview() {
+    let feed = Feed::new();
+    let mut saved = text(1, 0);
+    saved.seq = Some(1);
+    feed.push(saved.clone());
+    for i in 0..=1024 {
+        feed.push(text(1, i));
+    }
+    let live = live_over(&feed, 0, 0);
+    assert_eq!(live.events_after(0).recv().await, Some(saved.clone()));
+    assert_eq!(persisted_events(&feed), [saved]);
 }

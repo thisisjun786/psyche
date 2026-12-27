@@ -58,8 +58,8 @@ async fn next_action(events: &mut Stream<'_>) -> EventKind {
     }
 }
 
-// FileStore syncs on the executor thread. Keep the deadline independent
-// of that executor and count only received events and successful appends.
+// Keep the deadline independent of both the executor and the journal workers.
+// Only received events and successful appends count as progress.
 fn scene(run: impl AsyncFnOnce(&Clock) + Send + 'static) {
     let clock = Arc::new(Clock(Mutex::new(Progress {
         step: "starting scene",

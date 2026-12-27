@@ -2453,6 +2453,7 @@
         ".github/psyche-crossings.txt",
         ".github/ci-stages.yml",
         "docs/development/not-running-yet.md",
+        "docs/DESIGN-MAP.md",
         "scripts/ci/revert_status.py",
         "deny.toml"
       ],

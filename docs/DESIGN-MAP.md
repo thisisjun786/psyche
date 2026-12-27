@@ -3,13 +3,13 @@
 
 - **Repository:** `thisisjun786/psyche`
 - **Policy:** ADR `constitutional-only` · Long spec docs `forbidden` · Verified proof `required`
-- **Totals:** 34 items — 대담 필요 0 · 겉핥기 1 · 구현 중 9 · 구현 전 13 · 검증됨 11
+- **Totals:** 34 items — 대담 필요 0 · 겉핥기 1 · 구현 중 8 · 구현 전 13 · 검증됨 12
 
 ## Status by Tier
 
 | Tier | Shallow | In Progress | Planned | Verified | Total |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| P0 | 1 | 5 | 1 | 4 | 11 |
+| P0 | 1 | 4 | 1 | 5 | 11 |
 | P1 | 0 | 4 | 11 | 7 | 22 |
 | P2 | 0 | 0 | 1 | 0 | 1 |
 
@@ -17,7 +17,7 @@
 
 | Milestone | Verified / Total | Remaining | Note |
 | --- | ---: | ---: | --- |
-| 0.0.1 · First release | 11 / 26 | 15 | Psyche runs by itself |
+| 0.0.1 · First release | 12 / 26 | 14 | Psyche runs by itself |
 | 0.1.0 · Next | 0 / 7 | 7 | The release after 0.0.1 |
 | Later | 0 / 1 | 1 | Wanted, without a version yet |
 | Rolling | 0 / 0 | 0 | Upkeep that never ends |

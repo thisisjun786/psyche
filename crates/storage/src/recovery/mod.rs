@@ -4,6 +4,7 @@
 mod archive;
 mod ledger;
 mod postgres;
+mod sequences;
 
 use crate::large_files::{LargeFiles, Sha256};
 pub use ledger::{Checkpoint, Ledger, Review};
@@ -130,7 +131,9 @@ impl Plan {
         // TRUNCATE is not MVCC-safe. Protect every relation before taking the
         // first snapshot, including those copied last. Normal writers may still
         // proceed during a backup. A rehearsal also excludes those writers.
-        let mode = if freeze { "SHARE" } else { "ACCESS SHARE" };
+        // EXCLUSIVE also prevents SELECT FOR UPDATE from holding a seat row
+        // while it waits for the upgrade to let it write.
+        let mode = if freeze { "EXCLUSIVE" } else { "ACCESS SHARE" };
         tx.batch_execute(&format!(
             "LOCK TABLE {} IN {mode} MODE NOWAIT",
             self.names()
@@ -172,7 +175,7 @@ impl Plan {
         let mut guard = log.lock()?;
         let manifest = self.inspect(set, &guard).await?;
         let tx = target.transaction().await?;
-        self.load(&tx, set, &manifest, &guard).await?;
+        self.load(&tx, set, &manifest, &guard, None).await?;
         self.restore_files(&tx, set, dest).await?;
         let review = guard.pause()?;
         tx.commit().await?;
@@ -196,8 +199,8 @@ impl Plan {
         guard.seal(self.write(&live, files, set, log.id()).await?)?;
         let manifest = self.inspect(set, &guard).await?;
         let trial = empty.transaction().await?;
-        self.load(&trial, set, &manifest, &guard).await?;
-        self.compare(&trial, &manifest, Some(&live)).await?;
+        self.load(&trial, set, &manifest, &guard, Some(&live))
+            .await?;
         let trial_files = set.with_file_name(format!("trial-{}", uuid::Uuid::new_v4()));
         self.restore_files(&trial, set, &trial_files).await?;
         tokio::fs::remove_dir_all(trial_files).await?;

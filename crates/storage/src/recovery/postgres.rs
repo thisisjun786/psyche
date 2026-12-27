@@ -52,8 +52,11 @@ impl Table {
     // table must not silently load into an incompatible schema.
     pub async fn schema(&self, tx: &Transaction<'_>) -> Result<Sha256> {
         let sql = "SELECT json_agg(ARRAY[attname::text,format_type(atttypid,atttypmod),
-                   attgenerated::text,attidentity::text] ORDER BY attnum)::text
-                   FROM pg_attribute WHERE attrelid=$1::text::regclass AND attnum>0 AND NOT attisdropped";
+                   attgenerated::text,attidentity::text,seqtypid::regtype::text,seqstart::text,
+                   seqincrement::text,seqmax::text,seqmin::text,seqcache::text,seqcycle::text] ORDER BY attnum)::text
+                   FROM pg_attribute a LEFT JOIN pg_sequence q ON
+                   q.seqrelid=pg_get_serial_sequence($1::text,a.attname)::regclass
+                   WHERE attrelid=$1::text::regclass AND attnum>0 AND NOT attisdropped";
         let shape: String = tx.query_one(sql, &[&self.name]).await?.try_get(0)?;
         Ok(digest(shape.as_bytes()))
     }
@@ -106,37 +109,6 @@ impl Table {
         Ok(Sha256(hash.finalize().into()))
     }
 
-    // COPY preserves explicit IDs but does not advance owned sequences.
-    // RESTART is transactional, including when a rehearsal is rolled back.
-    async fn restart_sequences(&self, tx: &Transaction<'_>) -> Result<()> {
-        let rows = tx
-            .query(
-                "SELECT quote_ident(a.attname), q.seqrelid::regclass::text,
-                    q.seqincrement, q.seqstart
-             FROM pg_attribute a JOIN pg_sequence q ON
-                q.seqrelid=pg_get_serial_sequence($1::text,a.attname)::regclass
-             WHERE a.attrelid=$1::text::regclass AND a.attnum>0 AND NOT a.attisdropped",
-                &[&self.name],
-            )
-            .await?;
-        for row in rows {
-            let (column, sequence, step, start): (&str, &str, i64, i64) =
-                (row.get(0), row.get(1), row.get(2), row.get(3));
-            let aggregate = if step > 0 { "max" } else { "min" };
-            let sql = format!("SELECT {aggregate}({column})::bigint FROM {}", self.name);
-            let last: Option<i64> = tx.query_one(&*sql, &[]).await?.get(0);
-            let next = match last {
-                None => start,
-                Some(value) => value
-                    .checked_add(step)
-                    .ok_or_else(|| Error::Mismatch(self.name.clone()))?,
-            };
-            tx.batch_execute(&format!("ALTER SEQUENCE {sequence} RESTART WITH {next}"))
-                .await?;
-        }
-        Ok(())
-    }
-
     async fn import(&self, tx: &Transaction<'_>, set: &Path) -> Result<()> {
         let mut file = File::open(self.path(set)).await?;
         let sink = tx
@@ -157,6 +129,11 @@ impl Table {
     }
 }
 
+struct Survivors {
+    rows: Sha256,
+    sequences: Vec<(i64, bool)>,
+}
+
 impl Plan {
     pub(super) fn names(&self) -> String {
         self.0
@@ -166,28 +143,49 @@ impl Plan {
             .join(",")
     }
 
-    pub(super) async fn compare(
+    // Determine all expected rows before any product DELETE can fire. A
+    // rehearsal uses the independent, frozen source. An ordinary restore has
+    // already checked the imported rows and applied the seat withdrawal walk.
+    async fn survivors(
         &self,
         tx: &Transaction<'_>,
         manifest: &super::archive::Manifest,
         live: Option<&Transaction<'_>>,
-    ) -> Result<()> {
+    ) -> Result<Vec<Survivors>> {
+        let mut expected = Vec::with_capacity(self.0.len());
         for (t, part) in self.0.iter().zip(&manifest.tables) {
-            // Before replay every byte must match the archive. After replay
-            // derive the expected survivors independently on the frozen source.
-            // A target trigger changing another conversation must still fail.
-            let expected = if let Some(source) = live.filter(|_| t.follows_source()) {
+            let hash = if t.follows_source() {
+                if live.is_none() && t.copy(tx, "t.*", "", None).await? != part.rows {
+                    return Err(Error::Mismatch(t.name.clone()));
+                }
                 let surviving = "WHERE NOT EXISTS (SELECT FROM psyche_seat.sources s
                     WHERE s.seat=t.seat AND s.id=t.source AND s.fallen IS NOT NULL)";
-                t.copy(source, "t.*", surviving, None).await?
+                t.copy(live.unwrap_or(tx), "t.*", surviving, None).await?
+            } else if live.is_none()
+                && matches!(
+                    t.name.as_str(),
+                    "psyche_seat.seats" | "psyche_seat.sources" | "psyche_seat.records"
+                )
+            {
+                // Only the seat cursor, tombstones and erased bodies may
+                // differ from the archive. Freeze their post-replay values too.
+                t.copy(tx, "t.*", "", None).await?
             } else {
                 part.rows
             };
-            if t.copy(tx, "t.*", "", None).await? != expected {
-                return Err(Error::Mismatch(t.name.clone()));
-            }
+            // Replay can create empty seats for journals first seen after
+            // the snapshot. No product allocator should move during cleanup.
+            let sequences = if live.is_none() && t.name == "psyche_seat.seats" {
+                t.positions(tx).await?
+            } else {
+                part.sequences.clone()
+            };
+            expected.push(Survivors {
+                rows: hash,
+                sequences,
+            });
         }
-        Ok(())
+        Ok(expected)
     }
 
     pub(super) async fn load(
@@ -196,6 +194,7 @@ impl Plan {
         set: &Path,
         manifest: &super::archive::Manifest,
         guard: &super::ledger::Locked,
+        live: Option<&Transaction<'_>>,
     ) -> Result<()> {
         configure(tx).await?;
         tx.batch_execute(&format!(
@@ -219,10 +218,12 @@ impl Plan {
             t.import(tx, set).await?;
         }
         tx.batch_execute("SET CONSTRAINTS ALL IMMEDIATE").await?;
-        for t in &self.0 {
-            t.restart_sequences(tx).await?;
+        for (t, part) in self.0.iter().zip(&manifest.tables) {
+            t.restart_sequences(tx, &part.sequences).await?;
+            if t.copy(tx, "t.*", "", None).await? != part.rows {
+                return Err(Error::Mismatch(t.name.clone()));
+            }
         }
-        self.compare(tx, manifest, None).await?;
         if self.objects(tx).await? != manifest.objects {
             return Err(Error::Mismatch("object references".into()));
         }
@@ -259,8 +260,8 @@ impl Plan {
             )
             .await?;
         }
-        let copies = self.0.iter().filter(|t| t.follows_source());
-        for t in copies.clone().rev() {
+        let expected = self.survivors(tx, manifest, live).await?;
+        for t in self.0.iter().rev().filter(|t| t.follows_source()) {
             let name = &t.name;
             tx.execute(
                 &*format!(
@@ -274,7 +275,16 @@ impl Plan {
         // Product history triggers may write to a table already visited.
         // No writes between this final pass and selecting the surviving blobs.
         check_records(tx).await?;
-        for t in copies {
+        for (t, surviving) in self.0.iter().zip(expected) {
+            if t.copy(tx, "t.*", "", None).await? != surviving.rows
+                || (!surviving.sequences.is_empty()
+                    && t.positions(tx).await? != surviving.sequences)
+            {
+                return Err(Error::Mismatch(t.name.clone()));
+            }
+            if !t.follows_source() {
+                continue;
+            }
             let name = &t.name;
             let missing = format!(
                 "SELECT FROM {name} t WHERE NOT EXISTS

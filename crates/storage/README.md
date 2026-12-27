@@ -39,7 +39,10 @@ ledger directory and the core's latest `Checkpoint` outside every restore set.
    canonical tables. Rebuild disposable recall projections from the restored
    records. Never reuse a projection from the previous database.
 3. `capture` reads one repeatable snapshot and holds the large-file collection
-   guard while streaming referenced local or S3 objects. `verify` checks the
+   guard while streaming referenced local or S3 objects. The manifest also
+   seals each owned sequence's position and whether it has been called.
+   PostgreSQL sequence reservations can advance during capture, so restored
+   numbers may skip ahead. `verify` checks the
    manifest against the separate ledger and reads every part. Prepare a fresh
    database with `PostgresSeat::prepare` and the matching product migrations.
    Restore into a new local file directory. Discard an interrupted target and

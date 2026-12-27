@@ -18,6 +18,7 @@ pub(super) struct Part {
     pub schema: Sha256,
     pub data: Sha256,
     pub rows: Sha256,
+    pub sequences: Vec<(i64, bool)>,
 }
 type Objects = BTreeMap<String, u64>;
 pub(super) struct Manifest {
@@ -150,14 +151,18 @@ impl Plan {
         super::postgres::check_records(tx).await?;
         fs::create_dir(set).await?;
         let target = LargeFiles::built_in(set.to_owned());
-        let mut manifest = String::from("psyche-backup-v1\n");
+        let mut manifest = String::from("psyche-backup-v2\n");
         for t in &self.0 {
             let schema = t.schema(tx).await?;
             let (hash, rows) = t.export(tx, set).await?;
             manifest.push_str(&format!(
-                "{}\t{:?}\t{schema}\t{hash}\t{rows}\n",
+                "{}\t{:?}\t{schema}\t{hash}\t{rows}",
                 t.name, t.role
             ));
+            for (value, called) in t.positions(tx).await? {
+                manifest.push_str(&format!("\t{value}:{called}"));
+            }
+            manifest.push('\n');
         }
         for (key, len) in self.objects(tx).await? {
             transfer(files, target.streamed().unwrap(), &key, len).await?;
@@ -192,14 +197,14 @@ impl Plan {
             return Err(bad());
         }
         let mut lines = manifest.lines();
-        if lines.next() != Some("psyche-backup-v1") {
+        if lines.next() != Some("psyche-backup-v2") {
             return Err(bad());
         }
         let mut tables = Vec::new();
         for t in &self.0 {
             let line = lines.next().ok_or_else(bad)?;
             let fields: Vec<_> = line.split('\t').collect();
-            let [name, role, schema, data, rows] = fields.as_slice() else {
+            let [name, role, schema, data, rows, positions @ ..] = fields.as_slice() else {
                 return Err(bad());
             };
             if *name != t.name || *role != format!("{:?}", t.role) {
@@ -209,6 +214,16 @@ impl Plan {
                 schema: schema.parse().map_err(|_| bad())?,
                 data: data.parse().map_err(|_| bad())?,
                 rows: rows.parse().map_err(|_| bad())?,
+                sequences: positions
+                    .iter()
+                    .map(|position| {
+                        let (value, called) = position.split_once(':').ok_or_else(bad)?;
+                        Ok((
+                            value.parse().map_err(|_| bad())?,
+                            called.parse().map_err(|_| bad())?,
+                        ))
+                    })
+                    .collect::<Result<_>>()?,
             };
             check(&t.path(set), part.data, None).await?;
             tables.push(part);

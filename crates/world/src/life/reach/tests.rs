@@ -370,6 +370,29 @@ fn each_thing_keeps_its_own_time_and_place() {
 }
 
 #[test]
+fn a_change_felt_after_the_day_was_told_is_still_news() {
+    let s = setting();
+    let mut life = fold(&s, &[trip(0, "Kite returned the book.", Outcome::Went)]);
+    let told = numbers(&today(&s, &life, "reed").unwrap());
+    assert_eq!(told, [1].into());
+    life.bonds.push(shift(2, 1));
+    let later = tell(&s, &life, "reed", &told).unwrap();
+    assert!(later.text.contains("closer to kite"));
+}
+
+#[test]
+fn a_plan_whose_step_was_kept_is_open_but_not_undone() {
+    let mut s = setting();
+    s.promises = vec![promise("Chart the bay.")];
+    let life = fold(&s, &[trip(0, "Read the gauge.", Outcome::Went)]);
+    assert_eq!(life.plans["promise#0"].kept, [1]);
+    let text = today(&s, &life, "reed").unwrap().text;
+    let (_, open) = text.split_once("Still open").unwrap();
+    assert!(open.contains("Chart the bay. A step of it was done on 2026-03-02 Monday 00:05."));
+    assert!(!text.contains("not done yet"));
+}
+
+#[test]
 fn today_says_what_is_still_ahead_with_whom_and_when() {
     let mut s = setting();
     s.ties.clear();
@@ -382,7 +405,7 @@ fn today_says_what_is_still_ahead_with_whom_and_when() {
     let mut life = fold(&s, &[step]);
     life.plans.get_mut("promise#1").unwrap().state = PlanState::Done;
     let text = today(&s, &life, "reed").unwrap().text;
-    let (_, ahead) = text.split_once("Still ahead").unwrap();
+    let (_, ahead) = text.split_once("Still open").unwrap();
     assert!(ahead.contains("Look for the knife.") && ahead.contains("2026-03-03 Tuesday 10:00"));
     assert!(!ahead.contains("Chart.") && !text.contains("Maribel"));
     life.met.insert(("reed".into(), "kite".into()));

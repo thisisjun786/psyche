@@ -88,7 +88,7 @@ pub(crate) fn tell(
             .because
             .iter()
             .filter_map(|seq| known.get(seq))
-            .find(|k| !told.contains(&k.seq) && !told.contains(&k.event) && !event(k).is_empty())
+            .find(|k| !event(k).is_empty())
         else {
             continue;
         };
@@ -235,6 +235,14 @@ pub(crate) fn today(setting: &Setting, life: &Life, agent: &str) -> Option<Note>
                 .map_or("someone whose name you do not know", |p| &p.name);
             open.push_str(&format!(" Together with {name}."));
         }
+        let kept = plan.kept.last().and_then(|seq| {
+            let step = lived.iter().find(|k| k.seq == *seq)?;
+            Some((*seq, setting.stamp(step.occurred)))
+        });
+        if let Some((seq, when)) = kept {
+            records.insert(seq);
+            open.push_str(&format!(" A step of it was done on {when}."));
+        }
         if plan.unanswered.is_some() {
             open.push_str(" Its last step did not happen.");
         }
@@ -272,7 +280,7 @@ pub(crate) fn today(setting: &Setting, life: &Life, agent: &str) -> Option<Note>
         done.concat()
     );
     if !open.is_empty() {
-        text.push_str("\nStill ahead, not done yet:");
+        text.push_str("\nStill open:");
         text.push_str(&open);
     }
     Some(note(text, records))

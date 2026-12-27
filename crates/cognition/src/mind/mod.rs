@@ -3,6 +3,8 @@
 //! `thought` is the form of all later understanding.
 pub mod claim;
 pub mod concept;
+pub mod edit;
+pub mod engine;
 pub mod form;
 pub mod page;
 pub mod period;
@@ -10,3 +12,15 @@ pub mod ports;
 pub mod reading;
 pub mod recall;
 pub mod thought;
+
+#[cfg(test)]
+mod clock;
+
+#[cfg(test)]
+use clock::now;
+
+#[cfg(not(test))]
+#[inline]
+fn now() -> std::time::Instant {
+    std::time::Instant::now()
+}

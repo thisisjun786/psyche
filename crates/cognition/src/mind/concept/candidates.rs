@@ -136,7 +136,7 @@ fn subject(claim: &Claim) -> Option<&str> {
 
 pub(super) fn doubtful<'a>(
     material: &'a Material,
-    shared: &BTreeMap<String, Option<&Kept>>,
+    shared: &Vocabulary<'_>,
 ) -> impl Iterator<Item = Result<Candidate<'a>, u64>> {
     let mut seen = BTreeSet::new();
     material

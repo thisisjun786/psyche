@@ -32,6 +32,9 @@ pub struct Concept {
     roots: BTreeSet<String>,
 }
 
+// Host roots need no evidence. Other labels cite the lowest overlapping sequence.
+type Vocabulary<'a> = BTreeMap<String, BTreeMap<u64, &'a Kept>>;
+
 impl Concept {
     /// Trusted, unowned category names. Never learned from model output.
     pub fn new(shared: impl IntoIterator<Item = impl Into<String>>) -> Self {
@@ -44,8 +47,8 @@ impl Concept {
         }
     }
 
-    fn vocabulary<'a>(&self, material: &'a Material) -> BTreeMap<String, Option<&'a Kept>> {
-        let mut labels = BTreeMap::new();
+    fn vocabulary<'a>(&self, material: &'a Material) -> Vocabulary<'a> {
+        let mut labels = Vocabulary::new();
         for k in material.fresh.iter().chain(&material.near) {
             if k.claim.holder.is_empty()
                 && k.claim.kind == Kind::Fact
@@ -63,12 +66,14 @@ impl Concept {
             {
                 for name in [&r.subject, &r.object] {
                     if !name.trim().is_empty() {
-                        labels.entry(name.clone()).or_insert(Some(k));
+                        labels.entry(name.clone()).or_default().insert(k.seq, k);
                     }
                 }
             }
         }
-        labels.extend(self.roots.iter().cloned().map(|name| (name, None)));
+        for name in &self.roots {
+            labels.insert(name.clone(), BTreeMap::new());
+        }
         labels
     }
 }
@@ -76,7 +81,7 @@ impl Concept {
 struct Proposals<'a> {
     holder: &'a str,
     now: Moment,
-    vocabulary: BTreeMap<String, Option<&'a Kept>>,
+    vocabulary: Vocabulary<'a>,
     rows: Vec<Kept>,
     offer: Offer,
 }
@@ -126,19 +131,23 @@ impl<'a> Proposals<'a> {
                 return Ok(());
             }
             "kind_of" => {
-                if let Some(parent) = *self
+                let parents = self
                     .vocabulary
                     .get(object)
-                    .ok_or("unknown shared category")?
-                {
-                    let grounded = Candidate {
-                        other: Some(parent),
-                        ..c
-                    };
-                    basis = grounded.basis();
-                    held = grounded
-                        .span()
+                    .ok_or("unknown shared category")?;
+                if !parents.is_empty() {
+                    let (grounded, overlap) = parents
+                        .values()
+                        .find_map(|parent| {
+                            let candidate = Candidate {
+                                other: Some(parent),
+                                ..c
+                            };
+                            candidate.span().map(|span| (candidate, span))
+                        })
                         .ok_or("category outside the source period")?;
+                    basis = grounded.basis();
+                    held = overlap;
                 }
                 "belongs under"
             }

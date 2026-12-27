@@ -103,7 +103,7 @@ PostgreSQL·임베딩·대용량 파일을 한 시점으로 보관·복원하고
 
 | ID | Tier | Dialogue | Code Status | Title | Focus |
 | --- | --- | --- | --- | --- | --- |
-| `larnax/agent-skills-layers` | P1 | 대담 완료 | `planned` | Agent Skills 계층 · 지연 로딩 · 검증 후 활성화 | 공식·에이전트·사용자·팀 스킬을 같은 형식으로 다루되 목록에는 이름과 설명만 올리고, 에이전트가 새로 쓴 스킬은 검증 통과 후에만 활성화한다. |
+| `larnax/agent-skills-layers` | P1 | 대담 완료 | `verified` | Agent Skills 계층 · 지연 로딩 · 검증 후 활성화 | 공식·에이전트·사용자·팀 스킬을 같은 형식으로 다루되 목록에는 이름과 설명만 올리고, 에이전트가 새로 쓴 스킬은 검증 통과 후에만 활성화한다. |
 | `larnax/design-map-integration` | P1 | 대담 완료 | `planned` | design-map 완전 흡수 · 대담·설계 지도·공통 검증 키트 | 사용자와 설계를 대담하면 라르낙스 공식 스킬이 결정을 설계 지도와 결정 피드에 남긴다. 지도 검사와 공통 CI도 외부 레포 없이 프시케 안에서 돈다. |
 
 ### 리야 (RIYA · Model Gateway) — `module`

@@ -1373,7 +1373,7 @@
       "adrs": [
         "0034"
       ],
-      "status": "planned",
+      "status": "verified",
       "dialogue": "aligned",
       "scene": "공식·에이전트·사용자·팀 스킬을 같은 형식으로 다루되 목록에는 이름과 설명만 올리고, 에이전트가 새로 쓴 스킬은 검증 통과 후에만 활성화한다.",
       "must_keep": [
@@ -1387,7 +1387,7 @@
         "모든 스킬 본문을 매 세션 프롬프트에 통째로 때려 넣는 구현",
         "에이전트가 작성한 스킬을 시험 없이 즉시 전역 활성화하는 구현"
       ],
-      "current_gap": "crates/method 선택·고정 코드가 아직 excluded core/에 의존하고 있어 독립 크레이트 분리(#137)가 필요하다.",
+      "current_gap": "독립 라이브러리에서 스킬을 선택·검증하고 판본을 고정한다. 에이전트별 접근 범위, 실제 시험 실행, 판본과 결과의 영구 기록은 호스트가 맡는다.",
       "evidence": [
         "atlas-agent-skills-concept-1",
         "atlas-agent-skills-concept-2",
@@ -1429,7 +1429,12 @@
       "issues": [
         27,
         160
-      ]
+      ],
+      "proof": {
+        "commit": "5a59e599bea6defc5249acf6788aab7fa84c57bb",
+        "checked_at": "2026-12-28",
+        "evidence": "cargo nextest run --locked -p psyche-method 17/17 통과. 4계층 충돌·지연 읽기·검증과 판본 고정·담당 이전·분야별 철회·필수 검사 분리 확인. 제품 없이 선택하고 팀 방법을 추가하는 문서 예제 1/1 통과."
+      }
     },
     {
       "id": "larnax/design-map-integration",

@@ -17,6 +17,203 @@ impl Withdrawals for Withdrawn {
     }
 }
 
+#[tokio::test]
+#[ignore = "requires a disposable PostgreSQL database with vector"]
+async fn retiring_one_revision_erases_its_dependents_and_keeps_the_next_revision() {
+    let owner = &Owner::new("p", "revision", "a").unwrap();
+    let other = &Owner::new("p", "revision", "b").unwrap();
+    let old = line("address", 1);
+    let safe = line("meeting", 2);
+    let mut mixed = fact("obsolete", "address");
+    mixed.evidence.extend(fact("other", "meeting").evidence);
+    let child = |parent| {
+        let mut c = fact("obsolete", "meeting");
+        c.derived_from.push(reference(parent));
+        c
+    };
+    let mut batch = Batch {
+        said: vec![(old.clone(), vec![1., 0.]), (safe.clone(), vec![])],
+        claims: vec![
+            (1, fact("survivor", "meeting"), vec![0., 1.]),
+            (2, mixed.clone(), vec![1., 0.]),
+            (3, child("record:2"), vec![]),
+            (4, child("record:3"), vec![]),
+            (6, child("record:5"), vec![1., 0.]),
+            (7, fact("explicit", "meeting"), vec![]),
+        ],
+        verdicts: vec![(
+            5,
+            Verdict {
+                earlier: reference("record:1"),
+                later: reference("record:4"),
+                standing: Standing::Replaces(Why::Corrected),
+                boundary: None,
+                learned_at: Moment(2),
+            },
+        )],
+        upto: Mark {
+            record: 7,
+            withdrawal: 0,
+        },
+        ..Batch::default()
+    };
+    let view = PgView::new(pool(), 2).await.unwrap();
+    for o in [owner, other] {
+        view.clear(o).await.unwrap();
+        view.apply(o, &batch).await.unwrap();
+    }
+    drop(view);
+    let view = PgView::new(pool(), 2).await.unwrap();
+    let sources = [old.source.clone(), reference("record:7")];
+    assert!(!view.retire(owner, Mark::default(), &sources).await.unwrap());
+    assert_eq!(
+        view.indexed_lines(owner).await.unwrap(),
+        [
+            (old.source.clone(), old.session.clone(), None),
+            (safe.source.clone(), safe.session.clone(), None)
+        ]
+    );
+    assert_eq!(
+        view.claims(owner, &[1]).await.unwrap()[0].replaced_by,
+        Some(4)
+    );
+    assert_eq!(view.verdicts(owner, &[1]).await.unwrap(), batch.verdicts);
+    for _ in 0..2 {
+        assert!(view.retire(owner, batch.upto, &sources).await.unwrap());
+        assert_eq!(view.mark(owner).await.unwrap(), batch.upto);
+        assert_eq!(
+            view.indexed_lines(owner).await.unwrap(),
+            [(safe.source.clone(), safe.session.clone(), None)]
+        );
+        let kept = view.claims(owner, &[1, 2, 3, 4, 6, 7]).await.unwrap();
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].seq, 1);
+        assert_eq!(kept[0].replaced_by, None);
+        assert!(view.verdicts(owner, &[1]).await.unwrap().is_empty());
+        let hits = view
+            .by_meaning(owner, &[1., 0.], Scope::default(), 10)
+            .await
+            .unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].item, Item::Claim(1));
+    }
+
+    let mut new = old.clone();
+    new.source.revision = 2;
+    new.text = "current".into();
+    assert!(
+        view.supplement(owner, batch.upto, &[old.clone(), new.clone()], &[])
+            .await
+            .unwrap()
+    );
+    let lines = [old.source.clone(), new.source.clone()];
+    assert_eq!(view.lines(owner, &lines, 0).await.unwrap(), [new.clone()]);
+
+    // Replay stale rows with an advancing mark, alongside a fresh claim and a late stale citation.
+    batch.upto.record = 9;
+    batch.claims.push((8, mixed, vec![]));
+    let mut fresh = fact("current", "address");
+    fresh.evidence[0].line = new.source.clone();
+    batch.claims.push((9, fresh, vec![]));
+    batch.said.push((new.clone(), vec![]));
+    view.apply(owner, &batch).await.unwrap();
+    assert_eq!(view.lines(owner, &lines, 0).await.unwrap(), [new]);
+    assert!(
+        view.by_words(owner, "obsolete", Scope::default(), 10)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        view.by_words(owner, "current", Scope::default(), 10)
+            .await
+            .unwrap()
+            .len(),
+        2
+    );
+    assert_eq!(
+        view.claims(owner, &[1, 2, 3, 4, 6, 7, 8, 9])
+            .await
+            .unwrap()
+            .iter()
+            .map(|k| k.seq)
+            .collect::<Vec<_>>(),
+        [1, 9]
+    );
+    assert_eq!(view.lines(other, &lines, 0).await.unwrap(), [old]);
+    assert_eq!(view.claims(other, &[2, 3, 4, 6, 7]).await.unwrap().len(), 5);
+    for o in [owner, other] {
+        view.clear(o).await.unwrap();
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable PostgreSQL database with vector"]
+async fn retiring_before_delivery_allows_new_revisions_until_withdrawal() {
+    let owner = &Owner::new("p", "late-revision", "a").unwrap();
+    let view = PgView::new(pool(), 2).await.unwrap();
+    view.clear(owner).await.unwrap();
+    let old = line("letter", 1);
+    let mut current = old.clone();
+    current.source.revision = 2;
+    let sources = [
+        old.source.clone(),
+        old.source.clone(),
+        reference("record:1"),
+    ];
+    assert!(view.retire(owner, Mark::default(), &sources).await.unwrap());
+
+    let mut fresh = fact("new", "letter");
+    fresh.evidence[0].line = current.source.clone();
+    let mut late = fresh.clone();
+    late.derived_from.push(reference("record:3"));
+    let batch = Batch {
+        said: vec![(old.clone(), vec![]), (current.clone(), vec![])],
+        claims: vec![(2, fresh, vec![]), (4, late, vec![])],
+        verdicts: vec![(
+            3,
+            Verdict {
+                earlier: reference("record:1"),
+                later: reference("record:2"),
+                standing: Standing::Undecided,
+                boundary: None,
+                learned_at: Moment(5),
+            },
+        )],
+        upto: Mark {
+            record: 4,
+            withdrawal: 0,
+        },
+        ..Batch::default()
+    };
+    view.apply(owner, &batch).await.unwrap();
+    assert_eq!(
+        view.indexed_lines(owner).await.unwrap(),
+        [(current.source.clone(), current.session.clone(), None)]
+    );
+    assert_eq!(view.claims(owner, &[2]).await.unwrap().len(), 1);
+    assert!(view.claims(owner, &[4]).await.unwrap().is_empty());
+
+    let withdrawal = Batch {
+        fallen: vec![old.source],
+        upto: Mark {
+            record: 4,
+            withdrawal: 1,
+        },
+        ..Batch::default()
+    };
+    view.apply(owner, &withdrawal).await.unwrap();
+    current.source.revision = 3;
+    assert!(
+        view.supplement(owner, withdrawal.upto, &[current], &[])
+            .await
+            .unwrap()
+    );
+    assert!(view.indexed_lines(owner).await.unwrap().is_empty());
+    assert!(view.claims(owner, &[2]).await.unwrap().is_empty());
+    view.clear(owner).await.unwrap();
+}
+
 // The verdict has no text field. Its unique learning time is its marker.
 const TOKENS: [&str; 5] = [
     "umberlark",

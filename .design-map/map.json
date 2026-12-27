@@ -1197,7 +1197,7 @@
       "adrs": [
         "0003"
       ],
-      "status": "in_progress",
+      "status": "verified",
       "dialogue": "aligned",
       "scene": "기억을 의미·단어·그래프·시간 네 경로로 떠올리고, 원문이 정정되거나 철회되면 그 원문에 기대던 요약·관찰 문장까지 정확히 걷어낸다.",
       "must_keep": [
@@ -1211,7 +1211,6 @@
         "철회 시 인용 ID만 제거하고 요약·페이지 본문에 옛 사실을 그대로 남기는 구현",
         "문서 일부 정정 시 전체를 날리거나 반대로 기존 파생 관찰을 전혀 무효화하지 않는 구현"
       ],
-      "current_gap": "임베딩 재시작 복구(#239)까지 진전됐으나 네 채널 결합과 철회 시 본문 잔존 차단 검증을 끝까지 묶어야 한다.",
       "evidence": [
         "atlas-hindsight-channels",
         "atlas-hindsight-cite",
@@ -1255,7 +1254,12 @@
       "issues": [
         89,
         271
-      ]
+      ],
+      "proof": {
+        "commit": "c9556aa341665aa8b0451e6d18c3f7c133de6e98",
+        "checked_at": "2026-12-28",
+        "evidence": "cargo nextest run --locked --workspace 2217 passed (0 retried), 52 skipped. 문서 18건·PostgreSQL 18 32건 통과. 네 경로 순위 역전, 변경 인용만 폐기, 빈 판본의 구판 차단·요약 재작성, 빈 편집 후 철회 문장 0건, 재색인과 성찰 원문 대조 확인."
+      }
     },
     {
       "id": "moirai/lcm-x-trace",

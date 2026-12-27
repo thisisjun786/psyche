@@ -31,6 +31,23 @@ impl Index {
     }
 
     pub(super) fn apply(&mut self, batch: &Batch) {
+        // Two journal supplements can race at the same seat mark. Decide
+        // which revision survives under the same lock as insertion.
+        let mut older = Vec::new();
+        for (line, _) in &batch.said {
+            let r = &line.source;
+            let latest = self.latest.entry(r.id.clone()).or_insert(r.revision);
+            if r.revision != *latest {
+                older.push(Ref {
+                    id: r.id.clone(),
+                    revision: r.revision.min(*latest),
+                });
+                *latest = (*latest).max(r.revision);
+            }
+        }
+        if !older.is_empty() {
+            self.retire(&older);
+        }
         for (line, vector) in &batch.said {
             let item = Item::Said(line.source.clone());
             if !self.fallen.contains(&line.source) && !self.slots.contains_key(&item) {
@@ -55,6 +72,15 @@ impl Index {
                 .iter()
                 .filter(|q| !self.fallen.contains(&q.line))
                 .count();
+            if claim
+                .evidence
+                .iter()
+                .any(|q| self.retired.contains(&q.line))
+            {
+                self.retired.insert(record(*seq));
+                fallen.push(record(*seq));
+                continue;
+            }
             if (!claim.evidence.is_empty() && live == 0)
                 || claim.derived_from.iter().any(|r| self.fallen.contains(r))
             {
@@ -98,6 +124,18 @@ impl Index {
             });
         }
         for (seq, verdict) in &batch.verdicts {
+            if self.fallen.contains(&verdict.earlier) || self.fallen.contains(&verdict.later) {
+                fallen.push(record(*seq));
+                continue;
+            }
+            if !self.verdicts.contains_key(seq) {
+                for endpoint in [&verdict.earlier, &verdict.later] {
+                    self.dependents
+                        .entry(endpoint.clone())
+                        .or_default()
+                        .push(*seq);
+                }
+            }
             self.add_verdict(*seq, verdict);
         }
         self.propagate(fiction);
@@ -164,6 +202,28 @@ impl Index {
             .into_iter()
             .flatten()
             .any(|id| self.hidden.contains(id))
+    }
+
+    pub(super) fn retire(&mut self, sources: &[Ref]) {
+        // Retiring one quote invalidates the whole sentence. Decisions
+        // also have dependents, including pages with no direct quotations.
+        let mut pending = sources.to_vec();
+        let mut affected = Vec::new();
+        while let Some(source) = pending.pop() {
+            if self.retired.insert(source.clone()) {
+                pending.extend(
+                    self.dependents
+                        .get(&source)
+                        .into_iter()
+                        .flatten()
+                        .copied()
+                        .map(record),
+                );
+                affected.push(source);
+            }
+        }
+        self.withdraw(affected);
+        self.erase_copies();
     }
 
     fn withdraw(&mut self, mut pending: Vec<Ref>) {

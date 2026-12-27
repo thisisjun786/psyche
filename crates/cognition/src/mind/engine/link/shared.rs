@@ -35,6 +35,21 @@ impl Pairs {
         // Every replacing verdict is immediately followed by its link in
         // the same atomic batch. Inspect only that exact slot. A gap can
         // span arbitrary unrelated records, including another owner's.
+        // Journal edits have no withdrawal cursor. Reconstruct comparisons
+        // from surviving records when an earlier joint claim was retired.
+        let retired: BTreeSet<_> = view
+            .retired_records(owner)
+            .await
+            .map_err(unsure)?
+            .into_iter()
+            .collect();
+        if !retired.is_empty() {
+            let mut ledger = super::Ledger::load(seat, owner).await?;
+            ledger
+                .rows
+                .retain(|r| r.seq <= mark.record && !retired.contains(&r.seq));
+            return Self::find(&ledger);
+        }
         let mut after = 0;
         let mut rows = BTreeMap::new();
         let mut endpoints = BTreeSet::new();

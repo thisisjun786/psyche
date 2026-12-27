@@ -4,6 +4,10 @@ use psyche_outlets::run::Asked;
 use serde_json::{Value, json};
 
 fn redraw(words: &str) -> (Fixture, Engine, Arc<MemoryView>, u64) {
+    redraw_after(words, true)
+}
+
+fn redraw_after(words: &str, withdraw: bool) -> (Fixture, Engine, Arc<MemoryView>, u64) {
     let mut f = setup(Kind::Fact);
     f.journal = Journal::new("second", words);
     let mut old = f.list().claims.remove(0).claim;
@@ -38,7 +42,9 @@ fn redraw(words: &str) -> (Fixture, Engine, Arc<MemoryView>, u64) {
     );
     let corrected = block(f.edits.correct(&owner(), &f.journal, f.journal.edit(2, 3))).unwrap();
     assert_eq!(f.list().claims[1].replaced_by, Some(corrected));
-    f.seat.withdraw("removed");
+    if withdraw {
+        f.seat.withdraw("removed");
+    }
     let mut revised = surviving;
     revised.0.source.revision += 1;
     let view = Arc::new(MemoryView::default());
@@ -70,8 +76,17 @@ fn redraw(words: &str) -> (Fixture, Engine, Arc<MemoryView>, u64) {
 
 #[test]
 fn opening_keeps_the_standing_request_while_comparison_is_offline() {
+    check_standing_request(true);
+}
+
+#[test]
+fn opening_ignores_the_retired_verdict_after_a_revision_without_withdrawal() {
+    check_standing_request(false);
+}
+
+fn check_standing_request(withdraw: bool) {
     use psyche_outlets::outlets::{Cx, OpeningIn};
-    let (f, engine, _, corrected) = redraw("Use metric units.");
+    let (f, engine, _, corrected) = redraw_after("Use metric units.", withdraw);
     let Some(Todo::Ask(step, _)) = block(engine.next(&owner(), At(60))).unwrap() else {
         panic!()
     };

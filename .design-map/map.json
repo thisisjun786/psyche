@@ -2239,9 +2239,9 @@
         299
       ],
       "proof": {
-        "commit": "722883d3a31e462f9d66d59396a2f19d1cf7841f",
+        "commit": "1a44b7b33216274dfb87668313d785545569eae3",
         "checked_at": "2026-12-28",
-        "evidence": "Workspace: 2213 passed, 51 skipped. 18 doctests. PostgreSQL 18: 42 passed, 004 to 005, 0460 to 0461 and v2 restore. Harbor round trip, helper and future format refusals. Icarus 72 passed."
+        "evidence": "Workspace: 2269 passed, 53 skipped. 19 doctests. PostgreSQL 18: 42 passed, 004 to 005, 0460 to 0461 and v2 restore. Confined Harbor round trip, helper and future format refusals passed."
       }
     },
     {

@@ -116,15 +116,14 @@ impl Driver {
         self.flight = Some(tokio::spawn(async move {
             let _person = host.person();
             let mut masker = hidden.map(StreamingMasker::new);
-            let mut shown = String::new();
+            let mut shown = None;
             let mut report = send
                 .send(cancel, |piece| {
-                    if let Some(masker) = &mut masker {
-                        let text = masker.push(&piece);
-                        if !text.is_empty() {
-                            shown.push_str(&text);
-                            feed.transient(id, EventKind::Text(text));
-                        }
+                    let Some(masker) = &mut masker else { return };
+                    let text = masker.push(&piece);
+                    shown.get_or_insert_with(String::new).push_str(&text);
+                    if !text.is_empty() {
+                        feed.transient(id, EventKind::Text(text));
                     }
                 })
                 .await;
@@ -182,14 +181,19 @@ impl Driver {
         let end = report.answer.end.clone();
         // A finished block can replace or supply the deltas. Flush only the
         // suffix the checked answer confirms, never a failed attempt's tail.
-        let tail = if report.error.is_none() && !report.text.is_empty() {
-            self.session
+        let tail = match report.shown {
+            _ if report.error.is_some() || report.text.is_empty() => None,
+            Some(shown) => self
+                .session
                 .stored_text(&report.text)
-                .strip_prefix(&report.shown)
+                .strip_prefix(&shown)
                 .filter(|rest| !rest.is_empty())
-                .map(str::to_owned)
-        } else {
-            None
+                .map(str::to_owned),
+            // Keep the existing block-only preview policy.
+            None if !self.app.parts.hidden.is_empty() => {
+                Some(self.session.stored_text(&report.text))
+            }
+            None => None,
         };
         entries.push(Entry::Answer {
             request: number,

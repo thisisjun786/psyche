@@ -146,8 +146,8 @@ Opening validates plug names after applying the session's masking rules.
 Two names that would be stored alike prevent creation or resume.
 
 Live checks text across provider deltas for both recognized secrets and
-values in `parts.hidden`. Subscribers receive decided text immediately.
-An unfinished field or possible secret can wait for more text. After a
+values in `parts.hidden`. Subscribers see safe prefixes as the reply arrives.
+Long fields and possible secrets can wait for a line break or the end. After a
 successful reply, only the remaining suffix of the checked answer is
 shown. If the final text differs, the recorded answer is authoritative.
 Failed or interrupted attempts can already have shown a safe prefix.

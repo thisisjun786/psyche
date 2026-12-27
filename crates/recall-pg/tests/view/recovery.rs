@@ -217,9 +217,14 @@ async fn rested(f: Fixture) {
 }
 async fn late(f: Fixture) {
     f.late().await;
+    let refs = [reference("letter")];
+    let original = f.view.lines(&f.owner, &refs, 0).await.unwrap();
+    assert_eq!(original.len(), 1);
+    assert!(original[0].person);
     assert_eq!(f.follow().await, 2);
     assert_eq!(f.hits().await, 2);
     assert_eq!(f.follow().await, 0);
+    assert_eq!(f.view.lines(&f.owner, &refs, 0).await.unwrap(), original);
 }
 async fn interrupted(f: Fixture) {
     f.late().await;
@@ -239,7 +244,9 @@ async fn interrupted(f: Fixture) {
 }
 async fn paged(f: Fixture) {
     f.late().await;
-    let lines: Vec<_> = (1..=255).map(|i| line(&format!("extra-{i}"), i)).collect();
+    let mut lines: Vec<_> = (1..=255).map(|i| line(&format!("extra-{i}"), i)).collect();
+    // The same speaker label can appear with and without a confirmed role.
+    lines[0].person = true;
     let mark = f.view.mark(&f.owner).await.unwrap();
     assert!(
         f.view
@@ -261,6 +268,8 @@ async fn paged(f: Fixture) {
     assert_eq!(f.view.missing(&f.owner, None, 257).await.unwrap().len(), 1);
     assert_eq!(f.follow().await, 1);
     assert_eq!(f.follow().await, 0);
+    let refs = [lines[0].source.clone(), lines[1].source.clone()];
+    assert_eq!(f.view.lines(&f.owner, &refs, 0).await.unwrap(), lines[..2]);
 }
 async fn withdrawn(f: Fixture) {
     f.late().await;

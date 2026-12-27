@@ -785,11 +785,14 @@ fn agreement() -> (Sim, String) {
 #[test]
 fn agreement_replaces_collisions_for_both() {
     let (mut sim, id) = agreement();
+    let s = setting();
     let t = at(0, 12, 30);
     for (agent, other) in [("fern", "kite"), ("kite", "fern")] {
         let (own, rest) = sim.life.days[agent].tries.split_first().unwrap();
-        // What they were at before it lasts until then.
-        assert_eq!((own.at, own.until, &own.plan), (at(0, 12, 0), t, &None));
+        // What they were at before it ends in time to get there.
+        let leave = t - s.travel(&own.place, "cafe");
+        assert_eq!(leave, at(0, 12, 10));
+        assert_eq!((own.at, own.until, &own.plan), (at(0, 12, 0), leave, &None));
         assert_eq!(
             rest,
             [Attempt {
@@ -916,34 +919,105 @@ fn a_day_thought_over_holds_the_steps_its_plans_have_now() {
 
 #[test]
 fn a_new_date_leaves_room_for_what_was_planned_around_it() {
-    let own = |from: Ms, to: Ms| Attempt {
-        at: from,
-        until: to,
-        place: "cafe".into(),
+    const M: Ms = 60_000;
+    let s = setting();
+    assert_eq!(s.travel("cafe", "pier"), 20 * M);
+    let own = |place: &str, from: Ms, to: Ms| Attempt {
+        at: MIDNIGHT + from * M,
+        until: MIDNIGHT + to * M,
+        place: place.into(),
         what: "Draw.".into(),
         with: vec![],
         plan: None,
     };
-    let step = |plan: &str| Attempt {
-        plan: Some(plan.into()),
+    let later = || Attempt {
+        plan: Some("old".into()),
+        ..own("pier", 1200, 1260)
+    };
+    let next = Next {
+        at: MIDNIGHT + 840 * M,
         place: "pier".into(),
-        ..own(100 * 60_000, 160 * 60_000)
+        what: "Read.".into(),
     };
-    let spans = |tries: Vec<Attempt>| {
-        let mut tries = tries;
-        super::date(&mut tries, step("new"));
-        let span = |a: &Attempt| (a.plan.is_some(), a.at / 60_000, a.until / 60_000);
-        tries.iter().map(span).collect::<Vec<_>>()
-    };
-    let m = 60_000;
-    assert_eq!(
-        spans(vec![own(80 * m, 110 * m), own(150 * m, 200 * m)]),
-        [(false, 80, 100), (true, 100, 150), (false, 150, 200)]
-    );
-    assert_eq!(
-        spans(vec![own(100 * m, 130 * m), step("old")]),
-        [(true, 100, 110), (false, 110, 130)]
-    );
+    for (acts, want) in [
+        (
+            vec![own("pier", 820, 850), own("pier", 890, 940)],
+            vec![(false, 820, 840), (true, 840, 890), (false, 890, 940)],
+        ),
+        // There is time to get there, or they stay where they are.
+        (
+            vec![own("cafe", 780, 850)],
+            vec![(false, 780, 820), (true, 840, 900)],
+        ),
+        (
+            vec![own("cafe", 815, 850)],
+            vec![(true, 840, 900), (false, 920, 955)],
+        ),
+        (
+            vec![own("cafe", 835, 870)],
+            vec![(true, 840, 900), (false, 920, 955)],
+        ),
+        // What the way there leaves too little of begins on arrival, however far the next date.
+        (
+            vec![own("cafe", 900, 925), later()],
+            vec![(true, 840, 900), (false, 920, 945), (true, 1200, 1260)],
+        ),
+        // One thing listed twice is done once.
+        (
+            vec![own("cafe", 930, 960), own("cafe", 930, 960)],
+            vec![(true, 840, 900), (false, 930, 960)],
+        ),
+        // Two things for one hour are both done.
+        (
+            vec![
+                own("cafe", 930, 960),
+                Attempt {
+                    what: "Eat.".into(),
+                    ..own("cafe", 930, 950)
+                },
+            ],
+            vec![(true, 840, 900), (false, 930, 960), (false, 960, 980)],
+        ),
+        // And time to get away from it.
+        (
+            vec![own("cafe", 855, 930)],
+            vec![(true, 840, 855), (false, 875, 930)],
+        ),
+        // At the same instant the date comes first. At the same place it is the date itself.
+        (
+            vec![own("cafe", 840, 900)],
+            vec![(true, 840, 900), (false, 920, 980)],
+        ),
+        (vec![own("pier", 840, 900)], vec![(true, 840, 900)]),
+        (
+            vec![own("pier", 844, 849)],
+            vec![(true, 840, 850), (false, 850, 855)],
+        ),
+    ] {
+        let mut life = Life::start(&s);
+        life.days.insert(
+            "reed".into(),
+            DayState {
+                day: 0,
+                awake: true,
+                until: MIDNIGHT + 1380 * M,
+                tries: acts.clone(),
+            },
+        );
+        let agents = ["reed".to_owned(), "kite".to_owned()];
+        super::schedule(
+            &mut life,
+            (&s, MIDNIGHT + 720 * M),
+            &agents,
+            "reed",
+            "p",
+            &next,
+        );
+        let min = |at: Ms| (at - MIDNIGHT) / M;
+        let span = |a: &Attempt| (a.plan.is_some(), min(a.at), min(a.until));
+        let got: Vec<_> = life.days["reed"].tries.iter().map(span).collect();
+        assert_eq!(got, want, "{acts:?}");
+    }
 }
 
 #[test]
@@ -1116,7 +1190,8 @@ fn a_step_that_comes_back_after_its_hour_moves_nobody() {
 
 #[test]
 fn a_late_promise_ends_at_bedtime() {
-    let mut life = Life::start(&setting());
+    let s = setting();
+    let mut life = Life::start(&s);
     let day = DayState {
         day: 0,
         awake: true,
@@ -1125,7 +1200,14 @@ fn a_late_promise_ends_at_bedtime() {
     };
     life.days.insert("reed".into(), day);
     let pair = ["kite".into(), "reed".into()];
-    super::schedule(&mut life, &pair, "reed", "promise#0", &date(at(0, 21, 50)));
+    super::schedule(
+        &mut life,
+        (&s, at(0, 21, 0)),
+        &pair,
+        "reed",
+        "promise#0",
+        &date(at(0, 21, 50)),
+    );
     assert_eq!(life.days["reed"].tries[0].until, at(0, 22, 0));
 }
 
@@ -1226,5 +1308,60 @@ fn generated_days_never_rewind_repeat_or_stay_open() {
             now = (sim.timer(now) + pause).min(end);
         }
         assert!(awake.is_empty(), "seed {seed}: {awake:?}");
+    }
+}
+
+#[test]
+fn what_could_not_be_done_is_thought_about_with_the_rest_of_the_day() {
+    let s = setting();
+    let act = |hour: u64, what: &str| Attempt {
+        at: at(0, hour, 0),
+        until: at(0, hour + 1, 0),
+        place: "cafe".into(),
+        what: what.into(),
+        with: vec![],
+        plan: None,
+    };
+    let wake = Body::Wake(Wake {
+        agent: "reed".into(),
+        day: 0,
+        at: at(0, 7, 30),
+        until: at(0, 23, 30),
+        tries: vec![act(12, "Draw the boat."), act(15, "Show the drawing.")],
+        plans: vec![],
+        read: vec![],
+        comments: vec![],
+        gave_up: false,
+    });
+    for (result, asked) in [
+        (Outcome::Went, false),
+        (Outcome::NotFree, true),
+        (Outcome::TooFar, true),
+        (Outcome::Closed, true),
+    ] {
+        let tick = Body::Tick(Tick {
+            at: at(0, 12, 0),
+            verdicts: vec![Verdict {
+                agent: "reed".into(),
+                attempt: act(12, "Draw the boat."),
+                result: result.clone(),
+                missed: vec![],
+            }],
+            sights: vec![],
+            encounters: vec![],
+        });
+        let life = fold(
+            &s,
+            &[
+                ("life/reed/0/wake".into(), at(0, 7, 30), wake.clone()),
+                ("tick/1".into(), at(0, 12, 0), tick),
+            ],
+        );
+        let news = life.unweighed.get("reed").cloned().unwrap_or_default();
+        assert_eq!(!news.is_empty(), asked, "{result:?}");
+        let told = life.known["reed"]
+            .iter()
+            .any(|k| news.contains(&k.seq) && k.what.ends_with(": Draw the boat."));
+        assert_eq!(told, asked, "{result:?}");
     }
 }

@@ -42,7 +42,8 @@ impl Day<'_> {
             .filter_map(|(id, p)| {
                 let (plan, step, what) = (id.clone(), p.next.clone()?, new(id)?);
                 // The one who wakes first words it for both, with only their own mind before them.
-                if p.agents.len() > 1 && !ask::only_the_day_differs(&what, &step.what) {
+                let days = self.setting.day(self.at) - self.setting.day(p.worded?);
+                if p.agents.len() > 1 && !ask::only_the_day_moved(&step.what, &what, days) {
                     return None;
                 }
                 Some(PlanMove::Worded { plan, step, what })
@@ -202,30 +203,6 @@ impl Day<'_> {
         steps
     }
 
-    /// Leaves time to get from one place to the next. Dated steps stay where they are.
-    fn paced(&self, tries: Vec<Attempt>) -> Vec<Attempt> {
-        let (mut place, mut free) = self.here();
-        let mut day: Vec<Attempt> = vec![];
-        for (i, a) in tries.iter().enumerate() {
-            let mut a = a.clone();
-            if a.plan.is_none() {
-                let ready = free.saturating_add(self.setting.travel(place, &a.place));
-                a.at = a.at.max(ready.div_ceil(MINUTE) * MINUTE);
-                if let Some(b) = tries.get(i + 1).filter(|b| b.plan.is_some()) {
-                    let leave = b.at.saturating_sub(self.setting.travel(&a.place, &b.place));
-                    a.until = a.until.min(leave);
-                }
-                if a.at >= a.until {
-                    continue;
-                }
-            }
-            free = a.until;
-            day.push(a);
-            place = &tries[i].place;
-        }
-        day
-    }
-
     pub(super) fn schedule(&self, input: &Value, answer: &Value) -> Result<Body, WorkerError> {
         let mut done = Changes::default();
         // Letting go of one plan makes room for another, in whatever order they were written.
@@ -249,15 +226,12 @@ impl Day<'_> {
             plans.extend_from_slice(change);
         }
         let people = self.people();
-        let mut ordinary: Vec<_> = items(answer, "tries")
+        let ordinary = items(answer, "tries")
             .iter()
             .filter_map(|v| self.ordinary(v, &people))
             .collect();
-        ordinary.sort_by_key(|a| a.at);
-        for a in ordinary {
-            clock::fit(&mut tries, a);
-        }
-        let tries = self.paced(tries);
+        let (place, free) = self.here();
+        let tries = clock::lay(self.setting, (place, free), self.until(), tries, ordinary);
         let read: Vec<_> = items(input, "posts")
             .iter()
             .filter_map(|v| v["seq"].as_u64())

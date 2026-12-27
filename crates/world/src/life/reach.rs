@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //! What a character has to tell the person who comes back.
-use super::{known, ledger::*};
+use super::{ask, known, ledger::*};
 use contracts::outlets::{Note, Seen, SourceRef};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -18,9 +18,9 @@ fn frame(name: &str) -> String {
     )
 }
 
-fn note(text: String, records: BTreeSet<Seq>) -> Note {
+fn note(setting: &Setting, life: &Life, text: &str, records: BTreeSet<Seq>) -> Note {
     Note {
-        text,
+        text: ask::as_told(setting, text, life.now),
         from: records
             .into_iter()
             .map(|seq| SourceRef {
@@ -207,7 +207,7 @@ pub(crate) fn tell(
         text.push_str(&format!("\n{day} — {}", item.text));
         records.extend(item.records);
     }
-    Some(note(text, records))
+    Some(note(setting, life, &text, records))
 }
 
 /// Whether the hour of a dated step has passed. The date stays on the plan until bedtime.
@@ -350,5 +350,5 @@ pub(crate) fn today(setting: &Setting, life: &Life, agent: &str) -> Option<Note>
         let how = status(plan).map_or("", |(_, how)| how);
         text.push_str(&format!("\n- {how}: {}", ended(setting, plan)));
     }
-    Some(note(text, records))
+    Some(note(setting, life, &text, records))
 }

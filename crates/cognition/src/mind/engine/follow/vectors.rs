@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 use super::{Batch, Cancel, Engine, HashSet, SourceRef, WorkerError, record, running, unsure};
-use crate::mind::ports::Use;
+use crate::mind::{ports::Use, recall::until};
+use std::time::Instant;
 
 const GROUP: usize = 64;
 
@@ -28,6 +29,7 @@ impl Engine {
         &self,
         batch: &mut Batch,
         cancel: &Cancel,
+        embed_by: Option<Instant>,
     ) -> Result<(), WorkerError> {
         let mut fallen: HashSet<_> = batch.fallen.iter().map(|r| r.id.clone()).collect();
         let lines = batch.said.iter_mut().map(|(line, vector)| Input {
@@ -77,8 +79,13 @@ impl Engine {
             }
             running(cancel)?;
             let texts: Vec<_> = group.iter().map(|input| input.text.to_owned()).collect();
-            // An unavailable model leaves empty slots for the next follow.
-            if let Ok(vectors) = embed.embed(&texts, Use::Stored, cancel).await {
+            let answer = embed.embed(&texts, Use::Stored, cancel);
+            let answer = match embed_by {
+                Some(by) => until(by, answer).await,
+                None => Some(answer.await),
+            };
+            // A late or unavailable model leaves empty slots for the next follow.
+            if let Some(Ok(vectors)) = answer {
                 assign(group, vectors, embed.dims());
             }
         }

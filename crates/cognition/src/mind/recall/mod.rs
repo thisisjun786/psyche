@@ -28,7 +28,7 @@ use super::{
     ports::{Item, Judge, Scope, View},
 };
 use evidence::Evidence;
-use parallel::until;
+pub(super) use parallel::until;
 use psyche_outlets::{
     BoxFuture, Cancel, Owner,
     commit::{Commit, Unsure},

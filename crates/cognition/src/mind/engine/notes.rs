@@ -10,7 +10,7 @@ use super::{Engine, ledger::Ledger, link::Pairs, moment, record};
 use crate::mind::{
     claim::{Quote, Ref},
     ports::{Mark, Use},
-    recall::{Path, Query, Status, Withdrawals, recall},
+    recall::{Path, Query, Status, Withdrawals, recall, until},
 };
 use psyche_outlets::{
     BoxFuture, Owner,
@@ -26,8 +26,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// Cumulative attempts across clones of this engine. Judge and embedding
-/// failures are reported separately from the four view paths.
+/// Cumulative attempts across clones of this engine. Judge and question
+/// embedding failures are reported separately from the four view paths.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PathCounts {
     pub late: usize,
@@ -36,6 +36,7 @@ pub struct PathCounts {
     pub failed_by_path: BTreeMap<Path, usize>,
     pub judge_late: usize,
     pub judge_failed: usize,
+    pub embed_late: usize,
     pub embed_failed: usize,
     /// Standing requests left out for lack of space across completed openings.
     pub opening_omitted: usize,
@@ -86,13 +87,22 @@ impl Engine {
             Request::Opening(i, _) => (&i.owner, &i.session, Opening::LIMIT_MS),
             Request::Heard(i) => (&i.owner, &i.session, Heard::LIMIT_MS),
         };
-        let deadline = crate::mind::now()
-            + Duration::from_millis(limit.min(cx.deadline.0.saturating_sub(cx.now.0)));
+        let limit = Duration::from_millis(limit.min(cx.deadline.0.saturating_sub(cx.now.0)));
+        let start = crate::mind::now();
+        let deadline = start + limit;
+        // The question goes first. Stored text it leaves no time for is
+        // embedded by the background follower.
+        let embed_by = start + limit / 3;
+        let vector = match input {
+            Request::Opening(..) => vec![],
+            Request::Heard(i) => self.question_vector(&i.words, cx, embed_by).await,
+        };
         let key = (owner.clone(), session.clone());
         let given = self.sessions.snapshot(&key);
         let seat = Seat(self.seat.as_ref());
         for attempt in 0..2 {
-            self.follow(owner, &cx.cancel)
+            let ended = self.past.ended(owner).await.map_err(|e| PlugError(e.0))?;
+            self.follow_ended(owner, &cx.cancel, &ended, Some(embed_by))
                 .await
                 .map_err(|e| PlugError(e.0))?;
             if stopped(cx) || crate::mind::now() >= deadline {
@@ -154,7 +164,6 @@ impl Engine {
                         selection.note
                     }
                     Request::Heard(i) => {
-                        let vector = self.question_vector(&i.words, cx).await;
                         let mut query = Query::new(owner, &i.words, moment(cx.now));
                         query.vector = &vector;
                         query.given = &given;
@@ -258,13 +267,14 @@ impl Engine {
             .any(|(a, b)| ids.contains(a) || ids.contains(b)))
     }
 
-    async fn question_vector(&self, words: &str, cx: &Cx) -> Vec<f32> {
+    async fn question_vector(&self, words: &str, cx: &Cx, by: Instant) -> Vec<f32> {
         let Some(embed) = &self.embed else {
             return vec![];
         };
-        if let Ok(mut vectors) = embed
-            .embed(&[words.to_owned()], Use::Asked, &cx.cancel)
-            .await
+        let words = [words.to_owned()];
+        let answer = until(by, embed.embed(&words, Use::Asked, &cx.cancel)).await;
+        let late = answer.is_none();
+        if let Some(Ok(mut vectors)) = answer
             && vectors.len() == 1
             && let Some(vector) = vectors.pop()
             && !vector.is_empty()
@@ -278,7 +288,12 @@ impl Engine {
             .counts
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        counts.embed_failed = counts.embed_failed.saturating_add(1);
+        let count = if late {
+            &mut counts.embed_late
+        } else {
+            &mut counts.embed_failed
+        };
+        *count = count.saturating_add(1);
         vec![]
     }
 }

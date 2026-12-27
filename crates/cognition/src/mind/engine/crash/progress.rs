@@ -8,11 +8,14 @@ use crate::mind::{
 };
 use psyche_outlets::{
     BoxFuture, Cancel, Embed, Json, PortError, Use,
-    outlets::SourceRef,
+    outlets::{Cx, Heard, HeardIn, Outlet, Plug, SourceRef},
     past::{By, Line, Past, Stretch, What},
 };
 use serde_json::{Value, json};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::{
+    sync::atomic::{AtomicBool, AtomicUsize, Ordering},
+    time::Duration,
+};
 
 struct Talks(Vec<Stretch>);
 
@@ -403,4 +406,66 @@ fn failed_vectors_are_found_by_words_then_by_meaning_without_a_seat_write() {
     seat.withdraw("line1");
     follow();
     assert!(hits().is_empty());
+}
+
+/// Answers one purpose only after the whole message limit has passed.
+struct Slow(Use);
+impl Embed for Slow {
+    fn name(&self) -> &str {
+        "slow"
+    }
+    fn dims(&self) -> usize {
+        2
+    }
+    fn embed<'a>(
+        &'a self,
+        texts: &'a [String],
+        purpose: Use,
+        _: &'a Cancel,
+    ) -> BoxFuture<'a, Result<Vec<Vec<f32>>, PortError>> {
+        let mut left = if purpose == self.0 { 3 } else { 0 };
+        Box::pin(std::future::poll_fn(move |cx| {
+            if left == 0 {
+                return std::task::Poll::Ready(Ok(vec![vec![1., 0.]; texts.len()]));
+            }
+            left -= 1;
+            crate::mind::clock::advance(Duration::from_millis(Heard::LIMIT_MS / 2 - 100));
+            cx.waker().wake_by_ref();
+            std::task::Poll::Pending
+        }))
+    }
+}
+
+#[test]
+fn a_slow_embedding_costs_only_its_own_results() {
+    for (slow, late) in [(Use::Asked, 1), (Use::Stored, 0)] {
+        let _clock = crate::mind::clock::freeze();
+        let (_dir, seat) = setup();
+        let worker = Engine::new(
+            seat,
+            talks(1),
+            Arc::new(MemoryView::default()),
+            "test".into(),
+        )
+        .with_embed(Arc::new(Slow(slow)));
+        let input = HeardIn {
+            owner: owner(),
+            session: "new".into(),
+            words: "collected".into(),
+        };
+        let cx = Cx {
+            now: At(50),
+            utc_offset_min: None,
+            deadline: At(5000),
+            cancel: Cancel::default(),
+        };
+        let notes = block(Plug::<Heard>::at(&worker, &input, &cx)).unwrap();
+        assert!(notes.iter().any(|n| n.text.contains("Nia collected 1 kg")));
+        assert_eq!(worker.path_counts().embed_late, late);
+        // The background follower has no message limit and fills the gap.
+        block(worker.follow(&owner(), &cx.cancel)).unwrap();
+        let view = worker.read_view(&owner()).unwrap();
+        let hits = block(view.by_meaning(&owner(), &[1., 0.], Scope::default(), 4)).unwrap();
+        assert_eq!(hits.len(), 1);
+    }
 }

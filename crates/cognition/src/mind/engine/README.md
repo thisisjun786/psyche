@@ -66,6 +66,10 @@ remove it too.
   ones. Expired requests are excluded. Entries must fit whole. The host
   can read the cumulative `path_counts().opening_omitted` counter. The note
   includes `more_requests` when space permits.
+- Notes spend at most a third of their time limit on embeddings. A late
+  question vector removes only semantic matches from that note. Stored
+  text left without a vector stays searchable by words until a later
+  follow embeds it.
 - A missed deadline or unverified source can prevent delivery. Extraction
   and comparisons depend on model answers. A receipt does not certify
   that an answer is true.

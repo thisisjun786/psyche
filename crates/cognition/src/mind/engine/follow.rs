@@ -15,6 +15,7 @@ use psyche_outlets::{
 use std::{
     collections::{HashMap, HashSet},
     sync::{Arc, Mutex},
+    time::Instant,
 };
 
 mod journal;
@@ -194,7 +195,7 @@ impl Engine {
     pub async fn follow(&self, owner: &Owner, cancel: &Cancel) -> Result<Followed, WorkerError> {
         running(cancel)?;
         let ended = self.past.ended(owner).await.map_err(unsure)?;
-        self.follow_ended(owner, cancel, &ended).await
+        self.follow_ended(owner, cancel, &ended, None).await
     }
 
     pub(super) async fn follow_ended(
@@ -202,6 +203,7 @@ impl Engine {
         owner: &Owner,
         cancel: &Cancel,
         ended: &[(SourceRef, At)],
+        embed_by: Option<Instant>,
     ) -> Result<Followed, WorkerError> {
         let mark = self.view.mark(owner).await.map_err(unsure)?;
         let previous = self
@@ -267,7 +269,7 @@ impl Engine {
         if self.embed.is_some() {
             self.retry(owner, &saved, &mut batch).await?;
         }
-        self.index_vectors(&mut batch, cancel).await?;
+        self.index_vectors(&mut batch, cancel, embed_by).await?;
         running(cancel)?;
         if batch.upto != mark {
             self.view.apply(owner, &batch).await.map_err(unsure)?;

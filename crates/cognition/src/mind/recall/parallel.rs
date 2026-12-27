@@ -49,7 +49,7 @@ pub(super) async fn compute<T: Send + 'static>(
 }
 
 /// Dropping the sender stops the timer on completion or cancellation.
-pub(super) async fn until<F: Future>(deadline: Instant, future: F) -> Option<F::Output> {
+pub(in crate::mind) async fn until<F: Future>(deadline: Instant, future: F) -> Option<F::Output> {
     let mut future = std::pin::pin!(future);
     let mut timer = None;
     poll_fn(|cx| {

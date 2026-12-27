@@ -160,7 +160,8 @@ impl Engine {
             return Ok(Vec::new());
         }
         let ended = self.past.ended(owner).await.map_err(|e| error(&e.0))?;
-        self.follow_ended(owner, &Cancel::default(), &ended).await?;
+        self.follow_ended(owner, &Cancel::default(), &ended, None)
+            .await?;
         // Take ownership across awaits. On cancellation or a partial read,
         // the next selection can always reconstruct from the seat.
         let mut ledger = self

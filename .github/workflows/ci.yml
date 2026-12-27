@@ -148,7 +148,7 @@ jobs:
         run: cargo clippy --manifest-path tests/seat-kit/Cargo.toml --locked --workspace --all-targets -- -D warnings
       - name: Test seat kit
         run: cargo test --manifest-path tests/seat-kit/Cargo.toml --locked --workspace
-      - name: Check memory recovery and the ledger verifier
+      - name: Test memory recovery and build the ledger verifier
         run: |
           for kit in moirai-kit ledger-kit; do
             manifest="tests/$kit/Cargo.toml"

@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
 mod common;
 use common::{client, config, name};
-use psyche_outlets::commit::Commit;
-use psyche_seat_pg::PostgresSeat;
+use psyche_outlets::commit::{Claimed, Commit, Step, StepKey};
+use psyche_seat_pg::{Journal, PostgresSeat};
+use psyche_types::{At, Owner};
 use std::{env, process::Stdio};
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
@@ -111,4 +112,102 @@ async fn concurrent_first_open_and_future_version() {
         .batch_execute(&format!("DROP DATABASE {database} WITH (FORCE)"))
         .await
         .unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires an isolated PostgreSQL test database"]
+async fn populated_v4_journal_survives_upgrade_and_reopen() {
+    let admin = client().await;
+    let database = name("upgrade");
+    admin
+        .batch_execute(&format!("CREATE DATABASE {database}"))
+        .await
+        .unwrap();
+    let mut cfg = config();
+    cfg.dbname(&database);
+    let result = tokio::spawn(check_upgrade(cfg)).await;
+    admin
+        .batch_execute(&format!("DROP DATABASE {database} WITH (FORCE)"))
+        .await
+        .unwrap();
+    result.unwrap();
+}
+
+async fn check_upgrade(cfg: tokio_postgres::Config) {
+    let (db, driver) = cfg.connect(NoTls).await.unwrap();
+    tokio::spawn(driver);
+    db.batch_execute(concat!(
+        "CREATE SCHEMA psyche_seat;
+         CREATE TABLE psyche_seat.migrations(version integer PRIMARY KEY);",
+        include_str!("../migrations/001.sql"),
+        include_str!("../migrations/002.sql"),
+        include_str!("../migrations/003.sql"),
+        include_str!("../migrations/004.sql"),
+        "INSERT INTO psyche_seat.migrations VALUES (1),(2),(3),(4);
+         INSERT INTO psyche_seat.seats(name,fence,last_record) VALUES (gen_random_uuid()::text,1,1);
+         INSERT INTO psyche_seat.journals(seat) VALUES (1);
+         INSERT INTO psyche_seat.sources VALUES (1,'record:1',1,NULL);
+         INSERT INTO psyche_seat.records VALUES
+            (1,1,'mind','{pg,reader,agent}','step','note',1,'\"cafe\"','{}','{}');
+         INSERT INTO psyche_seat.completions VALUES
+            (1,'mind','{pg,reader,agent}','step',1,'{1}');"
+    ))
+    .await
+    .unwrap();
+    let row = db
+        .query_one(
+            "SELECT name,token::text FROM psyche_seat.seats JOIN psyche_seat.journals ON seat=id",
+            &[],
+        )
+        .await
+        .unwrap();
+    let saved = Journal {
+        id: row.get(0),
+        token: row.get(1),
+    };
+    let step = Step {
+        engine: "mind".into(),
+        owner: Owner::new("pg", "reader", "agent").unwrap(),
+        key: StepKey("step".into()),
+        basis: vec![],
+        seen: None,
+    };
+    for _ in 0..2 {
+        let seat = PostgresSeat::open_journal(cfg.clone(), Some(saved.clone()))
+            .await
+            .unwrap();
+        let records = seat.read("mind", &step.owner, 0, 10).await.unwrap();
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].seq, 1);
+        assert_eq!(records[0].proposal.body.0, "\"cafe\"");
+        assert!(matches!(
+            seat.claim(step.clone(), At(2), 10, 3).await.unwrap(),
+            Claimed::Already
+        ));
+        let row = db
+            .query_one(
+                "SELECT ARRAY(SELECT version FROM psyche_seat.migrations ORDER BY version),
+                 (SELECT receipt FROM psyche_seat.completions),
+                 NOT EXISTS (SELECT FROM psyche_seat.recovery)",
+                &[],
+            )
+            .await
+            .unwrap();
+        assert_eq!(row.get::<_, Vec<i32>>(0), [1, 2, 3, 4, 5]);
+        assert_eq!(row.get::<_, Vec<i64>>(1), [1]);
+        assert!(row.get::<_, bool>(2));
+    }
+    for (sql, reason) in [
+        (
+            "DELETE FROM psyche_seat.migrations WHERE version=3",
+            "incomplete",
+        ),
+        ("INSERT INTO psyche_seat.migrations VALUES (3),(6)", "newer"),
+    ] {
+        db.batch_execute(sql).await.unwrap();
+        let Err(err) = PostgresSeat::open_journal(cfg.clone(), Some(saved.clone())).await else {
+            panic!("accepted {reason} schema");
+        };
+        assert!(err.0.contains(reason), "{err:?}");
+    }
 }

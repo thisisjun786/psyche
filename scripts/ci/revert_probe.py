@@ -192,7 +192,6 @@ def _fingerprint(job: str, row: dict, log: str) -> str:
         errors = re.findall(r"(?m)^error\[(E\d{4})\]: (.+)\n +--> (\S+\.rs:\d+:\d+)$", log)
         if len(errors) != len(re.findall(r"(?m)^error(?:\[|: .+\n +-->)", log)):
             raise Unproved("Incomplete compiler diagnostic.")
-        evidence.extend(errors)
         results = []
         if command == "nextest":
             results = re.findall(
@@ -217,9 +216,15 @@ def _fingerprint(job: str, row: dict, log: str) -> str:
                     test = re.fullmatch(name, line)
                     if not binary or not test:
                         raise Unproved("Missing Rust test identity.")
-                    evidence.append((binary[1], test[1]))
+                    # rustdoc prints a compile error inside the failing example's output.
+                    if (command == "doctest" and len(errors) == 1
+                            and f"\n---- {test[1]} stdout ----\nerror[" in log):
+                        evidence.append((binary[1], test[1], errors.pop()))
+                    else:
+                        evidence.append((binary[1], test[1]))
         elif re.search(r"(?m)^test .+ \.\.\. FAILED$", log):
             raise Unproved("Unexpected Rust test result.")
+        evidence.extend(errors)
     elif job == "checks" and step == "Tests of the scripts":
         evidence.extend(re.findall(r"(?m)^FAILED (tests/ci/\S+\.py::[^\n]+)$", log))
         if len(evidence) != len(re.findall(r"(?m)^(?:FAILED|ERROR) ", log)):

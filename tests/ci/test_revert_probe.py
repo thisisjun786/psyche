@@ -131,6 +131,45 @@ def test_nextest_summary_repeats_one_failure_in_its_own_lane(actions):
     assert named_signature(actions, "rust-kits-storage", "Test seat kit", retry) != original
 
 
+def test_doctest_and_its_compiler_diagnostic_are_one_failure(actions):
+    log = """   Doc-tests trial
+
+running 1 test
+test src/lib.rs - example (line 1) ... FAILED
+
+failures:
+
+---- src/lib.rs - example (line 1) stdout ----
+error[E0425]: cannot find function `missing_example` in this scope
+ --> src/lib.rs:2:1
+  |
+2 | missing_example();
+  | ^^^^^^^^^^^^^^^ not found in this scope
+
+error: aborting due to 1 previous error
+
+For more information about this error, try `rustc --explain E0425`.
+Couldn't compile the test.
+
+failures:
+    src/lib.rs - example (line 1)
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+"""
+
+    def signature(text):
+        return named_signature(actions, "rust-workspace", "Test workspace doctests", text)
+
+    original = signature(log)
+    assert signature(log.replace("0.02s", "0.01s")) == original
+    assert signature(log.replace("missing_example", "other")) != original
+    assert signature(log.replace("example (line 1)", "other (line 1)")) != original
+    with pytest.raises(Unproved):
+        signature(log.replace("---- src/lib.rs", "---- src/other.rs"))
+    with pytest.raises(Unproved):
+        signature(log + ERROR)
+
+
 @pytest.mark.parametrize("lane,step,log", [
     ("rust-workspace", "Install mold linker", ERROR),
     ("rust-workspace", "Check dependencies", ERROR),

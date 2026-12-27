@@ -222,8 +222,12 @@ impl Living {
                 let talking = self.news.as_ref().map(|n| n.talking()).unwrap_or_default();
                 let open = meet::open(&self.setting, &life, *at, encounter, &talking);
                 // A light exchange that can happen is one question, with nothing to open.
-                let light = matches!(due, Due::Chat { .. }) && open.held && !again;
-                (!light).then_some(Body::Open(open))
+                let light = matches!(due, Due::Chat { .. }) && open.held;
+                match (light, again) {
+                    (false, _) => Some(Body::Open(open)),
+                    (true, true) => Some(meet::give_up(&self.setting, &life, &due)),
+                    (true, false) => None,
+                }
             }
             Due::Outside(Outside::Words {
                 source,

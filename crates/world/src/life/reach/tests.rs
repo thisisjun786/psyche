@@ -396,7 +396,7 @@ fn a_plan_whose_step_was_kept_is_open_but_not_undone() {
 fn today_says_what_is_still_ahead_with_whom_and_when() {
     let mut s = setting();
     s.ties.clear();
-    let mut both = promise("Look for the knife.");
+    let mut both = promise("Look for the knife");
     both.agents = vec!["reed".into(), "kite".into()];
     both.next.at = at(1, 10, 0);
     s.promises = vec![both, promise("Chart.")];
@@ -413,7 +413,7 @@ fn today_says_what_is_still_ahead_with_whom_and_when() {
         today(&s, &life, "reed")
             .unwrap()
             .text
-            .contains("Together with Maribel.")
+            .contains("Look for the knife. Together with Maribel.")
     );
 }
 

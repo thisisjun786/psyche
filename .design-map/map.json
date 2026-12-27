@@ -4,7 +4,8 @@
     "id": "psyche",
     "name": "프시케",
     "repo": "thisisjun786/psyche",
-    "workspace": "cargo"
+    "workspace": "cargo",
+    "issue_language": "en"
   },
   "policy": {
     "max_scene_chars": 140,
@@ -163,11 +164,40 @@
       "ignore_paths": []
     }
   ],
+  "milestones": [
+    {
+      "id": "first-release",
+      "version": "0.0.1",
+      "label": "First release",
+      "github_milestone": "First release",
+      "note": "Psyche runs by itself"
+    },
+    {
+      "id": "next",
+      "version": "0.1.0",
+      "label": "Next",
+      "github_milestone": "Next",
+      "note": "The release after 0.0.1"
+    },
+    {
+      "id": "later",
+      "label": "Later",
+      "github_milestone": "Later",
+      "note": "Wanted, without a version yet"
+    },
+    {
+      "id": "rolling",
+      "label": "Rolling",
+      "github_milestone": "Rolling",
+      "note": "Upkeep that never ends"
+    }
+  ],
   "items": [
     {
       "id": "moirai/honcho-peer-reasoning",
       "kind": "mechanism",
       "tier": "P0",
+      "milestone": "first-release",
       "engine": "moirai",
       "title": "Honcho 피어카드 · LLM 기억 추론 체계",
       "refs": [
@@ -255,6 +285,7 @@
       "id": "core-slot/propose-commit-safety",
       "kind": "mechanism",
       "tier": "P0",
+      "milestone": "first-release",
       "engine": "core-slot",
       "title": "코어 슬롯 · 안전 바닥선 (제안/확정 분리)",
       "refs": [],
@@ -323,6 +354,7 @@
       "id": "core-slot/product-contract-host-api",
       "kind": "mechanism",
       "tier": "P0",
+      "milestone": "first-release",
       "engine": "core-slot",
       "title": "제품 연결 규격 (Product Contract & Host API)",
       "refs": [],
@@ -380,6 +412,7 @@
       "id": "core-slot/inter-app-handoff",
       "kind": "mechanism",
       "tier": "P2",
+      "milestone": "later",
       "engine": "core-slot",
       "title": "프시케 앱 간 에이전트 작업 핸드오프",
       "refs": [],
@@ -443,6 +476,7 @@
       "id": "psyche-core/reference-assembly",
       "kind": "mechanism",
       "tier": "P0",
+      "milestone": "first-release",
       "engine": "psyche-core",
       "title": "프시케 코어 · 공개 슬롯으로 조립하는 내장 예시",
       "refs": [
@@ -519,6 +553,7 @@
       "id": "psyche-core/work-orchestration",
       "kind": "mechanism",
       "tier": "P1",
+      "milestone": "first-release",
       "engine": "psyche-core",
       "title": "한 컴퓨터에서 작업 분할·산출물 검증·중단 지점 재개",
       "refs": [
@@ -584,9 +619,64 @@
       }
     },
     {
+      "id": "psyche-core/t3-code-bridge",
+      "kind": "mechanism",
+      "tier": "P1",
+      "milestone": "next",
+      "engine": "psyche-core",
+      "title": "Two-way T3 Code integration in Psyche Core",
+      "en_title": "Bidirectional T3 Code first-class integration on Psyche Core",
+      "refs": [],
+      "adrs": [
+        "0013",
+        "0014",
+        "0015",
+        "0034",
+        "0038"
+      ],
+      "status": "planned",
+      "dialogue": "aligned",
+      "scene": "Psyche Core asks a T3 Code worker to review a change and checks the result. A T3 Code user can also run a Psyche agent directly.",
+      "must_keep": [
+        "SUL 1.0 프시케 코어가 T3 Code 연동을 맡는다. 전용 설정·프로토콜 변환은 앱에만 두고 MIT 엔진과 코어 슬롯은 그대로 쓴다",
+        "프시케 코어는 이카루스의 공통 외부 워커 어댑터로 T3 Code 워커를 호출·중단하고 영수증과 실제 산출물을 대조한다",
+        "프시케 코어가 ACP와 MCP로 요청을 받아 T3 Code 안에서 프시케 에이전트를 직접 시작·중단하고 결과를 돌려준다",
+        "두 방향 모두 작업과 세션을 구분한다. 권한 상한·사적 기억 차단·실제 종료 확인을 지키고 늦게 도착한 결과를 확정하지 않는다"
+      ],
+      "not_enough": [
+        "한쪽에서만 실행하거나 T3 Code 전용 분기를 MIT 엔진이나 코어 슬롯에 추가하는 구현",
+        "프시케 코어가 이카루스 실행 경로를 우회하거나 상대가 보낸 성공 문구만으로 완료를 확정하는 구현"
+      ],
+      "current_gap": "프시케 코어에서 이카루스의 공통 어댑터를 쓰는 T3 Code 연결과 반대 방향의 ACP·MCP 실행 및 중단 시험이 남아 있다.",
+      "evidence": [],
+      "decision_lines": [
+        {
+          "name": "T3 Code 양방향 연동",
+          "line": "프시케 코어가 icarus/external-worker-adapter 위에 T3 Code 워커를 연결하고, T3 Code에는 프시케 에이전트를 ACP와 MCP로 제공한다."
+        }
+      ],
+      "target_repo": "thisisjun786/psyche",
+      "live_paths": [
+        "apps/psyche-core/"
+      ],
+      "ignore_paths": [
+        "core/",
+        "agent-runtime/"
+      ],
+      "done_when": [
+        "프시케 코어가 이카루스를 통해 T3 Code 워커를 호출한다. 다른 작업의 영수증이나 누락된 산출물은 완료로 인정하지 않는다 (test)",
+        "프시케 코어에서 T3 Code 워커를 중단하면 하위 작업의 종료를 확인할 때까지 완료로 표시하지 않는다 (test)",
+        "T3 Code가 ACP와 MCP 각각으로 프시케 코어에 연결해 에이전트를 시작하고 결과를 받거나 실행 중 대상 세션만 중단한다 (test)",
+        "양방향 모두 위임 범위 밖의 행동과 철회된 권한 사용을 거부하고 사적 기억을 전달하지 않는다 (test)",
+        "연동을 제거해도 MIT 엔진과 코어 슬롯은 프시케 코어 없이 별도로 동작한다 (test)"
+      ],
+      "issues": []
+    },
+    {
       "id": "icarus/rust-session-loop",
       "kind": "mechanism",
       "tier": "P0",
+      "milestone": "first-release",
       "engine": "icarus",
       "title": "Rust 실행 루프 · 파일 저널 복구 · 아웃렛 계약",
       "refs": [
@@ -664,9 +754,63 @@
       ]
     },
     {
+      "id": "icarus/external-worker-adapter",
+      "kind": "mechanism",
+      "tier": "P1",
+      "milestone": "next",
+      "engine": "icarus",
+      "title": "External workers with child session safeguards",
+      "en_title": "Generic external worker adapter pipe with safety floor",
+      "refs": [],
+      "adrs": [
+        "0013",
+        "0014",
+        "0015",
+        "0034",
+        "0038"
+      ],
+      "status": "planned",
+      "dialogue": "aligned",
+      "scene": "A user stops an external worker. Icarus signals it immediately and waits for its child processes to exit before confirming the stop.",
+      "must_keep": [
+        "MIT 이카루스와 코어 슬롯은 외부 CLI·ACP 프로세스를 실행하고 결과를 회수하는 공통 규격만 제공한다. 제품별 연결은 각 코어가 맡는다",
+        "피에리아의 online-action-selection이 위임을 제안한다. 코어가 수락하고 배정을 기록한 뒤에만 이카루스가 워커를 실행한다",
+        "내부 자식 세션과 같은 권한 상한과 철회 규칙을 적용한다. 작업에 필요한 자료만 넘기고 사적 기억과 다른 세션의 기록은 차단한다",
+        "중단 지시는 즉시 전달한다. 하위 작업까지 실제로 종료됐는지 확인하고 중단 뒤 도착한 결과는 확정하지 않는다",
+        "작업별 영수증에 실행 상태와 산출물 근거를 남긴다. 코어가 대조해 완료를 판정하고 결과를 모르면 확인 전까지 재실행하지 않는다"
+      ],
+      "not_enough": [
+        "공통 실행 경로가 특정 제품에 의존하거나 워커 어댑터가 위임을 스스로 결정하는 구현",
+        "외부 프로세스에 부모의 모든 권한과 대화 기록을 넘기거나 어댑터가 권한을 넓힐 수 있는 구현",
+        "중단 요청의 접수만으로 종료를 선언하거나 종료 코드만 보고 산출물 확인 없이 완료하는 구현"
+      ],
+      "current_gap": "외부 CLI·ACP 워커를 공통 규격으로 실행하고 내부 자식 세션과 같은 권한·기억 격리·중단·결과 검사를 적용하는 경로가 필요하다.",
+      "evidence": [],
+      "target_repo": "thisisjun786/psyche",
+      "live_paths": [
+        "crates/runtime/",
+        "crates/children/",
+        "crates/outlets/"
+      ],
+      "ignore_paths": [
+        "core/",
+        "agent-runtime/"
+      ],
+      "done_when": [
+        "서로 다른 두 코어가 같은 어댑터로 CLI·ACP 워커를 실행하고 각 작업의 영수증과 산출물을 돌려받는다 (test)",
+        "위임 제안만으로 외부 프로세스가 시작되지 않으며 코어가 수락하고 배정을 기록하면 한 번만 시작된다 (test)",
+        "내부 자식과 외부 워커 모두 위임 범위 밖의 행동과 철회된 권한 사용을 거부하고 사적 기억을 전달하지 않는다 (test)",
+        "중단을 즉시 전달하고 하위 프로세스가 남으면 종료로 표시하지 않는다. 뒤늦은 결과는 확정되지 않는다 (test)",
+        "다른 작업의 영수증이나 실제 산출물과 맞지 않는 결과로는 완료를 확정하지 않는다 (test)",
+        "외부 행동 직후 연결이 끊겨 영수증이 없으면 실제 결과를 확인하기 전까지 같은 행동을 반복하지 않는다 (test)"
+      ],
+      "issues": []
+    },
+    {
       "id": "pieria/role-prompt-assembly",
       "kind": "mechanism",
       "tier": "P1",
+      "milestone": "first-release",
       "engine": "pieria",
       "title": "턴별 컨텍스트 조립 · 근거 선별과 전달 확인",
       "refs": [
@@ -739,6 +883,7 @@
       "id": "pieria/online-action-selection",
       "kind": "mechanism",
       "tier": "P1",
+      "milestone": "next",
       "engine": "pieria",
       "title": "메인 대화·추론 · 다섯 행동과 3단계 선제 발화",
       "refs": [
@@ -823,6 +968,7 @@
       "id": "pieria/behavior-adaptation",
       "kind": "mechanism",
       "tier": "P1",
+      "milestone": "next",
       "engine": "pieria",
       "title": "정정 학습 · 적용 범위와 담당 인격·실행 워커 분리",
       "refs": [
@@ -892,6 +1038,7 @@
       "id": "moirai/hindsight-recall",
       "kind": "mechanism",
       "tier": "P0",
+      "milestone": "first-release",
       "engine": "moirai",
       "title": "Hindsight 다중 경로 회상 · 성찰 · 철회 계보",
       "refs": [
@@ -967,6 +1114,7 @@
       "id": "moirai/lcm-x-trace",
       "kind": "mechanism",
       "tier": "P1",
+      "milestone": "first-release",
       "engine": "moirai",
       "title": "LCM-X 요약→원문 역추적 · 압축 연속성",
       "refs": [
@@ -1033,6 +1181,7 @@
       "id": "moirai/gbrain-time-lineage",
       "kind": "mechanism",
       "tier": "P1",
+      "milestone": "first-release",
       "engine": "moirai",
       "title": "GBrain · Graphiti 시간 유효기간 · 공동 지식 계보",
       "refs": [
@@ -1105,6 +1254,7 @@
       "id": "moirai/three-loop-write-authority",
       "kind": "mechanism",
       "tier": "P1",
+      "milestone": "first-release",
       "engine": "moirai",
       "title": "하나의 기억 기록에서 과거·현재·미래의 쓰기 권한 분리",
       "refs": [],
@@ -1153,6 +1303,7 @@
       "id": "cradle/people-autonomous-life",
       "kind": "mechanism",
       "tier": "P1",
+      "milestone": "first-release",
       "engine": "cradle",
       "title": "People식 자율 일상 · 복귀 후 대화 연결",
       "refs": [
@@ -1223,6 +1374,7 @@
       "id": "cradle/risuai-turn-order",
       "kind": "mechanism",
       "tier": "P1",
+      "milestone": "first-release",
       "engine": "cradle",
       "title": "RisuAI식 그룹 발언 순서 · 화자 선택 안전성",
       "refs": [
@@ -1286,6 +1438,7 @@
       "id": "mnemosyne/pg-single-backup",
       "kind": "mechanism",
       "tier": "P1",
+      "milestone": "first-release",
       "engine": "mnemosyne",
       "title": "단일 Postgres 보관 · 동시점 복원 · 철회 부활 금지",
       "refs": [
@@ -1366,9 +1519,69 @@
       ]
     },
     {
+      "id": "mnemosyne/local-git-forge",
+      "kind": "mechanism",
+      "tier": "P1",
+      "milestone": "first-release",
+      "engine": "mnemosyne",
+      "title": "Local Git Forge and point-in-time restore",
+      "en_title": "Embedded local Git server (Forge) and triple-store backup",
+      "refs": [],
+      "adrs": [
+        "0003",
+        "0034",
+        "0038"
+      ],
+      "status": "planned",
+      "dialogue": "aligned",
+      "scene": "Two agents review changes offline in separate worktrees. After a crash, Mnemosyne restores the database, Git and large files to one point.",
+      "must_keep": [
+        "프시케를 실행하는 한 컴퓨터에서 PostgreSQL, 내장 또는 별도 프로세스로 구동하는 오픈소스 Git 서버(Forge), 대용량 파일 저장소를 함께 제공한다",
+        "로컬에서 저장소와 브랜치를 만들고 작업별로 격리된 워크트리에서 커밋·차이 비교·되돌리기를 수행한다",
+        "GitHub 연결 없이 설계 지도에서 이슈를 열고 변경을 검토한다. 외부 동기화와 공개 미러는 코어가 승인한 범위에서만 선택한다",
+        "므네모시네는 DB·Git 이력과 참조·대용량 파일을 같은 시점으로 백업하고 셋 모두 검증한 뒤 한꺼번에 복원한다",
+        "조회·복제·동기화 전에 최신 철회 장부를 적용해 과거 커밋과 직접 복사본에서도 철회된 원문이 다시 노출되지 않게 한다"
+      ],
+      "not_enough": [
+        "로컬 Git 명령만 제공하고 저장소 생성, 이슈 관리나 변경 검토에 외부 계정이 필요한 경우",
+        "작업 폴더만 백업하거나 DB·Git·파일을 서로 다른 시점으로 복원하는 경우",
+        "현재 브랜치에서만 원문을 지워 이전 커밋 조회·되돌리기·옛 백업 복원으로 다시 읽을 수 있는 경우"
+      ],
+      "current_gap": "로컬 Git 서버와 독립적인 이슈·검토 흐름, Git 이력까지 포함한 동시점 복원과 철회 검증이 남아 있다.",
+      "evidence": [],
+      "decision_lines": [
+        {
+          "name": "Git 서버 선택",
+          "line": "Forgejo를 별도 프로세스로 구동하거나 MIT 라이선스의 경량 Git 서버를 내장할 수 있다. 특정 제품에 의존하지 않는다."
+        },
+        {
+          "name": "검사와 배포",
+          "line": "당분간 GitHub에서 자동 검사와 배포를 실행할 수 있다. 장기적으로는 프시케가 자체 호스팅하는 CI/CD도 지원한다."
+        }
+      ],
+      "target_repo": "thisisjun786/psyche",
+      "live_paths": [
+        "crates/storage/"
+      ],
+      "ignore_paths": [
+        "crates/storage/src/cli/",
+        "core/"
+      ],
+      "done_when": [
+        "외부 연결과 GitHub 계정 없이 저장소를 만들고 설계 카드에서 이슈를 열어 변경 내역을 검토하고 이슈를 닫는다 (test)",
+        "두 브랜치의 워크트리에서 같은 파일을 따로 수정한다. 한쪽의 커밋·비교·되돌리기가 다른 쪽에서 아직 커밋하지 않은 변경을 건드리지 않는다 (test)",
+        "백업 중 변경이 있어도 빈 환경에 복원한 DB의 이슈·검토 기록, Git 참조와 커밋, 대용량 파일 내용이 동일한 백업 시점과 일치한다 (test)",
+        "셋 중 하나라도 누락·손상되거나 시점이 다르면 기존 저장소를 교체하지 않는다 (test)",
+        "백업 후 철회한 원문과 직접 복사본은 복원 뒤 옛 커밋 조회·차이 비교·복제·되돌리기로도 노출되지 않고 무관한 이력은 남는다 (test)",
+        "최신 철회 장부를 확인할 수 없으면 복원본의 열람과 외부 동기화를 차단한다 (test)"
+      ],
+      "issues": []
+    },
+    {
       "id": "larnax/agent-skills-layers",
       "kind": "mechanism",
       "tier": "P1",
+      "milestone": "first-release",
       "engine": "larnax",
       "title": "Agent Skills 계층 · 지연 로딩 · 검증 후 활성화",
       "refs": [
@@ -1446,6 +1659,7 @@
       "id": "larnax/design-map-integration",
       "kind": "mechanism",
       "tier": "P1",
+      "milestone": "next",
       "engine": "larnax",
       "title": "design-map 완전 흡수 · 대담·설계 지도·공통 검증 키트",
       "refs": [],
@@ -1501,6 +1715,7 @@
       "id": "riya/core-routed-gateway",
       "kind": "mechanism",
       "tier": "P1",
+      "milestone": "first-release",
       "engine": "riya",
       "title": "코어 지정 모델 게이트웨이 · 사용량 영수증",
       "refs": [
@@ -1556,6 +1771,7 @@
       "id": "pillar/safety-isolation",
       "kind": "pillar",
       "tier": "P0",
+      "milestone": "first-release",
       "engine": "pillars",
       "title": "횡단 원칙 · 안전 바닥선과 데이터 격리",
       "refs": [
@@ -1618,6 +1834,7 @@
       "id": "pillar/failure-mode-policy",
       "kind": "pillar",
       "tier": "P0",
+      "milestone": "first-release",
       "engine": "pillars",
       "title": "활성 모듈 장애 시 전체 중단과 외부 모델 전송 보호",
       "refs": [],
@@ -1674,6 +1891,7 @@
       "id": "pillar/eval-and-trace",
       "kind": "pillar",
       "tier": "P0",
+      "milestone": "first-release",
       "engine": "pillars",
       "title": "횡단 원칙 · 회귀 평가와 싼 모델 품질 게이트",
       "refs": [
@@ -1749,6 +1967,7 @@
       "id": "pillar/version-compat",
       "kind": "pillar",
       "tier": "P1",
+      "milestone": "first-release",
       "engine": "pillars",
       "title": "횡단 원칙 · 버전 · 계약 호환 · 마이그레이션",
       "refs": [],
@@ -1802,6 +2021,7 @@
       "id": "pillar/cost-model-tier",
       "kind": "pillar",
       "tier": "P1",
+      "milestone": "next",
       "engine": "pillars",
       "title": "횡단 원칙 · 배경 LLM 비용 상한과 모델 티어",
       "refs": [],
@@ -1855,6 +2075,7 @@
       "id": "pillar/licence-boundary",
       "kind": "pillar",
       "tier": "P1",
+      "milestone": "first-release",
       "engine": "pillars",
       "title": "횡단 원칙 · MIT 슬롯 vs SUL 코어 라이선스 경계",
       "refs": [],
@@ -1901,6 +2122,7 @@
       "id": "pillar/naming-positioning",
       "kind": "pillar",
       "tier": "P1",
+      "milestone": "first-release",
       "engine": "pillars",
       "title": "횡단 원칙 · 첫 공개 패키지 이름과 상표·용어 점검",
       "refs": [
@@ -1965,6 +2187,7 @@
       "id": "pillar/ci-cd-delivery-gate",
       "kind": "pillar",
       "tier": "P0",
+      "milestone": "first-release",
       "engine": "pillars",
       "title": "횡단 원칙 · CI/CD 빠른 레인과 전달 게이트",
       "refs": [],

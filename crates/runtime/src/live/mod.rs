@@ -403,8 +403,7 @@ type Reply<T> = oneshot::Sender<Result<T, Error>>;
 enum Command {
     Say(String, Delivery, Reply<MessageId>),
     Answer(QuestionId, Decision, Reply<Status>),
-    Stop(Reply<Stopped>),
-    StopLive(psyche_types::Cancel, Reply<Stopped>),
+    Stop(psyche_types::Cancel, Reply<Stopped>),
     Close,
     TakeBack(MessageId, Reply<Status>),
     Forget(psyche_types::SourceRef, Reply<()>),
@@ -510,7 +509,7 @@ impl Live {
         {
             let mut signal = self.stop.lock().expect("stop signal");
             std::mem::take(&mut *signal).cancel();
-            permit.send(Command::StopLive(signal.clone(), send));
+            permit.send(Command::Stop(signal.clone(), send));
         }
         recv.await
             .map_err(|_| Error::Closed)?

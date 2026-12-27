@@ -4,7 +4,7 @@
 
 use super::{Begun, Refused, Session, Store, identity};
 use psyche_outlets::{BoxFuture, store::StoreError};
-use psyche_types::{ActResult, Entry, RunId, SessionKey};
+use psyche_types::{ActResult, Cancel, Entry, RunId, SessionKey};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -160,6 +160,18 @@ impl<S: Store> Session<S> {
         tools: &dyn Tools,
         begun: Begun,
     ) -> Result<(Launched, Box<dyn Running>), LaunchError> {
+        self.launch_with_stop(tools, begun, &Cancel::default())
+            .await
+    }
+
+    /// A stop can cancel preparation, but never abandon a journal append.
+    /// Check it again immediately before releasing the pending worker.
+    pub async fn launch_with_stop(
+        &mut self,
+        tools: &dyn Tools,
+        begun: Begun,
+        stop: &Cancel,
+    ) -> Result<(Launched, Box<dyn Running>), LaunchError> {
         if let Some(error) = &self.failed {
             return Err(LaunchError::Refused(Refused::Store(error.clone())));
         }
@@ -191,12 +203,23 @@ impl<S: Store> Session<S> {
         if !ready
             || child.is_some_and(|first| !first.grant.tools.contains(&begun.call().tool))
             || !permitted(Some(begun.call()))
+            || stop.is_cancelled()
         {
             return Err(LaunchError::Revoked);
         }
-        let pending = tools.launch(begun).await.map_err(LaunchError::Spawn)?;
+        let pending = {
+            let mut preparing = tools.launch(begun);
+            let mut cancelled = std::pin::pin!(stop.cancelled());
+            std::future::poll_fn(|cx| {
+                if cancelled.as_mut().poll(cx).is_ready() {
+                    return std::task::Poll::Ready(Err(LaunchError::Revoked));
+                }
+                preparing.as_mut().poll(cx).map_err(LaunchError::Spawn)
+            })
+            .await?
+        };
         // Never leave a launch receipt for a draft already known to be refused.
-        if !permitted(pending.final_call()) {
+        if !permitted(pending.final_call()) || stop.is_cancelled() {
             return Err(LaunchError::Revoked);
         }
         let receipt = Launched {
@@ -211,7 +234,7 @@ impl<S: Store> Session<S> {
             .map_err(|error| LaunchError::Refused(Refused::Store(error)))?;
         // Preparation and the durable write both yield. Dropping Pending
         // leaves the gate shut even if authority disappeared during either.
-        if !permitted(pending.final_call()) {
+        if !permitted(pending.final_call()) || stop.is_cancelled() {
             return Err(LaunchError::Revoked);
         }
         match pending.release(Release(&receipt)) {

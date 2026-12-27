@@ -109,7 +109,9 @@ arrive as `Boundary` before recovery. The writer reconciles recorded worker
 identities before publishing events. An unknown outward result stays in
 history. A repeat proposal with the same tool and arguments needs explicit
 risk consent and then a separate approval of the new attempt.
-Unattended callers should decline `Reason::Unknown` and any
+The new question carries `Reason::RetryPermission` so a client can keep
+the duplicate warning visible after a restart. Unattended callers should
+decline both `Reason::Unknown` and `Reason::RetryPermission`, as well as any
 permission whose `proposed` sequence is at or below `live.opened_at()`.
 
 If a damaged final batch could have held a durable launch receipt, opening

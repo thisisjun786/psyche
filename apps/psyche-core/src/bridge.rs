@@ -2,10 +2,10 @@
 //! The live driver owns the writer. Only its public feed and visible history reach the pipe.
 use crate::guides::Snapshot;
 use crate::program::{Connection, Failure};
-use crate::protocol::{self, Event, QuestionReason, Request, Role, VisibleMessage};
+use crate::protocol::{self, Event, Request, Role, VisibleMessage};
 use crate::session::Input;
 use psyche_record::{Entries, Sessions};
-use psyche_runtime::{Decision, Error, EventKind, Live, Reason, Status, Stopped};
+use psyche_runtime::{Decision, Error, EventKind, Live, Status, Stopped};
 use psyche_types::{
     At, Block, Delivery, Entry, Item, MessageId, QuestionId, RunId, SessionKey, SourceRef,
 };
@@ -122,10 +122,7 @@ impl Projection {
                     call: call_id,
                     tool: call.tool,
                     arguments: call.args,
-                    reason: match reason {
-                        Reason::Unknown => QuestionReason::Unknown,
-                        Reason::Permission => QuestionReason::Permission,
-                    },
+                    reason,
                 }
             }
             EventKind::QuestionClosed { id, .. } => {

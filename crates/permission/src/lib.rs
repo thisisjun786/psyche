@@ -177,19 +177,26 @@ impl Gate {
             same_gate
                 && exact
                 && match &parent {
-                    Some(parent) => gate.child_policy(parent, &who, &call),
+                    Some(parent) => gate.child_policy(parent, &who, &call, consent),
                     None => gate.policy(&who, &call, consent),
                 } == Some(true)
         }
     }
 
     // A child's decision never borrows a prior approval of another act.
-    fn child_policy(&self, parent: &SessionKey, child: &SessionKey, call: &Call) -> Option<bool> {
+    fn child_policy(
+        &self,
+        parent: &SessionKey,
+        child: &SessionKey,
+        call: &Call,
+        consent: Consent,
+    ) -> Option<bool> {
         if parent == child
             || parent.owner != child.owner
             || call.act.kind == Kind::Child
             || self.rules.in_persons_name(parent, call)
             || self.rules.in_persons_name(child, call)
+            || (consent == Consent::Renewed && !self.may_resume(child, call))
             || !self.rules.may(child, call, false)?
         {
             return Some(false);
@@ -200,6 +207,19 @@ impl Gate {
         }
     }
 
+    /// A recovered child needs both a current resume grant and ordinary
+    /// delegated permission. A human answer cannot substitute for either.
+    pub fn resume_child(
+        &self,
+        parent: &SessionKey,
+        child: &SessionKey,
+        run: RunId,
+        call: Call,
+    ) -> Decision {
+        let decision = self.child_policy(parent, child, &call, Consent::Renewed);
+        self.verdict(child, run, call, Consent::Renewed, decision)
+    }
+
     pub fn decide_child(
         &self,
         parent: &SessionKey,
@@ -207,7 +227,7 @@ impl Gate {
         run: RunId,
         call: Call,
     ) -> Decision {
-        let decision = self.child_policy(parent, child, &call);
+        let decision = self.child_policy(parent, child, &call, Consent::Policy);
         self.verdict(child, run, call, Consent::Policy, decision)
     }
 

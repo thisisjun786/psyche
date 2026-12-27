@@ -221,6 +221,7 @@ impl Model for Script {
 
 #[derive(Default)]
 struct Counts {
+    pause_at_receipt: std::sync::atomic::AtomicBool,
     syncs: AtomicUsize,
     launches: AtomicUsize,
     releases: AtomicUsize,
@@ -382,6 +383,12 @@ impl Store for Counted {
         Box::pin(async move {
             let seq = self.file.append(writer, after, lines).await?;
             self.counts.syncs.fetch_add(1, SeqCst);
+            if self.counts.pause_at_receipt.load(SeqCst)
+                && lines.iter().any(|line| line.0.contains(r#""launched""#))
+            {
+                self.counts.first_started.notify_one();
+                self.counts.last_finished.notified().await;
+            }
             Ok(seq)
         })
     }
@@ -455,6 +462,7 @@ async fn run(path: &Path, tool: &'static str, ask: bool, how: How) -> Arc<Counts
                 assert_eq!(counts.launches.load(SeqCst), 0);
                 question = Some(id);
                 let decision = match reason {
+                    Reason::RetryPermission => panic!("no risk was accepted"),
                     Reason::Permission => {
                         assert!(ask && !recovering);
                         assert_eq!(call.tool, "read");

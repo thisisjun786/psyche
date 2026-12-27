@@ -73,10 +73,8 @@ impl Model for Brief {
     }
 }
 
-#[tokio::test]
-async fn a_child_with_an_uncertain_action_is_heard_and_still_answers() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().to_owned();
+async fn drive_child(dir: &Path, resume: bool) -> Vague {
+    let root = dir.to_owned();
     let mut parts = Parts::new(
         Arc::new(Brief(Script(Format::Messages))),
         Gate::new(Box::new(Allow)),
@@ -98,9 +96,9 @@ async fn a_child_with_an_uncertain_action_is_heard_and_still_answers() {
     let live = Icarus::new(parts)
         .open(
             parent(),
-            opening(dir.path(), Format::Messages),
-            Open::Create,
-            Some(words),
+            opening(dir, Format::Messages),
+            if resume { Open::Resume } else { Open::Create },
+            (!resume).then_some(words),
         )
         .await
         .unwrap();
@@ -117,6 +115,13 @@ async fn a_child_with_an_uncertain_action_is_heard_and_still_answers() {
     // The parent read the child's result, although the plug failed.
     assert_eq!(answer.as_deref(), Some("finished"));
     live.close().await.unwrap();
+    vague
+}
+
+#[tokio::test]
+async fn a_child_with_an_uncertain_action_is_heard_and_still_answers() {
+    let dir = tempfile::tempdir().unwrap();
+    let vague = drive_child(dir.path(), false).await;
     let told = std::mem::take(&mut *vague.0.lock().unwrap());
     let [(session, tool, call)] = &told[..] else {
         panic!("{told:?}")
@@ -125,4 +130,41 @@ async fn a_child_with_an_uncertain_action_is_heard_and_still_answers() {
     assert_eq!((tool.as_str(), call.as_str()), ("read", "inspect"));
     let journal = fs::read_to_string(dir.path().join(&session.name)).unwrap();
     assert_eq!(journal.matches("act.uncertain").count(), 1);
+}
+
+#[tokio::test]
+async fn an_approved_but_unstarted_child_act_needs_a_current_resume_grant() {
+    let dir = tempfile::tempdir().unwrap();
+    let vague = drive_child(dir.path(), false).await;
+    let key = vague.0.lock().unwrap()[0].0.clone();
+    // Restore both files to the crash boundary before the child prepared a worker.
+    for (name, marker) in [
+        (parent().name, r#"\"kind\":\"child_started\""#),
+        (key.name.clone(), r#"\"event\":\"allowed\""#),
+    ] {
+        let file = dir.path().join(name);
+        let journal = fs::read_to_string(&file).unwrap();
+        let mut prefix = String::new();
+        for batch in journal.split_inclusive('\n') {
+            prefix.push_str(batch);
+            if batch.contains(marker) {
+                break;
+            }
+        }
+        assert!(prefix.contains(marker));
+        fs::write(file, prefix).unwrap();
+    }
+    let resumed = drive_child(dir.path(), true).await;
+    assert!(
+        resumed.0.lock().unwrap().is_empty(),
+        "worker ran without a resume grant"
+    );
+    let saved = journal(dir.path(), key).await;
+    assert!(saved.iter().any(|item| matches!(
+        item.event,
+        Entry::ToolResult {
+            how: How::Blocked,
+            ..
+        }
+    )));
 }

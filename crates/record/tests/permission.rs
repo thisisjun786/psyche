@@ -534,7 +534,16 @@ async fn enter_run_checks_key_gate_and_failed_state_without_reopening() {
 
 #[test]
 fn a_file_or_stale_draft_cannot_approve_a_personal_delivery() {
-    let gate = Gate::new(Box::new(Anything));
+    struct Delivery;
+    impl Rules for Delivery {
+        fn may(&self, _: &SessionKey, _: &Call, _: bool) -> Option<bool> {
+            Some(true)
+        }
+        fn in_persons_name(&self, _: &SessionKey, call: &Call) -> bool {
+            call.tool == "deliver"
+        }
+    }
+    let gate = Gate::new(Box::new(Delivery));
     let who = key("p", "s");
     let draft = json!({
         "recipient": "printer", "body": "Print 10", "attachment": "plan-v1", "amount": 25
@@ -556,6 +565,7 @@ fn a_file_or_stale_draft_cannot_approve_a_personal_delivery() {
             Decision::Ask
         ));
     };
+    ask(send.clone(), None);
     ask(send.clone(), Some(&file_approval));
     for (field, value) in [
         ("recipient", json!("venue")),
@@ -574,4 +584,31 @@ fn a_file_or_stale_draft_cannot_approve_a_personal_delivery() {
         );
     }
     take(gate.decide(&who, RUN, send, Some(&approved)));
+}
+
+#[test]
+fn a_resume_grant_can_expire_between_delegation_and_release() {
+    use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+    struct Renew(std::sync::Arc<AtomicBool>);
+    impl Rules for Renew {
+        fn may(&self, _: &SessionKey, _: &Call, _: bool) -> Option<bool> {
+            Some(true)
+        }
+        fn may_resume(&self, _: &SessionKey, _: &Call) -> bool {
+            self.0.load(SeqCst)
+        }
+    }
+    let active = std::sync::Arc::new(AtomicBool::new(true));
+    let gate = Gate::new(Box::new(Renew(active.clone())));
+    let parent = key("p", "parent");
+    let child = key("p", "child");
+    let token = take(gate.resume_child(&parent, &child, RUN, call()));
+    let check = gate.recheck(&token, Some(&parent));
+    assert!(check(Some(&call())));
+    active.store(false, SeqCst);
+    assert!(!check(Some(&call())));
+    assert!(matches!(
+        gate.resume_child(&parent, &child, RUN, call()),
+        Decision::Denied
+    ));
 }

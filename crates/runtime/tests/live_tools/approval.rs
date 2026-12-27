@@ -119,7 +119,7 @@ async fn accepting_duplicate_risk_after_a_crash_is_not_permission_to_send() {
         assert_eq!(counts.releases.load(SeqCst), 0);
         let EventKind::Question {
             id: fresh,
-            reason: Reason::Permission,
+            reason: Reason::RetryPermission,
             ..
         } = question
         else {
@@ -247,4 +247,31 @@ async fn a_confirmed_prerequisite_allows_its_follow_up_and_unclear_work_waits() 
     let (outcomes, released) = batch(CALLS, &[CALLS], false).await;
     assert_eq!(outcomes, [Outcome::Done, Outcome::Done, Outcome::Blocked]);
     assert_eq!(released, ["send", "follow_up"]);
+}
+
+#[tokio::test]
+async fn stop_during_receipt_sync_keeps_the_worker_closed() {
+    timeout(Duration::from_secs(5), async {
+        let dir = tempfile::tempdir().unwrap();
+        let (parts, counts) = scenario(&dir.path().join("chat"), &[&["send"]], false);
+        counts.pause_at_receipt.store(true, SeqCst);
+        let live = Icarus::new(parts)
+            .open(
+                key(),
+                opening("send"),
+                How::Create,
+                Some(("go".into(), Delivery::Immediate)),
+            )
+            .await
+            .unwrap();
+        counts.first_started.notified().await;
+        let (stopped, ()) =
+            tokio::join!(biased; live.stop(), async { counts.last_finished.notify_one() });
+        assert_eq!(stopped, Ok(psyche_runtime::Stopped::Stopped));
+        live.close().await.unwrap();
+        assert_eq!(counts.launches.load(SeqCst), 1);
+        assert_eq!(counts.releases.load(SeqCst), 0);
+    })
+    .await
+    .unwrap();
 }

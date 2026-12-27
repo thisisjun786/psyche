@@ -225,7 +225,11 @@ impl Driver {
                 let decision = if !available || matches!(objection, Narrow::Deny(_)) {
                     Judgment::Denied
                 } else if let Some(first) = &opening.parent {
-                    gate.decide_child(&first.parent, who, run, call)
+                    if renewed {
+                        gate.resume_child(&first.parent, who, run, call)
+                    } else {
+                        gate.decide_child(&first.parent, who, run, call)
+                    }
                 } else if renewed {
                     gate.resume(who, run, call)
                 } else {
@@ -403,7 +407,7 @@ impl Driver {
                     .workers
                     .as_mut()
                     .ok_or(Error::Invalid("tools unavailable"))?;
-                match w.launch(&mut self.session, begun).await {
+                match w.launch(&mut self.session, begun, &self.stop).await {
                     Ok(()) => {}
                     Err(LaunchError::Revoked) => w.enqueue_failure(a, ActResult::Blocked),
                     Err(LaunchError::Spawn(reason)) => {

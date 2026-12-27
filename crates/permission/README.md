@@ -23,7 +23,9 @@ release. A changed decision keeps the worker's gate closed.
 A child needs its own permission and its parent's current permission for
 the same action. It cannot borrow a one-time answer or ask a person.
 When a parent would ask, only an explicit `Rules::standing_grant` for
-this invocation can supply consent. The policy can still refuse.
+this invocation can supply consent. A previously approved outward action
+also needs the child's current `may_resume` grant through release. The policy
+can still refuse.
 
 `Allowed` owns the approved call. Callers cannot mint, duplicate or edit it.
 

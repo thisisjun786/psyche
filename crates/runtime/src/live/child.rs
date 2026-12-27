@@ -190,6 +190,7 @@ impl Job {
         }
         let (tx, rx) = mpsc::channel(1);
         let result = {
+            let stop = driver.stop.clone();
             let run = driver.run(rx);
             tokio::pin!(run);
             tokio::select! {
@@ -201,7 +202,8 @@ impl Job {
                     }
                 } => {
                     let command = if command == Control::Stop {
-                        Command::Stop(oneshot::channel().0)
+                        stop.cancel();
+                        Command::Stop(Default::default(), oneshot::channel().0)
                     } else {
                         Command::Close
                     };

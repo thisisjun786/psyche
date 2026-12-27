@@ -72,9 +72,6 @@ impl Driver {
         Ok(id)
     }
     pub(super) async fn command(&mut self, cmd: Command) -> Result<(), Error> {
-        if let Command::StopLive(next, _) = &cmd {
-            self.stop = next.clone();
-        }
         match cmd {
             Command::Say(text, delivery, r) => {
                 let _ = r.send(self.say(text, delivery).await);
@@ -82,7 +79,8 @@ impl Driver {
             Command::Answer(id, d, r) => {
                 let _ = r.send(self.decide(id, d).await);
             }
-            Command::Stop(r) | Command::StopLive(_, r) => {
+            Command::Stop(next, r) => {
+                self.stop = next;
                 let confirmed = self.run.why == Why::StillRunning && self.cut().await?;
                 if !self.children.unconfirmed.is_empty() {
                     self.children.unconfirmed.clear();

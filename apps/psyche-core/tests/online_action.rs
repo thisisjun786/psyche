@@ -198,8 +198,8 @@ async fn paired_writer_never_promotes_ties_or_regressions() {
 
     fn write(action: psyche_behavior::advice::Action<'_>) -> u32 {
         let instruction = match action {
-            Reply => "Answer directly with only the port name.",
-            Clarify => "Ask which port the user means. Return only ASK.",
+            Reply => r#"Answer directly. Return only JSON: {"answer":"<port name>"}"#,
+            Clarify => r#"Do not answer yet. Return exactly this JSON: {"answer":"ASK"}"#,
             _ => panic!("unexpected action"),
         };
         let mut child = Command::new("python3")
@@ -225,14 +225,11 @@ async fn paired_writer_never_promotes_ties_or_regressions() {
         assert!(result.status.success());
         let result: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
         assert!(result["tokens"].as_u64().is_some_and(|n| n > 0));
-        u32::from(
-            result["content"]
-                .as_str()
-                .unwrap()
-                .trim()
-                .trim_end_matches('.')
-                .eq_ignore_ascii_case("Dover"),
-        )
+        // The client forwards only answers it could decode as JSON.
+        let answer: serde_json::Value =
+            serde_json::from_str(result["content"].as_str().unwrap()).unwrap();
+        let answer = answer["answer"].as_str().unwrap().trim();
+        u32::from(answer.eq_ignore_ascii_case("Dover"))
     }
 
     let writer = ("deepseek-flash-latest", 2048);
@@ -241,7 +238,11 @@ async fn paired_writer_never_promotes_ties_or_regressions() {
         let mut input = turn();
         input.evidence = "The ferry leaves from Dover. Which port does it leave from?";
         let action = decide(input, index).await.action;
-        let scores = (write(Reply), write(action));
+        let scores = std::thread::scope(|threads| {
+            let rule = threads.spawn(|| write(Reply));
+            let advised = threads.spawn(|| write(action));
+            (rule.join().unwrap(), advised.join().unwrap())
+        });
         let comparison = Comparison::paired(site, writer, writer, [scores]);
         println!(
             "{action:?} scores={scores:?} eligible={}",

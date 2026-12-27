@@ -565,7 +565,11 @@ fn configured_judgment_is_private_and_cannot_change_writer_authority() {
         assert_eq!(receipts[0].0, "fixture");
         let observed = (
             sent["model"].clone(),
-            sent["instructions"].clone(),
+            // Only the temporary working directory may differ between runs.
+            sent["instructions"]
+                .as_str()
+                .unwrap()
+                .replace(dir.path().to_str().unwrap(), "ROOT"),
             sent["tools"].clone(),
             sent["input"].clone(),
             receipts,
@@ -576,4 +580,25 @@ fn configured_judgment_is_private_and_cannot_change_writer_authority() {
         }
         baseline = Some(observed);
     }
+}
+
+#[test]
+fn a_persistent_judgment_outage_stops_the_run_before_the_writer() {
+    let dir = tempfile::tempdir().unwrap();
+    let writer = Gateway::new(vec![answer()]);
+    let judge = Gateway::routed(16, |_| Some("unavailable".into()));
+    let mut command = run(dir.path(), &writer, "outage");
+    let output = command
+        .args(["--engines", "pieria"])
+        .env("PSYCHE_JUDGMENT_URL", judge.base_url())
+        .env("PSYCHE_JUDGMENT_MODEL", "Clef")
+        .env("PSYCHE_JUDGMENT_BATCH_CAP", "1")
+        .arg("Review the shipping report")
+        .output()
+        .unwrap();
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "{error}");
+    assert!(error.contains("gateway"), "{error}");
+    assert_eq!(judge.requests().len(), 3);
+    assert!(writer.requests().is_empty());
 }

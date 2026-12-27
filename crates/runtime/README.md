@@ -171,6 +171,15 @@ and recovery after an interrupted operation.
 The dedicated judgment runner masks prompts before sending any part of a
 batch. A protected value in a choice, image reference or scope blocks the
 whole batch. Use `JudgmentRunner::with_hidden` for product-specific literals.
+`judge` requires one scope for the whole batch. `judge_independent` groups
+mixed questions by owner, visibility, reference time, revision, model path and
+deadline, then splits each group at the provider's cap.
+
+Set `Parts::turn_observer` to inspect each recorded message with its recalled
+notes before the writing call. The observer has 1.5 seconds and returns
+nothing to the turn. Bind its health with `Icarus::open_with_health` so a
+required provider can stop the run. Register `Dispatcher::with_delivery_restore`
+to advance a collector's delivered ranges only after the journal has them.
 
 ## Private work
 

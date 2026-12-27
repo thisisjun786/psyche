@@ -178,6 +178,25 @@ Chat, cancellation and safety alerts remain available. The host can inspect
 usage by task with `Bridge::usage` and bind a dedicated probability provider
 with `Bridge::judgments`. Release the runner before reopening the session.
 
+To enable typed judgments in the CLI, set `PSYCHE_JUDGMENT_URL` and
+`PSYCHE_JUDGMENT_MODEL` as described in
+[Dedicated judgments](../../crates/model/README.md#dedicated-judgments).
+Without them nothing is sent and the existing order stands. An invalid
+setting stops the start. With the route set:
+
+- Moirai asks four questions about each recalled passage and reorders them.
+  It removes nothing.
+- Pieria spends at most 1.5 seconds per recorded message on a suggested next
+  step before the writing call. The writer never sees the suggestion. A host
+  reads it with `App::with_judgment_observer`.
+- Judgment calls share the background limits above. A deferred, late or
+  uncertain answer leaves the turn unchanged. Three failed calls in a row
+  stop the session with a gateway error before the next model or tool call.
+
+No option turns these suggestions into automatic actions.
+`advice::Site::eligible` requires a win on paired cases with the same writer
+and budget, without a single regression.
+
 Start a named session.
 
 ```sh

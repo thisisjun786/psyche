@@ -544,6 +544,44 @@ fn someone_due_elsewhere_has_left_and_cannot_be_met() {
 }
 
 #[test]
+fn who_leaves_an_hour_early_for_a_date_is_gone_from_then_on() {
+    let s = setting();
+    let t = at(0, 14, 0);
+    let mut life = awake(&s, t - HOUR);
+    plan(&mut life, "fern", visit("pier", t, &[]));
+    let first = tick(&s, &life, t);
+    life.apply(&s, &record(5, "tick", t, &Body::Tick(first)))
+        .unwrap();
+    assert_eq!(life.stays["fern"].busy_until, t + HOUR);
+    // The cafe is twenty minutes away. Its hour is a date made at `set`, or nothing of the kind.
+    for (set, minute, here, went) in [
+        (Some(10), 39, true, true),
+        (Some(10), 40, false, true),
+        (Some(10), 59, false, true),
+        // Made too late to get there, so they never left.
+        (Some(45), 50, true, false),
+        (None, 50, true, false),
+    ] {
+        let mut life = life.clone();
+        let mut next = visit("cafe", t + HOUR, &[]);
+        if let Some(set) = set {
+            let mut made = Life::start(&s).plans.remove("seed#0").unwrap();
+            made.set = t + set * MINUTE;
+            life.plans.insert("tea".into(), made);
+            next.plan = Some("tea".into());
+        }
+        plan(&mut life, "fern", next);
+        let now = t + minute * MINUTE;
+        let mut watched = life.clone();
+        plan(&mut watched, "moss", visit("pier", now, &["fern"]));
+        let missed = &tick(&s, &watched, now).verdicts[0].missed;
+        assert_eq!(missed.is_empty(), here, "{set:?} {minute}");
+        let result = &tick(&s, &life, t + HOUR).verdicts[0].result;
+        assert_eq!(*result == Outcome::Went, went, "{set:?} {minute}");
+    }
+}
+
+#[test]
 fn nobody_joins_a_new_talk_before_the_last_one_is_over() {
     let s = setting();
     let t = at(0, 12, 0);

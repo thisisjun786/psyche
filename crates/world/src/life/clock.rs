@@ -146,6 +146,7 @@ pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &E
                     tries: w.tries.clone(),
                 },
             );
+            follow_plans(life, before, entry.key, &w.agent, &w.plans);
             move_shared(life, before, &w.agent, w.at, &w.plans);
         }
         Body::Rethink(r) => {
@@ -155,6 +156,7 @@ pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &E
             {
                 d.tries.clone_from(&r.tries);
                 life.unweighed.remove(&r.agent);
+                follow_plans(life, before, entry.key, &r.agent, &r.plans);
                 move_shared(life, before, &r.agent, r.at, &r.plans);
             }
         }
@@ -239,6 +241,40 @@ pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &E
             }
         }
         Body::Open(_) | Body::Turn(_) | Body::Chat(_) => {}
+    }
+}
+
+/// The day was written down with the plans as they stood then. Where an agreement was taken
+/// back since, its step goes, or returns to the date the plan has without it.
+fn follow_plans(life: &mut Life, before: &Life, key: &str, agent: &str, moves: &[PlanMove]) {
+    let Some(d) = life.days.get_mut(agent) else {
+        return;
+    };
+    let own = |id: &PlanId| {
+        let new = id.strip_prefix(key).is_some_and(|n| n.starts_with('#'));
+        new || moves
+            .iter()
+            .any(|m| matches!(m, PlanMove::Next { plan, .. } if plan == id))
+    };
+    let mut stale = vec![];
+    d.tries.retain(|a| {
+        let Some(id) = a.plan.as_ref().filter(|id| !own(id)) else {
+            return true;
+        };
+        let next = before.plans.get(id).and_then(|p| p.next.as_ref());
+        let holds = next.is_some_and(|n| n.at == a.at);
+        if !holds {
+            stale.push(id.clone());
+        }
+        holds
+    });
+    for id in stale {
+        if let Some(plan) = before.plans.get(&id)
+            && plan.state == PlanState::Open
+            && let Some(next) = plan.next.as_ref().filter(|n| n.at >= before.now)
+        {
+            schedule(life, &plan.agents, agent, &id, next);
+        }
     }
 }
 

@@ -830,6 +830,69 @@ fn an_early_date_wakes_them_the_first_time_and_after_a_gap_too() {
 }
 
 #[test]
+fn a_day_thought_over_holds_no_step_of_a_plan_that_is_gone() {
+    let mut s = setting();
+    s.promises = [15, 20]
+        .map(|hour| Promise {
+            agents: vec!["reed".into(), "kite".into()],
+            aim: "Read the gauge.".into(),
+            next: date(at(0, hour, 0)),
+            since: MIDNIGHT,
+        })
+        .into();
+    let step = |hour, plan: Option<&str>| Attempt {
+        at: at(0, hour, 0),
+        until: at(0, hour, 30),
+        place: "cafe".into(),
+        what: "Compare charts.".into(),
+        with: vec![],
+        plan: plan.map(Into::into),
+    };
+    let wake = Body::Wake(Wake {
+        agent: "reed".into(),
+        day: 0,
+        at: at(0, 7, 30),
+        until: at(0, 23, 30),
+        tries: vec![],
+        plans: vec![],
+        read: vec![],
+        comments: vec![],
+        gave_up: false,
+    });
+    let key = "life/reed/0/again/2";
+    let own = format!("{key}#0");
+    let rethink = Body::Rethink(Rethink {
+        agent: "reed".into(),
+        day: 0,
+        at: at(0, 9, 0),
+        about: vec![],
+        tries: vec![
+            step(10, None),
+            // Agreed on in a line that has been taken back since.
+            step(12, Some("meet/1/kite+reed/close#0")),
+            step(15, Some("promise#0")),
+            // Moved there by such a line.
+            step(16, Some("promise#1")),
+            step(17, Some(&own)),
+        ],
+        plans: vec![PlanMove::New {
+            aim: "Learn to row.".into(),
+            next: Some(date(at(0, 17, 0))),
+        }],
+        gave_up: false,
+    });
+    let life = fold(
+        &s,
+        &[
+            ("life/reed/0/wake".into(), at(0, 7, 30), wake),
+            (key.into(), at(0, 9, 0), rethink),
+        ],
+    );
+    let hours: Vec<_> = life.days["reed"].tries.iter().map(|a| a.at).collect();
+    assert_eq!(hours, [10, 15, 17, 20].map(|h| at(0, h, 0)));
+}
+
+#[test]
 fn a_late_promise_ends_at_bedtime() {
     let mut life = Life::start(&setting());
     let day = DayState {

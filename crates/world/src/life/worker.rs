@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //! Joins the parts into one worker for the runtime driver.
-use super::{KIND, bond, book::Book, clock, copies, day, ledger::*, meet, reach};
+use super::{KIND, bond, book::Book, clock, day, ledger::*, meet, reach};
 use crate::{Memories, draw::memory};
 use contracts::{
     At, BoxFuture, Json, Owner,
@@ -41,8 +41,6 @@ pub struct Living {
     // Taken out while reading. A cancelled read drops it, and the next one starts over.
     book: Mutex<Option<Book>>,
     chosen: Mutex<Option<Chosen>>,
-    /// The step last asked to be written again without outside words.
-    rewriting: Mutex<Option<StepKey>>,
 }
 
 fn lost<T>(_: T) -> WorkerError {
@@ -61,7 +59,6 @@ impl Living {
             memories: None,
             book: Mutex::new(None),
             chosen: Mutex::new(None),
-            rewriting: Mutex::new(None),
         })
     }
 
@@ -311,7 +308,7 @@ impl Living {
             due,
             Due::Wake { .. } | Due::Rethink { .. } | Due::Sleep { .. }
         );
-        let mut body = match (asked, daily) {
+        let body = match (asked, daily) {
             (Some(asked), true) => day::read(&self.setting, life, due, asked)?,
             (Some(asked), false) => meet::read(&self.setting, life, due, asked)?,
             (None, true) => day::give_up(&self.setting, life, due),
@@ -323,16 +320,7 @@ impl Living {
         if asked.is_some() && memory::copied(&written, &notes, &[]) {
             return Err(WorkerError(memory::REASON.into()));
         }
-        let words = copies::Outside::new(&self.setting, life);
-        if asked.is_some() && words.copied_in(&body) {
-            // Asked once to say it in their own words. After that only the copy is left out.
-            let mut rewriting = self.rewriting.lock().map_err(lost)?;
-            if rewriting.as_ref() != Some(&step.key) {
-                *rewriting = Some(step.key.clone());
-                return Err(WorkerError(memory::REASON.into()));
-            }
-            copies::leave_out(&mut body, &words);
-        }
+        // What they read stays with the step only: taking it back leaves their day as it was.
         self.proposal(&body, *at, vec![])
     }
 }

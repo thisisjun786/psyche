@@ -1,0 +1,96 @@
+// SPDX-License-Identifier: MIT
+use super::*;
+use serde_json::{Value, json};
+
+#[test]
+fn interpret_the_shared_host_examples() {
+    let cases: Vec<(String, Value, String)> =
+        serde_json::from_str(include_str!("../../../../contracts/host/cases.json")).unwrap();
+    for (direction, frame, expected) in cases {
+        let direction = match direction.as_str() {
+            "request" => Direction::Request,
+            "event" => Direction::Event,
+            _ => panic!("unknown direction"),
+        };
+        assert_eq!(decode(direction, &frame), expected, "{frame}");
+    }
+}
+
+fn open() -> Slot<Mailbox> {
+    Slot::new(Owner::new("Harbor", "keeper", "mara").unwrap(), "pier").unwrap()
+}
+
+#[derive(Default)]
+struct Mailbox {
+    received: Vec<(Delivery, String)>,
+    stopping: bool,
+}
+
+impl Work for Mailbox {
+    fn words(&mut self, when: Delivery, text: &str) -> bool {
+        self.received.push((when, text.to_owned()));
+        true
+    }
+
+    fn stop(&mut self) {
+        self.stopping = true;
+    }
+}
+
+fn send(slot: &mut Slot<Mailbox>, frame: Value) -> Option<Value> {
+    slot.request(&frame, |key, _, text| {
+        assert_eq!(key.owner.product(), "Harbor");
+        assert_eq!(key.name, "pier");
+        let mut task = Mailbox::default();
+        task.words(Delivery::Immediate, text);
+        Some(task)
+    })
+}
+
+#[test]
+fn only_the_named_live_run_can_receive_words_or_stop() {
+    let mut slot = open();
+    let first = send(&mut slot, json!({"type":"prompt","id":1,"text":"tide"})).unwrap();
+    let old = &first["run"];
+    let words = |id, run: &Value, when| json!({"type":"words","id":id,"run":run,"when":when,"text":"berth"});
+    assert_eq!(
+        send(&mut slot, words(2, old, "follow")).unwrap()["run"],
+        *old
+    );
+    assert!(slot.finish(&json!({"type":"done","run":old,"seq":3,"answer":"high"})));
+    let rejected =
+        |event: Option<Value>| assert_eq!(decode(Direction::Event, &event.unwrap()), "rejected");
+    rejected(send(&mut slot, words(3, old, "interrupt")));
+    rejected(send(
+        &mut slot,
+        json!({"type":"prompt","id":1,"text":"retry"}),
+    ));
+    let second = send(&mut slot, json!({"type":"prompt","id":4,"text":"chart"})).unwrap();
+    let current = &second["run"];
+    assert_ne!(current, old);
+    rejected(send(&mut slot, words(5, old, "follow")));
+    rejected(send(&mut slot, json!({"type":"stop","id":6,"run":old})));
+    assert!(!slot.finish(&json!({"type":"stopped","seq":4,"run":old})));
+    assert_eq!(
+        send(&mut slot, words(7, current, "interrupt")).unwrap()["run"],
+        *current
+    );
+    assert_eq!(
+        slot.work().unwrap().received,
+        [
+            (Delivery::Immediate, "chart".into()),
+            (Delivery::Immediate, "berth".into())
+        ]
+    );
+    assert!(!slot.work().unwrap().stopping);
+    assert!(send(&mut slot, json!({"type":"stop","id":8,"run":current})).is_none());
+    assert!(slot.work().unwrap().stopping);
+    rejected(send(&mut slot, words(9, current, "follow")));
+    rejected(send(
+        &mut slot,
+        json!({"type":"prompt","id":10,"text":"too early"}),
+    ));
+    assert!(!slot.finish(&json!({"type":"done","seq":5,"run":current,"answer":"late"})));
+    assert!(slot.finish(&json!({"type":"stopped","seq":6,"run":current})));
+    assert!(slot.work().is_none());
+}

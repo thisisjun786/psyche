@@ -697,7 +697,7 @@ async fn new_words_for_a_date_bring_the_other_nothing_but_the_day() {
         });
         let town = Town::open(home.path(), model.clone(), vec![]).await;
         town.live(START, START + 2 * DAY).await;
-        let sent = model.sent.lock().unwrap();
+        let sent = model.sent.lock().unwrap().clone();
         private(&sent);
         assert!(
             sent.iter().any(|w| input(w)["reword"].is_array()),

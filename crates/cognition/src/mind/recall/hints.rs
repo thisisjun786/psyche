@@ -137,8 +137,8 @@ pub(super) fn local_hints(question: &str, now: Moment, offset: Option<i32>) -> H
     Hints { names, time }
 }
 
-pub(super) fn timestamp(moment: Moment) -> String {
-    calendar::render(moment)
+pub(super) fn timestamp(moment: Moment, offset: Option<i32>) -> String {
+    calendar::render(moment.local(offset), offset)
 }
 
 #[cfg(test)]

@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MIT
 //! One measurement per engine send. No engine events enter a session.
 mod file;
+mod judgment;
 pub use file::{FileReceipts, Report};
+pub use judgment::JudgmentReceipt;
 use psyche_model::{Gateway, Measurement};
 use psyche_outlets::{
     Owner,

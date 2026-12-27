@@ -3,14 +3,14 @@
 
 - **Repository:** `thisisjun786/psyche`
 - **Policy:** ADR `constitutional-only` · Long spec docs `forbidden` · Verified proof `required`
-- **Totals:** 34 items — 대담 필요 0 · 겉핥기 1 · 구현 중 7 · 구현 전 13 · 검증됨 13
+- **Totals:** 34 items — 대담 필요 0 · 겉핥기 1 · 구현 중 9 · 구현 전 11 · 검증됨 13
 
 ## Status by Tier
 
 | Tier | Shallow | In Progress | Planned | Verified | Total |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | P0 | 1 | 4 | 1 | 5 | 11 |
-| P1 | 0 | 3 | 11 | 8 | 22 |
+| P1 | 0 | 5 | 9 | 8 | 22 |
 | P2 | 0 | 0 | 1 | 0 | 1 |
 
 ## Status by Milestone
@@ -59,7 +59,7 @@
 | --- | --- | --- | --- | --- | --- | --- |
 | `icarus/rust-session-loop` | P0 | 대담 완료 | `in_progress` | 0.0.1 · First release | Rust 실행 루프 · 파일 저널 복구 · 아웃렛 계약 | 세션 실행, 도구 호출, 크래시 복구와 자식 세션을 Rust 런루프로 돌리고, 모든 엔진은 아웃렛 계약으로만 갈아끼운다. |
 | `icarus/external-worker-adapter` | P1 | 대담 완료 | `planned` | 0.1.0 · Next | External workers with child session safeguards | A user stops an external worker. Icarus signals it immediately and waits for its child processes to exit before confirming the stop. |
-| `icarus/typed-judgment-core` | P1 | 대담 완료 | `planned` | 0.0.1 · First release | Typed judgments for Moirai and Pieria | An old note contradicts a correction. Moirai flags the conflict and Pieria suggests asking the user before relying on it. |
+| `icarus/typed-judgment-core` | P1 | 대담 완료 | `in_progress` | 0.0.1 · First release | Typed judgments for Moirai and Pieria | An old note contradicts a correction. Moirai flags the conflict and Pieria suggests asking the user before relying on it. |
 
 ### 피에리아 (Behavior) — `module`
 
@@ -145,7 +145,7 @@ PostgreSQL·임베딩·대용량 파일을 한 시점으로 보관·복원하고
 | `pillar/version-compat` | P1 | 대담 완료 | `planned` | 0.0.1 · First release | 횡단 원칙 · 버전 · 계약 호환 · 마이그레이션 | 프시케 위에 앱이 여러 개 올라탄 뒤 프시케를 업그레이드해도 기존 앱의 계약(made_for), 저널, PostgreSQL 저장소가 깨지지 않는다. |
 | `pillar/cost-model-tier` | P1 | 대담 완료 | `planned` | 0.1.0 · Next | 횡단 원칙 · 배경 LLM 비용 상한과 모델 티어 | Honcho Dreamer·Hindsight 성찰·월드처럼 LLM이 배경에서 계속 도는 구조에서도 토큰 폭주 없이 싼 모델 티어와 예산 상한 안에서 굴러간다. |
 | `pillar/licence-boundary` | P1 | 대담 완료 | `in_progress` | 0.0.1 · First release | 횡단 원칙 · MIT 슬롯 vs SUL 코어 라이선스 경계 | 엔진과 코어 슬롯은 MIT로 열어두고 예시 코어(Psyche Core)만 SUL 1.0으로 지키며, 제3자 데이터 예외와 고지가 코드와 항상 일치한다. |
-| `pillar/naming-positioning` | P1 | 대담 완료 | `planned` | 0.0.1 · First release | 횡단 원칙 · 첫 공개 패키지 이름과 상표·용어 점검 | 첫 공개 때 crates.io에서 대표 패키지 psyche-system을 찾고, 명령줄은 psys로, 필요한 엔진은 psys-* 패키지로 설치할 수 있다. |
+| `pillar/naming-positioning` | P1 | 대담 완료 | `in_progress` | 0.0.1 · First release | 횡단 원칙 · 첫 공개 패키지 이름과 상표·용어 점검 | 첫 공개 때 crates.io에서 대표 패키지 psyche-system을 찾고, 명령줄은 psys로, 필요한 엔진은 psys-* 패키지로 설치할 수 있다. |
 | `pillar/ci-cd-delivery-gate` | P0 | 대담 완료 | `in_progress` | 0.0.1 · First release | 횡단 원칙 · CI/CD 빠른 레인과 전달 게이트 | Merge Queue 없이 PR은 2~3분대 빠른 레인으로 즉시 머지하고, main은 전체 검증·2회 재현 자동 롤백·Scope Canary로 자가 개선하며 공통 CI는 design-map에서 재사용한다. |
 
 ## Decisions & Open Gates

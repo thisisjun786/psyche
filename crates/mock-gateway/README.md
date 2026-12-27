@@ -1,5 +1,6 @@
 # psyche-mock-magpie
 
+RIYA is the [planned model gateway](../../model-gateway/README.md).
 This local HTTP server lets tests control when a reply arrives, what it
 contains and whether the stream finishes.
 

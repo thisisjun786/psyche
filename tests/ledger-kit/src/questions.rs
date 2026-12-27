@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: MIT
+mod fusion;
+
 use crate::{
     Result, error,
     input::{Fixture, moment, record, seq, source},
@@ -12,12 +14,7 @@ use psyche_cognition::mind::{
 };
 use psyche_outlets::Owner;
 use serde_json::{Value, json};
-use std::{
-    cmp::Reverse,
-    collections::{BTreeMap, BTreeSet},
-    env, fs,
-    path::Path,
-};
+use std::{collections::BTreeSet, env, fs, path::Path};
 
 fn ids(hits: Vec<Hit>) -> Vec<u64> {
     hits.into_iter()
@@ -176,17 +173,17 @@ impl<'a> Search<'a> {
                 hierarchy.push((n, count));
                 continue;
             }
-            raw.push((self.original(n)?, count));
+            let id = self.original(n)?;
+            raw.push((id, count));
             // Only remove votes attributable to concept tags. Never introduce
             // a candidate or increase a count the public operation supplied.
             let names = entities(n)?;
             let votes = seed_names.iter().filter(|s| !s.is_disjoint(&names)).count();
             let translated = count.min(votes);
             if translated > 0 {
-                graph.push((Reverse(translated), self.original(n)?));
+                graph.push((id, translated));
             }
         }
-        graph.sort_unstable();
         let semantic = seeds
             .into_iter()
             .map(|n| self.original(n))
@@ -195,22 +192,10 @@ impl<'a> Search<'a> {
             "SHARED {}",
             json!({"probe":v,"seeds":semantic,"counts":raw,"hierarchy":hierarchy})
         );
-        let links = graph.into_iter().take(20).map(|(_, id)| id).collect();
-        let mut scores = BTreeMap::new();
-        for list in [semantic, links] {
-            for (rank, id) in (1_u32..).zip(list) {
-                *scores.entry(id).or_insert(0.0_f64) += 1.0 / f64::from(60 + rank);
-            }
-        }
-        let mut ranked: Vec<_> = scores.into_iter().collect();
-        ranked.sort_by(|(a, x), (b, y)| y.total_cmp(x).then(a.cmp(b)));
-        Ok(json!(
-            ranked
-                .into_iter()
-                .take(10)
-                .map(|(id, _)| id)
-                .collect::<Vec<_>>()
-        ))
+        Ok(json!({
+            "product": fusion::rank(&semantic, &mut raw),
+            "translated": fusion::rank(&semantic, &mut graph),
+        }))
     }
     async fn answer(&self, q: usize, p: &Value) -> Result<Value> {
         let s = p["subj"].to_string();
@@ -530,11 +515,11 @@ pub async fn score(view: &dyn View, f: &Fixture, data: &Path) -> Result<()> {
     }
     println!("TIME setup {}", setup.elapsed().as_micros());
     let mut results = json!({});
-    let mut product = vec![];
     for q in 1..=22 {
         let name = format!("Q{q}");
         let cases = params[&name].as_array().ok_or("cases")?;
         let mut answers = vec![];
+        let mut product = vec![];
         for p in cases {
             let o = if let Some(id) = p["source"].as_u64() {
                 owner(f.source_owners.get(&id).ok_or("unknown source")?)?
@@ -549,7 +534,7 @@ pub async fn score(view: &dyn View, f: &Fixture, data: &Path) -> Result<()> {
                 .ok_or("missing owner")?;
             let started = std::time::Instant::now();
             let mut answer = search.answer(q, p).await?;
-            if q == 12 {
+            if matches!(q, 12 | 20) {
                 product.push(answer["product"].take());
                 answer = answer["translated"].take();
             }
@@ -561,6 +546,9 @@ pub async fn score(view: &dyn View, f: &Fixture, data: &Path) -> Result<()> {
             );
         }
         results[&name] = json!({"gap":null,"total":cases.len(),"answers":answers});
+        if matches!(q, 12 | 20) {
+            results[&name]["product"] = json!({"answers": product});
+        }
     }
     // The oracle is not available to the adapter while answering.
     let oracle: Value = serde_json::from_slice(&fs::read(data.join("answers.json"))?)?;
@@ -578,15 +566,15 @@ pub async fn score(view: &dyn View, f: &Fixture, data: &Path) -> Result<()> {
             )
             .collect();
         let correct = answered.len() - wrong.len();
-        if q == 12 {
+        if let Some(product) = results[&name]["product"]["answers"].as_array() {
             assert_eq!(product.len(), expected.len());
             let raw = product.iter().zip(expected).filter(|(a, b)| a == b).count();
             println!(
-                "SCORE Q12 product={raw}/{} translated={correct}/{}",
+                "SCORE {name} product={raw}/{} translated={correct}/{}",
                 expected.len(),
                 expected.len()
             );
-            results[&name]["product"] = json!({"answers":product,"correct":raw});
+            results[&name]["product"]["correct"] = json!(raw);
         } else {
             println!("SCORE {name} {correct}/{} gap=None", expected.len());
         }

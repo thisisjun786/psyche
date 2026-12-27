@@ -8,20 +8,30 @@ Both feed the PostgreSQL read model (`PgView`). The kit asks 22 questions
 across 1,611 cases through public APIs and checks that rebuilding the view
 from each journal preserves every ordered answer.
 
-Both seats produced the same accepted results after direct and derived
-redraw. Only the interpretation of Q12 differs between the columns.
+Both seats produced the same results after direct and derived redraw.
+The kit scores Q12 and Q20 under two sets of rules.
 
-| Measure | Product preview | Translated to h's rule |
+| Measure | Product inputs | Translated to h's rules |
 | --- | ---: | ---: |
 | Q12, permanent loss after a hypothetical withdrawal | 77/99 | 99/99 |
-| Correct answers | 1,581/1,611 | 1,603/1,611 |
-| Wrong answers | 30 | 8 |
+| Q20, fused ranking using shared votes | 24/60 | 60/60 |
 
 The product can redraw a claim from surviving evidence, while `h` requires
-every parent to survive. Both totals count four missing comparisons in Q5
-and four incomplete source histories in Q10 as wrong. All eight cases
-matched before withdrawal and became mismatches afterward, so none earns
-credit.
+every parent to survive. For Q20 the kit excludes imported concept hierarchy
+rows from both rankings. The product's `shared` votes include matches on
+concept labels. The `h` translation counts only shared entities. Counting
+concept labels is a difference in rules, not a product defect.
+
+The kit fuses both rankings itself. It orders claims by descending votes
+and then by fixture ID, takes the first 20 and combines them with the
+20 semantic hits. Each list contributes `1 / (60 + rank)` starting at
+rank one. The top ten scores win, with lower fixture IDs first on ties.
+
+Under the dataset's rules **1,603/1,611** answers are correct (8 wrong).
+Substituting only the product's Q12 preview gives **1,581/1,611** (30 wrong)
+and still uses the translated Q20 ranking. Neither is a raw product total.
+Four missing comparisons in Q5 and four incomplete source histories in Q10
+matched before withdrawal and count as wrong afterward in both totals.
 
 ## Run both seats
 
@@ -98,11 +108,13 @@ database settings, request manifests, raw logs and JSON reports. Compare
 `initial.json` with `rebuild.json`, `redraw.json` with `redraw-rebuild.json`,
 and `derived.json` with `derived-rebuild.json`.
 
-`Q12.product` contains the original product score and answers.
-`Q12.answers`, `Q12.correct` and `Q12.wrong` use the translated rule.
+`Q12.product` and `Q20.product` contain the scores and ordered answers
+using the product preview and the original vote counts, respectively.
+For both questions `answers`, `correct` and `wrong` use the dataset's rules.
 `PREVIEW` preserves the original `fall` and `redraw` lists. `BEFORE`
 and `WITHDRAW` record the eight initial reads and each withdrawal's
-effects. `ROOTS` records source ancestry and `SHARED` records entity votes.
+effects. `ROOTS` records source ancestry. `SHARED` records the semantic
+seeds, original votes and excluded hierarchy rows for each probe.
 
 ## Individual runs and fault checks
 

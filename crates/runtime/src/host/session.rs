@@ -58,6 +58,32 @@ impl From<StoreError> for Error {
     }
 }
 
+/// Only Recorded consumes the pending words. Recheck sources before each send.
+#[derive(Debug, PartialEq, Eq)]
+#[must_use]
+pub enum Placement {
+    Recorded,
+    NeedsCompaction,
+    /// A retained note or summary no longer suits this audience. Rebuild first.
+    UnavailableHistory,
+}
+
+type Restore<'a> = dyn Fn(&SessionKey, &[(String, Note)]) + Sync + 'a;
+
+// Some collectors update a scratch view while answering. Replace it even if
+// dispatch is dropped or times out. The journal alone establishes delivery.
+struct Collection<'a> {
+    key: &'a SessionKey,
+    retained: &'a Notes,
+    restore: &'a Restore<'a>,
+}
+
+impl Drop for Collection<'_> {
+    fn drop(&mut self) {
+        (self.restore)(self.key, self.retained);
+    }
+}
+
 pub struct SessionOutlets<'a, S> {
     pub session: &'a mut Session<S>,
     pub plugs: &'a Dispatcher,
@@ -158,6 +184,27 @@ impl<S: Store> SessionOutlets<'_, S> {
 
     /// The owner records Words at arrival, even while waiting for tools.
     pub async fn place(&mut self, id: MessageId) -> Result<(), Error> {
+        self.place_inner(id, None, &|_, _| {}).await.map(|_| ())
+    }
+
+    /// Use a turn selector and a host callback that replaces the collector's
+    /// delivery view with the supplied retained, recorded notes. Scope the
+    /// callback to its own plug names. On an uncertain write, reopen first.
+    pub async fn place_with(
+        &mut self,
+        id: MessageId,
+        policy: &dyn SelectNotes,
+        restore: &Restore<'_>,
+    ) -> Result<Placement, Error> {
+        self.place_inner(id, Some(policy), restore).await
+    }
+
+    async fn place_inner(
+        &mut self,
+        id: MessageId,
+        policy: Option<&dyn SelectNotes>,
+        restore: &Restore<'_>,
+    ) -> Result<Placement, Error> {
         self.validate_names()?;
         let mut items = self.session.items()?.to_vec();
         super::history::Withdrawals::project(self.session, &mut items);
@@ -176,15 +223,61 @@ impl<S: Store> SessionOutlets<'_, S> {
             words: words.ok_or(Error::Sequence)?,
         };
         // Do not invoke heard while a provider result slot is still open.
-        psyche_model::replay::replay(self.session.key(), &items).map_err(|_| Error::Sequence)?;
-        let report = self.plugs.heard_groups(input, self.cancel).await;
+        let last = items.last().ok_or(Error::Sequence)?;
+        items.push(Item {
+            seq: last.seq.checked_add(1).ok_or(Error::Sequence)?,
+            event: Entry::Placed(id),
+            ..*last
+        });
+        let (_, request, _) = psyche_model::replay::replay(self.session.key(), &items)
+            .map_err(|_| Error::Sequence)?;
+        let gone = known(&items);
+        let mut retained = Notes::new();
+        let key = self.session.key();
+        let guard = if let Some(policy) = policy {
+            let allowed = |refs: &[SourceRef]| refs.iter().all(|s| policy.allows(&input, s));
+            let summary = items.iter().rev().find_map(|i| match &i.event {
+                Entry::Shortened(s) => Some(s),
+                _ => None,
+            });
+            if let Some(s) = summary
+                && (!survives(&s.from, &gone)
+                    || !allowed(&s.from)
+                    || s.notes
+                        .iter()
+                        .any(|n| survives(&n.from, &gone) && !allowed(&n.from)))
+            {
+                return Ok(Placement::UnavailableHistory);
+            }
+            let cut = summary.map_or(0, |s| s.cut);
+            for item in items.iter().filter(|i| i.seq > cut) {
+                if let Entry::Note(name, note) = &item.event
+                    && survives(&note.from, &gone)
+                {
+                    if !allowed(&note.from) {
+                        return Ok(Placement::UnavailableHistory);
+                    }
+                    retained.push((name.clone(), note.clone()));
+                }
+            }
+            restore(key, &retained);
+            Some(Collection {
+                key,
+                retained: &retained,
+                restore,
+            })
+        } else {
+            None
+        };
+        let report = self.plugs.heard_groups(input.clone(), self.cancel).await;
+        drop(guard);
         let mut batch = failures(report.failures);
         if self.cancel.is_cancelled() {
             self.session.record_batch(batch).await?;
             return Err(Error::Cancelled);
         }
         batch.push(Entry::Placed(id));
-        let gone = known(&items);
+        let mut offers = Notes::new();
         for (name, notes) in report.value {
             if notes.is_empty() {
                 continue;
@@ -201,11 +294,44 @@ impl<S: Store> SessionOutlets<'_, S> {
                 continue;
             }
             for note in notes {
-                batch.push(Entry::Note(name.clone(), note));
+                if policy.is_none() || survives(&note.from, &gone) {
+                    offers.push((name.clone(), note));
+                }
             }
         }
-        self.session.record_batch(batch).await?;
-        Ok(())
+        if let Some(policy) = policy {
+            // Meter the masked representation. Keep the original for the writer,
+            // which masks exactly once and preserves the original attribution.
+            let mut preview = offers.clone();
+            for (_, note) in &mut preview {
+                note.text = self.session.stored_text(&note.text);
+            }
+            let Ok(indices) = policy.select(&input, request, &preview) else {
+                return Ok(Placement::NeedsCompaction);
+            };
+            let mut seen = HashSet::new();
+            for index in indices {
+                let (name, note) = offers.get(index).ok_or(Error::Sequence)?;
+                if !seen.insert(index) || !note.from.iter().all(|s| policy.allows(&input, s)) {
+                    return Err(Error::Sequence);
+                }
+                batch.push(Entry::Note(name.clone(), note.clone()));
+            }
+        } else {
+            add_notes(&mut batch, offers);
+        }
+        if self.cancel.is_cancelled() {
+            return Err(Error::Cancelled);
+        }
+        let recorded = self.session.record_batch(batch).await?;
+        if policy.is_some() {
+            retained.extend(recorded.into_iter().filter_map(|item| match item.event {
+                Entry::Note(name, note) => Some((name, note)),
+                _ => None,
+            }));
+            restore(self.session.key(), &retained);
+        }
+        Ok(Placement::Recorded)
     }
 
     /// A successful response still requires the permission gate and begin.
@@ -352,5 +478,282 @@ impl<S: Store> SessionOutlets<'_, S> {
             )
             .await;
         self.recorded(report).await
+    }
+}
+
+#[cfg(test)]
+mod selection_tests {
+    use super::*;
+    use psyche_model::{replay::replay, wire::wire};
+    use psyche_outlets::{BoxFuture, model::Request};
+    use psyche_permission::{Gate, Rules};
+    use psyche_record::FileStore;
+    use psyche_types::{
+        Block, ChildGrant, Delivery, Format, Lane, Limits, Message, Owner, Reset, RunId,
+    };
+    use std::{
+        path::Path,
+        sync::{Arc, Mutex},
+    };
+
+    struct Deny;
+    impl Rules for Deny {
+        fn may(&self, _: &SessionKey, _: &Call, _: bool) -> Option<bool> {
+            Some(false)
+        }
+    }
+
+    fn key() -> SessionKey {
+        SessionKey {
+            owner: Owner::new("product", "reader", "agent").unwrap(),
+            name: "discussion".into(),
+        }
+    }
+
+    async fn open(path: &Path) -> Session<FileStore> {
+        let gate = Gate::new(Box::new(Deny));
+        let mut session = Session::open(key(), RunId(1), &gate, FileStore::open(path).unwrap())
+            .await
+            .unwrap();
+        if session.items().unwrap().is_empty() {
+            session
+                .record(Entry::Opened(Box::new(Settings {
+                    affinity: key(),
+                    format: Format::Messages,
+                    model: "model".into(),
+                    effort: "low".into(),
+                    thinking: None,
+                    max_output: 100,
+                    lane: Lane("chat".into()),
+                    fixed: "rules".into(),
+                    tail: "session".into(),
+                    tools: vec![],
+                    shape: None,
+                    parent: None,
+                    grant: ChildGrant {
+                        tools: vec![],
+                        folder: "/work".into(),
+                        limits: Limits {
+                            turns: 5,
+                            retries: 1,
+                            deaths: 1,
+                            all_deaths: 1,
+                            ms: 1000,
+                        },
+                    },
+                })))
+                .await
+                .unwrap();
+        }
+        session
+    }
+
+    fn words(id: u64) -> Entry {
+        Entry::Words(Message {
+            id: MessageId(id),
+            delivery: Delivery::Immediate,
+            text: format!("ask {id}"),
+        })
+    }
+
+    // Like a recalling plug, this collector suppresses ranges in its current view.
+    #[derive(Clone, Default)]
+    struct Memory(Arc<Mutex<Vec<String>>>);
+    impl Memory {
+        fn restore(&self, key: &SessionKey, notes: &[(String, Note)]) {
+            assert_eq!(key.owner.person(), "reader");
+            *self.0.lock().unwrap() = notes
+                .iter()
+                .filter(|(name, _)| name == "memory")
+                .map(|(_, n)| n.text.clone())
+                .collect();
+        }
+    }
+    impl Plug<Heard> for Memory {
+        fn name(&self) -> &str {
+            "memory"
+        }
+        fn at<'a>(
+            &'a self,
+            _: &'a HeardIn,
+            _: &'a Cx,
+        ) -> BoxFuture<'a, Result<Vec<Note>, PlugError>> {
+            Box::pin(async move {
+                let mut visible = self.0.lock().unwrap();
+                let mut notes = vec![];
+                for span in ["0..5", "6..9"] {
+                    if !visible.iter().any(|s| s == span) {
+                        visible.push(span.into());
+                        notes.push(Note {
+                            text: span.into(),
+                            seen: Seen::ModelOnly,
+                            from: vec![SourceRef {
+                                id: "line".into(),
+                                revision: 3,
+                            }],
+                        });
+                    }
+                }
+                Ok(notes)
+            })
+        }
+    }
+
+    struct Pick<'a>(&'a (dyn Fn() + Sync));
+    impl SelectNotes for Pick<'_> {
+        fn allows(&self, _: &HeardIn, _: &SourceRef) -> bool {
+            true
+        }
+        fn select(
+            &self,
+            input: &HeardIn,
+            request: Request,
+            candidates: &[(String, Note)],
+        ) -> Result<Vec<usize>, NeedsCompaction> {
+            assert_eq!(
+                request.messages.last().unwrap().blocks.last(),
+                Some(&Block::Text(input.words.clone()))
+            );
+            (self.0)();
+            Ok((0..candidates.len().min(1)).collect())
+        }
+    }
+
+    #[tokio::test]
+    async fn only_recorded_ranges_survive_follow_up_withdrawal_and_compaction() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("journal");
+        let mut session = open(&path).await;
+        let memory = Memory::default();
+        let dispatcher = Dispatcher::new(Plugs {
+            heard: vec![Box::new(memory.clone())],
+            ..Default::default()
+        })
+        .unwrap();
+        let cancel = Cancel::default();
+        let mut host = SessionOutlets {
+            session: &mut session,
+            plugs: &dispatcher,
+            cancel: &cancel,
+        };
+        let restore = |key: &SessionKey, notes: &[(String, Note)]| memory.restore(key, notes);
+        let mut requests = vec![];
+        for id in 1..=4 {
+            host.session.record(words(id)).await.unwrap();
+            let old = memory.0.lock().unwrap().clone();
+            let check = || {
+                if id <= 2 {
+                    assert_eq!(*memory.0.lock().unwrap(), old)
+                }
+            };
+            assert_eq!(
+                host.place_with(MessageId(id), &Pick(&check), &restore)
+                    .await
+                    .unwrap(),
+                Placement::Recorded
+            );
+            let (_, request, reset) = replay(&key(), host.session.items().unwrap()).unwrap();
+            match id {
+                1 => assert_eq!(*memory.0.lock().unwrap(), ["0..5"]),
+                2 => {
+                    assert_eq!(*memory.0.lock().unwrap(), ["0..5", "6..9"]);
+                    for format in [Format::Messages, Format::Responses] {
+                        assert!(
+                            wire(&requests[0], format, "test")
+                                .unwrap()
+                                .is_continued_by(&wire(&request, format, "test").unwrap())
+                        );
+                    }
+                    host.shorten(Shortened {
+                        cut: host.session.items().unwrap().last().unwrap().seq,
+                        summary: "summary".into(),
+                        views: vec![],
+                        from: vec![],
+                        notes: vec![],
+                        anchors: Default::default(),
+                        reason: "limit".into(),
+                    })
+                    .await
+                    .unwrap();
+                }
+                3 => {
+                    assert_eq!(reset, Some(Reset::Shortened));
+                    assert_eq!(*memory.0.lock().unwrap(), ["0..5"]);
+                    host.session
+                        .record(Entry::Withdrawn {
+                            source: SourceRef {
+                                id: "line".into(),
+                                revision: 3,
+                            },
+                        })
+                        .await
+                        .unwrap();
+                }
+                _ => {
+                    assert_eq!(reset, Some(Reset::Withdrawn));
+                    assert!(memory.0.lock().unwrap().is_empty());
+                    assert!(
+                        !request
+                            .messages
+                            .iter()
+                            .flat_map(|m| &m.blocks)
+                            .any(|b| matches!(b, Block::Text(s) if s.contains("..")))
+                    );
+                }
+            }
+            requests.push(request);
+        }
+    }
+
+    #[tokio::test]
+    async fn cancellation_and_failed_append_leave_the_same_range_available_on_reopen() {
+        for stop in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("journal");
+            let moved = dir.path().join("moved");
+            let memory = Memory::default();
+            let dispatcher = Dispatcher::new(Plugs {
+                heard: vec![Box::new(memory.clone())],
+                ..Default::default()
+            })
+            .unwrap();
+            let restore = |key: &SessionKey, notes: &[(String, Note)]| memory.restore(key, notes);
+            let mut session = open(&path).await;
+            session.record(words(1)).await.unwrap();
+            let cancel = Cancel::default();
+            let interrupt = || {
+                if stop {
+                    cancel.cancel()
+                } else {
+                    std::fs::rename(&path, &moved).unwrap()
+                }
+            };
+            let result = SessionOutlets {
+                session: &mut session,
+                plugs: &dispatcher,
+                cancel: &cancel,
+            }
+            .place_with(MessageId(1), &Pick(&interrupt), &restore)
+            .await;
+            drop(session);
+            if stop {
+                assert_eq!(result, Err(Error::Cancelled));
+            } else {
+                assert!(matches!(result, Err(Error::Record(StoreError::Unsure(_)))));
+                std::fs::rename(&moved, &path).unwrap();
+            }
+            assert!(memory.0.lock().unwrap().is_empty());
+            let mut session = open(&path).await;
+            let outcome = SessionOutlets {
+                session: &mut session,
+                plugs: &dispatcher,
+                cancel: &Cancel::default(),
+            }
+            .place_with(MessageId(1), &Pick(&|| {}), &restore)
+            .await
+            .unwrap();
+            assert_eq!(outcome, Placement::Recorded);
+            assert_eq!(*memory.0.lock().unwrap(), ["0..5"]);
+        }
     }
 }

@@ -3,7 +3,9 @@
 
 use std::fmt;
 
+mod assembly;
 mod plugs;
+pub use assembly::{Assembler, Evidence, Priority};
 pub use plugs::{Behavior, Context};
 
 const SHARED: &str = include_str!("../shared.md");

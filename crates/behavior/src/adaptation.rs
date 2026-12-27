@@ -126,27 +126,31 @@ impl<'a> Core<'a> {
             return Evaluation::default();
         }
 
-        // Collapse revisions by identity before grouping by original case.
-        // This also makes the selected evidence independent of input order.
-        let mut sources = BTreeMap::new();
+        // A newer revision supersedes the old one even when it no longer
+        // supports this rule or is no longer visible to this audience.
+        let mut latest = BTreeMap::new();
         for record in self.corrections {
-            let source = &record.source;
-            if record.rule != rule || record.origin != Origin::Direct || source.id.trim().is_empty()
-            {
-                continue;
-            }
-            if let Some(id) = (self.original_case)(target, source)
-                && !id.trim().is_empty()
-            {
-                let entry = sources.entry(&source.id).or_insert((source, id));
-                if entry.0.revision < source.revision {
-                    *entry = (source, id);
-                }
+            if record.rule.scope.owner == rule.scope.owner {
+                let source = &record.source;
+                let revision = latest.entry(&source.id).or_insert(source.revision);
+                *revision = (*revision).max(source.revision);
             }
         }
+
         let mut cases = BTreeMap::new();
-        for (source, id) in sources.into_values() {
-            cases.entry(id).or_insert(source);
+        for record in self.corrections {
+            let source = &record.source;
+            if record.rule == rule
+                && record.origin == Origin::Direct
+                && !source.id.trim().is_empty()
+                && latest.get(&source.id) == Some(&source.revision)
+                && let Some(id) = (self.original_case)(target, source)
+                && !id.trim().is_empty()
+            {
+                latest.remove(&source.id);
+                let basis = cases.entry(id).or_insert(source);
+                *basis = (*basis).min(source);
+            }
         }
         let repeated = cases.len() >= self.repetitions.max(2);
         Evaluation {

@@ -351,3 +351,44 @@ fn only_a_method_can_reach_another_explicitly_approved_audience() {
         assert!(!denied.evaluate(case, original).apply);
     }
 }
+
+#[test]
+fn rejected_or_changed_latest_revision_never_falls_back_to_an_older_correction() {
+    let owner = owner();
+    let rule = rule(&owner);
+    let here = Case {
+        scope: rule.scope,
+        id: "first",
+    };
+    let later = Case {
+        id: "third",
+        ..here
+    };
+    let mut newest = direct(rule, "a");
+    newest.source.revision = 2;
+    for changed in [false, true] {
+        if changed {
+            newest.rule.change = "Group by amount";
+        }
+        let mut records = [direct(rule, "a"), newest.clone(), direct(rule, "b")];
+        for _ in 0..2 {
+            let pending = Core {
+                original_case: &|_, source| match (source.id.as_str(), source.revision) {
+                    ("a", 1) => Some("first"),
+                    ("b", 1) => Some("second"),
+                    _ => None,
+                },
+                ..snapshot(&records)
+            };
+            let result = pending.evaluate(here, rule);
+            assert_eq!(result.basis, [&source("b")]);
+            assert!(!result.apply && !result.propose);
+            let approved = Core {
+                decisions: &[(rule, Status::Approved)],
+                ..pending
+            };
+            assert!(!approved.evaluate(later, rule).apply);
+            records.reverse();
+        }
+    }
+}

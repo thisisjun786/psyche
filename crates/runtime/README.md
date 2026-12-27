@@ -15,6 +15,56 @@ to repeat the measurement. The test counts successful appends and compares
 them with physical lines. A logical loop write can require several appends.
 Authorization and launch receipts must reach disk before releasing a worker.
 
+## Performance and reliability gate
+
+Workspace tests run an offline loopback gateway with Python 3. A single
+file-backed session executes 104 tools and checks 208 requests, streamed
+previews, final answers and recovery from a torn write. On Linux, peak RSS
+above the fourth turn must stay within 32 MiB over the next 100 turns.
+This ceiling includes retained history for this workload. It is not a
+constant-space claim for arbitrary transcripts.
+
+Run the [paired gate](tests/gate/run.py) from the workspace root on Linux
+with a release build of the [legacy runtime](../../agent-runtime/README.md).
+The comparison is separate from CI so Rust tests need no legacy installation.
+
+```sh
+python3 crates/runtime/tests/gate/run.py --pi /path/to/psyche-agent-runtime
+```
+
+- Five pairs alternate run order. Both engines warm up on the same two
+  turns before repeating a tool turn and a masked text turn. Each Icarus
+  median must match or beat pi. One host times both line protocols, excluding
+  startup. Icarus runs its live session API and synchronizes its file journal.
+  The pi host handles the synthetic read and masks the split literal in memory.
+  The gateway verifies the conversation history on every request.
+- `turn_ns` covers submission through completion including both model requests.
+  `tool_ns` spans the gateway's terminal tool request event through receipt
+  of the resulting model request. `first_ns` measures submission to the
+  first nonempty safe text on the separate text turn. `delivery_ns` starts
+  at the gateway's first text delta and ends at that same visible text.
+- Stop timing ends when the stalled model stream drops. All nine samples
+  in the serial release gate must be at most 1 ms. Parallel workspace tests
+  apply the same limit to the median to tolerate scheduler preemption.
+  Any timer advance fails either run. A warmed plug must reuse its thread
+  for 128 sequential calls.
+- A cold reopen validates the journal. Repeated launch recovery checks
+  must parse only four new records after 32, 1,024 or 8,192 prior records.
+  The test invalidates the consumed prefix and checks against a fresh scan.
+- An extra execution, exposed value, recreated journal or leaked child
+  state fails the gate. Missing named checks and incomplete responses fail too.
+
+Add `--live` for twenty billable requests to Experiential using
+`deepseek-flash-latest` with high reasoning. Set `EXPERIENTIAL_API_KEY`
+or install PyYAML to read the provider from `~/.omp/agent/models.yml`.
+Only the local gateway calls the fixed HTTPS endpoint. Each pair uses
+the same synthetic prompt. Each engine must execute the model's single
+validated tool call and return its result before the gateway streams the
+continuation with a synthetic secret to mask. The gate checks the complete
+answer and compares `tool_ns` and `delivery_ns`. Live `first_ns` and `turn_ns`
+both cover the tool turn, including provider latency, and are reported
+separately. Warmup turns always use local responses.
+
 ## Session integration
 
 Build one `host::dispatch::Dispatcher` per assembly. Names are stable,

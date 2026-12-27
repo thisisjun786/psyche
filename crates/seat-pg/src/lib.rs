@@ -14,6 +14,8 @@ use tokio_postgres::{Client, Config, NoTls, Transaction};
 
 mod claim;
 mod finish;
+mod local;
+pub use local::local_config;
 mod read;
 mod sources;
 
@@ -25,13 +27,14 @@ pub struct PostgresSeat {
     config: Config,
     client: Mutex<Session>,
     id: i64,
+    journal: Option<Journal>,
     allows: Box<Policy>,
 }
 
 // Keep diagnostics useful without exposing configuration, keys or record bodies.
 fn db(error: tokio_postgres::Error) -> Unsure {
     let code = error.code().map_or("connection or protocol", |c| c.code());
-    Unsure(format!("PostgreSQL seat error ({code})"))
+    Unsure(format!("PostgreSQL engine storage unavailable ({code})"))
 }
 
 fn owner(who: &Owner) -> [&str; 3] {
@@ -95,7 +98,7 @@ async fn connect(config: &Config) -> Result<Session> {
         Ok(session)
     })
     .await
-    .map_err(|_| Unsure("PostgreSQL connection timed out".into()))?
+    .map_err(|_| Unsure("engine storage connection timed out".into()))?
 }
 
 async fn begin(client: &mut Client) -> Result<Transaction<'_>> {
@@ -115,6 +118,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/001.sql"),
     include_str!("../migrations/002.sql"),
     include_str!("../migrations/003.sql"),
+    include_str!("../migrations/004.sql"),
 ];
 
 async fn migrate(tx: &Transaction<'_>) -> Result<()> {
@@ -160,9 +164,49 @@ async fn migrate(tx: &Transaction<'_>) -> Result<()> {
     Ok(())
 }
 
+#[derive(Clone)]
+pub struct Journal {
+    pub id: String,
+    pub token: String,
+}
+
+impl Journal {
+    async fn lookup(&self, client: &Client) -> Result<i64> {
+        client
+            .query_opt(
+                "SELECT s.id FROM psyche_seat.seats s JOIN psyche_seat.journals j ON j.seat=s.id
+                 WHERE s.name=$1 AND j.token::text=$2",
+                &[&self.id, &self.token],
+            )
+            .await
+            .map_err(db)?
+            .map(|row| row.get(0))
+            .ok_or_else(|| Unsure("engine storage journal does not match this folder".into()))
+    }
+}
+
+enum Open<'a> {
+    Named(&'a str),
+    Create,
+    Resume(Journal),
+}
+
 impl PostgresSeat {
     /// Use a trusted local socket or a private transport. Credentials are never logged.
-    pub async fn open(mut config: Config, name: &str) -> Result<Self> {
+    pub async fn open(config: Config, name: &str) -> Result<Self> {
+        Self::bootstrap(config, Open::Named(name)).await
+    }
+
+    /// Create a new application journal, or require an exact existing binding.
+    pub async fn open_journal(config: Config, binding: Option<Journal>) -> Result<Self> {
+        Self::bootstrap(config, binding.map_or(Open::Create, Open::Resume)).await
+    }
+
+    pub fn journal(&self) -> Option<&Journal> {
+        self.journal.as_ref()
+    }
+
+    async fn bootstrap(mut config: Config, mode: Open<'_>) -> Result<Self> {
         // Detect a half-open TCP connection without limiting active SQL work.
         config
             .connect_timeout(WAIT)
@@ -174,23 +218,62 @@ impl PostgresSeat {
         let mut client = connect(&config).await?;
         let tx = begin(&mut client.client).await?;
         migrate(&tx).await?;
-        tx.execute(
-            "INSERT INTO psyche_seat.seats(name) SELECT $1::text
-             WHERE NOT EXISTS (SELECT FROM psyche_seat.seats WHERE name=$1)",
-            &[&name],
-        )
-        .await
-        .map_err(db)?;
-        let id = tx
-            .query_one("SELECT id FROM psyche_seat.seats WHERE name=$1", &[&name])
-            .await
-            .map_err(db)?
-            .get(0);
+        let (id, journal) = match mode {
+            Open::Named(name) => {
+                tx.execute(
+                    "INSERT INTO psyche_seat.seats(name) SELECT $1::text
+                     WHERE NOT EXISTS (SELECT FROM psyche_seat.seats WHERE name=$1)",
+                    &[&name],
+                )
+                .await
+                .map_err(db)?;
+                let row = tx
+                    .query_one(
+                        "SELECT id FROM psyche_seat.seats s WHERE name=$1
+                         AND NOT EXISTS (SELECT FROM psyche_seat.journals WHERE seat=s.id)",
+                        &[&name],
+                    )
+                    .await
+                    .map_err(db)?;
+                (row.get(0), None)
+            }
+            Open::Create => {
+                let row = tx
+                    .query_one(
+                        "WITH candidate AS (SELECT gen_random_uuid()::text AS name)
+                         INSERT INTO psyche_seat.seats(name)
+                         SELECT name FROM candidate c WHERE NOT EXISTS
+                         (SELECT FROM psyche_seat.seats WHERE name=c.name)
+                         RETURNING id,name",
+                        &[],
+                    )
+                    .await
+                    .map_err(db)?;
+                let id: i64 = row.get(0);
+                let token = tx
+                    .query_one(
+                        "INSERT INTO psyche_seat.journals(seat) VALUES($1) RETURNING token::text",
+                        &[&id],
+                    )
+                    .await
+                    .map_err(db)?
+                    .get(0);
+                (
+                    id,
+                    Some(Journal {
+                        id: row.get(1),
+                        token,
+                    }),
+                )
+            }
+            Open::Resume(binding) => (binding.lookup(tx.client()).await?, Some(binding)),
+        };
         tx.commit().await.map_err(db)?;
         Ok(Self {
             config,
             client: Mutex::new(client),
             id,
+            journal,
             allows: Box::new(|_, _, _| true),
         })
     }
@@ -207,9 +290,15 @@ impl PostgresSeat {
     async fn connection(&self) -> Result<tokio::sync::MutexGuard<'_, Session>> {
         let mut client = timeout(WAIT, self.client.lock())
             .await
-            .map_err(|_| Unsure("PostgreSQL handle busy".into()))?;
+            .map_err(|_| Unsure("engine storage busy".into()))?;
         if client.discard || client.is_closed() {
-            *client = connect(&self.config).await?;
+            let replacement = connect(&self.config).await?;
+            if let Some(binding) = &self.journal
+                && binding.lookup(&replacement).await? != self.id
+            {
+                return Err(Unsure("engine storage journal changed".into()));
+            }
+            *client = replacement;
         }
         Ok(client)
     }
@@ -230,7 +319,7 @@ impl PostgresSeat {
             Ok(tx)
         })
         .await
-        .unwrap_or_else(|_| Err(Unsure("PostgreSQL seat lock timed out".into())));
+        .unwrap_or_else(|_| Err(Unsure("engine storage lock timed out".into())));
         if result.is_err() {
             session.driver.abort();
         } else {

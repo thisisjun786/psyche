@@ -13,6 +13,23 @@ fn unsure(error: impl std::fmt::Display) -> Unsure {
 }
 
 impl Snapshot {
+    pub(super) fn has_state(path: &Path) -> Result<bool, Unsure> {
+        let file = Self(std::path::absolute(path).map_err(unsure)?);
+        if let Some(parent) = file.0.parent()
+            && !parent.try_exists().map_err(unsure)?
+        {
+            return Ok(false);
+        }
+        let _lock = file.lock()?;
+        match fs::read(&file.0) {
+            Ok(bytes) => Ok(serde_json::from_slice::<State>(&bytes)
+                .map_err(unsure)?
+                .has_state()),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(e) => Err(unsure(e)),
+        }
+    }
+
     pub(super) fn open(path: &Path) -> Result<Self, Unsure> {
         let file = Self(std::path::absolute(path).map_err(unsure)?);
         let _lock = file.lock()?;

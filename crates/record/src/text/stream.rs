@@ -7,6 +7,7 @@ pub struct StreamingMasker {
     hidden: Vec<String>,
     raw: String,
     sent: String,
+    long_field: bool,
 }
 
 impl StreamingMasker {
@@ -23,6 +24,7 @@ impl StreamingMasker {
             hidden,
             raw: String::new(),
             sent: String::new(),
+            long_field: false,
         }
     }
 
@@ -32,9 +34,9 @@ impl StreamingMasker {
         let mut out = String::new();
         for part in piece.split_inclusive('\n') {
             self.raw.push_str(part);
-            // An unusually long open field can still change as a unit.
-            // Wait for its line ending instead of repeatedly scanning it.
-            if self.raw.len() <= 512 || part.ends_with('\n') || part.len() > 512 {
+            // Skip only plain continuations of a long open field. A quote,
+            // space or other delimiter may release the next words immediately.
+            if !self.long_field || !part.bytes().all(|b| b.is_ascii_alphanumeric()) {
                 self.emit(&mut out);
             }
         }
@@ -45,6 +47,11 @@ impl StreamingMasker {
         let cut = escapes::pending(&self.raw, &self.hidden, 8);
         let configured = configured(&self.raw[..cut], &self.hidden, None);
         let ready = psyche_masking::undecided_start(&configured);
+        // Measure only the undecided field. A pending configured literal
+        // or escape can be decided even by a single letter.
+        self.long_field = cut == self.raw.len()
+            && configured.len() - ready > 512
+            && configured.ends_with(char::is_alphanumeric);
         let mut safe = stored(&configured[..ready], &self.hidden, None);
         // An undecided match may overlap a completed one. Emit only bytes
         // that both interpretations already share.
@@ -83,11 +90,14 @@ impl StreamingMasker {
             && self.sent == configured
             && ready == cut
             && configured == self.raw[..cut]
-            && !configured.contains(['"', '\'', '\\', ':', '=', '&', '：', '«', '['])
+            && !configured.contains(['"', '\'', '\\', '=', '&', '«', '['])
             && let Some(word) = configured.split_whitespace().rev().nth(4)
         {
             let keep = word.as_ptr() as usize - configured.as_ptr() as usize;
-            if keep > 0 && self.raw[..keep].ends_with(char::is_whitespace) {
+            if keep > 0
+                && self.raw[..keep].ends_with(char::is_whitespace)
+                && !configured[keep..].contains([':', '：'])
+            {
                 self.raw.drain(..keep);
                 self.sent.drain(..keep);
             }

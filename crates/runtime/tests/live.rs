@@ -452,14 +452,17 @@ async fn live_masking_releases_decided_text_before_end_and_flushes_once() {
         let model = Arc::new(Script {
             wait_for_end: true,
             responses: Some(|_| {
-                vec![
+                let mut pieces = vec![Ok(Piece::Text("Summary: ".into()))];
+                pieces.extend((0..64).map(|_| Ok(Piece::Text("ordinary prose ".into()))));
+                pieces.extend([
                     Ok(Piece::Text("safe vio".into())),
                     Ok(Piece::Text("let \t me".into())),
                     Ok(Piece::Text("adow and gh".into())),
                     Ok(Piece::Text("p_1234".into())),
                     Ok(Piece::Text("5678901234 next! gh".into())),
                     Ok(Piece::End(Stop::Done)),
-                ]
+                ]);
+                pieces
             }),
             ..Script::default()
         });
@@ -470,7 +473,8 @@ async fn live_masking_releases_decided_text_before_end_and_flushes_once() {
         } else {
             "violet \t meadow"
         };
-        let before_end = format!("safe {literal} and «redacted:ghp_…» next! ");
+        let prose = "ordinary prose ".repeat(64);
+        let before_end = format!("Summary: {prose}safe {literal} and «redacted:ghp_…» next! ");
         let expected = format!("{before_end}gh");
         let live = Icarus::new(parts)
             .open(key(), opening(), How::Create, None)

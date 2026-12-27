@@ -152,6 +152,41 @@ fn gated_reader_gets_each_decided_delta() {
 }
 
 #[test]
+fn long_decided_lines_keep_streaming_across_short_deltas() {
+    for hidden in [vec![], vec!["violet meadow".into()]] {
+        let mut stream = StreamingMasker::new(hidden);
+        assert_eq!(stream.push("Summary: "), "Summary: ");
+        for _ in 0..100 {
+            assert_eq!(stream.push("ordinary prose "), "ordinary prose ");
+        }
+        assert_eq!(stream.push("gh"), "");
+        assert_eq!(
+            stream.push("p_12345678901234 done!"),
+            "«redacted:ghp_…» done!"
+        );
+        assert_eq!(stream.finish(), "");
+    }
+}
+
+#[test]
+fn a_long_masked_value_does_not_delay_decided_text_after_it() {
+    let secret = format!("start{}", "violet".repeat(128));
+    let mut stream = StreamingMasker::new(vec![secret.clone()]);
+    assert_eq!(stream.push(&secret[..600]), "");
+    assert_eq!(stream.push(&secret[600..]), "«redacted-secret»");
+    assert_eq!(stream.push(" more words "), " more words ");
+    assert_eq!(stream.finish(), "");
+
+    let mut stream = StreamingMasker::new(vec![]);
+    assert_eq!(stream.push("password=\""), "password=\"");
+    for _ in 0..100 {
+        assert_eq!(stream.push("sample"), "");
+    }
+    assert_eq!(stream.push("\" done!"), "«redacted-secret»\" done!");
+    assert_eq!(stream.finish(), "");
+}
+
+#[test]
 fn decided_text_is_visible_before_finish() {
     let mut stream = StreamingMasker::new(vec!["violet meadow".into()]);
     assert_eq!(stream.push("Hello, world! vio"), "Hello, world! ");

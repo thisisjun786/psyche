@@ -29,16 +29,28 @@ pub fn classify(name: &str) -> Kind {
     }
 }
 
-/// Whether an inverse `edit` can restore what this call replaces. Any other
-/// tool counts as irreversible, and so does a retry that may have already run.
+/// Whether swapping each pair of this `edit` gives an inverse the worker could
+/// accept, judged without reading the file. Any other tool counts as
+/// irreversible, and so does a retry that may have already run.
 #[must_use]
 pub(crate) fn reversible(call: &Call, reason: Reason) -> bool {
     if reason != Reason::Permission || call.tool != "edit" {
         return false;
     }
-    // A deletion leaves no text for the inverse edit to match.
-    matches!(catalog::parse(&call.tool, &call.args),
-        Ok(catalog::Action::Edit { edits, .. }) if edits.iter().all(|e| !e.new_text.is_empty()))
+    let Ok(catalog::Action::Edit { edits, .. }) = catalog::parse(&call.tool, &call.args) else {
+        return false;
+    };
+    // The inverse must match each new text exactly once. A deletion leaves
+    // nothing to match, and a text found in another one matches twice.
+    // Bound the pairwise search because the model chooses the number of edits.
+    edits.len() <= 100
+        && edits.iter().enumerate().all(|(i, edit)| {
+            !edit.new_text.is_empty()
+                && edits
+                    .iter()
+                    .enumerate()
+                    .all(|(j, other)| i == j || !other.new_text.contains(&edit.new_text))
+        })
 }
 
 struct Policy {
@@ -184,6 +196,9 @@ mod tests {
         };
         let edit = r#"{"path":"f","edits":[{"oldText":"a","newText":"b"}]}"#;
         assert!(judge("edit", edit, Reason::Permission));
+        let two =
+            r#"{"path":"f","edits":[{"oldText":"a","newText":"b"},{"oldText":"c","newText":"d"}]}"#;
+        assert!(judge("edit", two, Reason::Permission));
         for reason in [Reason::Unknown, Reason::RetryPermission] {
             assert!(!judge("edit", edit, reason));
         }
@@ -195,6 +210,14 @@ mod tests {
             (
                 "edit",
                 r#"{"path":"f","edits":[{"oldText":"a","newText":"b"}],"reversible":true}"#,
+            ),
+            (
+                "edit",
+                r#"{"path":"f","edits":[{"oldText":"a","newText":"new"},{"oldText":"c","newText":"new"}]}"#,
+            ),
+            (
+                "edit",
+                r#"{"path":"f","edits":[{"oldText":"a","newText":"new"},{"oldText":"c","newText":"newer"}]}"#,
             ),
             ("edit", "not json"),
             ("write", r#"{"path":"f","content":"b"}"#),

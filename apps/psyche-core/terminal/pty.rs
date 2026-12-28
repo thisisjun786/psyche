@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
-//! Exercise the installed binary layout over a PTY using a local scripted gateway.
+//! Exercise the installed binary layout over a PTY using a scripted gateway or core.
 #![cfg(any(target_os = "linux", target_os = "macos"))]
 
 #[path = "../tests/support/mod.rs"]
@@ -217,7 +217,7 @@ fn only_a_deliberate_choice_reaches_the_real_core_and_the_terminal_is_restored()
     until("terminal-test");
     master.write_all(b"First\r\t\r").unwrap();
     until("Permission for one irreversible action");
-    until("Irreversible: Core knows no way to undo this.");
+    until("Irreversible. Core knows no undo.");
     until("first.txt");
     until("Waiting for keys to be released");
     master.write_all(b"\t\r").unwrap();
@@ -291,7 +291,7 @@ fn undo_by_exact_edit_preserves_surrounding_text_and_requires_approval() {
         fs::write(&path, edited).unwrap();
         write!(master, "{prompt}\r").unwrap();
         until("Permission for one reversible action");
-        until("Reversible: an inverse edit can restore the old text.");
+        until("Reversible. An inverse edit may work.");
         until(r#"File: "notes.txt""#);
         until(r#"Lose: "draft""#);
         until(r#"Replace with: "original""#);

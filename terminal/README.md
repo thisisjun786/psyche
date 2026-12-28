@@ -35,8 +35,9 @@ The [app](../apps/psyche-core/terminal/) uses the public
 [JSONL protocol](../apps/psyche-core/PROTOCOL.md) and `psyche sessions`.
 Core v1 supplies tool outcomes, exact arguments and whether an action is
 reversible. The question shows that status above the proposal. Only an exact
-edit that an inverse edit could restore counts as reversible. Anything else,
-or a missing status, is irreversible. Both kinds start on **Refuse**.
+edit that an inverse edit may undo counts as reversible. That is no guarantee,
+since the file may hold the same text elsewhere. Anything else, or a missing
+status, is irreversible. Both kinds start on **Refuse**.
 Core returns an accepted refusal reason in its receipt. It stays out of the
 journal, history and model input.
 The file panel reads local Git status and previews regular UTF-8 files up to

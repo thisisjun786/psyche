@@ -512,18 +512,18 @@ mod tests {
             (
                 Some(true),
                 "Permission for one reversible action",
-                "Reversible: ",
+                "Reversible. ",
             ),
             (
                 Some(false),
                 "Permission for one irreversible action",
-                "Irreversible: ",
+                "Irreversible. ",
             ),
             // An older core says nothing. The tool name must not fill the gap.
             (
                 None,
                 "Permission for one irreversible action",
-                "Irreversible: ",
+                "Irreversible. ",
             ),
         ] {
             let mut s = started();

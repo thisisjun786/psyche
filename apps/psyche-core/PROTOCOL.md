@@ -155,12 +155,13 @@ act's first proposal and stays the same across revisions and questions.
 
 Core sets `reversible` from the proposed tool and arguments. The model has no
 say in it. It is `true` only for a first attempt at an exact `edit` whose
-every `newText` is nonempty, because swapping each pair gives the inverse
-edit. Deletions, other tools and every retry after an unknown outcome are
-`false`. Treat a missing field as `false`. `true` grants nothing and does not
-promise that an undo will succeed. The inverse edit needs its own permission
-and fails if the file changed or a match is no longer unique. Start every
-question on Refuse, whatever the value.
+every `newText` is nonempty and absent from the others, because swapping each
+pair then gives an inverse edit. Deletions, more than 100 changes, other tools
+and every retry after an unknown outcome are `false`. Treat a missing field as
+`false`. `true` grants nothing and does not promise that an undo will succeed.
+Core does not read the file to decide. The inverse edit needs its own permission
+and fails if the file changed or a match is not unique. Start every question
+on Refuse, whatever the value.
 
 - `reason: "permission"` asks whether the tool may perform the action.
 - `reason: "unknown"` means the earlier attempt may already have succeeded.

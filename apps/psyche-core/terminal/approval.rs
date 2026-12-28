@@ -73,9 +73,9 @@ impl Question {
         // Invisible joiners and unusual spaces can distinguish two file names.
         let mut text = String::new();
         let undo = if reversible {
-            "Reversible: an inverse edit can restore the old text."
+            "Reversible. An inverse edit may work."
         } else {
-            "Irreversible: Core knows no way to undo this."
+            "Irreversible. Core knows no undo."
         };
         let mut action = format!("{undo}\n{tool}\n");
         if let Some(preview) = file_edit_preview(tool, arguments) {

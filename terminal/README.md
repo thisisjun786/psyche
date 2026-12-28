@@ -22,7 +22,8 @@ core to confirm a stop before starting again.
 A permission question takes over the screen. Let go of the keys, then read
 the entire proposal with Page Down or Down. Enter refuses by default.
 Only after the last page can Tab select **Allow once** and Enter confirm it.
-Esc refuses. A revised proposal starts over. An unknown outcome means the
+Esc refuses. Press `r` to add an optional refusal reason, then Enter to
+refuse with it. A revised proposal starts over. An unknown outcome means the
 action may already have happened. Allowing it could repeat the effect.
 
 The screen uses the terminal's colors. Set `NO_COLOR` to disable the input
@@ -32,8 +33,12 @@ two cells wide. The terminal's input method owns unfinished composition.
 
 The [app](../apps/psyche-core/terminal/) uses the public
 [JSONL protocol](../apps/psyche-core/PROTOCOL.md) and `psyche sessions`.
-Core v1 supplies tool outcomes and exact arguments. It has no reversibility
-flag or field for refusal notes. Every action uses the same cautious default.
+Core v1 supplies tool outcomes, exact arguments and whether an action is
+reversible. The question shows that status above the proposal. Only an exact
+edit that an inverse edit could restore counts as reversible. Anything else,
+or a missing status, is irreversible. Both kinds start on **Refuse**.
+Core returns an accepted refusal reason in its receipt. It stays out of the
+journal, history and model input.
 The file panel reads local Git status and previews regular UTF-8 files up to
 64 KiB. Repositories with external clean filters have no preview.
 

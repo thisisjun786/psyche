@@ -14,9 +14,14 @@ use rustix::{
 use serde_json::json;
 use std::{
     fs::{self, File},
-    io::{ErrorKind, Read, Write},
-    path::Path,
+    io::{BufRead, BufReader, ErrorKind, Read, Write},
+    os::unix::fs::PermissionsExt,
+    path::{Path, PathBuf},
     process::{Child, Command},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -31,8 +36,76 @@ fn answer(text: &str) -> String {
         "content":[{"type":"output_text","text":text}]}))
 }
 
+/// Install the terminal beside a core that streams without pause until `typed`
+/// is set, so the pipe stays full. Psyche Core holds text back until the answer
+/// is recorded and cannot supply this load. Returns the queued follow-up.
+fn flooding_core(
+    root: &Path,
+    typed: Arc<AtomicBool>,
+) -> (PathBuf, thread::JoinHandle<serde_json::Value>) {
+    let program = root.join("psyche-terminal");
+    fs::copy(env!("CARGO_BIN_EXE_psyche-terminal"), &program).unwrap();
+    let core = root.join("psyche");
+    fs::write(
+        &core,
+        "#!/bin/sh\n[ \"$1\" = rpc ] || exit 1\nexec 3<&0\n\
+         /bin/cat <&3 >\"$0.in\" &\nexec /bin/cat \"$0.out\" 3<&-\n",
+    )
+    .unwrap();
+    fs::set_permissions(&core, fs::Permissions::from_mode(0o755)).unwrap();
+    let pipes = [root.join("psyche.in"), root.join("psyche.out")];
+    assert!(
+        Command::new("mkfifo")
+            .args(&pipes)
+            .status()
+            .unwrap()
+            .success()
+    );
+
+    let script = thread::spawn(move || {
+        let mut requests = BufReader::new(File::open(&pipes[0]).unwrap()).lines();
+        let mut next = |kind: &str| {
+            let request: serde_json::Value =
+                serde_json::from_str(&requests.next().unwrap().unwrap()).unwrap();
+            assert_eq!(request["type"], kind, "{request}");
+            request
+        };
+        let mut events = File::options().write(true).open(&pipes[1]).unwrap();
+        let mut send =
+            |event: serde_json::Value| events.write_all(format!("{event}\n").as_bytes()).unwrap();
+        send(json!({"type":"ready","version":1,"session":"flood-test","resumed":false}));
+        let id = &next("prompt")["id"];
+        send(json!({"type":"accepted","id":id,"run":"r","message":"m1"}));
+        // Number the lines because the screen redraws only rows that change.
+        // Open with a book-length answer so any work per frame that grows
+        // with the whole text shows up as slow typing.
+        let mut say = |text: String| send(json!({"type":"text","run":"r","text":text}));
+        for n in 0..200 {
+            say(format!("book {n} Three jars of plums remain.\n").repeat(200));
+        }
+        for n in 0.. {
+            if typed.load(Ordering::Relaxed) {
+                break;
+            }
+            say(format!("flood {n}\n").repeat(100));
+        }
+        let words = next("words");
+        send(json!({"type":"accepted","id":words["id"],"run":"r","message":"m2"}));
+        send(json!({"type":"done","seq":9,"run":"r","answer":"Stream over"}));
+        let id = &next("close")["id"];
+        send(json!({"type":"closed","id":id}));
+        words
+    });
+    (program, script)
+}
+
 fn launch(root: &Path, gateway: &support::Gateway) -> (File, File, LocalModes, Child) {
     let _core = support::binary(); // Install the worker alongside both programs.
+    let program = Path::new(env!("CARGO_BIN_EXE_psyche-terminal"));
+    open_terminal(program, root, &gateway.base_url())
+}
+
+fn open_terminal(program: &Path, root: &Path, gateway: &str) -> (File, File, LocalModes, Child) {
     fs::create_dir(root.join("work")).unwrap();
     let master = File::from(openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).unwrap());
     fcntl_setfd(&master, FdFlags::CLOEXEC).unwrap();
@@ -58,7 +131,7 @@ fn launch(root: &Path, gateway: &support::Gateway) -> (File, File, LocalModes, C
     )
     .unwrap();
     let before = tcgetattr(&slave).unwrap().local_modes;
-    let child = Command::new(env!("CARGO_BIN_EXE_psyche-terminal"))
+    let child = Command::new(program)
         .env_clear()
         .current_dir(root.join("work"))
         .env("PSYCHE_HOME", root)
@@ -66,7 +139,7 @@ fn launch(root: &Path, gateway: &support::Gateway) -> (File, File, LocalModes, C
         .env("PSYCHE_MODEL", "fixture")
         .env("PSYCHE_ENGINES", "none")
         .env("ICARUS_API_KEY", "fixture-only")
-        .env("ICARUS_BASE_URL", gateway.base_url())
+        .env("ICARUS_BASE_URL", gateway)
         .args(["--session", "terminal-test"])
         .stdin(slave.try_clone().unwrap())
         .stdout(slave.try_clone().unwrap())
@@ -143,6 +216,8 @@ fn only_a_deliberate_choice_reaches_the_real_core_and_the_terminal_is_restored()
     let mut until = reader(master.try_clone().unwrap());
     until("terminal-test");
     master.write_all(b"First\r\t\r").unwrap();
+    until("Permission for one irreversible action");
+    until("Irreversible: Core knows no way to undo this.");
     until("first.txt");
     until("Waiting for keys to be released");
     master.write_all(b"\t\r").unwrap();
@@ -215,6 +290,8 @@ fn undo_by_exact_edit_preserves_surrounding_text_and_requires_approval() {
     ] {
         fs::write(&path, edited).unwrap();
         write!(master, "{prompt}\r").unwrap();
+        until("Permission for one reversible action");
+        until("Reversible: an inverse edit can restore the old text.");
         until(r#"File: "notes.txt""#);
         until(r#"Lose: "draft""#);
         until(r#"Replace with: "original""#);
@@ -239,4 +316,47 @@ fn undo_by_exact_edit_preserves_surrounding_text_and_requires_approval() {
     until("\x1b[?1049l");
     assert!(child.wait().unwrap().success());
     assert_eq!(tcgetattr(&slave).unwrap().local_modes, before);
+}
+
+#[test]
+fn typing_stays_quick_and_loses_nothing_while_a_long_answer_streams() {
+    let root = tempfile::tempdir().unwrap();
+    let typed = Arc::new(AtomicBool::new(false));
+    let (program, core) = flooding_core(root.path(), typed.clone());
+    let (mut master, _slave, _, mut child) = open_terminal(&program, root.path(), "");
+    let mut until = reader(master.try_clone().unwrap());
+    until("flood-test");
+    master.write_all(b"Start\r").unwrap();
+    until("flood ");
+
+    let words = "keep-the-build-steps-short"; // A trailing space would not redraw.
+    let mut delays = Vec::new();
+    for end in 1..=words.len() {
+        let start = Instant::now();
+        master.write_all(&words.as_bytes()[end - 1..end]).unwrap();
+        until(&format!("[ {}", &words[..end]));
+        delays.push(start.elapsed());
+        until("flood "); // The answer must keep moving between keystrokes too.
+    }
+    delays.sort();
+    let (median, worst) = (delays[delays.len() / 2], delays[delays.len() - 1]);
+    eprintln!("Echo while streaming: median {median:?}, worst {worst:?}");
+    assert!(median < Duration::from_millis(200), "median {median:?}");
+    assert!(worst < Duration::from_secs(2), "worst {worst:?}");
+
+    // A burst longer than the keyboard queue arrives whole and in order.
+    let burst: String = (0..100).map(|n| format!(" {n}")).collect();
+    master.write_all(burst.as_bytes()).unwrap();
+    until(" 99 ");
+    master.write_all(b"\r").unwrap();
+    until("Waiting..."); // Enter also went through before the stream ended.
+    typed.store(true, Ordering::Relaxed);
+    until("Stream over");
+    until("flood-test");
+    master.write_all(b"\x04").unwrap();
+    until("\x1b[?1049l");
+    assert!(child.wait().unwrap().success());
+    let sent = core.join().unwrap();
+    assert_eq!(sent["text"], format!("{words}{burst}"));
+    assert_eq!(sent["when"], "follow");
 }

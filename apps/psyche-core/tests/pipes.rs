@@ -147,6 +147,7 @@ fn question() -> Event {
         call: "c2".into(),
         tool: "write".into(),
         arguments: r#"{"file":"notes.txt"}"#.into(),
+        reversible: false,
     }
 }
 

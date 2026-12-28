@@ -58,6 +58,7 @@ enum Choice {
 pub struct Question {
     text: String,
     reason: QuestionReason,
+    reversible: bool,
     size: (usize, usize),
     lines: Vec<String>,
     offset: usize,
@@ -68,10 +69,15 @@ pub struct Question {
 }
 
 impl Question {
-    pub fn new(tool: &str, arguments: &str, reason: QuestionReason) -> Self {
+    pub fn new(tool: &str, arguments: &str, reason: QuestionReason, reversible: bool) -> Self {
         // Invisible joiners and unusual spaces can distinguish two file names.
         let mut text = String::new();
-        let mut action = format!("{tool}\n");
+        let undo = if reversible {
+            "Reversible: an inverse edit can restore the old text."
+        } else {
+            "Irreversible: Core knows no way to undo this."
+        };
+        let mut action = format!("{undo}\n{tool}\n");
         if let Some(preview) = file_edit_preview(tool, arguments) {
             action.push_str(&preview);
             action.push('\n');
@@ -90,6 +96,7 @@ impl Question {
         Self {
             text,
             reason,
+            reversible,
             size: (0, 0),
             lines: Vec::new(),
             offset: 0,
@@ -156,7 +163,10 @@ impl Question {
             return rows;
         }
         let (heading, choice) = match self.reason {
-            QuestionReason::Permission => ("Permission for one action", "Allow once"),
+            QuestionReason::Permission if self.reversible => {
+                ("Permission for one reversible action", "Allow once")
+            }
+            QuestionReason::Permission => ("Permission for one irreversible action", "Allow once"),
             QuestionReason::Unknown => ("Unknown outcome! Retry may repeat it.", "Review retry"),
             QuestionReason::RetryPermission => {
                 ("Unknown outcome! Allow may repeat it.", "Allow once")
@@ -273,7 +283,7 @@ mod tests {
 
     #[test]
     fn a_question_must_be_painted_before_any_key_can_answer_it() {
-        let mut q = Question::new("shell", "echo hello", QuestionReason::Permission);
+        let mut q = Question::new("shell", "echo hello", QuestionReason::Permission, false);
         assert_eq!(q.key(Tab), None);
         assert_eq!(q.key(Enter), None);
         q.rows(60, 8);
@@ -283,7 +293,7 @@ mod tests {
     #[test]
     fn wide_terminal_defaults_cannot_hide_the_end_of_an_action() {
         let text = format!("{}tail", "\u{2502}".repeat(44));
-        let mut q = Question::new("send", &text, QuestionReason::Permission);
+        let mut q = Question::new("send", &text, QuestionReason::Permission, false);
         let first = q.rows(50, 5);
         assert!(first.last().unwrap().contains("locked"));
         assert!(!q.fresh(50, 5));
@@ -297,7 +307,7 @@ mod tests {
     fn ambiguous_letters_can_take_two_cells_even_with_a_narrow_width_table() {
         for symbol in ["\u{03b1}", "\u{e9}"] {
             let text = format!("{}; echo TAIL", symbol.repeat(20));
-            let mut q = Question::new("shell", &text, QuestionReason::Permission);
+            let mut q = Question::new("shell", &text, QuestionReason::Permission, false);
             assert!(q.rows(50, 5).last().unwrap().contains("locked"));
             q.key(PageDown);
             let rows = q.rows(50, 5);
@@ -307,7 +317,7 @@ mod tests {
 
     #[test]
     fn every_page_must_be_visible_and_approval_is_never_automatic() {
-        let mut q = Question::new("write", &"a".repeat(420), QuestionReason::Unknown);
+        let mut q = Question::new("write", &"a".repeat(420), QuestionReason::Unknown, false);
         let rows = q.rows(50, 6);
         assert!(rows.join(" ").contains("repeat"));
         q.key(Tab);
@@ -329,7 +339,12 @@ mod tests {
 
     #[test]
     fn invisible_characters_in_paths_are_visible_before_approval() {
-        let mut question = Question::new("write", "no\u{3164}te.txt", QuestionReason::Permission);
+        let mut question = Question::new(
+            "write",
+            "no\u{3164}te.txt",
+            QuestionReason::Permission,
+            false,
+        );
         let text = question.rows(60, 8).join("");
         assert!(text.contains(r"no\u{3164}te.txt"));
     }

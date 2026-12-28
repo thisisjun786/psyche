@@ -3,6 +3,7 @@
 use crate::{cli::Exit, program::Failure};
 use psyche_permission::{Gate, Rules};
 use psyche_record::tools::Tools;
+use psyche_runtime::Reason;
 use psyche_tools::{Hands, catalog};
 use psyche_types::{Call, Kind, SessionKey};
 use std::collections::BTreeSet;
@@ -26,6 +27,18 @@ pub fn classify(name: &str) -> Kind {
     } else {
         Kind::Outward
     }
+}
+
+/// Whether an inverse `edit` can restore what this call replaces. Any other
+/// tool counts as irreversible, and so does a retry that may have already run.
+#[must_use]
+pub(crate) fn reversible(call: &Call, reason: Reason) -> bool {
+    if reason != Reason::Permission || call.tool != "edit" {
+        return false;
+    }
+    // A deletion leaves no text for the inverse edit to match.
+    matches!(catalog::parse(&call.tool, &call.args),
+        Ok(catalog::Action::Edit { edits, .. }) if edits.iter().all(|e| !e.new_text.is_empty()))
 }
 
 struct Policy {
@@ -147,4 +160,50 @@ pub(crate) fn checked_worker(root: &Path, dir: &Path) -> Result<std::path::PathB
         ));
     }
     Ok(worker)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use psyche_types::Act;
+
+    #[test]
+    fn only_a_first_exact_edit_that_leaves_an_anchor_is_reversible() {
+        let judge = |tool: &str, args: &str, reason| {
+            let act = Act {
+                id: 1,
+                rev: 1,
+                kind: Kind::Outward,
+            };
+            let call = Call {
+                act,
+                tool: tool.into(),
+                args: args.into(),
+            };
+            reversible(&call, reason)
+        };
+        let edit = r#"{"path":"f","edits":[{"oldText":"a","newText":"b"}]}"#;
+        assert!(judge("edit", edit, Reason::Permission));
+        for reason in [Reason::Unknown, Reason::RetryPermission] {
+            assert!(!judge("edit", edit, reason));
+        }
+        for (tool, args) in [
+            (
+                "edit",
+                r#"{"path":"f","edits":[{"oldText":"a","newText":"b"},{"oldText":"c","newText":""}]}"#,
+            ),
+            (
+                "edit",
+                r#"{"path":"f","edits":[{"oldText":"a","newText":"b"}],"reversible":true}"#,
+            ),
+            ("edit", "not json"),
+            ("write", r#"{"path":"f","content":"b"}"#),
+            ("shell", r#"{"command":"true"}"#),
+            ("read", r#"{"path":"f"}"#),
+            ("delegate", r#"{"name":"n","task":"t"}"#),
+            ("future_tool", edit),
+        ] {
+            assert!(!judge(tool, args, Reason::Permission), "{tool} {args}");
+        }
+    }
 }

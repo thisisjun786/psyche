@@ -2900,7 +2900,7 @@
       "adrs": [
         "0034"
       ],
-      "status": "in_progress",
+      "status": "verified",
       "dialogue": "aligned",
       "scene": "본 대화는 깊게 생각하는 모델을 쓰고, 기억 추출은 다른 공급자의 빠른 모델로 생각 없이 돌린다. 설정이 맞지 않으면 시작할 때 알려 준다.",
       "must_keep": [
@@ -2916,7 +2916,7 @@
         "모델 이름만 바꾸고 주소·형식·인증은 본 대화와 공유해 공급자를 섞지 못하는 구현",
         "작업별 경로가 실패하면 몰래 대화 모델이나 다른 공급자로 넘어가는 구현"
       ],
-      "current_gap": "Background kinds share one model and the chat endpoint. Effort is hardcoded per call site, output caps per runner, and no per-kind thinking budget exists.",
+      "current_gap": "None. Each kind keeps its own model, endpoint, thinking and output limit.",
       "evidence": [
         "per-task-model-honcho",
         "per-task-model-baseline",
@@ -2949,7 +2949,10 @@
         "crates/cognition/src/mind/",
         "crates/cognition/src/moirai/",
         "crates/world/src/life/",
-        "crates/world/src/draw/"
+        "crates/world/src/draw/",
+        "crates/outlets/",
+        "crates/tools/",
+        "crates/mind-cli/"
       ],
       "ignore_paths": [],
       "done_when": [
@@ -2963,7 +2966,12 @@
       ],
       "issues": [
         382
-      ]
+      ],
+      "proof": {
+        "commit": "908d8e1ea3ce7f3ab579dbe3392a82753935c6b3",
+        "checked_at": "2026-12-28",
+        "evidence": "Offline workspace, doctests and five kits passed. call_kinds, calls, selective and private tests cover routing, inheritance, refusal, reply matching, output limits and receipts."
+      }
     },
     {
       "id": "pillar/licence-boundary",

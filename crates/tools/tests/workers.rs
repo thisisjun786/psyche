@@ -453,7 +453,9 @@ fn explicit_confinement_restricts_writes_or_refuses_to_launch() {
 #[test]
 fn confined_shell_and_children_stay_in_the_session() {
     let session = Session::new();
-    let root = session.0.join("a session with \"quotes\" (and parentheses)");
+    let root = session
+        .0
+        .join("a session with \"quotes\" (and parentheses)");
     fs::create_dir(&root).unwrap();
     fs::write(session.0.join("outside"), "private").unwrap();
     std::os::unix::fs::symlink("../outside", root.join("link")).unwrap();

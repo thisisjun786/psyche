@@ -2336,7 +2336,7 @@
       "adrs": [
         "0034"
       ],
-      "status": "planned",
+      "status": "in_progress",
       "dialogue": "aligned",
       "scene": "0.0.1부터 Claude·ChatGPT·Grok 공식 구독을 비위장 Rust 경로로 붙이고 Google은 API로 유지하며, 한 컴퓨터 현지 인증과 LINA 원격 위임을 분리한다.",
       "must_keep": [
@@ -2349,7 +2349,7 @@
         "claude-cli 헤더·시스템 문구를 위장해 소비자 OAuth 토큰으로 직접 HTTP API를 호출하거나 TUI 가상 터미널 흉내를 내는 구현",
         "매 턴 새 프로세스로 전체 대화를 재전송하거나 타 기기 OAuth 토큰을 복제·풀링하고, extra usage 과금을 허용하거나 한도 팝업을 띄우는 구현"
       ],
-      "current_gap": "현재 RIYA는 공식 API 키 경로만 구현돼 있다. 대담 합의를 마쳤으며 0.0.1용 Claude·ChatGPT·Grok 공식 구독 Rust 전송·상주 세션·로컬 다계정 전환 구현이 필요하다.",
+      "current_gap": "Claude 공식 구독 경로(공식 CLI 전송·상주 세션·한 컴퓨터 다계정 전환·추가 과금 차단)는 구현됐다. ChatGPT(device-code 포함)·Grok 공식 구독 경로는 아직 없다.",
       "evidence": [
         "review-ailoy-cli-models",
         "review-claude-agent-sdk-rs",
@@ -2376,7 +2376,8 @@
       "live_paths": [
         "model-gateway/",
         "crates/model/",
-        "crates/mock-gateway/"
+        "crates/mock-gateway/",
+        "apps/psyche-core/"
       ],
       "ignore_paths": [],
       "done_when": [

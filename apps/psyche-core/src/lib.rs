@@ -33,6 +33,7 @@ pub mod recovery_sessions;
 mod seat;
 pub mod session;
 mod signals;
+pub mod subscription;
 mod t3;
 #[cfg(target_os = "linux")]
 pub mod t3_worker;

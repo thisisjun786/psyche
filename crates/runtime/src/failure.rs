@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 //! Required parts of one live run, including its child sessions.
+use psyche_types::At;
 use tokio::sync::watch;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -37,6 +38,7 @@ struct Stop {
     cause: Module,
     exhausted: Option<Module>,
     gateway_diagnostic: Option<&'static str>,
+    resumes: Option<At>,
 }
 
 /// Only the product enables memory and world. A graph index is never required.
@@ -78,14 +80,17 @@ impl RunHealth {
             cause: part,
             exhausted,
             gateway_diagnostic: None,
+            resumes: None,
         });
     }
 
-    pub(crate) fn gateway_retries_exhausted(&self) {
+    /// `reason` is a fixed text that carries no provider reply or account.
+    pub(crate) fn gateway_stopped(&self, reason: &'static str, resumes: Option<At>) {
         self.record_stop(Stop {
             cause: Module::Gateway,
             exhausted: None,
-            gateway_diagnostic: Some("The model retry limit was reached."),
+            gateway_diagnostic: Some(reason),
+            resumes,
         });
     }
 
@@ -110,6 +115,11 @@ impl RunHealth {
         self.stopped
             .borrow()
             .and_then(|stop| stop.gateway_diagnostic)
+    }
+
+    /// When the gateway expects to answer again, if it said so.
+    pub fn gateway_resumes(&self) -> Option<At> {
+        self.stopped.borrow().and_then(|stop| stop.resumes)
     }
 
     pub(crate) fn exhausted(&self) -> Option<Module> {

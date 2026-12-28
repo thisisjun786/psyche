@@ -21,7 +21,9 @@ fn module_cause(module: Module, health: &RunHealth) -> String {
     if module == Module::Gateway
         && let Some(reason) = health.gateway_diagnostic()
     {
-        return format!("{} {reason}", module.cause());
+        let resumes = health.gateway_resumes().and_then(psyche_record::local_time);
+        let resumes = resumes.map_or(String::new(), |time| format!(" First reset: {time}."));
+        return format!("{} {reason}{resumes}", module.cause());
     }
     module.cause().into()
 }

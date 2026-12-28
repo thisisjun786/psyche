@@ -1089,10 +1089,12 @@ dependencies = [
  "psyche-outlets",
  "psyche-types",
  "reqwest",
+ "rustix",
  "rustls",
  "serde",
  "serde_json",
  "sha2",
+ "tempfile",
  "tokio",
 ]
 

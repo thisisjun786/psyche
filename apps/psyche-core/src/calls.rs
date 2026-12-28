@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 //! `PSYCHE_CALL_KINDS`: model, connection, thinking and output limit for each
 //! kind of model call. Errors name the setting and never repeat its value.
-use crate::config::{self, Format};
+use crate::{
+    config::{self, Format},
+    subscription,
+};
 use psyche_model::{
-    Connection, Gateway,
+    Connection, Gateway, Provider, Subscription,
     thinking::{self, EFFORTS, Protocol, Thinking},
 };
-use psyche_types::{CallKind, CallProfile, Json};
+use psyche_types::{CallKind, CallProfile, Json, ModelError};
 use serde_json::{Map, Value};
 use std::{collections::BTreeMap, env, sync::Arc};
 
@@ -24,11 +27,48 @@ pub(crate) const MEMORY: u32 = 32_768;
 pub(crate) const SHORT: u32 = 4096;
 const CHAT: u32 = 8192;
 
+/// Where one kind of call goes.
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) enum Endpoint {
+    Http(Connection),
+    Subscription(Subscription),
+}
+
+impl Endpoint {
+    pub fn protocol(&self) -> Protocol {
+        match self {
+            Self::Http(connection) => connection.protocol,
+            Self::Subscription(subscription) => subscription.provider.protocol(),
+        }
+    }
+
+    /// Opening sends nothing and starts no process.
+    pub fn open(&self, affinity: &str) -> Result<Gateway, ModelError> {
+        let clock = Arc::new(crate::live::Wall);
+        match self {
+            Self::Http(connection) => {
+                Gateway::open_connection(connection, affinity.into(), clock, |_| {})
+            }
+            Self::Subscription(subscription) => {
+                Gateway::open_subscription(subscription, affinity.into(), clock, |_| {})
+            }
+        }
+    }
+
+    /// The address and key. A subscription brings neither into this process.
+    fn http(&self) -> Option<&Connection> {
+        match self {
+            Self::Http(connection) => Some(connection),
+            Self::Subscription(_) => None,
+        }
+    }
+}
+
 /// One row of the table. Unset fields fall through to the next level.
 #[derive(Clone, Default)]
 struct Entry {
     model: Option<String>,
-    endpoint: Option<Connection>,
+    endpoint: Option<Endpoint>,
     thinking: Option<Thinking>,
     max_output: Option<u32>,
 }
@@ -44,7 +84,7 @@ pub(crate) struct Calls {
 pub(crate) struct Route {
     pub profile: CallProfile,
     /// `None` means the connection from `ICARUS_BASE_URL`.
-    pub endpoint: Option<Connection>,
+    pub endpoint: Option<Endpoint>,
     /// Whether the table chose the thinking setting.
     chosen: bool,
 }
@@ -52,7 +92,7 @@ pub(crate) struct Route {
 pub(crate) struct Plan {
     /// Checks outside the named kinds.
     pub background: Route,
-    pub chat: Option<Connection>,
+    pub chat: Option<Endpoint>,
     /// The format spoken at `ICARUS_BASE_URL`.
     pub format: Format,
     kinds: BTreeMap<CallKind, Route>,
@@ -101,11 +141,7 @@ fn valid(text: &str) -> bool {
 
 impl Calls {
     pub fn from_env() -> Result<Self, String> {
-        Self::read(|name| match env::var(name) {
-            Ok(value) => Ok(Some(value)),
-            Err(env::VarError::NotPresent) => Ok(None),
-            Err(env::VarError::NotUnicode(_)) => Err(format!("{name} must be UTF-8")),
-        })
+        Self::read(subscription::variable)
     }
 
     fn read(lookup: impl Fn(&str) -> Result<Option<String>, String>) -> Result<Self, String> {
@@ -129,12 +165,24 @@ impl Calls {
                 }
             }
         }
+        // A selected subscription stands in for the shared address and key.
+        let selected = subscription::selected(|name| lookup(name).ok().flatten())?;
+        if let Some(provider) = selected {
+            let shared = Endpoint::Subscription(subscription::settings(provider, &lookup)?);
+            let chat = calls.kinds.entry(CallKind::Chat).or_default();
+            chat.endpoint.get_or_insert_with(|| shared.clone());
+            calls.background.endpoint.get_or_insert(shared);
+        }
         if calls.background.model.is_none() {
             let model = lookup(MODEL).map_err(|_| format!("invalid {MODEL}"))?;
             if model.as_deref().is_some_and(|model| !valid(model)) {
                 return Err(format!("invalid {MODEL}"));
             }
-            calls.background.model = Some(model.unwrap_or_else(|| "deepseek-flash-latest".into()));
+            let default = match &calls.background.endpoint {
+                Some(Endpoint::Subscription(s)) => subscription::background_model(s.provider),
+                _ => "deepseek-flash-latest",
+            };
+            calls.background.model = Some(model.unwrap_or_else(|| default.into()));
         }
         Ok(calls)
     }
@@ -148,7 +196,7 @@ impl Calls {
     }
 
     pub fn chat_format(&self) -> Option<Format> {
-        Some(self.chat()?.endpoint.as_ref()?.protocol.format())
+        Some(self.chat()?.endpoint.as_ref()?.protocol().format())
     }
 
     /// The effort and thinking object for a new session or a changed model.
@@ -160,7 +208,7 @@ impl Calls {
         self.chat().and_then(|c| c.max_output).unwrap_or(CHAT)
     }
 
-    fn endpoints(&self) -> impl Iterator<Item = (&'static str, &Connection)> {
+    fn endpoints(&self) -> impl Iterator<Item = (&'static str, &Endpoint)> {
         self.kinds
             .iter()
             .map(|(call, entry)| (call.name(), entry))
@@ -171,7 +219,8 @@ impl Calls {
     /// Values to mask in journal text and model requests.
     pub fn hidden(&self) -> Vec<String> {
         self.endpoints()
-            .flat_map(|(_, endpoint)| {
+            .filter_map(|(_, endpoint)| endpoint.http())
+            .flat_map(|endpoint| {
                 let root = config::root(&endpoint.url).to_owned();
                 let key = Some(endpoint.key.clone()).filter(|key| config::mask_credential(key));
                 [Some(root), key]
@@ -183,16 +232,21 @@ impl Calls {
     /// Whether every key is long enough to mask automatically.
     pub fn maskable(&self) -> bool {
         self.endpoints()
-            .all(|(_, endpoint)| config::mask_credential(&endpoint.key))
+            .filter_map(|(_, endpoint)| endpoint.http())
+            .all(|endpoint| config::mask_credential(&endpoint.key))
     }
 
     /// Open every connection once without sending anything.
     pub fn probe(&self) -> Result<(), String> {
         for (name, endpoint) in self.endpoints() {
-            Gateway::open_connection(endpoint, String::new(), Arc::new(crate::live::Wall), |_| {})
-                .map_err(|_| {
+            endpoint.open("").map_err(|_| match endpoint {
+                Endpoint::Http(_) => {
                     format!("{SETTING}: {name}.endpoint has an invalid url, key or account")
-                })?;
+                }
+                Endpoint::Subscription(subscription) => {
+                    subscription::missing(subscription.provider)
+                }
+            })?;
         }
         Ok(())
     }
@@ -234,7 +288,7 @@ impl Calls {
             Some(endpoint) => match selected {
                 Some("anthropic-messages") => Format::Messages,
                 Some("openai-responses") => Format::Responses,
-                None if self.background.endpoint.is_some() => endpoint.protocol.format(),
+                None if self.background.endpoint.is_some() => endpoint.protocol().format(),
                 _ => {
                     return Err(format!(
                         "set PSYCHE_FORMAT for ICARUS_BASE_URL or give {SETTING} a {BACKGROUND}.endpoint"
@@ -248,7 +302,7 @@ impl Calls {
             Format::Responses => Protocol::Responses,
         };
         let speaks =
-            |endpoint: &Option<Connection>| endpoint.as_ref().map_or(shared, |e| e.protocol);
+            |endpoint: &Option<Endpoint>| endpoint.as_ref().map_or(shared, Endpoint::protocol);
         let refuse = |name: &str, why: String| format!("{SETTING}: {name}: {why}");
 
         let protocol = speaks(&chat);
@@ -389,11 +443,22 @@ fn endpoint(
     name: &str,
     value: Value,
     lookup: &impl Fn(&str) -> Result<Option<String>, String>,
-) -> Result<Connection, String> {
+) -> Result<Endpoint, String> {
     let refuse = |why: &str| format!("{SETTING}: {name}.endpoint{why}");
     let Value::Object(mut fields) = value else {
         return Err(refuse(" must be an object"));
     };
+    let mut take = |field: &str| match fields.remove(field) {
+        Some(Value::String(text)) if valid(&text) => Ok(Some(text)),
+        None => Ok(None),
+        Some(_) => Err(refuse(&format!(".{field} must be text"))),
+    };
+    if let Some(name) = take("subscription")? {
+        let provider = Provider::parse(&name).filter(|_| fields.is_empty());
+        let provider = provider
+            .ok_or_else(|| refuse(".subscription must be claude, with no other setting"))?;
+        return subscription::settings(provider, lookup).map(Endpoint::Subscription);
+    }
     let mut take = |field: &str| match fields.remove(field) {
         Some(Value::String(text)) if valid(&text) => Ok(Some(text)),
         None => Ok(None),
@@ -407,7 +472,7 @@ fn endpoint(
     );
     if !fields.is_empty() {
         return Err(refuse(
-            " has an unknown setting. Use url, wire_format, api_key_env and account",
+            " has an unknown setting. Use subscription alone, or url, wire_format, api_key_env and account",
         ));
     }
     let url = url.ok_or_else(|| refuse(".url is missing"))?;
@@ -442,12 +507,12 @@ fn endpoint(
     if account.is_some() && protocol != Protocol::Chat {
         return Err(refuse(".account applies only to openai-chat"));
     }
-    Ok(Connection {
+    Ok(Endpoint::Http(Connection {
         protocol,
         url,
         key,
         account: account.unwrap_or(variable),
-    })
+    }))
 }
 
 #[cfg(test)]

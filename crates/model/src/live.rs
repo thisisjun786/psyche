@@ -5,12 +5,16 @@ mod failure;
 mod responses;
 mod riya;
 mod sse;
+mod subscription;
 mod transport;
 use crate::usage::{self, Attempt};
 use psyche_types::{At, Format, Receipt, Reset, Usage, Wire};
 pub use responses::{recorded_diagnostic, responses_diagnostic};
 pub use riya::RiyaReceipt;
 use std::sync::Arc;
+pub use subscription::{
+    Provider, SignIn, Standing, Subscription, SubscriptionStop, subscription_diagnostic,
+};
 pub use transport::{Connection, Gateway};
 pub(crate) use transport::{http_client, loopback};
 

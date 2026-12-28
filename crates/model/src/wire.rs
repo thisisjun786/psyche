@@ -248,7 +248,7 @@ fn role_name(role: Role) -> &'static str {
     }
 }
 
-fn messages_block(block: &Block) -> Result<String, ModelError> {
+pub(crate) fn messages_block(block: &Block) -> Result<String, ModelError> {
     Ok(match block {
         Block::Text(text) => json!({"type":"text","text":text}).to_string(),
         Block::Image { mime, base64 } => {

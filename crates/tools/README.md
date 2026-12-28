@@ -127,7 +127,8 @@ include whatever they started. The worker waits up to half a second for a
 job to detach before ending it. The call returns without waiting for a
 detached process to close the output pipe. Later writes to that pipe fail, so
 redirect a server's output to a file. A stop, time limit or output limit
-still ends the whole tree, including detached processes. Once a call has
+reached while the command runs still ends the whole tree, including detached
+processes. Once a call has
 returned, no later stop reaches the processes it left behind.
 
 macOS checks the session, ancestry and inherited launch marker. Unreadable

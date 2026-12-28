@@ -939,3 +939,35 @@ fn a_job_that_detaches_after_its_shell_exits_is_kept() {
     let pid = fs::read_to_string(session.0.join("pid")).unwrap();
     assert!(Daemon(pid.parse().unwrap()).alive());
 }
+
+#[test]
+fn output_dropped_after_a_full_access_command_exits_is_reported() {
+    use psyche_tools::output::MAX_BYTES;
+    let session = Session::new();
+    let early = MAX_BYTES - 20_000;
+    let command = format!(
+        "head -c {early} /dev/zero | tr '\\0' x; while [ ! -e go ]; do sleep 0.01; done; \
+         head -c 30000 /dev/zero | tr '\\0' y"
+    );
+    let mut worker = session.with(Access::Full, "shell", json!({"command": command}));
+    worker.release().unwrap();
+    let until = Instant::now() + Duration::from_secs(10);
+    while worker.partial().len() < early {
+        assert!(Instant::now() < until);
+        assert!(worker.poll().unwrap().is_none());
+    }
+    // Let the rest wait in the pipe until the worker is gone.
+    fs::write(session.0.join("go"), "").unwrap();
+    while worker.child.try_wait().unwrap().is_none() {
+        assert!(Instant::now() < until);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let text = finish(&mut worker);
+    assert!(worker.interrupted);
+    assert!(
+        text.starts_with("[stopped: output limit of"),
+        "{}",
+        &text[..80]
+    );
+    assert!(text.ends_with('y'));
+}

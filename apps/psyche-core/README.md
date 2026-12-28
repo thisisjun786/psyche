@@ -157,6 +157,11 @@ it. A copied folder shares the same memory. Use only one copy.
 
 ### Model settings
 
+To use a Claude subscription in place of a gateway address and key, set
+`PSYCHE_GATEWAY=claude-subscription`. See
+[Use a subscription](../../model-gateway/README.md#use-a-subscription).
+Background work then defaults to the model `haiku`.
+
 `PSYCHE_HOME` defaults to `$HOME/.psyche`. Set `PSYCHE_MODEL` to
 the model name supplied by your gateway. `PSYCHE_FORMAT` selects
 `anthropic-messages` for Opus or `openai-responses` for Astra.
@@ -249,6 +254,7 @@ export PSYCHE_CALL_KINDS='{
   key itself in the table. For `openai-chat` the variable can also hold an
   absolute `RIYA_FILE:` reference, and an optional `account` labels the key in
   receipts. Shell tools never receive this table or the named keys.
+  `{"subscription": "claude"}` alone sends this kind to the Claude subscription.
 
 | Thinking | `anthropic-messages` | `openai-responses` | `openai-chat` |
 | --- | --- | --- | --- |
@@ -258,7 +264,8 @@ export PSYCHE_CALL_KINDS='{
 
 Psyche stops before opening a session if a kind, level or endpoint is unknown,
 or if its connection cannot carry the setting. A budget must be smaller than
-the output limit. `ICARUS_BASE_URL` and `ICARUS_API_KEY` stay required. If
+the output limit. `ICARUS_BASE_URL` and `ICARUS_API_KEY` stay required
+unless `PSYCHE_GATEWAY` selects a subscription. If
 `chat` has its own endpoint, set `PSYCHE_FORMAT` for `ICARUS_BASE_URL` or give
 `background` an endpoint.
 

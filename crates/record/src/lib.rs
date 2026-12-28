@@ -68,6 +68,24 @@ pub fn utc_offset_min(at: At) -> Option<i32> {
     Some(i32::from(offset.whole_minutes())).filter(|n| (-1440..=1440).contains(n))
 }
 
+/// This instant on the host's clock, as `2030-01-31 09:05 +09:00`.
+/// Without a known time zone it is UTC.
+pub fn local_time(at: At) -> Option<String> {
+    let instant = time::OffsetDateTime::from_unix_timestamp((at.0 / 1000) as i64).ok()?;
+    let offset = time::UtcOffset::local_offset_at(instant).unwrap_or(time::UtcOffset::UTC);
+    let local = instant.checked_to_offset(offset)?;
+    let (hours, minutes, _) = offset.as_hms();
+    let sign = if offset.is_negative() { '-' } else { '+' };
+    Some(format!(
+        "{} {:02}:{:02} {sign}{:02}:{:02}",
+        local.date(),
+        local.hour(),
+        local.minute(),
+        hours.unsigned_abs(),
+        minutes.unsigned_abs()
+    ))
+}
+
 pub struct Session<S> {
     writer: Writer,
     run: RunId,

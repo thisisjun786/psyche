@@ -298,6 +298,13 @@ impl Process {
                         break;
                     }
                 }
+                // The worker has already confirmed its cleanup, so there is
+                // nothing to stop. The dropped output must still be reported.
+                if self.exceeded {
+                    self.diagnosis = Some(format!("output limit of {MAX_BYTES} bytes"));
+                    self.interrupted = true;
+                    return Ok(Some(self.partial()));
+                }
             }
             if eof || self.may_outlive {
                 let mut text = self.partial();

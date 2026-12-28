@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 use super::{Clock, Measurement, Recorder, SendGuard};
 use crate::{
-    budget::{Budget, Completion, Task},
+    budget::{Budget, Completion, Permit, Task},
     thinking::Protocol,
     wire,
 };
@@ -26,6 +26,7 @@ use super::{
     responses::{Responses, responses_diagnostic},
     riya::{self, Chat, Riya, RiyaReceipt, request::chat_body},
     sse::{Frames, MAX_EVENT},
+    subscription::{self, Lane, Subscription},
 };
 
 const CONNECTION: &str = "The connection to the model failed.";
@@ -62,8 +63,8 @@ async fn lookup(name: Name) -> std::io::Result<Addrs> {
 }
 
 // Allow long reasoning, but bound both stalls and a stream of heartbeats.
-const SILENCE: Duration = Duration::from_secs(300);
-const MAX_ATTEMPT: Duration = Duration::from_secs(2 * 60 * 60);
+pub(super) const SILENCE: Duration = Duration::from_secs(300);
+pub(super) const MAX_ATTEMPT: Duration = Duration::from_secs(2 * 60 * 60);
 
 pub(crate) fn loopback(url: &reqwest::Url) -> bool {
     // Decide from the normalized URL before DNS. A remote name can resolve
@@ -115,15 +116,28 @@ pub struct Connection {
     pub account: String,
 }
 
+/// How a request leaves this process.
+#[derive(Clone)]
+enum Carrier {
+    Http(Http),
+    /// An official client that runs on a sign-in of this computer.
+    Subscription(Arc<Lane>),
+}
+
+#[derive(Clone)]
+struct Http {
+    client: Client,
+    url: String,
+    key: HeaderValue,
+    riya: Option<Riya>,
+}
+
 #[derive(Clone)]
 pub struct Gateway {
     budget: Option<(Arc<Budget>, Task, String)>,
     pub(crate) previous: Option<Receipt>,
     recorder: Recorder,
-    client: Client,
-    url: String,
-    key: HeaderValue,
-    riya: Option<Riya>,
+    carrier: Carrier,
     pub(crate) format: Format,
     pub(crate) affinity: String,
 }
@@ -133,12 +147,18 @@ impl Model for Gateway {
         self.wire_after(request, self.previous.as_ref())
     }
     fn wire_after(&self, request: &Request, prior: Option<&Receipt>) -> Result<Wire, ModelError> {
+        // A reopened session stays on the sign-in that already knows it.
+        if let Carrier::Subscription(lane) = &self.carrier
+            && let Some(account) = prior.and_then(|prior| prior.account.as_deref())
+        {
+            lane.slots.remember(&request.model, account);
+        }
         wire::encode(
             request,
             self.format,
             &self.affinity,
             prior,
-            self.riya.as_ref().map(|route| route.provider.as_str()),
+            self.riya().map(|route| route.provider.as_str()),
         )
     }
     fn send<'a>(
@@ -151,6 +171,37 @@ impl Model for Gateway {
 }
 
 impl Gateway {
+    fn riya(&self) -> Option<&Riya> {
+        match &self.carrier {
+            Carrier::Http(http) => http.riya.as_ref(),
+            Carrier::Subscription(_) => None,
+        }
+    }
+
+    /// Open a subscription chosen by the host. This starts no process and
+    /// reads no credential. Clones share the running clients.
+    ///
+    /// # Errors
+    /// Fails if a sign-in is invalid or the official client is not installed.
+    pub fn open_subscription(
+        settings: &Subscription,
+        affinity: String,
+        clock: Arc<dyn Clock>,
+        emit: impl Fn(Measurement) + Send + Sync + 'static,
+    ) -> Result<Self, ModelError> {
+        Ok(Self {
+            budget: None,
+            previous: None,
+            carrier: Carrier::Subscription(Arc::new(Lane::open(settings)?)),
+            format: settings.provider.protocol().format(),
+            affinity,
+            recorder: Recorder {
+                clock,
+                emit: Arc::new(emit),
+            },
+        })
+    }
+
     /// Pin the route supplied by the core. Rebinding an engine's journal
     /// observer must never remove admission checks or accounting.
     pub fn metered(&self, budget: Arc<Budget>, task: Task, model: &str) -> Self {
@@ -261,7 +312,10 @@ impl Gateway {
         mut self,
         emit: impl Fn(RiyaReceipt) + Send + Sync + 'static,
     ) -> Self {
-        if let Some(riya) = &mut self.riya {
+        if let Carrier::Http(Http {
+            riya: Some(riya), ..
+        }) = &mut self.carrier
+        {
             riya.emit = Some(Arc::new(emit));
         }
         self
@@ -307,14 +361,29 @@ impl Gateway {
         Ok(Self {
             budget: None,
             previous: None,
-            client,
-            url,
-            key,
-            riya,
+            carrier: Carrier::Http(Http {
+                client,
+                url,
+                key,
+                riya,
+            }),
             format,
             affinity,
             recorder,
         })
+    }
+
+    fn admit(&self, cancel: &Cancel) -> Result<Option<Permit>, ModelError> {
+        let Some((budget, task, _)) = &self.budget else {
+            return Ok(None);
+        };
+        if cancel.is_cancelled() {
+            return Err(ModelError::Cancelled);
+        }
+        budget
+            .begin(*task)
+            .map(Some)
+            .map_err(ModelError::BudgetDeferred)
     }
 
     pub(crate) async fn start<'a>(
@@ -339,15 +408,24 @@ impl Gateway {
                 "Model differs from the core route".into(),
             ));
         }
+        let http = match &self.carrier {
+            Carrier::Http(http) => http,
+            Carrier::Subscription(lane) => {
+                let permit = self.admit(cancel)?;
+                let mut attempt = self.recorder.start(model, self.format, cancel);
+                attempt.permit = permit;
+                return subscription::start(lane, &wire.plain, attempt, cancel).await;
+            }
+        };
         let affinity = self.affinity.as_str();
-        let request = self
+        let request = http
             .client
-            .post(&self.url)
+            .post(&http.url)
             .header("content-type", "application/json")
             .header("accept", "text/event-stream");
-        let (request, decoder) = match (&self.riya, self.format) {
+        let (request, decoder) = match (&http.riya, self.format) {
             (Some(_), _) => {
-                let secret = self
+                let secret = http
                     .key
                     .to_str()
                     .ok()
@@ -358,13 +436,13 @@ impl Gateway {
                 }
                 let body = chat_body(wire, secret)?;
                 (
-                    request.header("authorization", &self.key).body(body),
+                    request.header("authorization", &http.key).body(body),
                     Decoder::Chat(Chat::default(), secret),
                 )
             }
             (None, Format::Messages) => (
                 request
-                    .header("x-api-key", &self.key)
+                    .header("x-api-key", &http.key)
                     .header("anthropic-version", "2023-06-01")
                     .header("x-session-affinity", affinity)
                     .body(wire.bytes.clone()),
@@ -372,7 +450,7 @@ impl Gateway {
             ),
             (None, Format::Responses) => (
                 request
-                    .header("authorization", &self.key)
+                    .header("authorization", &http.key)
                     .header("session_id", affinity)
                     .header("x-client-request-id", affinity)
                     .body(wire.bytes.clone()),
@@ -380,17 +458,10 @@ impl Gateway {
             ),
         };
         let deadline = tokio::time::Instant::now() + MAX_ATTEMPT;
-        let permit = if let Some((budget, task, _)) = &self.budget {
-            if cancel.is_cancelled() {
-                return Err(ModelError::Cancelled);
-            }
-            Some(budget.begin(*task).map_err(ModelError::BudgetDeferred)?)
-        } else {
-            None
-        };
+        let permit = self.admit(cancel)?;
         let mut attempt = self.recorder.start(model, self.format, cancel);
         attempt.permit = permit;
-        if let Some(route) = &self.riya {
+        if let Some(route) = &http.riya {
             attempt.bind_riya(route);
         }
         let result = attempt.dispatch(cancel, request).await;

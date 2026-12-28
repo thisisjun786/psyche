@@ -981,6 +981,69 @@ fn a_late_wish_reaches_the_turn_that_is_still_running() {
 }
 
 #[test]
+fn a_late_rule_stops_the_answer_when_either_number_could_be_repeated() {
+    use std::{sync::mpsc, time::Duration};
+    let root = tempfile::tempdir().unwrap();
+    let root = root.path();
+    let (held, started) = mpsc::channel();
+    let (release, wait) = mpsc::channel();
+    let server = Gateway::routed(1, move |_| {
+        held.send(()).unwrap();
+        wait.recv_timeout(Duration::from_secs(20)).unwrap();
+        Some(streamed("Try 4417 first, then 5528."))
+    });
+    let mut rpc = Rpc::open(root, &server);
+    rpc.send(json!({"type":"prompt","id":1,"text":"My room number is 4417 or 5528."}));
+    let accepted = rpc.until("accepted").pop().unwrap();
+    started.recv_timeout(Duration::from_secs(20)).unwrap();
+    rpc.send(
+        json!({"type":"words","id":2,"run":accepted["run"],"when":"follow",
+        "text":"Don't keep my room number."}),
+    );
+    let events = rpc.until("forget_question");
+    release.send(()).unwrap();
+    let next = rpc.events.recv_timeout(Duration::from_secs(10)).unwrap();
+    assert_eq!(next["type"], "stopped", "{next:?}");
+    assert!(events.iter().any(|e| e["type"] == "privacy_notice"
+        && e["scope"].as_str().unwrap().contains("could not isolate")));
+    // Stopping the answer does not approve removal of the original message.
+    rpc.send(json!({"type":"prompt","id":3,"text":"no"}));
+    rpc.until("forget_cancelled");
+    rpc.send(json!({"type":"close","id":4}));
+    rpc.until("closed");
+    rpc.close();
+    let history = journal(root, "visit");
+    for number in ["4417", "5528"] {
+        assert_eq!(history.matches(number).count(), 1, "{history}");
+    }
+    let later = Gateway::new(vec![reply("OK")]);
+    success(run(root, &later, "next", "My room number is 68491725."));
+    assert_no_file_contains(root, "68491725");
+}
+
+#[test]
+fn a_one_shot_late_rule_never_sends_an_ambiguous_history_for_an_answer() {
+    let root = tempfile::tempdir().unwrap();
+    let root = root.path();
+    let server = Gateway::new(vec![reply("OK"); 3]);
+    success(run(
+        root,
+        &server,
+        "visit",
+        "My room number is 4417 or 5528.",
+    ));
+    success(run(root, &server, "visit", "My room number is 7731."));
+    let out = run(root, &server, "visit", "Don't keep my room number.");
+    assert_eq!(server.requests().len(), 2);
+    let notice = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        notice.contains("could not isolate") && notice.contains("Forget message N"),
+        "{notice}"
+    );
+    assert!(!notice.contains("4417") && !notice.contains("5528"));
+}
+
+#[test]
 fn declining_a_late_wish_keeps_the_message_and_says_so_first() {
     let root = tempfile::tempdir().unwrap();
     let root = root.path();

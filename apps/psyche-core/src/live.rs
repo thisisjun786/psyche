@@ -5,6 +5,8 @@ use crate::pieria::Product;
 use crate::program::{Backend, Failure, Folder, Start};
 use crate::{assembly, bridge::Bridge, config, hands, index, input, listing, session};
 mod current;
+#[cfg(any(test, feature = "evaluation-clock"))]
+mod evaluation;
 mod judgments;
 mod tiers;
 pub use judgments::JudgmentObserver;
@@ -408,6 +410,8 @@ impl AnswerDisplay {
 
 #[derive(Default)]
 pub struct App {
+    #[cfg(any(test, feature = "evaluation-clock"))]
+    evaluation_time: Option<At>,
     signals: bool,
     bridge_scope: Option<crate::t3::Scope>,
     advisor: Option<Arc<dyn psyche_runtime::advice::Advisor>>,
@@ -424,6 +428,17 @@ impl App {
             signals: true,
             ..Self::default()
         }
+    }
+
+    fn dispatcher(
+        &self,
+        plugs: psyche_outlets::outlets::Plugs,
+    ) -> Result<Dispatcher, psyche_runtime::host::dispatch::AssemblyError> {
+        #[cfg(any(test, feature = "evaluation-clock"))]
+        if let Some(at) = self.evaluation_time {
+            return Dispatcher::with_clock(plugs, Arc::new(evaluation::Timeline::new(at)));
+        }
+        Dispatcher::new(plugs)
     }
 
     pub(crate) fn for_bridge(scope: crate::t3::Scope) -> Self {
@@ -1380,7 +1395,8 @@ impl Backend for App {
             input::opening_notes(&folder.guides)
         };
         let plugs = assembly::assemble(plugs, folder.instructions, guides);
-        parts.plugs = Dispatcher::new(plugs)
+        parts.plugs = self
+            .dispatcher(plugs)
             .map_err(|_| Failure::new(Exit::Config, "invalid plug registration"))?;
         if moirai {
             let engine = mind.clone();

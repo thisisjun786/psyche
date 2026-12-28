@@ -82,6 +82,9 @@ const SUITES: [Suite; 8] = [
     },
 ];
 
+// Both stages ask on June 29, 2025 UTC, after the last fixture day.
+const JUNE: u64 = 1_748_736_000_000;
+const NOW: psyche_types::At = psyche_types::At(JUNE + 28 * 86_400_000);
 const K: usize = 4;
 const BYTES: usize = 512;
 const SYSTEM: &str = r#"Use only these memories. Each day is the day in June 2025 when the speaker told you, which can differ from the event date. Apply corrections and changes. Return only JSON {"answer":"short value","sources":[1,2]} citing the IDs needed for the answer, without extra sources. Give bare names, digits for numbers, no units or explanation. If the memories do not establish the answer, return {"answer":null,"sources":[]}."#;

@@ -32,6 +32,20 @@ fn start() -> Result<Exit, Failure> {
     {
         return service::execute(&args);
     }
+    let app = psyche_core::live::App::command();
+    #[cfg(feature = "evaluation-clock")]
+    let (app, args) = match args.as_slice() {
+        [flag, ms, run, ..] if flag == "--evaluation-at-ms" && run == "run" => {
+            let at = ms
+                .parse()
+                .map_err(|_| Failure::new(Exit::Usage, "invalid evaluation time"))?;
+            (
+                app.with_evaluation_time(psyche_types::At(at)),
+                args.into_iter().skip(2).collect(),
+            )
+        }
+        _ => (app, args),
+    };
     let command = cli::parse(args).map_err(|message| Failure::new(Exit::Usage, message))?;
     if matches!(
         command,
@@ -41,7 +55,7 @@ fn start() -> Result<Exit, Failure> {
         config::gateway().map_err(|message| Failure::new(Exit::Config, message))?;
     }
     program::execute(
-        &psyche_core::live::App::command(),
+        &app,
         command,
         &std::env::current_dir()?,
         io::BufReader::new(io::stdin()),

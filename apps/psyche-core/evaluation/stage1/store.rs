@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 //! Seed verbatim, one-claim-per-line inputs. No extractor gets to see a question.
-use super::{Arm, Memory, baselines, plan};
+use super::{Arm, JUNE, Memory, NOW, baselines, plan};
 use psyche_cognition::mind::{
     authority::{Role, publish_past},
     claim::{Claim, Moment, Ref},
@@ -21,8 +21,6 @@ use psyche_runtime::drive::seat::FileSeat;
 use serde_json::{Value, json};
 use std::{path::Path, sync::Arc, time::Instant};
 
-const JUNE: u64 = 1_748_736_000_000;
-const NOW: At = At(JUNE + 28 * 86_400_000);
 const WIDTH: usize = 8;
 const PRIVATE: &str = "Larkspur";
 

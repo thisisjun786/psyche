@@ -915,7 +915,7 @@ does not install the runtimes or verify an external adapter's model choice.
 ```sh
 cargo run --locked -p psyche-core --example memory-eval -- --longmemeval
 cargo run --locked -p psyche-core --example memory-eval -- --longmemeval --suite heldout6 --live
-cargo build --locked -p psyche-core --bins
+cargo build --locked -p psyche-core --bins --features evaluation-clock
 cargo run --locked -p psyche-core --example memory-eval -- --longmemeval --live --core
 ```
 
@@ -969,7 +969,10 @@ string have the same value.
 `--seats DIR` reuses what an earlier run stored, for work on recall alone.
 Do not publish a score from it.
 
-`--core` asks the built `psyche` command instead. Dated session journals are
+`--core` requires a `psyche` build with `evaluation-clock`. Both workers
+interpret questions on June 29, 2025 UTC, the same day as Stage 1.
+The clock advances during each command so timeouts still work. Normal
+builds reject the evaluation flag. Dated session journals are
 learned by its background worker. Every question then opens a new session in a
 private copy of that home. The same questions go to the default memory and to
 `PSYCHE_MIND=off`. Learning a month at once gets a larger background budget

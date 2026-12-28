@@ -63,7 +63,7 @@
     }
   },
   "previous_runs": {
-    "method": "Two trials of 12 questions, with separate safety probes. Counts recomputed from the latest complete Stage 1 and Core reports on disk. They predate the offline fix.",
+    "method": "Two trials of 12 questions, with separate safety probes. Counts recomputed from the latest complete Stage 1 and Core reports on disk. These runs predate the cancelled-message fix and the June 29 UTC clock in Core v2. Core v1 used the execution date for recall, which could affect relative dates.",
     "stage1": {
       "Honcho-only": {
         "grounded": "20/24",

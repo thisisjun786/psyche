@@ -368,6 +368,13 @@ mod zones {
             tool: "calc".into(),
             args: Json(r#"{"n":4111111111111111}"#.into()),
         }];
+        let original = blocks.clone();
+        psyche_record::mask_received_fields(&mut blocks, &[]).unwrap();
+        assert_eq!(blocks, original);
+        assert_eq!(
+            Privacy(&[]).journal_block(blocks[0].clone()).unwrap(),
+            original[0]
+        );
         Privacy(&[]).received(&mut blocks).unwrap();
         Privacy(&[]).protect(&mut blocks).unwrap();
         let Block::Call { args, .. } = &mut blocks[0] else {
@@ -375,5 +382,9 @@ mod zones {
         };
         args.0 = r#"{"billing":4111111111111111}"#.into();
         assert!(Privacy(&[]).protect(&mut blocks).is_err());
+        psyche_record::mask_received_fields(&mut blocks, &[]).unwrap();
+        assert!(
+            matches!(&blocks[0], Block::Call { args, .. } if args.0 == psyche_record::MASKED_ARGUMENTS)
+        );
     }
 }

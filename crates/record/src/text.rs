@@ -304,7 +304,7 @@ pub const MASKED_ARGUMENTS: &str = r#"{"_psyche_masked":true}"#;
 fn mask_arguments(args: &mut Json, hidden: &[String]) -> bool {
     if args.0 == MASKED_ARGUMENTS
         || !Inspect::new(hidden).json(&args.0)
-        || psyche_masking::file_content(&args.0, false) != args.0
+        || psyche_masking::model_content(&args.0) != args.0
     {
         args.0 = MASKED_ARGUMENTS.into();
         return true;

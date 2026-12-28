@@ -94,11 +94,15 @@ fn messages_header(
     // Automatic caching moves the tail on the provider side.
     marks.push(out.len());
     let mut config = Vec::new();
-    if let Some(thinking) = &r.thinking {
-        write!(out, r#","thinking":{}"#, raw(thinking)?).unwrap();
-    }
-    if !r.effort.is_empty() && r.effort != "none" {
-        config.push(format!(r#""effort":{}"#, quote(&r.effort)));
+    if r.effort == "none" {
+        out.push_str(r#","thinking":{"type":"disabled"}"#);
+    } else {
+        if let Some(thinking) = &r.thinking {
+            write!(out, r#","thinking":{}"#, raw(thinking)?).unwrap();
+        }
+        if !r.effort.is_empty() {
+            config.push(format!(r#""effort":{}"#, quote(&r.effort)));
+        }
     }
     if let Some(shape) = &r.shape {
         config.push(format!(
@@ -148,7 +152,17 @@ fn messages_header(
 
 fn responses_header(out: &mut String, r: &Request, tools: &[&Tool]) -> Result<(), ModelError> {
     // Account affinity travels in transport headers for Responses.
-    write!(out, r#","store":false,"include":["reasoning.encrypted_content"],"max_output_tokens":{},"prompt_cache_key":"{}""#, r.max_output, shared_key(r, tools)).unwrap();
+    out.push_str(r#","store":false"#);
+    if r.effort != "none" {
+        out.push_str(r#","include":["reasoning.encrypted_content"]"#);
+    }
+    write!(
+        out,
+        r#","max_output_tokens":{},"prompt_cache_key":"{}""#,
+        r.max_output,
+        shared_key(r, tools)
+    )
+    .unwrap();
     if !r.effort.is_empty() {
         write!(out, r#","reasoning":{{"effort":{}}}"#, quote(&r.effort)).unwrap();
     }

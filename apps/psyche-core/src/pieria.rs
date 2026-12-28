@@ -13,10 +13,10 @@ pub(crate) struct Product {
     pub owner: Owner,
     pub agent: AgentEntry,
     pub world: bool,
+    pub feelings: bool,
     name: String,
     rules: String,
     setting: Option<Setting>,
-    feelings: bool,
 }
 
 fn config(message: &str) -> Failure {
@@ -90,10 +90,10 @@ impl Product {
             owner,
             agent,
             world,
+            feelings,
             name: contract.name,
             rules: contract.texts.every_agent.unwrap_or_default(),
             setting: contract.world,
-            feelings,
         };
         // Offline commands and work records share the same owner. Validate
         // the selection even when no session plug will be installed.
@@ -398,10 +398,17 @@ mod tests {
             .0;
         for world in [true, false] {
             for feelings in [true, false] {
-                let method = product.method(world, feelings).replace(
-                    "Distinguish preparing a result",
-                    "Work within the available tools and permissions. Distinguish creating a file",
-                );
+                // The last door as those sessions saved it.
+                let method = product
+                    .method(world, feelings)
+                    .replace(
+                        "Distinguish preparing a result",
+                        "Work within the available tools and permissions. Distinguish creating a file",
+                    )
+                    .replace(
+                        "where a call takes the route the core chose, by default an external gateway",
+                        "the planned route to model providers. This build uses an external gateway.",
+                    );
                 let old_rules = product.rules.split_once("In a group,").unwrap().0.trim();
                 let saved = format!(
                     "{previous}\n\n{old_rules}\n\nYou are Moirai, a Psyche agent.\nYour domain: {}\n\n{}\n{method}\nMetric",

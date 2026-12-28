@@ -2288,7 +2288,8 @@
       "ignore_paths": [],
       "done_when": [
         "엔진 횡단 통합 시험에서 자식 세션·권한 질문의 사적 상태 누수가 0건이다 (test)",
-        "신원 누락 세션과 미승인 외부 행동이 플러그 전부 제거 상태에서도 거부된다 (test)"
+        "신원 누락 세션과 미승인 외부 행동이 플러그 전부 제거 상태에서도 거부된다 (test)",
+        "남기지 말라고 한 값은 한 번만 쓰이고 저널·이후 요청에 남지 않으며, 거짓 삭제 주장은 코어가 바로잡는다 (test)"
       ],
       "issues": [
         51,
@@ -2297,9 +2298,9 @@
         240
       ],
       "proof": {
-        "commit": "904ba68ef9617de2f3cfe0b40ce914d3b9b88b27",
+        "commit": "3fa82f4e998275b0c3e5633d79e34c84bdb278cb",
         "checked_at": "2026-12-28",
-        "evidence": "2768 passed, 70 skipped. Doctests passed. Covered child, approval and action isolation, a stop during another withdrawal, and PG18 mid-turn erasure with a restart plus snapshot recovery."
+        "evidence": "2867 tests and 21 doctests passed, 83 skipped. Of 23 password phrases, 21 were used once and two required clarification. Eight remarks stayed intact. 02681349b covers live and PG18 checks."
       }
     },
     {

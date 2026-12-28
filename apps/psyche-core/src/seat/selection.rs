@@ -17,6 +17,11 @@ use std::{
 const MARKER: &str = "engines.postgres";
 const INVALID: &str = database::INVALID;
 
+/// A folder keeps this marker from its first PostgreSQL connection on.
+pub(crate) fn connected(dir: &Path) -> bool {
+    dir.join(MARKER).symlink_metadata().is_ok()
+}
+
 fn unavailable(_: impl Sized) -> Failure {
     Failure::new(Exit::Session, "cannot open engine storage for this folder")
 }

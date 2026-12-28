@@ -486,6 +486,10 @@ impl<S: Store> Session<S> {
         crate::text::prepare(&mut event, self, output_cut).ok_or(StoreError::Damaged {
             seq: base + batch.len() as u64,
         })?;
+        if let Entry::Words(message) = &event {
+            // The person stated the code again. It is theirs to use.
+            self.erased.restate(&message.text);
+        }
         for filter in self.filters() {
             filter.scrub(&mut event);
         }

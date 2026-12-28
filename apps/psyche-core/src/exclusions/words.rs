@@ -996,7 +996,8 @@ fn targets(plain: &str, direct: &str) -> Result<Targets, &'static str> {
         0 => {
             let quotes = quoted(direct);
             if let [span] = &quotes[..] {
-                found.details.push(plain[span.clone()].trim().to_owned());
+                let value = phrase::quoted_value(plain, direct, span.clone())?;
+                found.details.push(value.trim().to_owned());
             } else if !quotes.is_empty() {
                 return Err(ASK);
             } else {
@@ -1048,7 +1049,11 @@ pub(super) fn prepare(text: String, rules: &mut Kinds) -> Result<Turn, &'static 
             kinds: Kinds::new(),
         });
     }
-    let direct = opaque(&lower);
+    let (direct, unclosed) = phrase::mask_quotes(&lower);
+    // An unfinished quote can hide the instruction that follows the value.
+    if unclosed && refused(&lower) {
+        return Err(ASK);
+    }
     let found = targets(&plain, &direct)?;
     let mut extended = rules.clone();
     extended.extend(found.kinds.iter().cloned());

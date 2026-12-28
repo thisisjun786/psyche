@@ -8,6 +8,10 @@ use std::ops::Range;
 /// Blank out quoted examples, including punctuation that would otherwise
 /// begin another command. Byte offsets stay the same.
 pub(super) fn opaque(text: &str) -> String {
+    mask_quotes(text).0
+}
+
+pub(super) fn mask_quotes(text: &str) -> (String, bool) {
     let mut closing = None;
     let mut escaped = false;
     let mut out = String::with_capacity(text.len());
@@ -36,7 +40,7 @@ pub(super) fn opaque(text: &str) -> String {
         };
         out.push(c);
     }
-    out
+    (out, closing.is_some())
 }
 
 fn opens(direct: &str, at: usize) -> Option<Range<usize>> {
@@ -59,6 +63,24 @@ pub(super) fn quoted(direct: &str) -> Vec<Range<usize>> {
         }
     }
     spans
+}
+
+/// A quote inside a word or a doubled quote might be part of the value.
+/// Do not accept a prefix or guess where an unfinished quotation ends.
+pub(super) fn quoted_value<'a>(
+    plain: &'a str,
+    direct: &str,
+    span: Range<usize>,
+) -> Result<&'a str, &'static str> {
+    let mut tail = direct[span.end..].chars();
+    tail.next().ok_or(ASK)?;
+    let rest = tail
+        .as_str()
+        .trim_start_matches([',', '.', ';', '!', '?', ')', '\u{3002}', '\u{ff0c}']);
+    if !rest.is_empty() && !rest.starts_with(char::is_whitespace) && !rest.starts_with(hangul) {
+        return Err(ASK);
+    }
+    Ok(&plain[span])
 }
 
 pub(super) const NOT_KEEP: [&str; 5] = [
@@ -728,7 +750,7 @@ pub(super) fn value(
         return Ok(None);
     }
     if joins && let Some(span) = opens(direct, start) {
-        return Ok(Some(plain[span].to_owned()));
+        return Ok(Some(quoted_value(plain, direct, span)?.to_owned()));
     }
     let word = token(&plain[..sentence_end(direct, start)], start);
     let digits = word.contains(|c: char| c.is_ascii_digit());

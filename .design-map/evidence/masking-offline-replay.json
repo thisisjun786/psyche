@@ -1,0 +1,9 @@
+{
+  "ref": "crates/runtime/tests/outbound.rs",
+  "kind": "Offline journal and replay tests",
+  "date": "2026-12-28",
+  "finding": "Scripted turns reproduce the false positive on an opaque signature and distinguish the same number in user input and model code. The follow-up request retains clean signed bytes, omits redacted thinking and contains only safe Responses text.",
+  "takeaway": "Separate readable text from carriers. Use the same model policy for previews, answers and arguments.",
+  "avoid": "Do not edit a signed block for replay or bypass inspection of readable fields beside a carrier.",
+  "limit": "Synthetic data and local adapters only. A provider may reject a tool exchange that omits a required thinking block. The latency test measures warmed ordinary fields."
+}

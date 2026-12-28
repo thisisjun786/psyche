@@ -2217,9 +2217,9 @@
         240
       ],
       "proof": {
-        "commit": "45665ac7f377d654184e2c0346455fc3a71867e3",
+        "commit": "744f305f75bb41a71c2b172b50ddbe15c9953889",
         "checked_at": "2026-12-28",
-        "evidence": "2860 tests and 21 doctests passed, 83 skipped. All 18 ambiguous password variants stopped before sending or saving. Independent sentences stayed intact. 02681349b covers live and PG18 checks."
+        "evidence": "2862 tests and 21 doctests passed, 83 skipped. Late exclusions hid the remaining digits at all seven splits. Nearby numbers stayed readable. 02681349b covers live and PG18 checks."
       }
     },
     {

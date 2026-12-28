@@ -27,6 +27,23 @@ impl Drop for Backups {
     }
 }
 
+const RESTORING: &str = ".restoring-";
+
+/// Remove the staging folder that a note names, then the note.
+fn forget(note: &Path, log: &Ledger) -> Result<()> {
+    // A note cut short was never followed by a restore.
+    if let Some(stage) = fs::read_to_string(note)?.strip_suffix('\n').map(Path::new)
+        && stage
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.starts_with(&format!(".stage-{}-", log.id().simple())))
+    {
+        super::remove(stage)?;
+    }
+    fs::remove_file(note)?;
+    Ok(())
+}
+
 fn stamp(id: &str) -> Option<u64> {
     let digits = id.strip_prefix("set-")?;
     if digits.len() != 20 || !digits.bytes().all(|b| b.is_ascii_digit()) {
@@ -55,7 +72,9 @@ impl Backups {
         let directory = File::open(root)?;
         directory.try_lock().map_err(|_| Error::Busy)?;
         // A killed run cannot remove its unfinished folders, which hold data
-        // that may since have been withdrawn. Nobody else works here now.
+        // that may since have been withdrawn. Nobody else works here now. What
+        // cannot be removed must not stop a backup or a rollback. It is tried
+        // again next time.
         for entry in fs::read_dir(root)? {
             let entry = entry?;
             let name = entry.file_name();
@@ -66,7 +85,10 @@ impl Backups {
                     .any(|id| Uuid::parse_str(id).is_ok())
             });
             if unfinished && entry.file_type()?.is_dir() {
-                fs::remove_dir_all(entry.path())?;
+                let _ = fs::remove_dir_all(entry.path());
+            }
+            if name.to_str().is_some_and(|n| n.starts_with(RESTORING)) {
+                let _ = forget(&entry.path(), &log);
             }
         }
         Ok(Self {
@@ -119,9 +141,21 @@ impl Backups {
     }
 
     pub async fn restore(&self, target: &mut Client, id: &str, dest: &Path) -> Result<Review> {
-        self.named(id)
-            .restore(target, &self.existing(id)?, dest, &self.log)
-            .await
+        let set = self.existing(id)?;
+        // The staging folder is outside this one. If the restore is killed and
+        // never repeated, only this note can lead to it.
+        let dest = std::path::absolute(dest)?;
+        let note = self.root.join(format!("{RESTORING}{}", Uuid::new_v4()));
+        let stage = super::staging(&dest, self.log.id())?;
+        let stage = stage
+            .to_str()
+            .ok_or_else(|| Error::Mismatch("the destination must be a UTF-8 path".into()))?;
+        fs::write(&note, format!("{stage}\n"))?;
+        File::open(&note)?.sync_all()?;
+        self.directory.sync_all()?;
+        let result = self.named(id).restore(target, &set, &dest, &self.log).await;
+        let _ = forget(&note, &self.log);
+        result
     }
 
     fn publish(&self, stage: &Path, id: &str) -> Result<()> {

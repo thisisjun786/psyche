@@ -95,9 +95,7 @@ impl Scratch {
     /// removes what a killed one left, and nobody else's folder. The caller
     /// must hold the lock of the ledger.
     fn beside(dest: &Path, ledger: uuid::Uuid) -> Result<Self> {
-        let mut name = std::ffi::OsString::from(format!(".stage-{}-", ledger.simple()));
-        name.push(dest.file_name().ok_or(Error::Occupied)?);
-        let dir = dest.with_file_name(name);
+        let dir = staging(dest, ledger)?;
         remove(&dir)?;
         Self::create(dir)
     }
@@ -113,6 +111,13 @@ impl Scratch {
         Ok(Self(dir))
     }
 }
+
+fn staging(dest: &Path, ledger: uuid::Uuid) -> Result<PathBuf> {
+    let mut name = std::ffi::OsString::from(format!(".stage-{}-", ledger.simple()));
+    name.push(dest.file_name().ok_or(Error::Occupied)?);
+    Ok(dest.with_file_name(name))
+}
+
 fn remove(folder: &Path) -> Result<()> {
     match fs::remove_dir_all(folder) {
         Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error.into()),

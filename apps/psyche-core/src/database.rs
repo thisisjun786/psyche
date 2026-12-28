@@ -5,7 +5,10 @@
 use crate::{cli::Exit, config, program::Failure};
 use psyche_seat_pg::local_config;
 use psyche_storage::server::{Lease, Server};
-use std::{env, path::PathBuf};
+use std::{
+    env,
+    path::{Path, PathBuf},
+};
 use tokio_postgres::Config;
 
 pub const SETTING: &str = "PSYCHE_SEAT_POSTGRES";
@@ -13,7 +16,7 @@ pub const SETTING: &str = "PSYCHE_SEAT_POSTGRES";
 pub const MANAGED: &str = "managed";
 pub const INVALID: &str =
     "PSYCHE_SEAT_POSTGRES must be \"managed\" or specify a running local PostgreSQL server";
-const PROGRAMS: &str = "PSYCHE_POSTGRES_PROGRAMS";
+pub const PROGRAMS: &str = "PSYCHE_POSTGRES_PROGRAMS";
 const NAME: &str = "psyche";
 
 /// An address and, for the managed server, the hold that keeps it running.
@@ -26,18 +29,27 @@ fn failed(error: impl std::fmt::Display) -> Failure {
     Failure::new(Exit::Session, format!("managed database: {error}"))
 }
 
-/// The managed server of this installation, running or not. Its programs are
-/// in `postgres` next to the executable unless a setting names their folder.
-/// Programs that happen to be on PATH are never used.
-pub fn server() -> Result<Server, Failure> {
-    let config = |cause: String| Failure::new(Exit::Config, cause);
-    let programs = match env::var_os(PROGRAMS).filter(|path| !path.is_empty()) {
-        Some(path) => PathBuf::from(path),
-        None => env::current_exe()?
+/// The folder of the managed server's programs. It is `postgres` next to the
+/// installed executable unless a setting names another one. Programs that
+/// happen to be on PATH are never used.
+pub fn programs(installed: &Path) -> Result<PathBuf, Failure> {
+    match env::var_os(PROGRAMS).filter(|path| !path.is_empty()) {
+        Some(path) => Ok(path.into()),
+        None => Ok(installed
             .parent()
-            .ok_or_else(|| config(format!("set {PROGRAMS}")))?
-            .join("postgres"),
-    };
+            .ok_or_else(|| Failure::new(Exit::Config, format!("set {PROGRAMS}")))?
+            .join("postgres")),
+    }
+}
+
+/// The managed server of this installation, running or not.
+pub fn server() -> Result<Server, Failure> {
+    server_of(&env::current_exe()?)
+}
+
+fn server_of(installed: &Path) -> Result<Server, Failure> {
+    let config = |cause: String| Failure::new(Exit::Config, cause);
+    let programs = programs(installed)?;
     let home = config::home().map_err(|cause| config(cause.into()))?;
     let root = std::path::absolute(home)?.join("postgres");
     Server::new(&programs, &root).map_err(|error| config(error.to_string()))
@@ -60,8 +72,13 @@ pub(crate) async fn lease(server: Server) -> Result<(String, Lease), Failure> {
 impl Database {
     /// Open the database selected by `setting`, without a fallback.
     pub async fn open(setting: &str) -> Result<Self, Failure> {
+        Self::open_for(setting, &env::current_exe()?).await
+    }
+
+    /// The same for the installation of another executable than this one.
+    pub async fn open_for(setting: &str, installed: &Path) -> Result<Self, Failure> {
         if setting == MANAGED {
-            let (address, lease) = lease(server()?).await?;
+            let (address, lease) = lease(server_of(installed)?).await?;
             return Ok(Self {
                 address,
                 _lease: Some(lease),

@@ -661,6 +661,8 @@ database, is named in the reply for you to set again. The command refuses a
 database that does not belong to this withdrawal ledger. If the new version does
 not start, run `rollback` from another copy of the program, such as `psyche` in
 the `previous` folder inside the `state` folder. It replaces the installed one.
+If you moved the installation after the update, run `rollback` from the
+installed program instead.
 What was forgotten after the update stays forgotten. Other changes made after
 the update are not carried over. The command names the database and folder that
 still hold them. **Later withdrawals do not reach these copies.** Remove them

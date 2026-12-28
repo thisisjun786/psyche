@@ -24,7 +24,7 @@ use crate::{
     maintenance::{Held, Result, Settings, connect, offline},
     update::{self, at, copy, digest, reached, rename, sync},
 };
-use psyche_core::database::{Database, SETTING};
+use psyche_core::database::{Database, PROGRAMS, SETTING, programs};
 use psyche_storage::{
     large_files::LargeFiles,
     recovery::{Databases, Error, Ledger},
@@ -44,8 +44,8 @@ const MISSED: &str = "the installation changed meanwhile; run psyche rollback ag
 
 #[derive(Serialize, Deserialize)]
 struct Record {
-    /// The executable to replace. A rollback can be started from another copy,
-    /// for example because the new version does not start.
+    /// The executable to replace. The copy in the state folder can roll back
+    /// too, because the new version may not start.
     installed: PathBuf,
     database: String,
     set: String,
@@ -83,6 +83,13 @@ struct Session {
 impl Session {
     fn own(&self, kind: &str) -> String {
         format!("psyche_{kind}_{}", self.log.id().simple())
+    }
+
+    /// Where a rollback of this update keeps the replaced database.
+    fn undone(&self, record: &Record) -> Result<String> {
+        // Hexadecimal, because PostgreSQL cuts names after 63 bytes.
+        let time: u64 = stamp(record)?.parse()?;
+        Ok(format!("{}_{time:016x}", self.own("undone")))
     }
 }
 
@@ -153,7 +160,9 @@ impl Release<'_> {
     }
 
     async fn open(&self) -> Result<Session> {
-        let source = Database::open(&self.setting).await.map_err(|e| e.1)?;
+        let source = Database::open_for(&self.setting, &self.installed)
+            .await
+            .map_err(|e| e.1)?;
         let config = Database::config(source.address()).map_err(|e| e.1)?;
         let live = config
             .get_dbname()
@@ -198,34 +207,90 @@ impl Release<'_> {
         if record.as_ref().is_some_and(|r| r.database != session.live) {
             return Err(FOREIGN.into());
         }
-        if let Some(other) = record
-            .as_ref()
-            .filter(|r| !same(&r.installed, &self.installed))
-        {
-            return Err(format!(
-                "this installation's executable is {}; use that one",
-                other.installed.display()
-            )
-            .into());
-        }
         Ok(record)
+    }
+
+    /// Settle which executable is the installed one, before anything changes.
+    /// A program outside the state folder is, if the record names it or if it
+    /// is the one the update installed, wherever that has been moved since.
+    fn locate(&mut self, rolling_back: bool) -> Result<()> {
+        let place = |path: &Path| path.canonicalize();
+        let rescue = place(&self.installed)
+            .is_ok_and(|p| place(&self.settings.state).is_ok_and(|state| p.starts_with(state)));
+        for (folder, unfinished) in [(self.next(), true), (self.previous(), false)] {
+            let Some(record) = record(&folder)? else {
+                continue;
+            };
+            let recorded = place(&record.installed).ok();
+            if recorded.is_some() && recorded == place(&self.installed).ok() {
+                continue;
+            }
+            let name = record.installed.display();
+            if rescue {
+                if !rolling_back {
+                    return Err(format!("the installed program is {name}; use that one").into());
+                }
+                if recorded.is_none() {
+                    return Err(format!(
+                        "the installed program {name} is missing. Put it back, or run rollback \
+                         from where it is now"
+                    )
+                    .into());
+                }
+                self.installed = record.installed;
+                continue;
+            }
+            // An update replaces a complete record, so a stale one is no reason
+            // to refuse it.
+            let stale = !rolling_back && !unfinished && recorded.is_none();
+            if !stale && digest(&self.installed)? != record.to {
+                return Err(format!(
+                    "the installed program is {name}; use that one. If it does not start, use {}",
+                    folder.join("psyche").display()
+                )
+                .into());
+            }
+        }
+        if rescue && !rolling_back {
+            return Err("this is a saved copy; use the installed program".into());
+        }
+        Ok(())
+    }
+
+    /// Record the place that `locate` found. After an interruption only the
+    /// record can tell the installed program from another copy of it.
+    fn adopt(&self) -> Result<()> {
+        let _state = self.settings.lock()?;
+        for folder in [self.next(), self.previous()] {
+            if let Some(mut record) = record(&folder)?
+                && record.installed != self.installed
+            {
+                record.installed.clone_from(&self.installed);
+                write(&folder.join("record.json"), &serde_json::to_vec(&record)?)?;
+            }
+        }
+        Ok(())
     }
 
     async fn client(&self, session: &Session, name: &str) -> Result<tokio_postgres::Client> {
         connect(Database::config(&session.source.beside(name)).map_err(|e| e.1)?).await
     }
 
-    fn other(&self, program: &Path, args: &[&str]) -> Command {
+    /// The program can be a copy that has no database programs next to it.
+    fn other(&self, program: &Path, args: &[&str]) -> Result<Command> {
         let mut command = Command::new(program);
         command
             .args(args)
             .env("PSYCHE_RECOVERY", &self.recovery)
-            .env(SETTING, &self.setting);
-        command
+            .env(SETTING, &self.setting)
+            .env(PROGRAMS, programs(&self.installed).map_err(|e| e.1)?);
+        Ok(command)
     }
 
-    pub async fn update(&self, candidate: &Path, checksum: &str) -> Result<String> {
+    pub async fn update(mut self, candidate: &Path, checksum: &str) -> Result<String> {
+        self.locate(false)?;
         let _lock = self.lock()?;
+        self.adopt()?;
         let mut session = self.open().await?;
         let result = {
             let _state = self.settings.lock()?;
@@ -233,11 +298,11 @@ impl Release<'_> {
         };
         match result {
             Err(error) if error.is::<Changed>() => {
-                self.back(&mut session).await?;
-                Err(
-                    format!("update failed, the earlier version and its data are back: {error}")
-                        .into(),
+                let kept = self.back(&mut session).await?;
+                Err(format!(
+                    "update failed, the earlier version and its data are back: {error}. {kept}"
                 )
+                .into())
             }
             result => result,
         }
@@ -251,7 +316,18 @@ impl Release<'_> {
     ) -> Result<String> {
         self.broken(&self.previous())?;
         if self.previous().join("switch").exists() {
-            return Err("a rollback is unfinished; run psyche rollback first".into());
+            let undone = match self.own_record(session, &self.previous())? {
+                Some(record) => session.databases.exists(&session.undone(&record)?).await?,
+                None => false,
+            };
+            if undone || !session.databases.is_open(&session.live).await? {
+                return Err("a rollback is unfinished; run psyche rollback first".into());
+            }
+            // It was given up before it moved anything. `settle` removes its
+            // restored copies.
+            let mark = self.previous().join("switch");
+            fs::remove_file(&mark).map_err(at(&mark))?;
+            sync(&self.previous())?;
         }
         let checksum = checksum.to_ascii_lowercase();
         let finished = self.settle(session).await?;
@@ -364,7 +440,7 @@ impl Release<'_> {
             return Err(changed);
         }
         let output = self
-            .other(&self.installed, &["migrate"])
+            .other(&self.installed, &["migrate"])?
             .output()
             .map_err(at(&self.installed))?;
         reached();
@@ -422,15 +498,9 @@ impl Release<'_> {
     }
 
     pub async fn rollback(mut self) -> Result<String> {
-        for folder in [self.next(), self.previous()] {
-            if let Some(record) = record(&folder)?
-                && record.installed.exists()
-            {
-                self.installed = record.installed;
-                break;
-            }
-        }
+        self.locate(true)?;
         let _lock = self.lock()?;
+        self.adopt()?;
         let mut session = self.open().await?;
         {
             let _state = self.settings.lock()?;
@@ -439,27 +509,27 @@ impl Release<'_> {
                 result => drop(result?),
             }
         }
-        self.back(&mut session).await
+        let kept = self.back(&mut session).await?;
+        Ok(format!(
+            "the earlier version and its data are back in {}. {kept}",
+            self.installed.display()
+        ))
     }
 
+    /// Returns what a person has to know about the replaced state.
     async fn back(&self, session: &mut Session) -> Result<String> {
         discard(&self.settings.state.join("retired"))?;
         let previous = self.previous();
         let record = self
             .own_record(session, &previous)?
             .ok_or("there is no update to take back")?;
-        // Hexadecimal, because PostgreSQL cuts names after 63 bytes.
-        let undone = format!(
-            "{}_{:016x}",
-            session.own("undone"),
-            stamp(&record)?.parse::<u64>()?
-        );
+        let undone = session.undone(&record)?;
         if !session.databases.exists(&undone).await? {
             let current = digest(&self.installed)?;
             if current != record.from && current != record.to {
                 return Err("the installed executable is not the one from the last update".into());
             }
-            if self.restored(session)?.is_none() {
+            if !self.ready(session, &record).await? {
                 self.restore(session, &record).await?;
                 if self.restored(session)?.is_none() {
                     return Err(MISSED.into());
@@ -480,7 +550,7 @@ impl Release<'_> {
             kept.push_str(&format!(" and folder {}", aside.display()));
         }
         let mut reply = format!(
-            "the earlier version and its data are back; the newer state is kept in {kept}. \
+            "The newer state is kept in {kept}. \
              Review permissions and schedules before enabling delivery"
         );
         if !skipped.is_empty() {
@@ -495,6 +565,17 @@ impl Release<'_> {
     fn restored(&self, session: &Session) -> Result<Option<String>> {
         let head = session.log.last_change()?.to_string();
         Ok(text(&self.previous().join("switch"))?.filter(|mark| *mark == head))
+    }
+
+    /// Whether an earlier attempt left a restore to continue with. A person can
+    /// have removed its unfamiliar database or folder in the meantime.
+    async fn ready(&self, session: &Session, record: &Record) -> Result<bool> {
+        Ok(self.restored(session)?.is_some()
+            && session.databases.exists(&session.own("restored")).await?
+            && (self.data("restored", record)?.exists()
+                || !session.databases.is_open(&session.live).await?
+                    && self.data("undone", record)?.exists()
+                    && self.settings.data.exists()))
     }
 
     /// Only the earlier version knows its own schema, so it restores the set.
@@ -529,7 +610,7 @@ impl Release<'_> {
         let head = session.log.last_change()?.to_string();
         let folder = dest.to_str().ok_or("data must be a UTF-8 path")?;
         let output = self
-            .other(&program, &["restore", &record.set, folder])
+            .other(&program, &["restore", &record.set, folder])?
             .env("PSYCHE_TARGET_POSTGRES", session.source.beside(&restored))
             .output()
             .map_err(at(&program))?;
@@ -565,11 +646,16 @@ impl Release<'_> {
             .map_err(in_use)?;
         reached();
         // A client can have withdrawn something before it left.
-        let result = match self.restored(session)? {
-            Some(_) => self.switch_data(record),
-            None => Err(MISSED.into()),
+        let checked = match self.restored(session) {
+            Ok(Some(_)) => Ok(()),
+            Ok(None) => Err(MISSED.into()),
+            Err(error) => Err(error),
         };
-        if let Err(error) = result {
+        if checked.is_err() && untouched {
+            session.databases.reopen(&session.live).await?;
+        }
+        checked?;
+        if let Err(error) = self.switch_data(record) {
             if untouched && self.data("restored", record)?.exists() && self.settings.data.exists() {
                 session.databases.reopen(&session.live).await?;
             }
@@ -635,14 +721,6 @@ fn in_use(error: Error) -> Box<dyn std::error::Error> {
             "the database role must own the database and be allowed to create databases".into()
         }
         error => error.into(),
-    }
-}
-
-/// A recorded place that is gone, such as a folder that was moved, binds nobody.
-fn same(recorded: &Path, running: &Path) -> bool {
-    match (recorded.canonicalize(), running.canonicalize()) {
-        (Ok(recorded), Ok(running)) => recorded == running,
-        (recorded, _) => recorded.is_err(),
     }
 }
 
@@ -731,7 +809,11 @@ mod tests {
                     );
                 }
                 let release = f.release();
-                let out = release.other(&release.installed, args).output().unwrap();
+                let out = release
+                    .other(&release.installed, args)
+                    .unwrap()
+                    .output()
+                    .unwrap();
                 assert!(out.status.success(), "{}", last_line(&out.stderr));
             }
             f.sql(
@@ -759,6 +841,20 @@ mod tests {
         fn sql(&self, text: &str) {
             self.block_on(async { self.client().await.batch_execute(text).await })
                 .unwrap();
+        }
+
+        /// A rollback that restores, but then finds someone connected.
+        fn refused_rollback(&self) {
+            let connected = tokio::runtime::Runtime::new().unwrap();
+            let _client = connected.block_on(self.client());
+            assert!(self.rollback().unwrap_err().contains("in use"));
+        }
+
+        fn release_of(&self, installed: &Path) -> Release<'_> {
+            Release {
+                installed: installed.into(),
+                ..self.release()
+            }
         }
 
         fn release(&self) -> Release<'_> {
@@ -881,6 +977,10 @@ mod tests {
     fn a_version_that_breaks_after_migrating_is_taken_back_at_any_step() {
         every_step(|server, step| {
             let f = Fixture::new(server, &format!("broken_{step}"));
+            f.sql(&format!(
+                "CREATE TEXT SEARCH CONFIGURATION public.mine (COPY=simple);
+                 ALTER DATABASE broken_{step} SET default_text_search_config='public.mine'"
+            ));
             let later = f.folder.path().join("later");
             fs::write(
                 &later,
@@ -893,7 +993,9 @@ mod tests {
             let interrupted = match crash_at(step, || f.update()) {
                 None => true,
                 Some(result) => {
-                    assert!(result.unwrap_err().contains("are back"));
+                    let error = result.unwrap_err();
+                    assert!(error.contains("are back"), "{error}");
+                    assert!(error.contains("default_text_search_config"), "{error}");
                     false
                 }
             };
@@ -1062,39 +1164,146 @@ mod tests {
             "CREATE TEXT SEARCH CONFIGURATION public.mine (COPY=simple);
              ALTER DATABASE copied SET default_text_search_config='public.mine'",
         );
-        // What a killed backup leaves behind, and a folder that is not ours.
+        // What a killed backup and a killed restore to somewhere else leave
+        // behind, and a folder that is not ours.
         let sets = f.folder.path().join("sets");
+        let ledger = f.settings.ledger().unwrap().id().simple().to_string();
+        let elsewhere = f.folder.path().join(format!(".stage-{ledger}-first"));
+        fs::create_dir_all(elsewhere.join("data")).unwrap();
+        let note = sets.join(".restoring-1");
+        fs::write(&note, format!("{}\n", elsewhere.display())).unwrap();
         let killed = sets.join(".stage-67e55044-10b1-426f-9247-bb680e5fe0c8");
         fs::create_dir_all(killed.join("set")).unwrap();
         fs::create_dir(sets.join(".stage-mine")).unwrap();
         f.update().unwrap();
         assert!(!killed.exists() && sets.join(".stage-mine").exists());
+        assert!(!elsewhere.exists() && !note.exists());
 
-        let copy = Release {
-            installed: f.release().previous().join("psyche"),
-            ..f.release()
-        };
+        let copy = || f.release_of(&f.release().previous().join("psyche"));
         let later = f.folder.path().join("later");
         let sum = digest(&later).unwrap();
-        let refused = f.block_on(copy.update(&later, &sum)).unwrap_err();
+        let refused = f.block_on(copy().update(&later, &sum)).unwrap_err();
         assert!(refused.to_string().contains("use that one"), "{refused}");
 
         // The review of a restore that did not go live is no review.
-        {
-            let connected = tokio::runtime::Runtime::new().unwrap();
-            let _client = connected.block_on(f.client());
-            assert!(f.rollback().unwrap_err().contains("in use"));
-        }
+        f.refused_rollback();
         let log = f.settings.ledger().unwrap();
         log.confirm(log.pending_review().unwrap().unwrap()).unwrap();
 
-        let reply = f.block_on(copy.rollback()).unwrap();
+        let reply = f.block_on(copy().rollback()).unwrap();
         assert!(reply.contains("default_text_search_config"), "{reply}");
         // Two installations on one server can have a set of the same time.
         let undone = format!("psyche_undone_{}_", log.id().simple());
         assert!(reply.contains(&undone), "{reply}");
         assert_eq!(f.found(), EARLIER);
         assert!(log.pending_review().unwrap().is_some());
+    }
+
+    #[test]
+    #[ignore = "run tests/update.sh, which builds the later version"]
+    fn a_moved_installation_is_found_and_nobody_elses_is_touched() {
+        let folder = tempfile::tempdir().unwrap();
+        let programs = PathBuf::from(env::var_os("PSYCHE_POSTGRES_PROGRAMS").unwrap());
+        let server = Server::new(&programs, folder.path()).unwrap();
+        let _lease = server.lease().unwrap();
+        let f = Fixture::new(&server, "moved");
+        f.update().unwrap();
+        let (old, new) = (f.folder.path().join("bin"), f.folder.path().join("bin2"));
+        fs::rename(&old, &new).unwrap();
+        let moved = new.join("psyche");
+        let saved = f.release().previous().join("psyche");
+        let earlier = f.folder.path().join("download");
+        fs::copy(&saved, &earlier).unwrap();
+
+        // None of these can tell where the installed program is.
+        for copy in [&saved, &earlier] {
+            let error = f.block_on(f.release_of(copy).rollback()).unwrap_err();
+            assert!(error.to_string().contains("the installed program"));
+        }
+        // Another installation of the same version now has the old place.
+        fs::create_dir(&old).unwrap();
+        fs::copy(&moved, old.join("psyche")).unwrap();
+        for step in 0.. {
+            if let Some(result) = crash_at(step, || {
+                f.block_on(f.release_of(&moved).rollback())
+                    .map_err(|e| e.to_string())
+            }) {
+                if let Err(cause) = result {
+                    assert_eq!(cause, "there is no update to take back");
+                }
+                break;
+            }
+        }
+        assert_eq!(digest(&moved).unwrap(), digest(&earlier).unwrap());
+        assert_ne!(
+            digest(&old.join("psyche")).unwrap(),
+            digest(&moved).unwrap()
+        );
+        fs::remove_dir_all(&old).unwrap();
+        fs::rename(&new, &old).unwrap();
+        assert_eq!(f.found(), EARLIER);
+        assert_eq!(f.messages(), ["forgotten", "intact"]);
+    }
+
+    #[test]
+    #[ignore = "run tests/update.sh, which builds the later version"]
+    fn a_rollback_given_up_or_disturbed_does_not_block_anything() {
+        let folder = tempfile::tempdir().unwrap();
+        let programs = PathBuf::from(env::var_os("PSYCHE_POSTGRES_PROGRAMS").unwrap());
+        let server = Server::new(&programs, folder.path()).unwrap();
+        let _lease = server.lease().unwrap();
+        let mut f = Fixture::new(&server, "disturbed");
+        let live = f.folder.path().join("live");
+        let restored = || {
+            fs::read_dir(&live)
+                .unwrap()
+                .map(|entry| entry.unwrap().path())
+                .find(|path| path.to_str().unwrap().contains(".restored-"))
+        };
+        f.update().unwrap();
+
+        // The person carries on, and rotation removes the set.
+        f.refused_rollback();
+        let sets = f.folder.path().join("sets");
+        fs::rename(&sets, sets.with_extension("away")).unwrap();
+        fs::create_dir(&sets).unwrap();
+        assert_eq!(f.update().unwrap(), "this version is already installed");
+        assert!(restored().is_none());
+        assert_eq!(f.beside().len(), 1, "only the way back: {:?}", f.beside());
+        fs::remove_dir(&sets).unwrap();
+        fs::rename(sets.with_extension("away"), &sets).unwrap();
+
+        // The last client is still writing to the ledger when it leaves.
+        f.refused_rollback();
+        let log = File::open(f.folder.path().join("ledger/recovery.log")).unwrap();
+        thread::scope(|scope| {
+            let connected = tokio::runtime::Runtime::new().unwrap();
+            let client = connected.block_on(f.client());
+            let rollback = scope.spawn(|| f.rollback());
+            while f.is_open() {
+                assert!(!rollback.is_finished(), "never closed");
+                thread::sleep(std::time::Duration::from_millis(20));
+            }
+            log.lock().unwrap();
+            drop(client);
+            connected.shutdown_background();
+            rollback.join().unwrap().unwrap_err();
+            log.unlock().unwrap();
+        });
+        assert_eq!(f.found(), LATER, "open and untouched");
+
+        // Unfamiliar copies are tempting to remove.
+        fs::remove_dir_all(restored().unwrap()).unwrap();
+        f.refused_rollback();
+        assert!(restored().is_some());
+        let copy = f.beside().into_iter().find(|n| n.contains("restored"));
+        f.address = server.connection("postgres");
+        f.sql(&format!("DROP DATABASE {}", copy.unwrap()));
+        f.address = server.connection("disturbed");
+        f.rollback().unwrap();
+        assert_eq!(f.found(), EARLIER);
+        assert_eq!(f.messages(), ["forgotten", "intact"]);
+        assert!(!live.join("data/version").exists(), "the restored folder");
     }
 
     /// Runs `check` for step 0, 1, ... until it reports that nothing was left

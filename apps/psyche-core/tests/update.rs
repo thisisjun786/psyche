@@ -70,6 +70,8 @@ impl Installation {
         });
         fs::write(root.join("recovery.json"), settings.to_string()).unwrap();
         let programs = PathBuf::from(env::var_os("PSYCHE_POSTGRES_PROGRAMS").unwrap());
+        // The default place, so nothing here names the folder.
+        std::os::unix::fs::symlink(&programs, root.join("bin/postgres")).unwrap();
         let server = Server::new(&programs, &root.join("home/postgres")).unwrap();
         Self { folder, server }
     }
@@ -79,15 +81,15 @@ impl Installation {
     }
 
     fn psyche(&self, args: &[&str]) -> Output {
-        Command::new(self.root().join("bin/psyche"))
+        self.run("bin/psyche", args)
+    }
+
+    fn run(&self, program: &str, args: &[&str]) -> Output {
+        Command::new(self.root().join(program))
             .env_clear()
             .env("PATH", env::var_os("PATH").unwrap())
             .env("PSYCHE_HOME", self.root().join("home"))
             .env("PSYCHE_SEAT_POSTGRES", "managed")
-            .env(
-                "PSYCHE_POSTGRES_PROGRAMS",
-                env::var_os("PSYCHE_POSTGRES_PROGRAMS").unwrap(),
-            )
             .env("PSYCHE_RECOVERY", self.root().join("recovery.json"))
             .args(args)
             .output()
@@ -308,7 +310,10 @@ async fn a_later_version_migrates_the_data_and_a_rollback_brings_both_back() {
     fs::write(&newest, bytes).unwrap();
     fs::set_permissions(&newest, fs::Permissions::from_mode(0o755)).unwrap();
     success(f.update(&newest));
-    success(f.psyche(&["rollback"]));
+    // The saved program can do this alone, in case the newest does not start.
+    success(f.psyche(&["stop"]));
+    success(f.run("state/previous/psyche", &["rollback"]));
+    success(f.psyche(&["start"]));
     let installed = fs::read(f.root().join("bin/psyche")).unwrap();
     assert!(installed == fs::read(&later).unwrap());
     assert_eq!(f.schema("psyche").await, before + 1);

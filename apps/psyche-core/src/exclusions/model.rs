@@ -14,9 +14,10 @@ use psyche_outlets::{
         Wire,
     },
 };
-use psyche_types::{Cancel, SessionKey};
+use psyche_record::Sessions;
+use psyche_types::{Cancel, Entry, SessionKey};
 use sha2::{Digest, Sha256};
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 
 pub(super) struct Pending {
     pub turn: Turn,
@@ -25,17 +26,54 @@ pub(super) struct Pending {
 
 struct Parent<M> {
     inner: M,
+    // A fork inherits the original model affinity but has its own journal.
+    affinity: SessionKey,
     key: SessionKey,
+    db: Sessions,
     exclusions: Exclusions,
 }
 
 impl Exclusions {
-    pub(crate) fn wrap<M: Model>(&self, key: SessionKey, inner: M) -> impl Model + use<M> {
+    pub(crate) fn wrap<M: Model>(
+        &self,
+        affinity: SessionKey,
+        db: Sessions,
+        key: SessionKey,
+        inner: M,
+    ) -> impl Model + use<M> {
         Parent {
             inner,
+            affinity,
             key,
+            db,
             exclusions: self.clone(),
         }
+    }
+}
+
+impl<M> Parent<M> {
+    fn withdrawn(&self) -> Result<usize, ModelError> {
+        let entries = self.db.entries(&self.key).map_err(|_| unavailable())?;
+        // Entries also hides unconfirmable copies. Only an explicit withdrawal
+        // of the original user line counts, even after a fork or shortening.
+        let confirmed: HashSet<_> = entries
+            .items
+            .iter()
+            .filter_map(|item| match &item.event {
+                Entry::Withdrawn { source } => Some(source),
+                _ => None,
+            })
+            .collect();
+        Ok(entries
+            .items
+            .iter()
+            .filter(|item| {
+                matches!(item.event, Entry::Words(_)) && entries.withdrawn.contains(&item.seq)
+            })
+            .filter(|item| {
+                confirmed.contains(&crate::evidence::source(&self.key, item, &entries.origins))
+            })
+            .count())
     }
 }
 
@@ -50,15 +88,10 @@ impl<M: Model> Model for Parent<M> {
 
     fn wire_after(&self, request: &Request, prior: Option<&Receipt>) -> Result<Wire, ModelError> {
         let mut safe = self.inner.wire_after(request, prior)?;
-        if !matches!(&request.affinity, Affinity::Session(key) if key == &self.key) {
+        if !matches!(&request.affinity, Affinity::Session(key) if key == &self.affinity) {
             return Ok(safe);
         }
-        let withdrawn = request
-            .messages
-            .iter()
-            .flat_map(|message| &message.blocks)
-            .filter(|b| matches!(b, Block::Text(t) if t == psyche_record::WITHDRAWN))
-            .count();
+        let withdrawn = self.withdrawn()?;
         self.exclusions
             .sending(Sha256::digest(&safe.bytes).into(), withdrawn)
             .map_err(|_| unavailable())?;

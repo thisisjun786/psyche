@@ -43,7 +43,7 @@ struct Talk {
     asked: bool,
     /// Values an earlier message holds and later answers must not repeat.
     late: Vec<(Kind, String)>,
-    /// Recent parent requests and how many withdrawn lines each one shows.
+    /// Recent parent requests and confirmed user withdrawals at send time.
     sends: VecDeque<([u8; 32], usize)>,
 }
 

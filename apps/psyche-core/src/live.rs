@@ -1219,7 +1219,7 @@ impl Backend for App {
             gateway,
             parent: opening.affinity.clone(),
         };
-        let model = exclusions.wrap(opening.affinity.clone(), model);
+        let model = exclusions.wrap(opening.affinity.clone(), db.clone(), key.clone(), model);
         let cradle = if product.world && engines.iter().any(|name| name == "cradle") {
             load_cradle(
                 JournalTalks {

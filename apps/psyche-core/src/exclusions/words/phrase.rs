@@ -9,18 +9,20 @@ use std::ops::Range;
 /// begin another command. Byte offsets stay the same.
 pub(super) fn opaque(text: &str) -> String {
     let mut closing = None;
+    let mut escaped = false;
     let mut out = String::with_capacity(text.len());
     for (at, c) in text.char_indices() {
         let apostrophe = c == '\''
             && text[..at].ends_with(char::is_alphanumeric)
             && text[at + 1..].starts_with(char::is_alphanumeric);
         if let Some(end) = closing {
-            if c == end && !apostrophe {
+            if c == end && !apostrophe && !escaped {
                 closing = None;
                 out.push(c);
             } else {
                 out.extend(std::iter::repeat_n('_', c.len_utf8()));
             }
+            escaped = c == '\\' && !escaped;
             continue;
         }
         closing = match c {

@@ -51,15 +51,12 @@ CASES = {
     "plain docs → no lane": (["README.md", "docs/guide.md", "AGENTS.md", ".agents/skills/delivery/SKILL.md", "changelog.d/1.md"], _only()),
     "module readmes → no lane": ([
         "apps/README.md", "services/helper/macos/README.md",
-        "crates/method/README.md", "crates/storage/README.md", "crates/cognition/README.md", "core/README.md",
+        "crates/method/README.md", "crates/storage/README.md", "crates/cognition/README.md",
     ], _only()),
     "embedded kits readme → library + core": (["crates/method/kits/README.md"], _lanes("library")),
     "engine wire doc → core": (["docs/core/engine.md"], _lanes()),
     "embedded base prompt → core": (["crates/behavior/base/how-lina-works.md"], _lanes()),
-    "embedded core doc → core": (["core/src/goals/session.md"], _lanes()),
-    "rust core → core": (["core/src/lib.rs"], _lanes()),
-    "core tests → check engine coverage": (["core/src/lib.rs", "core/tests/engine_wire.rs"], _lanes("ci_scripts")),
-    "core targets → check engine coverage": (["core/Cargo.toml"], _lanes("ci_scripts")),
+    "rust core → core": (["crates/runtime/src/lib.rs"], _lanes()),
     "storage manifest → check engine coverage": (["crates/storage/Cargo.toml"], _lanes("ci_scripts")),
     "cognition manifest → check engine coverage": (["crates/cognition/Cargo.toml"], _lanes("ci_scripts")),
     "node manifest → check engine coverage": (["services/node/Cargo.toml"], _lanes("ci_scripts")),
@@ -70,15 +67,14 @@ CASES = {
     "lens config": (["apps/glasses/vitest.glasses.config.ts"], _only("app", "talk", "glasses")),
     "browser setup": (["scripts/ci/browser-apt.sh"], _lanes("ci_scripts", "browser", "glasses")),
     "mock model → talk": (["crates/mock-gateway/src/lib.rs"], _lanes("talk")),
-    # The real-core browser test follows the app and the core's talk routes, and nothing else of the core.
-    "talk routes → talk": (["core/src/adapters/serve/talk.rs", "core/src/talk/history.rs", "scripts/mock-core.sh"],
-                           _lanes("talk")),
+    # The real-core browser test follows the app, the mock gateway and its start script.
+    "mock core → talk": (["scripts/mock-core.sh"], _lanes("talk")),
     "store migration → nothing": (["crates/storage/postgres/migrations/0001_memory_messages.sql"], _lanes()),
     "storage crate → core": (["crates/storage/src/store.rs"], _lanes()),
     "LINA Helper source → helper": (["services/helper/macos/app/Sources/HelperApp/main.swift"], _lanes("helper")),
     "shared masking inputs → core + helper": (["crates/masking/inputs.json"], _lanes("helper")),
     "CI script → ci_scripts": (["scripts/ci/classify_changes.py"], _lanes("ci_scripts")),
-    "CI runner script → ci_scripts + core": (["scripts/ci/cargo_test_parallel.py"], _lanes("ci_scripts")),
+    "CI helper script → ci_scripts + core": (["scripts/ci/device.py"], _lanes("ci_scripts")),
     "CI lint check → ci_scripts alone": (["scripts/ci/check_arch_doc_links.py"], _only("ci_scripts")),
     "library check → ci_scripts + library": (["scripts/ci/check_library_tests.py"],
                                              _lanes("ci_scripts", "library")),
@@ -124,7 +120,7 @@ def _main_output(monkeypatch, capsys, paths: list[str]) -> list[str]:
 
 
 @pytest.mark.parametrize("paths,ci_scripts", [
-    (["core/src/lib.rs", "Cargo.lock", "rust-toolchain.toml"], "false"),
+    (["crates/runtime/src/lib.rs", "Cargo.lock", "rust-toolchain.toml"], "false"),
     (["crates/storage/postgres/migrations/0004_work.sql", "crates/storage/postgres/compose.yaml"], "false"),
     ([".github/workflows/ci.yml"], "true"),
     (["tests/ci/test_classify_changes.py"], "true"),
@@ -138,24 +134,23 @@ def test_a_compiler_bump_alone_still_runs_rust_on_macos(monkeypatch, capsys):
     assert "macos=true" in _main_output(monkeypatch, capsys, ["rust-toolchain.toml"])
 
 
-@pytest.mark.parametrize("path", [".config/nextest.toml", "scripts/ci/cargo_test_parallel.py"])
+@pytest.mark.parametrize("path", [".config/nextest.toml", "rust-toolchain.toml"])
 def test_what_writes_and_reads_the_macos_archive_runs_rust_on_macos(monkeypatch, capsys, path):
     assert "macos=true" in _main_output(monkeypatch, capsys, [path])
 
 
 @pytest.mark.parametrize("paths,core,app", [
     (["apps/web/src/screens/talk.tsx", "apps/native/app/src/macos.rs", "apps/package-lock.json"], "false", "true"),
-    (["core/src/lib.rs"], "true", "false"),
+    (["crates/runtime/src/lib.rs"], "true", "false"),
     (["README.md"], "false", "false"),
     (["docs/core/engine.md"], "true", "false"),
     (["contracts/openapi/goals.yaml"], "true", "true"),
     (["contracts/openapi/other.json"], "true", "false"),
-    (["core/tests/support/postgres-image"], "true", "true"),
     (["crates/storage/postgres/compose.yaml"], "true", "false"),
     (["crates/storage/postgres/migrations/0004_work.sql"], "true", "false"),
-    (["core/src/lib.rs", "apps/client/src/api/goals.generated.ts"], "true", "true"),
+    (["crates/runtime/src/lib.rs", "apps/client/src/api/goals.generated.ts"], "true", "true"),
     ([], "true", "true"),
-], ids=["app-only", "core-only", "docs-only", "engine-doc", "api-schema", "other-api-file", "tests-postgres-image", "installed-postgres-image", "migration", "both", "empty-diff"])
+], ids=["app-only", "core-only", "docs-only", "engine-doc", "api-schema", "other-api-file", "installed-postgres-image", "migration", "both", "empty-diff"])
 def test_main_splits_the_app_from_the_core(monkeypatch, capsys, paths, core, app):
     out = _main_output(monkeypatch, capsys, paths)
     assert f"core={core}" in out
@@ -211,10 +206,10 @@ def test_pull_request_changed_files_parses_gh_output(tmp_path, monkeypatch):
     monkeypatch.setenv("GITHUB_EVENT_PATH", str(_write_event(tmp_path)))
 
     def fake_run(*args, **kwargs):
-        return subprocess.CompletedProcess(args[0], 0, stdout="core/src/lib.rs\nREADME.md\n", stderr="")
+        return subprocess.CompletedProcess(args[0], 0, stdout="crates/runtime/src/lib.rs\nREADME.md\n", stderr="")
 
     monkeypatch.setattr(_mod.subprocess, "run", fake_run)
-    assert pull_request_changed_files() == ["core/src/lib.rs", "README.md"]
+    assert pull_request_changed_files() == ["crates/runtime/src/lib.rs", "README.md"]
 
 
 def test_pull_request_changed_files_returns_empty_when_gh_fails(tmp_path, monkeypatch):
@@ -234,7 +229,7 @@ def test_main_recovers_pr_files_instead_of_fail_open(monkeypatch, capsys):
     monkeypatch.setattr(
         _mod,
         "pull_request_changed_files",
-        lambda: ["core/src/lib.rs", "README.md"],
+        lambda: ["crates/runtime/src/lib.rs", "README.md"],
     )
     monkeypatch.setattr(sys, "stdin", io.StringIO("\n"))
     monkeypatch.delenv("GITHUB_OUTPUT", raising=False)
@@ -259,7 +254,7 @@ def test_main_still_fail_opens_when_recovery_is_empty(monkeypatch, capsys):
 def test_a_capped_compare_list_classifies_the_pull_request_files(monkeypatch, capsys):
     """The compare API stops at 300 files: a core path past the cap must still start the core."""
     docs = [f"docs/f{i}.md" for i in range(300)]
-    monkeypatch.setattr(_mod, "pull_request_changed_files", lambda: [*docs, "core/src/lib.rs"])
+    monkeypatch.setattr(_mod, "pull_request_changed_files", lambda: [*docs, "crates/runtime/src/lib.rs"])
     assert "core=true" in _main_output(monkeypatch, capsys, docs)
 
 

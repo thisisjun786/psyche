@@ -5,9 +5,8 @@
 
 Compared with the base commit, a removed ID must be in retired.txt, a retired ID stays there and names no
 definition again, and a changed definition has a higher version. A file the build would leave out, such as a
-definition named .yml, is refused. What else one tree alone can show, such as a duplicate ID or an unknown kit, is
-refused by the loader and its tests (crates/method/src/platform/assets/scenarios.rs), which also hold that a file is named by
-its ID.
+definition named .yml, is refused. What one tree alone can show, such as an unknown kit or a file not
+named by its ID, is refused by crates/method/tests/shipped.rs.
 """
 
 from __future__ import annotations

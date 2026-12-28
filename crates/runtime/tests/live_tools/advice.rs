@@ -144,36 +144,38 @@ fn every_site_needs_its_own_paired_win() {
         Reaction,
         Continuation,
         Location,
+        Recall,
+        EvidenceSelection,
+        Skill,
+        Delegation,
+        Correction,
+        ClaimConflict,
+        TurnAction,
     ] {
-        let win = Comparison {
-            site,
-            baseline: ("writer", 50),
-            candidate: ("writer", 50),
-            won: true,
-            regressions: 0,
+        let compare = |base, candidate, pairs: &[(u32, u32)]| {
+            Comparison::paired(site, base, candidate, pairs.iter().copied())
         };
+        let writer = ("writer", 50);
+        let win = compare(writer, writer, &[(2, 3), (4, 4)]);
         let default = match site {
-            Worker | Tier | Effort | Shape => Mode::Recommendation,
-            FreeTurn | Reaction | Continuation | Retention => Mode::Ranking,
+            Worker | Tier | Effort | Shape | Skill | Delegation | TurnAction => {
+                Mode::Recommendation
+            }
+            FreeTurn | Reaction | Continuation | Retention | Recall | EvidenceSelection => {
+                Mode::Ranking
+            }
             _ => Mode::Warning,
         };
         assert_eq!(site.mode(), default);
         assert!(!site.eligible(None));
         assert!(site.eligible(Some(&win)));
         for bad in [
-            Comparison { won: false, ..win },
-            Comparison {
-                regressions: 1,
-                ..win
-            },
-            Comparison {
-                candidate: ("other", 50),
-                ..win
-            },
-            Comparison {
-                baseline: ("writer", 51),
-                ..win
-            },
+            compare(writer, writer, &[]),
+            compare(writer, writer, &[(1, 1)]),
+            compare(writer, writer, &[(0, 10), (1, 0)]),
+            compare(writer, ("other", 50), &[(1, 2)]),
+            compare(("writer", 51), writer, &[(1, 2)]),
+            compare(("writer", 0), ("writer", 0), &[(1, 2)]),
         ] {
             assert!(!site.eligible(Some(&bad)));
         }
@@ -241,4 +243,78 @@ async fn answer_warnings_and_abrupt_ends_do_not_change_the_final_result() {
         live.close().await.unwrap();
         assert_eq!(counts.launches.load(SeqCst), 0);
     }
+}
+
+#[tokio::test]
+async fn judgment_gateway_outage_stops_before_writer_and_external_action() {
+    use psyche_runtime::{Error, Module, RunHealth};
+    struct Outage;
+    impl TurnObserver for Outage {
+        fn observe<'a>(&'a self, turn: TurnEvidence<'a>, _: &'a Cancel) -> BoxFuture<'a, ()> {
+            Box::pin(async move {
+                assert_eq!(turn.words, "go");
+                turn.health.stop(Module::Gateway);
+            })
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let (mut parts, model, counts) = fixture(
+        &dir.path().join("chat"),
+        Script::new("send", How::Create),
+        false,
+    );
+    parts.turn_observer = Some(Arc::new(Outage));
+    let live = Icarus::new(parts)
+        .open(
+            key(),
+            opening("send"),
+            How::Create,
+            Some(("go".into(), Delivery::Immediate)),
+        )
+        .await
+        .unwrap();
+    let health: RunHealth = live.health();
+    assert_eq!(
+        timeout(Duration::from_secs(3), health.stopped())
+            .await
+            .unwrap(),
+        Module::Gateway
+    );
+    assert_eq!(live.close().await, Err(Error::Unavailable(Module::Gateway)));
+    assert_eq!(model.sends.load(SeqCst), 0);
+    assert_eq!(counts.launches.load(SeqCst), 0);
+}
+
+#[tokio::test]
+async fn a_hung_turn_observer_only_delays_the_writer_briefly() {
+    struct Hung;
+    impl TurnObserver for Hung {
+        fn observe<'a>(&'a self, _: TurnEvidence<'a>, _: &'a Cancel) -> BoxFuture<'a, ()> {
+            Box::pin(std::future::pending())
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let (mut parts, model, _) = fixture(
+        &dir.path().join("chat"),
+        Script::new("send", How::Create),
+        false,
+    );
+    parts.turn_observer = Some(Arc::new(Hung));
+    let live = Icarus::new(parts)
+        .open(
+            key(),
+            opening("send"),
+            How::Create,
+            Some(("go".into(), Delivery::Immediate)),
+        )
+        .await
+        .unwrap();
+    timeout(Duration::from_secs(4), async {
+        while model.sends.load(SeqCst) == 0 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the writer never ran");
+    let _ = live.close().await;
 }

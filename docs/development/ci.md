@@ -69,7 +69,7 @@ For a future review gate, require the same repository, PR author `github-actions
 
 ## The crates
 
-`Cargo.toml` names the crates that build alone. `core/` is here with its history and stands under `exclude`.
+`Cargo.toml` names the crates that build alone.
 
 Run `python3 scripts/ci/check_icarus_layers.py` from the root to check Icarus
 dependencies. The workspace must contain the six required packages below.
@@ -78,7 +78,7 @@ as each joins the workspace. `Checks` uses `cargo metadata --format-version 1 --
 to read declarations without fetching or building dependencies.
 
 The same check reads independent Cargo workspaces, including replay.
-No engine may depend on `core/` or `apps/psyche-core/`, including through build, development or
+No engine may depend on `apps/psyche-core/`, including through build, development or
 target-specific dependencies. The showroom can depend on the engines it assembles.
 
 | Package | Allowed direct workspace dependencies | External libraries |
@@ -111,7 +111,7 @@ manifesto and architecture documents.
 
 ## Nothing of LINA comes back
 
-`check_psyche_alone.py` fails when a file names a path in one of LINA's folders that this repository does not have. What came along is in `.github/psyche-crossings.txt`. The list only shrinks: run the script with `--shrink` when a crossing is gone. Deleting a file of `core/` turns the places that name it into crossings, so clean them in the same change.
+`check_psyche_alone.py` fails when a file names a path in one of LINA's folders that this repository does not have. What came along is in `.github/psyche-crossings.txt`. The list only shrinks: run the script with `--shrink` when a crossing is gone.
 
 ## No secret and no personal data
 

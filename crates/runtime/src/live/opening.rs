@@ -296,6 +296,7 @@ impl Driver {
                     _ => None,
                 })
                 .unwrap_or_default(),
+            purged: 0,
         };
         // Only a worker that exhausted its retries owes a probe. Some
         // required engines run inline and have no worker to report progress.
@@ -311,7 +312,7 @@ impl Driver {
             d.resume(&items, first, clean).await?;
         }
         if opened > 0 {
-            d.record_withdrawals(None).await?;
+            d.record_withdrawals().await?;
         }
         let dedicated_worker = opened == 0 && d.app.child && d.app.parts.worker.is_some();
         d.journal

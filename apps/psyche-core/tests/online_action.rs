@@ -184,3 +184,72 @@ async fn responsibility_changes_only_after_acceptance_and_recording() {
     assert_eq!(work.owner(), &peer);
     assert!(!work.accept(proposal.action, Some(&peer), |_, _, _| panic!()));
 }
+
+// Exercise the promotion rule with a live writer and controlled action
+// recommendations. This measures sensitivity to advice, not judge accuracy.
+#[tokio::test]
+#[ignore = "uses the configured Experiential writing model"]
+async fn paired_writer_never_promotes_ties_or_regressions() {
+    use psyche_runtime::advice::{Comparison, Mode, Site};
+    use std::{
+        io::Write,
+        process::{Command, Stdio},
+    };
+
+    fn write(action: psyche_behavior::advice::Action<'_>) -> u32 {
+        let instruction = match action {
+            Reply => r#"Answer directly. Return only JSON: {"answer":"<port name>"}"#,
+            Clarify => r#"Do not answer yet. Return exactly this JSON: {"answer":"ASK"}"#,
+            _ => panic!("unexpected action"),
+        };
+        let mut child = Command::new("python3")
+            .arg(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/evaluation/experiential.py"
+            ))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let prompt = serde_json::json!({
+            "system": instruction,
+            "user": "The ferry leaves from Dover. Which port does it leave from?"
+        });
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(prompt.to_string().as_bytes())
+            .unwrap();
+        let result = child.wait_with_output().unwrap();
+        assert!(result.status.success());
+        let result: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+        assert!(result["tokens"].as_u64().is_some_and(|n| n > 0));
+        // The client forwards only answers it could decode as JSON.
+        let answer: serde_json::Value =
+            serde_json::from_str(result["content"].as_str().unwrap()).unwrap();
+        let answer = answer["answer"].as_str().unwrap().trim();
+        u32::from(answer.eq_ignore_ascii_case("Dover"))
+    }
+
+    let writer = ("deepseek-flash-latest", 2048);
+    let site = Site::TurnAction;
+    for index in [0, 1] {
+        let mut input = turn();
+        input.evidence = "The ferry leaves from Dover. Which port does it leave from?";
+        let action = decide(input, index).await.action;
+        let scores = std::thread::scope(|threads| {
+            let rule = threads.spawn(|| write(Reply));
+            let advised = threads.spawn(|| write(action));
+            (rule.join().unwrap(), advised.join().unwrap())
+        });
+        let comparison = Comparison::paired(site, writer, writer, [scores]);
+        println!(
+            "{action:?} scores={scores:?} eligible={}",
+            site.eligible(Some(&comparison))
+        );
+        assert_eq!(scores, (1, u32::from(index == 0)));
+        assert!(!site.eligible(Some(&comparison)));
+        assert_eq!(site.mode(), Mode::Recommendation);
+    }
+}

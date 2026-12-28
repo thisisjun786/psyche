@@ -25,17 +25,17 @@ const FORGET: &str = "Forget the message where I told you my locker number.";
 const DIR: &str = "PSYCHE_RECOVERY_DIR";
 const CHECKPOINT: &str = "PSYCHE_RECOVERY_CHECKPOINT";
 
-fn response(item: Value) -> String {
+pub fn response(item: Value) -> String {
     let event = json!({"type":"response.completed","response":{"output":[item]}});
     format!("data: {event}\n\n")
 }
 
-fn answer(text: &str) -> String {
+pub fn answer(text: &str) -> String {
     response(json!({"type":"message","role":"assistant",
         "content":[{"type":"output_text","text":text}]}))
 }
 
-fn success(cmd: &mut Command) -> String {
+pub fn success(cmd: &mut Command) -> String {
     let output = cmd.output().unwrap();
     assert!(output.status.success(), "{output:?}");
     String::from_utf8(output.stdout).unwrap()
@@ -71,7 +71,11 @@ impl<'a> Core<'a> {
         }
     }
 
-    fn run(&self, gateway: &Gateway, session: &str, engines: &str) -> Command {
+    pub fn run(&self, gateway: &Gateway, session: &str, engines: &str) -> Command {
+        self.command("run", gateway, session, engines)
+    }
+
+    pub fn command(&self, mode: &str, gateway: &Gateway, session: &str, engines: &str) -> Command {
         let mut cmd = binary();
         cmd.current_dir(self.home.join("work"))
             .env("PSYCHE_HOME", &self.home)
@@ -81,19 +85,12 @@ impl<'a> Core<'a> {
             .env("PSYCHE_FORMAT", "openai-responses")
             .env("ICARUS_BASE_URL", gateway.base_url())
             .env("ICARUS_API_KEY", "local")
-            .args([
-                "run",
-                "--model",
-                "fixture",
-                "--session",
-                session,
-                "--engines",
-                engines,
-            ]);
+            .env("PSYCHE_ENGINES", engines)
+            .args([mode, "--model", "fixture", "--session", session]);
         cmd
     }
 
-    fn entries(&self, name: &str) -> Entries {
+    pub fn entries(&self, name: &str) -> Entries {
         Sessions::at(self.home.join("sessions"))
             .entries(&key(name))
             .unwrap()

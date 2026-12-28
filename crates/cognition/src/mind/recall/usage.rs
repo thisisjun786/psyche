@@ -21,7 +21,8 @@ pub struct RankReason {
     pub recency: Moment,
     /// Judge score plus speaker support for the scored prefix, fused path
     /// score otherwise. The best judge score comes first even if
-    /// support lifts another hit above it.
+    /// support lifts another hit above it. A typed judge's score stands
+    /// alone, so neither support nor usage can outweigh its axes.
     pub relevance: f64,
 }
 

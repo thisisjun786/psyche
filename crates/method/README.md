@@ -13,7 +13,7 @@ See the [Larnax guide](LIBRARY-GUIDE.md) ([한국어](LIBRARY-GUIDE.ko.md)) to d
 - `Package::draft` freezes a candidate for testing. The host submits case results for its hash and domain through `Library::review`. Keep the results and replay them when restoring the library. Failures become required regression cases. `withdraw` rolls back that domain only. A permanent handoff exports just the requested agent files for independent review by the next owner.
 - A [kit](src/kit.rs) assembles a pinned skill with a scenario in the same domain, advice, tools and required checks. Only failed or missing requirements create blockers. Evidence must match the scenario and kit.
 
-Run `cargo nextest run --locked -p psyche-method` for the library tests. The application-specific test harness remains separate.
+Run `cargo nextest run --locked -p psyche-method` for the library tests. `tests/shipped.rs` checks the shipped skills, kits and scenarios below.
 
 ## Opening a session or worker
 
@@ -45,7 +45,7 @@ These files describe how a host can route requests and prepare worker runs. The 
 
 ## Scenario review
 
-The inherited [scenario definitions](scenarios/README.md) reference playbooks and work kits by key. Resolve each scenario by stable ID and keep procedures, scripts and secrets outside it. Give base rules and host permission checks precedence. The examples below are candidates for review. They do not indicate installed integrations.
+The [scenario definitions](scenarios/README.md) reference playbooks and work kits by key. Resolve each scenario by stable ID and keep procedures, scripts and secrets outside it. Give base rules and host permission checks precedence. The examples below are candidates for review. They do not indicate installed integrations.
 
 A scenario names an outcome and refers to capabilities the host can resolve. Keep the definition separate from run inputs, credentials, schedules, approvals, and results. Personal combinations belong in owner storage. Reuse the definition across host interfaces. Validate each step against the available actions and their input and output constraints. Reject unknown actions, incompatible inputs, and attempts to supply executable instructions. If access is revoked, stop the affected step even on a pinned run.
 

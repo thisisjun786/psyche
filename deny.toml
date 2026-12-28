@@ -18,10 +18,8 @@ allow = ["SUL-1.0"]
 
 [advisories]
 ignore = [
-    # 2026-12-03: unmaintained, no safe upgrade. lina-core's time zones move off chrono in a
-    # change of their own; drop these two then.
+    # 2026-12-03: unmaintained, no safe upgrade. Drop this when storage and mind-cli move off chrono.
     { id = "RUSTSEC-2026-0543", reason = "chrono unmaintained, no safe upgrade (2026-12-03)" },
-    { id = "RUSTSEC-2026-0555", reason = "chrono-tz unmaintained, no safe upgrade (2026-12-03)" },
 ]
 
 [bans]

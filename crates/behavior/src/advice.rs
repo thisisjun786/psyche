@@ -2,6 +2,10 @@
 //! Per-turn advice only. No plug, tool or delegation is dispatched here.
 use psyche_outlets::{Cancel, judgment::*};
 
+mod staged;
+pub use staged::{Advice, CANDIDATE_LIMIT, Candidate, Materials, Passage};
+pub(crate) use staged::{Stage, agreed, noul};
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Suggestion {
     Answer,
@@ -96,12 +100,7 @@ impl<'a> Turn<'a> {
         scope: JudgmentScope,
         cancel: &Cancel,
     ) -> Result<Decision<'a>, JudgmentError> {
-        use Action::*;
         use Reason::*;
-        let silent = |reason| Decision {
-            action: Silence,
-            reason,
-        };
         if cancel.is_cancelled() {
             return Err(JudgmentError::Cancelled);
         }
@@ -172,17 +171,35 @@ impl<'a> Turn<'a> {
         {
             return Ok(silent(Abstained));
         }
-        let (action, reason) = match (suggestion, skill, delegate) {
-            (Suggestion::Answer, ..) => (Reply, AnswerReady),
-            (Suggestion::Ask, ..) => (Clarify, MissingDetail),
-            (Suggestion::SuggestSkill, Some(id), _) => (ProposeVerifiedSkill(id), SkillFits),
-            (Suggestion::SuggestDelegation, _, Some(id)) => {
-                (ProposeRegisteredDelegation(id), DelegateFits)
-            }
-            _ => return Ok(silent(Unavailable)),
-        };
-        Ok(Decision { action, reason })
+        Ok(resolve(suggestion, skill, delegate))
     }
+}
+
+fn silent<'a>(reason: Reason) -> Decision<'a> {
+    Decision {
+        action: Action::Silence,
+        reason,
+    }
+}
+
+/// A suggestion without a surviving target cannot name one.
+fn resolve<'a>(
+    suggestion: Suggestion,
+    skill: Option<&'a str>,
+    delegate: Option<&'a str>,
+) -> Decision<'a> {
+    use Action::*;
+    let (action, reason) = match (suggestion, skill, delegate) {
+        (Suggestion::Answer, ..) => (Reply, Reason::AnswerReady),
+        (Suggestion::Ask, ..) => (Clarify, Reason::MissingDetail),
+        (Suggestion::SuggestSkill, Some(id), _) => (ProposeVerifiedSkill(id), Reason::SkillFits),
+        (Suggestion::SuggestDelegation, _, Some(id)) => {
+            (ProposeRegisteredDelegation(id), Reason::DelegateFits)
+        }
+        (Suggestion::Silence, ..) => (Silence, Reason::Intentional),
+        _ => (Silence, Reason::Unavailable),
+    };
+    Decision { action, reason }
 }
 
 fn choices() -> Primitive {

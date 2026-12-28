@@ -207,6 +207,8 @@ impl<S: Store> Session<S> {
 /// Check direct copies before a call leaves its conversation. Only the
 /// shared host instructions are public. Caller boundaries come from the
 /// opening envelope. Inspect decoded strings without changing signed bytes.
+/// What the person said or a tool returned in this conversation is not private
+/// to it, even when a memory note repeats it.
 pub fn copies_private_context(items: &[Item], caller: [usize; 2], id: &str, call: &Call) -> bool {
     let mut private = Vec::new();
     for item in items {
@@ -232,6 +234,15 @@ pub fn copies_private_context(items: &[Item], caller: [usize; 2], id: &str, call
             private_text(&note.text, &note.from, &mut private);
         }
     }
+    private.retain(|text| {
+        !items.iter().any(|item| match &item.event {
+            Entry::Words(message) => message.text.contains(text.as_str()),
+            Entry::ToolResult { text: result, .. } | Entry::LateTool { text: result, .. } => {
+                result.contains(text.as_str())
+            }
+            _ => false,
+        })
+    });
     if private.is_empty() {
         return false;
     }

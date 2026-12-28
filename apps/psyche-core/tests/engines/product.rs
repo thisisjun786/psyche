@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 use super::{Gateway, answer, finish, response, run};
+use psyche_contract::Contract;
 use psyche_record::Sessions;
 use psyche_types::Owner;
 use serde_json::{Value, json};
@@ -152,31 +153,124 @@ fn world_and_feelings_can_be_switched_off_independently() {
 }
 
 #[test]
-fn moirai_can_still_read_with_either_or_both_features_off() {
-    for (world, feelings) in [("on", "off"), ("off", "on"), ("off", "off")] {
-        let dir = tempfile::tempdir().unwrap();
-        let read = response(json!({
-            "type":"function_call", "call_id":"note", "name":"read",
-            "arguments": json!({"path":"note.txt"}).to_string()
-        }));
-        let gateway = Gateway::new(vec![read, answer()]);
-        let mut command = pieria(dir.path(), &gateway, "reading");
-        fs::write(dir.path().join("work/note.txt"), "Tide at noon").unwrap();
-        finish(
+fn moirai_keeps_working_and_talking_with_either_or_both_features_off() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let call = |name: &str, arguments: Value| {
+        response(json!({"type":"function_call", "call_id":name, "name":name,
+            "arguments":arguments.to_string()}))
+    };
+    let preset = Path::new(env!("CARGO_MANIFEST_DIR")).join("preset");
+    let setting = Contract::read(&preset, &VERSION.parse().unwrap())
+        .unwrap()
+        .world
+        .unwrap();
+    let places = setting.places.iter().map(|place| format!("\n- {place}"));
+    let courtyard = format!("\n\n{}{}", setting.setting, places.collect::<String>());
+    let mut whole = String::new();
+    for (world, feelings) in [("on", "on"), ("on", "off"), ("off", "on"), ("off", "off")] {
+        let id = format!("world-{world}-feelings-{feelings}");
+        let copy = format!("{id}.txt");
+        let gateway = Gateway::new(vec![
+            call("read", json!({"path":"note.txt"})),
+            call("write", json!({"path":copy, "content":"Tide at noon"})),
+            answer(),
+            answer(),
+        ]);
+        // No engine selection: this is what a new installation starts.
+        let turn = |prompt| {
+            let mut command = run(root, &gateway, &id);
+            fs::write(root.join("work/note.txt"), "Tide at noon").unwrap();
             command
                 .env("PSYCHE_WORLD", world)
-                .env("PSYCHE_FEELINGS", feelings),
-            "Read note.txt",
+                .env("PSYCHE_FEELINGS", feelings)
+                .args(["--allow", "all"]);
+            finish(&mut command, prompt);
+        };
+        turn("Copy note.txt.");
+        assert_eq!(
+            fs::read_to_string(root.join("work").join(&copy)).unwrap(),
+            "Tide at noon"
         );
-        let [first, next]: [Value; 2] = gateway.requests().try_into().unwrap();
-        check_moirai(&first, world == "on", feelings == "on");
-        assert!(next["input"].as_array().unwrap().iter().any(|item| {
-            item["type"] == "function_call_output"
-                && item["call_id"] == "note"
-                && item["output"]
-                    .as_str()
-                    .is_some_and(|text| text.contains("Tide at noon"))
-        }));
+        turn("What did you copy?");
+
+        let requests = gateway.requests();
+        assert_eq!(requests.len(), 4, "{id}");
+        assert!(requests[1]["input"].to_string().contains("Tide at noon"));
+        assert!(requests[3]["input"].to_string().contains("Copy note.txt."));
+        let instructions = requests[0]["instructions"].as_str().unwrap();
+        for request in &requests {
+            check_moirai(request, world == "on", feelings == "on");
+            assert_eq!(request["instructions"], instructions, "{id}");
+        }
+        if whole.is_empty() {
+            instructions.clone_into(&mut whole);
+        }
+        // Switching a feature off removes its own words and nothing else.
+        let mut expected = whole.clone();
+        if world == "off" {
+            assert!(expected.contains(&courtyard));
+            expected = expected.replace(&courtyard, "");
+        }
+        if feelings == "off" {
+            expected = expected
+                .split('\n')
+                .filter(|line| !line.starts_with("Let your own perspective and feelings show"))
+                .collect::<Vec<_>>()
+                .join("\n");
+        }
+        assert_eq!(instructions, expected, "{id}");
+    }
+}
+
+#[test]
+fn a_product_with_its_own_world_receives_nothing_from_the_bundled_one() {
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let version = VERSION.parse().unwrap();
+    let bundled = Contract::read(&manifest.join("preset"), &version).unwrap();
+    let world = bundled.world.unwrap();
+    let agent = &bundled.agents[0];
+    let mut foreign = world.places;
+    foreign.extend([format!("You are {}", agent.name), "Courtyard".into()]);
+    // Compare sentence by sentence to catch a partial leak.
+    for text in [&world.setting, &agent.specialty, &agent.voice] {
+        foreign.extend(text.split(". ").map(String::from));
+    }
+    let rules = bundled.texts.every_agent.unwrap();
+    foreign.extend(rules.lines().map(String::from));
+
+    let dir = tempfile::tempdir().unwrap();
+    let harbor = manifest.join("../../crates/contract/example");
+    for switch in ["on", "off"] {
+        let gateway = Gateway::new(vec![answer()]);
+        finish(
+            run(dir.path(), &gateway, switch)
+                .env("PSYCHE_PRODUCT", &harbor)
+                .env("PSYCHE_WORLD", switch)
+                .env("PSYCHE_FEELINGS", switch),
+            "Hello",
+        );
+        let request = &gateway.requests()[0];
+        let instructions = request["instructions"].as_str().unwrap();
+        assert!(instructions.contains("You are Mara, a Harbor agent."));
+        assert!(instructions.contains("Name a boat by its name"));
+        for own in ["A small harbor town with a ferry", "- the net loft"] {
+            assert_eq!(instructions.contains(own), switch == "on", "{own}");
+        }
+        let everything = [instructions.to_owned(), strings(&request["input"])].concat();
+        for text in &foreign {
+            assert!(!everything.contains(text.as_str()), "bundled text: {text}");
+        }
+    }
+}
+
+// Decoded text, so that escaping cannot hide a match.
+fn strings(value: &Value) -> String {
+    match value {
+        Value::String(text) => format!("{text}\n"),
+        Value::Array(items) => items.iter().map(strings).collect(),
+        Value::Object(fields) => fields.values().map(strings).collect(),
+        _ => String::new(),
     }
 }
 

@@ -2,7 +2,10 @@
 use super::{driver::Driver, *};
 use crate::drive::seat::FileSeat;
 use psyche_record::Session;
-use psyche_types::{Entry, SourceRef, Unsure};
+use psyche_types::{Cancel, Entry, SourceRef, Unsure};
+
+mod waiting;
+pub(super) use waiting::stopped;
 
 /// Withdrawal is a runtime capability. Engines receive only `Commit`.
 pub trait SessionSeat: Commit {
@@ -41,39 +44,78 @@ impl Driver {
         &mut self,
         source: Option<SourceRef>,
     ) -> Result<(), Error> {
-        if self.record_withdrawals(source).await? {
-            self.purge_withdrawals().await?;
+        // Finish a withdrawal the person asked for here, even if they stop now.
+        let stop = match source {
+            Some(_) => Cancel::default(),
+            None => self.stop.token.clone(),
+        };
+        // A stop can interrupt the rewrite after its marker is durable.
+        if self.record(source, stop.clone()).await? || self.withdrawn()? > self.purged {
+            self.purge(stop).await?;
         }
         Ok(())
     }
 
     // Check the seat before publishing an opening. Its marker belongs to
     // the same durable batch as any staged recovery entries.
-    pub(super) async fn record_withdrawals(
-        &mut self,
-        source: Option<SourceRef>,
-    ) -> Result<bool, Error> {
-        let Some(seat) = self.app.parts.seat.as_ref() else {
-            return Ok(false);
-        };
-        record(
-            &mut self.session,
-            seat.as_ref(),
-            source,
-            &self.app.task_sources,
-        )
-        .await
+    pub(super) async fn record_withdrawals(&mut self) -> Result<(), Error> {
+        let stop = self.opening_stop();
+        let result = self.record(None, stop.clone()).await;
+        self.owe(&stop, result.map(drop))
     }
 
     // Reconcile even an existing marker: the previous process may have
     // died after committing it and before replacing any of the files.
     pub(super) async fn purge_withdrawals(&mut self) -> Result<(), Error> {
-        let Some(seat) = self.app.parts.seat.as_ref() else {
+        let stop = self.opening_stop();
+        let result = self.purge(stop.clone()).await;
+        self.owe(&stop, result)
+    }
+
+    fn opening_stop(&self) -> Cancel {
+        if self.app.child {
+            self.stop.token.clone()
+        } else {
+            self.app.parts.opening_stop.clone()
+        }
+    }
+
+    // A stop must still open the session, so that its end is recorded as a
+    // stop. The next request repeats a check that this one left out.
+    fn owe(&self, stop: &Cancel, result: Result<(), Error>) -> Result<(), Error> {
+        match result {
+            Err(error) if stop.is_cancelled() && error == stopped() => {
+                self.stop.cancel();
+                Ok(())
+            }
+            result => result,
+        }
+    }
+
+    fn withdrawn(&self) -> Result<usize, Error> {
+        Ok(crate::host::history::known(self.session.items()?).len())
+    }
+
+    async fn record(&mut self, source: Option<SourceRef>, stop: Cancel) -> Result<bool, Error> {
+        let Some(seat) = self.storage(stop) else {
+            return Ok(false);
+        };
+        record(&mut self.session, &seat, source, &self.app.task_sources)
+            .await
+            .map_err(|error| seat.cause(error))
+    }
+
+    async fn purge(&mut self, stop: Cancel) -> Result<(), Error> {
+        let Some(seat) = self.storage(stop) else {
             return Ok(());
         };
-        if !purge(&mut self.session, seat.as_ref()).await? {
+        if !purge(&mut self.session, &seat)
+            .await
+            .map_err(|error| seat.cause(error))?
+        {
             return Ok(());
         }
+        self.purged = self.withdrawn()?;
         // Keep subscriber positions and approval decisions intact. Discard
         // transient previews, which can split a quote between deltas.
         let mut log = self.feed.log.lock().expect("event log");

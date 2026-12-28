@@ -3,7 +3,9 @@ use super::*;
 use crate::mind::{
     clock,
     ports::{Judge, PortError},
+    recall::{Query, TypedJudge},
 };
+use psyche_outlets::judgment::*;
 use psyche_outlets::outlets::{Cx, Heard, HeardIn, Note, Outlet, Plug, PlugError};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -45,8 +47,13 @@ fn timed(
         calls: AtomicUsize::new(0),
         change: Box::new(change),
     });
-    let notes = block(Plug::<Heard>::at(
-        &worker.with_judge(judge.clone()),
+    let notes = heard(&worker.with_judge(judge.clone()));
+    (notes, judge.calls.load(Ordering::SeqCst))
+}
+
+fn heard(worker: &Engine) -> Result<Vec<Note>, PlugError> {
+    block(Plug::<Heard>::at(
+        worker,
         &HeardIn {
             owner: owner(),
             session: "speak".into(),
@@ -58,8 +65,54 @@ fn timed(
             deadline: At(2000),
             cancel: Cancel::default(),
         },
-    ));
-    (notes, judge.calls.load(Ordering::SeqCst))
+    ))
+}
+
+#[derive(Default)]
+struct Asked(std::sync::Mutex<Vec<String>>);
+
+impl JudgmentOutlet for Asked {
+    fn judge<'a>(
+        &'a self,
+        request: JudgmentBatchRequest,
+        _: &'a Cancel,
+    ) -> BoxFuture<'a, Result<Vec<JudgmentOutcome>, JudgmentError>> {
+        let mut asked = self.0.lock().unwrap();
+        asked.extend(request.questions.iter().map(|q| q.prompt.clone()));
+        let answers = vec![Ok(Judgment::Noul { yes: 0.8 }); request.questions.len()];
+        Box::pin(async { Ok(answers) })
+    }
+}
+
+#[test]
+fn typed_judge_ranks_a_live_note_by_what_the_journal_still_cites() {
+    let _clock = clock::freeze();
+    let mut f = setup(Kind::Fact);
+    f.journal = Journal::new("second", "orchid");
+    let (baseline, _) = timed(f.follow().0, |_| {});
+    // The seat holds the claim about Oslo, but the journal has lost its line.
+    let asked = Arc::new(Asked::default());
+    let scope = JudgmentScope {
+        owner: owner(),
+        visibility_scope: "private".into(),
+        reference_timestamp: At(50),
+        source_revision: 1,
+        model_path: "dedicated".into(),
+        deadline: At(2000),
+    };
+    let visible = Query::new(&owner(), "Oslo orchid", Moment(50)).scope;
+    let judge = TypedJudge::new(asked.clone(), scope, visible, 0.6);
+    let notes = heard(&f.follow().0.with_judge(Arc::new(judge))).unwrap();
+    let leading = |notes: &[Note]| {
+        let body: serde_json::Value = serde_json::from_str(&notes[0].text).unwrap();
+        body["memory_data"][0].to_string()
+    };
+    assert!(leading(&baseline.unwrap()).contains("Oslo"));
+    assert!(leading(&notes).contains("orchid"));
+    assert!(notes[0].text.contains("Oslo"));
+    let asked = asked.0.lock().unwrap();
+    assert_eq!(asked.len(), 4);
+    assert!(asked.iter().all(|p| p.contains("Passage: \"Ada: orchid\"")));
 }
 
 #[test]

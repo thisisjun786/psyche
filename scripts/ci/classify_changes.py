@@ -23,7 +23,7 @@ _GLASSES_FILES = {
 _COMPARE_CAP, _PULL_FILES_CAP = 300, 3000
 _WIDE_PATHS = (".github/workflows/ci.yml", ".github/actions/")
 _CI_SCRIPT_PATHS = (
-    "tests/ci/", "scripts/ci/", ".github/", "deploy/server/install.sh", "core/tests/", "core/Cargo.toml",
+    "tests/ci/", "scripts/ci/", ".github/", "deploy/server/install.sh",
     "crates/method/skills/", "scripts/dev/skill_reach.py", "scripts/dev/skill_reach_cases.json",
     "crates/storage/Cargo.toml", "crates/cognition/Cargo.toml", "services/node/Cargo.toml", "services/telegram/Cargo.toml",
 )
@@ -43,7 +43,6 @@ _MODULE_READMES = frozenset({
     "apps/native/README.md",
     "crates/cognition/README.md",
     "contracts/README.md",
-    "core/README.md",
     "crates/method/README.md",
     "services/README.md",
     "services/helper/macos/README.md",
@@ -51,8 +50,8 @@ _MODULE_READMES = frozenset({
     "crates/storage/README.md",
     "crates/storage/postgres/migrations/README.md",
 })
-# The talk routes of the core and what the real-core browser test starts them with (apps/web/tests/core-talk.spec.ts).
-_TALK_PATHS = ("core/src/talk", "core/src/adapters/serve/talk", "crates/mock-gateway/", "scripts/mock-core.sh")
+# What the real-core browser test starts the talk routes with (apps/web/tests/core-talk.spec.ts).
+_TALK_PATHS = ("crates/mock-gateway/", "scripts/mock-core.sh")
 # The helper's Swift tests read the shared masking inputs.
 _HELPER_PATHS = ("services/helper/", "crates/masking/")
 _LIBRARY_PATHS = ("crates/method/", _DESIGN_EVAL, "scripts/ci/check_library_tests.py", *_WIDE_PATHS)
@@ -60,10 +59,10 @@ _CORE_DOCS = frozenset({"docs/core/engine.md"})
 RED_FIX_LABELS = frozenset({"dev-red-fix", "main-red-fix"})
 _PLATFORM_PREFIXES = (
     *_WIDE_PATHS, "services/helper/", "rust-toolchain.toml", ".cargo/", "Cargo.toml", "Cargo.lock",
-    "core/Cargo.toml", "core/build.rs", "crates/storage/Cargo.toml", "crates/cognition/Cargo.toml",
+    "crates/storage/Cargo.toml", "crates/cognition/Cargo.toml",
     "services/node/Cargo.toml", "services/telegram/Cargo.toml", "scripts/release/pack_server.sh",
     # Only the macOS jobs write and read a test archive.
-    ".config/", "scripts/ci/cargo_test_parallel.py",
+    ".config/",
 )
 _MACOS_NAME_TOKENS = ("macos", "darwin", "launchd", "keychain")
 _RUST_PLATFORM_TOKENS = ("locale", "linux", "arm64", "aarch64", "platform")
@@ -72,31 +71,6 @@ _RUST_PLATFORM_TOKENS = ("locale", "linux", "arm64", "aarch64", "platform")
 _PLATFORM_CORE_PATHS = (
     "services/node/",
     "services/telegram/",
-    "core/src/goals",
-    "core/src/adapters/serve/node",
-    "core/src/platform/nodes",
-    "core/tests/node_suite",
-    "core/tests/goals_suite",
-    "core/tests/goal_suite",
-    "core/tests/lina_node/",
-    "core/src/adapters/serve/goal_",
-    "core/src/adapters/tools/goal_",
-    "core/src/adapters/wire/landlock.rs",
-    "core/src/adapters/wire/worker.rs",
-    "core/tests/worker_",
-    "core/src/platform/models/judge/check.rs",
-    "core/src/platform/models/judge/tests.rs",
-    "core/src/platform/scheduler/script",
-    "core/tests/engine_local/goal.rs",
-    "core/tests/engine_local/precheck.rs",
-    # Keep the other inputs from skipped entries narrow, especially under tests/talk/ (#2071).
-    "core/src/memory/pages/history.rs",
-    "crates/cognition/src/memory/reembed.rs",
-    "core/src/platform/models/model/parts.rs",
-    "core/src/adapters/serve/oauth.rs",
-    "core/src/adapters/tools/skill_view.rs",
-    "crates/cognition/tests/engine_local/reembed.rs",
-    "core/tests/talk/secrets",
 )
 
 
@@ -129,8 +103,7 @@ def classify(files: list[str]) -> dict[str, bool]:
     every = not files
     wide = every or any(f.startswith(_WIDE_PATHS) for f in files)
     schema = any(f.startswith("contracts/openapi/") and f.endswith(".yaml") for f in files)
-    # The App job installs the versions of the tests' image and fails when they differ (.github/actions/runner-postgres).
-    app = every or schema or "core/tests/support/postgres-image" in files or any(f.startswith((_APP, *_WIDE_PATHS)) and not _is_plain_doc(f) for f in files)
+    app = every or schema or any(f.startswith((_APP, *_WIDE_PATHS)) and not _is_plain_doc(f) for f in files)
     return {
         "helper": wide or any(f.startswith(_HELPER_PATHS) and not _is_plain_doc(f) for f in files),
         "macos": wide,
@@ -160,7 +133,7 @@ def _platform_path(path: str) -> bool:
         return False
     name = path.lower()
     return any(t in name for t in _MACOS_NAME_TOKENS) or (
-        path.startswith(("core/", "crates/storage/", "crates/cognition/", "services/")) and any(t in name for t in _RUST_PLATFORM_TOKENS)
+        path.startswith(("crates/storage/", "crates/cognition/", "services/")) and any(t in name for t in _RUST_PLATFORM_TOKENS)
     )
 
 

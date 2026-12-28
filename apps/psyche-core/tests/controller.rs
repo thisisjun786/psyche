@@ -121,6 +121,7 @@ impl Question {
             call: format!("c{}", self.act),
             tool: "write".into(),
             arguments: r#"{"file":"notes.txt"}"#.into(),
+            reversible: false,
         }
     }
 

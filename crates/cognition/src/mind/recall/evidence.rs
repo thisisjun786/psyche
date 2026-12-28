@@ -2,6 +2,7 @@
 use super::{
     Query, Ranking,
     changes::{Changes, previous},
+    cited::{Passage, Support, support as check},
     record, sequence,
 };
 use crate::mind::{
@@ -118,6 +119,8 @@ pub(super) struct Evidence {
     pub stale: BTreeSet<u64>,
     /// Originals cited by those predecessors alone.
     pub dropped: BTreeSet<Ref>,
+    /// Only filled for a judge, before any visible range is cut out of a line.
+    support: BTreeMap<u64, Support>,
 }
 
 impl Evidence {
@@ -140,15 +143,23 @@ impl Evidence {
         } else {
             (hits.len() as f64 / count as f64).ln()
         };
-        let score = move |hit: &super::Ranked| {
-            let support = if speaker(hit) == anchor && hit.ranks.contains_key(&super::Path::Links) {
+        let clue = move |hit: &super::Ranked| {
+            if speaker(hit) == anchor && hit.ranks.contains_key(&super::Path::Links) {
                 weight
             } else {
                 0.0
-            };
-            f64::from(hit.judged.unwrap()) + support
+            }
         };
-        hits[1..].sort_by(|a, b| score(b).total_cmp(&score(a)));
+        // Typed axes already weigh each passage, so there the clue only
+        // breaks ties. It must never lift a suspected injection.
+        let score = move |hit: &super::Ranked| {
+            let judged = f64::from(hit.judged.unwrap());
+            judged + if hit.advice.is_some() { 0.0 } else { clue(hit) }
+        };
+        hits[1..].sort_by(|a, b| {
+            let tie = || clue(b).total_cmp(&clue(a));
+            score(b).total_cmp(&score(a)).then_with(tie)
+        });
         score
     }
 
@@ -157,6 +168,22 @@ impl Evidence {
             Item::Claim(id) if self.covered.contains(id) => None,
             Item::Claim(id) => Some(&self.claims.get(id)?.claim.text),
             Item::Said(id) => Some(&self.lines.get(id)?.text),
+        }
+    }
+
+    pub fn passage(&self, item: &Item) -> Passage {
+        match item {
+            Item::Said(id) => {
+                let line = &self.lines[id];
+                Passage {
+                    text: format!("{}: {}", line.speaker, line.text),
+                    support: Support::Itself,
+                }
+            }
+            Item::Claim(id) => Passage {
+                text: self.claims[id].claim.text.clone(),
+                support: self.support.get(id).cloned().unwrap_or(Support::Itself),
+            },
         }
     }
 
@@ -204,6 +231,7 @@ impl Evidence {
         let mut seen = ids.clone();
         let mut families = BTreeSet::new();
         let mut inline = BTreeMap::<u64, Vec<u64>>::new();
+        let mut derived = BTreeSet::new();
         while !ids.is_empty() {
             let batch: Vec<_> = std::mem::take(&mut ids).into_iter().collect();
             let rows = view
@@ -237,6 +265,9 @@ impl Evidence {
                     // committed record still depends on every ancestor for
                     // withdrawal, but neither roots nor Note.from should
                     // expose an earlier edition or its original lines.
+                    if !row.claim.derived_from.is_empty() {
+                        derived.insert(row.seq);
+                    }
                     row.claim.derived_from.clear();
                     refs.extend(row.claim.evidence.iter().map(|q| q.line.clone()));
                     data.claims.insert(row.seq, row);
@@ -346,17 +377,34 @@ impl Evidence {
                 .all(|r| sequence(r).is_some_and(|n| data.claims.contains_key(&n)))
         });
         data.changes = Changes::new(data.claims.values(), data.verdicts.values());
-        if !refs.is_empty() {
+        let lines = if refs.is_empty() {
+            vec![]
+        } else {
             let centers = refs.into_iter().collect::<Vec<_>>();
             let around = usize::from(q.scope.edition.is_none());
-            for line in view.lines(q.owner, &centers, around).await? {
-                if known(line.at)
-                    && q.scope.within.is_none_or(|s| {
-                        s.from.is_none_or(|t| t <= line.at) && s.to.is_none_or(|t| line.at < t)
-                    })
-                {
-                    data.lines.insert(line.source.clone(), line);
+            view.lines(q.owner, &centers, around).await?
+        };
+        if q.judge.is_some() {
+            // A citation can lie outside the period in question and still stand.
+            let current: BTreeMap<_, _> = lines
+                .iter()
+                .filter(|l| known(l.at))
+                .map(|l| (&l.source, l))
+                .collect();
+            for (&seq, row) in &data.claims {
+                if !derived.contains(&seq) {
+                    let found = check(&row.claim, |id| current.get(id).copied());
+                    data.support.insert(seq, found);
                 }
+            }
+        }
+        for line in lines {
+            if known(line.at)
+                && q.scope.within.is_none_or(|s| {
+                    s.from.is_none_or(|t| t <= line.at) && s.to.is_none_or(|t| line.at < t)
+                })
+            {
+                data.lines.insert(line.source.clone(), line);
             }
         }
         if !data.roots.is_empty() && data.lines.values().any(|l| l.of.is_some()) {

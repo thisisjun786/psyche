@@ -166,6 +166,28 @@ fn failures(errors: Vec<Failure>) -> Vec<Entry> {
         .collect()
 }
 
+fn live_notes(items: &[Item], gone: &Gone, names: &HashMap<String, &str>) -> Notes {
+    let cut = items
+        .iter()
+        .rev()
+        .find_map(|i| match &i.event {
+            Entry::Shortened(s) => Some(s.cut),
+            _ => None,
+        })
+        .unwrap_or_default();
+    items
+        .iter()
+        .filter(|i| i.seq > cut)
+        .filter_map(|i| match &i.event {
+            Entry::Note(name, note) if survives(&note.from, gone) => Some((
+                names.get(name).copied().unwrap_or(name).to_owned(),
+                note.clone(),
+            )),
+            _ => None,
+        })
+        .collect()
+}
+
 fn add_notes(batch: &mut Vec<Entry>, notes: Notes) {
     batch.extend(notes.into_iter().map(|(name, n)| Entry::Note(name, n)));
 }
@@ -202,6 +224,13 @@ pub async fn opening_batch(
     let Some(parts) = required.value else {
         return Err(Error::Instructions(required.failures));
     };
+    let reset = || {
+        if let Some(restore) = &plugs.restore {
+            restore(key, &[]);
+        }
+    };
+    reset();
+    let _guard = Collection(&reset);
     let notes = plugs.opening_notes(input(), cancel).await?;
     if cancel.is_cancelled() {
         return Err(Error::Cancelled);
@@ -262,12 +291,16 @@ impl<'a, S: Store> SessionOutlets<'a, S> {
         }
         let batch = opening_batch(self.session.key(), self.plugs, self.cancel, settings).await?;
         self.session.record_batch(batch).await?;
+        // Each placement rebuilds the delivered ranges from the journal.
         Ok(())
     }
 
     /// The owner records Words at arrival, even while waiting for tools.
     pub async fn place(&mut self, id: MessageId) -> Result<(), Error> {
-        self.place_inner(id, None, &|_, _| {}).await.map(|_| ())
+        let restore = self.plugs.restore.as_deref();
+        self.place_inner(id, None, restore.unwrap_or(&|_, _| {}))
+            .await
+            .map(|_| ())
     }
 
     /// Use a turn selector and a host callback that replaces the collector's
@@ -319,6 +352,8 @@ impl<'a, S: Store> SessionOutlets<'a, S> {
         let (_, request, _) = psyche_model::replay::replay(self.session.key(), &items)
             .map_err(|_| Error::Sequence)?;
         let gone = known(&items);
+        let child = self.parent()?.is_some();
+        let track = !child && (policy.is_some() || self.plugs.restore.is_some());
         let mut retained = if let Some(policy) = policy {
             let Some(view) = Retained::read(self.session, &items, &gone, &names)
                 .filter(|v| v.allowed(policy, &input))
@@ -326,10 +361,14 @@ impl<'a, S: Store> SessionOutlets<'a, S> {
                 return Ok(Placement::UnavailableHistory);
             };
             view
+        } else if track {
+            Retained {
+                notes: live_notes(&items, &gone, &names),
+                ..Default::default()
+            }
         } else {
             Retained::default()
         };
-        let child = self.parent()?.is_some();
         let report = if child {
             // Meter the approved task without invoking any parent collectors.
             Report {
@@ -337,7 +376,7 @@ impl<'a, S: Store> SessionOutlets<'a, S> {
                 failures: vec![],
             }
         } else {
-            let key = policy.map(|_| self.session.key().clone());
+            let key = track.then(|| self.session.key().clone());
             let reset = || {
                 if let Some(key) = &key {
                     restore(key, retained.deliveries());
@@ -452,16 +491,8 @@ impl<'a, S: Store> SessionOutlets<'a, S> {
             return Err(Error::Cancelled);
         }
         let recorded = self.session.record_batch(batch).await?;
-        if policy.is_some() && !child {
-            retained
-                .notes
-                .extend(recorded.into_iter().filter_map(|item| match item.event {
-                    Entry::Note(name, note) => {
-                        let plug = names.get(&name).copied().unwrap_or(&name);
-                        Some((plug.to_owned(), note))
-                    }
-                    _ => None,
-                }));
+        if track {
+            retained.notes.extend(live_notes(&recorded, &gone, &names));
             restore(self.session.key(), retained.deliveries());
         }
         Ok(Placement::Recorded)
@@ -1068,6 +1099,57 @@ mod selection_tests {
                         .any(|i| matches!(i.event, Entry::Placed(_) | Entry::Note(..)))
                 );
             }
+        }
+    }
+
+    #[tokio::test]
+    async fn live_placement_only_advances_recall_after_a_durable_append() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("journal");
+        let moved = dir.path().join("offline");
+        let memory = Memory::default();
+        let cursor = memory.clone();
+        let dispatcher = memory
+            .dispatcher()
+            .with_delivery_restore(move |key, notes| cursor.restore(key, notes));
+        let cancel = Cancel::default();
+        let mut session = open(&path).await;
+        session.record(words(1)).await.unwrap();
+        std::fs::rename(&path, &moved).unwrap();
+        let result = SessionOutlets {
+            session: &mut session,
+            plugs: &dispatcher,
+            cancel: &cancel,
+        }
+        .place(MessageId(1))
+        .await;
+        assert!(matches!(result, Err(Error::Record(StoreError::Unsure(_)))));
+        drop(session);
+        assert!(memory.0.lock().unwrap().is_empty());
+        std::fs::rename(&moved, &path).unwrap();
+        let mut session = open(&path).await;
+        for id in [1, 3] {
+            if id == 3 {
+                session.record(words(id)).await.unwrap();
+            }
+            SessionOutlets {
+                session: &mut session,
+                plugs: &dispatcher,
+                cancel: &cancel,
+            }
+            .place(MessageId(id))
+            .await
+            .unwrap();
+            assert_eq!(*memory.0.lock().unwrap(), ["0..5", "6..9"]);
+            assert_eq!(
+                session
+                    .items()
+                    .unwrap()
+                    .iter()
+                    .filter(|i| matches!(i.event, Entry::Note(..)))
+                    .count(),
+                2
+            );
         }
     }
 

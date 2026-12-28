@@ -32,8 +32,8 @@ def run(repo: Path, *args: str) -> tuple[int, str]:
     return proc.returncode, proc.stdout + proc.stderr
 
 
-GOALS = "core/src/goals.rs"
-TALK = "core/src/talk/run.rs"
+GOALS = "crates/storage/src/goals.rs"
+TALK = "crates/storage/src/talk/run.rs"
 
 
 def test_arrows_own_schema_tests_and_prose_pass(tmp_path: Path) -> None:
@@ -46,16 +46,16 @@ def test_arrows_own_schema_tests_and_prose_pass(tmp_path: Path) -> None:
             "#[cfg(test)]\nmod tests {\n    use crate::talk::run;\n"
             '    const Q: &str = "INSERT INTO talk.messages VALUES (1)";\n}\n'
         ),
-        "core/src/goals/tests.rs": "use crate::talk;\n",
+        "crates/storage/src/goals/tests.rs": "use crate::talk;\n",
     })
     assert run(repo) == (0, "check_domain_boundaries: 0 known crossing(s), 0 new, 0 gone\n")
 
 
 def test_channels_arrows_allow_calls_but_keep_tables_private(tmp_path: Path) -> None:
-    channels = "core/src/channels/mod.rs"
+    channels = "crates/storage/src/channels/mod.rs"
     repo = tree(tmp_path, {
         TALK: 'use crate::channels;\nconst Q: &str = "SELECT id FROM channels.messages";\n',
-        "core/src/memory.rs": "use crate::channels;\n",
+        "crates/storage/src/memory.rs": "use crate::channels;\n",
         channels: "use crate::{talk::forget, memory::forget, permissions, world};\n",
         GOALS: "use crate::channels;\n",
     }, migrations={"0001_a.sql": "CREATE SCHEMA channels; CREATE TABLE channels.messages (id bigint);"})
@@ -69,7 +69,7 @@ def test_channels_arrows_allow_calls_but_keep_tables_private(tmp_path: Path) -> 
 
 
 def test_capture_meets_only_memory_and_permissions_and_keeps_tables_private(tmp_path: Path) -> None:
-    capture, memory = "core/src/capture/mod.rs", "core/src/memory.rs"
+    capture, memory = "crates/storage/src/capture/mod.rs", "crates/storage/src/memory.rs"
     migrations = {"0001_a.sql": "CREATE SCHEMA capture; CREATE TABLE capture.records (id bigint);"}
     allowed = {
         capture: 'use crate::{memory, permissions};\nconst Q: &str = "SELECT id FROM capture.records";\n',
@@ -81,12 +81,12 @@ def test_capture_meets_only_memory_and_permissions_and_keeps_tables_private(tmp_
     code, out = run(tree(tmp_path / "forbidden", {
         capture: "use crate::{channels, goals, talk, world};\n",
         memory: 'const Q: &str = "SELECT id FROM capture.records";\n',
-        **{f"core/src/{domain}.rs": "use crate::capture;\n" for domain in others},
+        **{f"crates/storage/src/{domain}.rs": "use crate::capture;\n" for domain in others},
     }, migrations=migrations))
     assert code == 1
     assert crossings(out) == sorted([
         *(f"{capture} use crate::{domain}" for domain in ("channels", "goals", "talk", "world")),
-        *(f"core/src/{domain}.rs use crate::capture" for domain in others),
+        *(f"crates/storage/src/{domain}.rs use crate::capture" for domain in others),
         f"{memory} read capture.records",
     ])
 
@@ -107,7 +107,7 @@ def test_memory_reaches_only_talk_records_and_never_the_table(tmp_path: Path) ->
 
 
 def test_goals_reaches_only_talk_goals_and_never_the_table(tmp_path: Path) -> None:
-    goals = "core/src/goals/session.rs"
+    goals = "crates/storage/src/goals/session.rs"
     repo = tree(tmp_path, {goals: (
         "use crate::talk::{self, goals::{self, Turn}, goals_old, run};\n"
         "fn f() { crate::talk::goals::turn_exists(); }\n"
@@ -212,11 +212,11 @@ def crossings(out: str) -> list[str]:
 
 
 @pytest.mark.parametrize(("file", "source", "finding"), [
-    ("crates/method/src/goals/kit/browser.rs", "use crate::talk::run", "use crate::talk::run"),
-    ("crates/storage/src/cli/storage_check.rs", '"SELECT id FROM talk.messages"', "read talk.messages"),
-    ("core/src/adapters/serve/talk.rs", '"SELECT 1 FROM goals.goals"', "read goals.goals"),
-    ("core/src/adapters/tools/open.rs", '"SELECT id FROM talk.messages"', "read talk.messages"),
-    ("core/src/other/new.rs", '"SELECT id FROM channels.rooms"', "read channels.rooms"),
+    ("crates/method/src/goals/kit.rs", "use crate::talk::run", "use crate::talk::run"),
+    ("crates/storage/src/check.rs", '"SELECT id FROM talk.messages"', "read talk.messages"),
+    ("crates/storage/src/adapters/serve/talk.rs", '"SELECT 1 FROM goals.goals"', "read goals.goals"),
+    ("crates/storage/src/adapters/tools/open.rs", '"SELECT id FROM talk.messages"', "read talk.messages"),
+    ("crates/storage/src/other/new.rs", '"SELECT id FROM channels.rooms"', "read channels.rooms"),
     ("services/node/src/main.rs", "lina_core::goals::drive()", "use lina_core::goals::drive"),
     ("services/node/src/job.rs", "use lina_core::goals::{contract, drive as d}", "use lina_core::goals::drive"),
 ])
@@ -287,7 +287,7 @@ def test_node_relative_paths_follow_reexports_across_files(tmp_path: Path) -> No
 def test_rust_paths_stop_at_the_other_domains_public_name(tmp_path: Path) -> None:
     repo = tree(tmp_path, {
         GOALS: "use crate as root; use root::talk as chat; fn f() { chat::notice(); }",
-        "core/src/talk.rs": "pub use internal::notice;",
+        "crates/storage/src/talk.rs": "pub use internal::notice;",
     })
     assert crossings(run(repo)[1]) == [f"{GOALS} use crate::talk", f"{GOALS} use crate::talk::notice"]
 
@@ -296,7 +296,7 @@ def test_cognition_and_world_reach_neither_the_code_nor_the_tables_of_each_other
     feels, met = "crates/cognition/src/memory/friendships.rs", "crates/world/src/world/encounters.rs"
     tables = {"0001_a.sql": "CREATE SCHEMA memory; CREATE SCHEMA world; CREATE TABLE memory.friendships (id bigint); "
                             "CREATE TABLE world.observations (id bigint);"}
-    core = {"core/src/application/friendships.rs": "use crate::{memory::friendships, world::encounters};"}
+    core = {"crates/storage/src/application/friendships.rs": "use crate::{memory::friendships, world::encounters};"}
     assert run(tree(tmp_path / "joined", core, migrations=tables))[0] == 0
     code, out = run(tree(tmp_path / "planted", {
         **core,
@@ -646,7 +646,7 @@ def test_moved_and_renamed_definitions_use_the_live_owner_and_name(tmp_path: Pat
 
 
 def test_shrink_preserves_unused_permanent_allowances(tmp_path: Path) -> None:
-    permanent = "core/src/store.rs call talk.recover_turns  # permanent: startup recovery\n"
+    permanent = "crates/storage/src/store.rs call talk.recover_turns  # permanent: startup recovery\n"
     repo = tree(tmp_path, {}, allowlist=permanent + f"{GOALS} read talk.messages\n")
     assert run(repo, "--shrink")[0] == 0
     assert (repo / ".github/domain-boundary-allowlist.txt").read_text() == permanent
@@ -665,13 +665,13 @@ def test_shrink_preserves_unused_permanent_allowances(tmp_path: Path) -> None:
 ])
 def test_sql_names_any_object_a_migration_gave_a_domain_schema(tmp_path: Path, migration: str, query: str,
                                                                 expected: list[str]) -> None:
-    memory = "core/src/memory.rs"
+    memory = "crates/storage/src/memory.rs"
     repo = tree(tmp_path, {memory: f'const Q: &str = "{query}";\n'},
                 migrations={"0001_a.sql": MIGRATION, "0002_b.sql": migration})
     assert crossings(run(repo)[1]) == [f"{memory} {line}" for line in expected]
 
 
-SCHEDULER = "core/src/platform/scheduler/tick.rs"
+SCHEDULER = "crates/storage/src/platform/scheduler/tick.rs"
 
 
 def test_the_scheduler_calls_any_domain_and_owns_its_tables(tmp_path: Path) -> None:
@@ -681,14 +681,14 @@ def test_the_scheduler_calls_any_domain_and_owns_its_tables(tmp_path: Path) -> N
             'const A: &str = "INSERT INTO public.fires (id) VALUES (1)";\n'
             'const B: &str = "UPDATE public.routines SET id = 2 FROM public.events";\n'
         ),
-        "core/src/platform/scheduler.rs": 'const C: &str = "SELECT id FROM public.routines";\n',
+        "crates/storage/src/platform/scheduler.rs": 'const C: &str = "SELECT id FROM public.routines";\n',
     })
     assert run(repo) == (0, "check_domain_boundaries: 0 known crossing(s), 0 new, 0 gone\n")
 
 
 @pytest.mark.parametrize(("path", "code", "found"), [
     (SCHEDULER, 'const Q: &str = "SELECT id FROM talk.messages";', "read talk.messages"),
-    ("core/src/platform/scheduler.rs", 'const Q: &str = "DELETE FROM goals.todos";', "write goals.todos"),
+    ("crates/storage/src/platform/scheduler.rs", 'const Q: &str = "DELETE FROM goals.todos";', "write goals.todos"),
     (GOALS, 'const Q: &str = "UPDATE public.routines SET id = 1";', "write public.routines"),
     (TALK, 'const Q: &str = "SELECT id FROM public.fires";', "read public.fires"),
     (GOALS, "use crate::talk::Turn;", "use crate::talk::Turn"),
@@ -698,7 +698,7 @@ def test_direct_access_across_the_scheduler_fails(tmp_path: Path, path: str, cod
     assert code_ == 1 and f"new crossing: {path} {found}" in out, out
 
 
-NODES = "core/src/platform/nodes.rs"
+NODES = "crates/storage/src/platform/nodes.rs"
 
 
 def test_the_node_registry_calls_any_domain_and_alone_writes_its_tables(tmp_path: Path) -> None:

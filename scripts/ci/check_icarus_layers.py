@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Check Icarus layers and keep every engine independent of both core directories."""
+"""Check Icarus layers and keep every engine independent of Psyche Core and of any core/ folder."""
 
 import argparse
 import json

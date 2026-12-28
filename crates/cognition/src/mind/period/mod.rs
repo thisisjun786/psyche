@@ -128,6 +128,11 @@ impl Link {
     }
 }
 
+/// Whether the rules alone say how two claims stand, without asking a model.
+pub(super) fn settled(old: &Kept, fresh: &Kept) -> bool {
+    Pair { old, fresh }.settle().is_some()
+}
+
 #[derive(Clone, Copy)]
 struct Pair<'a> {
     old: &'a Kept,

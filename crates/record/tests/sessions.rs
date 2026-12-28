@@ -1251,3 +1251,44 @@ async fn a_forgotten_message_takes_the_tool_results_that_followed() {
         assert!(matches!(line.what, What::Noted { .. }), "{line:?}");
     }
 }
+
+#[tokio::test]
+async fn a_memory_is_private_until_this_conversation_shows_the_same_text() {
+    let folder = Folder::new("shown-here");
+    let db = Sessions::at(&folder.0);
+    let gate = Gate::new(Box::new(Deny));
+    let mut s = Session::open(key(), RunId(1), &gate, db.create(&key()).unwrap())
+        .await
+        .unwrap();
+    s.record(Entry::Opened(Box::new(settings(Format::Messages))))
+        .await
+        .unwrap();
+    let note = |text: &str| {
+        Entry::Note(
+            "memory".into(),
+            Note {
+                text: text.into(),
+                from: vec![],
+                seen: Seen::ModelOnly,
+            },
+        )
+    };
+    s.record(note("The gate code is 4417.")).await.unwrap();
+    s.record(note("The boat sails on Friday.")).await.unwrap();
+    say(&mut s, 1, "Remind the crew: The boat sails on Friday.").await;
+    let caller = s.caller_bytes().unwrap();
+    let copies = |text: &str| {
+        let call = Call {
+            act: Act {
+                id: 1,
+                rev: 1,
+                kind: Kind::Outward,
+            },
+            tool: "write".into(),
+            args: serde_json::json!({ "content": text }).to_string(),
+        };
+        psyche_record::copies_private_context(s.items().unwrap(), caller, "w", &call)
+    };
+    assert!(copies("The gate code is 4417."));
+    assert!(!copies("The boat sails on Friday."));
+}

@@ -6,7 +6,7 @@ Cross-module schemas, data formats, and versions owned by the `contracts` produc
 
 ## Ownership and boundaries
 
-- Owns OpenAPI specifications (`openapi/`), shared model effort constants (`models/efforts.json`) and runtime frame contracts (`core/src/adapters/wire/frame.rs`).
+- Owns OpenAPI specifications (`openapi/`) and shared model effort constants (`models/efforts.json`).
 - Allowed outbound module dependencies: none. Shared contracts never depend on another module's implementation.
 
 ## Physical entry points

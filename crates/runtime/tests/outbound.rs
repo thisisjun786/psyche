@@ -766,3 +766,49 @@ async fn embedded_and_duplicate_fields_are_safe_in_previews_payloads_and_errors(
         model.check(1);
     }
 }
+
+#[tokio::test]
+async fn replay_keeps_clean_thinking_and_omits_the_redacted_copy() {
+    let original = r#"{ "type":"thinking","thinking":"plan","signature":"ghp_1234567890ABCDE" }"#;
+    for (thinking, replay) in [("plan", true), ("violet meadow", false), ("password: spring882", false)] {
+        let model = Arc::new(Capture::default());
+        let raw = original.replace("plan", thinking);
+        model.replies.lock().unwrap().push_back(vec![
+            Ok(Piece::Block(signed(&raw))),
+            Ok(Piece::Block(Block::Text("safe answer".into()))),
+            Ok(Piece::End(Stop::Done)),
+        ]);
+        let (events, journal) = live(&model, private(), 2).await;
+        model.check(2);
+        let sends = model.sends.lock().unwrap();
+        let next = std::str::from_utf8(&sends[1].bytes).unwrap();
+        for text in [&events[..], &journal, next] {
+            assert!(!text.contains("violet") && !text.contains("spring882"));
+            assert!(text.contains("safe answer"));
+        }
+        assert_eq!(next.contains(original), replay);
+        assert_eq!(next.contains("signature"), replay);
+        assert_eq!(journal.contains("redacted-secret"), !replay);
+    }
+}
+
+#[tokio::test]
+async fn chat_and_model_numbers_have_different_contexts_through_replay() {
+    let card = "4111111111111111";
+    let model = Arc::new(Capture::default());
+    let answer = format!("let n = {card};");
+    model.replies.lock().unwrap().push_back(vec![
+        Ok(Piece::Text(answer.clone())),
+        Ok(Piece::End(Stop::Done)),
+    ]);
+    let mut run = private();
+    run.input = card.into();
+    let (events, journal) = live(&model, run, 2).await;
+    let sends = model.sends.lock().unwrap();
+    assert!(!std::str::from_utf8(&sends[0].bytes).unwrap().contains(card));
+    for text in [&events[..], &journal, std::str::from_utf8(&sends[1].bytes).unwrap()] {
+        assert!(text.contains(&answer));
+        assert!(!text.replace(&answer, "").contains(card));
+        assert!(text.contains("redacted-secret"));
+    }
+}

@@ -173,3 +173,55 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod zones {
+    use super::*;
+    use psyche_types::{Block, Format};
+
+    fn opaque(format: Format, raw: &str) -> Block {
+        Block::Opaque { provider: format.name().into(), model: "fixture".into(), raw: Json(raw.into()) }
+    }
+
+    #[test]
+    fn machine_fields_only_check_registered_values() {
+        let token = ["ghp_", "1234567890ABCDE"].concat();
+        for block in [
+            Block::Image { mime: "image/png".into(), base64: token.clone() },
+            opaque(Format::Messages, &format!(r#"{{"type":"thinking","thinking":"safe","signature":"{token}"}}"#)),
+            opaque(Format::Messages, &format!(r#"{{"type":"redacted_thinking","data":"{token}"}}"#)),
+            opaque(Format::Responses, &format!(r#"{{"type":"reasoning","encrypted_content":"{token}","summary":[]}}"#)),
+        ] {
+            let mut blocks = vec![block.clone()];
+            Privacy(&[]).received(&mut blocks).unwrap();
+            Privacy(&[]).protect(&mut blocks).unwrap();
+            assert_eq!(blocks, [block]);
+            let hidden = ["34567890".into()];
+            assert!(Privacy(&hidden).received(&mut blocks.clone()).is_err());
+            assert!(Privacy(&hidden).protect(&mut blocks).is_err());
+        }
+    }
+
+    #[test]
+    fn readable_items_are_masked_before_the_structural_check() {
+        let hidden = ["violet meadow".into()];
+        let raw = r#"{ "type":"message","role":"assistant","content":[{"type":"output_text","text":"a violet\u0020meadow"},{"type":"refusal","refusal":"password: spring882"}] }"#;
+        let mut blocks = vec![opaque(Format::Responses, raw)];
+        Privacy(&hidden).received(&mut blocks).unwrap();
+        assert_eq!(crate::live::visible(&mut blocks, String::new()), "a «redacted-secret»");
+        Privacy(&hidden).protect(&mut blocks).unwrap();
+        let Block::Opaque { raw, .. } = &blocks[0] else { unreachable!() };
+        assert_eq!(raw.0.matches("«redacted-secret»").count(), 2);
+        assert!(!raw.0.contains("violet") && !raw.0.contains("spring882"));
+    }
+
+    #[test]
+    fn bare_numbers_in_tool_arguments_are_not_payment_data() {
+        let mut blocks = vec![Block::Call { id: "call".into(), item_id: None, tool: "calc".into(), args: Json(r#"{"n":4111111111111111}"#.into()) }];
+        Privacy(&[]).received(&mut blocks).unwrap();
+        Privacy(&[]).protect(&mut blocks).unwrap();
+        let Block::Call { args, .. } = &mut blocks[0] else { unreachable!() };
+        args.0 = r#"{"billing":4111111111111111}"#.into();
+        assert!(Privacy(&[]).protect(&mut blocks).is_err());
+    }
+}

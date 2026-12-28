@@ -16,6 +16,8 @@ mod cuts;
 mod deaths;
 #[path = "live_tools/doubtful.rs"]
 mod doubtful;
+#[path = "live_tools/guards.rs"]
+mod guards;
 #[path = "live_tools/immediate.rs"]
 mod immediate;
 #[path = "live_tools/immediate_crash.rs"]

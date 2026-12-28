@@ -10,7 +10,7 @@ use psyche_outlets::model::{
 use psyche_record::Begun;
 use psyche_record::tools::{Effect, Gone, Identity, Pending, Reopened, Survivors, Tools};
 use psyche_runtime::{ChildHands, Error};
-use psyche_tools::Hands;
+use psyche_tools::{Access, Hands};
 use psyche_types::{Cancel, ChildGrant, SessionKey};
 use std::fs::{self, File};
 use std::io::{self, Write};
@@ -98,7 +98,11 @@ fn pin(dir: &Path, key: &SessionKey, root: &File) -> io::Result<()> {
     }
 }
 
-pub(crate) fn factory(parent: &ChildGrant, dir: &Path) -> Result<Arc<ChildHands>, Failure> {
+pub(crate) fn factory(
+    parent: &ChildGrant,
+    dir: &Path,
+    access: Access,
+) -> Result<Arc<ChildHands>, Failure> {
     let dir = dir.canonicalize()?;
     let parent = parent.clone();
     Ok(Arc::new(move |key, grant| {
@@ -121,7 +125,7 @@ pub(crate) fn factory(parent: &ChildGrant, dir: &Path) -> Result<Arc<ChildHands>
         #[cfg(not(target_os = "linux"))]
         let cwd = root.clone();
         Ok(Arc::new(Bound {
-            worker: Hands::new(key.clone(), cwd, worker.clone()).with_confinement(true),
+            worker: hands::bound(Hands::new(key.clone(), cwd, worker.clone()), access),
             executable: worker,
             handle,
             root,

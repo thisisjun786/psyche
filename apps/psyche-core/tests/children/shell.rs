@@ -135,7 +135,7 @@ fn scene(format: Format, restart: bool) {
             .env("ICARUS_API_KEY", "fixture-only")
             .env("PSYCHE_FORMAT", format.name())
             .args(["run", "--session", "parent", "--model", "fixture"])
-            .args(["--engines", "none", "--allow", "all", prompt])
+            .args(["--engines", "none", "--allow", "delegate,shell", prompt])
             .stdout(Stdio::piped());
         App(cmd.spawn().unwrap())
     };

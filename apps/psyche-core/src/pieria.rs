@@ -99,7 +99,7 @@ impl Product {
         // the selection even when no session plug will be installed.
         product
             .definition(&product.method(world, feelings))
-            .compile(&names(&crate::hands::tools()))
+            .compile(&names(&crate::hands::tools(psyche_tools::Access::Confined)))
             .map_err(|_| config("invalid Pieria definition"))?;
         Ok(product)
     }
@@ -310,7 +310,9 @@ mod tests {
         };
         if options.instructions.is_none() {
             let product = Product::load().unwrap();
-            let behavior = product.behavior(&hands::tools(), false).unwrap();
+            let behavior = product
+                .behavior(&hands::tools(psyche_tools::Access::Confined), false)
+                .unwrap();
             register(&mut plugs, behavior, &mut caller);
         }
         let cx = Cx {

@@ -1317,6 +1317,52 @@ async fn a_memory_is_private_until_this_conversation_shows_the_same_text() {
     assert!(copies(&s, "The boat sails on Friday."));
 }
 
+#[tokio::test]
+async fn naming_the_working_folder_or_a_heading_copies_nothing_private() {
+    for path in ["/app", "/srv/agent/workspace"] {
+        let folder = Folder::new("folder-shown");
+        let db = Sessions::at(&folder.0);
+        let gate = Gate::new(Box::new(Deny));
+        let mut s = Session::open(key(), RunId(1), &gate, db.create(&key()).unwrap())
+            .await
+            .unwrap();
+        let mut opening = settings(Format::Messages);
+        let shared = opening.fixed.len();
+        opening.grant.folder = path.into();
+        opening.fixed +=
+            "\n\n# Target: code\n## Changes\n#pier-secret-9\nNever name the hidden harbor.";
+        opening.tail = format!("Working directory: {path}\nVault: 7731");
+        s.record(Entry::Opened(Box::new(opening))).await.unwrap();
+        say(&mut s, 1, "List the files.").await;
+        let copies = |tool: &str, args: serde_json::Value| {
+            let act = Act {
+                id: 1,
+                rev: 1,
+                kind: Kind::Outward,
+            };
+            let call = Call {
+                act,
+                tool: tool.into(),
+                args: args.to_string(),
+            };
+            psyche_record::copies_private_context(s.items().unwrap(), [shared, 0], "c", &call)
+        };
+        assert!(!copies("ls", serde_json::json!({ "path": path })));
+        let command = format!("cd {path} && ls {path}/src");
+        assert!(!copies("shell", serde_json::json!({ "command": command })));
+        for heading in ["code", "Changes", "## Changes"] {
+            assert!(!copies("write", serde_json::json!({ "content": heading })));
+        }
+        // Everything else in the opening is still private.
+        for text in ["7731", "#pier-secret-9", "Never name the hidden harbor."] {
+            assert!(
+                copies("write", serde_json::json!({ "content": text })),
+                "{text}"
+            );
+        }
+    }
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn snapshot_excludes_writers_and_erases_forks_before_restoring() {

@@ -1,6 +1,7 @@
 #![cfg(target_os = "linux")]
 
 #[path = "../src/process.rs"]
+#[allow(dead_code)] // Each test uses part of this module.
 mod process;
 #[path = "../src/tree.rs"]
 mod tree;
@@ -80,6 +81,7 @@ while time.monotonic() < end:
         Path::new("."),
         tool,
         &args.to_string(),
+        psyche_tools::Access::Session,
     )
     .unwrap();
     let identity = (worker.pid(), worker.start, &worker.nonce);

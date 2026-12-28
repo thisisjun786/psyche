@@ -330,12 +330,30 @@ shell tools within its granted directory. It cannot delegate, change
 memory or ask for permission. In `chat` and `rpc`, a child can read and
 answer. Writes and commands require `run` with the corresponding `--allow`
 names, for example `--allow delegate,write` or `--allow delegate,shell`.
-The task must also grant the tool. Parent and child shell commands both
-require operating system confinement, even with `--allow all`. The worker
-refuses the command when confinement is unavailable. The current worker
-supports confined commands on native x86-64 Linux with Landlock ABI 6 and
-seccomp. See [shell execution](../../crates/tools/README.md#shell-execution)
-for the available programs and filesystem limits.
+The task must also grant the tool.
+
+Parent and child shell commands run in an operating system sandbox by
+default. It offers basic file and text utilities, no network and no paths
+outside the working directory. The worker refuses the command when the
+sandbox is unavailable. A command that hits a denial counts as failed, even
+if its last program succeeded. See
+[shell execution](../../crates/tools/README.md#shell-execution) for the
+supported systems and limits.
+
+`run --allow all` lifts the sandbox. Commands then run in an ordinary shell
+as your account, with every installed program, the network and any path.
+File tools accept paths anywhere, and delegated children have the same
+access. Use it where the model may do anything you could, such as a
+disposable container. To lift the sandbox without approving anything, pass
+`--unconfined` to `chat`, `run` or `rpc`. Neither setting is saved. The next
+invocation is confined again unless you repeat it, and a resumed session is
+told when its access has changed.
+
+With full access, a server started with `nohup` or `setsid` keeps running
+after its command finishes, and after Psyche exits. Redirect its output to a
+file. Other background jobs end with their command. A stop or time limit
+ends everything the running command started, detached or not.
+
 Existing sessions keep the tools they opened with.
 
 Resume the parent to collect an interrupted child's answer. Child journals
@@ -368,6 +386,12 @@ recovery confirms it never started and this invocation grants it again.
 `run` refuses unanswered questions left by an earlier invocation. Chat
 and RPC ask again. Policy and Plug restrictions still hold. `run` tells
 the model about refusals so it can finish its answer.
+
+When `run` may use the shell and the model answers after changing files
+without a successful command since, Psyche asks it once to check the work
+before finishing. After three failures of one tool in a row, Psyche suggests
+another approach. Both reminders follow the recorded conversation, so cached
+instructions stay valid, and neither extends the turn limit.
 
 ## Known limit with Opus through Magpie
 

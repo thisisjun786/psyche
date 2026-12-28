@@ -17,6 +17,7 @@ test = false
 [dependencies]
 libc = "0.2.192"
 psyche-tools = { path = "../../crates/tools" }
+regex = "1.13.2"
 
 [dev-dependencies]
 psyche-loop = { path = "../../crates/loop" }

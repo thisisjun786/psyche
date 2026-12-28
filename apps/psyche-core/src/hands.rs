@@ -4,15 +4,20 @@ use crate::{cli::Exit, program::Failure};
 use psyche_permission::{Gate, Rules};
 use psyche_record::tools::Tools;
 use psyche_runtime::Reason;
-use psyche_tools::{Hands, catalog};
+use psyche_tools::{Access, Hands, catalog};
 use psyche_types::{Call, Kind, SessionKey};
 use std::collections::BTreeSet;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::sync::Arc;
 
-pub(crate) fn tools() -> Vec<psyche_types::Tool> {
-    let mut tools = psyche_tools::tools();
+/// The invocation's access. A saved session records only its opening tools.
+pub(crate) fn access(full: bool) -> Access {
+    if full { Access::Full } else { Access::Confined }
+}
+
+pub(crate) fn tools(access: Access) -> Vec<psyche_types::Tool> {
+    let mut tools = psyche_tools::tools_for(access);
     tools.push(psyche_runtime::delegate_tool());
     tools
 }
@@ -142,12 +147,24 @@ pub(crate) fn worker_tool(name: &str) -> bool {
 ///
 /// Fails if the worker is unavailable or the tools could access their own
 /// executable or journal through the working folder.
-pub fn hands(key: SessionKey, folder: &str, dir: &Path) -> Result<Arc<dyn Tools>, Failure> {
+pub fn hands(
+    key: SessionKey,
+    folder: &str,
+    dir: &Path,
+    access: Access,
+) -> Result<Arc<dyn Tools>, Failure> {
     let root = Path::new(folder).canonicalize()?;
     let worker = checked_worker(&root, dir)?;
-    Ok(Arc::new(
-        Hands::new(key, root, worker).with_confinement(true),
-    ))
+    Ok(Arc::new(bound(Hands::new(key, root, worker), access)))
+}
+
+/// Confine unless this invocation was explicitly given full access.
+pub(crate) fn bound(hands: Hands, access: Access) -> Hands {
+    if access == Access::Full {
+        hands.with_full_access()
+    } else {
+        hands.with_confinement(true)
+    }
 }
 
 pub(crate) fn checked_worker(root: &Path, dir: &Path) -> Result<std::path::PathBuf, Failure> {

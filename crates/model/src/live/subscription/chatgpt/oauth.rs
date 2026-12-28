@@ -29,6 +29,7 @@ pub(super) fn challenge(verifier: &str) -> String {
 pub(super) struct Claims {
     pub expires: Option<u64>,
     pub account: Option<String>,
+    pub user: Option<String>,
     pub fedramp: bool,
 }
 
@@ -42,12 +43,14 @@ pub(super) fn claims(token: &str) -> Claims {
         return Claims::default();
     };
     let auth = &value["https://api.openai.com/auth"];
+    let id = |name: &str| {
+        let id = auth[name].as_str().filter(|id| !id.is_empty());
+        id.map(String::from)
+    };
     Claims {
         expires: value["exp"].as_u64(),
-        account: auth["chatgpt_account_id"]
-            .as_str()
-            .filter(|id| !id.is_empty())
-            .map(String::from),
+        account: id("chatgpt_account_id"),
+        user: id("chatgpt_user_id").or_else(|| id("user_id")),
         fedramp: auth["chatgpt_account_is_fedramp"] == true,
     }
 }

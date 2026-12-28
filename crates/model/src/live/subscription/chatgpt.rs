@@ -7,13 +7,13 @@
 mod account;
 mod callback;
 pub(super) mod direct;
-pub(in crate::live) mod limits;
+mod limits;
 mod oauth;
 mod store;
 #[cfg(test)]
 mod tests;
 
-pub(in crate::live) use direct::Direct;
+pub(in crate::live) use direct::{Direct, Serving};
 pub use oauth::{BrowserLogin, DeviceLogin, Login};
 
 use reqwest::Url;
@@ -25,6 +25,16 @@ use std::{
 /// Psyche's own sign-in inside a slot's folder.
 pub(super) fn file(folder: &Path) -> PathBuf {
     folder.join("chatgpt.json")
+}
+
+/// Names the account signed in at this folder without revealing it.
+pub(super) fn owner(folder: &Path, managed: bool) -> Option<String> {
+    let tokens = if managed {
+        store::read(&file(folder))
+    } else {
+        store::linked(folder)
+    };
+    tokens.ok().map(|t| account::Credential::from(t).owner())
 }
 
 /// Whether a Codex folder holds a ChatGPT sign-in. Codex keeps an API key in

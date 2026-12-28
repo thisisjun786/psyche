@@ -21,7 +21,7 @@ use super::{
 };
 use crate::{budget::Completion, thinking::Protocol};
 pub use chatgpt::{AuthError, BrowserLogin, DeviceLogin, Login, codex_signed_in};
-pub(in crate::live) use chatgpt::{Direct, limits::spent};
+pub(in crate::live) use chatgpt::{Direct, Serving};
 use psyche_outlets::{BoxFuture, Cancel, model::Answering};
 use psyche_types::{At, ModelError, Piece, Stop, Usage};
 pub use slots::Standing;
@@ -199,6 +199,17 @@ impl Subscription {
         chatgpt::login(folder)
     }
 
+    fn slot(&self, sign_in: &SignIn) -> Slot {
+        let slot = Slot::new(self, sign_in);
+        if self.provider == Provider::ChatGpt
+            && let Some(folder) = &sign_in.directory
+            && let Some(owner) = chatgpt::owner(folder, sign_in.managed)
+        {
+            slot.belongs_to(&owner);
+        }
+        slot
+    }
+
     fn find(&self, account: Option<&str>) -> Option<&SignIn> {
         match account {
             None => self.sign_ins.first(),
@@ -209,7 +220,7 @@ impl Subscription {
     /// Forget that a sign-in failed, after the person signed in again.
     pub fn renewed(&self, account: Option<&str>) {
         if let Some(sign_in) = self.find(account) {
-            Slot::new(self, sign_in).renewed();
+            self.slot(sign_in).renewed();
         }
     }
 
@@ -217,7 +228,7 @@ impl Subscription {
     #[must_use]
     pub fn standings(&self) -> Vec<Standing> {
         let standing = |sign_in| {
-            let mut standing = Slot::new(self, sign_in).standing();
+            let mut standing = self.slot(sign_in).standing();
             standing.needs_sign_in |= sign_in.absent();
             standing
         };

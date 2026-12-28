@@ -82,11 +82,7 @@ struct SendGuard<'a> {
     rejected: bool,
     recorder: &'a Recorder,
     billing: Option<riya::Billing<'a>>,
-    served: Option<(
-        &'a subscription::Direct,
-        Arc<subscription::Slot>,
-        reqwest::header::HeaderMap,
-    )>,
+    served: Option<subscription::Serving<'a>>,
     model: String,
     format: Format,
     sent: At,

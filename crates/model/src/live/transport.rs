@@ -26,7 +26,7 @@ use super::{
     responses::{Responses, responses_diagnostic},
     riya::{self, Chat, Riya, RiyaReceipt, request::chat_body},
     sse::{Frames, MAX_EVENT},
-    subscription::{self, Direct, Halt, Lane, Provider, Subscription, spent},
+    subscription::{self, Direct, Lane, Provider, Serving, Subscription},
 };
 
 const CONNECTION: &str = "The connection to the model failed.";
@@ -559,7 +559,12 @@ impl Gateway {
         };
         let label = served.slot.account.clone();
         let decoder = Decoder::Responses(Responses::subscription(model, label, served.tag));
-        attempt.served = Some((lane, served.slot, served.response.headers().clone()));
+        attempt.served = Some(Serving {
+            lane,
+            slot: served.slot,
+            owner: served.owner,
+            headers: served.response.headers().clone(),
+        });
         Ok(Box::new(Answer {
             deadline,
             incoming: Incoming::of(&decoder, Some(&served.response)),
@@ -692,10 +697,8 @@ impl SendGuard<'_> {
         }
         // Only an answer in progress arrives here, so its limit is not retried
         // within the attempt. A new attempt starts on the next sign-in.
-        let limit = self.served.as_ref().and_then(|(lane, slot, headers)| {
-            slot.report(spent(body, headers, &self.model)?);
-            Some(lane.slots.interrupted(Halt::Exhausted, &self.model))
-        });
+        let served = self.served.as_ref();
+        let limit = served.and_then(|serving| serving.stopped(body, &self.model));
         let error = limit.unwrap_or_else(|| classify(status, body, retry));
         self.rejected = self.first_piece.is_none()
             && matches!(error, ModelError::TooLong | ModelError::Refused(_));

@@ -237,3 +237,30 @@ fn limits_end_at_their_reset_and_are_shared_through_the_state_folder() {
         assert!(!text.contains("\"a\"") && !text.contains("/a"));
     }
 }
+
+#[test]
+fn a_late_report_about_a_replaced_account_is_ignored() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut settings = settings(&["a"], None, &[]);
+    settings.state = Some(folder.path().into());
+    let slot = || Slot::new(&settings, &settings.sign_ins[0]);
+    let (early, late) = (slot(), slot());
+    let limit = || Report::RateLimit {
+        family: None,
+        reset_at: Some(clock::now() + DAY),
+    };
+    early.belongs_to("old");
+    early.report_for("old", limit());
+    assert!(late.limited(OPUS).is_some());
+    late.belongs_to("new");
+    assert_eq!(late.limited(OPUS), None);
+    // The first process still remembers the old account.
+    early.report_for("old", weekly(0.1, 100, true));
+    early.report_for("old", limit());
+    for slot in [&early, &late] {
+        assert_eq!(slot.limited(OPUS), None);
+        assert!(!slot.fresh("old") && !slot.fresh("new"));
+    }
+    early.report_for("new", weekly(0.1, 100, true));
+    assert!(late.fresh("new") && !late.fresh("old"));
+}

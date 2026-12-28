@@ -18,7 +18,11 @@ use crate::{
 };
 use psyche_outlets::BoxFuture;
 use psyche_types::{Cancel, ModelError};
-use reqwest::{Client, Response, StatusCode, header::RETRY_AFTER};
+use reqwest::{
+    Client, Response, StatusCode,
+    header::{HeaderMap, RETRY_AFTER},
+};
+use serde_json::Value;
 use std::sync::{Arc, Mutex, PoisonError};
 
 /// Stands for no account, so nothing recorded under it is ever replayed.
@@ -37,6 +41,25 @@ pub(in crate::live) struct Served {
     pub slot: Arc<Slot>,
     /// Names the account in recorded reasoning.
     pub tag: String,
+    /// Names whose allowance it used.
+    pub owner: String,
+}
+
+/// The sign-in behind an answer in progress.
+pub(in crate::live) struct Serving<'a> {
+    pub lane: &'a Direct,
+    pub slot: Arc<Slot>,
+    pub owner: String,
+    pub headers: HeaderMap,
+}
+
+impl Serving<'_> {
+    /// Settle a limit reported inside the answer.
+    pub fn stopped(&self, body: &Value, model: &str) -> Option<ModelError> {
+        let limit = spent(body, &self.headers, model)?;
+        self.slot.report_for(&self.owner, limit);
+        Some(self.lane.slots.interrupted(Halt::Exhausted, model))
+    }
 }
 
 impl Direct {
@@ -71,12 +94,21 @@ impl Direct {
         found.ok_or_else(|| fatal("Invalid model configuration").into())
     }
 
+    /// Someone may have signed in to another account since the last request.
+    fn identify(&self) {
+        for slot in self.slots.iter() {
+            if let Ok(Ok(by)) = self.account(slot).map(|account| account.stored()) {
+                slot.belongs_to(&by.owner());
+            }
+        }
+    }
+
     /// The account to encode the next request for. Sending corrects a guess.
     pub fn tag(&self, model: &str) -> String {
         let slot = self.slots.likely(model);
         let account = slot.and_then(|slot| self.account(slot).ok());
         account
-            .and_then(|account| account.tag().ok())
+            .and_then(|account| Some(account.stored().ok()?.tag()))
             .unwrap_or_else(|| NOBODY.into())
     }
 
@@ -97,6 +129,7 @@ impl Direct {
             cancel,
             reason: Mutex::default(),
         };
+        self.identify();
         let served = tokio::select! {
             biased;
             () = cancel.cancelled() => Err(ModelError::Cancelled),
@@ -137,7 +170,7 @@ impl Sending<'_> {
     async fn read(slot: &Slot, account: &Account, by: &Credential) -> Result<Step<()>, Halt> {
         match account.usage(by).await {
             Ok(reading) => {
-                reading.tell(slot);
+                reading.tell(slot, &by.owner());
                 Ok(Step::Done(()))
             }
             Err(UsageError::Refused) => Ok(Step::Refused),
@@ -146,7 +179,7 @@ impl Sending<'_> {
     }
 
     async fn post(&self, slot: &Arc<Slot>, by: &Credential) -> Result<Step<Served>, Halt> {
-        let tag = by.tag();
+        let (tag, owner) = (by.tag(), by.owner());
         let body = readdress(self.body, &tag)?.unwrap_or_else(|| self.body.to_vec());
         let mut request = self.lane.client.post(&self.lane.url);
         for (name, value) in identity(by).ok_or_else(|| unavailable(slot, AuthError::Storage))? {
@@ -169,8 +202,8 @@ impl Sending<'_> {
                 return Err(error.into());
             }
         };
-        if let Some(reading) = Reading::headers(response.headers()) {
-            reading.tell(slot);
+        if let Some(reading) = Reading::headers(response.headers(), self.model) {
+            reading.tell(slot, &owner);
         }
         let status = response.status();
         if status.is_success() {
@@ -178,6 +211,7 @@ impl Sending<'_> {
                 response,
                 slot: slot.clone(),
                 tag,
+                owner,
             }));
         }
         if status == StatusCode::UNAUTHORIZED {
@@ -185,7 +219,7 @@ impl Sending<'_> {
         }
         let body = failed_body(self.cancel, &mut response, &mut reason).await?;
         if let Some(limit) = spent(&body, response.headers(), self.model) {
-            slot.report(limit);
+            slot.report_for(&owner, limit);
             return Err(Halt::Exhausted);
         }
         let retry = response.headers().get(RETRY_AFTER);
@@ -208,11 +242,17 @@ impl Sending<'_> {
                 .map_err(|error| unavailable(slot, error))?;
             // An account with credits would pay for a request on a full plan,
             // so never send while the plan's state is unknown.
-            if !slot.fresh()
-                && let Step::Refused = Self::read(slot, account, &by).await?
-            {
-                account.refuse(&by).await;
-                continue;
+            let owner = by.owner();
+            slot.belongs_to(&owner);
+            if !slot.fresh(&owner) {
+                if let Step::Refused = Self::read(slot, account, &by).await? {
+                    account.refuse(&by).await;
+                    continue;
+                }
+                // Another sign-in replaced this one meanwhile.
+                if !slot.fresh(&owner) {
+                    return Err(later().into());
+                }
             }
             if slot.limited(self.model).is_some() {
                 return Err(Halt::Exhausted);

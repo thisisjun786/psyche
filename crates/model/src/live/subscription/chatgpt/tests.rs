@@ -140,10 +140,14 @@ impl Server {
 
 /// An unsigned token shaped like the provider's. `name` makes it unique.
 fn token(name: &str, account: &str, expires: u64) -> String {
+    token_of(name, account, "user", expires)
+}
+
+fn token_of(name: &str, account: &str, user: &str, expires: u64) -> String {
     let claims = json!({
         "exp": expires,
         "jti": name,
-        "https://api.openai.com/auth": {"chatgpt_account_id": account},
+        "https://api.openai.com/auth": {"chatgpt_account_id": account, "chatgpt_user_id": user},
     });
     let payload = URL_SAFE_NO_PAD.encode(claims.to_string());
     format!("eyJhbGciOiJub25lIn0.{payload}.sig-{name}")

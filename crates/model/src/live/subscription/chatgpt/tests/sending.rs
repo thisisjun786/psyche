@@ -361,6 +361,69 @@ async fn a_limit_on_one_model_leaves_the_others_open() {
 }
 
 #[tokio::test]
+async fn a_nearly_full_allowance_of_one_model_leaves_the_others_open() {
+    let server = Server::start(|seen| match seen.path.as_str() {
+        "/wham/usage" => usage(10),
+        _ if seen.body.contains("gpt-6.2-sol") => status(
+            "200 OK\r\nContent-Type: text/event-stream\r\nx-codex-active-limit: codex_other\r\nx-codex-primary-used-percent: 20\r\nx-codex-other-primary-used-percent: 96",
+            stream(&[json!({"type":"response.completed","response":{"status":"completed","output":[]}})]),
+        ),
+        _ => answer(),
+    })
+    .await;
+    let setup = setup(&server, &["one"]);
+    let _ = ask(&setup.gateway).await;
+    stopped(ask(&setup.gateway).await);
+    let mut other = request();
+    other.model = "gpt-6-luna".into();
+    let wire = setup.gateway.wire(&other).unwrap();
+    assert!(send(&setup.gateway, &wire).await.is_ok());
+    assert_eq!(server.count("/codex/responses"), 2);
+}
+
+/// Sign another person in to the same slot.
+fn replace(setup: &Setup, account: &str, user: &str) {
+    let access = token_of(user, account, user, now() + 99_999);
+    slot(setup.folder.path(), "one", &access, account);
+}
+
+#[tokio::test]
+async fn a_new_sign_in_never_inherits_what_the_last_one_had_left() {
+    let full = || {
+        ok(json!({"rate_limit":{"allowed":true,"limit_reached":false,
+            "primary_window":{"used_percent":97,"reset_at":now() + 5000}},
+            "credits":{"has_credits":true,"unlimited":false}}))
+    };
+    // The second person may even share the first one's workspace.
+    for account in ["two-account", "one-account"] {
+        let server = Server::start(move |seen| match seen.path.as_str() {
+            "/wham/usage"
+                if seen
+                    .header("authorization")
+                    .unwrap()
+                    .ends_with("sig-second") =>
+            {
+                full()
+            }
+            "/wham/usage" => usage(10),
+            _ => answer(),
+        })
+        .await;
+        let setup = setup(&server, &["one"]);
+        assert!(ask(&setup.gateway).await.is_ok());
+        replace(&setup, account, "second");
+        stopped(ask(&setup.gateway).await);
+        assert_eq!(server.count("/codex/responses"), 1);
+        assert_eq!(server.count("/wham/usage"), 2);
+        // Nor does its limit close the slot for the next person.
+        replace(&setup, account, "third");
+        assert_eq!(setup.settings.standings()[0].used, None);
+        assert!(ask(&setup.gateway).await.is_ok());
+        assert_eq!(server.count("/codex/responses"), 2);
+    }
+}
+
+#[tokio::test]
 async fn a_nearly_full_plan_stops_before_credits_pay() {
     for (percent, credits, sends) in [(100, false, 0), (96, true, 0), (96, false, 1)] {
         let server = Server::start(move |seen| match seen.path.as_str() {

@@ -61,6 +61,14 @@ impl Credential {
         let digest = Sha256::digest(format!("chatgpt\0{}", self.account));
         base16ct::lower::encode_string(&digest[..8])
     }
+
+    /// Names whose allowance this is. Members of one workspace share its
+    /// account, but each can have an allowance of their own.
+    pub fn owner(&self) -> String {
+        let user = claims(&self.token).user.unwrap_or_default();
+        let digest = Sha256::digest(format!("owner\0{}\0{user}", self.account));
+        base16ct::lower::encode_string(&digest[..8])
+    }
 }
 
 impl From<Tokens> for Credential {
@@ -121,12 +129,12 @@ impl Account {
     }
 
     /// The signed-in account as it is on disk. Sends nothing.
-    pub(super) fn tag(&self) -> Result<String, AuthError> {
+    pub(super) fn stored(&self) -> Result<Credential, AuthError> {
         let tokens = match &self.source {
             Source::Owned(file) => store::read(file)?,
             Source::Linked(home) => store::linked(home)?,
         };
-        Ok(Credential::from(tokens).tag())
+        Ok(tokens.into())
     }
 
     fn valid(&self, tokens: &Tokens, margin: u64) -> bool {

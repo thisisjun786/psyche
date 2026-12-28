@@ -114,6 +114,7 @@ impl Driver {
         // Every route to the next request has now filled its result slots.
         // Commit the notes with Ready so replay can never see just one.
         entries.extend(self.after_entries().await?);
+        entries.extend(self.pivot()?);
         if self.stop.token.is_cancelled() {
             return Ok(());
         }
@@ -373,6 +374,10 @@ impl Driver {
         } else if let Some(error) = report.error {
             self.model_failure(error)
         } else if end == Some(Stop::Calls) {
+            Input::Called { attempt, kinds }
+        } else if let Some(reminder) = self.unchecked_end(attempt)? {
+            // An answer without calls continues the run, on replay as well.
+            entries.push(reminder);
             Input::Called { attempt, kinds }
         } else {
             self.hold_answer().await?;

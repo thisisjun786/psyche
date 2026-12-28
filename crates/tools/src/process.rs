@@ -2,7 +2,7 @@
 //! Private process transport. The journal-facing adapter owns the only
 //! production call site. The request travels over stdin to the worker.
 use crate::CLEANUP_UNCONFIRMED;
-use crate::catalog::{Action, WORKER_HELLO, parse};
+use crate::catalog::{Access, Action, WORKER_HELLO, parse};
 use crate::output::MAX_BYTES;
 use crate::tree;
 use std::fs::File;
@@ -22,6 +22,9 @@ pub(crate) struct Process {
     bytes: Vec<u8>,
     metadata: Vec<u8>,
     file_output: bool,
+    confined: bool,
+    /// A detached process may still hold the output pipe after the worker.
+    may_outlive: bool,
     pub cut: Option<usize>,
     diagnosis: Option<String>,
     exceeded: bool,
@@ -73,16 +76,12 @@ impl Process {
         }
     }
 
-    pub fn gated(worker: &Path, root: &Path, name: &str, args: &str) -> io::Result<Self> {
-        Self::gated_with(worker, root, name, args, false)
-    }
-
-    pub fn gated_with(
+    pub fn gated(
         worker: &Path,
         root: &Path,
         name: &str,
         args: &str,
-        confined: bool,
+        access: Access,
     ) -> io::Result<Self> {
         let mut random = [0; 16];
         File::open("/dev/urandom")?.read_exact(&mut random)?;
@@ -111,28 +110,32 @@ impl Process {
             return Err(io::Error::last_os_error());
         }
         let mut command = Command::new(worker);
-        if confined || name != "shell" {
+        if access == Access::Confined || name != "shell" {
             command.env_clear();
         }
-        if confined {
-            command.arg("--confined");
+        // An older worker ignores a flag it does not know and stays bounded.
+        match access {
+            Access::Confined => drop(command.arg("--confined")),
+            Access::Full => drop(command.arg("--unconfined")),
+            Access::Session => {}
         }
         command
             .arg("--handshake")
             .current_dir(root)
-            .env_remove("ICARUS_API_KEY")
-            .env_remove("ICARUS_BASE_URL")
-            .env_remove("PSYCHE_SEAT_POSTGRES")
-            .env("PSYCHE_LAUNCH", &nonce)
             .stdin(Stdio::piped())
             .stdout(writer)
             .stderr(Stdio::piped());
-        // The host's per-task model settings and every key they can name.
+        // The host's own settings hold gateway keys and database addresses.
         for (name, _) in std::env::vars_os() {
-            if name == "PSYCHE_CALL_KINDS" || name.as_encoded_bytes().starts_with(b"PSYCHE_KEY_") {
+            let bytes = name.as_encoded_bytes();
+            if [&b"PSYCHE_"[..], b"ICARUS_", b"RIYA_"]
+                .iter()
+                .any(|prefix| bytes.starts_with(prefix))
+            {
                 command.env_remove(name);
             }
         }
+        command.env("PSYCHE_LAUNCH", &nonce);
         // SAFETY: setsid is async-signal-safe, and needs no shared state.
         unsafe {
             command.pre_exec(|| {
@@ -169,6 +172,8 @@ impl Process {
             bytes: Vec::new(),
             metadata: Vec::new(),
             file_output: name != "shell",
+            confined: access == Access::Confined && name == "shell",
+            may_outlive: access == Access::Full && name == "shell",
             cut: None,
             diagnosis: None,
             exceeded: false,
@@ -186,6 +191,21 @@ impl Process {
 
     pub fn failed(&self) -> bool {
         self.failed
+    }
+
+    /// Whether the sandbox refused part of a command that still exited zero,
+    /// as in `python3 job.py | tail`. The exit status covers only the end.
+    pub fn denied(&self) -> bool {
+        self.confined
+            && !self.failed
+            && self
+                .bytes
+                .split(|&b| b == b'\n')
+                .map(<[u8]>::trim_ascii_end)
+                .any(|line| {
+                    line.ends_with(b": Permission denied")
+                        || line.ends_with(b": Operation not permitted")
+                })
     }
 
     pub fn release(&mut self) -> io::Result<()> {
@@ -269,7 +289,17 @@ impl Process {
             if !status.success() && !self.failed() {
                 return Err(io::Error::other("worker exit unconfirmed"));
             }
-            if eof {
+            // Everything the command itself wrote is already in the pipe. Its
+            // detached processes can write there too, so stop at a bound.
+            if !eof && self.may_outlive {
+                for _ in 0..16 {
+                    let before = self.bytes.len();
+                    if self.drain()? || self.exceeded || self.bytes.len() == before {
+                        break;
+                    }
+                }
+            }
+            if eof || self.may_outlive {
                 let mut text = self.partial();
                 self.raw_len = text.len();
                 if self.file_output {
@@ -308,7 +338,11 @@ impl Process {
             return Err(io::Error::other("tool may still be running"));
         }
         let until = Instant::now() + Duration::from_secs(1);
-        while !self.drain()? || self.child.try_wait()?.is_none() {
+        loop {
+            let eof = self.drain()?;
+            if self.child.try_wait()?.is_some() && (eof || self.may_outlive) {
+                break;
+            }
             if Instant::now() >= until {
                 return Err(io::Error::other("worker exit unconfirmed"));
             }

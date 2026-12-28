@@ -26,6 +26,7 @@ use psyche_outlets::store::{Opened, StoreError, Writer};
 use psyche_outlets::{BoxFuture, Store};
 use psyche_record::{FileStore, Session, Sessions};
 use psyche_runtime::{How, Icarus, Module, Parts, host::dispatch::Dispatcher};
+use psyche_tools::Access;
 use psyche_types::{
     At, CallKind, ChildGrant, Delivery, Entry, Item, Json, Lane, Limits, Note, Opening, RunId,
     SessionKey, SourceRef,
@@ -751,6 +752,44 @@ fn legacy_skills(options: &Options) -> Option<String> {
     Some(parts.join("\n"))
 }
 
+const ACCESS_FULL: &str = "access-full";
+const ACCESS_CONFINED: &str = "access-confined";
+
+fn access_note(access: Access) -> (&'static str, &'static str) {
+    if access == Access::Full {
+        (
+            ACCESS_FULL,
+            "Tool access changed. Shell commands now run without the sandbox, with every installed program and the network. File tools accept any path.",
+        )
+    } else {
+        (
+            ACCESS_CONFINED,
+            "Tool access changed. Shell commands now run in a sandbox with basic file and text utilities only. File tools stay in the session directory.",
+        )
+    }
+}
+
+/// Compare with what the model last read, from a later note or the opening.
+fn access_changed(items: &[Item], access: Access) -> bool {
+    let noted = items.iter().rev().find_map(|item| match &item.event {
+        Entry::Note(name, _) if name == ACCESS_FULL => Some(true),
+        Entry::Note(name, _) if name == ACCESS_CONFINED => Some(false),
+        _ => None,
+    });
+    let shell = |tools: &[psyche_types::Tool]| {
+        tools
+            .iter()
+            .find(|tool| tool.name == "shell")
+            .map(|tool| tool.about.clone())
+    };
+    let was_full = noted.unwrap_or_else(|| match items.first().map(|item| &item.event) {
+        // Earlier versions always confined these tools.
+        Some(Entry::Opened(o)) => shell(&o.tools) == shell(&hands::tools(Access::Full)),
+        _ => false,
+    });
+    was_full != (access == Access::Full)
+}
+
 fn settings(
     (product, calls): (&Product, &Calls),
     key: &SessionKey,
@@ -758,7 +797,7 @@ fn settings(
     folder: &Folder,
     items: &[Item],
     addition_bytes: Option<usize>,
-    moirai: bool,
+    mut tools: Vec<psyche_types::Tool>,
 ) -> Result<Opening, Failure> {
     if let Some(item) = items.first() {
         let Entry::Opened(saved) = &item.event else {
@@ -828,10 +867,6 @@ fn settings(
         (None, Some(chosen)) => chosen,
         (None, None) => (product.agent.effort.clone().unwrap_or_default(), None),
     };
-    let mut tools = hands::tools();
-    if moirai {
-        tools.extend(crate::memory::tools());
-    }
     if let Some(names) = &product.agent.tools {
         tools.retain(|tool| names.contains(&tool.name));
     }
@@ -1099,7 +1134,13 @@ impl Backend for App {
         }
         let pieria = engines.iter().any(|name| name == "pieria");
         let moirai = engines.iter().any(|name| name == "moirai");
+        // A bridge host grants its own fixed tools and never the whole account.
+        let access = hands::access(folder.unconfined && self.bridge_scope.is_none());
         let prepare = |items: &[Item], addition_bytes| {
+            let mut tools = hands::tools(access);
+            if moirai {
+                tools.extend(crate::memory::tools());
+            }
             let mut opening = settings(
                 (product, &calls),
                 &key,
@@ -1107,7 +1148,7 @@ impl Backend for App {
                 &folder,
                 items,
                 addition_bytes,
-                moirai,
+                tools,
             )?;
             if self.bridge_scope.is_some() {
                 if opening.grant.folder != folder.path || !engines.is_empty() {
@@ -1231,6 +1272,12 @@ impl Backend for App {
         });
         let plan = mode == Some(WorkMode::Plan);
         let allowed = product.agent.tools.clone();
+        let unattended_shell = !plan
+            && matches!(start, Start::Run(_))
+            && folder
+                .child_allow
+                .iter()
+                .any(|n| n == "all" || n == "shell");
         let gate = match &self.bridge_scope {
             Some(scope) => scope.gate(&key, plan, allowed),
             None => hands::live_gate(
@@ -1310,10 +1357,17 @@ impl Backend for App {
         parts.unfinished = self.unfinished.clone();
         parts.context_window = context_window;
         parts.hidden = hidden.clone();
-        let worker = hands::hands(key.clone(), &opening.grant.folder, dir)?;
-        parts.child_hands = Some(crate::children::factory(&opening.grant, dir)?);
+        let worker = hands::hands(key.clone(), &opening.grant.folder, dir, access)?;
+        parts.child_hands = Some(crate::children::factory(&opening.grant, dir, access)?);
         parts.child_tools = hands::worker_tool;
         parts.classify = hands::classify;
+        if self.bridge_scope.is_none() {
+            parts.guards = Some(psyche_runtime::WorkGuards {
+                edits: |tool| matches!(tool, "write" | "edit"),
+                runs: |tool| tool == "shell",
+                verify: unattended_shell,
+            });
+        }
         let mut plugs = psyche_outlets::outlets::Plugs::default();
         parts.seat = Some(seat.clone());
         parts.hands = Some(crate::memory_tools::wrap(
@@ -1493,6 +1547,12 @@ impl Backend for App {
         }
         for skill in skills {
             notes.push(("skill", skill));
+        }
+        // The recorded tool descriptions stay fixed. Say when this invocation
+        // has different access, unless an unfinished turn must go first.
+        if !active && resumed && access_changed(&items, access) {
+            let (name, text) = access_note(access);
+            notes.push((name, text.to_owned()));
         }
         let delayed = if !active && (update.is_some() || !notes.is_empty()) {
             first.take()

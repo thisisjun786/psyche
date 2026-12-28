@@ -2277,6 +2277,7 @@ dependencies = [
  "psyche-outlets",
  "psyche-record",
  "psyche-types",
+ "regex",
  "serde",
  "serde_json",
  "tokio",

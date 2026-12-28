@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: MIT
-use crate::{catalog, process::Process, tree};
+use crate::{
+    catalog::{self, Access},
+    process::Process,
+    tree,
+};
 use psyche_outlets::BoxFuture;
 use psyche_record::{
     Begun,
@@ -37,7 +41,7 @@ pub struct Hands {
     key: SessionKey,
     root: PathBuf,
     worker: PathBuf,
-    confined: bool,
+    access: Access,
 }
 
 impl Hands {
@@ -46,16 +50,30 @@ impl Hands {
             key,
             root,
             worker,
-            confined: false,
+            access: Access::Session,
         }
     }
 
     /// Require OS confinement for shell calls. Refuse if unavailable.
     pub fn with_confinement(mut self, required: bool) -> Self {
-        self.confined = required;
+        self.access = if required {
+            Access::Confined
+        } else {
+            Access::Session
+        };
+        self
+    }
+
+    /// Give every tool the host account's own access: an ordinary shell and
+    /// any file path. Use only after the person chose to run unconfined.
+    /// Stops and time limits still end the whole process tree.
+    pub fn with_full_access(mut self) -> Self {
+        self.access = Access::Full;
         self
     }
 }
+
+const DENIED: &str = "\n[The sandbox denied part of this command, so it counts as failed.]";
 
 fn marker(id: &Identity) -> String {
     format!("{:032x}", u128::from_be_bytes(id.launch_id))
@@ -184,11 +202,13 @@ impl Tools for Hands {
             if !self.worker.is_absolute() || !self.root.is_absolute() {
                 return Err("worker and session paths must be absolute".into());
             }
-            let mut process = if self.confined {
-                Process::gated_with(&self.worker, &self.root, &call.tool, &call.args, true)
-            } else {
-                Process::gated(&self.worker, &self.root, &call.tool, &call.args)
-            }
+            let mut process = Process::gated(
+                &self.worker,
+                &self.root,
+                &call.tool,
+                &call.args,
+                self.access,
+            )
             .map_err(|e| format!("cannot launch worker: {e}"))?;
             let identity = Identity {
                 pid: process.pid(),
@@ -224,6 +244,7 @@ impl Tools for Hands {
                             gone: true,
                             text: process.partial(),
                         },
+                        Ok(text) if process.denied() => completed(text + DENIED, process.cut, true),
                         Ok(text) => completed(text, process.cut, process.failed()),
                         Err(_) => ActResult::Stopped {
                             gone: false,

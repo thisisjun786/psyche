@@ -10,6 +10,8 @@ mod compact;
 mod driver;
 mod events;
 mod forget;
+mod guards;
+pub use guards::WorkGuards;
 mod journal;
 pub use forget::{SessionSeat, forget_message};
 use journal::Journal;
@@ -206,6 +208,8 @@ pub struct Parts {
     /// Called when an opening waits for `seat`, before `Live::events` exists.
     pub opening_waits: Option<Arc<dyn Fn() + Send + Sync>>,
     pub classify: fn(&str) -> Kind,
+    /// Reminders for unattended work. Off unless the host names its tools.
+    pub guards: Option<WorkGuards>,
     pub hidden: Vec<String>,
     pub(crate) external_tool: Option<String>,
     sessions: Box<Sessions>,
@@ -236,6 +240,7 @@ impl Parts {
             opening_waits: None,
             world: false,
             classify: |_| Kind::Outward,
+            guards: None,
             hidden: vec![],
             external_tool: None,
             sessions: Box::new(move |key| sessions(key).map(Journal::new)),

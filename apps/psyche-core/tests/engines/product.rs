@@ -184,7 +184,7 @@ fn moirai_keeps_working_and_talking_with_either_or_both_features_off() {
             command
                 .env("PSYCHE_WORLD", world)
                 .env("PSYCHE_FEELINGS", feelings)
-                .args(["--allow", "all"]);
+                .args(["--allow", "write"]);
             finish(&mut command, prompt);
         };
         turn("Copy note.txt.");
@@ -535,6 +535,8 @@ fn planning_keeps_definitions_but_blocks_writes_even_after_reopening() {
         answer(),
         write,
         answer(),
+        // The first answer follows an unchecked edit.
+        answer(),
     ]);
     for (args, allowed) in [
         (&["--mode", "plan"][..], false),
@@ -555,7 +557,7 @@ fn planning_keeps_definitions_but_blocks_writes_even_after_reopening() {
         assert_eq!(root.path().join("work/note").exists(), allowed);
     }
     let requests = gateway.requests();
-    assert_eq!(requests.len(), 6);
+    assert_eq!(requests.len(), 7);
     for request in &requests {
         assert_eq!(request["tools"], requests[0]["tools"]);
         assert_eq!(request["instructions"], requests[0]["instructions"]);

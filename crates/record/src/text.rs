@@ -236,15 +236,27 @@ fn shows(passage: &str, text: &str) -> bool {
 /// not private to it, even when a memory note repeats it.
 pub fn copies_private_context(items: &[Item], caller: [usize; 2], id: &str, call: &Call) -> bool {
     let mut private = Vec::new();
+    let mut folder = "";
     for item in items {
         let notes = match &item.event {
             Entry::Opened(o) => {
+                folder = &o.grant.folder;
                 if let (Some(extra), Some((tail, session))) =
                     (o.fixed.get(caller[0]..), o.tail.split_at_checked(caller[1]))
                 {
                     joined_tail(&o.tail, caller[1], &mut private);
-                    for text in [extra, tail, session] {
+                    for text in [tail, session] {
                         private_text(text, &[], &mut private);
+                    }
+                    // Headings such as "## Changes" and "# Target: code" are
+                    // too common to show that a document copied a procedure.
+                    let body: Vec<_> = extra
+                        .lines()
+                        .filter(|line| !line.starts_with('#'))
+                        .collect();
+                    private_text(&body.join("\n"), &[], &mut private);
+                    if !extra.trim().is_empty() {
+                        private.push(extra.into());
                     }
                 } else {
                     return true;
@@ -270,19 +282,22 @@ pub fn copies_private_context(items: &[Item], caller: [usize; 2], id: &str, call
         .collect();
     let placed = crate::past::placements(items);
     private.retain(|text| {
-        !items.iter().any(|item| match &item.event {
-            Entry::Words(message) if placed.contains_key(&message.id) => {
-                let own = format!("/{}/0", item.seq);
-                !gone.iter().any(|id| id.ends_with(&own)) && shows(&message.text, text)
-            }
-            Entry::ToolResult {
-                text: result, how, ..
-            }
-            | Entry::LateTool {
-                text: result, how, ..
-            } => *how == How::Done && shows(result, text),
-            _ => false,
-        })
+        // Every tool already works in the granted folder. Naming it tells
+        // nothing, even when the opening states it on a line of its own.
+        text.trim() != folder
+            && !items.iter().any(|item| match &item.event {
+                Entry::Words(message) if placed.contains_key(&message.id) => {
+                    let own = format!("/{}/0", item.seq);
+                    !gone.iter().any(|id| id.ends_with(&own)) && shows(&message.text, text)
+                }
+                Entry::ToolResult {
+                    text: result, how, ..
+                }
+                | Entry::LateTool {
+                    text: result, how, ..
+                } => *how == How::Done && shows(result, text),
+                _ => false,
+            })
     });
     if private.is_empty() {
         return false;

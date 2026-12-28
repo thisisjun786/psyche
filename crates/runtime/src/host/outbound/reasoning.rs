@@ -8,8 +8,9 @@ const PREFIX: &str = "magpie-claude1:";
 
 #[derive(Deserialize)]
 struct Item<'a> {
-    r#type: &'a str,
-    encrypted_content: &'a str,
+    r#type: String,
+    #[serde(borrow)]
+    encrypted_content: &'a serde_json::value::RawValue,
 }
 
 #[derive(Deserialize)]
@@ -24,18 +25,20 @@ impl Privacy<'_> {
     // A base64 JSON object starts like a token. Inspect the signed payload
     // and the rest of the item separately, never rewriting the replay bytes.
     pub(super) fn check_magpie_reasoning(&self, raw: &Json) -> Result<bool, ModelError> {
-        if !raw.0.contains(PREFIX) || !raw.0.trim_start().starts_with('{') {
+        if !raw.0.trim_start().starts_with('{') {
             return Ok(false);
         }
         let Ok(item) = serde_json::from_str::<Item>(&raw.0) else {
             return Ok(false);
         };
-        let Some(encoded) = item.encrypted_content.strip_prefix(PREFIX) else {
-            return Ok(false);
-        };
-        if item.r#type != "reasoning" {
+        let token = item.encrypted_content.get();
+        if item.r#type != "reasoning" || !token.starts_with('"') {
             return Ok(false);
         }
+        let carrier: String = serde_json::from_str(token).map_err(|_| blocked())?;
+        let Some(encoded) = carrier.strip_prefix(PREFIX) else {
+            return Ok(false);
+        };
         let bytes = STANDARD.decode(encoded).map_err(|_| blocked())?;
         let decoded = String::from_utf8(bytes).map_err(|_| blocked())?;
         if !decoded.trim_start().starts_with('{') {
@@ -50,11 +53,10 @@ impl Privacy<'_> {
         // Require canonical base64, check text if present, and always check
         // configured literals in both the envelope and its original carrier.
         let signature = STANDARD.decode(&payload.signature).map_err(|_| blocked())?;
-        if let Ok(text) = std::str::from_utf8(&signature) {
-            self.exact(text)?;
+        let text = String::from_utf8_lossy(&signature);
+        self.exact(&text.replace('\0', ""))?;
+        if matches!(text, std::borrow::Cow::Borrowed(_)) || payload.signature.starts_with("eyJ") {
             self.exact(&payload.signature)?;
-        } else if payload.signature.starts_with("eyJ") {
-            return Err(blocked());
         } else {
             // Ignore only interior JWT markers in the binary signature's
             // inspection copy. The original still gets the literal check.
@@ -62,11 +64,11 @@ impl Privacy<'_> {
         }
         self.literals(&Json(decoded))?;
         self.literals(raw)?;
-        // The borrowed string locates exactly this field, even if the same
+        // The borrowed token locates exactly this field, even if the same
         // bytes occur in a summary or another protected field.
-        let start = encoded.as_ptr() as usize - raw.0.as_ptr() as usize;
+        let start = token.as_ptr() as usize - raw.0.as_ptr() as usize;
         let mut view = raw.clone();
-        view.0.replace_range(start..start + encoded.len(), "");
+        view.0.replace_range(start + 1..start + token.len() - 1, "");
         self.json(&view)?;
         Ok(true)
     }
@@ -93,6 +95,23 @@ mod tests {
     fn binary_signature_can_contain_an_incidental_token_prefix() {
         let signed =
             item(r#"{"type":"thinking","thinking":"Plan","signature":"AP8AeyJabcdefghijklm"}"#);
+        let mut blocks = vec![signed.clone()];
+        Privacy(&[]).received(&mut blocks).unwrap();
+        Privacy(&[]).protect(&mut blocks).unwrap();
+        assert_eq!(blocks, [signed]);
+    }
+
+    #[test]
+    fn inspect_binary_literals_and_preserve_escaped_carriers() {
+        let hidden = ["hidden phrase".to_owned()];
+        let signature = STANDARD.encode(b"\xffhidden phrase");
+        let body = format!(r#"{{"type":"thinking","thinking":"Plan","signature":"{signature}"}}"#);
+        assert!(Privacy(&hidden).received(&mut vec![item(&body)]).is_err());
+
+        let mut signed = item(r#"{"type":"thinking","thinking":"Plan","signature":"c2lnbmVk"}"#);
+        if let Block::Opaque { raw, .. } = &mut signed {
+            raw.0 = raw.0.replace("eyJ", r"\u0065yJ");
+        }
         let mut blocks = vec![signed.clone()];
         Privacy(&[]).received(&mut blocks).unwrap();
         Privacy(&[]).protect(&mut blocks).unwrap();

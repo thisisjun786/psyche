@@ -204,6 +204,24 @@ impl Privacy<'_> {
         (self.text(text)? == text).then_some(()).ok_or_else(blocked)
     }
 
+    fn literals(&self, raw: &Json) -> Result<(), ModelError> {
+        if !self.0.is_empty() {
+            // Apply the journal's configured literals to the complete, immutable
+            // document as well, including escapes and original whitespace.
+            let answer = Answer {
+                blocks: vec![Block::Opaque {
+                    model: String::new(),
+                    provider: String::new(),
+                    raw: raw.clone(),
+                }],
+                end: None,
+                native_stop: None,
+            };
+            psyche_record::mask_answer(&answer, self.0).ok_or_else(blocked)?;
+        }
+        Ok(())
+    }
+
     fn json(&self, json: &Json) -> Result<(), ModelError> {
         let raw = &json.0;
         serde_json::from_str::<&serde_json::value::RawValue>(raw).map_err(|_| blocked())?;

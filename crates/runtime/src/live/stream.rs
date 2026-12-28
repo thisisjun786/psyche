@@ -31,9 +31,6 @@ pub(super) struct Report {
     pub text: String,
     /// Masked text already delivered, or None if no text delta arrived.
     pub shown: Option<String>,
-    /// A provider failure can make an optional summary unavailable. A local
-    /// privacy failure must stop the run before another request is sent.
-    pub provider_error: bool,
     pub error: Option<ModelError>,
 }
 
@@ -55,7 +52,6 @@ impl Attempt {
             },
             text: String::new(),
             shown: None,
-            provider_error: false,
             error: None,
         };
         if cancel.is_cancelled() || self.stop.is_cancelled() {
@@ -63,7 +59,7 @@ impl Attempt {
             return report;
         }
         let privacy = Privacy(&self.hidden);
-        let wire = match privacy.wire(&mut self.request, |request| {
+        let wire = match privacy.checked_wire(&mut self.request, |request| {
             self.model.wire_after(request, self.breakpoint.as_ref())
         }) {
             Ok(wire) => wire,
@@ -159,22 +155,31 @@ impl Attempt {
             counts,
             self.previous.as_ref(),
         ));
-        if let Err(error) = privacy.received(&mut report.answer.blocks) {
-            report.answer.blocks.clear();
-            report.error = Some(error);
+        // Mask editable fields before checking immutable metadata. The journal
+        // then checks the exact representation used for dispatch and revival.
+        let blocks = &mut report.answer.blocks;
+        if psyche_record::mask_received_fields(blocks, &self.hidden).is_none()
+            || privacy.received(blocks).is_err()
+        {
+            blocks.clear();
+            report.error = Some(ModelError::LocalPolicyBlock);
             return report;
         }
-        report.text = visible(&mut report.answer.blocks, deltas);
+        report.text = visible(blocks, deltas);
+        let Some((answer, _)) = psyche_record::mask_answer(&report.answer, &self.hidden) else {
+            report.answer.blocks.clear();
+            report.text.clear();
+            report.error = Some(ModelError::LocalPolicyBlock);
+            return report;
+        };
+        report.answer = answer;
         let calls = report
             .answer
             .blocks
             .iter()
             .any(|b| matches!(b, Block::Call { .. }));
         report.error = match result {
-            Err(error) => {
-                report.provider_error = true;
-                Some(privacy.error(error))
-            }
+            Err(error) => Some(privacy.error(error)),
             Ok(_) if cancel.is_cancelled() => Some(ModelError::Cancelled),
             Ok(Stop::CutOff) => {
                 report.answer.end = Some(Stop::CutOff);
@@ -184,8 +189,8 @@ impl Attempt {
                 report.answer.end = Some(Stop::Refused);
                 Some(ModelError::Refused("provider refused answer".into()))
             }
-            Ok(Stop::Calls) if !calls => Some(ModelError::Later { after_ms: None }),
-            Ok(Stop::Done) if calls => Some(ModelError::Later { after_ms: None }),
+            Ok(Stop::Calls) if !calls => Some(ModelError::MalformedStream("Missing tool calls.")),
+            Ok(Stop::Done) if calls => Some(ModelError::MalformedStream("Unexpected tool calls.")),
             Ok(stop) => {
                 report.answer.end = Some(stop);
                 None

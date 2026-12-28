@@ -15,6 +15,8 @@ pub enum Found {
 pub enum ModelError {
     TooLong,
     Later,
+    MalformedStream,
+    LocalPolicyBlock,
     Fatal,
 }
 
@@ -48,6 +50,15 @@ pub enum Event {
         attempt: u64,
     },
     Allowed {
+        id: u64,
+        rev: u64,
+    },
+    /// A recoverable refusal. Remember its origin across a restart.
+    PolicyDenied {
+        id: u64,
+        rev: u64,
+    },
+    PolicyBlocked {
         id: u64,
         rev: u64,
     },

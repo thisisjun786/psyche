@@ -128,7 +128,16 @@ async fn scripted(format: Format, failure: Failure) {
     loop {
         match broken.next().await {
             Some(Ok(Piece::Usage(_) | Piece::Text(_))) => continue,
-            Some(Err(ModelError::Later { .. })) => break,
+            Some(Err(error)) => {
+                match failure {
+                    Failure::Arguments => {
+                        assert!(matches!(error, ModelError::MalformedStream(_)));
+                        assert!(!format!("{error:?}").contains("aaaaaaaa"));
+                    }
+                    Failure::Server | Failure::Eof => assert_eq!(error, later()),
+                }
+                break;
+            }
             other => panic!("incomplete call escaped or retry lost: {other:?}"),
         }
     }

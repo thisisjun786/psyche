@@ -10,7 +10,7 @@ mod dispatch;
 
 // No plug can have this name, since a plug's name is lower case.
 pub(super) const RUNNING: &str = "Icarus";
-const HIDDEN_CALL: &str = "A hidden value was in the arguments, so the tool was not run.";
+const HIDDEN_CALL: &str = "Local policy detected a hidden value in the tool arguments. The tool was not run. Remove sensitive data and retry.";
 
 // A provider ID identifies only the currently unanswered proposal. A late
 // result can finish an older answer after a newer one has been recorded.
@@ -105,6 +105,27 @@ impl Driver {
             .find(|(_, c)| c.act == a)
             .ok_or(Error::Invalid("missing call"))
     }
+    // The journal drops the sensitive arguments. Compare the same policy and
+    // tool on adjacent proposals, independent of provider IDs and whitespace.
+    fn repeated_refusal(&self, call: &Call) -> Result<bool, Error> {
+        let Some(previous) = call.act.id.checked_sub(1) else {
+            return Ok(false);
+        };
+        let (act, mark) = self.run.acts[previous as usize];
+        if mark != Mark::Blocked
+            || !self.session.items()?.iter().rev().any(|item| {
+                item.run == self.session.run()
+                    && matches!(item.event, Entry::Loop(Input::PolicyDenied { id, .. }) if id == previous)
+            })
+        {
+            return Ok(false);
+        }
+        let (_, prior) = self.call(act)?;
+        Ok(prior.tool == call.tool
+            && (prior.args == psyche_record::MASKED_ARGUMENTS)
+                == (call.args == psyche_record::MASKED_ARGUMENTS))
+    }
+
     pub(super) async fn finished(&mut self, act: Act, result: ActResult) -> Result<(), Error> {
         let unsure = matches!(
             result,

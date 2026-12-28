@@ -8,7 +8,7 @@ mod sse;
 mod transport;
 use crate::usage::{self, Attempt};
 use psyche_types::{At, Format, Receipt, Reset, Usage, Wire};
-pub use responses::responses_diagnostic;
+pub use responses::{recorded_diagnostic, responses_diagnostic};
 pub use riya::RiyaReceipt;
 use std::sync::Arc;
 pub use transport::Gateway;
@@ -158,9 +158,9 @@ impl Drop for SendGuard<'_> {
 /// All decoders validate the complete argument string before releasing any calls.
 fn validate_arguments(args: &str) -> Result<(), psyche_types::ModelError> {
     let raw: &serde_json::value::RawValue =
-        serde_json::from_str(args).map_err(|_| failure::later())?;
+        serde_json::from_str(args).map_err(|_| failure::malformed())?;
     if !raw.get().starts_with('{') {
-        return Err(failure::later());
+        return Err(failure::malformed());
     }
     Ok(())
 }

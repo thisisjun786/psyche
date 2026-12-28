@@ -57,6 +57,15 @@ impl Frames {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn invalid_event_bytes_are_a_malformed_stream() {
+        assert!(matches!(
+            Frames::default().feed(b"data: \xff\n\n"),
+            Err(ModelError::MalformedStream(_))
+        ));
+    }
+
     #[test]
     fn every_network_split_preserves_multiline_unicode_and_event_order() {
         let bytes=": ping\r\nevent: test\r\ndata: {\"v\":\r\ndata:\"봄\"}\r\n\r\ndata: two\n\ndata: incomplete".as_bytes();

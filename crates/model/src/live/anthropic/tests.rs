@@ -140,7 +140,7 @@ fn invalid_arguments_or_bad_sequence_cannot_commit_calls() {
         fragment(&mut a, args);
         a.event(CLOSE).unwrap();
         a.event(CALLS).unwrap();
-        assert!(a.event(STOP).is_err());
+        assert!(matches!(a.event(STOP), Err(ModelError::MalformedStream(_))));
     }
     for bad in [
         CALL,
@@ -151,7 +151,7 @@ fn invalid_arguments_or_bad_sequence_cannot_commit_calls() {
     ] {
         let mut a = started();
         a.event(CALL).unwrap();
-        assert!(a.event(bad).is_err());
+        assert!(matches!(a.event(bad), Err(ModelError::MalformedStream(_))));
         assert!(a.event(CLOSE).is_err());
         assert!(a.event(CALLS).is_err());
         assert!(a.event(STOP).is_err());

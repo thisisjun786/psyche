@@ -185,10 +185,7 @@ async fn structural_values_are_never_rewritten_or_shown_to_the_adapter() {
         let result = execute(&model, run).await;
         model.check(0);
         assert!(result.usage.is_empty());
-        assert!(matches!(
-            result.end,
-            PrivateEnd::ModelFailed(_) | PrivateEnd::Refused(_)
-        ));
+        assert_eq!(result.end, PrivateEnd::LocalPolicyBlock);
         check_safe(&format!("{:?}", result.end));
     }
 }
@@ -251,7 +248,7 @@ async fn schema_values_still_block_encoding_even_under_credential_declarations()
             .private(run, None, &Cancel::default())
             .await;
         model.check(0);
-        assert!(matches!(result.end, PrivateEnd::ModelFailed(_)));
+        assert_eq!(result.end, PrivateEnd::LocalPolicyBlock);
         check_safe(&format!("{:?}", result.end));
     }
 }
@@ -442,7 +439,7 @@ async fn live_structural_failure_has_no_receipt_and_no_model_attempt() {
     run.model = "900101-1234567".into();
     let (events, _) = live(&model, run, 1).await;
     model.check(0);
-    assert!(events.contains("Failure") && !events.contains("Used"));
+    assert!(events.contains("LocalPolicyBlock") && !events.contains("Used"));
     check_safe(&events);
 }
 
@@ -484,7 +481,7 @@ async fn newly_protected_signature_on_resume_prevents_even_encoding() {
     )
     .await;
     model.check(0);
-    assert!(events.contains("Failure") && !events.contains("Used"));
+    assert!(events.contains("LocalPolicyBlock") && !events.contains("Used"));
     assert!(!events.contains("violet"));
 }
 
@@ -644,7 +641,8 @@ async fn a_blocked_summary_route_stops_before_a_foreground_retry() {
     .await;
     // Just the initial answer and the length refusal reached the provider.
     model.check(2);
-    assert!(events.contains(psyche_runtime::Module::Gateway.cause()));
+    assert!(events.contains("LocalPolicyBlock"));
+    assert!(!events.contains(psyche_runtime::Module::Gateway.cause()));
     assert!(!events.contains("violet meadow"));
 }
 

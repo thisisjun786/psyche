@@ -4,7 +4,6 @@ use super::{
     stream::{Attempt, Report},
     *,
 };
-use crate::host::outbound::PROTECTED_FIELD;
 use psyche_loop::{Event as Input, ModelError as Failure};
 use psyche_record::StreamingMasker;
 use psyche_types::{Block, Cancel, Entry, ModelError, Stop};
@@ -255,11 +254,26 @@ impl Driver {
             self.receipt(&mut report).await?;
             return Err(error);
         }
+        if matches!(report.error, Some(ModelError::LocalPolicyBlock)) {
+            // A restart must see the refusal together with any usage receipt.
+            let entries = report
+                .receipt
+                .into_iter()
+                .map(|r| Entry::Used(Box::new(r)))
+                .collect();
+            return self
+                .transition(
+                    Input::Failed {
+                        attempt: self.run.attempt,
+                        error: Failure::LocalPolicyBlock,
+                    },
+                    entries,
+                )
+                .await;
+        }
         // Only a provider outage on a separate summary route can be deferred.
         // Failed local protection must never trigger a foreground retry.
-        let summary_outage = report.provider_error
-            && self.summary.is_some()
-            && self.app.parts.summary_model.is_some();
+        let summary_outage = self.summary.is_some() && self.app.parts.summary_model.is_some();
         if (matches!(report.error, Some(ModelError::Fatal(_))) && !summary_outage)
             || (matches!(report.error, Some(ModelError::Later { .. }))
                 && report.answer.end.is_none()
@@ -267,18 +281,8 @@ impl Driver {
                 && !self.run.can_retry())
         {
             self.receipt(&mut report).await?;
-            let diagnostic = match report.error.as_ref() {
-                Some(ModelError::Fatal(reason)) if reason == PROTECTED_FIELD => {
-                    Some(PROTECTED_FIELD)
-                }
-                Some(error) => psyche_model::responses_diagnostic(error),
-                None => None,
-            };
-            if let Some(reason) = diagnostic {
-                self.session.note(reason).await?;
-                if self.session.stored_text(reason) == reason {
-                    self.app.health.stop_gateway(reason);
-                }
+            if matches!(report.error, Some(ModelError::Later { .. })) {
+                self.app.health.gateway_retries_exhausted();
             }
             return Err(Error::Unavailable(Module::Gateway));
         }
@@ -290,25 +294,16 @@ impl Driver {
             .receipt
             .as_ref()
             .map_or((attempt, 1), |r| (r.request, r.attempt));
-        // Judge the durable representation on both first dispatch and revival.
-        // A provider signature or identifier cannot be replaced independently.
-        match psyche_record::mask_answer(&report.answer, &self.app.parts.hidden) {
-            Some((answer, _)) => report.answer = answer,
-            None => {
-                let reason =
-                    "A hidden value in a protected answer field prevented use of this reply.";
-                self.failure(reason.into());
-                report.answer = psyche_types::Answer {
-                    blocks: vec![],
-                    end: None,
-                    native_stop: Some(reason.into()),
-                };
-                report.error = Some(ModelError::Later { after_ms: None });
-            }
-        }
         if report.answer.end.is_none() && report.error.is_some() {
             // A failed stream is usage, never conversation history.
             report.answer.blocks.clear();
+            if let Some(reason) = report
+                .error
+                .as_ref()
+                .and_then(psyche_model::responses_diagnostic)
+            {
+                report.answer.native_stop = Some(reason.into());
+            }
         }
         let kinds: Vec<Kind> = report
             .answer
@@ -377,6 +372,11 @@ impl Driver {
             ModelError::Later { after_ms } => {
                 self.delay = crate::retry_ms(self.run.fails, after_ms);
                 Failure::Later
+            }
+            ModelError::LocalPolicyBlock => Failure::LocalPolicyBlock,
+            ModelError::MalformedStream(_) => {
+                self.delay = crate::retry_ms(self.run.fails, None);
+                Failure::MalformedStream
             }
             ModelError::TooLong => {
                 if self.run.compacted {

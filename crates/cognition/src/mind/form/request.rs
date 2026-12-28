@@ -11,7 +11,7 @@ Never attribute assistant speech to the person. A suggestion is not a user decis
 Return {"claims":[{"line":1,"text":"One self-contained sentence in the source language.","holder":"speaker label","kind":"fact"}]}. Cite only a new line by number. Copy holder from its speaker. context_only clarifies references but cannot be cited. An empty speaker denotes session background, keep its holder empty. Fiction never establishes real facts.
 Use fact for circumstances and ongoing requests, event for occurrences, opinion for preferences or views and hearsay for relayed reports. Omit unused fields. Optional: origin for a named hearsay source, about for names as written, relation [subject,predicate,object] for an explicit relation only. Use always:true only for the person's continuing instructions about assistant conduct. Keep their exact words for those instructions. Never set it for preferences, habits, withdrawn requests or one-off tasks.
 Resolve relative dates against the cited line's UTC date. Optional from and through are inclusive bounds of when it held in YYYY, YYYY-MM or YYYY-MM-DD precision. Use both for a dated event. Never invent dates. Give a change its start date.
-At most 64 claims, 512 characters per sentence, 16 names and 128 characters per name or relation part. Return {"claims":[]} if nothing qualifies."#;
+At most {limit} claims, 512 characters per sentence, 16 names and 128 characters per name or relation part. Return {"claims":[]} if nothing qualifies."#;
 
 impl Model<'_> {
     fn line(&self, said: &Said, text: &str) -> Value {
@@ -53,16 +53,17 @@ impl Model<'_> {
 }
 
 impl Chunk<'_> {
-    fn instructions(&self, guide: &str, range: std::ops::Range<usize>) -> String {
+    fn instructions(&self) -> String {
+        let guide = DRAW.replace("{limit}", &self.claim_limit().to_string());
         let local = self
             .background
             .into_iter()
-            .chain(range)
+            .chain(self.context..self.new.end)
             .any(|i| self.lines[i].utc_offset_min.unwrap_or_default() != 0);
         if local {
             guide.replace("UTC date", "local date")
         } else {
-            guide.into()
+            guide
         }
     }
 
@@ -84,10 +85,10 @@ impl Chunk<'_> {
         let list = json!({"type":"array","items":string});
         model.run(
             "form_draw",
-            &self.instructions(DRAW, self.context..self.new.end),
+            &self.instructions(),
             json!({
                 "type":"object","required":["claims"],"additionalProperties":false,
-                "properties":{"claims":{"type":"array","maxItems":64,"items":{
+                "properties":{"claims":{"type":"array","maxItems":self.claim_limit(),"items":{
                     "type":"object","additionalProperties":false,
                     "required":["line","text","holder","kind"],
                     "properties":{"line":{"type":"integer"},"text":string,

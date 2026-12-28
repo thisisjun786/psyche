@@ -70,7 +70,7 @@ impl Chunk<'_> {
         if reply.as_object().is_none_or(|o| o.len() != 1) {
             return Err(Error::Unreadable);
         }
-        if items.len() > 64 {
+        if items.len() > self.claim_limit() {
             return Err(Error::TooManyClaims);
         }
         let mut claims = Vec::new();

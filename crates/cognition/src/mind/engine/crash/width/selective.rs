@@ -113,6 +113,52 @@ fn fifty_sessions_make_fifty_calls_and_no_checks() {
 }
 
 #[test]
+fn dense_sessions_have_room_for_a_fact_per_line_and_resume_at_the_output_budget() {
+    for (count, expected) in [(100, vec![100]), (300, vec![256, 44])] {
+        let dir = Scratch::new();
+        let seat = Arc::new(Seat::open(&dir.0));
+        block(seat.start(NAME)).unwrap();
+        let lines = (0..count)
+            .map(|n| (By::Person, format!("Box {n} holds {n} marbles.")))
+            .collect();
+        let talks = [talk(1, lines)];
+        for size in expected {
+            let engine = worker(&seat, &talks);
+            let (step, run) = forms(&engine, 1).pop().unwrap();
+            let input: Value = serde_json::from_str(&run.input).unwrap();
+            let schema: Value = serde_json::from_str(&run.shape.schema.0).unwrap();
+            let rows = input["new"].as_array().unwrap();
+            assert_eq!(rows.len(), size);
+            let limit = schema["properties"]["claims"]["maxItems"].as_u64().unwrap();
+            assert!(limit >= rows.len() as u64);
+            assert!(
+                run.instructions
+                    .contains(&format!("At most {limit} claims"))
+            );
+            let items = rows
+                .iter()
+                .map(|row| {
+                    json!({
+                        "line":row["line"],"holder":row["speaker"],"kind":"fact","text":row["text"]
+                    })
+                })
+                .collect();
+            publish(&engine, &seat, step, &run, Value::Array(items));
+        }
+        assert!(forms(&worker(&seat, &talks), 1).is_empty());
+        let saved = claims(&seat);
+        assert_eq!(saved.len(), count);
+        for line in &talks[0].lines {
+            assert!(
+                saved
+                    .iter()
+                    .any(|(_, refs)| refs == std::slice::from_ref(&line.source))
+            );
+        }
+    }
+}
+
+#[test]
 fn tutorial_remains_searchable_beside_attributed_actions_and_acceptance() {
     let dir = Scratch::new();
     let seat = Arc::new(Seat::open(&dir.0));

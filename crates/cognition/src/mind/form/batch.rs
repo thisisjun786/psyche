@@ -4,7 +4,11 @@ use std::ops::Range;
 
 // Match the host's four-byte approximation, reserving 1K tokens for the
 // instructions and schema. Charge JSON escapes and multibyte prose separately.
-const BUDGET: usize = (16_384 - 1024) * 4;
+const TOKENS: usize = 16_384;
+const BUDGET: usize = (TOKENS - 1024) * 4;
+// Budget roughly 64 output tokens per compact claim. Each new line
+// needs room for at least one claim even when its input is very short.
+const MAX_NEW_LINES: usize = TOKENS / 64;
 
 fn weight(c: char) -> usize {
     match c {
@@ -34,6 +38,11 @@ pub struct Chunk<'a> {
 }
 
 impl Chunk<'_> {
+    pub(super) fn claim_limit(&self) -> usize {
+        // Short conversations can contain several facts per utterance.
+        self.new.len().max(64)
+    }
+
     pub(crate) fn partial(&self) -> Option<usize> {
         let end = self.fragment.as_ref()?.end;
         (end < self.new_lines()[0].text.len()).then_some(end)
@@ -112,7 +121,7 @@ pub fn chunks(lines: &[Said], already_read: usize, fiction: bool) -> Vec<Chunk<'
             used += cost(&lines[i]);
         }
         let mut end = start + 1;
-        for row in &lines[end..] {
+        for row in lines[end..].iter().take(MAX_NEW_LINES - 1) {
             if row.session != first.session {
                 break;
             }

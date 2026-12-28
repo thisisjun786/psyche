@@ -228,11 +228,7 @@ impl PrivateHost {
                                 error: Failure::MalformedStream,
                             }
                         }
-                        Err(ModelError::LocalPolicyBlock) => {
-                            return PrivateEnd::ModelFailed(
-                                "Local policy blocked the request.".into(),
-                            );
-                        }
+                        Err(ModelError::LocalPolicyBlock) => return PrivateEnd::LocalPolicyBlock,
                         Err(ModelError::TooLong) => return PrivateEnd::TooLong,
                         Err(ModelError::Cancelled) => return PrivateEnd::Cancelled,
                         Err(ModelError::Refused(reason)) => return PrivateEnd::Refused(reason),
@@ -248,7 +244,7 @@ impl PrivateHost {
             effects = state.on(event);
         }
         match state.why {
-            psyche_loop::Why::Limit => PrivateEnd::Unreadable,
+            psyche_loop::Why::Limit | psyche_loop::Why::MalformedStream => PrivateEnd::Unreadable,
             _ if control.received.load(Ordering::Relaxed) => PrivateEnd::Unreadable,
             _ => PrivateEnd::ModelFailed("model retries exhausted".into()),
         }

@@ -59,21 +59,12 @@ impl Attempt {
             return report;
         }
         let privacy = Privacy(&self.hidden);
-        // The checker and adapter share one error channel. Only the adapter
-        // can report a provider failure, even when both return Fatal.
-        let mut adapter_error = false;
-        let wire = match privacy.wire(&mut self.request, |request| {
-            let encoded = self.model.wire_after(request, self.breakpoint.as_ref());
-            adapter_error = encoded.is_err();
-            encoded
+        let wire = match privacy.checked_wire(&mut self.request, |request| {
+            self.model.wire_after(request, self.breakpoint.as_ref())
         }) {
             Ok(wire) => wire,
             Err(error) => {
-                report.error = Some(if adapter_error {
-                    error
-                } else {
-                    ModelError::LocalPolicyBlock
-                });
+                report.error = Some(error);
                 return report;
             }
         };

@@ -272,6 +272,8 @@ pub enum PrivateEnd {
     /// The provider refused the request or the answer was still arriving
     /// when `limits.ms` elapsed. The step keeps the counted try.
     Refused(String),
+    /// Local protection stopped this request. Do not retry through a provider.
+    LocalPolicyBlock,
     /// The model was unreachable or never began answering. Return the try.
     ModelFailed(String),
 }

@@ -96,7 +96,7 @@ impl Model for Replies {
                     json!({"name":"sample", "nested":[{"value":value}]})
                 };
                 let raw = if self.case == Case::Escaped {
-                    r#"{"password=spring882":true,"name":"sample"}"#.to_owned()
+                    r#"{"name":"pass\u0077ord=spring882","name":"sample"}"#.to_owned()
                 } else if self.case == Case::Mixed || turn % 2 == 1 {
                     serde_json::to_string_pretty(&args).unwrap()
                 } else {
@@ -413,4 +413,49 @@ async fn ambiguous_schema_fails_closed_before_the_first_send() {
     live.close().await.unwrap();
     assert!(model.requests.lock().unwrap().is_empty());
     assert_eq!(counts.launches.load(SeqCst), 0);
+}
+
+#[tokio::test]
+async fn consecutive_copies_of_private_session_instructions_also_stop_the_turn() {
+    let dir = tempfile::tempdir().unwrap();
+    let (parts, model, counts) = fixture(
+        &dir.path().join("chat"),
+        Replies {
+            format: Format::Messages,
+            case: Case::Repeated,
+            requests: Mutex::default(),
+        },
+        false,
+    );
+    let mut settings = opening("read");
+    settings.tail = HIDDEN.into();
+    let live = Icarus::new(parts)
+        .open(
+            key(),
+            settings,
+            How::Create,
+            Some(("go".into(), Delivery::Immediate)),
+        )
+        .await
+        .unwrap();
+    let mut events = live.events();
+    for index in 0..2 {
+        assert_eq!(
+            next_action(&mut events).await,
+            EventKind::ToolEnded {
+                call_id: format!("bad_{index}"),
+                how: Outcome::Blocked,
+            }
+        );
+    }
+    assert_eq!(
+        next_action(&mut events).await,
+        EventKind::Ended {
+            why: "LocalPolicyBlock".into(),
+            answer: None,
+        }
+    );
+    live.close().await.unwrap();
+    assert_eq!(counts.launches.load(SeqCst), 0);
+    assert_eq!(model.requests.lock().unwrap().len(), 2);
 }

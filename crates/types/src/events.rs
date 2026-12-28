@@ -53,6 +53,11 @@ pub enum Event {
         id: u64,
         rev: u64,
     },
+    /// A recoverable refusal. Remember its origin across a restart.
+    PolicyDenied {
+        id: u64,
+        rev: u64,
+    },
     PolicyBlocked {
         id: u64,
         rev: u64,

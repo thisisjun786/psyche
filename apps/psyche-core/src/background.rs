@@ -346,6 +346,15 @@ impl Background {
                                 _ = tokio::time::sleep(Duration::from_millis(delay)) => continue 'wake,
                             }
                         }
+                        Outcome::LocalPolicyBlock => {
+                            // Keep the foreground session available. Wait for new work
+                            // instead of scheduling a provider retry for this request.
+                            eprintln!(
+                                "psyche: {} stopped by local policy (local_policy_block). Leaving work pending.",
+                                worker.name()
+                            );
+                            break;
+                        }
                         Outcome::ModelFailed(_) => ("model unavailable", false),
                         Outcome::Worker(_) => ("worker could not select work", false),
                         Outcome::Unsure(_) => ("engine storage could not confirm the step", false),

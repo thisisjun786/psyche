@@ -185,10 +185,7 @@ async fn structural_values_are_never_rewritten_or_shown_to_the_adapter() {
         let result = execute(&model, run).await;
         model.check(0);
         assert!(result.usage.is_empty());
-        assert!(matches!(
-            result.end,
-            PrivateEnd::ModelFailed(_) | PrivateEnd::Refused(_)
-        ));
+        assert_eq!(result.end, PrivateEnd::LocalPolicyBlock);
         check_safe(&format!("{:?}", result.end));
     }
 }
@@ -251,7 +248,7 @@ async fn schema_values_still_block_encoding_even_under_credential_declarations()
             .private(run, None, &Cancel::default())
             .await;
         model.check(0);
-        assert!(matches!(result.end, PrivateEnd::ModelFailed(_)));
+        assert_eq!(result.end, PrivateEnd::LocalPolicyBlock);
         check_safe(&format!("{:?}", result.end));
     }
 }

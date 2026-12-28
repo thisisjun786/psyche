@@ -402,6 +402,24 @@ async fn exhausted_incomplete_answers_count_even_when_the_last_retry_is_silent()
 }
 
 #[tokio::test(start_paused = true)]
+async fn private_policy_blocks_stop_immediately_and_malformed_streams_have_a_retry_limit() {
+    let malformed = || Script::Fail(ModelError::MalformedStream("Invalid response."));
+    let (runtime, _) = host(vec![
+        Script::Fail(ModelError::LocalPolicyBlock),
+        malformed(),
+        malformed(),
+        malformed(),
+    ]);
+    let cancel = Cancel::default();
+    let blocked = runtime.private(retry_run(), None, &cancel).await;
+    assert_eq!(blocked.end, PrivateEnd::LocalPolicyBlock);
+    assert_eq!(blocked.usage.len(), 1);
+    let broken = runtime.private(retry_run(), None, &cancel).await;
+    assert_eq!(broken.end, PrivateEnd::Unreadable);
+    assert_eq!(broken.usage.len(), 3);
+}
+
+#[tokio::test(start_paused = true)]
 async fn provider_refusals_and_fatal_errors_remain_distinct_after_output() {
     let (runtime, _) = host(vec![
         Script::Stream(vec![Piece::Text("1".into()), Piece::End(Stop::Refused)]),

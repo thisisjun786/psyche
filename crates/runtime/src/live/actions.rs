@@ -115,13 +115,15 @@ impl Driver {
         if mark != Mark::Blocked
             || !self.session.items()?.iter().rev().any(|item| {
                 item.run == self.session.run()
-                    && matches!(item.event, Entry::Loop(Input::Denied { id, .. }) if id == previous)
+                    && matches!(item.event, Entry::Loop(Input::PolicyDenied { id, .. }) if id == previous)
             })
         {
             return Ok(false);
         }
         let (_, prior) = self.call(act)?;
-        Ok(prior.tool == call.tool && prior.args == psyche_record::MASKED_ARGUMENTS)
+        Ok(prior.tool == call.tool
+            && (prior.args == psyche_record::MASKED_ARGUMENTS)
+                == (call.args == psyche_record::MASKED_ARGUMENTS))
     }
 
     pub(super) async fn finished(&mut self, act: Act, result: ActResult) -> Result<(), Error> {

@@ -236,6 +236,7 @@ async fn no_partial_commit_and_no_penalty_for_interruption() {
             PrivateEnd::ModelFailed("later".into()),
             Outcome::ModelFailed("later".into()),
         ),
+        (PrivateEnd::LocalPolicyBlock, Outcome::LocalPolicyBlock),
         (PrivateEnd::Unreadable, Outcome::Unreadable),
     ] {
         assert_eq!(s.run(0, vec![answer(), end]).await, expected);

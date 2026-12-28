@@ -10,6 +10,7 @@ enum Step {
     Batch(&'static str),
     Text(&'static str),
     Long,
+    Malformed,
     Later(Option<u64>),
     Hold,
     Stall(Arc<std::sync::atomic::AtomicBool>),
@@ -64,6 +65,7 @@ impl Model for Scenario {
             });
             let text = match step {
                 Step::Long => return Err(ModelError::TooLong),
+                Step::Malformed => return Err(ModelError::MalformedStream("Invalid stream.")),
                 Step::Later(after_ms) => return Err(ModelError::Later { after_ms }),
                 Step::Batch(id) => {
                     let batch = [

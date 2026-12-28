@@ -166,13 +166,14 @@ impl Driver {
             Do::Judge(a) => {
                 self.settled().await?;
                 let (call_id, call) = self.call(a)?;
-                let refusal = if call.args == psyche_record::MASKED_ARGUMENTS
+                let private = call.args == psyche_record::MASKED_ARGUMENTS
                     || psyche_record::copies_private_context(
                         self.session.items()?,
                         self.caller,
                         &call_id,
                         &call,
-                    ) {
+                    );
+                let refusal = if private {
                     Some(HIDDEN_CALL.to_owned())
                 } else if a.kind == Kind::Outward
                     && let Some(workers) = &mut self.workers
@@ -185,12 +186,12 @@ impl Driver {
                     let entries =
                         self.ordered_slots(vec![], Some((a, Outcome::Blocked, &reason)))?;
                     let Act { id, rev, .. } = a;
-                    let event = if call.args == psyche_record::MASKED_ARGUMENTS
-                        && self.repeated_refusal(&call)?
-                    {
+                    let event = if !private {
+                        Input::Denied { id, rev }
+                    } else if self.repeated_refusal(&call)? {
                         Input::PolicyBlocked { id, rev }
                     } else {
-                        Input::Denied { id, rev }
+                        Input::PolicyDenied { id, rev }
                     };
                     return self.transition(event, entries).await;
                 }

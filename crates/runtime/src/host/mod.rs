@@ -12,6 +12,31 @@ use psyche_outlets::{
     outlets::SourceRef,
 };
 
+use psyche_types::{ModelError, Request, Wire};
+
+impl outbound::Privacy<'_> {
+    /// A failure before encoding belongs to the local checker. Preserve the
+    /// adapter's own classification once it has received a safe request.
+    pub(crate) fn checked_wire(
+        &self,
+        request: &mut Request,
+        encode: impl FnOnce(&Request) -> Result<Wire, ModelError>,
+    ) -> Result<Wire, ModelError> {
+        let mut checked = false;
+        self.wire(request, |safe| {
+            checked = true;
+            encode(safe)
+        })
+        .map_err(|error| {
+            if checked {
+                error
+            } else {
+                ModelError::LocalPolicyBlock
+            }
+        })
+    }
+}
+
 /// Check immediately before building a request. Uncertainty after the retry
 /// must stop preparation, even if the previous request succeeded.
 pub async fn fallen(seat: &dyn Commit, sources: &[SourceRef]) -> Result<Vec<SourceRef>, Unsure> {

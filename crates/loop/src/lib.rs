@@ -707,7 +707,9 @@ impl Run {
             (State::Judging, Event::PolicyBlocked { id, rev }) if judged(id, rev).is_some() => {
                 self.end(Why::LocalPolicyBlock)
             }
-            (State::Judging, Event::Denied { id, rev }) if judged(id, rev).is_some() => {
+            (State::Judging, Event::Denied { id, rev } | Event::PolicyDenied { id, rev })
+                if judged(id, rev).is_some() =>
+            {
                 self.mark(id, Mark::Blocked);
                 self.settle()
             }

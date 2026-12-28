@@ -5,10 +5,11 @@ pub mod budget;
 pub mod judgment;
 mod live;
 pub mod replay;
+pub mod thinking;
 pub mod usage;
 pub mod wire;
 pub use live::{
-    Clock, Gateway, Measurement, RiyaReceipt, recorded_diagnostic, responses_diagnostic,
+    Clock, Connection, Gateway, Measurement, RiyaReceipt, recorded_diagnostic, responses_diagnostic,
 };
 use psyche_outlets::model::{Answering, ModelError, Piece, Stop};
 use psyche_types::Cancel;

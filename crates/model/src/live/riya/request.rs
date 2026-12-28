@@ -19,7 +19,8 @@ struct Responses {
 
 #[derive(Deserialize)]
 struct Reasoning {
-    effort: String,
+    effort: Option<String>,
+    max_tokens: Option<u32>,
 }
 
 #[derive(Deserialize)]
@@ -69,6 +70,8 @@ struct Chat {
     thinking: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     reasoning_effort: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reasoning: Option<Value>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     tools: Vec<ChatTool>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -190,9 +193,17 @@ pub(in crate::live) fn chat_body(wire: &Wire, secret: &str) -> Result<Vec<u8>, M
         return Err(invalid());
     }
     // DeepSeek Chat requires an explicit switch to disable thinking.
-    let (thinking, reasoning_effort) = match r.reasoning {
-        Some(reasoning) if reasoning.effort == "none" => (Some(json!({"type":"disabled"})), None),
-        other => (None, other.map(|reasoning| reasoning.effort)),
+    // Gateways that accept a budget take it as `reasoning.max_tokens`.
+    let (thinking, reasoning_effort, reasoning) = match r.reasoning {
+        Some(Reasoning {
+            max_tokens: Some(tokens),
+            ..
+        }) => (None, None, Some(json!({"max_tokens":tokens}))),
+        Some(Reasoning {
+            effort: Some(effort),
+            ..
+        }) if effort == "none" => (Some(json!({"type":"disabled"})), None, None),
+        other => (None, other.and_then(|reasoning| reasoning.effort), None),
     };
     let body = serde_json::to_string(&Chat {
         model: r.model,
@@ -202,6 +213,7 @@ pub(in crate::live) fn chat_body(wire: &Wire, secret: &str) -> Result<Vec<u8>, M
         messages: messages(&r.instructions, &r.input, secret)?,
         thinking,
         reasoning_effort,
+        reasoning,
         tools: r
             .tools
             .into_iter()
@@ -304,6 +316,35 @@ mod tests {
                 ]
             })
         );
+    }
+
+    #[test]
+    fn thinking_settings_use_chat_completions_fields() {
+        use crate::thinking::Thinking;
+        for (setting, expected) in [
+            (Thinking::Default, json!([null, null, null])),
+            (Thinking::Off, json!([{"type":"disabled"}, null, null])),
+            (Thinking::Effort("low".into()), json!([null, "low", null])),
+            (
+                Thinking::BudgetTokens(1500),
+                json!([null, null, {"max_tokens":1500}]),
+            ),
+        ] {
+            let mut r = request();
+            (r.effort, r.thinking) = setting.settings();
+            let wire =
+                crate::wire::encode(&r, Format::Responses, "same", None, Some("route")).unwrap();
+            let body: Value = serde_json::from_slice(&chat_body(&wire, KEY).unwrap()).unwrap();
+            assert_eq!(
+                json!([
+                    body["thinking"],
+                    body["reasoning_effort"],
+                    body["reasoning"]
+                ]),
+                expected
+            );
+            assert_eq!(body["max_tokens"], 2048);
+        }
     }
 
     const ARGS: &str = r#" { "x":1e3 } "#;

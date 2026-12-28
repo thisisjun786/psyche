@@ -7,6 +7,20 @@ use super::{
 use psyche_loop::{Event as Input, ModelError as Failure};
 use psyche_record::StreamingMasker;
 use psyche_types::{Block, Cancel, Entry, ModelError, Stop};
+
+// Signed and encrypted items belong to the provider that made them. Another
+// may use the same model name, so a name alone cannot tell them apart. The
+// encoder keeps only the visible text of an item without a model.
+fn unbind(messages: &mut [psyche_types::ConversationItem]) {
+    for block in messages.iter_mut().flat_map(|m| &mut m.blocks) {
+        match block {
+            Block::Opaque { model, .. } => model.clear(),
+            Block::Call { item_id, .. } => *item_id = None,
+            _ => {}
+        }
+    }
+}
+
 impl Driver {
     pub(super) fn defer_preview(&self) -> bool {
         self.app.parts.seat.is_some()
@@ -133,7 +147,7 @@ impl Driver {
 
     pub(super) fn launch_model(
         &mut self,
-        format: Format,
+        mut format: Format,
         mut request: psyche_types::Request,
         reset: Option<psyche_types::Reset>,
         override_items: Option<&[psyche_types::Item]>,
@@ -155,12 +169,18 @@ impl Driver {
             })
             .unwrap_or(1);
         let model = if self.summary.is_some()
-            && let Some((name, route)) = &self.app.parts.summary_model
+            && let Some(route) = &self.app.parts.summary_model
         {
-            request.model.clone_from(name);
-            request.effort = "low".into();
-            request.thinking = None;
-            route.clone()
+            let profile = &route.profile;
+            request.model.clone_from(&profile.model);
+            request.effort.clone_from(&profile.effort);
+            request.thinking.clone_from(&profile.thinking);
+            request.max_output = profile.max_output.unwrap_or(request.max_output);
+            if let Some(separate) = route.separate {
+                format = separate;
+                unbind(&mut request.messages);
+            }
+            route.model.clone()
         } else {
             self.app.parts.model.clone()
         };

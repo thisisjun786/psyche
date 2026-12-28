@@ -7,6 +7,7 @@ mod stream;
 
 use crate::drive::receipts::{ClaimLog, MeasuredModel, Outlet};
 use std::{
+    collections::BTreeMap,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -32,7 +33,15 @@ pub struct PrivateHost {
     priority: Arc<Priority>,
     sources: Option<(Arc<dyn Commit>, Vec<SourceRef>)>,
     recording: Option<(Arc<dyn MeasuredModel>, Arc<dyn Outlet>)>,
+    routes: BTreeMap<CallKind, Route>,
     log: Option<ClaimLog>,
+}
+
+/// `source` stays unbound, so each claim can observe it afresh.
+#[derive(Clone)]
+struct Route {
+    model: Arc<dyn Model>,
+    source: Arc<dyn MeasuredModel>,
 }
 
 impl PrivateHost {
@@ -44,6 +53,7 @@ impl PrivateHost {
             priority: Arc::default(),
             sources: None,
             recording: None,
+            routes: BTreeMap::new(),
             log: None,
         }
     }
@@ -66,10 +76,21 @@ impl PrivateHost {
         host
     }
 
+    /// Send runs of this kind over their own connection. They keep this
+    /// host's priority, sources, hidden values and receipts.
+    pub fn with_route(mut self, call: CallKind, source: Arc<dyn MeasuredModel>) -> Self {
+        let model: Arc<dyn Model> = source.clone();
+        self.routes.insert(call, Route { model, source });
+        self
+    }
+
     pub(crate) fn bind_receipts(&mut self, claim: &Claim) -> Option<ClaimLog> {
         let (model, outlet) = self.recording.take()?;
-        let (observed, log) = ClaimLog::bind(claim, model.as_ref(), outlet);
-        self.model = observed;
+        let log = ClaimLog::default();
+        self.model = log.observe(claim, model.as_ref(), outlet.clone());
+        for route in self.routes.values_mut() {
+            route.model = log.observe(claim, route.source.as_ref(), outlet.clone());
+        }
         self.log = Some(log.clone());
         Some(log)
     }
@@ -83,6 +104,7 @@ impl PrivateHost {
             priority: self.priority.clone(),
             sources: Some((seat, sources)),
             recording: self.recording.clone(),
+            routes: self.routes.clone(),
             log: None,
         }
     }
@@ -133,6 +155,10 @@ impl PrivateHost {
             all_deaths: run.limits.all_deaths,
         });
         let mut request = psyche_model::replay::private_request(&run, self.max_output);
+        let model = run
+            .call
+            .and_then(|call| self.routes.get(&call))
+            .map_or(&self.model, |route| &route.model);
         request.tools.sort_by(|a, b| a.name.cmp(&b.name));
         let mut wire = None;
         let mut delay = Duration::ZERO;
@@ -158,7 +184,7 @@ impl PrivateHost {
                         return end;
                     }
                     let result = stream::answer(
-                        self.model.as_ref(),
+                        model.as_ref(),
                         &mut request,
                         &mut wire,
                         control,

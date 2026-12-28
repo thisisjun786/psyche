@@ -8,6 +8,11 @@ Set `PSYCHE_GATEWAY=RIYA` to send Responses requests through
 [RIYA](../../model-gateway/README.md) to a Chat Completions provider.
 The default `external` mode sends Messages or Responses to a separate gateway.
 
+A host can also choose a connection itself with `Gateway::open_connection`.
+It reads no environment settings. [`thinking`](src/thinking.rs) describes the
+thinking setting and which protocol can carry it. Call `Thinking::check` at
+startup. The encoder still refuses a token budget for direct Responses.
+
 ## Gateway security
 
 Use HTTPS for a gateway on another computer. External mode allows HTTP and sends

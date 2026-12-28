@@ -6,7 +6,7 @@ use psyche_outlets::{
     commit::{Commit, Committed, Record},
     model::*,
     outlets::SourceRef,
-    run::{Worker, WorkerError},
+    run::{CallProfile, Worker, WorkerError},
 };
 use psyche_runtime::{
     drive::{Driver, DriverSeat, Outcome, Runner, seat::FileSeat},
@@ -34,7 +34,7 @@ fn setting() -> Setting {
     places.extend(VILLAGERS.map(|id| place(&format!("{id}-home"), &[])));
     Setting {
         owner: owner(),
-        model: "script".into(),
+        profile: CallProfile::new("script", "low"),
         begin: START,
         utc_offset_min: 0,
         cast: VILLAGERS

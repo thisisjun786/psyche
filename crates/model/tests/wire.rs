@@ -367,3 +367,43 @@ fn malformed_recorded_json_cannot_change_the_envelope() {
         assert!(matches!(wire(&r, format, ""), Err(ModelError::Fatal(_))));
     }
 }
+
+#[test]
+fn thinking_settings_use_each_direct_protocols_own_fields() {
+    use psyche_model::thinking::Thinking;
+    let sent = |setting: Thinking, format| {
+        let mut r = request();
+        r.shape = None;
+        (r.effort, r.thinking) = setting.settings();
+        wire(&r, format, "account").map(|w| body(&w))
+    };
+    let low = || Thinking::Effort("low".into());
+    for (setting, thinking, effort) in [
+        (Thinking::Default, Value::Null, Value::Null),
+        (Thinking::Off, json!({"type":"disabled"}), Value::Null),
+        (low(), Value::Null, json!({"effort":"low"})),
+        (
+            Thinking::BudgetTokens(2048),
+            json!({"type":"enabled","budget_tokens":2048}),
+            Value::Null,
+        ),
+    ] {
+        let b = sent(setting, Format::Messages).unwrap();
+        assert_eq!(b["thinking"], thinking);
+        assert_eq!(b["output_config"], effort);
+        assert!(b.get("reasoning").is_none());
+    }
+    for (setting, reasoning) in [
+        (Thinking::Default, Value::Null),
+        (Thinking::Off, json!({"effort":"none"})),
+        (low(), json!({"effort":"low"})),
+    ] {
+        let b = sent(setting, Format::Responses).unwrap();
+        assert_eq!(b["reasoning"], reasoning);
+        assert!(b.get("thinking").is_none());
+    }
+    assert!(matches!(
+        sent(Thinking::BudgetTokens(2048), Format::Responses),
+        Err(ModelError::Fatal(reason)) if reason.contains("token budget")
+    ));
+}

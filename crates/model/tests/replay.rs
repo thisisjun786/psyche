@@ -981,6 +981,9 @@ fn changing_models_and_back_cannot_restore_private_items() {
 
 fn private_run(effort: &str) -> Private {
     Private {
+        call: None,
+        thinking: None,
+        max_output: None,
         looks: vec![],
         owner: key("parent").owner,
         label: "job".into(),

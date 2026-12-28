@@ -35,6 +35,9 @@ impl Worker for Queue {
                 seen: Some(done.last().map_or(0, |row| row.0)),
             };
             let run = Private {
+                call: None,
+                thinking: None,
+                max_output: None,
                 owner: owner.clone(),
                 label: "proof".into(),
                 lane: Lane("proof".into()),

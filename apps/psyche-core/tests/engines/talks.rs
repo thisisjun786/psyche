@@ -37,7 +37,7 @@ async fn morning(root: &Path) -> Value {
     let living = Living::new(
         Setting {
             owner: owner.clone(),
-            model: "fixture".into(),
+            profile: psyche_types::CallProfile::new("fixture", "low"),
             begin,
             utc_offset_min: offset,
             cast: serde_json::from_value(file["cast"].clone()).unwrap(),

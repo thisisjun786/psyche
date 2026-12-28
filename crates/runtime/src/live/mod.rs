@@ -152,6 +152,26 @@ impl std::fmt::Display for Error {
 }
 impl std::error::Error for Error {}
 
+/// How the host wants conversations shortened.
+#[derive(Clone)]
+pub struct SummaryModel {
+    pub profile: psyche_types::CallProfile,
+    pub model: Arc<dyn Model>,
+    /// Set for a connection other than the chat's. Its receipts use this
+    /// format, and provider-bound chat items stay with their own provider.
+    pub separate: Option<Format>,
+}
+impl SummaryModel {
+    /// Low effort and the session's output limit, on the chat's connection.
+    pub fn new(name: String, model: Arc<dyn Model>) -> Self {
+        Self {
+            profile: psyche_types::CallProfile::new(name, "low"),
+            model,
+            separate: None,
+        }
+    }
+}
+
 type Sessions = dyn Fn(&SessionKey) -> Result<Journal, StoreError> + Send + Sync;
 pub struct Parts {
     pub unfinished: Option<Arc<crate::advice::Outstanding>>,
@@ -159,7 +179,7 @@ pub struct Parts {
     pub advisor: Option<Arc<dyn crate::advice::Advisor>>,
     pub model: Arc<dyn Model>,
     /// A core-selected, separately metered route for both kinds of summary.
-    pub summary_model: Option<(String, Arc<dyn Model>)>,
+    pub summary_model: Option<SummaryModel>,
     /// Direct private checks use the core's background route when provided.
     pub private_model: Option<Arc<dyn Model>>,
     /// Total context tokens for the assembled model. None waits for a length refusal.

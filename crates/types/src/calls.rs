@@ -1,0 +1,88 @@
+// SPDX-License-Identifier: MIT
+//! Which kind of work a model call does and the settings chosen for it.
+use crate::{Json, Private};
+use alloc::string::String;
+
+/// A host can choose a model, connection, thinking and output limit for each.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub enum CallKind {
+    /// The conversation itself and delegated turns.
+    Chat,
+    /// Shortening a long conversation.
+    Summary,
+    /// Drawing memories from ended conversations.
+    Extract,
+    /// Comparing and reflecting on memories.
+    Organize,
+    /// Deducing and inducing observations about a peer.
+    Dreamer,
+    /// Choosing a public phrase after an answer.
+    Reaction,
+    /// World simulation.
+    World,
+}
+
+impl CallKind {
+    pub const ALL: [Self; 7] = [
+        Self::Chat,
+        Self::Summary,
+        Self::Extract,
+        Self::Organize,
+        Self::Dreamer,
+        Self::Reaction,
+        Self::World,
+    ];
+
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Chat => "chat",
+            Self::Summary => "summary",
+            Self::Extract => "extract",
+            Self::Organize => "organize",
+            Self::Dreamer => "dreamer",
+            Self::Reaction => "reaction",
+            Self::World => "world",
+        }
+    }
+
+    #[must_use]
+    pub fn parse(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|kind| kind.name() == name)
+    }
+}
+
+/// The settings an engine puts on every request of one kind.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct CallProfile {
+    pub model: String,
+    /// `none` disables thinking. Empty leaves the provider's default.
+    pub effort: String,
+    /// The provider's thinking object, such as an explicit token budget.
+    pub thinking: Option<Json>,
+    /// Output tokens, thinking included. `None` takes the host's limit.
+    pub max_output: Option<u32>,
+}
+
+impl CallProfile {
+    #[must_use]
+    pub fn new(model: impl Into<String>, effort: impl Into<String>) -> Self {
+        Self {
+            model: model.into(),
+            effort: effort.into(),
+            thinking: None,
+            max_output: None,
+        }
+    }
+
+    /// The settings a request was actually made with.
+    #[must_use]
+    pub fn of(run: &Private) -> Self {
+        Self {
+            model: run.model.clone(),
+            effort: run.effort.clone(),
+            thinking: run.thinking.clone(),
+            max_output: run.max_output,
+        }
+    }
+}

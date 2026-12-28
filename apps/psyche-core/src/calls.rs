@@ -1,0 +1,454 @@
+// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+//! `PSYCHE_CALL_KINDS`: model, connection, thinking and output limit for each
+//! kind of model call. Errors name the setting and never repeat its value.
+use crate::config::{self, Format};
+use psyche_model::{
+    Connection, Gateway,
+    thinking::{self, EFFORTS, Protocol, Thinking},
+};
+use psyche_types::{CallKind, CallProfile, Json};
+use serde_json::{Map, Value};
+use std::{collections::BTreeMap, env, sync::Arc};
+
+pub(crate) const SETTING: &str = "PSYCHE_CALL_KINDS";
+/// Tool processes never receive variables with this prefix.
+pub(crate) const KEY_PREFIX: &str = "PSYCHE_KEY_";
+const BACKGROUND: &str = "background";
+const MODEL: &str = "PSYCHE_BACKGROUND_MODEL";
+
+/// Output tokens for one background memory request, thinking included.
+/// A reasoning model spends this on thinking first. Comparing or extracting
+/// many statements at once does not fit in a short answer, and a cut answer
+/// holds up that work until its claim expires.
+pub(crate) const MEMORY: u32 = 32_768;
+pub(crate) const SHORT: u32 = 4096;
+const CHAT: u32 = 8192;
+
+/// One row of the table. Unset fields fall through to the next level.
+#[derive(Clone, Default)]
+struct Entry {
+    model: Option<String>,
+    endpoint: Option<Connection>,
+    thinking: Option<Thinking>,
+    max_output: Option<u32>,
+}
+
+#[derive(Clone, Default)]
+pub(crate) struct Calls {
+    background: Entry,
+    kinds: BTreeMap<CallKind, Entry>,
+}
+
+/// The settings left after every fallback.
+#[derive(Clone)]
+pub(crate) struct Route {
+    pub profile: CallProfile,
+    /// `None` means the connection from `ICARUS_BASE_URL`.
+    pub endpoint: Option<Connection>,
+    /// Whether the table chose the thinking setting.
+    chosen: bool,
+}
+
+pub(crate) struct Plan {
+    /// Checks outside the named kinds.
+    pub background: Route,
+    pub chat: Option<Connection>,
+    /// The format spoken at `ICARUS_BASE_URL`.
+    pub format: Format,
+    kinds: BTreeMap<CallKind, Route>,
+}
+
+impl Plan {
+    pub fn route(&self, call: CallKind) -> &Route {
+        self.kinds.get(&call).unwrap_or(&self.background)
+    }
+
+    pub fn models(&self) -> impl Iterator<Item = &str> {
+        self.kinds
+            .values()
+            .chain([&self.background])
+            .map(|route| route.profile.model.as_str())
+    }
+}
+
+impl Route {
+    /// For an engine whose own default differs from the kind's.
+    pub fn profile_or(&self, effort: &str) -> CallProfile {
+        let mut profile = self.profile.clone();
+        if !self.chosen {
+            profile.effort = effort.into();
+        }
+        profile
+    }
+}
+
+/// Thinking and output tokens when nobody chose them.
+fn built_in(call: CallKind, chat: u32) -> (Thinking, u32) {
+    let effort = |level: &str| Thinking::Effort(level.into());
+    match call {
+        CallKind::Chat => (Thinking::Default, chat),
+        CallKind::Summary => (effort("low"), chat),
+        CallKind::Extract => (Thinking::Off, MEMORY),
+        CallKind::Organize => (effort("low"), MEMORY),
+        CallKind::Dreamer | CallKind::Reaction => (effort("high"), MEMORY),
+        CallKind::World => (effort("low"), SHORT),
+    }
+}
+
+fn valid(text: &str) -> bool {
+    !text.trim().is_empty() && !text.contains(char::is_control)
+}
+
+impl Calls {
+    pub fn from_env() -> Result<Self, String> {
+        Self::read(|name| match env::var(name) {
+            Ok(value) => Ok(Some(value)),
+            Err(env::VarError::NotPresent) => Ok(None),
+            Err(env::VarError::NotUnicode(_)) => Err(format!("{name} must be UTF-8")),
+        })
+    }
+
+    fn read(lookup: impl Fn(&str) -> Result<Option<String>, String>) -> Result<Self, String> {
+        let mut calls = Self::default();
+        if let Some(raw) = lookup(SETTING)? {
+            let table: Map<String, Value> = serde_json::from_str(&raw)
+                .map_err(|_| format!("{SETTING} must be a JSON object"))?;
+            for (name, value) in table {
+                if name == BACKGROUND {
+                    calls.background = Entry::read(&name, value, &lookup)?;
+                } else if let Some(call) = CallKind::parse(&name) {
+                    calls
+                        .kinds
+                        .insert(call, Entry::read(&name, value, &lookup)?);
+                } else {
+                    // The name is not repeated. It could be a misplaced key.
+                    let names = CallKind::ALL.map(CallKind::name).join(", ");
+                    return Err(format!(
+                        "{SETTING} has an unknown call kind. Use {BACKGROUND}, {names}"
+                    ));
+                }
+            }
+        }
+        if calls.background.model.is_none() {
+            let model = lookup(MODEL).map_err(|_| format!("invalid {MODEL}"))?;
+            if model.as_deref().is_some_and(|model| !valid(model)) {
+                return Err(format!("invalid {MODEL}"));
+            }
+            calls.background.model = Some(model.unwrap_or_else(|| "deepseek-flash-latest".into()));
+        }
+        Ok(calls)
+    }
+
+    fn chat(&self) -> Option<&Entry> {
+        self.kinds.get(&CallKind::Chat)
+    }
+
+    pub fn chat_model(&self) -> Option<&str> {
+        self.chat()?.model.as_deref()
+    }
+
+    pub fn chat_format(&self) -> Option<Format> {
+        Some(self.chat()?.endpoint.as_ref()?.protocol.format())
+    }
+
+    /// The effort and thinking object for a new session or a changed model.
+    pub fn chat_thinking(&self) -> Option<(String, Option<Json>)> {
+        Some(self.chat()?.thinking.as_ref()?.settings())
+    }
+
+    pub fn chat_max_output(&self) -> u32 {
+        self.chat().and_then(|c| c.max_output).unwrap_or(CHAT)
+    }
+
+    fn endpoints(&self) -> impl Iterator<Item = (&'static str, &Connection)> {
+        self.kinds
+            .iter()
+            .map(|(call, entry)| (call.name(), entry))
+            .chain([(BACKGROUND, &self.background)])
+            .filter_map(|(name, entry)| Some((name, entry.endpoint.as_ref()?)))
+    }
+
+    /// Values to mask in journal text and model requests.
+    pub fn hidden(&self) -> Vec<String> {
+        self.endpoints()
+            .flat_map(|(_, endpoint)| {
+                let root = config::root(&endpoint.url).to_owned();
+                let key = Some(endpoint.key.clone()).filter(|key| config::mask_credential(key));
+                [Some(root), key]
+            })
+            .flatten()
+            .collect()
+    }
+
+    /// Whether every key is long enough to mask automatically.
+    pub fn maskable(&self) -> bool {
+        self.endpoints()
+            .all(|(_, endpoint)| config::mask_credential(&endpoint.key))
+    }
+
+    /// Open every connection once without sending anything.
+    pub fn probe(&self) -> Result<(), String> {
+        for (name, endpoint) in self.endpoints() {
+            Gateway::open_connection(endpoint, String::new(), Arc::new(crate::live::Wall), |_| {})
+                .map_err(|_| {
+                    format!("{SETTING}: {name}.endpoint has an invalid url, key or account")
+                })?;
+        }
+        Ok(())
+    }
+
+    /// Resolve every kind and reject settings its connection cannot carry.
+    /// `format`, `effort`, `recorded` and `max_output` come from the session.
+    pub fn plan(
+        &self,
+        format: Format,
+        effort: &str,
+        recorded: Option<&Json>,
+        max_output: u32,
+    ) -> Result<Plan, String> {
+        let selected = env::var("PSYCHE_FORMAT").ok();
+        let riya = env::var("PSYCHE_GATEWAY").is_ok_and(|v| v == "RIYA" || v == "riya");
+        self.plan_with(
+            format,
+            (effort, recorded),
+            max_output,
+            selected.as_deref(),
+            riya,
+        )
+    }
+
+    fn plan_with(
+        &self,
+        session: Format,
+        (effort, recorded): (&str, Option<&Json>),
+        max_output: u32,
+        selected: Option<&str>,
+        riya: bool,
+    ) -> Result<Plan, String> {
+        let chat = self.chat().and_then(|entry| entry.endpoint.clone());
+        // Without its own endpoint the chat fixes the format spoken at
+        // ICARUS_BASE_URL, as before. Otherwise only the setting can tell.
+        let format = match &chat {
+            None => session,
+            Some(_) if riya => Format::Responses,
+            Some(endpoint) => match selected {
+                Some("anthropic-messages") => Format::Messages,
+                Some("openai-responses") => Format::Responses,
+                None if self.background.endpoint.is_some() => endpoint.protocol.format(),
+                _ => {
+                    return Err(format!(
+                        "set PSYCHE_FORMAT for ICARUS_BASE_URL or give {SETTING} a {BACKGROUND}.endpoint"
+                    ));
+                }
+            },
+        };
+        let shared = match format {
+            Format::Messages => Protocol::Messages,
+            Format::Responses if riya => Protocol::Chat,
+            Format::Responses => Protocol::Responses,
+        };
+        let speaks =
+            |endpoint: &Option<Connection>| endpoint.as_ref().map_or(shared, |e| e.protocol);
+        let refuse = |name: &str, why: String| format!("{SETTING}: {name}: {why}");
+
+        let protocol = speaks(&chat);
+        if protocol.format() != session {
+            return Err(format!(
+                "{SETTING}: chat.endpoint uses a different wire format than this session. Start a new session or restore the endpoint"
+            ));
+        }
+        if effort != "none"
+            && let Some(tokens) = thinking::budget(recorded)
+        {
+            Thinking::BudgetTokens(tokens)
+                .check(protocol, max_output)
+                .map_err(|why| refuse("chat", why))?;
+        }
+        // A changed model takes this setting under the session's own limit.
+        if let Some(chosen) = self.chat().and_then(|entry| entry.thinking.as_ref()) {
+            chosen
+                .check(protocol, max_output)
+                .map_err(|why| refuse("chat", why))?;
+        }
+
+        let resolve = |name: &str, entry: &Entry, (default, limit): (Thinking, u32)| {
+            let shared = &self.background;
+            let endpoint = entry
+                .endpoint
+                .as_ref()
+                .or(shared.endpoint.as_ref())
+                .cloned();
+            let chosen = entry.thinking.as_ref().or(shared.thinking.as_ref());
+            let max_output = entry.max_output.or(shared.max_output);
+            let thinking = chosen.unwrap_or(&default);
+            thinking
+                .check(speaks(&endpoint), max_output.unwrap_or(limit))
+                .map_err(|why| refuse(name, why))?;
+            let (effort, object) = thinking.settings();
+            Ok::<_, String>(Route {
+                profile: CallProfile {
+                    model: entry
+                        .model
+                        .as_ref()
+                        .or(shared.model.as_ref())
+                        .cloned()
+                        .unwrap_or_default(),
+                    effort,
+                    thinking: object,
+                    max_output,
+                },
+                endpoint,
+                chosen: chosen.is_some(),
+            })
+        };
+        let mut kinds = BTreeMap::new();
+        for call in CallKind::ALL {
+            if call == CallKind::Chat {
+                continue;
+            }
+            let entry = self.kinds.get(&call).cloned().unwrap_or_default();
+            let route = resolve(call.name(), &entry, built_in(call, max_output))?;
+            kinds.insert(call, route);
+        }
+        // Its only setting here is the connection. The host sends such checks
+        // with settings of their own.
+        let background = Route {
+            profile: CallProfile::new(self.background.model.clone().unwrap_or_default(), ""),
+            endpoint: self.background.endpoint.clone(),
+            chosen: false,
+        };
+        Ok(Plan {
+            background,
+            chat,
+            format,
+            kinds,
+        })
+    }
+}
+
+impl Entry {
+    fn read(
+        name: &str,
+        value: Value,
+        lookup: &impl Fn(&str) -> Result<Option<String>, String>,
+    ) -> Result<Self, String> {
+        let refuse = |why: String| Err(format!("{SETTING}: {name}{why}"));
+        let Value::Object(fields) = value else {
+            return refuse(" must be an object".into());
+        };
+        let mut entry = Self::default();
+        for (field, value) in fields {
+            match field.as_str() {
+                "model" => match value {
+                    Value::String(model) if valid(&model) => entry.model = Some(model),
+                    _ => return refuse(".model must be a model name".into()),
+                },
+                "endpoint" => entry.endpoint = Some(endpoint(name, value, lookup)?),
+                "thinking" => match thinking(&value) {
+                    Some(thinking) => entry.thinking = Some(thinking),
+                    None => {
+                        return refuse(format!(
+                            ".thinking must be default, off, {} or {{\"budget_tokens\": N}}",
+                            EFFORTS.join(", ")
+                        ));
+                    }
+                },
+                "max_output_tokens" => match tokens(&value) {
+                    Some(limit) if limit > 0 => entry.max_output = Some(limit),
+                    _ => return refuse(".max_output_tokens must be a positive integer".into()),
+                },
+                _ => {
+                    return refuse(
+                        " has an unknown setting. Use model, endpoint, thinking or max_output_tokens"
+                            .into(),
+                    );
+                }
+            }
+        }
+        Ok(entry)
+    }
+}
+
+fn tokens(value: &Value) -> Option<u32> {
+    value.as_u64()?.try_into().ok()
+}
+
+fn thinking(value: &Value) -> Option<Thinking> {
+    match value {
+        Value::String(name) => Thinking::parse(name),
+        Value::Object(fields) if fields.len() == 1 => {
+            tokens(fields.get("budget_tokens")?).map(Thinking::BudgetTokens)
+        }
+        _ => None,
+    }
+}
+
+// The URL, format and key belong to one provider. They are inherited only
+// together, so one provider's key can never reach another.
+fn endpoint(
+    name: &str,
+    value: Value,
+    lookup: &impl Fn(&str) -> Result<Option<String>, String>,
+) -> Result<Connection, String> {
+    let refuse = |why: &str| format!("{SETTING}: {name}.endpoint{why}");
+    let Value::Object(mut fields) = value else {
+        return Err(refuse(" must be an object"));
+    };
+    let mut take = |field: &str| match fields.remove(field) {
+        Some(Value::String(text)) if valid(&text) => Ok(Some(text)),
+        None => Ok(None),
+        Some(_) => Err(refuse(&format!(".{field} must be text"))),
+    };
+    let (url, format, variable, account) = (
+        take("url")?,
+        take("wire_format")?,
+        take("api_key_env")?,
+        take("account")?,
+    );
+    if !fields.is_empty() {
+        return Err(refuse(
+            " has an unknown setting. Use url, wire_format, api_key_env and account",
+        ));
+    }
+    let url = url.ok_or_else(|| refuse(".url is missing"))?;
+    let protocol = format.as_deref().and_then(Protocol::parse).ok_or_else(|| {
+        refuse(".wire_format must be anthropic-messages, openai-responses or openai-chat")
+    })?;
+    // Refusing other names keeps a pasted key out of the table and lets the
+    // tool worker drop every key without knowing this configuration.
+    let variable = variable
+        .filter(|name| {
+            name.strip_prefix(KEY_PREFIX).is_some_and(|rest| {
+                !rest.is_empty()
+                    && rest
+                        .bytes()
+                        .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
+            })
+        })
+        .ok_or_else(|| {
+            refuse(&format!(
+                ".api_key_env must name an environment variable that starts with {KEY_PREFIX}"
+            ))
+        })?;
+    let key = lookup(&variable)
+        .ok()
+        .flatten()
+        .filter(|key| valid(key))
+        .ok_or_else(|| {
+            refuse(&format!(
+                ".api_key_env names {variable}, which has no usable key"
+            ))
+        })?;
+    if account.is_some() && protocol != Protocol::Chat {
+        return Err(refuse(".account applies only to openai-chat"));
+    }
+    Ok(Connection {
+        protocol,
+        url,
+        key,
+        account: account.unwrap_or(variable),
+    })
+}
+
+#[cfg(test)]
+mod tests;

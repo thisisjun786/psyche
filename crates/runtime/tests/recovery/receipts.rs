@@ -179,6 +179,34 @@ async fn drive(path: &Path, now: u64, cancel: &Cancel, host: &PrivateHost) -> Wo
     .await
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_routed_kind_uses_only_its_own_connection_and_shares_the_receipts() {
+    use psyche_outlets::run::CallKind;
+    let provider = |replies: Vec<Reply>| {
+        Arc::new(Provider {
+            script: Arc::new(Mutex::new(replies.into_iter())),
+            emit: None,
+        })
+    };
+    let dir = fresh();
+    // An unexpected send on the default connection would fail the step.
+    let default = provider(vec![Reply::Failed]);
+    let routed = provider(vec![Reply::Retry, Reply::Answer]);
+    let outlet = Arc::new(FileReceipts::at(dir.path()));
+    let host = PrivateHost::recording(default.clone(), 64, outlet)
+        .with_route(CallKind::Extract, routed.clone());
+    let work = drive(dir.path(), 0, &Cancel::default(), &host).await;
+    assert_eq!(work.outcome, written());
+    assert_eq!(work.lost_receipts, 0);
+    assert_eq!(default.script.lock().unwrap().len(), 1);
+    assert_eq!(routed.script.lock().unwrap().len(), 0);
+    let rows = FileReceipts::at(dir.path())
+        .read(&owner())
+        .unwrap()
+        .attempts;
+    assert_eq!(rows.iter().map(|r| r.attempt).collect::<Vec<_>>(), [1, 2]);
+}
+
 struct Full;
 
 #[tokio::test(start_paused = true)]

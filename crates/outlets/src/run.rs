@@ -5,7 +5,7 @@ use crate::{
     commit::{Claim, Proposal, Step},
 };
 
-pub use psyche_types::{Asked, Look, Runs};
+pub use psyche_types::{Asked, CallKind, CallProfile, Look, Runs};
 pub use psyche_types::{Finished, Lane, Limits, Private, PrivateEnd, Shape, Urgency};
 /// HYPOTHESIS. Who answers when the model looks: for Moirai the originals and its ledger, for Cradle the state of the
 /// world. It may also look at a draft and say what is wrong with it ("these words are not in the source"). It commits nothing.

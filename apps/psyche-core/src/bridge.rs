@@ -579,8 +579,12 @@ impl Bridge {
             }
             Request::ChangeModel { model, .. } => {
                 let config = crate::config::model(Some(&model)).map_err(Error::Invalid)?;
+                let (effort, thinking) = crate::calls::Calls::from_env()
+                    .map_err(|_| Error::Invalid("invalid PSYCHE_CALL_KINDS"))?
+                    .chat_thinking()
+                    .unwrap_or_default();
                 self.live
-                    .change_model(config.format, model, String::new(), None)
+                    .change_model(config.format, model, effort, thinking)
                     .await?;
                 Event::ModelChanged { id }
             }

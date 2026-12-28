@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! What World records and what those records add up to. No other file defines a
 //! recorded shape. Times are epoch milliseconds, supplied by the caller.
-use contracts::{Owner, outlets::SourceRef};
+use contracts::{Owner, outlets::SourceRef, run::CallProfile};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -25,7 +25,8 @@ pub const VERSION: u32 = 2;
 pub struct Setting {
     /// Agent `world`. Every step and record belongs to it.
     pub owner: Owner,
-    pub model: String,
+    /// The model settings of every step.
+    pub profile: CallProfile,
     /// No day starts before this.
     pub begin: Ms,
     /// Converts the local minutes below to instants. A recorded instant never moves.

@@ -219,6 +219,7 @@ impl Settings {
                     ["ICARUS_API_KEY", "PSYCHE_JUDGMENT_API_KEY"]
                         .into_iter()
                         .filter_map(|name| env::var(name).ok())
+                        .chain(psyche_core::config::call_keys())
                         .filter(|v| !v.is_empty())
                         .collect(),
                 );

@@ -131,6 +131,9 @@ impl Worker for Script {
                 seen: Some(0),
             };
             let run = Private {
+                call: Some(psyche_types::CallKind::Extract),
+                thinking: None,
+                max_output: None,
                 owner: owner.clone(),
                 label: "check".into(),
                 lane: Lane("check".into()),

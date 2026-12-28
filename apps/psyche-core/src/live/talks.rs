@@ -198,7 +198,7 @@ async fn record_talks(home: &std::path::Path, talks: JournalTalks) -> Vec<String
         home,
         &index::owner(),
         seat.clone(),
-        "model",
+        &psyche_types::CallProfile::new("model", "low"),
         Some(Arc::new(talks)),
     )
     .unwrap() else {

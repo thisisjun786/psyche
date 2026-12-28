@@ -11,7 +11,7 @@ pub mod judgment;
 mod live;
 pub use live::{
     ChildCarry, ChildHands, Decision, Error, Event, EventKind, Events, How, Icarus, Live, Parts,
-    Reason, SessionSeat, Status, Stopped, delegate_tool, forget_message,
+    Reason, SessionSeat, Status, Stopped, SummaryModel, delegate_tool, forget_message,
 };
 pub use psyche_children::worker::Worker;
 

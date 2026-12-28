@@ -8,12 +8,13 @@ fn invalid(reason: &str) -> ModelError {
 }
 
 /// A private run shares both the front and the account with its lane.
+/// A limit set on the run replaces the host's `max_output`.
 pub fn private_request(run: &Private, max_output: u32) -> Request {
     Request {
         model: run.model.clone(),
         effort: run.effort.clone(),
-        thinking: None,
-        max_output,
+        thinking: run.thinking.clone(),
+        max_output: run.max_output.unwrap_or(max_output),
         lane: run.lane.clone(),
         affinity: Affinity::Lane(run.lane.clone()),
         tools: run

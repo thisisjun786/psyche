@@ -9,6 +9,7 @@ mod current;
 mod evaluation;
 mod judgments;
 mod tiers;
+use crate::calls::Calls;
 pub use judgments::JudgmentObserver;
 use psyche_cognition::mind::{
     claim::Moment,
@@ -18,7 +19,7 @@ use psyche_cognition::mind::{
     },
     recall::MemoryView,
 };
-use psyche_model::{Clock, Gateway, budget::Task};
+use psyche_model::{Clock, Gateway};
 use psyche_outlets::commit::Commit;
 use psyche_outlets::outlets::{Cx, Heard, HeardIn, Plug, PlugError};
 use psyche_outlets::store::{Opened, StoreError, Writer};
@@ -26,8 +27,8 @@ use psyche_outlets::{BoxFuture, Store};
 use psyche_record::{FileStore, Session, Sessions};
 use psyche_runtime::{How, Icarus, Module, Parts, host::dispatch::Dispatcher};
 use psyche_types::{
-    At, ChildGrant, Delivery, Entry, Item, Json, Lane, Limits, Note, Opening, RunId, SessionKey,
-    SourceRef,
+    At, CallKind, ChildGrant, Delivery, Entry, Item, Json, Lane, Limits, Note, Opening, RunId,
+    SessionKey, SourceRef,
 };
 use sha2::{Digest, Sha256};
 use std::path::Path;
@@ -613,7 +614,7 @@ struct Cradle {
 fn load_cradle(
     talks: JournalTalks,
     seat: Arc<dyn Commit>,
-    model: String,
+    profile: psyche_types::CallProfile,
 ) -> Result<Cradle, Failure> {
     use crate::cradle::{Engine, Talk, worker};
     use psyche_outlets::outlets::{Opening, Outlet};
@@ -628,11 +629,11 @@ fn load_cradle(
             &home,
             &owner,
             seat.clone(),
-            &model,
+            &profile,
             Some(talks.clone()),
         )?;
         let talk = if matches!(engine, Some((_, Engine::Living(_)))) {
-            Talk::new(&home, &owner, seat, &model, talks)?
+            Talk::new(&home, &owner, seat, &profile, talks)?
         } else {
             None
         };
@@ -751,7 +752,7 @@ fn legacy_skills(options: &Options) -> Option<String> {
 }
 
 fn settings(
-    product: &Product,
+    (product, calls): (&Product, &Calls),
     key: &SessionKey,
     options: &Options,
     folder: &Folder,
@@ -822,6 +823,11 @@ fn settings(
     let model =
         config::model_with_default(options.model.as_deref(), product.agent.model.as_deref())
             .map_err(|e| Failure::new(Exit::Config, e))?;
+    let (effort, thinking) = match (&options.effort, calls.chat_thinking()) {
+        (Some(effort), _) => (effort.clone(), None),
+        (None, Some(chosen)) => chosen,
+        (None, None) => (product.agent.effort.clone().unwrap_or_default(), None),
+    };
     let mut tools = hands::tools();
     if moirai {
         tools.extend(crate::memory::tools());
@@ -833,13 +839,9 @@ fn settings(
         affinity: key.clone(),
         format: model.format,
         model: model.model,
-        effort: options
-            .effort
-            .clone()
-            .or_else(|| product.agent.effort.clone())
-            .unwrap_or_default(),
-        thinking: None,
-        max_output: 8192,
+        effort,
+        thinking,
+        max_output: calls.chat_max_output(),
         lane: Lane("chat".into()),
         fixed: String::new(),
         tail: String::new(),
@@ -918,6 +920,7 @@ impl Backend for App {
         let mut hidden = config::gateway()
             .map(|c| c.into_hidden())
             .unwrap_or_default();
+        hidden.extend(Calls::from_env().iter().flat_map(Calls::hidden));
         let setting = std::env::var_os(crate::database::SETTING);
         let seat = rt
             .block_on(crate::seat::select(dir, setting.as_deref(), &mut hidden))
@@ -1008,6 +1011,8 @@ impl Backend for App {
         let engines = config::engines(options.engines.as_deref())
             .map_err(|e| Failure::new(Exit::Config, e))?;
         let credentials = config::gateway().map_err(|e| Failure::new(Exit::Config, e))?;
+        let calls = Calls::from_env().map_err(|e| Failure::new(Exit::Config, e))?;
+        calls.probe().map_err(|e| Failure::new(Exit::Config, e))?;
         let context_window = std::env::var_os("PSYCHE_CONTEXT_WINDOW")
             .map(|value| {
                 value
@@ -1027,6 +1032,7 @@ impl Backend for App {
             .enable_all()
             .build()?;
         let mut hidden = credentials.into_hidden();
+        hidden.extend(calls.hidden());
         let dedicated = psyche_model::judgment::JudgmentGateway::from_env()
             .map_err(|e| Failure::new(Exit::Config, e))?;
         if let Ok(key) = std::env::var("PSYCHE_JUDGMENT_API_KEY")
@@ -1095,7 +1101,7 @@ impl Backend for App {
         let moirai = engines.iter().any(|name| name == "moirai");
         let prepare = |items: &[Item], addition_bytes| {
             let mut opening = settings(
-                product,
+                (product, &calls),
                 &key,
                 &options,
                 &folder,
@@ -1110,6 +1116,14 @@ impl Backend for App {
                 opening.tools.retain(|t| crate::t3::Scope::allows(&t.name));
                 opening.grant.tools.retain(|t| crate::t3::Scope::allows(t));
             }
+            let plan = calls
+                .plan(
+                    opening.format,
+                    &opening.effort,
+                    opening.thinking.as_ref(),
+                    opening.max_output,
+                )
+                .map_err(|e| Failure::new(Exit::Config, e))?;
             let behavior = if items.is_empty() && pieria && options.instructions.is_none() {
                 Some(product.behavior(&opening.tools, matches!(start, Start::Run(_)))?)
             } else {
@@ -1125,7 +1139,7 @@ impl Backend for App {
             } else {
                 None
             };
-            Ok::<_, Failure>((opening, behavior, worker))
+            Ok::<_, Failure>((opening, plan, behavior, worker))
         };
         let mut fresh = None;
         let store = match db.resume(&key) {
@@ -1185,7 +1199,7 @@ impl Backend for App {
         });
         drop(journal);
         let resumed = !items.is_empty();
-        let (opening, behavior, worker_opening) = match fresh {
+        let (opening, routes, behavior, worker_opening) = match fresh {
             Some(fresh) => fresh,
             None => prepare(&items, addition_bytes)?,
         };
@@ -1231,14 +1245,8 @@ impl Backend for App {
             .chain_update([0])
             .chain_update(opening.affinity.name.as_bytes())
             .finalize();
-        let gateway = Gateway::from_env(
-            opening.format,
-            base16ct::lower::encode_string(&affinity),
-            Arc::new(Wall),
-            |_| {},
-        )
-        .map_err(|_| Failure::new(Exit::Config, "invalid gateway configuration"))?;
-        let tiers = tiers::Tiers::open(dir, &key, gateway, &hidden)?;
+        let affinity = base16ct::lower::encode_string(&affinity);
+        let tiers = tiers::Tiers::open(dir, &key, routes, &affinity, &hidden)?;
         // Without an observer nobody would receive the turn's advice.
         let advise = pieria && self.judgments.is_some();
         let judgments = dedicated.map(|gateway| {
@@ -1269,7 +1277,7 @@ impl Backend for App {
                     writer,
                 },
                 seat.clone(),
-                tiers.background.clone(),
+                tiers.profile(CallKind::World),
             )?
         } else {
             Cradle::default()
@@ -1293,8 +1301,8 @@ impl Backend for App {
                 .map(|file| Locked::new(file, Default::default()))
                 .map_err(|e| StoreError::Unsure(e.to_string()))
         });
-        parts.summary_model = Some((tiers.background.clone(), tiers.background(Task::Summary)));
-        parts.private_model = Some(tiers.background(Task::Periodic));
+        parts.summary_model = Some(tiers.summary());
+        parts.private_model = Some(tiers.periodic());
         parts.advisor = self.advisor.clone();
         if advise && let Some(route) = &judgments {
             parts.turn_observer = Some(route.clone());
@@ -1326,8 +1334,11 @@ impl Backend for App {
                     seat.clone(),
                     Arc::new(db.clone()),
                     Arc::new(MemoryView::default()),
-                    tiers.background.clone(),
+                    tiers.profile(CallKind::Extract).model,
                 );
+                for call in tiers::MEMORY {
+                    engine = engine.with_profile(call, tiers.profile(call));
+                }
                 if let Some(route) = &judgments {
                     engine = route.attach(engine);
                 }
@@ -1346,7 +1357,7 @@ impl Backend for App {
                     if let Some(prompts) = prompts {
                         display = Some(AnswerDisplay {
                             engine: engine.clone(),
-                            host: tiers.host(Task::Memory),
+                            host: tiers.memory(),
                             seat: seat.clone(),
                             db: db.clone(),
                             key: key.clone(),
@@ -1509,31 +1520,17 @@ impl Backend for App {
             None
         };
         if let Some(engine) = mind {
-            background.start(
-                &rt,
-                tiers.host(Task::Memory),
-                seat.clone(),
-                key.owner.clone(),
-                engine,
-            );
+            background.start(&rt, tiers.memory(), seat.clone(), key.owner.clone(), engine);
         } else if moirai {
-            let memory = psyche_cognition::moirai::Moirai::new(
-                seat.clone(),
-                tiers.background.clone(),
-                "low".into(),
-            )
-            .with_past(Arc::new(db.clone()));
-            background.start(
-                &rt,
-                tiers.host(Task::Memory),
-                seat.clone(),
-                key.owner.clone(),
-                memory,
-            );
+            let memory =
+                psyche_cognition::moirai::Moirai::new(seat.clone(), String::new(), String::new())
+                    .with_profile(tiers.drawing())
+                    .with_past(Arc::new(db.clone()));
+            background.start(&rt, tiers.memory(), seat.clone(), key.owner.clone(), memory);
         }
         if let Some((owner, engine)) = cradle.worker {
             use crate::cradle::Engine;
-            let host = tiers.host(Task::World);
+            let host = tiers.world();
             match engine {
                 Engine::Planned(world) => {
                     background.start(&rt, host, seat, owner, *world);

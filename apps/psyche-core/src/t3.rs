@@ -324,7 +324,8 @@ pub(crate) fn serve(
 ) -> Result<Exit, Failure> {
     let config = |e| Failure::new(Exit::Config, e);
     let settings = crate::config::gateway().map_err(config)?;
-    if !crate::config::mask_credential(&settings.api_key) {
+    let calls = crate::calls::Calls::from_env().map_err(|e| Failure::new(Exit::Config, e))?;
+    if !crate::config::mask_credential(&settings.api_key) || !calls.maskable() {
         return Err(config("bridge credentials must be at least eight bytes"));
     }
     let cwd = cwd.canonicalize()?;
@@ -357,7 +358,7 @@ pub(crate) fn serve(
         tx: tx.clone(),
         sessions: HashMap::new(),
         initialized: false,
-        hidden: settings.into_hidden(),
+        hidden: [settings.into_hidden(), calls.hidden()].concat(),
     };
     std::thread::spawn(move || {
         let _ = read(input, tx.clone());

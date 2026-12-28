@@ -166,7 +166,12 @@ fn has_optional_fields(schema: &Value) -> bool {
     schema.get("items").is_some_and(has_optional_fields)
 }
 
-fn responses_header(out: &mut String, r: &Request, tools: &[&Tool]) -> Result<(), ModelError> {
+fn responses_header(
+    out: &mut String,
+    r: &Request,
+    tools: &[&Tool],
+    chat: bool,
+) -> Result<(), ModelError> {
     // Account affinity travels in transport headers for Responses.
     out.push_str(r#","store":false"#);
     if r.effort != "none" {
@@ -179,7 +184,17 @@ fn responses_header(out: &mut String, r: &Request, tools: &[&Tool]) -> Result<()
         shared_key(r, tools)
     )
     .unwrap();
-    if !r.effort.is_empty() {
+    // Disabling thinking overrides a budget, as it does for Messages.
+    let budget = crate::thinking::budget(r.thinking.as_ref()).filter(|_| r.effort != "none");
+    if let Some(tokens) = budget {
+        // Only the Chat Completions translation can carry a budget.
+        if !chat {
+            return Err(ModelError::Fatal(
+                "OpenAI Responses does not accept a thinking token budget".into(),
+            ));
+        }
+        write!(out, r#","reasoning":{{"max_tokens":{tokens}}}"#).unwrap();
+    } else if !r.effort.is_empty() {
         write!(out, r#","reasoning":{{"effort":{}}}"#, quote(&r.effort)).unwrap();
     }
     if let Some(shape) = &r.shape {
@@ -355,7 +370,7 @@ pub(crate) fn encode(
     let mut out = format!(r#"{{"model":{},"stream":true"#, quote(&request.model));
     match format {
         Format::Messages => messages_header(&mut out, &mut marks, request, &tools, affinity)?,
-        Format::Responses => responses_header(&mut out, request, &tools)?,
+        Format::Responses => responses_header(&mut out, request, &tools, route.is_some())?,
     }
     let mut ends = Vec::with_capacity(request.messages.len());
     let mut last = None;

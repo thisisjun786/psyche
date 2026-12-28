@@ -2,7 +2,7 @@
 use super::*;
 use crate::mind::claim::{Kind, Ref};
 use crate::mind::ports::Said;
-use psyche_types::Json;
+use psyche_types::{CallProfile, Json};
 use serde_json::json;
 
 fn lines(texts: &[&str]) -> Vec<Said> {
@@ -27,10 +27,10 @@ fn lines(texts: &[&str]) -> Vec<Said> {
 }
 
 fn model(owner: &Owner) -> Model<'_> {
+    static PROFILE: std::sync::OnceLock<CallProfile> = std::sync::OnceLock::new();
     Model {
         owner,
-        model: "local",
-        effort: "low",
+        profile: PROFILE.get_or_init(|| CallProfile::new("local", "low")),
     }
 }
 

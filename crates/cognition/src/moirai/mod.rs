@@ -12,7 +12,7 @@ use psyche_outlets::{
     commit::{Commit, Record, Step, StepKey},
     outlets::SourceRef,
     past::{Line, Past, Stretch, What},
-    run::{Urgency, WorkerError},
+    run::{CallProfile, Urgency, WorkerError},
 };
 
 mod drawing;
@@ -135,8 +135,7 @@ struct Material {
 pub struct Moirai {
     seat: Arc<dyn Commit>,
     past: Option<Arc<dyn Past>>,
-    model: String,
-    effort: String,
+    profile: CallProfile,
     urgency: Urgency,
     // The driver calls shorter and give_up on the same worker. Only the
     // committed proposal owns progress across processes.
@@ -224,11 +223,16 @@ impl Moirai {
         Self {
             past: None,
             seat,
-            model,
-            effort,
+            profile: CallProfile::new(model, effort),
             urgency: Urgency::Work,
             shortened: Mutex::default(),
         }
+    }
+
+    /// Replace the model, thinking and output limit of every draw and check.
+    pub fn with_profile(mut self, profile: CallProfile) -> Self {
+        self.profile = profile;
+        self
     }
 
     pub fn with_past(mut self, past: Arc<dyn Past>) -> Self {

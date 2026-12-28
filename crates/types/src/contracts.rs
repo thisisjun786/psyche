@@ -251,8 +251,14 @@ pub struct Private {
     pub owner: Owner,
     pub label: String,
     pub lane: Lane,
+    /// Lets the host choose the connection. `None` takes its default route.
+    pub call: Option<crate::CallKind>,
     pub model: String,
     pub effort: String,
+    /// The provider's thinking object. An effort of `none` overrides it.
+    pub thinking: Option<Json>,
+    /// Output tokens, thinking included. `None` takes the host's limit.
+    pub max_output: Option<u32>,
     /// The same bytes for every run of this kind. What differs goes into `input`.
     pub instructions: String,
     pub input: String,

@@ -169,6 +169,8 @@ The core sends chat and delegated turns to the session model. Set
 account for memory, world activity, periodic checks and summaries. The
 default is `deepseek-flash-latest`. An unavailable route never switches to
 the chat model. With RIYA, both profiles must support Chat Completions.
+To give one kind of work its own model or provider, see
+[Settings for each kind of call](#settings-for-each-kind-of-call).
 
 Each session shares these background limits across restarts. By default
 they apply for the lifetime of the session. Set
@@ -197,6 +199,73 @@ unsettled admission after a crash suspends background sends for that session.
 Chat, cancellation and safety alerts remain available. The host can inspect
 usage by task with `Bridge::usage` and bind a dedicated probability provider
 with `Bridge::judgments`. Release the runner before reopening the session.
+
+#### Settings for each kind of call
+
+`PSYCHE_CALL_KINDS` holds a JSON object with one entry for each kind of model
+call you want to change:
+
+| Kind | Work | Thinking | Output tokens |
+| --- | --- | --- | --- |
+| `chat` | Conversation and delegated turns | the selected agent's effort | 8192 |
+| `summary` | Shortening a long conversation | `low` | the session's limit |
+| `extract` | Drawing memories | `off` | 32768 |
+| `organize` | Comparing and reflecting on memories | `low` | 32768 |
+| `dreamer` | Observations about people | `high` | 32768 |
+| `reaction` | Choosing a public phrase | `high` | 32768 |
+| `world` | Cradle simulation | `low` | 4096 |
+
+An extra `background` entry applies to every kind except `chat`. Each empty
+field takes the value from `background`, then the default above. Without the
+setting, requests stay as they were. Typed judgments keep their own route.
+
+```sh
+export PSYCHE_KEY_FAST="..."
+export PSYCHE_CALL_KINDS='{
+  "background": {"thinking": "low"},
+  "extract": {
+    "model": "fast-model",
+    "thinking": "off",
+    "max_output_tokens": 8000,
+    "endpoint": {
+      "url": "https://provider.example/v1",
+      "wire_format": "openai-chat",
+      "api_key_env": "PSYCHE_KEY_FAST"
+    }
+  },
+  "dreamer": {"thinking": "high"}
+}'
+```
+
+- `model` overrides `PSYCHE_BACKGROUND_MODEL`. For `chat` it overrides
+  `PSYCHE_MODEL`, and `--model` overrides both.
+- `thinking` is `default`, `off`, `minimal`, `low`, `medium`, `high`, `xhigh`,
+  `max` or `{"budget_tokens": N}`. `default` sends no setting. A provider may
+  support only some of the levels.
+- `max_output_tokens` includes thinking.
+- `endpoint` is inherited as a whole, so a key only goes to its own URL.
+  `wire_format` is `anthropic-messages`, `openai-responses` or `openai-chat`.
+  `api_key_env` names a variable that starts with `PSYCHE_KEY_`. Never put the
+  key itself in the table. For `openai-chat` the variable can also hold an
+  absolute `RIYA_FILE:` reference, and an optional `account` labels the key in
+  receipts. Shell tools never receive this table or the named keys.
+
+| Thinking | `anthropic-messages` | `openai-responses` | `openai-chat` |
+| --- | --- | --- | --- |
+| `off` | `thinking.type: disabled` | `reasoning.effort: none` | `thinking.type: disabled` |
+| level | `output_config.effort` | `reasoning.effort` | `reasoning_effort` |
+| budget | `thinking.budget_tokens`, at least 1024 | refused | `reasoning.max_tokens` |
+
+Psyche stops before opening a session if a kind, level or endpoint is unknown,
+or if its connection cannot carry the setting. A budget must be smaller than
+the output limit. `ICARUS_BASE_URL` and `ICARUS_API_KEY` stay required. If
+`chat` has its own endpoint, set `PSYCHE_FORMAT` for `ICARUS_BASE_URL` or give
+`background` an endpoint.
+
+A new session records its chat model, thinking and output limit, so later
+changes to those apply only to new sessions. A saved session needs a chat
+endpoint with the same wire format. Every kind counts toward the background
+limits above, and a failed call never moves to another provider.
 
 To enable typed judgments in the CLI, set `PSYCHE_JUDGMENT_URL` and
 `PSYCHE_JUDGMENT_MODEL` as described in

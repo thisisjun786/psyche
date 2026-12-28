@@ -171,15 +171,23 @@ pub(crate) async fn input(
     Ok((body, basis))
 }
 
-pub(crate) fn ask(step: Step, slot: &Slot, model: &str, input: Value) -> Result<Todo, WorkerError> {
+pub(crate) fn ask(
+    step: Step,
+    slot: &Slot,
+    profile: &CallProfile,
+    input: Value,
+) -> Result<Todo, WorkerError> {
     let (name, instructions, shape) = route(slot.phase)?;
     let run = Private {
         owner: step.owner.clone(),
         label: name.into(),
         lane: Lane(name.into()),
-        model: model.into(),
+        call: Some(CallKind::World),
+        model: profile.model.clone(),
         looks: vec![],
-        effort: "low".into(),
+        effort: profile.effort.clone(),
+        thinking: profile.thinking.clone(),
+        max_output: profile.max_output,
         instructions,
         input: input.to_string(),
         shape,

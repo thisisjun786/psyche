@@ -12,7 +12,7 @@ use psyche_outlets::{
     Json, Owner,
     commit::Proposal,
     outlets::SourceRef,
-    run::{Asked, WorkerError},
+    run::{Asked, CallProfile, WorkerError},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -38,8 +38,7 @@ fn form_reply(
     let lines = &coverage.snapshot;
     let model = Model {
         owner: &asked.run.owner,
-        model: &asked.run.model,
-        effort: "none",
+        profile: &CallProfile::of(asked.run),
     };
     let result = chunk
         .read(&model, asked, at)
@@ -149,8 +148,7 @@ impl Engine {
     fn model<'a>(&'a self, owner: &'a Owner) -> Model<'a> {
         Model {
             owner,
-            model: &self.model,
-            effort: "none",
+            profile: &self.profiles.extract,
         }
     }
 

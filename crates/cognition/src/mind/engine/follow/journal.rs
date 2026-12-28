@@ -326,8 +326,7 @@ mod tests {
             let rows = convert(&owner, owner.person(), Moment(0), stretch, &mut 0).unwrap();
             let model = Model {
                 owner: &owner,
-                model: "local",
-                effort: "low",
+                profile: &psyche_types::CallProfile::new("local", "low"),
             };
             let chunk = &chunks(&rows, 0, false)[0];
             let run = chunk.request(&model);

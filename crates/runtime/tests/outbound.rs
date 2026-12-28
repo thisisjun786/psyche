@@ -106,6 +106,9 @@ impl Capture {
 
 fn private() -> Private {
     Private {
+        call: None,
+        thinking: None,
+        max_output: None,
         looks: vec![],
         owner: Owner::new("app", "reader", "guide").unwrap(),
         label: "count".into(),
@@ -353,7 +356,10 @@ async fn open_live(
     });
     parts.hidden = hidden;
     if let Some(name) = &model.summary_model {
-        parts.summary_model = Some((name.clone(), model.clone()));
+        parts.summary_model = Some(psyche_runtime::SummaryModel::new(
+            name.clone(),
+            model.clone(),
+        ));
     }
     let key = SessionKey {
         owner: run.owner,

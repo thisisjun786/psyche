@@ -11,15 +11,14 @@ mod tests;
 use super::claim::{Claim, Moment};
 pub(crate) use batch::grouped_chunks;
 pub use batch::{Chunk, chunks};
-use psyche_types::{Asked, Owner};
+use psyche_types::{Asked, CallProfile, Owner};
 use serde::Serialize;
 use serde_json::Value;
 
 pub struct Model<'a> {
     pub owner: &'a Owner,
-    pub model: &'a str,
-    /// Kept for source compatibility. Extraction always disables thinking.
-    pub effort: &'a str,
+    /// A reply is read only against the settings its request was made with.
+    pub profile: &'a CallProfile,
 }
 
 #[derive(Debug, PartialEq, Eq)]

@@ -5,6 +5,7 @@
 pub mod assembly;
 mod background;
 mod bridge;
+mod calls;
 mod children;
 pub mod cli;
 pub mod completion;

@@ -14,14 +14,80 @@ use std::{
 
 mod rewrite;
 mod token;
-pub(crate) use rewrite::Snapshot;
+pub(crate) use rewrite::{Codes, Snapshot, scope};
 use token::Token;
 
 pub const WITHDRAWN: &str = "[withdrawn by the user]";
 
 /// Comparison tokens for later verbatim copies. Short inputs can be guessed.
 #[derive(Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
-pub(crate) struct Copies(BTreeSet<Token>);
+#[serde(transparent)]
+pub(crate) struct Copies {
+    tokens: BTreeSet<Token>,
+    /// A reply often repeats only the number from a message. Keep those codes
+    /// in memory during a sweep. A stored digest of one could be guessed.
+    #[serde(skip)]
+    codes: BTreeSet<String>,
+}
+
+fn merge(mut spans: Vec<(usize, usize)>) -> Vec<(usize, usize)> {
+    spans.sort_unstable();
+    let mut merged: Vec<(usize, usize)> = Vec::new();
+    for (start, end) in spans {
+        if let Some(last) = merged.last_mut()
+            && start < last.1
+        {
+            last.1 = last.1.max(end);
+        } else {
+            merged.push((start, end));
+        }
+    }
+    merged
+}
+
+/// A long number or a password-like word. Dates, times and years are common
+/// in unrelated replies and do not identify this message. "My PIN is 1984"
+/// still states a code.
+fn codes(text: &str) -> impl Iterator<Item = &str> {
+    let mut before = "";
+    text.split(|c: char| c.is_whitespace() || "\"'`,;()[]{}<>".contains(c))
+        .filter(|word| !word.is_empty())
+        .map(move |word| {
+            let last = std::mem::replace(&mut before, word);
+            let stated = last.ends_with([':', '='])
+                || ["is", "pin", "code", "number", "password", "passcode"]
+                    .iter()
+                    .any(|name| last.eq_ignore_ascii_case(name))
+                || ["\u{bc88}\u{d638}", "\u{c554}\u{d638}", "\u{cf54}\u{b4dc}"]
+                    .iter()
+                    .any(|name| last.contains(name));
+            let word = word.trim_matches(|c: char| !c.is_ascii_alphanumeric());
+            // A Korean particle can follow the number without a space.
+            let end = word.find(|c: char| !c.is_ascii()).unwrap_or(word.len());
+            let word = word[..end].trim_end_matches(|c: char| !c.is_ascii_alphanumeric());
+            (word, stated)
+        })
+        .filter(|(word, stated)| {
+            let digits = word.bytes().filter(u8::is_ascii_digit).count();
+            let has = |f: fn(&u8) -> bool| word.bytes().any(|b| f(&b));
+            let year =
+                !stated && word.len() == 4 && (word.starts_with("19") || word.starts_with("20"));
+            let date = digits == 8
+                && word.len() == 10
+                && word
+                    .bytes()
+                    .filter(|b| matches!(b, b'-' | b'/' | b'.'))
+                    .count()
+                    == 2;
+            let long = digits >= 4 && !year && !date && !word.contains(':');
+            let password = word.len() >= 8
+                && digits > 0
+                && has(u8::is_ascii_uppercase)
+                && has(u8::is_ascii_lowercase);
+            long || password
+        })
+        .map(|(word, _)| word)
+}
 
 impl Copies {
     pub(crate) fn read(lines: &[Json]) -> Result<Self, StoreError> {
@@ -38,7 +104,7 @@ impl Copies {
 
     fn remember(&mut self, text: &str) {
         if !text.is_empty() && text != WITHDRAWN {
-            self.0.insert(Token::new(text));
+            self.tokens.insert(Token::new(text));
         }
     }
 
@@ -46,12 +112,55 @@ impl Copies {
     // Match fragments in replies and tools, never in independent evidence.
     fn remember_message(&mut self, text: &str) {
         self.remember(text);
+        self.codes.extend(codes(text).map(str::to_owned));
         for sentence in text.split(['.', '!', '?', '\n']) {
             let part = sentence.trim();
             if part != text && part.len() >= 8 && part.split_whitespace().nth(1).is_some() {
                 self.remember(part);
             }
         }
+    }
+
+    /// The person stated these codes elsewhere too, and that message stays.
+    pub(super) fn keep_codes_in(&mut self, text: &str) {
+        self.codes
+            .retain(|code| !codes(text).any(|other| other.eq_ignore_ascii_case(code)));
+    }
+
+    /// The model writes replies and tool arguments, and can shorten a message
+    /// to its code there. Four digits are often a port or a line count in tool
+    /// output, so that needs a longer code.
+    fn reply_spans(&self, text: &str) -> Vec<(usize, usize)> {
+        self.code_spans(text, 4)
+    }
+
+    pub(super) fn result_spans(&self, text: &str) -> Vec<(usize, usize)> {
+        self.code_spans(text, 5)
+    }
+
+    fn code_spans(&self, text: &str, least: usize) -> Vec<(usize, usize)> {
+        let mut spans = self.spans(text);
+        // A reply can change the case. ASCII folding keeps byte offsets.
+        let lower = text.to_ascii_lowercase();
+        for code in self.codes.iter().filter(|code| code.len() >= least) {
+            spans.extend(
+                lower
+                    .match_indices(&code.to_ascii_lowercase())
+                    .filter_map(|(at, _)| {
+                        let end = at + code.len();
+                        let inside = text[..at].ends_with(|c: char| c.is_ascii_alphanumeric())
+                            || text[end..].starts_with(|c: char| c.is_ascii_alphanumeric());
+                        (!inside).then_some((at, end))
+                    }),
+            );
+        }
+        merge(spans)
+    }
+
+    fn redact_reply(&self, text: &mut String) -> bool {
+        let spans = self.reply_spans(text);
+        self.replace(text, &spans);
+        !spans.is_empty()
     }
 
     fn spans(&self, text: &str) -> Vec<(usize, usize)> {
@@ -64,21 +173,10 @@ impl Copies {
         mut hash: impl FnMut(&str) -> [u8; 32],
     ) -> Vec<(usize, usize)> {
         let mut spans = Vec::new();
-        for token in &self.0 {
+        for token in &self.tokens {
             token.collect(text, &mut hash, &mut spans);
         }
-        spans.sort_unstable();
-        let mut merged: Vec<(usize, usize)> = Vec::new();
-        for (start, end) in spans {
-            if let Some(last) = merged.last_mut()
-                && start < last.1
-            {
-                last.1 = last.1.max(end);
-            } else {
-                merged.push((start, end));
-            }
-        }
-        merged
+        merge(spans)
     }
 
     fn redact(&self, text: &mut String) -> bool {
@@ -167,10 +265,10 @@ impl Copies {
     // Check every string token, including escaped strings and duplicate keys.
     // Refuse a protected block as a unit instead of editing signed bytes.
     pub(super) fn copied_json(&self, raw: &str) -> bool {
-        if self.0.is_empty() {
+        if self.tokens.is_empty() {
             return false;
         }
-        if !self.spans(raw).is_empty() {
+        if !self.reply_spans(raw).is_empty() {
             return true;
         }
         let mut bytes = raw.bytes().enumerate();
@@ -180,7 +278,7 @@ impl Copies {
                     bytes.next();
                 } else if b == b'"' {
                     if let Ok(value) = serde_json::from_str::<String>(&raw[start..=end])
-                        && !self.spans(&value).is_empty()
+                        && !self.reply_spans(&value).is_empty()
                     {
                         return true;
                     }
@@ -205,7 +303,7 @@ impl Copies {
         if tool == "delegate"
             && let Ok(value) = serde_json::from_str::<Delegation>(args)
             && let Ok(mut task) = serde_json::from_str::<String>(value.task.get())
-            && self.redact(&mut task)
+            && self.redact_reply(&mut task)
         {
             // Replace only that token. Never collapse duplicate keys into
             // a formerly invalid request that could pass validation.
@@ -238,7 +336,7 @@ impl Copies {
         if boundaries.is_empty() {
             return;
         }
-        let spans = self.spans(&joined);
+        let spans = self.reply_spans(&joined);
         if !spans
             .iter()
             .any(|&(start, end)| boundaries.iter().any(|&b| start < b && b < end))
@@ -262,7 +360,7 @@ impl Copies {
     }
 
     pub(super) fn scrub(&self, event: &mut Entry) {
-        if self.0.is_empty() {
+        if self.tokens.is_empty() {
             return;
         }
         match event {
@@ -275,8 +373,12 @@ impl Copies {
                 self.scrub_split_text(answer);
                 for block in &mut answer.blocks {
                     match block {
-                        Block::Text(t) | Block::Result { text: t, .. } => {
-                            self.redact(t);
+                        Block::Text(t) => {
+                            self.redact_reply(t);
+                        }
+                        Block::Result { text: t, .. } => {
+                            let spans = self.result_spans(t);
+                            self.replace(t, &spans);
                         }
                         Block::Call { tool, args, .. } => {
                             self.arguments(tool, &mut args.0);
@@ -300,28 +402,28 @@ impl Copies {
                 }
             }
             Entry::ChildSettled(c) => {
-                self.redact(&mut c.result);
+                self.redact_reply(&mut c.result);
             }
             Entry::ToolResult { text, view, .. } | Entry::LateTool { text, view, .. } => {
-                let spans = self.spans(text);
+                let spans = self.result_spans(text);
                 if !spans.is_empty() {
                     Self::remap(view, &spans);
                     self.replace(text, &spans);
                 }
             }
             Entry::Shortened(s) => {
-                self.redact(&mut s.summary);
+                self.redact_reply(&mut s.summary);
                 for note in &mut s.notes {
                     self.redact(&mut note.text);
                 }
             }
             Entry::RebuildProgress { summary, .. } => {
-                self.redact(summary);
+                self.redact_reply(summary);
             }
             Entry::Ended {
                 answer: Some(text), ..
             } => {
-                self.redact(text);
+                self.redact_reply(text);
             }
             Entry::Retrying { reason, .. }
             | Entry::ModelChanged { reason, .. }
@@ -351,9 +453,16 @@ impl WithdrawalFilter {
         Ok(Self(Arc::new(RwLock::new(Copies::read(lines)?))))
     }
 
+    pub(super) fn restate(&self, text: &str) {
+        self.0
+            .write()
+            .expect("withdrawal filter")
+            .keep_codes_in(text);
+    }
+
     /// A late stream must compare its complete reply before publishing it.
     pub fn requires_buffering(&self) -> bool {
-        !self.0.read().expect("withdrawal filter").0.is_empty()
+        !self.0.read().expect("withdrawal filter").tokens.is_empty()
     }
 }
 
@@ -381,7 +490,7 @@ impl<S: Store> Session<S> {
 
     pub fn redact_copies(&self, text: &mut String) {
         for filter in self.filters() {
-            filter.redact(text);
+            filter.redact_reply(text);
         }
     }
 
@@ -390,6 +499,26 @@ impl<S: Store> Session<S> {
     pub async fn purge_withdrawals(&mut self, fallen: &[SourceRef]) -> Result<(), StoreError> {
         if let Some(error) = &self.failed {
             return Err(error.clone());
+        }
+        // A reply that is still being written can repeat a code as well.
+        let mut late = Copies::default();
+        let gone = |item: &Item| {
+            let source = self.line_source(item, 0);
+            fallen.iter().any(|f| f.id == source.id)
+        };
+        for item in &self.items {
+            if let Entry::Words(m) = &item.event
+                && gone(item)
+            {
+                late.remember_message(&m.text);
+            }
+        }
+        for item in &self.items {
+            if let Entry::Words(m) = &item.event
+                && !gone(item)
+            {
+                late.keep_codes_in(&m.text);
+            }
         }
         self.failed = Some(StoreError::Unsure("journal erasure interrupted".into()));
         let Some(purge) = self.writer.purge() else {
@@ -404,7 +533,14 @@ impl<S: Store> Session<S> {
             return Err(StoreError::Taken);
         }
         let restored = crate::validate(self.key(), &lines)?;
-        *self.erased.0.write().expect("withdrawal filter") = Copies::read(&lines)?;
+        {
+            let mut erased = self.erased.0.write().expect("withdrawal filter");
+            late.codes.append(&mut erased.codes);
+            *erased = Copies {
+                codes: late.codes,
+                ..Copies::read(&lines)?
+            };
+        }
         self.lines = lines;
         self.items = restored.items;
         self.checked = restored.checked;
@@ -439,6 +575,44 @@ mod tests {
                 format!("x{phrase} {WITHDRAWN} {phrase}_ ({WITHDRAWN})")
             );
         }
+    }
+
+    #[test]
+    fn replies_lose_a_repeated_code_but_evidence_and_dates_stay() {
+        let mut copies = Copies::default();
+        copies.remember_message("Use 552873 or Blue-Horse7 on 2026-12-28 at 19:30, sha256, 2026.");
+        assert_eq!(
+            copies.codes.iter().collect::<Vec<_>>(),
+            ["552873", "Blue-Horse7"]
+        );
+        let mut reply = "Noted: 552873. Not 1552873. Blue-Horse7 at 19:30.".to_owned();
+        assert!(copies.redact_reply(&mut reply));
+        assert_eq!(
+            reply,
+            format!("Noted: {WITHDRAWN}. Not 1552873. {WITHDRAWN} at 19:30.")
+        );
+        // A short code is too common in tool evidence to remove there.
+        copies.remember_message("The door is 7391.");
+        assert_eq!(copies.reply_spans("7391").len(), 1);
+        assert!(copies.result_spans("port 7391").is_empty());
+        assert_eq!(copies.result_spans("grep 552873").len(), 1);
+        // The model writes tool arguments, and can change the case of a word.
+        assert!(copies.copied_json(r#"{"command":"grep 7391 ."}"#));
+        assert!(copies.copied_json(r#"{"command":"grep blue-horse7 ."}"#));
+        // The stored form has no digest that a short code could be found in.
+        let saved = serde_json::to_string(&copies).unwrap();
+        let restored: Copies = serde_json::from_str(&saved).unwrap();
+        assert!(restored.codes.is_empty() && restored.tokens == copies.tokens);
+        copies.keep_codes_in("My order is 552873.");
+        assert!(!copies.codes.contains("552873"));
+
+        let codes = |text| codes(text).collect::<Vec<_>>();
+        assert_eq!(codes("My PIN is 1984."), ["1984"]);
+        assert_eq!(
+            codes("\u{b0b4} \u{be44}\u{bc00}\u{bc88}\u{d638}\u{b294} 1984"),
+            ["1984"]
+        );
+        assert!(codes("I was born in 1984.").is_empty());
     }
 
     #[test]

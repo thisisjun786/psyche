@@ -71,8 +71,12 @@ impl Wire<'_> {
         session: &str,
         resume: bool,
         recovered: Option<&str>,
+        notice: Option<&str>,
     ) -> io::Result<()> {
         let mut handle = json!({"sessionId":session});
+        if let Some(notice) = notice {
+            handle["notice"] = json!(notice)
+        }
         if let Some(answer) = recovered {
             handle["answer"] = json!(answer)
         }
@@ -121,6 +125,10 @@ impl Wire<'_> {
         events: &[Event],
     ) -> io::Result<()> {
         // Include only message numbers and Core's public receipt, never source text.
+        let (notice, events) = match events {
+            [Event::PrivacyNotice { scope, .. }, rest @ ..] => (format!("{scope} "), rest),
+            _ => (String::new(), events),
+        };
         let (text, details) = match events {
             [
                 Event::ForgetQuestion {
@@ -153,8 +161,13 @@ impl Wire<'_> {
                     "Withdrawal unconfirmed. Check session history before retrying.",
                 );
             }
+            // Core wrote this cause, and it can ask the person to rephrase.
+            [Event::Error { code, cause, .. }] if code == "invalid" => {
+                return self.error(id, -32000, cause);
+            }
             _ => return self.error(id, -32000, "Turn was not started"),
         };
+        let text = notice + &text;
         match self.mode {
             Acp => self.text(session, &text, false)?,
             Mcp if !progress.is_null() => self.progress(progress, 1, &text)?,

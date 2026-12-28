@@ -902,7 +902,16 @@ impl Backend for App {
             .map(|c| c.into_hidden())
             .unwrap_or_default();
         let setting = std::env::var_os(crate::database::SETTING);
-        let seat = rt.block_on(crate::seat::select(dir, setting.as_deref(), &mut hidden))?;
+        let seat = rt
+            .block_on(crate::seat::select(dir, setting.as_deref(), &mut hidden))
+            .map_err(|Failure(code, cause)| {
+                Failure(
+                    code,
+                    crate::forget::unreachable(cause, dir, Some(&key), true),
+                )
+            })?;
+        let requested = crate::forget::Requested::at(dir, &key);
+        let connected = crate::seat::connected(dir);
         let db = Sessions::at(dir).with_hidden(hidden.clone());
         let store = match db.resume(&key) {
             Ok(store) => store,
@@ -926,6 +935,18 @@ impl Backend for App {
         if let Some(last) = items.last() {
             session.enter_run(&key, last.run, &gate).map_err(storage)?;
         }
+        let withdraw = |session: &mut Session<FileStore>, seq| {
+            let result = requested
+                .begin(seq)
+                .map_err(|e| psyche_runtime::Error::Failure(e.to_string()))
+                .and_then(|()| {
+                    rt.block_on(psyche_runtime::forget_message(session, seat.as_ref(), seq))
+                });
+            if result.is_ok() && requested.verified(seq).is_err() {
+                eprintln!("psyche: The removal is complete, but its progress note remains.");
+            }
+            crate::forget::receipt(1, seq, result, connected)
+        };
         let items = session.items().map_err(storage)?;
         // An interrupted sweep has already hidden the line from normal
         // selection. Only the exact number and its own durable marker can
@@ -940,12 +961,7 @@ impl Backend for App {
                 .iter()
                 .any(|i| matches!(&i.event, Entry::Withdrawn { source: s } if *s == source))
             {
-                let result = rt.block_on(psyche_runtime::forget_message(
-                    &mut session,
-                    seat.as_ref(),
-                    seq,
-                ));
-                return Ok(crate::forget::receipt(1, seq, result));
+                return Ok(withdraw(&mut session, seq));
             }
         }
         let mut requests = Requests::default();
@@ -959,14 +975,7 @@ impl Backend for App {
                 matches,
                 proposed,
             }),
-            Resolution::Withdraw(seq) => {
-                let result = rt.block_on(psyche_runtime::forget_message(
-                    &mut session,
-                    seat.as_ref(),
-                    seq,
-                ));
-                Ok(crate::forget::receipt(1, seq, result))
-            }
+            Resolution::Withdraw(seq) => Ok(withdraw(&mut session, seq)),
             _ => Ok(ask()),
         }
     }
@@ -1009,7 +1018,18 @@ impl Backend for App {
             hidden.push(key);
         }
         let setting = std::env::var_os(crate::database::SETTING);
-        let seat = rt.block_on(crate::seat::select(dir, setting.as_deref(), &mut hidden))?;
+        let named = options
+            .session
+            .as_deref()
+            .map(|name| index::session(&product.owner, name));
+        let seat = rt
+            .block_on(crate::seat::select(dir, setting.as_deref(), &mut hidden))
+            .map_err(|Failure(code, cause)| {
+                Failure(
+                    code,
+                    crate::forget::unreachable(cause, dir, named.as_ref(), false),
+                )
+            })?;
         let db = Sessions::at(dir).with_hidden(hidden.clone());
         let name = options
             .session
@@ -1218,7 +1238,7 @@ impl Backend for App {
             gateway,
             parent: opening.affinity.clone(),
         };
-        let model = exclusions.wrap(opening.affinity.clone(), model);
+        let model = exclusions.wrap(opening.affinity.clone(), db.clone(), key.clone(), model);
         let cradle = if product.world && engines.iter().any(|name| name == "cradle") {
             load_cradle(
                 JournalTalks {
@@ -1382,10 +1402,39 @@ impl Backend for App {
         } else {
             How::Create
         };
+        let recorded = if resumed {
+            let entries = db.entries(&key).map_err(storage)?;
+            exclusions.recall(&entries);
+            Some(entries)
+        } else {
+            None
+        };
         let (first, notice) = if let Start::Run(text) = start {
+            let refused = |cause| Failure::new(Exit::Session, cause);
+            // One command cannot ask back. Name the messages instead.
+            let late = match &recorded {
+                Some(entries) if !folder.files.pending() => {
+                    exclusions.late(&text, entries).map_err(refused)?
+                }
+                _ => None,
+            };
+            let late = if let Some(late) = late {
+                let notice = format!(
+                    "{} Messages {:?} may hold the detail. Say 'Forget message N' to remove one.",
+                    late.scope, late.matches
+                );
+                // Do not start or resume an answer with unguarded history.
+                if !late.can_conceal {
+                    return Err(Failure::new(Exit::NeedsAnswer, notice));
+                }
+                Some(notice)
+            } else {
+                None
+            };
             let (text, notice) = exclusions
                 .input(text, folder.files.attachment_instructions(), active)
-                .map_err(|cause| Failure::new(Exit::Session, cause))?;
+                .map_err(refused)?;
+            let notice = late.or_else(|| notice.map(str::to_owned));
             (Some((text, Delivery::Immediate)), notice)
         } else {
             (None, None)
@@ -1426,6 +1475,16 @@ impl Backend for App {
             )
             .map_err(|e| runtime_failure(e, &hidden))?;
         background.live = Some(live.clone());
+        // Revival has synchronized withdrawals with the store by this point.
+        let requested = crate::forget::Requested::at(dir, &key);
+        let removal = if resumed {
+            let entries = db.entries(&key).map_err(storage)?;
+            requested.reconcile(&key, &entries).unwrap_or_else(|_| {
+                Some("Cannot read whether earlier removals are complete. Check /history.".into())
+            })
+        } else {
+            None
+        };
         if let Some(engine) = mind {
             background.start(
                 &rt,
@@ -1492,18 +1551,19 @@ impl Backend for App {
             db,
             key,
             events,
-            (
+            crate::bridge::Opened {
                 resumed,
-                with_words,
+                first: with_words,
                 background,
-                update,
-                tiers.budget,
+                pending_folder: update,
+                budget: tiers.budget,
                 exclusions,
                 notice,
-            ),
+                removal,
+            },
             interrupted,
         )
-        .map(|bridge| bridge.with_files(folder.files))
+        .map(|bridge| bridge.with_files(folder.files, requested, crate::seat::connected(dir)))
     }
 }
 

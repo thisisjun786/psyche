@@ -1,0 +1,10 @@
+{
+  "ref": "masking-detection-practice",
+  "kind": "Documentation and source review",
+  "date": "2026-12-28",
+  "finding": "Google Sensitive Data Protection hotword rules adjust a finding's likelihood when a term appears within a set proximity. At a4ed7289, Presidio scores card patterns 0.3, validates them with Luhn and adds 0.35 by default when a context word is near. Codex CLI at 8eb11e41 redacts provider key prefixes, bearer tokens and labelled assignments.",
+  "takeaway": "Treat a checksum as one signal. Require context or structure for unlabelled numbers in model output.",
+  "avoid": "Do not copy these scores as measured precision for Psyche or drop protection for unlabelled user input.",
+  "limit": "Documentation and pinned source only. No detector was run and no false-positive rate was compared.",
+  "url": "https://docs.cloud.google.com/sensitive-data-protection/docs/creating-custom-infotypes-likelihood"
+}

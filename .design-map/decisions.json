@@ -405,6 +405,40 @@
       ]
     },
     {
+      "id": "masking-precision",
+      "kind": "decided",
+      "date": "2026-12-28",
+      "title": "비밀값은 필드 종류와 문맥에 맞춰 로컬 코드로만 가린다",
+      "now": "기계용 데이터는 등록된 비밀값과만 대조하고 읽을 수 있는 글은 가린다. 확실한 비밀값은 모든 경로에서, 이름표 없는 카드 번호와 힌트어는 사용자 입력이나 단서가 있는 모델 출력에서 가린다.",
+      "item_ids": [
+        "pillar/masking-precision",
+        "pillar/failure-mode-policy",
+        "pillar/safety-isolation"
+      ]
+    },
+    {
+      "id": "violation-routing-diagnostics",
+      "kind": "decided",
+      "date": "2026-12-28",
+      "title": "위반한 도구 호출만 거절하고 장애 원인을 셋으로 나눈다",
+      "now": "모델이 이유를 보고 고치게 하되 똑같은 거절이 두 번 이어지면 멈춘다. 공급자 장애·깨진 스트림·로컬 차단을 다른 코드로 알린다. 전송 직전 유출 차단 실패와 검사기 고장만 턴 전체를 닫는다.",
+      "item_ids": [
+        "pillar/violation-routing-diagnostics",
+        "pillar/failure-mode-policy"
+      ]
+    },
+    {
+      "id": "judgment-budget-slot",
+      "kind": "decided",
+      "date": "2026-12-28",
+      "title": "판정에 전용 실행 자리와 예산을 준다",
+      "now": "긴 기억·월드·요약 작업이 판정을 미루지 않게 자리를 나누고 비용을 따로 센다. 판정 모델은 회상 확인·명령 삽입 탐지·스킬과 위임 조언에만 쓴다.",
+      "item_ids": [
+        "icarus/judgment-budget-slot",
+        "icarus/typed-judgment-core"
+      ]
+    },
+    {
       "id": "harness-instruction-layers",
       "kind": "decided",
       "date": "2026-12-28",

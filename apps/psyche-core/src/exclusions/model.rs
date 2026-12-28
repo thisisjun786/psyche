@@ -487,6 +487,61 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_late_exclusion_hides_the_rest_of_a_partly_shown_value() {
+        let dir = tempfile::tempdir().unwrap();
+        let owner = psyche_types::Owner::new("p", "u", "a").unwrap();
+        for (value, shown, rest, expected) in [
+            (
+                "44172903",
+                "Room 4417",
+                "2903 is upstairs. Meet at noon.",
+                "[not kept] is upstairs. Meet at noon.",
+            ),
+            ("44172903", "Room 4417290", "3", "[not kept]"),
+            (
+                "red fox. tan owl",
+                "Use red f",
+                "ox. tan owl. OK.",
+                "[not kept]. OK.",
+            ),
+            (
+                "Priya Rao",
+                "Ask PRI",
+                "YA tomorrow.",
+                "[not kept] tomorrow.",
+            ),
+            ("O'Neil", "Ask O\u{2019}N", "eil.", "[not kept]."),
+            (
+                "44172903",
+                "Room 4417",
+                "2904 is upstairs.",
+                "2904 is upstairs.",
+            ),
+            ("4417", "Code 944", "17.", "17."),
+            ("4417", "Code 44", "179.", "179."),
+        ] {
+            let user = Exclusions::open(dir.path(), &owner, &[]).unwrap();
+            let pieces = std::iter::once(Piece::Text(shown.into()))
+                .chain(rest.chars().map(|c| Piece::Text(c.to_string())))
+                .chain([Piece::End(Stop::Done)])
+                .collect();
+            let mut checked = Checked::new(Box::new(Answer(pieces)), user.clone(), 0);
+            assert_eq!(
+                checked.next().await.unwrap().unwrap(),
+                Piece::Text(shown.into())
+            );
+            user.talk.lock().unwrap().late = vec![(Kind::Room, value.into())];
+            let mut remaining = String::new();
+            while let Some(piece) = checked.next().await {
+                if let Piece::Text(text) = piece.unwrap() {
+                    remaining += &text;
+                }
+            }
+            assert_eq!(remaining, expected, "{shown} | {rest}");
+        }
+    }
+
+    #[tokio::test]
     async fn a_preview_never_shows_half_of_a_value_with_two_sentences() {
         let dir = tempfile::tempdir().unwrap();
         let owner = psyche_types::Owner::new("p", "u", "a").unwrap();

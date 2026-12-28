@@ -11,7 +11,7 @@ pub(super) struct Change {
     pub old: u64,
     pub new: u64,
     pub why: Why,
-    boundary: Option<Moment>,
+    pub boundary: Option<Moment>,
 }
 
 pub(super) fn previous(row: &Kept) -> Option<u64> {

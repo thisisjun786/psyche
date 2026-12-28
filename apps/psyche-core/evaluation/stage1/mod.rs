@@ -4,6 +4,7 @@ mod cases;
 mod core;
 mod heldout;
 mod heldout2;
+mod heldout3;
 mod practice;
 mod store;
 #[cfg(test)]
@@ -25,10 +26,9 @@ impl Arm {
 }
 
 /// One frozen conversation history and its questions. `practice` was used to
-/// change the engine. The two held-out suites were written by authors who saw
-/// neither the engine nor the baselines, and stayed unread until the engine
-/// was frozen. The first one then exposed weaknesses that were fixed, so only
-/// `heldout2` still measures unseen questions.
+/// change the engine. Authors who saw neither the engine nor the baselines
+/// wrote the held-out suites. Each stayed unread until its first result, and
+/// the engine changed after the first two, so `heldout3` is the unseen one.
 #[derive(Clone, Copy)]
 struct Suite {
     name: &'static str,
@@ -36,7 +36,7 @@ struct Suite {
     cases: &'static [Case],
 }
 
-const SUITES: [Suite; 4] = [
+const SUITES: [Suite; 5] = [
     Suite {
         name: "stage1",
         history: HISTORY,
@@ -56,6 +56,11 @@ const SUITES: [Suite; 4] = [
         name: "heldout2",
         history: heldout2::HISTORY,
         cases: heldout2::CASES,
+    },
+    Suite {
+        name: "heldout3",
+        history: heldout3::HISTORY,
+        cases: heldout3::CASES,
     },
 ];
 
@@ -487,7 +492,7 @@ pub async fn run(args: &[String]) -> std::process::ExitCode {
     use std::process::ExitCode;
     let Some(run) = options(args) else {
         eprintln!(
-            "usage: memory-eval --longmemeval [--suite stage1|practice|heldout|heldout2] [--live [--core]] [--seats DIR]"
+            "usage: memory-eval --longmemeval [--suite stage1|practice|heldout|heldout2|heldout3] [--live [--core]] [--seats DIR]"
         );
         return ExitCode::from(2);
     };

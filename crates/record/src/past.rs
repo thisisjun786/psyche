@@ -265,4 +265,19 @@ impl Past for Sessions {
                 .find(|s| &s.source == source))
         })
     }
+    fn stretches<'a>(
+        &'a self,
+        owner: &'a Owner,
+        sources: &'a [SourceRef],
+    ) -> BoxFuture<'a, Result<Vec<Stretch>, Unsure>> {
+        Box::pin(async move {
+            let wanted: HashSet<_> = sources.iter().collect();
+            Ok(self
+                .read_past(owner)?
+                .into_iter()
+                .map(|(s, _)| s)
+                .filter(|s| wanted.contains(&s.source))
+                .collect())
+        })
+    }
 }

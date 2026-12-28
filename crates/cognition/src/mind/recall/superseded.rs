@@ -3,7 +3,9 @@
 //! in the index and the seat, and a question about the past still shows it.
 use super::{
     Evidence, Query, View,
+    changes::Change,
     hints::{Tense, tense},
+    wording,
 };
 use crate::mind::{
     claim::{Moment, Ref, Why},
@@ -27,6 +29,12 @@ impl Evidence {
         if asked == Tense::History {
             return Ok(());
         }
+        // A change announced for later has not happened yet.
+        let begun = |e: &Change| {
+            e.boundary
+                .or_else(|| self.claims.get(&e.new)?.claim.held.from)
+                .is_none_or(|at| at <= q.now)
+        };
         let settled = |row: &Kept| {
             let edges = self.changes.outgoing(row.seq);
             !edges.is_empty()
@@ -34,17 +42,35 @@ impl Evidence {
                 && !self.changes.branches(row.seq)
                 && edges.iter().all(|e| match e.why {
                     Why::Corrected => true,
-                    Why::Changed | Why::Reread => asked == Tense::Present,
+                    Why::Changed | Why::Reread => asked == Tense::Present && begun(e),
                     Why::Ended => false,
                 })
         };
-        let mut stale: BTreeMap<u64, Moment> = self
+        // The change was about one part of a sentence. A question about
+        // another part still needs that sentence.
+        let subjects = wording::subjects(q.question);
+        let detail = |text: &str, next: u64| {
+            wording::compound(text)
+                && self.claims.get(&next).is_some_and(|row| {
+                    let mut later = wording::words(&row.claim.text);
+                    for quote in &row.claim.evidence {
+                        if let Some(line) = self.lines.get(&quote.line) {
+                            later.extend(wording::words(&line.text));
+                        }
+                    }
+                    let had = wording::words(text);
+                    subjects
+                        .iter()
+                        .any(|forms| !forms.is_disjoint(&had) && forms.is_disjoint(&later))
+                })
+        };
+        let mut stale: BTreeMap<u64, u64> = self
             .claims
             .values()
             .filter(|row| settled(row))
-            .filter_map(|row| {
-                let next = self.changes.outgoing(row.seq).first()?.new;
-                Some((row.seq, said(self.claims.get(&next)?)))
+            .filter_map(|row| Some((row.seq, self.changes.outgoing(row.seq).first()?.new)))
+            .filter(|(seq, next)| {
+                self.claims.contains_key(next) && !detail(&self.claims[seq].claim.text, *next)
             })
             .collect();
         // Another account of the same statement falls with it, unless it was
@@ -53,7 +79,8 @@ impl Evidence {
             if self.changes.outgoing(row.seq).is_empty()
                 && row.undecided.is_empty()
                 && let Some(&next) = row.repeats.iter().find_map(|peer| stale.get(peer))
-                && said(row) < next
+                && said(row) < said(&self.claims[&next])
+                && !detail(&row.claim.text, next)
             {
                 stale.insert(row.seq, next);
             }
@@ -61,6 +88,20 @@ impl Evidence {
         if stale.is_empty() {
             return Ok(());
         }
+        // An original can say more than any statement drawn from it.
+        let telling: BTreeSet<Ref> = stale
+            .iter()
+            .flat_map(|(seq, next)| {
+                let quotes = self.claims[seq].claim.evidence.iter();
+                quotes.map(move |quote| (&quote.line, *next))
+            })
+            .filter(|(line, next)| {
+                self.lines
+                    .get(line)
+                    .is_some_and(|said| detail(&said.text, *next))
+            })
+            .map(|(line, _)| line.clone())
+            .collect();
         self.stale = stale.into_keys().collect();
         let cited = |rows: &mut dyn Iterator<Item = &Kept>| -> BTreeSet<Ref> {
             rows.flat_map(|row| row.claim.evidence.iter().map(|e| e.line.clone()))
@@ -78,7 +119,9 @@ impl Evidence {
                 .values()
                 .filter(|row| self.stale.contains(&row.seq)),
         );
-        lines.retain(|line| !live.contains(line) && self.lines.contains_key(line));
+        lines.retain(|line| {
+            !live.contains(line) && !telling.contains(line) && self.lines.contains_key(line)
+        });
         if lines.is_empty() {
             return Ok(());
         }

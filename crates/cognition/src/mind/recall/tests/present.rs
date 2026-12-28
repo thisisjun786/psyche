@@ -17,6 +17,15 @@ fn store(texts: &[&str]) -> MemoryView {
     )
 }
 
+/// Asked after everything stored has been said.
+fn ask(view: &MemoryView, question: &str) -> Recall {
+    run(recall(
+        view,
+        &Query::new(&owner("a"), question, Moment(1_000)),
+    ))
+    .unwrap()
+}
+
 fn position(result: &Recall, id: u64) -> Option<usize> {
     result
         .ranking
@@ -169,4 +178,75 @@ fn a_shared_original_survives_for_the_statement_that_still_holds() {
     decide(&view, 1, 2, Standing::Replaces(Why::Changed), None);
     let note = ask(&view, "What floor is my desk on?").note.unwrap();
     assert!(note.text.contains(both), "{}", note.text);
+}
+
+#[test]
+fn a_question_about_then_is_not_read_as_now() {
+    let view = store(&["My home is in Lyon.", "My home is in Porto."]);
+    decide(&view, 1, 2, Standing::Replaces(Why::Changed), None);
+    for question in [
+        "How many homes have I lived in?",
+        "Which cities has my home been in?",
+        "Do you remember where my home was when I met Ana?",
+        "Do you know which home I lived in when I met Ana?",
+        "Has my home ever been in Lyon?",
+        "내 home 지금까지 어디였어?",
+        "내가 지금 말고 살았던 home?",
+        "Wo ist mein home am Montag?",
+        "Où s'est trouvé home?",
+        "Qual o nome do home?",
+        "¿Dónde has tenido home?",
+    ] {
+        let text = ask(&view, question).note.unwrap().text;
+        assert!(text.contains("Lyon"), "{question}");
+    }
+    for question in [
+        "What's my home city?",
+        "Which city is my home in?",
+        "Where do I have my home?",
+        "What is my current registered home?",
+        "내 home 지금 어디야?",
+    ] {
+        let text = ask(&view, question).note.unwrap().text;
+        assert!(!text.contains("Lyon"), "{question}");
+    }
+}
+
+#[test]
+fn a_change_to_one_part_keeps_the_rest_of_the_sentence() {
+    let view = store(&["Ana lives in Lyon with two cats.", "Ana moved to Porto."]);
+    decide(&view, 1, 2, Standing::Replaces(Why::Changed), None);
+    let ask = |question| ask(&view, question).note.unwrap().text;
+    assert!(ask("How many cats does Ana have?").contains("two cats"));
+    assert!(!ask("Which city is Ana in now?").contains("Lyon"));
+}
+
+#[test]
+fn an_original_that_says_more_than_was_extracted_stays() {
+    let both = "My desk is on floor 3, and the desk chair is on loan from Priya.";
+    let view = load(
+        vec![line(1, both), line(2, "My desk is on floor 8.")],
+        vec![
+            (1, plain(1, "My desk is on floor 3.")),
+            (2, plain(2, "My desk is on floor 8.")),
+        ],
+    );
+    decide(&view, 1, 2, Standing::Replaces(Why::Changed), None);
+    let ask = |question| ask(&view, question).note.unwrap().text;
+    assert!(ask("Who is my desk chair on loan from?").contains("Priya"));
+    assert!(!ask("What floor is my desk on?").contains("Priya"));
+}
+
+#[test]
+fn a_change_announced_for_later_does_not_hide_today() {
+    let view = store(&["My desk is on floor 3.", "My desk moves to floor 8."]);
+    let change = Standing::Replaces(Why::Changed);
+    decide(&view, 1, 2, change, Some(Moment(1_000_000)));
+    let o = owner("a");
+    let at = |now| {
+        let q = Query::new(&o, "What floor is my desk on?", Moment(now));
+        run(recall(&view, &q)).unwrap().note.unwrap().text
+    };
+    assert!(at(999_999).contains("floor 3"));
+    assert!(!at(1_000_000).contains("floor 3"));
 }

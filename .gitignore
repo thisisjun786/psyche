@@ -3,7 +3,7 @@
 /venv.old/
 /venv.stale.runtime-*/
 /bin/
-/target/
+target/
 /_pycache/
 *.pyc*
 __pycache__/

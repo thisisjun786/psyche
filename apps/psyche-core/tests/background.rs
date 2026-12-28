@@ -513,3 +513,65 @@ fn riya_defers_pending_memory(selected: Memory) {
     assert_eq!(report.attempts.len(), 1);
     assert_eq!(report.attempts[0].receipt.model, "small");
 }
+
+/// A year of daily use. The index starts empty in every process, so the first
+/// message must not wait on work that grows faster than the history.
+#[tokio::test]
+async fn a_home_with_many_sessions_still_answers_and_recalls() {
+    let dir = seed();
+    let root = dir.path();
+    let from = Sessions::at(root.join("sessions"));
+    let owner = Owner::new("psyche", "local", "core").unwrap();
+    let key = |name: String| psyche_types::SessionKey {
+        owner: owner.clone(),
+        name,
+    };
+    let first = from.entries(&key("seed".into())).unwrap().items;
+    let gate = psyche_permission::Gate::new(Box::new(Refuse));
+    for i in 0..300 {
+        let key = key(format!("day-{i}"));
+        let file = from.create(&key).unwrap();
+        let mut session =
+            psyche_record::Session::open(key.clone(), psyche_types::RunId(1), &gate, file)
+                .await
+                .unwrap();
+        let mut entries: Vec<_> = first.iter().map(|i| i.event.clone()).collect();
+        for entry in &mut entries {
+            match entry {
+                psyche_types::Entry::Opened(o) => o.affinity = key.clone(),
+                psyche_types::Entry::Words(m) => m.text = format!("Walk {i} was calm."),
+                _ => {}
+            }
+        }
+        session.record_batch(entries).await.unwrap();
+    }
+    assert_eq!(from.ended(&owner).await.unwrap().len(), 301);
+
+    let server = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    server.set_nonblocking(true).unwrap();
+    let url = format!("http://{}/v1", server.local_addr().unwrap());
+    let run = Run::start(
+        root,
+        &url,
+        "today",
+        "moirai",
+        (Memory::Mind, false),
+        "Where is my orchard?",
+    );
+    let chat = loop {
+        let request = Request::accept(&server);
+        if request.body["text"]["format"].is_null() {
+            break request;
+        }
+    };
+    assert!(chat.body["input"].to_string().contains("Bristol"));
+    chat.answer("DONE");
+    run.success(LIMIT);
+}
+
+struct Refuse;
+impl psyche_permission::Rules for Refuse {
+    fn may(&self, _: &psyche_types::SessionKey, _: &psyche_types::Call, _: bool) -> Option<bool> {
+        Some(false)
+    }
+}

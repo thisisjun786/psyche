@@ -31,6 +31,13 @@ impl Sessions {
             }
         }
         // Words count from the place they were sent, not from their arrival.
+        // The current run may still send what is waiting. An ended one won't.
+        let ended = journal
+            .items
+            .iter()
+            .rev()
+            .find(|i| matches!(i.event, Entry::Ended { .. }))
+            .map_or(0, |i| i.seq);
         let placed: HashMap<_, _> = journal
             .items
             .iter()
@@ -61,7 +68,7 @@ impl Sessions {
                 shown.lines.push((source, range));
             };
             match item.event {
-                Entry::Words(m) if placed.get(&m.id).is_none_or(|seq| *seq > cut) => {
+                Entry::Words(m) if placed.get(&m.id).map_or(item.seq > ended, |seq| *seq > cut) => {
                     line(0, 0..m.text.len());
                 }
                 _ if item.seq <= cut => {}

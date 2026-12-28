@@ -1322,6 +1322,10 @@ impl Backend for App {
                     }
                 }
                 engine.restore(&key.owner, &key.name, &retained);
+                // The index lives in this process. Build it before the first
+                // lookup, whose time limit is for finding things. That lookup
+                // reports a journal this step could not read.
+                let _ = rt.block_on(engine.follow(&key.owner, &Default::default()));
                 plugs.opening.push(Box::new(engine.clone()));
                 plugs.heard.push(Box::new(current::CurrentTalk {
                     engine: engine.clone(),

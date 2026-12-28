@@ -108,9 +108,11 @@ impl Engine {
         let mut places = HashMap::<String, u64>::new();
         let mut talks = Vec::new();
         let person_label = self.person_label(owner);
+        // One read of the past serves every stretch this pass needs.
+        let mut read = HashMap::<SourceRef, Stretch>::new();
         // Past gives end order. A late insertion can move the positions of
         // later stretches of that session, but never of another session.
-        for (source, at) in ended.iter().cloned() {
+        for (i, (source, at)) in ended.iter().cloned().enumerate() {
             running(cancel)?;
             if let Some(old) = known.get(&source)
                 && places.get(&old.session).copied().unwrap_or_default() == old.start
@@ -119,12 +121,25 @@ impl Engine {
                 positions.insert(source, old.clone());
                 continue;
             }
-            let Some(stretch) = self.past.stretch(owner, &source).await.map_err(unsure)? else {
+            if !read.contains_key(&source) {
+                // A shifted session is read again as a whole.
+                let session = known.get(&source).map(|p| &p.session);
+                let wanted: Vec<_> = ended[i..]
+                    .iter()
+                    .map(|(s, _)| s)
+                    .filter(|s| {
+                        *s == &source
+                            || !read.contains_key(s)
+                                && known.get(s).is_none_or(|p| Some(&p.session) == session)
+                    })
+                    .cloned()
+                    .collect();
+                let found = self.past.stretches(owner, &wanted).await.map_err(unsure)?;
+                read.extend(found.into_iter().map(|s| (s.source.clone(), s)));
+            }
+            let Some(stretch) = read.remove(&source) else {
                 continue;
             };
-            if stretch.source != source {
-                return Err(WorkerError("unexpected stretch revision".into()));
-            }
             let session = stretch.session.clone();
             let place = places.entry(session.clone()).or_default();
             let start = *place;

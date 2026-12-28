@@ -72,4 +72,19 @@ pub trait Past: Send + Sync {
         owner: &'a Owner,
         source: &'a SourceRef,
     ) -> BoxFuture<'a, Result<Option<Stretch>, Unsure>>;
+    /// Those of `sources` that are still there, in any order. An
+    /// implementation that reads everything to find one stretch overrides this.
+    fn stretches<'a>(
+        &'a self,
+        owner: &'a Owner,
+        sources: &'a [SourceRef],
+    ) -> BoxFuture<'a, Result<Vec<Stretch>, Unsure>> {
+        Box::pin(async move {
+            let mut found = Vec::with_capacity(sources.len());
+            for source in sources {
+                found.extend(self.stretch(owner, source).await?);
+            }
+            Ok(found)
+        })
+    }
 }

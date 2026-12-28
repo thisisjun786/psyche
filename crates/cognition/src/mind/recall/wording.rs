@@ -99,6 +99,33 @@ pub(super) fn subjects(question: &str) -> Vec<BTreeSet<String>> {
         .collect()
 }
 
+/// Every word, in lower case.
+pub(super) fn words(text: &str) -> BTreeSet<String> {
+    text.split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(str::to_lowercase)
+        .collect()
+}
+
+/// Whether the text may state more than one thing. Korean joins clauses with
+/// a verb ending, so look at how the words before the last one end.
+pub(super) fn compound(text: &str) -> bool {
+    const JOINTS: &[&str] = &[
+        "also", "and", "as", "because", "but", "for", "plus", "since", "so", "that", "which",
+        "while", "who", "whose", "with",
+    ];
+    const ENDINGS: &[&str] = &["고", "며", "면서", "는데", "은데", "지만", "와", "과", "랑"];
+    let text = text.trim().trim_end_matches(['.', '!', '?', '。']);
+    text.contains([';', '!', '?', '。', '、', '(', '—'])
+        || text.contains(", ")
+        || text.contains(". ")
+        || words(text).iter().any(|w| JOINTS.contains(&w.as_str()))
+        || text.rsplit_once(' ').is_some_and(|(head, _)| {
+            head.split(' ')
+                .any(|w| ENDINGS.iter().any(|e| w.ends_with(e)))
+        })
+}
+
 /// Pairs of neighbouring words such as "biscuit tin", which single out a
 /// thing where either word alone would not.
 pub(super) fn pairs(text: &str) -> BTreeSet<[String; 2]> {

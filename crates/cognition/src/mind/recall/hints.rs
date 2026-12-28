@@ -156,6 +156,26 @@ pub(super) enum Tense {
     History,
 }
 
+/// Regular past forms and the irregular ones people use about their own life.
+/// Calling an adjective past only keeps an extra version.
+fn past_verb(word: &str) -> bool {
+    const IRREGULAR: &[&str] = &[
+        "ate", "became", "began", "bought", "broke", "brought", "built", "came", "chose", "died",
+        "drove", "fell", "felt", "found", "gave", "got", "grew", "heard", "held", "kept", "knew",
+        "left", "lent", "lost", "made", "met", "paid", "ran", "sat", "saw", "sent", "slept",
+        "sold", "spent", "spoke", "stood", "taught", "thought", "took", "went", "woke", "won",
+        "wore", "wrote",
+    ];
+    IRREGULAR.contains(&word)
+        || word.len() > 4 && word.ends_with("ed") && !word.ends_with("eed") && word != "hundred"
+}
+
+/// Korean marks the past with a final ㅆ, as in 살았 or 했. 있 and 겠 carry the
+/// same final without it.
+fn past_syllable(c: char) -> bool {
+    ('가'..='힣').contains(&c) && (c as u32 - '가' as u32) % 28 == 20 && !matches!(c, '있' | '겠')
+}
+
 /// Leaving out an earlier version needs positive evidence that the question
 /// is about the present. Anything unrecognised keeps the whole timeline.
 pub(super) fn tense(question: &str, now: Moment, offset: Option<i32>) -> Tense {
@@ -177,6 +197,7 @@ pub(super) fn tense(question: &str, now: Moment, offset: Option<i32>) -> Tense {
         "corrected",
         "correction",
         "earlier",
+        "ever",
         "former",
         "formerly",
         "history",
@@ -201,33 +222,61 @@ pub(super) fn tense(question: &str, now: Moment, offset: Option<i32>) -> Tense {
     ];
     // Korean has no word boundaries before its endings.
     const HISTORY_KO: &[&str] = &[
-        "예전", "이전", "원래", "처음", "과거", "바뀌", "바꾸", "변경", "정정", "잘못", "옛",
-        "지난", "전에", "했었",
+        "예전",
+        "이전",
+        "원래",
+        "처음",
+        "과거",
+        "바뀌",
+        "바꾸",
+        "변경",
+        "정정",
+        "잘못",
+        "옛",
+        "지난",
+        "전에",
+        "했었",
+        "까지",
+        "여태",
+        "그동안",
     ];
     if ended || any(HISTORY) || HISTORY_KO.iter().any(|w| lower.contains(w)) {
         return Tense::History;
     }
-    if any(&["did", "had", "was", "were"]) {
+    let next_to = |first: &[&str], second: &[&str]| {
+        words
+            .windows(2)
+            .any(|pair| first.contains(&pair[0]) && second.contains(&pair[1]))
+    };
+    // "Have I lived", but not "do I have".
+    if any(&["has", "have", "ve"]) && !any(&["do", "does"]) {
+        return Tense::History;
+    }
+    if any(&["did", "had", "was", "were"]) || lower.chars().any(past_syllable) {
         return Tense::Past;
     }
-    if any(&[
-        "am",
-        "are",
-        "can",
-        "current",
-        "currently",
-        "do",
-        "does",
-        "has",
-        "have",
-        "is",
-        "latest",
-        "now",
-        "s",
-        "should",
-        "will",
-    ]) || ["지금", "현재", "요즘"].iter().any(|w| lower.contains(w))
-    {
+    if ["지금", "현재", "요즘"].iter().any(|w| lower.contains(w)) {
+        return Tense::Present;
+    }
+    // Other languages share short words with English, so ask for one that is
+    // plainly English before reading its verbs.
+    const ASKING: &[&str] = &[
+        "how", "what", "when", "where", "which", "who", "whose", "why",
+    ];
+    let english = any(ASKING)
+        || any(&["my", "our", "the"])
+        || matches!(words.first(), Some(&("is" | "are" | "does")));
+    if !english {
+        return Tense::History;
+    }
+    if any(&["current", "currently", "latest", "now"]) {
+        return Tense::Present;
+    }
+    // "Do you remember where I lived" asks about then.
+    if words.iter().any(|w| past_verb(w)) {
+        return Tense::Past;
+    }
+    if any(&["am", "are", "can", "do", "does", "is", "should", "will"]) || next_to(ASKING, &["s"]) {
         return Tense::Present;
     }
     Tense::History

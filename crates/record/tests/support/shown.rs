@@ -161,3 +161,19 @@ async fn a_delegated_task_is_not_something_the_person_said() {
     write_conversation(&mut s, opening).await;
     assert_eq!(db.ended(&key().owner).await.unwrap(), before);
 }
+
+#[tokio::test]
+async fn words_an_ended_run_never_sent_are_not_shown() {
+    let folder = Folder::new("unsent");
+    let db = Sessions::at(&folder.0);
+    let mut s = start(&db).await;
+    s.record(said(7, "waiting")).await.unwrap();
+    assert_eq!(db.shown(&key()).unwrap().lines.len(), 1);
+    s.record(Entry::Ended {
+        why: "stopped".into(),
+        answer: None,
+    })
+    .await
+    .unwrap();
+    assert!(db.shown(&key()).unwrap().lines.is_empty());
+}

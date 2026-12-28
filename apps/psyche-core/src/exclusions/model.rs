@@ -421,6 +421,7 @@ mod tests {
         let turn = Turn {
             stored: "My locker number is [not kept: locker number].".into(),
             values: vec!["5528".into()],
+            kinds: words::Kinds::new(),
         };
         let facts = user.facts(true, 0);
         let mut said = answer(Box::new(Answer(pieces)), turn, &facts, &user)

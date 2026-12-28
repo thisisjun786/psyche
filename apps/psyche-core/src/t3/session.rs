@@ -16,6 +16,8 @@ struct Turn {
     id: Value,
     progress: Value,
     index: u64,
+    /// What Core reported about this message. MCP repeats it in the result.
+    notice: String,
     loading: bool,
     stopping: bool,
 }
@@ -130,6 +132,7 @@ impl<C: Connection> Session<C> {
                 id: id.clone(),
                 progress: Value::Null,
                 index: 0,
+                notice: String::new(),
                 loading: true,
                 stopping: false,
             });
@@ -161,11 +164,26 @@ impl<C: Connection> Session<C> {
         let Some(event) = events.iter().find(|e| matches!(e, Event::Accepted { .. })) else {
             return wire.immediate_reply(id, name, &progress, &events);
         };
+        // The person sees what Core kept before the model says anything.
+        let notice = events.iter().find_map(|event| match event {
+            Event::PrivacyNotice { scope, .. } => Some(format!("{scope}\n\n")),
+            _ => None,
+        });
+        let mut index = 0;
+        if let Some(notice) = &notice {
+            if wire.mode == Acp {
+                wire.text(name, notice, false)?;
+            } else if !progress.is_null() {
+                index = 1;
+                wire.progress(&progress, index, notice)?;
+            }
+        }
         self.state.observe(event);
         self.turn = Some(Turn {
             id: id.clone(),
             progress,
-            index: 0,
+            index,
+            notice: notice.unwrap_or_default(),
             loading: false,
             stopping: false,
         });
@@ -305,7 +323,7 @@ impl<C: Connection> Session<C> {
                         wire.opened(id, name, true, Some(&answer), self.notice.as_deref())?;
                         return Ok(Registration::Keep);
                     }
-                    wire.answer(id, &answer, None)?;
+                    wire.answer(id, &(turn.notice + &answer), None)?;
                     return Ok(Registration::Keep);
                 }
                 return Ok(on_failure);
@@ -392,6 +410,7 @@ mod tests {
                 loading,
                 stopping: false,
                 index: 0,
+                notice: String::new(),
                 progress: Value::Null,
             });
             let mut bytes = Vec::new();

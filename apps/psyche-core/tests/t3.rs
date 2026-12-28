@@ -624,3 +624,15 @@ fn a_refused_message_tells_the_client_how_to_rephrase_it() {
         assert!(server.requests().is_empty());
     }
 }
+
+#[test]
+fn an_accepted_message_shows_what_core_left_out() {
+    for mode in ["acp", "mcp"] {
+        let root = tempfile::tempdir().unwrap();
+        let server = Gateway::new(vec![text("Fourth floor.")]);
+        let mut c = Client::start(root.path(), &server, mode);
+        let s = c.open(3, root.path());
+        c.prompt(4, &s, "The code is 4417. Don't save it.");
+        c.finished(4, "Core left this detail out");
+    }
+}

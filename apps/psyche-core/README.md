@@ -548,11 +548,13 @@ storage. It cannot recover earlier values. A detail without a name gets no
 lasting rule.
 
 Core asks instead of guessing when “it” could mean two details or follows a
-statement without a named detail, when a second code would stay, or when the end
-of a value is unclear. Put a
+statement about you without a named detail, when you name two details at once,
+when a second value would stay, or when the end of a value is unclear. It also
+asks when a named value stands beside a refusal it cannot read exactly. Put a
 value with a comma, a sentence end or “and” in double quotes. If the value
 matches a protected number such as a payment card, Core rejects the request
-before contacting the provider. Paraphrases, values stated without their name
+before contacting the provider. A statement about a thing, such as “the comment
+is outdated, don't keep it”, is ordinary work. Paraphrases, values stated without their name
 later and text in other languages than English and Korean are outside the rule.
 
 Start a private answer when the session is idle. If you say “don't keep it”

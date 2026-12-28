@@ -480,7 +480,9 @@ fn an_offline_retry_finishes_a_sweep_interrupted_by_a_busy_fork() {
     let opened = rt
         .block_on(psyche_record::Store::open(&store, branch))
         .unwrap();
-    assert!(opened.lines.iter().all(|l| !l.0.contains("4829")));
+    // A record's time can end in the same digits by chance.
+    let numbers = |l: &str| l.split(|c: char| !c.is_ascii_digit()).any(|n| n == "4829");
+    assert!(opened.lines.iter().all(|l| !numbers(&l.0)));
 }
 
 #[test]

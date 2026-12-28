@@ -3,7 +3,7 @@
 //! it reports that with a receipt. A model sentence that claims either one is
 //! therefore never evidence. Replace it with what the core has recorded.
 
-use super::words::refers;
+use super::words::{Beside, beside, elsewhere, refers};
 
 // One spelling for the same words.
 fn normal(text: &str) -> String {
@@ -14,8 +14,9 @@ fn normal(text: &str) -> String {
 
 /// "Don't keep it", "no need to remember that" and similar words. The object
 /// must be about the person, so "don't keep it formal" is ordinary work.
-fn unkept(text: &str) -> bool {
-    KEEP.iter().any(|verb| {
+fn unkept(text: &str, asks_core: bool) -> bool {
+    // "Don't log it" is about program output.
+    KEEP.iter().filter(|v| !v.starts_with("log")).any(|verb| {
         text.match_indices(verb).any(|(at, _)| {
             let rest = &text[at + verb.len()..];
             if text[..at].ends_with(char::is_alphanumeric) || !rest.starts_with(' ') {
@@ -45,11 +46,20 @@ fn unkept(text: &str) -> bool {
             match first {
                 "it" | "this" | "that" | "them" | "these" | "those" => {
                     // "This function is unused. Don't keep it" is about code.
-                    (refers(after) && (!work(text) || about_record(text)))
+                    let about = match beside(text) {
+                        Beside::Nothing | Beside::Private => !work(text),
+                        Beside::Things => !asks_core && !work(text),
+                        Beside::Tasks => false,
+                    };
+                    (refers(after) && (about || about_record(text)))
                         || (first == "that"
                             && matches!(words(after).next(), Some("i" | "i'm" | "my")))
                 }
-                "my" | "our" => true,
+                "my" | "our" => {
+                    let all: Vec<&str> = words(sentence).collect();
+                    let place = (1..all.len()).any(|at| elsewhere(&all[at..]));
+                    !place && (!work(sentence) || about_record(sentence))
+                }
                 "what" => matches!(words(after).next(), Some("i" | "i'm" | "we")),
                 "to" => false,
                 _ => {
@@ -81,7 +91,7 @@ pub(super) fn request(text: &str) -> bool {
             && words.get(i + 1) != Some(&"to")
     });
     direct
-        || unkept(&text)
+        || unkept(&text, true)
         || (removal(&words) && about_record(&text))
         || forget_korean(&text)
         || [
@@ -286,7 +296,7 @@ pub(super) fn wish(text: &str) -> bool {
     });
     let remove = removal(&words) && about_record(&text);
     forget
-        || unkept(&text)
+        || unkept(&text, false)
         || remove
         || forget_korean(&text)
         || has(&[
@@ -445,6 +455,36 @@ fn claims(sentence: &str, heard: bool, private: bool) -> bool {
     if !record && !refers && all.len() > 3 {
         return false;
     }
+    // "I removed the phone number from the resume" names another place.
+    let place = all.iter().enumerate().any(|(i, w)| {
+        matches!(*w, "from" | "in") && {
+            let tail = &all[i + 1..all.len().min(i + 4)];
+            !tail.is_empty()
+                && !tail.iter().any(|w| {
+                    matches!(
+                        *w,
+                        "my" | "memory"
+                            | "mind"
+                            | "record"
+                            | "records"
+                            | "conversation"
+                            | "chat"
+                            | "history"
+                            | "journal"
+                            | "notes"
+                            | "here"
+                            | "now"
+                            | "storage"
+                            | "database"
+                            | "it"
+                            | "this"
+                    )
+                })
+        }
+    });
+    if !record && place {
+        return false;
+    }
     all.iter().enumerate().any(|(i, word)| {
         let before = &all[i.saturating_sub(5)..i];
         let near = &all[i.saturating_sub(3)..i];
@@ -594,6 +634,12 @@ fn korean(text: &str, private: bool) -> bool {
         .any(|p| text.contains(p))
             || (!private
                 && [
+                    "\u{c800}\u{c7a5} \u{c548} ",
+                    "\u{ae30}\u{c5b5} \u{c548} ",
+                    "\u{ae30}\u{b85d} \u{c548} ",
+                    "\u{bcf4}\u{ad00} \u{c548} ",
+                    "\u{c548} \u{b0a8}\u{ae30}",
+                    "\u{c548} \u{b0a8}\u{ae38}",
                     "\u{c800}\u{c7a5}\u{d558}\u{c9c0} \u{c54a}",
                     "\u{ae30}\u{c5b5}\u{d558}\u{c9c0} \u{c54a}",
                     "\u{bcf4}\u{ad00}\u{d558}\u{c9c0} \u{c54a}",
@@ -837,6 +883,10 @@ mod tests {
             "Write 200 words about otters. Don't keep it formal.",
             "Don't keep it running.",
             "This function is unused. Don't keep it.",
+            "Don't save my changes yet.",
+            "Don't store my API key in the repo.",
+            "Don't write my tests for me.",
+            "Read the password from stdin. Don't store it.",
             "I don't remember it.",
         ] {
             assert!(!request(text) && !wish(text), "{text}");
@@ -848,6 +898,7 @@ mod tests {
         for text in [
             "I removed the old hero section.",
             "It is [not kept].",
+            "I removed the phone number from the resume.",
             "I deleted the 12 emails you mentioned.",
         ] {
             assert!(!claims(text, true, false), "{text}");

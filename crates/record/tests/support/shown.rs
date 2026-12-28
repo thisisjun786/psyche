@@ -162,18 +162,61 @@ async fn a_delegated_task_is_not_something_the_person_said() {
     assert_eq!(db.ended(&key().owner).await.unwrap(), before);
 }
 
+async fn greeting(db: &Sessions) -> Session<FileStore> {
+    let gate = Gate::new(Box::new(Deny));
+    let mut s = Session::open(key(), RunId(1), &gate, db.create(&key()).unwrap())
+        .await
+        .unwrap();
+    s.record(Entry::Opened(Box::new(settings(Format::Messages))))
+        .await
+        .unwrap();
+    say(&mut s, 1, "Hello.").await;
+    s
+}
+
 #[tokio::test]
-async fn words_an_ended_run_never_sent_are_not_shown() {
+async fn a_cancelled_follow_up_is_neither_shown_nor_remembered() {
     let folder = Folder::new("unsent");
     let db = Sessions::at(&folder.0);
-    let mut s = start(&db).await;
-    s.record(said(7, "waiting")).await.unwrap();
-    assert_eq!(db.shown(&key()).unwrap().lines.len(), 1);
+    let mut s = greeting(&db).await;
+    s.record(Entry::Words(Message {
+        id: MessageId(2),
+        delivery: Delivery::FollowUp,
+        text: "waiting".into(),
+    }))
+    .await
+    .unwrap();
+    assert_eq!(db.shown(&key()).unwrap().lines.len(), 2);
     s.record(Entry::Ended {
         why: "stopped".into(),
         answer: None,
     })
     .await
     .unwrap();
-    assert!(db.shown(&key()).unwrap().lines.is_empty());
+    drop(s);
+    assert_eq!(db.shown(&key()).unwrap().lines.len(), 1);
+    assert_eq!(super::said(&past_lines(&db, &key().name).await), ["Hello."]);
+    // A reader that cached both arrivals must see a new revision.
+    let owner = &key().owner;
+    let mut old = db.ended(owner).await.unwrap()[0].0.clone();
+    old.revision = 1;
+    assert!(db.stretch(owner, &old).await.unwrap().is_none());
+}
+
+#[tokio::test]
+async fn withdrawal_starts_when_the_agent_received_the_words() {
+    let folder = Folder::new("placed-echo");
+    let db = Sessions::at(&folder.0);
+    let mut s = greeting(&db).await;
+    let queued = s.record(said(2, "My cabin is Pavo.")).await.unwrap();
+    reply(&mut s, "Hello back.").await;
+    s.record(Entry::Placed(MessageId(2))).await.unwrap();
+    reply(&mut s, "Enjoy Pavo.").await;
+    finish(&mut s).await;
+    let source = s.line_source(&queued, 0);
+    s.record(Entry::Withdrawn { source }).await.unwrap();
+    assert_eq!(
+        super::said(&past_lines(&db, &key().name).await),
+        ["Hello.", "Hello back."]
+    );
 }

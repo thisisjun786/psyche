@@ -1294,6 +1294,16 @@ async fn a_memory_is_private_until_this_conversation_shows_the_same_text() {
     assert!(copies(&s, "The gate code is 4417."));
     assert!(copies(&s, "4417"));
     assert!(!copies(&s, "The boat sails on Friday."));
+    s.record(Entry::Words(Message {
+        id: MessageId(3),
+        delivery: Delivery::FollowUp,
+        text: "The gate code is 4417.".into(),
+    }))
+    .await
+    .unwrap();
+    assert!(copies(&s, "The gate code is 4417."));
+    s.record(Entry::Placed(MessageId(3))).await.unwrap();
+    assert!(!copies(&s, "The gate code is 4417."));
     let source = {
         let items = s.items().unwrap();
         s.line_source(items.iter().find(|i| i.seq == seq - 1).unwrap(), 0)

@@ -2217,9 +2217,9 @@
         240
       ],
       "proof": {
-        "commit": "36826c039b78f8268ed24bb273bb25399a037f14",
+        "commit": "3fa82f4e998275b0c3e5633d79e34c84bdb278cb",
         "checked_at": "2026-12-28",
-        "evidence": "2865 tests and 21 doctests passed, 83 skipped. Six ambiguous requests left rules unchanged. Explicit plurals and named details kept their scope. 02681349b covers live and PG18 checks."
+        "evidence": "2867 tests and 21 doctests passed, 83 skipped. Of 23 password phrases, 21 were used once and two required clarification. Eight remarks stayed intact. 02681349b covers live and PG18 checks."
       }
     },
     {

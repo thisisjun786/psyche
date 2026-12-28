@@ -1,0 +1,10 @@
+{
+  "ref": "masking-failure-incidents",
+  "kind": "Incident review",
+  "date": "2026-12-28",
+  "finding": "Three failures on 2026-12-28. A decimal fraction passed Luhn and stopped a turn (fixed in PR 366). Two Haiku trials stopped after completed streams because opaque reasoning matched the eyJ token rule. All 35 companion reasoning items matched it too (PR 372). Budget keeps one pending slot for every background task, so a long memory, world or summary send makes a judgment return Deferred::Busy.",
+  "takeaway": "Choose checks by field type, reject only the affected call and give judgments their own slot.",
+  "avoid": "Do not widen exemptions one pattern at a time or report a local block as a gateway outage.",
+  "limit": "Figures come from PR 366 and PR 372. Judgment starvation was reported in the design dialogue and matches Budget::admit, but no receipt was checked here. No model was called for this record.",
+  "url": "https://github.com/thisisjun786/psyche/pull/372"
+}

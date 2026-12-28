@@ -1,0 +1,10 @@
+{
+  "ref": "gateway-error-taxonomy",
+  "kind": "Documentation review",
+  "date": "2026-12-28",
+  "finding": "LiteLLM maps provider failures to separate exception types. A content policy violation is a 400 error with its own fallback setting, while an unavailable service is a 503 error. In Psyche, live/model.rs turns ModelError::Fatal into Unavailable(Gateway) whether the provider, the stream parser or local protection failed.",
+  "takeaway": "Carry the failure class from its origin and let retry policy and the public code depend on it.",
+  "avoid": "Do not infer the class from message text or retry a local block on another provider.",
+  "limit": "LiteLLM was reviewed from documentation only. It has no direct equivalent of Psyche's malformed stream class.",
+  "url": "https://docs.litellm.ai/docs/exception_mapping"
+}

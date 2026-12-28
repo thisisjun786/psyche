@@ -413,6 +413,16 @@
         "pillar/harness-behavioral-eval",
         "pieria/harness-instruction-layers"
       ]
+    },
+    {
+      "id": "selective-single-pass-extraction",
+      "kind": "decided",
+      "date": "2026-12-28",
+      "title": "기억 추출은 오래 쓸 내용만 골라 한 번에 끝낸다",
+      "now": "0.0.1에서 모이라이는 사용자 사실과 에이전트의 실제 행동·약속만 줄 번호로 한 번에 뽑는다. 검증은 코드가 맡고 생각 기능은 끈다. 세션 끝이나 압축 경계에서 약 16K 토큰씩 묶고 나머지는 원문 검색이 찾는다.",
+      "item_ids": [
+        "moirai/selective-single-pass-extraction"
+      ]
     }
   ]
 }

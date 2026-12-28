@@ -1934,9 +1934,9 @@
         272
       ],
       "proof": {
-        "commit": "96d198489d95bf97c66121903e777ba2c5232750",
+        "commit": "c8d50f47e02992ac6153b446cd3994aae03f9e2a",
         "checked_at": "2026-12-28",
-        "evidence": "PostgreSQL 18.7 passed 40 recovery, 7 session, 2 operator, 39 recall and 11 update tests for withdrawals, budgets, retries, audits, search and approval. 2,930 tests and 21 doctests passed."
+        "evidence": "PostgreSQL 18.7 passed 40 recovery, 19 session and exclusion, 2 operator, 39 recall and 11 update tests covering interrupted writes, budgets and withdrawals. 2,932 tests and 21 doctests passed."
       }
     },
     {

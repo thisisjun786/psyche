@@ -129,7 +129,10 @@ impl Process {
             .stderr(Stdio::piped());
         // The host's per-task model settings and every key they can name.
         for (name, _) in std::env::vars_os() {
-            if name == "PSYCHE_CALL_KINDS" || name.as_encoded_bytes().starts_with(b"PSYCHE_KEY_") {
+            if name == "PSYCHE_CALL_KINDS"
+                || name == "PSYCHE_SUBSCRIPTIONS"
+                || name.as_encoded_bytes().starts_with(b"PSYCHE_KEY_")
+            {
                 command.env_remove(name);
             }
         }

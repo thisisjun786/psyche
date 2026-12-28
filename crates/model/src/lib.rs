@@ -9,7 +9,8 @@ pub mod thinking;
 pub mod usage;
 pub mod wire;
 pub use live::{
-    Clock, Connection, Gateway, Measurement, RiyaReceipt, recorded_diagnostic, responses_diagnostic,
+    Clock, Connection, Gateway, Measurement, Provider, RiyaReceipt, SignIn, Standing, Subscription,
+    SubscriptionStop, recorded_diagnostic, responses_diagnostic, subscription_diagnostic,
 };
 use psyche_outlets::model::{Answering, ModelError, Piece, Stop};
 use psyche_types::Cancel;

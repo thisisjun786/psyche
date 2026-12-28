@@ -258,8 +258,8 @@ fn chat() -> String {
 fn selection_fails_closed_and_preserves_the_external_default() {
     let root = "https://host.invalid";
     for mode in [None, Some("external")] {
-        let gateway = selected(root, mode, None, SECRET).unwrap();
-        assert_eq!(gateway.url, "https://host.invalid/v1/responses");
+        let mut gateway = selected(root, mode, None, SECRET).unwrap();
+        assert_eq!(gateway.http().url, "https://host.invalid/v1/responses");
     }
     for invalid in [
         selected(root, Some("riya"), Some(ACCOUNT), SECRET),

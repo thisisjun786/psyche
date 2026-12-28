@@ -13,6 +13,48 @@ It reads no environment settings. [`thinking`](src/thinking.rs) describes the
 thinking setting and which protocol can carry it. Call `Thinking::check` at
 startup. The encoder still refuses a token budget for direct Responses.
 
+## Official subscriptions
+
+`Gateway::open_subscription` answers through the provider's own client, signed
+in by a person on this computer. [`Provider`](src/live/subscription.rs) names the
+clients it can drive. Today that is the official `claude` command. Another client
+implements the private `Harness` and `Resident` traits there. A connection of any
+kind, including HTTP, can use the same [`Slots`](src/live/subscription/slots.rs):
+it implements `Ask` and tells each `Slot` what it learned as a `Report`.
+
+- **Sign-ins.** `SignIn` holds a public label and the client's own folder. Psyche
+  asks the client who is signed in and never opens, copies or refreshes a
+  credential. It refuses API key, console and cloud sign-ins. The client starts
+  with a short list of environment variables, so no key or endpoint reaches it.
+- **Tools.** The client's own tools are off. Psyche declares its tools on the
+  client's pipes and only collects calls. Each call waits while the core checks,
+  runs and records it, then receives the recorded result.
+- **Conversation.** One running client serves later requests as long as they
+  repeat what it knows byte for byte. After masking, shortening or any other change,
+  a new client starts from the journal. Dropping the `Gateway` ends every client
+  and its helpers.
+- **Choice.** A conversation keeps its sign-in while that one is open, also after
+  reopening the session. A new one starts on `pin`, then follows `order`, then goes
+  to the sign-in with the most room left. Within ten points of that, a weekly
+  allowance that resets in the next 24 hours is used first. Without any reading,
+  the configured order decides. The client reports the room left without a model
+  request.
+- **Limits.** `Report::RateLimit` closes a sign-in until its reset, also in later
+  processes. If the provider limits only one model family, the others stay open.
+  A limit on the whole account closes them all. `Report::AuthError` has no reset:
+  the sign-in is tried last until it answers or the person signs in again. A
+  request moves on only if nothing was answered yet. When every sign-in is closed
+  it stops with a fixed text and the first reset time, which
+  `subscription_diagnostic` recognizes.
+
+Two things stay outside Psyche's control. The client adds the signed-in email
+address to each request to its own provider. If extra usage is enabled in the
+account, the provider can charge the one request that crosses a limit. Psyche
+closes a sign-in at 95% or at the first report of extra usage, whichever comes
+first. Only turning extra usage off in the account settings rules it out.
+
+Tests use a [scripted client](tests/fixtures/claude_cli.py) and contact no provider.
+
 ## Gateway security
 
 Use HTTPS for a gateway on another computer. External mode allows HTTP and sends

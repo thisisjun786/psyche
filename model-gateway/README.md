@@ -47,6 +47,60 @@ For a separate gateway such as Magpie, set `PSYCHE_GATEWAY=external` (the defaul
 and Responses. It rejects RIYA key references. A failed request leaves the
 selected mode unchanged.
 
+## Use a subscription
+
+Set `PSYCHE_GATEWAY=claude-subscription` to answer with a Claude subscription
+through the official `claude` client on this computer. It needs no
+`ICARUS_BASE_URL` or `ICARUS_API_KEY`.
+
+```sh
+export PSYCHE_GATEWAY=claude-subscription
+psyche login claude
+psyche run --model claude-opus-5-6 --effort high "Say hello."
+```
+
+Skip `psyche login` if you already use the client. The command runs the client's
+own sign-in on your terminal. It prints a link and accepts a pasted code, so it
+also works over a remote shell. To use several subscriptions, list their folders:
+
+```sh
+export PSYCHE_SUBSCRIPTIONS='{"claude": [
+  {"account": "work", "config_dir": "/home/me/.claude-work"},
+  {"account": "personal", "config_dir": "/home/me/.claude-personal"}
+]}'
+psyche login claude work
+psyche login claude personal
+```
+
+A conversation stays with one account while it can. A new one goes to the account
+with the most room left. To choose yourself, use an object with a `pin`, an
+`order` or both:
+
+```sh
+export PSYCHE_SUBSCRIPTIONS='{"claude": {
+  "pin": "work",
+  "order": ["work", "personal"],
+  "accounts": [
+    {"account": "work", "config_dir": "/home/me/.claude-work"},
+    {"account": "personal", "config_dir": "/home/me/.claude-personal"}
+  ]
+}}'
+```
+
+`psyche accounts` shows which accounts are ready, at a limit or need a new sign-in.
+
+`account` is a public label for receipts. Leave out `config_dir` for the client's
+default folder. Without a list, Psyche uses the client's current sign-in,
+including one selected with `CLAUDE_CONFIG_DIR`. `PSYCHE_CLAUDE_CLI` names the
+executable when it is not in a usual place. Every sign-in stays on this computer.
+
+At a limit Psyche moves to the next sign-in without a warning. After the last
+one it stops and says when the first limit resets. It never asks for paid extra usage. Also turn extra
+usage off in the account settings, because the provider alone decides how it
+bills the request that crosses a limit. Check that the provider's terms allow
+your use of several accounts. See
+[how the connection works](../crates/model/README.md#official-subscriptions).
+
 ## Check a receipt
 
 The [model Outlet](../crates/model/README.md) reports cumulative token counts.

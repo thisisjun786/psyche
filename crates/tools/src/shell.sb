@@ -1,0 +1,36 @@
+(version 1)
+(deny default)
+(allow process-fork)
+(allow process-info* (target self))
+(allow signal (target self))
+(allow sysctl-read)
+(allow file-read-metadata)
+; Darwin needs to open the root directory during startup. This literal
+; permits listing its immediate entries, without granting subtree access.
+(allow file-read-data (literal "/"))
+(allow file-read* file-write* (subpath (param "SESSION")))
+(allow file-read* (literal "/dev/null") (literal "/private/var/select/sh"))
+(allow file-read* file-map-executable
+    (subpath "/usr/lib")
+    (subpath "/System/Library")
+    (subpath "/System/Volumes/Preboot/Cryptexes/OS/usr/lib"))
+
+; /bin/sh can re-exec the selected system shell. Keep executable grants
+; separate from runtime data and the writable session directory.
+(allow file-read* file-map-executable process-exec*
+    (literal "/bin/sh") (literal "/bin/bash") (literal "/bin/dash")
+    (literal "/bin/cat") (literal "/bin/cp") (literal "/bin/date")
+    (literal "/bin/dd") (literal "/bin/echo") (literal "/bin/expr")
+    (literal "/bin/ln") (literal "/bin/ls") (literal "/bin/mkdir")
+    (literal "/bin/mv") (literal "/bin/pwd") (literal "/bin/rm")
+    (literal "/bin/rmdir") (literal "/bin/sleep") (literal "/bin/test")
+    (literal "/usr/bin/awk") (literal "/usr/bin/basename") (literal "/usr/bin/cmp")
+    (literal "/usr/bin/cut") (literal "/usr/bin/diff") (literal "/usr/bin/dirname")
+    (literal "/usr/bin/env") (literal "/usr/bin/false") (literal "/usr/bin/find")
+    (literal "/usr/bin/grep") (literal "/usr/bin/head") (literal "/usr/bin/id")
+    (literal "/usr/bin/od") (literal "/usr/bin/paste") (literal "/usr/bin/printf")
+    (literal "/usr/bin/sed") (literal "/usr/bin/seq") (literal "/usr/bin/sort")
+    (literal "/usr/bin/stat") (literal "/usr/bin/tail") (literal "/usr/bin/tee")
+    (literal "/usr/bin/touch") (literal "/usr/bin/tr") (literal "/usr/bin/true")
+    (literal "/usr/bin/uname") (literal "/usr/bin/uniq") (literal "/usr/bin/wc")
+    (literal "/usr/bin/xargs") (literal "/usr/bin/yes"))

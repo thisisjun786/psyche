@@ -507,11 +507,11 @@ pub(super) fn remark(direct: &str, start: usize, label: &str, joins: bool) -> bo
     };
     let code = head.contains(|c: char| c.is_ascii_digit() || c == '@' || c == '_');
     match label {
-        "code" | "number" | "pin" | "phone" | "email" | "account" | "address" | "badge" => !code,
-        "name" => joins && head.split_whitespace().nth(2).is_some(),
-        "password" | "passcode" | "secret" | "login" | "username" => {
-            joins && !code && head.split_whitespace().nth(2).is_some()
-        }
+        "code" | "number" | "pin" | "phone" | "email" | "badge" => !code,
+        "account" | "address" if !joins => !code,
+        // Any words can be a name, an address or a password.
+        "account" | "address" | "name" | "password" | "passcode" | "secret" | "login"
+        | "username" => joins && discussed(head),
         _ => false,
     }
 }
@@ -522,12 +522,29 @@ fn discussed(rest: &str) -> bool {
     let ends = |rest: &str| {
         rest.trim_start().is_empty() || rest.starts_with(['.', ',', '!', '?', ';', '\n'])
     };
-    if ["wrong", "lost", "missing"].iter().any(|word| {
+    if [
+        "wrong",
+        "lost",
+        "missing",
+        "broken",
+        "slow",
+        "invalid",
+        "incorrect",
+        "expired",
+        "misspelled",
+        "spelled wrong",
+        "too short",
+        "too long",
+        "too weak",
+        "full",
+    ]
+    .iter()
+    .any(|word| {
         whole(rest, word).is_some_and(|rest| {
             ends(rest)
                 || [
                     "again", "now", "since", "because", "so", "and", "but", "for", "on", "in",
-                    "from", "today",
+                    "from", "today", "of",
                 ]
                 .iter()
                 .any(|next| whole(rest.trim_start(), next).is_some())
@@ -535,9 +552,21 @@ fn discussed(rest: &str) -> bool {
     }) {
         return true;
     }
-    ["not", "no longer", "the same", "what", "where", "why"]
-        .iter()
-        .any(|word| whole(rest, word).is_some_and(|rest| ends(rest) || rest.starts_with(' ')))
+    [
+        "not",
+        "no longer",
+        "the same",
+        "what",
+        "where",
+        "why",
+        "on line",
+        "on the",
+        "on page",
+        "in the",
+        "at the",
+    ]
+    .iter()
+    .any(|word| whole(rest, word).is_some_and(|rest| ends(rest) || rest.starts_with(' ')))
 }
 
 /// Read the value that follows a name. `asked` marks a detail this message

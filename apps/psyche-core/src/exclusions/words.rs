@@ -1549,6 +1549,8 @@ mod tests {
             ("code", "My code has 3 bugs"),
             ("address", "My address book has 40 entries"),
             ("name", "My name is on line 3"),
+            ("name", "My name is spelled wrong in the README"),
+            ("password", "My password is too short for the form"),
             ("number", "Number 3 in the list is wrong"),
         ] {
             let rules = Kinds::from([Kind::Named(label.into())]);
@@ -1560,6 +1562,13 @@ mod tests {
             ("code", "My code 4417", "4417"),
             ("email", "My email is a@example.com", "a@example.com"),
             ("password", "My password is Horse", "Horse"),
+            (
+                "password",
+                "My password is blue horse battery staple.",
+                "blue horse battery staple",
+            ),
+            ("name", "My name is Alice Maria Smith.", "Alice Maria Smith"),
+            ("address", "My address is Elm Street.", "Elm Street"),
         ] {
             let rules = Kinds::from([Kind::Named(label.into())]);
             let turn = filter(text.into(), &rules);

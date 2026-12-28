@@ -2255,6 +2255,7 @@ dependencies = [
  "hmac",
  "regex",
  "reqwest",
+ "rustix",
  "rustls",
  "serde",
  "sha2 0.11.3",

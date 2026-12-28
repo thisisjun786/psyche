@@ -475,3 +475,50 @@ both!(interrupted, memory_resumes, pg_resumes);
 both!(paged, memory_partial_page, pg_partial_page);
 both!(withdrawn, memory_withdraws, pg_withdraws);
 both!(concurrent, memory_race, pg_race);
+
+// The same cold start as the core. The projection is disposable, including
+// its previous high-water marks and vectors. Only the seat and journal remain.
+async fn rebuilt(f: Fixture) {
+    assert_eq!(f.follow().await, 2);
+    assert_eq!(f.hits().await, 2);
+    f.seat.withdraw("record:1");
+    f.view.clear(&f.owner).await.unwrap();
+    assert_eq!(f.hits().await, 0);
+
+    // Reopen the durable seat and run the ordinary startup follower. The
+    // original line is independent of the withdrawn claim it once supported.
+    let model = Arc::new(Model::default());
+    let engine = Engine::new(
+        Arc::new(seat::Seat::open(&f.dir)),
+        Arc::new(Journal),
+        f.view.clone(),
+        "test".into(),
+    )
+    .with_embed(model.clone());
+    for _ in 0..2 {
+        engine.follow(&f.owner, &Cancel::default()).await.unwrap();
+        let hits = f
+            .view
+            .by_words(&f.owner, "Depot", Scope::default(), 10)
+            .await
+            .unwrap();
+        let nearest = f
+            .view
+            .by_meaning(&f.owner, &[1., 0.], Scope::default(), 10)
+            .await
+            .unwrap();
+        for result in [hits, nearest] {
+            assert_eq!(result.len(), 1);
+            assert_eq!(result[0].item, Item::Said(reference("letter")));
+        }
+        assert!(
+            f.view
+                .by_words(&f.owner, "common", Scope::default(), 10)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(model.count.load(Ordering::SeqCst), 1);
+    }
+}
+both!(rebuilt, memory_rebuild_survivors, pg_rebuild_survivors);

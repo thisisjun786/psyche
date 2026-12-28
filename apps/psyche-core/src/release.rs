@@ -160,6 +160,7 @@ impl Release<'_> {
     }
 
     async fn open(&self) -> Result<Session> {
+        self.settings.check_release_layout()?;
         let source = Database::open_for(&self.setting, &self.installed)
             .await
             .map_err(|e| e.1)?;
@@ -616,6 +617,10 @@ impl Release<'_> {
         let folder = dest.to_str().ok_or("data must be a UTF-8 path")?;
         let output = self
             .other(&program, &["restore", &record.set, folder])?
+            // The previous version stages into a private copy. The live
+            // database can already be closed by an interrupted switch.
+            // switch() drains it and rechecks the ledger before activation.
+            .env_remove(SETTING)
             .env("PSYCHE_TARGET_POSTGRES", session.source.beside(&restored))
             .output()
             .map_err(at(&program))?;
@@ -793,6 +798,7 @@ mod tests {
             let text = serde_json::json!({
                 "backups":root.join("sets"),"ledger":root.join("ledger"),
                 "state":root.join("state"),"data":root.join("live/data"),
+                "sessions":root.join("live/data/sessions"),
                 "interval_seconds":3600,"keep":2,
                 "tables":[["lab.chat","conversation"],["lab.permissions","permission"],
                           ["lab.work","unfinished"],["lab.dates","schedule"]]

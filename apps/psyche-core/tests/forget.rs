@@ -408,6 +408,8 @@ fn a_busy_store_cannot_hold_startup_indefinitely_or_acknowledge_a_forget() {
 
 #[test]
 fn withdrawal_reaches_preexisting_forks_and_cached_replay() {
+    // A four-digit substring also occurs in random journal IDs and timestamps.
+    const SECRET: &str = "My locker number is 4829-3246-7501.";
     let mut chat = Chat::new();
     let echo = json!({"type":"response.completed","response":{"output":[
         {"type":"message","role":"assistant","content":[{"type":"output_text","text":format!("You wrote: {SECRET}")}]}
@@ -460,10 +462,13 @@ fn withdrawal_reaches_preexisting_forks_and_cached_replay() {
         events.contains("forgotten") && events.contains("replayed"),
         "{events}"
     );
-    assert!(!events.contains("4829"), "stale public history or replay");
+    assert!(
+        !events.contains("4829-3246-7501"),
+        "stale public history or replay"
+    );
     let after = journals();
     assert_eq!(after.len(), 2);
-    assert!(after.iter().all(|data| !data.contains("4829")));
+    assert!(after.iter().all(|data| !data.contains("4829-3246-7501")));
 }
 
 #[test]

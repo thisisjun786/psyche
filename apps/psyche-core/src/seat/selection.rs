@@ -14,7 +14,7 @@ use std::{
     time::Duration,
 };
 
-const MARKER: &str = "engines.postgres";
+pub(crate) const MARKER: &str = "engines.postgres";
 const INVALID: &str = database::INVALID;
 
 /// A folder keeps this marker from its first PostgreSQL connection on.
@@ -28,13 +28,25 @@ fn unavailable(_: impl Sized) -> Failure {
 
 // The trusted host retains both values outside the backup. Never infer a
 // checkpoint from the restored files or initialize a missing ledger here.
-fn recovery(postgres: bool) -> Result<Option<Ledger>, Failure> {
+pub(crate) fn recovery(postgres: bool) -> Result<Option<Ledger>, Failure> {
     let invalid = || {
         Failure::new(
             Exit::Config,
             "PostgreSQL recovery requires PSYCHE_SEAT_POSTGRES, an absolute PSYCHE_RECOVERY_DIR and PSYCHE_RECOVERY_CHECKPOINT (UUID:SHA256)",
         )
     };
+    if let Some(path) = env::var_os("PSYCHE_RECOVERY") {
+        if !postgres
+            || env::var_os("PSYCHE_RECOVERY_DIR").is_some()
+            || env::var_os("PSYCHE_RECOVERY_CHECKPOINT").is_some()
+        {
+            return Err(Failure::new(
+                Exit::Config,
+                "use PSYCHE_RECOVERY with PostgreSQL and no separate checkpoint settings",
+            ));
+        }
+        return tracked(Path::new(&path)).map(Some);
+    }
     let (dir, checkpoint) = match (
         env::var_os("PSYCHE_RECOVERY_DIR"),
         env::var_os("PSYCHE_RECOVERY_CHECKPOINT"),
@@ -59,7 +71,29 @@ fn recovery(postgres: bool) -> Result<Option<Ledger>, Failure> {
     })
 }
 
-fn binding(path: &Path) -> Result<Option<Journal>, Failure> {
+// Read only the operator's external ledger location. Never infer either
+// path from the journal being restored.
+fn tracked(path: &Path) -> Result<Ledger, Failure> {
+    #[derive(serde::Deserialize)]
+    struct Paths {
+        ledger: std::path::PathBuf,
+        state: std::path::PathBuf,
+    }
+    let invalid = || Failure::new(Exit::Config, "invalid PSYCHE_RECOVERY ledger settings");
+    let paths: Paths =
+        serde_json::from_slice(&fs::read(path).map_err(|_| invalid())?).map_err(|_| invalid())?;
+    if !paths.ledger.is_absolute() || !paths.state.is_absolute() {
+        return Err(invalid());
+    }
+    Ledger::open_tracked(&paths.ledger, &paths.state.join("checkpoint")).map_err(|_| {
+        Failure::new(
+            Exit::Session,
+            "cannot verify the PostgreSQL recovery ledger",
+        )
+    })
+}
+
+pub(crate) fn binding(path: &Path) -> Result<Option<Journal>, Failure> {
     match path.symlink_metadata() {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
         Ok(metadata) if metadata.is_file() => {}
@@ -70,7 +104,7 @@ fn binding(path: &Path) -> Result<Option<Journal>, Failure> {
     Ok(Some(Journal { id, token }))
 }
 
-fn publish(dir: &Path, journal: &Journal) -> io::Result<()> {
+pub(crate) fn publish(dir: &Path, journal: &Journal) -> io::Result<()> {
     let stage = dir.join("engines.postgres.new");
     match fs::remove_file(&stage) {
         Ok(()) => {}
@@ -96,6 +130,22 @@ pub(crate) async fn select(
     value: Option<&OsStr>,
     hidden: &mut Vec<String>,
 ) -> Result<Arc<dyn AppSeat>, Failure> {
+    select_for_chat(dir, value, hidden)
+        .await
+        .map(|(seat, _)| seat)
+}
+
+#[derive(Clone)]
+pub(crate) struct PolicyLog {
+    pub ledger: Ledger,
+    pub seat: String,
+}
+
+pub(crate) async fn select_for_chat(
+    dir: &Path,
+    value: Option<&OsStr>,
+    hidden: &mut Vec<String>,
+) -> Result<(Arc<dyn AppSeat>, Option<PolicyLog>), Failure> {
     let managed = match value {
         Some(value) if value == database::MANAGED => {
             let server = database::server()?;
@@ -119,6 +169,9 @@ pub(crate) async fn select(
         .mode(0o700)
         .create(dir)
         .map_err(unavailable)?;
+    let sessions = File::open(dir).map_err(unavailable)?;
+    sessions.try_lock_shared().map_err(unavailable)?;
+    crate::recovery_sessions::ready(dir)?;
     let gate = File::options()
         .read(true)
         .write(true)
@@ -147,12 +200,13 @@ pub(crate) async fn select(
             }
         })?;
         // Keep the shared lock until the last consumer drops the file seat.
-        return Ok(Arc::new(file.with_kind_policy(
-            move |engine, owner, kind| {
-                let _guard = &gate;
+        return Ok((
+            Arc::new(file.with_kind_policy(move |engine, owner, kind| {
+                let _guard = (&gate, &sessions);
                 allows(engine, owner, kind)
-            },
-        )));
+            })),
+            None,
+        ));
     };
     // The address of the managed server is no secret, only a private folder.
     let secrets = if lease.is_some() { vec![] } else { secrets };
@@ -178,9 +232,10 @@ pub(crate) async fn select(
         ));
     }
     let fresh = saved.is_none();
+    let ledger_id = ledger.as_ref().map(|log| log.id().to_string());
     let seat = tokio::time::timeout(
         Duration::from_secs(8),
-        PostgresSeat::open_journal(config, saved),
+        PostgresSeat::open_journal_with_recovery(config, saved, ledger_id.as_deref()),
     )
     .await
     .map_err(|_| Failure::new(Exit::Session, "engine storage connection timed out"))?
@@ -190,22 +245,27 @@ pub(crate) async fn select(
             "cannot open PostgreSQL engine storage; check the local server and folder binding",
         )
     })?;
+    let journal = seat.journal().ok_or_else(|| unavailable(()))?;
+    let policy = ledger.as_ref().map(|log| PolicyLog {
+        ledger: log.clone(),
+        seat: journal.id.clone(),
+    });
+    if fresh {
+        publish(dir, journal).map_err(unavailable)?;
+    }
     // An enrolled seat refuses withdrawal without a log, including when
     // both host settings were omitted. The seat checks enrollment under lock.
     let seat = match ledger {
         Some(log) => seat.with_withdrawal_log(move |id, seat, root| log.withdraw(id, seat, root)),
         None => seat,
     };
-    if fresh {
-        // A crash before publication can leave only an unused, empty seat.
-        publish(dir, seat.journal().ok_or_else(|| unavailable(()))?).map_err(unavailable)?;
-    }
-    Ok(Arc::new(seat.with_kind_policy(
-        move |engine, owner, kind| {
-            let _running = &lease;
+    Ok((
+        Arc::new(seat.with_kind_policy(move |engine, owner, kind| {
+            let _running = (&lease, &sessions);
             allows(engine, owner, kind)
-        },
-    )))
+        })),
+        policy,
+    ))
 }
 
 #[cfg(test)]

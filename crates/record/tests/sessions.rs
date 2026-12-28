@@ -1311,3 +1311,81 @@ async fn a_memory_is_private_until_this_conversation_shows_the_same_text() {
     s.record(Entry::Withdrawn { source }).await.unwrap();
     assert!(copies(&s, "The boat sails on Friday."));
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn snapshot_excludes_writers_and_erases_forks_before_restoring() {
+    let source = Folder::new("snapshot");
+    let db = Sessions::at(&source.0);
+    let writer = start(&db).await;
+    let lost = writer.line_source(&writer.items().unwrap()[1], 0);
+    let copy = db.fork(&key(), 11, "copy").await.unwrap();
+    db.set_title(&key(), "original").unwrap();
+    let guard = fs::File::open(&source.0).unwrap();
+    assert!(guard.try_lock().is_err());
+    drop(writer);
+    guard.try_lock().unwrap();
+    let backup = db.backup_journals().unwrap();
+    assert!(db.resume(&key()).is_err());
+    assert!(
+        db.create(&SessionKey {
+            name: "other".into(),
+            ..key()
+        })
+        .is_err()
+    );
+    assert!(db.fork(&key(), 11, "other").await.is_err());
+    assert!(db.set_title(&copy, "other").is_err());
+    drop(guard);
+    db.resume(&key()).unwrap();
+
+    let dest = Folder::new("restored");
+    let restored = Sessions::at(&dest.0);
+    restored
+        .restore_journals(backup, &[lost.id].into())
+        .unwrap();
+    for session in [key(), copy] {
+        let entries = restored.entries(&session).unwrap();
+        assert!(entries.withdrawn.contains(&2));
+        assert!(
+            entries
+                .items
+                .iter()
+                .all(|i| !matches!(&i.event, Entry::Shortened(s) if !s.summary.is_empty()))
+        );
+        assert_eq!(restored.receipts(&session).unwrap(), [receipt()]);
+    }
+    for entry in fs::read_dir(dest.journal().parent().unwrap()).unwrap() {
+        assert!(
+            !fs::read_to_string(entry.unwrap().path())
+                .unwrap()
+                .contains("original")
+        );
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn snapshot_fails_closed_on_rotated_credentials_damage_and_links() {
+    let folder = Folder::new("unsafe-archive");
+    let db = Sessions::at(&folder.0);
+    drop(start(&db).await);
+    let path = folder.journal();
+    let before = fs::read(&path).unwrap();
+    assert!(
+        db.clone()
+            .with_hidden(vec!["original".into()])
+            .backup_journals()
+            .is_err()
+    );
+    assert_eq!(fs::read(&path).unwrap(), before);
+    let copy = folder.0.join("copy");
+    fs::hard_link(&path, &copy).unwrap();
+    assert!(db.backup_journals().is_err());
+    fs::remove_file(&path).unwrap();
+    std::os::unix::fs::symlink(&copy, &path).unwrap();
+    assert!(db.backup_journals().is_err());
+    fs::remove_file(&path).unwrap();
+    fs::write(&path, &before[..before.len() - 1]).unwrap();
+    assert!(db.backup_journals().is_err());
+}

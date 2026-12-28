@@ -45,6 +45,7 @@ fn failure(error: StoreError) -> Failure {
 /// # Errors
 /// Returns a failure if the directory cannot be read.
 pub fn list(owner: &Owner, dir: &Path) -> Result<Vec<Row>, Failure> {
+    crate::recovery_sessions::ready(dir)?;
     let db = Sessions::at(dir);
     let rows = db.list(owner).map_err(failure)?;
     let mut hidden = std::collections::HashSet::new();
@@ -89,6 +90,7 @@ pub(crate) fn children(
     dir: &Path,
     selected: Option<&str>,
 ) -> Result<Vec<crate::listing::ChildUsage>, Failure> {
+    crate::recovery_sessions::ready(dir)?;
     let db = Sessions::at(dir);
     let mut children = Vec::new();
     let selected_keys = if let Some(name) = selected {
@@ -133,6 +135,7 @@ pub(crate) fn children(
 /// # Errors
 /// Fails on an unavailable or unsettled source or an occupied destination.
 pub fn fork(owner: &Owner, dir: &Path, from: &str, to: &str) -> Result<(), Failure> {
+    crate::recovery_sessions::ready(dir)?;
     let sessions = Sessions::at(dir);
     let source = session(owner, from);
     let store = sessions
@@ -166,6 +169,7 @@ pub fn fork(owner: &Owner, dir: &Path, from: &str, to: &str) -> Result<(), Failu
 /// # Errors
 /// Returns a failure if the journal cannot be read or validated.
 pub fn receipts(owner: &Owner, dir: &Path, name: &str) -> Result<Vec<CacheReceipt>, Failure> {
+    crate::recovery_sessions::ready(dir)?;
     let items = Sessions::at(dir)
         .entries(&session(owner, name))
         .map_err(failure)?

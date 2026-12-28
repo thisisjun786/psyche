@@ -625,15 +625,20 @@ wording can escape this check. Only a `forgotten` receipt confirms a removal.
 Core records the message numbers of unfinished removals in
 `withdrawals-*.json` beside the sessions. Keep that file with the folder.
 
-## Recovery for a registered PostgreSQL product
+## Recover a PostgreSQL installation
 
-Use a dedicated local database with named seats, registered product tables,
-published local Git repositories and the built-in file store. This path
-refuses unregistered tables and seats bound to file-backed conversations.
-Keep disposable recall projections in another database. Use ordinary local
-tables without inheritance or partitioning and column-owned sequences. This workflow
-cannot back up the default chat sessions folder or private Git drafts.
-A repair shop and a lab can register different tables with the same roles.
+Core captures the default `PSYCHE_HOME/sessions` directory together with
+the PostgreSQL seat, registered tables, published Git repositories and large
+files. It includes journals, titles, the seat binding, do-not-keep rules
+and each session's model usage ledger. The restored budget retains spending
+at the snapshot and blocks background calls with an unresolved admission.
+It skips private Git drafts, gateway settings and unrelated files. A busy
+journal, an unregistered table or a second journal binding stops capture.
+Use an absolute `sessions` setting if you run with `--sessions DIR`.
+Update and rollback require the session folder at `data/sessions` so the
+database and conversations switch together. Keep managed database files
+outside the data folder and use `--sessions` for this layout.
+An existing file seat needs a separate migration to PostgreSQL.
 
 Use a private installation folder and separate, private absolute directories
 for the backup sets, live data, withdrawal ledger and host state. Create the
@@ -664,14 +669,16 @@ and Git. The commands never copy the environment or the settings file.
 }
 ```
 
-1. Apply the seat and product migrations. Register tables in foreign key
+1. Run `psyche migrate`. For Core alone omit `tables`. For a product, apply
+   its migrations and register ordinary tables in foreign key
    order using the [storage roles](../../crates/storage/README.md).
    Product schemas created by `products::migrate` are discovered automatically.
    Rerun their matching declarations on the target and bind local logins there.
    Include canonical engine settings as product rows. Use `data/git` for
    the Forge and `data` for large files. Stop writers and run
-   `psyche backup init` once. Before resuming, attach the tracked ledger
-   to **every** withdrawal writer and install the product copy protections
+   `psyche backup init` once. Keep `PSYCHE_RECOVERY` set for every session.
+   Core logs withdrawals and category changes outside the sets. Other
+   writers must attach the same ledger and install product copy protections
    as described in the storage guide.
 2. Run `psyche backup watch` in the foreground, or call `psyche backup due`
    from a timer more often than the configured interval to allow for jitter.
@@ -686,15 +693,27 @@ and Git. The commands never copy the environment or the settings file.
    subsequent withdrawal applied. Verification and retention use each set’s
    sealed inventory. Keep the corresponding product schema and ordered table
    registration for restoring sets captured before a schema change.
-4. Stop other clients. Set `PSYCHE_TARGET_POSTGRES` to a fresh local database
-   with matching empty product tables. Run `psyche restore SET NEW_FOLDER`.
-   Keep the target offline until success. On interruption, keep the old
-   installation untouched and use a fresh database and folder for a retry.
-   Restore reinstalls the registered copy protections before committing.
-   Switch the product to the recovered database and folder together.
-   Rebuild disposable indexes. Even a practice restore pauses delivery for
-   the entire installation. Delivery stays paused until the host shows
-   permissions and schedules to the operator and confirms the pending review.
+4. Stop other clients. Set `PSYCHE_TARGET_POSTGRES` to an empty local
+   database with matching product tables. For Core alone on a replacement
+   machine, choose a fresh `PSYCHE_HOME`, set the target to `managed` and
+   unset `PSYCHE_SEAT_POSTGRES` if the original is gone. The bundled server
+   works offline. Keep the retained state, ledger and backup paths in
+   `PSYCHE_RECOVERY`.
+5. Run `psyche restore SET NEW_FOLDER` with a new private destination.
+   Keep the target offline. If interrupted, repeat the same command with
+   the same database and folder. Core verifies the pending copy, replays
+   withdrawals and rule changes, and rebuilds search indexes before opening
+   the journals. It refuses an unrelated or modified destination.
+6. Run `psyche restore inspect` in a private terminal. A minus marks current
+   permissions and dates that will disappear, a plus marks restored ones.
+   With no original database, inspect every restored row. Run the displayed
+   `psyche restore confirm TOKEN` only after review. Changed rows invalidate
+   the token. Even a rehearsal on a separate machine pauses ledger-backed
+   delivery until confirmed.
+7. Switch `PSYCHE_SEAT_POSTGRES` to the target and `data` to `NEW_FOLDER`.
+   Set `sessions` to the absolute path of `NEW_FOLDER/sessions` and use
+   that same directory with `--sessions`. Keep the original offline. Do
+   not reuse a separate recall database from an earlier installation.
 
 ### Update and go back
 

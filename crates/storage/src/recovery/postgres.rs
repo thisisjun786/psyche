@@ -93,7 +93,7 @@ impl Table {
         Ok((data, rows))
     }
 
-    async fn copy(
+    pub(super) async fn copy(
         &self,
         tx: &Transaction<'_>,
         columns: &str,
@@ -150,8 +150,10 @@ impl Plan {
     /// A managed backup must cover the dedicated product database. A folder
     /// journal cannot be reconstructed from its PostgreSQL binding alone.
     pub async fn check_registration(&self, db: &mut tokio_postgres::Client) -> Result<()> {
+        let capture = self.capture_sessions()?;
         let (tx, plan) = self.snapshot(db, false).await?;
         plan.check_inventory(&tx).await?;
+        plan.check_binding(&tx, capture.bytes()).await?;
         tx.commit().await?;
         Ok(())
     }
@@ -192,17 +194,18 @@ impl Plan {
                     "partitioned, inherited or foreign table or standalone sequence {name}"
                 )));
             }
-            if !expected.remove(name) {
+            if !expected.remove(name) && !super::DISPOSABLE.contains(&name) {
                 return Err(Error::Mismatch(format!("unregistered table {name}")));
             }
         }
         if let Some(name) = expected.first() {
             return Err(Error::Mismatch(format!("missing table {name}")));
         }
-        if db
-            .query_opt("SELECT FROM psyche_seat.journals LIMIT 1", &[])
-            .await?
-            .is_some()
+        if self.sessions.is_none()
+            && db
+                .query_opt("SELECT FROM psyche_seat.journals LIMIT 1", &[])
+                .await?
+                .is_some()
         {
             return Err(Error::Mismatch(
                 "file-backed conversation journals need a separate recovery path".into(),
@@ -364,6 +367,24 @@ impl Plan {
                 return Err(Error::Occupied);
             }
         }
+        if self.set_id.is_some() {
+            // A rehearsal clone or an interrupted import can already have our
+            // copy guards. Replay must verify the archived rows before deletion.
+            // The exclusive locks span removal and reinstallation below.
+            tx.batch_execute("DROP TRIGGER IF EXISTS erase_product_copies ON psyche_seat.sources")
+                .await?;
+            for t in self
+                .tables
+                .iter()
+                .filter(|t| t.follows_source() && !t.registered)
+            {
+                tx.batch_execute(&format!(
+                    "DROP TRIGGER IF EXISTS require_live_source ON {}",
+                    t.name
+                ))
+                .await?;
+            }
+        }
         for t in &self.tables {
             t.import(tx, set).await?;
         }
@@ -431,6 +452,7 @@ impl Plan {
             )
             .await?;
         }
+        self.rebuild_search(tx).await?;
         // Product history triggers may write to a table already visited.
         // No writes between this final pass and selecting the surviving blobs.
         check_records(tx).await?;

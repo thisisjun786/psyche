@@ -478,6 +478,16 @@
       "item_ids": [
         "pillar/failure-mode-policy"
       ]
+    },
+    {
+      "id": "mnemosyne-recovery",
+      "kind": "decided",
+      "date": "2026-12-28",
+      "title": "Restore journals with the seat and replay later withdrawals",
+      "now": "Lock the journal during capture. Rebuild indexes before opening the copy. Bind delivery approval to the permission and schedule comparison.",
+      "item_ids": [
+        "mnemosyne/pg-single-backup"
+      ]
     }
   ]
 }

@@ -26,7 +26,11 @@ pub(crate) async fn announced<T>(work: impl Future<Output = T>) -> T {
 }
 
 mod selection;
-pub(crate) use selection::{connected, select};
+#[cfg(test)]
+pub(crate) use selection::recovery;
+pub(crate) use selection::{
+    MARKER, PolicyLog, binding, connected, publish, select, select_for_chat,
+};
 
 /// A completed key can return Already before claim checks its source revision.
 /// Check and register the line even when replaying a memory action.

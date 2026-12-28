@@ -116,6 +116,37 @@ enum Record {
     },
 }
 
+/// Only typed admissions and receipts can enter a recovery set. Keep their
+/// order, including any last admission that has no settlement after a crash.
+#[derive(Serialize, Deserialize)]
+pub struct Snapshot(Vec<Record>);
+
+impl Snapshot {
+    /// Read a locked ledger without opening a new budget or repairing its tail.
+    pub fn read(mut input: impl BufRead) -> io::Result<Self> {
+        let mut records = Vec::new();
+        let mut line = Vec::new();
+        while input.read_until(b'\n', &mut line)? != 0 {
+            let bytes = line.strip_suffix(b"\n").ok_or(io::ErrorKind::InvalidData)?;
+            let record: Record = serde_json::from_slice(bytes)?;
+            if serde_json::to_vec(&record)? != bytes {
+                return Err(io::ErrorKind::InvalidData.into());
+            }
+            records.push(record);
+            line.clear();
+        }
+        Ok(Self(records))
+    }
+
+    pub fn write_to(&self, mut output: impl Write) -> io::Result<()> {
+        for record in &self.0 {
+            serde_json::to_writer(&mut output, record)?;
+            output.write_all(b"\n")?;
+        }
+        Ok(())
+    }
+}
+
 #[derive(Default)]
 struct Slot {
     /// The task and its admission window survive a rollover until settlement.

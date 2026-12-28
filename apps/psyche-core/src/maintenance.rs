@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
-//! Trusted local operator commands. Do not load model or session settings.
+//! Trusted local operator commands. Never start a model or a conversation.
 use crate::{release::Release, service};
 use psyche_core::{cli::Exit, database::Database, program::Failure};
-use psyche_seat_pg::{PostgresSeat, local_config};
+use psyche_seat_pg::PostgresSeat;
 use psyche_storage::{
     large_files::LargeFiles,
     recovery::{Backups, Error, Ledger, Plan, Role, forge::Forge},
@@ -46,8 +46,10 @@ pub struct Settings {
     pub state: PathBuf,
     ledger: PathBuf,
     pub data: PathBuf,
+    sessions: Option<PathBuf>,
     interval_seconds: NonZeroU64,
     keep: NonZeroUsize,
+    #[serde(default)]
     tables: Vec<(String, Role)>,
 }
 
@@ -84,6 +86,13 @@ impl Settings {
                 return Err("keep live data separate from backups, state and ledger".into());
             }
         }
+        if settings
+            .sessions
+            .as_ref()
+            .is_some_and(|path| !path.is_absolute())
+        {
+            return Err("sessions must be an absolute path".into());
+        }
         Ok(settings)
     }
 
@@ -94,13 +103,36 @@ impl Settings {
         )?)
     }
 
+    fn session_dir(&self) -> Result<PathBuf> {
+        Ok(match &self.sessions {
+            Some(path) => path.clone(),
+            None => psyche_core::config::home()?.join("sessions"),
+        })
+    }
+
+    pub fn check_release_layout(&self) -> Result<()> {
+        // Rollback switches data in a single rename. An external journal
+        // would keep the newer conversations attached to the older database.
+        if self.session_dir()? != self.data.join("sessions") {
+            return Err("update and rollback require the sessions folder at data/sessions".into());
+        }
+        Ok(())
+    }
+
     fn plan(&self) -> Result<Plan> {
         let product: Vec<_> = self
             .tables
             .iter()
             .map(|(name, role)| (name.as_str(), *role))
             .collect();
-        Ok(Plan::new(&product)?)
+        let plan = Plan::new(&product)?;
+        match self.session_dir() {
+            Ok(dir) => Ok(plan.with_sessions(std::sync::Arc::new(
+                psyche_core::recovery_sessions::RecoverySessions::new(dir),
+            ))),
+            Err(_) if !product.is_empty() => Ok(plan),
+            Err(e) => Err(e),
+        }
     }
 
     pub fn backups(&self, log: Ledger) -> Result<Backups> {
@@ -163,15 +195,48 @@ impl Settings {
                 sets.verify(id).await?;
                 Ok(format!("verified {id}"))
             }
+            ["restore", "inspect"] | ["restore", "confirm", _] => {
+                let (_lease, mut target) = target(false).await?;
+                let live = if env::var_os("PSYCHE_SEAT_POSTGRES").is_some() {
+                    Some(source().await?)
+                } else {
+                    None
+                };
+                let mut db = match &live {
+                    Some(live) => Some(client(live).await?),
+                    None => None,
+                };
+                let result = self
+                    .plan()?
+                    .review(
+                        &mut target,
+                        db.as_mut(),
+                        &self.ledger()?,
+                        args.get(2).copied(),
+                    )
+                    .await?;
+                let mut mask = psyche_record::StreamingMasker::new(
+                    ["ICARUS_API_KEY", "PSYCHE_JUDGMENT_API_KEY"]
+                        .into_iter()
+                        .filter_map(|name| env::var(name).ok())
+                        .filter(|v| !v.is_empty())
+                        .collect(),
+                );
+                Ok(mask.push(&result) + &mask.finish())
+            }
             ["restore", id, dest] => {
                 let dest = Path::new(dest);
                 sets.verify(id).await?;
-                if dest.try_exists()? {
+                if dest.try_exists()? && !dest.join(".psyche-restore-pending").try_exists()? {
                     return Err("restore requires a new folder".into());
                 }
-                let mut target = target().await?;
+                if env::var_os("PSYCHE_SEAT_POSTGRES").is_some() {
+                    let live = source().await?;
+                    offline(&client(&live).await?).await?;
+                }
+                let (_lease, mut target) = target(!dest.try_exists()?).await?;
                 sets.restore(&mut target, id, dest).await?;
-                Ok("restored; review permissions and schedules before enabling delivery".into())
+                Ok("restored; delivery paused. Run psyche restore inspect before enabling delivery".into())
             }
             _ => Err("invalid maintenance command; see psyche --help".into()),
         }
@@ -217,19 +282,21 @@ pub async fn offline(db: &Client) -> Result<()> {
     Err("database in use; stop other clients first".into())
 }
 
-async fn target() -> Result<Client> {
-    let (mut config, _) = env::var(TARGET)
-        .ok()
-        .and_then(|s| local_config(&s).ok())
-        .ok_or_else(|| format!("{TARGET} must specify a local PostgreSQL database"))?;
+async fn target(prepare: bool) -> Result<(Database, Client)> {
+    let setting = env::var(TARGET)
+        .map_err(|_| format!("{TARGET} must specify a local PostgreSQL database"))?;
+    let database = Database::open(&setting).await.map_err(|e| e.1)?;
+    let mut config = Database::config(database.address()).map_err(|e| e.1)?;
     config.connect_timeout(Duration::from_secs(8));
     let db = connect(config.clone()).await?;
     offline(&db).await?;
-    PostgresSeat::prepare(config)
-        .await
-        .map_err(|_| "expected an empty target database with matching product tables")?;
-    Forge::prepare(&db).await?;
-    Ok(db)
+    if prepare {
+        PostgresSeat::prepare(config)
+            .await
+            .map_err(|_| "expected an empty target database with matching product tables")?;
+        Forge::prepare(&db).await?;
+    }
+    Ok((database, db))
 }
 
 pub fn execute(args: &[String]) -> std::result::Result<Exit, Failure> {

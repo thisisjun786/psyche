@@ -3,6 +3,7 @@
 pub mod http_client;
 pub mod large_files;
 pub mod links;
+mod memory;
 pub mod products;
 pub mod recovery;
 #[cfg(unix)]

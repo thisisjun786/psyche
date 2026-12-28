@@ -1,0 +1,9 @@
+{
+  "ref": "mnemosyne-recovery",
+  "kind": "Code review",
+  "date": "2026-12-28",
+  "finding": "Core locks journals and budgets across the PostgreSQL snapshot. The ledger retains withdrawals, record reservations and committed exclusions. Interrupted policy writes keep the previous rules unless the ledger confirms replacement. A database receipt identifies an interrupted import. See crates/storage/tests/recovery and apps/psyche-core/src/recovery_sessions/tests.rs.",
+  "takeaway": "Audit each scope against PostgreSQL and rebuild search before opening restored journals.",
+  "avoid": "Keep credentials out of sets and withdrawn evidence out of rebuilt search results.",
+  "limit": "Recovery requires an enrolled PostgreSQL seat, an independent ledger and its checkpoint. A product supplies its schema and any separate recall consumer."
+}

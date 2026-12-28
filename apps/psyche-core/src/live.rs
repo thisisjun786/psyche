@@ -33,6 +33,7 @@ use sha2::{Digest, Sha256};
 use std::path::Path;
 use std::sync::{Arc, OnceLock, mpsc::SyncSender};
 use std::time::{SystemTime, UNIX_EPOCH};
+pub(crate) use tiers::budget_name;
 
 // Policy comes from the trusted launcher, never model output or the work folder.
 // Bind exact, original journal revisions. A missing or retired witness grants nothing.
@@ -537,7 +538,7 @@ fn recorded_addition_bytes(lines: &[Json]) -> Result<Option<usize>, Failure> {
 }
 
 #[cfg(test)]
-mod talks;
+pub(crate) mod talks;
 
 struct JournalTalks {
     db: Sessions,
@@ -878,6 +879,7 @@ impl Backend for App {
         &self,
         dir: &Path,
     ) -> Result<psyche_runtime::drive::receipts::Report, Failure> {
+        crate::recovery_sessions::ready(dir)?;
         let files = psyche_runtime::drive::receipts::FileReceipts::at(dir);
         let owner = &self.product()?.owner;
         let mut report = files.read(owner)?;
@@ -1037,8 +1039,12 @@ impl Backend for App {
             .session
             .as_deref()
             .map(|name| index::session(&product.owner, name));
-        let seat = rt
-            .block_on(crate::seat::select(dir, setting.as_deref(), &mut hidden))
+        let (seat, policy) = rt
+            .block_on(crate::seat::select_for_chat(
+                dir,
+                setting.as_deref(),
+                &mut hidden,
+            ))
             .map_err(|Failure(code, cause)| {
                 Failure(
                     code,
@@ -1166,8 +1172,9 @@ impl Backend for App {
         if index::parent(&items).is_some() {
             return Err(Failure::new(Exit::Session, "resume the parent session"));
         }
-        let exclusions = crate::exclusions::Exclusions::open(dir, &key.owner, &hidden)
-            .map_err(|cause| Failure::new(Exit::Session, cause))?;
+        let exclusions =
+            crate::exclusions::Exclusions::open_with_log(dir, &key.owner, &hidden, policy)
+                .map_err(|cause| Failure::new(Exit::Session, cause))?;
         let mut update = if items.is_empty() {
             None
         } else {

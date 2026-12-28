@@ -233,15 +233,30 @@ impl Plan {
         let tx = db.transaction().await?;
         postgres::configure(&tx).await?;
         let plan = self.registered(&tx, "ACCESS EXCLUSIVE", None).await?;
+        plan.empty(&tx).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    pub(super) async fn empty(&self, tx: &tokio_postgres::Transaction<'_>) -> Result<()> {
         // Tables this plan does not know could keep rows. Refuse them first.
-        plan.check_inventory(&tx).await?;
-        let mut names = plan.names();
-        if !plan.tables.iter().any(|t| t.name == super::MEMORIES) {
+        self.check_inventory(tx).await?;
+        let mut names = self.names();
+        for &table in &super::DISPOSABLE {
+            if tx
+                .query_one("SELECT to_regclass($1) IS NOT NULL", &[&table])
+                .await?
+                .get::<_, bool>(0)
+            {
+                names.push(',');
+                names.push_str(table);
+            }
+        }
+        if !self.tables.iter().any(|t| t.name == super::MEMORIES) {
             names = format!("{names},{}", super::MEMORIES);
         }
         tx.batch_execute(&format!("TRUNCATE {names} RESTART IDENTITY"))
             .await?;
-        tx.commit().await?;
         Ok(())
     }
 }

@@ -99,27 +99,21 @@ impl<'a> MemoryBook<'a> {
         working: bool,
         words: Option<&str>,
     ) -> Result<Vec<(Entry, f64)>> {
-        // The parser takes quadratic time on some long runs of text without
-        // spaces. Blank the punctuation it treats specially and split the rest.
-        let split = |text| {
-            format!(
-                r##"regexp_replace(translate(left({text},65536),
-                $$!"#$%&'()*+,-./:;<=>?@[\]^_`{{|}}~$$,repeat(' ',32)),'(\S{{255}})','\1 ','g')"##
-            )
-        };
-        let (text, query) = (split("m.payload->'memory'->>'text'"), split("$8::text"));
-        // OFFSET 0 parses each text once for both the filter and the rank.
+        // Match the restore-time expression index. Keeping the predicate on
+        // the original table lets PostgreSQL use GIN before ranking candidates.
+        let split = |text: &str| include_str!("memory_terms.sql").replace("@text@", text);
+        let text = split("m.payload->'memory'->>'text'");
+        let query = split("$8::text");
         let sql = format!(
-            "SELECT m.source,m.revision,m.private,m.working,m.payload,ts_rank(w.words,w.query)
+            "SELECT m.source,m.revision,m.private,m.working,m.payload,
+                    CASE WHEN $8::text IS NOT NULL THEN ts_rank(to_tsvector('simple',{text}),q.query) END
              FROM psyche_seat.memories m JOIN psyche_seat.sources s
                ON (s.seat,s.id,s.revision)=(m.seat,m.source,m.revision)
-             CROSS JOIN LATERAL (SELECT
-               CASE WHEN $8::text IS NOT NULL THEN to_tsvector('simple',{text}) END AS words,
-               plainto_tsquery('simple',{query}) AS query OFFSET 0) w
+             CROSS JOIN (SELECT plainto_tsquery('simple',{query}) AS query OFFSET 0) q
              WHERE m.seat=$1 AND m.owner=$2 AND m.project=$3 AND (NOT m.private OR $4)
                AND ($5::text IS NULL OR (m.source,m.revision)=($5,$6))
                AND (NOT $7 OR m.working) AND m.payload IS NOT NULL AND s.fallen IS NULL
-               AND ($8::text IS NULL OR w.words @@ w.query)
+               AND ($8::text IS NULL OR to_tsvector('simple',{text}) @@ q.query)
              ORDER BY m.source,m.revision"
         );
         let rows = tx

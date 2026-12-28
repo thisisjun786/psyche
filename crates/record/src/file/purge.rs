@@ -47,12 +47,13 @@ impl Purge for Eraser {
 }
 
 impl FileStore {
-    pub(crate) fn in_directory(mut self, key: &SessionKey) -> Self {
+    pub(crate) fn in_directory(mut self, key: &SessionKey, guard: Option<DirectoryLock>) -> Self {
         // Bind only Sessions-created handles to their absolute owner root.
         let journal = Arc::get_mut(&mut self.0)
             .expect("unpublished journal")
             .get_mut()
             .expect("new journal");
+        journal.root_guard = guard;
         journal.key = Some(key.clone());
         journal.directory = Some(Sessions::at(
             journal.path.ancestors().nth(2).expect("session root"),
@@ -69,7 +70,7 @@ fn lock(file: &File) -> Result<(), StoreError> {
 }
 
 impl Sessions {
-    pub(crate) fn publication_lock(&self, key: &SessionKey) -> Result<File, StoreError> {
+    pub(crate) fn publication_lock(&self, key: &SessionKey) -> Result<DirectoryLock, StoreError> {
         let path = self.path(key);
         let dir = path.parent().ok_or(StoreError::Taken)?;
         #[cfg(unix)]
@@ -82,7 +83,7 @@ impl Sessions {
             .open(dir.join(".publication"))
             .map_err(unsure)?;
         lock(&file)?;
-        Ok(file)
+        Ok(DirectoryLock(file))
     }
 }
 
@@ -208,19 +209,7 @@ impl Journal {
         let mut file = options.open(&temp).map_err(unsure)?;
         let guard = Temporary(temp);
         lock(&file)?;
-        let mut start = 0;
-        for &len in &snapshot.batches {
-            let bytes = encode_batch(
-                &snapshot.key,
-                start as u64,
-                &snapshot.lines[start..start + len],
-            )?;
-            file.write_all(&bytes).map_err(unsure)?;
-            start += len;
-        }
-        if start != snapshot.lines.len() {
-            return Err(StoreError::Taken);
-        }
+        snapshot.write_batches(&mut file)?;
         file.sync_all().map_err(unsure)?;
         #[cfg(unix)]
         let meta = file.metadata().map_err(unsure)?;
@@ -242,5 +231,20 @@ impl Journal {
         }
         sync_parent(&self.path).map_err(unsure)?;
         self.check_path()
+    }
+}
+
+impl Snapshot {
+    pub(super) fn write_batches(&self, file: &mut File) -> Result<(), StoreError> {
+        let mut start = 0;
+        for &len in &self.batches {
+            let bytes = encode_batch(&self.key, start as u64, &self.lines[start..start + len])?;
+            file.write_all(&bytes).map_err(unsure)?;
+            start += len;
+        }
+        if start != self.lines.len() {
+            return Err(StoreError::Taken);
+        }
+        Ok(())
     }
 }

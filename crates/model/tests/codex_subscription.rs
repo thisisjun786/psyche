@@ -658,6 +658,33 @@ async fn a_call_the_client_would_answer_itself_starts_a_new_one() {
 }
 
 #[tokio::test]
+async fn a_count_the_client_leaves_out_stays_unknown() {
+    let fixture = Fixture::one(json!([
+        {"text": "x", "usage": {"cachedInputTokens": null}},
+        {"text": "x", "usage": {"cacheWriteInputTokens": null, "outputTokens": null}},
+        {"text": "x", "usage": {"cachedInputTokens": 0}},
+    ]));
+    let gateway = fixture.open(&["first"]);
+    for _ in 0..3 {
+        ask(&gateway, &request()).await.unwrap();
+    }
+    let seen = fixture.seen.lock().unwrap();
+    let counts = |i: usize| {
+        let usage = &seen[i].usage;
+        [
+            usage.input,
+            usage.cache_read,
+            usage.cache_write,
+            usage.output,
+        ]
+    };
+    // Plain input cannot be told apart from cached input here.
+    assert_eq!(counts(0), [None, None, Some(5), Some(7)]);
+    assert_eq!(counts(1), [Some(15), Some(3), None, None]);
+    assert_eq!(counts(2), [Some(13), Some(0), Some(5), Some(7)]);
+}
+
+#[tokio::test]
 async fn the_client_may_ask_again_only_before_an_answer_began() {
     let fixture = Fixture::one(json!([{"retries": 2, "text": "x"}]));
     ask(&fixture.open(&["first"]), &request()).await.unwrap();

@@ -326,7 +326,9 @@ struct Session {
     output: Vec<Value>,
     calls: Vec<String>,
     unknown: bool,
-    usage: [u64; 4],
+    /// Input, cached, cache written and output counts. A count that the client
+    /// left out once is unknown for the whole answer, and unknown is not zero.
+    usage: Option<[Option<u64>; 4]>,
     /// Whether any part of the current answer has arrived.
     heard: bool,
     /// Call IDs and the requests that wait for their results.
@@ -461,7 +463,7 @@ impl Session {
             output: Vec::new(),
             calls: Vec::new(),
             unknown: false,
-            usage: [0; 4],
+            usage: None,
             heard: false,
             open: Vec::new(),
             results: HashMap::new(),
@@ -588,14 +590,17 @@ impl Session {
                 Ok(vec![])
             }
             "rawResponse/completed" if current => {
-                for (total, name) in self.usage.iter_mut().zip([
+                let counts = [
                     "inputTokens",
                     "cachedInputTokens",
                     "cacheWriteInputTokens",
                     "outputTokens",
-                ]) {
-                    *total += params.usage[name].as_u64().unwrap_or(0);
-                }
+                ]
+                .map(|name| params.usage[name].as_u64());
+                self.usage = Some(match self.usage {
+                    None => counts,
+                    Some(total) => std::array::from_fn(|i| Some(total[i]? + counts[i]?)),
+                });
                 if self.calls.is_empty() {
                     return Ok(vec![]);
                 }
@@ -663,7 +668,7 @@ impl Session {
     /// Read the whole answer the way the HTTP connection does, so both record
     /// the same blocks and refuse the same mistakes.
     fn finish(&mut self, state: State) -> Result<Vec<Piece>, Halt> {
-        let [input, cached, written, output] = std::mem::take(&mut self.usage);
+        let [input, cached, written, output] = self.usage.take().unwrap_or_default();
         let body = json!({
             "status": "completed",
             "model": self.model,

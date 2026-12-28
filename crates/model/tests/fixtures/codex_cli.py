@@ -169,6 +169,7 @@ class Client:
         for call, tool, arguments in calls:
             self.raw({"type": "function_call", "id": "fc_" + call, "call_id": call, "name": tool, "arguments": arguments})
         usage = {"inputTokens": 18, "cachedInputTokens": 3, "cacheWriteInputTokens": 5, "outputTokens": 7}
+        usage.update(reply.get("usage", {}))
         notify("rawResponse/completed", turnId=self.turn, responseId="r", usage=usage)
         # The client runs parallel calls at once, so requests come in any order.
         for index, (call, tool, arguments) in reversed(list(enumerate(calls))):

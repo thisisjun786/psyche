@@ -5,6 +5,9 @@ use psyche_permission::fingerprint;
 use serde_json::json;
 use std::collections::{BTreeMap, HashSet};
 
+/// The codes that each withdrawn message stated, by its source.
+pub(crate) type Codes = BTreeMap<String, BTreeSet<String>>;
+
 pub(crate) struct Snapshot {
     pub key: SessionKey,
     pub lines: Vec<Json>,
@@ -39,8 +42,9 @@ impl Snapshot {
         &mut self,
         fallen: &HashSet<String>,
         copies: &mut Copies,
+        codes: &mut Codes,
     ) -> Result<(), StoreError> {
-        copies.0.extend(Copies::read(&self.lines)?.0);
+        copies.tokens.extend(Copies::read(&self.lines)?.tokens);
         for item in &self.journal.items {
             let seq = item.seq;
             let mut origin = self.key.clone();
@@ -59,6 +63,8 @@ impl Snapshot {
             let notes = match &item.event {
                 Entry::Words(m) if mark(&line) => {
                     copies.remember_message(&m.text);
+                    let stated = std::mem::take(&mut copies.codes);
+                    codes.entry(line.id).or_default().extend(stated);
                     continue;
                 }
                 Entry::Note(_, n) => {
@@ -119,14 +125,43 @@ impl Snapshot {
         Ok(())
     }
 
+    fn parent(&self) -> Option<&SessionKey> {
+        match self.journal.items.first().map(|item| &item.event) {
+            Some(Entry::Opened(opening)) => opening.parent.as_ref().map(|first| &first.parent),
+            _ => None,
+        }
+    }
+
+    /// Codes of the withdrawn messages that this journal refers to.
+    fn codes(&self, codes: &Codes) -> Copies {
+        let mut own = Copies::default();
+        for source in self.markers.keys() {
+            own.codes
+                .extend(codes.get(&source.id).into_iter().flatten().cloned());
+        }
+        // A parent model writes the words of a delegated task. Only a person
+        // can state a code again and so keep it.
+        if self.parent().is_none() {
+            for item in &self.journal.items {
+                if let Entry::Words(m) = &item.event
+                    && !self.losses.contains_key(&item.seq)
+                {
+                    own.keep_codes_in(&m.text);
+                }
+            }
+        }
+        own
+    }
+
     /// Preserve envelopes, offsets, request boundaries and raw gaps. Only
     /// affected items get a replacement payload. Keep markers even across a
     /// second sweep so the cleaned original cannot revive an old handoff.
     pub fn rewrite(&mut self, copies: &Copies, requesting: bool) -> Result<bool, StoreError> {
         // The requesting session can withdraw a line that only exists in
         // a fork. Its marker alone cannot catch a reply after restart.
-        let mut changed =
-            requesting && !self.markers.is_empty() && Copies::read(&self.lines)? != *copies;
+        let mut changed = requesting
+            && !self.markers.is_empty()
+            && Copies::read(&self.lines)?.tokens != copies.tokens;
         let child = self
             .journal
             .items
@@ -151,12 +186,12 @@ impl Snapshot {
                 if item.event != old
                     && let Entry::ToolResult { text, .. } | Entry::LateTool { text, .. } = &old
                 {
-                    results.insert(seq, copies.spans(text));
+                    results.insert(seq, copies.result_spans(text));
                 }
                 match &mut item.event {
                     Entry::Words(m) if self.losses.contains_key(&seq) => m.text = WITHDRAWN.into(),
                     Entry::Words(m) if child => {
-                        copies.redact(&mut m.text);
+                        copies.redact_reply(&mut m.text);
                     }
                     Entry::Note(_, n) if self.losses.contains_key(&seq) => {
                         n.text.clear();
@@ -249,6 +284,27 @@ impl Snapshot {
         }
         Ok(changed)
     }
+}
+
+/// What to remove from each journal. An unrelated conversation can use the
+/// same number, so a code is removed only from journals that refer to its
+/// message and from the children they started. Collect every journal first.
+pub(crate) fn scope(journals: &[&Snapshot], copies: &Copies, codes: &Codes) -> Vec<Copies> {
+    let own: Vec<Copies> = journals.iter().map(|j| j.codes(codes)).collect();
+    (0..journals.len())
+        .map(|start| {
+            let mut all = copies.clone();
+            let mut next = Some(start);
+            for _ in 0..journals.len() {
+                let Some(at) = next else { break };
+                all.codes.extend(own[at].codes.iter().cloned());
+                next = journals[at]
+                    .parent()
+                    .and_then(|parent| journals.iter().position(|j| j.key == *parent));
+            }
+            all
+        })
+        .collect()
 }
 
 fn invalidate(

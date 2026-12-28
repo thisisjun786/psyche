@@ -124,7 +124,14 @@ rebuild affected summaries. The first receipt for the changed input reports
 `withdrawn`. An unavailable message cannot be selected.
 A `privacy_notice` before `accepted` describes the local scope of an exclusion
 or release. Discard the submitted text instead of echoing its private value.
-A number for one private answer requires an idle session. While that number
+When the notice precedes `forget_question`, read its scope to see whether
+Core set a rule. An earlier message may still hold the value. If Core cannot
+isolate it, Core requests a stop for the active run. Handle `still_running`
+and `stopped` as for a direct stop. Answer the question to withdraw the
+proposed message.
+A notice with `id` 0 after `ready` reports a removal that is unfinished or has
+just been verified.
+A detail for one private answer requires an idle session. While that detail
 awaits its first send, additional words return an error without replacing it.
 Wait for the answer or stop the run before resubmitting those words.
 A direct forget instruction in `prompt` or `words` follows the same path.
@@ -193,7 +200,7 @@ and replay after withdrawal. See [withdrawal scope](README.md#what-withdrawal-co
 {"type":"history","id":8,"messages":[{"seq":2,"role":"user","text":"Read the guide."}]}
 {"type":"forget_question","id":12,"matches":[2,8],"proposed":8}
 {"type":"forget_cancelled","id":13}
-{"type":"forgotten","id":14,"seq":2,"scope":"Withdrawn from this journal and linked memories. Independent records and world events remain. External files, prior deliveries and backup copies are outside this deletion."}
+{"type":"forgotten","id":14,"seq":2,"scope":"Withdrawn from this journal and linked memories. Independent records and world events remain, and a reply can still describe it in other words. External files, prior deliveries and backup copies are outside this deletion."}
 {"type":"shortened","seq":25,"reason":"requested"}
 {"type":"still_running","id":5,"run":"r1","calls":["c3"]}
 {"type":"replayed","id":11}
@@ -304,7 +311,8 @@ releases the session for retry. External MCP server injection is unavailable.
 Launch `psyche t3 mcp`. In the [2025-06-18 protocol](https://modelcontextprotocol.io/specification/2025-06-18),
 advertise elicitation only when a person can answer. To resume, supply
 sessionId in the open arguments. Read the session ID from structuredContent.
-A recovered turn also returns its answer there. The optional progress token
+A recovered turn also returns its answer there, and `notice` lists a message
+removal that is not finished. The optional progress token
 enables masked text notifications. The final tool result contains the answer.
 
 ```jsonl

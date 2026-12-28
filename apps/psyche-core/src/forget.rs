@@ -4,9 +4,38 @@
 use crate::protocol::Event;
 use psyche_record::Entries;
 use psyche_types::{Entry, SessionKey, SourceRef};
+use std::collections::HashSet;
 
 mod files;
+mod requested;
 pub(crate) use files::Files;
+pub(crate) use requested::{Requested, unreachable};
+
+pub(crate) fn confirmed_withdrawals<'a>(
+    key: &'a SessionKey,
+    entries: &'a Entries,
+) -> impl Iterator<Item = u64> + 'a {
+    // Entries also hides unconfirmable copies. Only an explicit withdrawal
+    // of the original user line counts, even after a fork or shortening.
+    let confirmed: HashSet<_> = entries
+        .items
+        .iter()
+        .filter_map(|item| match &item.event {
+            Entry::Withdrawn { source } => Some(source),
+            _ => None,
+        })
+        .collect();
+    entries
+        .items
+        .iter()
+        .filter(|item| {
+            matches!(item.event, Entry::Words(_)) && entries.withdrawn.contains(&item.seq)
+        })
+        .filter(move |item| {
+            confirmed.contains(&crate::evidence::source(key, item, &entries.origins))
+        })
+        .map(|item| item.seq)
+}
 
 pub(crate) enum Target {
     Unclear,
@@ -219,6 +248,16 @@ impl Requests {
     pub fn clear(&mut self) {
         self.proposed = None;
     }
+    /// Ask about a message that an exclusion named after it was stored.
+    pub fn propose(
+        &mut self,
+        key: &SessionKey,
+        entries: &Entries,
+        seq: u64,
+    ) -> Result<(), psyche_runtime::Error> {
+        self.proposed = Some((seq, crate::bridge::user_source(key, entries, seq)?));
+        Ok(())
+    }
     pub fn resolve(
         &mut self,
         text: &str,
@@ -282,17 +321,26 @@ impl Requests {
     }
 }
 
-pub(crate) fn receipt(id: u64, seq: u64, result: Result<(), psyche_runtime::Error>) -> Event {
+/// `connected` is whether this folder keeps engine records in PostgreSQL.
+pub(crate) fn receipt(
+    id: u64,
+    seq: u64,
+    result: Result<(), psyche_runtime::Error>,
+    connected: bool,
+) -> Event {
     match result {
         Ok(()) => Event::Forgotten {
             id,
             seq,
-            scope: concat!(
-                "Withdrawn from this journal and linked memories. ",
-                "Independent records and world events remain. ",
-                "External files, prior deliveries and backup copies are outside this deletion."
-            )
-            .into(),
+            scope: format!(
+                "Withdrawn from this journal and linked memories. {}{}",
+                if connected {
+                    "The connected PostgreSQL store confirmed it. "
+                } else {
+                    ""
+                },
+                "Independent records and world events remain, and a reply can still describe it in other words. External files, prior deliveries and backup copies are outside this deletion."
+            ),
         },
         Err(_) => Event::Error {
             id: Some(id),
@@ -301,7 +349,12 @@ pub(crate) fn receipt(id: u64, seq: u64, result: Result<(), psyche_runtime::Erro
             cause: format!(
                 "Withdrawal of message {seq} was not confirmed. Some work may be pending. \
                  Check /history before retrying. To finish an interrupted deletion offline, \
-                 run 'Forget message {seq}' in this session."
+                 run 'Forget message {seq}' in this session.{}",
+                if connected {
+                    " A copy may remain in the connected PostgreSQL store until it confirms the withdrawal."
+                } else {
+                    ""
+                }
             ),
         },
     }

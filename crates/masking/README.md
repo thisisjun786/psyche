@@ -8,6 +8,15 @@ The crate `psyche-masking` hides passwords, keys, and card, account and national
 
 The core exposes the crate as `permissions::redact`.
 
+## Decimal points and cards
+
+An uninterrupted fraction after an integer can pass the Luhn check by chance.
+The scanner keeps that decimal intact, including in timestamps and scientific notation.
+A bare point, a dotted identifier or a grouped card keeps the usual card check.
+Recognized card and account labels take precedence. Without a label, a list index
+immediately followed by a point and ungrouped card digits looks identical to a
+decimal. A space after the point makes the card a separate number.
+
 ## Test inputs
 
 `inputs.json` holds texts with invented secrets. `tests/inputs.rs` runs them through `captured`.

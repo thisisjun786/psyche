@@ -17,18 +17,26 @@ struct Chat {
     gateway: Gateway,
 }
 
+fn reply(text: &str) -> String {
+    let event = json!({"type":"response.completed","response":{"output":[
+        {"type":"message","role":"assistant","content":[{"type":"output_text","text":text}]}
+    ]}});
+    format!("data: {event}\n\n")
+}
+
 impl Chat {
     fn new() -> Self {
-        let event = json!({"type":"response.completed","response":{"output":[
-            {"type":"message","role":"assistant","content":[{"type":"output_text","text":"DONE"}]}
-        ]}});
         Self {
             dir: tempfile::tempdir().unwrap(),
-            gateway: Gateway::new(vec![format!("data: {event}\n\n"); 10]),
+            gateway: Gateway::new(vec![reply("DONE"); 10]),
         }
     }
 
     fn command(&self, mode: &str) -> Command {
+        self.command_in("case", mode)
+    }
+
+    fn command_in(&self, session: &str, mode: &str) -> Command {
         let mut cmd = support::binary();
         let work = self.dir.path().join("work");
         std::fs::create_dir_all(&work).unwrap();
@@ -38,7 +46,7 @@ impl Chat {
             .env("ICARUS_BASE_URL", self.gateway.base_url())
             .env("ICARUS_API_KEY", "local")
             .env("PSYCHE_ENGINES", "none")
-            .args([mode, "--model", "fixture", "--session", "case"]);
+            .args([mode, "--model", "fixture", "--session", session]);
         cmd
     }
 
@@ -67,6 +75,28 @@ impl Chat {
             .lines()
             .map(|line| serde_json::from_str(line).unwrap())
             .collect()
+    }
+
+    /// Begin a withdrawal that the engine store then refuses.
+    fn interrupted_forget(&self) {
+        use std::io::{BufRead, BufReader};
+        let mut child = self
+            .command("rpc")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut input = child.stdin.take().unwrap();
+        let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+        assert!(lines.next().unwrap().unwrap().contains("ready"));
+        let stage = self.dir.path().join("sessions/engines.json.pending");
+        std::fs::create_dir(&stage).unwrap();
+        writeln!(input, "{}", json!({"type":"prompt","id":1,"text":FORGET})).unwrap();
+        let reply = lines.next().unwrap().unwrap();
+        assert!(reply.contains("withdrawal_unconfirmed"), "{reply}");
+        std::fs::remove_dir(&stage).unwrap();
+        drop(input);
+        child.wait().unwrap();
     }
 
     fn arrivals(&self) -> Vec<(u64, String)> {
@@ -108,6 +138,59 @@ fn a_plain_request_uses_the_original_line_without_calling_a_model() {
     let request = chat.gateway.requests().pop().unwrap().to_string();
     assert!(!request.contains("4829"));
     assert!(request.contains(LATER));
+}
+
+#[test]
+fn a_core_check_counts_a_withdrawal_once_despite_an_echo_and_a_literal_marker() {
+    let mut chat = Chat::new();
+    chat.gateway = Gateway::new(vec![
+        reply(SECRET),
+        reply("OK"),
+        reply("Done, I've deleted that."),
+    ]);
+    chat.run(SECRET);
+    assert!(chat.run(FORGET).contains("Forgot message"));
+    chat.run(psyche_record::WITHDRAWN);
+    let answer = chat.run("I would like you to forget the trip message I sent.");
+    assert!(
+        answer.contains("One earlier message in this conversation is withdrawn."),
+        "{answer}"
+    );
+}
+
+#[test]
+fn a_core_check_counts_withdrawals_in_the_shortened_fork() {
+    let chat = Chat::new();
+    chat.run(LATER);
+    let out = support::binary()
+        .env("PSYCHE_HOME", chat.dir.path())
+        .args(["fork", "case", "branch"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let run = |text: &str| {
+        let out = chat.command_in("branch", "run").arg(text).output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    run(SECRET);
+    assert!(run(FORGET).contains("Forgot message"));
+    let mut child = chat
+        .command_in("branch", "chat")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    writeln!(child.stdin.take().unwrap(), "/shorten Keep the schedule.").unwrap();
+    assert!(child.wait().unwrap().success());
+    let answer = run("I would like you to forget the trip message I sent.");
+    let request = chat.gateway.requests().pop().unwrap().to_string();
+    assert!(request.contains("Keep the schedule."), "{request}");
+    assert!(!request.contains(psyche_record::WITHDRAWN), "{request}");
+    assert!(
+        answer.contains("One earlier message in this conversation is withdrawn."),
+        "{answer}"
+    );
 }
 
 #[test]
@@ -454,5 +537,391 @@ fn an_offline_retry_finishes_a_sweep_interrupted_by_a_busy_fork() {
     let opened = rt
         .block_on(psyche_record::Store::open(&store, branch))
         .unwrap();
-    assert!(opened.lines.iter().all(|l| !l.0.contains("4829")));
+    // A record's time can end in the same digits by chance.
+    let numbers = |l: &str| l.split(|c: char| !c.is_ascii_digit()).any(|n| n == "4829");
+    assert!(opened.lines.iter().all(|l| !numbers(&l.0)));
+}
+
+#[test]
+fn both_matches_are_named_and_a_question_or_wish_erases_nothing() {
+    let chat = Chat::new();
+    chat.run(SECRET);
+    chat.run("My other locker number is 1582.");
+    let before = chat.arrivals();
+    let events = chat.rpc(&[FORGET]);
+    let question = events
+        .iter()
+        .find(|e| e["type"] == "forget_question")
+        .unwrap();
+    assert_eq!(question["matches"], json!([before[0].0, before[1].0]));
+    assert_eq!(chat.arrivals(), before);
+    // Past events, plans, negations and quotations go to the model as words.
+    for words in [
+        "I forgot my locker number.",
+        "Don't forget my locker number.",
+        "She said, \"Forget my locker number.\"",
+    ] {
+        chat.run(words);
+        assert_eq!(chat.arrivals()[0], before[0], "{words}");
+    }
+}
+
+#[test]
+fn a_withdrawal_that_did_not_finish_stays_visible_until_it_is_verified() {
+    let chat = Chat::new();
+    chat.run(SECRET);
+    let seq = chat.arrivals()[0].0;
+    chat.interrupted_forget();
+    for _ in 0..2 {
+        let events = chat.rpc(&[]);
+        let notice = events[1]["scope"].as_str().unwrap();
+        assert!(
+            notice.contains(&format!("message {seq} was requested but not completed")),
+            "{notice}"
+        );
+        // This folder never used PostgreSQL. A local note proves no copy there.
+        assert!(!notice.contains("PostgreSQL"), "{notice}");
+    }
+    assert!(chat.run(FORGET).contains("Forgot message"));
+    assert_eq!(
+        chat.rpc(&[]).len(),
+        1,
+        "a finished removal is not reported again"
+    );
+}
+
+#[test]
+fn a_missing_origin_cannot_verify_or_clear_a_forks_pending_withdrawal() {
+    let chat = Chat::new();
+    let out = chat
+        .command_in("origin", "run")
+        .arg(SECRET)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let origin = std::fs::read_dir(chat.dir.path().join("sessions"))
+        .unwrap()
+        .filter_map(|entry| std::fs::read_dir(entry.unwrap().path()).ok())
+        .flatten()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| path.extension().is_some_and(|ext| ext == "jsonl"))
+        .unwrap();
+    let out = support::binary()
+        .env("PSYCHE_HOME", chat.dir.path())
+        .args(["fork", "origin", "case"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let seq = chat.arrivals()[0].0;
+    chat.interrupted_forget();
+
+    let saved = chat.dir.path().join("saved-origin");
+    std::fs::rename(&origin, &saved).unwrap();
+    let events = chat.rpc(&[]);
+    assert!(
+        !events
+            .iter()
+            .any(|event| event.to_string().contains("is now verified")),
+        "{events:?}"
+    );
+
+    // Restoring the original makes the still-unfinished request observable again.
+    std::fs::rename(saved, origin).unwrap();
+    let events = chat.rpc(&[]);
+    assert!(
+        events[1]["scope"]
+            .as_str()
+            .unwrap()
+            .contains(&format!("message {seq} was requested but not completed")),
+        "{events:?}"
+    );
+}
+
+#[test]
+fn a_confirmed_but_unfinished_withdrawal_is_reported_as_verified_once() {
+    let chat = Chat::new();
+    chat.run(SECRET);
+    let out = support::binary()
+        .env("PSYCHE_HOME", chat.dir.path())
+        .args(["fork", "case", "branch"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let db = Sessions::at(chat.dir.path().join("sessions"));
+    let branch = SessionKey {
+        owner: Owner::new("psyche", "local", "core").unwrap(),
+        name: "branch".into(),
+    };
+    let store = db.resume(&branch).unwrap();
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let writer = rt
+        .block_on(psyche_record::Store::open(&store, branch.clone()))
+        .unwrap();
+    let out = chat.command("run").arg(FORGET).output().unwrap();
+    assert!(!out.status.success());
+    drop(writer);
+    drop(store);
+    let events = chat.rpc(&[]);
+    assert!(
+        events[1]["scope"]
+            .as_str()
+            .unwrap()
+            .contains("is now verified"),
+        "{events:?}"
+    );
+    assert_eq!(chat.rpc(&[]).len(), 1);
+}
+
+#[test]
+fn an_unreachable_store_is_explained_without_inventing_a_queued_removal() {
+    let chat = Chat::new();
+    chat.run(SECRET);
+    let sessions = chat.dir.path().join("sessions");
+    let before = chat.arrivals();
+    // The folder was bound to PostgreSQL, and that server is not available.
+    std::fs::write(sessions.join("engines.postgres"), r#"["id","token"]"#).unwrap();
+    let forget = || {
+        let out = chat.command("run").arg(FORGET).output().unwrap();
+        assert!(!out.status.success());
+        String::from_utf8(out.stderr).unwrap()
+    };
+    let cause = forget();
+    for part in [
+        "A copy may remain",
+        "cannot be verified",
+        "PSYCHE_SEAT_POSTGRES",
+        "was not queued",
+    ] {
+        assert!(cause.contains(part), "{part}: {cause}");
+    }
+    assert!(!cause.contains("requested earlier"), "{cause}");
+    assert_eq!(chat.arrivals(), before);
+    // Once an attempt has been recorded, the report includes it.
+    std::fs::remove_file(sessions.join("engines.postgres")).unwrap();
+    chat.interrupted_forget();
+    std::fs::write(sessions.join("engines.postgres"), r#"["id","token"]"#).unwrap();
+    assert!(forget().contains("requested earlier and is still unverified"));
+    let out = chat.command("run").arg("Hello").output().unwrap();
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("A copy may remain"));
+}
+
+#[test]
+#[ignore = "requires an isolated local PostgreSQL test database"]
+fn reconnecting_the_store_finishes_and_verifies_a_pending_removal() {
+    use std::io::{BufRead, BufReader};
+    use std::net::{Shutdown, TcpListener, TcpStream};
+    use std::sync::{Arc, Mutex};
+    let var = |name| std::env::var(name).expect(name);
+    let upstream: u16 = var("PGPORT").parse().unwrap();
+    // The route is the only way to the server. Closing it is an outage.
+    let route = TcpListener::bind("127.0.0.1:0").unwrap();
+    let setting = format!(
+        "host=127.0.0.1 port={} user={} dbname={}",
+        route.local_addr().unwrap().port(),
+        var("PGUSER"),
+        var("PGDATABASE"),
+    );
+    let up = Arc::new(Mutex::new((true, Vec::<TcpStream>::new())));
+    let state = up.clone();
+    std::thread::spawn(move || {
+        for client in route.incoming().map_while(Result::ok) {
+            let mut state = state.lock().unwrap();
+            if !state.0 {
+                continue;
+            }
+            let server = TcpStream::connect(("127.0.0.1", upstream)).unwrap();
+            for (from, to) in [(&client, &server), (&server, &client)] {
+                let (mut from, mut to) = (from.try_clone().unwrap(), to.try_clone().unwrap());
+                std::thread::spawn(move || {
+                    let _ = std::io::copy(&mut from, &mut to);
+                    let _ = to.shutdown(Shutdown::Both);
+                });
+            }
+            state.1.push(client);
+        }
+    });
+    let switch = |on: bool| {
+        let mut state = up.lock().unwrap();
+        state.0 = on;
+        for stream in state.1.drain(..).filter(|_| !on) {
+            let _ = stream.shutdown(Shutdown::Both);
+        }
+    };
+    let chat = Chat::new();
+    let command = |mode: &str| {
+        let mut cmd = chat.command(mode);
+        cmd.env("PSYCHE_SEAT_POSTGRES", &setting);
+        cmd
+    };
+    let out = command("run").arg(SECRET).output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let seq = chat.arrivals()[0].0;
+    let mut child = command("rpc")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = child.stdin.take().unwrap();
+    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    assert!(lines.next().unwrap().unwrap().contains("ready"));
+    switch(false);
+    writeln!(input, "{}", json!({"type":"prompt","id":1,"text":FORGET})).unwrap();
+    let reply = lines.next().unwrap().unwrap();
+    assert!(
+        reply.contains("withdrawal_unconfirmed") && reply.contains("A copy may remain"),
+        "{reply}"
+    );
+    drop(input);
+    child.wait().unwrap();
+
+    let out = command("run").arg(FORGET).output().unwrap();
+    assert!(!out.status.success());
+    let cause = String::from_utf8(out.stderr).unwrap();
+    assert!(
+        cause.contains(&format!("message {seq} was requested earlier"))
+            && cause.contains("cannot be verified"),
+        "{cause}"
+    );
+    switch(true);
+    let ready = || {
+        let out = command("rpc").stdin(Stdio::null()).output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    assert!(ready().contains("requested but not completed"));
+    let out = command("run").arg(FORGET).output().unwrap();
+    let receipt = String::from_utf8(out.stdout).unwrap();
+    assert!(
+        out.status.success() && receipt.contains("PostgreSQL store confirmed it"),
+        "{receipt}"
+    );
+    assert!(!ready().contains("privacy_notice"));
+    assert!(chat.arrivals().is_empty());
+}
+
+#[test]
+fn a_reply_that_repeated_only_the_code_loses_it_with_the_message() {
+    let mut chat = Chat::new();
+    let echo = |text: &str| {
+        let event = json!({"type":"response.completed","response":{"output":[
+            {"type":"reasoning","summary":[{"type":"summary_text","text":text}]},
+            {"type":"message","role":"assistant","content":[{"type":"output_text","text":text}]}
+        ]}});
+        format!("data: {event}\n\n")
+    };
+    // The model can also put the code in a tool call that is refused.
+    let call = json!({"type":"response.completed","response":{"output":[
+        {"type":"function_call","call_id":"c1","name":"shell",
+            "arguments":json!({"command":"grep 48290173 ."}).to_string()}
+    ]}});
+    let replies = vec![
+        format!("data: {call}\n\n"),
+        echo("Noted, 48290173 it is."),
+        echo("Order 77120945 is on its way."),
+        echo("OK"),
+    ];
+    chat.gateway = Gateway::new(replies);
+    chat.command("run")
+        .arg("My locker number is 48290173.")
+        .output()
+        .unwrap();
+    chat.run("My order is 77120945.");
+    chat.run(FORGET);
+    chat.run("What do you know?");
+    let request = chat.gateway.requests().pop().unwrap().to_string();
+    assert!(!request.contains("48290173"), "{request}");
+    assert!(
+        request.contains("Order 77120945 is on its way."),
+        "{request}"
+    );
+    let sessions = std::fs::read_dir(chat.dir.path().join("sessions")).unwrap();
+    for folder in sessions.filter_map(|e| std::fs::read_dir(e.unwrap().path()).ok()) {
+        for file in folder {
+            let text = std::fs::read_to_string(file.unwrap().path()).unwrap();
+            assert!(!text.contains("48290173"));
+        }
+    }
+}
+
+#[test]
+fn a_short_code_leaves_tool_calls_but_not_an_unrelated_conversation() {
+    let mut chat = Chat::new();
+    let item = |item: Value| {
+        let event = json!({"type":"response.completed","response":{"output":[item]}});
+        format!("data: {event}\n\n")
+    };
+    let say = |text: &str| {
+        item(json!({"type":"message","role":"assistant",
+            "content":[{"type":"output_text","text":text}]}))
+    };
+    chat.gateway = Gateway::new(vec![
+        say("Use port 4829 for the server."),
+        item(json!({"type":"function_call","call_id":"c1","name":"shell",
+            "arguments":json!({"command":"grep 4829 ."}).to_string()})),
+        say("Noted."),
+        say("OK"),
+    ]);
+    let other = chat
+        .command_in("unrelated", "run")
+        .arg("Which port?")
+        .output()
+        .unwrap();
+    assert!(other.status.success(), "{other:?}");
+    chat.command("run").arg(SECRET).output().unwrap();
+    assert!(chat.run(FORGET).contains("Forgot message"));
+    let db = Sessions::at(chat.dir.path().join("sessions"));
+    let entries = |name: &str| {
+        let key = SessionKey {
+            owner: Owner::new("psyche", "local", "core").unwrap(),
+            name: name.into(),
+        };
+        format!("{:?}", db.entries(&key).unwrap().items)
+    };
+    assert!(!entries("case").contains("4829"), "{}", entries("case"));
+    assert!(entries("unrelated").contains("Use port 4829 for the server."));
+}
+
+#[test]
+fn a_code_passed_to_a_helper_leaves_its_task_with_the_message() {
+    let mut chat = Chat::new();
+    let event = |item: Value| {
+        let event = json!({"type":"response.completed","response":{"output":[item]}});
+        format!("data: {event}\n\n")
+    };
+    let done = || {
+        event(json!({"type":"message","role":"assistant",
+            "content":[{"type":"output_text","text":"DONE"}]}))
+    };
+    let task = json!({"name":"runner","folder":".","tools":["read"],
+        "task":"Look up code 48290173 in the list."});
+    chat.gateway = Gateway::new(vec![
+        event(
+            json!({"type":"function_call","call_id":"c1","name":"delegate",
+            "arguments":task.to_string()}),
+        ),
+        done(),
+        done(),
+    ]);
+    let out = chat
+        .command("run")
+        .args(["--allow", "delegate,read"])
+        .arg("My locker number is 48290173.")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let holding = || {
+        let sessions = std::fs::read_dir(chat.dir.path().join("sessions")).unwrap();
+        sessions
+            .filter_map(|e| std::fs::read_dir(e.unwrap().path()).ok())
+            .flatten()
+            .filter(|file| {
+                let text = std::fs::read(file.as_ref().unwrap().path()).unwrap();
+                String::from_utf8_lossy(&text).contains("48290173")
+            })
+            .count()
+    };
+    assert!(holding() >= 2, "the helper has its own journal");
+    assert!(chat.run(FORGET).contains("Forgot message"));
+    assert_eq!(holding(), 0);
 }

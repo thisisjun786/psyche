@@ -113,9 +113,29 @@ shorter gateway keys as ordinary text, and always masks explicitly hidden values
 
 ### Engine storage
 
-The file seat is the default. To use a running local PostgreSQL server,
-set `PSYCHE_SEAT_POSTGRES` in the process environment and choose a fresh
-sessions folder. If `engines.json` already contains engine state, use a new
+The file seat is the default. To use PostgreSQL, set `PSYCHE_SEAT_POSTGRES`
+in the process environment and choose a fresh sessions folder. The value is
+one of two things, and neither replaces the other when it fails:
+
+- `managed` selects a server that Psyche creates and runs itself, with its
+  data in `PSYCHE_HOME/postgres`. Unpack the
+  [server archive](../../crates/storage/postgres/server/README.md) as a folder
+  named `postgres` next to the `psyche` program, or set
+  `PSYCHE_POSTGRES_PROGRAMS` to the unpacked folder.
+- The address of a local PostgreSQL server that a person runs. Psyche never
+  starts or stops it.
+
+A conversation starts the managed database if needed, and the last one to
+close stops it. To keep it running, use these commands:
+
+| Command | Result |
+| --- | --- |
+| `psyche start` | Prints `database ready`, applies this version's migrations and prints `core ready` |
+| `psyche status` | Prints whether the database is ready. Exits 1 if it is stopped |
+| `psyche stop` | Writes everything to disk and stops. Refuses while a conversation is open |
+| `psyche migrate` | Applies this version's migrations in one transaction |
+
+If `engines.json` already contains engine state, use a new
 folder. If the setting is present and the server is unreachable, Psyche
 refuses to start the conversation before creating a session. It never
 switches to the file seat on a connection error.
@@ -566,8 +586,8 @@ Retain the latest ledger and host state independently of each other and of the
 sets. Losing either blocks recovery. Never roll both back with an old set.
 
 Set `PSYCHE_RECOVERY` to a trusted JSON file like this one. Set
-`PSYCHE_SEAT_POSTGRES` to the local owner connection in the process environment.
-No gateway connection is required. Keep credentials out of product rows, files
+`PSYCHE_SEAT_POSTGRES` to `managed` or to the local owner connection in the
+process environment. No gateway connection is required. Keep credentials out of product rows, files
 and Git. The commands never copy the environment or the settings file.
 
 ```json
@@ -620,18 +640,47 @@ and Git. The commands never copy the environment or the settings file.
    the entire installation. Delivery stays paused until the host shows
    permissions and schedules to the operator and confirms the pending review.
 
-### Update the installed executable
+### Update and go back
 
-Stop other clients and configure the source and a separate empty target as
-above. Get the candidate and its SHA-256 from a trusted publisher.
-Run `psyche update CANDIDATE SHA256` from the installation to replace.
-It creates, verifies and rehearses a fresh set on the empty target before
-switching executables. The next backup tick rotates these sets too.
-The private candidate and installed program must both answer `--version`
-within ten seconds. A failed installed check restores the previous executable.
-After an interruption, rerun the update to resolve its on-disk record.
-This operation leaves the source schema and data in place. It does not run
-product migrations or install a database server.
+Stop other clients. Get the candidate and its SHA-256 from a trusted publisher.
+Run `psyche update CANDIDATE SHA256` from the installation to replace. It works
+with the managed database and with an external one. An external role must own
+the live database, be allowed to create databases and be able to connect to the
+database named `postgres`, or to `template1` if `postgres` is the live one.
+
+1. It creates and verifies a fresh backup set and rehearses the restore in a
+   separate database. If any of this fails, nothing is updated. The next backup
+   tick rotates these sets too.
+2. It replaces the executable. The private candidate and the installed program
+   must both answer `--version` within ten seconds.
+3. The new executable runs `migrate`, which is one transaction. If it fails,
+   the earlier executable returns. If it fails after the database has changed,
+   the earlier data returns as well.
+
+Run `psyche rollback` to go back to the version and data from before the last
+update. The earlier executable restores that backup set into a separate
+database and folder and applies every withdrawal made since. The live database
+then refuses all connections until the data folder, the executable and the
+database are switched. Its grants, connection limit and settings stay. A setting
+that the role may not make, or that means something only inside the replaced
+database, is named in the reply for you to set again. The command refuses a
+database that does not belong to this withdrawal ledger. If the new version does
+not start, run `rollback` from another copy of the program, such as `psyche` in
+the `previous` folder inside the `state` folder. It replaces the installed one.
+If you moved the installation after the update, run `rollback` from the
+installed program instead.
+What was forgotten after the update stays forgotten. Other changes made after
+the update are not carried over. The command names the database and folder that
+still hold them. **Later withdrawals do not reach these copies.** Remove them
+when you no longer need them. As after every restore, delivery stays paused
+until the permissions and schedules are confirmed.
+
+After an interruption at any step, run the same command again. It finishes the
+change or takes it back.
+
+One step back is possible, for as long as its backup set is kept. The data
+folder must not be a mount point. The update replaces one executable. It does
+not run a product's own migrations or replace the PostgreSQL programs.
 
 ## Confirm a file or delivery
 

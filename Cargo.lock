@@ -2258,6 +2258,7 @@ dependencies = [
  "serde",
  "sha2 0.11.3",
  "subtle",
+ "tempfile",
  "thiserror",
  "tokio",
  "tokio-postgres",

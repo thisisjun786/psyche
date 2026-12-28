@@ -462,7 +462,7 @@ impl App {
         sessions: &Path,
     ) -> Result<crate::completion::Records, Failure> {
         let owner = self.product()?.owner.clone();
-        let setting = std::env::var_os("PSYCHE_SEAT_POSTGRES");
+        let setting = std::env::var_os(crate::database::SETTING);
         let seat = crate::seat::select(sessions, setting.as_deref(), &mut Vec::new()).await?;
         Ok(crate::completion::Records::new(seat, owner))
     }
@@ -902,7 +902,7 @@ impl Backend for App {
         let mut hidden = config::gateway()
             .map(|c| c.into_hidden())
             .unwrap_or_default();
-        let setting = std::env::var_os("PSYCHE_SEAT_POSTGRES");
+        let setting = std::env::var_os(crate::database::SETTING);
         let seat = rt.block_on(crate::seat::select(dir, setting.as_deref(), &mut hidden))?;
         let db = Sessions::at(dir).with_hidden(hidden.clone());
         let store = match db.resume(&key) {
@@ -1009,7 +1009,7 @@ impl Backend for App {
         {
             hidden.push(key);
         }
-        let setting = std::env::var_os("PSYCHE_SEAT_POSTGRES");
+        let setting = std::env::var_os(crate::database::SETTING);
         let seat = rt.block_on(crate::seat::select(dir, setting.as_deref(), &mut hidden))?;
         let db = Sessions::at(dir).with_hidden(hidden.clone());
         let name = options

@@ -203,6 +203,15 @@ enum WriteLock {
 }
 
 impl PostgresSeat {
+    /// Bring an installation's schema up to this version in one transaction.
+    /// A failure leaves the earlier schema. A newer schema is refused.
+    pub async fn migrate(config: Config) -> Result<()> {
+        let mut session = connect(&config).await?;
+        let tx = begin(&mut session.client).await?;
+        migrate(&tx).await?;
+        tx.commit().await.map_err(db)
+    }
+
     /// Run the seat migrations on a fresh recovery target without creating a seat.
     pub async fn prepare(config: Config) -> Result<()> {
         let mut session = connect(&config).await?;

@@ -49,7 +49,9 @@ The callback runs on a blocking thread while the transaction holds its
 locks. It must tolerate retries, since a logged request can outlive a
 failed or interrupted database commit.
 
-Use `PostgresSeat::prepare` to install the schema on a fresh recovery
+Use `PostgresSeat::migrate` to bring an existing database up to this version
+in one transaction, for example right after an update. Opening a seat does the
+same. Use `PostgresSeat::prepare` to install the schema on a fresh recovery
 target. It leaves the schema empty and refuses a target that already
 has a seat or a ledger binding.
 

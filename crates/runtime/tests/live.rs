@@ -1392,15 +1392,26 @@ async fn forget_original_past_line_changes_the_stretch_and_fences_learning() {
     assert!(reopened.stretch(&owner, &before).await.unwrap().is_none());
     let (after, _) = reopened.ended(&owner).await.unwrap().remove(0);
     assert_eq!(after.id, before.id);
-    assert_eq!(after.revision, before.revision + 1);
+    // The line and the reply that answered it.
+    assert_eq!(after.revision, before.revision + 2);
     let surviving = reopened.stretch(&owner, &after).await.unwrap().unwrap();
-    assert_eq!(surviving.lines.len() + 1, old.lines.len());
-    assert!(surviving.lines.iter().all(|l| l.source != line));
+    assert_eq!(surviving.lines.len() + 2, old.lines.len());
+    let kept = |l: &psyche_outlets::past::Line| {
+        l.source != line
+            && !matches!(
+                &l.what,
+                psyche_outlets::past::What::Said {
+                    by: psyche_outlets::past::By::Agent,
+                    ..
+                }
+            )
+    };
+    assert!(surviving.lines.iter().all(kept));
     assert!(
         surviving
             .lines
             .iter()
-            .eq(old.lines.iter().filter(|l| l.source != line))
+            .eq(old.lines.iter().filter(|l| kept(l)))
     );
     for revision in [line.revision, line.revision + 1] {
         let step = Step {

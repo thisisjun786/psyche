@@ -468,6 +468,10 @@ confirmation. A one-shot `run` withdrawal works offline without resuming pending
 code 5. Resume in chat to select the message. File and pipe contents cannot
 authorize a withdrawal.
 
+Memory also gives up the replies written after the withdrawn message, since
+they may repeat it. They stay in the session itself. What you said yourself
+in the meantime is kept.
+
 Only a `forgotten` receipt confirms completion. If the outcome is uncertain,
 reopen and check `/history` before retrying. Already sent requests, files
 outside the journal, old backup media and database storage remnants can

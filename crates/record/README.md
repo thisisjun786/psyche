@@ -97,7 +97,9 @@ text, and affected summaries must be rebuilt from surviving messages.
 `Past` reads ended runs in end-time order, even if no engine was attached.
 This trusted view includes the original notes given to the model. It pairs
 actual results with recorded calls. A withdrawal changes the stretch revision
-without changing the source of surviving words. Ask again for `ended` when
+without changing the source of surviving words. Replies the agent wrote
+after seeing the withdrawn text are left out too, in any session its notes
+reached, until a later handoff clears it. Ask again for `ended` when
 `stretch` returns `None`.
 An ended run is offered even while a tool result is pending. Later evidence
 raises the same stretch's revision. Its end time and earlier line IDs stay

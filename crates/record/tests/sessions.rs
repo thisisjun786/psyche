@@ -675,9 +675,11 @@ async fn past_tracks_original_results_and_invalidates_only_matching_revisions() 
     let new = db.ended(owner).await.unwrap()[0].0.clone();
     assert!(new.revision > old.revision);
     let lines = db.stretch(owner, &new).await.unwrap().unwrap().lines;
-    assert_eq!(lines.len(), 4);
+    // The agent spoke after reading the private note.
+    assert_eq!(lines.len(), 3);
     assert_eq!(lines[0].source, original);
     assert!(matches!(&lines[1].what,What::Noted{text,..} if text=="visible"));
+    assert!(matches!(&lines[2].what, What::Did { .. }));
     s.record(Entry::Withdrawn { source: source(2) })
         .await
         .unwrap();
@@ -1001,10 +1003,10 @@ async fn unreadable_root_cannot_restore_withdrawn_words_through_nested_forks() {
     root.record(Entry::Withdrawn { source }).await.unwrap();
     drop(root);
     let before = past_lines(&db, "leaf").await;
-    assert_eq!(said(&before), ["checking", "branch words", "leaf words"]);
+    assert_eq!(said(&before), ["branch words", "leaf words"]);
     fs::write(&path, b"damaged\n").unwrap();
-    assert_eq!(past_lines(&db, "branch").await, before[4..5]);
-    assert_eq!(past_lines(&db, "leaf").await, before[4..]);
+    assert_eq!(past_lines(&db, "branch").await, before[3..4]);
+    assert_eq!(past_lines(&db, "leaf").await, before[3..]);
 }
 
 #[tokio::test]
@@ -1123,4 +1125,100 @@ async fn a_saved_answer_needs_release_before_history_recall_or_fork() {
     let copy = db.fork(&key(), end.seq, "stopped").await.unwrap();
     assert!(!visible(&copy));
     assert!(!format!("{:?}", db.entries(&copy).unwrap().items).contains("held text"));
+}
+
+async fn reply(s: &mut Session<FileStore>, text: &str) {
+    s.record(Entry::Answer {
+        request: 9,
+        attempt: 1,
+        answer: Answer {
+            blocks: vec![Block::Text(text.into())],
+            end: Some(Stop::Done),
+            native_stop: None,
+        },
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn a_forgotten_message_takes_the_replies_that_saw_it() {
+    let folder = Folder::new("echo");
+    let db = Sessions::at(&folder.0);
+    let name = |name: &str| SessionKey {
+        owner: key().owner,
+        name: name.into(),
+    };
+    let open = async |name: &SessionKey| {
+        let gate = Gate::new(Box::new(Deny));
+        let mut s = Session::open(name.clone(), RunId(1), &gate, db.create(name).unwrap())
+            .await
+            .unwrap();
+        s.record(Entry::Opened(Box::new(settings(Format::Messages))))
+            .await
+            .unwrap();
+        s
+    };
+    let mut first = open(&name("first")).await;
+    say(&mut first, 1, "Hello.").await;
+    reply(&mut first, "Hi.").await;
+    say(&mut first, 2, "The cabin is Pavo.").await;
+    reply(&mut first, "Pavo sounds cosy.").await;
+    say(&mut first, 3, "I like ginger.").await;
+    reply(&mut first, "Ginger at Pavo, then.").await;
+    finish(&mut first).await;
+    let lines = past_lines(&db, "first").await;
+    let echo = lines[3].source.clone();
+
+    // Another conversation recalled only the reply.
+    let mut second = open(&name("second")).await;
+    say(&mut second, 1, "Where was I?").await;
+    second
+        .record(Entry::Note(
+            "memory".into(),
+            Note {
+                text: "Pavo sounds cosy.".into(),
+                from: vec![echo],
+                seen: Seen::ModelOnly,
+            },
+        ))
+        .await
+        .unwrap();
+    reply(&mut second, "At Pavo.").await;
+    finish(&mut second).await;
+    assert_eq!(said(&past_lines(&db, "second").await).len(), 2);
+
+    let forgotten = lines[2].source.clone();
+    first
+        .record(Entry::Withdrawn { source: forgotten })
+        .await
+        .unwrap();
+    assert_eq!(
+        said(&past_lines(&db, "first").await),
+        ["Hello.", "Hi.", "I like ginger."]
+    );
+    let second = past_lines(&db, "second").await;
+    assert_eq!(second.len(), 1, "{second:?}");
+    assert_eq!(said(&second), ["Where was I?"]);
+
+    // The next request no longer holds any of it.
+    let cut = first.items().unwrap().last().unwrap().seq;
+    first
+        .record(Entry::Shortened(Shortened {
+            cut,
+            summary: "They like ginger.".into(),
+            from: vec![],
+            notes: vec![],
+            views: vec![],
+            anchors: Anchors::default(),
+            reason: "budget".into(),
+        }))
+        .await
+        .unwrap();
+    reply(&mut first, "Ginger it is.").await;
+    finish(&mut first).await;
+    assert_eq!(
+        said(&past_lines(&db, "first").await).last().unwrap(),
+        "Ginger it is."
+    );
 }

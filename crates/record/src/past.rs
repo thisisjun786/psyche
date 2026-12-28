@@ -56,6 +56,92 @@ pub(super) fn line_source(session: &str, seq: u64, part: usize, revision: u64) -
     }
 }
 
+/// The agent's own words can repeat what a person took back. Any it wrote
+/// after seeing a lost line are lost too, and so is what another session made
+/// of them. A handoff after the withdrawal clears the conversation of both.
+fn repeated(
+    key: &SessionKey,
+    journal: &crate::Validated,
+    fallen: &HashSet<SourceRef>,
+) -> Vec<SourceRef> {
+    let session = |name: &str| {
+        let key = SessionKey {
+            owner: key.owner.clone(),
+            name: name.into(),
+        };
+        crate::identity(&key).to_string()
+    };
+    let own = session(&key.name);
+    let origins: Vec<_> = journal
+        .origins
+        .iter()
+        .map(|(end, name)| (*end, session(name)))
+        .collect();
+    let withdrawn: HashMap<_, _> = journal
+        .items
+        .iter()
+        .filter_map(|i| match &i.event {
+            Entry::Withdrawn { source } => Some((source, i.seq)),
+            _ => None,
+        })
+        .collect();
+    // The last item that may hold lost words, and when the loss was known.
+    let mut held: Option<(u64, u64)> = None;
+    let mut found = Vec::new();
+    for item in &journal.items {
+        let origin = origins
+            .iter()
+            .find(|(end, _)| *end >= item.seq)
+            .map_or(&own, |(_, id)| id);
+        let line = |part| line_source(origin, item.seq, part, item.revision);
+        let first = line(0);
+        let cited: &[SourceRef] = match &item.event {
+            Entry::Note(_, note) => &note.from,
+            _ => &[],
+        };
+        for source in cited.iter().chain([&first]) {
+            if fallen.contains(source) {
+                // A reply found earlier has no marker. What it repeats does,
+                // unless that was withdrawn in another session.
+                let known = match (withdrawn.get(source), held) {
+                    (Some(&at), Some((_, before))) => at.max(before),
+                    (Some(&at), None) => at,
+                    (None, Some((_, before)))
+                        if matches!(item.event, Entry::Answer { .. } | Entry::ChildSettled(_)) =>
+                    {
+                        before
+                    }
+                    (None, _) => u64::MAX,
+                };
+                held = Some((item.seq, known));
+            }
+        }
+        let Some((last, known)) = &mut held else {
+            continue;
+        };
+        match &item.event {
+            Entry::Shortened(s) if s.cut >= *last && item.seq > *known => held = None,
+            Entry::Answer { answer, .. } => {
+                *last = item.seq;
+                let mut answer = answer.clone();
+                visible(&mut answer);
+                let texts = answer.blocks.iter().enumerate();
+                found.extend(
+                    texts
+                        .filter(|(_, block)| matches!(block, Block::Text(_)))
+                        .map(|(part, _)| line(part)),
+                );
+            }
+            Entry::ChildSettled(_) => {
+                *last = item.seq;
+                found.push(first);
+            }
+            _ => {}
+        }
+    }
+    found
+}
+
 fn stretches(
     key: &SessionKey,
     journal: crate::Validated,
@@ -220,6 +306,13 @@ impl Sessions {
                 }
                 fallen.extend(withdrawals(&journal.items));
                 journals.push((key, journal));
+            }
+        }
+        let mut known = 0;
+        while fallen.len() > known {
+            known = fallen.len();
+            for (key, journal) in &journals {
+                fallen.extend(repeated(key, journal, &fallen));
             }
         }
         for (key, journal) in journals {

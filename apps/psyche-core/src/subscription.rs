@@ -6,7 +6,12 @@ use crate::{cli::Exit, config};
 use psyche_model::{Provider, SignIn, Standing, Subscription};
 use psyche_types::At;
 use serde_json::Value;
-use std::{env, ffi::OsString, io::Write, path::PathBuf};
+use std::{
+    env,
+    ffi::OsString,
+    io::Write,
+    path::{Path, PathBuf},
+};
 
 pub(crate) const SETTING: &str = "PSYCHE_SUBSCRIPTIONS";
 const GATEWAY: &str = "PSYCHE_GATEWAY";
@@ -43,6 +48,18 @@ pub(crate) fn selected(
         .ok_or("PSYCHE_GATEWAY names an unknown subscription. Use claude-subscription")
 }
 
+/// The client's folder inside the home folder when nothing else is chosen.
+const fn usual_folder(provider: Provider) -> &'static str {
+    match provider {
+        Provider::Claude => ".claude",
+    }
+}
+
+/// One spelling for each existing folder, whatever links lead to it.
+fn same(path: &Path) -> PathBuf {
+    path.canonicalize().unwrap_or_else(|_| path.into())
+}
+
 fn folder(value: &str) -> Option<PathBuf> {
     Some(PathBuf::from(value)).filter(|path| path.is_absolute())
 }
@@ -55,7 +72,11 @@ struct Listed {
     order: Vec<String>,
 }
 
-fn listed(provider: Provider, raw: &str) -> Result<Option<Listed>, String> {
+fn listed(
+    provider: Provider,
+    raw: &str,
+    named: impl Fn(PathBuf) -> Option<PathBuf>,
+) -> Result<Option<Listed>, String> {
     let refuse = |why: &str| Err(format!("{SETTING}: {}{why}", provider.name()));
     let Ok(Value::Object(mut table)) = serde_json::from_str(raw) else {
         return Err(format!("{SETTING} must be a JSON object"));
@@ -97,7 +118,7 @@ fn listed(provider: Provider, raw: &str) -> Result<Option<Listed>, String> {
         let directory = match fields.remove("config_dir") {
             None => None,
             Some(value) => match value.as_str().and_then(folder) {
-                Some(path) => Some(path),
+                Some(path) => named(path),
                 None => return refuse(": config_dir must be an absolute path"),
             },
         };
@@ -105,10 +126,10 @@ fn listed(provider: Provider, raw: &str) -> Result<Option<Listed>, String> {
             return refuse(" has an unknown setting. Use account and config_dir");
         }
         // The same sign-in twice would look like a second allowance.
-        if found
-            .iter()
-            .any(|known| known.account == account || known.directory == directory)
-        {
+        if found.iter().any(|known| {
+            known.account == account
+                || known.directory.as_deref().map(same) == directory.as_deref().map(same)
+        }) {
             return refuse(" repeats an account or config_dir");
         }
         found.push(SignIn { account, directory });
@@ -153,8 +174,13 @@ pub(crate) fn settings(
             .map(Some)
             .ok_or_else(|| format!("{name} must be an absolute path")),
     };
+    let home = |name: &str| lookup(name).ok().flatten().as_deref().and_then(folder);
+    let usual = home(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
+        .map(|home| same(&home.join(usual_folder(provider))));
+    // Naming the usual folder means the same sign-in as naming none.
+    let named = |path: PathBuf| (Some(same(&path)) != usual).then_some(path);
     let listed = match lookup(SETTING)? {
-        Some(raw) => listed(provider, &raw)?,
+        Some(raw) => listed(provider, &raw, named)?,
         None => None,
     };
     let Listed {
@@ -166,7 +192,7 @@ pub(crate) fn settings(
         None => Listed {
             sign_ins: vec![SignIn {
                 account: provider.name().into(),
-                directory: path(own_folder)?,
+                directory: path(own_folder)?.and_then(named),
             }],
             ..Listed::default()
         },
@@ -315,6 +341,33 @@ mod tests {
             .iter()
             .map(|s| (&*s.account, s.directory.clone()));
         assert!(found.eq([("work", Some("/two".into())), ("home", None)]));
+    }
+
+    #[test]
+    fn the_usual_folder_is_one_sign_in_however_it_is_named() {
+        let home = tempfile::tempdir().unwrap();
+        let usual = home.path().join(".claude");
+        let link = home.path().join("link");
+        std::fs::create_dir(&usual).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&usual, &link).unwrap();
+        #[cfg(not(unix))]
+        let link = usual.clone();
+        let env = [("HOME", home.path().to_str().unwrap())];
+        let env = [env[0], ("USERPROFILE", env[0].1)];
+        for path in [&usual, &link] {
+            let list = json!({"claude":[{"account":"a"},{"account":"b","config_dir":path}]});
+            assert!(read(Some(list), &env).unwrap_err().contains("repeats"));
+            let own = [
+                env[0],
+                env[1],
+                ("CLAUDE_CONFIG_DIR", path.to_str().unwrap()),
+            ];
+            assert_eq!(read(None, &own).unwrap().sign_ins[0].directory, None);
+        }
+        let other = home.path().join("other");
+        let list = json!({"claude":[{"account":"a"},{"account":"b","config_dir":other}]});
+        assert_eq!(read(Some(list), &env).unwrap().sign_ins.len(), 2);
     }
 
     #[test]

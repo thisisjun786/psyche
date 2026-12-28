@@ -9,9 +9,11 @@ Use separate storage directories for people who should not share access.
 ## Before you send text
 
 `ingest` sends conversation text and relevant memories to the configured
-model endpoint to extract and review claims. Later steps can also send
-earlier claims and supporting lines. `answer` sends the question, reference
-time and selected memory text. Choose an endpoint you trust with that data.
+model endpoint to extract claims in one pass per batch. The model cites
+line numbers. The CLI links each claim to its full source line locally.
+Later steps can also send earlier claims and supporting lines. `answer`
+sends the question, reference time and selected memory text. Choose an
+endpoint you trust with that data.
 
 Both commands read `ICARUS_BASE_URL` and `ICARUS_API_KEY` from the process
 environment. Use the API root, with or without a trailing `/v1`. Supply
@@ -69,13 +71,12 @@ confirmed that the space owner spoke that line.
 All marked lines in a space must have the same nonempty speaker label.
 The CLI keeps this label separate from the permanent owner ID. It uses
 the label in claims and to select readings about the owner for the
-opening. A confirmed request can appear there after review. A null
-speaker cannot be marked.
+opening. A standing request from the owner can appear there.
+A null speaker cannot be marked.
 
 Omitting `person` means `false`, including for lines in older ledgers.
 An unmarked line never gets the `person` role, even with the same name.
-It can produce searchable claims but cannot create a standing request or
-trigger review on that basis alone. Other review rules still apply.
+It can produce searchable claims but cannot create a standing request.
 Replaying a stored ID with a changed marker fails. Existing claims are
 not relabeled.
 
@@ -93,8 +94,9 @@ with empty stdin. Matching IDs are skipped, conflicting reuse fails and
 withdrawn IDs stay withdrawn. A completed step has a receipt. An interrupted
 model request may run again. A nonzero exit can leave committed work in
 other spaces. Check `pending.extraction` and `pending.thought` for failed
-steps even when `stats.pending` shows no unprocessed source lines.
-`coverage` lists omissions, rejected claims and incomplete reviews.
+steps. `coverage` lists omissions and rejected claims. Older receipts
+remain readable. Incomplete reviews from earlier versions are never
+scheduled again.
 Ledgers created before step receipts can be searched but require a fresh
 space and replay of the remaining sources to resume ingestion.
 
@@ -112,8 +114,8 @@ live under `models` in the storage directory unless `PSYCHE_MIND_CACHE`
 overrides it. Use one embedding model per space.
 
 By default, ingest builds an in-memory index. Without a model directory
-it can still extract and review using words and links. `--no-think`
-stops after extraction and review. Local ingest in this mode skips the
+it can still extract claims using words and links. `--no-think`
+stops after extraction. Local ingest in this mode skips the
 encoder. `vectors` reports whether the encoder was enabled.
 
 Search needs a provisioned encoder. It rebuilds the in-memory index for

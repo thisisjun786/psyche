@@ -99,17 +99,13 @@ fn an_explicit_person_keeps_the_speaker_in_the_opening_after_replay() {
         serde_json::from_str(sent["messages"][0]["content"][0]["text"].as_str().unwrap()).unwrap();
     let mut proposed = claim(1);
     proposed["claims"][0]["text"] = json!(text);
-    proposed["claims"][0]["quote"] = json!(text);
     proposed["claims"][0]["always"] = json!(true);
     reply(socket, &proposed.to_string());
-    if form["new"][0]["role"] == "person" {
-        reply(
-            receive(&listener),
-            r#"{"verdicts":[{"number":1,"verdict":"supported"}]}"#,
-        );
-    }
     let out = child.wait_with_output().unwrap();
     assert!(out.status.success());
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["calls"]["attempts"], 1);
+    assert!(report["calls"]["by_stage"].get("check").is_none());
     assert_eq!(form["new"][0]["role"], "person");
     assert_eq!(form["new"][0]["speaker"], "Mira");
     let replay = run().wait_with_output().unwrap();
@@ -142,7 +138,6 @@ fn a_speaker_label_cannot_create_a_standing_request() {
     writeln!(child.stdin.take().unwrap(), "{row}").unwrap();
     let mut proposed = claim(1);
     proposed["claims"][0]["text"] = json!(text);
-    proposed["claims"][0]["quote"] = json!(text);
     proposed["claims"][0]["always"] = json!(true);
     reply(receive(&listener), &proposed.to_string());
     drop(listener);

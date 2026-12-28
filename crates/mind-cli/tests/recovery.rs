@@ -196,7 +196,6 @@ fn failed_concept_stays_pending_and_reading_runs_after_recovery() {
     writeln!(child.stdin.take().unwrap(), "{row}").unwrap();
     let mut first = claim(1);
     first["claims"][0]["text"] = json!(text);
-    first["claims"][0]["quote"] = json!(text);
     first["claims"][0]["about"] = json!(["Mira", "Mimi"]);
     reply(receive(&listener), &first.to_string());
     for text in ["{}", "{}"] {
@@ -224,9 +223,7 @@ fn failed_concept_stays_pending_and_reading_runs_after_recovery() {
 
 fn claim(i: usize) -> Value {
     let text = format!("I own box {i}.");
-    json!({"claims":[{"line":1,"text":text,"quote":text,
-        "holder":"Mira","kind":"fact","about":[],"always":false,"origin":null,
-        "from":null,"through":null,"relation":null}]})
+    json!({"claims":[{"line":1,"text":text,"holder":"Mira","kind":"fact"}]})
 }
 
 #[test]
@@ -256,13 +253,13 @@ fn twenty_kills_preserve_each_claim_exactly_once() {
 }
 
 #[test]
-fn withdrawing_a_doubt_between_draw_and_check_survives_restart() {
+fn withdrawing_one_line_after_a_single_draw_preserves_its_neighbor() {
     let dir = tempfile::tempdir().unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let mut cmd = command(&dir, &listener);
-    let mut child = ingest(&mut cmd, 2, true);
+    let child = ingest(&mut cmd, 2, true);
     let mut draw = claim(1);
-    draw["claims"][0]["holder"] = json!("Tim");
+    draw["claims"][0]["text"] = json!("Mira owns box 1.");
     let mut certain = claim(2);
     certain["claims"][0]["line"] = json!(2);
     draw["claims"]
@@ -270,9 +267,12 @@ fn withdrawing_a_doubt_between_draw_and_check_survives_restart() {
         .unwrap()
         .push(certain["claims"][0].take());
     reply(receive(&listener), &draw.to_string());
-    let _waiting = receive(&listener);
-    child.kill().unwrap();
-    assert!(!child.wait().unwrap().success());
+    drop(listener);
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success());
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["calls"]["attempts"], 1);
+    assert_eq!(report["stats"]["claims"], 2);
     let forget = Command::new(env!("CARGO_BIN_EXE_psyche-mind"))
         .env("PSYCHE_HOME", dir.path())
         .env_remove("PSYCHE_MIND_DATABASE_URL")
@@ -356,7 +356,7 @@ fn missing_reply_retries_then_empty_reply_leaves_work_pending() {
 }
 
 #[test]
-fn empty_ingest_resumes_failed_draw_then_check_without_repeating_completed_steps() {
+fn empty_ingest_resumes_only_the_failed_draw() {
     let dir = tempfile::tempdir().unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let mut cmd = command(&dir, &listener);
@@ -365,45 +365,38 @@ fn empty_ingest_resumes_failed_draw_then_check_without_repeating_completed_steps
     send(claim(1));
     send(json!({}));
     send(json!({}));
-    send(json!({}));
     send(claim(3));
-    let mut doubtful = claim(4);
-    doubtful["claims"][0]["holder"] = json!("Tim");
-    send(doubtful);
-    send(json!({}));
-    send(json!({}));
-    let mut unreviewed = claim(5);
-    unreviewed["claims"][0]["holder"] = json!("Tim");
-    send(unreviewed);
-    send(json!({"verdicts":[]}));
+    send(claim(4));
+    let mut mixed = claim(5);
+    mixed["claims"].as_array_mut().unwrap().push(json!({
+        "line":99,"text":"No such line.","holder":"Mira","kind":"fact"
+    }));
+    send(mixed);
     let out = child.wait_with_output().unwrap();
     assert!(!out.status.success());
-    let check: Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(check["pending"]["extraction"], json!([["2"], ["4"]]));
-    assert_eq!(check["calls"]["attempts"], 10);
-    assert_eq!(check["calls"]["retries"], 3);
-    assert_eq!(check["stats"]["claims"], 3);
-    assert_eq!(check["stats"]["pending"], 1);
-    assert_eq!(check["coverage"].as_array().unwrap().len(), 4);
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["pending"]["extraction"], json!([["2"]]));
+    assert_eq!(report["calls"]["attempts"], 6);
+    assert_eq!(report["calls"]["retries"], 1);
+    assert_eq!(report["stats"]["claims"], 4);
+    assert_eq!(report["stats"]["pending"], 1);
+    assert_eq!(report["coverage"].as_array().unwrap().len(), 4);
     for (index, id) in ["1", "3", "4", "5"].iter().enumerate() {
-        assert_eq!(check["coverage"][index]["sources"], json!([id]));
-        assert_eq!(check["coverage"][index]["undrawn"], json!([]));
+        assert_eq!(report["coverage"][index]["sources"], json!([id]));
+        assert_eq!(report["coverage"][index]["undrawn"], json!([]));
+        assert_eq!(report["coverage"][index]["unreviewed"], json!([]));
     }
-    assert_eq!(
-        check["coverage"][3]["unreviewed"],
-        json!([{"item":0,"line":5}])
-    );
+    assert_eq!(report["coverage"][3]["dropped"][0]["item"], 1);
     let child = ingest(&mut cmd, 0, false);
-    send(json!({"verdicts":[{"number":1,"verdict":"supported"}]}));
     send(claim(2));
     let output = child.wait_with_output().unwrap();
     assert!(output.status.success(), "{:?}", output.stdout);
     let result: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(result["inserted"], 0);
     assert_eq!(result["pending"], json!({"extraction":[],"thought":[]}));
-    assert_eq!(result["coverage"][0]["sources"], json!(["4"]));
-    assert_eq!(result["coverage"][1]["sources"], json!(["2"]));
-    assert_eq!(result["calls"]["attempts"], 2);
+    assert_eq!(result["coverage"].as_array().unwrap().len(), 1);
+    assert_eq!(result["coverage"][0]["sources"], json!(["2"]));
+    assert_eq!(result["calls"]["attempts"], 1);
     assert_eq!(result["stats"]["pending"], 0);
     assert_eq!(result["stats"]["steps"], 5);
     assert_eq!(result["stats"]["claims"], 5);

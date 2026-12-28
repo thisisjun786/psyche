@@ -2,6 +2,12 @@
 use psyche_masking::{SECRET, file_content, undecided_start};
 
 #[test]
+fn a_decimal_fraction_is_not_a_payment_card() {
+    let text = "1998.9999999999997726";
+    assert_eq!(file_content(text, false), text);
+}
+
+#[test]
 fn the_record_and_model_text_policy_covers_captured_values() {
     for (label, value) in [
         ("Paid with ", "4111 1111 1111 1111"),

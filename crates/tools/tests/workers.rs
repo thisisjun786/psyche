@@ -436,7 +436,7 @@ fn explicit_confinement_restricts_writes_or_refuses_to_launch() {
         target_arch = "x86_64",
         target_pointer_width = "64"
     )))]
-    let supported = false;
+    let supported = cfg!(target_os = "macos");
     if supported {
         assert_eq!(fs::read(root.join("inside")).unwrap(), b"ok");
         assert!(text.contains("[exit status:"), "{text}");
@@ -447,6 +447,34 @@ fn explicit_confinement_restricts_writes_or_refuses_to_launch() {
         );
         assert!(!root.join("inside").try_exists().unwrap());
     }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn confined_shell_and_children_stay_in_the_session() {
+    let session = Session::new();
+    let root = session.0.join("a session with \"quotes\" (and parentheses)");
+    fs::create_dir(&root).unwrap();
+    fs::write(session.0.join("outside"), "private").unwrap();
+    std::os::unix::fs::symlink("../outside", root.join("link")).unwrap();
+    let command = "printf ok > inside && cat inside | cat > copy && \
+                   /bin/sh -c 'cat copy && ! cat ../outside && ! cat link' && \
+                   ! (printf bad > link) && ! /usr/bin/curl --version && \
+                   ! (kill -0 $PPID) && printf done";
+    let mut worker = Process::gated_with(
+        Path::new(env!("CARGO_BIN_EXE_psyche-worker")),
+        &root,
+        "shell",
+        &json!({"command": command}).to_string(),
+        true,
+    )
+    .unwrap();
+    worker.release().unwrap();
+    let text = finish(&mut worker);
+    assert!(!worker.failed(), "{text}");
+    assert!(text.contains("done"), "{text}");
+    assert_eq!(fs::read(root.join("copy")).unwrap(), b"ok");
+    assert_eq!(fs::read(session.0.join("outside")).unwrap(), b"private");
 }
 
 #[test]

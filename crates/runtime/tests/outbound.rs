@@ -769,8 +769,14 @@ async fn embedded_and_duplicate_fields_are_safe_in_previews_payloads_and_errors(
 
 #[tokio::test]
 async fn replay_keeps_clean_thinking_and_omits_the_redacted_copy() {
-    let original = r#"{ "type":"thinking","thinking":"plan","signature":"ghp_1234567890ABCDE" }"#;
-    for (thinking, replay) in [("plan", true), ("violet meadow", false), ("password: spring882", false)] {
+    let signature = ["ghp_", "ABCDE98765abcde"].concat();
+    let original =
+        format!(r#"{{ "type":"thinking","thinking":"plan","signature":"{signature}" }}"#);
+    for (thinking, replay) in [
+        ("plan", true),
+        ("violet meadow", false),
+        ("password: spring882", false),
+    ] {
         let model = Arc::new(Capture::default());
         let raw = original.replace("plan", thinking);
         model.replies.lock().unwrap().push_back(vec![
@@ -786,7 +792,7 @@ async fn replay_keeps_clean_thinking_and_omits_the_redacted_copy() {
             assert!(!text.contains("violet") && !text.contains("spring882"));
             assert!(text.contains("safe answer"));
         }
-        assert_eq!(next.contains(original), replay);
+        assert_eq!(next.contains(&original), replay);
         assert_eq!(next.contains("signature"), replay);
         assert_eq!(journal.contains("redacted-secret"), !replay);
     }
@@ -806,9 +812,42 @@ async fn chat_and_model_numbers_have_different_contexts_through_replay() {
     let (events, journal) = live(&model, run, 2).await;
     let sends = model.sends.lock().unwrap();
     assert!(!std::str::from_utf8(&sends[0].bytes).unwrap().contains(card));
-    for text in [&events[..], &journal, std::str::from_utf8(&sends[1].bytes).unwrap()] {
+    for text in [
+        &events[..],
+        &journal,
+        std::str::from_utf8(&sends[1].bytes).unwrap(),
+    ] {
         assert!(text.contains(&answer));
         assert!(!text.replace(&answer, "").contains(card));
-        assert!(text.contains("redacted-secret"));
     }
+    assert!(journal.contains("redacted-secret"));
+    assert!(
+        std::str::from_utf8(&sends[1].bytes)
+            .unwrap()
+            .contains("redacted-secret")
+    );
+}
+
+#[tokio::test]
+async fn responses_text_is_safe_in_preview_journal_and_follow_up() {
+    let model = Arc::new(Capture::default());
+    let raw = r#"{ "type":"message","role":"assistant","content":[{"type":"output_text","text":"visible violet\u0020meadow"},{"type":"refusal","refusal":"password: spring882"}] }"#;
+    model.replies.lock().unwrap().push_back(vec![
+        Ok(Piece::Text("visible violet meadow".into())),
+        Ok(Piece::Block(Block::Opaque {
+            provider: Format::Responses.name().into(),
+            model: private().model,
+            raw: Json(raw.into()),
+        })),
+        Ok(Piece::End(Stop::Done)),
+    ]);
+    let (events, journal) = live(&model, private(), 2).await;
+    model.check(2);
+    let sends = model.sends.lock().unwrap();
+    let next = std::str::from_utf8(&sends[1].bytes).unwrap();
+    for text in [&events[..], &journal, next] {
+        assert!(text.contains("visible «redacted-secret»"));
+        assert!(!text.contains("violet") && !text.contains("spring882"));
+    }
+    assert!(journal.contains("password: «redacted-secret»"));
 }

@@ -14,7 +14,10 @@ impl Privacy<'_> {
         }
         self.literals(schema)?;
         declarations(&mut view, None);
-        self.exact(&view.to_string())
+        let text = view.to_string();
+        (psyche_record::mask_input(&text, self.0) == text)
+            .then_some(())
+            .ok_or_else(blocked)
     }
 }
 

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! The last typed boundary before a model adapter sees a request.
 use psyche_types::judgment::{JudgmentQuestion, Primitive};
-use psyche_types::{Affinity, Answer, Block, Json, ModelError, Request, Wire};
+use psyche_types::{Affinity, Answer, Block, Json, ModelError, Request, Role, Wire};
 
 mod reasoning;
 mod schema;
@@ -109,25 +109,38 @@ impl Privacy<'_> {
             ))?;
         }
         for message in &mut request.messages {
-            self.protect(&mut message.blocks)?;
+            if message.role == Role::User {
+                self.text_blocks(&mut message.blocks, |s| {
+                    Ok(psyche_record::mask_input(s, self.0))
+                })?;
+                self.fields(&mut message.blocks, self, false)?;
+            } else {
+                self.protect(&mut message.blocks)?;
+            }
         }
         encode(request).map_err(|error| self.error(error))
     }
 
     pub(crate) fn protect(&self, blocks: &mut Vec<Block>) -> Result<(), ModelError> {
-        self.text_blocks(blocks)?;
-        self.fields(blocks, self)
+        self.text_blocks(blocks, |s| self.text(s))?;
+        self.fields(blocks, self, false)
     }
 
     /// Protect new text as a whole before the journal checks each block.
     /// Its existing policy handles configured literals in calls and IDs.
     pub(crate) fn received(&self, blocks: &mut Vec<Block>) -> Result<(), ModelError> {
-        self.text_blocks(blocks)?;
-        Privacy(&[]).fields(blocks, self)
+        self.text_blocks(blocks, |s| self.text(s))?;
+        Privacy(&[]).fields(blocks, self, true)
     }
 
-    fn fields(&self, blocks: &mut Vec<Block>, configured: &Privacy<'_>) -> Result<(), ModelError> {
-        for block in &mut *blocks {
+    fn fields(
+        &self,
+        blocks: &mut Vec<Block>,
+        configured: &Privacy<'_>,
+        recording: bool,
+    ) -> Result<(), ModelError> {
+        let mut omit = Vec::new();
+        for (index, block) in blocks.iter_mut().enumerate() {
             match block {
                 Block::Text(_) => {}
                 Block::Result { id, text, .. } => {
@@ -154,17 +167,18 @@ impl Privacy<'_> {
                 } => {
                     self.exact(model)?;
                     self.exact(provider)?;
-                    if provider != psyche_types::Format::Responses.name()
-                        || !configured.check_magpie_reasoning(raw)?
-                    {
-                        self.json(raw)?;
+                    if configured.opaque(provider, raw, recording)? {
+                        omit.push(index);
                     }
                 }
                 Block::Image { mime, base64 } => {
                     self.exact(mime)?;
-                    self.exact(base64)?;
+                    configured.literal(base64)?;
                 }
             }
+        }
+        for index in omit.into_iter().rev() {
+            blocks.remove(index);
         }
         // A result belongs to exactly one call. If separate slots together
         // reveal a value, rewriting or merging those slots is unsafe.
@@ -181,21 +195,25 @@ impl Privacy<'_> {
         // A signature or call can separate two visible fragments. Joining
         // them for display must not reveal a value we missed in isolation.
         if blocks.len() > 1 || matches!(blocks.first(), Some(Block::Opaque { .. })) {
-            self.exact(&crate::live::visible(blocks, String::new()))?;
+            configured.exact(&crate::live::visible(blocks, String::new()))?;
         }
         Ok(())
     }
 
-    fn text(&self, text: &str) -> Result<String, ModelError> {
+    fn journal_block(&self, block: Block) -> Result<Block, ModelError> {
         let answer = Answer {
-            blocks: vec![Block::Text(text.into())],
+            blocks: vec![block],
             end: None,
             native_stop: None,
         };
-        match psyche_record::mask_answer(&answer, self.0)
+        psyche_record::mask_answer(&answer, self.0)
             .and_then(|(mut answer, _)| answer.blocks.pop())
-        {
-            Some(Block::Text(text)) => Ok(text),
+            .ok_or_else(blocked)
+    }
+
+    fn text(&self, text: &str) -> Result<String, ModelError> {
+        match self.journal_block(Block::Text(text.into()))? {
+            Block::Text(text) => Ok(text),
             _ => Err(blocked()),
         }
     }
@@ -204,20 +222,22 @@ impl Privacy<'_> {
         (self.text(text)? == text).then_some(()).ok_or_else(blocked)
     }
 
+    fn journal_item(&self, raw: &Json, provider: &str) -> Result<Json, ModelError> {
+        match self.journal_block(Block::Opaque {
+            model: String::new(),
+            provider: provider.into(),
+            raw: raw.clone(),
+        })? {
+            Block::Opaque { raw, .. } => Ok(raw),
+            _ => Err(blocked()),
+        }
+    }
+
     fn literals(&self, raw: &Json) -> Result<(), ModelError> {
         if !self.0.is_empty() {
-            // Apply the journal's configured literals to the complete, immutable
-            // document as well, including escapes and original whitespace.
-            let answer = Answer {
-                blocks: vec![Block::Opaque {
-                    model: String::new(),
-                    provider: String::new(),
-                    raw: raw.clone(),
-                }],
-                end: None,
-                native_stop: None,
-            };
-            psyche_record::mask_answer(&answer, self.0).ok_or_else(blocked)?;
+            // Without a provider the journal checks literals and escapes
+            // in source order without rewriting any provider fields.
+            self.journal_item(raw, "")?;
         }
         Ok(())
     }
@@ -250,7 +270,11 @@ impl Privacy<'_> {
     /// Provider blocks need not coincide with token boundaries. Only merge
     /// adjacent text when masking the whole run changes it. Never combine
     /// distinct tool results or move text past a call or signed item.
-    fn text_blocks(&self, blocks: &mut Vec<Block>) -> Result<(), ModelError> {
+    fn text_blocks(
+        &self,
+        blocks: &mut Vec<Block>,
+        mask: impl Fn(&str) -> Result<String, ModelError>,
+    ) -> Result<(), ModelError> {
         let mut start = 0;
         while start < blocks.len() {
             if !matches!(blocks[start], Block::Text(_)) {
@@ -263,7 +287,7 @@ impl Privacy<'_> {
                 joined.push_str(text);
                 end += 1;
             }
-            let masked = self.text(&joined)?;
+            let masked = mask(&joined)?;
             if masked != joined {
                 blocks.splice(start..end, [Block::Text(masked)]);
                 start += 1;
@@ -271,7 +295,7 @@ impl Privacy<'_> {
                 if end > start + 1 {
                     for block in &mut blocks[start..end] {
                         if let Block::Text(text) = block {
-                            *text = self.text(text)?;
+                            *text = mask(text)?;
                         }
                     }
                 }

@@ -8,6 +8,7 @@ use std::sync::LazyLock;
 use regex::{Captures, Match, Regex, bytes};
 use serde_json::Value;
 
+mod jwt;
 mod numbers;
 mod streaming;
 pub use streaming::{continues_line, discardable_prefix, undecided_start};
@@ -210,7 +211,14 @@ impl KeyBlocks {
     }
 }
 
-fn mask_key_blocks(text: &str, cut: bool) -> String {
+enum KeySource {
+    File,
+    Fragment,
+    Prose,
+}
+
+fn mask_key_blocks(text: &str, source: KeySource) -> String {
+    let cut = matches!(source, KeySource::Fragment);
     let mut lines: Vec<&str> = text.split('\n').collect();
     // When `cut`, line 0 may already be inside a block until a marker shows otherwise.
     let (mut open, mut leading) = (cut.then_some(0), cut);
@@ -229,7 +237,9 @@ fn mask_key_blocks(text: &str, cut: bool) -> String {
             leading = false;
         }
     }
-    if cut
+    // A provider may stop mid-key. Only a full file scan can require
+    // a closing marker before treating the block as sensitive.
+    if !matches!(source, KeySource::File)
         && !leading
         && let Some(from) = open
     {
@@ -239,10 +249,10 @@ fn mask_key_blocks(text: &str, cut: bool) -> String {
 }
 
 pub fn key_blocks(text: &str) -> String {
-    mask_key_blocks(text, false)
+    mask_key_blocks(text, KeySource::File)
 }
 pub fn cut_key_blocks(text: &str) -> String {
-    mask_key_blocks(text, true)
+    mask_key_blocks(text, KeySource::Fragment)
 }
 
 const A10: &str = "[A-Za-z0-9]{10,}";
@@ -375,7 +385,6 @@ static PATTERNS: LazyLock<Vec<(Regex, String)>> = LazyLock::new(|| {
             r"(?i)((?:https?|wss?|git|ssh|ftp|ftps|sftp)://)[^\s:@/]{8,}(@\S+)",
             "${1}{S}${2}",
         ),
-        (r"eyJ[A-Za-z0-9_-]{10,}(?:\.[A-Za-z0-9_=-]{4,}){0,2}", "{S}"),
         (
             r#"(?i)((?:Proxy-)?Authorization["']?\s*:\s*["']?)([A-Za-z][\w.+-]*\s+)?[^\s"']+"#,
             "${1}${2}{S}",
@@ -567,33 +576,49 @@ static FIELD_PATTERNS: LazyLock<(Vec<Quoted>, Regex)> = LazyLock::new(|| {
     (quoted.collect(), Regex::new(&colon).unwrap())
 });
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Tier {
+    Conservative,
+    Model,
+}
+
+/// Mask model output, source code and tool arguments. Ambiguous numbers
+/// and hints need supporting context, including inside decoded JSON.
+pub fn model_content(text: &str) -> String {
+    content(text, false, Tier::Model)
+}
+
 /// Text shared by the journal, previews and model requests. Secret files
 /// also use the wider shell assignment policy (e.g. rc files).
 pub fn file_content(text: &str, secret_file: bool) -> String {
+    content(text, secret_file, Tier::Conservative)
+}
+
+fn content(text: &str, secret_file: bool, tier: Tier) -> String {
     let mut source = Cow::Borrowed(text);
     if source.contains('\0') {
         source = Cow::Owned(source.replace('\0', ""));
     }
     if source.contains("-----BEGIN") {
-        source = Cow::Owned(key_blocks(&source));
+        source = Cow::Owned(mask_key_blocks(&source, KeySource::Prose));
     }
-    let mut text = unjoined(&source, secret_file);
+    let mut text = unjoined(&source, secret_file, tier);
     if text.contains("://") {
         text = url_credentials(&text);
     }
-    let text = masked_last(inline_credentials(text));
-    let text = json_fields(&text);
+    let text = masked_last(inline_credentials(text, tier));
+    let text = json_fields(&text, tier);
     // Inspect decoded fields as well as the original spelling. Keep the
     // original bytes, including whitespace, whenever nothing changed.
     if text.trim_start().starts_with(['{', '['])
         && let Ok(value) = serde_json::from_str::<Value>(&text)
     {
-        let masked = captured_json(&value);
+        let masked = tier.json(&value);
         if masked != value {
             return masked.to_string();
         }
     }
-    numbers::mask(&text)
+    numbers::mask(&text, tier)
 }
 
 static JSON_KEY: LazyLock<Regex> =
@@ -602,12 +627,13 @@ static JSON_KEY: LazyLock<Regex> =
 // Diagnostics often wrap a JSON object in prose. Inspect fields in
 // source order, before decoding a map could discard a duplicate key. Keep
 // unaffected whitespace and escapes verbatim, including in signed items.
-fn json_fields(text: &str) -> Cow<'_, str> {
+fn json_fields(text: &str, tier: Tier) -> Cow<'_, str> {
     if !text.contains('{') || !text.contains(':') {
         return Cow::Borrowed(text);
     }
     let mut result = String::new();
     let mut copied = 0;
+    let decoded = tier.decoded();
     for caps in JSON_KEY.captures_iter(text) {
         let start = caps.get(0).unwrap().end();
         let rest = &text[start..];
@@ -628,7 +654,7 @@ fn json_fields(text: &str) -> Cow<'_, str> {
             Value::Number(n) => n.to_string(),
             Value::Array(_) | Value::Object(_) => {
                 let wrapped = Value::Object([(name.clone(), value)].into_iter().collect());
-                let masked = captured_json(&wrapped);
+                let masked = tier.json(&wrapped);
                 if masked != wrapped {
                     result.push_str(&text[copied..start]);
                     result.push_str(&masked[&name].to_string());
@@ -638,9 +664,9 @@ fn json_fields(text: &str) -> Cow<'_, str> {
             }
             _ => continue,
         };
-        if numbers::named(&name, &value)
+        if numbers::named(&name, &value, tier)
             || Field::of(&name).is_some_and(|field| field.hides(&value))
-            || (rest[..fields.byte_offset()].contains('\\') && captured(&value) != value)
+            || (rest[..fields.byte_offset()].contains('\\') && decoded(&value) != value)
         {
             result.push_str(&text[copied..start]);
             result.push('"');
@@ -674,7 +700,7 @@ fn masked_last(text: String) -> String {
     // The tagged word may itself introduce a code, bearer token or field.
     // Mask those values before replacing the word that identifies them.
     if text.contains(['!', '&'])
-        && let Cow::Owned(masked) = mask_fields(&text, &YAML_SCALAR, true)
+        && let Cow::Owned(masked) = mask_fields(&text, &YAML_SCALAR, Tier::Conservative)
     {
         return masked;
     }
@@ -701,8 +727,9 @@ fn bearer_tokens(text: &str) -> Cow<'_, str> {
 }
 
 /// [`file_content`] without [`masked_last`].
-fn unjoined(text: &str, secret_file: bool) -> String {
-    let mut text = prefixed(text, false);
+fn unjoined(text: &str, secret_file: bool, tier: Tier) -> String {
+    let tokens = jwt::mask(text);
+    let mut text = prefixed(&tokens, false);
     for (pattern, mask) in PATTERNS.iter() {
         if let Cow::Owned(next) = pattern.replace_all(&text, mask.as_str()) {
             text = Cow::Owned(next);
@@ -712,7 +739,7 @@ fn unjoined(text: &str, secret_file: bool) -> String {
         text = Cow::Owned(next);
     }
     // Before the line-start pass so a form starting with a secret name keeps the later pairs.
-    if let Cow::Owned(next) = secret_fields(&text) {
+    if let Cow::Owned(next) = secret_fields(&text, tier) {
         text = Cow::Owned(next);
     }
     if secret_file
@@ -725,16 +752,16 @@ fn unjoined(text: &str, secret_file: bool) -> String {
     text.into_owned()
 }
 
-fn secret_fields(text: &str) -> Cow<'_, str> {
+fn secret_fields(text: &str, tier: Tier) -> Cow<'_, str> {
     let (quoted, colon) = &*FIELD_PATTERNS;
     let mut out = quoted_fields(text, quoted);
     if let Cow::Owned(next) = form_fields(&out) {
         out = Cow::Owned(next);
     }
-    if let Cow::Owned(next) = mask_fields(&out, colon, true) {
+    if let Cow::Owned(next) = mask_fields(&out, colon, tier) {
         out = Cow::Owned(next);
     }
-    if let Cow::Owned(next) = korean_labels(&out) {
+    if let Cow::Owned(next) = korean_labels(&out, tier) {
         out = Cow::Owned(next);
     }
     if let Cow::Owned(next) = code_phrases(&out) {
@@ -789,7 +816,7 @@ static KOREAN_LABEL: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 /// Masks the value after a Korean password, PIN or key label; the English labels go through [`FIELD_PATTERNS`].
-fn korean_labels(text: &str) -> Cow<'_, str> {
+fn korean_labels(text: &str, tier: Tier) -> Cow<'_, str> {
     KOREAN_LABEL.replace_all(text, |caps: &Captures| {
         let whole = caps.get(0).unwrap();
         let value = caps.name("value").unwrap();
@@ -815,6 +842,7 @@ fn korean_labels(text: &str) -> Cow<'_, str> {
             || identifier
             || yaml_tag(text, value)
             || clock(val)
+            || (!assigned && !tier.supports(field.label, val))
             || !masks(Some(field.label), val, assigned && field.password)
         {
             return whole.as_str().to_owned();
@@ -1266,7 +1294,7 @@ fn yaml_tag(text: &str, value: Match) -> bool {
         && (BUILTIN.is_match(value.as_str()) || REFERENCE.is_match(&text[value.end()..]))
 }
 
-fn mask_fields<'a>(text: &'a str, pattern: &Regex, reject_clock: bool) -> Cow<'a, str> {
+fn mask_fields<'a>(text: &'a str, pattern: &Regex, tier: Tier) -> Cow<'a, str> {
     pattern.replace_all(text, |caps: &Captures| {
         let whole = caps.get(0).unwrap();
         let value = caps.name("value").unwrap();
@@ -1289,7 +1317,7 @@ fn mask_fields<'a>(text: &'a str, pattern: &Regex, reject_clock: bool) -> Cow<'a
             end = value.start() + at;
         }
         // Sentence punctuation at the end stays outside the value.
-        if reject_clock && matches!(val.as_bytes().last(), Some(b'.' | b'!' | b'?')) {
+        if matches!(val.as_bytes().last(), Some(b'.' | b'!' | b'?')) {
             val = &val[..val.len() - 1];
             end -= 1;
         }
@@ -1299,7 +1327,11 @@ fn mask_fields<'a>(text: &'a str, pattern: &Regex, reject_clock: bool) -> Cow<'a
         let partial = caps.name("marks").is_some()
             && (1..val.len()).contains(&marker_len(val))
             && Field::of(name).is_some();
-        if !partial && !conceal(name, val, reject_clock) {
+        if !partial
+            && (clock(val)
+                || !Field::of(name)
+                    .is_some_and(|field| field.hides(val) && tier.supports(field.label, val)))
+        {
             return whole.as_str().to_owned();
         }
         let (start, end) = (value.start() - whole.start(), end - whole.start());
@@ -1442,19 +1474,34 @@ pub fn url_credentials(text: &str) -> String {
 /// Masks text before storing or sending to a model (shared by owner input and the memory spool).
 /// Strips NUL bytes first because Postgres text columns reject them and a NUL must not split a secret.
 pub fn stored(text: &str) -> String {
-    let text = url_credentials(&unjoined(&key_blocks(&text.replace('\0', "")), true));
-    masked_last(inline_credentials(text))
+    let text = url_credentials(&unjoined(
+        &mask_key_blocks(&text.replace('\0', ""), KeySource::Prose),
+        true,
+        Tier::Conservative,
+    ));
+    masked_last(inline_credentials(text, Tier::Conservative))
 }
 
-fn inline_credentials(text: String) -> String {
+fn inline_credentials(text: String, tier: Tier) -> String {
     static INLINE: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
             r#"(?i)(?:^|\s)(?P<name>password|passwd|pw|api[_-]?key|access[_-]?token|token)=(?P<value>(?:\\.|[^\s,;&|"'\\])+)"#,
         )
         .unwrap()
     });
+    // An explicit assignment in code supplies context for a hint such as
+    // `key`. Leave comparisons alone and keep trailing base64 padding.
+    static ASSIGNED: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(&format!(
+            r#"(?:^|\s)(?P<name>{FIELD_NAME})\s*=\s*(?P<value>(?:\\.|[^\s,;&|"'\\=])(?:\\.|[^\s,;&|"'\\])*)"#
+        )).unwrap()
+    });
+    let pattern = match tier {
+        Tier::Conservative => &INLINE,
+        Tier::Model => &ASSIGNED,
+    };
     if text.contains('=')
-        && let Cow::Owned(masked) = mask_fields(&text, &INLINE, true)
+        && let Cow::Owned(masked) = mask_fields(&text, pattern, Tier::Conservative)
     {
         return masked;
     }
@@ -1464,41 +1511,63 @@ fn inline_credentials(text: String) -> String {
 /// Masks what [`stored`] does and also card, bank account and national ID numbers, for text a device collected.
 /// Names and phone numbers stay. Other callers keep [`stored`]: some refuse a text that it changes.
 pub fn captured(text: &str) -> String {
-    numbers::mask(&stored(text))
+    numbers::mask(&stored(text), Tier::Conservative)
 }
 
 /// [`stored`] for every string of a JSON value. A field's name also judges every text and number inside a list or an
 /// object under it, by the same rules as a direct text.
 pub fn stored_json(content: &Value) -> Value {
-    json(content, stored, |_, _| false)
+    json(content, stored, None)
 }
 
 /// [`captured`] for a JSON value, with the names of [`stored_json`]. A card, account or ID number written as a JSON
 /// number is masked too, and the name of an array labels each number in it.
 pub fn captured_json(content: &Value) -> Value {
-    json(content, captured, |name, value| match value {
-        Value::String(text) => numbers::named(name, &text.replace('\0', "")),
-        Value::Number(n) => {
-            let text = n.to_string();
-            captured(&text) != text || numbers::named(name, &text)
-        }
-        _ => false,
-    })
+    Tier::Conservative.json(content)
 }
 
-/// `hides` judges a value by the name of its nearest field, beside the names of secrets. Names and texts are judged
-/// without NUL bytes, which `mask` removes: they must not split a label or a secret.
-fn json(content: &Value, mask: fn(&str) -> String, hides: fn(&str, &Value) -> bool) -> Value {
+impl Tier {
+    // A bare hint in prose needs more than one word followed by a count.
+    // Keep mixed-case credentials and interleaved letters and digits.
+    fn supports(self, label: Label, value: &str) -> bool {
+        self == Self::Conservative
+            || label != Label::Hint
+            || case_flips(value) >= 2
+            || value
+                .as_bytes()
+                .windows(2)
+                .any(|w| w[0].is_ascii_digit() && w[1].is_ascii_alphabetic())
+    }
+
+    fn decoded(self) -> fn(&str) -> String {
+        match self {
+            Self::Conservative => captured,
+            Self::Model => model_content,
+        }
+    }
+
+    fn json(self, content: &Value) -> Value {
+        json(content, self.decoded(), Some(self))
+    }
+}
+
+/// Names and texts are judged without NUL bytes, which `mask` removes:
+/// they must not split a label or a secret.
+fn json(content: &Value, mask: fn(&str) -> String, numbers: Option<Tier>) -> Value {
     // `above` holds the fields around `content` whose names can convict a value, so ordinary names cost nothing below.
     fn walk(
         content: &Value,
         field: &str,
         above: &mut Vec<Field>,
         mask: fn(&str) -> String,
-        hides: fn(&str, &Value) -> bool,
+        numbers: Option<Tier>,
     ) -> Value {
-        let concealed =
-            |text: &str| above.iter().any(|above| above.hides(text)) || hides(field, content);
+        let concealed = |text: &str| {
+            above.iter().any(|above| above.hides(text))
+                || numbers.is_some_and(|tier| {
+                    numbers::named(field, text, tier) || (content.is_number() && mask(text) != text)
+                })
+        };
         match content {
             Value::String(text) if concealed(&text.replace('\0', "")) => {
                 Value::String(SECRET.into())
@@ -1508,7 +1577,7 @@ fn json(content: &Value, mask: fn(&str) -> String, hides: fn(&str, &Value) -> bo
             Value::Array(items) => Value::Array(
                 items
                     .iter()
-                    .map(|item| walk(item, field, above, mask, hides))
+                    .map(|item| walk(item, field, above, mask, numbers))
                     .collect(),
             ),
             Value::Object(map) => {
@@ -1517,7 +1586,7 @@ fn json(content: &Value, mask: fn(&str) -> String, hides: fn(&str, &Value) -> bo
                     let name = name.replace('\0', "");
                     let outer = above.len();
                     above.extend(Field::of(&name));
-                    let value = walk(value, &name, above, mask, hides);
+                    let value = walk(value, &name, above, mask, numbers);
                     above.truncate(outer);
                     let mut name = mask(&name);
                     // Two names can mask to one text. Both values stay.
@@ -1531,7 +1600,7 @@ fn json(content: &Value, mask: fn(&str) -> String, hides: fn(&str, &Value) -> bo
             other => other.clone(),
         }
     }
-    walk(content, "", &mut Vec::new(), mask, hides)
+    walk(content, "", &mut Vec::new(), mask, numbers)
 }
 
 fn form_decoded(text: &str) -> String {
@@ -2876,7 +2945,8 @@ mod tests {
     #[test]
     fn a_joined_key_inside_a_longer_secret_leaves_no_part_of_it() {
         let key = ["-ghp", "_q7Rk2Zp9Lw4X"].concat();
-        let jwt = ["eyJ", "hbGciOiJIUzI1NiJ9.cGF5bG9hZA", &key, ".c2lnbmF0dXJl"].concat();
+        // Put the joined key inside a valid base64url signature.
+        let jwt = ["eyJ", "hbGciOiJIUzI1NiJ9.e30.YWJj", &key, "AAA"].concat();
         let bot = ["110201543", ":AAHdqTcvCH1vGWJ", &key].concat();
         for text in [file_content(&jwt, false), stored(&jwt)] {
             assert_eq!(text, SECRET);

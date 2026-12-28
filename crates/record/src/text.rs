@@ -95,8 +95,19 @@ fn configured(text: &str, hidden: &[String], cut: Option<usize>) -> String {
 }
 
 pub(super) fn stored(text: &str, hidden: &[String], cut: Option<usize>) -> String {
+    redact(text, hidden, cut, psyche_masking::model_content)
+}
+
+/// A person can paste a payment number without any surrounding explanation.
+pub fn mask_input(text: &str, hidden: &[String]) -> String {
+    redact(text, hidden, None, |text| {
+        psyche_masking::file_content(text, false)
+    })
+}
+
+fn redact(text: &str, hidden: &[String], cut: Option<usize>, detect: fn(&str) -> String) -> String {
     let masked = configured(text, hidden, cut);
-    let recognized = psyche_masking::file_content(&masked, false);
+    let recognized = detect(&masked);
     if recognized == masked {
         masked
     } else {
@@ -345,7 +356,7 @@ pub(super) fn prepare(
                 mask(&mut t.about)
             }
         }
-        Entry::Words(m) => mask(&mut m.text),
+        Entry::Words(m) => m.text = mask_input(&m.text, hidden),
         Entry::Note(plug, n) => {
             mask(plug);
             mask(&mut n.text)

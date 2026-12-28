@@ -127,6 +127,7 @@ fn field_start(text: &str) -> usize {
 pub fn continues_line(text: &str) -> bool {
     let tail = text.trim_end();
     if tail.ends_with([':', '=', '：', '|'])
+        || super::numbers::card_context(tail)
         || super::ends_in_name(tail.rsplit('\n').next().unwrap_or_default())
     {
         return true;
@@ -190,6 +191,16 @@ pub fn discardable_prefix(text: &str) -> usize {
 /// Offsets refer to the input before `file_content` replaces complete keys.
 pub fn undecided_start(text: &str) -> usize {
     let mut start = field_start(text).min(super::numbers::pending(text));
+    // The writer hides an open key as soon as BEGIN is complete. Never
+    // release a partial marker while the rest may still arrive.
+    if text.contains('-') {
+        static OPEN: LazyLock<Regex> = LazyLock::new(|| {
+            Regex::new(r"(?:-{1,5}|-----B(?:E(?:G(?:I(?:N[A-Z ]{0,59}-{0,4})?)?)?)?)\z").unwrap()
+        });
+        if let Some(marker) = OPEN.find(text) {
+            start = start.min(marker.start());
+        }
+    }
     // Only an unfinished field needs to wait. A complete value can be
     // masked even when the surrounding object is still being streamed.
     if text.contains('{') {
@@ -215,7 +226,11 @@ pub fn undecided_start(text: &str) -> usize {
     for (i, _) in text[word..].char_indices() {
         let at = word + i;
         let tail = &text[at..];
-        if "eyJ".starts_with(tail) || tail.starts_with("eyJ") {
+        if tail == "e"
+            || ["ey", "ew", "e3"]
+                .iter()
+                .any(|prefix| tail.starts_with(prefix))
+        {
             return at.min(start);
         }
         if text[..at].ends_with(|c| token_char(c) && c != '-') {

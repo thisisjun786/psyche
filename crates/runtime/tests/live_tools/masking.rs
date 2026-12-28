@@ -67,7 +67,7 @@ impl Model for Replies {
             } else if self.case == Case::Thinking {
                 let raw = match self.format {
                     Format::Messages => json!({
-                        "type":"thinking", "thinking":HIDDEN, "signature":"signed"
+                        "type":"thinking", "thinking":"safe", "signature":HIDDEN
                     }),
                     Format::Responses => json!({
                         "type":"reasoning", "id":"rs_1", "encrypted_content":HIDDEN, "summary":[]

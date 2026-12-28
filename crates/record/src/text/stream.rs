@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MIT
-use super::{configured, escapes, stored};
+use super::{configured, escapes, mask_input, stored};
 
 /// One answer's visible text, split at arbitrary UTF-8 boundaries.
 /// Feed only text deltas. Consume the stream once with `finish`.
 pub struct StreamingMasker {
     hidden: Vec<String>,
+    mask: fn(&str, &[String]) -> String,
     raw: String,
     sent: String,
     scan_at: usize,
@@ -15,17 +16,27 @@ pub struct StreamingMasker {
 }
 
 impl StreamingMasker {
+    /// Conservative default for callers screening user input and identifiers.
     pub fn new(hidden: Vec<String>) -> Self {
+        Self {
+            mask: mask_input,
+            ..Self::model(hidden)
+        }
+    }
+
+    /// Match the policy used to journal a completed model answer.
+    pub fn model(hidden: Vec<String>) -> Self {
         // Compile the shared patterns once at construction, before the
         // first provider delta needs an immediate response.
         static INIT: std::sync::Once = std::sync::Once::new();
         INIT.call_once(|| {
-            psyche_masking::file_content("", false);
+            psyche_masking::model_content("");
             psyche_masking::undecided_start("");
             psyche_masking::continues_line("");
         });
         Self {
             hidden,
+            mask: |text, hidden| stored(text, hidden, None),
             raw: String::new(),
             sent: String::new(),
             scan_at: 0,
@@ -77,11 +88,11 @@ impl StreamingMasker {
         self.long_field = cut == self.raw.len()
             && configured.len() - ready > 512
             && configured.ends_with(char::is_alphanumeric);
-        let mut safe = stored(&configured[..ready], &self.hidden, None);
+        let mut safe = (self.mask)(&configured[..ready], &self.hidden);
         // An undecided match may overlap a completed one. Emit only bytes
         // that both interpretations already share.
         if cut < self.raw.len() || ready < configured.len() {
-            let full = stored(&self.raw, &self.hidden, None);
+            let full = (self.mask)(&self.raw, &self.hidden);
             let same = full
                 .bytes()
                 .zip(safe.bytes())
@@ -122,7 +133,7 @@ impl StreamingMasker {
 
     /// Flush the last undecided suffix using the writer's final policy.
     pub fn finish(self) -> String {
-        stored(&self.raw, &self.hidden, None)
+        (self.mask)(&self.raw, &self.hidden)
             .strip_prefix(&self.sent)
             .unwrap_or_default()
             .to_owned()

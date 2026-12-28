@@ -21,11 +21,20 @@ fn only_compact_tokens_with_json_objects_are_secrets() {
         assert_eq!(file_content(&text, false), text);
         assert_eq!(captured(&text), text);
     }
-    for text in [token.clone(), format!("{}.e30.YQ", URL.encode(r#"{"a":1}"#))] {
+    for text in [
+        token,
+        format!("{}.e30.YQ", URL.encode(r#"{"a":1}"#)),
+        format!("{}.e30.", URL.encode(r#"{"alg":"none"}"#)),
+        format!("{}.e30.YQ", URL.encode("{\n}")),
+    ] {
         assert_eq!(stored(&text), SECRET);
+        assert_eq!(psyche_masking::model_content(&text), SECRET);
         assert_eq!(captured(&text), SECRET);
         assert_eq!(file_content(&text, true), SECRET);
-        assert_eq!(file_content(&format!("use {text}."), false), format!("use {SECRET}."));
+        assert_eq!(
+            file_content(&format!("use {text}."), false),
+            format!("use {SECRET}.")
+        );
         for end in 1..text.len() {
             assert_eq!(undecided_start(&text[..end]), 0);
         }

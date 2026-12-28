@@ -163,6 +163,15 @@ fn reply(status: u16, body: &str) -> String {
     )
 }
 
+#[tokio::test]
+async fn escaped_failure_event_prevents_a_later_completion() {
+    let failed =
+        r#"data: {"type":"response\u002efailed","response":{"error":{"code":"server_error"}}}"#;
+    let done = r#"data: {"type":"response.completed","response":{"output":[]}}"#;
+    let body = reply(200, &format!("{failed}\n\n{done}\n\n"));
+    assert_eq!(run(Format::Responses, body).await, Err(later()));
+}
+
 fn json_reply(body: &str) -> String {
     format!(
         "HTTP/1.0 200 OK\r\nContent-Type: Application/JSON; charset=utf-8\r\nContent-Length: {}\r\n\r\n{body}",
@@ -192,7 +201,10 @@ async fn direct_json_responses_keep_output_and_usage() {
 
 #[tokio::test]
 async fn direct_json_errors_preserve_classification_and_cancellation() {
-    let body = json!({"error":{"code":"context_length_exceeded"},"usage":{"input_tokens":9,"input_tokens_details":{"cached_tokens":2}}});
+    let body = json!({
+        "error":{"code":"context_length_exceeded"},
+        "usage":{"input_tokens":9,"input_tokens_details":{"cached_tokens":2}}
+    });
     for (action, expected) in [
         (AfterUsage::Continue, ModelError::TooLong),
         (AfterUsage::Cancel, ModelError::Cancelled),
@@ -208,18 +220,33 @@ async fn direct_json_errors_preserve_classification_and_cancellation() {
 
 #[tokio::test]
 async fn direct_json_requires_one_complete_terminal_body_before_releasing_calls() {
-    let body = json!({"status":"completed","output":[
+    let output = json!([
         {"type":"function_call","call_id":"1","name":"read","arguments":"{}"}
-    ]}).to_string();
+    ]);
+    let body = json!({"status":"completed","output":output}).to_string();
     for invalid in [
         body[..body.len() - 1].to_owned(),
         format!("{body} junk"),
         body.replace("completed", "in_progress"),
+        json!({"output":output}).to_string(),
     ] {
         assert!(run(Format::Responses, json_reply(&invalid)).await.is_err());
     }
-    let oversized = format!("{body}{}", " ".repeat(16 * 1024 * 1024 + 1 - body.len()));
-    assert_eq!(run(Format::Responses, json_reply(&oversized)).await, Err(later()));
+}
+
+#[tokio::test]
+async fn direct_json_counts_trailing_whitespace_toward_the_body_limit() {
+    let mut body = r#"{"status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"ok"}]}]}"#.to_owned();
+    body.extend(std::iter::repeat_n(' ', 16 * 1024 * 1024 - body.len()));
+    assert_eq!(
+        run(Format::Responses, json_reply(&body)).await,
+        Ok(Stop::Done)
+    );
+    body.push(' ');
+    assert_eq!(
+        run(Format::Responses, json_reply(&body)).await,
+        Err(later())
+    );
 }
 
 #[tokio::test]

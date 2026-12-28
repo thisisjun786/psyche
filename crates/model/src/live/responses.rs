@@ -13,6 +13,7 @@ pub(crate) struct Responses {
     model: String,
     pub(super) usage: Usage,
     pub(super) prompt: Option<u64>,
+    pub(super) retry_reason: Option<&'static str>,
 }
 
 #[derive(Deserialize)]
@@ -27,45 +28,100 @@ struct Event<'a> {
 
 #[derive(Deserialize)]
 struct Response<'a> {
-    status: Option<String>,
-    #[serde(default)]
-    incomplete_details: Value,
+    status: Option<Value>,
+    incomplete_details: Option<Value>,
+    finish_reason: Option<Value>,
+    stop_reason: Option<Value>,
     error: Option<Value>,
     model: Option<String>,
     account: Option<String>,
     #[serde(default)]
     usage: Value,
     #[serde(borrow)]
-    output: Option<Vec<&'a RawValue>>,
+    output: Option<&'a RawValue>,
 }
 
-fn malformed() -> ModelError {
-    ModelError::Fatal("Malformed Responses event".into())
+#[derive(Deserialize)]
+struct Item {
+    #[serde(rename = "type")]
+    kind: String,
+    status: Option<String>,
 }
 
-fn string(value: &Value) -> Result<String, ModelError> {
-    value.as_str().map(str::to_owned).ok_or_else(malformed)
+#[derive(Deserialize)]
+struct Message {
+    role: Option<String>,
+    content: Value,
+    refusal: Option<Value>,
 }
 
-fn call(item: &Value, calls: &mut BTreeSet<String>) -> Result<Block, ModelError> {
-    let args = item["arguments"]
-        .as_str()
-        .ok_or_else(super::failure::later)?;
-    super::validate_arguments(args)?;
-    let id = string(&item["call_id"])?;
-    let tool = string(&item["name"])?;
-    if id.trim().is_empty() || tool.trim().is_empty() || !calls.insert(id.clone()) {
-        return Err(malformed());
-    }
-    Ok(Block::Call {
-        item_id: match &item["id"] {
-            Value::Null => None,
-            value => Some(string(value)?),
-        },
-        id,
-        tool,
-        args: Json(args.to_owned()),
-    })
+#[derive(Deserialize)]
+struct Call<'a> {
+    id: Option<String>,
+    call_id: Option<String>,
+    name: Option<String>,
+    #[serde(borrow)]
+    arguments: Option<&'a RawValue>,
+}
+
+const EVENT: &str = "Responses event is malformed.";
+const DELTA: &str = "Responses text delta is missing or invalid.";
+const BODY: &str = "Responses terminal body is missing or malformed.";
+const STATUS: &str = "Responses did not report successful completion.";
+const REASON: &str = "Responses returned an invalid stop reason.";
+const ERROR: &str = "Responses returned an error with the answer.";
+const OUTPUT: &str = "Responses output is missing or is not an array.";
+const ITEM: &str = "Responses output item is malformed.";
+const ITEM_STATUS: &str = "Responses output item has an invalid status.";
+const CONTENT: &str = "Responses message content is missing or invalid.";
+const TEXT: &str = "Responses output text is missing or invalid.";
+const REFUSAL: &str = "Responses refusal is missing or invalid.";
+const CALL_FIELDS: &str = "Responses function call has invalid or repeated fields.";
+const CALL_ID: &str = "Responses function call has no usable ID.";
+const DUPLICATE: &str = "Responses repeated a function call ID.";
+const NAME: &str = "Responses function call has no usable name.";
+
+/// Only known, fixed diagnostics may enter a journal. Other model adapters
+/// can supply arbitrary strings in the same error variant.
+pub fn responses_diagnostic(error: &ModelError) -> Option<&'static str> {
+    let ModelError::Fatal(reason) = error else {
+        return None;
+    };
+    [
+        EVENT,
+        DELTA,
+        BODY,
+        STATUS,
+        REASON,
+        ERROR,
+        OUTPUT,
+        ITEM,
+        ITEM_STATUS,
+        CONTENT,
+        TEXT,
+        REFUSAL,
+        CALL_FIELDS,
+        CALL_ID,
+        DUPLICATE,
+        NAME,
+    ]
+    .into_iter()
+    .find(|&message| message == reason)
+}
+
+fn invalid(reason: &'static str) -> ModelError {
+    ModelError::Fatal(reason.into())
+}
+
+fn arguments_json(raw: &RawValue) -> Option<String> {
+    // Preserve number literals, escaping and key order in object arguments.
+    let args = if raw.get().starts_with('{') {
+        raw.get().to_owned()
+    } else {
+        serde_json::from_str::<String>(raw.get()).ok()?
+    };
+    super::validate_arguments(&args).ok()?;
+    Some(args)
 }
 
 impl Responses {
@@ -74,100 +130,205 @@ impl Responses {
             model,
             usage: Usage::default(),
             prompt: None,
+            retry_reason: None,
         }
     }
 
+    fn retry(&mut self, reason: &'static str) -> ModelError {
+        self.retry_reason = Some(reason);
+        super::failure::later()
+    }
+
+    fn call(&mut self, raw: &RawValue, calls: &mut BTreeSet<String>) -> Result<Block, ModelError> {
+        let Call {
+            mut id,
+            call_id,
+            name,
+            arguments,
+        } = serde_json::from_str(raw.get()).map_err(|_| invalid(CALL_FIELDS))?;
+        // A translated call can carry just one identifier. Use it once, as
+        // the correlation ID, without inventing a separate replay item ID.
+        let call_id = call_id
+            .or_else(|| id.take())
+            .filter(|s| !s.trim().is_empty())
+            .ok_or_else(|| invalid(CALL_ID))?;
+        let tool = name
+            .filter(|s| !s.trim().is_empty())
+            .ok_or_else(|| invalid(NAME))?;
+        if !calls.insert(call_id.clone()) {
+            return Err(invalid(DUPLICATE));
+        }
+        let args = arguments.and_then(arguments_json).ok_or_else(|| {
+            self.retry("Responses function arguments must be a complete JSON object.")
+        })?;
+        Ok(Block::Call {
+            item_id: id.filter(|s| !s.trim().is_empty()),
+            id: call_id,
+            tool,
+            args: Json(args),
+        })
+    }
+
     pub(crate) fn event(&mut self, raw: &str) -> Result<Vec<Piece>, ModelError> {
-        let event: Event = serde_json::from_str(raw).map_err(|_| malformed())?;
+        if !raw.trim_start().starts_with('{') {
+            return Err(invalid(EVENT));
+        }
+        let event: Event = serde_json::from_str(raw).map_err(|_| invalid(EVENT))?;
         match event.kind.as_str() {
             "response.output_text.delta" | "response.refusal.delta" => {
-                let delta = event.delta.ok_or_else(malformed)?;
-                let text = serde_json::from_str(delta.get()).map_err(|_| malformed())?;
+                let delta = event.delta.ok_or_else(|| invalid(DELTA))?;
+                let text = serde_json::from_str(delta.get()).map_err(|_| invalid(DELTA))?;
                 Ok(vec![Piece::Text(text)])
             }
             "response.completed" | "response.incomplete" => {
-                let response = event.response.ok_or_else(malformed)?;
-                self.finish(
-                    serde_json::from_str(response.get()).map_err(|_| malformed())?,
-                    event.kind == "response.incomplete",
-                )
+                let response = event.response.ok_or_else(|| invalid(BODY))?;
+                self.finish(response.get(), Some(event.kind.as_str()))
             }
             _ => Ok(Vec::new()),
         }
     }
 
-    fn finish(
-        &mut self,
-        response: Response<'_>,
-        incomplete: bool,
-    ) -> Result<Vec<Piece>, ModelError> {
+    pub(super) fn body(&mut self, raw: &str) -> Result<Vec<Piece>, ModelError> {
+        self.finish(raw, None)
+    }
+
+    fn finish(&mut self, raw: &str, event: Option<&str>) -> Result<Vec<Piece>, ModelError> {
+        if !raw.trim_start().starts_with('{') {
+            return Err(invalid(BODY));
+        }
+        let response: Response = serde_json::from_str(raw).map_err(|_| invalid(BODY))?;
         let mut observations = Observations::new(Format::Responses);
         observations.observe(&response.usage);
         self.prompt = response.usage["input_tokens"].as_u64();
         // A completed response can report usage even when its calls are invalid.
         self.usage = observations.usage(response.model, response.account);
         let counts = Piece::Usage(self.usage.clone());
-        if incomplete || response.status.as_deref() == Some("incomplete") {
-            let stop = if response.incomplete_details["reason"] == "content_filter" {
-                Stop::Refused
-            } else {
-                Stop::CutOff
-            };
-            return Ok(vec![counts, Piece::End(stop)]);
+        if response.error.is_some() {
+            return Err(invalid(ERROR));
         }
-        if response.error.is_some()
-            || !matches!(response.status.as_deref(), None | Some("completed"))
+        let status = response.status.as_ref();
+        let mut expects_calls = false;
+        let mut incomplete = event == Some("response.incomplete")
+            || status.is_some_and(|s| s == "incomplete")
+            || response.incomplete_details.is_some();
+        if response
+            .incomplete_details
+            .is_some_and(|d| d["reason"] == "content_filter")
         {
-            return Err(malformed());
+            return Ok(vec![counts, Piece::End(Stop::Refused)]);
+        }
+        for reason in [response.finish_reason, response.stop_reason]
+            .into_iter()
+            .flatten()
+        {
+            let reason = reason.as_str().ok_or_else(|| invalid(REASON))?;
+            match reason.trim().to_ascii_lowercase().as_str() {
+                "content_filter" | "refusal" => return Ok(vec![counts, Piece::End(Stop::Refused)]),
+                "length"
+                | "max_tokens"
+                | "max_output_tokens"
+                | "model_context_window_exceeded"
+                | "pause_turn"
+                | "incomplete" => incomplete = true,
+                "tool_use" | "tool_calls" | "function_call" => expects_calls = true,
+                "stop" | "end_turn" | "stop_sequence" | "completed" => {}
+                _ => return Err(invalid(REASON)),
+            }
+        }
+        if incomplete {
+            return Ok(vec![counts, Piece::End(Stop::CutOff)]);
+        }
+        // Only a terminal SSE event can supply a missing completion status.
+        match status {
+            Some(s) if s == "completed" => {}
+            None if event == Some("response.completed") => {}
+            _ => return Err(invalid(STATUS)),
         }
 
+        self.output(
+            response.output.ok_or_else(|| invalid(OUTPUT))?,
+            counts,
+            expects_calls,
+        )
+    }
+
+    fn output(
+        &mut self,
+        output: &RawValue,
+        counts: Piece,
+        expects_calls: bool,
+    ) -> Result<Vec<Piece>, ModelError> {
         // A later refusal or cutoff invalidates every call in this answer.
+        let output: Vec<&RawValue> =
+            serde_json::from_str(output.get()).map_err(|_| invalid(OUTPUT))?;
         let mut items = Vec::new();
         let mut refused = false;
         let mut call_count = 0;
-        for raw in response.output.ok_or_else(malformed)? {
-            let item: Value = serde_json::from_str(raw.get()).map_err(|_| malformed())?;
-            match item.get("status") {
-                Some(status) if status == "incomplete" => {
-                    return Ok(vec![counts, Piece::End(Stop::CutOff)]);
-                }
-                Some(status) if status == "completed" => {}
-                None => {}
-                _ => return Err(malformed()),
+        let mut empty_message = false;
+        for raw in output {
+            // Serde also accepts positional arrays for structs.
+            if !raw.get().starts_with('{') {
+                return Err(invalid(ITEM));
             }
-            if item["type"] == "function_call" {
+            let item: Item = serde_json::from_str(raw.get()).map_err(|_| invalid(ITEM))?;
+            match item.status.as_deref() {
+                Some("incomplete") => return Ok(vec![counts, Piece::End(Stop::CutOff)]),
+                Some("completed") | None => {}
+                _ => return Err(invalid(ITEM_STATUS)),
+            }
+            if item.kind == "function_call" {
                 call_count += 1;
             }
-            if item["type"] == "message" {
-                for part in item["content"].as_array().ok_or_else(malformed)? {
+            if item.kind == "message" {
+                let message: Message =
+                    serde_json::from_str(raw.get()).map_err(|_| invalid(CONTENT))?;
+                if message.refusal.is_some() {
+                    return Ok(vec![counts, Piece::End(Stop::Refused)]);
+                }
+                // Some translators emit a textless assistant placeholder with calls.
+                if message.role.as_deref() == Some("assistant")
+                    && (message.content.is_null() || message.content == "")
+                {
+                    empty_message = true;
+                    continue;
+                }
+                for part in message.content.as_array().ok_or_else(|| invalid(CONTENT))? {
                     match part["type"].as_str() {
-                        Some("output_text") if !part["text"].is_string() => return Err(malformed()),
+                        Some("output_text") if !part["text"].is_string() => {
+                            return Err(invalid(TEXT));
+                        }
                         Some("refusal") => {
-                            part["refusal"].as_str().ok_or_else(malformed)?;
+                            part["refusal"].as_str().ok_or_else(|| invalid(REFUSAL))?;
                             refused = true;
                         }
                         _ => {}
                     }
                 }
             }
-            items.push((raw, item));
+            items.push((raw, item.kind));
+        }
+        if empty_message && call_count == 0 {
+            return Err(invalid(CONTENT));
+        }
+        if !refused && expects_calls && call_count == 0 {
+            return Err(self.retry("Responses reported tool use without a final function call."));
         }
         if !refused && call_count > super::MAX_CALLS {
-            return Err(super::failure::later());
+            return Err(self.retry("Responses exceeded the function call limit."));
         }
 
         let mut pieces = Vec::new();
         let mut calls = BTreeSet::new();
         let mut stop = if refused { Stop::Refused } else { Stop::Done };
-        for (raw, item) in items {
-            match item["type"].as_str().ok_or_else(malformed)? {
+        for (raw, kind) in items {
+            match kind.as_str() {
                 "reasoning" | "message" => pieces.push(Piece::Block(Block::Opaque {
                     provider: Format::Responses.name().into(),
                     model: self.model.clone(),
                     raw: Json(raw.get().to_owned()),
                 })),
                 "function_call" if !refused => {
-                    pieces.push(Piece::Block(call(&item, &mut calls)?));
+                    pieces.push(Piece::Block(self.call(raw, &mut calls)?));
                     stop = Stop::Calls;
                 }
                 _ => {}

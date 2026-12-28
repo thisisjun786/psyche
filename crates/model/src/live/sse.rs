@@ -5,7 +5,7 @@ use std::collections::VecDeque;
 
 // Responses repeats the complete output in one event. Leave room for that
 // plus deltas and framing, counting even comments that never emit pieces.
-const MAX_EVENT: usize = 16 * 1024 * 1024;
+pub(super) const MAX_EVENT: usize = 16 * 1024 * 1024;
 const MAX_BODY: usize = 64 * 1024 * 1024;
 
 /// Frame bytes before decoding UTF-8. CRLF can straddle two HTTP chunks.

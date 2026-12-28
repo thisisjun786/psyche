@@ -146,6 +146,8 @@ async fn scripted(format: Format, failure: Failure) {
         measurement.retry_reason,
         Some(match failure {
             Failure::Server => "The model gateway reported a temporary failure.",
+            Failure::Arguments if format == Format::Responses =>
+                "Responses function arguments must be a complete JSON object.",
             Failure::Arguments | Failure::Eof =>
                 "The model returned an invalid or incomplete answer.",
         })

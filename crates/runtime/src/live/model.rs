@@ -266,6 +266,13 @@ impl Driver {
                 && !self.run.can_retry())
         {
             self.receipt(&mut report).await?;
+            if let Some(reason) = report
+                .error
+                .as_ref()
+                .and_then(psyche_model::responses_diagnostic)
+            {
+                self.session.note(reason).await?;
+            }
             return Err(Error::Unavailable(Module::Gateway));
         }
         if let Some(summary) = self.summary.take() {

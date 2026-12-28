@@ -8,6 +8,7 @@ mod sse;
 mod transport;
 use crate::usage::{self, Attempt};
 use psyche_types::{At, Format, Receipt, Reset, Usage, Wire};
+pub use responses::responses_diagnostic;
 pub use riya::RiyaReceipt;
 use std::sync::Arc;
 pub use transport::Gateway;

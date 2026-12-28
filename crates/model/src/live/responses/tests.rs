@@ -327,6 +327,7 @@ fn translated_stop_signals_veto_even_complete_calls() {
             Stop::CutOff,
         ),
         (r#""finish_reason":"length""#, Stop::CutOff),
+        (r#""finish_reason":"MAX_TOKENS""#, Stop::CutOff),
         (r#""stop_reason":"max_tokens""#, Stop::CutOff),
         (r#""finish_reason":"content_filter""#, Stop::Refused),
         (r#""stop_reason":"refusal""#, Stop::Refused),
@@ -356,4 +357,62 @@ fn duplicate_call_diagnostic_contains_no_provider_text() {
             "Responses repeated a function call ID.".into()
         ))
     );
+}
+
+#[test]
+fn empty_messages_must_not_hide_a_refusal_or_a_broken_item() {
+    for item in [
+        r#"{"type":"message","role":"assistant"}"#,
+        r#"{"type":"message","role":"assistant","content":null,"refusal":"declined"}"#,
+        r#"{"type":"message","role":"user","content":""}"#,
+        r#"["reasoning",null,[]]"#,
+    ] {
+        let result = complete(&format!("{CALL},{item}"));
+        assert!(!matches!(result, Ok(ref pieces) if pieces.last()==Some(&Piece::End(Stop::Calls))));
+    }
+}
+
+#[test]
+fn direct_body_must_confirm_completion_and_preserve_rejected_usage() {
+    let mut decoder = Responses::new("configured".into());
+    for metadata in [
+        r#""status":"completed","stop_reason":{}"#,
+        r#""status":"failed""#,
+        r#""status":"completed","finish_reason":"error""#,
+        r#""status":"completed","error":{"message":"private"}"#,
+        r#""status":"in_progress""#,
+        r#""object":"response""#,
+    ] {
+        let raw = format!(r#"{{{metadata},"output":[{CALL}],"usage":{{"output_tokens":14008}}}}"#);
+        let error = decoder.body(&raw).unwrap_err();
+        assert!(responses_diagnostic(&error).is_some());
+        assert_eq!(decoder.usage.output, Some(14008));
+    }
+    let raw = format!(r#"{{"status":"completed","finish_reason":"tool_calls","output":[{CALL}]}}"#);
+    assert!(matches!(
+        decoder.body(&raw).unwrap().as_slice(),
+        [
+            Piece::Block(Block::Call { .. }),
+            Piece::Usage(_),
+            Piece::End(Stop::Calls)
+        ]
+    ));
+    assert_eq!(
+        responses_diagnostic(&ModelError::Fatal(
+            "Responses event is malformed. private".into()
+        )),
+        None
+    );
+}
+
+#[test]
+fn item_previews_cannot_supply_missing_terminal_calls() {
+    let mut decoder = Responses::new("configured".into());
+    for _ in 0..2 {
+        let preview = format!(r#"{{"type":"response.output_item.done","item":{CALL}}}"#);
+        assert!(decoder.event(&preview).unwrap().is_empty());
+    }
+    let final_event = r#"{"type":"response.completed","response":{"finish_reason":"tool_calls","output":[],"usage":{"output_tokens":241}}}"#;
+    assert!(decoder.event(final_event).is_err());
+    assert_eq!(decoder.usage.output, Some(241));
 }

@@ -64,6 +64,17 @@ pub(super) fn quoted(direct: &str) -> Vec<Range<usize>> {
     spans
 }
 
+const KOREAN_ENDINGS: [&str; 8] = [
+    "\u{c785}\u{b2c8}\u{b2e4}",
+    "\u{c774}\u{c5d0}\u{c694}",
+    "\u{c608}\u{c694}",
+    "\u{c774}\u{c57c}",
+    "\u{c774}\u{ace0}",
+    "\u{c57c}",
+    "\u{ace0}",
+    "\u{c774}\u{b2e4}",
+];
+
 /// A quote inside a word or a doubled quote might be part of the value.
 /// Do not accept a prefix or guess where an unfinished quotation ends.
 pub(super) fn quoted_value<'a>(
@@ -73,10 +84,30 @@ pub(super) fn quoted_value<'a>(
 ) -> Result<&'a str, &'static str> {
     let mut tail = direct[span.end..].chars();
     tail.next().ok_or(ASK)?;
-    let rest = tail
-        .as_str()
-        .trim_start_matches([',', '.', ';', '!', '?', ')', '\u{3002}', '\u{ff0c}']);
-    if !rest.is_empty() && !rest.starts_with(char::is_whitespace) && !rest.starts_with(hangul) {
+    let rest = tail.as_str();
+    let end = sentence_end(rest, 0);
+    let clause = rest[..end].trim_end();
+    // A closing quote only delimits one span. The rest of the statement
+    // must be a known ending or instruction, never another possible value.
+    let clause = KOREAN_ENDINGS
+        .iter()
+        .find_map(|ending| clause.strip_prefix(ending))
+        .unwrap_or(clause);
+    if !clause.is_empty()
+        && (!clause.starts_with(mark)
+            || !quoted(clause).is_empty()
+            || !instructs(connected(clause)))
+    {
+        return Err(ASK);
+    }
+    // A list can also continue after a semicolon or on the next line.
+    let next = rest[end..]
+        .trim_start_matches(|c: char| c.is_whitespace() || ".;!?\u{3002}*-+\u{2022}".contains(c));
+    let alternative = CONNECTORS
+        .iter()
+        .find_map(|word| whole(next, word))
+        .unwrap_or(next);
+    if opens(alternative.trim_start(), 0).is_some() || whole(next, "or").is_some() {
         return Err(ASK);
     }
     Ok(&plain[span])
@@ -803,6 +834,11 @@ pub(super) fn value(
         return Ok(Some(quoted_value(plain, direct, span)?.to_owned()));
     }
     let end = sentence_end(direct, start);
+    let sentence = &direct[start..end];
+    // An unquoted prefix followed by a quoted value is ambiguous too.
+    if !quoted(sentence).is_empty() {
+        return Err(ASK);
+    }
     let word = token(&plain[..end], start);
     let digits = word.contains(|c: char| c.is_ascii_digit());
     if !matches!(kind, Kind::Named(_)) || !joins {
@@ -823,7 +859,6 @@ pub(super) fn value(
     // The rule stays in force while people talk about the detail itself.
     let rest = &lower[start..];
     let noun = kind.name().rsplit(' ').next().unwrap_or_default();
-    let sentence = &direct[start..end];
     if korean_command(sentence)
         || (!asked && (identifier(noun) || noun == "name") && discussed(rest))
         || (!asked && person(noun) && happening(direct, start) && !plausible(plain, direct, start))
@@ -838,16 +873,7 @@ pub(super) fn value(
         })
         .map_or(sentence.len(), |(at, _)| at);
     let mut value = plain[start..start + cut].trim_end_matches([' ', ',']);
-    for ending in [
-        "\u{c785}\u{b2c8}\u{b2e4}",
-        "\u{c774}\u{c5d0}\u{c694}",
-        "\u{c608}\u{c694}",
-        "\u{c774}\u{c57c}",
-        "\u{c774}\u{ace0}",
-        "\u{c57c}",
-        "\u{ace0}",
-        "\u{c774}\u{b2e4}",
-    ] {
+    for ending in KOREAN_ENDINGS {
         if let Some(stem) = value.strip_suffix(ending)
             && !stem.is_empty()
         {

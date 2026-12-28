@@ -1685,6 +1685,23 @@ mod tests {
     }
 
     #[test]
+    fn a_complete_quote_can_precede_an_instruction_or_an_independent_sentence() {
+        let rules = Kinds::from([Kind::Named("password".into())]);
+        for ending in [
+            ", and please don't keep it.",
+            ". Translate \"good morning\".",
+            "\u{c774}\u{c57c}.",
+        ] {
+            let turn = filter(format!(r#"My password is "foo"{ending}"#), &rules).unwrap();
+            assert_eq!(turn.values, ["foo"]);
+            assert_eq!(
+                turn.stored,
+                format!(r#"My password is "[not kept: password]"{ending}"#)
+            );
+        }
+    }
+
+    #[test]
     fn unclear_quoted_values_never_leave_a_suffix_in_history() {
         let rules = Kinds::from([Kind::Named("password".into())]);
         for text in [
@@ -1696,6 +1713,8 @@ mod tests {
             r#"My password is "foo" or bar."#,
             r#"My password is 'foo' / 'bar'."#,
             r#"My password is "foo"; "bar"."#,
+            r#"My password is "foo"; and "bar"."#,
+            "My password is \"foo\"\n- \"bar\".",
             r#"My password is foo7 and "bar"."#,
             r#"My password is "foo" or "bar", don't keep it."#,
             "My password is \u{201c}foo\u{201d} or \u{201c}bar\u{201d}.",

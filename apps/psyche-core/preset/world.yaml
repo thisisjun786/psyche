@@ -13,4 +13,4 @@ places:
   - The control tower and runway (Icarus), where work starts, pauses and stops
   - The Courtyard (Cradle), where a day unfolds and encounters take place
   - The Studio (Pieria), where an agent's voice and instructions take shape
-  - The Switchboard (RIYA), the planned route to model providers. This build uses an external gateway.
+  - The Switchboard (RIYA), where a call takes the route the core chose, by default an external gateway

@@ -59,7 +59,7 @@ OPTIONS for chat, run and rpc:
 Psyche Core fills the Core Slot. A Plug adds behavior at a named Outlet.
 Icarus runs sessions. Pieria supplies instructions, Moirai recalls memories
 and Cradle simulates daily life. Mnemosyne handles storage and Larnax selects
-methods. RIYA is the planned model gateway.
+methods. RIYA is the built-in model gateway.
 
 Optional engines for chat and run:
   --engines NAME[,NAME...]     Select from pieria, moirai and cradle

@@ -7,8 +7,13 @@ pub(crate) fn later() -> ModelError {
     ModelError::Later { after_ms: None }
 }
 
-pub(crate) fn malformed() -> ModelError {
-    ModelError::Fatal("Invalid model stream".into())
+pub(super) fn invalid_wire() -> ModelError {
+    ModelError::Fatal("Invalid model request".into())
+}
+
+/// Only for corrupt incoming data, never for request or credential checks.
+pub(super) fn malformed() -> ModelError {
+    ModelError::MalformedStream("Invalid model stream")
 }
 
 // A gateway hint must not park the caller longer than one silence window.
@@ -34,6 +39,15 @@ pub(crate) fn classify(status: u16, body: &Value, retry: Option<&str>) -> ModelE
         .or_else(|| body.get("error"))
         .unwrap_or(body);
     let kind = error["type"].as_str().unwrap_or_default();
+    // An event name alone is not a provider error. Flat error events can
+    // still carry their own code or message without a nested error object.
+    if status == 200
+        && matches!(kind, "" | "error" | "response.failed")
+        && !error["code"].is_string()
+        && !error["message"].is_string()
+    {
+        return malformed();
+    }
     let code = error["code"].as_str().unwrap_or(kind);
     let message = error["message"]
         .as_str()

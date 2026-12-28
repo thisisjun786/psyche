@@ -44,6 +44,8 @@ pub(super) fn encode(event: &Event) -> Value {
             let error = match error {
                 ModelError::TooLong => "too_long",
                 ModelError::Later => "later",
+                ModelError::MalformedStream => "malformed_stream",
+                ModelError::LocalPolicyBlock => "local_policy_block",
                 ModelError::Fatal => "fatal",
             };
             json!({"event":"failed","attempt":attempt,"error":error})
@@ -53,6 +55,7 @@ pub(super) fn encode(event: &Event) -> Value {
         }
         Event::Wake { attempt } => json!({"event":"wake","attempt":attempt}),
         Event::Allowed { id, rev } => json!({"event":"allowed","id":id,"rev":rev}),
+        Event::PolicyBlocked { id, rev } => json!({"event":"policy_blocked","id":id,"rev":rev}),
         Event::Denied { id, rev } => json!({"event":"denied","id":id,"rev":rev}),
         Event::Ask { id, rev } => json!({"event":"ask","id":id,"rev":rev}),
         Event::Unsure { id, rev } => json!({"event":"unsure","id":id,"rev":rev}),
@@ -107,6 +110,8 @@ pub(super) fn decode(v: &Value) -> Result<Event, StoreError> {
             error: match get(v, "error")? {
                 "too_long" => ModelError::TooLong,
                 "later" => ModelError::Later,
+                "malformed_stream" => ModelError::MalformedStream,
+                "local_policy_block" => ModelError::LocalPolicyBlock,
                 "fatal" => ModelError::Fatal,
                 _ => return Err(BAD),
             },
@@ -119,6 +124,10 @@ pub(super) fn decode(v: &Value) -> Result<Event, StoreError> {
             attempt: attempt()?,
         },
         "allowed" => Event::Allowed {
+            id: id()?,
+            rev: rev()?,
+        },
+        "policy_blocked" => Event::PolicyBlocked {
             id: id()?,
             rev: rev()?,
         },

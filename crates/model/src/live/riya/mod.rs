@@ -50,7 +50,7 @@ fn check_arguments(raw: &str, secret: &str) -> Result<(), ModelError> {
 /// Tool arguments are JSON within a string and need their own pass.
 fn check_json(mut raw: &str, secret: &str) -> Result<(), ModelError> {
     if raw.contains(secret) {
-        return Err(malformed());
+        return Err(ModelError::LocalPolicyBlock);
     }
     // Decoding into a map would discard duplicate field names and values.
     if raw.contains('\\') {
@@ -62,7 +62,7 @@ fn check_json(mut raw: &str, secret: &str) -> Result<(), ModelError> {
                 .ok_or_else(malformed)?
                 .map_err(|_| malformed())?;
             if decoded.contains(secret) {
-                return Err(malformed());
+                return Err(ModelError::LocalPolicyBlock);
             }
             raw = &raw[strings.byte_offset()..];
         }

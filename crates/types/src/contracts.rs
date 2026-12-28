@@ -424,6 +424,11 @@ pub enum ModelError {
         after_ms: Option<u64>,
     },
     TooLong,
+    /// The response structure was invalid. Retry only within the attempt budget.
+    /// Only allowlisted diagnostics may leave the adapter.
+    MalformedStream(&'static str),
+    /// Local protection could not safely release this request or reply.
+    LocalPolicyBlock,
     /// The provider read this request and would refuse the same bytes again.
     Refused(String),
     /// The model is unavailable due to its key, address, account or gateway.

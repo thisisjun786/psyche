@@ -243,7 +243,11 @@ pub(super) fn reason(why: Why) -> &'static str {
     match why {
         Why::Answer => "done",
         Why::Stopped | Why::CutOff => "cut",
-        Why::Limit | Why::ModelFailed | Why::KeepsDying => "failed",
+        Why::Limit
+        | Why::ModelFailed
+        | Why::MalformedStream
+        | Why::LocalPolicyBlock
+        | Why::KeepsDying => "failed",
         Why::Open | Why::StillRunning => "unknown",
     }
 }

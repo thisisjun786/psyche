@@ -221,6 +221,18 @@ impl PrivateHost {
                                 error: Failure::Later,
                             }
                         }
+                        Err(ModelError::MalformedStream(_)) => {
+                            delay = Duration::from_millis(crate::retry_ms(state.fails, None));
+                            Event::Failed {
+                                attempt,
+                                error: Failure::MalformedStream,
+                            }
+                        }
+                        Err(ModelError::LocalPolicyBlock) => {
+                            return PrivateEnd::ModelFailed(
+                                "Local policy blocked the request.".into(),
+                            );
+                        }
                         Err(ModelError::TooLong) => return PrivateEnd::TooLong,
                         Err(ModelError::Cancelled) => return PrivateEnd::Cancelled,
                         Err(ModelError::Refused(reason)) => return PrivateEnd::Refused(reason),

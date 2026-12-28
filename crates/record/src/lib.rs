@@ -15,7 +15,9 @@ mod sessions;
 mod text;
 mod trace;
 pub use sessions::{Entries, Launch, RebuildView, SessionInfo, Sessions, Shown};
-pub use text::{MASKED_ARGUMENTS, StreamingMasker, copies_private_context, mask_answer};
+pub use text::{
+    MASKED_ARGUMENTS, StreamingMasker, copies_private_context, mask_answer, mask_received_fields,
+};
 pub use trace::{SummaryId, SummaryNode, SummaryPage, SummaryTrace};
 pub mod tools;
 pub use erase::{WITHDRAWN, WithdrawalFilter};

@@ -184,15 +184,15 @@ impl Driver {
                 if let Some(reason) = refusal {
                     let entries =
                         self.ordered_slots(vec![], Some((a, Outcome::Blocked, &reason)))?;
-                    return self
-                        .transition(
-                            Input::Denied {
-                                id: a.id,
-                                rev: a.rev,
-                            },
-                            entries,
-                        )
-                        .await;
+                    let Act { id, rev, .. } = a;
+                    let event = if call.args == psyche_record::MASKED_ARGUMENTS
+                        && self.repeated_refusal(&call)?
+                    {
+                        Input::PolicyBlocked { id, rev }
+                    } else {
+                        Input::Denied { id, rev }
+                    };
+                    return self.transition(event, entries).await;
                 }
                 if let Some(advisor) = &self.app.parts.advisor
                     && self.run.acts[a.id as usize].1 == Mark::Proposed

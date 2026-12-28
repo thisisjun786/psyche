@@ -80,13 +80,20 @@ const CALL_FIELDS: &str = "Responses function call has invalid or repeated field
 const CALL_ID: &str = "Responses function call has no usable ID.";
 const DUPLICATE: &str = "Responses repeated a function call ID.";
 const NAME: &str = "Responses function call has no usable name.";
+const ARGUMENTS: &str = "Responses function arguments must be a complete JSON object.";
+const MISSING_CALL: &str = "Responses reported tool use without a final function call.";
 
 /// Only known, fixed diagnostics may enter a journal. Other model adapters
 /// can supply arbitrary strings in the same error variant.
 pub fn responses_diagnostic(error: &ModelError) -> Option<&'static str> {
-    let ModelError::Fatal(reason) = error else {
+    let ModelError::MalformedStream(reason) = error else {
         return None;
     };
+    recorded_diagnostic(reason)
+}
+
+/// Recheck the allowlist before displaying a diagnostic from an older journal.
+pub fn recorded_diagnostic(reason: &str) -> Option<&'static str> {
     [
         EVENT,
         DELTA,
@@ -104,13 +111,15 @@ pub fn responses_diagnostic(error: &ModelError) -> Option<&'static str> {
         CALL_ID,
         DUPLICATE,
         NAME,
+        ARGUMENTS,
+        MISSING_CALL,
     ]
     .into_iter()
     .find(|&message| message == reason)
 }
 
 fn invalid(reason: &'static str) -> ModelError {
-    ModelError::Fatal(reason.into())
+    ModelError::MalformedStream(reason)
 }
 
 fn arguments_json(raw: &RawValue) -> Option<String> {
@@ -139,7 +148,7 @@ impl Responses {
         super::failure::later()
     }
 
-    fn call(&mut self, raw: &RawValue, calls: &mut BTreeSet<String>) -> Result<Block, ModelError> {
+    fn call(raw: &RawValue, calls: &mut BTreeSet<String>) -> Result<Block, ModelError> {
         let Call {
             mut id,
             call_id,
@@ -158,9 +167,9 @@ impl Responses {
         if !calls.insert(call_id.clone()) {
             return Err(invalid(DUPLICATE));
         }
-        let args = arguments.and_then(arguments_json).ok_or_else(|| {
-            self.retry("Responses function arguments must be a complete JSON object.")
-        })?;
+        let args = arguments
+            .and_then(arguments_json)
+            .ok_or_else(|| invalid(ARGUMENTS))?;
         Ok(Block::Call {
             item_id: id.filter(|s| !s.trim().is_empty()),
             id: call_id,
@@ -300,6 +309,7 @@ impl Responses {
                 }
                 for part in message.content.as_array().ok_or_else(|| invalid(CONTENT))? {
                     match part["type"].as_str() {
+                        None => return Err(invalid(CONTENT)),
                         Some("output_text") if !part["text"].is_string() => {
                             return Err(invalid(TEXT));
                         }
@@ -317,7 +327,7 @@ impl Responses {
             return Err(invalid(CONTENT));
         }
         if !refused && expects_calls && call_count == 0 {
-            return Err(self.retry("Responses reported tool use without a final function call."));
+            return Err(invalid(MISSING_CALL));
         }
         if !refused && call_count > super::MAX_CALLS {
             return Err(self.retry("Responses exceeded the function call limit."));
@@ -334,7 +344,7 @@ impl Responses {
                     raw: Json(raw.get().to_owned()),
                 })),
                 "function_call" if !refused => {
-                    pieces.push(Piece::Block(self.call(raw, &mut calls)?));
+                    pieces.push(Piece::Block(Self::call(raw, &mut calls)?));
                     stop = Stop::Calls;
                 }
                 _ => {}

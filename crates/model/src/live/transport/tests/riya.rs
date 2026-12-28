@@ -494,7 +494,7 @@ async fn a_reflected_credential_never_becomes_an_answer_or_a_record() {
         stream.push_str(&format!("data: {part}\n\n"));
     }
     let attempt = f.exchange(&stream).await;
-    assert!(matches!(attempt.result, Err(ModelError::Fatal(_))));
+    assert!(matches!(attempt.result, Err(ModelError::LocalPolicyBlock)));
     assert!(
         attempt
             .observed
@@ -508,6 +508,26 @@ async fn a_reflected_credential_never_becomes_an_answer_or_a_record() {
         ))
         .await;
     assert!(!format!("{:?} {:?}", failed.journal, failed.result).contains(SECRET));
+}
+
+#[tokio::test]
+async fn malformed_chat_arguments_never_release_a_call() {
+    let mut f = Fixture::new().await;
+    let call = json!({"index":0,"id":"t","function":{"name":"read","arguments":"{private"}});
+    let row =
+        json!({"choices":[{"index":0,"delta":{"tool_calls":[call]},"finish_reason":"tool_calls"}]});
+    let attempt = f.exchange(&format!("{HEAD}data: {row}\n\n{DONE}")).await;
+    assert!(matches!(
+        attempt.result,
+        Err(ModelError::MalformedStream(_))
+    ));
+    assert!(!format!("{:?}", attempt.result).contains("private"));
+    assert!(
+        attempt
+            .observed
+            .iter()
+            .all(|p| matches!(p, Piece::Usage(_)))
+    );
 }
 
 #[tokio::test]
@@ -539,7 +559,7 @@ async fn escaped_credentials_are_rejected_before_any_tool_is_released() {
             );
             continue;
         }
-        assert!(matches!(attempt.result, Err(ModelError::Fatal(_))));
+        assert!(matches!(attempt.result, Err(ModelError::LocalPolicyBlock)));
         assert!(
             attempt
                 .observed
@@ -719,4 +739,15 @@ async fn private_deadlines_exhaust_retries_even_if_the_host_drops_the_stream() {
     }
     assert_eq!(budget.totals(Task::World).tokens, 3);
     assert_eq!(budget.begin(Task::World).err(), Some(Deferred::Retries));
+}
+
+#[tokio::test]
+async fn a_broken_chat_choice_is_not_an_outage() {
+    let mut f = Fixture::new().await;
+    let row = json!({"choices":[{"index":0,"delta":"not an object"}]});
+    let attempt = f.exchange(&format!("{HEAD}data: {row}\n\n{DONE}")).await;
+    assert!(matches!(
+        attempt.result,
+        Err(ModelError::MalformedStream(_))
+    ));
 }

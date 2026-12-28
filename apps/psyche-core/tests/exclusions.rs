@@ -1012,3 +1012,41 @@ fn work_after_a_kept_promise_is_shown_as_the_model_wrote_it() {
     let shown = success(run(root, &server, "visit", "Clean up main.rs."));
     assert_eq!(shown.trim_end(), answer);
 }
+
+#[test]
+fn a_late_value_split_between_finished_blocks_stays_hidden() {
+    use std::{sync::mpsc, time::Duration};
+    let root = tempfile::tempdir().unwrap();
+    let root = root.path();
+    let (held, started) = mpsc::channel();
+    let (release, wait) = mpsc::channel();
+    let server = Gateway::routed(1, move |_| {
+        held.send(()).unwrap();
+        wait.recv_timeout(Duration::from_secs(20)).unwrap();
+        let part = |text: &str| {
+            json!({"type":"message","role":"assistant",
+                "content":[{"type":"output_text","text":text}]})
+        };
+        let event = json!({"type":"response.completed","response":{"output":[
+            part("Room 4417"), part("2903 is upstairs.")
+        ]}});
+        Some(format!("data: {event}\n\n"))
+    });
+    let mut rpc = Rpc::open(root, &server);
+    rpc.send(json!({"type":"prompt","id":1,"text":"My room number is 44172903. Where is it?"}));
+    let accepted = rpc.until("accepted").pop().unwrap();
+    started.recv_timeout(Duration::from_secs(20)).unwrap();
+    rpc.send(
+        json!({"type":"words","id":2,"run":accepted["run"],"when":"follow",
+        "text":"Don't keep it."}),
+    );
+    rpc.until("forget_question");
+    release.send(()).unwrap();
+    let done = rpc.until("done").pop().unwrap();
+    assert_eq!(done["answer"], "Room [not kept] is upstairs.");
+    rpc.close();
+    // Only the message that the person has not withdrawn still holds it.
+    let history = journal(root, "visit");
+    assert_eq!(history.matches("44172903").count(), 1, "{history}");
+    assert!(!history.contains("2903 is upstairs"), "{history}");
+}

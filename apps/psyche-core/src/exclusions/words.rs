@@ -969,16 +969,17 @@ fn withhold(
     let mut stored = String::new();
     let mut values = Vec::new();
     let mut at = 0;
-    while at < plain.len() {
+    // Work on the person's own characters, not on the parsed copy.
+    while at < text.len() {
         if let Some((n, label)) = found
             .iter()
-            .find_map(|(value, label)| Some((phrase::at(&plain, at, value, true)?, label)))
+            .find_map(|(value, label)| Some((phrase::at(&text, at, value, true)?, label)))
         {
             stored.push_str(&format!("[not kept: {label}]"));
-            values.push(plain[at..at + n].to_owned());
+            values.push(text[at..at + n].to_owned());
             at += n;
         } else {
-            let c = plain[at..].chars().next().expect("a character boundary");
+            let c = text[at..].chars().next().expect("a character boundary");
             stored.push(c);
             at += c.len_utf8();
         }
@@ -1199,6 +1200,21 @@ mod tests {
             let turn = prepare(text.into(), &mut rules).unwrap_or_else(|_| panic!("{text}"));
             assert_eq!(turn.values, [value], "{text}");
             assert_eq!(rules.len(), 1, "{text}");
+        }
+    }
+
+    #[test]
+    fn the_answer_receives_the_characters_the_person_typed() {
+        let text =
+            "It\u{2019}s new. My wifi password is \"Curly\u{2019}Key7\", don\u{2019}t keep it.";
+        let turn = prepare(text.into(), &mut Kinds::new()).unwrap_or_else(|_| panic!());
+        assert_eq!(turn.values, ["Curly\u{2019}Key7"]);
+        assert_eq!(
+            turn.stored,
+            "It\u{2019}s new. My wifi password is \"[not kept: wifi password]\", don\u{2019}t keep it."
+        );
+        for echo in ["Curly'Key7", "curly\u{2019}key7"] {
+            assert_eq!(conceal(echo, &turn.values, ""), "[not kept]");
         }
     }
 

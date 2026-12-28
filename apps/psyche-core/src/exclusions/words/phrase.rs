@@ -393,13 +393,14 @@ fn joined(a: Option<char>, b: Option<char>) -> bool {
         || (a.is_alphabetic() && b.is_alphabetic() && !hangul(a) && !hangul(b))
 }
 
-/// Match a value at this offset, ignoring case, and return its length here.
+/// Match a value at this offset, ignoring case and the kind of apostrophe, and return its length here.
 pub(super) fn at(text: &str, at: usize, value: &str, whole: bool) -> Option<usize> {
     let mut rest = text[at..].chars();
     let mut len = 0;
     for expected in value.chars() {
         let c = rest.next()?;
-        if c != expected && !c.to_lowercase().eq(expected.to_lowercase()) {
+        let straight = |c| if c == '\u{2019}' { '\'' } else { c };
+        if straight(c) != straight(expected) && !c.to_lowercase().eq(expected.to_lowercase()) {
             return None;
         }
         len += c.len_utf8();

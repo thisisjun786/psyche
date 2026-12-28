@@ -127,7 +127,7 @@ impl<M: Model> Model for Parent<M> {
                     shown: String::new(),
                     said: false,
                     recorded: false,
-                    blocks: false,
+                    blocks: Vec::new(),
                     ready: VecDeque::new(),
                 }) as Box<dyn Answering>);
             };
@@ -239,7 +239,8 @@ struct Checked<'a> {
     /// The preview, and then the recorded text, have been corrected.
     said: bool,
     recorded: bool,
-    blocks: bool,
+    /// Finished blocks wait for the end, because a value can cross them.
+    blocks: Vec<Block>,
     ready: VecDeque<Piece>,
 }
 
@@ -290,6 +291,44 @@ impl Checked<'_> {
         block
     }
 
+    /// Check the text as the runtime joins it. Keep a signed item byte for
+    /// byte unless its words change. Report whether there was any text.
+    fn finish_blocks(&mut self) -> Result<bool, ModelError> {
+        let blocks = std::mem::take(&mut self.blocks);
+        let texts = blocks
+            .iter()
+            .map(|block| match block {
+                Block::Text(text) => Ok(Some(text.clone())),
+                _ => written(block),
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let joined: String = texts.iter().flatten().map(String::as_str).collect();
+        let mut whole = Some(self.record(&joined));
+        let same = whole.as_deref() == Some(joined.as_str());
+        let recorded = std::mem::take(&mut self.recorded);
+        let parts: Vec<Option<String>> = texts
+            .iter()
+            .map(|text| text.as_ref().map(|text| self.record(text)))
+            .collect();
+        self.recorded = recorded;
+        let apart =
+            whole.as_deref() == Some(parts.iter().flatten().cloned().collect::<String>().as_str());
+        for ((block, text), part) in blocks.into_iter().zip(&texts).zip(parts) {
+            let block = match part {
+                None => self.guarded(block),
+                Some(part) if same || (apart && Some(&part) == text.as_ref()) => block,
+                Some(part) if apart => Block::Text(part),
+                // The change crosses blocks, so one block holds all the text.
+                Some(_) => match whole.take() {
+                    Some(whole) => Block::Text(whole),
+                    None => continue,
+                },
+            };
+            self.ready.push_back(Piece::Block(block));
+        }
+        Ok(texts.iter().any(Option::is_some))
+    }
+
     fn take(&mut self, piece: Piece) -> Result<(), ModelError> {
         match piece {
             Piece::Text(text) => {
@@ -302,37 +341,18 @@ impl Checked<'_> {
                     self.ready.push_back(Piece::Text(text));
                 }
             }
-            Piece::Block(block) => {
-                self.finish_preview();
-                let original = match &block {
-                    Block::Text(text) => Some(text.clone()),
-                    _ => written(&block)?,
-                };
-                // Keep a signed item byte for byte unless its words are false.
-                let block = match original {
-                    Some(text) => {
-                        self.blocks = true;
-                        let safe = self.record(&text);
-                        if safe == text {
-                            block
-                        } else {
-                            Block::Text(safe)
-                        }
-                    }
-                    None => self.guarded(block),
-                };
-                self.ready.push_back(Piece::Block(block));
-            }
+            Piece::Block(block) => self.blocks.push(block),
             Piece::Usage(_) => self.ready.push_back(piece),
             Piece::End(ref stop) => {
                 self.finish_preview();
+                let written = self.finish_blocks()?;
                 let facts = self.exclusions.facts(false, self.withdrawn);
                 if *stop == Stop::Done && facts.asked {
                     let note = format!("\n\n{}", facts.statement());
                     if !self.said {
                         self.ready.push_back(Piece::Text(note.clone()));
                     }
-                    if self.blocks && !self.recorded {
+                    if written && !self.recorded {
                         self.ready.push_back(Piece::Block(Block::Text(note)));
                     }
                 }

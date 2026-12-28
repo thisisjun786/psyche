@@ -3,6 +3,7 @@
 use psyche_types::judgment::{JudgmentQuestion, Primitive};
 use psyche_types::{Affinity, Answer, Block, Json, ModelError, Request, Wire};
 
+mod reasoning;
 mod schema;
 
 pub(crate) struct Privacy<'a>(pub &'a [String]);
@@ -113,17 +114,17 @@ impl Privacy<'_> {
 
     pub(crate) fn protect(&self, blocks: &mut Vec<Block>) -> Result<(), ModelError> {
         self.text_blocks(blocks)?;
-        self.fields(blocks)
+        self.fields(blocks, self)
     }
 
     /// Protect new text as a whole before the journal checks each block.
     /// Its existing policy handles configured literals in calls and IDs.
     pub(crate) fn received(&self, blocks: &mut Vec<Block>) -> Result<(), ModelError> {
         self.text_blocks(blocks)?;
-        Privacy(&[]).fields(blocks)
+        Privacy(&[]).fields(blocks, self)
     }
 
-    fn fields(&self, blocks: &mut Vec<Block>) -> Result<(), ModelError> {
+    fn fields(&self, blocks: &mut Vec<Block>, configured: &Privacy<'_>) -> Result<(), ModelError> {
         for block in &mut *blocks {
             match block {
                 Block::Text(_) => {}
@@ -151,7 +152,11 @@ impl Privacy<'_> {
                 } => {
                     self.exact(model)?;
                     self.exact(provider)?;
-                    self.json(raw)?;
+                    if provider != psyche_types::Format::Responses.name()
+                        || !configured.check_magpie_reasoning(raw)?
+                    {
+                        self.json(raw)?;
+                    }
                 }
                 Block::Image { mime, base64 } => {
                     self.exact(mime)?;

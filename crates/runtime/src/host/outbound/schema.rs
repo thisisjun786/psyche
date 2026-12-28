@@ -12,6 +12,12 @@ impl Privacy<'_> {
         if self.strings(&schema.0)? != key_count(&view) {
             return Err(blocked());
         }
+        self.literals(schema)?;
+        declarations(&mut view, None);
+        self.exact(&view.to_string())
+    }
+
+    pub(super) fn literals(&self, raw: &Json) -> Result<(), ModelError> {
         if !self.0.is_empty() {
             // Apply the journal's configured literals to the complete, immutable
             // document as well, including escapes and original whitespace.
@@ -19,15 +25,14 @@ impl Privacy<'_> {
                 blocks: vec![Block::Opaque {
                     model: String::new(),
                     provider: String::new(),
-                    raw: schema.clone(),
+                    raw: raw.clone(),
                 }],
                 end: None,
                 native_stop: None,
             };
             psyche_record::mask_answer(&answer, self.0).ok_or_else(blocked)?;
         }
-        declarations(&mut view, None);
-        self.exact(&view.to_string())
+        Ok(())
     }
 }
 

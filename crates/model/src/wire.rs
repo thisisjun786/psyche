@@ -75,6 +75,80 @@ fn raw(json: &Json) -> Result<&str, ModelError> {
     Ok(&json.0)
 }
 
+/// Who reads the encoded request.
+#[derive(Clone, Copy)]
+pub(crate) enum Dialect<'a> {
+    Direct,
+    /// Translated to Chat Completions. Names the owner of opaque reasoning.
+    Chat(&'a str),
+    /// A ChatGPT subscription. Holds [`crate::chatgpt`]'s account tag.
+    ChatGpt(&'a str),
+}
+
+impl Dialect<'_> {
+    /// Whether an opaque block still means something to this reader.
+    fn accepts(self, provider: &str, format: Format, raw: &Json) -> bool {
+        match self {
+            Self::Direct => provider == format.name(),
+            Self::Chat(route) => provider == format.name() || provider == route,
+            // Only the account that produced encrypted reasoning can read it.
+            Self::ChatGpt(tag) => {
+                provider.strip_prefix(CHATGPT_STATE) == Some(tag)
+                    || provider == format.name() && kind(raw).as_deref() != Some("reasoning")
+            }
+        }
+    }
+}
+
+fn kind(raw: &Json) -> Option<String> {
+    #[derive(serde::Deserialize)]
+    struct Kind {
+        r#type: String,
+    }
+    serde_json::from_str::<Kind>(&raw.0)
+        .ok()
+        .map(|item| item.r#type)
+}
+
+/// An item ID ties a message to reasoning that may since have been dropped.
+pub(crate) fn without_id(raw: &str) -> Result<String, ModelError> {
+    let mut item: Value = serde_json::from_str(raw)
+        .map_err(|e| ModelError::Fatal(format!("invalid recorded JSON: {e}")))?;
+    if let Some(fields) = item.as_object_mut() {
+        fields.remove("id");
+    }
+    Ok(item.to_string())
+}
+
+// The provider accepts at most 64 characters.
+fn account_cache_key(shared: &str, tag: &str) -> String {
+    format!("{}-{tag}", &shared[..40])
+}
+
+/// Readdress an encoded request after another account takes over. It returns
+/// None when the request already belongs to this account.
+pub(crate) fn readdress(bytes: &[u8], tag: &str) -> Result<Option<Vec<u8>>, ModelError> {
+    #[derive(serde::Deserialize)]
+    struct Key<'a> {
+        prompt_cache_key: &'a str,
+    }
+    let invalid = |_| ModelError::Fatal("Invalid model request".into());
+    let key: Key = serde_json::from_slice(bytes).map_err(invalid)?;
+    let (shared, owner) = key
+        .prompt_cache_key
+        .split_once('-')
+        .ok_or_else(|| ModelError::Fatal("Invalid model request".into()))?;
+    if owner == tag {
+        return Ok(None);
+    }
+    let mut body: Value = serde_json::from_slice(bytes).map_err(invalid)?;
+    body["prompt_cache_key"] = json!(format!("{shared}-{tag}"));
+    if let Some(input) = body["input"].as_array_mut() {
+        input.retain(|item| item["type"] != "reasoning");
+    }
+    serde_json::to_vec(&body).map(Some).map_err(invalid)
+}
+
 const MARK: &str = r#","cache_control":{"type":"ephemeral"}"#;
 
 fn messages_header(
@@ -170,25 +244,31 @@ fn responses_header(
     out: &mut String,
     r: &Request,
     tools: &[&Tool],
-    chat: bool,
+    dialect: Dialect,
 ) -> Result<(), ModelError> {
     // Account affinity travels in transport headers for Responses.
     out.push_str(r#","store":false"#);
     if r.effort != "none" {
         out.push_str(r#","include":["reasoning.encrypted_content"]"#);
     }
-    write!(
-        out,
-        r#","max_output_tokens":{},"prompt_cache_key":"{}""#,
-        r.max_output,
-        shared_key(r, tools)
-    )
-    .unwrap();
+    let shared = shared_key(r, tools);
+    if let Dialect::ChatGpt(tag) = dialect {
+        // This endpoint refuses a request that sets max_output_tokens.
+        let key = account_cache_key(&shared, tag);
+        write!(out, r#","prompt_cache_key":"{key}""#).unwrap();
+    } else {
+        write!(
+            out,
+            r#","max_output_tokens":{},"prompt_cache_key":"{shared}""#,
+            r.max_output,
+        )
+        .unwrap();
+    }
     // Disabling thinking overrides a budget, as it does for Messages.
     let budget = crate::thinking::budget(r.thinking.as_ref()).filter(|_| r.effort != "none");
     if let Some(tokens) = budget {
         // Only the Chat Completions translation can carry a budget.
-        if !chat {
+        if !matches!(dialect, Dialect::Chat(_)) {
             return Err(ModelError::Fatal(
                 "OpenAI Responses does not accept a thinking token budget".into(),
             ));
@@ -232,6 +312,18 @@ fn responses_header(
     .filter(|s| !s.is_empty())
     .collect::<Vec<_>>()
     .join("\n\n");
+    if matches!(dialect, Dialect::ChatGpt(_)) {
+        // Newer models place top-level instructions after the input, where
+        // they cannot start a shared cache prefix. Send them first instead.
+        out.push_str(r#"],"instructions":"","input":["#);
+        if !instructions.is_empty() {
+            out.push_str(
+                &json!({"type":"message","role":"developer","content":[{"type":"input_text","text":instructions}]})
+                    .to_string(),
+            );
+        }
+        return Ok(());
+    }
     write!(
         out,
         r#"],"instructions":{},"input":["#,
@@ -355,7 +447,7 @@ pub fn wire_after(
     affinity: &str,
     prior: Option<&Receipt>,
 ) -> Result<Wire, ModelError> {
-    encode(request, format, affinity, prior, None)
+    encode(request, format, affinity, prior, Dialect::Direct)
 }
 
 pub(crate) fn encode(
@@ -363,15 +455,16 @@ pub(crate) fn encode(
     format: Format,
     affinity: &str,
     prior: Option<&Receipt>,
-    route: Option<&str>,
+    dialect: Dialect,
 ) -> Result<Wire, ModelError> {
     let tools = sorted_tools(request);
     let mut marks = Vec::new();
     let mut out = format!(r#"{{"model":{},"stream":true"#, quote(&request.model));
     match format {
         Format::Messages => messages_header(&mut out, &mut marks, request, &tools, affinity)?,
-        Format::Responses => responses_header(&mut out, request, &tools, route.is_some())?,
+        Format::Responses => responses_header(&mut out, request, &tools, dialect)?,
     }
+    let subscription = matches!(dialect, Dialect::ChatGpt(_));
     let mut ends = Vec::with_capacity(request.messages.len());
     let mut last = None;
     let mut anchor = None;
@@ -399,7 +492,27 @@ pub(crate) fn encode(
                     content.push(encoded)
                 }
                 Format::Responses if matches!(block, Block::Text(_) | Block::Image { .. }) => {
-                    content.push(responses_block(block)?);
+                    content.push(match block {
+                        Block::Text(text) if subscription && message.role == Role::Assistant => {
+                            json!({"type":"output_text","text":text}).to_string()
+                        }
+                        _ => responses_block(block)?,
+                    });
+                }
+                Format::Responses if subscription => {
+                    flush_content(&mut items, &mut content, message.role);
+                    items.push(match block {
+                        Block::Call { tool, id, args, .. } => {
+                            json!({"type":"function_call","call_id":id,"name":tool,"arguments":raw(args)?})
+                                .to_string()
+                        }
+                        Block::Opaque { raw: item, .. }
+                            if kind(item).as_deref() == Some("message") =>
+                        {
+                            without_id(raw(item)?)?
+                        }
+                        _ => responses_block(block)?,
+                    });
                 }
                 Format::Responses => {
                     flush_content(&mut items, &mut content, message.role);
@@ -414,8 +527,7 @@ pub(crate) fn encode(
                 model,
                 raw,
             } = block
-                && (model != &request.model
-                    || (provider != format.name() && Some(provider.as_str()) != route))
+                && (model != &request.model || !dialect.accepts(provider, format, raw))
             {
                 if provider == Format::Responses.name() {
                     for text in visible_text(raw) {
@@ -430,7 +542,7 @@ pub(crate) fn encode(
         if items.is_empty() {
             continue;
         }
-        if !ends.is_empty() {
+        if !out.ends_with('[') {
             out.push(',');
         }
         out.push_str(&items.join(","));

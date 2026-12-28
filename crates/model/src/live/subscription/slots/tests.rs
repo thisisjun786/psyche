@@ -11,6 +11,7 @@ fn settings(names: &[&str], pin: Option<&str>, order: &[&str]) -> Subscription {
     let sign_in = |name: &&str| SignIn {
         account: (*name).into(),
         directory: Some(format!("/{name}").into()),
+        managed: false,
     };
     Subscription {
         provider: Provider::Claude,

@@ -63,6 +63,7 @@ async fn a_busy_client_that_never_answers_ends_at_the_deadline() {
         sign_ins: vec![SignIn {
             account: "a".into(),
             directory: None,
+            managed: false,
         }],
         pin: None,
         order: vec![],

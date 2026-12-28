@@ -450,6 +450,9 @@ pub enum Format {
     Messages,
     Responses,
 }
+/// Prefixes the provider of reasoning that only one ChatGPT account can read.
+/// The item itself keeps the Responses shape.
+pub const CHATGPT_STATE: &str = "chatgpt-";
 impl Format {
     pub const fn name(self) -> &'static str {
         match self {

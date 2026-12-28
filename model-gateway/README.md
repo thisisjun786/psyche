@@ -101,6 +101,38 @@ bills the request that crosses a limit. Check that the provider's terms allow
 your use of several accounts. See
 [how the connection works](../crates/model/README.md#official-subscriptions).
 
+### ChatGPT over HTTP
+
+`PSYCHE_GATEWAY=chatgpt-subscription` sends requests straight to ChatGPT over
+HTTP. It starts no other program and reads no API key.
+
+```sh
+export PSYCHE_GATEWAY=chatgpt-subscription
+psyche login chatgpt            # shows a link for a browser on this computer
+psyche login chatgpt --device   # shows a code to enter in a browser anywhere
+psyche run --model gpt-6.2-sol --effort high "Say hello."
+```
+
+If Codex is signed in here, skip the login. Psyche then reads the Codex sign-in
+and never changes it. When it expires, open Codex once to renew it. For several
+accounts, name each one. An account with a `config_dir` follows the Codex folder
+at that path. Psyche signs in to the others itself with
+`psyche login chatgpt ACCOUNT`.
+
+```sh
+export PSYCHE_SUBSCRIPTIONS='{"chatgpt": {
+  "order": ["personal", "codex"],
+  "accounts": [
+    {"account": "personal"},
+    {"account": "codex", "config_dir": "/home/me/.codex"}
+  ]
+}}'
+```
+
+`pin`, `order` and limits work as above. Psyche stops at 95% of a plan whose
+account has credits, and at 100% otherwise. Background work defaults to
+`gpt-6-luna`.
+
 ### ChatGPT through the `codex` client
 
 Set `PSYCHE_GATEWAY=codex-subscription` to answer with a ChatGPT subscription

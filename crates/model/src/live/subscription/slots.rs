@@ -215,6 +215,18 @@ impl Slot {
         self.known().limited(model, clock::now())
     }
 
+    /// Whether a recent reading still describes the room left.
+    pub fn fresh(&self) -> bool {
+        let (known, now) = (self.known(), clock::now());
+        let read = known.read_at;
+        now.saturating_sub(read) <= FRESH
+            && known
+                .windows
+                .values()
+                .filter_map(|window| window.reset_at)
+                .all(|at| at > now || at <= read)
+    }
+
     pub fn report(&self, report: Report) {
         let now = clock::now();
         let limit = |family: Option<String>, reset_at: Option<u64>| {
@@ -363,6 +375,11 @@ impl Slots {
         let assigned = self.assigned();
         let own = assigned.iter().find(|(known, _)| known == model);
         own.or(assigned.last()).map(|(_, slot)| *slot)
+    }
+
+    /// The sign-in that will probably answer this model next.
+    pub fn likely(&self, model: &str) -> Option<&Arc<Slot>> {
+        self.slots.get(self.preferred(model).unwrap_or_default())
     }
 
     async fn choose<A: Ask>(&self, model: &str, tried: &[usize], request: &A) -> Option<usize> {

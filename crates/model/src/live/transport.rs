@@ -3,7 +3,7 @@ use super::{Clock, Measurement, Recorder, SendGuard};
 use crate::{
     budget::{Budget, Completion, Permit, Task},
     thinking::Protocol,
-    wire,
+    wire::{self, Dialect},
 };
 use psyche_types::{Format, Receipt, Request};
 use std::sync::Arc;
@@ -26,7 +26,7 @@ use super::{
     responses::{Responses, responses_diagnostic},
     riya::{self, Chat, Riya, RiyaReceipt, request::chat_body},
     sse::{Frames, MAX_EVENT},
-    subscription::{self, Lane, Subscription},
+    subscription::{self, Direct, Halt, Lane, Provider, Subscription, spent},
 };
 
 const CONNECTION: &str = "The connection to the model failed.";
@@ -122,6 +122,8 @@ enum Carrier {
     Http(Http),
     /// An official client that runs on a sign-in of this computer.
     Subscription(Arc<Lane>),
+    /// Straight to the provider, on a sign-in of this computer.
+    Direct(Arc<Direct>),
 }
 
 #[derive(Clone)]
@@ -148,18 +150,28 @@ impl Model for Gateway {
     }
     fn wire_after(&self, request: &Request, prior: Option<&Receipt>) -> Result<Wire, ModelError> {
         // A reopened session stays on the sign-in that already knows it.
-        if let Carrier::Subscription(lane) = &self.carrier
+        let slots = match &self.carrier {
+            Carrier::Http(_) => None,
+            Carrier::Subscription(lane) => Some(&lane.slots),
+            Carrier::Direct(lane) => Some(&lane.slots),
+        };
+        if let Some(slots) = slots
             && let Some(account) = prior.and_then(|prior| prior.account.as_deref())
         {
-            lane.slots.remember(&request.model, account);
+            slots.remember(&request.model, account);
         }
-        wire::encode(
-            request,
-            self.format,
-            &self.affinity,
-            prior,
-            self.riya().map(|route| route.provider.as_str()),
-        )
+        let tag;
+        let dialect = match &self.carrier {
+            Carrier::Http(Http {
+                riya: Some(route), ..
+            }) => Dialect::Chat(&route.provider),
+            Carrier::Http(_) | Carrier::Subscription(_) => Dialect::Direct,
+            Carrier::Direct(lane) => {
+                tag = lane.tag(&request.model);
+                Dialect::ChatGpt(&tag)
+            }
+        };
+        wire::encode(request, self.format, &self.affinity, prior, dialect)
     }
     fn send<'a>(
         &'a self,
@@ -171,13 +183,6 @@ impl Model for Gateway {
 }
 
 impl Gateway {
-    fn riya(&self) -> Option<&Riya> {
-        match &self.carrier {
-            Carrier::Http(http) => http.riya.as_ref(),
-            Carrier::Subscription(_) => None,
-        }
-    }
-
     /// Open a subscription chosen by the host. This starts no process and
     /// reads no credential. Clones share the running clients.
     ///
@@ -189,10 +194,16 @@ impl Gateway {
         clock: Arc<dyn Clock>,
         emit: impl Fn(Measurement) + Send + Sync + 'static,
     ) -> Result<Self, ModelError> {
+        let carrier = match settings.provider {
+            Provider::Claude | Provider::Codex => {
+                Carrier::Subscription(Arc::new(Lane::open(settings)?))
+            }
+            Provider::ChatGpt => Carrier::Direct(Arc::new(subscription::direct(settings)?)),
+        };
         Ok(Self {
             budget: None,
             previous: None,
-            carrier: Carrier::Subscription(Arc::new(Lane::open(settings)?)),
+            carrier,
             format: settings.provider.protocol().format(),
             affinity,
             recorder: Recorder {
@@ -200,6 +211,25 @@ impl Gateway {
                 emit: Arc::new(emit),
             },
         })
+    }
+
+    #[cfg(test)]
+    pub(in crate::live) fn direct(
+        lane: Direct,
+        clock: Arc<dyn Clock>,
+        emit: impl Fn(Measurement) + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            budget: None,
+            previous: None,
+            carrier: Carrier::Direct(Arc::new(lane)),
+            format: Format::Responses,
+            affinity: "same".into(),
+            recorder: Recorder {
+                clock,
+                emit: Arc::new(emit),
+            },
+        }
     }
 
     /// Pin the route supplied by the core. Rebinding an engine's journal
@@ -349,15 +379,7 @@ impl Gateway {
         }
         let mut key = HeaderValue::from_str(&format!("{prefix}{secret}")).map_err(|_| invalid())?;
         key.set_sensitive(true);
-        let client = http_client(&parsed)
-            .ok_or_else(invalid)?
-            .dns_resolver(Arc::new(Resolver(lookup)))
-            .connect_timeout(Duration::from_secs(30))
-            .read_timeout(SILENCE)
-            .timeout(MAX_ATTEMPT)
-            .pool_max_idle_per_host(8)
-            .build()
-            .map_err(|_| invalid())?;
+        let client = http(&parsed)?;
         Ok(Self {
             budget: None,
             previous: None,
@@ -416,6 +438,7 @@ impl Gateway {
                 attempt.permit = permit;
                 return subscription::start(lane, &wire.plain, attempt, cancel).await;
             }
+            Carrier::Direct(lane) => return self.start_direct(lane, wire, model, cancel).await,
         };
         let affinity = self.affinity.as_str();
         let request = http
@@ -481,27 +504,108 @@ impl Gateway {
             Err(error) if pieces.is_empty() || error == ModelError::Cancelled => return Err(error),
             Err(error) => (None, Some(error)),
         };
-        let incoming = if matches!(decoder, Decoder::Responses(_))
-            && response.as_ref().is_some_and(json_response)
-        {
-            Incoming::Json(Vec::new())
-        } else {
-            Incoming::Events(Frames::default())
-        };
         Ok(Box::new(Answer {
             deadline,
+            incoming: Incoming::of(&decoder, response.as_ref()),
             attempt: Some(attempt),
             response,
             cancel,
             decoder,
-            incoming,
             pieces,
             pending_error,
         }))
     }
+
+    async fn start_direct<'a>(
+        &'a self,
+        lane: &'a Direct,
+        wire: &Wire,
+        model: String,
+        cancel: &'a Cancel,
+    ) -> Result<Box<dyn Answering + 'a>, ModelError> {
+        let deadline = tokio::time::Instant::now() + MAX_ATTEMPT;
+        let permit = self.admit(cancel)?;
+        let mut attempt = self.recorder.start(model.clone(), self.format, cancel);
+        attempt.permit = permit;
+        let served = lane
+            .send(
+                &wire.bytes,
+                &model,
+                &self.affinity,
+                cancel,
+                &mut attempt.usage.account,
+                &mut attempt.retry_reason,
+            )
+            .await;
+        let served = match served {
+            Ok(served) => served,
+            Err(error) => {
+                attempt.rejected = matches!(error, ModelError::TooLong | ModelError::Refused(_));
+                match error {
+                    ModelError::Cancelled => {}
+                    ModelError::Later { .. } => {
+                        attempt.completion = Completion::Failed;
+                        attempt.retry_reason.get_or_insert(GATEWAY);
+                    }
+                    _ => {
+                        // Every sign-in refused, so none of them used anything.
+                        attempt.completion = Completion::Failed;
+                        attempt.usage.input = Some(0);
+                        attempt.usage.output = Some(0);
+                    }
+                }
+                return Err(error);
+            }
+        };
+        let label = served.slot.account.clone();
+        let decoder = Decoder::Responses(Responses::subscription(model, label, served.tag));
+        attempt.served = Some((lane, served.slot));
+        Ok(Box::new(Answer {
+            deadline,
+            incoming: Incoming::of(&decoder, Some(&served.response)),
+            attempt: Some(attempt),
+            response: Some(served.response),
+            cancel,
+            decoder,
+            pieces: VecDeque::new(),
+            pending_error: None,
+        }))
+    }
 }
 
-async fn interruptible<T>(
+/// The client for model requests to this address.
+pub(super) fn http(url: &reqwest::Url) -> Result<Client, ModelError> {
+    http_client(url)
+        .and_then(|client| {
+            client
+                .dns_resolver(Arc::new(Resolver(lookup)))
+                .connect_timeout(Duration::from_secs(30))
+                .read_timeout(SILENCE)
+                .timeout(MAX_ATTEMPT)
+                .pool_max_idle_per_host(8)
+                .build()
+                .ok()
+        })
+        .ok_or_else(|| ModelError::Fatal("Invalid model configuration".into()))
+}
+
+/// A bounded error body, or null if it is not JSON.
+pub(super) async fn failed_body(
+    cancel: &Cancel,
+    response: &mut Response,
+    reason: &mut Option<&'static str>,
+) -> Result<Value, ModelError> {
+    let mut bytes = Vec::new();
+    while let Some(chunk) = interruptible(cancel, response.chunk(), reason).await? {
+        if bytes.len() + chunk.len() > 65536 {
+            break;
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+}
+
+pub(super) async fn interruptible<T>(
     cancel: &Cancel,
     op: impl Future<Output = reqwest::Result<T>>,
     reason: &mut Option<&'static str>,
@@ -557,20 +661,11 @@ impl SendGuard<'_> {
         if response.status().is_success() {
             return Ok(response);
         }
-        let mut bytes = Vec::new();
-        while let Some(chunk) =
-            interruptible(cancel, response.chunk(), &mut self.retry_reason).await?
-        {
-            if bytes.len() + chunk.len() > 65536 {
-                break;
-            }
-            bytes.extend_from_slice(&chunk);
-        }
+        let body = failed_body(cancel, &mut response, &mut self.retry_reason).await?;
         let retry = response
             .headers()
             .get(RETRY_AFTER)
             .and_then(|s| s.to_str().ok());
-        let body = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
         Err(self.provider_error(response.status().as_u16(), &body, retry))
     }
 
@@ -595,7 +690,13 @@ impl SendGuard<'_> {
             );
             crate::usage::merge(&mut self.usage, update);
         }
-        let error = classify(status, body, retry);
+        // Only an answer in progress arrives here, so its limit is not retried
+        // within the attempt. A new attempt starts on the next sign-in.
+        let limit = self.served.as_ref().and_then(|(lane, slot)| {
+            slot.report(spent(body, None, &self.model)?);
+            Some(lane.slots.interrupted(Halt::Exhausted, &self.model))
+        });
+        let error = limit.unwrap_or_else(|| classify(status, body, retry));
         self.rejected = self.first_piece.is_none()
             && matches!(error, ModelError::TooLong | ModelError::Refused(_));
         if matches!(error, ModelError::Later { .. }) {
@@ -624,6 +725,16 @@ fn json_response(response: &Response) -> bool {
 enum Incoming {
     Events(Frames),
     Json(Vec<u8>),
+}
+
+impl Incoming {
+    fn of(decoder: &Decoder, response: Option<&Response>) -> Self {
+        if matches!(decoder, Decoder::Responses(_)) && response.is_some_and(json_response) {
+            Self::Json(Vec::new())
+        } else {
+            Self::Events(Frames::default())
+        }
+    }
 }
 
 struct Answer<'a> {

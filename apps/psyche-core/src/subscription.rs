@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
-//! Official subscriptions already signed in on this computer. This reads their
-//! names and folders from the environment and never opens a credential.
+//! Official subscriptions signed in on this computer. This reads their names
+//! and folders from the environment and never opens a credential.
 use crate::program::Failure;
 use crate::{cli::Exit, config};
-use psyche_model::{Provider, SignIn, Standing, Subscription};
+use psyche_model::{Provider, SignIn, Standing, Subscription, chatgpt::AuthError};
 use psyche_types::At;
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use std::{
     env,
     ffi::OsString,
@@ -21,16 +22,17 @@ const GATEWAY: &str = "PSYCHE_GATEWAY";
 pub(crate) const fn background_model(provider: Provider) -> &'static str {
     match provider {
         Provider::Claude => "haiku",
-        Provider::Codex => "gpt-6-luna",
+        Provider::ChatGpt | Provider::Codex => "gpt-6-luna",
     }
 }
 
-/// The variable that names the official client's executable, and the client's
-/// own variable for its folder.
-const fn variables(provider: Provider) -> (&'static str, &'static str) {
+/// The variable that names the official client's executable, if Psyche runs
+/// one, and the client's own variable for its folder.
+const fn variables(provider: Provider) -> (Option<&'static str>, &'static str) {
     match provider {
-        Provider::Claude => ("PSYCHE_CLAUDE_CLI", "CLAUDE_CONFIG_DIR"),
-        Provider::Codex => ("PSYCHE_CODEX_CLI", "CODEX_HOME"),
+        Provider::Claude => (Some("PSYCHE_CLAUDE_CLI"), "CLAUDE_CONFIG_DIR"),
+        Provider::ChatGpt => (None, "CODEX_HOME"),
+        Provider::Codex => (Some("PSYCHE_CODEX_CLI"), "CODEX_HOME"),
     }
 }
 
@@ -47,14 +49,14 @@ pub(crate) fn selected(
     };
     Provider::parse(name)
         .map(Some)
-        .ok_or("PSYCHE_GATEWAY names an unknown subscription. Use claude-subscription or codex-subscription")
+        .ok_or("PSYCHE_GATEWAY names an unknown subscription. Use claude-subscription, chatgpt-subscription or codex-subscription")
 }
 
 /// The client's folder inside the home folder when nothing else is chosen.
 const fn usual_folder(provider: Provider) -> &'static str {
     match provider {
         Provider::Claude => ".claude",
-        Provider::Codex => ".codex",
+        Provider::ChatGpt | Provider::Codex => ".codex",
     }
 }
 
@@ -129,13 +131,22 @@ fn listed(
             return refuse(" has an unknown setting. Use account and config_dir");
         }
         // The same sign-in twice would look like a second allowance.
-        if found.iter().any(|known| {
-            known.account == account
-                || known.directory.as_deref().map(same) == directory.as_deref().map(same)
-        }) {
+        // Without a folder, ChatGPT accounts each get their own from Psyche.
+        let managed = provider == Provider::ChatGpt && directory.is_none();
+        let repeats = |known: &SignIn| {
+            !managed && known.directory.as_deref().map(same) == directory.as_deref().map(same)
+        };
+        if found
+            .iter()
+            .any(|known| known.account == account || repeats(known))
+        {
             return refuse(" repeats an account or config_dir");
         }
-        found.push(SignIn { account, directory });
+        found.push(SignIn {
+            account,
+            directory,
+            managed,
+        });
     }
     if found.is_empty() {
         return refuse(" needs at least one sign-in");
@@ -164,8 +175,31 @@ fn listed(
     }))
 }
 
+/// Where Psyche keeps a sign-in of its own. The label can hold any text, so
+/// only its digest becomes a folder name.
+fn own_directory(state: &Path, account: &str) -> PathBuf {
+    let digest = base16ct::lower::encode_string(&Sha256::digest(account));
+    state.join("chatgpt").join(&digest[..16])
+}
+
+/// The one account that takes part when the person listed none.
+fn only(provider: Provider, directory: Option<PathBuf>, usual: Option<PathBuf>) -> SignIn {
+    let directory = match provider {
+        Provider::Claude | Provider::Codex => directory,
+        // Follow Codex where it is signed in. Otherwise Psyche signs in.
+        Provider::ChatGpt => directory
+            .or(usual)
+            .filter(|folder| folder.join("auth.json").is_file()),
+    };
+    SignIn {
+        account: provider.name().into(),
+        managed: provider == Provider::ChatGpt && directory.is_none(),
+        directory,
+    }
+}
+
 /// Every sign-in the person listed for this provider. Without a list, only the
-/// client's current one takes part.
+/// client's current one takes part, or for ChatGPT one that Psyche holds.
 pub(crate) fn settings(
     provider: Provider,
     lookup: impl Fn(&str) -> Result<Option<String>, String>,
@@ -179,36 +213,42 @@ pub(crate) fn settings(
     };
     let home = |name: &str| lookup(name).ok().flatten().as_deref().and_then(folder);
     let usual = home(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
-        .map(|home| same(&home.join(usual_folder(provider))));
-    // Naming the usual folder means the same sign-in as naming none.
-    let named = |path: PathBuf| (Some(same(&path)) != usual).then_some(path);
+        .map(|home| home.join(usual_folder(provider)));
+    // Naming the client's usual folder means the same sign-in as naming none.
+    // For ChatGPT, naming none means a sign-in that Psyche holds.
+    let named = |path: PathBuf| {
+        let implied =
+            provider != Provider::ChatGpt && Some(same(&path)) == usual.as_deref().map(same);
+        (!implied).then_some(path)
+    };
     let listed = match lookup(SETTING)? {
         Some(raw) => listed(provider, &raw, named)?,
         None => None,
     };
     let Listed {
-        sign_ins,
+        mut sign_ins,
         pin,
         order,
     } = match listed {
         Some(listed) => listed,
         None => Listed {
-            sign_ins: vec![SignIn {
-                account: provider.name().into(),
-                directory: path(own_folder)?.and_then(named),
-            }],
+            sign_ins: vec![only(provider, path(own_folder)?.and_then(named), usual)],
             ..Listed::default()
         },
     };
     let home = config::home_from(|name| lookup(name).ok().flatten().map(OsString::from))?;
     // A relative home would move with the client's own working folder.
     let state = std::path::absolute(home.join("subscriptions")).ok();
+    for sign_in in sign_ins.iter_mut().filter(|sign_in| sign_in.managed) {
+        let state = state.as_deref().ok_or("PSYCHE_HOME cannot be used")?;
+        sign_in.directory = Some(own_directory(state, &sign_in.account));
+    }
     Ok(Subscription {
         provider,
         sign_ins,
         pin,
         order,
-        program: path(client)?,
+        program: client.map(path).transpose()?.flatten(),
         state,
     })
 }
@@ -222,35 +262,50 @@ pub(crate) fn variable(name: &str) -> Result<Option<String>, String> {
 }
 
 pub(crate) fn missing(provider: Provider) -> String {
-    format!(
-        "the official {} client was not found. Install it or set {}",
-        provider.name(),
-        variables(provider).0
-    )
+    match variables(provider).0 {
+        Some(variable) => format!(
+            "the official {} client was not found. Install it or set {variable}",
+            provider.name()
+        ),
+        None => format!("{SETTING}: {} cannot be used", provider.name()),
+    }
 }
 
-/// `psyche login PROVIDER [ACCOUNT]` runs the official client's own sign-in on
+const LOGIN: &str =
+    "use psyche login claude|codex [ACCOUNT] or psyche login chatgpt [ACCOUNT] [--device]";
+
+/// `psyche login claude [ACCOUNT]` runs the official client's own sign-in on
 /// this terminal. The client prints a link and accepts a pasted code, so it
-/// also works over a remote shell.
+/// also works over a remote shell. `psyche login chatgpt [ACCOUNT]` shows a
+/// link for a browser on this computer, or with `--device` a code to enter in
+/// a browser anywhere.
 ///
 /// # Errors
 /// Names a wrong argument or setting, or a client that is not installed.
 pub fn login(args: &[String]) -> Result<Exit, Failure> {
-    const USE: &str = "use psyche login claude|codex [ACCOUNT]";
+    let usage = || Failure::new(Exit::Usage, LOGIN);
+    let (args, device) = match args {
+        [rest @ .., last] if last == "--device" => (rest, true),
+        all => (all, false),
+    };
     let (provider, account) = match args {
         [_, provider] => (provider, None),
-        [_, provider, account] => (provider, Some(account.as_str())),
-        _ => {
-            return Err(Failure::new(Exit::Usage, USE));
-        }
+        [_, provider, account] if !account.starts_with('-') => (provider, Some(account.as_str())),
+        _ => return Err(usage()),
     };
-    let provider = Provider::parse(provider).ok_or_else(|| Failure::new(Exit::Usage, USE))?;
+    let provider = Provider::parse(provider).ok_or_else(usage)?;
+    if device && provider != Provider::ChatGpt {
+        return Err(usage());
+    }
     let settings = settings(provider, variable).map_err(|why| Failure::new(Exit::Config, why))?;
     if account.is_some_and(|name| settings.sign_ins.iter().all(|s| s.account != name)) {
         return Err(Failure::new(
             Exit::Usage,
             format!("this account is not listed in {SETTING}"),
         ));
+    }
+    if provider == Provider::ChatGpt {
+        return chatgpt(&settings, account, device);
     }
     let status = settings
         .login(account)
@@ -259,6 +314,40 @@ pub fn login(args: &[String]) -> Result<Exit, Failure> {
     if !status.success() {
         return Ok(Exit::Failed);
     }
+    settings.renewed(account);
+    Ok(Exit::Success)
+}
+
+fn chatgpt(settings: &Subscription, account: Option<&str>, device: bool) -> Result<Exit, Failure> {
+    let failed = |error: AuthError| {
+        let exit = match error {
+            AuthError::NotManaged => Exit::Config,
+            _ => Exit::Failed,
+        };
+        Failure::new(exit, error.to_string())
+    };
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    let login = settings.chatgpt_login(account).map_err(failed)?;
+    let mut out = std::io::stdout();
+    runtime.block_on(async {
+        if device {
+            let login = login.device().await.map_err(failed)?;
+            writeln!(
+                out,
+                "Open {} and enter {}\nContinue only if you started this sign-in yourself. The code expires in 15 minutes.",
+                login.verification_url, login.user_code
+            )?;
+            login.finish().await.map_err(failed)?;
+        } else {
+            let login = login.browser().await.map_err(failed)?;
+            writeln!(out, "Open this link in a browser on this computer:\n{}", login.url)?;
+            login.finish().await.map_err(failed)?;
+        }
+        writeln!(out, "Signed in.")?;
+        Ok::<_, Failure>(())
+    })?;
     settings.renewed(account);
     Ok(Exit::Success)
 }
@@ -297,13 +386,16 @@ pub fn accounts(out: &mut impl Write) -> Result<Exit, Failure> {
     let raw = variable(SETTING).map_err(wrong)?;
     let mut shown = Vec::new();
     for provider in Provider::ALL {
-        let standings = settings(provider, variable).map_err(wrong)?.standings();
+        let settings = settings(provider, variable).map_err(wrong)?;
+        let standings = settings.standings();
         let named = match &raw {
             Some(raw) => listed(provider, raw, Some).map_err(wrong)?.is_some(),
             None => false,
         };
         let used = |s: &Standing| s.needs_sign_in || s.used.is_some() || !s.limits.is_empty();
-        let chosen = named || selected == Some(provider) || standings.iter().any(used);
+        let empty = settings.sign_ins.iter().all(SignIn::absent);
+        let used = !empty && standings.iter().any(used);
+        let chosen = named || selected == Some(provider) || used;
         shown.push((provider, chosen, standings));
     }
     // Leave out a client that nobody set up or used, unless that is all.
@@ -420,6 +512,78 @@ mod tests {
         }
     }
 
+    fn chatgpt(table: Option<Value>, codex_home: &Path) -> Result<Subscription, String> {
+        settings(Provider::ChatGpt, |name| {
+            Ok(match name {
+                SETTING => table.as_ref().map(Value::to_string),
+                "PSYCHE_HOME" => Some("/state".into()),
+                "CODEX_HOME" => codex_home.to_str().map(Into::into),
+                _ => None,
+            })
+        })
+    }
+
+    #[test]
+    fn chatgpt_follows_codex_or_gets_a_folder_from_psyche() {
+        let codex = tempfile::tempdir().unwrap();
+        let own = chatgpt(None, codex.path()).unwrap();
+        assert!(own.sign_ins[0].managed);
+        let folder = own.sign_ins[0].directory.as_ref().unwrap();
+        assert!(folder.starts_with("/state/subscriptions/chatgpt"));
+        std::fs::write(codex.path().join("auth.json"), "{}").unwrap();
+        let linked = chatgpt(None, codex.path()).unwrap();
+        assert!(!linked.sign_ins[0].managed);
+        assert_eq!(linked.sign_ins[0].directory.as_deref(), Some(codex.path()));
+        assert!(linked.chatgpt_login(None).is_err());
+
+        let list = json!({"chatgpt":[{"account":"work"},{"account":"../home"},
+            {"account":"codex","config_dir":codex.path()}]});
+        let listed = chatgpt(Some(list), codex.path()).unwrap().sign_ins;
+        assert!(listed[0].managed && listed[1].managed && !listed[2].managed);
+        assert_ne!(listed[0].directory, listed[1].directory);
+        for own in &listed[..2] {
+            let folder = own.directory.as_ref().unwrap();
+            assert!(!folder.to_str().unwrap().contains(".."));
+        }
+    }
+
+    #[test]
+    fn the_usual_codex_folder_can_join_accounts_that_psyche_holds() {
+        let home = tempfile::tempdir().unwrap();
+        let codex = home.path().join(".codex");
+        std::fs::create_dir(&codex).unwrap();
+        let read = |accounts: Value| {
+            settings(Provider::ChatGpt, |name| {
+                Ok(match name {
+                    SETTING => Some(json!({"chatgpt":accounts}).to_string()),
+                    "PSYCHE_HOME" => Some("/state".into()),
+                    "HOME" | "USERPROFILE" => home.path().to_str().map(Into::into),
+                    _ => None,
+                })
+            })
+        };
+        let linked = json!({"account":"linked","config_dir":codex});
+        let found = read(json!([{"account":"own"}, linked])).unwrap().sign_ins;
+        assert!(found[0].managed && !found[1].managed);
+        assert_eq!(found[1].directory.as_deref(), Some(&*codex));
+        let again = json!({"account":"again","config_dir":codex.join(".")});
+        assert!(read(json!([linked, again])).is_err());
+    }
+
+    #[test]
+    fn only_chatgpt_signs_in_with_a_device_code() {
+        for args in [
+            vec!["login"],
+            vec!["login", "claude", "--device"],
+            vec!["login", "chatgpt", "--other"],
+            vec!["login", "chatgpt", "one", "two"],
+            vec!["login", "other"],
+        ] {
+            let args: Vec<_> = args.into_iter().map(String::from).collect();
+            assert!(login(&args).is_err(), "{args:?}");
+        }
+    }
+
     #[test]
     fn invalid_lists_are_refused_without_repeating_them() {
         for table in [
@@ -456,6 +620,10 @@ mod tests {
         assert_eq!(
             select(Some("claude-subscription")),
             Ok(Some(Provider::Claude))
+        );
+        assert_eq!(
+            select(Some("chatgpt-subscription")),
+            Ok(Some(Provider::ChatGpt))
         );
         assert_eq!(
             select(Some("codex-subscription")),

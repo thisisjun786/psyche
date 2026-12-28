@@ -3,6 +3,7 @@
 use crate::{cli::Exit, program::Failure};
 use psyche_permission::{Gate, Rules};
 use psyche_record::tools::Tools;
+use psyche_runtime::Reason;
 use psyche_tools::{Hands, catalog};
 use psyche_types::{Call, Kind, SessionKey};
 use std::collections::BTreeSet;
@@ -26,6 +27,30 @@ pub fn classify(name: &str) -> Kind {
     } else {
         Kind::Outward
     }
+}
+
+/// Whether swapping each pair of this `edit` gives an inverse the worker could
+/// accept, judged without reading the file. Any other tool counts as
+/// irreversible, and so does a retry that may have already run.
+#[must_use]
+pub(crate) fn reversible(call: &Call, reason: Reason) -> bool {
+    if reason != Reason::Permission || call.tool != "edit" {
+        return false;
+    }
+    let Ok(catalog::Action::Edit { edits, .. }) = catalog::parse(&call.tool, &call.args) else {
+        return false;
+    };
+    // The inverse must match each new text exactly once. A deletion leaves
+    // nothing to match, and a text found in another one matches twice.
+    // Bound the pairwise search because the model chooses the number of edits.
+    edits.len() <= 100
+        && edits.iter().enumerate().all(|(i, edit)| {
+            !edit.new_text.is_empty()
+                && edits
+                    .iter()
+                    .enumerate()
+                    .all(|(j, other)| i == j || !other.new_text.contains(&edit.new_text))
+        })
 }
 
 struct Policy {
@@ -147,4 +172,61 @@ pub(crate) fn checked_worker(root: &Path, dir: &Path) -> Result<std::path::PathB
         ));
     }
     Ok(worker)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use psyche_types::Act;
+
+    #[test]
+    fn only_a_first_exact_edit_that_leaves_an_anchor_is_reversible() {
+        let judge = |tool: &str, args: &str, reason| {
+            let act = Act {
+                id: 1,
+                rev: 1,
+                kind: Kind::Outward,
+            };
+            let call = Call {
+                act,
+                tool: tool.into(),
+                args: args.into(),
+            };
+            reversible(&call, reason)
+        };
+        let edit = r#"{"path":"f","edits":[{"oldText":"a","newText":"b"}]}"#;
+        assert!(judge("edit", edit, Reason::Permission));
+        let two =
+            r#"{"path":"f","edits":[{"oldText":"a","newText":"b"},{"oldText":"c","newText":"d"}]}"#;
+        assert!(judge("edit", two, Reason::Permission));
+        for reason in [Reason::Unknown, Reason::RetryPermission] {
+            assert!(!judge("edit", edit, reason));
+        }
+        for (tool, args) in [
+            (
+                "edit",
+                r#"{"path":"f","edits":[{"oldText":"a","newText":"b"},{"oldText":"c","newText":""}]}"#,
+            ),
+            (
+                "edit",
+                r#"{"path":"f","edits":[{"oldText":"a","newText":"b"}],"reversible":true}"#,
+            ),
+            (
+                "edit",
+                r#"{"path":"f","edits":[{"oldText":"a","newText":"new"},{"oldText":"c","newText":"new"}]}"#,
+            ),
+            (
+                "edit",
+                r#"{"path":"f","edits":[{"oldText":"a","newText":"new"},{"oldText":"c","newText":"newer"}]}"#,
+            ),
+            ("edit", "not json"),
+            ("write", r#"{"path":"f","content":"b"}"#),
+            ("shell", r#"{"command":"true"}"#),
+            ("read", r#"{"path":"f"}"#),
+            ("delegate", r#"{"name":"n","task":"t"}"#),
+            ("future_tool", edit),
+        ] {
+            assert!(!judge(tool, args, Reason::Permission), "{tool} {args}");
+        }
+    }
 }

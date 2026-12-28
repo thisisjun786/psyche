@@ -2219,7 +2219,7 @@
       "proof": {
         "commit": "02681349b8e8df1616db661ead26fb8e0e0caa5e",
         "checked_at": "2026-12-28",
-        "evidence": "2781 passed, 69 skipped. PG18 outage, reconnect and old_snapshot tests passed. 26 live forget and do-not-keep checks on two models left no value on disk."
+        "evidence": "2804 passed, 70 skipped. Doctests and PG18 outage tests passed. 26 live checks on two models left no value on disk. 904ba68ef covers isolation, approval and mid-turn erasure."
       }
     },
     {

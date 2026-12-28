@@ -422,6 +422,7 @@ mod tests {
             call: "c1".into(),
             tool: "write".into(),
             arguments: arguments.into(),
+            reversible: false,
         };
         let mut bytes = Vec::new();
         display(&question(QuestionReason::Permission), &mut bytes).unwrap();
@@ -474,6 +475,7 @@ mod tests {
                 call: "c\n".into(),
                 tool: "write\t".into(),
                 arguments: "a\n\tb".into(),
+                reversible: false,
             },
             &mut out,
         )

@@ -1278,7 +1278,7 @@ impl Backend for App {
         let mut short_facts = None;
         let mut display = None;
         if moirai {
-            rt.block_on(seat.start("moirai"))
+            rt.block_on(crate::seat::announced(seat.start("moirai")))
                 .map_err(|_| Failure::new(Exit::Session, Module::Mnemosyne.cause()))?;
             if switch("PSYCHE_MIND")? {
                 let mut engine = Mind::new(
@@ -1411,6 +1411,10 @@ impl Backend for App {
         } else {
             None
         };
+        if let Some(stop) = &interrupted {
+            parts.opening_stop = stop.clone();
+        }
+        parts.opening_waits = Some(Arc::new(|| eprintln!("{}", crate::seat::WAITING)));
         let app = Icarus::new(parts);
         let mut background = crate::background::Background::new(options.wait_engines);
         background.window_seconds = tiers.budget.window_seconds();

@@ -149,10 +149,11 @@ impl Driver {
     pub(super) async fn request(&mut self) -> Result<(Format, Request, Option<Reset>), Error> {
         self.check_storage().await?;
         self.sync_withdrawals(None).await?;
+        let seat = self.storage(self.stop.token.clone());
         let parts = &self.app.parts;
         history::prepare(
             &mut self.session,
-            parts.seat.as_deref().map(|seat| seat as &dyn Commit),
+            seat.as_ref().map(|seat| seat as &dyn Commit),
             |part| std::future::ready(Ok(extract(&part, &parts.hidden))),
         )
         .await
@@ -160,6 +161,10 @@ impl Driver {
             history::Error::Source(_) => Error::Unavailable(crate::Module::Mnemosyne),
             history::Error::Store(error) => Error::Store(error),
             other => Error::Failure(format!("request preparation failed: {other:?}")),
+        })
+        .map_err(|error| match &seat {
+            Some(seat) => seat.cause(error),
+            None => error,
         })
     }
 }
@@ -301,7 +306,11 @@ impl Driver {
     ) -> Result<(), Error> {
         let attempt = self.run.attempt;
         let overflow = matches!(summary, Summary::Overflow(..));
-        self.sync_withdrawals(None).await?;
+        if let Err(error) = self.sync_withdrawals(None).await
+            && !self.stopping(&error)
+        {
+            return Err(error);
+        }
         if self.stop.token.is_cancelled() {
             self.cut_receipt = report.receipt;
             return Ok(());

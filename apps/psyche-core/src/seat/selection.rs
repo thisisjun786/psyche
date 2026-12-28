@@ -127,14 +127,8 @@ pub(crate) async fn select(
                 "this folder uses PostgreSQL engine storage; set PSYCHE_SEAT_POSTGRES",
             ));
         }
-        let mut opening = tokio::task::spawn_blocking(move || FileSeat::open(path));
-        let result = tokio::select! {
-            result = &mut opening => result,
-            () = tokio::time::sleep(Duration::from_millis(250)) => {
-                eprintln!("psyche: waiting for engine storage (a write or withdrawal may be running)");
-                opening.await
-            }
-        };
+        let opening = tokio::task::spawn_blocking(move || FileSeat::open(path));
+        let result = super::announced(opening).await;
         let file = result.map_err(unavailable)?.map_err(|error| {
             if error.0 == FileSeat::LOCK_TIMEOUT {
                 Failure::new(Exit::Session, FileSeat::LOCK_TIMEOUT)

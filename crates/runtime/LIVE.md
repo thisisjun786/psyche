@@ -190,8 +190,16 @@ withdrawal adds no marker. Success includes [erasure of journal copies](../recor
 within the opened writer's scope. If another affected journal is busy,
 release its writer before retrying. A partial failure can leave the seat
 withdrawal in effect while some journals still need erasure.
-Once the writer has a filter for withdrawn text, it holds reply previews
+
+Before each send and action the writer asks the seat for withdrawals. Once the writer has a filter for withdrawn text, it holds reply previews
 until it can check the full reply, including quotes split across deltas.
+
+If another process holds the seat, `WaitingForStorage` tells the caller
+after a quarter of a second. `live.stop()` ends this wait at once. The next
+request finishes any erasure that the stop left out. A stop never interrupts
+`live.forget`. While a session opens, `parts.opening_waits` names the wait
+and `parts.opening_stop` ends it. The opening still succeeds, so call
+`live.stop()` on it to record the stop.
 
 Opening validates plug names after applying the session's masking rules.
 Two names that would be stored alike prevent creation or resume.

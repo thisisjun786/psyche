@@ -88,11 +88,20 @@ impl Database {
             .strip_prefix("postgres://")
             .or_else(|| address.strip_prefix("postgresql://"))
         else {
+            let name = name.replace('\\', "\\\\").replace('\'', "\\'");
             return format!("{address} dbname='{name}'");
         };
         let place = url.split_once('@').map_or(url, |(_, place)| place);
         let mark = if place.contains('?') { '&' } else { '?' };
-        format!("{address}{mark}dbname={name}")
+        let mut url = format!("{address}{mark}dbname=");
+        for byte in name.bytes() {
+            if byte.is_ascii_alphanumeric() || byte == b'_' {
+                url.push(byte.into());
+            } else {
+                url.push_str(&format!("%{byte:02X}"));
+            }
+        }
+        url
     }
 
     pub fn config(address: &str) -> Result<Config, Failure> {
@@ -120,10 +129,12 @@ mod tests {
             ),
         ] {
             let database = Database::open(address).await.unwrap();
-            let config = Database::config(&database.beside("other_1")).unwrap();
-            assert_eq!(config.get_dbname(), Some("other_1"));
-            assert_eq!(config.get_user(), Some("owner"));
-            assert_eq!(config.get_password(), Some(password.as_bytes()));
+            for name in ["other_1", r"it's \ 100% a&b=c 서울"] {
+                let config = Database::config(&database.beside(name)).unwrap();
+                assert_eq!(config.get_dbname(), Some(name));
+                assert_eq!(config.get_user(), Some("owner"));
+                assert_eq!(config.get_password(), Some(password.as_bytes()));
+            }
         }
     }
 

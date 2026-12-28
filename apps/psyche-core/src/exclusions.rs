@@ -163,8 +163,14 @@ impl Exclusions {
     }
 
     fn without(&self, text: &str) -> String {
+        self.without_after("", text)
+    }
+
+    fn without_after(&self, shown: &str, text: &str) -> String {
         match self.talk.lock() {
-            Ok(talk) if !talk.late.is_empty() => words::conceal(text, &talk.values(), ""),
+            Ok(talk) if !talk.late.is_empty() => {
+                words::conceal_after(shown, text, &talk.values(), "")
+            }
             _ => text.to_owned(),
         }
     }

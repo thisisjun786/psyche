@@ -268,19 +268,25 @@ impl<'a> Checked<'a> {
     }
 
     fn preview(&mut self, facts: &Facts, finished: bool) {
-        if self.exclusions.spans_sentences() {
+        if !finished && self.exclusions.spans_sentences() {
             // No single sentence shows such a value, so read them together.
-            if !finished {
-                return;
-            }
-            self.held = self.exclusions.without(&self.held);
+            return;
         }
-        while let Some(end) = claims::sentence(&self.held)
-            .or_else(|| (finished && !self.held.is_empty()).then_some(self.held.len()))
-        {
-            let sentence: String = self.held.drain(..end).collect();
-            let text = facts.correct(&self.exclusions.without(&sentence), &mut self.said);
+        while !self.held.is_empty() {
+            let end = if finished {
+                self.held.len()
+            } else if let Some(end) = claims::sentence(&self.held) {
+                end
+            } else {
+                break;
+            };
+            let safe = self
+                .exclusions
+                .without_after(&self.shown, &self.held[..end]);
+            self.held.drain(..end);
+            let text = facts.correct(&safe, &mut self.said);
             if !text.is_empty() {
+                self.shown.push_str(&text);
                 self.ready.push_back(Piece::Text(text));
             }
         }
@@ -530,7 +536,12 @@ mod tests {
                 checked.next().await.unwrap().unwrap(),
                 Piece::Text(shown.into())
             );
-            user.talk.lock().unwrap().late = vec![(Kind::Room, value.into())];
+            // A late request was heard and the core has set the rule.
+            {
+                let mut talk = user.talk.lock().unwrap();
+                talk.heard = 3;
+                talk.late.push((Kind::Room, value.into()));
+            }
             let mut remaining = String::new();
             while let Some(piece) = checked.next().await {
                 if let Piece::Text(text) = piece.unwrap() {

@@ -1470,6 +1470,12 @@ fn written(text: &str, values: &[String]) -> bool {
 /// Remove an answer's echo of a value, including its distinctive words. The
 /// words the person let us keep stay readable.
 pub(super) fn conceal(answer: &str, values: &[String], stored: &str) -> String {
+    conceal_after("", answer, values, stored)
+}
+
+/// Screen the new text against the end of a preview already delivered.
+/// Never replay that prefix, even when a match begins inside it.
+pub(super) fn conceal_after(shown: &str, answer: &str, values: &[String], stored: &str) -> String {
     let kept: BTreeSet<String> = stored
         .split(|c: char| !c.is_alphanumeric())
         .map(str::to_lowercase)
@@ -1509,18 +1515,37 @@ pub(super) fn conceal(answer: &str, values: &[String], stored: &str) -> String {
     }
     hidden.retain(|value| !value.is_empty());
     hidden.sort_by_key(|value| std::cmp::Reverse(value.len()));
+    // Keep one character of left context for word boundaries. Case and
+    // apostrophe variants can have different byte lengths.
+    let width = hidden
+        .iter()
+        .map(|value| value.chars().count())
+        .max()
+        .unwrap_or(0);
+    let start = shown.char_indices().rev().nth(width).map_or(0, |(i, _)| i);
+    let prefix = &shown[start..];
+    let joined;
+    let answer = if prefix.is_empty() {
+        answer
+    } else {
+        joined = [prefix, answer].concat();
+        &joined
+    };
+
     let mut out = String::new();
     let mut at = 0;
     while at < answer.len() {
         if let Some(n) = hidden
             .iter()
-            .find_map(|value| phrase::at(answer, at, value))
+            .find_map(|value| phrase::at(answer, at, value).filter(|n| at + n > prefix.len()))
         {
             out.push_str("[not kept]");
             at += n;
         } else {
             let c = answer[at..].chars().next().expect("a character boundary");
-            out.push(c);
+            if at >= prefix.len() {
+                out.push(c);
+            }
             at += c.len_utf8();
         }
     }
@@ -2579,6 +2604,21 @@ mod tests {
             let turn = prepare(text.into(), &mut rules);
             assert_eq!(turn.map(|t| t.stored), Ok(text.into()), "{text}");
             assert!(rules.is_empty(), "{text}");
+        }
+    }
+
+    #[test]
+    fn every_split_hides_only_the_unseen_part_of_a_repeated_value() {
+        let value = "44172903";
+        let values = [value.to_owned()];
+        for split in 1..value.len() {
+            let (before, after) = value.split_at(split);
+            let shown = format!("{value}, {before}");
+            let pending = format!("{after} or {value}.");
+            assert_eq!(
+                conceal_after(&shown, &pending, &values, ""),
+                "[not kept] or [not kept]."
+            );
         }
     }
 

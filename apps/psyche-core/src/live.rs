@@ -1392,15 +1392,23 @@ impl Backend for App {
                 }
                 _ => None,
             };
+            let late = if let Some(late) = late {
+                let notice = format!(
+                    "{} Messages {:?} may hold the detail. Say 'Forget message N' to remove one.",
+                    late.scope, late.matches
+                );
+                // Do not start or resume an answer with unguarded history.
+                if !late.can_conceal {
+                    return Err(Failure::new(Exit::NeedsAnswer, notice));
+                }
+                Some(notice)
+            } else {
+                None
+            };
             let (text, notice) = exclusions
                 .input(text, folder.files.attachment_instructions(), active)
                 .map_err(refused)?;
-            let notice = match late {
-                Some((matches, scope)) => Some(format!(
-                    "{scope} Messages {matches:?} hold it. Say 'Forget message N' to remove one."
-                )),
-                None => notice.map(str::to_owned),
-            };
+            let notice = late.or_else(|| notice.map(str::to_owned));
             (Some((text, Delivery::Immediate)), notice)
         } else {
             (None, None)

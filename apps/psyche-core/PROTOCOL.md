@@ -124,8 +124,11 @@ rebuild affected summaries. The first receipt for the changed input reports
 `withdrawn`. An unavailable message cannot be selected.
 A `privacy_notice` before `accepted` describes the local scope of an exclusion
 or release. Discard the submitted text instead of echoing its private value.
-When the notice precedes `forget_question`, the rule is set and an earlier
-message still holds the value. Answer that question to withdraw the message.
+When the notice precedes `forget_question`, read its scope to see whether
+Core set a rule. An earlier message may still hold the value. If Core cannot
+isolate it, Core requests a stop for the active run. Handle `still_running`
+and `stopped` as for a direct stop. Answer the question to withdraw the
+proposed message.
 A notice with `id` 0 after `ready` reports a removal that is unfinished or has
 just been verified.
 A detail for one private answer requires an idle session. While that detail

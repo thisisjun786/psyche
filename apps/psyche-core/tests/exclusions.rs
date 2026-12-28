@@ -987,10 +987,15 @@ fn a_late_rule_stops_the_answer_when_either_number_could_be_repeated() {
     let root = root.path();
     let (held, started) = mpsc::channel();
     let (release, wait) = mpsc::channel();
+    let mut first = true;
     let server = Gateway::routed(1, move |_| {
-        held.send(()).unwrap();
-        wait.recv_timeout(Duration::from_secs(20)).unwrap();
-        Some(streamed("Try 4417 first, then 5528."))
+        if std::mem::take(&mut first) {
+            held.send(()).unwrap();
+            wait.recv_timeout(Duration::from_secs(20)).unwrap();
+            // The stopped request has already closed its connection.
+            return None;
+        }
+        Some(reply("OK"))
     });
     let mut rpc = Rpc::open(root, &server);
     rpc.send(json!({"type":"prompt","id":1,"text":"My room number is 4417 or 5528."}));
@@ -1001,9 +1006,15 @@ fn a_late_rule_stops_the_answer_when_either_number_could_be_repeated() {
         "text":"Don't keep my room number."}),
     );
     let events = rpc.until("forget_question");
+    let stopped = rpc.until("stopped");
     release.send(()).unwrap();
-    let next = rpc.events.recv_timeout(Duration::from_secs(10)).unwrap();
-    assert_eq!(next["type"], "stopped", "{next:?}");
+    assert_eq!(stopped.last().unwrap()["run"], accepted["run"]);
+    assert!(events.iter().chain(&stopped).all(|e| {
+        !matches!(
+            e["type"].as_str(),
+            Some("text" | "permission" | "tool_started" | "done")
+        )
+    }));
     assert!(events.iter().any(|e| e["type"] == "privacy_notice"
         && e["scope"].as_str().unwrap().contains("could not isolate")));
     // Stopping the answer does not approve removal of the original message.
@@ -1016,8 +1027,7 @@ fn a_late_rule_stops_the_answer_when_either_number_could_be_repeated() {
     for number in ["4417", "5528"] {
         assert_eq!(history.matches(number).count(), 1, "{history}");
     }
-    let later = Gateway::new(vec![reply("OK")]);
-    success(run(root, &later, "next", "My room number is 68491725."));
+    success(run(root, &server, "next", "My room number is 68491725."));
     assert_no_file_contains(root, "68491725");
 }
 
@@ -1035,6 +1045,7 @@ fn a_one_shot_late_rule_never_sends_an_ambiguous_history_for_an_answer() {
     success(run(root, &server, "visit", "My room number is 7731."));
     let out = run(root, &server, "visit", "Don't keep my room number.");
     assert_eq!(server.requests().len(), 2);
+    assert_eq!(out.status.code(), Some(5));
     let notice = String::from_utf8_lossy(&out.stderr);
     assert!(
         notice.contains("could not isolate") && notice.contains("Forget message N"),

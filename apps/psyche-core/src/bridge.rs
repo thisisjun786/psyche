@@ -703,32 +703,42 @@ impl Connection for Bridge {
                 .entries(&self.journal.key)
                 .map_err(Error::from)
                 .and_then(|entries| {
-                    let late = self
+                    let Some(late) = self
                         .exclusions
                         .late(text, &entries)
-                        .map_err(Error::Invalid)?;
-                    if let Some((matches, _)) = &late
-                        && let Some(seq) = matches.last()
+                        .map_err(Error::Invalid)?
+                    else {
+                        return Ok(None);
+                    };
+                    // Only Words can address a running answer. Use the normal
+                    // stop path, including any still-running tool receipts.
+                    let mut events = Vec::new();
+                    if !late.can_conceal
+                        && let Request::Words { run, .. } = &request
                     {
-                        self.forget.propose(&self.journal.key, &entries, *seq)?;
+                        events = self.rt.block_on(self.request(Request::Stop {
+                            id,
+                            run: run.clone(),
+                        }))?;
                     }
-                    Ok(late)
+                    let proposed = late.matches.last().copied();
+                    if let Some(seq) = proposed {
+                        self.forget.propose(&self.journal.key, &entries, seq)?;
+                    }
+                    events.push(Event::PrivacyNotice {
+                        id,
+                        scope: late.scope.into(),
+                    });
+                    events.push(Event::ForgetQuestion {
+                        id,
+                        proposed,
+                        matches: late.matches,
+                    });
+                    Ok(Some(events))
                 });
             match late {
                 Ok(None) => {}
-                Ok(Some((matches, scope))) => {
-                    return Ok(vec![
-                        Event::PrivacyNotice {
-                            id,
-                            scope: scope.into(),
-                        },
-                        Event::ForgetQuestion {
-                            id,
-                            proposed: matches.last().copied(),
-                            matches,
-                        },
-                    ]);
-                }
+                Ok(Some(events)) => return Ok(events),
                 Err(error) => {
                     return Ok(vec![Event::Error {
                         id: Some(id),

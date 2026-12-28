@@ -584,8 +584,15 @@ later and text in other languages than English and Korean are outside the rule.
 Start a private answer when the session is idle. If you say “don't keep it”
 after the message with the value, even while its answer is being written, Core
 sets the rule, hides the value in that answer, refuses tool calls that repeat it
-and asks whether to forget the earlier message. If that message says more than
-one thing, “don't keep that” sets no rule and only asks. Only a “yes” removes it. Only a
+and asks whether to forget the earlier message. If Core cannot isolate the
+value, it requests a stop for the running answer. For example, after “My room
+number is 4417 or 5528”, “Don't keep my room number” sets the rule for future
+messages. The earlier numbers can still appear in later answers until you
+withdraw the message. When “that” could mean several details, Core sets no
+rule. A single command lists the messages to review without requesting an
+answer when the value is unclear.
+
+Only a “yes” to the removal question withdraws the proposed message. Only a
 direct instruction can set the rule. Quotes and attached documents are filtered
 by existing rules and cannot change them.
 

@@ -21,10 +21,18 @@ use words::{Kind, Kinds, Late, Previous};
 const PRIVATE: &str = "Core left this detail out of the record. The provider may receive it for one answer. The rule and your other words remain. Earlier records are unchanged.";
 const RULE: &str = "Core will leave this detail out when you state it by name in this sessions folder. Earlier records and files are unchanged.";
 const LATE: &str = "Core will leave this detail out from now on. An earlier message still holds it until you withdraw that message.";
+const AMBIGUOUS: &str = "Core set the rule for future messages but could not isolate every earlier value. Earlier messages can still be repeated until you withdraw them.";
 const UNCLEAR: &str = "Core set no rule, because it cannot tell which words you mean. An earlier message still holds them until you withdraw that message.";
 const RELEASE: &str =
     "Core released this rule for future messages. Earlier values were not restored.";
 const UNAVAILABLE: &str = "Cannot verify exclusions. Nothing sent. Check the sessions folder.";
+
+pub(crate) struct LateNotice {
+    pub matches: Vec<u64>,
+    pub scope: &'static str,
+    /// Only a complete set of values can protect an answer and its tool calls.
+    pub can_conceal: bool,
+}
 
 #[derive(Clone)]
 pub(crate) struct Exclusions {
@@ -202,7 +210,7 @@ impl Exclusions {
         &self,
         text: &str,
         entries: &Entries,
-    ) -> Result<Option<(Vec<u64>, &'static str)>, &'static str> {
+    ) -> Result<Option<LateNotice>, &'static str> {
         let wish = words::late(text);
         if matches!(wish, Late::No) || self.pending.lock().map_err(|_| UNAVAILABLE)?.is_some() {
             return Ok(None);
@@ -227,7 +235,11 @@ impl Exclusions {
                     Previous::Unclear => {
                         self.hear(text);
                         self.talk.lock().map_err(|_| UNAVAILABLE)?.asked = false;
-                        return Ok(Some((vec![seq], UNCLEAR)));
+                        return Ok(Some(LateNotice {
+                            matches: vec![seq],
+                            scope: UNCLEAR,
+                            can_conceal: false,
+                        }));
                     }
                 }
             }
@@ -237,6 +249,7 @@ impl Exclusions {
         }
         let mut matches = Vec::new();
         let mut values = Vec::new();
+        let mut can_conceal = true;
         for (seq, text) in said() {
             let mut holds = false;
             for kind in &kinds {
@@ -246,7 +259,10 @@ impl Exclusions {
                         values.extend(turn.values.into_iter().map(|v| (kind.clone(), v)));
                     }
                     // The message may hold it in a form Core cannot separate.
-                    Err(_) => holds = true,
+                    Err(_) => {
+                        holds = true;
+                        can_conceal = false;
+                    }
                 }
             }
             if holds {
@@ -268,7 +284,11 @@ impl Exclusions {
         // The person sees the rule and the question about the message itself.
         talk.asked = false;
         talk.late.extend(values);
-        Ok(Some((matches, LATE)))
+        Ok(Some(LateNotice {
+            matches,
+            scope: if can_conceal { LATE } else { AMBIGUOUS },
+            can_conceal,
+        }))
     }
 
     fn mask(&self, text: &str) -> String {

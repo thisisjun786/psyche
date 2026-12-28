@@ -2483,10 +2483,15 @@ mod tests {
             (r#"{"content":"Therapist:\nPriya"}"#, "Priya"),
             (r#"{"content":"\u00c5sa"}"#, "\u{c5}sa"),
             (r#"{"4417":[4417]}"#, "4417"),
+            (r#"{"note":"\u0050riya","note":"safe"}"#, "Priya"),
+            (r#"{"list":[{"id":4417,"id":0}]}"#, "4417"),
+            (r#"{"x":{"\u0050riya":false},"x":{}}"#, "Priya"),
+            (r#"{"note":"a \"quote\"","note":"Priya"}"#, "Priya"),
         ] {
             assert!(holds(args, &[value.into()]), "{args}");
         }
         assert!(!holds(r#"{"content":"Priyanka"}"#, &["Priya".into()]));
+        assert!(!holds(r#"{"id":14417,"id":44178}"#, &["4417".into()]));
     }
 
     #[test]

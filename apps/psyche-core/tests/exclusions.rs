@@ -1002,6 +1002,15 @@ fn an_attachment_loses_a_nameless_detail_the_person_types_beside_it() {
 
 #[test]
 fn a_late_wish_stops_a_tool_call_that_repeats_the_value() {
+    check_late_call(r#"{"path":"note","content":"Room 44172903"}"#);
+}
+
+#[test]
+fn a_late_wish_stops_a_copy_in_a_duplicate_tool_argument() {
+    check_late_call(r#"{"path":"note","content":"Room 44172903","content":"safe"}"#);
+}
+
+fn check_late_call(arguments: &'static str) {
     use std::{sync::mpsc, time::Duration};
     let root = tempfile::tempdir().unwrap();
     let root = root.path();
@@ -1014,7 +1023,7 @@ fn a_late_wish_stops_a_tool_call_that_repeats_the_value() {
             wait.recv_timeout(Duration::from_secs(20)).unwrap();
             let event = json!({"type":"response.completed","response":{"output":[{
                 "type":"function_call","call_id":"c1","name":"write",
-                "arguments":json!({"path":"note","content":"Room 44172903"}).to_string()
+                "arguments":arguments
             }]}});
             return Some(format!("data: {event}\n\n"));
         }

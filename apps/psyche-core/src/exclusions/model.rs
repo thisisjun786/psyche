@@ -442,6 +442,43 @@ mod tests {
     use crate::exclusions::words::Kind;
 
     #[tokio::test]
+    async fn duplicate_fields_cannot_hide_a_late_value_in_a_signed_block() {
+        let dir = tempfile::tempdir().unwrap();
+        let owner = psyche_types::Owner::new("p", "u", "a").unwrap();
+        let user = Exclusions::open(dir.path(), &owner, &[]).unwrap();
+        user.talk.lock().unwrap().late = vec![(Kind::Room, "4417".into())];
+        let opaque = |text: &str| {
+            Piece::Block(Block::Opaque {
+                model: "fixture".into(),
+                provider: Format::Responses.name().into(),
+                raw: psyche_types::Json(text.into()),
+            })
+        };
+        let safe = opaque(r#"{"type":"reasoning", "id":"r1","id":"r2"}"#);
+        let pieces = VecDeque::from([
+            safe.clone(),
+            opaque(r#"{"type":"reasoning","summary":"44\u00317","summary":"safe"}"#),
+            opaque(
+                r#"{"type":"message","role":"assistant","content":[{"type":"output_text","text":"4417","text":"OK"}]}"#,
+            ),
+            Piece::End(Stop::Done),
+        ]);
+        let mut checked = Checked::new(Box::new(Answer(pieces)), user, 0);
+        let mut output = Vec::new();
+        while let Some(piece) = checked.next().await {
+            output.push(piece.unwrap());
+        }
+        assert_eq!(
+            output,
+            [
+                safe,
+                Piece::Block(Block::Text("OK".into())),
+                Piece::End(Stop::Done)
+            ]
+        );
+    }
+
+    #[tokio::test]
     async fn a_private_answer_also_hides_a_late_value() {
         let dir = tempfile::tempdir().unwrap();
         let owner = psyche_types::Owner::new("p", "u", "a").unwrap();

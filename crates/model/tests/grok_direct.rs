@@ -310,10 +310,11 @@ async fn sign_in_server(authorize: Option<&'static str>) -> Xai {
             let url = own.lock().unwrap().clone();
             let authorize = authorize.map_or(format!("{url}/authorize"), Into::into);
             let known = json!({"authorization_endpoint":authorize,
-                "token_endpoint":format!("{url}/oauth2/token")});
+                "token_endpoint":format!("{url}/moved/token")});
             (200, known.to_string())
         }
-        "/oauth2/token" => granted(before),
+        "/moved/token" => granted(before),
+        "/v1/chat/completions" => answer("ok"),
         _ => (404, String::new()),
     })
     .await;
@@ -351,7 +352,7 @@ async fn browser_sign_in_uses_pkce_and_ignores_a_foreign_callback() {
     };
     let (result, query) = tokio::join!(login, browser);
     result.unwrap();
-    let form = xai.to("/oauth2/token")[0].form();
+    let form = xai.to("/moved/token")[0].form();
     assert_eq!(form["grant_type"], "authorization_code");
     assert_eq!(form["code"], "the-code");
     assert_eq!(form["redirect_uri"], query["redirect_uri"]);
@@ -362,6 +363,21 @@ async fn browser_sign_in_uses_pkce_and_ignores_a_foreign_callback() {
     assert_eq!(challenge, query["code_challenge"]);
     assert!(session.signed_in());
     assert_eq!(xai.stored("work")["access"], "renewed-access-token-0");
+    // Renewal goes to the address that xAI named, not to the usual one.
+    let mut stored = xai.stored("work");
+    stored["expires_ms"] = json!(1);
+    let file = xai.root.path().join("work/grok-direct.json");
+    std::fs::write(file, stored.to_string()).unwrap();
+    for _ in 0..2 {
+        ask(&xai.open(&["work"])).await.unwrap();
+    }
+    let renewals = xai.to("/moved/token");
+    assert_eq!(renewals.len(), 2);
+    assert_eq!(
+        renewals[1].form()["refresh_token"],
+        "renewed-refresh-token-0"
+    );
+    assert_eq!(xai.stored("work")["token_url"], stored["token_url"]);
     session.sign_out().await.unwrap();
     assert!(!session.signed_in());
 }

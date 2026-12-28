@@ -151,6 +151,8 @@ fn server(url: &str) -> Result<Url, ModelError> {
 struct Tokens {
     client: String,
     issuer: String,
+    /// Where xAI said to renew it. `None` means the usual address.
+    token_url: Option<String>,
     access: String,
     refresh: Option<String>,
     expires_ms: u64,
@@ -264,7 +266,7 @@ impl GrokSession {
             .map_err(|_| fatal("The Grok browser sign-in timed out"))??;
         let reply = session
             .grant(
-                token,
+                token.clone(),
                 &[
                     ("grant_type", "authorization_code"),
                     ("code", &code),
@@ -274,7 +276,7 @@ impl GrokSession {
                 ],
             )
             .await;
-        self.finish(reply).await
+        self.finish(reply, Some(token)).await
     }
 
     /// Sign in from another device. `show` receives the short code.
@@ -360,16 +362,17 @@ impl GrokSession {
                 Reply::Denied(code) if code == "slow_down" => wait += Duration::from_secs(5),
                 // No answer in time. Ask less and less often.
                 Reply::Unclear => wait *= 2,
-                reply => return self.finish(reply).await,
+                reply => return self.finish(reply, None).await,
             }
         }
     }
 
-    async fn finish(&self, reply: Reply) -> Result<(), ModelError> {
+    async fn finish(&self, reply: Reply, token_url: Option<Url>) -> Result<(), ModelError> {
         match reply {
             Reply::Granted(grant) => {
                 let _lock = self.0.lock().await?;
-                self.0.save(&self.0.tokens(grant, None)?)
+                let token_url = token_url.map(String::from);
+                self.0.save(&self.0.tokens(grant, None, token_url)?)
             }
             Reply::Denied(code) if code == "expired_token" => {
                 Err(fatal("The Grok device sign-in expired"))
@@ -439,9 +442,13 @@ impl Session {
                 Err(Halt::SignedOut)
             };
         };
+        let token_url = match &tokens.token_url {
+            Some(url) => self.advertised(url)?,
+            None => self.client.endpoint("/oauth2/token")?,
+        };
         let reply = self
             .grant(
-                self.client.endpoint("/oauth2/token")?,
+                token_url,
                 &[
                     ("grant_type", "refresh_token"),
                     ("refresh_token", refresh),
@@ -451,7 +458,7 @@ impl Session {
             .await;
         match reply {
             Reply::Granted(grant) => {
-                let renewed = self.tokens(grant, tokens.refresh)?;
+                let renewed = self.tokens(grant, tokens.refresh, tokens.token_url)?;
                 self.save(&renewed)?;
                 Ok(renewed.access)
             }
@@ -461,19 +468,22 @@ impl Session {
         }
     }
 
+    /// Check an address that the issuer named.
+    fn advertised(&self, url: &str) -> Result<Url, ModelError> {
+        let url = server(url)?;
+        // A real issuer must not send the sign-in to a local listener.
+        if loopback(&url) != loopback(&self.client.issuer) {
+            return Err(fatal("Invalid xAI server address"));
+        }
+        Ok(url)
+    }
+
     async fn discover(&self) -> Result<(Url, Url), ModelError> {
         let request = self
             .http
             .get(self.client.endpoint("/.well-known/openid-configuration")?);
         let (status, body) = fetch(request).await?;
-        let find = |name: &str| {
-            let url = server(body[name].as_str().unwrap_or_default())?;
-            // A real issuer must not send the sign-in to a local listener.
-            if loopback(&url) != loopback(&self.client.issuer) {
-                return Err(fatal("Invalid xAI server address"));
-            }
-            Ok(url)
-        };
+        let find = |name: &str| self.advertised(body[name].as_str().unwrap_or_default());
         if status != 200 {
             return Err(fatal("xAI sign-in is unavailable"));
         }
@@ -493,7 +503,12 @@ impl Session {
         }
     }
 
-    fn tokens(&self, grant: Grant, old_refresh: Option<String>) -> Result<Tokens, ModelError> {
+    fn tokens(
+        &self,
+        grant: Grant,
+        old_refresh: Option<String>,
+        token_url: Option<String>,
+    ) -> Result<Tokens, ModelError> {
         let bearer = grant
             .token_type
             .as_deref()
@@ -508,6 +523,7 @@ impl Session {
         Ok(Tokens {
             client: self.client.id.clone(),
             issuer: self.client.issuer.to_string(),
+            token_url,
             access: grant.access_token,
             refresh: grant.refresh_token.or(old_refresh),
             expires_ms: clock::now()

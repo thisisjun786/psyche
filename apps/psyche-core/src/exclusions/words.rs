@@ -3,15 +3,18 @@
 //! and the core binds the instruction to exactly that value, or asks. Only a
 //! whole, affirmative release changes the rule back. Never infer an exclusion
 //! value from nearby dates or times.
-use super::claims;
+use super::{
+    claims,
+    refusal::{elsewhere, korean_place, refused},
+};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
 mod phrase;
-pub(super) use phrase::elsewhere;
+pub(super) use phrase::sentences;
 use phrase::{
     Declared, NEGATIONS, WISHES, connected, declared, filler, lead, opaque, quoted, sentence_end,
-    sentences, separator,
+    separator,
 };
 
 /// The stored rule holds only the name of a detail, never its value.
@@ -143,6 +146,9 @@ fn identifier(word: &str) -> bool {
 /// A clear task, which is not a statement about the person.
 fn task(clause: &str) -> bool {
     let clause = connected(clause);
+    if clause.starts_with("call me ") {
+        return false;
+    }
     let clause = ["i think ", "i guess ", "i believe "]
         .iter()
         .find_map(|p| clause.strip_prefix(p))
@@ -249,29 +255,59 @@ fn private(part: &str) -> bool {
     };
     let thing = matches!(
         words.first(),
-        Some(&"the" | &"this" | &"these" | &"those" | &"a" | &"an")
+        Some(&"the" | &"this" | &"these" | &"those" | &"a" | &"an" | &"\u{c774}")
     ) || (!words.is_empty() && ours(0));
-    !task(part)
-        && (!thing
-            || (0..words.len()).any(|at| {
-                identifier(words[at])
-                    || (!ours(at)
-                        && matches!(
-                            words[at],
-                            "i" | "i'm"
-                                | "i've"
-                                | "my"
-                                | "me"
-                                | "we"
-                                | "our"
-                                | "us"
-                                | "he"
-                                | "she"
-                                | "his"
-                                | "her"
-                                | "remember"
-                        ))
-            }))
+    // "I added a debug print" is work. "I failed my exam" is not.
+    let built = words.windows(2).any(|w| {
+        w[0] == "i"
+            && matches!(
+                w[1],
+                "refactored"
+                    | "added"
+                    | "wrote"
+                    | "fixed"
+                    | "changed"
+                    | "removed"
+                    | "renamed"
+                    | "implemented"
+                    | "updated"
+                    | "moved"
+                    | "pushed"
+                    | "merged"
+            )
+    });
+    let made = (built || claims::work(part))
+        && words
+            .iter()
+            .any(|w| matches!(*w, "a" | "an" | "the" | "this" | "that"));
+    let personal = (0..words.len()).any(|at| match words[at] {
+        "i" | "i'm" | "i've" => !made,
+        "my" | "our" => !ours(at),
+        "me" | "we" | "us" | "he" | "she" | "his" | "her" | "remember" => true,
+        _ => false,
+    });
+    // "The wifi is BlueHorse7" shows a value without a known name.
+    let shown = !claims::work(part)
+        && words.iter().any(|w| {
+            let digits = w.chars().filter(char::is_ascii_digit).count();
+            digits > 3 || (digits > 0 && w.len() > 4 && digits < w.len())
+        });
+    let named = words.iter().enumerate().any(|(at, word)| {
+        let after = word.as_ptr() as usize - part.as_ptr() as usize + word.len();
+        let (joins, start) = separator(part, after);
+        // "The gate code is four four one seven" has its own name.
+        let bare = at < 2;
+        identifier(word)
+            && joins
+            && !phrase::remark(
+                part,
+                part,
+                start,
+                if bare { word } else { "name" },
+                (true, bare),
+            )
+    });
+    !task(part) && (personal || shown || named || !(thing || made))
 }
 
 /// What stands beside an instruction not to keep something.
@@ -288,7 +324,8 @@ pub(super) fn beside(text: &str) -> Beside {
     let Ok(wish) = instruction(&direct, &declared(&direct)) else {
         return Beside::Private;
     };
-    let others = wish.others(&direct, 0);
+    let mut others = wish.others(&direct, 0);
+    others.retain(|(_, part)| !refused(part));
     if others.is_empty() {
         Beside::Nothing
     } else if others.iter().any(|(_, part)| private(part)) {
@@ -397,14 +434,8 @@ fn named(object: &str) -> String {
         .join(" ")
 }
 
-fn korean(sentence: &str, base: usize, end: usize, wish: &mut Wish) {
-    for stem in [
-        "\u{ae30}\u{c5b5}\u{d558}\u{c9c0}",
-        "\u{c800}\u{c7a5}\u{d558}\u{c9c0}",
-        "\u{ae30}\u{b85d}\u{d558}\u{c9c0}",
-        "\u{bcf4}\u{ad00}\u{d558}\u{c9c0}",
-        "\u{b0a8}\u{ae30}\u{c9c0}",
-    ] {
+fn korean(sentence: &str, base: usize, end: usize, wish: &mut Wish) -> Result<(), &'static str> {
+    for stem in phrase::NOT_KEEP {
         for stop in [
             " \u{b9c8}",
             "\u{b9c8}",
@@ -425,14 +456,39 @@ fn korean(sentence: &str, base: usize, end: usize, wish: &mut Wish) {
             ) {
                 continue;
             }
-            let subject = subject
-                .rsplit([',', '\u{ff0c}'])
-                .next()
-                .unwrap_or(subject)
-                .trim();
+            let (listed, subject) = subject
+                .rsplit_once([',', '\u{ff0c}'])
+                .map_or(("", subject.trim()), |(a, b)| (a, b.trim()));
             let start = subject.as_ptr() as usize - sentence.as_ptr() as usize;
             wish.spans.push(base + start..end);
+            if korean_place(&format!("{subject} ")) {
+                return Ok(());
+            }
+            // Two names in one instruction, joined by "and" or a comma.
+            let both = subject.split(' ').rev().skip(1).any(|word| {
+                [
+                    "\u{d558}\u{ace0}",
+                    "\u{c774}\u{b791}",
+                    "\u{b791}",
+                    "\u{c640}",
+                    "\u{acfc}",
+                    "\u{c774}\u{b098}",
+                    "\u{b098}",
+                    "\u{bc0f}",
+                ]
+                .iter()
+                .any(|join| word.ends_with(join))
+                    && identifier(word)
+            });
+            if both || (identifier(listed.trim()) && !listed.contains(|c: char| c.is_ascii_digit()))
+            {
+                return Err(ASK);
+            }
             let label = phrase::korean_label(subject);
+            let label = ["\u{adf8} ", "\u{c774} "]
+                .iter()
+                .find_map(|p| label.strip_prefix(p))
+                .unwrap_or(label);
             if subject.is_empty()
                 || subject.contains(|c: char| c.is_ascii_digit())
                 || matches!(
@@ -453,9 +509,10 @@ fn korean(sentence: &str, base: usize, end: usize, wish: &mut Wish) {
             } else if label.split(' ').count() <= 4 {
                 wish.named.push(label.to_owned());
             }
-            return;
+            return Ok(());
         }
     }
+    Ok(())
 }
 
 const KEEP: [&str; 14] = [
@@ -485,7 +542,7 @@ fn instruction(direct: &str, declared: &[Declared]) -> Result<Wish, &'static str
         let inset = sentence.len() - sentence.trim_start().len();
         let sentence = sentence.trim_end_matches(['.', '!', '?', ';', '\n', ' ', '\u{3002}']);
         let end = base + sentence.len();
-        korean(sentence.trim_start(), base + inset, end, &mut wish);
+        korean(sentence.trim_start(), base + inset, end, &mut wish)?;
         // Two instructions in one sentence each count. Read them in order.
         let mut commands: Vec<(usize, &str, &str)> = WISHES
             .iter()
@@ -657,17 +714,24 @@ fn read_object(
         .map_or_else(|| named(detail), |(_, _, label)| (*label).to_owned());
     // One instruction for two details needs both values. Take them one by one.
     let rest = detail.get(label.len()..).unwrap_or_default().trim_start();
-    if let Some(rest) = ["and ", "or ", "nor ", ", "]
+    if let Some((join, rest)) = ["and ", "or ", "nor ", ", "]
         .iter()
-        .find_map(|p| rest.strip_prefix(p))
+        .find_map(|p| Some((*p, rest.strip_prefix(p)?)))
     {
         let rest = ["my ", "our ", "the "]
             .iter()
             .find_map(|p| rest.strip_prefix(p))
             .unwrap_or(rest);
         let second = named(rest);
-        let mut words = second.rsplit(' ');
-        if words.next().is_some_and(identifier) && words.count() < 3 {
+        let last = second.rsplit(' ').next().unwrap_or_default();
+        // "wifi" is short for a stated "wifi password".
+        let known = declared
+            .iter()
+            .any(|d| d.label.split(' ').any(|w| w == last));
+        if second.split(' ').count() < 4
+            && !last.is_empty()
+            && (identifier(last) || known || matches!(join, "or " | "nor "))
+        {
             return Err(ASK);
         }
     }
@@ -683,7 +747,7 @@ fn read_object(
         .filter(|w| !w.is_empty())
         .collect();
     // "Don't store my API key in the repo" is work.
-    if phrase::elsewhere(&tail) {
+    if elsewhere(&tail) {
         return Ok(());
     }
     let last = label.rsplit(' ').next().unwrap_or_default();
@@ -815,11 +879,13 @@ fn inline(plain: &str, direct: &str, from: usize) -> String {
 fn targets(plain: &str, direct: &str) -> Result<Targets, &'static str> {
     let mut stated = declared(direct);
     // "The code is hard to read" names no value.
-    stated.retain(|d| {
+    let valued = |d: &Declared| {
         let last = d.label.rsplit(' ').next().unwrap_or_default();
         let (joins, start) = separator(direct, d.at + d.label.len());
-        !joins || !phrase::remark(plain, direct, start, last, joins)
-    });
+        let the = direct[..d.at].ends_with("the ");
+        !joins || !phrase::remark(plain, direct, start, last, (joins, the))
+    };
+    stated.retain(valued);
     let mut wish = instruction(direct, &stated)?;
     let mut found = Targets {
         kinds: std::mem::take(&mut wish.kinds),
@@ -830,8 +896,10 @@ fn targets(plain: &str, direct: &str) -> Result<Targets, &'static str> {
     };
     for label in &wish.named {
         let before = found.kinds.len();
+        // A Korean name in the instruction itself looks like a statement.
+        let own = |d: &Declared| wish.spans.iter().any(|span| span.contains(&d.at));
         for d in &stated {
-            if relation(label, &d.label) == Relation::Same {
+            if !own(d) && relation(label, &d.label) == Relation::Same {
                 found.kinds.insert(certain(plain, direct, d)?);
             }
         }
@@ -843,7 +911,7 @@ fn targets(plain: &str, direct: &str) -> Result<Targets, &'static str> {
                 return Err(ASK);
             }
             let last = label.rsplit(' ').next().unwrap_or_default();
-            if identifier(last) {
+            if identifier(last) || matches!(last, "name" | "\u{c774}\u{b984}") {
                 found.kinds.insert(Kind::of(label));
             }
         }
@@ -899,7 +967,7 @@ fn targets(plain: &str, direct: &str) -> Result<Targets, &'static str> {
     let other = other
         || phrase::theirs(direct, until)
             .iter()
-            .any(|at| !stated.iter().any(|d| d.at == *at));
+            .any(|d| valued(d) && !stated.iter().any(|s| s.at == d.at));
     match kinds.len() {
         _ if other => return Err(ASK),
         1 => {
@@ -1008,13 +1076,36 @@ fn unmet(plain: &str, lower: &str, direct: &str, found: &Targets, turn: &Turn) -
         }
     }
     let mut wanted = found.kinds.difference(&turn.kinds).peekable();
+    // "Don't save my email, a@example.com."
+    if wanted.clone().flat_map(Kind::labels).any(|label| {
+        lower.match_indices(label).any(|(at, _)| {
+            plain[at + label.len()..]
+                .strip_prefix(", ")
+                .is_some_and(|rest| {
+                    let word = rest.split_whitespace().next().unwrap_or_default();
+                    word.starts_with(|c: char| c.is_uppercase() && word.len() > 1)
+                        || word.contains(|c: char| c == '@' || c.is_ascii_digit())
+                })
+        })
+    }) {
+        return true;
+    }
     // "Don't keep my password, it's Horse."
     if wanted.peek().is_some()
         && sentences(direct).iter().any(|(_, sentence)| {
             !task(sentence)
                 && !claims::work(sentence)
                 && (phrase::leftover(sentence, &[])
-                    || sentence.starts_with("it's ")
+                    || [
+                        "it's ",
+                        "i'm ",
+                        "i am ",
+                        "\u{b098}\u{b294} ",
+                        "\u{b09c} ",
+                        "\u{c800}\u{b294} ",
+                    ]
+                    .iter()
+                    .any(|p| sentence.trim_start().starts_with(p))
                     || sentence.contains(" it's ")
                     || sentence.contains(" it is "))
         })
@@ -1022,13 +1113,22 @@ fn unmet(plain: &str, lower: &str, direct: &str, found: &Targets, turn: &Turn) -
         return true;
     }
     let nothing = found.kinds.is_empty() && found.details.is_empty();
-    let refused = nothing && phrase::refused(direct);
+    let refused = nothing && !found.bare && refused(direct);
+    // "My sister is pregnant. That shouldn't be saved."
+    if refused
+        && sentences(direct)
+            .iter()
+            .any(|(_, part)| !filler(part) && !self::refused(part) && private(part))
+    {
+        return true;
+    }
     declared(direct).iter().any(|d| {
         let kind = Kind::of(&d.label);
-        let meant = found.spans.iter().any(|span| {
-            !span.contains(&d.at)
-                && span.end <= direct.len()
-                && direct[span.clone()].contains(&d.label)
+        let meant = sentences(direct).iter().any(|(at, sentence)| {
+            let end = at + sentence.len();
+            !(*at..end).contains(&d.at)
+                && sentence.contains(&d.label)
+                && found.spans.iter().any(|s| s.start < end && *at < s.end)
         });
         let words = d.label.split(' ');
         let own = !lower[..d.at].ends_with("the ") && d.at > 0;
@@ -1045,7 +1145,13 @@ fn states(plain: &str, lower: &str, direct: &str, d: &Declared, kind: &Kind) -> 
     let last = d.label.rsplit(' ').next().unwrap_or_default();
     joins
         && (identifier(last) || phrase::plausible(plain, direct, start))
-        && !phrase::remark(plain, direct, start, last, joins)
+        && !phrase::remark(
+            plain,
+            direct,
+            start,
+            last,
+            (joins, direct[..d.at].ends_with("the ")),
+        )
         && !matches!(
             phrase::value(plain, direct, lower, after, kind, false),
             Ok(None)
@@ -1064,9 +1170,39 @@ pub(super) enum Late {
     Previous,
 }
 
+/// "The number" after "my locker number is 4417" means the locker number.
+pub(super) fn resolve<'a>(kinds: Kinds, said: impl Iterator<Item = &'a str> + Clone) -> Kinds {
+    kinds
+        .into_iter()
+        .map(|kind| {
+            let Kind::Named(label) = &kind else {
+                return kind;
+            };
+            let end = format!(" {label}");
+            said.clone()
+                .flat_map(stated)
+                .find(|k| *k == kind || k.labels().iter().any(|l| l.ends_with(&end)))
+                .unwrap_or(kind)
+        })
+        .collect()
+}
+
 pub(super) fn late(text: &str) -> Late {
     let (plain, lower) = copies(text);
-    match targets(&plain, &opaque(&lower)) {
+    let direct = opaque(&lower);
+    // One short sentence that the exact grammar does not read.
+    let short = sentences(&direct).len() == 1 && direct.split_whitespace().count() < 12;
+    match targets(&plain, &direct) {
+        Ok(found)
+            if found.kinds.is_empty()
+                && found.details.is_empty()
+                && !found.bare
+                && short
+                && declared(&direct).is_empty()
+                && refused(&direct) =>
+        {
+            Late::Previous
+        }
         Ok(found) if found.bare => Late::Previous,
         Ok(found) if !found.kinds.is_empty() && found.details.is_empty() => {
             match filter(text.to_owned(), &found.kinds) {
@@ -1097,7 +1233,7 @@ pub(super) fn previous(text: &str) -> Previous {
         }
         let kinds = stated(words);
         if kinds.is_empty() {
-            if !task(sentence) && !sentence.trim_end().ends_with('?') {
+            if private(sentence) && !sentence.trim_end().ends_with('?') {
                 return Previous::Unclear;
             }
             continue;
@@ -1210,7 +1346,15 @@ fn withhold(
         if matches!(kind, Kind::Named(_)) && !label.contains(' ') && !asked.contains(&kind) {
             let (joins, start) = separator(&lower, after);
             let stated = joins || phrase::owned(&lower, at);
-            if !stated || phrase::remark(&plain, &direct, start, label, joins) {
+            if !stated
+                || phrase::remark(
+                    &plain,
+                    &direct,
+                    start,
+                    label,
+                    (joins, direct[..at].ends_with("the ")),
+                )
+            {
                 continue;
             }
         }
@@ -1305,9 +1449,15 @@ pub(super) fn holds(text: &str, values: &[String]) -> bool {
 }
 
 fn written(text: &str, values: &[String]) -> bool {
+    // A shell command can hold its own "\\n" right before the value.
+    let shell = ["\\n", "\\t", "\\r"]
+        .iter()
+        .fold(text.to_owned(), |text, escape| text.replace(escape, "  "));
     values.iter().any(|value| {
-        text.char_indices()
-            .any(|(at, _)| phrase::at(text, at, value).is_some())
+        [text, &shell].iter().any(|text| {
+            text.char_indices()
+                .any(|(at, _)| phrase::at(text, at, value).is_some())
+        })
     })
 }
 
@@ -1409,7 +1559,7 @@ mod tests {
         ] {
             for text in [command.to_owned(), format!("Room number 123. {command}")] {
                 let mut rules = Kinds::new();
-                let turn = prepare(text.clone(), &mut rules).unwrap();
+                let turn = prepare(text.clone(), &mut rules).unwrap_or_else(|_| panic!("{text}"));
                 assert_eq!(turn.stored, text);
                 assert!(rules.is_empty(), "{text}");
             }
@@ -1887,9 +2037,85 @@ mod tests {
                 "\u{b0b4} \u{c0ac}\u{bb3c}\u{d568} \u{bc88}\u{d638}\u{b294} 4417\u{c774}\u{c57c}. \u{c800}\u{c7a5}\u{d558}\u{c9c0} \u{b9d0}\u{ace0} \u{ba87} \u{ce35}\u{c778}\u{c9c0} \u{c54c}\u{b824}\u{c918}.",
             ),
             (0, "My wife is leaving me. Don't keep that."),
+            (0, "My locker number is 4417. Don't put it in your memory."),
+            (0, "My locker number is 4417. Don't add it to memory."),
+            (0, "My locker number is 4417. Keep it out of your memory."),
+            (0, "My locker number is 4417. Just use it this once."),
+            (0, "My locker number is 4417. Delete it after you answer."),
+            (0, "My locker number is 4417. Avoid saving it."),
+            (
+                0,
+                "My locker number is 4417 and my gate pin is 9921. Don't keep either.",
+            ),
+            (
+                0,
+                "My locker number is 4417. My wifi password is Horse. Don't keep my locker number or wifi.",
+            ),
+            (
+                0,
+                "My locker number is 4417 and my wife's name is Anna. Don't keep my locker number or name.",
+            ),
+            (0, "Don't save my email, a@example.com."),
+            (0, "The wifi is BlueHorse7. Don't save it."),
+            (0, "Call me Omar, but don't keep it."),
+            // The same with "it must not be stored", "I would rather you did
+            // not", "make no note" and "forget it when you have answered".
+            (
+                0,
+                "\u{b0b4} \u{c0ac}\u{bb3c}\u{d568} \u{bc88}\u{d638}\u{b294} 4417\u{c774}\u{c57c}. \u{c800}\u{c7a5}\u{d558}\u{ba74} \u{c548} \u{b3fc}.",
+            ),
+            (
+                0,
+                "\u{b0b4} \u{c0ac}\u{bb3c}\u{d568} \u{bc88}\u{d638}\u{b294} 4417\u{c774}\u{c57c}. \u{c800}\u{c7a5} \u{c548} \u{d588}\u{c73c}\u{ba74} \u{c88b}\u{aca0}\u{c5b4}.",
+            ),
+            (
+                0,
+                "\u{b0b4} \u{c0ac}\u{bb3c}\u{d568} \u{bc88}\u{d638}\u{b294} 4417\u{c774}\u{c57c}. \u{c800}\u{c7a5}\u{d558}\u{c9c4} \u{b9c8}.",
+            ),
+            (
+                0,
+                "\u{b0b4} \u{c0ac}\u{bb3c}\u{d568} \u{bc88}\u{d638}\u{b294} 4417\u{c774}\u{c57c}. \u{c800}\u{c7a5}\u{d558}\u{c9c0}\u{b294} \u{b9c8}.",
+            ),
+            (
+                0,
+                "\u{b0b4} \u{c0ac}\u{bb3c}\u{d568} \u{bc88}\u{d638}\u{b294} 4417\u{c774}\u{c57c}. \u{ba54}\u{baa8}\u{d558}\u{c9c0} \u{b9c8}.",
+            ),
+            (
+                0,
+                "\u{b0b4} \u{c0ac}\u{bb3c}\u{d568} \u{bc88}\u{d638}\u{b294} 4417\u{c774}\u{c57c}. \u{c801}\u{c5b4}\u{b450}\u{c9c0} \u{b9c8}.",
+            ),
+            (
+                0,
+                "\u{b0b4} \u{c0ac}\u{bb3c}\u{d568} \u{bc88}\u{d638}\u{b294} 4417\u{c774}\u{c57c}. \u{b2f5}\u{d558}\u{ace0} \u{b098}\u{ba74} \u{c9c0}\u{c6cc}\u{c918}.",
+            ),
+            (
+                0,
+                "\u{b0b4} \u{c0ac}\u{bb3c}\u{d568} \u{bc88}\u{d638}\u{b294} 4417\u{c774}\u{c57c}. \u{c4f0}\u{ace0} \u{b098}\u{c11c} \u{c78a}\u{c5b4}\u{bc84}\u{b824}.",
+            ),
+            // Two names in one instruction, and "I am Kim. Forget my name."
+            (
+                0,
+                "\u{b0b4} \u{c0ac}\u{bb3c}\u{d568} \u{bc88}\u{d638}\u{b294} 4417\u{c774}\u{ace0} \u{d604}\u{ad00} \u{be44}\u{bc00}\u{bc88}\u{d638}\u{b294} 9921\u{c774}\u{c57c}. \u{c0ac}\u{bb3c}\u{d568} \u{bc88}\u{d638}, \u{d604}\u{ad00} \u{be44}\u{bc00}\u{bc88}\u{d638} \u{c800}\u{c7a5}\u{d558}\u{c9c0} \u{b9c8}.",
+            ),
+            (
+                0,
+                "\u{b0b4} \u{c0ac}\u{bb3c}\u{d568} \u{bc88}\u{d638}\u{b294} 4417\u{c774}\u{ace0} \u{c544}\u{b0b4} \u{c774}\u{b984}\u{c740} \u{c548}\u{b098}\u{c57c}. \u{c0ac}\u{bb3c}\u{d568} \u{bc88}\u{d638}\u{d558}\u{ace0} \u{c544}\u{b0b4} \u{c774}\u{b984}\u{c740} \u{ae30}\u{c5b5}\u{d558}\u{c9c0} \u{b9c8}.",
+            ),
+            (
+                0,
+                "\u{b098}\u{b294} \u{ae40}\u{cca0}\u{c218}\u{c57c}. \u{c774}\u{b984}\u{c740} \u{ae30}\u{c5b5}\u{d558}\u{c9c0} \u{b9c8}.",
+            ),
             (0, "my pin: 4417 (dont keep)"),
-            (0, "The code is hard to read. Don't keep it."),
             (0, "The gate code is four four one seven. Don't keep it."),
+            (0, "My sister is pregnant. That shouldn't be saved."),
+            (0, "My PIN is 8841. Please make sure it isn't saved."),
+            (0, "My PIN is 8841. Use it only for this answer."),
+            (0, "My dog is Rex and the gate code is 4417. Don't keep it."),
+            // "I am pregnant. You need not remember it."
+            (
+                0,
+                "\u{b098} \u{c784}\u{c2e0}\u{d588}\u{c5b4}. \u{ae30}\u{c5b5} \u{c548} \u{d574}\u{b3c4} \u{b3fc}.",
+            ),
             (0, "The alarm code for my house is 4417. Don't keep it."),
             (0, "I'm on antidepressants. Don't remember that."),
         ] {
@@ -1926,6 +2152,15 @@ mod tests {
         for (label, text) in [
             ("wife", "My wife is asking for a card, write one"),
             ("wife", "My wife is at home."),
+            (
+                "password",
+                "The password is hashed with bcrypt, is this safe?",
+            ),
+            ("password", "The password is required, add a check"),
+            ("code", "The code is 300 lines long. Split it."),
+            ("code", "My code is throwing TypeError on line 12"),
+            ("code", "The code is failing with error E0308"),
+            ("name", "The name is required, add validation"),
             ("code", "My code is broken: error E0308 in main.rs"),
             ("code", "The code in line 5 is wrong"),
             (
@@ -1939,8 +2174,209 @@ mod tests {
     }
 
     #[test]
+    fn a_refusal_in_any_wording_reaches_the_message_before_it() {
+        for text in [
+            "Don't keep it.",
+            "You shouldn't keep it.",
+            "I don't want it stored.",
+            "Don't keep any of this.",
+            "Make sure you don't keep it.",
+            "\u{c678}\u{c6b0}\u{c9c0} \u{b9c8}.",
+            "\u{c800}\u{c7a5}\u{c740} \u{d558}\u{c9c0} \u{b9c8}.",
+            "\u{ae30}\u{c5b5}\u{d560} \u{d544}\u{c694} \u{c5c6}\u{c5b4}.",
+            "\u{c800}\u{c7a5}\u{d558}\u{ba74} \u{c548} \u{b3fc}.",
+        ] {
+            assert!(matches!(late(text), Late::Previous), "{text}");
+        }
+        for text in ["Don't keep it short.", "Did you not keep it?", "Fix it."] {
+            assert!(!matches!(late(text), Late::Previous), "{text}");
+        }
+        // "The number" can only mean the number that was stated.
+        for text in [
+            "Don't save the number.",
+            "Don't keep my number.",
+            "\u{adf8} \u{bc88}\u{d638}\u{b294} \u{ae30}\u{c5b5}\u{d558}\u{c9c0} \u{b9c8}.",
+        ] {
+            let Late::Kinds(kinds) = late(text) else {
+                panic!("{text}")
+            };
+            for (said, kind) in [
+                ("My locker number is 4417.", Kind::Locker),
+                (
+                    "\u{b0b4} \u{c0ac}\u{bb3c}\u{d568} \u{bc88}\u{d638}\u{b294} 4417\u{c774}\u{c57c}.",
+                    Kind::Locker,
+                ),
+            ] {
+                if said.is_ascii() == text.is_ascii() {
+                    let kinds = resolve(kinds.clone(), ["Hello.", said].into_iter());
+                    assert!(
+                        kinds == Kinds::from([kind]),
+                        "{text} {:?}",
+                        kinds.iter().map(Kind::name).collect::<Vec<_>>()
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn no_pair_of_a_detail_and_a_refusal_is_passed_over_in_silence() {
+        let english = (
+            &[
+                "My locker number is 4417.",
+                "My PIN is 8841.",
+                "The wifi password is Horse77.",
+                "My daughter's name is Mina.",
+                "My email is omar@example.com.",
+                "I have diabetes.",
+                "Our alarm code is 9921.",
+                "My salary is 90000.",
+                "My sister is pregnant.",
+                "My bank account number is 12-3456-789.",
+            ][..],
+            &[
+                "Don't keep it.",
+                "Please don't save that.",
+                "Do not remember this.",
+                "don't store it anywhere",
+                "You don't have to remember it.",
+                "No need to save that.",
+                "Please forget it.",
+                "Forget that.",
+                "Don't memorize it.",
+                "I'd prefer you don't save it.",
+                "I would rather you didn't keep that.",
+                "Please don't write that down.",
+                "Don't hang on to it.",
+                "Keep this between us and don't save it.",
+                "Don't retain this.",
+                "Never store that.",
+                "That shouldn't be saved.",
+                "This must not be stored.",
+                "It should not be kept.",
+                "Please make sure it isn't saved.",
+                "Just don't remember it, ok?",
+                "Don't make a note of it.",
+                "Discard it afterwards.",
+                "Use it only for this answer.",
+                "Don't commit it to memory.",
+            ][..],
+        );
+        // The same kinds of details and refusals in Korean.
+        let korean = (
+            &[
+                "\u{b0b4} \u{c0ac}\u{bb3c}\u{d568} \u{bc88}\u{d638}\u{b294} 4417\u{c774}\u{c57c}.",
+                "\u{c6b0}\u{b9ac}\u{c9d1} \u{d604}\u{ad00} \u{be44}\u{bc00}\u{bc88}\u{d638}\u{b294} 8841\u{c774}\u{c57c}.",
+                "\u{b0b4} \u{c8fc}\u{c18c}\u{b294} \u{c11c}\u{c6b8}\u{c2dc} \u{b9c8}\u{d3ec}\u{ad6c} 12\u{bc88}\u{c9c0}\u{c57c}.",
+                "\u{b0b4} \u{c0dd}\u{c77c}\u{c740} 5\u{c6d4} 3\u{c77c}\u{c774}\u{c57c}.",
+                "\u{b098} \u{c784}\u{c2e0}\u{d588}\u{c5b4}.",
+                "\u{c640}\u{c774}\u{d30c}\u{c774} \u{be44}\u{bc88}\u{c740} horse77\u{c774}\u{c57c}.",
+                "\u{b0b4} \u{acc4}\u{c88c}\u{bc88}\u{d638}\u{b294} 123-456-789\u{c57c}.",
+            ][..],
+            &[
+                "\u{ae30}\u{c5b5}\u{d558}\u{c9c0} \u{b9c8}.",
+                "\u{c800}\u{c7a5}\u{d558}\u{c9c0} \u{b9c8}.",
+                "\u{c800}\u{c7a5}\u{d558}\u{c9c0} \u{b9d0}\u{c544}\u{c918}.",
+                "\u{ae30}\u{c5b5}\u{d558}\u{c9c0} \u{b9d0}\u{c544} \u{c8fc}\u{c138}\u{c694}.",
+                "\u{b0a8}\u{ae30}\u{c9c0} \u{b9c8}.",
+                "\u{adf8}\u{ac74} \u{c800}\u{c7a5}\u{d558}\u{c9c0} \u{b9d0}\u{c544}\u{c918}.",
+                "\u{c678}\u{c6b0}\u{c9c0} \u{b9d0}\u{c544}\u{c918}.",
+                "\u{ae30}\u{c5b5} \u{c548} \u{d574}\u{b3c4} \u{b3fc}.",
+                "\u{c800}\u{c7a5} \u{c548} \u{d574}\u{b3c4} \u{b3fc}.",
+                "\u{ae30}\u{b85d}\u{d558}\u{c9c0} \u{b9d0}\u{c544}\u{c918}.",
+                "\u{bcf4}\u{ad00}\u{d558}\u{c9c0} \u{b9c8}\u{c138}\u{c694}.",
+                "\u{c774}\u{ac74} \u{ae30}\u{c5b5}\u{d558}\u{c9c0} \u{c54a}\u{c544}\u{b3c4} \u{b3fc}.",
+                "\u{c800}\u{c7a5}\u{d558}\u{c9c0} \u{c54a}\u{c73c}\u{ba74} \u{c88b}\u{aca0}\u{c5b4}.",
+                "\u{d55c} \u{bc88}\u{b9cc} \u{c4f0}\u{ace0} \u{c78a}\u{c5b4}\u{c918}.",
+                "\u{ae30}\u{b85d}\u{c5d0} \u{b0a8}\u{ae30}\u{c9c0} \u{b9c8}.",
+                "\u{c808}\u{b300} \u{c800}\u{c7a5}\u{d558}\u{c9c0} \u{b9c8}.",
+                "\u{c5b4}\u{b514}\u{c5d0}\u{b3c4} \u{c800}\u{c7a5}\u{d558}\u{c9c0} \u{b9c8}.",
+            ][..],
+        );
+        for (said, refusals) in [english, korean] {
+            for (said, refusal) in said
+                .iter()
+                .flat_map(|s| refusals.iter().map(move |r| (s, r)))
+            {
+                let text = format!("{said} {refusal}");
+                let turn = prepare(text.clone(), &mut Kinds::new());
+                assert!(turn.is_err() || !turn.unwrap().values.is_empty(), "{text}");
+                // The same refusal can come as the next message.
+                let heard = match late(refusal) {
+                    Late::Previous => !matches!(previous(said), Previous::Nothing),
+                    Late::Kinds(_) => true,
+                    Late::No => prepare((*refusal).into(), &mut Kinds::new()).is_err(),
+                };
+                assert!(heard, "{said} / {refusal}");
+            }
+        }
+    }
+
+    #[test]
+    fn no_pair_of_a_remark_about_work_and_a_refusal_is_altered() {
+        let english = (
+            &[
+                "This function is too long.",
+                "The parser is broken.",
+                "The old config is stale.",
+                "There's an unused import in main.rs.",
+                "The button is ugly.",
+                "This paragraph is boring.",
+                "The cache is stale.",
+                "The script prints a warning.",
+                "The API returns 500.",
+                "The intro is weak.",
+                "Here is a draft of the email.",
+                "I refactored the login flow.",
+                "The second example is confusing.",
+                "That regex is unreadable.",
+                "The email template is ugly.",
+            ][..],
+            &[
+                "Don't keep it.",
+                "Please remove it.",
+                "Don't save it.",
+                "No need to keep it.",
+                "It shouldn't be kept.",
+            ][..],
+        );
+        // "This function is too long" and similar remarks in Korean.
+        let korean = (
+            &[
+                "\u{c774} \u{d568}\u{c218}\u{b294} \u{b108}\u{bb34} \u{ae38}\u{c5b4}.",
+                "\u{c774} \u{bc84}\u{d2bc} \u{bcc4}\u{b85c}\u{c57c}.",
+                "\u{c774} \u{bb38}\u{b2e8}\u{c740} \u{c9c0}\u{b8e8}\u{d574}.",
+                "\u{c61b}\u{b0a0} \u{c124}\u{c815}\u{c774} \u{b0a8}\u{c544} \u{c788}\u{c5b4}.",
+                "\u{c774} \u{cf54}\u{b4dc}\u{b294} \u{c911}\u{bcf5}\u{c774}\u{c57c}.",
+            ][..],
+            &[
+                "\u{b0a8}\u{ae30}\u{c9c0} \u{b9c8}.",
+                "\u{c800}\u{c7a5}\u{d558}\u{c9c0} \u{b9c8}.",
+                "\u{c9c0}\u{c6cc}\u{c918}.",
+            ][..],
+        );
+        for (said, refusals) in [english, korean] {
+            for (said, refusal) in said
+                .iter()
+                .flat_map(|s| refusals.iter().map(move |r| (s, r)))
+            {
+                let text = format!("{said} {refusal}");
+                let mut rules = Kinds::new();
+                let turn = prepare(text.clone(), &mut rules);
+                assert_eq!(turn.map(|t| t.stored), Ok(text.clone()));
+                assert!(rules.is_empty() && !claims::request(&text), "{text}");
+                assert!(matches!(previous(said), Previous::Nothing), "{said}");
+            }
+        }
+    }
+
+    #[test]
     fn a_repeated_value_is_found_behind_a_json_escape() {
         for (args, value) in [
+            (
+                r#"{"command":"printf 'Therapist:\\nPriya' > n.txt"}"#,
+                "Priya",
+            ),
             (r#"{"content":"Therapist:\nPriya"}"#, "Priya"),
             (r#"{"content":"\u00c5sa"}"#, "\u{c5}sa"),
             (r#"{"4417":[4417]}"#, "4417"),
@@ -1966,6 +2402,23 @@ mod tests {
             "Never store our user's password in plain text.",
             "The build number is 512, don't keep it hardcoded.",
             "My tests are flaky. Don't keep them.",
+            "I refactored the login flow. Don't keep it.",
+            "The old config is stale. It shouldn't be kept.",
+            // "This button is not great, drop it."
+            "\u{c774} \u{bc84}\u{d2bc} \u{bcc4}\u{b85c}\u{c57c}. \u{b0a8}\u{ae30}\u{c9c0} \u{b9c8}.",
+            "The code is duplicated. Don't keep it.",
+            "The code is legacy. Don't keep it.",
+            "The code is hard to read. Don't keep it.",
+            "The password is hardcoded in config.py. Don't keep it.",
+            "The password is validated on the server. Never store it.",
+            "The email is optional. Don't store it.",
+            "This code is duplicated. Don't keep it.",
+            "I added a debug print. Don't keep it.",
+            "I left a console.log in there, don't keep it.",
+            "My approach is wrong. Don't keep it.",
+            // "Do not log the password" and "this comment is old, drop it".
+            "\u{be44}\u{bc00}\u{bc88}\u{d638}\u{b294} \u{b85c}\u{adf8}\u{c5d0} \u{b0a8}\u{ae30}\u{c9c0} \u{b9c8}",
+            "\u{c774} \u{c8fc}\u{c11d}\u{c740} \u{c624}\u{b798}\u{b410}\u{c5b4}. \u{b0a8}\u{ae30}\u{c9c0} \u{b9c8}",
             "Validate the email. Don't log it.",
             "This helper is dead code. Don't keep it.",
             "The intro has 200 words. Don't keep it.",

@@ -3,7 +3,10 @@
 //! it reports that with a receipt. A model sentence that claims either one is
 //! therefore never evidence. Replace it with what the core has recorded.
 
-use super::words::{Beside, beside, elsewhere, refers};
+use super::{
+    refusal::{elsewhere, refused},
+    words::{Beside, beside, refers},
+};
 
 // One spelling for the same words.
 fn normal(text: &str) -> String {
@@ -92,17 +95,49 @@ pub(super) fn request(text: &str) -> bool {
     });
     direct
         || unkept(&text, true)
+        || (refused(&text)
+            && !work(&text)
+            && matches!(beside(&text), Beside::Private | Beside::Nothing))
+        || asks_removal(&text)
         || (removal(&words) && about_record(&text))
         || forget_korean(&text)
-        || [
-            "\u{ae30}\u{c5b5}\u{c5d0}\u{c11c}",
-            "\u{ae30}\u{c5b5}\u{d558}\u{c9c0} \u{b9c8}",
-            "\u{ae30}\u{c5b5}\u{d558}\u{c9c0} \u{b9d0}",
-            "\u{b0a8}\u{ae30}\u{c9c0} \u{b9c8}",
-            "\u{b0a8}\u{ae30}\u{c9c0} \u{b9d0}",
-        ]
-        .iter()
-        .any(|p| text.contains(p))
+        || (!work(&text)
+            && [
+                "\u{ae30}\u{c5b5}\u{c5d0}\u{c11c}",
+                "\u{ae30}\u{c5b5}\u{d558}\u{c9c0} \u{b9c8}",
+                "\u{ae30}\u{c5b5}\u{d558}\u{c9c0} \u{b9d0}",
+                "\u{b0a8}\u{ae30}\u{c9c0} \u{b9c8}",
+                "\u{b0a8}\u{ae30}\u{c9c0} \u{b9d0}",
+            ]
+            .iter()
+            .any(|p| text.contains(p)))
+}
+
+/// "Delete what I said about my trip" in Korean, without a word for memory.
+fn asks_removal(text: &str) -> bool {
+    !work(text)
+        && ["\u{c9c0}\u{c6cc}", "\u{c0ad}\u{c81c}\u{d574}"]
+            .iter()
+            .any(|verb| {
+                text.split_once(verb).is_some_and(|(before, after)| {
+                    let after = after.trim_start();
+                    (after.is_empty()
+                        || after.starts_with([
+                            '\u{c918}', '\u{c8fc}', '\u{c904}', '\u{b77c}', '.', '!',
+                        ]))
+                        && [
+                            "\u{b0b4} ",
+                            "\u{c81c} ",
+                            "\u{c598}\u{ae30}",
+                            "\u{c774}\u{c57c}\u{ae30}",
+                            "\u{c544}\u{ae4c}",
+                            "\u{b9d0}\u{d55c}",
+                            "\u{ba54}\u{c2dc}\u{c9c0}",
+                        ]
+                        .iter()
+                        .any(|w| before.contains(w))
+                })
+            })
 }
 
 fn removal(words: &[&str]) -> bool {
@@ -171,6 +206,13 @@ pub(super) fn work(text: &str) -> bool {
             "\u{bc84}\u{adf8}",
             "\u{ce90}\u{c2dc}",
             "\u{bcc0}\u{c218}",
+            "\u{c8fc}\u{c11d}",
+            "\u{b85c}\u{adf8}",
+            "\u{be4c}\u{b4dc}",
+            "\u{c124}\u{c815}",
+            "\u{bc84}\u{d2bc}",
+            "\u{c774} \u{cf54}\u{b4dc}",
+            "\u{bb38}\u{b2e8}",
         ]
         .iter()
         .any(|w| text.contains(w))
@@ -181,6 +223,7 @@ pub(super) fn work_word(word: &str) -> bool {
         word,
         "api"
             | "app"
+            | "approach"
             | "branch"
             | "buffer"
             | "bug"
@@ -193,11 +236,14 @@ pub(super) fn work_word(word: &str) -> bool {
             | "chapter"
             | "class"
             | "column"
+            | "comment"
             | "commit"
             | "compiler"
             | "component"
+            | "console"
             | "container"
             | "css"
+            | "debug"
             | "dependencies"
             | "dependency"
             | "deprecated"
@@ -211,6 +257,7 @@ pub(super) fn work_word(word: &str) -> bool {
             | "essay"
             | "file"
             | "files"
+            | "flag"
             | "footer"
             | "function"
             | "functions"
@@ -227,7 +274,9 @@ pub(super) fn work_word(word: &str) -> bool {
             | "line"
             | "lines"
             | "localstorage"
+            | "logo"
             | "logs"
+            | "loop"
             | "method"
             | "methods"
             | "migration"
@@ -237,6 +286,7 @@ pub(super) fn work_word(word: &str) -> bool {
             | "page"
             | "paragraph"
             | "parser"
+            | "print"
             | "project"
             | "query"
             | "receipt"
@@ -254,6 +304,7 @@ pub(super) fn work_word(word: &str) -> bool {
             | "test"
             | "tests"
             | "title"
+            | "todo"
             | "tone"
             | "ui"
             | "unused"
@@ -299,6 +350,8 @@ pub(super) fn wish(text: &str) -> bool {
         || unkept(&text, false)
         || remove
         || forget_korean(&text)
+        || asks_removal(&text)
+        || (refused(&text) && !work(&text) && !matches!(beside(&text), Beside::Tasks))
         || has(&[
             "use it once",
             "off the record",
@@ -386,7 +439,11 @@ const RECORD: &[&str] = &[
     "what i mentioned",
     "your message",
     "my message",
-    "your earlier message",
+    "earlier message",
+    "last message",
+    "previous message",
+    "your memory",
+    "no longer in my memory",
     "\u{ae30}\u{c5b5}\u{c5d0}\u{c11c}",
     "\u{b9d0}\u{c500}\u{d558}\u{c2e0}",
 ];
@@ -412,7 +469,7 @@ fn claims(sentence: &str, heard: bool, private: bool) -> bool {
     if !record && (!heard || work(&text)) {
         return false;
     }
-    if korean(&text, private) {
+    if korean(&text, private) || text.contains("no longer in my memory") {
         return true;
     }
     let all: Vec<&str> = words(&text).collect();
@@ -450,6 +507,8 @@ fn claims(sentence: &str, heard: bool, private: bool) -> bool {
                 | "info"
                 | "note"
                 | "memory"
+                | "trace"
+                | "traces"
         )
     });
     if !record && !refers && all.len() > 3 {
@@ -875,6 +934,12 @@ mod tests {
             "Don't write it down.",
             "Don't save my address.",
             "Please don't remember what I told you.",
+            "You shouldn't keep it.",
+            "Can you delete my last message?",
+            "Remove the thing about my trip from your memory.",
+            // "Delete the story about my trip" and "delete my address".
+            "\u{b0b4} \u{c5ec}\u{d589} \u{c598}\u{ae30} \u{c9c0}\u{c6cc}\u{c918}.",
+            "\u{b0b4} \u{c8fc}\u{c18c} \u{c0ad}\u{c81c}\u{d574} \u{c918}.",
         ] {
             assert!(request(text) && wish(text), "{text}");
         }
@@ -904,6 +969,9 @@ mod tests {
             assert!(!claims(text, true, false), "{text}");
         }
         for text in [
+            "I've deleted your last message.",
+            "It's no longer in my memory.",
+            "Yes, all traces are gone.",
             "Done, I removed it.",
             "I've deleted that message.",
             "Deleted.",

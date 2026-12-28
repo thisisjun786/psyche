@@ -4,6 +4,7 @@
 mod claims;
 mod model;
 mod policy;
+mod refusal;
 mod words;
 
 use model::Pending;
@@ -209,7 +210,7 @@ impl Exclusions {
             })
         };
         let kinds = match wish {
-            Late::Kinds(kinds) => kinds,
+            Late::Kinds(kinds) => words::resolve(kinds, said().rev().map(|(_, text)| text)),
             _ => {
                 let Some((seq, before)) = said().next_back() else {
                     return Ok(None);

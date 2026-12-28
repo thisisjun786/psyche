@@ -1128,3 +1128,46 @@ fn a_late_value_stays_out_of_recorded_reasoning() {
     let history = journal(root, "visit");
     assert_eq!(history.matches("tan owl").count(), 1, "{history}");
 }
+
+#[test]
+fn a_refusal_in_the_next_message_asks_in_any_wording() {
+    // "My locker number is 4417." and "You need not remember it."
+    for (said, refusal) in [
+        ("My locker number is 4417.", "You shouldn't keep it."),
+        ("My locker number is 4417.", "Don't save the number."),
+        (
+            "\u{b0b4} \u{c0ac}\u{bb3c}\u{d568} \u{bc88}\u{d638}\u{b294} 4417\u{c774}\u{c57c}.",
+            "\u{ae30}\u{c5b5}\u{d560} \u{d544}\u{c694} \u{c5c6}\u{c5b4}.",
+        ),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
+        let server = Gateway::new(vec![reply("Noted.")]);
+        success(run(root, &server, "visit", said));
+        let mut rpc = Rpc::open(root, &server);
+        rpc.send(json!({"type":"prompt","id":1,"text":refusal}));
+        rpc.until("forget_question");
+        rpc.send(json!({"type":"prompt","id":2,"text":"yes"}));
+        rpc.until("forgotten");
+        rpc.close();
+        assert!(!journal(root, "visit").contains("4417"), "{refusal}");
+    }
+}
+
+#[test]
+fn a_reopened_conversation_still_checks_the_answer_to_an_unmet_request() {
+    let root = tempfile::tempdir().unwrap();
+    let root = root.path();
+    let server = Gateway::new(vec![reply("Hm."), reply("Yes, all traces are gone.")]);
+    success(run(
+        root,
+        &server,
+        "visit",
+        "I would like you to forget the trip message I sent.",
+    ));
+    let shown = success(run(root, &server, "visit", "Did you do it?"));
+    assert!(
+        shown.contains("[Core check]") && !shown.contains("traces are gone"),
+        "{shown}"
+    );
+}

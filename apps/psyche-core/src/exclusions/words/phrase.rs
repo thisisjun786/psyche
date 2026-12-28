@@ -2,6 +2,7 @@
 //! Find where a person's own words name a detail and where its value ends.
 //! When the end is not certain, ask instead of guessing.
 use super::{ASK, Kind, claims, identifier};
+use crate::exclusions::refusal::KOREAN_KEEP;
 use std::ops::Range;
 
 /// Blank out quoted examples, including punctuation that would otherwise
@@ -58,7 +59,7 @@ pub(super) fn quoted(direct: &str) -> Vec<Range<usize>> {
     spans
 }
 
-const NOT_KEEP: [&str; 5] = [
+pub(super) const NOT_KEEP: [&str; 5] = [
     "\u{ae30}\u{c5b5}\u{d558}\u{c9c0}",
     "\u{c800}\u{c7a5}\u{d558}\u{c9c0}",
     "\u{ae30}\u{b85d}\u{d558}\u{c9c0}",
@@ -110,7 +111,7 @@ pub(super) fn sentence_end(direct: &str, from: usize) -> usize {
 }
 
 /// Each sentence with its mark, and the offset where it starts.
-pub(super) fn sentences(direct: &str) -> Vec<(usize, &str)> {
+pub(in crate::exclusions) fn sentences(direct: &str) -> Vec<(usize, &str)> {
     let mut all = Vec::new();
     let mut from = 0;
     while from < direct.len() {
@@ -362,12 +363,12 @@ pub(super) fn declared(direct: &str) -> Vec<Declared> {
 }
 
 /// Where "the code is ..." and similar names start before this offset.
-pub(super) fn theirs(direct: &str, until: usize) -> Vec<usize> {
+pub(super) fn theirs(direct: &str, until: usize) -> Vec<Declared> {
     direct
         .match_indices("the ")
         .map(|(at, owner)| (at, at + owner.len()))
         .filter(|&(at, start)| start < until && begins(direct, at))
-        .filter_map(|(_, start)| label_at(direct, start, true).map(|d| d.at))
+        .filter_map(|(_, start)| label_at(direct, start, true))
         .collect()
 }
 
@@ -531,124 +532,6 @@ pub(super) fn happening(direct: &str, start: usize) -> bool {
         || discussed(said)
 }
 
-/// A refusal to keep something, in any wording. It only decides whether the
-/// core asks when it did not understand the instruction exactly.
-pub(super) fn refused(direct: &str) -> bool {
-    sentences(direct).iter().any(|(_, sentence)| {
-        let words: Vec<&str> = sentence
-            .split(|c: char| !c.is_alphanumeric() && c != '\'')
-            .filter(|w| !w.is_empty())
-            .collect();
-        let object = |w: &str| {
-            matches!(
-                w,
-                "it" | "this" | "that" | "them" | "these" | "those" | "any" | "anything"
-            )
-        };
-        let english = words.iter().enumerate().any(|(i, word)| {
-            let last = |n: usize| i.checked_sub(n).map_or("", |at| words[at]);
-            if *word == "forget" {
-                return words.get(i + 1).is_some_and(|w| object(w))
-                    && ![1, 2].iter().any(|n| {
-                        matches!(last(*n), "don't" | "dont" | "not" | "never" | "i" | "to")
-                    });
-            }
-            let refuses = matches!(
-                *word,
-                "don't" | "dont" | "not" | "never" | "shouldn't" | "needn't" | "no" | "without"
-            );
-            let report = matches!(last(1), "i" | "we" | "they" | "he" | "she" | "who")
-                && !matches!(words.get(i + 1), Some(&"want" | &"need" | &"like"));
-            if !refuses || report || words[..i].iter().any(|w| matches!(*w, "said" | "says")) {
-                return false;
-            }
-            let end = words.len().min(i + 7);
-            words[i + 1..end]
-                .iter()
-                .position(|w| {
-                    [
-                        "keep", "kept", "sav", "stor", "remember", "record", "retain", "memori",
-                        "writ", "not", "hold", "log",
-                    ]
-                    .iter()
-                    .any(|verb| w.starts_with(verb))
-                })
-                .is_some_and(|at| {
-                    let verb = i + 1 + at;
-                    let around = &words[i + 1..words.len().min(verb + 5)];
-                    let Some(place) = around.iter().position(|w| object(w)) else {
-                        // "My pin is 4417 (don't keep)"
-                        if words.len() == verb + 1 {
-                            return true;
-                        }
-                        return false;
-                    };
-                    // "Don't store it in the config" is about another place.
-                    let tail = &words[(verb + 1).max(i + 2 + place).min(words.len())..];
-                    // "any of this"
-                    let more = tail.iter().take_while(|w| object(w) || **w == "of").count();
-                    let tail = &tail[more..];
-                    // "Don't keep it short" is about something else.
-                    super::refers(&tail.join(" ")) && !elsewhere(tail)
-                })
-        });
-        let korean = [
-            "\u{ae30}\u{c5b5}",
-            "\u{c800}\u{c7a5}",
-            "\u{ae30}\u{b85d}",
-            "\u{bcf4}\u{ad00}",
-            "\u{c678}\u{c6b0}",
-            "\u{c678}\u{c6b8}",
-            "\u{b0a8}\u{ae30}",
-            "\u{b0a8}\u{ae38}",
-        ]
-        .iter()
-        .filter_map(|stem| sentence.split_once(stem))
-        .any(|(_, rest)| {
-            let near: String = rest.chars().take(12).collect();
-            [
-                "\u{c9c0} \u{b9c8}",
-                "\u{c9c0}\u{b9c8}",
-                "\u{c9c0} \u{b9d0}",
-                "\u{c9c0}\u{b9d0}",
-                "\u{d544}\u{c694} \u{c5c6}",
-                "\u{d544}\u{c694}\u{c5c6}",
-                "\u{c9c0} \u{c54a}\u{c544}\u{b3c4}",
-                "\u{c548} \u{d574}\u{b3c4}",
-            ]
-            .iter()
-            .any(|stop| near.contains(stop))
-        });
-        english || korean
-    })
-}
-
-/// Whether these words name a place other than the conversation or memory.
-pub(in crate::exclusions) fn elsewhere(tail: &[&str]) -> bool {
-    matches!(
-        tail.first(),
-        Some(&"in" | &"into" | &"on" | &"to" | &"as" | &"for")
-    ) && !tail.iter().take(4).any(|w| {
-        matches!(
-            *w,
-            "memory"
-                | "mind"
-                | "your"
-                | "record"
-                | "records"
-                | "conversation"
-                | "history"
-                | "chat"
-                | "journal"
-                | "notes"
-                | "file"
-                | "later"
-                | "me"
-                | "now"
-        )
-    })
-}
-
 /// Whether the person names the detail as their own, as in "my code".
 pub(super) fn owned(lower: &str, at: usize) -> bool {
     ["my", "our", "\u{b0b4}", "\u{c81c}", "\u{c6b0}\u{b9ac}"]
@@ -663,7 +546,13 @@ pub(super) fn owned(lower: &str, at: usize) -> bool {
 
 /// A one-word name such as "code" is also an ordinary word. "My code is slow"
 /// and "my email is full of spam" do not state a value.
-pub(super) fn remark(plain: &str, direct: &str, start: usize, label: &str, joins: bool) -> bool {
+pub(super) fn remark(
+    plain: &str,
+    direct: &str,
+    start: usize,
+    label: &str,
+    (joins, the): (bool, bool),
+) -> bool {
     let head = &direct[start..sentence_end(direct, start)];
     let head = head.split(',').next().unwrap_or(head);
     // Without "is", only "my code 4417" states a value, not "my code has 3 bugs".
@@ -673,19 +562,47 @@ pub(super) fn remark(plain: &str, direct: &str, start: usize, label: &str, joins
     };
     let code = head.contains(|c: char| c.is_ascii_digit() || c == '@' || c == '_');
     let typed = &plain[start..start + head.len()];
+    let upper = typed.contains(char::is_uppercase);
     // "ALPHA BRAVO" can be a code. "really messy" describes one.
-    let capitals = typed.contains(char::is_uppercase) && !typed.contains(char::is_lowercase);
-    let word = head.trim_end_matches(['.', '!', '?', ';', ' ', '\n']);
+    let capitals = upper && !typed.contains(char::is_lowercase);
+    let more = head
+        .trim_end_matches(['.', '!', '?', ';', ' ', '\n'])
+        .contains(' ');
+    let first = head
+        .split(|c: char| !c.is_alphanumeric())
+        .next()
+        .unwrap_or_default();
+    // "hashed with bcrypt"
+    let treated = |end: bool| {
+        first.len() > 4
+            && first.ends_with("ed")
+            && ((end && !more) || goes_on(head[first.len()..].trim_start()))
+    };
+    let told = joins && (discussed(head) || happening(direct, start));
     match label {
         "code" | "number" | "pin" | "phone" | "email" | "badge" => {
-            (joins && discussed(head)) || (!code && !capitals && (!joins || word.contains(' ')))
+            told || (joins && treated(true))
+                || (label == "code" && claims::work(head))
+                || (!code && !capitals && (!joins || more || (the && !upper)))
         }
         "account" | "address" if !joins => !code,
         // Any words can be a name, an address or a password.
-        "account" | "address" | "name" | "password" | "passcode" | "secret" | "login"
-        | "username" => joins && discussed(head),
+        "address" => joins && discussed(head),
+        "account" | "name" | "password" | "passcode" | "secret" | "login" | "username" => {
+            joins && !typed.starts_with(char::is_uppercase) && (told || treated(the))
+        }
         _ => false,
     }
+}
+
+/// Words that follow a description, as in "hashed with bcrypt".
+fn goes_on(rest: &str) -> bool {
+    [
+        "again", "now", "since", "because", "so", "and", "but", "for", "on", "in", "from", "today",
+        "of", "with", "by", "twice", "after", "before", "to", "when", "as", "at", "inside",
+    ]
+    .iter()
+    .any(|next| whole(rest, next).is_some())
 }
 
 /// "My password is wrong" talks about the detail. "missinglink" and "lost
@@ -720,19 +637,18 @@ fn discussed(rest: &str) -> bool {
         "correct",
         "fine",
         "done",
+        "optional",
+        "required",
+        "mandatory",
+        "empty",
+        "null",
+        "legacy",
+        "redundant",
+        "duplicated",
     ]
     .iter()
-    .any(|word| {
-        whole(rest, word).is_some_and(|rest| {
-            ends(rest)
-                || [
-                    "again", "now", "since", "because", "so", "and", "but", "for", "on", "in",
-                    "from", "today", "of",
-                ]
-                .iter()
-                .any(|next| whole(rest.trim_start(), next).is_some())
-        })
-    }) {
+    .any(|word| whole(rest, word).is_some_and(|rest| ends(rest) || goes_on(rest.trim_start())))
+    {
         return true;
     }
     [
@@ -788,17 +704,7 @@ pub(super) fn value(
     }
     // The rule stays in force while people talk about the detail itself.
     let rest = &lower[start..];
-    if [
-        "\u{ae30}\u{c5b5}",
-        "\u{c800}\u{c7a5}",
-        "\u{ae30}\u{b85d}",
-        "\u{bcf4}\u{ad00}",
-        "\u{b0a8}\u{ae30}",
-    ]
-    .iter()
-    .any(|verb| rest.starts_with(verb))
-        || (!asked && discussed(rest))
-    {
+    if KOREAN_KEEP.iter().any(|verb| rest.starts_with(verb)) || (!asked && discussed(rest)) {
         return Ok(None);
     }
     let end = sentence_end(direct, start);

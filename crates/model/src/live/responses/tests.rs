@@ -320,6 +320,24 @@ fn conflicting_or_missing_call_fields_never_release_a_batch() {
 }
 
 #[test]
+fn empty_incomplete_details_do_not_override_terminal_signals() {
+    for details in [r#"{}"#, r#"{"reason":null}"#] {
+        let body =
+            format!(r#"{{"status":"completed","incomplete_details":{details},"output":[{CALL}]}}"#);
+        let mut decoder = Responses::new("configured".into());
+        assert_eq!(decoder.body(&body), complete(CALL));
+        let event = format!(r#"{{"type":"response.incomplete","response":{body}}}"#);
+        assert_eq!(
+            decoder.event(&event),
+            Ok(vec![
+                Piece::Usage(Usage::default()),
+                Piece::End(Stop::CutOff)
+            ])
+        );
+    }
+}
+
+#[test]
 fn translated_stop_signals_veto_even_complete_calls() {
     for (field, expected) in [
         (
@@ -327,6 +345,11 @@ fn translated_stop_signals_veto_even_complete_calls() {
             Stop::CutOff,
         ),
         (r#""finish_reason":"length""#, Stop::CutOff),
+        (
+            r#""incomplete_details":{"reason":"content_filter"}"#,
+            Stop::Refused,
+        ),
+        (r#""incomplete_details":{"reason":"unknown"}"#, Stop::CutOff),
         (r#""finish_reason":"MAX_TOKENS""#, Stop::CutOff),
         (r#""stop_reason":"max_tokens""#, Stop::CutOff),
         (r#""finish_reason":"content_filter""#, Stop::Refused),

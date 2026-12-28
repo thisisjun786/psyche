@@ -208,14 +208,20 @@ impl Responses {
         }
         let status = response.status.as_ref();
         let mut expects_calls = false;
-        let mut incomplete = event == Some("response.incomplete")
-            || status.is_some_and(|s| s == "incomplete")
-            || response.incomplete_details.is_some();
-        if response
-            .incomplete_details
-            .is_some_and(|d| d["reason"] == "content_filter")
-        {
-            return Ok(vec![counts, Piece::End(Stop::Refused)]);
+        let mut incomplete =
+            event == Some("response.incomplete") || status.is_some_and(|s| s == "incomplete");
+        if let Some(details) = response.incomplete_details {
+            if details["reason"] == "content_filter" {
+                return Ok(vec![counts, Piece::End(Stop::Refused)]);
+            }
+            // Translators may always emit {} or {"reason":null}. Keep
+            // withholding calls on any other, even unfamiliar, details.
+            let placeholder = details.as_object().is_some_and(|fields| {
+                fields
+                    .iter()
+                    .all(|(key, value)| key == "reason" && value.is_null())
+            });
+            incomplete |= !placeholder;
         }
         for reason in [response.finish_reason, response.stop_reason]
             .into_iter()

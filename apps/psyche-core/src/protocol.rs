@@ -239,6 +239,9 @@ pub enum Event {
         call: String,
         tool: String,
         arguments: String,
+        /// Core's judgment, never the model's. Missing means irreversible.
+        #[serde(default)]
+        reversible: bool,
     },
     PermissionClosed {
         seq: u64,
@@ -377,10 +380,11 @@ pub fn permission(
     if psyche_record::copies_private_context(earlier, caller, call_id, call) {
         return Err(invalid());
     }
+    let reason = QuestionReason::for_question(earlier, item.run, *why, call);
     Ok(Event::Permission {
         seq: item.seq,
         proposed,
-        reason: QuestionReason::for_question(earlier, item.run, *why, call),
+        reason,
         run: item.run.0.to_string(),
         act: call.act.id,
         revision: call.act.rev,
@@ -388,6 +392,7 @@ pub fn permission(
         call: call_id.clone(),
         tool: call.tool.clone(),
         arguments: call.args.clone(),
+        reversible: crate::hands::reversible(call, reason),
     })
 }
 

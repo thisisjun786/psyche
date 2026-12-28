@@ -116,6 +116,7 @@ impl Projection {
                 reason,
             } => {
                 let (act, revision) = (call.act.id, call.act.rev);
+                let reversible = crate::hands::reversible(&call, reason);
                 self.questions.insert((event.run, id), (act, revision));
                 Event::Permission {
                     seq,
@@ -127,6 +128,7 @@ impl Projection {
                     call: call_id,
                     tool: call.tool,
                     arguments: call.args,
+                    reversible,
                     reason,
                 }
             }

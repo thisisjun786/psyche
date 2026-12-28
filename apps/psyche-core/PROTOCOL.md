@@ -149,9 +149,19 @@ The stream never shows raw tool progress. The journal masks the entire
 final result before shortening it and stores the full masked text with
 the bounds of the view sent to the model. Paging reads the masked text.
 
-Every `permission` question includes `reason` and `proposed`. The question's
+Every `permission` question includes `reason`, `proposed` and `reversible`. The question's
 `seq` identifies its journal entry. `proposed` is the journal sequence of the
 act's first proposal and stays the same across revisions and questions.
+
+Core sets `reversible` from the proposed tool and arguments. The model has no
+say in it. It is `true` only for a first attempt at an exact `edit` whose
+every `newText` is nonempty and absent from the others, because swapping each
+pair then gives an inverse edit. Deletions, more than 100 changes, other tools
+and every retry after an unknown outcome are `false`. Treat a missing field as
+`false`. `true` grants nothing and does not promise that an undo will succeed.
+Core does not read the file to decide. The inverse edit needs its own permission
+and fails if the file changed or a match is not unique. Start every question
+on Refuse, whatever the value.
 
 - `reason: "permission"` asks whether the tool may perform the action.
 - `reason: "unknown"` means the earlier attempt may already have succeeded.
@@ -171,10 +181,10 @@ and replay after withdrawal. See [withdrawal scope](README.md#what-withdrawal-co
 {"type":"text","run":"r1","text":"Reading…\n"}
 {"type":"tool_started","seq":20,"run":"r1","call":"c1","tool":"read"}
 {"type":"tool_ended","seq":21,"run":"r1","call":"c1","tool":"read","outcome":"done"}
-{"type":"permission","seq":22,"reason":"permission","proposed":19,"run":"r1","act":2,"revision":1,"permission":"p1","call":"c2","tool":"write","arguments":"{\"file\":\"notes.txt\"}"}
-{"type":"permission","seq":42,"reason":"unknown","proposed":34,"run":"r2","act":1,"revision":1,"permission":"p2","call":"c3","tool":"write","arguments":"{\"file\":\"notes.txt\"}"}
+{"type":"permission","seq":22,"reason":"permission","proposed":19,"run":"r1","act":2,"revision":1,"permission":"p1","call":"c2","tool":"write","arguments":"{\"file\":\"notes.txt\"}","reversible":false}
+{"type":"permission","seq":42,"reason":"unknown","proposed":34,"run":"r2","act":1,"revision":1,"permission":"p2","call":"c3","tool":"write","arguments":"{\"file\":\"notes.txt\"}","reversible":false}
 {"type":"decision","id":6,"taken":true}
-{"type":"permission","seq":52,"reason":"permission","proposed":51,"run":"r3","act":1,"revision":1,"permission":"p3","call":"c4","tool":"edit","arguments":"{\"path\":\"notes.txt\",\"edits\":[{\"oldText\":\"draft\",\"newText\":\"original\"}]}"}
+{"type":"permission","seq":52,"reason":"permission","proposed":51,"run":"r3","act":1,"revision":1,"permission":"p3","call":"c4","tool":"edit","arguments":"{\"path\":\"notes.txt\",\"edits\":[{\"oldText\":\"draft\",\"newText\":\"original\"}]}","reversible":true}
 {"type":"decision","id":14,"taken":true,"refusal_reason":"Keep my draft."}
 {"type":"permission_closed","seq":23,"run":"r1","act":2,"revision":1,"permission":"p1"}
 {"type":"tool_ended","seq":24,"run":"r1","call":"c2","tool":"write","outcome":"blocked"}

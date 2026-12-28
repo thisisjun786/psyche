@@ -476,6 +476,7 @@ fn reopened_permission_uses_first_proposal_and_exact_revised_arguments() {
             call: "call-1".into(),
             tool: "shell".into(),
             arguments: r#"{ "command": "echo revised" }"#.into(),
+            reversible: false,
         }
     );
     let other_run = Item {

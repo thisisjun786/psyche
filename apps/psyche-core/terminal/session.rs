@@ -248,6 +248,7 @@ impl Session {
                 tool,
                 arguments,
                 reason,
+                reversible,
                 ..
             } => {
                 if self.run.get_or_insert_with(|| run.clone()) == &run {
@@ -257,7 +258,7 @@ impl Session {
                         revision,
                         permission,
                         sent: None,
-                        question: Question::new(&tool, &arguments, reason),
+                        question: Question::new(&tool, &arguments, reason, reversible),
                     };
                     if let Some(old) = self.queue.iter_mut().find(|q| q.act == act) {
                         if revision >= old.revision {
@@ -503,6 +504,48 @@ mod tests {
         assert_eq!(q.key(Enter), Some(false));
         assert_eq!(q.key(Tab), None);
         assert_eq!(q.key(Enter), Some(true));
+    }
+
+    #[test]
+    fn the_core_decides_reversibility_and_enter_alone_always_refuses() {
+        for (field, heading, note) in [
+            (
+                Some(true),
+                "Permission for one reversible action",
+                "Reversible. ",
+            ),
+            (
+                Some(false),
+                "Permission for one irreversible action",
+                "Irreversible. ",
+            ),
+            // An older core says nothing. The tool name must not fill the gap.
+            (
+                None,
+                "Permission for one irreversible action",
+                "Irreversible. ",
+            ),
+        ] {
+            let mut s = started();
+            let mut event = json!({"type":"permission","run":"r","seq":5,"proposed":2,
+                "act":1,"revision":1,"permission":"p1","call":"c","tool":"edit",
+                "arguments":r#"{"path":"f","edits":[{"oldText":"a","newText":"b"}]}"#,
+                "reason":"permission"});
+            if let Some(value) = field {
+                event["reversible"] = value.into();
+            }
+            receive(&mut s, event);
+            let q = s.question().unwrap();
+            // The heading still fits at the narrowest width that permits review.
+            assert_eq!(q.rows(38, 8)[0], heading);
+            let rows = q.rows(80, 12);
+            assert!(rows[1].starts_with(note), "{field:?}: {rows:?}");
+            assert!(rows.last().unwrap().starts_with("[ Refuse ]"));
+            assert!(matches!(
+                s.answer(Enter),
+                Some(Request::Decision { allow: false, .. })
+            ));
+        }
     }
 
     #[test]

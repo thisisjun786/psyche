@@ -559,7 +559,7 @@
         256
       ],
       "proof": {
-        "commit": "1ac9d77e2460dedcc2d2c2cea9754394048782ab",
+        "commit": "143bbad25387911a83c98c1699a8320049b20409",
         "checked_at": "2026-12-28",
         "evidence": "cargo nextest run --locked --workspace 2756 passed, 68 skipped. 문서 예제 21개 통과. 제품 교체·잘못된 선언 거부, 세계·감정 해제 후 작업과 대화, 외부 제품에 내장 문구 없음, 판본·영수증·실제 사용 확인과 정정을 검증했다."
       }

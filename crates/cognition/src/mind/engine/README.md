@@ -103,9 +103,9 @@ withdrawal log before opening a restored view.
 
 ### Use a card in a conversation
 
-In Psyche Core, select Moirai and set `PSYCHE_MIND=on` to run this worker
+In Psyche Core, selecting Moirai runs this worker
 and its opening, heard and ended plugs. It rebuilds a memory view from
-the seat and journal. Leave this unset to keep the short-fact worker.
+the seat and journal. Set `PSYCHE_MIND=off` to keep the short-fact worker.
 Core uses `with_short_facts()` to keep the locations needed by remember and
 correct available across sessions. Editable facts and invalidations take
 priority within the shared note budget. Mind skips their delivered or

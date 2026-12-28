@@ -7,7 +7,18 @@ use psyche_outlets::{
     past::{By, Line, Past, Stretch, What},
 };
 use psyche_types::*;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
+
+/// Arrival alone does not put queued words into a conversation.
+pub(super) fn placements(items: &[Item]) -> HashMap<MessageId, u64> {
+    items
+        .iter()
+        .filter_map(|item| match item.event {
+            Entry::Placed(id) => Some((id, item.seq)),
+            _ => None,
+        })
+        .collect()
+}
 
 pub(super) fn withdrawals(items: &[Item]) -> HashSet<SourceRef> {
     let mut fallen = HashSet::new();
@@ -56,6 +67,143 @@ pub(super) fn line_source(session: &str, seq: u64, part: usize, revision: u64) -
     }
 }
 
+/// What the agent wrote or did after seeing a lost line can repeat it in any
+/// wording, so it is lost too, and so is what another session made of that.
+/// A handoff clears a conversation only if no such reply went into it.
+/// The person's own words always stay.
+fn repeated(
+    key: &SessionKey,
+    journal: &crate::Validated,
+    fallen: &HashSet<SourceRef>,
+) -> Vec<SourceRef> {
+    let session = |name: &str| {
+        let key = SessionKey {
+            owner: key.owner.clone(),
+            name: name.into(),
+        };
+        crate::identity(&key).to_string()
+    };
+    let own = session(&key.name);
+    let origins: Vec<_> = journal
+        .origins
+        .iter()
+        .map(|(end, name)| (*end, session(name)))
+        .collect();
+    let withdrawn: HashMap<_, _> = journal
+        .items
+        .iter()
+        .filter_map(|i| match &i.event {
+            Entry::Withdrawn { source } => Some((source, i.seq)),
+            _ => None,
+        })
+        .collect();
+    const NEVER: u64 = u64::MAX;
+    // The last lost line, and when a handoff could first have left it out.
+    let mut held: Option<(u64, u64)> = None;
+    let mut queued = HashMap::new();
+    let mut calls = HashSet::new();
+    let mut found = Vec::new();
+    for item in &journal.items {
+        let origin = origins
+            .iter()
+            .find(|(end, _)| *end >= item.seq)
+            .map_or(&own, |(_, id)| id);
+        let line = |part| line_source(origin, item.seq, part, item.revision);
+        // The source keeps its arrival ID. Only replies after placement
+        // could have seen it, even if a handoff intervened.
+        let first = match &item.event {
+            Entry::Words(m) => {
+                queued.insert(m.id, line(0));
+                continue;
+            }
+            Entry::Placed(id) => {
+                let Some(source) = queued.remove(id) else {
+                    continue;
+                };
+                source
+            }
+            _ => line(0),
+        };
+        let cited: &[SourceRef] = match &item.event {
+            Entry::Note(_, note) => &note.from,
+            _ => &[],
+        };
+        for source in cited.iter().chain([&first]) {
+            if fallen.contains(source) {
+                let known = withdrawn.get(source).copied().unwrap_or(NEVER);
+                held = Some((item.seq, held.map_or(known, |(_, at)| at.max(known))));
+            }
+        }
+        match &item.event {
+            Entry::Shortened(s)
+                if held.is_some_and(|(last, known)| s.cut >= last && item.seq > known) =>
+            {
+                held = None;
+            }
+            Entry::Answer { answer, .. } if held.is_some() => {
+                // Hide even a partial echo, but only a replayed answer can
+                // carry it through a later handoff.
+                if matches!(answer.end, Some(Stop::Done | Stop::Calls)) {
+                    held = Some((item.seq, NEVER));
+                }
+                let mut answer = answer.clone();
+                visible(&mut answer);
+                for (part, block) in answer.blocks.into_iter().enumerate() {
+                    match block {
+                        Block::Text(_) => found.push(line(part)),
+                        Block::Call { id, .. } if answer.end == Some(Stop::Calls) => {
+                            calls.insert(id);
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            Entry::ToolResult { id, .. }
+            | Entry::LateTool { id, .. }
+            | Entry::ChildSettled(ChildSettled { call_id: id, .. })
+                if calls.contains(id) =>
+            {
+                found.push(first);
+            }
+            _ => {}
+        }
+    }
+    found
+}
+
+/// Follow lost lines through every session whose notes repeat them.
+fn spread(journals: &[(SessionKey, crate::Validated)], fallen: &mut HashSet<SourceRef>) {
+    if fallen.is_empty() {
+        return;
+    }
+    let mut citing = HashMap::<&SourceRef, Vec<usize>>::new();
+    for (i, (_, journal)) in journals.iter().enumerate() {
+        for item in &journal.items {
+            if let Entry::Note(_, note) = &item.event {
+                for source in &note.from {
+                    citing.entry(source).or_default().push(i);
+                }
+            }
+        }
+    }
+    let mut open: BTreeSet<_> = (0..journals.len()).collect();
+    // Finish a round before reading a session again, or a chain of citations
+    // would read the first sessions once for every later one.
+    while !open.is_empty() {
+        for i in std::mem::take(&mut open) {
+            let (key, journal) = &journals[i];
+            for source in repeated(key, journal, fallen) {
+                if let Some(next) = citing.get(&source)
+                    && !fallen.contains(&source)
+                {
+                    open.extend(next);
+                }
+                fallen.insert(source);
+            }
+        }
+    }
+}
+
 fn stretches(
     key: &SessionKey,
     journal: crate::Validated,
@@ -65,6 +213,7 @@ fn stretches(
     let mut runs = HashMap::new();
     let mut calls = HashMap::<String, (RunId, String, Json)>::new();
     let mut ends = HashMap::new();
+    let placed = placements(&journal.items);
     let session = crate::identity(key).to_string();
     let mut origins = journal
         .origins
@@ -147,6 +296,9 @@ fn stretches(
             Ok(())
         };
         match item.event {
+            // Older readers included undelivered arrivals. Invalidate that
+            // revision so a rebuilt view also drops the unsent words.
+            Entry::Words(m) if !placed.contains_key(&m.id) => stretch.source.revision += 1,
             Entry::Words(m) => add(
                 0,
                 What::Said {
@@ -222,7 +374,15 @@ impl Sessions {
                 journals.push((key, journal));
             }
         }
+        spread(&journals, &mut fallen);
         for (key, journal) in journals {
+            // The agent wrote a delegated task and its result returns to the
+            // conversation that asked. Neither is something the person said.
+            if matches!(journal.items.first().map(|i| &i.event),
+                Some(Entry::Opened(o)) if o.parent.is_some())
+            {
+                continue;
+            }
             if let Ok(runs) = stretches(&key, journal, &fallen, &readable_through) {
                 history.extend(runs);
             }
@@ -256,6 +416,21 @@ impl Past for Sessions {
                 .into_iter()
                 .map(|(s, _)| s)
                 .find(|s| &s.source == source))
+        })
+    }
+    fn stretches<'a>(
+        &'a self,
+        owner: &'a Owner,
+        sources: &'a [SourceRef],
+    ) -> BoxFuture<'a, Result<Vec<Stretch>, Unsure>> {
+        Box::pin(async move {
+            let wanted: HashSet<_> = sources.iter().collect();
+            Ok(self
+                .read_past(owner)?
+                .into_iter()
+                .map(|(s, _)| s)
+                .filter(|s| wanted.contains(&s.source))
+                .collect())
         })
     }
 }

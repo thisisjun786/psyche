@@ -94,6 +94,11 @@ impl Backend {
     }
 }
 
+// The paired suites pin the model and count every attempt.
+fn pinned(stage: &str) -> bool {
+    matches!(stage, "stage1" | "store")
+}
+
 // Both runtime adapters see exactly the same tasks and inference limits. A
 // process receives only the request on stdin, never the oracle or arm label.
 pub(crate) fn invoke<T: DeserializeOwned>(
@@ -103,9 +108,18 @@ pub(crate) fn invoke<T: DeserializeOwned>(
     user: Value,
     calls: &mut Vec<Call>,
 ) -> Option<T> {
-    let mut request = json!({"system": system, "user": user.to_string()});
-    if adapter.is_some() || stage == "stage1" {
+    // A bare string is already serialized input. Encoding it again would
+    // send the background worker's request in a form Core never uses.
+    let user = match user {
+        Value::String(text) => text,
+        other => other.to_string(),
+    };
+    let mut request = json!({"system": system, "user": user});
+    if adapter.is_some() || pinned(stage) {
         request["settings"] = settings();
+        if stage == "store" {
+            request["settings"]["max_tokens"] = json!(32_768);
+        }
     }
     let start = Instant::now();
     let mut call = Call {
@@ -125,8 +139,10 @@ pub(crate) fn invoke<T: DeserializeOwned>(
                     env!("CARGO_MANIFEST_DIR"),
                     "/evaluation/experiential.py"
                 ));
-                if stage == "stage1" {
-                    python.arg("--stage1").env_remove("EXPERIENTIAL_API_KEY");
+                if pinned(stage) {
+                    python
+                        .arg(format!("--{stage}"))
+                        .env_remove("EXPERIENTIAL_API_KEY");
                 }
                 python
             }
@@ -146,8 +162,14 @@ pub(crate) fn invoke<T: DeserializeOwned>(
                 sent.map(|_| output)
             });
         let Ok(output) = output else { break None };
-        if output.status.code() == Some(75) && call.retries == 0 && stage != "stage1" {
+        // Only a failed transport is sent again. No answer was seen, so a
+        // retry cannot select a better one. The receipt records each one.
+        let allowed = if pinned(stage) { 3 } else { 1 };
+        if output.status.code() == Some(75) && call.retries < allowed {
             call.retries += 1;
+            if pinned(stage) {
+                std::thread::sleep(std::time::Duration::from_secs(2 << call.retries));
+            }
             continue;
         }
         if !output.status.success() {
@@ -164,7 +186,7 @@ pub(crate) fn invoke<T: DeserializeOwned>(
         };
         // A transient failure has no receipt. The successful retry alone
         // cannot tell us the total cost of this stage.
-        if call.retries == 0 {
+        if call.retries == 0 || pinned(stage) {
             call.tokens = response.tokens;
         }
         call.model = response.model;
@@ -187,7 +209,7 @@ pub(crate) fn decode<T: DeserializeOwned>(stage: &str, content: &str) -> Option<
         .unwrap_or(content)
         .trim();
     // Serde accepts positional arrays for structs. An abstention needs named fields.
-    if stage == "stage1" && !text.starts_with('{') {
+    if pinned(stage) && !text.starts_with('{') {
         return None;
     }
     serde_json::from_str(text).ok()

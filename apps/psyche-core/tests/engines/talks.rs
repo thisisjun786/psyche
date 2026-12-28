@@ -157,7 +157,15 @@ async fn switching_world_off_preserves_work_and_memory_but_skips_the_visit() {
     let world = Owner::new("psyche", "local", "world").unwrap();
     let seat = FileSeat::open(&path).unwrap();
     let before = seat.read("world", &world, 0, 20).await.unwrap();
+    // Both sessions start from the same past. The second would otherwise
+    // recall the first.
+    let ledger = fs::read(&path).unwrap();
     let baseline = work(root, "plain", "moirai");
+    drop(seat);
+    fs::remove_dir_all(root.join("sessions")).unwrap();
+    fs::create_dir(root.join("sessions")).unwrap();
+    fs::write(&path, ledger).unwrap();
+    let seat = FileSeat::open(&path).unwrap();
     let off = work_with_world(root, "visit", "moirai,cradle", "off");
     assert!(off[0]["input"].to_string().contains(memory));
     assert_eq!(off.len(), baseline.len());
@@ -177,8 +185,8 @@ async fn switching_world_off_preserves_work_and_memory_but_skips_the_visit() {
         "Continue",
     );
     let all = db.ended_exchanges(&owner).unwrap();
-    assert_eq!(all.len(), 3);
-    assert_eq!(db.world_exchanges(&owner).unwrap(), [all[2].clone()]);
+    assert_eq!(all.len(), 2);
+    assert_eq!(db.world_exchanges(&owner).unwrap(), [all[1].clone()]);
 }
 
 #[tokio::test]

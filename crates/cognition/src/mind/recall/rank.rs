@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-use super::{Query, hints, parallel::until};
+use super::{Query, hints, parallel::until, wording};
 use crate::mind::{
     claim::{Kind, Moment},
     ports::{Hit, Item, View},
@@ -18,6 +18,10 @@ pub enum Path {
     Words,
     Links,
     Time,
+    /// Names and things met in the strongest matches of the other paths.
+    Names,
+    /// First to mention a part of the question that better hits left out.
+    Cover,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -68,7 +72,7 @@ impl Ranking {
     }
 }
 
-type Search<'a> = BoxFuture<'a, Result<Vec<Hit>, Unsure>>;
+pub(super) type Search<'a> = BoxFuture<'a, Result<Vec<Hit>, Unsure>>;
 
 // Hydration separates timelines from direct evidence. Let a path look
 // up to twice as far so a timeline need not displace a direct hit.
@@ -120,8 +124,9 @@ pub(super) async fn search(view: &dyn View, q: &Query<'_>, deadline: Instant) ->
         q.per_path.saturating_add(q.given.len().saturating_mul(2))
     };
     let n = limit.saturating_mul(2);
+    let terms = wording::terms(q.question);
     let mut paths = vec![
-        (Path::Words, view.by_words(o, q.question, s, n)),
+        (Path::Words, view.by_words(o, &terms, s, n)),
         (Path::Links, view.by_links(o, q.seeds, &hint.names, s, n)),
     ];
     if !q.vector.is_empty() {
@@ -214,12 +219,27 @@ async fn fuse(mut paths: Vec<(Path, Search<'_>)>, deadline: Instant) -> Ranking 
                         if *path == Path::Time && hits.is_empty() {
                             return false;
                         }
-                        for (rank, hit) in (1_u32..).zip(hits) {
-                            votes
-                                .entry(hit.item)
-                                .or_default()
-                                .entry(*path)
-                                .or_insert(rank);
+                        let mut place = 0;
+                        for group in hits.chunk_by(|a, b| a.score == b.score) {
+                            let end = place + group.len() as u32;
+                            for (next, hit) in (place + 1..).zip(group) {
+                                // Storage order must not decide between equals.
+                                // Entries inside the asked period all fit it.
+                                // Links reach everything about a well connected
+                                // name at once, and being one of sixty singles
+                                // nothing out.
+                                let rank = match path {
+                                    Path::Time => place + 1,
+                                    Path::Links => end,
+                                    _ => next,
+                                };
+                                votes
+                                    .entry(hit.item.clone())
+                                    .or_default()
+                                    .entry(*path)
+                                    .or_insert(rank);
+                            }
+                            place = end;
                         }
                         Status::Complete
                     }
@@ -287,6 +307,20 @@ mod tests {
     }
 
     #[test]
+    fn a_name_linked_to_everything_ranks_its_entries_last() {
+        let hits = [(1, 2.0), (2, 1.0), (3, 1.0), (4, 1.0)]
+            .map(|(id, score)| Hit {
+                item: Item::Claim(id),
+                score,
+            })
+            .to_vec();
+        let paths: Vec<(Path, Search<'_>)> = vec![(Path::Links, Box::pin(ready(Ok(hits))))];
+        let r = run(fuse(paths, Instant::now() + Duration::from_secs(1)));
+        let ranks: Vec<_> = r.hits.iter().map(|h| h.ranks[&Path::Links]).collect();
+        assert_eq!(ranks, [1, 4, 4, 4]);
+    }
+
+    #[test]
     fn a_failed_time_search_is_still_reported() {
         let failed = ready(Err(Unsure("offline".into())));
         let r = run(fuse(
@@ -300,16 +334,13 @@ mod tests {
     fn failed_and_stalled_paths_preserve_sibling_ranks() {
         let hit = |id| Hit {
             item: Item::Claim(id),
-            score: 0.0,
+            score: 1.0 / id as f32,
         };
         let paths: Vec<(Path, Search<'_>)> = vec![
             (Path::Time, Box::pin(pending())),
             (Path::Words, Box::pin(ready(Err(Unsure("offline".into()))))),
-            (
-                Path::Links,
-                Box::pin(ready(Ok(vec![hit(1), hit(2), hit(2)]))),
-            ),
-            (Path::Meaning, Box::pin(ready(Ok(vec![hit(2)])))),
+            (Path::Links, Box::pin(ready(Ok(vec![hit(1), hit(2)])))),
+            (Path::Meaning, Box::pin(ready(Ok(vec![hit(2), hit(2)])))),
         ];
         let r = run(fuse(paths, Instant::now() + Duration::from_millis(50)));
         assert_eq!((r.failed(), r.late()), (1, 1));

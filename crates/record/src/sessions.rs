@@ -5,8 +5,10 @@ use crate::{
     validate,
 };
 use psyche_types::*;
+mod shown;
 mod whole;
 use sha2::{Digest, Sha256};
+pub use shown::Shown;
 use std::{
     fs,
     io::{self, Write},

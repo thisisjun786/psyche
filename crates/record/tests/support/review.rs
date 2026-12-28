@@ -186,21 +186,6 @@ async fn late_outcome(recovery: u64, tag: &str) {
     let lines = db.stretch(owner, &after[1].0).await.unwrap().unwrap().lines;
     assert_eq!(lines[0], original.lines[0]);
     assert!(matches!(&lines[1].what, What::Did{text,..} if text=="late evidence"));
-    copy.record(Entry::Withdrawn {
-        source: lines[0].source.clone(),
-    })
-    .await
-    .unwrap();
-    let mut outcomes = 0;
-    for (id, _) in db.ended(owner).await.unwrap() {
-        let lines = db.stretch(owner, &id).await.unwrap().unwrap().lines;
-        assert!(!said(&lines).iter().any(|text| text == "shared words"));
-        outcomes += lines
-            .iter()
-            .filter(|l| matches!(&l.what,What::Did{text,..} if text=="late evidence"))
-            .count();
-    }
-    assert_eq!(outcomes, 1);
     if recovery != 4 {
         let mut other = open(recovery).await;
         finish(&mut other).await;
@@ -238,6 +223,21 @@ async fn late_outcome(recovery: u64, tag: &str) {
             .await
             .unwrap();
         assert_eq!(occurrences(db.clone(), evidence).await, 0);
+    }
+    // The agent chose that call after reading the words.
+    copy.record(Entry::Withdrawn {
+        source: lines[0].source.clone(),
+    })
+    .await
+    .unwrap();
+    for (id, _) in db.ended(owner).await.unwrap() {
+        let lines = db.stretch(owner, &id).await.unwrap().unwrap().lines;
+        assert!(!said(&lines).iter().any(|text| text == "shared words"));
+        assert!(
+            !lines
+                .iter()
+                .any(|l| matches!(&l.what, What::Did { text, .. } if text == "late evidence"))
+        );
     }
 }
 

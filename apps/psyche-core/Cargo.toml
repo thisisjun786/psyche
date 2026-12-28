@@ -15,6 +15,9 @@ path = "src/main.rs"
 name = "psyche-terminal"
 path = "terminal/main.rs"
 
+[features]
+evaluation-clock = []
+
 [dependencies]
 crossterm = { version = "0.29", default-features = false, features = ["bracketed-paste", "events"] }
 flowdown = { git = "https://github.com/localixai/flowdown", rev = "52e2b792c16e50915c24a5edb9fca35cb4b3d7fb" }

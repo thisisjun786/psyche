@@ -95,7 +95,10 @@ impl Index {
                 continue;
             };
             let df = postings.iter().filter(|&&id| scores[id] >= 0.0).count();
-            let weight = 1.0 + ((count + 1.0) / (df as f64 + 1.0)).ln();
+            // Words in most entries, such as articles, must not outvote a
+            // rare one. The weight stays positive for any frequency.
+            let df = df as f64;
+            let weight = (1.0 + (count - df + 0.5) / (df + 0.5)).ln();
             for &id in postings {
                 if scores[id] >= 0.0 {
                     scores[id] += weight;

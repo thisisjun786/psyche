@@ -16,6 +16,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 struct Group {
     claims: Vec<u64>,
+    /// Settled predecessors the question did not ask for. They keep the
+    /// group's rank and provenance, never its text.
+    retired: Vec<u64>,
     lines: Vec<Ref>,
     change: bool,
     disputed: bool,
@@ -49,6 +52,7 @@ impl Evidence {
         for (rank, hit) in ranking.hits.iter().enumerate() {
             let mut group = Group {
                 claims: vec![],
+                retired: vec![],
                 lines: vec![],
                 change: false,
                 disputed: false,
@@ -115,6 +119,13 @@ impl Evidence {
                 {
                     *rank = (*rank).min(position);
                 }
+            }
+        }
+        for (_, group) in &mut groups {
+            let standing: Vec<_> = self.standing(&group.claims).collect();
+            if standing.len() < group.claims.len() {
+                group.retired = std::mem::replace(&mut group.claims, standing);
+                group.retired.retain(|id| self.stale.contains(id));
             }
         }
         groups.sort_by_key(|(rank, g)| (*rank, g.claims.is_empty()));
@@ -435,9 +446,11 @@ pub(super) fn select(
                     }
                 }
             }
+            // The answer rests on the decision even when only its result shows.
+            let member = |id| group.claims.contains(&id) || group.retired.contains(&id);
             for (&seq, v) in &data.verdicts {
-                if sequence(&v.earlier).is_some_and(|id| group.claims.contains(&id))
-                    && sequence(&v.later).is_some_and(|id| group.claims.contains(&id))
+                if sequence(&v.earlier).is_some_and(member)
+                    && sequence(&v.later).is_some_and(member)
                     && v.standing != Standing::Together
                 {
                     pack.from.insert((&record(seq)).into());
@@ -476,6 +489,7 @@ pub(super) fn select(
                 Item::Claim(id) if shown.contains(id) => Selection::Selected,
                 Item::Said(id) if pack.lines.contains(id) => Selection::Selected,
                 Item::Said(id) if protected.contains(id) => Selection::Suppressed,
+                item if data.superseded(item) => Selection::Suppressed,
                 _ => Selection::ExcludedByBudget,
             };
         }

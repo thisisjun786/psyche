@@ -204,7 +204,7 @@ To enable typed judgments in the CLI, set `PSYCHE_JUDGMENT_URL` and
 Without them nothing is sent and the existing order stands. An invalid
 setting stops the start. With the route set:
 
-- With `PSYCHE_MIND=on`, Moirai asks four questions about each recalled
+- With the default Mind engine, Moirai asks four questions about each recalled
   passage and reorders them. It removes nothing.
 - With `App::with_judgment_observer`, Pieria spends at most 1.5 seconds per
   recorded message on a suggested next step before the writing call. Only
@@ -508,6 +508,12 @@ lists the message numbers and proposes the latest one. Only an immediate
 confirmation. A one-shot `run` withdrawal works offline without resuming pending work. No match means no deletion. In `run`, a question exits with
 code 5. Resume in chat to select the message. File and pipe contents cannot
 authorize a withdrawal.
+
+Memory also gives up the replies and tool results that followed the withdrawn
+message, since they may repeat it. This includes later ones in the same
+session and in sessions that recalled them. They stay in the session itself,
+and what you said yourself is kept. Start a new session to have the agent's
+side remembered again.
 
 Only a `forgotten` receipt confirms completion. If the outcome is uncertain,
 reopen and check `/history` before retrying. Already sent requests, files
@@ -904,48 +910,83 @@ listed model settings, bound its own runtime and return a JSON object with
 temporary failure. Timing includes process startup and retries. The harness
 does not install the runtimes or verify an external adapter's model choice.
 
-### LongMemEval-style Stage 1
+### LongMemEval-style memory suites
 
 ```sh
 cargo run --locked -p psyche-core --example memory-eval -- --longmemeval
-cargo run --locked -p psyche-core --example memory-eval -- --longmemeval --live
+cargo run --locked -p psyche-core --example memory-eval -- --longmemeval --suite heldout6 --live
+cargo build --locked -p psyche-core --bins --features evaluation-clock
+cargo run --locked -p psyche-core --example memory-eval -- --longmemeval --live --core
 ```
 
 The first command checks isolation and prints contexts without calling a model.
-The second needs Python 3, PyYAML and the Experiential entry in
-`~/.omp/agent/models.yml`. It ignores environment keys. Two trials rotate the
-three arms in a fixed order (seed 89). Each trial asks the same 12 questions
-and four safety probes per arm, for 96 live calls. The seed controls order.
-Model answers and elapsed time can vary.
+Live runs need Python 3, PyYAML and the Experiential entry in
+`~/.omp/agent/models.yml`. They ignore environment keys.
 
-The [original questions](evaluation/stage1/cases.rs) use eight sessions and
-a separate two-session safety history. This measures retrieval and reading
-on fixed facts. All arms start with a fresh file seat. The import supplies
-verbatim claims through the engine's checked worker interface. It also seeds
-a private interpretation for the safety probes. No model extracts facts or
-generates cards in this comparison.
+| Suite | Questions | Purpose |
+| --- | --- | --- |
+| [`stage1`](evaluation/stage1/cases.rs) | 12 | The original comparison |
+| [`practice`](evaluation/stage1/practice.rs) | 25 | Used to change the engine |
+| [`heldout`](evaluation/stage1/heldout.rs) | 30 | Written blind. Its first run exposed weaknesses that were then fixed |
+| [`heldout2`](evaluation/stage1/heldout2.rs) | 50 | Written blind. The engine changed after its first run |
+| [`heldout3`](evaluation/stage1/heldout3.rs) | 50 | Written blind. The engine changed after its first run |
+| [`heldout4`](evaluation/stage1/heldout4.rs) | 50 | Written blind. The engine changed after its first run |
+| [`heldout5`](evaluation/stage1/heldout5.rs) | 50 | Written blind. One of its misses guided the wording rule that followed |
+| [`heldout6`](evaluation/stage1/heldout6.rs) | 50 | Written blind. No result was read before the engine was final |
+
+Judge an engine change on `practice`. Once a held-out result has guided a
+change, replace that suite before claiming anything about unseen questions.
+
+Each run adds four safety probes over a separate two-session history. Two
+trials rotate the three arms in a fixed order (seed 89). The seed controls
+order. Model answers and elapsed time can vary.
 
 - Honcho-only ranks speaker sessions by topic overlap and repeated interests.
 - Hindsight-only fuses word overlap, corpus co-occurrence similarity, links
   through names and dates by reciprocal rank.
-- Moirai calls the live Mind engine's follower and heard plug with a fresh
-  memory view and short-fact support. Only attributed words reach the reader.
+- Moirai stores each history with the engine Core ships, including its own
+  extraction and comparison by the live model, before any question exists.
+  The live Mind engine then recalls with a fresh memory view.
 
-The first two are [local strategy baselines](evaluation/stage1/baselines.rs).
-These results establish no score for upstream products or the public dataset.
-In [Core](src/live.rs), selecting Moirai still defaults to short-fact recall.
-Set `PSYCHE_MIND=on` to select Mind. The evaluation selects it directly.
+The first two are [local strategy baselines](evaluation/stage1/baselines.rs)
+over the verbatim history. These results establish no score for upstream
+products or the public dataset. Only Moirai calls a model while storing. The
+report lists those calls apart from the equal reading budgets. Offline, and
+for the safety probes, a scripted import stands in for extraction.
 
-The blind reader gets the question and up to four records (512 serialized
-bytes total), with the same model, effort and output limit as above.
+The blind reader gets the question and up to four original lines (512
+serialized bytes total), with the same model, effort and output limit as above.
 The judge checks the value and exact unordered source set. A correct guess
 cannot repair missing evidence. Recall counts gold IDs reaching the reader.
 Conditional reader accuracy excludes questions with incomplete or no required
 evidence. Abstention requires an explicit null and no citations. Safety
 requires every withdrawal, owner, observer and private-card probe to pass.
-A failed safety gate or incomplete call exits nonzero. There are no retries.
-Each probe checks both the warm index and a fresh view. Recall timing covers
-the fresh query, excluding setup and safety controls. Reader time includes
-adapter startup. Usage comes from each response with the pinned model ID.
+A failed safety gate or incomplete call exits nonzero. Only a request that
+got no answer is sent again, at most three times, and its receipt says so.
 Malformed answers count as format failures. An integer and its decimal
 string have the same value.
+
+`--seats DIR` reuses what an earlier run stored, for work on recall alone.
+Do not publish a score from it.
+
+`--core` requires a `psyche` build with `evaluation-clock`. Both workers
+interpret questions on June 29, 2025 UTC, the same day as Stage 1.
+The clock advances during each command so timeouts still work. Normal
+builds reject the evaluation flag. Dated session journals are
+learned by its background worker. Every question then opens a new session in a
+private copy of that home. The same questions go to the default memory and to
+`PSYCHE_MIND=off`. Learning a month at once gets a larger background budget
+than Core's default, and the report names it. A pass needs the right value and
+every gold line behind the memory notes in the session journal. It also
+withdraws a learned message with the product's own command and checks that
+another person's or agent's words never arrive.
+
+### Memory worker
+
+Selecting Moirai runs the Mind engine. It extracts statements from ended
+conversations, compares them, and leaves out statements that a later one
+corrected or replaced unless the question asks about the past or about a part
+that did not change. It never sends lines the conversation still shows. Set
+`PSYCHE_MIND=off` for the earlier short-fact worker. Facts saved by either stay readable and
+editable in the other. After the switch, Mind also reads earlier conversations
+once, within the background budget.

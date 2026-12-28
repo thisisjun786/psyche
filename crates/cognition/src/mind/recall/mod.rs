@@ -2,9 +2,11 @@
 //! Read-only recall for a conversation or a journal search. The caller owns
 //! authentication and supplies a question vector from the view's index space.
 //! No prompt, generation, or write occurs here.
+mod bridge;
 mod changes;
 mod cited;
 mod conformance;
+mod cover;
 mod evidence;
 mod hints;
 mod memory;
@@ -13,11 +15,13 @@ mod pages;
 mod parallel;
 mod rank;
 mod render;
+mod superseded;
 #[cfg(test)]
 mod tests;
 mod typed;
 mod usage;
 mod window;
+mod wording;
 
 pub use cited::{Passage, Support};
 pub use typed::{ClaimAdvice, RecallAdvice, RecallScore, TypedJudge};
@@ -155,8 +159,16 @@ pub async fn recall(view: &dyn View, query: &Query<'_>) -> Result<Recall, Unsure
     if query.cancel.is_cancelled() {
         return Err(Unsure("recall cancelled".into()));
     }
+    let question = wording::asked(query.question);
+    let query = &Query {
+        question: &question,
+        cancel: query.cancel.clone(),
+        ..*query
+    };
     // Reserve time for hydration, optional reranking and the final seat check.
     let mut ranking = rank::search(view, query, deadline - budget / 3).await;
+    cover::credit(view, query, &mut ranking, deadline - budget / 3).await;
+    bridge::follow(view, query, &mut ranking, deadline - budget / 3).await;
     if ranking.hits.is_empty() {
         return Ok(Recall {
             ranking,
@@ -170,6 +182,7 @@ pub async fn recall(view: &dyn View, query: &Query<'_>) -> Result<Recall, Unsure
             rank::expand(view, query, &mut ranking, deadline - budget / 3).await;
         }
         let mut evidence = Evidence::load(view, query, &ranking).await?;
+        evidence.retire(view, query).await?;
         evidence.exclude(query.given)?;
         let direct = ranking.hits[..direct]
             .iter()

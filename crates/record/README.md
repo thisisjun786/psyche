@@ -95,10 +95,16 @@ identify arbitrary paraphrases. The original and linked notes lose their
 text, and affected summaries must be rebuilt from surviving messages.
 
 `Past` reads ended runs in end-time order, even if no engine was attached.
+It includes a person's words only once placed. A cancelled follow-up
+stays out of memory. Withdrawal affects replies from placement onward,
+while the words keep their original arrival identity and time.
 This trusted view includes the original notes given to the model. It pairs
 actual results with recorded calls. A withdrawal changes the stretch revision
-without changing the source of surviving words. Ask again for `ended` when
-`stretch` returns `None`.
+without changing the source of surviving words. What the agent wrote after
+seeing the withdrawn text, and the results of tools it then called, are left
+out too, in any session its notes reached. A handoff readmits later replies
+only if none of these came before it. The person's own words stay. Ask again
+for `ended` when `stretch` returns `None`.
 An ended run is offered even while a tool result is pending. Later evidence
 raises the same stretch's revision. Its end time and earlier line IDs stay
 unchanged. Both history and `Past` include visible Responses refusals.

@@ -10,7 +10,7 @@ details_from copies the other fields from the same side (old or fresh) of that e
 Omit unrelated topics and distinct compatible assertions. A plan and an outcome, or a wish and an actual state, can both hold. List each exception once:
 repeat = the same assertion or another account of the very same occurrence.
 Omit separate occurrences even if worded identically. Interpret relative time against each statement's own said_at. Different reporting dates alone do not rule out a retelling.
-changed = one value held, then another took its place. A report about the earlier state may arrive later.
+changed = one value held, then another took its place. A report about the earlier state may arrive later. Moving a planned occurrence to another date before it takes place is changed too. Two separate plans are not.
 ended = the old situation explicitly ceased with no successor.
 An explicit event can change or end a state without a date. For conflicting states with both starts unknown, use undecided unless one corrects the other. Never infer a transition or its date from report order.
 corrected = the fresh statement explicitly establishes that the old assertion was mistaken from the beginning.

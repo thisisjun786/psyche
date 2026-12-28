@@ -4,6 +4,9 @@ use super::*;
 use psyche_model::budget::{Budget, Limits, Task};
 use psyche_runtime::{drive::receipts::FileReceipts, host::private::PrivateHost};
 
+/// Output tokens for one background memory request, thinking included.
+const MEMORY: u32 = 32_768;
+
 pub(super) struct Tiers {
     pub background: String,
     pub budget: Arc<Budget>,
@@ -96,8 +99,12 @@ impl Tiers {
     }
 
     pub fn host(&self, task: Task) -> Arc<PrivateHost> {
+        // A reasoning model spends this on thinking first. Comparing or
+        // extracting many statements at once does not fit in a short answer,
+        // and a cut answer holds up that work until its claim expires.
+        let max_output = if task == Task::Memory { MEMORY } else { 4096 };
         Arc::new(
-            PrivateHost::recording(self.background(task), 4096, self.receipts.clone())
+            PrivateHost::recording(self.background(task), max_output, self.receipts.clone())
                 .with_hidden(self.hidden.clone()),
         )
     }

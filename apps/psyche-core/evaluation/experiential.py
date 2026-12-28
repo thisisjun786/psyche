@@ -42,12 +42,12 @@ def api_key():
     return key
 
 
-def request_body(stage1=False):
+def request_body(stage1=False, max_tokens=2048):
     prompts = json.load(sys.stdin.buffer)
     settings = {
         "model": "deepseek-flash-latest",
         "reasoning_effort": "high",
-        "max_tokens": 2048,
+        "max_tokens": max_tokens,
     }
     if stage1 and (not isinstance(prompts, dict)
                    or prompts.pop("settings", None) != dict(settings, provider="experiential")):
@@ -66,7 +66,7 @@ def request_body(stage1=False):
 
 def send(body, key):
     # Direct HTTPSConnection neither follows redirects nor uses proxy settings.
-    with closing(HTTPSConnection(HOST, timeout=60)) as connection:
+    with closing(HTTPSConnection(HOST, timeout=300)) as connection:
         connection.request("POST", "/v1/chat/completions", body=body, headers={
             "Content-Type": "application/json",
             "Authorization": "Bearer " + key,
@@ -132,10 +132,28 @@ def result(data, key, stage1=False):
     return output
 
 
-def main():
+def execute(command):
+    """Start one program with the credential in its environment only."""
+    if not command:
+        fail("expected a program", 2)
+    os.environ.pop("EXPERIENTIAL_API_KEY", None)
+    os.environ.update(ICARUS_BASE_URL=BASE_URL, ICARUS_API_KEY=api_key(),
+                      PSYCHE_FORMAT="openai-responses")
     try:
-        stage1 = sys.argv[1:] == ["--stage1"]
-        body = request_body(stage1)
+        os.execv(command[0], command)
+    except OSError:
+        fail("cannot start the program")
+
+
+def main():
+    if sys.argv[1:2] == ["--exec"]:
+        execute(sys.argv[2:])
+    try:
+        # Background extraction answers for a whole conversation at once, under
+        # the same cap Core gives it. Only the reader keeps the short one.
+        store = sys.argv[1:] == ["--store"]
+        stage1 = store or sys.argv[1:] == ["--stage1"]
+        body = request_body(stage1, 32768 if store else 2048)
         if stage1:
             os.environ.pop("EXPERIENTIAL_API_KEY", None)
     except (OSError, ValueError, RecursionError):

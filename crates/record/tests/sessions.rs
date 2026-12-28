@@ -94,6 +94,8 @@ mod offset;
 mod purge;
 #[path = "support/review.rs"]
 mod review;
+#[path = "support/shown.rs"]
+mod shown;
 #[path = "support/trace.rs"]
 mod trace;
 
@@ -673,7 +675,8 @@ async fn past_tracks_original_results_and_invalidates_only_matching_revisions() 
     let new = db.ended(owner).await.unwrap()[0].0.clone();
     assert!(new.revision > old.revision);
     let lines = db.stretch(owner, &new).await.unwrap().unwrap().lines;
-    assert_eq!(lines.len(), 4);
+    // The agent spoke and called its tool after reading the private note.
+    assert_eq!(lines.len(), 2);
     assert_eq!(lines[0].source, original);
     assert!(matches!(&lines[1].what,What::Noted{text,..} if text=="visible"));
     s.record(Entry::Withdrawn { source: source(2) })
@@ -999,10 +1002,10 @@ async fn unreadable_root_cannot_restore_withdrawn_words_through_nested_forks() {
     root.record(Entry::Withdrawn { source }).await.unwrap();
     drop(root);
     let before = past_lines(&db, "leaf").await;
-    assert_eq!(said(&before), ["checking", "branch words", "leaf words"]);
+    assert_eq!(said(&before), ["branch words", "leaf words"]);
     fs::write(&path, b"damaged\n").unwrap();
-    assert_eq!(past_lines(&db, "branch").await, before[4..5]);
-    assert_eq!(past_lines(&db, "leaf").await, before[4..]);
+    assert_eq!(past_lines(&db, "branch").await, before[2..3]);
+    assert_eq!(past_lines(&db, "leaf").await, before[2..]);
 }
 
 #[tokio::test]
@@ -1121,4 +1124,190 @@ async fn a_saved_answer_needs_release_before_history_recall_or_fork() {
     let copy = db.fork(&key(), end.seq, "stopped").await.unwrap();
     assert!(!visible(&copy));
     assert!(!format!("{:?}", db.entries(&copy).unwrap().items).contains("held text"));
+}
+
+async fn reply(s: &mut Session<FileStore>, text: &str) {
+    s.record(Entry::Answer {
+        request: 9,
+        attempt: 1,
+        answer: Answer {
+            blocks: vec![Block::Text(text.into())],
+            end: Some(Stop::Done),
+            native_stop: None,
+        },
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn a_forgotten_message_takes_the_replies_that_saw_it() {
+    let folder = Folder::new("echo");
+    let db = Sessions::at(&folder.0);
+    let name = |name: &str| SessionKey {
+        owner: key().owner,
+        name: name.into(),
+    };
+    let open = async |name: &SessionKey| {
+        let gate = Gate::new(Box::new(Deny));
+        let mut s = Session::open(name.clone(), RunId(1), &gate, db.create(name).unwrap())
+            .await
+            .unwrap();
+        s.record(Entry::Opened(Box::new(settings(Format::Messages))))
+            .await
+            .unwrap();
+        s
+    };
+    let mut first = open(&name("first")).await;
+    say(&mut first, 1, "Hello.").await;
+    reply(&mut first, "Hi.").await;
+    say(&mut first, 2, "The cabin is Pavo.").await;
+    reply(&mut first, "Pavo sounds cosy.").await;
+    say(&mut first, 3, "I like ginger.").await;
+    reply(&mut first, "Ginger at Pavo, then.").await;
+    finish(&mut first).await;
+    let lines = past_lines(&db, "first").await;
+    let echo = lines[3].source.clone();
+
+    // Another conversation recalled only the reply.
+    let mut second = open(&name("second")).await;
+    say(&mut second, 1, "Where was I?").await;
+    second
+        .record(Entry::Note(
+            "memory".into(),
+            Note {
+                text: "Pavo sounds cosy.".into(),
+                from: vec![echo],
+                seen: Seen::ModelOnly,
+            },
+        ))
+        .await
+        .unwrap();
+    reply(&mut second, "At Pavo.").await;
+    finish(&mut second).await;
+    assert_eq!(said(&past_lines(&db, "second").await).len(), 2);
+
+    let forgotten = lines[2].source.clone();
+    first
+        .record(Entry::Withdrawn { source: forgotten })
+        .await
+        .unwrap();
+    assert_eq!(
+        said(&past_lines(&db, "first").await),
+        ["Hello.", "Hi.", "I like ginger."]
+    );
+    let second = past_lines(&db, "second").await;
+    assert_eq!(second.len(), 1, "{second:?}");
+    assert_eq!(said(&second), ["Where was I?"]);
+
+    // That reply could go into a handoff, so neither is it believed after.
+    hand_off(&mut first).await;
+    reply(&mut first, "Still thinking of Pavo.").await;
+    finish(&mut first).await;
+    assert_eq!(said(&past_lines(&db, "first").await).len(), 3);
+
+    // Forgotten before the agent said or did anything, a handoff leaves it out.
+    let mut third = open(&name("third")).await;
+    let seq = say(&mut third, 1, "The boat is Mira.").await;
+    let source = {
+        let items = third.items().unwrap();
+        third.line_source(items.iter().find(|i| i.seq == seq - 1).unwrap(), 0)
+    };
+    third.record(Entry::Withdrawn { source }).await.unwrap();
+    hand_off(&mut third).await;
+    reply(&mut third, "What next?").await;
+    finish(&mut third).await;
+    assert_eq!(said(&past_lines(&db, "third").await), ["What next?"]);
+}
+
+async fn hand_off(s: &mut Session<FileStore>) {
+    let cut = s.items().unwrap().last().unwrap().seq;
+    s.record(Entry::Shortened(Shortened {
+        cut,
+        summary: "They like ginger.".into(),
+        from: vec![],
+        notes: vec![],
+        views: vec![],
+        anchors: Anchors::default(),
+        reason: "budget".into(),
+    }))
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn a_forgotten_message_takes_the_tool_results_that_followed() {
+    let folder = Folder::new("tool-echo");
+    let db = Sessions::at(&folder.0);
+    let mut s = start(&db).await;
+    let lines = past_lines(&db, &key().name).await;
+    assert!(lines.iter().any(|l| matches!(l.what, What::Did { .. })));
+    s.record(Entry::Withdrawn {
+        source: lines[0].source.clone(),
+    })
+    .await
+    .unwrap();
+    for line in past_lines(&db, &key().name).await {
+        assert!(matches!(line.what, What::Noted { .. }), "{line:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_memory_is_private_until_this_conversation_shows_the_same_text() {
+    let folder = Folder::new("shown-here");
+    let db = Sessions::at(&folder.0);
+    let gate = Gate::new(Box::new(Deny));
+    let mut s = Session::open(key(), RunId(1), &gate, db.create(&key()).unwrap())
+        .await
+        .unwrap();
+    s.record(Entry::Opened(Box::new(settings(Format::Messages))))
+        .await
+        .unwrap();
+    let note = |text: &str| {
+        Entry::Note(
+            "memory".into(),
+            Note {
+                text: text.into(),
+                from: vec![],
+                seen: Seen::ModelOnly,
+            },
+        )
+    };
+    s.record(note("The gate code is 4417.")).await.unwrap();
+    s.record(note("The boat sails on Friday.")).await.unwrap();
+    s.record(note("4417")).await.unwrap();
+    let seq = say(&mut s, 1, "Remind the crew: The boat sails on Friday.").await;
+    say(&mut s, 2, "Order 1244179 shipped.").await;
+    let caller = s.caller_bytes().unwrap();
+    let copies = |s: &Session<FileStore>, text: &str| {
+        let call = Call {
+            act: Act {
+                id: 1,
+                rev: 1,
+                kind: Kind::Outward,
+            },
+            tool: "write".into(),
+            args: serde_json::json!({ "content": text }).to_string(),
+        };
+        psyche_record::copies_private_context(s.items().unwrap(), caller, "w", &call)
+    };
+    assert!(copies(&s, "The gate code is 4417."));
+    assert!(copies(&s, "4417"));
+    assert!(!copies(&s, "The boat sails on Friday."));
+    s.record(Entry::Words(Message {
+        id: MessageId(3),
+        delivery: Delivery::FollowUp,
+        text: "The gate code is 4417.".into(),
+    }))
+    .await
+    .unwrap();
+    assert!(copies(&s, "The gate code is 4417."));
+    s.record(Entry::Placed(MessageId(3))).await.unwrap();
+    assert!(!copies(&s, "The gate code is 4417."));
+    let source = {
+        let items = s.items().unwrap();
+        s.line_source(items.iter().find(|i| i.seq == seq - 1).unwrap(), 0)
+    };
+    s.record(Entry::Withdrawn { source }).await.unwrap();
+    assert!(copies(&s, "The boat sails on Friday."));
 }

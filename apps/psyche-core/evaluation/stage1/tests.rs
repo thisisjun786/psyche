@@ -13,9 +13,9 @@ fn one_different_arm_invalidates_the_triple() {
         "system",
     ] {
         let mut plans = triple();
-        validate(&plans).unwrap();
+        validate(HISTORY, &plans).unwrap();
         plans[1].settings[key] = json!("different");
-        assert!(validate(&plans).is_err(), "{key}");
+        assert!(validate(HISTORY, &plans).is_err(), "{key}");
     }
 }
 
@@ -27,13 +27,18 @@ async fn a_reused_seat_cannot_start_another_arm() {
     assert!(store::Store::load(&path, HISTORY, false).await.is_err());
 }
 
+fn offline() -> Run {
+    options(&[]).unwrap()
+}
+
 #[tokio::test]
 async fn all_real_paths_find_evidence_and_survive_safety_probes() {
+    let seats = Seats::prepare(&offline(), 1).await.unwrap();
     for arm in Arm::ALL {
-        let context = retrieve(arm, &CASES[0]).await.unwrap();
+        let context = retrieve(&seats, arm, &CASES[0]).await.unwrap();
         assert!(context.injected.iter().any(|m| m.id == CASES[0].gold[0]));
         for case in CASES.iter().filter(|c| c.safety()) {
-            retrieve(arm, case).await.unwrap();
+            retrieve(&seats, arm, case).await.unwrap();
         }
     }
 }
@@ -60,17 +65,17 @@ fn no_cross_case_memory_duplicate_arm_or_oracle_on_the_wire() {
     );
     cells[0].context.injected[0] = PROBE[0];
     cells[0].context.retrieved[0] = PROBE[0].id;
-    assert!(validate(&cells).is_err());
+    assert!(validate(HISTORY, &cells).is_err());
     let mut cells = triple();
     cells[0].arm = cells[1].arm;
-    assert!(validate(&cells).is_err());
+    assert!(validate(HISTORY, &cells).is_err());
     let mut cells = triple();
     cells[0].case = &CASES[1];
-    assert!(validate(&cells).is_err());
+    assert!(validate(HISTORY, &cells).is_err());
     let mut cells = triple();
     cells[0].context.injected = HISTORY.to_vec();
     cells[0].context.retrieved = HISTORY.iter().map(|m| m.id).collect();
-    assert!(validate(&cells).is_err());
+    assert!(validate(HISTORY, &cells).is_err());
 }
 
 #[test]
@@ -123,7 +128,7 @@ fn even_a_valid_probe_record_is_rejected_after_revocation_or_a_scope_change() {
                 recall_us: 0,
             },
         });
-        assert!(validate(&cells).is_err());
+        assert!(validate(HISTORY, &cells).is_err());
     }
 }
 
@@ -153,7 +158,7 @@ fn malformed_values_and_unequal_truncation_are_rejected() {
         );
     }
     cells[0].context.injected.clear();
-    assert!(validate(&cells).is_err());
+    assert!(validate(HISTORY, &cells).is_err());
 }
 
 #[test]
@@ -168,4 +173,53 @@ fn only_an_object_can_abstain_on_the_wire() {
         assert!(decode::<Reply>("stage1", malformed).is_none());
     }
     assert!(decode::<Reply>("stage1", r#"{"answer":null,"sources":[]}"#).is_some());
+}
+
+#[test]
+fn every_suite_is_well_formed() {
+    let mut ids = std::collections::BTreeSet::new();
+    for suite in SUITES {
+        // Authors who cannot see each other's suites may pick the same name.
+        let mut names = std::collections::BTreeSet::new();
+        let days: Vec<_> = suite.history.iter().map(|m| m.day).collect();
+        assert!(days.is_sorted(), "{}", suite.name);
+        for m in suite.history {
+            assert!(ids.insert(m.id), "{} {}", suite.name, m.id);
+        }
+        for case in suite.cases {
+            assert!(names.insert(case.name), "{}", case.name);
+            assert_eq!(case.answer.is_none(), case.gold.is_empty(), "{}", case.name);
+            assert!(case.gold.len() <= K);
+            assert!(permitted(suite.history, "", case.gold), "{}", case.name);
+        }
+    }
+}
+
+#[test]
+fn one_suite_is_selected_and_mistakes_do_not_reach_a_model() {
+    let parse = |args: &[&str]| {
+        options(&args.iter().map(|s| s.to_string()).collect::<Vec<_>>())
+            .map(|run| (run.suite.name, run.live))
+    };
+    assert_eq!(parse(&[]), Some(("stage1", false)));
+    assert_eq!(parse(&["--live"]), Some(("stage1", true)));
+    assert_eq!(
+        parse(&["--suite", "heldout", "--live"]),
+        Some(("heldout", true))
+    );
+    // The installed command only runs live, and always learns afresh.
+    assert!(
+        options(&["--live", "--core"].map(String::from))
+            .unwrap()
+            .core
+    );
+    for wrong in [
+        &["--suite"][..],
+        &["--suite", "x"],
+        &["--fast"],
+        &["--core"],
+        &["--live", "--core", "--seats", "dir"],
+    ] {
+        assert_eq!(parse(wrong), None);
+    }
 }

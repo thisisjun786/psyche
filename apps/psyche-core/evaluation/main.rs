@@ -148,7 +148,7 @@ async fn main() -> ExitCode {
         ),
         _ => {
             eprintln!(
-                "usage: memory-eval [--live [--other-tier FILE] | --runtimes PI_ADAPTER ICARUS_ADAPTER | --longmemeval [--live]]"
+                "usage: memory-eval [--live [--other-tier FILE] | --runtimes PI_ADAPTER ICARUS_ADAPTER | --longmemeval [--suite NAME] [--live [--core]]]"
             );
             return ExitCode::from(2);
         }

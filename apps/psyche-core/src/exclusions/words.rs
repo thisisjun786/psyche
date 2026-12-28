@@ -1443,13 +1443,37 @@ fn withhold(
     })
 }
 
-/// Whether tool arguments repeat a whole value.
-pub(super) fn holds(text: &str, values: &[String]) -> bool {
-    // Compare decoded text. In JSON the "n" of a line break looks like a letter.
-    match serde_json::from_str::<serde_json::Value>(text) {
-        Ok(json) => within(&json, values),
-        Err(_) => written(text, values),
+/// Read keys and values in source order. A map would lose earlier fields
+/// with the same key, even though the journal keeps the original bytes.
+pub(super) fn holds(mut text: &str, values: &[String]) -> bool {
+    if values.is_empty() {
+        return false;
     }
+    // Skip structure only between tokens. The decoder consumes a complete
+    // string, including any escaped quotes or punctuation inside it.
+    let separator = |c: char| c.is_ascii_whitespace() || "{}[],:".contains(c);
+    text = text.trim_start_matches(separator);
+    while !text.is_empty() {
+        let mut tokens = serde_json::Deserializer::from_str(text).into_iter::<serde_json::Value>();
+        let Some(Ok(token)) = tokens.next() else {
+            // Never forward a block we could not fully inspect.
+            return true;
+        };
+        let (raw, rest) = text.split_at(tokens.byte_offset());
+        let copied = match token {
+            serde_json::Value::String(decoded) => written(&decoded, values),
+            // Check the original digits as well as how a tool reads 4.417e3.
+            serde_json::Value::Number(n) if raw.contains(['e', 'E']) => {
+                written(raw, values) || n.as_f64().is_some_and(|v| written(&v.to_string(), values))
+            }
+            _ => written(raw, values),
+        };
+        if copied {
+            return true;
+        }
+        text = rest.trim_start_matches(separator);
+    }
+    false
 }
 
 fn written(text: &str, values: &[String]) -> bool {
@@ -1463,18 +1487,6 @@ fn written(text: &str, values: &[String]) -> bool {
                 .any(|(at, _)| phrase::at(text, at, value).is_some())
         })
     })
-}
-
-fn within(json: &serde_json::Value, values: &[String]) -> bool {
-    use serde_json::Value;
-    match json {
-        Value::String(text) => written(text, values),
-        Value::Array(all) => all.iter().any(|v| within(v, values)),
-        Value::Object(all) => all
-            .iter()
-            .any(|(key, v)| written(key, values) || within(v, values)),
-        other => written(&other.to_string(), values),
-    }
 }
 
 /// Remove an answer's echo of a value, including its distinctive words. The
@@ -2485,6 +2497,7 @@ mod tests {
             (r#"{"4417":[4417]}"#, "4417"),
             (r#"{"note":"\u0050riya","note":"safe"}"#, "Priya"),
             (r#"{"list":[{"id":4417,"id":0}]}"#, "4417"),
+            (r#"{"id":4.417e3,"id":0}"#, "4417"),
             (r#"{"x":{"\u0050riya":false},"x":{}}"#, "Priya"),
             (r#"{"note":"a \"quote\"","note":"Priya"}"#, "Priya"),
         ] {
@@ -2492,6 +2505,7 @@ mod tests {
         }
         assert!(!holds(r#"{"content":"Priyanka"}"#, &["Priya".into()]));
         assert!(!holds(r#"{"id":14417,"id":44178}"#, &["4417".into()]));
+        assert!(!holds(r#"{"note":"safe"}"#, &[":".into()]));
     }
 
     #[test]

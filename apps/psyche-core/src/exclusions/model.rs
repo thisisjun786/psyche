@@ -340,7 +340,8 @@ impl<'a> Checked<'a> {
     }
 
     /// Check the text as the runtime joins it. Keep a signed item byte for
-    /// byte unless its words change. Report whether there was any text.
+    /// byte unless its words change or its raw fields repeat a private value.
+    /// Report whether there was any text.
     fn finish_blocks(&mut self) -> Result<bool, ModelError> {
         let blocks = std::mem::take(&mut self.blocks);
         let texts = blocks
@@ -362,15 +363,16 @@ impl<'a> Checked<'a> {
         let apart =
             whole.as_deref() == Some(parts.iter().flatten().cloned().collect::<String>().as_str());
         for ((block, text), part) in blocks.into_iter().zip(&texts).zip(parts) {
+            let repeats =
+                matches!(&block, Block::Opaque { raw, .. } if self.exclusions.repeats(&raw.0));
             let block = match part {
                 // Reasoning cannot be edited under its signature. Leave it out.
-                None if matches!(&block, Block::Opaque { raw, .. } if self.exclusions.repeats(&raw.0)) =>
-                {
-                    continue;
-                }
+                None if repeats => continue,
                 None => self.guarded(block),
-                Some(part) if same || (apart && Some(&part) == text.as_ref()) => block,
-                Some(part) if apart => Block::Text(part),
+                Some(part) if !repeats && (same || (apart && Some(&part) == text.as_ref())) => {
+                    block
+                }
+                Some(part) if same || apart => Block::Text(part),
                 // The change crosses blocks, so one block holds all the text.
                 Some(_) => match whole.take() {
                     Some(whole) => Block::Text(whole),

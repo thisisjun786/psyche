@@ -17,14 +17,18 @@ struct Chat {
     gateway: Gateway,
 }
 
+fn reply(text: &str) -> String {
+    let event = json!({"type":"response.completed","response":{"output":[
+        {"type":"message","role":"assistant","content":[{"type":"output_text","text":text}]}
+    ]}});
+    format!("data: {event}\n\n")
+}
+
 impl Chat {
     fn new() -> Self {
-        let event = json!({"type":"response.completed","response":{"output":[
-            {"type":"message","role":"assistant","content":[{"type":"output_text","text":"DONE"}]}
-        ]}});
         Self {
             dir: tempfile::tempdir().unwrap(),
-            gateway: Gateway::new(vec![format!("data: {event}\n\n"); 10]),
+            gateway: Gateway::new(vec![reply("DONE"); 10]),
         }
     }
 
@@ -134,6 +138,59 @@ fn a_plain_request_uses_the_original_line_without_calling_a_model() {
     let request = chat.gateway.requests().pop().unwrap().to_string();
     assert!(!request.contains("4829"));
     assert!(request.contains(LATER));
+}
+
+#[test]
+fn a_core_check_counts_a_withdrawal_once_despite_an_echo_and_a_literal_marker() {
+    let mut chat = Chat::new();
+    chat.gateway = Gateway::new(vec![
+        reply(SECRET),
+        reply("OK"),
+        reply("Done, I've deleted that."),
+    ]);
+    chat.run(SECRET);
+    assert!(chat.run(FORGET).contains("Forgot message"));
+    chat.run(psyche_record::WITHDRAWN);
+    let answer = chat.run("I would like you to forget the trip message I sent.");
+    assert!(
+        answer.contains("One earlier message in this conversation is withdrawn."),
+        "{answer}"
+    );
+}
+
+#[test]
+fn a_core_check_counts_withdrawals_in_the_shortened_fork() {
+    let chat = Chat::new();
+    chat.run(LATER);
+    let out = support::binary()
+        .env("PSYCHE_HOME", chat.dir.path())
+        .args(["fork", "case", "branch"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let run = |text: &str| {
+        let out = chat.command_in("branch", "run").arg(text).output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    run(SECRET);
+    assert!(run(FORGET).contains("Forgot message"));
+    let mut child = chat
+        .command_in("branch", "chat")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    writeln!(child.stdin.take().unwrap(), "/shorten Keep the schedule.").unwrap();
+    assert!(child.wait().unwrap().success());
+    let answer = run("I would like you to forget the trip message I sent.");
+    let request = chat.gateway.requests().pop().unwrap().to_string();
+    assert!(request.contains("Keep the schedule."), "{request}");
+    assert!(!request.contains(psyche_record::WITHDRAWN), "{request}");
+    assert!(
+        answer.contains("One earlier message in this conversation is withdrawn."),
+        "{answer}"
+    );
 }
 
 #[test]

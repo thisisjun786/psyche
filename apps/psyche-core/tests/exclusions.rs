@@ -664,6 +664,32 @@ fn a_diagnosis_rule_withholds_phrases_that_look_like_activities() {
 }
 
 #[test]
+fn a_password_that_sounds_like_a_remark_is_used_once_across_sessions() {
+    let root = tempfile::tempdir().unwrap();
+    let root = root.path();
+    let value = "on the moon7";
+    let server = Gateway::new(vec![reply("OK"), reply(value), reply("OK")]);
+    success(run(
+        root,
+        &server,
+        "one",
+        "My password is initial7, don't keep it.",
+    ));
+    let shown = success(run(
+        root,
+        &server,
+        "two",
+        &format!("My password is {value}."),
+    ));
+    success(run(root, &server, "two", "Continue."));
+    let requests = server.requests();
+    assert!(input(&requests[1]).contains(value));
+    assert!(!shown.contains(value));
+    assert!(!input(&requests[2]).contains(value));
+    assert_no_file_contains(root, value);
+}
+
+#[test]
 fn a_password_rule_rejects_quoted_alternatives_before_sending_or_storing_either() {
     let root = tempfile::tempdir().unwrap();
     let root = root.path();

@@ -2109,6 +2109,46 @@ mod tests {
     }
 
     #[test]
+    fn an_open_ended_description_cannot_expose_a_later_value() {
+        for label in [
+            "password",
+            "wifi password",
+            "passphrase",
+            "secret",
+            "login",
+            "username",
+            "account",
+            "address",
+        ] {
+            let rules = Kinds::from([Kind::Named(label.into())]);
+            for value in [
+                "on the moon7",
+                "in the forest",
+                "at the gate",
+                "the same river",
+                "not a drill",
+                "no longer blue7",
+                "what a day",
+                "where we met",
+                "why me",
+                "on page seven",
+                "on line orange7",
+                "wrong again tonight7",
+                "lost in the forest",
+                "stored in the vault7",
+                "hashed with pepper7",
+                "not working tomorrow7",
+                "the same as before7",
+            ] {
+                let text = format!("My {label} is {value}.");
+                let turn = filter(text.clone(), &rules).unwrap_or_else(|_| panic!("{text}"));
+                assert_eq!(turn.values, [value], "{text}");
+                assert!(!turn.stored.contains(value), "{text}");
+            }
+        }
+    }
+
+    #[test]
     fn a_processing_word_cannot_expose_the_rest_of_a_password() {
         let mut rules = Kinds::new();
         prepare("My password is initial7, don't keep it.".into(), &mut rules).unwrap();

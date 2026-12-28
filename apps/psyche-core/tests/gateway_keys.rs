@@ -441,7 +441,7 @@ fn rejected_responses_record_the_structural_reason_without_the_payload() {
         "name":"read","arguments":"{\"path\":\"private-path\"}"});
     let event = json!({"type":"response.completed","response":{"status":"completed",
         "usage":{"output_tokens":241},"output":[call,call]}});
-    let server = Gateway::new(vec![format!("data: {event}\n\n")]);
+    let server = Gateway::new(vec![format!("data: {event}\n\n"); 4]);
     let output = run(root.path(), &server, Format::Responses, LONG_KEY, "invalid");
     assert!(!output.status.success());
     let file = format!("s{}.jsonl", base16ct::lower::encode_string(b"invalid"));
@@ -457,7 +457,7 @@ fn rejected_responses_record_the_structural_reason_without_the_payload() {
         assert!(!journal.contains(text));
         assert!(!String::from_utf8_lossy(&output.stderr).contains(text));
     }
-    assert_eq!(server.requests().len(), 1);
+    assert_eq!(server.requests().len(), 4);
 }
 
 // Synthetic signed thinking, using the envelope seen in Magpie's Responses stream.
@@ -564,8 +564,86 @@ fn magpie_invalid_envelope_blocks_both_calls_with_a_safe_reason() {
     assert!(!output.status.success());
     assert_eq!(server.requests().len(), 1);
     let events = String::from_utf8(output.stdout).unwrap();
-    assert!(events.contains("module_unavailable"));
+    assert!(events.contains("local_policy_block"));
+    assert!(!events.contains("module_unavailable"));
     assert!(events.contains("protected model field"));
     assert!(!events.contains("private-data") && !events.contains("toolu_"));
     assert!(!String::from_utf8_lossy(&output.stderr).contains("private-data"));
+}
+
+fn unsafe_read() -> String {
+    responses(json!({
+        "type":"function_call","call_id":"unsafe","name":"read",
+        "arguments":json!({"path":"password=spring882"}).to_string()
+    }))
+}
+
+#[test]
+fn a_corrected_read_executes_and_resets_the_policy_limit() {
+    let root = tempfile::tempdir().unwrap();
+    let mut script = vec![
+        unsafe_read(),
+        replies(Format::Responses).remove(0),
+        unsafe_read(),
+    ];
+    script.push(responses(json!({
+        "type":"message","role":"assistant",
+        "content":[{"type":"output_text","text":"ALL DONE password=spring882"}]
+    })));
+    let server = Gateway::new(script);
+    let output = run_haiku(root.path(), &server);
+    // One-shot runs retain exit 6 for any refused act, even with a final answer.
+    assert_eq!(output.status.code(), Some(6));
+    let events = String::from_utf8(output.stdout).unwrap();
+    assert!(events.contains("ALL DONE") && events.contains("«redacted-secret»"));
+    assert!(!events.contains("spring882") && !events.contains("local_policy_block"));
+    let requests = server.requests();
+    assert_eq!(requests.len(), 4);
+    let refusal = requests[1]["input"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["type"] == "function_call_output")
+        .unwrap();
+    assert_eq!(refusal["call_id"], "unsafe");
+    let reason = refusal["output"].as_str().unwrap();
+    assert!(reason.contains("arguments") && reason.contains("retry"));
+    assert!(read_result(Format::Responses, &requests[2]).contains("orchard"));
+    assert!(!format!("{requests:?}").contains("spring882"));
+    let file = format!("s{}.jsonl", base16ct::lower::encode_string(b"work"));
+    let journal = fs::read_dir(root.path().join("home/sessions"))
+        .unwrap()
+        .find_map(|entry| fs::read_to_string(entry.unwrap().path().join(&file)).ok())
+        .unwrap();
+    assert!(!journal.contains("spring882"));
+    assert!(journal.contains("ALL DONE") && journal.contains("«redacted-secret»"));
+}
+
+#[test]
+fn terminal_model_errors_have_distinct_codes_and_no_provider_payload() {
+    let malformed = "data: {broken-private-response}\n\n".to_owned();
+    let unavailable = "data: {\"type\":\"error\",\"error\":{\"type\":\"authentication_error\",\"message\":\"private-response\"}}\n\n";
+    for (replies, code) in [
+        (vec![unavailable.to_owned()], "module_unavailable"),
+        (vec![malformed; 4], "malformed_stream"),
+        (vec![unsafe_read(), unsafe_read()], "local_policy_block"),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let attempts = replies.len();
+        let server = Gateway::new(replies);
+        let output = run_haiku(root.path(), &server);
+        assert!(!output.status.success());
+        let events = String::from_utf8(output.stdout).unwrap();
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        for value in ["private-response", "spring882"] {
+            assert!(!events.contains(value) && !stderr.contains(value));
+        }
+        assert_eq!(server.requests().len(), attempts, "{code}");
+        let errors: Vec<_> = events
+            .lines()
+            .map(|line| serde_json::from_str::<Value>(line).unwrap())
+            .filter_map(|event| event.get("code").cloned())
+            .collect();
+        assert_eq!(errors, [code]);
+    }
 }

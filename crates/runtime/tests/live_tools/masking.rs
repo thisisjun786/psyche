@@ -10,6 +10,8 @@ const MASKED: &str = r#"{"_psyche_masked":true}"#;
 enum Case {
     Alone,
     Mixed,
+    Detected,
+    Escaped,
     HiddenId,
     Thinking,
     Repeated,
@@ -57,8 +59,11 @@ impl Model for Replies {
             let reply: Box<dyn Answering> = if std::str::from_utf8(&wire.bytes)
                 .unwrap()
                 .contains("next input")
-                || (turn > 0 && matches!(self.case, Case::Alone | Case::Mixed))
-            {
+                || (turn > 0
+                    && matches!(
+                        self.case,
+                        Case::Alone | Case::Mixed | Case::Detected | Case::Escaped
+                    )) {
                 Box::new(Pieces(
                     [Piece::Text("finished".into()), Piece::End(Stop::Done)].into_iter(),
                 ))
@@ -85,14 +90,20 @@ impl Model for Replies {
                 } else {
                     format!("before {HIDDEN} after")
                 };
-                let args = json!({"name":"sample", "nested":[{"value":value}]});
-                let raw = if self.case == Case::Mixed || turn % 2 == 1 {
+                let args = if self.case == Case::Detected {
+                    json!({"name":"password=spring882"})
+                } else {
+                    json!({"name":"sample", "nested":[{"value":value}]})
+                };
+                let raw = if self.case == Case::Escaped {
+                    r#"{"password=spring882":true,"name":"sample"}"#.to_owned()
+                } else if self.case == Case::Mixed || turn % 2 == 1 {
                     serde_json::to_string_pretty(&args).unwrap()
                 } else {
                     args.to_string()
                 };
                 let blocked = call(&format!("bad_{turn}"), &raw);
-                if self.case == Case::Mixed {
+                if matches!(self.case, Case::Mixed | Case::Detected | Case::Escaped) {
                     Box::new(Pieces([blocked, call("clean", ARGS), done].into_iter()))
                 } else {
                     Box::new(Pieces([blocked, done].into_iter()))
@@ -106,7 +117,7 @@ impl Model for Replies {
 fn check_reason(text: &str) {
     let reason = text.to_lowercase();
     assert!(
-        reason.contains("hidden") && reason.contains("not run"),
+        reason.contains("hidden") && reason.contains("not run") && reason.contains("retry"),
         "{text}"
     );
 }
@@ -127,11 +138,13 @@ async fn exercise(format: Format, case: Case) {
     settings.grant.limits.turns = 3;
     settings.grant.limits.retries = 1;
     let immutable = matches!(case, Case::HiddenId | Case::Thinking);
-    let mixed = case == Case::Mixed;
+    let mixed = matches!(case, Case::Mixed | Case::Detected | Case::Escaped);
     let (why, answer, blocked, sends) = match case {
-        Case::Alone | Case::Mixed => ("Answer", Some("finished"), 1, 2),
-        Case::HiddenId | Case::Thinking => ("ModelFailed", None, 0, 2),
-        Case::Repeated => ("Limit", None, 3, 3),
+        Case::Alone | Case::Mixed | Case::Detected | Case::Escaped => {
+            ("Answer", Some("finished"), 1, 2)
+        }
+        Case::HiddenId | Case::Thinking => ("LocalPolicyBlock", None, 0, 1),
+        Case::Repeated => ("LocalPolicyBlock", None, 2, 2),
     };
     let first = Some(("go".into(), Delivery::Immediate));
     let live = app
@@ -139,8 +152,6 @@ async fn exercise(format: Format, case: Case) {
         .await
         .unwrap();
     let mut events = live.events();
-    let mut failures = 0;
-    let mut retries = 0;
     let mut outcomes = Vec::new();
     loop {
         let event = events.recv().await.unwrap().kind;
@@ -152,11 +163,6 @@ async fn exercise(format: Format, case: Case) {
             }
             EventKind::ToolOutput { text, .. } => check_reason(&text),
             EventKind::ToolEnded { call_id, how } => outcomes.push((call_id, how)),
-            EventKind::Retrying { .. } if immutable => retries += 1,
-            EventKind::Failure(message) if immutable => {
-                assert!(!message.trim().is_empty());
-                failures += 1;
-            }
             EventKind::Used(_) | EventKind::Text(_) => {}
             EventKind::Unread { .. } if immutable => {}
             EventKind::Ended {
@@ -171,8 +177,6 @@ async fn exercise(format: Format, case: Case) {
         }
     }
     live.close().await.unwrap();
-    assert_eq!(retries, usize::from(immutable));
-    assert_eq!(failures > 0, immutable);
     let mut expected: Vec<_> = (0..blocked)
         .map(|i| (format!("bad_{i}"), Outcome::Blocked))
         .collect();
@@ -180,10 +184,10 @@ async fn exercise(format: Format, case: Case) {
         expected.push(("clean".into(), Outcome::Done));
     }
     assert_eq!(outcomes, expected);
-    assert!(!fs::read_to_string(&path).unwrap().contains("private-782"));
+    let journal = fs::read_to_string(&path).unwrap();
+    assert!(!journal.contains("private-782") && !journal.contains("spring882"));
     if case == Case::Alone {
         // Restore exactly after Called, without the original masking configuration.
-        let journal = fs::read_to_string(&path).unwrap();
         let mut prefix = String::new();
         for line in journal.split_inclusive('\n') {
             prefix.push_str(line);
@@ -270,12 +274,13 @@ async fn exercise(format: Format, case: Case) {
     resumed.close().await.unwrap();
     assert_eq!(counts.launches.load(SeqCst), usize::from(mixed));
     assert_eq!(counts.releases.load(SeqCst), usize::from(mixed));
-    assert!(!fs::read_to_string(&path).unwrap().contains("private-782"));
+    let journal = fs::read_to_string(&path).unwrap();
+    assert!(!journal.contains("private-782") && !journal.contains("spring882"));
     let requests = model.requests.lock().unwrap();
     assert_eq!(requests.len(), sends + 1);
     for wire in requests.iter() {
         let body = std::str::from_utf8(&wire.bytes).unwrap();
-        assert!(!body.contains("private-782"));
+        assert!(!body.contains("private-782") && !body.contains("spring882"));
         assert!(!body.contains("discard"));
     }
     assert!(
@@ -283,9 +288,7 @@ async fn exercise(format: Format, case: Case) {
             .unwrap()
             .contains("next input")
     );
-    if immutable {
-        assert_eq!(requests[0], requests[1]);
-    } else {
+    if !immutable {
         for (i, pair) in requests[..sends].windows(2).enumerate() {
             assert!(pair[0].is_continued_by(&pair[1]));
             check_pair(format, &pair[1], i, mixed);
@@ -311,12 +314,15 @@ scenario!(messages_blocked, Messages, Alone);
 scenario!(responses_blocked, Responses, Alone);
 scenario!(messages_clean_sibling, Messages, Mixed);
 scenario!(responses_clean_sibling, Responses, Mixed);
+scenario!(messages_shadowed_argument, Messages, Escaped);
+scenario!(messages_detected_sibling, Messages, Detected);
+scenario!(responses_detected_sibling, Responses, Detected);
 scenario!(messages_immutable_id, Messages, HiddenId);
 scenario!(responses_immutable_id, Responses, HiddenId);
 scenario!(messages_immutable_thinking, Messages, Thinking);
 scenario!(responses_immutable_thinking, Responses, Thinking);
-scenario!(messages_turn_limit, Messages, Repeated);
-scenario!(responses_turn_limit, Responses, Repeated);
+scenario!(messages_policy_limit, Messages, Repeated);
+scenario!(responses_policy_limit, Responses, Repeated);
 
 fn check_pair(format: Format, request: &Wire, index: usize, mixed: bool) {
     let body: Value = serde_json::from_slice(&request.bytes).unwrap();
@@ -367,4 +373,44 @@ fn check_pair(format: Format, request: &Wire, index: usize, mixed: bool) {
             }
         }
     }
+}
+
+#[tokio::test]
+async fn ambiguous_schema_fails_closed_before_the_first_send() {
+    let dir = tempfile::tempdir().unwrap();
+    let script = Replies {
+        format: Format::Messages,
+        case: Case::Alone,
+        requests: Mutex::default(),
+    };
+    let (parts, model, counts) = fixture(&dir.path().join("chat"), script, false);
+    let mut settings = opening("read");
+    // Distinct source keys decode to the same key. The checker cannot
+    // validate a lossless view of this schema, even with no secrets in it.
+    settings.tools[0].schema = Json(r#"{"type":"object","t\u0079pe":"object"}"#.into());
+    let live = Icarus::new(parts)
+        .open(
+            key(),
+            settings,
+            How::Create,
+            Some(("go".into(), Delivery::Immediate)),
+        )
+        .await
+        .unwrap();
+    let mut events = live.events();
+    loop {
+        match events.recv().await.unwrap().kind {
+            EventKind::Unread { .. } => {}
+            EventKind::Ended { why, answer } => {
+                assert_eq!(why, "LocalPolicyBlock");
+                assert!(answer.is_none());
+                break;
+            }
+            event => panic!("unexpected event {event:?}"),
+        }
+    }
+    assert!(live.health().cause().is_none());
+    live.close().await.unwrap();
+    assert!(model.requests.lock().unwrap().is_empty());
+    assert_eq!(counts.launches.load(SeqCst), 0);
 }

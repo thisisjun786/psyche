@@ -591,6 +591,53 @@ fn a_withdrawal_that_did_not_finish_stays_visible_until_it_is_verified() {
 }
 
 #[test]
+fn a_missing_origin_cannot_verify_or_clear_a_forks_pending_withdrawal() {
+    let chat = Chat::new();
+    let out = chat
+        .command_in("origin", "run")
+        .arg(SECRET)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let origin = std::fs::read_dir(chat.dir.path().join("sessions"))
+        .unwrap()
+        .filter_map(|entry| std::fs::read_dir(entry.unwrap().path()).ok())
+        .flatten()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| path.extension().is_some_and(|ext| ext == "jsonl"))
+        .unwrap();
+    let out = support::binary()
+        .env("PSYCHE_HOME", chat.dir.path())
+        .args(["fork", "origin", "case"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let seq = chat.arrivals()[0].0;
+    chat.interrupted_forget();
+
+    let saved = chat.dir.path().join("saved-origin");
+    std::fs::rename(&origin, &saved).unwrap();
+    let events = chat.rpc(&[]);
+    assert!(
+        !events
+            .iter()
+            .any(|event| event.to_string().contains("is now verified")),
+        "{events:?}"
+    );
+
+    // Restoring the original makes the still-unfinished request observable again.
+    std::fs::rename(saved, origin).unwrap();
+    let events = chat.rpc(&[]);
+    assert!(
+        events[1]["scope"]
+            .as_str()
+            .unwrap()
+            .contains(&format!("message {seq} was requested but not completed")),
+        "{events:?}"
+    );
+}
+
+#[test]
 fn a_confirmed_but_unfinished_withdrawal_is_reported_as_verified_once() {
     let chat = Chat::new();
     chat.run(SECRET);

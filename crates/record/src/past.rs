@@ -141,13 +141,17 @@ fn repeated(
                 held = None;
             }
             Entry::Answer { answer, .. } if held.is_some() => {
-                held = Some((item.seq, NEVER));
+                // Hide even a partial echo, but only a replayed answer can
+                // carry it through a later handoff.
+                if matches!(answer.end, Some(Stop::Done | Stop::Calls)) {
+                    held = Some((item.seq, NEVER));
+                }
                 let mut answer = answer.clone();
                 visible(&mut answer);
                 for (part, block) in answer.blocks.into_iter().enumerate() {
                     match block {
                         Block::Text(_) => found.push(line(part)),
-                        Block::Call { id, .. } => {
+                        Block::Call { id, .. } if answer.end == Some(Stop::Calls) => {
                             calls.insert(id);
                         }
                         _ => {}

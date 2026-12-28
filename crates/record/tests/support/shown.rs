@@ -220,3 +220,41 @@ async fn withdrawal_starts_when_the_agent_received_the_words() {
         ["Hello.", "Hello back."]
     );
 }
+
+#[tokio::test]
+async fn a_failed_attempt_does_not_taint_replies_after_a_clean_handoff() {
+    for end in [None, Some(Stop::CutOff), Some(Stop::Refused)] {
+        let folder = Folder::new("failed-before-handoff");
+        let db = Sessions::at(&folder.0);
+        let mut s = greeting(&db).await;
+        let original = s.record(said(2, "My cabin is Pavo.")).await.unwrap();
+        let source = s.line_source(&original, 0);
+        s.record(Entry::Placed(MessageId(2))).await.unwrap();
+        // A failed stream is empty. Other incomplete answers can contain
+        // a fragment that must itself disappear with the original.
+        let blocks = match end {
+            None => vec![],
+            Some(_) => vec![Block::Text("Pavo".into())],
+        };
+        s.record(Entry::Answer {
+            request: 8,
+            attempt: 1,
+            answer: Answer {
+                blocks,
+                end,
+                native_stop: None,
+            },
+        })
+        .await
+        .unwrap();
+        s.record(Entry::Withdrawn { source }).await.unwrap();
+        hand_off(&mut s).await;
+        say(&mut s, 3, "Tea?").await;
+        reply(&mut s, "Ginger.").await;
+        finish(&mut s).await;
+        assert_eq!(
+            super::said(&past_lines(&db, &key().name).await),
+            ["Hello.", "Tea?", "Ginger."]
+        );
+    }
+}

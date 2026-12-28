@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 use super::*;
 use crate::mind::ports::{Item, Scope};
+use psyche_outlets::past::{GroupedStretch, LineGroup};
 
 fn talk(n: u64, lines: Vec<(By, String)>) -> Stretch {
     let source = |id| SourceRef { id, revision: 1 };
@@ -304,8 +305,6 @@ fn opening_restores_only_the_standing_sentence_from_a_long_message() {
     assert!(open().is_empty());
 }
 
-use psyche_outlets::past::{GroupedStretch, LineGroup};
-
 struct Compacted(Stretch, Vec<u64>);
 impl Past for Compacted {
     fn ended<'a>(&'a self, _: &'a Owner) -> BoxFuture<'a, Result<Vec<(SourceRef, At)>, Unsure>> {
@@ -412,4 +411,73 @@ fn a_flat_partial_receipt_survives_the_first_compaction() {
         publish(&engine, &seat, step, &run, json!([]));
     }
     assert_eq!(seen, format!("{large}tail"));
+}
+
+#[test]
+fn thought_order_follows_originals_when_a_cut_gains_a_digit() {
+    use crate::mind::engine::{ledger::Ledger, order::Numbers};
+
+    for committed in [0, 1] {
+        let dir = Scratch::new();
+        let seat = Arc::new(Seat::open(&dir.0));
+        block(seat.start(NAME)).unwrap();
+        // All lines have the same timestamp. Either leaf can finish first.
+        let session = talk(
+            1,
+            (1..=11).map(|n| (By::Person, format!("Row {n}"))).collect(),
+        );
+        let open = |cut| {
+            let mut cuts = vec![0; 11];
+            cuts[2..].fill(2);
+            cuts[cut..].fill(cut as u64);
+            Engine::new(
+                seat.clone(),
+                Arc::new(Compacted(session.clone(), cuts)),
+                Arc::new(MemoryView::default()),
+                "offline".into(),
+            )
+        };
+        let engine = open(2);
+        let (step, run) = forms(&engine, 2).remove(committed);
+        let save = |engine: &Engine, step, run: &Private| {
+            let input: Value = serde_json::from_str(&run.input).unwrap();
+            let claims = input["new"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .rev()
+                .map(|row| {
+                    json!({
+                        "line":row["line"],"holder":"Nia","kind":"fact","text":row["text"]
+                    })
+                })
+                .collect();
+            publish(engine, &seat, step, run, Value::Array(claims));
+        };
+        save(&engine, step, &run);
+        drop(engine);
+        let resumed = open(10);
+        for (step, run) in forms(&resumed, 3).into_iter().rev() {
+            save(&resumed, step, &run);
+        }
+        block(resumed.follow(&owner(), &psyche_outlets::Cancel::default())).unwrap();
+        let ledger = block(Ledger::load(seat.as_ref(), &owner())).unwrap();
+        let ids: Vec<_> = ledger
+            .rows
+            .iter()
+            .filter(|r| r.proposal.kind == kind::CLAIM)
+            .map(|r| r.seq)
+            .collect();
+        let numbers = Numbers::from_ledger(&ledger, u64::MAX).unwrap();
+        let mut material = block(resumed.material(&owner(), &ids, &numbers)).unwrap();
+        numbers.project(&mut material);
+        assert_eq!(
+            material
+                .fresh
+                .iter()
+                .map(|r| r.claim.text.as_str())
+                .collect::<Vec<_>>(),
+            (1..=11).map(|n| format!("Row {n}")).collect::<Vec<_>>()
+        );
+    }
 }

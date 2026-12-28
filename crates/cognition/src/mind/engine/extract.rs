@@ -73,6 +73,9 @@ fn form_reply(
     let Coverage { ids, context, .. } = coverage;
     let undrawn: Vec<_> = ids.iter().filter(|r| !used.contains(*r)).collect();
     let mut body = json!({"ids":ids,"context":context,"undrawn":undrawn,"dropped":dropped});
+    if !coverage.positions.is_empty() {
+        body["positions"] = json!(coverage.positions);
+    }
     if let Some(end) = coverage.partial {
         body["partial"] = json!(end);
     }
@@ -115,6 +118,9 @@ pub(super) struct Coverage {
     #[serde(default)]
     context: Vec<Ref>,
     ids: Vec<Ref>,
+    // The partition can change while these original positions stay fixed.
+    #[serde(default)]
+    positions: Vec<(u64, usize)>,
     // A single oversized line is committed in order. Only its final
     // fragment settles the source, even across a new stretch revision.
     partial: Option<usize>,
@@ -130,7 +136,8 @@ impl Coverage {
             body: Json(
                 json!({
                     "reason":"gave_up", "basis":basis, "context":self.context,
-                    "ids":self.ids, "undrawn":self.ids, "dropped":[], "partial":self.partial
+                    "ids":self.ids, "undrawn":self.ids, "dropped":[], "partial":self.partial,
+                    "positions":self.positions
                 })
                 .to_string(),
             ),
@@ -166,17 +173,17 @@ impl Engine {
             let groups_for = |lines: &[Said]| {
                 lines
                     .iter()
-                    .filter_map(|l| talk.groups.get(&l.place).copied())
+                    .filter_map(|l| talk.groups.get(&l.place).map(|(group, _)| *group))
                     .collect::<Vec<_>>()
             };
             let batch = if talk.groups.is_empty() {
                 format!("{prefix}batch/{}/", ledger.withdrawal)
             } else {
-                talk.lines.sort_by_key(|l| talk.groups[&l.place].exchange);
+                talk.lines.sort_by_key(|l| talk.groups[&l.place].0.exchange);
                 let cut = talk
                     .groups
                     .values()
-                    .map(|g| g.after_cut)
+                    .map(|(group, _)| group.after_cut)
                     .max()
                     .unwrap_or_default();
                 format!("{prefix}leaf/{cut}/{}/", ledger.withdrawal)
@@ -299,6 +306,12 @@ impl Engine {
         let coverage = Arc::new(Coverage {
             context,
             ids,
+            positions: chunk
+                .new_lines()
+                .iter()
+                .filter_map(|line| talk.groups.get(&line.place))
+                .map(|(group, index)| (group.exchange, *index))
+                .collect(),
             partial: chunk.partial(),
             snapshot: lines.clone(),
             start: draw.start,

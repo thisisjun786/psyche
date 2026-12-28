@@ -162,7 +162,8 @@ impl Engine {
                             .iter()
                             .zip(groups)
                             .filter(|(line, _)| !matches!(line.what, What::Noted { .. }))
-                            .map(|(_, group)| group),
+                            .enumerate()
+                            .map(|(index, (_, group))| (group, index)),
                     )
                     .collect()
             } else {

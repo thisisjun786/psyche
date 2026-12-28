@@ -4,6 +4,7 @@ use super::{
     stream::{Attempt, Report},
     *,
 };
+use crate::host::outbound::PROTECTED_FIELD;
 use psyche_loop::{Event as Input, ModelError as Failure};
 use psyche_record::StreamingMasker;
 use psyche_types::{Block, Cancel, Entry, ModelError, Stop};
@@ -272,6 +273,11 @@ impl Driver {
                 .and_then(psyche_model::responses_diagnostic)
             {
                 self.session.note(reason).await?;
+                self.app.health.stop_gateway(reason);
+            } else if let Some(ModelError::Fatal(reason)) = &report.error
+                && reason == PROTECTED_FIELD
+            {
+                self.app.health.stop_gateway(PROTECTED_FIELD);
             }
             return Err(Error::Unavailable(Module::Gateway));
         }

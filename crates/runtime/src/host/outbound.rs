@@ -8,8 +8,10 @@ mod schema;
 
 pub(crate) struct Privacy<'a>(pub &'a [String]);
 
+pub(crate) const PROTECTED_FIELD: &str = "A protected model field could not be sent safely.";
+
 fn blocked() -> ModelError {
-    ModelError::Fatal("A protected model field could not be sent safely.".into())
+    ModelError::Fatal(PROTECTED_FIELD.into())
 }
 
 impl Privacy<'_> {

@@ -328,6 +328,22 @@ async fn heard(resident: &mut dyn Resident) -> Result<Vec<Piece>, Halt> {
         .unwrap_or_else(|_| Err(later().into()))
 }
 
+fn unused(usage: &mut Usage) {
+    usage.input = Some(0);
+    usage.output = Some(0);
+}
+
+/// Whether the provider or every sign-in turned the request down.
+fn refused(error: &ModelError) -> bool {
+    match error {
+        ModelError::TooLong | ModelError::Refused(_) => true,
+        ModelError::Fatal(reason) => subscription_diagnostic(reason).is_some_and(|stop| {
+            [EXHAUSTED, UNAVAILABLE, SIGN_IN, EXTRA_USAGE].contains(&stop.text)
+        }),
+        _ => false,
+    }
+}
+
 pub(super) async fn start<'a>(
     lane: &'a Lane,
     body: &[u8],
@@ -335,23 +351,29 @@ pub(super) async fn start<'a>(
     cancel: &'a Cancel,
 ) -> Result<Box<dyn Answering + 'a>, ModelError> {
     let deadline = tokio::time::Instant::now() + MAX_ATTEMPT;
-    let begun = match Turn::read(body) {
-        Err(error) => Err(error),
-        Ok(turn) => tokio::select! {
-            biased;
-            () = cancel.cancelled() => Err(ModelError::Cancelled),
-            begun = lane.begin(&turn, &mut attempt.usage.account) => begun,
-        },
+    let turn = Turn::read(body).inspect_err(|_| {
+        attempt.completion = Completion::Failed;
+        unused(&mut attempt.usage);
+    })?;
+    let begun = tokio::select! {
+        biased;
+        () = cancel.cancelled() => Err(ModelError::Cancelled),
+        // A client can stay busy without ever answering.
+        begun = tokio::time::timeout_at(
+            deadline,
+            lane.begin(&turn, &mut attempt.usage.account),
+        ) => begun.unwrap_or_else(|_| Err(later())),
     };
     let (resident, pieces) = match begun {
         Ok(begun) => begun,
         Err(error) => {
-            // Nothing was answered. A stop can still interrupt a request whose
-            // use is unknown, but a provider's refusal costs nothing.
+            // A refusal costs nothing. After any other failure the provider may
+            // have used tokens, and unknown is not zero.
             if error != ModelError::Cancelled {
                 attempt.completion = Completion::Failed;
-                attempt.usage.input = Some(0);
-                attempt.usage.output = Some(0);
+            }
+            if refused(&error) {
+                unused(&mut attempt.usage);
             }
             attempt.rejected = matches!(error, ModelError::TooLong | ModelError::Refused(_));
             return Err(error);
@@ -468,3 +490,6 @@ impl Answering for Answer<'_> {
 
 /// How long a client may take to settle bookkeeping after an answer.
 const SETTLE: Duration = Duration::from_secs(5);
+
+#[cfg(test)]
+mod tests;

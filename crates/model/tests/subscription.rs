@@ -585,6 +585,15 @@ async fn failures_keep_their_class_and_never_show_provider_text() {
             assert_eq!(error, expected, "{reply}");
         }
         assert!(!format!("{error:?}").contains("private"));
+        // Only a refusal proves that no tokens were used.
+        let known = matches!(error, ModelError::TooLong | ModelError::Refused(_));
+        let seen = fixture.seen.lock().unwrap().remove(0);
+        if known {
+            assert_eq!(seen.usage.input, Some(0), "{reply}");
+        } else if reply["die"].is_null() {
+            assert_eq!(seen.usage.input, None, "{reply}");
+            assert_eq!(seen.usage.output, None, "{reply}");
+        }
         gone(&fixture.clients()[0]["pid"]).await;
         ask(&gateway, &request()).await.unwrap();
     }

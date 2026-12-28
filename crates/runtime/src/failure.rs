@@ -36,6 +36,7 @@ impl Module {
 struct Stop {
     cause: Module,
     exhausted: Option<Module>,
+    gateway_diagnostic: Option<&'static str>,
 }
 
 /// Only the product enables memory and world. A graph index is never required.
@@ -73,15 +74,28 @@ impl RunHealth {
     }
 
     pub(crate) fn halt(&self, part: Module, exhausted: Option<Module>) {
-        if self.active.contains(&part) {
+        self.record_stop(Stop {
+            cause: part,
+            exhausted,
+            gateway_diagnostic: None,
+        });
+    }
+
+    pub(crate) fn stop_gateway(&self, diagnostic: &'static str) {
+        self.record_stop(Stop {
+            cause: Module::Gateway,
+            exhausted: None,
+            gateway_diagnostic: Some(diagnostic),
+        });
+    }
+
+    fn record_stop(&self, stop: Stop) {
+        if self.active.contains(&stop.cause) {
             self.stopped.send_if_modified(|cause| {
                 if cause.is_some() {
                     return false;
                 }
-                *cause = Some(Stop {
-                    cause: part,
-                    exhausted,
-                });
+                *cause = Some(stop);
                 true
             });
         }
@@ -89,6 +103,13 @@ impl RunHealth {
 
     pub fn cause(&self) -> Option<Module> {
         self.stopped.borrow().map(|stop| stop.cause)
+    }
+
+    /// Only a fixed, public diagnostic from the first terminal failure.
+    pub fn gateway_diagnostic(&self) -> Option<&'static str> {
+        self.stopped
+            .borrow()
+            .and_then(|stop| stop.gateway_diagnostic)
     }
 
     pub(crate) fn exhausted(&self) -> Option<Module> {

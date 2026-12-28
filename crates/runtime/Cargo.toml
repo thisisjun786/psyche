@@ -7,6 +7,7 @@ license = "MIT"
 publish = false
 
 [dependencies]
+base64 = "0.23.1"
 psyche-children = { path = "../children" }
 psyche-compact = { path = "../compact" }
 psyche-types = { path = "../types" }

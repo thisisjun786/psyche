@@ -6,7 +6,7 @@ use crate::protocol::{self, Event, Request, Role, VisibleMessage};
 use crate::session::Input;
 use psyche_model::budget::{Budget, Task, Totals};
 use psyche_record::{Entries, Sessions};
-use psyche_runtime::{Decision, Error, EventKind, Live, Status, Stopped};
+use psyche_runtime::{Decision, Error, EventKind, Live, Module, RunHealth, Status, Stopped};
 use psyche_types::{
     At, Block, Delivery, Entry, Item, MessageId, QuestionId, RunId, SessionKey, SourceRef,
 };
@@ -16,6 +16,15 @@ use std::sync::Arc;
 use std::sync::mpsc::{SyncSender, TrySendError};
 use tokio::runtime::Runtime;
 use tokio::task::JoinHandle;
+
+fn module_cause(module: Module, health: &RunHealth) -> String {
+    if module == Module::Gateway
+        && let Some(reason) = health.gateway_diagnostic()
+    {
+        return format!("{} {reason}", module.cause());
+    }
+    module.cause().into()
+}
 
 /// Owns the live writer and its event reader for one CLI invocation.
 pub struct Bridge {
@@ -379,7 +388,7 @@ impl Bridge {
                             id: None,
                             run: Some(event.run.0.to_string()),
                             code: "module_unavailable".into(),
-                            cause: module.cause().into(),
+                            cause: module_cause(module, &health),
                         }))
                     } else if matches!(event.kind, EventKind::ToolEnded { .. }) {
                         tokio::task::block_in_place(|| projection.project(event))
@@ -765,13 +774,13 @@ impl Connection for Bridge {
             Err(error @ (Error::Unavailable(_) | Error::Store(_))) => {
                 let module = match error {
                     Error::Unavailable(part) => part,
-                    _ => psyche_runtime::Module::Mnemosyne,
+                    _ => Module::Mnemosyne,
                 };
                 Ok(vec![Event::Error {
                     id: Some(id),
                     run: None,
                     code: "module_unavailable".into(),
-                    cause: module.cause().into(),
+                    cause: module_cause(module, &self.live.health()),
                 }])
             }
             Err(Error::Closed) => Err(io::ErrorKind::BrokenPipe.into()),

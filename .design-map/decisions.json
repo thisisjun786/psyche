@@ -468,6 +468,16 @@
       "item_ids": [
         "moirai/selective-single-pass-extraction"
       ]
+    },
+    {
+      "id": "magpie-signed-reasoning",
+      "kind": "decided",
+      "date": "2026-12-28",
+      "title": "Inspect signed reasoning without changing its replay bytes",
+      "now": "Check the Magpie envelope, decoded text and configured secrets before accepting or replaying it. Only fixed diagnostics may accompany a gateway stop.",
+      "item_ids": [
+        "pillar/failure-mode-policy"
+      ]
     }
   ]
 }

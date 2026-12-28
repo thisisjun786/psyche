@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! Inspect a separate view of JSON Schema. The adapter gets the original bytes.
 use super::{Privacy, blocked};
-use psyche_types::{Answer, Block, Json, ModelError};
+use psyche_types::{Json, ModelError};
 use serde_json::{Value, json};
 
 impl Privacy<'_> {
@@ -12,20 +12,7 @@ impl Privacy<'_> {
         if self.strings(&schema.0)? != key_count(&view) {
             return Err(blocked());
         }
-        if !self.0.is_empty() {
-            // Apply the journal's configured literals to the complete, immutable
-            // document as well, including escapes and original whitespace.
-            let answer = Answer {
-                blocks: vec![Block::Opaque {
-                    model: String::new(),
-                    provider: String::new(),
-                    raw: schema.clone(),
-                }],
-                end: None,
-                native_stop: None,
-            };
-            psyche_record::mask_answer(&answer, self.0).ok_or_else(blocked)?;
-        }
+        self.literals(schema)?;
         declarations(&mut view, None);
         self.exact(&view.to_string())
     }

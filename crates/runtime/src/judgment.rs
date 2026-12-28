@@ -59,8 +59,12 @@ impl JudgmentRunner {
         self
     }
 
-    /// Share the host's judgment allowance across provider calls.
+    /// Share the session's judgment slot and call allowance across runners.
+    /// Each provider chunk also counts toward the overall background limits.
     pub fn with_budget(mut self, budget: Arc<Budget>) -> Self {
+        if self.provider.is_some() {
+            budget.reserve_judgments();
+        }
         self.budget = Some(budget);
         self
     }

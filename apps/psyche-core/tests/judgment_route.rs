@@ -232,6 +232,27 @@ fn flipping_the_advice_changes_nothing_the_core_decides() {
 }
 
 #[test]
+fn judgment_allowance_survives_reopening_without_stopping_the_writer() {
+    let dir = folder();
+    let judge = healthy(0);
+    let args = run("pieria", "metered", "Review the report");
+    for receipts in [2, 0] {
+        let writer = Gateway::new(vec![answer()]);
+        let output = host(dir.path(), &writer, &judge, &args)
+            .env("PSYCHE_BACKGROUND_CALLS", "4")
+            .env("PSYCHE_JUDGMENT_BATCH_CAP", "1")
+            .output()
+            .unwrap();
+        let log = errors(&output);
+        assert!(output.status.success(), "{log}");
+        assert_eq!(writer.requests().len(), 1);
+        assert_eq!(log.matches("RECEIPT true").count(), receipts);
+        assert!(log.contains("ADVICE Silence"), "{log}");
+        assert_eq!(judge.requests().len(), 2);
+    }
+}
+
+#[test]
 fn without_an_observer_no_turn_advice_is_bought() {
     let dir = folder();
     let (writer, judge) = (Gateway::new(vec![answer()]), healthy(0));
@@ -366,8 +387,6 @@ async fn a_memory_withdrawn_midway_is_not_sent_again() {
 }
 
 /// Say `FACT` in a session of its own and wait until Moirai has read it.
-/// Judgments and that extraction share one background slot. An extraction
-/// left over for the next process could take the slot from its recall.
 fn told(root: &Path) {
     let private = |request: &Request| request.body["text"]["format"]["type"] == "json_schema";
     let writer = Magpie::answering(move |request| {

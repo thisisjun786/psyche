@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-use psyche_model::budget::{Budget, Limits, Task};
+use psyche_model::budget::{Budget, Charge, Completion, Deferred, Limits, Task};
 use psyche_outlets::{At, BoxFuture, Cancel, Owner, judgment::*};
 use psyche_runtime::judgment::*;
 use std::sync::{
@@ -165,7 +165,7 @@ fn batch(n: u64) -> JudgmentBatchRequest {
     }
 }
 
-fn one_call_budget(dir: &tempfile::TempDir) -> Arc<Budget> {
+fn call_budget(dir: &tempfile::TempDir, calls: u64) -> Arc<Budget> {
     Arc::new(
         Budget::open(
             &dir.path().join("budget"),
@@ -173,7 +173,7 @@ fn one_call_budget(dir: &tempfile::TempDir) -> Arc<Budget> {
                 window_seconds: None,
                 tokens: 100,
                 cost_micros: None,
-                calls: 1,
+                calls,
                 retries: 1,
             },
         )
@@ -182,9 +182,53 @@ fn one_call_budget(dir: &tempfile::TempDir) -> Arc<Budget> {
 }
 
 #[tokio::test]
+async fn cancelling_a_judgment_frees_only_its_slot_while_memory_is_running() {
+    let dir = tempfile::tempdir().unwrap();
+    let budget = call_budget(&dir, 3);
+    let memory = budget.begin(Task::Memory).unwrap();
+    let (waiting, host) = runner("pending");
+    let waiting = waiting.with_budget(budget.clone());
+    let (ready, next_host) = runner("vision");
+    let ready = ready.with_budget(budget.clone());
+    let cancel = Cancel::default();
+    let mut call = waiting.judge(batch(1), &cancel);
+    tokio::select! {
+        biased;
+        result = &mut call => panic!("expected an in-flight judgment, got {result:?}"),
+        _ = std::future::ready(()) => (),
+    }
+    assert_eq!(host.sends.load(SeqCst), 1);
+    assert_eq!(
+        ready.judge(batch(1), &Cancel::default()).await.unwrap(),
+        vec![Err(FallbackReason::BudgetDeferred(Deferred::Busy))]
+    );
+    assert!(next_host.receipts.lock().unwrap().is_empty());
+    cancel.cancel();
+    assert_eq!(call.await, Err(JudgmentError::Cancelled));
+    assert_eq!(host.receipts.lock().unwrap().len(), 1);
+    assert_eq!(budget.begin(Task::World).err(), Some(Deferred::Busy));
+
+    let results = ready.judge(batch(3), &Cancel::default()).await.unwrap();
+    assert!(results[0].is_ok() && results[1].is_ok());
+    assert_eq!(
+        results[2],
+        Err(FallbackReason::BudgetDeferred(Deferred::Calls))
+    );
+    assert_eq!(next_host.sends.load(SeqCst), 1);
+    assert_eq!(next_host.receipts.lock().unwrap().len(), 1);
+    let totals = budget.totals(Task::Judgment);
+    assert_eq!(
+        (totals.calls, totals.tokens, totals.incomplete),
+        (2, 2, true)
+    );
+    memory.finish(Charge::default(), Completion::Completed);
+    assert_eq!(budget.begin(Task::Summary).err(), Some(Deferred::Calls));
+}
+
+#[tokio::test]
 async fn budget_defers_before_the_second_chunk_and_preserves_the_first_charge() {
     let dir = tempfile::tempdir().unwrap();
-    let budget = one_call_budget(&dir);
+    let budget = call_budget(&dir, 1);
     let (runner, host) = runner("vision");
     let runner = runner.with_budget(budget.clone());
     let outcomes = runner.judge(batch(3), &Cancel::default()).await.unwrap();
@@ -216,7 +260,7 @@ async fn budget_defers_before_the_second_chunk_and_preserves_the_first_charge() 
 #[tokio::test]
 async fn transient_failure_charges_reported_usage_once() {
     let dir = tempfile::tempdir().unwrap();
-    let budget = one_call_budget(&dir);
+    let budget = call_budget(&dir, 1);
     let (runner, _) = runner("billed");
     let runner = runner.with_budget(budget.clone());
     assert_eq!(
@@ -231,7 +275,7 @@ async fn transient_failure_charges_reported_usage_once() {
 async fn judgment_prompts_are_masked_before_the_provider_sees_them() {
     let (runner, host) = runner("vision");
     let dir = tempfile::tempdir().unwrap();
-    let budget = one_call_budget(&dir);
+    let budget = call_budget(&dir, 1);
     let runner = runner
         .with_hidden(vec!["restricted term".into()])
         .with_budget(budget.clone());
@@ -418,7 +462,7 @@ async fn stale_cancelled_or_outage_never_delivers_answers() {
 async fn outage_latches_even_with_a_fresh_token() {
     let (runner, host) = runner("down");
     let dir = tempfile::tempdir().unwrap();
-    let runner = runner.with_budget(one_call_budget(&dir));
+    let runner = runner.with_budget(call_budget(&dir, 1));
     for _ in 0..2 {
         assert_eq!(
             runner.judge(batch(1), &Cancel::default()).await,
@@ -493,7 +537,7 @@ async fn simultaneous_cancellation_discards_advice_but_keeps_billing_and_health(
     ] {
         let (runner, host) = runner(mode);
         let dir = tempfile::tempdir().unwrap();
-        let budget = one_call_budget(&dir);
+        let budget = call_budget(&dir, 1);
         let runner = runner.with_budget(budget.clone());
         let token = Cancel::default();
         let mut call = runner.judge(batch(1), &token);

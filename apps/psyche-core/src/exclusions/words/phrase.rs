@@ -2,7 +2,6 @@
 //! Find where a person's own words name a detail and where its value ends.
 //! When the end is not certain, ask instead of guessing.
 use super::{ASK, Kind, claims, identifier};
-use crate::exclusions::refusal::KOREAN_KEEP;
 use std::ops::Range;
 
 /// Blank out quoted examples, including punctuation that would otherwise
@@ -83,13 +82,41 @@ pub(super) fn quoted_value<'a>(
     Ok(&plain[span])
 }
 
-pub(super) const NOT_KEEP: [&str; 5] = [
+const NOT_KEEP: [&str; 5] = [
     "\u{ae30}\u{c5b5}\u{d558}\u{c9c0}",
     "\u{c800}\u{c7a5}\u{d558}\u{c9c0}",
     "\u{ae30}\u{b85d}\u{d558}\u{c9c0}",
     "\u{bcf4}\u{ad00}\u{d558}\u{c9c0}",
     "\u{b0a8}\u{ae30}\u{c9c0}",
 ];
+
+/// Only a complete instruction separates a subject from a request. A value
+/// may itself start with a verb or even part of the negative imperative.
+pub(super) fn korean_subject(sentence: &str) -> Option<&str> {
+    NOT_KEEP.iter().find_map(|stem| {
+        let (subject, tail) = sentence.rsplit_once(stem)?;
+        let tail = tail.strip_prefix(' ').unwrap_or(tail);
+        let ending = tail
+            .strip_prefix("\u{b9c8}")
+            .or_else(|| tail.strip_prefix("\u{b9d0}\u{c544}"))?;
+        matches!(
+            ending,
+            "" | "\u{c694}"
+                | " \u{c918}"
+                | "\u{c918}"
+                | "\u{c138}\u{c694}"
+                | " \u{c8fc}\u{c138}\u{c694}"
+                | "\u{c8fc}\u{c138}\u{c694}"
+        )
+        .then_some(subject)
+    })
+}
+
+fn korean_command(clause: &str) -> bool {
+    NOT_KEEP.iter().any(|stem| clause.starts_with(stem))
+        && korean_subject(clause.trim_end_matches(['.', '!', '?', ';', '\n', ' ', '\u{3002}']))
+            == Some("")
+}
 
 pub(super) const NEGATIONS: [&str; 4] = ["don't ", "dont ", "do not ", "never "];
 
@@ -210,7 +237,7 @@ fn instructs(clause: &str) -> bool {
         ]
         .iter()
         .any(|p| whole(clause, p).is_some())
-        || NOT_KEEP.iter().any(|p| clause.starts_with(p))
+        || korean_command(clause)
 }
 
 /// Words that carry no statement of their own.
@@ -775,7 +802,8 @@ pub(super) fn value(
     if joins && let Some(span) = opens(direct, start) {
         return Ok(Some(quoted_value(plain, direct, span)?.to_owned()));
     }
-    let word = token(&plain[..sentence_end(direct, start)], start);
+    let end = sentence_end(direct, start);
+    let word = token(&plain[..end], start);
     let digits = word.contains(|c: char| c.is_ascii_digit());
     if !matches!(kind, Kind::Named(_)) || !joins {
         if digits {
@@ -795,14 +823,13 @@ pub(super) fn value(
     // The rule stays in force while people talk about the detail itself.
     let rest = &lower[start..];
     let noun = kind.name().rsplit(' ').next().unwrap_or_default();
-    if KOREAN_KEEP.iter().any(|verb| rest.starts_with(verb))
+    let sentence = &direct[start..end];
+    if korean_command(sentence)
         || (!asked && (identifier(noun) || noun == "name") && discussed(rest))
         || (!asked && person(noun) && happening(direct, start) && !plausible(plain, direct, start))
     {
         return Ok(None);
     }
-    let end = sentence_end(direct, start);
-    let sentence = &direct[start..end];
     let cut = sentence
         .char_indices()
         .find(|&(at, c)| {

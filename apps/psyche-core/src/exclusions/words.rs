@@ -435,82 +435,60 @@ fn named(object: &str) -> String {
 }
 
 fn korean(sentence: &str, base: usize, end: usize, wish: &mut Wish) -> Result<(), &'static str> {
-    for stem in phrase::NOT_KEEP {
-        for stop in [
-            " \u{b9c8}",
-            "\u{b9c8}",
-            " \u{b9d0}\u{c544}",
-            "\u{b9d0}\u{c544}",
-        ] {
-            let Some((subject, ending)) = sentence.rsplit_once(&format!("{stem}{stop}")) else {
-                continue;
-            };
-            if !matches!(
-                ending,
-                "" | "\u{c694}"
-                    | " \u{c918}"
-                    | "\u{c918}"
-                    | "\u{c138}\u{c694}"
-                    | " \u{c8fc}\u{c138}\u{c694}"
-                    | "\u{c8fc}\u{c138}\u{c694}"
-            ) {
-                continue;
-            }
-            let (listed, subject) = subject
-                .rsplit_once([',', '\u{ff0c}'])
-                .map_or(("", subject.trim()), |(a, b)| (a, b.trim()));
-            let start = subject.as_ptr() as usize - sentence.as_ptr() as usize;
-            wish.spans.push(base + start..end);
-            if korean_place(&format!("{subject} ")) {
-                return Ok(());
-            }
-            // Two names in one instruction, joined by "and" or a comma.
-            let both = subject.split(' ').rev().skip(1).any(|word| {
-                [
-                    "\u{d558}\u{ace0}",
-                    "\u{c774}\u{b791}",
-                    "\u{b791}",
-                    "\u{c640}",
-                    "\u{acfc}",
-                    "\u{c774}\u{b098}",
-                    "\u{b098}",
-                    "\u{bc0f}",
-                ]
-                .iter()
-                .any(|join| word.ends_with(join))
-                    && identifier(word)
-            });
-            if both || (identifier(listed.trim()) && !listed.contains(|c: char| c.is_ascii_digit()))
-            {
-                return Err(ASK);
-            }
-            let label = phrase::korean_label(subject);
-            let label = ["\u{adf8} ", "\u{c774} "]
-                .iter()
-                .find_map(|p| label.strip_prefix(p))
-                .unwrap_or(label);
-            if subject.is_empty()
-                || subject.contains(|c: char| c.is_ascii_digit())
-                || matches!(
-                    label,
-                    "\u{c774}\u{ac83}"
-                        | "\u{c774}\u{ac70}"
-                        | "\u{c774}\u{ac74}"
-                        | "\u{adf8}\u{ac83}"
-                        | "\u{adf8}\u{ac70}"
-                        | "\u{adf8}\u{ac74}"
-                        | "\u{c774}"
-                        | "\u{adf8}"
-                )
-            {
-                wish.pronoun = Some(end);
-            } else if let Some((_, kind, _)) = mentions(subject, &Kinds::new()).pop() {
-                wish.kinds.insert(kind);
-            } else if label.split(' ').count() <= 4 {
-                wish.named.push(label.to_owned());
-            }
-            return Ok(());
-        }
+    let Some(subject) = phrase::korean_subject(sentence) else {
+        return Ok(());
+    };
+    let (listed, subject) = subject
+        .rsplit_once([',', '\u{ff0c}'])
+        .map_or(("", subject.trim()), |(a, b)| (a, b.trim()));
+    let start = subject.as_ptr() as usize - sentence.as_ptr() as usize;
+    wish.spans.push(base + start..end);
+    if korean_place(&format!("{subject} ")) {
+        return Ok(());
+    }
+    // Two names in one instruction, joined by "and" or a comma.
+    let both = subject.split(' ').rev().skip(1).any(|word| {
+        [
+            "\u{d558}\u{ace0}",
+            "\u{c774}\u{b791}",
+            "\u{b791}",
+            "\u{c640}",
+            "\u{acfc}",
+            "\u{c774}\u{b098}",
+            "\u{b098}",
+            "\u{bc0f}",
+        ]
+        .iter()
+        .any(|join| word.ends_with(join))
+            && identifier(word)
+    });
+    if both || (identifier(listed.trim()) && !listed.contains(|c: char| c.is_ascii_digit())) {
+        return Err(ASK);
+    }
+    let label = phrase::korean_label(subject);
+    let label = ["\u{adf8} ", "\u{c774} "]
+        .iter()
+        .find_map(|p| label.strip_prefix(p))
+        .unwrap_or(label);
+    if subject.is_empty()
+        || subject.contains(|c: char| c.is_ascii_digit())
+        || matches!(
+            label,
+            "\u{c774}\u{ac83}"
+                | "\u{c774}\u{ac70}"
+                | "\u{c774}\u{ac74}"
+                | "\u{adf8}\u{ac83}"
+                | "\u{adf8}\u{ac70}"
+                | "\u{adf8}\u{ac74}"
+                | "\u{c774}"
+                | "\u{adf8}"
+        )
+    {
+        wish.pronoun = Some(end);
+    } else if let Some((_, kind, _)) = mentions(subject, &Kinds::new()).pop() {
+        wish.kinds.insert(kind);
+    } else if label.split(' ').count() <= 4 {
+        wish.named.push(label.to_owned());
     }
     Ok(())
 }

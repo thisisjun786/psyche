@@ -9,7 +9,7 @@ use super::{
 
 /// Verbs that keep something: remember, store, record, retain, memorise,
 /// leave, make a note and write down.
-pub(super) const KOREAN_KEEP: [&str; 11] = [
+const KOREAN_KEEP: [&str; 11] = [
     "\u{ae30}\u{c5b5}",
     "\u{c800}\u{c7a5}",
     "\u{ae30}\u{b85d}",

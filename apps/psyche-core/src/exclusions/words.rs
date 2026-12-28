@@ -1813,6 +1813,27 @@ mod tests {
     }
 
     #[test]
+    fn korean_passwords_can_start_with_a_verb_stem() {
+        let mut rules = Kinds::new();
+        let label = "\u{c640}\u{c774}\u{d30c}\u{c774} \u{c554}\u{d638}";
+        let prefix = format!("\u{b0b4} {label}\u{b294} ");
+        let instruction = format!("{prefix}\u{ae30}\u{c5b5}\u{d558}\u{c9c0} \u{b9c8}.");
+        let turn = prepare(instruction.clone(), &mut rules).unwrap();
+        assert_eq!(turn.stored, instruction);
+        assert!(turn.values.is_empty());
+        for value in [
+            "\u{ae30}\u{c5b5}\u{c0c1}\u{c790}",
+            "\u{c800}\u{c7a5}\u{c18c}",
+            "\u{ba54}\u{baa8}\u{c7a5}",
+            "\u{ae30}\u{c5b5}\u{d558}\u{c9c0}\u{b9c8}\u{bc95}",
+        ] {
+            let turn = prepare(format!("{prefix}{value}\u{c57c}."), &mut rules).unwrap();
+            assert_eq!(turn.values, [value]);
+            assert_eq!(turn.stored, format!("{prefix}[not kept: {label}]\u{c57c}."));
+        }
+    }
+
+    #[test]
     fn a_stored_name_filters_later_statements_until_released() {
         let mut rules = Kinds::new();
         prepare("My wifi password is abc, don't keep it.".into(), &mut rules).unwrap();

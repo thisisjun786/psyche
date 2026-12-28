@@ -3,6 +3,7 @@
 //! discovery can escape, and PID reuse between the final identity
 //! check and kill cannot be excluded. This is not a confinement boundary.
 
+use super::Background;
 use std::collections::{HashMap, HashSet};
 use std::io;
 use std::mem::{size_of, size_of_val};
@@ -158,6 +159,38 @@ fn parse_marker(bytes: &[u8], marker: &[u8]) -> io::Result<Marker> {
     Ok(result)
 }
 
+// libc lacks kinfo_proc. These offsets belong to its fixed 64-bit layout in
+// sys/sysctl.h. Any other answer means the process still counts as attached.
+fn ignores_hangup(pid: u32) -> bool {
+    const SIZE: usize = 648;
+    const PID: usize = 40;
+    const IGNORED: usize = 232;
+    let mut row = [0u8; SIZE];
+    let mut len = SIZE;
+    let mut mib = [
+        libc::CTL_KERN,
+        libc::KERN_PROC,
+        libc::KERN_PROC_PID,
+        pid as i32,
+    ];
+    // SAFETY: the MIB and output are valid for their supplied lengths.
+    let result = unsafe {
+        libc::sysctl(
+            mib.as_mut_ptr(),
+            mib.len() as u32,
+            row.as_mut_ptr().cast(),
+            &mut len,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    let field = |at: usize| u32::from_ne_bytes(row[at..at + 4].try_into().unwrap());
+    result == 0
+        && len == SIZE
+        && field(PID) == pid
+        && field(IGNORED) & (1 << (libc::SIGHUP - 1)) != 0
+}
+
 fn raced() -> io::Error {
     io::Error::from_raw_os_error(libc::ESRCH)
 }
@@ -205,6 +238,15 @@ impl Task {
             return Err(raced());
         }
         Ok(())
+    }
+
+    /// Whether this process left the command on purpose.
+    fn apart(self, leader: u32) -> io::Result<bool> {
+        Ok(
+            self.session != leader
+                || info(self.pid)?.pbi_pgid != leader
+                || ignores_hangup(self.pid),
+        )
     }
 
     // The global walk may lack even the parent field of an unreadable
@@ -517,18 +559,19 @@ impl Launch {
 }
 
 pub(super) fn check(pid: u32, start: u64, nonce: &str, stop: bool) -> io::Result<bool> {
-    walk(pid, start, nonce, stop, None)
+    walk(pid, start, nonce, stop, false, None).map(|left| left.ended)
 }
 
 /// Called by the single-threaded session leader after waiting for the shell.
-/// True means background work was killed and its disappearance confirmed.
+/// Ended means background work was killed and its disappearance confirmed.
 pub(super) fn cleanup(
     pid: u32,
     start: u64,
     nonce: &str,
+    keep: bool,
     reader: io::PipeReader,
-) -> io::Result<bool> {
-    walk(pid, start, nonce, true, Some(reader))
+) -> io::Result<Background> {
+    walk(pid, start, nonce, true, keep, Some(reader))
 }
 
 fn prepare(
@@ -598,16 +641,22 @@ pub(super) fn survivors(pid: u32, start: u64, nonce: &str) -> io::Result<Vec<(u3
     Ok(names)
 }
 
+// Without a reader, `ended` means the launch is still alive.
 fn walk(
     pid: u32,
     start: u64,
     nonce: &str,
     stop: bool,
+    keep: bool,
     mut reader: Option<io::PipeReader>,
-) -> io::Result<bool> {
+) -> io::Result<Background> {
     let inside = reader.is_some();
     let mode = if stop { Mode::Stop } else { Mode::Inspect };
     let (mut launch, mut data) = prepare(pid, start, nonce, mode, inside)?;
+    let settled = Instant::now() + super::DETACH;
+    if keep {
+        launch.deadline += super::DETACH;
+    }
     let mut known = HashMap::new();
     let mut empty = false;
     let mut ended = false;
@@ -636,8 +685,31 @@ fn walk(
                 .ok_or_else(invalid)?;
             members.swap_remove(leader);
         }
+        let mut kept = false;
+        if keep {
+            let rows = members
+                .iter()
+                .map(|task| Ok((task.pid, task.parent, task.apart(pid)?)))
+                .collect::<io::Result<Vec<_>>>();
+            let rows = match rows {
+                Err(e) if e.raw_os_error() == Some(libc::ESRCH) => {
+                    empty = false;
+                    continue;
+                }
+                result => result?,
+            };
+            let apart = super::detached(pid, &rows);
+            kept = !apart.is_empty();
+            members.retain(|task| !apart.contains(&task.pid));
+            if !members.is_empty() && Instant::now() < settled {
+                empty = false;
+                std::thread::sleep(Duration::from_millis(5));
+                continue;
+            }
+        }
         if members.is_empty() {
             if let Some(reader) = &mut reader
+                && !kept
                 && !pipe::eof(reader, launch.deadline)?
             {
                 return Err(io::Error::other("unidentified shell pipe writer"));
@@ -647,7 +719,10 @@ fn walk(
                 if inside {
                     report_programs(programs);
                 }
-                return Ok(inside && ended);
+                return Ok(Background {
+                    ended: inside && ended,
+                    kept,
+                });
             }
             empty = true;
         } else {
@@ -655,7 +730,7 @@ fn walk(
                 if inside {
                     return Err(io::ErrorKind::TimedOut.into());
                 }
-                return Ok(true);
+                return Ok(Background { ended: true, kept });
             }
             empty = false;
             known.extend(members.iter().map(|t| (t.pid, t.start)));

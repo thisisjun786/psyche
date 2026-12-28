@@ -19,12 +19,30 @@ package version on the private metadata pipe. A mismatch or missing reply
 within two seconds blocks dispatch. Recovery of a previous launch still
 uses its saved identity and never resends the request.
 
+## Access modes
+
+| Mode | File paths | Shell |
+| --- | --- | --- |
+| `with_confinement(true)` | Session folder | Sandboxed `sh` |
+| Default | Session folder | Ordinary `sh` |
+| `with_full_access()` | Anywhere | Ordinary Bash, or `sh` without it |
+
+Pass the same `Access` to `tools_for` so the descriptions match. Names and
+arguments never change. Every mode accepts an absolute path. Outside full
+access it must lie in the session folder, and links are not followed. With
+full access the tools follow links and accept files with several hard links.
+Choose it only when the person asked to run unconfined. The host account's
+own permissions are then the only limit.
+
 The host must supply a trusted worker executable and a private session folder.
 Keep the journal and executable outside it. Exclude external hard links,
 nested mounts and concurrent moves out of the folder. The file tools open
 one component at a time without following links. Writes publish by rename.
 Interrupted writes may leave a staging file. Edits match the original UTF-8
-text exactly, including line endings. Search includes ignored files.
+text exactly, including line endings. If an edit has no match, the error
+names the edit and shows the closest lines. Search includes ignored files.
+`grep` takes a regular expression and searches for the literal text when the
+expression is invalid.
 `find` matches regular file names without opening the files, so a name
 can appear even when `grep` cannot read the contents. Both tools report
 permission-denied paths they had to skip in one line. A skipped directory
@@ -53,7 +71,8 @@ They refuse replacement if those values changed. A save between the last
 check and the rename can still be overwritten. Filesystems with coarse
 timestamps can also miss a same-size save within one clock tick.
 
-Replacement preserves the ordinary permission bits. An edit or overwrite
+A new file gets the usual permissions for the worker's umask. Replacement
+preserves the ordinary permission bits. An edit or overwrite
 loses the original ACLs and extended attributes and can change ownership.
 
 Each file operation has a 120-second budget starting at dispatch in the
@@ -68,9 +87,9 @@ system call or waiting for the session lock requires host cancellation.
 
 Shell calls run with the caller's environment and working folder by default.
 They can access the same files and programs as the caller, so authorize only
-commands you trust. The host removes `ICARUS_API_KEY`, `ICARUS_BASE_URL`,
-`PSYCHE_SEAT_POSTGRES`, `PSYCHE_CALL_KINDS`, `PSYCHE_SUBSCRIPTIONS` and every
-variable that starts with `PSYCHE_KEY_` before launching any worker.
+commands you trust. The host removes every variable that starts with
+`PSYCHE_`, `ICARUS_` or `RIYA_` before launching any worker, then adds the
+launch marker.
 File workers and explicitly confined shells start with an empty environment
 apart from the launch marker. The parent retains the request until the journal has synced the
 launch identity. Closing the gate before the last byte leaves the request
@@ -96,9 +115,21 @@ A confined shell needs standalone utilities. On distributions that combine
 core utilities into one program that looks up its own executable, those
 commands fail in a confined shell but work in an ordinary shell.
 
-The foreground command determines success. When it exits, the worker ends
+The foreground command determines success. In a confined shell, output that
+reports a denied permission also marks the call as failed, since the exit
+status covers only the last command. When the command exits, the worker ends
 remaining background jobs and reports that cleanup. Linux uses pidfds and
 a subreaper to track children even when they start a new session.
+
+With full access, a normal exit leaves detached processes running. These have
+their own session or process group, or ignore hangups as under `nohup`, and
+include whatever they started. The worker waits up to half a second for a
+job to detach before ending it. The call returns without waiting for a
+detached process to close the output pipe. Later writes to that pipe fail, so
+redirect a server's output to a file. A stop, time limit or output limit
+reached while the command runs still ends the whole tree, including detached
+processes. Once a call has
+returned, no later stop reaches the processes it left behind.
 
 macOS checks the session, ancestry and inherited launch marker. Unreadable
 unrelated processes do not restart the scan. The worker cross-checks child

@@ -46,13 +46,50 @@ pub(crate) fn stop(pid: u32, start: u64, nonce: &str) -> io::Result<bool> {
     platform::check(pid, start, nonce, true).map(|alive| !alive)
 }
 
-/// Called by the worker after reaping its shell. True if we ended background work.
+/// What cleanup found after a shell ended on its own.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Background {
+    /// We killed leftover work.
+    pub ended: bool,
+    /// Detached work continues. Only possible when the caller asked for it.
+    pub kept: bool,
+}
+
+/// A job may need a moment to detach after its shell has already exited.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+const DETACH: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// Processes that left the command on purpose, with everything they started.
+/// Rows hold a process, its parent and whether it detached by itself.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn detached(leader: u32, rows: &[(u32, u32, bool)]) -> std::collections::HashSet<u32> {
+    let mut kept: std::collections::HashSet<_> = rows
+        .iter()
+        .filter(|(pid, _, apart)| *apart && *pid != leader)
+        .map(|(pid, ..)| *pid)
+        .collect();
+    loop {
+        let before = kept.len();
+        for (pid, parent, _) in rows {
+            if *pid != leader && kept.contains(parent) {
+                kept.insert(*pid);
+            }
+        }
+        if kept.len() == before {
+            return kept;
+        }
+    }
+}
+
+/// Called by the worker after reaping its shell. With `keep`, processes in a
+/// session or group of their own, or that ignore hangups, continue.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) fn cleanup(
     pid: u32,
     nonce: &str,
+    keep: bool,
     #[cfg(target_os = "macos")] reader: io::PipeReader,
-) -> io::Result<bool> {
+) -> io::Result<Background> {
     if pid != std::process::id() {
         return Err(io::ErrorKind::InvalidInput.into());
     }
@@ -60,12 +97,13 @@ pub(crate) fn cleanup(
     // remains inaccessible, for example after descriptor exhaustion.
     #[cfg(target_os = "linux")]
     if platform::reap(std::time::Instant::now() + std::time::Duration::from_secs(1))? {
-        return Ok(false);
+        return Ok(Background::default());
     }
     platform::cleanup(
         pid,
         started(pid)?,
         nonce,
+        keep,
         #[cfg(target_os = "macos")]
         reader,
     )
@@ -542,16 +580,63 @@ mod platform {
         Err(io::ErrorKind::TimedOut.into())
     }
 
-    pub(super) fn cleanup(pid: u32, start: u64, nonce: &str) -> io::Result<bool> {
+    // A failed read only means the process still counts as attached.
+    fn ignores_hangup(pid: u32) -> bool {
+        fs::read_to_string(format!("/proc/{pid}/status")).is_ok_and(|status| {
+            status
+                .lines()
+                .find_map(|line| line.strip_prefix("SigIgn:"))
+                .and_then(|mask| u64::from_str_radix(mask.trim(), 16).ok())
+                .is_some_and(|mask| mask & (1 << (libc::SIGHUP - 1)) != 0)
+        })
+    }
+
+    pub(super) fn cleanup(
+        pid: u32,
+        start: u64,
+        nonce: &str,
+        keep: bool,
+    ) -> io::Result<super::Background> {
         let launch = launch(pid, start, nonce)?;
-        let deadline = Instant::now() + Duration::from_secs(1);
+        let settled = Instant::now() + super::DETACH;
+        let deadline = settled + Duration::from_secs(1);
         let mut previous = HashMap::new();
         let mut ended = false;
+        let mut quiet = false;
         while Instant::now() < deadline {
-            let members = match launch.snapshot(deadline, &previous, true) {
+            let mut members = match launch.snapshot(deadline, &previous, true) {
                 Err(e) if vanished(&e) => continue,
                 result => result?,
             };
+            if keep {
+                let rows: Vec<_> = members
+                    .iter()
+                    .map(|(task, _)| {
+                        let apart =
+                            task.session != pid || task.group != pid || ignores_hangup(task.pid);
+                        (task.pid, task.parent, apart)
+                    })
+                    .collect();
+                let kept = super::detached(pid, &rows);
+                members.retain(|(task, _)| !kept.contains(&task.pid));
+                if members.len() > 1 {
+                    quiet = false;
+                    if Instant::now() < settled {
+                        if reap(deadline)? {
+                            return Ok(super::Background { ended, kept: false });
+                        }
+                        std::thread::sleep(Duration::from_millis(5));
+                        continue;
+                    }
+                } else if !kept.is_empty() {
+                    // A detached parent can start more work during a walk,
+                    // but only an attached one could have hidden from it.
+                    if quiet {
+                        return Ok(super::Background { ended, kept: true });
+                    }
+                    quiet = true;
+                }
+            }
             if members.len() > 1 {
                 previous = members
                     .iter()
@@ -563,7 +648,7 @@ mod platform {
                 }
             }
             if reap(deadline)? {
-                return Ok(ended);
+                return Ok(super::Background { ended, kept: false });
             }
             std::thread::sleep(Duration::from_millis(5));
         }
@@ -913,6 +998,20 @@ mod cleanup_tests {
     use super::*;
 
     #[test]
+    fn a_detached_process_keeps_what_it_started_but_not_its_parent() {
+        let rows = [
+            (42, 1, false),
+            (50, 42, false),
+            (52, 51, false),
+            (51, 50, true),
+            (53, 52, false),
+        ];
+        let kept = detached(42, &rows);
+        assert_eq!(kept, std::collections::HashSet::from([51, 52, 53]));
+        assert!(detached(42, &[(42, 1, true), (50, 42, false)]).is_empty());
+    }
+
+    #[test]
     fn cleanup_rejects_foreign_pid_before_process_lookup() {
         // Include a valid-looking PID so ordinary range checks cannot suffice.
         let foreign = if std::process::id() == 42 { 43 } else { 42 };
@@ -920,6 +1019,7 @@ mod cleanup_tests {
             let error = cleanup(
                 pid,
                 "abc",
+                false,
                 #[cfg(target_os = "macos")]
                 io::pipe().unwrap().0,
             )

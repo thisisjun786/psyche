@@ -7,6 +7,7 @@ mod files;
 mod seatbelt;
 
 use catalog::Action;
+use files::Reach;
 use psyche_tools::catalog;
 use psyche_tools::output::MAX_BYTES;
 use std::fs::File;
@@ -33,33 +34,38 @@ fn captured(output: files::Capture, empty: &str) -> String {
     }
 }
 
-fn execute(action: Action) -> Result<(String, bool), String> {
+fn execute(action: Action, reach: Reach) -> Result<(String, bool), String> {
     let text = match action {
         Action::Read {
             path,
             offset,
             limit,
-        } => captured(files::read_output(&path, offset, limit)?, ""),
-        Action::Write { path, content } => files::write(&path, &content)?,
+        } => captured(files::read_output(&path, offset, limit, reach)?, ""),
+        Action::Write { path, content } => files::write_file(&path, &content, reach)?,
         Action::Edit { path, edits } => {
             let replacements = edits
                 .iter()
                 .map(|edit| (edit.old_text.as_str(), edit.new_text.as_str()))
                 .collect::<Vec<_>>();
-            files::edit(&path, &replacements)?
+            files::edit_file(&path, &replacements, reach)?
         }
         Action::Find { path, pattern } => captured(
-            files::search_output(&path, &pattern, true)?,
+            files::search_output(&path, &pattern, true, reach)?,
             "No matching paths.",
         ),
         Action::Grep { path, pattern } => captured(
-            files::search_output(&path, &pattern, false)?,
+            files::search_output(&path, &pattern, false, reach)?,
             "No matching lines.",
         ),
-        Action::Ls { path } => captured(files::list_output(&path)?, "Empty directory."),
+        Action::Ls { path } => captured(files::list_output(&path, reach)?, "Empty directory."),
         Action::Shell { command, .. } => return supervise(&command),
     };
     Ok((text, true))
+}
+
+// The trusted host puts the access mode first.
+fn mode(flag: &str) -> bool {
+    std::env::args_os().nth(1).as_deref() == Some(flag.as_ref())
 }
 
 fn supervise(command: &str) -> Result<(String, bool), String> {
@@ -68,17 +74,28 @@ fn supervise(command: &str) -> Result<(String, bool), String> {
     if unsafe { libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) } != 0 {
         return Err("cannot supervise shell descendants".into());
     }
-    let required = std::env::args_os().nth(1).as_deref() == Some("--confined".as_ref());
+    let required = mode("--confined");
+    let full = mode("--unconfined");
+    if full {
+        // Only a program that ignores hangups by itself counts as detached.
+        // SAFETY: this worker is single-threaded and installs no handler.
+        unsafe { libc::signal(libc::SIGHUP, libc::SIG_DFL) };
+    }
+    let program = if full {
+        catalog::full_shell()
+    } else {
+        "/bin/sh"
+    };
     #[cfg(target_os = "macos")]
     let mut shell = if required {
         let root = std::fs::canonicalize(".")
             .map_err(|e| format!("shell confinement unavailable: {e}"))?;
         seatbelt::shell(&root)?
     } else {
-        Command::new("/bin/sh")
+        Command::new(program)
     };
     #[cfg(not(target_os = "macos"))]
-    let mut shell = Command::new("/bin/sh");
+    let mut shell = Command::new(program);
     // Merge the command's stderr into its stdout. The worker's own stderr
     // carries completion metadata, never bytes of interrupted output.
     let errors = io::stdout()
@@ -126,12 +143,13 @@ fn supervise(command: &str) -> Result<(String, bool), String> {
     };
     let cleanup = || {
         psyche_tools::finish_background(
+            full,
             #[cfg(target_os = "macos")]
             reader.try_clone()?,
         )
     };
-    let ended = match cleanup() {
-        Ok(ended) => ended,
+    let left = match cleanup() {
+        Ok(left) => left,
         Err(_) => {
             // Keep this launch identity, the directory lock and (on Darwin)
             // the original pipe reader until termination is certain. A lost
@@ -146,12 +164,19 @@ fn supervise(command: &str) -> Result<(String, bool), String> {
             std::process::exit(1);
         }
     };
-    let note = if ended {
-        "\nBackground processes ended."
+    let ended = match (left.ended, full) {
+        (true, true) => {
+            "\nBackground processes ended. Start one with nohup or setsid to keep it running."
+        }
+        (true, false) => "\nBackground processes ended.",
+        (false, _) => "",
+    };
+    let kept = if left.kept {
+        "\nDetached processes keep running."
     } else {
         ""
     };
-    eprint!("\n[{status}]{note}");
+    eprint!("\n[{status}]{ended}{kept}");
     Ok((String::new(), status.success()))
 }
 
@@ -229,7 +254,12 @@ fn main() -> ExitCode {
                     .map_err(|e| format!("cannot lock session folder: {e}"))?;
                 Some(folder)
             };
-            execute(action)
+            let reach = if mode("--unconfined") {
+                Reach::Any
+            } else {
+                Reach::Session
+            };
+            execute(action, reach)
         })
         .unwrap_or_else(|reason| (format!("Tool refused: {reason}"), false));
     match io::stdout().write_all(text.as_bytes()) {

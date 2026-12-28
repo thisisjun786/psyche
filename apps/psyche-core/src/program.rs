@@ -67,6 +67,8 @@ pub struct Folder {
     pub instructions: psyche_types::Instructions,
     /// Only this invocation's unattended permissions. Never written to an opening.
     pub child_allow: Vec<String>,
+    /// Run tools as the host account, without confinement. Also per invocation.
+    pub unconfined: bool,
     pub(crate) files: crate::forget::Files,
 }
 
@@ -83,6 +85,7 @@ impl Folder {
             guides,
             instructions,
             child_allow: Vec::new(),
+            unconfined: options.unconfined,
             files: Default::default(),
         })
     }
@@ -303,6 +306,7 @@ pub fn execute(
     folder.files = crate::forget::Files::new(&parts);
     if let Mode::Run { allow, .. } = &mode {
         folder.child_allow.clone_from(allow);
+        folder.unconfined |= allow.iter().any(|name| name == "all");
     }
     let mut live = backend.open(&dir, options, start, folder, tx.clone())?;
     let drive = || -> Result<Exit, Failure> {

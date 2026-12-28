@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 use crate::mind::ports::Said;
+use psyche_outlets::past::LineGroup;
 use std::ops::Range;
 
 // Match the host's four-byte approximation, reserving 1K tokens for the
@@ -38,6 +39,24 @@ pub struct Chunk<'a> {
 }
 
 impl Chunk<'_> {
+    // Capture the exact selection for the response, without re-partitioning
+    // a long conversation for every leaf or rereading the journal.
+    pub(crate) fn replay(&self) -> impl for<'a> Fn(&'a [Said]) -> Chunk<'a> + use<> {
+        let context = self.context;
+        let background = self.background;
+        let new = self.new.clone();
+        let fiction = self.fiction;
+        let fragment = self.fragment.clone();
+        move |lines| Chunk {
+            lines,
+            context,
+            background,
+            new: new.clone(),
+            fiction,
+            fragment: fragment.clone(),
+        }
+    }
+
     pub(super) fn claim_limit(&self) -> usize {
         // Short conversations can contain several facts per utterance.
         self.new.len().max(64)
@@ -64,17 +83,26 @@ impl Chunk<'_> {
     }
 }
 
-/// One world per call. Session boundaries are hard stops. A caller may
-/// supply a smaller slice at a compaction boundary. Line numbers are one-based
-/// within the supplied snapshot, including the already read prefix.
+/// Line numbers include the already read prefix of the supplied snapshot.
 pub fn chunks(lines: &[Said], already_read: usize, fiction: bool) -> Vec<Chunk<'_>> {
+    grouped_chunks(lines, already_read, fiction, &[])
+}
+
+pub(crate) fn grouped_chunks<'a>(
+    lines: &'a [Said],
+    already_read: usize,
+    fiction: bool,
+    groups: &[LineGroup],
+) -> Vec<Chunk<'a>> {
+    debug_assert!(groups.is_empty() || groups.len() == lines.len());
+    let leaf = |i: usize| groups.get(i).map(|g| g.after_cut);
     let mut result = Vec::new();
     let mut start = already_read;
     let mut background = None;
     let mut scanned = 0;
     while let Some(first) = lines.get(start) {
         for (i, row) in lines[scanned..start].iter().enumerate() {
-            if row.session != first.session {
+            if row.session != first.session || leaf(scanned + i) != leaf(start) {
                 background = None;
             } else if row.speaker.is_empty() {
                 background = Some(scanned + i);
@@ -108,9 +136,30 @@ pub fn chunks(lines: &[Said], already_read: usize, fiction: bool) -> Vec<Chunk<'
             start += 1;
             continue;
         }
+        // Give the first turn priority over optional context. A turn can
+        // span several assistant calls before the person speaks again.
+        let mut end = start + 1;
+        let limit = lines.len().min(start + MAX_NEW_LINES);
+        while end < limit
+            && !groups.is_empty()
+            && lines[end].session == first.session
+            && leaf(end) == leaf(start)
+            && !lines[end].person
+        {
+            let extra = cost(&lines[end]);
+            if used + extra > BUDGET {
+                break;
+            }
+            used += extra;
+            end += 1;
+        }
         let mut context = start;
         for row in lines[..start].iter().rev().take(2) {
-            if row.session != first.session || row.text.len() > 2048 || used + cost(row) > BUDGET {
+            if row.session != first.session
+                || leaf(context - 1) != leaf(start)
+                || row.text.len() > 2048
+                || used + cost(row) > BUDGET
+            {
                 break;
             }
             used += cost(row);
@@ -120,9 +169,8 @@ pub fn chunks(lines: &[Said], already_read: usize, fiction: bool) -> Vec<Chunk<'
         if let Some(i) = backdrop {
             used += cost(&lines[i]);
         }
-        let mut end = start + 1;
-        for row in lines[end..].iter().take(MAX_NEW_LINES - 1) {
-            if row.session != first.session {
+        for row in &lines[end..limit] {
+            if row.session != first.session || leaf(end) != leaf(start) {
                 break;
             }
             used += cost(row);
@@ -130,6 +178,20 @@ pub fn chunks(lines: &[Said], already_read: usize, fiction: bool) -> Vec<Chunk<'
                 break;
             }
             end += 1;
+        }
+        // At a safety cap, back up to the last turn start. If a single
+        // turn exceeds the cap, keep its call batches intact where possible.
+        if let Some(next) = groups.get(end)
+            && leaf(end) == leaf(start)
+            && !lines[end].person
+        {
+            if let Some(i) = (start + 1..end).rfind(|&i| lines[i].person) {
+                end = i;
+            } else if groups[start] != *next {
+                while groups[end - 1] == *next {
+                    end -= 1;
+                }
+            }
         }
         result.push(Chunk {
             lines,

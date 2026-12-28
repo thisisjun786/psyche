@@ -543,3 +543,41 @@ async fn losing_the_rest_of_an_answer_invalidates_a_partial_rebuild() {
     fs::write(&path, &prefix).unwrap();
     assert!(latest().is_empty());
 }
+
+#[tokio::test]
+async fn extraction_groups_follow_placement_and_keep_the_call_with_its_result() {
+    let dir = Folder::new("leaf-groups");
+    let db = Sessions::at(&dir.0);
+    let mut s = start(&db).await;
+    let delayed = MessageId(22);
+    s.record(Entry::Words(Message {
+        id: delayed,
+        delivery: Delivery::Immediate,
+        text: "queued".into(),
+    }))
+    .await
+    .unwrap();
+    let cut = say(&mut s, 2, "first").await;
+    let next = say(&mut s, 3, "next").await;
+    s.record(shortened(cut, "two")).await.unwrap();
+    s.record(shortened(cut, "rebuilt")).await.unwrap();
+    let end = s.record(Entry::Placed(delayed)).await.unwrap().seq;
+    let owner = &key().owner;
+    let (source, _) = db.ended(owner).await.unwrap().pop().unwrap();
+    let grouped = db
+        .grouped_stretches(owner, &[source])
+        .await
+        .unwrap()
+        .pop()
+        .unwrap();
+    let groups = grouped.groups;
+    assert_eq!(groups.len(), grouped.stretch.lines.len());
+    assert_eq!(groups[3], groups[4]);
+    assert_eq!(groups[4].after_cut, 0);
+    assert_eq!(groups[5].exchange, end);
+    assert_eq!(groups[5].after_cut, cut);
+    assert_eq!(groups[6].exchange, cut);
+    assert_eq!(groups[6].after_cut, 8);
+    assert_eq!(groups[7].exchange, next);
+    assert_eq!(groups[7].after_cut, cut);
+}

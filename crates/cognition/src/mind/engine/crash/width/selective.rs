@@ -303,3 +303,113 @@ fn opening_restores_only_the_standing_sentence_from_a_long_message() {
     seat.withdraw("line-1-0");
     assert!(open().is_empty());
 }
+
+use psyche_outlets::past::{GroupedStretch, LineGroup};
+
+struct Compacted(Stretch, Vec<u64>);
+impl Past for Compacted {
+    fn ended<'a>(&'a self, _: &'a Owner) -> BoxFuture<'a, Result<Vec<(SourceRef, At)>, Unsure>> {
+        Box::pin(async { Ok(vec![(self.0.source.clone(), At(1))]) })
+    }
+    fn stretch<'a>(
+        &'a self,
+        _: &'a Owner,
+        source: &'a SourceRef,
+    ) -> BoxFuture<'a, Result<Option<Stretch>, Unsure>> {
+        Box::pin(async move { Ok((self.0.source == *source).then(|| self.0.clone())) })
+    }
+    fn grouped_stretches<'a>(
+        &'a self,
+        owner: &'a Owner,
+        sources: &'a [SourceRef],
+    ) -> BoxFuture<'a, Result<Vec<GroupedStretch>, Unsure>> {
+        Box::pin(async move {
+            let groups = self
+                .1
+                .iter()
+                .enumerate()
+                .map(|(i, &after_cut)| LineGroup {
+                    after_cut,
+                    exchange: i as u64 + 1,
+                })
+                .collect();
+            let stretch = self.stretches(owner, sources).await?.pop().unwrap();
+            Ok(vec![GroupedStretch { stretch, groups }])
+        })
+    }
+}
+
+#[test]
+fn a_new_cut_after_restart_repartitions_only_unread_sources() {
+    let dir = Scratch::new();
+    let seat = Arc::new(Seat::open(&dir.0));
+    block(seat.start(NAME)).unwrap();
+    let talk = talk(
+        1,
+        (1..=6).map(|i| (By::Person, format!("Row {i}"))).collect(),
+    );
+    let open = |cuts| {
+        Engine::new(
+            seat.clone(),
+            Arc::new(Compacted(talk.clone(), cuts)),
+            Arc::new(MemoryView::default()),
+            "offline".into(),
+        )
+    };
+    let first = open(vec![0, 0, 2, 2, 2, 2]);
+    let mut pending = forms(&first, 2);
+    assert_eq!(pending.len(), 2);
+    let (step, run) = pending.remove(0);
+    let texts = |run: &Private| {
+        let input: Value = serde_json::from_str(&run.input).unwrap();
+        input["new"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v["text"].clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(texts(&run), ["Row 1", "Row 2"]);
+    publish(&first, &seat, step, &run, json!([]));
+    drop(first);
+    let cuts = vec![0, 0, 2, 2, 4, 4];
+    for expected in [["Row 3", "Row 4"], ["Row 5", "Row 6"]] {
+        let next = open(cuts.clone());
+        let (step, run) = forms(&next, 1).pop().unwrap();
+        assert_eq!(texts(&run), expected);
+        publish(&next, &seat, step, &run, json!([]));
+    }
+    assert!(forms(&open(cuts), 2).is_empty());
+}
+
+#[test]
+fn a_flat_partial_receipt_survives_the_first_compaction() {
+    let dir = Scratch::new();
+    let seat = Arc::new(Seat::open(&dir.0));
+    block(seat.start(NAME)).unwrap();
+    let large = "🧭".repeat(20_000);
+    let session = talk(
+        1,
+        vec![(By::Person, large.clone()), (By::Person, "tail".into())],
+    );
+    let mut seen = String::new();
+    for n in 0..3 {
+        let engine = if n == 0 {
+            worker(&seat, std::slice::from_ref(&session))
+        } else {
+            Engine::new(
+                seat.clone(),
+                Arc::new(Compacted(session.clone(), vec![0, 1])),
+                Arc::new(MemoryView::default()),
+                "offline".into(),
+            )
+        };
+        let (step, run) = forms(&engine, 1).pop().unwrap();
+        let input: Value = serde_json::from_str(&run.input).unwrap();
+        let rows = input["new"].as_array().unwrap();
+        assert_eq!(rows.len(), 1);
+        seen.push_str(rows[0]["text"].as_str().unwrap());
+        publish(&engine, &seat, step, &run, json!([]));
+    }
+    assert_eq!(seen, format!("{large}tail"));
+}

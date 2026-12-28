@@ -290,6 +290,7 @@ fn pre_epoch_replacement_is_new_only_after_the_last_conversation() {
     let ledger = [source, change];
     for (last, expected) in [(-3, true), (-2, false), (-1, false)] {
         let talk = Talk {
+            groups: Default::default(),
             source: record(1),
             at: Moment(last),
             lines: vec![],

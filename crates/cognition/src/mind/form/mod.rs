@@ -9,6 +9,7 @@ mod request;
 mod tests;
 
 use super::claim::{Claim, Moment};
+pub(crate) use batch::grouped_chunks;
 pub use batch::{Chunk, chunks};
 use psyche_types::{Asked, Owner};
 use serde::Serialize;

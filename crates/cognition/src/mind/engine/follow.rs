@@ -42,6 +42,8 @@ pub(super) struct Talk {
     pub source: SourceRef,
     pub at: Moment,
     pub lines: Vec<Said>,
+    // Key by place so filtering withdrawn or covered lines cannot shift cuts.
+    pub groups: HashMap<u64, psyche_outlets::past::LineGroup>,
 }
 
 #[derive(Default)]

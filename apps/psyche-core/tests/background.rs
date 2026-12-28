@@ -567,3 +567,245 @@ impl psyche_permission::Rules for Refuse {
         Some(false)
     }
 }
+
+mod compacted {
+    use super::{FileSeat, MemoryView, Refuse, Sessions, kind};
+    use psyche_cognition::mind::{
+        authority::Role,
+        engine::{Engine, NAME},
+        ports::{Item, Scope, View},
+    };
+    use psyche_outlets::{
+        commit::{Claimed, Commit, Committed},
+        past::Past,
+        run::{Asked, Todo, Worker},
+    };
+    use psyche_record::{Session, SummaryId, SummaryPage};
+    use psyche_types::*;
+    use serde_json::{Value, json};
+    use std::sync::Arc;
+
+    const FIRST: &str = "I live in Bristol.";
+    const SECOND: &str = "My sailboat is named Halcyon.";
+
+    fn opening(key: &SessionKey) -> Entry {
+        Entry::Opened(Box::new(Opening {
+            affinity: key.clone(),
+            format: Format::Messages,
+            model: "offline".into(),
+            effort: "none".into(),
+            thinking: None,
+            max_output: 1024,
+            lane: Lane("chat".into()),
+            fixed: String::new(),
+            tail: String::new(),
+            tools: vec![],
+            shape: None,
+            parent: None,
+            grant: ChildGrant {
+                folder: ".".into(),
+                tools: vec![],
+                limits: Limits {
+                    turns: 2,
+                    retries: 0,
+                    deaths: 0,
+                    all_deaths: 0,
+                    ms: 1000,
+                },
+            },
+        }))
+    }
+
+    fn shortened(cut: u64, summary: &str) -> Entry {
+        Entry::Shortened(Shortened {
+            cut,
+            summary: summary.into(),
+            from: vec![],
+            notes: vec![],
+            anchors: Anchors::default(),
+            reason: "budget".into(),
+            views: vec![],
+        })
+    }
+
+    async fn extract(engine: &Engine, seat: &FileSeat, owner: &Owner) -> Vec<Vec<String>> {
+        let writer = Role::Past.writer(seat, owner);
+        let mut batches = vec![];
+        while let Some(todo) = engine.next(owner, At(1)).await.unwrap() {
+            let Todo::Ask(step, runs) = todo else {
+                panic!("expected extraction")
+            };
+            assert!(batches.len() < 2);
+            let run = &runs.first;
+            assert_eq!(run.label, "form_draw");
+            let input: Value = serde_json::from_str(&run.input).unwrap();
+            let lines = input["new"].as_array().unwrap();
+            batches.push(
+                lines
+                    .iter()
+                    .map(|l| l["text"].as_str().unwrap().to_owned())
+                    .collect::<Vec<_>>(),
+            );
+            // Keep only the person's facts, never the tutorial.
+            let claims: Vec<_> = lines
+                .iter()
+                .filter(|l| l["role"] == "person")
+                .map(|l| json!({"line":l["line"], "kind":"fact", "holder":"Nia", "text":l["text"]}))
+                .collect();
+            let answer = Json(json!({"claims":claims}).to_string());
+            let Claimed::Yours(lease) = writer.claim(step.clone(), At(1), 1000, 1).await.unwrap()
+            else {
+                panic!("expected a fresh extraction")
+            };
+            let reply = Asked {
+                run,
+                answer: &answer,
+            };
+            let rows = engine.read(&step, &[reply]).unwrap();
+            assert!(matches!(
+                writer.commit(lease, rows).await.unwrap(),
+                Committed::Written(_)
+            ));
+        }
+        batches
+    }
+
+    #[tokio::test]
+    async fn extraction_tracks_summary_leaves_and_withdrawal_reaches_all_three_views() {
+        let dir = tempfile::tempdir().unwrap();
+        let sessions = Arc::new(Sessions::at(dir.path()));
+        let key = SessionKey {
+            owner: Owner::new("psyche", "Nia", "core").unwrap(),
+            name: "voyage".into(),
+        };
+        let owner = &key.owner;
+        let gate = psyche_permission::Gate::new(Box::new(Refuse));
+        let mut journal =
+            Session::open(key.clone(), RunId(1), &gate, sessions.create(&key).unwrap())
+                .await
+                .unwrap();
+        let tutorial = format!(
+            "Cartography basics. {}",
+            "Contour lines connect points of equal elevation. ".repeat(40)
+        );
+        let words = |id, text: &str| {
+            Entry::Words(Message {
+                id: MessageId(id),
+                delivery: Delivery::Immediate,
+                text: text.into(),
+            })
+        };
+        let items = journal
+            .record_batch(vec![
+                opening(&key),
+                words(1, FIRST),
+                Entry::Placed(MessageId(1)),
+                Entry::Answer {
+                    request: 1,
+                    attempt: 1,
+                    answer: Answer {
+                        blocks: vec![Block::Text(tutorial.clone())],
+                        end: Some(Stop::Done),
+                        native_stop: None,
+                    },
+                },
+                shortened(4, "Bristol and maps"),
+                words(2, SECOND),
+                Entry::Placed(MessageId(2)),
+                shortened(7, "Bristol, maps and Halcyon"),
+                Entry::Ended {
+                    why: "done".into(),
+                    answer: None,
+                },
+            ])
+            .await
+            .unwrap();
+        assert_eq!(sessions.ended(owner).await.unwrap().len(), 1);
+        let first = journal.line_source(&items[1], 0);
+        let second = journal.line_source(&items[5], 0);
+        let seat = Arc::new(FileSeat::open(dir.path().join("engines.json")).unwrap());
+        seat.start(NAME).await.unwrap();
+        let view = Arc::new(MemoryView::default());
+        let engine = Engine::new(
+            seat.clone(),
+            sessions.clone(),
+            view.clone(),
+            "offline".into(),
+        );
+        let batches = extract(&engine, &seat, owner).await;
+        let records = seat.read(NAME, owner, 0, usize::MAX).await.unwrap();
+        let claims: Vec<_> = records
+            .iter()
+            .filter(|r| r.proposal.kind == kind::CLAIM)
+            .collect();
+        assert_eq!(claims.len(), 2);
+        assert_eq!(claims[0].proposal.made_from, std::slice::from_ref(&first));
+        assert_eq!(claims[1].proposal.made_from, std::slice::from_ref(&second));
+        let ids = [claims[0].seq, claims[1].seq];
+
+        for withdrawn in [false, true] {
+            if withdrawn {
+                seat.withdraw(&second.id).unwrap();
+                journal
+                    .record(Entry::Withdrawn {
+                        source: second.clone(),
+                    })
+                    .await
+                    .unwrap();
+            }
+            engine.follow(owner, &Cancel::default()).await.unwrap();
+            let expected = if withdrawn { 1 } else { 2 };
+            let saved = seat.read(NAME, owner, 0, usize::MAX).await.unwrap();
+            let live: Vec<_> = saved
+                .iter()
+                .filter(|r| r.proposal.kind == kind::CLAIM)
+                .map(|r| r.seq)
+                .collect();
+            assert_eq!(live, ids[..expected]);
+            let facts = view.claims(owner, &ids).await.unwrap();
+            assert_eq!(facts.len(), expected);
+            for (fact, (source, text)) in facts.iter().zip([(&first, FIRST), (&second, SECOND)]) {
+                assert_eq!(fact.claim.text, text);
+                assert_eq!(fact.claim.evidence[0].line, source.into());
+            }
+
+            let trace = sessions.entries(&key).unwrap().summary_trace();
+            let root = trace.latest().unwrap();
+            assert_eq!(root.text.contains("Halcyon"), !withdrawn);
+            let added = SummaryId::Added(items[7].seq);
+            assert_eq!(trace.expand(added, 0, 1).is_some(), !withdrawn);
+            let Some(SummaryPage::Summaries(leaves)) = trace.expand(root.id, 0, 10) else {
+                panic!("expected a summary tree")
+            };
+            assert_eq!(leaves.len(), expected);
+            for (leaf, seqs) in leaves.iter().zip([&[2, 4][..], &[6]]) {
+                let Some(SummaryPage::Messages(originals)) = trace.expand(leaf.id, 0, 10) else {
+                    panic!("expected original messages")
+                };
+                assert_eq!(originals.iter().map(|m| m.seq).collect::<Vec<_>>(), seqs);
+            }
+
+            let search = |query| view.by_words(owner, query, Scope::default(), 10);
+            let hits = search("cartography").await.unwrap();
+            assert_eq!(hits.len(), 1);
+            let Item::Said(source) = &hits[0].item else {
+                panic!("expected a raw tutorial")
+            };
+            let context = view
+                .lines(owner, std::slice::from_ref(source), 1)
+                .await
+                .unwrap();
+            let texts: Vec<_> = context.iter().map(|l| l.text.as_str()).collect();
+            assert_eq!(texts, [FIRST, &tutorial, SECOND][..expected + 1]);
+            let boat = search("Halcyon").await.unwrap();
+            if withdrawn {
+                assert!(boat.is_empty());
+            } else {
+                assert!(boat.iter().any(|h| h.item == Item::Said((&second).into())));
+            }
+        }
+        assert_eq!(batches.len(), 2, "expected one extraction per summary leaf");
+        assert_eq!(batches[0], [FIRST, &tutorial]);
+        assert_eq!(batches[1], [SECOND]);
+    }
+}

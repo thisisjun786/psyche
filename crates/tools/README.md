@@ -69,8 +69,8 @@ system call or waiting for the session lock requires host cancellation.
 Shell calls run with the caller's environment and working folder by default.
 They can access the same files and programs as the caller, so authorize only
 commands you trust. The host removes `ICARUS_API_KEY`, `ICARUS_BASE_URL`,
-`PSYCHE_SEAT_POSTGRES`, `PSYCHE_CALL_KINDS` and every variable that starts with
-`PSYCHE_KEY_` before launching any worker.
+`PSYCHE_SEAT_POSTGRES`, `PSYCHE_CALL_KINDS`, `PSYCHE_SUBSCRIPTIONS` and every
+variable that starts with `PSYCHE_KEY_` before launching any worker.
 File workers and explicitly confined shells start with an empty environment
 apart from the launch marker. The parent retains the request until the journal has synced the
 launch identity. Closing the gate before the last byte leaves the request

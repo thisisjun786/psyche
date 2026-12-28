@@ -1,11 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 //! Bind one session to explicit foreground and background model routes.
 use super::*;
-use crate::calls::{self, Plan, Route};
-use psyche_model::{
-    Connection,
-    budget::{Budget, Limits, Task},
-};
+use crate::calls::{self, Endpoint, Plan, Route};
+use psyche_model::budget::{Budget, Limits, Task};
 use psyche_runtime::{SummaryModel, drive::receipts::FileReceipts, host::private::PrivateHost};
 use psyche_types::CallProfile;
 
@@ -29,7 +26,7 @@ pub(super) struct Tiers {
 struct Connections {
     /// `ICARUS_BASE_URL`, unless every call has its own endpoint.
     shared: Option<Gateway>,
-    endpoints: Vec<(Connection, Gateway)>,
+    endpoints: Vec<(Endpoint, Gateway)>,
 }
 
 impl Connections {
@@ -48,19 +45,17 @@ impl Connections {
         } else {
             None
         };
-        let mut endpoints: Vec<(Connection, Gateway)> = Vec::new();
+        let mut endpoints: Vec<(Endpoint, Gateway)> = Vec::new();
         for endpoint in routes().flatten() {
             if endpoints.iter().all(|(known, _)| known != endpoint) {
-                let gateway =
-                    Gateway::open_connection(endpoint, affinity.into(), Arc::new(Wall), |_| {})
-                        .map_err(invalid)?;
+                let gateway = endpoint.open(affinity).map_err(invalid)?;
                 endpoints.push((endpoint.clone(), gateway));
             }
         }
         Ok(Self { shared, endpoints })
     }
 
-    fn get(&self, endpoint: &Option<Connection>) -> &Gateway {
+    fn get(&self, endpoint: &Option<Endpoint>) -> &Gateway {
         match endpoint {
             None => self.shared.as_ref(),
             Some(endpoint) => self
@@ -174,7 +169,7 @@ impl Tiers {
                 route
                     .endpoint
                     .as_ref()
-                    .map_or(self.plan.format, |endpoint| endpoint.protocol.format())
+                    .map_or(self.plan.format, |endpoint| endpoint.protocol().format())
             }),
         }
     }

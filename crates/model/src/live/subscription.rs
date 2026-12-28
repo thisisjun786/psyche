@@ -1,0 +1,470 @@
+// SPDX-License-Identifier: MIT
+//! Official subscriptions, reached through each provider's own client.
+//!
+//! The host names the sign-ins on this computer and their order. Psyche never
+//! reads, copies or refreshes a credential. The official client does that in
+//! its own directory. A sign-in at its limit is left alone until it resets, so
+//! a request moves to the next one or stops. Nothing here can buy extra usage.
+mod claude;
+mod clock;
+mod process;
+pub(in crate::live) mod slots;
+mod turn;
+
+use super::{
+    SendGuard,
+    failure::later,
+    transport::{MAX_ATTEMPT, SILENCE},
+};
+use crate::{budget::Completion, thinking::Protocol};
+use psyche_outlets::{BoxFuture, Cancel, model::Answering};
+use psyche_types::{At, ModelError, Piece, Stop, Usage};
+pub use slots::Standing;
+use slots::{Ask, Halt, Slot, Slots};
+use std::{
+    collections::VecDeque,
+    path::PathBuf,
+    process::Command,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+use turn::Turn;
+
+/// Fixed texts a host may show. They carry no account, path or provider reply.
+const EXHAUSTED: &str =
+    "Every configured subscription sign-in has reached its limit. Extra usage stays off.";
+const UNAVAILABLE: &str = "Every configured subscription sign-in has reached its limit or needs a new sign-in. Extra usage stays off.";
+/// Between a fixed text and the first reset time.
+const RESET: &str = " First reset: ";
+const SIGN_IN: &str = "No configured subscription sign-in is ready. Sign in with the official client on this computer.";
+const EXTRA_USAGE: &str =
+    "This request needs paid extra usage, which stays off. Choose another model.";
+const CLIENT: &str =
+    "The official subscription client did not start as expected. Install or update it.";
+const UNMANAGED: &str = "The official subscription client offered tools or billing that Psyche does not manage. The request was stopped.";
+
+/// Why every sign-in of a subscription stopped, safe to show.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct SubscriptionStop {
+    pub text: &'static str,
+    /// When the first reached limit resets.
+    pub resumes: Option<At>,
+}
+
+/// Recheck a model failure against the fixed texts before displaying it.
+#[must_use]
+pub fn subscription_diagnostic(reason: &str) -> Option<SubscriptionStop> {
+    let (text, resumes) = match reason.split_once(RESET) {
+        Some((text, time)) => (text, Some(At(clock::parse(time)?))),
+        None => (reason, None),
+    };
+    [
+        EXHAUSTED,
+        UNAVAILABLE,
+        SIGN_IN,
+        EXTRA_USAGE,
+        CLIENT,
+        UNMANAGED,
+    ]
+    .into_iter()
+    .find(|known| *known == text)
+    .map(|text| SubscriptionStop { text, resumes })
+}
+
+fn exhausted(first: u64, all: bool) -> ModelError {
+    let text = if all { EXHAUSTED } else { UNAVAILABLE };
+    ModelError::Fatal(format!("{text}{RESET}{}", clock::utc(first)))
+}
+
+fn fatal(reason: &str) -> ModelError {
+    ModelError::Fatal(reason.into())
+}
+
+/// Providers with an official client that Psyche can drive.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub enum Provider {
+    Claude,
+}
+
+impl Provider {
+    pub const ALL: [Self; 1] = [Self::Claude];
+
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Claude => "claude",
+        }
+    }
+
+    #[must_use]
+    pub fn parse(name: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|provider| provider.name() == name)
+    }
+
+    /// The recorded request form that this client's requests are made from.
+    #[must_use]
+    pub const fn protocol(self) -> Protocol {
+        match self {
+            Self::Claude => Protocol::Messages,
+        }
+    }
+
+    fn harness(self) -> &'static dyn Harness {
+        match self {
+            Self::Claude => &claude::Claude,
+        }
+    }
+}
+
+/// One existing sign-in of the official client on this computer.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct SignIn {
+    /// A public label, recorded in receipts.
+    pub account: String,
+    /// The client's configuration directory. `None` uses the client's default.
+    pub directory: Option<PathBuf>,
+}
+
+/// A subscription connection chosen by the host.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Subscription {
+    pub provider: Provider,
+    /// Only the host decides which accounts take part.
+    pub sign_ins: Vec<SignIn>,
+    /// The account every new conversation starts on while it is open.
+    pub pin: Option<String>,
+    /// Accounts to use next, in this order. The others follow by the room they
+    /// have left, and in the order of `sign_ins` while that is unknown.
+    pub order: Vec<String>,
+    /// The official client's executable. `None` searches the usual places.
+    pub program: Option<PathBuf>,
+    /// A private folder that remembers reached limits across processes.
+    /// It holds reset times and no credential.
+    pub state: Option<PathBuf>,
+}
+
+impl Subscription {
+    /// The official client's own sign-in for one account. The host runs it on
+    /// the person's terminal, including over a remote shell without a browser.
+    ///
+    /// # Errors
+    /// Fails if the account is not configured or the client is not installed.
+    pub fn login(&self, account: Option<&str>) -> Result<Command, ModelError> {
+        let sign_in = self.find(account).ok_or_else(|| fatal(SIGN_IN))?;
+        let harness = self.provider.harness();
+        let program = harness.program(self.program.as_deref())?;
+        Ok(harness.login(&program, sign_in.directory.as_deref()))
+    }
+
+    fn find(&self, account: Option<&str>) -> Option<&SignIn> {
+        match account {
+            None => self.sign_ins.first(),
+            Some(name) => self.sign_ins.iter().find(|s| s.account == name),
+        }
+    }
+
+    /// Forget that a sign-in failed, after the person signed in again.
+    pub fn renewed(&self, account: Option<&str>) {
+        if let Some(sign_in) = self.find(account) {
+            Slot::new(self, sign_in).renewed();
+        }
+    }
+
+    /// What earlier requests learned about each sign-in. This asks nobody.
+    #[must_use]
+    pub fn standings(&self) -> Vec<Standing> {
+        let sign_ins = self.sign_ins.iter();
+        sign_ins.map(|s| Slot::new(self, s).standing()).collect()
+    }
+}
+
+/// An official client. Implementations translate one recorded request and
+/// return tool calls. They never run a tool or choose another model.
+trait Harness: Send + Sync {
+    fn program(&self, chosen: Option<&std::path::Path>) -> Result<PathBuf, ModelError>;
+    fn login(&self, program: &std::path::Path, directory: Option<&std::path::Path>) -> Command;
+    /// Report the room a sign-in has left without a model request.
+    fn measure<'a>(
+        &'a self,
+        program: &'a std::path::Path,
+        slot: &'a Arc<Slot>,
+    ) -> BoxFuture<'a, ()>;
+    /// Start a client that already knows the recorded conversation.
+    fn open<'a>(
+        &'a self,
+        program: &'a std::path::Path,
+        slot: &'a Arc<Slot>,
+        turn: &'a Turn,
+    ) -> BoxFuture<'a, Result<Box<dyn Resident>, Halt>>;
+}
+
+/// A running client that holds one conversation. Dropping it ends the client
+/// and every process it started.
+trait Resident: Send {
+    fn slot(&self) -> &Arc<Slot>;
+    /// Whether this request repeats the held conversation byte for byte and
+    /// adds only what the client is waiting for.
+    fn continues(&self, turn: &Turn) -> bool;
+    fn resume<'a>(&'a mut self, turn: &'a Turn) -> BoxFuture<'a, Result<(), Halt>>;
+    /// The next pieces. Empty while the client reports only bookkeeping.
+    fn next(&mut self) -> BoxFuture<'_, Result<Vec<Piece>, Halt>>;
+    /// Whether the finished answer left the client ready for another request.
+    fn ready(&self) -> bool;
+}
+
+/// Clients kept between requests, oldest first. Parent and child sessions
+/// share a connection, so more than one conversation can wait for tools.
+const RESIDENTS: usize = 4;
+
+pub(super) struct Lane {
+    harness: &'static dyn Harness,
+    program: PathBuf,
+    pub slots: Slots,
+    residents: Mutex<Vec<Box<dyn Resident>>>,
+}
+
+/// One request on its way to a new client.
+struct Opening<'l, 't> {
+    lane: &'l Lane,
+    turn: &'l Turn<'t>,
+}
+
+impl Ask for Opening<'_, '_> {
+    type Answer = (Box<dyn Resident>, Vec<Piece>);
+
+    fn measure<'a>(&'a self, slot: &'a Arc<Slot>) -> BoxFuture<'a, ()> {
+        self.lane.harness.measure(&self.lane.program, slot)
+    }
+
+    fn ask<'a>(&'a self, slot: &'a Arc<Slot>) -> BoxFuture<'a, Result<Self::Answer, Halt>> {
+        Box::pin(async {
+            let Lane {
+                harness, program, ..
+            } = self.lane;
+            let mut resident = harness.open(program, slot, self.turn).await?;
+            let pieces = first(&mut *resident).await?;
+            Ok((resident, pieces))
+        })
+    }
+}
+
+impl Lane {
+    pub fn open(settings: &Subscription) -> Result<Self, ModelError> {
+        let slots = Slots::open(settings)?;
+        let harness = settings.provider.harness();
+        Ok(Self {
+            harness,
+            program: harness.program(settings.program.as_deref())?,
+            slots,
+            residents: Mutex::default(),
+        })
+    }
+
+    fn residents(&self) -> std::sync::MutexGuard<'_, Vec<Box<dyn Resident>>> {
+        self.residents
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn take(&self, turn: &Turn) -> Option<Box<dyn Resident>> {
+        let mut residents = self.residents();
+        let found = residents.iter().position(|r| r.continues(turn))?;
+        Some(residents.remove(found))
+    }
+
+    fn keep(&self, resident: Box<dyn Resident>) {
+        if !resident.ready() {
+            return;
+        }
+        let mut residents = self.residents();
+        residents.push(resident);
+        let oldest = (residents.len() > RESIDENTS).then(|| residents.remove(0));
+        // Ending a client waits for the process. Never do that under the lock.
+        drop(residents);
+        drop(oldest);
+    }
+
+    async fn begin(
+        &self,
+        turn: &Turn<'_>,
+        account: &mut Option<String>,
+    ) -> Result<(Box<dyn Resident>, Vec<Piece>), ModelError> {
+        let mut failed = None;
+        if let Some(mut resident) = self.take(turn) {
+            let slot = resident.slot().clone();
+            *account = Some(slot.account.clone());
+            let started = match resident.resume(turn).await {
+                Ok(()) => first(&mut *resident).await,
+                Err(halt) => Err(halt),
+            };
+            match started {
+                Ok(pieces) => return Ok((resident, pieces)),
+                Err(Halt::Model(error)) => return Err(error),
+                Err(Halt::Stale) => {}
+                Err(Halt::Exhausted | Halt::SignedOut) => failed = Some(slot),
+            }
+        }
+        let opening = Opening { lane: self, turn };
+        self.slots
+            .serve(&turn.model, failed.as_ref(), account, &opening)
+            .await
+    }
+}
+
+async fn first(resident: &mut dyn Resident) -> Result<Vec<Piece>, Halt> {
+    loop {
+        let pieces = heard(resident).await?;
+        if !pieces.is_empty() {
+            return Ok(pieces);
+        }
+    }
+}
+
+async fn heard(resident: &mut dyn Resident) -> Result<Vec<Piece>, Halt> {
+    tokio::time::timeout(SILENCE, resident.next())
+        .await
+        .unwrap_or_else(|_| Err(later().into()))
+}
+
+pub(super) async fn start<'a>(
+    lane: &'a Lane,
+    body: &[u8],
+    mut attempt: SendGuard<'a>,
+    cancel: &'a Cancel,
+) -> Result<Box<dyn Answering + 'a>, ModelError> {
+    let deadline = tokio::time::Instant::now() + MAX_ATTEMPT;
+    let begun = match Turn::read(body) {
+        Err(error) => Err(error),
+        Ok(turn) => tokio::select! {
+            biased;
+            () = cancel.cancelled() => Err(ModelError::Cancelled),
+            begun = lane.begin(&turn, &mut attempt.usage.account) => begun,
+        },
+    };
+    let (resident, pieces) = match begun {
+        Ok(begun) => begun,
+        Err(error) => {
+            // Nothing was answered. A stop can still interrupt a request whose
+            // use is unknown, but a provider's refusal costs nothing.
+            if error != ModelError::Cancelled {
+                attempt.completion = Completion::Failed;
+                attempt.usage.input = Some(0);
+                attempt.usage.output = Some(0);
+            }
+            attempt.rejected = matches!(error, ModelError::TooLong | ModelError::Refused(_));
+            return Err(error);
+        }
+    };
+    let mut answer = Answer {
+        lane,
+        resident: Some(resident),
+        attempt: Some(attempt),
+        cancel,
+        deadline,
+        pieces: VecDeque::new(),
+    };
+    answer.accept(pieces);
+    Ok(Box::new(answer))
+}
+
+struct Answer<'a> {
+    lane: &'a Lane,
+    resident: Option<Box<dyn Resident>>,
+    attempt: Option<SendGuard<'a>>,
+    cancel: &'a Cancel,
+    deadline: tokio::time::Instant,
+    pieces: VecDeque<Piece>,
+}
+
+impl Answer<'_> {
+    fn accept(&mut self, mut pieces: Vec<Piece>) {
+        let Some(attempt) = &mut self.attempt else {
+            return;
+        };
+        for piece in &mut pieces {
+            match piece {
+                Piece::Text(_) | Piece::Block(_) => attempt.received(),
+                Piece::Usage(usage) => {
+                    // Only the host's label names the sign-in that answered.
+                    usage.account = attempt.usage.account.take();
+                    attempt.usage = Usage::clone(usage);
+                }
+                Piece::End(_) => {}
+            }
+        }
+        self.pieces.extend(pieces);
+    }
+
+    async fn read(&mut self) -> Result<Piece, ModelError> {
+        loop {
+            if self.cancel.is_cancelled() {
+                return Err(ModelError::Cancelled);
+            }
+            if let Some(piece) = self.pieces.pop_front() {
+                return Ok(piece);
+            }
+            if tokio::time::Instant::now() >= self.deadline {
+                return Err(later());
+            }
+            let resident = self.resident.as_deref_mut().ok_or_else(later)?;
+            let heard = tokio::select! {
+                biased;
+                () = self.cancel.cancelled() => return Err(ModelError::Cancelled),
+                heard = heard(resident) => heard,
+            };
+            match heard {
+                Ok(pieces) => self.accept(pieces),
+                Err(halt) => {
+                    let model = self.attempt.as_ref().map_or("", |a| a.model.as_str());
+                    return Err(self.lane.slots.interrupted(halt, model));
+                }
+            }
+        }
+    }
+}
+
+impl Answering for Answer<'_> {
+    fn next(&mut self) -> BoxFuture<'_, Option<Result<Piece, ModelError>>> {
+        Box::pin(async {
+            self.attempt.as_ref()?;
+            let result = self.read().await;
+            if !matches!(result, Err(_) | Ok(Piece::End(_))) {
+                return Some(result);
+            }
+            if let Some(attempt) = &mut self.attempt {
+                attempt.completion = match &result {
+                    Ok(Piece::End(Stop::Done | Stop::Calls)) => Completion::Completed,
+                    Err(ModelError::Cancelled) => Completion::Interrupted,
+                    _ => Completion::Failed,
+                };
+                attempt.rejected = attempt.first_piece.is_none()
+                    && matches!(
+                        result,
+                        Err(ModelError::TooLong | ModelError::Refused(_))
+                            | Ok(Piece::End(Stop::Refused))
+                    );
+                if matches!(
+                    result,
+                    Err(ModelError::Later { .. } | ModelError::MalformedStream(_))
+                        | Ok(Piece::End(Stop::CutOff))
+                ) {
+                    attempt.retry_reason = Some("The subscription client stopped early.");
+                }
+            }
+            // Dropping an unfinished client is what ends a cancelled request.
+            let resident = self.resident.take();
+            if matches!(result, Ok(Piece::End(Stop::Done | Stop::Calls)))
+                && let Some(resident) = resident
+            {
+                self.lane.keep(resident);
+            }
+            self.attempt = None;
+            Some(result)
+        })
+    }
+}
+
+/// How long a client may take to settle bookkeeping after an answer.
+const SETTLE: Duration = Duration::from_secs(5);

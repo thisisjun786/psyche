@@ -918,7 +918,9 @@ impl Backend for App {
             .enable_all()
             .build()?;
         let mut hidden = config::gateway()
-            .map(|c| c.into_hidden())
+            .ok()
+            .flatten()
+            .map(config::Gateway::into_hidden)
             .unwrap_or_default();
         hidden.extend(Calls::from_env().iter().flat_map(Calls::hidden));
         let setting = std::env::var_os(crate::database::SETTING);
@@ -1031,7 +1033,9 @@ impl Backend for App {
             .worker_threads(2)
             .enable_all()
             .build()?;
-        let mut hidden = credentials.into_hidden();
+        let mut hidden = credentials
+            .map(config::Gateway::into_hidden)
+            .unwrap_or_default();
         hidden.extend(calls.hidden());
         let dedicated = psyche_model::judgment::JudgmentGateway::from_env()
             .map_err(|e| Failure::new(Exit::Config, e))?;

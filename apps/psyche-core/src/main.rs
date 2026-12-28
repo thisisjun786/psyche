@@ -32,6 +32,12 @@ fn start() -> Result<Exit, Failure> {
     {
         return service::execute(&args);
     }
+    if args.first().is_some_and(|first| first == "login") {
+        return psyche_core::subscription::login(&args);
+    }
+    if args == ["accounts"] {
+        return psyche_core::subscription::accounts(&mut io::stdout().lock());
+    }
     let app = psyche_core::live::App::command();
     #[cfg(feature = "evaluation-clock")]
     let (app, args) = match args.as_slice() {

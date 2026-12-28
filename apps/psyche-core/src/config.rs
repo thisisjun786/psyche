@@ -7,14 +7,14 @@ pub use psyche_types::Format;
 // Keep the endpoint and key out of debug output.
 pub struct ModelConfig {
     pub model: String,
-    /// API root without a trailing slash or final `/v1` segment.
-    pub base_url: String,
-    pub api_key: String,
+    /// `None` when an official subscription answers instead.
+    pub gateway: Option<Gateway>,
     pub format: Format,
 }
 
 /// Gateway settings are also needed when the model comes from a saved session.
 pub struct Gateway {
+    /// API root without a trailing slash or final `/v1` segment.
     pub base_url: String,
     pub api_key: String,
 }
@@ -61,11 +61,18 @@ pub(crate) fn root(url: &str) -> &str {
         .trim_end_matches('/')
 }
 
-pub fn gateway() -> Result<Gateway, &'static str> {
+/// The shared gateway, or `None` when `PSYCHE_GATEWAY` names a subscription.
+///
+/// # Errors
+/// Names the wrong setting without repeating its value.
+pub fn gateway() -> Result<Option<Gateway>, &'static str> {
     gateway_from(|name| env::var(name).ok())
 }
 
-fn gateway_from(lookup: impl Fn(&str) -> Option<String>) -> Result<Gateway, &'static str> {
+fn gateway_from(lookup: impl Fn(&str) -> Option<String>) -> Result<Option<Gateway>, &'static str> {
+    if crate::subscription::selected(&lookup)?.is_some() {
+        return Ok(None);
+    }
     const INVALID_ROOT: &str = "missing or invalid ICARUS_BASE_URL";
     let url = lookup("ICARUS_BASE_URL").ok_or(INVALID_ROOT)?;
     let root = root(&url);
@@ -75,17 +82,19 @@ fn gateway_from(lookup: impl Fn(&str) -> Option<String>) -> Result<Gateway, &'st
     let api_key = lookup("ICARUS_API_KEY")
         .filter(|key| !key.trim().is_empty() && !key.contains(char::is_control))
         .ok_or("missing or invalid ICARUS_API_KEY")?;
-    Ok(Gateway {
+    Ok(Some(Gateway {
         base_url: root.to_owned(),
         api_key,
-    })
+    }))
 }
 
 pub fn home() -> Result<PathBuf, &'static str> {
     home_from(|name| env::var_os(name))
 }
 
-fn home_from(lookup: impl Fn(&str) -> Option<OsString>) -> Result<PathBuf, &'static str> {
+pub(crate) fn home_from(
+    lookup: impl Fn(&str) -> Option<OsString>,
+) -> Result<PathBuf, &'static str> {
     if let Some(path) = lookup("PSYCHE_HOME").filter(|path| !path.is_empty()) {
         return Ok(PathBuf::from(path));
     }
@@ -169,12 +178,10 @@ fn model_from(lookup: impl Fn(&str) -> Option<String>) -> Result<ModelConfig, &'
         None if model.to_ascii_lowercase().contains("astra") => Format::Responses,
         _ => return Err("set PSYCHE_FORMAT to anthropic-messages or openai-responses"),
     };
-    let Gateway { base_url, api_key } = gateway_from(lookup)?;
     Ok(ModelConfig {
         model,
         format,
-        base_url,
-        api_key,
+        gateway: gateway_from(lookup)?,
     })
 }
 
@@ -245,6 +252,7 @@ mod tests {
             "PSYCHE_FORMAT" => Some("anthropic-messages".into()),
             "ICARUS_BASE_URL" => Some(endpoint()),
             "ICARUS_API_KEY" => Some("key-marker".into()),
+            "PSYCHE_GATEWAY" => None,
             _ => panic!("unexpected lookup: {name}"),
         }
     }
@@ -263,8 +271,9 @@ mod tests {
             assert_eq!(config.format, expected);
             assert_eq!(config.format.name(), input);
             assert_eq!(config.model, "synthetic-model");
-            assert!(config.base_url == endpoint());
-            assert!(config.api_key == "key-marker");
+            let gateway = config.gateway.unwrap();
+            assert!(gateway.base_url == endpoint());
+            assert!(gateway.api_key == "key-marker");
         }
     }
 
@@ -280,7 +289,7 @@ mod tests {
                         _ => synthetic(name),
                     })
                     .unwrap();
-                    assert!(config.base_url == root);
+                    assert!(config.gateway.unwrap().base_url == root);
                 }
             }
         }
@@ -295,6 +304,16 @@ mod tests {
             });
             assert_eq!(result.err(), Some("missing or invalid ICARUS_BASE_URL"));
         }
+    }
+
+    #[test]
+    fn a_subscription_needs_no_gateway_address_or_key() {
+        let config = model_from(|name| match name {
+            "PSYCHE_GATEWAY" => Some("claude-subscription".into()),
+            "ICARUS_BASE_URL" | "ICARUS_API_KEY" => None,
+            _ => synthetic(name),
+        });
+        assert!(config.unwrap().gateway.is_none());
     }
 
     #[test]

@@ -163,6 +163,12 @@ fn request() -> Request {
 }
 
 impl Gateway {
+    fn http(&mut self) -> &mut Http {
+        let Carrier::Http(http) = &mut self.carrier else {
+            panic!("not an HTTP connection");
+        };
+        http
+    }
     fn connect(
         format: Format,
         affinity: String,

@@ -301,8 +301,17 @@ impl Driver {
                 && !self.run.can_retry())
         {
             self.receipt(&mut report).await?;
-            if matches!(report.error, Some(ModelError::Later { .. })) {
-                self.app.health.gateway_retries_exhausted();
+            let health = &self.app.health;
+            match &report.error {
+                Some(ModelError::Later { .. }) => {
+                    health.gateway_stopped("The model retry limit was reached.", None);
+                }
+                Some(ModelError::Fatal(reason)) => {
+                    if let Some(stop) = psyche_model::subscription_diagnostic(reason) {
+                        health.gateway_stopped(stop.text, stop.resumes);
+                    }
+                }
+                _ => {}
             }
             return Err(Error::Unavailable(Module::Gateway));
         }

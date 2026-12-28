@@ -1,0 +1,485 @@
+// SPDX-License-Identifier: MIT
+//! Which sign-in answers a request. Every subscription connection uses this,
+//! whether it drives a client or speaks HTTP. It knows no provider.
+//!
+//! A conversation keeps its sign-in while that one is open. A new one goes to
+//! the pinned sign-in, then the chosen order, then the most room left. A
+//! reached limit closes a sign-in until it resets. A failed sign-in has no
+//! reset: it is tried last until it answers again.
+use super::{SignIn, Subscription, clock, exhausted, fatal};
+use crate::live::failure::malformed;
+use psyche_outlets::BoxFuture;
+use psyche_types::ModelError;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::BTreeMap,
+    fs::File,
+    io::{ErrorKind, Write},
+    path::{Path, PathBuf},
+    sync::{
+        Arc, Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
+};
+
+/// Where the account can spend extra usage, stop early instead of crossing
+/// the limit inside a request.
+const RESERVE: f64 = 0.95;
+const HOUR: u64 = 60 * 60 * 1000;
+/// The shortest subscription window, for a limit without a reset time.
+const WINDOW: u64 = 5 * HOUR;
+/// Sign-ins this close in room count as equal.
+const SIMILAR: f64 = 0.10;
+/// Room that a weekly reset is about to renew is spent first.
+const SOON: u64 = 24 * HOUR;
+/// How long a reading of the remaining room stays good enough to choose by.
+const FRESH: u64 = 5 * 60 * 1000;
+
+/// One allowance of a sign-in, as its provider last reported it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub(in crate::live) struct Window {
+    /// Part of the model names it covers. `None` covers every model.
+    pub family: Option<String>,
+    /// The used fraction, from 0 to 1.
+    pub used: f64,
+    /// Milliseconds since 1970.
+    pub reset_at: Option<u64>,
+    pub weekly: bool,
+}
+
+/// What a connection learned about a sign-in, before or after a request.
+pub(in crate::live) enum Report {
+    /// The room left in one window.
+    Headroom {
+        name: String,
+        window: Window,
+        /// Whether the provider would continue past the limit for money.
+        payable: bool,
+    },
+    /// The provider refused for a limit or began to charge extra usage.
+    RateLimit {
+        family: Option<String>,
+        reset_at: Option<u64>,
+    },
+    /// The sign-in is missing, expired or revoked. Waiting does not help.
+    AuthError,
+}
+
+/// Why a sign-in stopped before finishing its answer.
+#[derive(Debug, PartialEq)]
+pub(in crate::live) enum Halt {
+    /// Follows a [`Report::RateLimit`].
+    Exhausted,
+    /// Follows a [`Report::AuthError`].
+    SignedOut,
+    /// A resident conversation no longer matches the journal. No answer was
+    /// released, so the recorded conversation can start a new one.
+    Stale,
+    Model(ModelError),
+}
+
+impl From<ModelError> for Halt {
+    fn from(error: ModelError) -> Self {
+        Self::Model(error)
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+struct Known {
+    /// Reset times by model family. An empty family covers every model.
+    limits: BTreeMap<String, u64>,
+    windows: BTreeMap<String, Window>,
+    read_at: u64,
+    signed_out: bool,
+}
+
+fn covers(family: &str, model: &str) -> bool {
+    model.contains(family)
+}
+
+impl Known {
+    fn limited(&self, model: &str, now: u64) -> Option<u64> {
+        let limits = self.limits.iter();
+        limits
+            .filter(|(family, until)| **until > now && covers(family, model))
+            .map(|(_, until)| *until)
+            .max()
+    }
+
+    /// The windows that a request to this model draws from and still count.
+    fn windows(&self, model: &str, now: u64) -> impl Iterator<Item = &Window> {
+        self.windows.values().filter(move |window| {
+            window.reset_at.is_none_or(|at| at > now)
+                && covers(window.family.as_deref().unwrap_or_default(), model)
+        })
+    }
+
+    /// An unread sign-in counts as unused, so trying it yields a reading.
+    fn room(&self, model: &str, now: u64) -> f64 {
+        let used = self.windows(model, now).map(|window| window.used);
+        1.0 - used.fold(0.0, f64::max)
+    }
+
+    fn renews(&self, model: &str, now: u64) -> u64 {
+        self.windows(model, now)
+            .filter(|window| window.weekly)
+            .filter_map(|window| window.reset_at)
+            .filter(|at| *at <= now + SOON)
+            .min()
+            .unwrap_or(u64::MAX)
+    }
+}
+
+/// One configured sign-in and what is known about it.
+pub(in crate::live) struct Slot {
+    pub account: String,
+    pub directory: Option<PathBuf>,
+    /// Whether this process has already checked who is signed in.
+    pub checked: AtomicBool,
+    file: Option<PathBuf>,
+    known: Mutex<Known>,
+}
+
+fn load(file: &Path) -> Option<Known> {
+    serde_json::from_slice(&std::fs::read(file).ok()?).ok()
+}
+
+fn save(file: &Path, known: &Known) -> std::io::Result<()> {
+    let folder = file.parent().ok_or(ErrorKind::InvalidInput)?;
+    let mut next = tempfile::NamedTempFile::new_in(folder)?;
+    next.write_all(&serde_json::to_vec(known)?)?;
+    next.persist(file)?;
+    Ok(())
+}
+
+/// Hold other processes back while one changes the file.
+fn hold(file: &Path) -> std::io::Result<File> {
+    std::fs::create_dir_all(file.parent().ok_or(ErrorKind::InvalidInput)?)?;
+    let lock = File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(file.with_extension("lock"))?;
+    lock.lock()?;
+    Ok(lock)
+}
+
+impl Slot {
+    pub fn new(settings: &Subscription, sign_in: &SignIn) -> Self {
+        let directory = sign_in.directory.clone();
+        let mut name = Sha256::new();
+        name.update(settings.provider.name());
+        name.update([0]);
+        if let Some(path) = &directory {
+            name.update(path.as_os_str().as_encoded_bytes());
+        }
+        let name = base16ct::lower::encode_string(&name.finalize());
+        let state = settings.state.as_ref();
+        Self {
+            account: sign_in.account.clone(),
+            directory,
+            checked: AtomicBool::new(false),
+            file: state.map(|folder| folder.join(format!("{name}.json"))),
+            known: Mutex::default(),
+        }
+    }
+
+    /// Everything known here or recorded by another process. A limit only
+    /// ends by its own reset, so the later one always counts.
+    fn known(&self) -> MutexGuard<'_, Known> {
+        let mut known = self.known.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(mut read) = self.file.as_deref().and_then(load) {
+            for (family, until) in &known.limits {
+                let limit = read.limits.entry(family.clone()).or_default();
+                *limit = (*limit).max(*until);
+            }
+            *known = read;
+        }
+        known
+    }
+
+    fn change(&self, change: impl FnOnce(&mut Known)) {
+        let lock = self.file.as_deref().map(hold);
+        let mut known = self.known();
+        change(&mut known);
+        // Without the file, what memory holds still counts in this process.
+        if let (Some(file), Some(Ok(_lock))) = (&self.file, lock) {
+            let _ = save(file, &known);
+        }
+    }
+
+    /// When a limit that covers this model resets, if one is reached.
+    pub fn limited(&self, model: &str) -> Option<u64> {
+        self.known().limited(model, clock::now())
+    }
+
+    pub fn report(&self, report: Report) {
+        let now = clock::now();
+        let limit = |family: Option<String>, reset_at: Option<u64>| {
+            let until = reset_at.filter(|at| *at > now).unwrap_or(now + WINDOW);
+            self.change(|known| {
+                known.limits.retain(|_, until| *until > now);
+                known.limits.insert(family.unwrap_or_default(), until);
+            });
+        };
+        match report {
+            Report::Headroom {
+                name,
+                window,
+                payable,
+            } => {
+                if window.used >= if payable { RESERVE } else { 1.0 } {
+                    limit(window.family.clone(), window.reset_at);
+                }
+                self.change(|known| {
+                    known.windows.insert(name, window);
+                    known.read_at = now;
+                });
+            }
+            Report::RateLimit { family, reset_at } => limit(family, reset_at),
+            Report::AuthError => {
+                self.checked.store(false, Ordering::Relaxed);
+                self.change(|known| known.signed_out = true);
+            }
+        }
+    }
+
+    /// The sign-in works again.
+    pub fn renewed(&self) {
+        if self.known().signed_out {
+            self.change(|known| known.signed_out = false);
+        }
+    }
+
+    pub fn standing(&self) -> Standing {
+        let (known, now) = (self.known().clone(), clock::now());
+        let current = |window: &&Window| window.reset_at.is_none_or(|at| at > now);
+        Standing {
+            account: self.account.clone(),
+            needs_sign_in: known.signed_out,
+            used: known
+                .windows
+                .values()
+                .filter(current)
+                .map(|window| window.used)
+                .reduce(f64::max),
+            limits: known.limits.into_iter().filter(|l| l.1 > now).collect(),
+        }
+    }
+}
+
+/// What is known about one sign-in, for a person to read.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Standing {
+    pub account: String,
+    /// The provider refused this sign-in. It has no reset time.
+    pub needs_sign_in: bool,
+    /// The used fraction of its fullest allowance, if one was reported.
+    pub used: Option<f64>,
+    /// Reached limits as model family and reset time in milliseconds since
+    /// 1970. An empty family covers every model.
+    pub limits: Vec<(String, u64)>,
+}
+
+/// One request that can go to any sign-in of its provider.
+pub(in crate::live) trait Ask: Sync {
+    type Answer: Send;
+    /// Report the room left without sending a model request. The default
+    /// leaves a sign-in unread, so configured order decides.
+    fn measure<'a>(&'a self, _slot: &'a Arc<Slot>) -> BoxFuture<'a, ()> {
+        Box::pin(async {})
+    }
+    /// Reach the first piece of an answer. Report a limit or a failed sign-in
+    /// to the slot before returning [`Halt::Exhausted`] or [`Halt::SignedOut`].
+    fn ask<'a>(&'a self, slot: &'a Arc<Slot>) -> BoxFuture<'a, Result<Self::Answer, Halt>>;
+}
+
+/// The sign-ins of one provider, as one session uses them.
+pub(in crate::live) struct Slots {
+    /// Pinned first, then in the chosen order, then as configured.
+    slots: Vec<Arc<Slot>>,
+    /// How many of them have a place chosen by the person.
+    ranked: usize,
+    /// The sign-in that answered each model last, newest at the end.
+    assigned: Mutex<Vec<(String, usize)>>,
+}
+
+impl Slots {
+    pub fn open(settings: &Subscription) -> Result<Self, ModelError> {
+        let invalid = || fatal("Invalid model configuration");
+        let accounts: Vec<_> = settings.sign_ins.iter().map(|s| &s.account).collect();
+        let usable = |s: &SignIn| {
+            !s.account.trim().is_empty()
+                && !s.account.contains(char::is_control)
+                && s.directory.as_ref().is_none_or(|dir| dir.is_absolute())
+        };
+        if accounts.is_empty() || !settings.sign_ins.iter().all(usable) {
+            return Err(invalid());
+        }
+        let mut order: Vec<usize> = Vec::new();
+        for chosen in settings.pin.iter().chain(&settings.order) {
+            let found = accounts.iter().position(|name| *name == chosen);
+            let found = found.ok_or_else(invalid)?;
+            if !order.contains(&found) {
+                order.push(found);
+            }
+        }
+        let ranked = order.len();
+        let rest: Vec<_> = (0..accounts.len()).filter(|i| !order.contains(i)).collect();
+        order.extend(rest);
+        let slot = |i: &usize| Arc::new(Slot::new(settings, &settings.sign_ins[*i]));
+        Ok(Self {
+            slots: order.iter().map(slot).collect(),
+            ranked,
+            assigned: Mutex::default(),
+        })
+    }
+
+    fn assigned(&self) -> MutexGuard<'_, Vec<(String, usize)>> {
+        self.assigned.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn assign(&self, model: &str, slot: usize) {
+        let mut assigned = self.assigned();
+        assigned.retain(|(known, _)| known != model);
+        assigned.push((model.to_owned(), slot));
+    }
+
+    /// The journal says who answered last before this process started.
+    pub fn remember(&self, model: &str, account: &str) {
+        if self.assigned().iter().all(|(known, _)| known != model)
+            && let Some(slot) = self.slots.iter().position(|s| s.account == account)
+        {
+            self.assign(model, slot);
+        }
+    }
+
+    /// The same model's sign-in, or the one this session used last.
+    fn preferred(&self, model: &str) -> Option<usize> {
+        let assigned = self.assigned();
+        let own = assigned.iter().find(|(known, _)| known == model);
+        own.or(assigned.last()).map(|(_, slot)| *slot)
+    }
+
+    async fn choose<A: Ask>(&self, model: &str, tried: &[usize], request: &A) -> Option<usize> {
+        let now = clock::now();
+        let open = || {
+            let slots = self.slots.iter().enumerate();
+            slots
+                .filter(|(i, _)| !tried.contains(i))
+                .map(|(i, slot)| (i, slot.known().clone()))
+                .filter(|(_, known)| known.limited(model, now).is_none())
+                .collect::<Vec<_>>()
+        };
+        let mut ready = open();
+        if ready.iter().any(|(_, known)| !known.signed_out) {
+            ready.retain(|(_, known)| !known.signed_out);
+        } else {
+            return ready.first().map(|(i, _)| *i);
+        }
+        let preferred = self.preferred(model);
+        let settled = |i: usize| Some(i) == preferred || (preferred.is_none() && i < self.ranked);
+        // A session whose own sign-in closed also follows the person's order.
+        let first = ready.iter().map(|(i, _)| *i);
+        if let Some(i) = first
+            .clone()
+            .find(|i| settled(*i))
+            .or_else(|| first.clone().find(|i| *i < self.ranked))
+        {
+            return Some(i);
+        }
+        if ready.len() > 1 {
+            let unread = ready
+                .iter()
+                .filter(|(_, known)| now.saturating_sub(known.read_at) > FRESH);
+            let reads = unread.map(|(i, _)| request.measure(&self.slots[*i]));
+            all(reads.collect()).await;
+            // A reading can also show that a limit is already reached.
+            ready = open();
+            if ready.iter().any(|(_, known)| !known.signed_out) {
+                ready.retain(|(_, known)| !known.signed_out);
+            }
+        }
+        let room = |known: &Known| known.room(model, now);
+        let most = ready.iter().map(|(_, k)| room(k)).fold(0.0, f64::max);
+        ready
+            .iter()
+            .filter(|(_, known)| room(known) >= most - SIMILAR)
+            .min_by_key(|(i, known)| (known.renews(model, now), *i))
+            .map(|(i, _)| *i)
+    }
+
+    /// Reach the first piece of an answer. Only a sign-in that released
+    /// nothing is replaced, so no request is ever answered twice.
+    ///
+    /// `failed` already stopped for this request. `account` always names the
+    /// sign-in that was asked last.
+    pub async fn serve<A: Ask>(
+        &self,
+        model: &str,
+        failed: Option<&Arc<Slot>>,
+        account: &mut Option<String>,
+        request: &A,
+    ) -> Result<A::Answer, ModelError> {
+        let failed = failed.and_then(|f| self.slots.iter().position(|s| Arc::ptr_eq(s, f)));
+        let mut tried: Vec<_> = failed.into_iter().collect();
+        while let Some(i) = self.choose(model, &tried, request).await {
+            let slot = &self.slots[i];
+            *account = Some(slot.account.clone());
+            match request.ask(slot).await {
+                Ok(answer) => {
+                    slot.renewed();
+                    self.assign(model, i);
+                    return Ok(answer);
+                }
+                Err(Halt::Model(error)) => return Err(error),
+                Err(Halt::Stale) => return Err(malformed()),
+                Err(Halt::Exhausted | Halt::SignedOut) => tried.push(i),
+            }
+        }
+        Err(self.stopped(model))
+    }
+
+    /// Settle a sign-in that failed after part of its answer was released.
+    /// The runtime decides whether to ask again, and a new attempt starts on
+    /// the next sign-in.
+    pub fn interrupted(&self, halt: Halt, model: &str) -> ModelError {
+        match halt {
+            Halt::Model(error) => error,
+            Halt::Stale => malformed(),
+            Halt::Exhausted | Halt::SignedOut
+                if self.slots.iter().all(|s| s.limited(model).is_some()) =>
+            {
+                self.stopped(model)
+            }
+            Halt::Exhausted | Halt::SignedOut => ModelError::Later { after_ms: Some(0) },
+        }
+    }
+
+    fn stopped(&self, model: &str) -> ModelError {
+        let resets = self.slots.iter().filter_map(|slot| slot.limited(model));
+        let reached = resets.clone().count();
+        match resets.min() {
+            Some(first) => exhausted(first, reached == self.slots.len()),
+            None => fatal(super::SIGN_IN),
+        }
+    }
+}
+
+/// Wait for every reading at once.
+async fn all(mut reads: Vec<BoxFuture<'_, ()>>) {
+    std::future::poll_fn(|context| {
+        reads.retain_mut(|read| read.as_mut().poll(context).is_pending());
+        if reads.is_empty() {
+            std::task::Poll::Ready(())
+        } else {
+            std::task::Poll::Pending
+        }
+    })
+    .await;
+}
+
+#[cfg(test)]
+mod tests;

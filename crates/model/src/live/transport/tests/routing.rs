@@ -28,9 +28,9 @@ async fn proxy_routing() {
         )
         .unwrap();
         // Resolve the excluded remote name locally, without external DNS.
-        let url = reqwest::Url::parse(&gateway.url).unwrap();
+        let url = reqwest::Url::parse(&gateway.http().url).unwrap();
         if url.host_str() == Some("excluded.invalid") {
-            gateway.client = gateway_client(&url)
+            gateway.http().client = gateway_client(&url)
                 .resolve(
                     "excluded.invalid",
                     (std::net::Ipv4Addr::LOCALHOST, url.port().unwrap()).into(),

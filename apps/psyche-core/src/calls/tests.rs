@@ -79,7 +79,16 @@ fn each_field_falls_back_from_the_kind_to_the_background_to_the_default() {
             "endpoint":at("https://two.invalid", "openai-responses", "PSYCHE_KEY_TWO")}
     }))
     .unwrap();
-    let url = |call| plan.route(call).endpoint.as_ref().unwrap().url.as_str();
+    let url = |call| {
+        plan.route(call)
+            .endpoint
+            .as_ref()
+            .unwrap()
+            .http()
+            .unwrap()
+            .url
+            .as_str()
+    };
     let extract = &plan.route(CallKind::Extract).profile;
     assert_eq!(
         (extract.model.as_str(), extract.max_output),
@@ -96,7 +105,7 @@ fn each_field_falls_back_from_the_kind_to_the_background_to_the_default() {
     );
     let world = plan.route(CallKind::World);
     assert_eq!(world.profile.max_output, Some(2000));
-    let endpoint = world.endpoint.as_ref().unwrap();
+    let endpoint = world.endpoint.as_ref().unwrap().http().unwrap();
     assert_eq!(endpoint.url, "https://two.invalid");
     assert_eq!(endpoint.key, "second-key-marker");
     // Background settings never reach the conversation.
@@ -260,4 +269,43 @@ fn an_endpoint_is_one_unit_and_its_errors_never_show_a_key() {
     let calls = read(Some(json!({"extract":{"endpoint":plain}})), None).unwrap();
     let error = calls.probe().unwrap_err();
     assert!(error.contains("extract.endpoint") && !error.contains("one.invalid"));
+}
+
+#[test]
+fn a_subscription_serves_one_kind_or_everything() {
+    let on = |table: Option<Value>, gateway: Option<&str>| {
+        Calls::read(|name| {
+            Ok(match name {
+                SETTING => table.as_ref().map(Value::to_string),
+                "PSYCHE_GATEWAY" => gateway.map(Into::into),
+                "PSYCHE_HOME" => Some("/state".into()),
+                _ => None,
+            })
+        })
+    };
+    let subscribed = |endpoint: &Option<Endpoint>| matches!(endpoint, Some(Endpoint::Subscription(s)) if s.provider == Provider::Claude);
+    let table = json!({"world":{"model":"haiku","endpoint":{"subscription":"claude"}}});
+    let one = on(Some(table), None).unwrap();
+    assert!(one.hidden().is_empty() && one.maskable());
+    let plan = plan_on(&one, Format::Messages, false).unwrap();
+    assert!(subscribed(&plan.route(CallKind::World).endpoint));
+    assert!(plan.route(CallKind::Extract).endpoint.is_none() && plan.chat.is_none());
+
+    let all = on(None, Some("claude-subscription")).unwrap();
+    assert_eq!(all.chat_format(), Some(Format::Messages));
+    let plan = plan_on(&all, Format::Messages, false).unwrap();
+    assert!(subscribed(&plan.chat) && subscribed(&plan.background.endpoint));
+    for call in CallKind::ALL {
+        assert!(subscribed(&plan.route(call).endpoint));
+    }
+    assert_eq!(plan.background.profile.model, "haiku");
+
+    for endpoint in [
+        json!({"subscription":"marker"}),
+        json!({"subscription":"claude","url":"https://marker.invalid"}),
+        json!({"subscription":1}),
+    ] {
+        let error = refused(json!({"extract":{"endpoint":endpoint}}));
+        assert!(error.contains("endpoint.subscription"), "{error}");
+    }
 }

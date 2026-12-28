@@ -1,0 +1,234 @@
+// SPDX-License-Identifier: MIT
+use super::*;
+use crate::live::subscription::{Provider, subscription_diagnostic};
+use psyche_types::At;
+
+const OPUS: &str = "claude-opus-5-6";
+const HAIKU: &str = "claude-haiku-5-5";
+const DAY: u64 = 24 * HOUR;
+
+fn settings(names: &[&str], pin: Option<&str>, order: &[&str]) -> Subscription {
+    let sign_in = |name: &&str| SignIn {
+        account: (*name).into(),
+        directory: Some(format!("/{name}").into()),
+    };
+    Subscription {
+        provider: Provider::Claude,
+        sign_ins: names.iter().map(sign_in).collect(),
+        pin: pin.map(Into::into),
+        order: order.iter().map(|name| (*name).into()).collect(),
+        program: None,
+        state: None,
+    }
+}
+
+fn slots(names: &[&str], pin: Option<&str>, order: &[&str]) -> Slots {
+    Slots::open(&settings(names, pin, order)).unwrap()
+}
+
+/// A provider without a client, such as a direct HTTP connection.
+#[derive(Default)]
+struct Provided {
+    asked: Mutex<Vec<String>>,
+    measured: Mutex<Vec<String>>,
+    /// What each sign-in reports when it is asked for an answer.
+    refuses: BTreeMap<&'static str, fn() -> Report>,
+    /// Used fraction and hours until the weekly reset.
+    room: BTreeMap<&'static str, (f64, u64)>,
+}
+
+impl Ask for Provided {
+    type Answer = ();
+    fn measure<'a>(&'a self, slot: &'a Arc<Slot>) -> BoxFuture<'a, ()> {
+        Box::pin(async {
+            self.measured.lock().unwrap().push(slot.account.clone());
+            if let Some((used, hours)) = self.room.get(&*slot.account) {
+                slot.report(weekly(*used, *hours, false));
+            }
+        })
+    }
+    fn ask<'a>(&'a self, slot: &'a Arc<Slot>) -> BoxFuture<'a, Result<(), Halt>> {
+        Box::pin(async {
+            self.asked.lock().unwrap().push(slot.account.clone());
+            match self.refuses.get(&*slot.account).map(|report| report()) {
+                None => Ok(()),
+                Some(report) => {
+                    let halt = match &report {
+                        Report::AuthError => Halt::SignedOut,
+                        _ => Halt::Exhausted,
+                    };
+                    slot.report(report);
+                    Err(halt)
+                }
+            }
+        })
+    }
+}
+
+fn weekly(used: f64, hours: u64, payable: bool) -> Report {
+    Report::Headroom {
+        name: "weekly".into(),
+        window: Window {
+            family: None,
+            used,
+            reset_at: Some(clock::now() + hours * HOUR),
+            weekly: true,
+        },
+        payable,
+    }
+}
+
+fn reached() -> Report {
+    Report::RateLimit {
+        family: Some("opus".into()),
+        reset_at: Some(clock::now() + 2 * DAY),
+    }
+}
+
+async fn serve(slots: &Slots, model: &str, provider: &Provided) -> Result<String, ModelError> {
+    let mut account = None;
+    slots.serve(model, None, &mut account, provider).await?;
+    Ok(account.unwrap())
+}
+
+#[tokio::test]
+async fn a_new_conversation_follows_pin_then_order_then_room_then_the_list() {
+    let room = || BTreeMap::from([("a", (0.7, 100)), ("b", (0.5, 100)), ("c", (0.1, 100))]);
+    let names = ["a", "b", "c"];
+    for (pin, order, room, expected) in [
+        (Some("b"), &["c"][..], room(), "b"),
+        (None, &["b", "a"], room(), "b"),
+        (None, &[], room(), "c"),
+        (None, &[], BTreeMap::new(), "a"),
+        // Similar room: spend the one that renews within a day first.
+        (
+            None,
+            &[],
+            BTreeMap::from([("a", (0.3, 100)), ("b", (0.35, 20)), ("c", (0.32, 23))]),
+            "b",
+        ),
+        (
+            None,
+            &[],
+            BTreeMap::from([("a", (0.3, 100)), ("b", (0.35, 50)), ("c", (0.9, 1))]),
+            "a",
+        ),
+    ] {
+        let provider = Provided {
+            room,
+            ..Provided::default()
+        };
+        let slots = slots(&names, pin, order);
+        assert_eq!(serve(&slots, OPUS, &provider).await.unwrap(), expected);
+        // A chosen place needs no measurement.
+        let measured = provider.measured.lock().unwrap().len();
+        assert_eq!(
+            measured,
+            if pin.is_some() || !order.is_empty() {
+                0
+            } else {
+                3
+            }
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_conversation_stays_on_its_sign_in_until_that_closes() {
+    let slots = slots(&["a", "b"], Some("a"), &[]);
+    slots.remember(OPUS, "b");
+    slots.remember(OPUS, "a");
+    let provider = Provided::default();
+    // The journal's sign-in wins over the pin and over more room elsewhere.
+    slots.slots[1].report(weekly(0.9, 100, false));
+    for model in [OPUS, OPUS, HAIKU] {
+        assert_eq!(serve(&slots, model, &provider).await.unwrap(), "b");
+    }
+    slots.slots[1].report(reached());
+    assert_eq!(serve(&slots, OPUS, &provider).await.unwrap(), "a");
+    // Another model family on the same sign-in is still open.
+    assert_eq!(serve(&slots, HAIKU, &provider).await.unwrap(), "b");
+    // The conversation does not move back by itself.
+    slots.slots[1].known.lock().unwrap().limits.clear();
+    assert_eq!(serve(&slots, OPUS, &provider).await.unwrap(), "a");
+    assert!(provider.measured.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_failed_sign_in_differs_from_a_limit_and_recovers_when_it_answers() {
+    let slots = slots(&["a", "b"], None, &["a", "b"]);
+    let mut provider = Provided::default();
+    provider.refuses.insert("a", || Report::AuthError);
+    assert_eq!(serve(&slots, OPUS, &provider).await.unwrap(), "b");
+    assert!(slots.slots[0].standing().needs_sign_in);
+    assert!(slots.slots[0].standing().limits.is_empty());
+
+    provider.refuses.insert("b", reached);
+    let error = serve(&slots, OPUS, &provider).await.unwrap_err();
+    let ModelError::Fatal(reason) = error else {
+        panic!()
+    };
+    let stop = subscription_diagnostic(&reason).unwrap();
+    assert!(stop.text.contains("or needs a new sign-in"));
+    let At(resumes) = stop.resumes.unwrap();
+    assert!(resumes.abs_diff(clock::now() + 2 * DAY) < 60_000);
+    // Nobody else is left, so each request tries the failed one again.
+    provider.refuses.clear();
+    assert_eq!(serve(&slots, OPUS, &provider).await.unwrap(), "a");
+    assert!(!slots.slots[0].standing().needs_sign_in);
+}
+
+#[tokio::test]
+async fn the_first_reset_is_reported_once_every_sign_in_is_closed() {
+    let slots = slots(&["a", "b"], None, &[]);
+    slots.slots[0].report(weekly(1.0, 50, false));
+    slots.slots[1].report(weekly(0.95, 30, true));
+    let provider = Provided::default();
+    let error = serve(&slots, OPUS, &provider).await.unwrap_err();
+    assert!(provider.asked.lock().unwrap().is_empty());
+    let ModelError::Fatal(reason) = error else {
+        panic!()
+    };
+    let stop = subscription_diagnostic(&reason).unwrap();
+    assert!(!stop.text.contains("sign-in again") && stop.text.contains("Extra usage stays off"));
+    let At(resumes) = stop.resumes.unwrap();
+    assert!(resumes.abs_diff(clock::now() + 30 * HOUR) < 60_000);
+    assert!(subscription_diagnostic(&format!("{reason} for person@example.invalid")).is_none());
+}
+
+#[test]
+fn limits_end_at_their_reset_and_are_shared_through_the_state_folder() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut settings = settings(&["a"], None, &[]);
+    settings.state = Some(folder.path().join("state"));
+    let open = || Slot::new(&settings, &settings.sign_ins[0]);
+    let (first, second) = (open(), open());
+    let limit = |family: Option<&str>, at: u64| Report::RateLimit {
+        family: family.map(Into::into),
+        reset_at: Some(at),
+    };
+    let now = clock::now();
+    first.report(limit(Some("opus"), now + DAY));
+    assert_eq!(second.limited(OPUS), Some(now + DAY));
+    assert_eq!(second.limited(HAIKU), None);
+    second.report(limit(None, now + HOUR));
+    // The longer limit counts for the model that both cover.
+    assert_eq!(first.limited(OPUS), Some(now + DAY));
+    assert_eq!(first.limited(HAIKU), Some(now + HOUR));
+    // A reset in the past cannot be right, so the shortest window applies.
+    let third = Slot::new(&self::settings(&["b"], None, &[]), &settings.sign_ins[0]);
+    third.report(limit(None, now - 1));
+    assert!(third.limited(OPUS).unwrap() >= now + WINDOW);
+    third
+        .known
+        .lock()
+        .unwrap()
+        .limits
+        .insert(String::new(), now);
+    assert_eq!(third.limited(OPUS), None);
+    let stored = std::fs::read_dir(folder.path().join("state")).unwrap();
+    for file in stored {
+        let text = std::fs::read_to_string(file.unwrap().path()).unwrap();
+        assert!(!text.contains("\"a\"") && !text.contains("/a"));
+    }
+}

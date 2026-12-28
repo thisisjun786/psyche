@@ -32,7 +32,7 @@ fn recovering_dns(
             Ok(Box::new(std::iter::once(addr)) as Addrs)
         }
     });
-    gateway.client = ClientBuilder::default()
+    gateway.http().client = ClientBuilder::default()
         .no_proxy()
         .dns_resolver(Arc::new(resolver))
         .build()

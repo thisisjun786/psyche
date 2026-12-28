@@ -27,6 +27,13 @@ pub(super) fn file(folder: &Path) -> PathBuf {
     folder.join("chatgpt.json")
 }
 
+/// Whether a Codex folder holds a ChatGPT sign-in. Codex keeps an API key in
+/// the same file, and Psyche never uses that. This sends nothing.
+#[must_use]
+pub fn codex_signed_in(folder: &Path) -> bool {
+    !matches!(store::linked(folder), Err(AuthError::NotSubscription))
+}
+
 pub(super) fn login(folder: &Path) -> Result<Login, AuthError> {
     Login::new(Endpoints::default(), file(folder))
 }

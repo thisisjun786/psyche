@@ -113,7 +113,7 @@ psyche login chatgpt --device   # shows a code to enter in a browser anywhere
 psyche run --model gpt-6.2-sol --effort high "Say hello."
 ```
 
-If Codex is signed in here, skip the login. Psyche then reads the Codex sign-in
+If Codex is signed in to ChatGPT here, skip the login. Psyche then reads the Codex sign-in
 and never changes it. When it expires, open Codex once to renew it. For several
 accounts, name each one. An account with a `config_dir` follows the Codex folder
 at that path. Psyche signs in to the others itself with

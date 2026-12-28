@@ -14,7 +14,7 @@ pub use riya::RiyaReceipt;
 use std::sync::Arc;
 pub use subscription::{
     AuthError, BrowserLogin, DeviceLogin, Login, Provider, SignIn, Standing, Subscription,
-    SubscriptionStop, subscription_diagnostic,
+    SubscriptionStop, codex_signed_in, subscription_diagnostic,
 };
 pub use transport::{Connection, Gateway};
 pub(crate) use transport::{http_client, loopback};
@@ -82,7 +82,11 @@ struct SendGuard<'a> {
     rejected: bool,
     recorder: &'a Recorder,
     billing: Option<riya::Billing<'a>>,
-    served: Option<(&'a subscription::Direct, Arc<subscription::Slot>)>,
+    served: Option<(
+        &'a subscription::Direct,
+        Arc<subscription::Slot>,
+        reqwest::header::HeaderMap,
+    )>,
     model: String,
     format: Format,
     sent: At,

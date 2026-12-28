@@ -20,7 +20,7 @@ use super::{
     transport::{MAX_ATTEMPT, SILENCE},
 };
 use crate::{budget::Completion, thinking::Protocol};
-pub use chatgpt::{AuthError, BrowserLogin, DeviceLogin, Login};
+pub use chatgpt::{AuthError, BrowserLogin, DeviceLogin, Login, codex_signed_in};
 pub(in crate::live) use chatgpt::{Direct, limits::spent};
 use psyche_outlets::{BoxFuture, Cancel, model::Answering};
 use psyche_types::{At, ModelError, Piece, Stop, Usage};

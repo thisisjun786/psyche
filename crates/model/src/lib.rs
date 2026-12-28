@@ -10,7 +10,7 @@ pub mod usage;
 pub mod wire;
 /// Sign in to a ChatGPT subscription.
 pub mod chatgpt {
-    pub use crate::live::{AuthError, BrowserLogin, DeviceLogin, Login};
+    pub use crate::live::{AuthError, BrowserLogin, DeviceLogin, Login, codex_signed_in};
 }
 pub use live::{
     Clock, Connection, Gateway, Measurement, Provider, RiyaReceipt, SignIn, Standing, Subscription,

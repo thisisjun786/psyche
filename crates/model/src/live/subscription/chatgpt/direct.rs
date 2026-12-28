@@ -184,7 +184,7 @@ impl Sending<'_> {
             return Ok(Step::Refused);
         }
         let body = failed_body(self.cancel, &mut response, &mut reason).await?;
-        if let Some(limit) = spent(&body, Some(response.headers()), self.model) {
+        if let Some(limit) = spent(&body, response.headers(), self.model) {
             slot.report(limit);
             return Err(Halt::Exhausted);
         }

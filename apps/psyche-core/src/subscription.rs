@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 //! Official subscriptions signed in on this computer. This reads their names
-//! and folders from the environment and never opens a credential.
+//! and folders from the environment. It only asks whether Codex is signed in to
+//! ChatGPT, and never handles a credential itself.
 use crate::program::Failure;
 use crate::{cli::Exit, config};
-use psyche_model::{Provider, SignIn, Standing, Subscription, chatgpt::AuthError};
+use psyche_model::{
+    Provider, SignIn, Standing, Subscription,
+    chatgpt::{AuthError, codex_signed_in},
+};
 use psyche_types::At;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -187,9 +191,7 @@ fn only(provider: Provider, directory: Option<PathBuf>, usual: Option<PathBuf>) 
     let directory = match provider {
         Provider::Claude | Provider::Codex => directory,
         // Follow Codex where it is signed in. Otherwise Psyche signs in.
-        Provider::ChatGpt => directory
-            .or(usual)
-            .filter(|folder| folder.join("auth.json").is_file()),
+        Provider::ChatGpt => directory.or(usual).filter(|folder| codex_signed_in(folder)),
     };
     SignIn {
         account: provider.name().into(),
@@ -530,7 +532,15 @@ mod tests {
         assert!(own.sign_ins[0].managed);
         let folder = own.sign_ins[0].directory.as_ref().unwrap();
         assert!(folder.starts_with("/state/subscriptions/chatgpt"));
-        std::fs::write(codex.path().join("auth.json"), "{}").unwrap();
+        // An API key in the same file is no subscription.
+        let auth = codex.path().join("auth.json");
+        let key = json!({"auth_mode":"apikey","OPENAI_API_KEY":"unused"});
+        std::fs::write(&auth, key.to_string()).unwrap();
+        let own = chatgpt(None, codex.path()).unwrap();
+        assert!(own.sign_ins[0].managed && own.chatgpt_login(None).is_ok());
+        let tokens = json!({"access_token":"a","account_id":"b"});
+        let signed_in = json!({"auth_mode":"chatgpt","tokens":tokens});
+        std::fs::write(&auth, signed_in.to_string()).unwrap();
         let linked = chatgpt(None, codex.path()).unwrap();
         assert!(!linked.sign_ins[0].managed);
         assert_eq!(linked.sign_ins[0].directory.as_deref(), Some(codex.path()));

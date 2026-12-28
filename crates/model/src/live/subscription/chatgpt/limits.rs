@@ -112,11 +112,7 @@ fn payable(credits: Option<bool>, unlimited: Option<bool>) -> bool {
 
 /// A reply that ends the plan's included use. Anything asking for credits or
 /// an upgrade counts, because paying more is never an option here.
-pub(in crate::live) fn spent(
-    body: &Value,
-    headers: Option<&HeaderMap>,
-    model: &str,
-) -> Option<Report> {
+pub(in crate::live) fn spent(body: &Value, headers: &HeaderMap, model: &str) -> Option<Report> {
     let error = body
         .pointer("/response/error")
         .or_else(|| body.get("error"))
@@ -140,7 +136,8 @@ pub(in crate::live) fn spent(
         return None;
     }
     let separate = headers
-        .and_then(|headers| headers.get("x-codex-active-limit")?.to_str().ok())
+        .get("x-codex-active-limit")
+        .and_then(|limit| limit.to_str().ok())
         .is_some_and(|limit| !limit.trim().is_empty() && !limit.trim().eq_ignore_ascii_case(PLAN));
     Some(Report::RateLimit {
         family: (excluded || separate).then(|| model.to_owned()),

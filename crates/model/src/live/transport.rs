@@ -559,7 +559,7 @@ impl Gateway {
         };
         let label = served.slot.account.clone();
         let decoder = Decoder::Responses(Responses::subscription(model, label, served.tag));
-        attempt.served = Some((lane, served.slot));
+        attempt.served = Some((lane, served.slot, served.response.headers().clone()));
         Ok(Box::new(Answer {
             deadline,
             incoming: Incoming::of(&decoder, Some(&served.response)),
@@ -692,8 +692,8 @@ impl SendGuard<'_> {
         }
         // Only an answer in progress arrives here, so its limit is not retried
         // within the attempt. A new attempt starts on the next sign-in.
-        let limit = self.served.as_ref().and_then(|(lane, slot)| {
-            slot.report(spent(body, None, &self.model)?);
+        let limit = self.served.as_ref().and_then(|(lane, slot, headers)| {
+            slot.report(spent(body, headers, &self.model)?);
             Some(lane.slots.interrupted(Halt::Exhausted, &self.model))
         });
         let error = limit.unwrap_or_else(|| classify(status, body, retry));

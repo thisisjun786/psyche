@@ -337,6 +337,11 @@ async fn a_limit_on_one_model_leaves_the_others_open() {
             json!({"error":{"type":"usage_limit_reached","resets_at":now() + 300}}),
         ),
         limit(json!({"type":"usage_not_included"})),
+        status(
+            "200 OK\r\nContent-Type: text/event-stream\r\nx-codex-active-limit: codex_other",
+            stream(&[json!({"type":"response.failed","response":{"error":{
+                "type":"usage_limit_reached","resets_at":now() + 300}}})]),
+        ),
     ] {
         let server = Server::start(move |seen| match seen.path.as_str() {
             "/wham/usage" => usage(10),

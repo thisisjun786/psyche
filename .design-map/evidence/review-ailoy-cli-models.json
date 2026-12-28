@@ -1,11 +1,11 @@
 {
   "ref": "ailoy",
-  "kind": "코드 대조",
+  "kind": "Source comparison",
   "date": "2026-12-28",
-  "finding": "순수 Rust로 claude -p stream-json + 인프로세스 MCP(initialize/mcp_message), codex app-server JSON-RPC(격리 CODEX_HOME + DISABLED_FEATURES), gemini CLI(BeforeTool 훅)를 구현해 CLI 로그인만 유지한 채 도구 실행을 Rust 런타임이 소유한다.",
-  "takeaway": "Node 래퍼 없이 Rust에서 직접 공식 CLI의 stdio 제어 프로토콜과 인프로세스 MCP 선언을 붙이고, NON_LOGIN_ENV 제거로 구독 로그인과 API 키 혼선을 차단한다.",
-  "avoid": "매 호출마다 새 프로세스로 전체 대화 트랜스크립트를 재전송하는 단발 구조를 그대로 복사해 프롬프트 캐시와 20블록 룩백 한계를 깨지 않는다.",
-  "question": "ailoy의 순수 Rust 인프로세스 MCP 방식과 senpi의 상주 세션 재사용을 결합하면 캐시·도구 소유권을 모두 지킬 수 있을까?",
-  "limit": "실제 Claude/Codex 구독 계정에서의 장기 상주 세션과 크로스 기기 로그인 흐름은 미실행이며 코드 대조 범위다.",
+  "finding": "Pure Rust drives claude -p stream-json with in-process MCP (initialize/mcp_message), codex app-server over JSON-RPC (isolated CODEX_HOME plus DISABLED_FEATURES) and the Gemini CLI (BeforeTool hook). It keeps only the CLI login; the Rust runtime owns tool execution.",
+  "takeaway": "Speak the CLI's stdio protocol and in-process MCP from Rust, and strip API key variables (NON_LOGIN_ENV).",
+  "avoid": "Do not start a process and resend the transcript per call; it breaks the cache and 20-block lookback.",
+  "question": "Can ailoy's pure Rust in-process MCP be combined with senpi's resident session reuse to keep both the cache and tool ownership?",
+  "limit": "Source comparison only. Long-lived sessions on real Claude or Codex subscription accounts and cross-device login were not run.",
   "url": "https://github.com/brekkylab/ailoy/blob/69ad0292255b7eb50d766d2470ae9587c4b8849d/src/model/impl/claude_cli.rs#L1-L130"
 }

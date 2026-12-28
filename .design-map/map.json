@@ -2385,7 +2385,9 @@
         "같은 컴퓨터 공식 로그인 읽기 전용 재사용·다계정 전환·device-code 지원 및 타 기기 토큰 복제 금지 경계가 검증된다 (test)",
         "0.0.1 범위로 Claude·ChatGPT·Grok 공식 구독 경로와 Google API 키 전용 경로가 계약·통합 테스트로 검증된다 (test)"
       ],
-      "issues": []
+      "issues": [
+        385
+      ]
     },
     {
       "id": "pillar/safety-isolation",

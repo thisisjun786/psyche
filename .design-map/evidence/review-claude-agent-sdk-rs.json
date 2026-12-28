@@ -1,11 +1,11 @@
 {
   "ref": "claude-agent-sdk-rs",
-  "kind": "코드 대조",
+  "kind": "Source comparison",
   "date": "2026-12-28",
-  "finding": "Rust SubprocessTransport가 claude CLI를 --input-format/--output-format stream-json --verbose 양방향 파이프로 띄우고 OS별 실행파일 탐색, Windows CREATE_NO_WINDOW, stdin/stdout 비동기 락 분리를 제공한다.",
-  "takeaway": "Rust 모델 게이트웨이에서 공식 claude 바이너리를 양방향 stream-json으로 구동할 때 프로세스 탐색·버퍼 상한·크로스 OS 생성 플래그 패턴을 그대로 참고한다.",
-  "avoid": "비공식 서드파티 크레이트에 프로토콜 수명을 전적으로 묶지 말고, 공식 Claude Code CLI wire 규격 변화에 대비한 격리 어댑터 계층을 둔다.",
-  "question": "Psyche는 외부 크레이트를 의존성으로 들일지, 아니면 최소 양방향 stream-json 전송층을 crates/model 내부에 직접 구현할지?",
-  "limit": "실제 최신 Claude Code CLI(2.1.346+)와의 호환성·세션 재개 동작은 미실행이며 2026-10 고정 커밋 코드 대조 범위다.",
+  "finding": "The Rust SubprocessTransport starts the claude CLI with --input-format/--output-format stream-json --verbose over two-way pipes. It provides per-OS executable discovery, Windows CREATE_NO_WINDOW and separate async locks for stdin and stdout.",
+  "takeaway": "Follow its process discovery, buffer limits and per-OS spawn flags when driving the official claude binary.",
+  "avoid": "Do not depend fully on an unofficial crate. Isolate the CLI wire format behind an adapter.",
+  "question": "Should Psyche take an external crate as a dependency, or implement a minimal two-way stream-json transport inside crates/model?",
+  "limit": "Source comparison at a pinned 2026-10 commit. Compatibility with the latest Claude Code CLI (2.1.346+) and session resume were not run.",
   "url": "https://github.com/tyrchen/claude-agent-sdk-rs/blob/2af170209806aaa4f3d90651463ced80626fc870/src/internal/transport/subprocess.rs#L1-L260"
 }

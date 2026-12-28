@@ -1,11 +1,11 @@
 {
   "ref": "t3code",
-  "kind": "코드 대조",
+  "kind": "Source comparison",
   "date": "2026-12-28",
-  "finding": "T3 Code는 credentialOwner(provider|t3) 계약으로 각 호스트 기기가 공식 CLI·SDK 인증을 현지 소유하게 두고, 원격 기기는 인증된 RPC·Linked Environments로 작업을 위임해 원본 OAuth 토큰 복제를 피한다.",
-  "takeaway": "크로스 기기 구독은 토큰 복제 대신 '각 기기 공식 CLI 현지 인증 + 인증된 원격 실행 위임'으로 분리한다.",
-  "avoid": "중앙 서버가 여러 기기의 개인 구독 OAuth 토큰을 모아 대리 중계(풀링)해 공급자 약관 위반과 계정 정지를 초래하지 않는다.",
-  "question": "LINA의 멀티 기기 연결과 Psyche RIYA의 기기별 공식 구독 인증 경계를 어디서 나눌까?",
-  "limit": "T3 Code와 agent-client-protocol 고정 커밋 코드 대조 범위이며 실제 멀티 기기 Psyche-LINA 연동은 미실행이다.",
+  "finding": "T3 Code's credentialOwner (provider|t3) contract lets each host own its official CLI and SDK authentication locally. Remote devices delegate work through authenticated RPC and Linked Environments, which avoids copying the original OAuth tokens.",
+  "takeaway": "Pair each device's own official CLI login with authenticated remote execution. Do not copy tokens.",
+  "avoid": "Do not pool personal OAuth tokens on a central server; it risks terms breaches and account suspension.",
+  "question": "Where should the boundary fall between LINA's multi-device connections and Psyche RIYA's per-device official subscription authentication?",
+  "limit": "Source comparison of T3 Code and agent-client-protocol at pinned commits. A real multi-device Psyche-LINA integration was not run.",
   "url": "https://github.com/pingdotgg/t3code/blob/cd484708b0f5e48b21d475656f858973c87a924b/packages/contracts/src/providerSetup.ts#L1-L80"
 }

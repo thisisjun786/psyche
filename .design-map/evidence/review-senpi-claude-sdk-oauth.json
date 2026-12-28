@@ -1,11 +1,11 @@
 {
   "ref": "senpi",
-  "kind": "코드 대조",
+  "kind": "Source comparison",
   "date": "2026-12-28",
-  "finding": "anthropic-subscription 레인이 공식 Claude Agent SDK 상주 세션을 유지하며 autoCompactEnabled=false, DISABLE_COMPACT=1, CLAUDE_CODE_TOTAL_TOKENS_REMINDER=off, ENABLE_CLAUDEAI_MCP_SERVERS=false로 캐시 파괴와 중복 압축을 막는다.",
-  "takeaway": "상주 세션 재사용과 4종 환경·설정 차단(토큰 알림·자체 압축·claude.ai 커넥터·MCP 설명 절단 완화)을 적용해야 공식 SDK에서도 하네스 주도권과 캐시를 유지한다.",
-  "avoid": "SDK 튜닝만으로 Anthropic 서버의 sdk-cli 진입점 약 1.8배 한도 가중치나 extra usage 과금 정책까지 사라진다고 오해하지 않는다.",
-  "question": "Psyche의 세션 저널·Moirai 압축과 상주 Claude Code 프로세스의 수명·복구 경계를 어떻게 맞출까?",
-  "limit": "실제 Claude 구독 계정의 5시간 한도·extra usage 차감은 외부 보고(anthropics/claude-code#97074) 인용이며 자체 실측은 미실행이다.",
+  "finding": "The anthropic-subscription lane keeps a resident official Claude Agent SDK session. It sets autoCompactEnabled=false, DISABLE_COMPACT=1, CLAUDE_CODE_TOTAL_TOKENS_REMINDER=off and ENABLE_CLAUDEAI_MCP_SERVERS=false to prevent cache breaks and double compaction.",
+  "takeaway": "Reuse sessions; disable reminders, compaction and connectors; raise the MCP description limit.",
+  "avoid": "Do not assume SDK tuning removes the roughly 1.8x sdk-cli limit weighting or extra usage billing.",
+  "question": "How should Psyche's session journal and Moirai compaction align with the lifetime and recovery of a resident Claude Code process?",
+  "limit": "The five-hour limit and extra usage deductions on real Claude subscriptions are cited from an external report (anthropics/claude-code#97074). We did not measure them.",
   "url": "https://github.com/code-yeongyu/senpi/blob/86bc1484bbd2a77ea69eb724c1540970599f21e3/packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/query-environment.ts#L1-L55"
 }

@@ -629,7 +629,9 @@ Core records the message numbers of unfinished removals in
 
 Core captures the default `PSYCHE_HOME/sessions` directory together with
 the PostgreSQL seat, registered tables, published Git repositories and large
-files. It includes journals, titles, the seat binding and do-not-keep rules.
+files. It includes journals, titles, the seat binding, do-not-keep rules
+and each session's model usage ledger. The restored budget retains spending
+at the snapshot and blocks background calls with an unresolved admission.
 It skips private Git drafts, gateway settings and unrelated files. A busy
 journal, an unregistered table or a second journal binding stops capture.
 Use an absolute `sessions` setting if you run with `--sessions DIR`.

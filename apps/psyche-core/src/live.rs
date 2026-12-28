@@ -33,6 +33,7 @@ use sha2::{Digest, Sha256};
 use std::path::Path;
 use std::sync::{Arc, OnceLock, mpsc::SyncSender};
 use std::time::{SystemTime, UNIX_EPOCH};
+pub(crate) use tiers::budget_name;
 
 // Policy comes from the trusted launcher, never model output or the work folder.
 // Bind exact, original journal revisions. A missing or retired witness grants nothing.

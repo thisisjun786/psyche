@@ -453,3 +453,69 @@ async fn postgres_replays_later_forget_and_exclusion_from_the_tracked_ledger() {
         .await
         .unwrap();
 }
+
+#[tokio::test]
+async fn recovery_keeps_spent_and_unsettled_budgets_with_their_journals() {
+    use crate::live::budget_name;
+    use psyche_model::budget::{Budget, Charge, Completion, Deferred, Limits, Task};
+    use std::sync::Arc;
+
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("sessions");
+    let live = psyche_record::Sessions::at(&dir);
+    let spent = index::key("spent");
+    let pending = index::key("unsettled");
+    record(&live, &spent, "first").await;
+    record(&live, &pending, "other").await;
+    bind(&dir);
+    let sessions = RecoverySessions::new(dir.clone());
+    let limits = Limits {
+        window_seconds: None,
+        tokens: 100,
+        cost_micros: Some(20),
+        calls: 1,
+        retries: 1,
+    };
+    let open = |dir: &Path, key: &SessionKey| {
+        Arc::new(Budget::open(&dir.join(budget_name(key)), limits).unwrap())
+    };
+    let budget = open(&dir, &spent);
+    budget.begin(Task::Memory).unwrap().finish(
+        Charge {
+            tokens: 12,
+            cost_micros: Some(3),
+            incomplete: false,
+        },
+        Completion::Completed,
+    );
+    drop(budget);
+    drop(open(&dir, &pending).begin(Task::Memory).unwrap());
+    let unrelated = budget_name(&index::key("no journal"));
+    fs::write(dir.join(&unrelated), "unrelated").unwrap();
+    let (bytes, guard) = sessions.capture().unwrap();
+    drop(guard);
+    let dest = root.path().join("restored");
+    sessions.restore(Some(&bytes), &dest, &[], &[]).unwrap();
+    assert!(!dest.join(unrelated).exists());
+    let restored = open(&dest, &spent);
+    let totals = restored.totals(Task::Memory);
+    assert_eq!(
+        (totals.tokens, totals.cost_micros, totals.calls),
+        (12, 3, 1)
+    );
+    assert!(matches!(restored.begin(Task::World), Err(Deferred::Calls)));
+    assert!(matches!(
+        open(&dest, &pending).begin(Task::World),
+        Err(Deferred::Unconfirmed)
+    ));
+
+    let file = dir.join(budget_name(&spent));
+    let busy = open(&dir, &spent);
+    assert!(sessions.capture().is_err());
+    drop(busy);
+    fs::write(&file, b"invalid or torn").unwrap();
+    assert!(sessions.capture().is_err());
+    fs::remove_file(&file).unwrap();
+    std::os::unix::fs::symlink(dest.join(budget_name(&spent)), &file).unwrap();
+    assert!(sessions.capture().is_err());
+}

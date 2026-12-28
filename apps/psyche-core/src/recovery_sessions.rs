@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
-//! Only validated journals, their PostgreSQL binding and durable categories
-//! belong to a session snapshot. Never walk the operator's entire home.
+//! Capture journals and their validated companion files under one lock.
+//! Never walk the operator's entire home.
+use crate::live::budget_name;
 use crate::{cli::Exit, exclusions, program::Failure, seat};
+use psyche_model::budget::Snapshot as BudgetSnapshot;
 use psyche_record::JournalBackup;
 use psyche_seat_pg::Journal;
 use psyche_storage::recovery::{Error, Sessions};
@@ -29,11 +31,46 @@ impl RecoverySessions {
 struct Backup {
     binding: Option<(String, String)>,
     journals: Vec<JournalBackup>,
+    #[serde(default)]
+    budgets: BTreeMap<String, BudgetSnapshot>,
     rules: BTreeMap<String, String>,
 }
 
 fn invalid() -> Error {
     Error::Mismatch("session journals".into())
+}
+
+fn budget_error() -> Error {
+    Error::Mismatch("session budget ledger".into())
+}
+
+fn budget_files(
+    dir: &Path,
+    journals: &[JournalBackup],
+) -> Result<BTreeMap<String, BudgetSnapshot>, Error> {
+    let mut budgets = BTreeMap::new();
+    for journal in journals {
+        let name = budget_name(&journal.key().map_err(|_| invalid())?);
+        let path = dir.join(&name);
+        // A fork that has never been run has no ledger yet.
+        let meta = match path.symlink_metadata() {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+            result => result?,
+        };
+        if !meta.is_file() || meta.nlink() != 1 {
+            return Err(budget_error());
+        }
+        let file = File::open(path)?;
+        file.try_lock().map_err(|_| Error::Busy)?;
+        let opened = file.metadata()?;
+        if (meta.dev(), meta.ino()) != (opened.dev(), opened.ino()) {
+            return Err(budget_error());
+        }
+        let snapshot =
+            BudgetSnapshot::read(io::BufReader::new(file)).map_err(|_| budget_error())?;
+        budgets.insert(name, snapshot);
+    }
+    Ok(budgets)
 }
 
 fn policy_error() -> Error {
@@ -146,13 +183,15 @@ impl Sessions for RecoverySessions {
             .filter_map(|key| std::env::var(key).ok())
             .filter(|value| crate::config::mask_credential(value))
             .collect();
+        let journals = psyche_record::Sessions::at(&self.path)
+            .with_hidden(hidden.clone())
+            .backup_journals()
+            .map_err(|_| invalid())?;
         let backup = Backup {
             binding: binding.map(|j| (j.id, j.token)),
             rules: rules(&self.path, &hidden)?,
-            journals: psyche_record::Sessions::at(&self.path)
-                .with_hidden(hidden)
-                .backup_journals()
-                .map_err(|_| invalid())?,
+            budgets: budget_files(&self.path, &journals)?,
+            journals,
         };
         backup.check()?;
         Ok((serde_json::to_vec(&backup).map_err(|_| invalid())?, guard))
@@ -173,6 +212,7 @@ impl Sessions for RecoverySessions {
             binding,
             journals,
             mut rules,
+            mut budgets,
         } = bytes.map(Backup::parse).transpose()?.unwrap_or_default();
         fs::DirBuilder::new().mode(0o700).create(dest)?;
         // A set may predate the very first journal. Keep later rules for
@@ -188,6 +228,23 @@ impl Sessions for RecoverySessions {
                 return Err(policy_error());
             }
             rules.insert(owner.clone(), kinds.clone());
+        }
+        for journal in &journals {
+            let name = budget_name(&journal.key().map_err(|_| invalid())?);
+            if let Some(snapshot) = budgets.remove(&name) {
+                let file = File::options()
+                    .create_new(true)
+                    .write(true)
+                    .mode(0o600)
+                    .open(dest.join(name))?;
+                let mut writer = io::BufWriter::new(&file);
+                snapshot.write_to(&mut writer)?;
+                writer.flush()?;
+                file.sync_all()?;
+            }
+        }
+        if !budgets.is_empty() {
+            return Err(budget_error());
         }
         if let Some((id, _)) = &binding {
             let fallen = withdrawals

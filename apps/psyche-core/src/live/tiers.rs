@@ -28,6 +28,21 @@ fn amount(name: &str) -> Result<Option<u64>, Failure> {
         .transpose()
 }
 
+pub(crate) fn budget_name(key: &SessionKey) -> String {
+    let mut digest = Sha256::new();
+    for part in [
+        key.owner.product(),
+        key.owner.person(),
+        key.owner.agent(),
+        &key.name,
+    ] {
+        digest.update((part.len() as u64).to_le_bytes());
+        digest.update(part.as_bytes());
+    }
+    let name = base16ct::lower::encode_string(&digest.finalize());
+    format!("budget-{name}.ledger")
+}
+
 impl Tiers {
     pub fn open(
         dir: &Path,
@@ -61,18 +76,7 @@ impl Tiers {
             calls: amount("PSYCHE_BACKGROUND_CALLS")?.unwrap_or(64),
             retries: amount("PSYCHE_BACKGROUND_RETRIES")?.unwrap_or(2),
         };
-        let mut digest = Sha256::new();
-        for part in [
-            key.owner.product(),
-            key.owner.person(),
-            key.owner.agent(),
-            &key.name,
-        ] {
-            digest.update((part.len() as u64).to_le_bytes());
-            digest.update(part.as_bytes());
-        }
-        let name = base16ct::lower::encode_string(&digest.finalize());
-        let file = dir.join(format!("budget-{name}.ledger"));
+        let file = dir.join(budget_name(key));
         let budget = Budget::open(&file, limits)
             .map_err(|_| Failure::new(Exit::Session, "cannot confirm the session model budget"))?;
         Ok(Self {

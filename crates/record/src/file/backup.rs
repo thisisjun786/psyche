@@ -40,10 +40,15 @@ fn read(path: &Path) -> Result<String, StoreError> {
 }
 
 impl JournalBackup {
-    fn checked(&self) -> Result<Snapshot, StoreError> {
+    /// Derive companion file names from the same identity as the journal.
+    pub fn key(&self) -> Result<SessionKey, StoreError> {
         let first = self.journal.lines().next().ok_or(INVALID)?;
         let first: Batch = serde_json::from_str(first).map_err(|_| INVALID)?;
-        let key = decode_key(&first.session)?;
+        decode_key(&first.session)
+    }
+
+    fn checked(&self) -> Result<Snapshot, StoreError> {
+        let key = self.key()?;
         let mut batches = vec![];
         let (lines, torn) = scan(self.journal.as_bytes(), &key, None, Some(&mut batches))?;
         if torn {

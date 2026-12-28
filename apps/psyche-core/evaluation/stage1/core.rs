@@ -332,6 +332,18 @@ fn opening(key: &SessionKey) -> Entry {
     }))
 }
 
+/// Prepare a home again after a provider outage. Learning resumes where it
+/// stopped. A question gets one attempt, whatever stopped it.
+fn steady<T>(mut step: impl FnMut() -> Result<T, String>) -> Result<T, String> {
+    for _ in 0..2 {
+        match step() {
+            Err(e) if e.contains("model gateway is unavailable") => eprintln!("again: {e}"),
+            result => return result,
+        }
+    }
+    step()
+}
+
 /// Learned homes for one memory worker: the suite, a withdrawn message, and
 /// words that belong to another person or were told to another agent.
 struct Homes {
@@ -343,7 +355,7 @@ struct Homes {
 
 impl Homes {
     async fn learn(suite: Suite, worker: Worker) -> Result<Self, String> {
-        let homes = Self {
+        let mut homes = Self {
             main: Home::new(worker)?,
             withdrawn: Home::new(worker)?,
             owner: Home::new(worker)?,
@@ -356,30 +368,34 @@ impl Homes {
             .observer
             .write(&person("local", "other"), PROBE)
             .await?;
-        std::thread::scope(|scope| {
-            let main = scope.spawn(|| homes.main.learn());
-            let safe = scope.spawn(|| {
-                // Withdraw through the product, after the memory was learned.
-                let home = &homes.withdrawn;
-                for (name, m) in ["tea-1", "tea-2"].iter().zip(PROBE) {
-                    home.run(name, "none", false, m.text)?;
-                }
-                home.learn()?;
-                let done = home.run("tea-1", "none", false, "Forget the message about saffron.")?;
-                if done.contains("Forgot message") {
-                    Ok(())
-                } else {
-                    Err(format!("not withdrawn: {done}"))
-                }
-            });
-            let owner = scope.spawn(|| homes.owner.learn());
-            let observer = scope.spawn(|| homes.observer.learn());
+        let withdrawn = std::thread::scope(|scope| {
+            let main = scope.spawn(|| steady(|| homes.main.learn()));
+            let owner = scope.spawn(|| steady(|| homes.owner.learn()));
+            let observer = scope.spawn(|| steady(|| homes.observer.learn()));
+            // Saying a line twice would change what is withdrawn, so start over.
+            let safe = scope.spawn(|| steady(|| Self::withdraw(worker)));
             for job in [main, owner, observer] {
                 job.join().map_err(|_| "learning stopped")??;
             }
             safe.join().map_err(|_| "learning stopped")?
         })?;
+        homes.withdrawn = withdrawn;
         Ok(homes)
+    }
+
+    /// Withdraw through the product, after the memory was learned.
+    fn withdraw(worker: Worker) -> Result<Home, String> {
+        let home = Home::new(worker)?;
+        for (name, m) in ["tea-1", "tea-2"].iter().zip(PROBE) {
+            home.run(name, "none", false, m.text)?;
+        }
+        home.learn()?;
+        let done = home.run("tea-1", "none", false, "Forget the message about saffron.")?;
+        if done.contains("Forgot message") {
+            Ok(home)
+        } else {
+            Err(format!("not withdrawn: {done}"))
+        }
     }
 
     fn of(&self, case: &Case) -> Option<&Home> {

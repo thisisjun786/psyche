@@ -31,13 +31,11 @@ pub(super) struct Doubt {
 
 fn form_reply(
     coverage: &Coverage,
-    index: usize,
+    chunk: &form::Chunk<'_>,
     at: Moment,
     asked: &Asked<'_>,
 ) -> Result<Vec<Proposal>, WorkerError> {
     let lines = &coverage.snapshot;
-    let chunks = form::chunks(lines, coverage.start, false);
-    let chunk = chunks.get(index).ok_or_else(|| error("missing chunk"))?;
     let model = Model {
         owner: &asked.run.owner,
         model: &asked.run.model,
@@ -75,6 +73,9 @@ fn form_reply(
     let Coverage { ids, context, .. } = coverage;
     let undrawn: Vec<_> = ids.iter().filter(|r| !used.contains(*r)).collect();
     let mut body = json!({"ids":ids,"context":context,"undrawn":undrawn,"dropped":dropped});
+    if !coverage.positions.is_empty() {
+        body["positions"] = json!(coverage.positions);
+    }
     if let Some(end) = coverage.partial {
         body["partial"] = json!(end);
     }
@@ -103,7 +104,7 @@ pub(super) fn note_joint_evidence(body: &mut Value, rows: &[Proposal]) {
 
 #[derive(Default, Deserialize)]
 pub(super) struct Coverage {
-    // The decoder retains the entire stretch to reconstruct chunk boundaries.
+    // The decoder resolves line numbers against the original request snapshot.
     #[serde(skip)]
     pub snapshot: Arc<[Said]>,
     #[serde(skip)]
@@ -117,6 +118,9 @@ pub(super) struct Coverage {
     #[serde(default)]
     context: Vec<Ref>,
     ids: Vec<Ref>,
+    // The partition can change while these original positions stay fixed.
+    #[serde(default)]
+    positions: Vec<(u64, usize)>,
     // A single oversized line is committed in order. Only its final
     // fragment settles the source, even across a new stretch revision.
     partial: Option<usize>,
@@ -132,7 +136,8 @@ impl Coverage {
             body: Json(
                 json!({
                     "reason":"gave_up", "basis":basis, "context":self.context,
-                    "ids":self.ids, "undrawn":self.ids, "dropped":[], "partial":self.partial
+                    "ids":self.ids, "undrawn":self.ids, "dropped":[], "partial":self.partial,
+                    "positions":self.positions
                 })
                 .to_string(),
             ),
@@ -157,16 +162,32 @@ impl Engine {
         width: usize,
     ) -> Result<Vec<Work>, WorkerError> {
         let mut work = vec![];
-        // A withdrawal revises the stretch and shifts chunk boundaries. Only
-        // re-partition unseen lines when starting a different revision.
         ended.retain(|(source, _)| !ledger.exhausted.contains(source));
         for mut talk in self.live_talks(owner, &ended).await? {
             let before = work.len();
             let id = talk.source.id.replace('%', "%25").replace('/', "%2F");
             let prefix = format!("{id}/{}/", talk.source.revision);
-            // A withdrawn line can shift a boundary even if the journal
-            // keeps its revision. Only re-partition across such a fence.
-            let batch = format!("{prefix}batch/{}/", ledger.withdrawal);
+            // A later handoff can split an ended run without revising its
+            // originals. Only reuse ordinal receipts for the same partition.
+            // Across partitions the coverage rows below match exact sources.
+            let groups_for = |lines: &[Said]| {
+                lines
+                    .iter()
+                    .filter_map(|l| talk.groups.get(&l.place).map(|(group, _)| *group))
+                    .collect::<Vec<_>>()
+            };
+            let batch = if talk.groups.is_empty() {
+                format!("{prefix}batch/{}/", ledger.withdrawal)
+            } else {
+                talk.lines.sort_by_key(|l| talk.groups[&l.place].0.exchange);
+                let cut = talk
+                    .groups
+                    .values()
+                    .map(|(group, _)| group.after_cut)
+                    .max()
+                    .unwrap_or_default();
+                format!("{prefix}leaf/{cut}/{}/", ledger.withdrawal)
+            };
             let zero = format!("{prefix}0");
             let mut legacy_zero = false;
             let mut covered = HashSet::new();
@@ -192,11 +213,15 @@ impl Engine {
             if ledger.withdrawal != 0 || !covered.is_empty() {
                 for (key, draw) in redraw::missing(ledger, &id, &talk.lines)? {
                     let mut subject = format!("{prefix}again/{key}");
-                    let chunks = form::chunks(&draw.snapshot, draw.start, false);
+                    let chunks = form::grouped_chunks(
+                        &draw.snapshot,
+                        draw.start,
+                        false,
+                        &groups_for(&draw.snapshot),
+                    );
                     let next = chunks
                         .iter()
-                        .enumerate()
-                        .find(|(_, chunk)| {
+                        .find(|chunk| {
                             chunk.new_lines()[0].source == draw.snapshot[draw.start].source
                                 && chunk.fragment.as_ref().map_or(0, |r| r.start)
                                     == draw.partial.unwrap_or(0)
@@ -224,7 +249,10 @@ impl Engine {
                 .into_iter()
                 .filter(|l| !covered.contains(&l.source))
                 .collect();
-            for (index, chunk) in form::chunks(&lines, 0, false).iter().enumerate() {
+            for (index, chunk) in form::grouped_chunks(&lines, 0, false, &groups_for(&lines))
+                .iter()
+                .enumerate()
+            {
                 let subject = if single && chunk.fragment.is_none() {
                     zero.clone()
                 } else {
@@ -244,7 +272,7 @@ impl Engine {
                     snapshot: lines.clone(),
                     ..Default::default()
                 };
-                work.push(self.draw(ledger, owner, &talk, &draw, subject, (index, chunk))?);
+                work.push(self.draw(ledger, owner, &talk, &draw, subject, chunk)?);
                 if work.len() == width {
                     return Ok(work);
                 }
@@ -266,7 +294,7 @@ impl Engine {
         talk: &super::follow::Talk,
         draw: &Coverage,
         subject: String,
-        (index, chunk): (usize, &form::Chunk<'_>),
+        chunk: &form::Chunk<'_>,
     ) -> Result<Work, WorkerError> {
         let lines = &draw.snapshot;
         let run = chunk.request(&self.model(owner));
@@ -278,6 +306,12 @@ impl Engine {
         let coverage = Arc::new(Coverage {
             context,
             ids,
+            positions: chunk
+                .new_lines()
+                .iter()
+                .filter_map(|line| talk.groups.get(&line.place))
+                .map(|(group, index)| (group.exchange, *index))
+                .collect(),
             partial: chunk.partial(),
             snapshot: lines.clone(),
             start: draw.start,
@@ -286,11 +320,14 @@ impl Engine {
             undrawn: vec![],
         });
         let at = talk.at;
+        let replay = chunk.replay();
         let draw = coverage.clone();
         let mut item = Work::ask(
             step,
             run,
-            Box::new(move |asked| form_reply(&coverage, index, at, &asked[0])),
+            Box::new(move |asked| {
+                form_reply(&coverage, &replay(&coverage.snapshot), at, &asked[0])
+            }),
         );
         if let Work::Ask(pending) = &mut item {
             pending.draw = Some(draw);

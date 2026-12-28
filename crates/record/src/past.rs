@@ -4,7 +4,7 @@
 use crate::Sessions;
 use psyche_outlets::{
     BoxFuture,
-    past::{By, Line, Past, Stretch, What},
+    past::{By, GroupedStretch, Line, LineGroup, Past, Stretch, What},
 };
 use psyche_types::*;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -204,14 +204,31 @@ fn spread(journals: &[(SessionKey, crate::Validated)], fallen: &mut HashSet<Sour
     }
 }
 
+struct CallSite {
+    run: RunId,
+    tool: String,
+    args: Json,
+    exchange: Option<u64>,
+}
+
 fn stretches(
     key: &SessionKey,
     journal: crate::Validated,
     fallen: &HashSet<SourceRef>,
     readable_through: &HashMap<String, u64>,
-) -> Result<Vec<(Stretch, At)>, Unsure> {
+) -> Result<Vec<(GroupedStretch, At)>, Unsure> {
     let mut runs = HashMap::new();
-    let mut calls = HashMap::<String, (RunId, String, Json)>::new();
+    let mut calls = HashMap::<String, CallSite>::new();
+    // A handoff may be appended well after its inclusive cut. Equal-cut
+    // rebuilds replace text without changing the partition.
+    let cuts: Vec<_> = journal
+        .items
+        .iter()
+        .filter_map(|i| match &i.event {
+            Entry::Shortened(s) => Some(s.cut),
+            _ => None,
+        })
+        .collect();
     let mut ends = HashMap::new();
     let placed = placements(&journal.items);
     let session = crate::identity(key).to_string();
@@ -237,20 +254,29 @@ fn stretches(
         let unavailable = origins.peek().is_some_and(|(_, last, _)| *last < item.seq);
         let origin = origins.peek().map(|(_, _, id)| id);
         // The writer may have reopened for another run before the result.
-        let run = match &item.event {
+        let call = match &item.event {
             Entry::ToolResult { id, .. } | Entry::LateTool { id, .. } => calls.get(id),
             Entry::ChildSettled(child) => calls.get(&child.call_id),
             _ => None,
+        };
+        let run = call.map_or(item.run, |c| c.run);
+        let exchange = match &item.event {
+            Entry::Words(m) => placed.get(&m.id).copied(),
+            _ => call.and_then(|c| c.exchange),
         }
-        .map_or(item.run, |call| call.0);
-        let stretch = runs.entry(run).or_insert_with(|| Stretch {
-            source: SourceRef {
-                id: format!("run/{session}/{}", run.0),
-                revision: 1,
-            },
-            session: key.name.clone(),
-            lines: vec![],
-        });
+        .unwrap_or(item.seq);
+        let GroupedStretch { stretch, groups } =
+            runs.entry(run).or_insert_with(|| GroupedStretch {
+                groups: vec![],
+                stretch: Stretch {
+                    source: SourceRef {
+                        id: format!("run/{session}/{}", run.0),
+                        revision: 1,
+                    },
+                    session: key.name.clone(),
+                    lines: vec![],
+                },
+            });
         let mut add = |part: usize, what: What| {
             // Publish at Ended even if a pending tool never returns. Count
             // a later addition separately from any subsequent withdrawal.
@@ -271,6 +297,11 @@ fn stretches(
                 // Different journals have unrelated counters. Count each lost line once.
                 stretch.source.revision += 1;
             } else {
+                let before = cuts.partition_point(|cut| *cut < exchange);
+                groups.push(LineGroup {
+                    after_cut: cuts[..before].last().copied().unwrap_or_default(),
+                    exchange,
+                });
                 stretch.lines.push(Line {
                     source,
                     of: None,
@@ -281,7 +312,7 @@ fn stretches(
             }
         };
         let mut result = |id: String, how: How, text: String| -> Result<(), Unsure> {
-            let (_, tool, args) = calls
+            let CallSite { tool, args, .. } = calls
                 .remove(&id)
                 .ok_or_else(|| Unsure("missing original call".into()))?;
             add(
@@ -326,10 +357,25 @@ fn stretches(
                             },
                         ),
                         Block::Call { id, tool, args, .. } if answer.end == Some(Stop::Calls) => {
-                            calls.insert(id, (run, tool, args));
+                            calls.insert(
+                                id,
+                                CallSite {
+                                    run,
+                                    tool,
+                                    args,
+                                    exchange: Some(item.seq),
+                                },
+                            );
                         }
                         _ => {}
                     }
+                }
+            }
+            // Pending closes the immediate exchange. A later settlement
+            // belongs to its own position, still in the proposing run.
+            Entry::Pending { id } => {
+                if let Some(call) = calls.get_mut(&id) {
+                    call.exchange = None;
                 }
             }
             Entry::ToolResult { id, text, how, .. } | Entry::LateTool { id, text, how, .. } => {
@@ -358,7 +404,7 @@ fn stretches(
 }
 
 impl Sessions {
-    fn read_past(&self, owner: &Owner) -> Result<Vec<(Stretch, At)>, Unsure> {
+    fn read_past(&self, owner: &Owner) -> Result<Vec<(GroupedStretch, At)>, Unsure> {
         let mut history = Vec::new();
         let error = |e| Unsure(format!("cannot read session: {e:?}"));
         let mut journals = Vec::new();
@@ -387,7 +433,10 @@ impl Sessions {
                 history.extend(runs);
             }
         }
-        history.sort_by(|(a, t), (b, u)| t.cmp(u).then_with(|| a.source.cmp(&b.source)));
+        history.sort_by(|(a, t), (b, u)| {
+            t.cmp(u)
+                .then_with(|| a.stretch.source.cmp(&b.stretch.source))
+        });
         Ok(history)
     }
 }
@@ -401,7 +450,7 @@ impl Past for Sessions {
             Ok(self
                 .read_past(owner)?
                 .into_iter()
-                .map(|(s, at)| (s.source, at))
+                .map(|(s, at)| (s.stretch.source, at))
                 .collect())
         })
     }
@@ -414,7 +463,7 @@ impl Past for Sessions {
             Ok(self
                 .read_past(owner)?
                 .into_iter()
-                .map(|(s, _)| s)
+                .map(|(s, _)| s.stretch)
                 .find(|s| &s.source == source))
         })
     }
@@ -424,12 +473,26 @@ impl Past for Sessions {
         sources: &'a [SourceRef],
     ) -> BoxFuture<'a, Result<Vec<Stretch>, Unsure>> {
         Box::pin(async move {
+            Ok(self
+                .grouped_stretches(owner, sources)
+                .await?
+                .into_iter()
+                .map(|s| s.stretch)
+                .collect())
+        })
+    }
+    fn grouped_stretches<'a>(
+        &'a self,
+        owner: &'a Owner,
+        sources: &'a [SourceRef],
+    ) -> BoxFuture<'a, Result<Vec<GroupedStretch>, Unsure>> {
+        Box::pin(async move {
             let wanted: HashSet<_> = sources.iter().collect();
             Ok(self
                 .read_past(owner)?
                 .into_iter()
                 .map(|(s, _)| s)
-                .filter(|s| wanted.contains(&s.source))
+                .filter(|s| wanted.contains(&s.stretch.source))
                 .collect())
         })
     }

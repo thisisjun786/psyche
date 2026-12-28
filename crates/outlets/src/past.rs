@@ -61,6 +61,23 @@ pub struct Stretch {
     pub session: String,
     pub lines: Vec<Line>,
 }
+
+/// Placement within a session, independent of the original line's identity.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LineGroup {
+    /// Last inclusive compaction cut strictly before this exchange, or zero.
+    pub after_cut: u64,
+    /// Placement sequence of the exchange. A call batch and its immediate
+    /// results share the assistant's sequence.
+    pub exchange: u64,
+}
+
+pub struct GroupedStretch {
+    pub stretch: Stretch,
+    /// One per original line in the same order, or empty for a flat history.
+    pub groups: Vec<LineGroup>,
+}
+
 pub trait Past: Send + Sync {
     /// Every stretch of this owner, oldest end first. All of them: runs end in another order than they began, so a
     /// position to go on from would miss some. What is done already is known from `Commit::done`.
@@ -85,6 +102,26 @@ pub trait Past: Send + Sync {
                 found.extend(self.stretch(owner, source).await?);
             }
             Ok(found)
+        })
+    }
+
+    /// Read originals and their grouping from the same snapshot. Stores
+    /// without compaction keep their existing single-stretch behavior.
+    fn grouped_stretches<'a>(
+        &'a self,
+        owner: &'a Owner,
+        sources: &'a [SourceRef],
+    ) -> BoxFuture<'a, Result<Vec<GroupedStretch>, Unsure>> {
+        Box::pin(async move {
+            Ok(self
+                .stretches(owner, sources)
+                .await?
+                .into_iter()
+                .map(|stretch| GroupedStretch {
+                    stretch,
+                    groups: vec![],
+                })
+                .collect())
         })
     }
 }

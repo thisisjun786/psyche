@@ -5,7 +5,7 @@ use super::{
 };
 use psyche_outlets::{
     Cancel,
-    past::{By, Stretch, What},
+    past::{By, GroupedStretch, Stretch, What},
 };
 
 #[derive(Clone)]
@@ -109,7 +109,7 @@ impl Engine {
         let mut talks = Vec::new();
         let person_label = self.person_label(owner);
         // One read of the past serves every stretch this pass needs.
-        let mut read = HashMap::<SourceRef, Stretch>::new();
+        let mut read = HashMap::<SourceRef, GroupedStretch>::new();
         let mut shifted = 0;
         // Past gives end order. A late insertion can move the positions of
         // later stretches of that session, but never of another session.
@@ -138,15 +138,37 @@ impl Engine {
                     })
                     .cloned()
                     .collect();
-                let found = self.past.stretches(owner, &wanted).await.map_err(unsure)?;
-                read.extend(found.into_iter().map(|s| (s.source.clone(), s)));
+                let found = self
+                    .past
+                    .grouped_stretches(owner, &wanted)
+                    .await
+                    .map_err(unsure)?;
+                read.extend(found.into_iter().map(|s| (s.stretch.source.clone(), s)));
             }
-            let Some(stretch) = read.remove(&source) else {
+            let Some(GroupedStretch { stretch, groups }) = read.remove(&source) else {
                 continue;
             };
             let session = stretch.session.clone();
             let place = places.entry(session.clone()).or_default();
             let start = *place;
+            if !groups.is_empty() && groups.len() != stretch.lines.len() {
+                return Err(WorkerError("incomplete line grouping".into()));
+            }
+            let groups = if fresh.is_none() && !groups.is_empty() {
+                (start..)
+                    .zip(
+                        stretch
+                            .lines
+                            .iter()
+                            .zip(groups)
+                            .filter(|(line, _)| !matches!(line.what, What::Noted { .. }))
+                            .enumerate()
+                            .map(|(index, (_, group))| (group, index)),
+                    )
+                    .collect()
+            } else {
+                HashMap::new()
+            };
             let lines = convert(owner, person_label, self.past_epoch, stretch, place)?;
             positions.insert(
                 source.clone(),
@@ -167,6 +189,7 @@ impl Engine {
                 }
             } else {
                 talks.push(Talk {
+                    groups,
                     source,
                     at: past_time(self.past_epoch, at),
                     lines,

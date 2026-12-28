@@ -21,6 +21,15 @@ pub(super) struct Numbers(HashMap<u64, u64>);
 #[derive(Deserialize)]
 struct Coverage {
     ids: Vec<Ref>,
+    #[serde(default)]
+    positions: Vec<(u64, usize)>,
+}
+
+// Keep pre-upgrade batches in their existing order ahead of resumed work.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Position<'a> {
+    Batch(&'a str, u64, usize),
+    Journal(u64, usize),
 }
 
 impl Numbers {
@@ -36,10 +45,18 @@ impl Numbers {
                 };
                 let coverage: Coverage = serde_json::from_str(&r.proposal.body.0)
                     .map_err(|_| error("invalid form coverage"))?;
+                // Partition keys identify work, not chronology. The journal
+                // supplies placement even when a later cut resets chunk zero.
+                let run = talk.split_once('/').map_or(talk, |(id, _)| id);
+                let ordinal = chunk.parse::<u64>().unwrap_or_default();
                 for (index, id) in coverage.ids.into_iter().enumerate() {
                     // A later redraw must keep the line's original position.
                     lines.entry(id).or_insert_with(|| {
-                        (talk, chunk.parse::<usize>().unwrap_or_default(), index)
+                        let position = match coverage.positions.get(index) {
+                            Some(&(exchange, offset)) => Position::Journal(exchange, offset),
+                            None => Position::Batch(talk, ordinal, index),
+                        };
+                        (run, position)
                     });
                 }
             }

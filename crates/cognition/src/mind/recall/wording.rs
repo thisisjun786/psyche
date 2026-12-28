@@ -65,6 +65,49 @@ fn inflections(word: &str, out: &mut BTreeSet<String>) {
     }
 }
 
+/// Lower-case words in order. Grammar and punctuation leave a gap.
+fn content(text: &str) -> Vec<Option<String>> {
+    text.split_whitespace()
+        .flat_map(|token| {
+            let open = token.ends_with(|c: char| !c.is_alphanumeric());
+            let mut words: Vec<_> = token
+                .split(|c: char| !c.is_alphanumeric())
+                .filter(|w| !w.is_empty())
+                .map(|w| Some(w.to_lowercase()).filter(|w| !GRAMMAR.contains(&w.as_str())))
+                .collect();
+            if open {
+                words.push(None);
+            }
+            words
+        })
+        .collect()
+}
+
+/// Each subject of the question with the regular forms it may take.
+pub(super) fn subjects(question: &str) -> Vec<BTreeSet<String>> {
+    let mut seen = BTreeSet::new();
+    content(question)
+        .into_iter()
+        .flatten()
+        .filter(|word| seen.insert(word.clone()))
+        .map(|word| {
+            let mut forms = BTreeSet::new();
+            inflections(&word, &mut forms);
+            forms.insert(word);
+            forms
+        })
+        .collect()
+}
+
+/// Pairs of neighbouring words such as "biscuit tin", which single out a
+/// thing where either word alone would not.
+pub(super) fn pairs(text: &str) -> BTreeSet<[String; 2]> {
+    content(text)
+        .windows(2)
+        .filter_map(|pair| Some([pair[0].clone()?, pair[1].clone()?]))
+        .collect()
+}
+
 /// Keep the wording of the question, drop its grammar and add the regular
 /// forms of what is left. A question made only of grammar stays as it is.
 pub(super) fn terms(question: &str) -> String {
@@ -78,8 +121,16 @@ pub(super) fn terms(question: &str) -> String {
         if word.is_empty() || (!name && GRAMMAR.contains(&lower.as_str())) {
             continue;
         }
-        kept.push(token.to_owned());
-        plain.insert(lower);
+        // Split off a possessive. Its bare "s" would match every "it's".
+        let end = token.trim_end_matches(|c: char| !c.is_alphanumeric());
+        let owner = end.strip_suffix("'s").or(end.strip_suffix("\u{2019}s"));
+        kept.push(owner.unwrap_or(token).to_owned());
+        plain.insert(match owner {
+            Some(_) => lower[..lower.len() - 1]
+                .trim_end_matches(['\'', '\u{2019}'])
+                .to_owned(),
+            None => lower,
+        });
     }
     if kept.is_empty() {
         return question.to_owned();
@@ -106,6 +157,8 @@ mod tests {
         assert_eq!(terms("What is it?"), "What is it?");
         assert!(has("Did Will call?", "Will"));
         assert!(has("Which visa did the US ask for?", "US"));
+        assert_eq!(terms("Biscuit's owner?").split(' ').next(), Some("Biscuit"));
+        assert!(!has("Is it Nadia\u{2019}s?", "s") && has("Nadia's boat", "Nadia"));
         assert!(terms("notes/a.txt and more").starts_with("notes/a.txt more"));
     }
 
@@ -123,6 +176,15 @@ mod tests {
         ] {
             assert!(has(asked, stored), "{asked} {stored}: {}", terms(asked));
         }
+    }
+
+    #[test]
+    fn pairs_name_one_thing_and_stop_at_grammar_and_punctuation() {
+        let pair = |a: &str, b: &str| [a.to_owned(), b.to_owned()];
+        assert_eq!(
+            pairs("I hid it in the blue tea chest, locked."),
+            BTreeSet::from([pair("blue", "tea"), pair("tea", "chest")])
+        );
     }
 
     #[test]

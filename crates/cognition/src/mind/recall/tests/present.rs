@@ -65,6 +65,40 @@ fn following_names_respects_the_knowledge_cutoff() {
     assert!(position(&run(recall(&view, &q)).unwrap(), 2).is_some());
 }
 
+#[test]
+fn an_unnamed_thing_leads_to_where_it_went() {
+    let view = store(&[
+        "The deed is in the blue tea chest.",
+        "I drank tea by the blue door.",
+        "We carried the tea chest down to the cellar.",
+    ]);
+    let result = ask(&view, "Where is the deed?");
+    assert!(position(&result, 3).is_some());
+    // Sharing single words with the match is not the same thing.
+    assert_eq!(position(&result, 2), None);
+}
+
+#[test]
+fn each_part_of_the_question_gets_its_entry_before_more_of_the_same() {
+    let view = store(&[
+        "Rowing on the canal, 4 kilometres of rowing.",
+        "Rowing on the canal again.",
+        "Rowing on the canal once more.",
+        "The lake took 9.",
+    ]);
+    let result = ask(&view, "How far were my rowing trips on the canal and lake?");
+    let lake = position(&result, 4).unwrap();
+    assert!(lake < position(&result, 2).unwrap());
+    assert!(result.ranking.hits[lake].ranks.contains_key(&Path::Cover));
+}
+
+#[test]
+fn a_period_that_spans_everything_does_not_decide_by_storage_order() {
+    let view = store(&["The tap drips.", "The bell rang.", "The router broke."]);
+    let result = ask(&view, "When in January 1970 did my router break?");
+    assert_eq!(position(&result, 3), Some(0));
+}
+
 fn moved(why: Why) -> MemoryView {
     let view = store(&["My desk is on floor 3.", "My desk is on floor 8."]);
     decide(&view, 1, 2, Standing::Replaces(why), None);

@@ -177,9 +177,10 @@ fn only_an_object_can_abstain_on_the_wire() {
 
 #[test]
 fn every_suite_is_well_formed() {
-    let mut names = std::collections::BTreeSet::new();
     let mut ids = std::collections::BTreeSet::new();
     for suite in SUITES {
+        // Authors who cannot see each other's suites may pick the same name.
+        let mut names = std::collections::BTreeSet::new();
         let days: Vec<_> = suite.history.iter().map(|m| m.day).collect();
         assert!(days.is_sorted(), "{}", suite.name);
         for m in suite.history {
@@ -206,7 +207,19 @@ fn one_suite_is_selected_and_mistakes_do_not_reach_a_model() {
         parse(&["--suite", "heldout", "--live"]),
         Some(("heldout", true))
     );
-    for wrong in [&["--suite"][..], &["--suite", "x"], &["--fast"]] {
+    // The installed command only runs live, and always learns afresh.
+    assert!(
+        options(&["--live", "--core"].map(String::from))
+            .unwrap()
+            .core
+    );
+    for wrong in [
+        &["--suite"][..],
+        &["--suite", "x"],
+        &["--fast"],
+        &["--core"],
+        &["--live", "--core", "--seats", "dir"],
+    ] {
         assert_eq!(parse(wrong), None);
     }
 }

@@ -18,8 +18,10 @@ pub enum Path {
     Words,
     Links,
     Time,
-    /// Names met in the strongest matches of the other paths.
+    /// Names and things met in the strongest matches of the other paths.
     Names,
+    /// First to mention a part of the question that better hits left out.
+    Cover,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -216,7 +218,14 @@ async fn fuse(mut paths: Vec<(Path, Search<'_>)>, deadline: Instant) -> Ranking 
                         if *path == Path::Time && hits.is_empty() {
                             return false;
                         }
-                        for (rank, hit) in (1_u32..).zip(hits) {
+                        // Entries inside the asked period all fit it equally.
+                        // Share the place, or storage order would decide.
+                        let (mut rank, mut last) = (1, None);
+                        for (place, hit) in (1_u32..).zip(hits) {
+                            if *path != Path::Time || last != Some(hit.score) {
+                                rank = place;
+                            }
+                            last = Some(hit.score);
                             votes
                                 .entry(hit.item)
                                 .or_default()

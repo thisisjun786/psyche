@@ -132,10 +132,25 @@ def result(data, key, stage1=False):
     return output
 
 
-def main():
+def execute(command):
+    """Start one program with the credential in its environment only."""
+    if not command:
+        fail("expected a program", 2)
+    os.environ.pop("EXPERIENTIAL_API_KEY", None)
+    os.environ.update(ICARUS_BASE_URL=BASE_URL, ICARUS_API_KEY=api_key(),
+                      PSYCHE_FORMAT="openai-responses")
     try:
-        # Background extraction answers for a whole conversation at once. Core
-        # sets no output cap there, so only the reader keeps the short one.
+        os.execv(command[0], command)
+    except OSError:
+        fail("cannot start the program")
+
+
+def main():
+    if sys.argv[1:2] == ["--exec"]:
+        execute(sys.argv[2:])
+    try:
+        # Background extraction answers for a whole conversation at once, under
+        # the same cap Core gives it. Only the reader keeps the short one.
         store = sys.argv[1:] == ["--store"]
         stage1 = store or sys.argv[1:] == ["--stage1"]
         body = request_body(stage1, 32768 if store else 2048)

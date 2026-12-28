@@ -225,7 +225,7 @@ fn temporal_hint_does_not_filter_words_or_links() {
     q.vector = &[1., 0.];
     let answer = run(recall(&view, &q)).unwrap();
     assert_eq!(answer.ranking.hits[0].item, Item::Claim(4));
-    assert_eq!(answer.ranking.hits[0].ranks.len(), 4);
+    assert_eq!(answer.ranking.hits[0].ranks.len(), 5);
     assert_eq!(answer, run(recall(&view, &q)).unwrap());
     assert!(answer.note.unwrap().text.contains("orchid"));
 }
@@ -249,7 +249,8 @@ fn time_vote_promotes_todays_fact_over_the_three_path_winner() {
     let baseline = run(recall(&view, &q)).unwrap().ranking;
     assert_eq!(baseline.hits[0].item, Item::Claim(1));
     assert_eq!(baseline.hits[1].item, Item::Claim(2));
-    assert!((baseline.hits[0].score - 3.0 / 61.0).abs() < 1e-12);
+    // Three searches, and the first entry to cover the question.
+    assert!((baseline.hits[0].score - 4.0 / 61.0).abs() < 1e-12);
     for path in [Path::Meaning, Path::Words, Path::Links] {
         assert_eq!(baseline.hits[0].ranks[&path], 1);
         assert_eq!(baseline.hits[1].ranks[&path], 2);
@@ -262,9 +263,14 @@ fn time_vote_promotes_todays_fact_over_the_three_path_winner() {
     assert_eq!(winner.item, Item::Claim(2));
     let mut expected = baseline.hits[1].ranks.clone();
     expected.insert(Path::Time, 1);
+    // It is also the first to cover the question now.
+    expected.insert(Path::Cover, 1);
     assert_eq!(winner.ranks, expected);
-    assert!((winner.score - (3.0 / 62.0 + 1.0 / 61.0)).abs() < 1e-12);
-    assert_eq!(ranked.hits[1], baseline.hits[0]);
+    assert!((winner.score - (3.0 / 62.0 + 2.0 / 61.0)).abs() < 1e-12);
+    let mut earlier = baseline.hits[0].ranks.clone();
+    earlier.remove(&Path::Cover);
+    assert_eq!(ranked.hits[1].item, baseline.hits[0].item);
+    assert_eq!(ranked.hits[1].ranks, earlier);
     assert_eq!(ranked, run(recall(&view, &q)).unwrap().ranking);
 }
 

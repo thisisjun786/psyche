@@ -223,6 +223,13 @@ impl Sessions {
             }
         }
         for (key, journal) in journals {
+            // The agent wrote a delegated task and its result returns to the
+            // conversation that asked. Neither is something the person said.
+            if matches!(journal.items.first().map(|i| &i.event),
+                Some(Entry::Opened(o)) if o.parent.is_some())
+            {
+                continue;
+            }
             if let Ok(runs) = stretches(&key, journal, &fallen, &readable_through) {
                 history.extend(runs);
             }

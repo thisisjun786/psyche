@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
-//! Follow names from the strongest matches to evidence the question cannot
+//! Follow names and things from the strongest matches to evidence the question cannot
 //! name. "Who bought my bicycle?" finds the bicycle's name first, and only
 //! that name finds the sale.
-use super::{Path, Query, Ranked, Ranking, Status, hints, rank::Search, until};
+use super::{Path, Query, Ranked, Ranking, Status, hints, rank::Search, until, wording};
 use crate::mind::ports::{Hit, Item, View};
 use psyche_outlets::commit::Unsure;
 use std::{
@@ -21,17 +21,19 @@ fn words(text: &str) -> impl Iterator<Item = &str> {
         .filter(|w| !w.is_empty())
 }
 
-struct Seed {
-    item: Item,
+/// What one hit says, before the evidence around it is loaded.
+pub(super) struct Hydrated {
+    pub item: Item,
+    pub text: String,
+    speaker: String,
     names: Vec<String>,
 }
 
-async fn hydrate(
+pub(super) async fn hydrate(
     view: &dyn View,
     q: &Query<'_>,
     items: &[Item],
-    known: &HashSet<String>,
-) -> Result<Vec<Seed>, Unsure> {
+) -> Result<Vec<Hydrated>, Unsure> {
     let mut ids = vec![];
     let mut refs = vec![];
     for item in items {
@@ -50,50 +52,90 @@ async fn hydrate(
     } else {
         view.lines(q.owner, &refs, 0).await?
     };
-    let mut seeds = vec![];
-    for item in items {
-        let mut names = vec![];
-        let (text, speaker) = match item {
-            Item::Claim(id) => {
-                let Some(row) = claims.iter().find(|row| row.seq == *id) else {
-                    continue;
-                };
-                let c = &row.claim;
-                names.extend(c.about.iter().cloned());
-                if let Some(r) = &c.relation {
-                    names.extend([r.subject.clone(), r.object.clone()]);
+    Ok(items
+        .iter()
+        .filter_map(|item| {
+            let mut names = vec![];
+            let (text, speaker) = match item {
+                Item::Claim(id) => {
+                    let c = &claims.iter().find(|row| row.seq == *id)?.claim;
+                    names.extend(c.about.iter().cloned());
+                    if let Some(r) = &c.relation {
+                        names.extend([r.subject.clone(), r.object.clone()]);
+                    }
+                    (&c.text, &c.holder)
                 }
-                (&c.text, &c.holder)
-            }
-            Item::Said(id) => {
-                let Some(line) = lines.iter().find(|l| l.source == *id) else {
-                    continue;
-                };
-                (&line.text, &line.speaker)
-            }
-        };
-        names.extend(hints::cased_names(text));
-        let speaker = speaker.to_lowercase();
+                Item::Said(id) => {
+                    let line = lines.iter().find(|l| l.source == *id)?;
+                    (&line.text, &line.speaker)
+                }
+            };
+            names.extend(hints::cased_names(text));
+            Some(Hydrated {
+                item: item.clone(),
+                text: text.clone(),
+                speaker: speaker.to_lowercase(),
+                names,
+            })
+        })
+        .collect())
+}
+
+impl Hydrated {
+    /// Names worth following that the question does not contain.
+    fn names(&self, known: &HashSet<String>) -> Vec<String> {
         let mut seen = HashSet::new();
-        names.retain(|name| {
-            // An ordinary noun is a topic, and its other mentions are not
-            // evidence about this one. Scripts without case keep all names.
-            let proper = name.contains(char::is_uppercase) || !name.contains(char::is_lowercase);
-            let name = name.trim().to_lowercase();
-            // A name the question already contains has had its search.
-            proper
-                && name.chars().count() > 1
-                && name != speaker
-                && !words(&name).all(|w| known.contains(w))
-                && seen.insert(name)
-        });
-        names.truncate(NAMES);
-        seeds.push(Seed {
-            item: item.clone(),
-            names,
-        });
+        self.names
+            .iter()
+            .filter(|name| {
+                // An ordinary noun is a topic, and its other mentions are not
+                // evidence about this one. Scripts without case keep all names.
+                let proper =
+                    name.contains(char::is_uppercase) || !name.contains(char::is_lowercase);
+                let name = name.trim().to_lowercase();
+                // A name the question already contains has had its search.
+                proper
+                    && name.chars().count() > 1
+                    && name != self.speaker
+                    && !words(&name).all(|w| known.contains(w))
+                    && seen.insert(name)
+            })
+            .take(NAMES)
+            .cloned()
+            .collect()
     }
-    Ok(seeds)
+}
+
+/// Other entries about the same unnamed thing. "The passport is in the green
+/// tin" leads to "I moved the green tin", though neither noun is a name.
+async fn things(
+    view: &dyn View,
+    q: &Query<'_>,
+    seed: &Hydrated,
+    known: &HashSet<String>,
+) -> Result<Vec<Item>, Unsure> {
+    let mut pairs = wording::pairs(&seed.text);
+    pairs.retain(|pair| !pair.iter().all(|w| known.contains(w)));
+    if pairs.is_empty() {
+        return Ok(vec![]);
+    }
+    let terms: BTreeSet<_> = pairs.iter().flatten().map(String::as_str).collect();
+    let terms = terms.into_iter().collect::<Vec<_>>().join(" ");
+    let items: Vec<_> = view
+        .by_words(q.owner, &terms, q.scope, COMMON)
+        .await?
+        .into_iter()
+        .map(|hit| hit.item)
+        .filter(|item| *item != seed.item)
+        .collect();
+    Ok(hydrate(view, q, &items)
+        .await?
+        .into_iter()
+        // The original of a claim says nothing new about the thing.
+        .filter(|other| other.text != seed.text)
+        .filter(|other| !pairs.is_disjoint(&wording::pairs(&other.text)))
+        .map(|other| other.item)
+        .collect())
 }
 
 pub(super) async fn follow(
@@ -163,14 +205,33 @@ async fn search(
     for width in SEEDS.into_iter().skip(1).chain([0]) {
         let items: Vec<_> = frontier.iter().map(|(_, item)| item.clone()).collect();
         visited.extend(items.iter().cloned());
-        let seeds = hydrate(view, q, &items, &known).await?;
-        let mut searches: Vec<(u32, Search<'_>)> = vec![];
+        let seeds = hydrate(view, q, &items).await?;
+        let mut found = BTreeMap::<Item, u32>::new();
+        if width > 0 {
+            for seed in &seeds {
+                let Some((rank, _)) = frontier.iter().find(|(_, item)| *item == seed.item) else {
+                    continue;
+                };
+                let related = things(view, q, seed, &known).await?;
+                let related = related.into_iter().filter(|item| !visited.contains(item));
+                for (position, item) in (1_u32..).zip(related) {
+                    let rank = rank + position;
+                    found
+                        .entry(item)
+                        .and_modify(|old| *old = rank.min(*old))
+                        .or_insert(rank);
+                }
+            }
+        }
         let names: Vec<_> = seeds
             .iter()
             .filter_map(|seed| {
                 let (rank, _) = frontier.iter().find(|(_, item)| *item == seed.item)?;
-                Some(seed.names.iter().map(move |name| (*rank, name)))
+                let names = seed.names(&known);
+                Some(names.into_iter().map(move |name| (*rank, name)))
             })
+            .collect::<Vec<_>>()
+            .into_iter()
             .flatten()
             .filter(|(_, name)| {
                 let fresh = words(name).any(|w| !known.contains(&w.to_lowercase()));
@@ -178,10 +239,10 @@ async fn search(
                 fresh
             })
             .collect();
+        let mut searches: Vec<(u32, Search<'_>)> = vec![];
         for (rank, name) in &names {
             searches.push((*rank, view.by_words(q.owner, name, q.scope, COMMON + 1)));
         }
-        let mut found = BTreeMap::<Item, u32>::new();
         for (rank, pending) in searches {
             let hits: Vec<Hit> = pending.await?;
             if hits.len() > COMMON {

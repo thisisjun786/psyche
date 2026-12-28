@@ -135,3 +135,29 @@ async fn a_fork_shows_inherited_lines_under_their_original_identity() {
     );
     assert_eq!(texts(&db, &copy).await, ["before the fork", "reply"]);
 }
+
+#[tokio::test]
+async fn a_delegated_task_is_not_something_the_person_said() {
+    let folder = Folder::new("delegated-past");
+    let db = Sessions::at(&folder.0);
+    let _parent = start(&db).await;
+    let before = db.ended(&key().owner).await.unwrap();
+    assert_eq!(before.len(), 1);
+    let child = SessionKey {
+        name: "child".into(),
+        ..key()
+    };
+    let gate = Gate::new(Box::new(Deny));
+    let mut s = Session::open(child.clone(), RunId(1), &gate, db.create(&child).unwrap())
+        .await
+        .unwrap();
+    let mut opening = settings(Format::Messages);
+    opening.affinity = child;
+    opening.parent = Some(ChildFirst {
+        parent: key(),
+        call_id: "call".into(),
+        grant: opening.grant.clone(),
+    });
+    write_conversation(&mut s, opening).await;
+    assert_eq!(db.ended(&key().owner).await.unwrap(), before);
+}

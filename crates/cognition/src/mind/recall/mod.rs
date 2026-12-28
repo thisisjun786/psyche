@@ -5,6 +5,7 @@
 mod bridge;
 mod changes;
 mod conformance;
+mod cover;
 mod evidence;
 mod hints;
 mod memory;
@@ -158,6 +159,7 @@ pub async fn recall(view: &dyn View, query: &Query<'_>) -> Result<Recall, Unsure
     }
     // Reserve time for hydration, optional reranking and the final seat check.
     let mut ranking = rank::search(view, query, deadline - budget / 3).await;
+    cover::credit(view, query, &mut ranking, deadline - budget / 3).await;
     bridge::follow(view, query, &mut ranking, deadline - budget / 3).await;
     if ranking.hits.is_empty() {
         return Ok(Recall {

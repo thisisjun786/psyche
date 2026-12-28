@@ -186,7 +186,7 @@ fn timing_200k() {
         answer.ranking.paths,
         note.text.chars().count()
     );
-    assert_eq!(answer.ranking.paths.len(), 4);
+    assert_eq!(answer.ranking.paths.len(), 5);
     assert!(
         answer
             .ranking

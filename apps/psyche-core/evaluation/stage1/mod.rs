@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 mod baselines;
 mod cases;
+mod core;
 mod heldout;
+mod heldout2;
 mod practice;
 mod store;
 #[cfg(test)]
@@ -23,8 +25,10 @@ impl Arm {
 }
 
 /// One frozen conversation history and its questions. `practice` was used to
-/// change the engine. `heldout` was written by an author who saw neither the
-/// engine nor the baselines, and stayed unread until the engine was frozen.
+/// change the engine. The two held-out suites were written by authors who saw
+/// neither the engine nor the baselines, and stayed unread until the engine
+/// was frozen. The first one then exposed weaknesses that were fixed, so only
+/// `heldout2` still measures unseen questions.
 #[derive(Clone, Copy)]
 struct Suite {
     name: &'static str,
@@ -32,7 +36,7 @@ struct Suite {
     cases: &'static [Case],
 }
 
-const SUITES: [Suite; 3] = [
+const SUITES: [Suite; 4] = [
     Suite {
         name: "stage1",
         history: HISTORY,
@@ -47,6 +51,11 @@ const SUITES: [Suite; 3] = [
         name: "heldout",
         history: heldout::HISTORY,
         cases: heldout::CASES,
+    },
+    Suite {
+        name: "heldout2",
+        history: heldout2::HISTORY,
+        cases: heldout2::CASES,
     },
 ];
 
@@ -207,6 +216,16 @@ struct Cell {
     failure: Option<&'static str>,
 }
 
+fn correct(case: &Case, answer: &Value) -> bool {
+    match case.answer {
+        Some(expected) if answer.is_u64() => answer.as_u64() == expected.parse::<u64>().ok(),
+        Some(expected) => answer
+            .as_str()
+            .is_some_and(|v| v.trim().eq_ignore_ascii_case(expected)),
+        None => answer.is_null(),
+    }
+}
+
 fn grade(case: &Case, ctx: &Context, reply: Option<&Reply>) -> (usize, bool, Option<&'static str>) {
     let hits = case
         .gold
@@ -219,16 +238,7 @@ fn grade(case: &Case, ctx: &Context, reply: Option<&Reply>) -> (usize, bool, Opt
     if !(reply.answer.is_null() || reply.answer.is_string() || reply.answer.is_u64()) {
         return (hits, false, Some("format"));
     }
-    let correct = match case.answer {
-        Some(expected) if reply.answer.is_u64() => {
-            reply.answer.as_u64() == expected.parse::<u64>().ok()
-        }
-        Some(expected) => reply
-            .answer
-            .as_str()
-            .is_some_and(|v| v.trim().eq_ignore_ascii_case(expected)),
-        None => reply.answer.is_null(),
-    };
+    let correct = correct(case, &reply.answer);
     let cited = reply.sources.len() == case.gold.len()
         && case.gold.iter().all(|id| reply.sources.contains(id));
     let failure = if hits < case.gold.len() {
@@ -439,17 +449,20 @@ async fn execute(run: &Run) -> Result<(Value, bool), String> {
 struct Run {
     suite: Suite,
     live: bool,
+    /// Ask the installed command instead of the paired readers.
+    core: bool,
     /// Keep what the engine stored here and start from it next time. For
     /// work on retrieval alone. A published score stores afresh.
     seats: Option<std::path::PathBuf>,
 }
 
 fn options(args: &[String]) -> Option<Run> {
-    let (mut suite, mut live, mut seats) = (SUITES[0], false, None);
+    let (mut suite, mut live, mut core, mut seats) = (SUITES[0], false, false, None);
     let mut args = args.iter();
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--live" if !live => live = true,
+            "--core" if !core => core = true,
             "--suite" => {
                 let name = args.next()?;
                 suite = *SUITES.iter().find(|s| s.name == name)?;
@@ -458,18 +471,32 @@ fn options(args: &[String]) -> Option<Run> {
             _ => return None,
         }
     }
-    Some(Run { suite, live, seats })
+    // The command always calls the live model and always learns afresh.
+    if core && (!live || seats.is_some()) {
+        return None;
+    }
+    Some(Run {
+        suite,
+        live,
+        core,
+        seats,
+    })
 }
 
 pub async fn run(args: &[String]) -> std::process::ExitCode {
     use std::process::ExitCode;
     let Some(run) = options(args) else {
         eprintln!(
-            "usage: memory-eval --longmemeval [--suite stage1|practice|heldout] [--live] [--seats DIR]"
+            "usage: memory-eval --longmemeval [--suite stage1|practice|heldout|heldout2] [--live [--core]] [--seats DIR]"
         );
         return ExitCode::from(2);
     };
-    match execute(&run).await {
+    let result = if run.core {
+        core::run(run.suite).await
+    } else {
+        execute(&run).await
+    };
+    match result {
         Ok((report, passed)) => {
             println!("{report:#}");
             if passed {

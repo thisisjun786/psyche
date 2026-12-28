@@ -2217,9 +2217,9 @@
         240
       ],
       "proof": {
-        "commit": "354e39b317e48be9c496f2ccac0dd56d8eb2ed2e",
+        "commit": "b9783d5e3200cb7ab744a83a469f7b020e43d52f",
         "checked_at": "2026-12-28",
-        "evidence": "2852 passed, 83 skipped. 21 doctests passed. Escaped quotes stayed private. Echoes and shortened forks preserved withdrawal counts. 02681349b covers live and PG18 checks, 904ba68ef covers isolation."
+        "evidence": "2853 tests and 21 doctests passed, 83 skipped. Escaped quotes and 13 variants stayed private. Echoes and forks kept exact counts. 02681349b covers live and PG18 checks, 904ba68ef covers isolation."
       }
     },
     {

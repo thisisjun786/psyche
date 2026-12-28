@@ -17,7 +17,7 @@ startup. The encoder still refuses a token budget for direct Responses.
 
 `Gateway::open_subscription` answers through the provider's own client, signed
 in by a person on this computer. [`Provider`](src/live/subscription.rs) names the
-clients it can drive. Today that is the official `claude` command. Another client
+clients it can drive: the official `claude` command and `codex app-server`. Another client
 implements the private `Harness` and `Resident` traits there. A connection of any
 kind, including HTTP, can use the same [`Slots`](src/live/subscription/slots.rs):
 it implements `Ask` and tells each `Slot` what it learned as a `Report`.
@@ -53,7 +53,34 @@ account, the provider can charge the one request that crosses a limit. Psyche
 closes a sign-in at 95% or at the first report of extra usage, whichever comes
 first. Only turning extra usage off in the account settings rules it out.
 
-Tests use a [scripted client](tests/fixtures/claude_cli.py) and contact no provider.
+### The `codex` client
+
+[`codex`](src/live/subscription/codex.rs) speaks JSON-RPC with `codex app-server`.
+Requests use the Responses format, so a journal can continue over HTTP.
+
+- **Home.** Each client gets a private `CODEX_HOME` that is deleted with it. It holds
+  Psyche's settings and a link to the sign-in's `auth.json`. The person's own
+  settings, instructions, sessions and tool servers are not read or changed. The
+  official client may refresh the sign-in through that link. A copy would sign
+  the person's own client out, because a refresh token works once.
+- **Tools and shortening.** Turning features off is not enough. The bundled model
+  descriptions still offer a tool that edits files, and the client shortens a
+  conversation near the model's limit. Psyche gives the client its own
+  description of the one model in use, without either. If the client still
+  reports a tool of its own, the request stops. If it reports shortening, the
+  request returns `TooLong` and Psyche shortens the conversation itself.
+- **A new client** gets the recorded conversation without encrypted reasoning,
+  which belongs to the account that produced it.
+- **Limits.** Before the first request the client reports the account's plan and
+  allowance. Psyche sends nothing if they cannot be read. From 90% it asks again
+  before every request.
+
+The client has no setting for the output limit, so `max_output` has no effect
+here. It always asks for strict structured answers. A schema with optional fields
+goes into the instructions instead.
+
+Tests use scripted clients for [`claude`](tests/fixtures/claude_cli.py) and
+[`codex`](tests/fixtures/codex_cli.py) and contact no provider.
 
 ## Gateway security
 

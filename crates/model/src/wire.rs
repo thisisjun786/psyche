@@ -269,7 +269,7 @@ pub(crate) fn messages_block(block: &Block) -> Result<String, ModelError> {
     })
 }
 
-fn responses_block(block: &Block) -> Result<String, ModelError> {
+pub(crate) fn responses_block(block: &Block) -> Result<String, ModelError> {
     Ok(match block {
         Block::Text(text) => json!({"type":"input_text","text":text}).to_string(),
         Block::Image { mime, base64 } => {

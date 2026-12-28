@@ -2349,7 +2349,7 @@
         "claude-cli 헤더·시스템 문구를 위장해 소비자 OAuth 토큰으로 직접 HTTP API를 호출하거나 TUI 가상 터미널 흉내를 내는 구현",
         "매 턴 새 프로세스로 전체 대화를 재전송하거나 타 기기 OAuth 토큰을 복제·풀링하고, extra usage 과금을 허용하거나 한도 팝업을 띄우는 구현"
       ],
-      "current_gap": "Claude 공식 구독 경로(공식 CLI 전송·상주 세션·한 컴퓨터 다계정 전환·추가 과금 차단)는 구현됐다. ChatGPT(device-code 포함)·Grok 공식 구독 경로는 아직 없다.",
+      "current_gap": "Claude 공식 CLI 경로와 ChatGPT 공식 codex app-server 경로(device-code 로그인 포함)는 구현됐다. ChatGPT 직접 HTTP와 Grok 경로는 아직 없고, 실제 구독 계정 왕복은 실행하지 않았다.",
       "evidence": [
         "review-ailoy-cli-models",
         "review-claude-agent-sdk-rs",

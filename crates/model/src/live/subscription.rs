@@ -7,6 +7,7 @@
 //! a request moves to the next one or stops. Nothing here can buy extra usage.
 mod claude;
 mod clock;
+mod codex;
 mod process;
 pub(in crate::live) mod slots;
 mod turn;
@@ -84,15 +85,18 @@ fn fatal(reason: &str) -> ModelError {
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub enum Provider {
     Claude,
+    /// ChatGPT through the official `codex` client.
+    Codex,
 }
 
 impl Provider {
-    pub const ALL: [Self; 1] = [Self::Claude];
+    pub const ALL: [Self; 2] = [Self::Claude, Self::Codex];
 
     #[must_use]
     pub const fn name(self) -> &'static str {
         match self {
             Self::Claude => "claude",
+            Self::Codex => "codex",
         }
     }
 
@@ -108,12 +112,14 @@ impl Provider {
     pub const fn protocol(self) -> Protocol {
         match self {
             Self::Claude => Protocol::Messages,
+            Self::Codex => Protocol::Responses,
         }
     }
 
     fn harness(self) -> &'static dyn Harness {
         match self {
             Self::Claude => &claude::Claude,
+            Self::Codex => &codex::Codex,
         }
     }
 }
@@ -351,7 +357,7 @@ pub(super) async fn start<'a>(
     cancel: &'a Cancel,
 ) -> Result<Box<dyn Answering + 'a>, ModelError> {
     let deadline = tokio::time::Instant::now() + MAX_ATTEMPT;
-    let turn = Turn::read(body).inspect_err(|_| {
+    let turn = Turn::read(body, attempt.format).inspect_err(|_| {
         attempt.completion = Completion::Failed;
         unused(&mut attempt.usage);
     })?;

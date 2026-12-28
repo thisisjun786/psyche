@@ -101,6 +101,35 @@ bills the request that crosses a limit. Check that the provider's terms allow
 your use of several accounts. See
 [how the connection works](../crates/model/README.md#official-subscriptions).
 
+### ChatGPT through the `codex` client
+
+Set `PSYCHE_GATEWAY=codex-subscription` to answer with a ChatGPT subscription
+through the official `codex` client. Everything above applies, with these names:
+
+```sh
+export PSYCHE_GATEWAY=codex-subscription
+export PSYCHE_SUBSCRIPTIONS='{"codex": [
+  {"account": "main"},
+  {"account": "work", "config_dir": "/home/me/.codex-work"}
+]}'
+psyche login codex work
+psyche run --model gpt-6.2-sol --effort high "Say hello."
+```
+
+`psyche login codex` shows a link and a short code. Open the link in a browser on
+any computer and enter the code. The sign-in stays on the computer that asked,
+which suits a server without a browser. If the account does not offer device
+codes, turn them on in its ChatGPT security settings.
+
+Without `config_dir` Psyche uses `~/.codex`, or `CODEX_HOME` if it is set. The
+sign-in must be in that folder's `auth.json`. One kept in the system keyring is
+not found, so run `psyche login codex` once. `PSYCHE_CODEX_CLI` names the
+executable when it is not in a usual place.
+
+Psyche refuses an API key sign-in and plans that bill every request. When an
+account holds credits, Psyche closes it at 95% of its allowance, because the
+provider would go on with the credits after that.
+
 ## Check a receipt
 
 The [model Outlet](../crates/model/README.md) reports cumulative token counts.

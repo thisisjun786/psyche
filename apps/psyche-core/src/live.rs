@@ -146,9 +146,8 @@ impl PeerPolicy {
     }
 }
 
-/// The memory engine Core runs. The evaluation builds it here too, so a score
-/// describes the shipped assembly. Comparing statements lets a later one
-/// end or correct an earlier one. Without it both would stand forever.
+/// Core and the evaluation use the same Moirai configuration. Comparing
+/// statements lets a later one end or correct an earlier one.
 pub fn memory_engine(
     seat: Arc<dyn Commit>,
     past: Arc<dyn psyche_outlets::past::Past>,

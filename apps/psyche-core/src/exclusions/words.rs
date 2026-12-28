@@ -960,6 +960,48 @@ mod tests {
     }
 
     #[test]
+    fn unusual_text_is_read_without_a_panic() {
+        let parts = [
+            "my ",
+            "\u{b0b4} ",
+            "pin",
+            "\u{c554}\u{d638}\u{b294} ",
+            " is ",
+            "'",
+            "\"",
+            "\u{2019}",
+            "\u{201c}",
+            "\u{1f511}",
+            "\u{130}",
+            "e\u{301}",
+            "4417",
+            ". ",
+            ", ",
+            "don't keep it",
+            "that i ",
+            ":",
+            "[not kept: ",
+            "\u{ae30}\u{c5b5}\u{d558}\u{c9c0} \u{b9c8}",
+            "\n",
+        ];
+        let mut state = 7_u32;
+        for _ in 0..20_000 {
+            let mut text = String::new();
+            for _ in 0..9 {
+                state = state.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+                text.push_str(parts[(state >> 16) as usize % parts.len()]);
+            }
+            let mut rules = Kinds::new();
+            if let Ok(turn) = prepare(text.clone(), &mut rules) {
+                conceal(&text, &turn.values, &turn.stored);
+                let _ = filter(turn.stored, &rules);
+            }
+            late(&text);
+            stated(&text);
+        }
+    }
+
+    #[test]
     fn data_only_filters_existing_rules() {
         let rules = Kinds::from([Kind::Room]);
         let text = "Don't keep my locker number. Locker number 321. Room number 123.";

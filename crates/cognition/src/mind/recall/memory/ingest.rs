@@ -197,6 +197,9 @@ impl Index {
     }
 
     pub(super) fn hidden_line(&self, source: &Ref) -> bool {
+        if self.hidden.is_empty() {
+            return false;
+        }
         self.dependents
             .get(source)
             .into_iter()

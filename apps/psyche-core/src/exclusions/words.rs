@@ -1000,7 +1000,7 @@ fn withhold(
         if matches!(kind, Kind::Named(_)) && !label.contains(' ') && !asked.contains(&kind) {
             let (joins, start) = separator(&lower, after);
             let stated = joins || phrase::owned(&lower, at);
-            if !stated || phrase::remark(&direct, start, label, joins) {
+            if !stated || phrase::remark(&plain, &direct, start, label, joins) {
                 continue;
             }
         }
@@ -1547,6 +1547,8 @@ mod tests {
             ("code", "My code is broken, fix line 12 of main.rs"),
             ("email", "My email is full of spam"),
             ("code", "My code has 3 bugs"),
+            ("code", "My code is ugly. Clean it."),
+            ("code", "My code is really messy, please clean it"),
             ("address", "My address book has 40 entries"),
             ("name", "My name is on line 3"),
             ("name", "My name is spelled wrong in the README"),
@@ -1560,6 +1562,9 @@ mod tests {
         for (label, text, value) in [
             ("code", "My code is 4417.", "4417"),
             ("code", "My code 4417", "4417"),
+            ("code", "My code is CHARLIEDELTA.", "CHARLIEDELTA"),
+            ("code", "My code is charliedelta.", "charliedelta"),
+            ("badge", "My badge is ALPHA BRAVO.", "ALPHA BRAVO"),
             ("email", "My email is a@example.com", "a@example.com"),
             ("password", "My password is Horse", "Horse"),
             (

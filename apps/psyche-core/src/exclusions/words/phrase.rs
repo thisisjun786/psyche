@@ -497,7 +497,7 @@ pub(super) fn owned(lower: &str, at: usize) -> bool {
 
 /// A one-word name such as "code" is also an ordinary word. "My code is slow"
 /// and "my email is full of spam" do not state a value.
-pub(super) fn remark(direct: &str, start: usize, label: &str, joins: bool) -> bool {
+pub(super) fn remark(plain: &str, direct: &str, start: usize, label: &str, joins: bool) -> bool {
     let head = &direct[start..sentence_end(direct, start)];
     let head = head.split(',').next().unwrap_or(head);
     // Without "is", only "my code 4417" states a value, not "my code has 3 bugs".
@@ -506,8 +506,14 @@ pub(super) fn remark(direct: &str, start: usize, label: &str, joins: bool) -> bo
         _ => head,
     };
     let code = head.contains(|c: char| c.is_ascii_digit() || c == '@' || c == '_');
+    let typed = &plain[start..start + head.len()];
+    // "ALPHA BRAVO" can be a code. "really messy" describes one.
+    let capitals = typed.contains(char::is_uppercase) && !typed.contains(char::is_lowercase);
+    let word = head.trim_end_matches(['.', '!', '?', ';', ' ', '\n']);
     match label {
-        "code" | "number" | "pin" | "phone" | "email" | "badge" => !code,
+        "code" | "number" | "pin" | "phone" | "email" | "badge" => {
+            !code && !capitals && (!joins || word.contains(' ') || discussed(head))
+        }
         "account" | "address" if !joins => !code,
         // Any words can be a name, an address or a password.
         "account" | "address" | "name" | "password" | "passcode" | "secret" | "login"
@@ -537,6 +543,17 @@ fn discussed(rest: &str) -> bool {
         "too long",
         "too weak",
         "full",
+        "ugly",
+        "messy",
+        "ready",
+        "failing",
+        "working",
+        "outdated",
+        "public",
+        "private",
+        "correct",
+        "fine",
+        "done",
     ]
     .iter()
     .any(|word| {

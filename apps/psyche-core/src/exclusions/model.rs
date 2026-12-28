@@ -128,7 +128,10 @@ impl<M: Model> Model for Parent<M> {
                 .await
                 .map_err(safe_error)?;
             let facts = self.exclusions.facts(true, sent.unwrap_or_default());
-            Ok(Box::new(answer(stream, turn, &facts).await?) as Box<dyn Answering>)
+            Ok(
+                Box::new(answer(stream, turn, &facts, &self.exclusions).await?)
+                    as Box<dyn Answering>,
+            )
         })
     }
 }
@@ -154,6 +157,7 @@ async fn answer(
     mut stream: Box<dyn Answering + '_>,
     turn: Turn,
     facts: &Facts,
+    exclusions: &Exclusions,
 ) -> Result<Answer, ModelError> {
     let mut pieces = VecDeque::new();
     let mut deltas = String::new();
@@ -188,10 +192,9 @@ async fn answer(
         }
     }
     let answer = if text.is_empty() { &deltas } else { &text };
-    let visible = facts.correct(
-        &words::conceal(answer, &turn.values, &turn.stored),
-        &mut false,
-    );
+    let answer = words::conceal(answer, &turn.values, &turn.stored);
+    // An earlier message can still hold a value that a later wish covers.
+    let visible = facts.correct(&exclusions.without(&answer), &mut false);
     pieces.push_back(Piece::Text(visible));
     pieces.push_back(Piece::End(Stop::Done));
     Ok(Answer(pieces))
@@ -404,6 +407,30 @@ impl Answering for Checked<'_> {
 mod tests {
     use super::*;
     use crate::exclusions::words::Kind;
+
+    #[tokio::test]
+    async fn a_private_answer_also_hides_a_late_value() {
+        let dir = tempfile::tempdir().unwrap();
+        let owner = psyche_types::Owner::new("p", "u", "a").unwrap();
+        let user = Exclusions::open(dir.path(), &owner, &[]).unwrap();
+        user.talk.lock().unwrap().late = vec![(Kind::Room, "4417".into())];
+        let pieces = VecDeque::from([
+            Piece::Text("Locker 5528 is near room 4417.".into()),
+            Piece::End(Stop::Done),
+        ]);
+        let turn = Turn {
+            stored: "My locker number is [not kept: locker number].".into(),
+            values: vec!["5528".into()],
+        };
+        let facts = user.facts(true, 0);
+        let mut said = answer(Box::new(Answer(pieces)), turn, &facts, &user)
+            .await
+            .unwrap();
+        let Some(Ok(Piece::Text(text))) = said.next().await else {
+            panic!("no answer")
+        };
+        assert_eq!(text, "Locker [not kept] is near room [not kept].");
+    }
 
     #[tokio::test]
     async fn a_preview_never_shows_half_of_a_value_with_two_sentences() {

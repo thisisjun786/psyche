@@ -88,6 +88,10 @@ fn an_unsettled_send_cannot_be_overbooked_or_forgotten() {
     let budget = Arc::new(Budget::open(&file, LIMITS).unwrap());
     let outstanding = budget.begin(Task::Periodic).unwrap();
     assert_eq!(budget.begin(Task::World).err(), Some(Deferred::Busy));
+    budget
+        .begin(Task::Judgment)
+        .unwrap()
+        .finish(charge(1), Completion::Completed);
     assert!(Budget::open(&file, LIMITS).is_err());
     budget
         .begin(Task::Foreground)
@@ -100,6 +104,11 @@ fn an_unsettled_send_cannot_be_overbooked_or_forgotten() {
         resumed.begin(Task::Memory).err(),
         Some(Deferred::Unconfirmed)
     );
+    assert_eq!(
+        resumed.begin(Task::Judgment).err(),
+        Some(Deferred::Unconfirmed)
+    );
+    assert_eq!(resumed.totals(Task::Judgment).tokens, 1);
     assert_eq!(resumed.totals(Task::Foreground).tokens, 3);
     resumed
         .begin(Task::Foreground)
@@ -113,6 +122,8 @@ fn unknown_or_exhausted_cost_and_damaged_ledger_never_grant_more_credit() {
     for cost in [None, Some(30)] {
         let file = path("cost");
         let budget = Arc::new(Budget::open(&file, LIMITS).unwrap());
+        budget.reserve_judgments();
+        let judgment = budget.begin(Task::Judgment).unwrap();
         budget.begin(Task::Memory).unwrap().finish(
             Charge {
                 cost_micros: cost,
@@ -120,6 +131,9 @@ fn unknown_or_exhausted_cost_and_damaged_ledger_never_grant_more_credit() {
             },
             Completion::Failed,
         );
+        // The judgment still has credit in its own share, but the shared
+        // ceiling takes precedence once the worker reports its charge.
+        judgment.finish(charge(1), Completion::Completed);
         assert_eq!(budget.begin(Task::Judgment).err(), Some(Deferred::Cost));
         drop(budget);
         let resumed = Arc::new(Budget::open(&file, LIMITS).unwrap());
@@ -164,5 +178,117 @@ fn failed_judgments_stay_admitted_so_their_gateway_can_report_the_outage() {
     drop(budget);
     let budget = Arc::new(Budget::open(&file, limits).unwrap());
     assert!(budget.begin(Task::Judgment).is_ok());
+    std::fs::remove_file(file).unwrap();
+}
+
+#[test]
+fn judgment_can_overlap_one_background_send_and_replay_either_receipt_order() {
+    for task in [Task::Memory, Task::World, Task::Summary, Task::Periodic] {
+        let file = path("overlap");
+        let open = || Arc::new(Budget::open(&file, LIMITS).unwrap());
+        let budget = open();
+        let worker = budget.begin(task).unwrap();
+        let judge = budget.begin(Task::Judgment).unwrap();
+        assert_eq!(budget.begin(Task::Judgment).err(), Some(Deferred::Busy));
+        assert_eq!(budget.begin(Task::Memory).err(), Some(Deferred::Busy));
+        if task == Task::Memory {
+            worker.finish(charge(2), Completion::Completed);
+            judge.finish(charge(1), Completion::Interrupted);
+        } else {
+            judge.finish(charge(1), Completion::Interrupted);
+            worker.finish(charge(2), Completion::Completed);
+        }
+        drop(budget);
+        let resumed = open();
+        assert_eq!(resumed.totals(task).tokens, 2);
+        assert_eq!(resumed.totals(Task::Judgment).tokens, 1);
+        let last = resumed.begin(Task::Judgment).unwrap();
+        assert_eq!(resumed.begin(task).err(), Some(Deferred::Calls));
+        last.finish(charge(1), Completion::Completed);
+        std::fs::remove_file(file).unwrap();
+    }
+}
+
+#[test]
+fn legacy_receipts_count_toward_their_own_share_when_the_route_is_bound() {
+    let file = path("legacy");
+    std::fs::write(
+        &file,
+        r#"{"Started":{"task":"Judgment","at":1}}
+{"Receipt":{"task":"Judgment","charge":{"tokens":5,"cost_micros":1,"incomplete":false},"completion":"Completed"}}
+"#,
+    ).unwrap();
+    let budget = Arc::new(Budget::open(&file, LIMITS).unwrap());
+    budget.reserve_judgments();
+    assert_eq!(budget.begin(Task::Judgment).err(), Some(Deferred::Tokens));
+    budget
+        .begin(Task::Memory)
+        .unwrap()
+        .finish(charge(1), Completion::Completed);
+    std::fs::remove_file(file).unwrap();
+}
+
+#[test]
+fn each_slot_keeps_its_share_of_calls_tokens_and_cost() {
+    for (limits, reason) in [
+        (Limits { calls: 4, ..LIMITS }, Deferred::Calls),
+        (
+            Limits {
+                calls: 10,
+                tokens: 4,
+                ..LIMITS
+            },
+            Deferred::Tokens,
+        ),
+        (
+            Limits {
+                calls: 10,
+                cost_micros: Some(4),
+                ..LIMITS
+            },
+            Deferred::Cost,
+        ),
+    ] {
+        for (first, second) in [
+            (Task::Memory, Task::Judgment),
+            (Task::Judgment, Task::Memory),
+        ] {
+            let file = path("shares");
+            let open = || {
+                let budget = Arc::new(Budget::open(&file, limits).unwrap());
+                budget.reserve_judgments();
+                budget
+            };
+            for task in [first, second] {
+                let budget = open();
+                for _ in 0..2 {
+                    budget
+                        .begin(task)
+                        .unwrap()
+                        .finish(charge(1), Completion::Completed);
+                }
+                assert_eq!(budget.begin(task).err(), Some(reason));
+            }
+            std::fs::remove_file(file).unwrap();
+        }
+    }
+}
+
+#[test]
+fn a_crash_with_both_slots_open_needs_reconciliation_before_either_can_resume() {
+    let file = path("unsettled");
+    let open = || Arc::new(Budget::open(&file, LIMITS).unwrap());
+    let budget = open();
+    let judgment = budget.begin(Task::Judgment).unwrap();
+    let worker = budget.begin(Task::Summary).unwrap();
+    drop((judgment, worker, budget));
+    let resumed = open();
+    for task in [Task::Judgment, Task::Memory] {
+        assert_eq!(resumed.begin(task).err(), Some(Deferred::Unconfirmed));
+    }
+    resumed
+        .begin(Task::Foreground)
+        .unwrap()
+        .finish(charge(1), Completion::Completed);
     std::fs::remove_file(file).unwrap();
 }

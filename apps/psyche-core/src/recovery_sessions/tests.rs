@@ -488,23 +488,28 @@ async fn recovery_keeps_spent_and_unsettled_budgets_with_their_journals() {
         window_seconds: None,
         tokens: 100,
         cost_micros: Some(20),
-        calls: 1,
+        calls: 2,
         retries: 1,
     };
     let open = |dir: &Path, key: &SessionKey| {
-        Arc::new(Budget::open(&dir.join(budget_name(key)), limits).unwrap())
+        let budget = Arc::new(Budget::open(&dir.join(budget_name(key)), limits).unwrap());
+        budget.reserve_judgments();
+        budget
     };
-    let budget = open(&dir, &spent);
-    budget.begin(Task::Memory).unwrap().finish(
-        Charge {
-            tokens: 12,
-            cost_micros: Some(3),
-            incomplete: false,
-        },
-        Completion::Completed,
-    );
+    let charge = Charge {
+        tokens: 12,
+        cost_micros: Some(3),
+        incomplete: false,
+    };
+    open(&dir, &spent)
+        .begin(Task::Memory)
+        .unwrap()
+        .finish(charge, Completion::Completed);
+    let budget = open(&dir, &pending);
+    let worker = budget.begin(Task::Memory).unwrap();
+    drop(budget.begin(Task::Judgment).unwrap());
+    worker.finish(charge, Completion::Completed);
     drop(budget);
-    drop(open(&dir, &pending).begin(Task::Memory).unwrap());
     let unrelated = budget_name(&index::key("no journal"));
     fs::write(dir.join(&unrelated), "unrelated").unwrap();
     let (bytes, guard) = sessions.capture().unwrap();
@@ -519,6 +524,15 @@ async fn recovery_keeps_spent_and_unsettled_budgets_with_their_journals() {
         (12, 3, 1)
     );
     assert!(matches!(restored.begin(Task::World), Err(Deferred::Calls)));
+    restored
+        .begin(Task::Judgment)
+        .unwrap()
+        .finish(charge, Completion::Completed);
+    assert!(matches!(
+        restored.begin(Task::Judgment),
+        Err(Deferred::Calls)
+    ));
+    // A worker receipt cannot settle an outstanding judgment.
     assert!(matches!(
         open(&dest, &pending).begin(Task::World),
         Err(Deferred::Unconfirmed)

@@ -379,3 +379,51 @@ fn standing_requests_cannot_drop_conditions_or_negations() {
         assert!(!result.claims[0].always, "{source}");
     }
 }
+
+#[test]
+fn leaf_cuts_keep_global_line_numbers_and_fit_whole_exchanges() {
+    use psyche_outlets::past::LineGroup;
+    let large = "x".repeat(40_000);
+    let mut rows = lines(&[
+        "read",
+        "first",
+        &large,
+        "calling",
+        &"y".repeat(30_000),
+        "tail",
+    ]);
+    rows[3].person = false;
+    rows[4].person = false;
+    let groups =
+        [(0, 1), (0, 2), (2, 3), (2, 4), (2, 4), (5, 6)].map(|(after_cut, exchange)| LineGroup {
+            after_cut,
+            exchange,
+        });
+    let parts = grouped_chunks(&rows, 1, false, &groups);
+    assert_eq!(
+        parts.iter().map(|c| c.new.clone()).collect::<Vec<_>>(),
+        [1..2, 2..3, 3..5, 5..6]
+    );
+    assert_eq!(
+        draw(&parts[2], json!([item(4, "calling")])).claims[0].evidence[0].line,
+        rows[3].source
+    );
+    assert_eq!(grouped_chunks(&rows, 4, false, &groups)[0].new, 4..5);
+}
+
+#[test]
+fn the_cap_moves_a_question_with_its_answer_inside_one_leaf() {
+    use psyche_outlets::past::LineGroup;
+    let mut rows = lines(&["first", &"a".repeat(40_000), "second", &"b".repeat(30_000)]);
+    rows[1].person = false;
+    rows[3].person = false;
+    let groups = [2, 3, 4, 5].map(|exchange| LineGroup {
+        after_cut: 1,
+        exchange,
+    });
+    let parts = grouped_chunks(&rows, 0, false, &groups);
+    assert_eq!(
+        parts.iter().map(|c| c.new.clone()).collect::<Vec<_>>(),
+        [0..2, 2..4]
+    );
+}

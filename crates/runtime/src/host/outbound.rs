@@ -3,12 +3,15 @@
 use psyche_types::judgment::{JudgmentQuestion, Primitive};
 use psyche_types::{Affinity, Answer, Block, Json, ModelError, Request, Wire};
 
+mod reasoning;
 mod schema;
 
 pub(crate) struct Privacy<'a>(pub &'a [String]);
 
+pub(crate) const PROTECTED_FIELD: &str = "A protected model field could not be sent safely.";
+
 fn blocked() -> ModelError {
-    ModelError::Fatal("A protected model field could not be sent safely.".into())
+    ModelError::Fatal(PROTECTED_FIELD.into())
 }
 
 impl Privacy<'_> {
@@ -113,17 +116,17 @@ impl Privacy<'_> {
 
     pub(crate) fn protect(&self, blocks: &mut Vec<Block>) -> Result<(), ModelError> {
         self.text_blocks(blocks)?;
-        self.fields(blocks)
+        self.fields(blocks, self)
     }
 
     /// Protect new text as a whole before the journal checks each block.
     /// Its existing policy handles configured literals in calls and IDs.
     pub(crate) fn received(&self, blocks: &mut Vec<Block>) -> Result<(), ModelError> {
         self.text_blocks(blocks)?;
-        Privacy(&[]).fields(blocks)
+        Privacy(&[]).fields(blocks, self)
     }
 
-    fn fields(&self, blocks: &mut Vec<Block>) -> Result<(), ModelError> {
+    fn fields(&self, blocks: &mut Vec<Block>, configured: &Privacy<'_>) -> Result<(), ModelError> {
         for block in &mut *blocks {
             match block {
                 Block::Text(_) => {}
@@ -151,7 +154,11 @@ impl Privacy<'_> {
                 } => {
                     self.exact(model)?;
                     self.exact(provider)?;
-                    self.json(raw)?;
+                    if provider != psyche_types::Format::Responses.name()
+                        || !configured.check_magpie_reasoning(raw)?
+                    {
+                        self.json(raw)?;
+                    }
                 }
                 Block::Image { mime, base64 } => {
                     self.exact(mime)?;
@@ -195,6 +202,24 @@ impl Privacy<'_> {
 
     fn exact(&self, text: &str) -> Result<(), ModelError> {
         (self.text(text)? == text).then_some(()).ok_or_else(blocked)
+    }
+
+    fn literals(&self, raw: &Json) -> Result<(), ModelError> {
+        if !self.0.is_empty() {
+            // Apply the journal's configured literals to the complete, immutable
+            // document as well, including escapes and original whitespace.
+            let answer = Answer {
+                blocks: vec![Block::Opaque {
+                    model: String::new(),
+                    provider: String::new(),
+                    raw: raw.clone(),
+                }],
+                end: None,
+                native_stop: None,
+            };
+            psyche_record::mask_answer(&answer, self.0).ok_or_else(blocked)?;
+        }
+        Ok(())
     }
 
     fn json(&self, json: &Json) -> Result<(), ModelError> {

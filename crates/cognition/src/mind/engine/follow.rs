@@ -42,6 +42,10 @@ pub(super) struct Talk {
     pub source: SourceRef,
     pub at: Moment,
     pub lines: Vec<Said>,
+    // Key by place so filtering withdrawn or covered lines cannot shift cuts.
+    // Within an exchange retain the original stretch offset, independent
+    // of how many other stretches were read in this pass.
+    pub groups: HashMap<u64, (psyche_outlets::past::LineGroup, usize)>,
 }
 
 #[derive(Default)]

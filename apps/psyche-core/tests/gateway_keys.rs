@@ -450,9 +450,122 @@ fn rejected_responses_record_the_structural_reason_without_the_payload() {
         .find_map(|entry| fs::read_to_string(entry.unwrap().path().join(&file)).ok())
         .unwrap();
     assert!(journal.contains("Responses repeated a function call ID."));
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("Responses repeated a function call ID.")
+    );
     for text in ["private-identifier", "private-path", LONG_KEY] {
         assert!(!journal.contains(text));
         assert!(!String::from_utf8_lossy(&output.stderr).contains(text));
     }
     assert_eq!(server.requests().len(), 1);
+}
+
+// Synthetic signed thinking, using the envelope seen in Magpie's Responses stream.
+const THINKING: &str = concat!(
+    "magpie-claude1:",
+    "eyJ0eXBlIjoidGhpbmtpbmciLCJ0aGlua2luZyI6IkNoZWNrIHRoZSBmaWxlcy4i",
+    "LCJzaWduYXR1cmUiOiJjMmxuYm1WayJ9"
+);
+
+fn haiku_reply(with_message: bool, encrypted: &str) -> String {
+    let mut output = vec![json!({"type":"reasoning","id":"rs_1","status":"completed",
+        "summary":[{"type":"summary_text","text":"Check the files."}],
+        "encrypted_content":encrypted})];
+    let mut stream = String::new();
+    if with_message {
+        let delta = json!({"type":"response.output_text.delta","content_index":0,
+            "delta":"Checking.","item_id":"msg_1","logprobs":[],"output_index":1,"sequence_number":9});
+        stream.push_str(&format!("data: {delta}\n\n"));
+        output.push(json!({"type":"message","id":"msg_1","role":"assistant",
+            "status":"completed","phase":"commentary",
+            "content":[{"type":"output_text","text":"Checking."}]}));
+    }
+    for n in 1..=2 {
+        output.push(json!({"type":"function_call","id":format!("fc_{n}"),
+            "call_id":format!("toolu_{n}"),"status":"completed","name":"read",
+            "arguments":json!({"path":"note.txt"}).to_string()}));
+    }
+    let event = json!({"type":"response.completed","sequence_number":24,
+        "response":{"id":"resp_1","object":"response","created_at":123,
+        "model":"hub/claude/claude-haiku-5-5","parallel_tool_calls":true,
+        "tool_choice":"auto","tools":[],"incomplete_details":null,"status":"completed",
+        "usage":{"input_tokens":6729,"output_tokens":272},"output":output}});
+    format!("{stream}data: {event}\n\n")
+}
+
+fn run_haiku(root: &Path, server: &Gateway) -> Output {
+    fs::create_dir(root.join("work")).unwrap();
+    fs::write(root.join("work/note.txt"), "orchard").unwrap();
+    support::binary()
+        .current_dir(root.join("work"))
+        .env("PSYCHE_HOME", root.join("home"))
+        .env("PSYCHE_FORMAT", Format::Responses.name())
+        .env("PSYCHE_CONTEXT_WINDOW", "1048576")
+        .env("ICARUS_BASE_URL", server.base_url())
+        .env("ICARUS_API_KEY", LONG_KEY)
+        .args([
+            "run",
+            "--session",
+            "work",
+            "--model",
+            "hub/claude/claude-haiku-5-5",
+            "--effort",
+            "high",
+            "--jsonl",
+            "--allow",
+            "all",
+            "--",
+            PROMPT,
+        ])
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn magpie_signed_reasoning_survives_both_tool_turns() {
+    for with_message in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let server = Gateway::new(vec![
+            haiku_reply(with_message, THINKING),
+            replies(Format::Responses).pop().unwrap(),
+        ]);
+        let output = run_haiku(root.path(), &server);
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let requests = server.requests();
+        assert_eq!(requests.len(), 2);
+        let items = requests[1]["input"].as_array().unwrap();
+        assert!(items.iter().any(|i| i["encrypted_content"] == THINKING));
+        let results: Vec<_> = items
+            .iter()
+            .filter(|i| i["type"] == "function_call_output")
+            .collect();
+        assert_eq!(results.len(), 2);
+        for id in ["toolu_1", "toolu_2"] {
+            assert!(
+                results.iter().any(
+                    |r| r["call_id"] == id && r["output"].as_str().unwrap().contains("orchard")
+                )
+            );
+        }
+        assert!(!String::from_utf8_lossy(&output.stdout).contains(THINKING));
+    }
+}
+
+#[test]
+fn magpie_invalid_envelope_blocks_both_calls_with_a_safe_reason() {
+    let root = tempfile::tempdir().unwrap();
+    let bad = format!("{THINKING}.private-data");
+    let server = Gateway::new(vec![haiku_reply(false, &bad)]);
+    let output = run_haiku(root.path(), &server);
+    assert!(!output.status.success());
+    assert_eq!(server.requests().len(), 1);
+    let events = String::from_utf8(output.stdout).unwrap();
+    assert!(events.contains("module_unavailable"));
+    assert!(events.contains("protected model field"));
+    assert!(!events.contains("private-data") && !events.contains("toolu_"));
+    assert!(!String::from_utf8_lossy(&output.stderr).contains("private-data"));
 }

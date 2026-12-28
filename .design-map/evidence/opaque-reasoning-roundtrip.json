@@ -1,0 +1,11 @@
+{
+  "ref": "opaque-reasoning-roundtrip",
+  "kind": "Provider specification",
+  "date": "2026-12-28",
+  "finding": "Anthropic calls the signature opaque and says to return response content unchanged. Editing, reordering or dropping part of a run of thinking blocks returns a 400 error, and a turn in progress must return every thinking block with its tool results. OpenAI returns encrypted_content on stateless reasoning items to pass to future calls.",
+  "takeaway": "Compare opaque bytes with registered secrets only and replay them byte for byte.",
+  "avoid": "Never send a signed thinking block whose readable text was masked. Anthropic rejects the edit.",
+  "question": "What should replay do when masking changes the readable text of a signed block in an open tool loop?",
+  "limit": "Documentation read on 2026-12-28 without live calls. Translating gateways such as Magpie may add rules of their own.",
+  "url": "https://platform.claude.com/docs/en/build-with-claude/thinking/reference/blocks"
+}

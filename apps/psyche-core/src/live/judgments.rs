@@ -79,6 +79,8 @@ impl Route {
         advise: bool,
         opening: &Opening,
     ) -> Self {
+        // Workers may start before the first recall or turn snapshot.
+        tiers.budget.reserve_judgments();
         let mut skills = vec![];
         if advise {
             let library = psyche_method::Library::default();

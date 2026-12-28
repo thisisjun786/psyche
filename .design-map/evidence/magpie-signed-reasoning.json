@@ -1,0 +1,9 @@
+{
+  "ref": "apps/psyche-core/tests/gateway_keys.rs",
+  "kind": "Offline Responses replay",
+  "date": "2026-12-28",
+  "finding": "Both Haiku trials recorded completed transport receipts before the runtime stopped. All 35 companion reasoning items tripped token detection. Replacing only encrypted_content cleared all 35. The scoped check accepted all 35. Replaying 17 and 23 event shapes stopped both archived binaries and passed both patched runs. At 7aed3f803, 2,927 workspace tests and 21 doctests passed.",
+  "takeaway": "Inspect the envelope contents and the surrounding item independently. Preserve the original signed bytes.",
+  "avoid": "Never exempt whole reasoning items or relay provider errors verbatim.",
+  "limit": "The failed trials retained field names and receipts only. The envelope came from the same model and route in the companion capture. Offline tests use synthetic values and do not measure benchmark rewards."
+}

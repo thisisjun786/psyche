@@ -1,0 +1,10 @@
+{
+  "ref": "agent-violation-feedback",
+  "kind": "Documentation and source review",
+  "date": "2026-12-28",
+  "finding": "Claude Code hooks can deny one tool call and return the reason to Claude. Cursor documents agent_message as feedback to the agent on a denial. OpenHands SDK at 29b3f1b7 replaces registered secret values in output with <secret-hidden>. Cline at 9989d143 counts consecutive mistakes and stops or asks for a decision at a configurable limit.",
+  "takeaway": "Redact output, refuse one unsafe call with a reason and cap identical retries.",
+  "avoid": "Do not end the whole turn for one refused call or let the model repeat it without a limit.",
+  "limit": "Cursor users report versions that ignore agent_message on denial. The limit of two identical rejections is Psyche's decision, not a value taken from these tools.",
+  "url": "https://code.claude.com/docs/en/hooks"
+}

@@ -2217,9 +2217,9 @@
         240
       ],
       "proof": {
-        "commit": "c9d6714701e0bc4e67c7adcbb48da063d9f28606",
+        "commit": "35e2dc4c38c6a9ac09f466fb5a82110b1a8a9848",
         "checked_at": "2026-12-28",
-        "evidence": "2854 tests and 21 doctests passed, 83 skipped. Diagnoses, activities and passwords stayed private across restarts. Echoes and forks kept exact counts. 02681349b covers live and PG18 checks."
+        "evidence": "2856 tests and 21 doctests passed, 83 skipped. Duplicate tool and signed response fields kept no late copies. Diagnoses stayed private and counts were exact. 02681349b covers live and PG18 checks."
       }
     },
     {

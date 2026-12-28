@@ -91,10 +91,11 @@ impl Scratch {
         Self::create(root.join(format!(".stage-{}", uuid::Uuid::new_v4())))
     }
 
-    /// Named after its destination, so that the next attempt removes what a
-    /// killed one left. The caller must keep others from the destination.
-    fn beside(dest: &Path) -> Result<Self> {
-        let mut name = std::ffi::OsString::from(".stage-");
+    /// Named after the ledger and the destination, so that the next attempt
+    /// removes what a killed one left, and nobody else's folder. The caller
+    /// must hold the lock of the ledger.
+    fn beside(dest: &Path, ledger: uuid::Uuid) -> Result<Self> {
+        let mut name = std::ffi::OsString::from(format!(".stage-{}-", ledger.simple()));
         name.push(dest.file_name().ok_or(Error::Occupied)?);
         let dir = dest.with_file_name(name);
         remove(&dir)?;
@@ -254,7 +255,7 @@ impl Plan {
         // partially populated destination. Keep staging on its filesystem.
         let dest = std::path::absolute(dest)?;
         let parent = dest.parent().ok_or(Error::Occupied)?;
-        let scratch = Scratch::beside(&dest)?;
+        let scratch = Scratch::beside(&dest, log.id())?;
         let staged = scratch.0.join("data");
         self.restore_files(&tx, set, &staged).await?;
         self.restore_git(&tx, set, &staged, &manifest.bundles, &guard)
@@ -306,4 +307,21 @@ impl Plan {
         live.commit().await?;
         Ok(result)
     }
+}
+
+#[cfg(test)]
+#[test]
+fn a_staging_folder_replaces_only_our_own() {
+    let root = tempfile::tempdir().unwrap();
+    let dest = root.path().join("recovered");
+    let (ours, other) = (uuid::Uuid::new_v4(), uuid::Uuid::new_v4());
+    let stranger = root.path().join(".stage-recovered");
+    fs::create_dir(&stranger).unwrap();
+    let neighbour = Scratch::beside(&dest, other).unwrap();
+    let killed = Scratch::beside(&dest, ours).unwrap();
+    fs::write(killed.0.join("withdrawn"), "text").unwrap();
+    std::mem::forget(killed);
+    let next = Scratch::beside(&dest, ours).unwrap();
+    assert_eq!(fs::read_dir(&next.0).unwrap().count(), 0);
+    assert!(stranger.exists() && neighbour.0.exists());
 }

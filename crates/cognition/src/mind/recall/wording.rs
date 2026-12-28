@@ -65,12 +65,95 @@ fn inflections(word: &str, out: &mut BTreeSet<String>) {
     }
 }
 
+/// "I'm" and "what's" are grammar, "Nadia's" is Nadia and "don't" is "do".
+fn uncontracted(token: &str) -> &str {
+    let end = token.trim_end_matches(|c: char| !c.is_alphanumeric());
+    let Some((head, tail)) = end.rsplit_once(['\'', '\u{2019}']) else {
+        return token;
+    };
+    match tail.to_ascii_lowercase().as_str() {
+        "s" | "m" | "re" | "ve" | "ll" | "d" => head,
+        "t" => head.strip_suffix(['n', 'N']).unwrap_or(head),
+        _ => token,
+    }
+}
+
+/// Verbs that open an instruction about the reply.
+const REPLY: &[&str] = &[
+    "answer", "format", "give", "keep", "just", "only", "please", "reply", "respond", "return",
+    "state", "use", "write",
+];
+
+/// What such an instruction may speak of: the shape of an answer. Any other
+/// word, as in "Give her address too", is something to look up.
+const SHAPE: &[&str] = &[
+    "a", "an", "and", "answer", "as", "brief", "briefly", "date", "day", "digit", "digits",
+    "exact", "figure", "first", "format", "full", "in", "it", "just", "last", "me", "month",
+    "name", "number", "numeral", "numerals", "of", "one", "only", "phrase", "please", "sentence",
+    "short", "single", "the", "time", "two", "unit", "units", "weekday", "with", "word", "words",
+    "year", "your",
+];
+
+/// Korean says the same at the end of a sentence.
+const REPLY_KO: &[&str] = &[
+    "답해",
+    "답해줘",
+    "답해주세요",
+    "답변해줘",
+    "대답해줘",
+    "써줘",
+    "적어줘",
+];
+const SHAPE_KO: &[&str] = &[
+    "간단히",
+    "날짜로",
+    "날짜만",
+    "단어로",
+    "숫자로",
+    "숫자만",
+    "이름만",
+    "짧게",
+    "한",
+];
+
+/// The question without instructions about the shape of its answer. In "When
+/// is the audition? Give the month and day, like March 5." neither March nor
+/// a month is what is being asked about.
+pub(super) fn asked(question: &str) -> String {
+    let mut kept = String::with_capacity(question.len());
+    let mut asked = false;
+    for sentence in question.split_inclusive(['?', '.', '!', '\n', '\u{ff1f}', '\u{3002}']) {
+        let question = sentence.trim_end().ends_with(['?', '\u{ff1f}']);
+        if question || !asked || !shapes(sentence) {
+            kept.push_str(sentence);
+        }
+        asked |= question;
+    }
+    kept
+}
+
+fn shapes(sentence: &str) -> bool {
+    let words: Vec<_> = sentence
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(str::to_lowercase)
+        // What follows is an example of the shape.
+        .take_while(|w| w != "like" && w != "example")
+        .collect();
+    let of = |list: &[&str], word: &String| list.contains(&word.as_str());
+    match words.as_slice() {
+        [first, rest @ ..] if of(REPLY, first) => rest.iter().all(|w| of(SHAPE, w) || of(REPLY, w)),
+        [rest @ .., last] if of(REPLY_KO, last) => rest.iter().all(|w| of(SHAPE_KO, w)),
+        _ => false,
+    }
+}
+
 /// Lower-case words in order. Grammar and punctuation leave a gap.
 fn content(text: &str) -> Vec<Option<String>> {
     text.split_whitespace()
         .flat_map(|token| {
             let open = token.ends_with(|c: char| !c.is_alphanumeric());
-            let mut words: Vec<_> = token
+            let mut words: Vec<_> = uncontracted(token)
                 .split(|c: char| !c.is_alphanumeric())
                 .filter(|w| !w.is_empty())
                 .map(|w| Some(w.to_lowercase()).filter(|w| !GRAMMAR.contains(&w.as_str())))
@@ -141,6 +224,8 @@ pub(super) fn terms(question: &str) -> String {
     let mut kept = Vec::new();
     let mut plain = BTreeSet::new();
     for (i, token) in question.split_whitespace().enumerate() {
+        // The bare "s" of a possessive would match every "it's".
+        let token = uncontracted(token);
         let word = token.trim_matches(|c: char| !c.is_alphanumeric());
         let lower = word.to_lowercase();
         // "Will" or "US" inside a sentence is a name.
@@ -148,16 +233,8 @@ pub(super) fn terms(question: &str) -> String {
         if word.is_empty() || (!name && GRAMMAR.contains(&lower.as_str())) {
             continue;
         }
-        // Split off a possessive. Its bare "s" would match every "it's".
-        let end = token.trim_end_matches(|c: char| !c.is_alphanumeric());
-        let owner = end.strip_suffix("'s").or(end.strip_suffix("\u{2019}s"));
-        kept.push(owner.unwrap_or(token).to_owned());
-        plain.insert(match owner {
-            Some(_) => lower[..lower.len() - 1]
-                .trim_end_matches(['\'', '\u{2019}'])
-                .to_owned(),
-            None => lower,
-        });
+        kept.push(token.to_owned());
+        plain.insert(lower);
     }
     if kept.is_empty() {
         return question.to_owned();
@@ -176,6 +253,41 @@ mod tests {
 
     fn has(question: &str, word: &str) -> bool {
         terms(question).split(' ').any(|w| w == word)
+    }
+
+    #[test]
+    fn an_instruction_about_the_answers_shape_is_not_searched() {
+        for shape in [
+            "Give the month and day, like March 5.",
+            "Use digits.",
+            "Answer with one word.",
+            "Just the first name, please.",
+            "짧게 답해줘.",
+        ] {
+            assert_eq!(
+                asked(&format!("When is Mina's audition? {shape}")).trim(),
+                "When is Mina's audition?",
+                "{shape}"
+            );
+        }
+        for asks in [
+            "When is Mina's audition? Give her address too.",
+            "Which did I buy? Answer with kayak or canoe.",
+            "미나 오디션이 언제야? 주소도 적어줘.",
+            "Use digits.",
+            "Give the month of Mina's audition.",
+            "I moved in March. When is the audition?",
+        ] {
+            assert_eq!(asked(asks), asks);
+        }
+    }
+
+    #[test]
+    fn a_contraction_leaves_no_letter_to_search() {
+        let terms = terms("What's Nadia\u{2019}s plan if I'm late and they've left?");
+        let words: Vec<_> = terms.split_whitespace().collect();
+        assert!(words.contains(&"Nadia"), "{terms}");
+        assert!(!terms.contains(['\'', '\u{2019}']), "{terms}");
     }
 
     #[test]

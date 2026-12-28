@@ -157,6 +157,12 @@ pub async fn recall(view: &dyn View, query: &Query<'_>) -> Result<Recall, Unsure
     if query.cancel.is_cancelled() {
         return Err(Unsure("recall cancelled".into()));
     }
+    let question = wording::asked(query.question);
+    let query = &Query {
+        question: &question,
+        cancel: query.cancel.clone(),
+        ..*query
+    };
     // Reserve time for hydration, optional reranking and the final seat check.
     let mut ranking = rank::search(view, query, deadline - budget / 3).await;
     cover::credit(view, query, &mut ranking, deadline - budget / 3).await;

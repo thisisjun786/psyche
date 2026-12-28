@@ -169,7 +169,12 @@ impl Release<'_> {
             .or(config.get_user())
             .ok_or("name the database in PSYCHE_SEAT_POSTGRES")?
             .to_owned();
-        let admin = connect(Database::config(&source.beside("postgres")).map_err(|e| e.1)?).await?;
+        // This connection stays open, so it must not be in the live database.
+        let neutral = match live.as_str() {
+            "postgres" => "template1",
+            _ => "postgres",
+        };
+        let admin = connect(Database::config(&source.beside(neutral)).map_err(|e| e.1)?).await?;
         let session = Session {
             source,
             databases: Databases::new(admin),
@@ -1206,7 +1211,8 @@ mod tests {
         let programs = PathBuf::from(env::var_os("PSYCHE_POSTGRES_PROGRAMS").unwrap());
         let server = Server::new(&programs, folder.path()).unwrap();
         let _lease = server.lease().unwrap();
-        let f = Fixture::new(&server, "moved");
+        // The live database can also be the one every server starts with.
+        let f = Fixture::new(&server, "postgres");
         f.update().unwrap();
         let (old, new) = (f.folder.path().join("bin"), f.folder.path().join("bin2"));
         fs::rename(&old, &new).unwrap();

@@ -640,7 +640,7 @@ Stop other clients. Get the candidate and its SHA-256 from a trusted publisher.
 Run `psyche update CANDIDATE SHA256` from the installation to replace. It works
 with the managed database and with an external one. An external role must own
 the live database, be allowed to create databases and be able to connect to the
-database named `postgres`.
+database named `postgres`, or to `template1` if `postgres` is the live one.
 
 1. It creates and verifies a fresh backup set and rehearses the restore in a
    separate database. If any of this fails, nothing is updated. The next backup

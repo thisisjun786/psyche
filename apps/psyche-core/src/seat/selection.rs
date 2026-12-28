@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 use super::{AppSeat, FileSeat, PostgresSeat, allows};
-use crate::{cli::Exit, program::Failure};
+use crate::{cli::Exit, database, program::Failure};
 use psyche_seat_pg::{Journal, local_config};
 use psyche_storage::recovery::{Checkpoint, Ledger};
 use std::{
@@ -15,7 +15,7 @@ use std::{
 };
 
 const MARKER: &str = "engines.postgres";
-const INVALID: &str = "PSYCHE_SEAT_POSTGRES must specify a running local PostgreSQL server";
+const INVALID: &str = database::INVALID;
 
 /// A folder keeps this marker from its first PostgreSQL connection on.
 pub(crate) fn connected(dir: &Path) -> bool {
@@ -90,11 +90,21 @@ fn publish(dir: &Path, journal: &Journal) -> io::Result<()> {
 }
 
 /// Call before opening a session, even with all background engines disabled.
+/// The managed server runs until the last user of the returned seat drops it.
 pub(crate) async fn select(
     dir: &Path,
     value: Option<&OsStr>,
     hidden: &mut Vec<String>,
 ) -> Result<Arc<dyn AppSeat>, Failure> {
+    let managed = match value {
+        Some(value) if value == database::MANAGED => {
+            let server = database::server()?;
+            Some(database::lease(server).await?)
+        }
+        _ => None,
+    };
+    let (address, lease) = managed.unzip();
+    let value = address.as_deref().map(OsStr::new).or(value);
     let config = value
         .map(|value| {
             value
@@ -144,6 +154,8 @@ pub(crate) async fn select(
             },
         )));
     };
+    // The address of the managed server is no secret, only a private folder.
+    let secrets = if lease.is_some() { vec![] } else { secrets };
     hidden.extend(secrets.into_iter().filter(|secret| {
         value == Some(OsStr::new(secret)) || crate::config::mask_credential(secret)
     }));
@@ -188,7 +200,12 @@ pub(crate) async fn select(
         // A crash before publication can leave only an unused, empty seat.
         publish(dir, seat.journal().ok_or_else(|| unavailable(()))?).map_err(unavailable)?;
     }
-    Ok(Arc::new(seat.with_kind_policy(allows)))
+    Ok(Arc::new(seat.with_kind_policy(
+        move |engine, owner, kind| {
+            let _running = &lease;
+            allows(engine, owner, kind)
+        },
+    )))
 }
 
 #[cfg(test)]

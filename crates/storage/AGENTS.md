@@ -13,6 +13,7 @@ For a new table, column or stored function, follow `.agents/skills/store-migrati
 | HTTP clients | `crates/storage/src/http_client.rs` |
 | First start: roles, extensions, row security | `crates/storage/postgres/initdb/10-lina-store.sh` |
 | Image and settings of the database | `crates/storage/postgres/compose.yaml` |
+| Start and stop of the PostgreSQL that comes with storage | `crates/storage/src/server.rs` |
 | Build of the PostgreSQL that comes with storage | `crates/storage/postgres/server/` |
 | Old names and their current ones | `crates/storage/postgres/renames.tsv` |
 | Backup, restore, upgrade rehearsal | `crates/storage/src/recovery/` |

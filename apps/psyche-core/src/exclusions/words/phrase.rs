@@ -573,26 +573,69 @@ pub(super) fn remark(
         .next()
         .unwrap_or_default();
     // "hashed with bcrypt"
-    let treated = |end: bool| {
+    let treated = || {
         first.len() > 4
             && first.ends_with("ed")
-            && ((end && !more) || goes_on(head[first.len()..].trim_start()))
+            && (!more || goes_on(head[first.len()..].trim_start()))
     };
-    let told = joins && (discussed(head) || happening(direct, start));
+    // "Throwing an error on line 12" tells what the code does. "Running 1234"
+    // can be the value, and so can any other detail that has a digit.
+    let digits = |text: &str| text.contains(|c: char| c.is_ascii_digit());
+    let acts = if label == "code" {
+        head.split_whitespace().nth(1).is_none_or(|w| !digits(w))
+    } else {
+        !digits(head)
+    };
+    let told = joins && (discussed(head) || (acts && happening(direct, start)));
     match label {
         "code" | "number" | "pin" | "phone" | "email" | "badge" => {
-            told || (joins && treated(true))
+            told || (joins && treated())
                 || (label == "code" && claims::work(head))
                 || (!code && !capitals && (!joins || more || (the && !upper)))
         }
         "account" | "address" if !joins => !code,
-        // Any words can be a name, an address or a password.
+        // Any words can be a name, an address or a password. "Running wolf"
+        // reads like an activity, so only a known remark is left alone.
         "address" => joins && discussed(head),
         "account" | "name" | "password" | "passcode" | "secret" | "login" | "username" => {
-            joins && !typed.starts_with(char::is_uppercase) && (told || treated(the))
+            joins && !typed.starts_with(char::is_uppercase) && (discussed(head) || processed(first))
         }
         _ => false,
     }
+}
+
+/// What a system does with a detail, as in "hashed with bcrypt". Other words
+/// with this ending, such as "wicked", can start a password.
+fn processed(first: &str) -> bool {
+    matches!(
+        first,
+        "hashed"
+            | "salted"
+            | "encrypted"
+            | "encoded"
+            | "stored"
+            | "saved"
+            | "logged"
+            | "shared"
+            | "used"
+            | "reused"
+            | "masked"
+            | "validated"
+            | "checked"
+            | "generated"
+            | "rejected"
+            | "accepted"
+            | "changed"
+            | "needed"
+            | "blocked"
+            | "locked"
+            | "disabled"
+            | "suspended"
+            | "compromised"
+            | "leaked"
+            | "exposed"
+            | "hardcoded"
+    )
 }
 
 /// Words that follow a description, as in "hashed with bcrypt".

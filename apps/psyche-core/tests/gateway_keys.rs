@@ -259,6 +259,81 @@ fn engine_setting_is_hidden_on_creation_and_reopen() {
 }
 
 #[test]
+#[ignore = "requires PSYCHE_POSTGRES_PROGRAMS, the unpacked PostgreSQL archive"]
+fn a_conversation_brings_its_own_database_and_takes_it_down_again() {
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path().join("home");
+    fs::create_dir(root.path().join("work")).unwrap();
+    fs::write(root.path().join("work/note.txt"), "a managed visitor").unwrap();
+    let programs = std::env::var_os("PSYCHE_POSTGRES_PROGRAMS").unwrap();
+    let database =
+        psyche_storage::server::Server::new(Path::new(&programs), &home.join("postgres")).unwrap();
+    let psyche = |server: &Gateway, setting: &str, args: &[&str]| {
+        support::binary()
+            .current_dir(root.path().join("work"))
+            .env("PSYCHE_HOME", &home)
+            .env("PSYCHE_ENGINES", "none")
+            .env("PSYCHE_FORMAT", Format::Responses.name())
+            .env("ICARUS_BASE_URL", server.base_url())
+            .env("ICARUS_API_KEY", "local")
+            .env("PSYCHE_SEAT_POSTGRES", setting)
+            .env("PSYCHE_POSTGRES_PROGRAMS", &programs)
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let run = ["run", "--session", "reading", "--model", "fixture", PROMPT];
+    let server = gateway(Format::Responses);
+    let output = psyche(&server, "managed", &run);
+    let cause = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{cause}");
+    assert!(cause.contains("preparing the database"), "{cause}");
+    let sent = server.requests();
+    // The setting is an ordinary word, not a secret to mask.
+    assert!(read_result(Format::Responses, sent.last().unwrap()).contains("a managed visitor"));
+    let sessions = home.join("sessions");
+    assert!(sessions.join("engines.postgres").is_file());
+    assert!(!sessions.join("engines.json").exists());
+    assert!(!database.ready().unwrap(), "left the database running");
+
+    // Neither choice stands in for the other, in either direction.
+    let silent = Gateway::new(vec![]);
+    let absent = format!("host={}", root.path().join("absent").display());
+    let output = psyche(&silent, &absent, &run);
+    assert!(!output.status.success() && !database.ready().unwrap());
+    let pid = home.join("postgres/data/PG_VERSION");
+    fs::rename(&pid, pid.with_extension("away")).unwrap();
+    let output = psyche(&silent, "managed", &run);
+    assert_eq!(output.status.code(), Some(4));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("managed database"));
+    assert!(silent.requests().is_empty() && !sessions.join("engines.json").exists());
+    fs::rename(pid.with_extension("away"), &pid).unwrap();
+
+    // A database that a person started stays until they stop it.
+    let answer = |args: &[&str]| {
+        let output = psyche(&silent, "managed", args);
+        (
+            output.status.code().unwrap(),
+            String::from_utf8(output.stdout).unwrap(),
+        )
+    };
+    assert_eq!(answer(&["status"]), (1, "database stopped\n".into()));
+    assert_eq!(
+        answer(&["start"]),
+        (0, "database ready\ncore ready\n".into())
+    );
+    let again = Gateway::new(vec![responses(json!({
+        "type":"message","role":"assistant",
+        "content":[{"type":"output_text","text":"STILL HERE"}]
+    }))]);
+    assert!(psyche(&again, "managed", &run).status.success());
+    assert_eq!(answer(&["status"]), (0, "database ready\n".into()));
+    assert_eq!(answer(&["stop"]), (0, "database stopped\n".into()));
+    assert_eq!(answer(&["stop"]), (0, "database was not running\n".into()));
+    assert!(!database.ready().unwrap());
+}
+
+#[test]
 fn creation_and_fork_explain_the_new_identifier_limit() {
     let root = tempfile::tempdir().unwrap();
     fs::create_dir(root.path().join("work")).unwrap();

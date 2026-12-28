@@ -1979,6 +1979,43 @@ mod tests {
     }
 
     #[test]
+    fn a_value_that_reads_like_an_activity_is_left_out() {
+        for label in ["password", "passcode", "secret", "login", "username"] {
+            let mut rules = Kinds::new();
+            let first = format!("My {label} is \"initial7\", do not keep it.");
+            prepare(first, &mut rules).unwrap();
+            for value in [
+                "running 1234",
+                "running wolf",
+                "in deep water",
+                "so very tired",
+                "wicked and wild",
+            ] {
+                let turn = filter(format!("My {label} is {value}."), &rules);
+                // A phrase with "and" can hold two values, so the core asks.
+                let kept = turn.is_ok_and(|t| t.values != [value]);
+                assert!(!kept, "{label} {value}");
+            }
+        }
+        for label in ["pin", "code", "number", "badge"] {
+            let rules = Kinds::from([Kind::Named(label.into())]);
+            for value in ["running 1234", "at 1234"] {
+                let turn = filter(format!("My {label} is {value}."), &rules);
+                assert_eq!(turn.map(|t| t.values), Ok(vec![value.into()]), "{label}");
+            }
+        }
+        for text in [
+            "My password is hashed with sha256.",
+            "My password is not working.",
+            "My password is stored in plain text.",
+        ] {
+            let rules = Kinds::from([Kind::Named("password".into())]);
+            let turn = filter(text.into(), &rules);
+            assert_eq!(turn.map(|t| t.stored), Ok(text.into()), "{text}");
+        }
+    }
+
+    #[test]
     fn a_refused_value_is_left_out_or_the_core_asks() {
         // The first number says how many values must stay out. Zero asks.
         for (values, text) in [

@@ -28,12 +28,15 @@ static NATIONAL_ID: LazyLock<Regex> = LazyLock::new(|| {
     .unwrap()
 });
 /// A number right after a label that names it, or after a bank's name.
+const NUMBER_LABEL: &str = concat!(
+    r"(?i)(?:(?:계좌|카드|주민(?:등록)?|외국인\s?등록)\s?번호",
+    r"|(?-u:\b)(?:(?:account|acct|card|routing)[\s_.-]?(?:number|no\.?|#)|ssn|social security(?:\s?number)?)",
+    r"|(?P<bank>계좌|[가-힣]*(?:은행|뱅크)|국민|신한|우리|하나|기업|농협|카카오|토스|(?-u:\b)(?:account|acct)))",
+);
+const SEPARATOR: &str = r"(?:은|는|이|가|로|으로)?[\x22']?\s*(?:[:=：]\s*|is\s+)?[\x22'“‘]?";
 static LABELLED: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(concat!(
-        r"(?i)(?:(?:계좌|카드|주민(?:등록)?|외국인\s?등록)\s?번호",
-        r"|(?-u:\b)(?:(?:account|acct|card|routing)[\s_.-]?(?:number|no\.?|#)|ssn|social security(?:\s?number)?)",
-        r"|(?P<bank>계좌|[가-힣]*(?:은행|뱅크)|국민|신한|우리|하나|기업|농협|카카오|토스|(?-u:\b)(?:account|acct)))",
-        r"(?:은|는|이|가|로|으로)?[\x22']?\s*(?:[:=：]\s*|is\s+)?[\x22'“‘]?(?P<value>\d+(?:-\d+)+|\d{8,})",
+    Regex::new(&format!(
+        r"{NUMBER_LABEL}{SEPARATOR}(?P<value>\d+(?:-\d+)+|\d{{8,}})"
     ))
     .unwrap()
 });
@@ -46,10 +49,14 @@ static PHONE: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 // A number's last group and check digit can change the decision for
-// its entire prefix. Do not forget the preceding groups between deltas.
+// its entire prefix. Keep the integer too: in a labelled JSON field a
+// check-valid fraction can require replacing the entire numeric value.
 pub(super) fn pending(text: &str) -> usize {
     static TAIL: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?-u:\b)(?:[A-Z]{1,2}|[A-Z]{2}\d{1,2}[ A-Z0-9]{0,38}|\d[0-9 -]*)\z").unwrap()
+        Regex::new(
+            r"(?-u:\b)(?:[A-Z]{1,2}|[A-Z]{2}\d{1,2}[ A-Z0-9]{0,38}|\d[0-9 -]*(?:\.[0-9]*)?)\z",
+        )
+        .unwrap()
     });
     static COUNTER: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"(?i)(?-u:\b)(?:item|page|part|reply|step|turn|version) +[0-9]\z").unwrap()
@@ -66,16 +73,30 @@ pub(super) fn pending(text: &str) -> usize {
 
 pub(super) fn mask(text: &str) -> String {
     let text = labelled(text);
-    let text = checked(&text, &IBAN, iban);
-    let text = checked(&text, &CARD, luhn);
+    let text = checked(&text, &IBAN, |_, value| iban(value));
+    let text = checked(&text, &CARD, card);
     replace(&text, &NATIONAL_ID, |_| true)
 }
 
 fn labelled(text: &str) -> String {
-    replace(text, &LABELLED, |caps| {
+    let text = replace(text, &LABELLED, |caps| {
         // A date often follows a bank's name, so a number there has to be longer.
         let least = if caps.name("bank").is_some() { 10 } else { 8 };
         digits(&caps["value"]).len() >= least && !PHONE.is_match(&caps["value"])
+    });
+    // Keep a card after a numbered label ("card: 1.<digits>") hidden.
+    // Run here so decoded JSON fields get the same protection as prose.
+    static LABELLED_FRACTION: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(&format!(
+            r"(?i)(?:{NUMBER_LABEL}|(?-u:\b)(?:card|pan)|카드){SEPARATOR}[+-]?[0-9]+\.(?P<value>[0-9]{{15,16}})(?-u:\b)"
+        ))
+        .unwrap()
+    });
+    if !text.contains('.') || !LABELLED_FRACTION.is_match(&text) {
+        return text;
+    }
+    replace(&text, &LABELLED_FRACTION, |caps| {
+        CARD.is_match(&caps["value"]) && luhn(&caps["value"])
     })
 }
 
@@ -96,9 +117,25 @@ pub(super) fn named(name: &str, value: &str) -> bool {
     labelled(&format!("{name}: {value}")) != format!("{name}: {}", labelled(value))
 }
 
+/// A run passing Luhn can be the fractional part of an ordinary number.
+/// Only exempt ungrouped digits after a distinct integer and a point.
+/// A bare point or a dotted identifier still separates a possible card.
+fn card(before: &str, value: &str) -> bool {
+    if !luhn(value) {
+        return false;
+    }
+    let Some(integer) = before.strip_suffix('.') else {
+        return true;
+    };
+    let prefix = integer.trim_end_matches(|c: char| c.is_ascii_digit());
+    prefix.len() == integer.len()
+        || prefix.ends_with(|c: char| c.is_alphanumeric() || matches!(c, '_' | '.'))
+        || !value.bytes().all(|b| b.is_ascii_digit())
+}
+
 /// Masks each number `pattern` finds whose check digits hold. An ordinary group, such as a year or a currency, can stand
 /// beside it and be part of the match, so the match is also tried without its last groups and from each later group on.
-fn checked(text: &str, pattern: &Regex, holds: fn(&str) -> bool) -> String {
+fn checked(text: &str, pattern: &Regex, holds: fn(&str, &str) -> bool) -> String {
     const GAPS: [char; 2] = [' ', '-'];
     let mut masked = String::new();
     let (mut copied, mut at) = (0, 0);
@@ -106,7 +143,10 @@ fn checked(text: &str, pattern: &Regex, holds: fn(&str) -> bool) -> String {
         let mut shorter = successors(Some(found.as_str()), |value| {
             value.rfind(GAPS).map(|end| &value[..end])
         });
-        if let Some(value) = shorter.find(|value| holds(value)) {
+        // A preceding card is not the integer part of another card after
+        // a period. Only use the unmasked gap as numeric context.
+        let before = &text[copied.min(found.start())..found.start()];
+        if let Some(value) = shorter.find(|value| holds(before, value)) {
             // Two numbers that share a group become one mask.
             if found.start() >= copied {
                 masked.push_str(&text[copied..found.start()]);

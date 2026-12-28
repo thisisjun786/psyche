@@ -1,10 +1,90 @@
 // SPDX-License-Identifier: MIT
-use psyche_masking::{SECRET, file_content, undecided_start};
+use psyche_masking::{SECRET, captured, file_content, luhn, undecided_start};
 
 #[test]
 fn a_decimal_fraction_is_not_a_payment_card() {
-    let text = "1998.9999999999997726";
-    assert_eq!(file_content(text, false), text);
+    assert!(luhn("9999999999997726"));
+    for text in [
+        "1998.9999999999997726",
+        "3.14159265358979323846",
+        "score = -0.4111111111111111.",
+        "(+12.378282246310005)",
+        "6.5555555555554444e-23 and 1.9999999999997726E+7",
+        "2026-12-28T09:30:12.9999999999997726+09:00",
+        "epoch 1790000000.5555555555554444",
+        r#"{ "type":"riya_reasoning", "reasoning_content":"result = 1998.9999999999997726" }"#,
+        r#"{"value":1998.9999999999997726,"time":0.4111111111111111}"#,
+    ] {
+        assert_eq!(file_content(text, false), text);
+        assert_eq!(captured(text), text);
+    }
+}
+
+#[test]
+fn decimal_context_does_not_disable_other_masks() {
+    for (text, masked) in [
+        ("card.4111111111111111.", "card.{S}."),
+        ("v2.4111111111111111!", "v2.{S}!"),
+        ("(378282246310005).00", "({S}).00"),
+        ("4111111111111111.00", "{S}.00"),
+        ("4111111111111111.5555555555554444", "{S}.{S}"),
+        ("4111 1111 1111 1111.378282246310005", "{S}.{S}"),
+        ("1.4111 1111 1111 1111", "1.{S}"),
+        ("1.3782-822463-10005", "1.{S}"),
+        ("card number: 1.4111111111111111", "card number: 1.{S}"),
+        ("card: 0.4111111111111111", "card: 0.{S}"),
+        ("account number: 12345678.0", "account number: {S}.0"),
+        ("0.900101-1234567", "0.{S}"),
+        ("password=1998.9999999999997726", "password={S}"),
+        (
+            "1998.9999999999997726, 4111111111111111!",
+            "1998.9999999999997726, {S}!",
+        ),
+        ("4111111111111112", "4111111111111112"),
+    ] {
+        assert_eq!(
+            file_content(text, false),
+            masked.replace("{S}", SECRET),
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn decoded_card_labels_take_precedence_over_a_decimal_point() {
+    let text = r#"{"cardNumber":"0.4111111111111111","amount":0.4111111111111111}"#;
+    let value = serde_json::from_str(text).unwrap();
+    let masked = psyche_masking::captured_json(&value);
+    assert_eq!(masked["cardNumber"], SECRET);
+    assert_eq!(masked["amount"], value["amount"]);
+}
+
+#[test]
+fn every_decimal_and_card_split_keeps_a_safe_prefix() {
+    for (text, expected) in [
+        ("1998.9999999999997726!", "1998.9999999999997726!"),
+        ("0.4111111111111111E-2", "0.4111111111111111E-2"),
+        (
+            r#"{"cardNumber":0.4111111111111111}"#,
+            r#"{"cardNumber":"{S}"}"#,
+        ),
+        ("1.4111 1111 1111 1111!", "1.{S}!"),
+        ("1.3782-822463-10005!", "1.{S}!"),
+        ("card.4111111111111111!", "card.{S}!"),
+        (
+            "1998.9999999999997726:4111111111111111!",
+            "1998.9999999999997726:{S}!",
+        ),
+    ] {
+        let expected = expected.replace("{S}", SECRET);
+        for at in 0..=text.len() {
+            let prefix = &text[..at];
+            let ready = undecided_start(prefix);
+            let visible = file_content(&prefix[..ready], false);
+            assert!(expected.starts_with(&visible), "{prefix} emitted {visible}");
+        }
+        assert_eq!(file_content(text, false), expected);
+    }
 }
 
 #[test]

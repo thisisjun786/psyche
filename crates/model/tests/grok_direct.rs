@@ -663,3 +663,30 @@ async fn tokens_stay_private_and_with_their_own_client() {
     std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
     assert!(!session.signed_in());
 }
+
+#[tokio::test]
+async fn a_sign_in_that_cannot_be_renewed_serves_until_it_ends_or_is_rejected() {
+    for (seconds, rejected, served) in [(120, false, true), (120, true, false), (-1, false, false)]
+    {
+        let xai = Xai::new(move |_, _| {
+            if rejected {
+                refused(401, json!({"error":"no"}))
+            } else {
+                answer("ok")
+            }
+        })
+        .await;
+        xai.sign_in("work", seconds);
+        let file = xai.root.path().join("work/grok-direct.json");
+        let mut tokens: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        tokens["refresh"] = Value::Null;
+        std::fs::write(&file, tokens.to_string()).unwrap();
+        let settings = xai.settings(&["work"]);
+        let gateway =
+            Gateway::open_subscription(&settings, String::new(), Arc::new(Still), |_| {}).unwrap();
+        let result = ask(&gateway).await;
+        assert_eq!(result.is_ok(), served, "{seconds} {rejected}");
+        let sent = usize::from(served || rejected);
+        assert_eq!(xai.seen.lock().unwrap().len(), sent);
+    }
+}

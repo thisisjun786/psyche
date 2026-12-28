@@ -413,7 +413,14 @@ impl Session {
         if usable(&tokens, RENEW_BEFORE_MS) {
             return Ok(tokens.access);
         }
-        let refresh = tokens.refresh.as_deref().ok_or(Halt::SignedOut)?;
+        let Some(refresh) = tokens.refresh.as_deref() else {
+            // Nothing can renew it, so it serves until it ends or is rejected.
+            return if usable(&tokens, 0) {
+                Ok(tokens.access)
+            } else {
+                Err(Halt::SignedOut)
+            };
+        };
         let reply = self
             .grant(
                 self.client.endpoint("/oauth2/token")?,

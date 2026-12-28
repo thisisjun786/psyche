@@ -558,18 +558,17 @@ impl Gateway {
             attempt.bind_riya(route);
         }
         let mut account = None;
-        let opening = Opening {
-            http,
-            direct,
-            wire,
-            cancel,
-            attempt: tokio::sync::Mutex::new(&mut attempt),
+        let reached = {
+            let opening = Opening {
+                http,
+                direct,
+                wire,
+                cancel,
+                attempt: tokio::sync::Mutex::new(&mut attempt),
+            };
+            let slots = &direct.slots;
+            slots.serve(&model, None, &mut account, &opening).await
         };
-        let reached = direct
-            .slots
-            .serve(&model, None, &mut account, &opening)
-            .await;
-        drop(opening);
         attempt.usage.account = account;
         let (response, secret) = reached.inspect_err(|error| {
             if *error != ModelError::Cancelled {

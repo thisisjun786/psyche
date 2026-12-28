@@ -28,6 +28,20 @@ fn name(s: &str) -> bool {
     !s.trim().is_empty() && s.chars().count() <= 128 && !s.contains(char::is_control)
 }
 
+// Check both edges against the original message. A fragment boundary or
+// a wrapped line can cut off a negation or condition.
+fn sentence_boundary(before: &str, after: &str) -> bool {
+    let left = before.trim_end();
+    let right = after.trim_start();
+    left.is_empty()
+        || right.is_empty()
+        || left.ends_with(['。', '！', '？'])
+        || (left.ends_with(['.', '!', '?'])
+            && (left.len() < before.len() || right.len() < after.len()))
+        || before.ends_with("\n\n")
+        || after.starts_with("\n\n")
+}
+
 impl Chunk<'_> {
     pub(super) fn extract(
         &self,
@@ -116,7 +130,9 @@ impl Chunk<'_> {
                 && !self.fiction
                 && line.person
                 && matches!(kind, Kind::Opinion | Kind::Fact)
-                && line.text.trim() == text,
+                && line.text[span.clone()] == *text
+                && sentence_boundary(&line.text[..span.start], text)
+                && sentence_boundary(text, &line.text[span.end..]),
             evidence: vec![Quote {
                 line: line.source.clone(),
                 start: span.start.try_into().map_err(|_| Reason::InvalidClaim)?,

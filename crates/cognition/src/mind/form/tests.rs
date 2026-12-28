@@ -353,3 +353,29 @@ fn compact_claims_are_guarded_independently() {
     assert_eq!(result.coverage.dropped.len(), 8);
     assert_eq!(result.claims[0].evidence[0].line, rows[1].source);
 }
+
+#[test]
+fn standing_requests_cannot_drop_conditions_or_negations() {
+    for (source, text) in [
+        ("Do not use metric units.", "use metric units."),
+        (
+            "Only for this answer,\nuse metric units.",
+            "use metric units.",
+        ),
+        (
+            "Use metric units unless I ask otherwise.",
+            "Use metric units",
+        ),
+        ("Use miles. I live in Oslo.", "Use metric units."),
+        (
+            "The example says: \"Use metric units.\"",
+            "Use metric units.",
+        ),
+    ] {
+        let rows = lines(&[source]);
+        let mut raw = item(1, text);
+        raw["always"] = json!(true);
+        let result = draw(&chunks(&rows, 0, false)[0], json!([raw]));
+        assert!(!result.claims[0].always, "{source}");
+    }
+}

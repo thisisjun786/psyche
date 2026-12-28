@@ -248,3 +248,58 @@ fn one_oversized_utterance_resumes_at_utf8_boundaries_after_a_revision() {
     seat.withdraw("line-1-0");
     assert!(claims(&seat).is_empty());
 }
+
+#[test]
+fn opening_restores_only_the_standing_sentence_from_a_long_message() {
+    use psyche_outlets::{
+        Cancel,
+        outlets::{Cx, OpeningIn},
+    };
+
+    let dir = Scratch::new();
+    let seat = Arc::new(Seat::open(&dir.0));
+    block(seat.start(NAME)).unwrap();
+    let request = "Please use metric units in future replies.";
+    let text = format!(
+        "{} {request} My train leaves tomorrow.",
+        "I live in Oslo. ".repeat(40)
+    );
+    let talks = [talk(1, vec![(By::Person, text.clone())])];
+    let engine = worker(&seat, &talks);
+    let (step, run) = forms(&engine, 1).pop().unwrap();
+    publish(
+        &engine,
+        &seat,
+        step,
+        &run,
+        json!([
+            {"line":1,"holder":"Nia","kind":"fact","text":request,"always":true}
+        ]),
+    );
+    let saved = claims(&seat);
+    let span = &saved[0].0.evidence[0];
+    assert_eq!(&text[span.start as usize..span.end as usize], request);
+    let open = || {
+        block(worker(&seat, &talks).opening(
+            &OpeningIn {
+                owner: owner(),
+                session: "later".into(),
+            },
+            &Cx {
+                now: NOW,
+                utc_offset_min: None,
+                deadline: At(4000),
+                cancel: Cancel::default(),
+            },
+            4096,
+        ))
+        .unwrap()
+    };
+    let notes = open();
+    assert_eq!(notes.len(), 1);
+    assert!(notes[0].text.contains(request));
+    assert!(!notes[0].text.contains("Oslo") && !notes[0].text.contains("train"));
+    assert!(notes[0].from.contains(&talks[0].lines[0].source));
+    seat.withdraw("line-1-0");
+    assert!(open().is_empty());
+}

@@ -20,6 +20,8 @@ pub(crate) struct Process {
     request: Vec<u8>,
     output: PipeReader,
     bytes: Vec<u8>,
+    /// Bytes taken from the pipe, including any dropped over the limit.
+    taken: usize,
     metadata: Vec<u8>,
     file_output: bool,
     confined: bool,
@@ -170,6 +172,7 @@ impl Process {
             request,
             output,
             bytes: Vec::new(),
+            taken: 0,
             metadata: Vec::new(),
             file_output: name != "shell",
             confined: access == Access::Confined && name == "shell",
@@ -220,6 +223,7 @@ impl Process {
         match self.output.read(&mut chunk) {
             Ok(0) => Ok(true),
             Ok(n) => {
+                self.taken += n;
                 let keep = n.min(MAX_BYTES - self.bytes.len());
                 self.bytes.extend_from_slice(&chunk[..keep]);
                 self.exceeded |= keep < n;
@@ -232,6 +236,22 @@ impl Process {
             Err(e) if e.kind() == io::ErrorKind::Interrupted => Ok(false),
             Err(e) => Err(e),
         }
+    }
+
+    /// Read what the pipe holds right now, without waiting for its end.
+    fn drain_waiting(&mut self) -> io::Result<()> {
+        let mut waiting: libc::c_int = 0;
+        // SAFETY: the descriptor is open and FIONREAD writes one int.
+        if unsafe { libc::ioctl(self.output.as_raw_fd(), libc::FIONREAD, &raw mut waiting) } < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let goal = self.taken + usize::try_from(waiting).unwrap_or(0);
+        while self.taken < goal && !self.exceeded {
+            if self.drain()? {
+                break;
+            }
+        }
+        Ok(())
     }
 
     fn read_metadata(&mut self) -> io::Result<()> {
@@ -290,14 +310,9 @@ impl Process {
                 return Err(io::Error::other("worker exit unconfirmed"));
             }
             // Everything the command itself wrote is already in the pipe. Its
-            // detached processes can write there too, so stop at a bound.
+            // detached processes can keep writing, so take only what is there.
             if !eof && self.may_outlive {
-                for _ in 0..16 {
-                    let before = self.bytes.len();
-                    if self.drain()? || self.exceeded || self.bytes.len() == before {
-                        break;
-                    }
-                }
+                self.drain_waiting()?;
                 // The worker has already confirmed its cleanup, so there is
                 // nothing to stop. The dropped output must still be reported.
                 if self.exceeded {
@@ -347,10 +362,16 @@ impl Process {
         let until = Instant::now() + Duration::from_secs(1);
         loop {
             let eof = self.drain()?;
-            if self.child.try_wait()?.is_some() && (eof || self.may_outlive) {
+            let exited = self.child.try_wait()?.is_some();
+            if exited && eof {
                 break;
             }
             if Instant::now() >= until {
+                // The command may have finished just before the stop and left
+                // a detached process with its pipe.
+                if exited && self.may_outlive {
+                    break;
+                }
                 return Err(io::Error::other("worker exit unconfirmed"));
             }
         }

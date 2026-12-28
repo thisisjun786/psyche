@@ -776,17 +776,21 @@ fn access_changed(items: &[Item], access: Access) -> bool {
         Entry::Note(name, _) if name == ACCESS_CONFINED => Some(false),
         _ => None,
     });
-    let shell = |tools: &[psyche_types::Tool]| {
-        tools
-            .iter()
-            .find(|tool| tool.name == "shell")
-            .map(|tool| tool.about.clone())
+    let Some(Entry::Opened(opening)) = items.first().map(|item| &item.event) else {
+        return false;
     };
-    let was_full = noted.unwrap_or_else(|| match items.first().map(|item| &item.event) {
-        // Earlier versions always confined these tools.
-        Some(Entry::Opened(o)) => shell(&o.tools) == shell(&hands::tools(Access::Full)),
-        _ => false,
-    });
+    // Only some definitions depend on access, and a product can omit them.
+    let confined = hands::tools(Access::Confined);
+    let full: Vec<_> = hands::tools(Access::Full)
+        .into_iter()
+        .filter(|tool| !confined.contains(tool))
+        .collect();
+    let saved = &opening.tools;
+    if !saved.iter().any(|t| full.iter().any(|f| f.name == t.name)) {
+        return false;
+    }
+    // Earlier versions always confined these tools.
+    let was_full = noted.unwrap_or_else(|| saved.iter().any(|tool| full.contains(tool)));
     was_full != (access == Access::Full)
 }
 

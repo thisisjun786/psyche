@@ -1329,7 +1329,8 @@ async fn naming_the_working_folder_or_a_heading_copies_nothing_private() {
         let mut opening = settings(Format::Messages);
         let shared = opening.fixed.len();
         opening.grant.folder = path.into();
-        opening.fixed += "\n\n# Target: code\n## Changes\nNever name the hidden harbor.";
+        opening.fixed +=
+            "\n\n# Target: code\n## Changes\n#pier-secret-9\nNever name the hidden harbor.";
         opening.tail = format!("Working directory: {path}\nVault: 7731");
         s.record(Entry::Opened(Box::new(opening))).await.unwrap();
         say(&mut s, 1, "List the files.").await;
@@ -1353,7 +1354,7 @@ async fn naming_the_working_folder_or_a_heading_copies_nothing_private() {
             assert!(!copies("write", serde_json::json!({ "content": heading })));
         }
         // Everything else in the opening is still private.
-        for text in ["7731", "Never name the hidden harbor."] {
+        for text in ["7731", "#pier-secret-9", "Never name the hidden harbor."] {
             assert!(
                 copies("write", serde_json::json!({ "content": text })),
                 "{text}"

@@ -971,3 +971,46 @@ fn output_dropped_after_a_full_access_command_exits_is_reported() {
     );
     assert!(text.ends_with('y'));
 }
+
+#[test]
+fn a_write_through_a_linked_folder_reaches_the_file_its_link_names() {
+    use std::os::unix::fs::symlink;
+    let session = Session::new();
+    let root = &session.0;
+    fs::create_dir_all(root.join("real/deep")).unwrap();
+    symlink("real/deep", root.join("folder")).unwrap();
+    // From real/deep this names real/target, not the target beside `folder`.
+    symlink("../target", root.join("real/deep/link")).unwrap();
+    fs::write(root.join("target"), "untouched").unwrap();
+    fs::write(root.join("real/target"), "old").unwrap();
+    let args = json!({"path": "folder/link", "content": "new"});
+    let (text, failed) = run(&session, Access::Full, "write", args);
+    assert!(!failed, "{text}");
+    assert_eq!(
+        fs::read_to_string(root.join("target")).unwrap(),
+        "untouched"
+    );
+    assert_eq!(fs::read_to_string(root.join("real/target")).unwrap(), "new");
+    assert!(root.join("real/deep/link").is_symlink());
+}
+
+#[test]
+fn a_full_access_result_keeps_everything_written_before_the_exit() {
+    let session = Session::new();
+    // The detached process still holds the pipe, so there is no end of file.
+    let command = "python3 -c 'import os, time; os.setsid(); open(\"pid\", \"w\").write(str(os.getpid())); time.sleep(60)' & \
+                   while [ ! -s pid ]; do sleep 0.01; done; head -c 60000 /dev/zero | tr '\\0' z; printf end";
+    let mut worker = session.with(Access::Full, "shell", json!({"command": command}));
+    worker.release().unwrap();
+    let until = Instant::now() + Duration::from_secs(10);
+    while worker.child.try_wait().unwrap().is_none() {
+        assert!(Instant::now() < until);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let text = finish(&mut worker);
+    let pid = fs::read_to_string(session.0.join("pid")).unwrap();
+    let daemon = Daemon(pid.parse().unwrap());
+    assert!(daemon.alive() && !worker.failed());
+    assert_eq!(text.matches('z').count(), 60_000);
+    assert!(text.contains("zend\n[exit status: 0]"));
+}

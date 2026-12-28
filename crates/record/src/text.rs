@@ -229,6 +229,12 @@ fn shows(passage: &str, text: &str) -> bool {
     })
 }
 
+/// A Markdown heading: one to six marks and a space.
+fn heading(line: &str) -> bool {
+    let rest = line.trim_start_matches('#');
+    (1..=6).contains(&(line.len() - rest.len())) && rest.starts_with(' ')
+}
+
 /// Check direct copies before a call leaves its conversation. Only the
 /// shared host instructions are public. Caller boundaries come from the
 /// opening envelope. Inspect decoded strings without changing signed bytes.
@@ -250,10 +256,7 @@ pub fn copies_private_context(items: &[Item], caller: [usize; 2], id: &str, call
                     }
                     // Headings such as "## Changes" and "# Target: code" are
                     // too common to show that a document copied a procedure.
-                    let body: Vec<_> = extra
-                        .lines()
-                        .filter(|line| !line.starts_with('#'))
-                        .collect();
+                    let body: Vec<_> = extra.lines().filter(|line| !heading(line)).collect();
                     private_text(&body.join("\n"), &[], &mut private);
                     if !extra.trim().is_empty() {
                         private.push(extra.into());

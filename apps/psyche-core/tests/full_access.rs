@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::Output;
+use std::process::{Command, Output};
 use std::sync::{Arc, Mutex};
 use support::Gateway;
 
@@ -46,7 +46,12 @@ impl Scene {
     }
 
     fn run(&self, gateway: &Gateway, args: &[&str]) -> Output {
-        support::binary()
+        self.command(gateway, args).output().unwrap()
+    }
+
+    fn command(&self, gateway: &Gateway, args: &[&str]) -> Command {
+        let mut command = support::binary();
+        command
             .current_dir(&self.work)
             .env("PATH", std::env::var_os("PATH").unwrap())
             .env("PSYCHE_HOME", self.home.path())
@@ -56,9 +61,8 @@ impl Scene {
             .args(["run", "--model", "fixture", "--session", "job"])
             .args(["--engines", "pieria"])
             .args(args)
-            .arg("Build it.")
-            .output()
-            .unwrap()
+            .arg("Build it.");
+        command
     }
 
     fn items(&self) -> Vec<Item> {
@@ -218,5 +222,42 @@ fn a_reopened_session_hears_when_its_access_changes() {
     for request in &requests {
         assert_eq!(request["tools"], requests[0]["tools"]);
         assert_eq!(request["instructions"], requests[0]["instructions"]);
+    }
+}
+
+#[test]
+fn a_product_without_a_shell_still_compares_its_file_access() {
+    let scene = Scene::new();
+    let product = scene.home.path().join("product");
+    let preset = Path::new(env!("CARGO_MANIFEST_DIR")).join("preset");
+    copy(&preset, &product);
+    let agent = product.join("agents/core.yaml");
+    let text = fs::read_to_string(&agent).unwrap();
+    let text = text.split("capabilities:").next().unwrap();
+    fs::write(&agent, format!("{text}tools: [read, write]\n")).unwrap();
+    let gateway = Gateway::new((0..3).map(|_| answer()).collect());
+    for args in [&["--unconfined"][..], &["--unconfined"], &[]] {
+        let mut command = scene.command(&gateway, args);
+        let output = command.env("PSYCHE_PRODUCT", &product).output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+    }
+    let seen: Vec<_> = gateway
+        .requests()
+        .iter()
+        .map(|r| (count(r, NOW_FULL), count(r, NOW_CONFINED)))
+        .collect();
+    assert_eq!(seen, [(0, 0), (0, 0), (0, 1)]);
+}
+
+fn copy(from: &Path, to: &Path) {
+    fs::create_dir_all(to).unwrap();
+    for entry in fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy(&entry.path(), &target);
+        } else {
+            fs::copy(entry.path(), target).unwrap();
+        }
     }
 }

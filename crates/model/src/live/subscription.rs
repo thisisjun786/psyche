@@ -12,6 +12,7 @@ pub(in crate::live) mod grok;
 mod process;
 pub(in crate::live) mod slots;
 mod turn;
+mod unfinished;
 
 use super::{
     SendGuard,
@@ -32,6 +33,7 @@ use std::{
     time::Duration,
 };
 use turn::Turn;
+pub use unfinished::settle;
 
 /// Fixed texts a host may show. They carry no account, path or provider reply.
 const EXHAUSTED: &str =

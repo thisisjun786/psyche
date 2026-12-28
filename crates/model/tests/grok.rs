@@ -568,7 +568,7 @@ async fn other_failures_keep_their_meaning_and_hide_the_reply() {
             ModelError::TooLong,
         ),
         (
-            json!({"end":{"modelUsage":{"other":{}}}}),
+            json!({"end":{"modelUsage":{"grok-4-fast":{}}}}),
             ModelError::Fatal("RIYA received a different model".into()),
         ),
     ] {

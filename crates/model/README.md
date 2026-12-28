@@ -98,6 +98,8 @@ limits above and differs in these ways:
   sign-in file and `GROK_DISABLE_API_KEY_AUTH=1`. It never sees `XAI_API_KEY` or
   the person's own configuration, which can name a paid key. Cancelling sends
   SIGTERM, then SIGKILL after three seconds, so a renewed sign-in can be saved.
+  That happens in the background. A host calls [`settle`](src/live/subscription/unfinished.rs)
+  before it exits, which also waits for a direct sign-in that is being renewed.
 
 Delegating whole tasks to Grok's own agent is a separate job and not part of this
 lane. That agent runs its tools itself, while here the core authorizes every

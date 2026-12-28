@@ -512,26 +512,27 @@ async fn an_ending_sign_in_is_renewed_once_for_every_waiting_request() {
     assert_eq!(xai.stored("work")["refresh"], "renewed-refresh-token-0");
 }
 
-#[tokio::test]
-async fn a_cancelled_request_still_saves_the_renewed_sign_in() {
+#[test]
+fn a_cancelled_request_still_saves_the_renewed_sign_in() {
     let cancel = Cancel::default();
     let trigger = cancel.clone();
-    let xai = Xai::new(move |_, before| {
+    let provider = tokio::runtime::Runtime::new().unwrap();
+    let xai = provider.block_on(Xai::new(move |_, before| {
         trigger.cancel();
-        std::thread::sleep(Duration::from_millis(50));
+        std::thread::sleep(Duration::from_millis(200));
         granted(before)
-    })
-    .await;
+    }));
     xai.sign_in("work", 60);
     let gateway = xai.open(&["work"]);
     let wire = gateway.wire(&request()).unwrap();
-    let error = gateway.send(&wire, &cancel).await.err();
+    // The caller's runtime ends right after the cancelled request.
+    let caller = tokio::runtime::Runtime::new().unwrap();
+    let error = caller.block_on(async { gateway.send(&wire, &cancel).await.err() });
     assert_eq!(error, Some(ModelError::Cancelled));
-    let deadline = std::time::Instant::now() + Duration::from_secs(10);
-    while xai.stored("work")["refresh"] != "renewed-refresh-token-0" {
-        assert!(std::time::Instant::now() < deadline);
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
+    drop(caller);
+    assert_ne!(xai.stored("work")["refresh"], "renewed-refresh-token-0");
+    assert!(psyche_model::settle(Duration::from_secs(10)));
+    assert_eq!(xai.stored("work")["refresh"], "renewed-refresh-token-0");
 }
 
 #[tokio::test]

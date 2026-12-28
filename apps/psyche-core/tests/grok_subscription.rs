@@ -9,7 +9,8 @@ use serde_json::{Value, json};
 use std::{
     fs,
     os::unix::fs::PermissionsExt,
-    process::{Command, Output},
+    process::{Command, Output, Stdio},
+    time::{Duration, Instant},
 };
 
 struct Setup {
@@ -75,11 +76,15 @@ impl Setup {
     }
 
     fn launches(&self) -> Vec<Value> {
+        self.log("launch")
+    }
+
+    fn log(&self, kind: &str) -> Vec<Value> {
         fs::read_to_string(self.root.path().join("log.jsonl"))
             .unwrap_or_default()
             .lines()
             .map(|line| serde_json::from_str::<Value>(line).unwrap())
-            .filter(|entry| entry["kind"] == "launch")
+            .filter(|entry| entry["kind"] == kind)
             .collect()
     }
 }
@@ -152,4 +157,37 @@ fn the_direct_route_names_what_it_needs_before_a_session_opens() {
     let login = |args: &[&str]| setup.command().arg("login").args(args).output().unwrap();
     assert_eq!(login(&["grok-direct"]).status.code(), Some(3));
     assert_eq!(login(&["grok", "--device"]).status.code(), Some(2));
+}
+
+#[test]
+fn an_interrupted_run_exits_after_the_client_saved_its_sign_in_and_ended() {
+    let setup = Setup::new(json!({"first":account(json!([{"text":["partial"],"hang":true}]))}));
+    let mut run = setup
+        .command()
+        .args(["run", "--model", "grok-4", "--session", "stop", "Hello"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while setup.log("hanging").is_empty() {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let kill = |args: &[&str]| {
+        let done = Command::new("kill")
+            .args(args)
+            .stderr(Stdio::null())
+            .status();
+        done.unwrap().success()
+    };
+    assert!(kill(&["-INT", &run.id().to_string()]));
+    run.wait().unwrap();
+    // Nothing waits here. All of it must be done once Psyche has exited.
+    assert_eq!(setup.log("saved").len(), 1);
+    for pid in setup.log("hanging")[0]["pids"].as_array().unwrap() {
+        assert!(!kill(&["-0", &pid.to_string()]));
+    }
+    let scratch = setup.launches()[0]["scratch"].clone();
+    assert!(!std::path::Path::new(scratch.as_str().unwrap()).exists());
 }

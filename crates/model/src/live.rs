@@ -14,7 +14,7 @@ pub use riya::RiyaReceipt;
 use std::sync::Arc;
 pub use subscription::{
     DevicePrompt, GrokSession, OAuthClient, Provider, SignIn, Standing, Subscription,
-    SubscriptionStop, subscription_diagnostic,
+    SubscriptionStop, settle, subscription_diagnostic,
 };
 pub use transport::{Connection, Gateway};
 pub(crate) use transport::{http_client, loopback};

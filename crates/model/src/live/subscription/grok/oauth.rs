@@ -3,7 +3,7 @@
 //! Psyche ships no client ID and refuses the one that belongs to the official CLI.
 use crate::live::{
     failure::later,
-    subscription::{clock, fatal, slots::Halt},
+    subscription::{clock, fatal, slots::Halt, unfinished::Unfinished},
     transport::{http_client, loopback},
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -385,37 +385,55 @@ impl GrokSession {
         stale: Option<&str>,
         cancel: &Cancel,
     ) -> Result<String, Halt> {
-        let session = self.0.clone();
-        let stale = stale.map(String::from);
+        let tokens = self.0.load()?;
+        if usable(&tokens, stale, RENEW_BEFORE_MS) {
+            return Ok(tokens.access);
+        }
         // xAI replaces the refresh token on use. A caller that goes away must
-        // not leave the replacement unsaved, so the renewal runs on its own.
-        let renewal = tokio::spawn(async move { session.renew(stale.as_deref()).await });
+        // not leave the replacement unsaved, so the renewal runs on its own
+        // thread. Its connections cannot outlive that thread's runtime.
+        let session = Self::new(self.0.client.clone(), self.0.file.clone())?;
+        let (stale, unfinished) = (stale.map(String::from), Unfinished::new());
+        let (send, renewed) = tokio::sync::oneshot::channel();
+        let renewal = move || {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build();
+            let result = match runtime {
+                Ok(runtime) => runtime.block_on(session.0.renew(stale.as_deref())),
+                Err(_) => Err(later().into()),
+            };
+            drop(unfinished);
+            let _ = send.send(result);
+        };
+        std::thread::Builder::new()
+            .name("subscription-renewal".into())
+            .spawn(renewal)
+            .map_err(|_| Halt::from(later()))?;
         tokio::select! {
             biased;
             () = cancel.cancelled() => Err(ModelError::Cancelled.into()),
-            renewed = renewal => renewed.map_err(|_| Halt::from(later()))?,
+            renewed = renewed => renewed.map_err(|_| Halt::from(later()))?,
         }
     }
 }
 
+/// Whether a token was not rejected and lasts longer than `margin`.
+fn usable(tokens: &Tokens, stale: Option<&str>, margin: u64) -> bool {
+    Some(tokens.access.as_str()) != stale && tokens.expires_ms > clock::now() + margin
+}
+
 impl Session {
     async fn renew(&self, stale: Option<&str>) -> Result<String, Halt> {
-        let usable = |tokens: &Tokens, margin: u64| {
-            Some(tokens.access.as_str()) != stale && tokens.expires_ms > clock::now() + margin
-        };
-        let tokens = self.load()?;
-        if usable(&tokens, RENEW_BEFORE_MS) {
-            return Ok(tokens.access);
-        }
         let _lock = self.lock().await?;
         // Another process may have renewed while this one waited.
         let tokens = self.load()?;
-        if usable(&tokens, RENEW_BEFORE_MS) {
+        if usable(&tokens, stale, RENEW_BEFORE_MS) {
             return Ok(tokens.access);
         }
         let Some(refresh) = tokens.refresh.as_deref() else {
             // Nothing can renew it, so it serves until it ends or is rejected.
-            return if usable(&tokens, 0) {
+            return if usable(&tokens, stale, 0) {
                 Ok(tokens.access)
             } else {
                 Err(Halt::SignedOut)
@@ -438,7 +456,7 @@ impl Session {
                 Ok(renewed.access)
             }
             Reply::Denied(_) => Err(Halt::SignedOut),
-            Reply::Unclear if usable(&tokens, 0) => Ok(tokens.access),
+            Reply::Unclear if usable(&tokens, stale, 0) => Ok(tokens.access),
             Reply::Unclear => Err(later().into()),
         }
     }

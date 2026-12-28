@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 //! Run an official client without letting it outlive its owner.
+use super::unfinished::Unfinished;
 use std::{
     env,
     io::{self, BufRead, BufReader, Read, Write},
@@ -270,7 +271,7 @@ impl Drop for Process {
         }
         // Waiting here would hold up the caller, who may just have cancelled.
         let held = Arc::new(Mutex::new(Some((child, self.scratch.clone()))));
-        let taken = held.clone();
+        let (taken, unfinished) = (held.clone(), Unfinished::new());
         let finish = |held: &Mutex<Option<(Child, Arc<TempDir>)>>, grace| {
             let held = held.lock().unwrap_or_else(PoisonError::into_inner).take();
             if let Some((child, _scratch)) = held {
@@ -279,7 +280,10 @@ impl Drop for Process {
         };
         let ending = std::thread::Builder::new()
             .name("subscription-ending".into())
-            .spawn(move || finish(&taken, grace));
+            .spawn(move || {
+                finish(&taken, grace);
+                drop(unfinished);
+            });
         if ending.is_err() {
             finish(&held, Duration::ZERO);
         }

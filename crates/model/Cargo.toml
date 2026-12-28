@@ -27,4 +27,4 @@ rustix = { version = "1", features = ["process"] }
 [dev-dependencies]
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs"] }
-tokio = { version = "1", features = ["rt", "time", "macros", "net", "io-util", "test-util", "sync"] }
+tokio = { version = "1", features = ["rt", "time", "macros", "net", "io-util", "test-util", "sync", "rt-multi-thread"] }

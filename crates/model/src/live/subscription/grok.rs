@@ -683,8 +683,30 @@ pub(in crate::live) fn classify(
 }
 
 /// Grok answers an alias such as `grok-4` with a dated name such as `grok-4-0709`.
+/// Another ending, as in `grok-4-fast`, names another model.
 pub(in crate::live) fn same_model(requested: &str, answered: &str) -> bool {
-    answered
-        .strip_prefix(requested)
-        .is_some_and(|rest| rest.is_empty() || rest.starts_with('-'))
+    answered.strip_prefix(requested).is_some_and(|rest| {
+        let dated =
+            |date: &str| date.len() >= 4 && date.bytes().all(|b| b.is_ascii_digit() || b == b'-');
+        rest.is_empty() || rest.strip_prefix('-').is_some_and(dated)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn only_a_date_can_follow_the_name_of_the_same_model() {
+        for (answered, same) in [
+            ("grok-4", true),
+            ("grok-4-0709", true),
+            ("grok-4-2026-07-09", true),
+            ("grok-4-fast", false),
+            ("grok-4-fast-0709", false),
+            ("grok-4-", false),
+            ("grok-4.5", false),
+            ("grok-3", false),
+        ] {
+            assert_eq!(super::same_model("grok-4", answered), same, "{answered}");
+        }
+    }
 }

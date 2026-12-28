@@ -2,7 +2,6 @@
 use psyche_outlets::{At, BoxFuture, Owner, commit::*, outlets::SourceRef, seat_test::Bench};
 use psyche_runtime::drive::seat::FileSeat;
 use std::path::{Path, PathBuf};
-use tokio::runtime::Builder;
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum Fault {
@@ -51,19 +50,6 @@ impl Bench for Fixture {
             self.seat.withdraw(id).unwrap();
         }
     }
-
-    // The file seat waits for its lock on a Tokio timer.
-    fn block<T>(&self, future: BoxFuture<'_, T>) -> T {
-        timed(future)
-    }
-}
-
-fn timed<T>(future: impl Future<Output = T>) -> T {
-    Builder::new_current_thread()
-        .enable_time()
-        .build()
-        .unwrap()
-        .block_on(future)
 }
 
 impl Commit for Fixture {

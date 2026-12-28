@@ -1,0 +1,10 @@
+{
+  "ref": "crates/model/src/wire.rs",
+  "kind": "Recorded request forensics",
+  "date": "2026-12-28",
+  "finding": "All 141 of 141 recorded Magpie Haiku calls to /v1/messages carried thinking type disabled, and Magpie's own log showed the same value. The replies still used about 116,000 tokens of thinking. Psyche's payload was correct. The setting was lost after Magpie, on the upstream Claude subscription route.",
+  "takeaway": "Let extraction use a provider that honors disabled thinking, and tune DeepSeek effort or budget per kind.",
+  "avoid": "Do not treat a correct request body as proof that thinking was off. Check reported usage as well.",
+  "question": "Should a kind configured with thinking off warn when its receipts report reasoning tokens?",
+  "limit": "Reported by the 2026-12-28 read-only investigation. The logs are not in this repository and were not re-read for this record. The upstream cause was inferred by elimination, and no new calls were made."
+}

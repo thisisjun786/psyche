@@ -1,0 +1,11 @@
+{
+  "ref": "crates/cognition/src/mind/form/mod.rs",
+  "kind": "Code baseline",
+  "date": "2026-12-28",
+  "finding": "At 11ffa9e80, Chunk::read compares the run with a rebuilt request whose effort is always none. Other call sites fix low or high. live/tiers.rs gives background tasks one model on the chat gateway. PrivateHost holds one max_output: 32768 for memory, 4096 otherwise. private_request sets thinking to None. Judgments have their own URL, model and key.",
+  "takeaway": "Record the resolved config in each run, match replies against it and bind each kind to its own endpoint.",
+  "avoid": "Do not add settings while matching assumes none. Changed extraction replies would fail as WrongRequest.",
+  "question": "How does an unfinished run recorded before this change resolve its thinking and output cap?",
+  "limit": "Source reading only. The RIYA chat path maps none to disabled thinking and otherwise forwards effort. It has no token budget field.",
+  "url": "https://github.com/thisisjun786/psyche/blob/11ffa9e80/crates/cognition/src/mind/form/mod.rs"
+}

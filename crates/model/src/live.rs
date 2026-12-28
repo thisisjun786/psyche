@@ -13,8 +13,9 @@ pub use responses::{recorded_diagnostic, responses_diagnostic};
 pub use riya::RiyaReceipt;
 use std::sync::Arc;
 pub use subscription::{
-    DevicePrompt, GrokSession, OAuthClient, Provider, SignIn, Standing, Subscription,
-    SubscriptionStop, settle, subscription_diagnostic,
+    AuthError, BrowserLogin, DeviceLogin, DevicePrompt, GrokSession, Login, OAuthClient, Provider,
+    SignIn, Standing, Subscription, SubscriptionStop, codex_signed_in, settle,
+    subscription_diagnostic,
 };
 pub use transport::{Connection, Gateway};
 pub(crate) use transport::{http_client, loopback};
@@ -82,6 +83,7 @@ struct SendGuard<'a> {
     rejected: bool,
     recorder: &'a Recorder,
     billing: Option<riya::Billing<'a>>,
+    served: Option<subscription::Serving<'a>>,
     model: String,
     format: Format,
     sent: At,
@@ -107,6 +109,7 @@ impl Recorder {
             rejected: false,
             recorder: self,
             billing: None,
+            served: None,
             model,
             format,
             sent: self.clock.now(),

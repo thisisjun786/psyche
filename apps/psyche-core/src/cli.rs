@@ -26,8 +26,10 @@ Usage:
                                        Show cache use for one or all sessions
   psyche login claude|codex|grok [ACCOUNT]
                                        Sign in with the official client on this computer
+  psyche login chatgpt [ACCOUNT] [--device]
+                                       Sign in with a browser here, or a code anywhere
   psyche login grok-direct [ACCOUNT] [--device]
-                                       Sign in to Grok with your own xAI client ID
+                                       The same for Grok, with your own xAI client ID
   psyche accounts                       Show the limits known for each subscription sign-in
   psyche start | stop | status          Run the database and report when it is ready
   psyche migrate                        Bring the database up to this version
@@ -46,8 +48,9 @@ PSYCHE_SEAT_POSTGRES selects the database: \"managed\" for the one Psyche runs, 
 the address of a local PostgreSQL server. Neither replaces the other on failure.
 Maintenance requires PSYCHE_RECOVERY. See the recovery guide in the Core README.
 Live commands require ICARUS_BASE_URL and ICARUS_API_KEY, or
-PSYCHE_GATEWAY=claude-subscription (Claude), codex-subscription (ChatGPT),
-grok-subscription or grok-direct-subscription for a subscription signed in here.
+PSYCHE_GATEWAY=claude-subscription, chatgpt-subscription, codex-subscription
+(ChatGPT through the official client), grok-subscription or
+grok-direct-subscription for a subscription signed in here.
 PSYCHE_SUBSCRIPTIONS lists more than one sign-in and which to use first.
 
 Run and inspect a session:

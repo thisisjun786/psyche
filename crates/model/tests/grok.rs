@@ -80,6 +80,7 @@ impl Fixture {
                 .map(|name| SignIn {
                     account: (*name).into(),
                     directory: Some(self.root.path().join(name)),
+                    managed: false,
                 })
                 .collect(),
             pin: None,

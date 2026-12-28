@@ -137,6 +137,7 @@ impl Xai {
         let sign_ins = accounts.iter().map(|name| SignIn {
             account: (*name).into(),
             directory: Some(self.root.path().join(name)),
+            managed: false,
         });
         Subscription {
             provider: Provider::GrokDirect,

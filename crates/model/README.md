@@ -15,9 +15,11 @@ startup. The encoder still refuses a token budget for direct Responses.
 
 ## Official subscriptions
 
-`Gateway::open_subscription` answers through the provider's own client, signed
-in by a person on this computer. [`Provider`](src/live/subscription.rs) names the
-clients it can drive: the official `claude`, `codex app-server` and `grok` commands. Another client
+`Gateway::open_subscription` answers on a sign-in of this computer.
+[`Provider`](src/live/subscription.rs) names the subscriptions it can use. Claude
+answers through the official `claude` command. ChatGPT answers
+[over HTTP](#chatgpt-over-http), or through `codex app-server`. Grok answers
+[through its client or over HTTP](#grok). Another client
 implements the private `Harness` and `Resident` traits there. A connection of any
 kind, including HTTP, can use the same [`Slots`](src/live/subscription/slots.rs):
 it implements `Ask` and tells each `Slot` what it learned as a `Report`.
@@ -118,6 +120,36 @@ the refresh token on use. If its reply is lost, that account needs a new sign-in
 Tests use scripted clients for [`claude`](tests/fixtures/claude_cli.py),
 [`codex`](tests/fixtures/codex_cli.py) and [`grok`](tests/fixtures/grok_cli.py), or a
 local server. They contact no provider.
+
+### ChatGPT over HTTP
+
+[`chatgpt`](src/live/subscription/chatgpt.rs) sends recorded Responses requests
+straight to the provider and starts no other program. It uses the public OAuth
+client of the official Codex CLI. Every request names `psyche` as its origin.
+Choice, limits and stops are the ones described above.
+
+| `SignIn` | Holds | Who renews it |
+| --- | --- | --- |
+| `managed: true` | Psyche's own sign-in from `Subscription::chatgpt_login` | Psyche, once per expiry across processes |
+| `managed: false` | An existing Codex folder | Codex only. Psyche reads `auth.json` and never writes to the folder |
+
+- **Sign-in.** `Login::browser` listens on loopback port 1455 or 1457.
+  `Login::device` returns a code to enter in a browser on any computer. The
+  stored file is readable only by its owner. Never copy it to another computer,
+  because renewing one copy ends the other.
+- **Refused tokens.** After a 401 the request is sent once more with a renewed
+  sign-in. If that fails, the slot reports `AuthError`.
+- **Paid use.** Before a request without a reading from the last five minutes,
+  Psyche asks for the plan's usage. If that is unknown, nothing is sent. A slot
+  closes at 95% when the account has credits or might have them. An allowance
+  named after one model closes only that model. If a full one names no model and
+  credits could pay for it, the whole slot closes until it resets. No setting
+  falls back to an API key, including one stored beside the Codex sign-in.
+- **History.** The endpoint accepts no output limit, so `max_output` is not sent.
+  Encrypted reasoning is recorded with a digest of its account and replayed only
+  there. Another account receives the conversation without it.
+
+Tests use local servers and contact no provider.
 
 ## Gateway security
 

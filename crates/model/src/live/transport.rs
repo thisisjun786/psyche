@@ -3,7 +3,7 @@ use super::{Clock, Measurement, Recorder, SendGuard};
 use crate::{
     budget::{Budget, Completion, Permit, Task},
     thinking::Protocol,
-    wire,
+    wire::{self, Dialect},
 };
 use psyche_types::{Format, Receipt, Request};
 use std::sync::Arc;
@@ -28,8 +28,8 @@ use super::{
     riya::{self, Chat, Riya, RiyaReceipt, request::chat_body},
     sse::{Frames, MAX_EVENT},
     subscription::{
-        self, Lane, Provider, Subscription,
-        grok::{self, Trouble, direct::Direct},
+        self, Direct, Lane, Provider, Serving, Subscription,
+        grok::{self, Trouble, direct::Direct as GrokHttp},
         slots::{Ask, Halt, Report, Slot},
     },
 };
@@ -127,8 +127,10 @@ enum Carrier {
     Http(Http),
     /// An official client that runs on a sign-in of this computer.
     Subscription(Arc<Lane>),
-    /// A subscription that Psyche reaches with its own sign-in.
-    Grok(Http, Arc<Direct>),
+    /// Straight to the provider, on a sign-in of this computer.
+    Direct(Arc<Direct>),
+    /// Grok over HTTP, with the product's own OAuth client.
+    Grok(Http, Arc<GrokHttp>),
 }
 
 #[derive(Clone)]
@@ -158,6 +160,7 @@ impl Model for Gateway {
         let slots = match &self.carrier {
             Carrier::Http(_) => None,
             Carrier::Subscription(lane) => Some(&lane.slots),
+            Carrier::Direct(lane) => Some(&lane.slots),
             Carrier::Grok(_, direct) => Some(&direct.slots),
         };
         if let Some(slots) = slots
@@ -165,13 +168,24 @@ impl Model for Gateway {
         {
             slots.remember(&request.model, account);
         }
-        wire::encode(
-            request,
-            self.format,
-            &self.affinity,
-            prior,
-            self.riya().map(|route| route.provider.as_str()),
-        )
+        let tag;
+        let dialect = match &self.carrier {
+            Carrier::Http(Http {
+                riya: Some(route), ..
+            })
+            | Carrier::Grok(
+                Http {
+                    riya: Some(route), ..
+                },
+                _,
+            ) => Dialect::Chat(&route.provider),
+            Carrier::Http(_) | Carrier::Grok(..) | Carrier::Subscription(_) => Dialect::Direct,
+            Carrier::Direct(lane) => {
+                tag = lane.tag(&request.model);
+                Dialect::ChatGpt(&tag)
+            }
+        };
+        wire::encode(request, self.format, &self.affinity, prior, dialect)
     }
     fn send<'a>(
         &'a self,
@@ -183,13 +197,6 @@ impl Model for Gateway {
 }
 
 impl Gateway {
-    fn riya(&self) -> Option<&Riya> {
-        match &self.carrier {
-            Carrier::Http(http) | Carrier::Grok(http, _) => http.riya.as_ref(),
-            Carrier::Subscription(_) => None,
-        }
-    }
-
     /// Open a subscription chosen by the host. This starts no process and
     /// reads no credential. Clones share the running clients.
     ///
@@ -202,8 +209,8 @@ impl Gateway {
         emit: impl Fn(Measurement) + Send + Sync + 'static,
     ) -> Result<Self, ModelError> {
         if settings.provider == Provider::GrokDirect {
-            let direct = Arc::new(Direct::open(settings)?);
-            let (url, route) = Direct::route(settings)?;
+            let direct = Arc::new(GrokHttp::open(settings)?);
+            let (url, route) = GrokHttp::route(settings)?;
             let recorder = Recorder {
                 clock,
                 emit: Arc::new(emit),
@@ -221,10 +228,16 @@ impl Gateway {
             }
             return Ok(gateway);
         }
+        let carrier = match settings.provider {
+            Provider::Claude | Provider::Codex | Provider::Grok | Provider::GrokDirect => {
+                Carrier::Subscription(Arc::new(Lane::open(settings)?))
+            }
+            Provider::ChatGpt => Carrier::Direct(Arc::new(subscription::direct(settings)?)),
+        };
         Ok(Self {
             budget: None,
             previous: None,
-            carrier: Carrier::Subscription(Arc::new(Lane::open(settings)?)),
+            carrier,
             format: settings.provider.protocol().format(),
             affinity,
             recorder: Recorder {
@@ -232,6 +245,25 @@ impl Gateway {
                 emit: Arc::new(emit),
             },
         })
+    }
+
+    #[cfg(test)]
+    pub(in crate::live) fn direct(
+        lane: Direct,
+        clock: Arc<dyn Clock>,
+        emit: impl Fn(Measurement) + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            budget: None,
+            previous: None,
+            carrier: Carrier::Direct(Arc::new(lane)),
+            format: Format::Responses,
+            affinity: "same".into(),
+            recorder: Recorder {
+                clock,
+                emit: Arc::new(emit),
+            },
+        }
     }
 
     /// Pin the route supplied by the core. Rebinding an engine's journal
@@ -387,15 +419,7 @@ impl Gateway {
         }
         let mut key = HeaderValue::from_str(&format!("{prefix}{secret}")).map_err(|_| invalid())?;
         key.set_sensitive(true);
-        let client = http_client(&parsed)
-            .ok_or_else(invalid)?
-            .dns_resolver(Arc::new(Resolver(lookup)))
-            .connect_timeout(Duration::from_secs(30))
-            .read_timeout(SILENCE)
-            .timeout(MAX_ATTEMPT)
-            .pool_max_idle_per_host(8)
-            .build()
-            .map_err(|_| invalid())?;
+        let client = http(&parsed)?;
         Ok(Self {
             budget: None,
             previous: None,
@@ -454,6 +478,7 @@ impl Gateway {
                 attempt.permit = permit;
                 return subscription::start(lane, &wire.plain, attempt, cancel).await;
             }
+            Carrier::Direct(lane) => return self.start_direct(lane, wire, model, cancel).await,
             Carrier::Grok(http, direct) => {
                 return self.start_grok(http, direct, wire, model, cancel).await;
             }
@@ -522,30 +547,85 @@ impl Gateway {
             Err(error) if pieces.is_empty() || error == ModelError::Cancelled => return Err(error),
             Err(error) => (None, Some(error)),
         };
-        let incoming = if matches!(decoder, Decoder::Responses(_))
-            && response.as_ref().is_some_and(json_response)
-        {
-            Incoming::Json(Vec::new())
-        } else {
-            Incoming::Events(Frames::default())
-        };
         Ok(Box::new(Answer {
             deadline,
+            incoming: Incoming::of(&decoder, response.as_ref()),
             attempt: Some(attempt),
             response,
             cancel,
             decoder,
-            incoming,
             pieces,
             pending_error,
-            direct: None,
+            grok: None,
+        }))
+    }
+
+    async fn start_direct<'a>(
+        &'a self,
+        lane: &'a Direct,
+        wire: &Wire,
+        model: String,
+        cancel: &'a Cancel,
+    ) -> Result<Box<dyn Answering + 'a>, ModelError> {
+        let deadline = tokio::time::Instant::now() + MAX_ATTEMPT;
+        let permit = self.admit(cancel)?;
+        let mut attempt = self.recorder.start(model.clone(), self.format, cancel);
+        attempt.permit = permit;
+        let served = lane
+            .send(
+                &wire.bytes,
+                &model,
+                &self.affinity,
+                cancel,
+                &mut attempt.usage.account,
+                &mut attempt.retry_reason,
+            )
+            .await;
+        let served = match served {
+            Ok(served) => served,
+            Err(error) => {
+                attempt.rejected = matches!(error, ModelError::TooLong | ModelError::Refused(_));
+                match error {
+                    ModelError::Cancelled => {}
+                    ModelError::Later { .. } => {
+                        attempt.completion = Completion::Failed;
+                        attempt.retry_reason.get_or_insert(GATEWAY);
+                    }
+                    _ => {
+                        // Every sign-in refused, so none of them used anything.
+                        attempt.completion = Completion::Failed;
+                        attempt.usage.input = Some(0);
+                        attempt.usage.output = Some(0);
+                    }
+                }
+                return Err(error);
+            }
+        };
+        let label = served.slot.account.clone();
+        let decoder = Decoder::Responses(Responses::subscription(model, label, served.tag));
+        attempt.served = Some(Serving {
+            lane,
+            slot: served.slot,
+            owner: served.owner,
+            headers: served.response.headers().clone(),
+        });
+        Ok(Box::new(Answer {
+            deadline,
+            incoming: Incoming::of(&decoder, Some(&served.response)),
+            attempt: Some(attempt),
+            response: Some(served.response),
+            cancel,
+            decoder,
+            pieces: VecDeque::new(),
+            pending_error: None,
+            grok: None,
         }))
     }
 
     async fn start_grok<'a>(
         &'a self,
         http: &'a Http,
-        direct: &'a Direct,
+        direct: &'a GrokHttp,
         wire: &Wire,
         model: String,
         cancel: &'a Cancel,
@@ -584,7 +664,7 @@ impl Gateway {
             incoming: Incoming::Events(Frames::default()),
             pieces: VecDeque::new(),
             pending_error: None,
-            direct: Some(direct),
+            grok: Some(direct),
         }))
     }
 }
@@ -592,7 +672,7 @@ impl Gateway {
 /// One request that any Grok account of this connection can answer.
 struct Opening<'l, 'g, 'a> {
     http: &'l Http,
-    direct: &'l Direct,
+    direct: &'l GrokHttp,
     wire: &'l Wire,
     cancel: &'l Cancel,
     attempt: tokio::sync::Mutex<&'g mut SendGuard<'a>>,
@@ -641,7 +721,39 @@ impl Ask for Opening<'_, '_, '_> {
     }
 }
 
-async fn interruptible<T>(
+/// The client for model requests to this address.
+pub(super) fn http(url: &reqwest::Url) -> Result<Client, ModelError> {
+    http_client(url)
+        .and_then(|client| {
+            client
+                .dns_resolver(Arc::new(Resolver(lookup)))
+                .connect_timeout(Duration::from_secs(30))
+                .read_timeout(SILENCE)
+                .timeout(MAX_ATTEMPT)
+                .pool_max_idle_per_host(8)
+                .build()
+                .ok()
+        })
+        .ok_or_else(|| ModelError::Fatal("Invalid model configuration".into()))
+}
+
+/// A bounded error body, or null if it is not JSON.
+pub(super) async fn failed_body(
+    cancel: &Cancel,
+    response: &mut Response,
+    reason: &mut Option<&'static str>,
+) -> Result<Value, ModelError> {
+    let mut bytes = Vec::new();
+    while let Some(chunk) = interruptible(cancel, response.chunk(), reason).await? {
+        if bytes.len() + chunk.len() > 65536 {
+            break;
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+}
+
+pub(super) async fn interruptible<T>(
     cancel: &Cancel,
     op: impl Future<Output = reqwest::Result<T>>,
     reason: &mut Option<&'static str>,
@@ -697,20 +809,11 @@ impl SendGuard<'_> {
         if response.status().is_success() {
             return Ok(response);
         }
-        let mut bytes = Vec::new();
-        while let Some(chunk) =
-            interruptible(cancel, response.chunk(), &mut self.retry_reason).await?
-        {
-            if bytes.len() + chunk.len() > 65536 {
-                break;
-            }
-            bytes.extend_from_slice(&chunk);
-        }
+        let body = failed_body(cancel, &mut response, &mut self.retry_reason).await?;
         let retry = response
             .headers()
             .get(RETRY_AFTER)
             .and_then(|s| s.to_str().ok());
-        let body = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
         Err(self.provider_error(response.status().as_u16(), &body, retry))
     }
 
@@ -735,7 +838,13 @@ impl SendGuard<'_> {
             );
             crate::usage::merge(&mut self.usage, update);
         }
-        let error = if self.billing.as_ref().is_some_and(|b| b.route.grok) {
+        // Only an answer in progress arrives here, so its limit is not retried
+        // within the attempt. A new attempt starts on the next sign-in.
+        let served = self.served.as_ref();
+        let limit = served.and_then(|serving| serving.stopped(body, &self.model));
+        let error = if let Some(limit) = limit {
+            limit
+        } else if self.billing.as_ref().is_some_and(|b| b.route.grok) {
             let (error, trouble) = grok::classify(status, body, retry);
             self.trouble = trouble;
             error
@@ -773,6 +882,16 @@ enum Incoming {
     Json(Vec<u8>),
 }
 
+impl Incoming {
+    fn of(decoder: &Decoder, response: Option<&Response>) -> Self {
+        if matches!(decoder, Decoder::Responses(_)) && response.is_some_and(json_response) {
+            Self::Json(Vec::new())
+        } else {
+            Self::Events(Frames::default())
+        }
+    }
+}
+
 struct Answer<'a> {
     deadline: tokio::time::Instant,
     attempt: Option<SendGuard<'a>>,
@@ -782,7 +901,7 @@ struct Answer<'a> {
     incoming: Incoming,
     pieces: VecDeque<Piece>,
     pending_error: Option<ModelError>,
-    direct: Option<&'a Direct>,
+    grok: Option<&'a GrokHttp>,
 }
 
 impl Answer<'_> {
@@ -832,7 +951,7 @@ impl Answer<'_> {
                 let previous = attempt.usage.clone();
                 let result = if !event["error"].is_null() {
                     let error = attempt.provider_error(200, &event, None);
-                    match (attempt.trouble.take(), self.direct) {
+                    match (attempt.trouble.take(), self.grok) {
                         (Some(trouble), Some(direct)) => {
                             let account = attempt.usage.account.as_deref().unwrap_or_default();
                             Err(direct.interrupted(account, trouble, &attempt.model))

@@ -345,8 +345,14 @@ mod tests {
         ] {
             let mut r = request();
             (r.effort, r.thinking) = setting.settings();
-            let wire =
-                crate::wire::encode(&r, Format::Responses, "same", None, Some("route")).unwrap();
+            let wire = crate::wire::encode(
+                &r,
+                Format::Responses,
+                "same",
+                None,
+                crate::wire::Dialect::Chat("route"),
+            )
+            .unwrap();
             let body: Value = serde_json::from_slice(&chat_body(&wire, KEY).unwrap()).unwrap();
             assert_eq!(
                 json!([
@@ -370,8 +376,14 @@ mod tests {
         ] {
             let mut r = request();
             (r.effort, r.thinking) = setting.settings();
-            let wire =
-                crate::wire::encode(&r, Format::Responses, "same", None, Some("route")).unwrap();
+            let wire = crate::wire::encode(
+                &r,
+                Format::Responses,
+                "same",
+                None,
+                crate::wire::Dialect::Chat("route"),
+            )
+            .unwrap();
             let body = grok_body(&wire, KEY)
                 .ok()
                 .map(|body| serde_json::from_slice::<Value>(&body).unwrap());

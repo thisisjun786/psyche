@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 use crate::usage::Observations;
-use psyche_types::{Block, Format, Json, ModelError, Piece, Stop, Usage};
+use psyche_types::{Block, CHATGPT_STATE, Format, Json, ModelError, Piece, Stop, Usage};
 use serde::Deserialize;
 use serde_json::{Value, value::RawValue};
 use std::collections::BTreeSet;
@@ -14,6 +14,16 @@ pub(crate) struct Responses {
     pub(super) usage: Usage,
     pub(super) prompt: Option<u64>,
     pub(super) retry_reason: Option<&'static str>,
+    subscription: Option<Subscription>,
+}
+
+/// A ChatGPT account's stream. Its last event may omit the output that
+/// earlier events completed.
+struct Subscription {
+    label: String,
+    tag: String,
+    items: Vec<Box<RawValue>>,
+    size: usize,
 }
 
 #[derive(Deserialize)]
@@ -24,6 +34,8 @@ struct Event<'a> {
     delta: Option<&'a RawValue>,
     #[serde(borrow)]
     response: Option<&'a RawValue>,
+    #[serde(borrow)]
+    item: Option<&'a RawValue>,
 }
 
 #[derive(Deserialize)]
@@ -133,6 +145,14 @@ fn arguments_json(raw: &RawValue) -> Option<String> {
     Some(args)
 }
 
+fn empty(output: &str) -> bool {
+    output == "null"
+        || output
+            .strip_prefix('[')
+            .and_then(|rest| rest.strip_suffix(']'))
+            .is_some_and(|rest| rest.trim().is_empty())
+}
+
 impl Responses {
     pub(crate) fn new(model: String) -> Self {
         Self {
@@ -140,6 +160,19 @@ impl Responses {
             usage: Usage::default(),
             prompt: None,
             retry_reason: None,
+            subscription: None,
+        }
+    }
+
+    pub(super) fn subscription(model: String, label: String, tag: String) -> Self {
+        Self {
+            subscription: Some(Subscription {
+                label,
+                tag,
+                items: Vec::new(),
+                size: 0,
+            }),
+            ..Self::new(model)
         }
     }
 
@@ -189,6 +222,21 @@ impl Responses {
                 let text = serde_json::from_str(delta.get()).map_err(|_| invalid(DELTA))?;
                 Ok(vec![Piece::Text(text)])
             }
+            "response.output_item.done" if self.subscription.is_some() => {
+                let item = event.item.ok_or_else(|| invalid(ITEM))?;
+                if let Some(subscription) = &mut self.subscription {
+                    subscription.size += item.get().len();
+                    if subscription.size > super::sse::MAX_EVENT {
+                        return Err(self.retry("Responses output exceeded the size limit."));
+                    }
+                    subscription.items.push(item.to_owned());
+                }
+                Ok(Vec::new())
+            }
+            "response.done" if self.subscription.is_some() => {
+                let response = event.response.ok_or_else(|| invalid(BODY))?;
+                self.finish(response.get(), Some("response.completed"))
+            }
             "response.completed" | "response.incomplete" => {
                 let response = event.response.ok_or_else(|| invalid(BODY))?;
                 self.finish(response.get(), Some(event.kind.as_str()))
@@ -210,7 +258,10 @@ impl Responses {
         observations.observe(&response.usage);
         self.prompt = response.usage["input_tokens"].as_u64();
         // A completed response can report usage even when its calls are invalid.
-        self.usage = observations.usage(response.model, response.account);
+        let account = response
+            .account
+            .or_else(|| Some(self.subscription.as_ref()?.label.clone()));
+        self.usage = observations.usage(response.model, account);
         let counts = Piece::Usage(self.usage.clone());
         if response.error.is_some() {
             return Err(invalid(ERROR));
@@ -260,8 +311,18 @@ impl Responses {
             _ => return Err(invalid(STATUS)),
         }
 
+        let streamed = match &mut self.subscription {
+            Some(own) if response.output.is_none_or(|output| empty(output.get())) => {
+                let items = std::mem::take(&mut own.items);
+                Some(serde_json::value::to_raw_value(&items).map_err(|_| invalid(OUTPUT))?)
+            }
+            _ => None,
+        };
         self.output(
-            response.output.ok_or_else(|| invalid(OUTPUT))?,
+            streamed
+                .as_deref()
+                .or(response.output)
+                .ok_or_else(|| invalid(OUTPUT))?,
             counts,
             expects_calls,
         )
@@ -338,13 +399,31 @@ impl Responses {
         let mut stop = if refused { Stop::Refused } else { Stop::Done };
         for (raw, kind) in items {
             match kind.as_str() {
-                "reasoning" | "message" => pieces.push(Piece::Block(Block::Opaque {
-                    provider: Format::Responses.name().into(),
-                    model: self.model.clone(),
-                    raw: Json(raw.get().to_owned()),
-                })),
+                "reasoning" | "message" => {
+                    let (provider, raw) = match &self.subscription {
+                        // Another account cannot decrypt this reasoning.
+                        Some(own) if kind == "reasoning" => {
+                            (format!("{CHATGPT_STATE}{}", own.tag), raw.get().to_owned())
+                        }
+                        Some(_) => (
+                            Format::Responses.name().into(),
+                            crate::wire::without_id(raw.get()).map_err(|_| invalid(ITEM))?,
+                        ),
+                        None => (Format::Responses.name().into(), raw.get().to_owned()),
+                    };
+                    pieces.push(Piece::Block(Block::Opaque {
+                        provider,
+                        model: self.model.clone(),
+                        raw: Json(raw),
+                    }));
+                }
                 "function_call" if !refused => {
-                    pieces.push(Piece::Block(Self::call(raw, &mut calls)?));
+                    let mut call = Self::call(raw, &mut calls)?;
+                    if let (Some(_), Block::Call { item_id, .. }) = (&self.subscription, &mut call)
+                    {
+                        *item_id = None;
+                    }
+                    pieces.push(Piece::Block(call));
                     stop = Stop::Calls;
                 }
                 _ => {}

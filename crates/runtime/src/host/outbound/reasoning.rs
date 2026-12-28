@@ -2,7 +2,7 @@
 //! Inspect immutable carriers separately from readable provider fields.
 use super::{Privacy, blocked};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use psyche_types::{Format, Json, ModelError};
+use psyche_types::{CHATGPT_STATE, Format, Json, ModelError};
 use serde::Deserialize;
 use serde_json::value::RawValue;
 
@@ -67,7 +67,7 @@ impl Privacy<'_> {
         let item: Item = serde_json::from_str(&raw.0).map_err(|_| blocked())?;
         let kind = item.r#type.as_deref();
         let messages = provider == Format::Messages.name();
-        let responses = provider == Format::Responses.name();
+        let responses = provider == Format::Responses.name() || provider.starts_with(CHATGPT_STATE);
 
         if kind == Some(MASKED_THINKING) {
             // Only the journal may originate this private representation.
@@ -326,6 +326,13 @@ mod zones {
                 Format::Responses,
                 &format!(r#"{{"type":"reasoning","encrypted_content":"{token}","summary":[]}}"#),
             ),
+            Block::Opaque {
+                provider: format!("{CHATGPT_STATE}0123456789abcdef"),
+                model: "fixture".into(),
+                raw: Json(format!(
+                    r#"{{"type":"reasoning","encrypted_content":"{token}","summary":[]}}"#
+                )),
+            },
         ] {
             let mut blocks = vec![block.clone()];
             Privacy(&[]).received(&mut blocks).unwrap();

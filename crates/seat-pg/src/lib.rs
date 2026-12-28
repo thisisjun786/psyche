@@ -5,8 +5,12 @@ use psyche_runtime::{
     SessionSeat,
     drive::{Disposition, DriverSeat},
 };
+use psyche_storage::{schema, wal};
 use psyche_types::{At, Json, Owner, SourceRef};
-use std::sync::Arc;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 use tokio::{
     sync::Mutex,
     time::{Duration, timeout},
@@ -32,6 +36,7 @@ pub struct PostgresSeat {
     journal: Option<Journal>,
     allows: Box<Policy>,
     withdrawal_log: Option<Arc<WithdrawalLog>>,
+    checkpoint: Arc<Checkpoint>,
 }
 
 // Keep diagnostics useful without exposing configuration, keys or record bodies.
@@ -66,6 +71,15 @@ fn refs(list: &[SourceRef]) -> (Vec<&str>, Vec<i64>) {
 }
 
 const WAIT: Duration = Duration::from_secs(8);
+/// How long a withdrawal waits for its checkpoint. Slower ones go on alone.
+const CHECKPOINT_WAIT: Duration = Duration::from_millis(500);
+
+/// One checkpoint covers every withdrawal that committed before it began.
+#[derive(Default)]
+struct Checkpoint {
+    due: AtomicBool,
+    running: Mutex<()>,
+}
 
 struct Session {
     client: Client,
@@ -117,57 +131,11 @@ async fn begin(client: &mut Client) -> Result<Transaction<'_>> {
     Ok(tx)
 }
 
-const MIGRATIONS: &[&str] = &[
-    include_str!("../migrations/001.sql"),
-    include_str!("../migrations/002.sql"),
-    include_str!("../migrations/003.sql"),
-    include_str!("../migrations/004.sql"),
-    include_str!("../migrations/005.sql"),
-    include_str!("../migrations/006.sql"),
-    include_str!("../migrations/007_memory.sql"),
-];
-
 async fn migrate(tx: &Transaction<'_>) -> Result<()> {
-    tx.batch_execute("SELECT pg_advisory_xact_lock(1886615909, 1936023924)")
-        .await
-        .map_err(db)?;
-    tx.batch_execute(
-        "CREATE SCHEMA IF NOT EXISTS psyche_seat;
-         CREATE TABLE IF NOT EXISTS psyche_seat.migrations (version integer PRIMARY KEY)",
-    )
-    .await
-    .map_err(db)?;
-    let versions = tx
-        .query(
-            "SELECT version FROM psyche_seat.migrations ORDER BY version",
-            &[],
-        )
-        .await
-        .map_err(db)?;
-    for (index, row) in versions.iter().enumerate() {
-        let version: i32 = row.get(0);
-        if version > i32::try_from(MIGRATIONS.len()).unwrap() {
-            return Err(Unsure(format!(
-                "newer PostgreSQL seat schema version {version}, supported through {}",
-                MIGRATIONS.len()
-            )));
-        }
-        if usize::try_from(version).ok() != Some(index + 1) {
-            return Err(Unsure(
-                "incomplete PostgreSQL seat migration history".into(),
-            ));
-        }
-    }
-    for (index, sql) in MIGRATIONS.iter().enumerate().skip(versions.len()) {
-        tx.batch_execute(sql).await.map_err(db)?;
-        tx.execute(
-            "INSERT INTO psyche_seat.migrations VALUES ($1)",
-            &[&i32::try_from(index + 1).unwrap()],
-        )
-        .await
-        .map_err(db)?;
-    }
-    Ok(())
+    schema::install(tx).await.map_err(|error| match error {
+        schema::Error::Database(error) => db(error),
+        error => Unsure(error.to_string()),
+    })
 }
 
 #[derive(Clone)]
@@ -361,6 +329,7 @@ impl PostgresSeat {
             journal,
             allows: Box::new(|_, _, _| true),
             withdrawal_log: None,
+            checkpoint: Arc::default(),
         })
     }
 

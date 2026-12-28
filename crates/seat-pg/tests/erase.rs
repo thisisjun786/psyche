@@ -5,6 +5,7 @@ use common::{client, config, name};
 use psyche_outlets::commit::Commit;
 use psyche_runtime::SessionSeat;
 use psyche_seat_pg::PostgresSeat;
+use psyche_types::SourceRef;
 use tokio::time::{Duration, timeout};
 use tokio_postgres::{Client, Config, NoTls};
 
@@ -39,8 +40,8 @@ async fn seed_v2(db: &Client) {
     db.batch_execute(concat!(
         "CREATE SCHEMA psyche_seat;
          CREATE TABLE psyche_seat.migrations (version integer PRIMARY KEY);",
-        include_str!("../migrations/001.sql"),
-        include_str!("../migrations/002.sql"),
+        include_str!("../../storage/migrations/seat/001.sql"),
+        include_str!("../../storage/migrations/seat/002.sql"),
         "INSERT INTO psyche_seat.migrations VALUES (1),(2);
          INSERT INTO psyche_seat.seats(name,fence,last_record) VALUES ('journal',4,4);
          INSERT INTO psyche_seat.engines VALUES (1,'writer',1,true);
@@ -421,6 +422,80 @@ async fn killed_withdrawal_client_leaves_an_atomic_journal() {
         check_state(&db, &before, committed, committed).await;
         seat.withdraw("record:2").await.unwrap();
         check_state(&db, &before, true, true).await;
+    })
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "requires an isolated PostgreSQL test database"]
+async fn a_withdrawal_asks_for_a_checkpoint_and_needs_no_right_to_one() {
+    isolated(|db, cfg| async move {
+        seed_v2(&db).await;
+        let seat = PostgresSeat::open(cfg.clone(), "journal").await.unwrap();
+        // PostgreSQL needs no log from before this position for crash recovery.
+        let redo =
+            "SELECT pg_wal_lsn_diff(redo_lsn, $1::text::pg_lsn) > 0 FROM pg_control_checkpoint()";
+        let written: String = db
+            .query_one("SELECT pg_current_wal_lsn()::text", &[])
+            .await
+            .unwrap()
+            .get(0);
+        seat.withdraw("record:2").await.unwrap();
+        timeout(Duration::from_secs(30), async {
+            while !db
+                .query_one(redo, &[&written])
+                .await
+                .unwrap()
+                .get::<_, bool>(0)
+            {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("no checkpoint followed the withdrawal");
+        check_dump(&db, true).await;
+
+        // An external server may give the installation an ordinary owner only.
+        drop(seat);
+        let owner = name("plain_owner");
+        let database = cfg.get_dbname().unwrap();
+        db.batch_execute(&format!(
+            "CREATE ROLE {owner} LOGIN NOSUPERUSER;
+             DROP SCHEMA psyche_seat, psyche_product CASCADE;
+             ALTER DATABASE {database} OWNER TO {owner}"
+        ))
+        .await
+        .unwrap();
+        let mut plain = cfg.clone();
+        plain.user(&owner);
+        let (login, driver) = plain.connect(NoTls).await.unwrap();
+        tokio::spawn(driver);
+        let refused = login.batch_execute("CHECKPOINT").await.unwrap_err();
+        assert_eq!(refused.code().unwrap().code(), "42501");
+        let seat = PostgresSeat::open(plain, "journal").await.unwrap();
+        seat.register_source(&SourceRef {
+            id: "told".into(),
+            revision: 1,
+        })
+        .await
+        .unwrap();
+        seat.withdraw("told").await.unwrap();
+        let withdrawn: bool = db
+            .query_one(
+                "SELECT fallen IS NOT NULL FROM psyche_seat.sources WHERE id='told'",
+                &[],
+            )
+            .await
+            .unwrap()
+            .get(0);
+        assert!(withdrawn);
+        drop((seat, login));
+        db.batch_execute(&format!(
+            "ALTER DATABASE {database} OWNER TO CURRENT_USER;
+             DROP OWNED BY {owner}; DROP ROLE {owner}"
+        ))
+        .await
+        .unwrap();
     })
     .await;
 }

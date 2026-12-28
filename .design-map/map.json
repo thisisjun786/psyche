@@ -1944,7 +1944,8 @@
       ],
       "not_enough": [
         "단순 pg_dump만 뜨고 대용량 파일이나 철회 장부 재적용을 빠뜨리는 구현",
-        "이미 적용된 마이그레이션을 사후 수정해 기존 저장소 업그레이드를 깨뜨리는 구현"
+        "이미 적용된 마이그레이션을 사후 수정해 기존 저장소 업그레이드를 깨뜨리는 구현",
+        "제품 표나 대화 사본을 남겨 둔 채 엔진 기록만 지우고 망각이 끝났다고 답하는 구현"
       ],
       "current_gap": "Core restores PostgreSQL sessions. Keep the ledger and checkpoint independently. File-only seats need migration before enrollment.",
       "evidence": [
@@ -1971,6 +1972,10 @@
         {
           "name": "복원 뒤 외부 행동",
           "line": "달라진 승인과 일정을 먼저 확인받고, 백업과 별도로 유지한 발송 장부에서 이미 처리된 건을 제외한다."
+        },
+        {
+          "name": "망각 뒤 남는 로그",
+          "line": "지우면 표·일지·색인에서 바로 없애고 체크포인트를 요청한다. DB 변경 로그는 강제로 지우지 않고 남는 한계를 문서에 밝힌다."
         }
       ],
       "target_repo": "thisisjun786/psyche",
@@ -2003,9 +2008,9 @@
         272
       ],
       "proof": {
-        "commit": "c8d50f47e02992ac6153b446cd3994aae03f9e2a",
+        "commit": "25ce8f2c731359e54524591615c9f5ba64d876b2",
         "checked_at": "2026-12-28",
-        "evidence": "PostgreSQL 18.7 passed 40 recovery, 19 session and exclusion, 2 operator, 39 recall and 11 update tests covering interrupted writes, budgets and withdrawals. 2,932 tests and 21 doctests passed."
+        "evidence": "PostgreSQL 18.7 passed 40 recovery, 7 erasure, 3 operator, 3 safety, 31 recall and 3 measurement tests, covering withdrawal, checkpoints with and without the right, and restore of an older set."
       }
     },
     {
@@ -2047,22 +2052,25 @@
       "live_paths": [
         "crates/contract/",
         "crates/storage/",
-        "crates/seat-pg/"
+        "crates/seat-pg/",
+        "apps/psyche-core/"
       ],
       "ignore_paths": [],
       "done_when": [
         "LINA와 문서 앱이 같은 이름의 테이블을 각자 등록하고 한 제품만 갱신해도 다른 제품과 코어 스키마는 그대로다 (test)",
         "계약을 통한 참조는 유지되고 내부 테이블 직접 접근과 다른 제품·사용자의 행 조회는 거부된다 (test)",
         "별도 백업 설정 없이 제품과 코어를 동일 시점으로 복원하고 복원 전후에 동일한 RLS 범위를 적용한다 (test)",
-        "망각·철회 뒤 그보다 오래된 백업을 복원해도 첫 조회부터 원본과 파생 자료 노출은 0건이다 (test)"
+        "망각·철회 뒤 그보다 오래된 백업을 복원해도 첫 조회부터 원본과 파생 자료 노출은 0건이다 (test)",
+        "프시케가 아닌 두 제품이 명령만으로 표를 등록·백업·망각·복원하고, 지운 문장은 어디에도 다시 나오지 않는다 (test)"
       ],
       "issues": [
+        28,
         301
       ],
       "proof": {
-        "commit": "88424135aa385ee1ed33bf211dd14ae128deda24",
+        "commit": "25ce8f2c731359e54524591615c9f5ba64d876b2",
         "checked_at": "2026-12-28",
-        "evidence": "PostgreSQL 18 on dev-2 passed 23 recovery and 19 seat tests, covering product isolation, concurrent revisions, coordinated Git and product snapshots, ledger locking and withdrawal replay."
+        "evidence": "a_second_product_gets_the_same_backup_restore_and_forgetting passed on PostgreSQL 18.7 through the psyche command. 40 recovery tests cover isolation, revisions and withdrawal replay."
       }
     },
     {

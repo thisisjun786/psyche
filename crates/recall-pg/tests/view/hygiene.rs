@@ -61,13 +61,13 @@ async fn setup(name: &str) -> Pool {
     let pool = Pool::builder(Manager::new(cfg, NoTls)).build().unwrap();
     pool.get().await.unwrap().batch_execute(concat!(
         "CREATE SCHEMA psyche_seat;",
-        include_str!("../../../seat-pg/migrations/001.sql"),
-        include_str!("../../../seat-pg/migrations/002.sql"),
-        include_str!("../../../seat-pg/migrations/003.sql"),
-        include_str!("../../../seat-pg/migrations/004.sql"),
-        include_str!("../../../seat-pg/migrations/005.sql"),
-        include_str!("../../../seat-pg/migrations/006.sql"),
-        include_str!("../../../seat-pg/migrations/007_memory.sql"),
+        include_str!("../../../storage/migrations/seat/001.sql"),
+        include_str!("../../../storage/migrations/seat/002.sql"),
+        include_str!("../../../storage/migrations/seat/003.sql"),
+        include_str!("../../../storage/migrations/seat/004.sql"),
+        include_str!("../../../storage/migrations/seat/005.sql"),
+        include_str!("../../../storage/migrations/seat/006.sql"),
+        include_str!("../../../storage/migrations/seat/007_memory.sql"),
         "INSERT INTO psyche_seat.seats(name,last_record) VALUES ('desk',1),('other',0);
          INSERT INTO psyche_seat.sources SELECT 1,id,1,NULL FROM unnest(ARRAY['root','record:1','stay','pending','next']) AS id;
          INSERT INTO psyche_seat.sources VALUES (2,'root',1,NULL);
@@ -544,7 +544,7 @@ async fn scoped_usage_decisions_and_withdrawal_across_an_old_dump() {
         .await
         .unwrap()
         .execute(
-            include_str!("../../../seat-pg/src/withdraw.sql"),
+            include_str!("../../../storage/migrations/withdraw.sql"),
             &[&1i64, &"root"],
         )
         .await

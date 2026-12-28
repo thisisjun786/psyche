@@ -124,7 +124,7 @@ async fn sparse_owner_pages() {
         )
         .await;
     }
-    db.batch_execute(include_str!("../migrations/002.sql"))
+    db.batch_execute(include_str!("../../storage/migrations/seat/002.sql"))
         .await
         .unwrap();
     db.batch_execute("ANALYZE psyche_seat.records; ANALYZE psyche_seat.completions")

@@ -23,17 +23,17 @@ async fn earlier_documents_are_traversable_without_replay() {
     db.batch_execute("CREATE EXTENSION vector").await.unwrap();
     drop(db);
     let migrations = [
-        include_str!("../migrations/001.sql"),
-        include_str!("../migrations/002.sql"),
-        include_str!("../migrations/003.sql"),
-        include_str!("../migrations/004.sql"),
-        include_str!("../migrations/005.sql"),
-        include_str!("../migrations/006.sql"),
-        include_str!("../migrations/007.sql"),
-        include_str!("../migrations/008.sql"),
-        include_str!("../migrations/009.sql"),
-        include_str!("../migrations/010_lineage_visibility.sql"),
-        include_str!("../migrations/011_authority_hypothesis.sql"),
+        include_str!("../../storage/migrations/recall/001.sql"),
+        include_str!("../../storage/migrations/recall/002.sql"),
+        include_str!("../../storage/migrations/recall/003.sql"),
+        include_str!("../../storage/migrations/recall/004.sql"),
+        include_str!("../../storage/migrations/recall/005.sql"),
+        include_str!("../../storage/migrations/recall/006.sql"),
+        include_str!("../../storage/migrations/recall/007.sql"),
+        include_str!("../../storage/migrations/recall/008.sql"),
+        include_str!("../../storage/migrations/recall/009.sql"),
+        include_str!("../../storage/migrations/recall/010_lineage_visibility.sql"),
+        include_str!("../../storage/migrations/recall/011_authority_hypothesis.sql"),
     ];
     for version in 1..=migrations.len() {
         upgrade(&pool, &migrations[..version]).await;

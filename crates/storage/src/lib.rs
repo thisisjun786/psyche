@@ -6,6 +6,7 @@ pub mod links;
 mod memory;
 pub mod products;
 pub mod recovery;
+pub mod schema;
 #[cfg(unix)]
 pub mod server;
-pub mod store;
+pub mod wal;

@@ -28,8 +28,7 @@ jobs:
         .design-map/POLICY.md
         deny.toml
         crates/storage/postgres/migrations/
-        crates/seat-pg/migrations/
-        crates/recall-pg/migrations/
+        crates/storage/migrations/
         contracts/
         crates/contract/
         crates/permission/

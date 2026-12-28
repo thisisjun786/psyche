@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 use super::{Error, Plan, Result, Role, Sha256, digest, ledger::Seal};
-use crate::large_files::{Bucket, BuiltIn, For, LargeFiles, LargeFilesError};
+use crate::large_files::{Bucket, BuiltIn, LargeFiles, LargeFilesError};
 use futures_util::{Stream, stream};
 use sha2::Digest;
 use std::{
@@ -73,8 +73,8 @@ async fn transfer(src: &LargeFiles, dest: &BuiltIn, key: &str, size: u64) -> Res
         dest.take(bucket, &hash, size, &mut bytes).await?;
     } else {
         let url = src
-            .download(For::Machine, bucket, &hash, "application/octet-stream")
-            .url;
+            .download(bucket, &hash)
+            .ok_or_else(|| Error::Mismatch(key.to_owned()))?;
         let response = crate::http_client::new()
             .get(url)
             .send()

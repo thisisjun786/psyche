@@ -30,7 +30,7 @@ def replace(path, pattern, change):
     assert count == 1, f"cannot make a later version, {path} has changed"
     (root / path).write_text(text)
 
-seat = root / "crates/seat-pg/migrations"
+seat = root / "crates/storage/migrations/seat"
 number = len(list(seat.glob("*.sql"))) + 1
 name = f"{number:03}_later.sql"
 # The first change alone would leave a half-migrated store. A seat named
@@ -39,10 +39,8 @@ name = f"{number:03}_later.sql"
 ALTER TABLE psyche_seat.seats ADD COLUMN moved text NOT NULL DEFAULT 'yes';
 ALTER TABLE psyche_seat.seats ADD CONSTRAINT movable CHECK (name <> 'blocked');
 """)
-replace("crates/seat-pg/src/lib.rs", r"(const MIGRATIONS: .*?)\n\];",
-        rf'\1\n    include_str!("../migrations/{name}"),\n];')
-replace("crates/storage/src/recovery/postgres.rs", r"const SUPPORTED: \[i32; \d+\] = \[.*?\];",
-        f"const SUPPORTED: [i32; {number}] = {list(range(1, number + 1))};")
+replace("crates/storage/src/schema.rs", r"const SEAT: \[&str; \d+\] = (.*?)\n\];",
+        rf'const SEAT: [&str; {number}] = \1\n    include_str!("../migrations/seat/{name}"),\n];')
 replace("Cargo.toml", r'\nversion = "[^"]+"', '\nversion = "99.0.0"')
 PY
 

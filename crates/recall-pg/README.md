@@ -1,6 +1,9 @@
 <!-- SPDX-License-Identifier: MIT -->
 # PostgreSQL recall view
 
+The tables belong to [Mnemosyne](../storage/README.md). Migration numbers below
+are those in [the recall folder](../storage/migrations/recall).
+
 Pass a `deadpool_postgres::Pool` and the embedding dimension to
 `PgView::new(pool, dims).await`. Use one embedding model per database.
 The first connection needs permission to create the `psyche_recall` schema
@@ -198,7 +201,8 @@ This is logical erasure for new snapshots. Old snapshots may still see older
 row versions. Old heap and index pages, WAL segments, replicas and backups
 can retain text after commit. Ordinary `VACUUM` makes space reusable and
 `CHECKPOINT` flushes pages. Neither guarantees overwriting the bytes. WAL
-and backup retention policies must account for this separately.
+and backup retention policies must account for this separately
+([limits](../storage/README.md#what-forgetting-leaves-behind)).
 
 On a disposable cluster, a byte search after `VACUUM` and `CHECKPOINT` found
 a withdrawn word in the word index after migration and a withdrawn line in

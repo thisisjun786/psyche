@@ -1,6 +1,10 @@
 <!-- SPDX-License-Identifier: MIT -->
 # Withdrawal and storage
 
+The tables and the withdrawal walk belong to [Mnemosyne](../storage/README.md).
+This crate reads and writes them for one seat. Migration numbers below are
+those in [the seat folder](../storage/migrations/seat).
+
 ## Application journals
 
 The application creates a journal with a random ID and an independent
@@ -25,7 +29,10 @@ version check. Upgrade with a role that owns the tables.
 This is logical erasure. A new reader or logical table dump sees empty
 bodies for fallen records. A transaction with an older snapshot may still
 see old rows. PostgreSQL keeps old row versions until VACUUM can reclaim
-them. WAL, backups and storage snapshots may retain text for longer.
+them. After the commit the seat asks for a checkpoint, on a connection of its
+own and without failing the withdrawal. WAL, backups and storage snapshots may
+still retain text for longer
+([limits](../storage/README.md#what-forgetting-leaves-behind)).
 Existing planner statistics may contain samples from before the upgrade.
 New body statistics are disabled. No body index is used.
 

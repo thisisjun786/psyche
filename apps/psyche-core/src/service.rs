@@ -3,6 +3,7 @@
 use psyche_core::{
     cli::Exit,
     database::{self, Database, MANAGED, SETTING},
+    product,
     program::Failure,
 };
 use psyche_seat_pg::PostgresSeat;
@@ -96,7 +97,10 @@ async fn reach(setting: &str) -> Result<(), Failure> {
 
 async fn migrate(setting: &str) -> Result<(), Failure> {
     let database = Database::open(setting).await?;
-    PostgresSeat::migrate(Database::config(database.address())?)
+    let config = Database::config(database.address())?;
+    PostgresSeat::migrate(config.clone())
         .await
-        .map_err(|error| failed(error.0))
+        .map_err(|error| failed(error.0))?;
+    let mut db = crate::maintenance::connect(config).await.map_err(failed)?;
+    product::migrate(&mut db).await
 }

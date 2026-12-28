@@ -396,3 +396,266 @@ case "$0" in */new) echo 'psyche 2.0' ;; *) exit 1 ;; esac
     success(update(&hash(acceptable)));
     assert_eq!(success(invoke(&["--version"])), "psyche 2.0");
 }
+
+const SECRET: &str = "marigoldSafeCode7731";
+const KEPT: &str = "lighthouseTour2204";
+
+/// Every row of every table, as the database itself would export it.
+async fn dump(db: &Client) -> String {
+    let mut text = String::new();
+    let tables = db
+        .query(
+            "SELECT format('%I.%I',schemaname,tablename) FROM pg_tables
+             WHERE schemaname NOT IN ('pg_catalog','information_schema') ORDER BY 1",
+            &[],
+        )
+        .await
+        .unwrap();
+    for table in tables {
+        let table: &str = table.get(0);
+        for row in db
+            .query(&format!("SELECT t::text FROM {table} t"), &[])
+            .await
+            .unwrap()
+        {
+            text.push_str(&format!("{table} {}\n", row.get::<_, &str>(0)));
+        }
+    }
+    text
+}
+
+fn holds(path: &std::path::Path, text: &str) -> bool {
+    if path.is_dir() {
+        return fs::read_dir(path)
+            .unwrap()
+            .any(|entry| holds(&entry.unwrap().path(), text));
+    }
+    fs::read(path)
+        .unwrap()
+        .windows(text.len())
+        .any(|part| part == text.as_bytes())
+}
+
+// Two products that are not Psyche declare tables. Nothing here tells storage
+// how to back up, restore or forget them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires a disposable local PostgreSQL with database creation rights and Git"]
+async fn a_second_product_gets_the_same_backup_restore_and_forgetting() {
+    let url = std::env::var("PSYCHE_RECOVERY_TEST_URL").unwrap();
+    let admin = connect(&url.parse().unwrap()).await;
+    let names = ["live", "target"].map(|kind| format!("products_{}_{kind}", std::process::id()));
+    let mut urls = Vec::new();
+    for name in &names {
+        admin
+            .batch_execute(&format!("CREATE DATABASE {name}"))
+            .await
+            .unwrap();
+        urls.push(format!("{}/{name}", url.rsplit_once('/').unwrap().0));
+    }
+    let result = tokio::spawn(two_products(urls)).await;
+    for name in names {
+        admin
+            .batch_execute(&format!("DROP DATABASE {name} WITH (FORCE)"))
+            .await
+            .unwrap();
+    }
+    result.unwrap();
+}
+
+async fn two_products(urls: Vec<String>) {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    for path in ["state", "ledger", "sets", "data"] {
+        fs::create_dir(root.join(path)).unwrap();
+    }
+    let config = root.join("recovery.json");
+    let settings = |tables: serde_json::Value| {
+        serde_json::json!({
+            "backups":root.join("sets"),"ledger":root.join("ledger"),"state":root.join("state"),
+            "data":root.join("data"),"interval_seconds":3600,"keep":9,"tables":tables
+        })
+        .to_string()
+    };
+    // The desk still has tables of its own, from before it declared any.
+    fs::write(
+        &config,
+        settings(serde_json::json!([
+            ["desk.chat", "conversation"],
+            ["desk.permissions", "permission"],
+            ["desk.work", "unfinished"],
+            ["desk.dates", "schedule"]
+        ])),
+    )
+    .unwrap();
+    let declare = |schema: &str, name: &str, statements: &[&str]| {
+        let folder = root.join(schema);
+        fs::create_dir_all(&folder).unwrap();
+        let list: String = statements
+            .iter()
+            .map(|sql| format!("    - {sql}\n"))
+            .collect();
+        let schemas = if statements.is_empty() {
+            String::new()
+        } else {
+            format!("schemas:\n  product_{schema}:\n{list}")
+        };
+        fs::write(
+            folder.join("product.yaml"),
+            format!(
+                "format: unstable-1\nname: {name}\nmade_for: {}\n{schemas}",
+                env!("CARGO_PKG_VERSION")
+            ),
+        )
+        .unwrap();
+        folder
+    };
+    let harbor = declare("harbor", "Harbor", &["CREATE TABLE berths (note text)"]);
+    let clinic = declare(
+        "clinic",
+        "2nd Clinic-서울",
+        &["CREATE TABLE visits (note text, day bigint)"],
+    );
+    let run = |product: Option<&std::path::Path>, live: &str, args: &[&str]| {
+        let mut command = psyche();
+        command
+            .env("PSYCHE_HOME", root.join("data"))
+            .env("PSYCHE_RECOVERY", &config)
+            .env("PSYCHE_SEAT_POSTGRES", live)
+            .env("PSYCHE_TARGET_POSTGRES", &urls[1])
+            .args(args)
+            .current_dir(root);
+        if let Some(folder) = product {
+            command.env("PSYCHE_PRODUCT", folder);
+        }
+        tokio::task::block_in_place(|| command.output().unwrap())
+    };
+    success(run(Some(&harbor), &urls[0], &["migrate"]));
+    // Removing the last namespace cannot bypass the installed history.
+    declare("harbor", "Harbor", &[]);
+    failure(
+        run(Some(&harbor), &urls[0], &["migrate"]),
+        "invalid product table registration",
+    );
+    // A differently cased name cannot claim the same table, even with identical SQL.
+    declare("harbor", "harbor", &["CREATE TABLE berths (note text)"]);
+    failure(run(Some(&harbor), &urls[0], &["migrate"]), "product_harbor");
+    success(run(Some(&clinic), &urls[0], &["migrate"]));
+    // A later version of one product leaves the other one alone. A rewritten
+    // past is refused.
+    declare("harbor", "Harbor", &["CREATE TABLE berths (other text)"]);
+    failure(run(Some(&harbor), &urls[0], &["migrate"]), "product_harbor");
+    declare(
+        "harbor",
+        "Harbor",
+        &[
+            "CREATE TABLE berths (note text)",
+            "ALTER TABLE berths ADD COLUMN boat text",
+        ],
+    );
+    for _ in 0..2 {
+        success(run(Some(&harbor), &urls[0], &["migrate"]));
+    }
+
+    let desk = "CREATE SCHEMA desk;
+        CREATE TABLE desk.chat(seat bigint, source text, message text);
+        CREATE TABLE desk.permissions(allowed boolean);
+        CREATE TABLE desk.work(step int);
+        CREATE TABLE desk.dates(due date);";
+    let live = connect(&urls[0].parse().unwrap()).await;
+    live.batch_execute(desk).await.unwrap();
+    success(run(None, &urls[0], &["backup", "init"]));
+    let log = Ledger::open_tracked(&root.join("ledger"), &root.join("state/checkpoint")).unwrap();
+    let seat = PostgresSeat::open(urls[0].parse().unwrap(), "desk")
+        .await
+        .unwrap()
+        .with_withdrawal_log(move |id, seat, root| log.withdraw(id, seat, root));
+    assert_eq!(seat.product_seat_id(), 1);
+    live.batch_execute(&format!(
+        "INSERT INTO psyche_seat.sources VALUES (1,'told',1,NULL),(1,'asked',1,NULL),
+            (1,'record:1',1,NULL),(1,'record:2',1,NULL);
+         UPDATE psyche_seat.seats SET last_record=2;
+         INSERT INTO psyche_seat.records VALUES
+            (1,1,'mind','{{desk,person,agent}}','a','note',1,'{SECRET}','{{told}}','{{1}}'),
+            (1,2,'mind','{{desk,person,agent}}','b','note',1,'{KEPT}','{{asked}}','{{1}}');
+         INSERT INTO psyche_seat.edges VALUES (1,'told',1),(1,'asked',2);
+         INSERT INTO psyche_seat.memories VALUES
+            (1,'agent','desk','told',1,false,true,'{{\"memory\":{{\"text\":\"{SECRET}\"}}}}'),
+            (1,'agent','desk','asked',1,false,true,'{{\"memory\":{{\"text\":\"{KEPT}\"}}}}');
+         INSERT INTO desk.chat VALUES (1,'told','{SECRET}'),(1,'asked','{KEPT}');
+         INSERT INTO product_harbor.berths VALUES (1,'told','{SECRET}','a'),(1,'asked','{KEPT}','b');
+         INSERT INTO product_clinic.visits VALUES (1,'record:1','{SECRET}',1),(1,'record:2','{KEPT}',2);"
+    ))
+    .await
+    .unwrap();
+    let tables = [
+        "psyche_seat.records",
+        "psyche_seat.memories",
+        "desk.chat",
+        "product_harbor.berths",
+        "product_clinic.visits",
+    ];
+    let check = |text: String, forgotten: bool| {
+        for table in tables {
+            let rows: Vec<_> = text.lines().filter(|l| l.starts_with(table)).collect();
+            assert!(rows.iter().any(|r| r.contains(KEPT)), "{table} lost a row");
+            assert_eq!(
+                rows.iter().any(|r| r.contains(SECRET)),
+                !forgotten,
+                "{table}"
+            );
+        }
+        assert_eq!(text.contains(SECRET), !forgotten);
+    };
+    check(dump(&live).await, false);
+    let set = success(run(None, &urls[0], &["backup", "run"]));
+    for table in tables {
+        let copy = root.join("sets").join(&set).join(format!("{table}.copy"));
+        assert!(holds(&copy, SECRET), "{table} is missing from the backup");
+    }
+
+    seat.withdraw("told").await.unwrap();
+    check(dump(&live).await, true);
+    let later = success(run(None, &urls[0], &["backup", "run"]));
+    assert!(!holds(&root.join("sets").join(later), SECRET));
+    drop((seat, live));
+
+    // The restore declares its own product. The host declares any other first.
+    success(run(Some(&clinic), &urls[1], &["migrate"]));
+    let target = connect(&urls[1].parse().unwrap()).await;
+    target.batch_execute(desk).await.unwrap();
+    drop(target);
+    let dest = root.join("restored");
+    success(run(
+        Some(&harbor),
+        &urls[0],
+        &["restore", &set, dest.to_str().unwrap()],
+    ));
+    let target = connect(&urls[1].parse().unwrap()).await;
+    check(dump(&target).await, true);
+    for word in [SECRET, KEPT] {
+        let found: i64 = target
+            .query_one(
+                &format!(
+                    "SELECT count(*) FROM psyche_seat.memories WHERE payload IS NOT NULL
+                     AND to_tsvector('simple',{}) @@ plainto_tsquery('simple',$1)",
+                    psyche_storage::schema::MEMORY_TERMS
+                        .replace("@text@", "payload->'memory'->>'text'")
+                ),
+                &[&word],
+            )
+            .await
+            .unwrap()
+            .get(0);
+        assert_eq!(found, i64::from(word == KEPT));
+    }
+    for sql in [
+        "INSERT INTO product_harbor.berths VALUES (1,'told','late','a')",
+        "INSERT INTO product_clinic.visits VALUES (1,'record:1','late',1)",
+        "INSERT INTO desk.chat VALUES (1,'told','late')",
+    ] {
+        assert!(target.batch_execute(sql).await.is_err(), "{sql}");
+    }
+    for folder in ["data", "ledger", "state", "restored"] {
+        assert!(!holds(&root.join(folder), SECRET), "{folder}");
+    }
+}

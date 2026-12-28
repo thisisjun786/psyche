@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 //! Trusted local operator commands. Never start a model or a conversation.
 use crate::{release::Release, service};
-use psyche_core::{cli::Exit, database::Database, program::Failure};
+use psyche_core::{cli::Exit, database::Database, product, program::Failure};
 use psyche_seat_pg::PostgresSeat;
 use psyche_storage::{
     large_files::LargeFiles,
@@ -170,10 +170,13 @@ impl Settings {
                 }
                 Ledger::create_tracked(&self.ledger, &checkpoint)?
             };
-            self.plan()?
-                .with_forge(&Forge::new(self.data.join("git"), log.clone()))
-                .check_registration(&mut source)
-                .await?;
+            let plan = self
+                .plan()?
+                .with_forge(&Forge::new(self.data.join("git"), log.clone()));
+            plan.check_registration(&mut source).await?;
+            // From here on a withdrawal also removes the copies in the
+            // product's other tables, in the same transaction.
+            plan.protect_copies(&mut source).await?;
             log.enroll(&mut source).await?;
             return Ok("enrolled; use backup due to run the schedule".into());
         }
@@ -289,13 +292,14 @@ async fn target(prepare: bool) -> Result<(Database, Client)> {
     let database = Database::open(&setting).await.map_err(|e| e.1)?;
     let mut config = Database::config(database.address()).map_err(|e| e.1)?;
     config.connect_timeout(Duration::from_secs(8));
-    let db = connect(config.clone()).await?;
+    let mut db = connect(config.clone()).await?;
     offline(&db).await?;
     if prepare {
         PostgresSeat::prepare(config)
             .await
             .map_err(|_| "expected an empty target database with matching product tables")?;
         Forge::prepare(&db).await?;
+        product::migrate(&mut db).await.map_err(|e| e.1)?;
     }
     Ok((database, db))
 }

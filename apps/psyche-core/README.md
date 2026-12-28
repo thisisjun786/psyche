@@ -764,7 +764,7 @@ does not install the runtimes or verify an external adapter's model choice.
 
 ```sh
 cargo run --locked -p psyche-core --example memory-eval -- --longmemeval
-cargo run --locked -p psyche-core --example memory-eval -- --longmemeval --suite heldout2 --live
+cargo run --locked -p psyche-core --example memory-eval -- --longmemeval --suite heldout3 --live
 cargo build --locked -p psyche-core --bins
 cargo run --locked -p psyche-core --example memory-eval -- --longmemeval --live --core
 ```
@@ -778,7 +778,8 @@ Live runs need Python 3, PyYAML and the Experiential entry in
 | [`stage1`](evaluation/stage1/cases.rs) | 12 | The original comparison |
 | [`practice`](evaluation/stage1/practice.rs) | 25 | Used to change the engine |
 | [`heldout`](evaluation/stage1/heldout.rs) | 30 | Written blind. Its first run exposed weaknesses that were then fixed |
-| [`heldout2`](evaluation/stage1/heldout2.rs) | 50 | Written blind and sealed before its first run |
+| [`heldout2`](evaluation/stage1/heldout2.rs) | 50 | Written blind. The engine changed after its first run |
+| [`heldout3`](evaluation/stage1/heldout3.rs) | 50 | Written blind and committed before the engine that first ran it |
 
 Judge an engine change on `practice`. Once a held-out result has guided a
 change, replace that suite before claiming anything about unseen questions.
@@ -818,17 +819,18 @@ Do not publish a score from it.
 `--core` asks the built `psyche` command instead. Dated session journals are
 learned by its background worker. Every question then opens a new session in a
 private copy of that home. The same questions go to the default memory and to
-`PSYCHE_MIND=off`. A pass needs the right value and every gold line behind the
-memory notes in the session journal. It also withdraws a learned message
-with the product's own command and checks that another person's or agent's
-words never arrive.
+`PSYCHE_MIND=off`. Learning a month at once gets a larger background budget
+than Core's default, and the report names it. A pass needs the right value and
+every gold line behind the memory notes in the session journal. It also
+withdraws a learned message with the product's own command and checks that
+another person's or agent's words never arrive.
 
 ### Memory worker
 
 Selecting Moirai runs the Mind engine. It extracts statements from ended
 conversations, compares them, and leaves out statements that a later one
-corrected or replaced unless the question asks about the past. It never
-sends lines the conversation still shows. Set `PSYCHE_MIND=off` for the
-earlier short-fact worker. Facts saved by either stay readable and
+corrected or replaced unless the question asks about the past or about a part
+that did not change. It never sends lines the conversation still shows. Set
+`PSYCHE_MIND=off` for the earlier short-fact worker. Facts saved by either stay readable and
 editable in the other. After the switch, Mind also reads earlier conversations
 once, within the background budget.

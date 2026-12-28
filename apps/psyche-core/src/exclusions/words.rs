@@ -2011,6 +2011,9 @@ mod tests {
     #[test]
     fn a_pronoun_never_picks_one_statement_of_an_earlier_message() {
         for text in [
+            "My sister is Priya. My brother is Omar.",
+            "My locker number is 4417. My room number is 5528.",
+            "My room number is 4417. My room number is 5528.",
             "My name is Omar. My sister has cancer.",
             "My sister has cancer.",
             "My locker is 4417 and the combo is 12-34-56.",

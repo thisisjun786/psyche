@@ -1201,6 +1201,43 @@ fn a_late_value_split_between_finished_blocks_stays_hidden() {
 }
 
 #[test]
+fn a_late_pronoun_sets_only_the_rules_the_person_specified() {
+    for (request, plural) in [
+        ("Don't keep that.", false),
+        ("Don't keep it.", false),
+        ("Don't keep them.", true),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
+        let server = Gateway::new(vec![reply("OK"); 3]);
+        success(run(
+            root,
+            &server,
+            "visit",
+            "My sister is Priya. My brother is Omar.",
+        ));
+        let mut rpc = Rpc::open(root, &server);
+        rpc.send(json!({"type":"prompt","id":1,"text":request}));
+        let events = rpc.until("forget_question");
+        rpc.send(json!({"type":"prompt","id":2,"text":"no"}));
+        rpc.until("forget_cancelled");
+        rpc.close();
+        assert!(journal(root, "visit").contains("My sister is Priya. My brother is Omar."));
+        success(run(root, &server, "other", "My sister is Mina."));
+        success(run(root, &server, "other", "My brother is Sam."));
+        let history = journal(root, "other");
+        assert_eq!(history.contains("Mina"), !plural, "{request}: {history}");
+        assert_eq!(history.contains("Sam"), !plural, "{request}: {history}");
+        assert_eq!(
+            events.iter().any(|e| e["type"] == "privacy_notice"
+                && e["scope"].as_str().unwrap().contains("Core set no rule")),
+            !plural,
+            "{request}: {events:?}"
+        );
+    }
+}
+
+#[test]
 fn a_late_pronoun_about_a_mixed_message_sets_no_rule_and_asks() {
     let root = tempfile::tempdir().unwrap();
     let root = root.path();

@@ -1691,6 +1691,20 @@ mod tests {
     }
 
     #[test]
+    fn unclear_quoted_values_never_leave_a_suffix_in_history() {
+        let rules = Kinds::from([Kind::Named("password".into())]);
+        for text in [
+            r#"My password is "foo"bar7"."#,
+            r#"My password is "foo""bar7"."#,
+            r#"My password is "foo\"bar7."#,
+        ] {
+            assert!(filter(text.into(), &rules).is_err(), "{text}");
+        }
+        let text = r#"My password is "foo\". Don't keep it."#;
+        assert!(prepare(text.into(), &mut Kinds::new()).is_err());
+    }
+
+    #[test]
     fn the_answer_receives_the_characters_the_person_typed() {
         let text =
             "It\u{2019}s new. My wifi password is \"Curly\u{2019}Key7\", don\u{2019}t keep it.";

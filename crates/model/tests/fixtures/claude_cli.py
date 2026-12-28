@@ -205,7 +205,7 @@ class Client:
 
 
 def main():
-    log("launch", args=ARGS, env=dict(os.environ), cwd=os.getcwd())
+    log("launch", args=ARGS, env=dict(os.environ), cwd=os.getcwd(), mode=os.stat(".").st_mode & 0o777)
     if ARGS[:2] == ["auth", "status"]:
         signed_in = {"loggedIn": True, "authMethod": "claude.ai", "apiProvider": "firstParty"}
         print(json.dumps(SCRIPT.get("auth", signed_in), indent=2))

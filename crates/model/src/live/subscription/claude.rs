@@ -163,7 +163,11 @@ impl Harness for Claude {
 }
 
 fn scratch() -> Result<tempfile::TempDir, Halt> {
-    tempfile::Builder::new()
+    let mut folder = tempfile::Builder::new();
+    // It holds the instructions and the conversation, and /tmp is shared.
+    #[cfg(unix)]
+    folder.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700));
+    folder
         .prefix("psyche-claude-")
         .tempdir()
         .map_err(|_| later().into())

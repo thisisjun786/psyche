@@ -289,6 +289,8 @@ async fn the_client_gets_no_key_no_tools_of_its_own_and_every_guard() {
     assert_eq!(launches.len(), 2);
     for launch in &launches {
         assert!(!launch["env"].to_string().contains("marker"));
+        // Its working folder holds the conversation.
+        assert_eq!(launch["mode"], 0o700);
         let directory = launch["env"]["CLAUDE_CONFIG_DIR"].as_str().unwrap();
         assert!(directory.ends_with("/first"));
     }

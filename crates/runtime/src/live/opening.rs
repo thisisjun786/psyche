@@ -311,7 +311,7 @@ impl Driver {
             d.resume(&items, first, clean).await?;
         }
         if opened > 0 {
-            d.record_withdrawals(None).await?;
+            d.record_withdrawals().await?;
         }
         let dedicated_worker = opened == 0 && d.app.child && d.app.parts.worker.is_some();
         d.journal

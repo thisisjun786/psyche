@@ -9,6 +9,7 @@ use psyche_core::{
     live::{App, JudgmentObserver},
     program,
 };
+use psyche_mock_magpie::{Magpie, Reply, Request};
 use psyche_outlets::judgment::JudgmentScope;
 use psyche_record::Sessions;
 use psyche_runtime::{drive::seat::FileSeat, judgment::JudgmentReceipt};
@@ -99,14 +100,14 @@ fn dead() -> Gateway {
     Gateway::routed(1000, |_| Some("unavailable".into()))
 }
 
-fn settings(command: &mut Command, root: &Path, writer: &Gateway, judge: &Gateway) {
+fn settings(command: &mut Command, root: &Path, writer: &str, judge: &Gateway) {
     let work = root.join("work");
     std::fs::create_dir_all(&work).unwrap();
     command
         .current_dir(work)
         .env("PSYCHE_HOME", root)
         .env("PSYCHE_FORMAT", "openai-responses")
-        .env("ICARUS_BASE_URL", writer.base_url())
+        .env("ICARUS_BASE_URL", writer)
         .env("ICARUS_API_KEY", "local")
         .env("PSYCHE_JUDGMENT_URL", judge.base_url())
         .env("PSYCHE_JUDGMENT_MODEL", "Clef");
@@ -127,7 +128,7 @@ fn host(root: &Path, writer: &Gateway, judge: &Gateway, args: &[&str]) -> Comman
         .env_clear()
         .args(["--exact", "observing_host", "--nocapture"])
         .env("PSYCHE_TEST_HOST", json!(args).to_string());
-    settings(&mut command, root, writer, judge);
+    settings(&mut command, root, &writer.base_url(), judge);
     command
 }
 
@@ -235,7 +236,7 @@ fn without_an_observer_no_turn_advice_is_bought() {
     let dir = folder();
     let (writer, judge) = (Gateway::new(vec![answer()]), healthy(0));
     let mut command = support::binary();
-    settings(&mut command, dir.path(), &writer, &judge);
+    settings(&mut command, dir.path(), &writer.base_url(), &judge);
     let output = command
         .args(run("pieria", "quiet", "Review the report"))
         .output()
@@ -364,13 +365,44 @@ async fn a_memory_withdrawn_midway_is_not_sent_again() {
     }
 }
 
+/// Say `FACT` in a session of its own and wait until Moirai has read it.
+/// Judgments and that extraction share one background slot. An extraction
+/// left over for the next process could take the slot from its recall.
+fn told(root: &Path) {
+    let private = |request: &Request| request.body["text"]["format"]["type"] == "json_schema";
+    let writer = Magpie::answering(move |request| {
+        Reply::Raw(if private(request) {
+            message(&json!({
+                "type":"message","role":"assistant",
+                "content":[{"type":"output_text","text":r#"{"claims":[]}"#}]
+            }))
+        } else {
+            answer()
+        })
+    });
+    let judge = healthy(0);
+    let mut command = support::binary();
+    settings(&mut command, root, &writer.base_url(), &judge);
+    let output = command
+        .env("PSYCHE_MIND", "on")
+        .arg("run")
+        .arg("--wait-engines")
+        .args(&run("moirai", "first", FACT)[1..])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", errors(&output));
+    let requests: Vec<_> = writer.requests().iter().map(private).collect();
+    assert_eq!(requests, [false, true]);
+}
+
 #[test]
 fn full_recall_uses_the_route_without_an_observer() {
     let dir = folder();
+    told(dir.path());
     let ask = |session: &str, prompt: &str| {
         let (writer, judge) = (Gateway::new(vec![answer()]), healthy(0));
         let mut command = support::binary();
-        settings(&mut command, dir.path(), &writer, &judge);
+        settings(&mut command, dir.path(), &writer.base_url(), &judge);
         let output = command
             .env("PSYCHE_MIND", "on")
             .args(run("moirai", session, prompt))
@@ -379,7 +411,6 @@ fn full_recall_uses_the_route_without_an_observer() {
         assert!(output.status.success(), "{}", errors(&output));
         (judge.requests(), writer.requests())
     };
-    ask("first", FACT);
     let (judged, written) = ask("second", "Which centimetres lengths?");
     assert!(!judged.is_empty() && judged[0].to_string().contains(FACT));
     assert!(written[0].to_string().contains(FACT));
@@ -390,10 +421,11 @@ fn a_split_recall_stops_sending_once_its_source_is_withdrawn() {
     for withdraw in [false, true] {
         let dir = folder();
         let root = dir.path();
+        told(root);
         let ask = |judge: &Gateway, session: &str, prompt: &str| {
             let writer = Gateway::new(vec![answer()]);
             let mut command = support::binary();
-            settings(&mut command, root, &writer, judge);
+            settings(&mut command, root, &writer.base_url(), judge);
             let output = command
                 .env("PSYCHE_MIND", "on")
                 .env("PSYCHE_JUDGMENT_BATCH_CAP", "1")
@@ -403,7 +435,6 @@ fn a_split_recall_stops_sending_once_its_source_is_withdrawn() {
             assert!(output.status.success(), "{}", errors(&output));
             writer.requests()
         };
-        ask(&healthy(0), "first", FACT);
         let journal = Sessions::at(root.join("sessions"));
         let key = SessionKey {
             owner: Owner::new("psyche", "local", "core").unwrap(),

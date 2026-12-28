@@ -335,7 +335,7 @@ impl FileSeat {
     }
 
     pub fn put(&self, source: &SourceRef) -> Result<(), Unsure> {
-        self.file.update(|state| {
+        self.file.update_blocking(|state| {
             if source.id.starts_with("record:") || state.check([source]).is_err() {
                 return Err(Unsure("reserved, withdrawn or stale source".into()));
             }
@@ -347,7 +347,7 @@ impl FileSeat {
     }
 
     pub fn withdraw(&self, id: &str) -> Result<(), Unsure> {
-        self.file.update(|state| {
+        self.file.update_blocking(|state| {
             if id.starts_with("record:") && !state.sources.contains_key(id) {
                 return Err(Unsure("unknown record".into()));
             }
@@ -377,16 +377,18 @@ impl FileSeat {
         })
     }
 
-    fn switch(&self, engine: &str, running: bool) -> Result<u64, Unsure> {
-        self.file.update(|state| {
-            let e = state.engines.entry(engine.into()).or_default();
-            if running && e.running {
-                return Ok(e.generation);
-            }
-            e.generation = increment(e.generation)?;
-            e.running = running;
-            Ok(e.generation)
-        })
+    async fn switch(&self, engine: &str, running: bool) -> Result<u64, Unsure> {
+        self.file
+            .update(|state| {
+                let e = state.engines.entry(engine.into()).or_default();
+                if running && e.running {
+                    return Ok(e.generation);
+                }
+                e.generation = increment(e.generation)?;
+                e.running = running;
+                Ok(e.generation)
+            })
+            .await
     }
 }
 
@@ -399,72 +401,77 @@ impl Commit for FileSeat {
         max_tries: u8,
     ) -> BoxFuture<'a, Result<Claimed, Unsure>> {
         Box::pin(async move {
-            self.file.update(|state| {
-                if state.finished(&step).is_some() {
-                    return Ok(Claimed::Already);
-                }
-                let Some(e) = state.engines.get(&step.engine).filter(|e| e.running) else {
-                    return Ok(Claimed::No(Refusal::Stopped));
-                };
-                if e.halted(&step.owner).is_some() {
-                    return Ok(Claimed::No(Refusal::Stopped));
-                }
-                if let Err(reason) = state.check(&step.basis) {
-                    return Ok(Claimed::No(reason));
-                }
-                let mut tries = 0;
-                if let Some(i) = state.pending.iter().position(|a| a.work.matches(&step)) {
-                    let prior = &state.pending[i];
-                    tries = prior.tries;
-                    let duration = if prior.hold_ms == 0 {
-                        hold_ms
-                    } else {
-                        prior.hold_ms
-                    };
-                    if prior.until > now.0 && prior.until - now.0 <= duration.saturating_mul(2) {
-                        if prior.generation == e.generation {
-                            return Ok(Claimed::Held(At(prior.until)));
-                        }
-                        // A stop cancelled a live lease. Its late release cannot
-                        // reach this replacement, so refund it on takeover.
-                        tries -= 1;
+            self.file
+                .update(|state| {
+                    if state.finished(&step).is_some() {
+                        return Ok(Claimed::Already);
                     }
-                    state.pending.swap_remove(i);
-                }
-                state.fence = increment(state.fence)?;
-                for source in &step.basis {
-                    state
-                        .sources
-                        .insert(source.id.clone(), Some(source.revision));
-                }
-                state.pending.push(Attempt {
-                    work: Work::from_step(&step),
-                    generation: e.generation,
-                    fence: state.fence,
-                    until: now.0.saturating_add(hold_ms),
-                    hold_ms,
-                    tries: increment(tries)?,
-                });
-                let claim = Claim::issue(step, e.generation, state.fence);
-                Ok(if tries >= u64::from(max_tries) {
-                    Claimed::GiveUp(claim)
-                } else {
-                    Claimed::Yours(claim)
+                    let Some(e) = state.engines.get(&step.engine).filter(|e| e.running) else {
+                        return Ok(Claimed::No(Refusal::Stopped));
+                    };
+                    if e.halted(&step.owner).is_some() {
+                        return Ok(Claimed::No(Refusal::Stopped));
+                    }
+                    if let Err(reason) = state.check(&step.basis) {
+                        return Ok(Claimed::No(reason));
+                    }
+                    let mut tries = 0;
+                    if let Some(i) = state.pending.iter().position(|a| a.work.matches(&step)) {
+                        let prior = &state.pending[i];
+                        tries = prior.tries;
+                        let duration = if prior.hold_ms == 0 {
+                            hold_ms
+                        } else {
+                            prior.hold_ms
+                        };
+                        if prior.until > now.0 && prior.until - now.0 <= duration.saturating_mul(2)
+                        {
+                            if prior.generation == e.generation {
+                                return Ok(Claimed::Held(At(prior.until)));
+                            }
+                            // A stop cancelled a live lease. Its late release cannot
+                            // reach this replacement, so refund it on takeover.
+                            tries -= 1;
+                        }
+                        state.pending.swap_remove(i);
+                    }
+                    state.fence = increment(state.fence)?;
+                    for source in &step.basis {
+                        state
+                            .sources
+                            .insert(source.id.clone(), Some(source.revision));
+                    }
+                    state.pending.push(Attempt {
+                        work: Work::from_step(&step),
+                        generation: e.generation,
+                        fence: state.fence,
+                        until: now.0.saturating_add(hold_ms),
+                        hold_ms,
+                        tries: increment(tries)?,
+                    });
+                    let claim = Claim::issue(step, e.generation, state.fence);
+                    Ok(if tries >= u64::from(max_tries) {
+                        Claimed::GiveUp(claim)
+                    } else {
+                        Claimed::Yours(claim)
+                    })
                 })
-            })
+                .await
         })
     }
 
     fn release<'a>(&'a self, claim: Claim) -> BoxFuture<'a, Result<(), Unsure>> {
         Box::pin(async move {
-            self.file.update(|state| {
-                if let Some(a) = state.pending.iter_mut().find(|a| a.holds(&claim)) {
-                    a.tries -= 1;
-                    a.until = 0;
-                    a.fence = 0;
-                }
-                Ok(())
-            })
+            self.file
+                .update(|state| {
+                    if let Some(a) = state.pending.iter_mut().find(|a| a.holds(&claim)) {
+                        a.tries -= 1;
+                        a.until = 0;
+                        a.fence = 0;
+                    }
+                    Ok(())
+                })
+                .await
         })
     }
 
@@ -484,7 +491,7 @@ impl Commit for FileSeat {
         limit: usize,
     ) -> BoxFuture<'a, Result<Vec<Record>, Unsure>> {
         Box::pin(async move {
-            let state = self.file.read()?;
+            let state = self.file.read().await?;
             Ok(state
                 .records
                 .iter()
@@ -506,7 +513,8 @@ impl Commit for FileSeat {
         Box::pin(async move {
             Ok(self
                 .file
-                .read()?
+                .read()
+                .await?
                 .completed
                 .into_iter()
                 .filter(|r| r.last > after && r.work.belongs_to(engine, owner))
@@ -521,7 +529,7 @@ impl Commit for FileSeat {
         sources: &'a [SourceRef],
     ) -> BoxFuture<'a, Result<Vec<SourceRef>, Unsure>> {
         Box::pin(async move {
-            let state = self.file.read()?;
+            let state = self.file.read().await?;
             Ok(sources
                 .iter()
                 .filter(|s| state.revision(&s.id).is_err())
@@ -538,7 +546,8 @@ impl Commit for FileSeat {
         Box::pin(async move {
             Ok(self
                 .file
-                .read()?
+                .read()
+                .await?
                 .withdrawals
                 .into_iter()
                 .enumerate()
@@ -550,10 +559,10 @@ impl Commit for FileSeat {
     }
 
     fn stop<'a>(&'a self, engine: &'a str) -> BoxFuture<'a, Result<u64, Unsure>> {
-        Box::pin(async move { self.switch(engine, false) })
+        Box::pin(async move { self.switch(engine, false).await })
     }
 
     fn start<'a>(&'a self, engine: &'a str) -> BoxFuture<'a, Result<u64, Unsure>> {
-        Box::pin(async move { self.switch(engine, true) })
+        Box::pin(async move { self.switch(engine, true).await })
     }
 }

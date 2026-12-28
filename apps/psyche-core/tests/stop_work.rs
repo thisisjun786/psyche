@@ -10,6 +10,8 @@ mod standalone;
 mod support;
 #[path = "support/village.rs"]
 mod village;
+#[path = "stop_work/waiting.rs"]
+mod waiting;
 
 use psyche_record::{Entries, Sessions};
 use psyche_types::{ChildHow, Entry, Format, How, events::Event};

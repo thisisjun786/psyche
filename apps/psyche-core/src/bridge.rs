@@ -156,6 +156,10 @@ impl Projection {
                 eprintln!("psyche: Summary deferred by background budget ({reason:?}).");
                 return Ok(None);
             }
+            EventKind::WaitingForStorage => {
+                eprintln!("{}", crate::seat::WAITING);
+                return Ok(None);
+            }
             EventKind::Shortened { reason } => Event::Shortened { seq, reason },
             EventKind::Used(receipt) => {
                 return Ok(protocol::usage(&Item {

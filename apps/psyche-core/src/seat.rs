@@ -9,6 +9,10 @@ use psyche_types::{Owner, SourceRef, Unsure};
 #[cfg(test)]
 use std::path::PathBuf;
 
+/// Say the same while a session opens and while a turn waits.
+pub(crate) const WAITING: &str =
+    "psyche: waiting for engine storage (a write or withdrawal may be running)";
+
 mod selection;
 pub(crate) use selection::select;
 

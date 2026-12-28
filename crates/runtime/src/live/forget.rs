@@ -2,7 +2,9 @@
 use super::{driver::Driver, *};
 use crate::drive::seat::FileSeat;
 use psyche_record::Session;
-use psyche_types::{Entry, SourceRef, Unsure};
+use psyche_types::{Cancel, Entry, SourceRef, Unsure};
+
+mod waiting;
 
 /// Withdrawal is a runtime capability. Engines receive only `Commit`.
 pub trait SessionSeat: Commit {
@@ -41,37 +43,46 @@ impl Driver {
         &mut self,
         source: Option<SourceRef>,
     ) -> Result<(), Error> {
-        if self.record_withdrawals(source).await? {
-            self.purge_withdrawals().await?;
+        // Finish a withdrawal the person asked for here, even if they stop now.
+        let stop = match source {
+            Some(_) => Cancel::default(),
+            None => self.stop.token.clone(),
+        };
+        if self.record(source, stop.clone()).await? {
+            self.purge(stop).await?;
         }
         Ok(())
     }
 
     // Check the seat before publishing an opening. Its marker belongs to
     // the same durable batch as any staged recovery entries.
-    pub(super) async fn record_withdrawals(
-        &mut self,
-        source: Option<SourceRef>,
-    ) -> Result<bool, Error> {
-        let Some(seat) = self.app.parts.seat.as_ref() else {
+    pub(super) async fn record_withdrawals(&mut self) -> Result<bool, Error> {
+        self.record(None, self.stop.token.clone()).await
+    }
+
+    async fn record(&mut self, source: Option<SourceRef>, stop: Cancel) -> Result<bool, Error> {
+        let Some(seat) = self.storage(stop) else {
             return Ok(false);
         };
-        record(
-            &mut self.session,
-            seat.as_ref(),
-            source,
-            &self.app.task_sources,
-        )
-        .await
+        record(&mut self.session, &seat, source, &self.app.task_sources)
+            .await
+            .map_err(|error| seat.cause(error))
     }
 
     // Reconcile even an existing marker: the previous process may have
     // died after committing it and before replacing any of the files.
     pub(super) async fn purge_withdrawals(&mut self) -> Result<(), Error> {
-        let Some(seat) = self.app.parts.seat.as_ref() else {
+        self.purge(self.stop.token.clone()).await
+    }
+
+    async fn purge(&mut self, stop: Cancel) -> Result<(), Error> {
+        let Some(seat) = self.storage(stop) else {
             return Ok(());
         };
-        if !purge(&mut self.session, seat.as_ref()).await? {
+        if !purge(&mut self.session, &seat)
+            .await
+            .map_err(|error| seat.cause(error))?
+        {
             return Ok(());
         }
         // Keep subscriber positions and approval decisions intact. Discard

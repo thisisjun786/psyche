@@ -190,6 +190,10 @@ withdrawal adds no marker. Success includes [erasure of journal copies](../recor
 within the opened writer's scope. If another affected journal is busy,
 release its writer before retrying. A partial failure can leave the seat
 withdrawal in effect while some journals still need erasure.
+
+Before each send and action the writer asks the seat for withdrawals. If another process holds
+the seat, `WaitingForStorage` tells the caller after a quarter of a second.
+`live.stop()` ends this wait at once. It never interrupts `live.forget`.
 Once the writer has a filter for withdrawn text, it holds reply previews
 until it can check the full reply, including quotes split across deltas.
 

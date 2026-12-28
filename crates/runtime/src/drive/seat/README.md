@@ -1,9 +1,12 @@
 # FileSeat
 
-For tests and engine proofs only. This is no database. Each operation blocks
-its thread and reads a complete JSON snapshot. Use a trusted local directory
-with file locks and atomic rename. Reserve the `.lock` and `.pending` siblings
-for this seat. On Unix the writer also syncs the directory after the rename.
+For tests and engine proofs only. This is no database. Each operation reads
+a complete JSON snapshot. The trait operations wait up to three seconds for
+the lock without blocking their thread, and dropping that wait changes
+nothing. `open`, `has_state`, `put` and `withdraw` block. Use a trusted local
+directory with file locks and atomic rename. Reserve the `.lock` and
+`.pending` siblings for this seat. On Unix the writer also syncs the
+directory after the rename.
 Withdrawal clears the bodies of fallen records in the same snapshot that
 hides them. Opening removes abandoned stages and republishes legacy
 snapshots containing fallen text. The first new publication stores the

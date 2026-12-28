@@ -4,12 +4,49 @@ use std::{
     fs::{self, File},
     io::{self, Write},
     path::{Path, PathBuf},
+    time::{Duration, Instant},
 };
 
 pub(super) struct Snapshot(PathBuf);
 
 fn unsure(error: impl std::fmt::Display) -> Unsure {
     Unsure(error.to_string())
+}
+
+const RETRY: Duration = Duration::from_millis(10);
+
+/// One bounded attempt to lock the snapshot. Keep the lock inode stable
+/// across replacement of the data inode.
+struct Queue {
+    file: File,
+    deadline: Instant,
+}
+
+impl Queue {
+    fn join(path: &Path) -> Result<Self, Unsure> {
+        Ok(Self {
+            file: File::options()
+                .create(true)
+                .truncate(false)
+                .write(true)
+                .open(path.with_added_extension("lock"))
+                .map_err(unsure)?,
+            // A stopped peer can keep this inode locked indefinitely. Match the
+            // PostgreSQL seat's lock budget and never read around a busy writer.
+            deadline: Instant::now() + Duration::from_secs(3),
+        })
+    }
+
+    fn try_lock(&mut self) -> Result<bool, Unsure> {
+        match self.file.try_lock() {
+            Ok(()) => Ok(true),
+            Err(fs::TryLockError::Error(error)) => Err(unsure(error)),
+            Err(fs::TryLockError::WouldBlock) if Instant::now() >= self.deadline => {
+                Err(Unsure(super::FileSeat::LOCK_TIMEOUT.into()))
+            }
+            Err(fs::TryLockError::WouldBlock) => Ok(false),
+        }
+    }
 }
 
 impl Snapshot {
@@ -54,29 +91,22 @@ impl Snapshot {
         Ok(file)
     }
 
-    // Keep the lock inode stable across replacement of the data inode.
     fn lock(&self) -> Result<File, Unsure> {
-        let file = File::options()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(self.0.with_added_extension("lock"))
-            .map_err(unsure)?;
-        // A stopped peer can keep this inode locked indefinitely. Match the
-        // PostgreSQL seat's lock budget and never read around a busy writer.
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
-        loop {
-            match file.try_lock() {
-                Ok(()) => return Ok(file),
-                Err(fs::TryLockError::Error(error)) => return Err(unsure(error)),
-                Err(fs::TryLockError::WouldBlock) if std::time::Instant::now() >= deadline => {
-                    return Err(Unsure(super::FileSeat::LOCK_TIMEOUT.into()));
-                }
-                Err(fs::TryLockError::WouldBlock) => {
-                    std::thread::sleep(std::time::Duration::from_millis(10));
-                }
-            }
+        let mut queue = Queue::join(&self.0)?;
+        while !queue.try_lock()? {
+            std::thread::sleep(RETRY);
         }
+        Ok(queue.file)
+    }
+
+    // The caller can drop this wait, for example on a person's stop. Nothing
+    // is read or written before the lock is held.
+    async fn acquire(&self) -> Result<File, Unsure> {
+        let mut queue = Queue::join(&self.0)?;
+        while !queue.try_lock()? {
+            tokio::time::sleep(RETRY).await;
+        }
+        Ok(queue.file)
     }
 
     fn load(&self) -> Result<State, Unsure> {
@@ -86,24 +116,40 @@ impl Snapshot {
         Ok(state)
     }
 
-    pub(super) fn read(&self) -> Result<State, Unsure> {
-        let _lock = self.lock()?;
+    pub(super) async fn read(&self) -> Result<State, Unsure> {
+        let _lock = self.acquire().await?;
         self.load()
     }
 
-    pub(super) fn update<T>(
+    pub(super) async fn update<T>(
         &self,
         change: impl FnOnce(&mut State) -> Result<T, Unsure>,
     ) -> Result<T, Unsure> {
-        self.update_if(|_| true, change)
+        self.update_if(|_| true, change).await
     }
 
-    pub(super) fn update_if<T>(
+    pub(super) async fn update_if<T>(
         &self,
         publish: impl FnOnce(&T) -> bool,
         change: impl FnOnce(&mut State) -> Result<T, Unsure>,
     ) -> Result<T, Unsure> {
+        let _lock = self.acquire().await?;
+        self.apply(publish, change)
+    }
+
+    pub(super) fn update_blocking<T>(
+        &self,
+        change: impl FnOnce(&mut State) -> Result<T, Unsure>,
+    ) -> Result<T, Unsure> {
         let _lock = self.lock()?;
+        self.apply(|_| true, change)
+    }
+
+    fn apply<T>(
+        &self,
+        publish: impl FnOnce(&T) -> bool,
+        change: impl FnOnce(&mut State) -> Result<T, Unsure>,
+    ) -> Result<T, Unsure> {
         let mut state = self.load()?;
         let result = change(&mut state)?;
         if publish(&result) {

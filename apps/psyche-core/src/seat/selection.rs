@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
-use super::{AppSeat, FileSeat, PostgresSeat, allows};
+use super::{AppSeat, FileSeat, PostgresSeat, WAITING, allows};
 use crate::{cli::Exit, program::Failure};
 use psyche_seat_pg::{Journal, local_config};
 use psyche_storage::recovery::{Checkpoint, Ledger};
@@ -126,7 +126,7 @@ pub(crate) async fn select(
         let result = tokio::select! {
             result = &mut opening => result,
             () = tokio::time::sleep(Duration::from_millis(250)) => {
-                eprintln!("psyche: waiting for engine storage (a write or withdrawal may be running)");
+                eprintln!("{WAITING}");
                 opening.await
             }
         };

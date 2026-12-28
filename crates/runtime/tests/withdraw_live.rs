@@ -357,8 +357,8 @@ async fn an_inflight_reset_only_acknowledges_its_own_withdrawals() {
 }
 
 #[tokio::test]
-async fn a_running_child_rechecks_the_source_of_its_task() {
-    for format in FORMATS {
+async fn a_running_child_loses_its_task_only_with_the_source_of_that_task() {
+    for (format, concerned) in FORMATS.into_iter().flat_map(|f| [(f, true), (f, false)]) {
         let dir = tempfile::tempdir().unwrap();
         let (live, mut sends) = open(&dir, format).await;
         let id = live.say("east", Delivery::Immediate).await.unwrap();
@@ -385,16 +385,27 @@ async fn a_running_child_rechecks_the_source_of_its_task() {
             .unwrap();
         let child = sends.recv().await.unwrap();
         assert!(child.body.to_string().contains("inspect east"));
-        live.forget(source(id)).await.unwrap();
+        // A new message wakes the parent beside its child.
+        let (gone, parent) = if concerned {
+            (id, None)
+        } else {
+            let other = live.say(WORDS, Delivery::Boundary).await.unwrap();
+            (other, sends.recv().await)
+        };
+        live.forget(source(gone)).await.unwrap();
         child.reply.send(call("unavailable", json!({}))).unwrap();
         let retry = tokio::time::timeout(Duration::from_secs(5), sends.recv())
             .await
             .unwrap()
             .unwrap();
         assert_eq!(retry.body["tools"], json!([]));
-        assert!(!retry.body.to_string().contains("inspect east"));
+        assert_eq!(retry.body.to_string().contains("inspect east"), !concerned);
+        assert!(!retry.body.to_string().contains(WORDS));
         retry.answer("done");
-        finish(live, sends.recv().await.unwrap()).await;
+        match parent {
+            None => finish(live, sends.recv().await.unwrap()).await,
+            Some(_) => live.close().await.unwrap(),
+        }
     }
 }
 

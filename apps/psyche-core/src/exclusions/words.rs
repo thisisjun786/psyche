@@ -2232,6 +2232,17 @@ mod tests {
             ("diagnosis", "My diagnosis is asthma.", "asthma"),
             ("hobby", "My hobby is knitting.", "knitting"),
             (
+                "hobby",
+                "My hobby is knitting sweaters.",
+                "knitting sweaters",
+            ),
+            (
+                "hobby",
+                "My hobby is working with wood.",
+                "working with wood",
+            ),
+            ("location", "My location is at home.", "at home"),
+            (
                 "diagnosis",
                 "My diagnosis is type two diabetes",
                 "type two diabetes",
@@ -2244,6 +2255,7 @@ mod tests {
         for (label, text) in [
             ("wife", "My wife is asking for a card, write one"),
             ("wife", "My wife is at home."),
+            ("brother", "My brother is learning chess at home."),
             (
                 "password",
                 "The password is hashed with bcrypt, is this safe?",

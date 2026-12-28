@@ -633,6 +633,30 @@ fn assert_no_file_contains(dir: &Path, value: &str) {
 }
 
 #[test]
+fn a_diagnosis_rule_withholds_phrases_that_look_like_activities() {
+    let root = tempfile::tempdir().unwrap();
+    let root = root.path();
+    let server = Gateway::new(vec![reply("OK"); 4]);
+    success(run(
+        root,
+        &server,
+        "one",
+        "My diagnosis is Asthma. Don't keep it.",
+    ));
+    for value in ["eating disorder", "learning disability"] {
+        let words = format!("My diagnosis is {value}.");
+        success(run(root, &server, "two", &words));
+        let request = server.requests().pop().unwrap();
+        assert!(input(&request).contains(value));
+        assert!(journal(root, "two").contains("[not kept: diagnosis]"));
+        assert_no_file_contains(root, value);
+    }
+    success(run(root, &server, "two", "Continue."));
+    let later = input(&server.requests()[3]);
+    assert!(!later.contains("eating disorder") && !later.contains("learning disability"));
+}
+
+#[test]
 fn a_password_rule_withholds_both_sides_of_an_escaped_quote() {
     let root = tempfile::tempdir().unwrap();
     let root = root.path();

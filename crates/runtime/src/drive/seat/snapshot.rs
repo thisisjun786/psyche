@@ -49,6 +49,17 @@ impl Queue {
     }
 }
 
+/// Wait before the next attempt. Without a Tokio runtime there is no timer to
+/// wake the caller, so sleep briefly, then yield so it can still drop the wait.
+async fn pause() {
+    if tokio::runtime::Handle::try_current().is_ok() {
+        tokio::time::sleep(RETRY).await;
+    } else {
+        std::thread::sleep(RETRY);
+        tokio::task::yield_now().await;
+    }
+}
+
 impl Snapshot {
     pub(super) fn has_state(path: &Path) -> Result<bool, Unsure> {
         let file = Self(std::path::absolute(path).map_err(unsure)?);
@@ -104,7 +115,7 @@ impl Snapshot {
     async fn acquire(&self) -> Result<File, Unsure> {
         let mut queue = Queue::join(&self.0)?;
         while !queue.try_lock()? {
-            tokio::time::sleep(RETRY).await;
+            pause().await;
         }
         Ok(queue.file)
     }
@@ -175,5 +186,65 @@ impl Snapshot {
             .and_then(|dir| dir.sync_all())
             .map_err(unsure)?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use psyche_outlets::seat_test::block;
+    use std::{
+        pin::pin,
+        task::{Context, Waker},
+    };
+
+    fn held() -> (tempfile::TempDir, Snapshot, File) {
+        let dir = tempfile::tempdir().unwrap();
+        let file = Snapshot::open(&dir.path().join("seat")).unwrap();
+        let lock = file.lock().unwrap();
+        (dir, file, lock)
+    }
+
+    #[test]
+    fn a_wait_without_tokio_ends_when_the_lock_is_free() {
+        let (_dir, file, lock) = held();
+        let mut wait = pin!(file.acquire());
+        let mut cx = Context::from_waker(Waker::noop());
+        assert!(wait.as_mut().poll(&mut cx).is_pending());
+        drop(lock);
+        block(wait).unwrap();
+    }
+
+    #[test]
+    fn a_wait_without_tokio_can_be_dropped() {
+        let (_dir, file, lock) = held();
+        {
+            let mut write = pin!(file.update(|state| {
+                state.fence += 1;
+                Ok(())
+            }));
+            let mut cx = Context::from_waker(Waker::noop());
+            assert!(write.as_mut().poll(&mut cx).is_pending());
+        }
+        drop(lock);
+        assert_eq!(block(file.read()).unwrap().fence, 0);
+    }
+
+    #[test]
+    fn a_wait_without_tokio_keeps_its_deadline() {
+        let (_dir, file, _lock) = held();
+        let error = block(file.acquire()).unwrap_err();
+        assert_eq!(error.0, super::super::FileSeat::LOCK_TIMEOUT);
+    }
+
+    /// The paused clock advances only while the thread is idle. A wait that
+    /// blocked or spun would reach the storage deadline before this stop.
+    #[tokio::test(start_paused = true)]
+    async fn a_stop_ends_a_wait_inside_tokio() {
+        let (_dir, file, _lock) = held();
+        tokio::select! {
+            result = file.acquire() => panic!("the wait was not stopped: {result:?}"),
+            () = tokio::time::sleep(Duration::from_millis(100)) => {}
+        }
     }
 }

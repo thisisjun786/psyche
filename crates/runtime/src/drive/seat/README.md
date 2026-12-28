@@ -3,7 +3,8 @@
 For tests and engine proofs only. This is no database. Each operation reads
 a complete JSON snapshot. The trait operations wait up to three seconds for
 the lock without blocking their thread, and dropping that wait changes
-nothing. `open`, `has_state`, `put` and `withdraw` block. Use a trusted local
+nothing. Outside a Tokio runtime there is no timer, so the wait instead sleeps
+10 ms at a time on its thread and can be dropped between sleeps. `open`, `has_state`, `put` and `withdraw` block. Use a trusted local
 directory with file locks and atomic rename. Reserve the `.lock` and
 `.pending` siblings for this seat. On Unix the writer also syncs the
 directory after the rename.

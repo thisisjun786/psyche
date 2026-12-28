@@ -1319,7 +1319,7 @@ async fn a_memory_is_private_until_this_conversation_shows_the_same_text() {
 
 #[tokio::test]
 async fn naming_the_working_folder_or_a_heading_copies_nothing_private() {
-    for path in ["/app", "/home/agent/workspace"] {
+    for path in ["/app", "/srv/agent/workspace"] {
         let folder = Folder::new("folder-shown");
         let db = Sessions::at(&folder.0);
         let gate = Gate::new(Box::new(Deny));

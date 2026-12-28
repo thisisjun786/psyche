@@ -1,16 +1,29 @@
 // SPDX-License-Identifier: MIT
+//! Inspect immutable carriers separately from readable provider fields.
 use super::{Privacy, blocked};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use psyche_types::{Json, ModelError};
+use psyche_types::{Format, Json, ModelError};
 use serde::Deserialize;
+use serde_json::value::RawValue;
 
-const PREFIX: &str = "magpie-claude1:";
+pub(super) const PREFIX: &str = "magpie-claude1:";
+const MASKED_THINKING: &str = "psyche_masked_thinking";
 
+// Borrow the tokens rather than re-encoding an object or resolving duplicate
+// keys. Only the selected token can be excluded from the inspection copy.
 #[derive(Deserialize)]
 struct Item<'a> {
-    r#type: String,
+    r#type: Option<String>,
     #[serde(borrow)]
-    encrypted_content: &'a serde_json::value::RawValue,
+    encrypted_content: Option<&'a RawValue>,
+    #[serde(borrow)]
+    signature: Option<&'a RawValue>,
+    #[serde(borrow)]
+    data: Option<&'a RawValue>,
+    #[serde(borrow)]
+    thinking: Option<&'a RawValue>,
+    #[serde(borrow)]
+    reasoning_content: Option<&'a RawValue>,
 }
 
 #[derive(Deserialize)]
@@ -21,24 +34,117 @@ struct Thinking {
     signature: String,
 }
 
+fn replace(raw: &str, token: &RawValue, value: &str) -> Json {
+    let start = token.get().as_ptr() as usize - raw.as_ptr() as usize;
+    let mut view = raw.to_owned();
+    view.replace_range(start..start + token.get().len(), value);
+    Json(view)
+}
+
+fn string(token: &RawValue) -> Result<String, ModelError> {
+    serde_json::from_str(token.get()).map_err(|_| blocked())
+}
+
 impl Privacy<'_> {
-    // A base64 JSON object starts like a token. Inspect the signed payload
-    // and the rest of the item separately, never rewriting the replay bytes.
-    pub(super) fn check_magpie_reasoning(&self, raw: &Json) -> Result<bool, ModelError> {
+    pub(super) fn literal(&self, value: &str) -> Result<(), ModelError> {
+        if self.0.iter().any(|s| !s.is_empty() && value.contains(s)) {
+            return Err(blocked());
+        }
+        Ok(())
+    }
+
+    // Return true only for a journal-only item to omit from the next request.
+    pub(super) fn opaque(
+        &self,
+        provider: &str,
+        raw: &mut Json,
+        recording: bool,
+    ) -> Result<bool, ModelError> {
         if !raw.0.trim_start().starts_with('{') {
+            self.json(raw)?;
             return Ok(false);
         }
-        let Ok(item) = serde_json::from_str::<Item>(&raw.0) else {
-            return Ok(false);
-        };
-        let token = item.encrypted_content.get();
-        if item.r#type != "reasoning" || !token.starts_with('"') {
+        let item: Item = serde_json::from_str(&raw.0).map_err(|_| blocked())?;
+        let kind = item.r#type.as_deref();
+        let messages = provider == Format::Messages.name();
+        let responses = provider == Format::Responses.name();
+
+        if kind == Some(MASKED_THINKING) {
+            // Only the journal may originate this private representation.
+            return if recording { Err(blocked()) } else { Ok(true) };
+        }
+        if responses && kind == Some("message") {
+            // Use the journal's lossless output_text/refusal rewrite before
+            // inspecting immutable IDs, annotations and the visible join.
+            *raw = self.journal_item(raw, provider)?;
+            self.json(raw)?;
             return Ok(false);
         }
-        let carrier: String = serde_json::from_str(token).map_err(|_| blocked())?;
-        let Some(encoded) = carrier.strip_prefix(PREFIX) else {
-            return Ok(false);
+
+        let carrier = match kind {
+            Some("thinking") => item.signature,
+            Some("redacted_thinking") if messages => item.data,
+            Some("reasoning") if responses => item.encrypted_content,
+            _ => None,
         };
+        let prose = match kind {
+            Some("thinking") => item.thinking,
+            Some("riya_reasoning") => item.reasoning_content,
+            _ => None,
+        };
+        if let Some(token) = prose {
+            let text = string(token)?;
+            let masked = self.text(&text)?;
+            if text != masked {
+                if let Some(signature) = item.signature {
+                    self.literal(&string(signature)?)?;
+                    // Retain only safe prose in a non-provider journal item.
+                    // Never attach an old signature to newly edited text.
+                    if recording {
+                        raw.0 = serde_json::json!({"type": MASKED_THINKING, "thinking": masked})
+                            .to_string();
+                    }
+                    return Ok(!recording);
+                }
+                *raw = replace(
+                    &raw.0,
+                    token,
+                    &serde_json::to_string(&masked).map_err(|_| blocked())?,
+                );
+                self.json(raw)?;
+                return Ok(false);
+            }
+        }
+        if let Some(token) = carrier {
+            let value = string(token)?;
+            // The receiving journal already rejects literal matches in
+            // immutable fields with its normal protected-answer outcome.
+            // Encoded envelopes need additional inspection before that check.
+            let envelope = kind == Some("reasoning") && value.starts_with(PREFIX);
+            if !recording || envelope {
+                self.literal(&value)?;
+                self.literals(raw)?;
+            }
+            if envelope {
+                self.check_magpie_reasoning(&value[PREFIX.len()..])?;
+            }
+            let view = replace(&raw.0, token, r#""""#);
+            if view.0.contains(PREFIX) {
+                return Err(blocked());
+            }
+            self.json(&view)?;
+        } else {
+            if kind == Some("reasoning") && raw.0.contains(PREFIX) {
+                return Err(blocked());
+            }
+            self.json(raw)?;
+        }
+        Ok(false)
+    }
+
+    // Magpie wraps readable, signed thinking inside an otherwise opaque
+    // carrier. Keep its envelope validation and inspect the decoded literals.
+    fn check_magpie_reasoning(&self, encoded: &str) -> Result<(), ModelError> {
         let bytes = STANDARD.decode(encoded).map_err(|_| blocked())?;
         let decoded = String::from_utf8(bytes).map_err(|_| blocked())?;
         if !decoded.trim_start().starts_with('{') {
@@ -49,28 +155,14 @@ impl Privacy<'_> {
             return Err(blocked());
         }
         self.exact(&payload.thinking)?;
-        // Base64 can contain a token-like substring regardless of the decoded bytes.
-        // Require canonical base64, check text if present, and always check
-        // configured literals in both the envelope and its original carrier.
         let signature = STANDARD.decode(&payload.signature).map_err(|_| blocked())?;
-        let text = String::from_utf8_lossy(&signature);
-        self.exact(&text.replace('\0', ""))?;
-        if payload.signature.starts_with("eyJ") {
-            self.exact(&payload.signature)?;
-        } else {
-            // Ignore only interior JWT markers in the signature's
-            // inspection copy. The original still gets the literal check.
-            self.exact(&payload.signature.replace("eyJ", "eyX"))?;
+        // A nested JSON envelope must itself be well formed. Arbitrary
+        // binary signatures require no prose or token classification.
+        if signature.starts_with(b"{\"") {
+            serde_json::from_slice::<&RawValue>(&signature).map_err(|_| blocked())?;
         }
-        self.literals(&Json(decoded))?;
-        self.literals(raw)?;
-        // The borrowed token locates exactly this field, even if the same
-        // bytes occur in a summary or another protected field.
-        let start = token.as_ptr() as usize - raw.0.as_ptr() as usize;
-        let mut view = raw.clone();
-        view.0.replace_range(start + 1..start + token.len() - 1, "");
-        self.json(&view)?;
-        Ok(true)
+        self.literal(&String::from_utf8_lossy(&signature))?;
+        self.literals(&Json(decoded))
     }
 }
 
@@ -148,10 +240,37 @@ mod tests {
         if let Block::Opaque { provider, .. } = &mut other {
             *provider = Format::Messages.name().into();
         }
+        assert!(Privacy(&[]).protect(&mut vec![other.clone()]).is_err());
+        if let Block::Opaque { raw, .. } = &mut other {
+            raw.0 = raw.0.replace("magpie", r"\u006dagpie");
+        }
         assert!(Privacy(&[]).protect(&mut vec![other]).is_err());
         raw.0 =
             json!({"type":"reasoning","encrypted_content":carrier,"summary":[carrier]}).to_string();
-        assert!(Privacy(&[]).check_magpie_reasoning(&raw).is_err());
+        assert!(
+            Privacy(&[])
+                .opaque(Format::Responses.name(), &mut raw, false)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn generic_json_rejects_misplaced_carriers_with_or_without_escapes() {
+        let encoded = STANDARD
+            .encode(br#"{"type":"thinking","thinking":"hidden phrase","signature":"c2lnbmVk"}"#);
+        let privacy = Privacy(&["hidden phrase".into()]);
+        for prefix in [PREFIX, r"\u006dagpie-claude1:"] {
+            let args = Json(format!(r#"{{"value":"{prefix}{encoded}","value":"ok"}}"#));
+            assert!(privacy.json(&args).is_err());
+            let mut blocks = vec![Block::Call {
+                id: "call".into(),
+                item_id: None,
+                tool: "example".into(),
+                args,
+            }];
+            assert!(privacy.received(&mut blocks).is_err());
+            assert!(privacy.protect(&mut blocks).is_err());
+        }
     }
 
     #[test]
@@ -171,5 +290,101 @@ mod tests {
             assert!(Privacy(&hidden).received(&mut blocks).is_err());
             assert!(Privacy(&hidden).protect(&mut blocks).is_err());
         }
+    }
+}
+
+#[cfg(test)]
+mod zones {
+    use super::*;
+    use psyche_types::{Block, Format};
+
+    fn opaque(format: Format, raw: &str) -> Block {
+        Block::Opaque {
+            provider: format.name().into(),
+            model: "fixture".into(),
+            raw: Json(raw.into()),
+        }
+    }
+
+    #[test]
+    fn machine_fields_only_check_registered_values() {
+        let token = ["ghp_", "1234567890ABCDE"].concat();
+        for block in [
+            Block::Image {
+                mime: "image/png".into(),
+                base64: token.clone(),
+            },
+            opaque(
+                Format::Messages,
+                &format!(r#"{{"type":"thinking","thinking":"safe","signature":"{token}"}}"#),
+            ),
+            opaque(
+                Format::Messages,
+                &format!(r#"{{"type":"redacted_thinking","data":"{token}"}}"#),
+            ),
+            opaque(
+                Format::Responses,
+                &format!(r#"{{"type":"reasoning","encrypted_content":"{token}","summary":[]}}"#),
+            ),
+        ] {
+            let mut blocks = vec![block.clone()];
+            Privacy(&[]).received(&mut blocks).unwrap();
+            Privacy(&[]).protect(&mut blocks).unwrap();
+            assert_eq!(blocks, [block]);
+            let hidden = ["34567890".into()];
+            let mut received = blocks.clone();
+            let privacy = Privacy(&hidden);
+            assert!(
+                privacy.received(&mut received).is_err()
+                    || privacy.journal_block(received.remove(0)).is_err()
+            );
+            assert!(Privacy(&hidden).protect(&mut blocks).is_err());
+        }
+    }
+
+    #[test]
+    fn readable_items_are_masked_before_the_structural_check() {
+        let hidden = ["violet meadow".into()];
+        let raw = r#"{ "type":"message","role":"assistant","content":[{"type":"output_text","text":"a violet\u0020meadow"},{"type":"refusal","refusal":"password: spring882"}] }"#;
+        let mut blocks = vec![opaque(Format::Responses, raw)];
+        Privacy(&hidden).received(&mut blocks).unwrap();
+        assert_eq!(
+            crate::live::visible(&mut blocks, String::new()),
+            "a «redacted-secret»"
+        );
+        Privacy(&hidden).protect(&mut blocks).unwrap();
+        let Block::Opaque { raw, .. } = &blocks[0] else {
+            unreachable!()
+        };
+        assert_eq!(raw.0.matches("«redacted-secret»").count(), 2);
+        assert!(!raw.0.contains("violet") && !raw.0.contains("spring882"));
+    }
+
+    #[test]
+    fn bare_numbers_in_tool_arguments_are_not_payment_data() {
+        let mut blocks = vec![Block::Call {
+            id: "call".into(),
+            item_id: None,
+            tool: "calc".into(),
+            args: Json(r#"{"n":4111111111111111}"#.into()),
+        }];
+        let original = blocks.clone();
+        psyche_record::mask_received_fields(&mut blocks, &[]).unwrap();
+        assert_eq!(blocks, original);
+        assert_eq!(
+            Privacy(&[]).journal_block(blocks[0].clone()).unwrap(),
+            original[0]
+        );
+        Privacy(&[]).received(&mut blocks).unwrap();
+        Privacy(&[]).protect(&mut blocks).unwrap();
+        let Block::Call { args, .. } = &mut blocks[0] else {
+            unreachable!()
+        };
+        args.0 = r#"{"billing":4111111111111111}"#.into();
+        assert!(Privacy(&[]).protect(&mut blocks).is_err());
+        psyche_record::mask_received_fields(&mut blocks, &[]).unwrap();
+        assert!(
+            matches!(&blocks[0], Block::Call { args, .. } if args.0 == psyche_record::MASKED_ARGUMENTS)
+        );
     }
 }

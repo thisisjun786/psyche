@@ -409,7 +409,7 @@
       "kind": "decided",
       "date": "2026-12-28",
       "title": "비밀값은 필드 종류와 문맥에 맞춰 로컬 코드로만 가린다",
-      "now": "기계용 데이터는 등록된 비밀값과만 대조하고 읽을 수 있는 글은 가린다. 확실한 비밀값은 모든 경로에서, 이름표 없는 카드 번호와 힌트어는 사용자 입력이나 단서가 있는 모델 출력에서 가린다.",
+      "now": "Check opaque values for registered secrets. Mask readable text by source. Keep redacted signed thinking in the journal only and omit it from replay.",
       "item_ids": [
         "pillar/masking-precision",
         "pillar/failure-mode-policy",

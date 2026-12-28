@@ -17,7 +17,7 @@ fn stored(input: &str, hidden: &[String]) -> String {
 
 fn compare(input: &str, hidden: &[String], pieces: &[&str]) {
     let want = stored(input, hidden);
-    let mut stream = StreamingMasker::new(hidden.to_vec());
+    let mut stream = StreamingMasker::model(hidden.to_vec());
     let mut out = String::new();
     for piece in pieces {
         out.push_str(&stream.push(piece));
@@ -327,5 +327,55 @@ fn every_split_and_single_char_deltas_match_the_writer() {
             chars.push(&input[at..at + ch.len_utf8()]);
         }
         compare(input, &hidden, &chars);
+    }
+}
+
+#[test]
+fn strong_secrets_stay_hidden_through_every_model_delta() {
+    let pem = [
+        "-----BEGIN ",
+        "RSA PRIVATE KEY-----\nfixtureBody\n-----END ",
+        "RSA PRIVATE KEY-----",
+    ]
+    .concat();
+    for value in [
+        pem,
+        ["eyJ", "hbGciOiJIUzI1NiJ9.e30.c2ln"].concat(),
+        ["ghp_", "abcde12345xyz"].concat(),
+        ["AKIA", "ABCDEFGHIJKLMNOP"].concat(),
+        ["sk-", "proj-12345abcde"].concat(),
+    ] {
+        let hidden = Vec::new();
+        let expected = stored(&value, &hidden);
+        assert_ne!(expected, value);
+        assert!(!expected.contains("fixtureBody"));
+        for i in 0..=value.len() {
+            compare(&value, &hidden, &[&value[..i], &value[i..]]);
+        }
+        let chars = (0..value.len())
+            .map(|i| &value[i..i + 1])
+            .collect::<Vec<_>>();
+        compare(&value, &hidden, &chars);
+    }
+}
+
+#[test]
+fn default_input_and_model_previews_agree_with_their_own_writer() {
+    for text in ["4111111111111111", "The key: version2026"] {
+        let expected = psyche_record::mask_input(text, &[]);
+        assert_ne!(expected, text);
+        for i in 0..=text.len() {
+            let mut user = StreamingMasker::new(vec![]);
+            let mut model = StreamingMasker::model(vec![]);
+            let pieces = [&text[..i], &text[i..]];
+            assert_eq!(
+                user.push(pieces[0]) + &user.push(pieces[1]) + &user.finish(),
+                expected
+            );
+            assert_eq!(
+                model.push(pieces[0]) + &model.push(pieces[1]) + &model.finish(),
+                text
+            );
+        }
     }
 }

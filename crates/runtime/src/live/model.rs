@@ -206,7 +206,7 @@ impl Driver {
         let host = self.app.private.clone();
         self.flight = Some(tokio::spawn(async move {
             let _person = host.person();
-            let mut masker = hidden.map(StreamingMasker::new);
+            let mut masker = hidden.map(StreamingMasker::model);
             // A preview cannot be retracted if the seat or a required
             // engine fails while the model is still answering.
             let mut shown = None;

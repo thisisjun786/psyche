@@ -6,7 +6,7 @@ use std::sync::LazyLock;
 
 use regex::{Captures, Regex};
 
-use super::SECRET;
+use super::{SECRET, Tier};
 
 /// In one run, in fours, or as 4-6-5. One separator throughout, so two phone numbers side by side are not a card. No
 /// card starts with 20 or 21, so a row of years is not one either. A Korean card for domestic use starts with 9.
@@ -71,10 +71,10 @@ pub(super) fn pending(text: &str) -> usize {
     found.start()
 }
 
-pub(super) fn mask(text: &str) -> String {
+pub(super) fn mask(text: &str, tier: Tier) -> String {
     let text = labelled(text);
     let text = checked(&text, &IBAN, |_, value| iban(value));
-    let text = checked(&text, &CARD, card);
+    let text = checked(&text, &CARD, |before, value| card(before, value, tier));
     replace(&text, &NATIONAL_ID, |_| true)
 }
 
@@ -101,7 +101,7 @@ fn labelled(text: &str) -> String {
 }
 
 /// Whether the field `name` labels `value` as one of these numbers.
-pub(super) fn named(name: &str, value: &str) -> bool {
+pub(super) fn named(name: &str, value: &str, tier: Tier) -> bool {
     let mut words = String::new();
     let mut lower = false;
     for c in name.chars() {
@@ -113,15 +113,45 @@ pub(super) fn named(name: &str, value: &str) -> bool {
     }
     // An array is often named in the plural.
     let name = words.strip_suffix('s').unwrap_or(&words);
+    // A billing amount can have a check-valid fraction. Only apply this
+    // extra context to a whole card, never to the digits after a point.
+    if tier == Tier::Model
+        && CARD
+            .find(value.trim())
+            .is_some_and(|m| m.as_str() == value.trim())
+        && card_context(name)
+        && luhn(value)
+    {
+        return true;
+    }
     // A label inside the value hides its own number only, not the whole field.
     labelled(&format!("{name}: {value}")) != format!("{name}: {}", labelled(value))
+}
+
+/// Use only the preceding label so later stream chunks cannot change a
+/// decision. Keep this phrase shorter than the words retained by the stream.
+pub(super) fn card_context(before: &str) -> bool {
+    static CONTEXT: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            r"(?i)(?:(?-u:\b)(?:(?:credit|debit)[ _.\-]?)?card|(?-u:\b)(?:pan|billing|payment|paid with|visa|mastercard|amex)",
+            r"|(?:카드|결제|청구)(?:\s?번호)?(?:은|는|이|가|로|으로)?)",
+            r#"(?:[ _.-]?(?:number|no\.?|#))?["']?\s*(?:[:=：.]\s*|is\s+)?["'“‘]?\z"#
+        )).unwrap()
+    });
+    CONTEXT.is_match(before)
 }
 
 /// A run passing Luhn can be the fractional part of an ordinary number.
 /// Only exempt ungrouped digits after a distinct integer and a point.
 /// A bare point or a dotted identifier still separates a possible card.
-fn card(before: &str, value: &str) -> bool {
+fn card(before: &str, value: &str, tier: Tier) -> bool {
     if !luhn(value) {
+        return false;
+    }
+    if value.contains([' ', '-']) {
+        return true;
+    }
+    if tier == Tier::Model && !card_context(before) {
         return false;
     }
     let Some(integer) = before.strip_suffix('.') else {
@@ -130,12 +160,11 @@ fn card(before: &str, value: &str) -> bool {
     let prefix = integer.trim_end_matches(|c: char| c.is_ascii_digit());
     prefix.len() == integer.len()
         || prefix.ends_with(|c: char| c.is_alphanumeric() || matches!(c, '_' | '.'))
-        || !value.bytes().all(|b| b.is_ascii_digit())
 }
 
 /// Masks each number `pattern` finds whose check digits hold. An ordinary group, such as a year or a currency, can stand
 /// beside it and be part of the match, so the match is also tried without its last groups and from each later group on.
-fn checked(text: &str, pattern: &Regex, holds: fn(&str, &str) -> bool) -> String {
+fn checked(text: &str, pattern: &Regex, holds: impl Fn(&str, &str) -> bool) -> String {
     const GAPS: [char; 2] = [' ', '-'];
     let mut masked = String::new();
     let (mut copied, mut at) = (0, 0);

@@ -106,7 +106,7 @@ impl Sessions {
                     }
                 }
                 if let Some(title) = &backup.title
-                    && crate::text::stored(title, &self.hidden, None) != *title
+                    && crate::text::mask_input(title, &self.hidden) != *title
                 {
                     return Err(INVALID);
                 }

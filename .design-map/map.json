@@ -2397,7 +2397,7 @@
         "0014",
         "0034"
       ],
-      "status": "planned",
+      "status": "verified",
       "dialogue": "aligned",
       "scene": "모델의 암호화된 추론에 토큰처럼 보이는 글자가 섞여도 대화는 이어진다. 사용자가 붙여 넣은 카드 번호는 그대로 가려진다.",
       "must_keep": [
@@ -2412,11 +2412,12 @@
         "Opaque 블록 전체를 검사에서 빼서 그 안의 읽을 수 있는 글이나 등록된 비밀값까지 놓치는 구현",
         "가리기 판단을 모델에 맡기거나 서명된 블록의 글을 고친 채 공급자에 되돌려 보내는 구현"
       ],
-      "current_gap": "Anthropic rejects edited signed thinking with a 400. Settle its replay after masking before coding. PR #372 covers only Magpie envelopes.",
+      "current_gap": "Replay omits redacted signed thinking. Offline tests cannot establish provider acceptance during an open tool turn.",
       "evidence": [
         "masking-failure-incidents",
         "masking-detection-practice",
-        "opaque-reasoning-roundtrip"
+        "opaque-reasoning-roundtrip",
+        "masking-offline-replay"
       ],
       "decision_lines": [
         {
@@ -2449,7 +2450,12 @@
       ],
       "issues": [
         375
-      ]
+      ],
+      "proof": {
+        "commit": "b261be91845410b07c860615d1820c5a05050bc7",
+        "checked_at": "2026-12-28",
+        "evidence": "2981 workspace tests and 21 doctests passed, 84 skipped. Offline replay, journal, previews, tools and JWT checks passed. Median of 101 warmed fields per policy was under 0.04 ms."
+      }
     },
     {
       "id": "pillar/violation-routing-diagnostics",

@@ -1,18 +1,25 @@
 // SPDX-License-Identifier: MIT
 use psyche_outlets::{
     BoxFuture,
+    commit::{Claim, Claimed, Commit, Committed, Proposal, Record, Step, StepKey},
     model::{Answering, Model},
     store::StoreError,
 };
 use psyche_permission::{Gate, Rules};
 use psyche_record::FileStore;
-use psyche_runtime::{EventKind, How, Icarus, Live, Parts, delegate_tool, drive::seat::FileSeat};
+use psyche_runtime::{
+    EventKind, How, Icarus, Live, Parts, SessionSeat, Stopped, delegate_tool, drive::seat::FileSeat,
+};
 use psyche_types::*;
 use serde_json::{Value, json};
-use std::{sync::Arc, time::Duration};
-use tokio::sync::{mpsc, oneshot};
+use std::{
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+use tokio::sync::{Notify, mpsc, oneshot};
 
 const WORDS: &str = "blue-orchid-237";
+const LIMIT: Duration = Duration::from_secs(10);
 const FORMATS: [Format; 2] = [Format::Messages, Format::Responses];
 
 struct AllowChild(bool);
@@ -105,6 +112,20 @@ async fn open_with_policy(
     format: Format,
     standing: bool,
 ) -> (Live, mpsc::UnboundedReceiver<SendPoint>) {
+    let seat = FileSeat::open(dir.path().join("seat")).unwrap();
+    open_parts(dir, format, standing, How::Create, |parts| {
+        parts.seat = Some(Arc::new(seat));
+    })
+    .await
+}
+
+async fn open_parts(
+    dir: &tempfile::TempDir,
+    format: Format,
+    standing: bool,
+    how: How,
+    fill: impl FnOnce(&mut Parts),
+) -> (Live, mpsc::UnboundedReceiver<SendPoint>) {
     let root = dir.path().canonicalize().unwrap();
     let opening = Opening {
         affinity: key(),
@@ -139,9 +160,9 @@ async fn open_with_policy(
             FileStore::open(root.join(&key.name)).map_err(|e| StoreError::Unsure(e.to_string()))
         },
     );
-    parts.seat = Some(Arc::new(FileSeat::open(dir.path().join("seat")).unwrap()));
+    fill(&mut parts);
     let live = Icarus::new(parts)
-        .open(key(), opening, How::Create, None)
+        .open(key(), opening, how, None)
         .await
         .unwrap();
     (live, sends)
@@ -357,8 +378,8 @@ async fn an_inflight_reset_only_acknowledges_its_own_withdrawals() {
 }
 
 #[tokio::test]
-async fn a_running_child_rechecks_the_source_of_its_task() {
-    for format in FORMATS {
+async fn a_running_child_loses_its_task_only_with_the_source_of_that_task() {
+    for (format, concerned) in FORMATS.into_iter().flat_map(|f| [(f, true), (f, false)]) {
         let dir = tempfile::tempdir().unwrap();
         let (live, mut sends) = open(&dir, format).await;
         let id = live.say("east", Delivery::Immediate).await.unwrap();
@@ -385,16 +406,27 @@ async fn a_running_child_rechecks_the_source_of_its_task() {
             .unwrap();
         let child = sends.recv().await.unwrap();
         assert!(child.body.to_string().contains("inspect east"));
-        live.forget(source(id)).await.unwrap();
+        // A new message wakes the parent beside its child.
+        let (gone, parent) = if concerned {
+            (id, None)
+        } else {
+            let other = live.say(WORDS, Delivery::Boundary).await.unwrap();
+            (other, sends.recv().await)
+        };
+        live.forget(source(gone)).await.unwrap();
         child.reply.send(call("unavailable", json!({}))).unwrap();
         let retry = tokio::time::timeout(Duration::from_secs(5), sends.recv())
             .await
             .unwrap()
             .unwrap();
         assert_eq!(retry.body["tools"], json!([]));
-        assert!(!retry.body.to_string().contains("inspect east"));
+        assert_eq!(retry.body.to_string().contains("inspect east"), !concerned);
+        assert!(!retry.body.to_string().contains(WORDS));
         retry.answer("done");
-        finish(live, sends.recv().await.unwrap()).await;
+        match parent {
+            None => finish(live, sends.recv().await.unwrap()).await,
+            Some(_) => live.close().await.unwrap(),
+        }
     }
 }
 
@@ -479,4 +511,236 @@ async fn a_pending_yes_cannot_launch_a_rewritten_child_task() {
     );
     assert!(!next.body.to_string().contains(WORDS));
     finish(live, next).await;
+}
+
+type Stall = fn(&[SourceRef], usize) -> bool;
+
+/// Real storage whose matching reads never return until it is freed.
+struct StallingSeat {
+    seat: FileSeat,
+    stall: Mutex<Option<Stall>>,
+    stalled: Notify,
+}
+
+impl StallingSeat {
+    fn open(dir: &tempfile::TempDir) -> Arc<Self> {
+        Arc::new(Self {
+            seat: FileSeat::open(dir.path().join("seat")).unwrap(),
+            stall: Mutex::new(None),
+            stalled: Notify::new(),
+        })
+    }
+    fn stall(&self, at: Stall) {
+        *self.stall.lock().unwrap() = Some(at);
+    }
+    fn free(&self) {
+        *self.stall.lock().unwrap() = None;
+    }
+    async fn wait(&self) {
+        tokio::time::timeout(LIMIT, self.stalled.notified())
+            .await
+            .expect("no read stalled");
+    }
+    fn stalls(&self, sources: &[SourceRef], limit: usize) -> bool {
+        let stalls = self
+            .stall
+            .lock()
+            .unwrap()
+            .is_some_and(|at| at(sources, limit));
+        if stalls {
+            self.stalled.notify_one();
+        }
+        stalls
+    }
+}
+
+impl SessionSeat for StallingSeat {
+    fn withdraw_source<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<(), Unsure>> {
+        self.seat.withdraw_source(id)
+    }
+}
+
+impl Commit for StallingSeat {
+    fn fallen<'a>(
+        &'a self,
+        sources: &'a [SourceRef],
+    ) -> BoxFuture<'a, Result<Vec<SourceRef>, Unsure>> {
+        if self.stalls(sources, 0) {
+            return Box::pin(std::future::pending());
+        }
+        self.seat.fallen(sources)
+    }
+    fn fallen_since<'a>(
+        &'a self,
+        after: u64,
+        limit: usize,
+    ) -> BoxFuture<'a, Result<Vec<(u64, SourceRef)>, Unsure>> {
+        if self.stalls(&[], limit) {
+            return Box::pin(std::future::pending());
+        }
+        self.seat.fallen_since(after, limit)
+    }
+    fn claim<'a>(
+        &'a self,
+        step: Step,
+        now: At,
+        hold_ms: u64,
+        max_tries: u8,
+    ) -> BoxFuture<'a, Result<Claimed, Unsure>> {
+        self.seat.claim(step, now, hold_ms, max_tries)
+    }
+    fn release<'a>(&'a self, claim: Claim) -> BoxFuture<'a, Result<(), Unsure>> {
+        self.seat.release(claim)
+    }
+    fn commit<'a>(
+        &'a self,
+        claim: Claim,
+        proposals: Vec<Proposal>,
+    ) -> BoxFuture<'a, Result<Committed, Unsure>> {
+        self.seat.commit(claim, proposals)
+    }
+    fn read<'a>(
+        &'a self,
+        engine: &'a str,
+        owner: &'a Owner,
+        after: u64,
+        limit: usize,
+    ) -> BoxFuture<'a, Result<Vec<Record>, Unsure>> {
+        self.seat.read(engine, owner, after, limit)
+    }
+    fn done<'a>(
+        &'a self,
+        engine: &'a str,
+        owner: &'a Owner,
+        after: u64,
+        limit: usize,
+    ) -> BoxFuture<'a, Result<Vec<(u64, StepKey)>, Unsure>> {
+        self.seat.done(engine, owner, after, limit)
+    }
+    fn stop<'a>(&'a self, engine: &'a str) -> BoxFuture<'a, Result<u64, Unsure>> {
+        self.seat.stop(engine)
+    }
+    fn start<'a>(&'a self, engine: &'a str) -> BoxFuture<'a, Result<u64, Unsure>> {
+        self.seat.start(engine)
+    }
+}
+
+/// The health check asks for one row. Only the rewrite asks for a page.
+fn rewrite(_: &[SourceRef], limit: usize) -> bool {
+    limit > 1
+}
+
+fn journals(dir: &tempfile::TempDir) -> String {
+    std::fs::read_dir(dir.path())
+        .unwrap()
+        .map(|file| file.unwrap().path())
+        .filter(|path| path.is_file())
+        .map(|path| std::fs::read_to_string(path).unwrap())
+        .collect()
+}
+
+/// A session that answered words which another session then withdrew.
+async fn withdrawn_elsewhere(
+    dir: &tempfile::TempDir,
+    seat: &Arc<StallingSeat>,
+) -> (Live, mpsc::UnboundedReceiver<SendPoint>) {
+    let (live, mut sends) = open_parts(dir, Format::Messages, true, How::Create, |parts| {
+        parts.seat = Some(seat.clone());
+    })
+    .await;
+    let mut events = live.events();
+    let id = live.say(WORDS, Delivery::Immediate).await.unwrap();
+    sends.recv().await.unwrap().answer("ready");
+    ended(&mut events).await;
+    seat.withdraw_source(&source(id).id).await.unwrap();
+    (live, sends)
+}
+
+/// The next request finishes what the stop left out.
+async fn resumes_erasure(
+    dir: &tempfile::TempDir,
+    live: Live,
+    mut sends: mpsc::UnboundedReceiver<SendPoint>,
+) {
+    let mut events = live.events_after(u64::MAX);
+    live.say("next", Delivery::Immediate).await.unwrap();
+    let next = tokio::time::timeout(LIMIT, sends.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(!next.body.to_string().contains(WORDS));
+    assert!(!journals(dir).contains(WORDS), "the erasure never resumed");
+    next.answer("done");
+    ended(&mut events).await;
+    live.close().await.unwrap();
+}
+
+#[tokio::test]
+async fn the_next_turn_finishes_an_erasure_that_a_stop_interrupted() {
+    let dir = tempfile::tempdir().unwrap();
+    let seat = StallingSeat::open(&dir);
+    let (live, sends) = withdrawn_elsewhere(&dir, &seat).await;
+    seat.stall(rewrite);
+    live.say("second", Delivery::Immediate).await.unwrap();
+    seat.wait().await;
+    assert_eq!(live.stop().await.unwrap(), Stopped::Stopped);
+    assert!(journals(&dir).contains(r#"\"kind\":\"withdrawn\""#));
+    seat.free();
+    resumes_erasure(&dir, live, sends).await;
+}
+
+#[tokio::test]
+async fn a_stop_ends_the_wait_of_an_opening_that_says_it_waits() {
+    for stall in [(|sources, _| !sources.is_empty()) as Stall, rewrite] {
+        let dir = tempfile::tempdir().unwrap();
+        let seat = StallingSeat::open(&dir);
+        let (live, _) = withdrawn_elsewhere(&dir, &seat).await;
+        live.close().await.unwrap();
+
+        seat.stall(stall);
+        let stop = Cancel::default();
+        let said = stop.clone();
+        // Stop only once the person has read the reason for the wait.
+        let opening = open_parts(&dir, Format::Messages, true, How::Resume, |parts| {
+            parts.seat = Some(seat.clone());
+            parts.opening_stop = stop;
+            parts.opening_waits = Some(Arc::new(move || said.cancel()));
+        });
+        let (live, sends) = tokio::time::timeout(LIMIT, opening).await.unwrap();
+        assert_eq!(live.stop().await.unwrap(), Stopped::Stopped);
+        seat.free();
+        resumes_erasure(&dir, live, sends).await;
+    }
+}
+
+#[tokio::test]
+async fn a_stop_while_a_child_reopens_confirms_that_the_child_ended() {
+    let dir = tempfile::tempdir().unwrap();
+    let seat = StallingSeat::open(&dir);
+    let fill = |parts: &mut Parts| parts.seat = Some(seat.clone());
+    let (live, mut sends) = open_parts(&dir, Format::Messages, true, How::Create, fill).await;
+    live.say("begin", Delivery::Immediate).await.unwrap();
+    let call = Block::Call {
+        id: "survey".into(),
+        item_id: None,
+        tool: "delegate".into(),
+        args: Json(json!({"name":"east","task":"inspect"}).to_string()),
+    };
+    let first = sends.recv().await.unwrap();
+    first
+        .reply
+        .send(vec![Piece::Block(call), Piece::End(Stop::Calls)])
+        .unwrap();
+    let _child = sends.recv().await.unwrap();
+    live.close().await.unwrap();
+
+    // Only the child asks about a line outside the parent session.
+    seat.stall(|sources, _| sources.iter().any(|s| !s.id.contains(r#""name":"parent""#)));
+    let (live, _sends) = open_parts(&dir, Format::Messages, true, How::Resume, fill).await;
+    seat.wait().await;
+    assert_eq!(live.stop().await.unwrap(), Stopped::Stopped);
+    live.close().await.unwrap();
+    let journals = journals(&dir);
+    assert!(journals.contains(r#"\"how\":\"cut\""#), "{journals}");
+    assert!(!journals.contains(r#"\"how\":\"unknown\""#));
 }

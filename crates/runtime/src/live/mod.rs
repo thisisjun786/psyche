@@ -180,6 +180,11 @@ pub struct Parts {
     /// A scheduled world may have no resident in the conversation.
     pub world: bool,
     pub seat: Option<Arc<dyn SessionSeat>>,
+    /// Ends a wait for `seat` while a session opens. The opening still
+    /// succeeds. Call `Live::stop` on the result to finish the stop.
+    pub opening_stop: psyche_types::Cancel,
+    /// Called when an opening waits for `seat`, before `Live::events` exists.
+    pub opening_waits: Option<Arc<dyn Fn() + Send + Sync>>,
     pub classify: fn(&str) -> Kind,
     pub hidden: Vec<String>,
     pub(crate) external_tool: Option<String>,
@@ -207,6 +212,8 @@ impl Parts {
             child_carry: None,
             plugs: Dispatcher::new(Default::default()).expect("empty assembly"),
             seat: None,
+            opening_stop: Default::default(),
+            opening_waits: None,
             world: false,
             classify: |_| Kind::Outward,
             hidden: vec![],

@@ -101,6 +101,8 @@ pub enum EventKind {
     },
     SummaryUnavailable,
     SummaryDeferred(psyche_types::BudgetStop),
+    /// The turn cannot go on before another process releases engine storage.
+    WaitingForStorage,
     Failure(String),
 }
 

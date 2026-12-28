@@ -2,12 +2,13 @@
 //! A server keeps a request after its client dies. The next operation
 //! releases it at a deterministic point on either side of takeover.
 use super::*;
-use psyche_outlets::{BoxFuture, seat_test::block};
+use psyche_outlets::BoxFuture;
 use psyche_runtime::drive::seat::FileSeat;
 use std::sync::{
     Mutex,
     mpsc::{SyncSender, sync_channel},
 };
+use tokio::runtime::Builder;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Request {
@@ -56,6 +57,19 @@ impl Bench for Client {
         self.release_request(None);
         self.seat.withdraw(id).unwrap();
     }
+
+    // The file seat waits for its lock on a Tokio timer.
+    fn block<T>(&self, future: BoxFuture<'_, T>) -> T {
+        timed(future)
+    }
+}
+
+fn timed<T>(future: impl Future<Output = T>) -> T {
+    Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .unwrap()
+        .block_on(future)
 }
 
 impl Commit for Client {
@@ -146,7 +160,7 @@ fn run(request: Request) {
             process::pause("withdraw journal");
         }
         let seat = FileSeat::open(dir.join("seat")).unwrap();
-        let Claimed::Yours(c) = block(seat.claim(work(), At(0), 100, 3)).unwrap() else {
+        let Claimed::Yours(c) = timed(seat.claim(work(), At(0), 100, 3)).unwrap() else {
             panic!("expected a fresh claim")
         };
         process::pause(&format!("{} {}", c.generation(), c.fence()));
@@ -187,7 +201,7 @@ fn run(request: Request) {
                     let old =
                         Claim::issue(work(), generation.parse().unwrap(), fence.parse().unwrap());
                     let result =
-                        block(server.commit(replacement.unwrap_or(old), recovery::batch_payload()))
+                        timed(server.commit(replacement.unwrap_or(old), recovery::batch_payload()))
                             .unwrap();
                     assert!(matches!(result, Committed::Written(_)));
                 }

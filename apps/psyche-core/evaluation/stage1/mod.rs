@@ -5,6 +5,7 @@ mod core;
 mod heldout;
 mod heldout2;
 mod heldout3;
+mod heldout4;
 mod practice;
 mod store;
 #[cfg(test)]
@@ -36,7 +37,7 @@ struct Suite {
     cases: &'static [Case],
 }
 
-const SUITES: [Suite; 5] = [
+const SUITES: [Suite; 6] = [
     Suite {
         name: "stage1",
         history: HISTORY,
@@ -61,6 +62,11 @@ const SUITES: [Suite; 5] = [
         name: "heldout3",
         history: heldout3::HISTORY,
         cases: heldout3::CASES,
+    },
+    Suite {
+        name: "heldout4",
+        history: heldout4::HISTORY,
+        cases: heldout4::CASES,
     },
 ];
 
@@ -492,7 +498,7 @@ pub async fn run(args: &[String]) -> std::process::ExitCode {
     use std::process::ExitCode;
     let Some(run) = options(args) else {
         eprintln!(
-            "usage: memory-eval --longmemeval [--suite stage1|practice|heldout|heldout2|heldout3] [--live [--core]] [--seats DIR]"
+            "usage: memory-eval --longmemeval [--suite stage1|practice|heldout|heldout2|heldout3|heldout4] [--live [--core]] [--seats DIR]"
         );
         return ExitCode::from(2);
     };

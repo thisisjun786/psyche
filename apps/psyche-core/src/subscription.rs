@@ -5,10 +5,10 @@
 use crate::program::Failure;
 use crate::{cli::Exit, config};
 use psyche_model::{
-    Provider, SignIn, Standing, Subscription,
+    OAuthClient, Provider, SignIn, Standing, Subscription,
     chatgpt::{AuthError, codex_signed_in},
 };
-use psyche_types::At;
+use psyche_types::{At, Cancel, ModelError};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
@@ -20,6 +20,8 @@ use std::{
 
 pub(crate) const SETTING: &str = "PSYCHE_SUBSCRIPTIONS";
 const GATEWAY: &str = "PSYCHE_GATEWAY";
+/// The product's own registration with xAI, for `grok-direct`.
+const GROK_OAUTH: &str = "PSYCHE_GROK_OAUTH";
 
 /// The model for background work when nobody chose one. The usual default
 /// belongs to another provider.
@@ -27,16 +29,19 @@ pub(crate) const fn background_model(provider: Provider) -> &'static str {
     match provider {
         Provider::Claude => "haiku",
         Provider::ChatGpt | Provider::Codex => "gpt-6-luna",
+        Provider::Grok | Provider::GrokDirect => "grok-4.5",
     }
 }
 
 /// The variable that names the official client's executable, if Psyche runs
-/// one, and the client's own variable for its folder.
-const fn variables(provider: Provider) -> (Option<&'static str>, &'static str) {
+/// one, and the client's own variable for its folder, if there is a client.
+const fn variables(provider: Provider) -> (Option<&'static str>, Option<&'static str>) {
     match provider {
-        Provider::Claude => (Some("PSYCHE_CLAUDE_CLI"), "CLAUDE_CONFIG_DIR"),
-        Provider::ChatGpt => (None, "CODEX_HOME"),
-        Provider::Codex => (Some("PSYCHE_CODEX_CLI"), "CODEX_HOME"),
+        Provider::Claude => (Some("PSYCHE_CLAUDE_CLI"), Some("CLAUDE_CONFIG_DIR")),
+        Provider::ChatGpt => (None, Some("CODEX_HOME")),
+        Provider::Codex => (Some("PSYCHE_CODEX_CLI"), Some("CODEX_HOME")),
+        Provider::Grok => (Some("PSYCHE_GROK_CLI"), Some("GROK_HOME")),
+        Provider::GrokDirect => (None, None),
     }
 }
 
@@ -53,14 +58,17 @@ pub(crate) fn selected(
     };
     Provider::parse(name)
         .map(Some)
-        .ok_or("PSYCHE_GATEWAY names an unknown subscription. Use claude-subscription, chatgpt-subscription or codex-subscription")
+        .ok_or("PSYCHE_GATEWAY names an unknown subscription. Use claude-subscription, chatgpt-subscription, codex-subscription, grok-subscription or grok-direct-subscription")
 }
 
 /// The client's folder inside the home folder when nothing else is chosen.
-const fn usual_folder(provider: Provider) -> &'static str {
+/// `None` when Psyche signs in by itself and keeps its own folder.
+const fn usual_folder(provider: Provider) -> Option<&'static str> {
     match provider {
-        Provider::Claude => ".claude",
-        Provider::ChatGpt | Provider::Codex => ".codex",
+        Provider::Claude => Some(".claude"),
+        Provider::ChatGpt | Provider::Codex => Some(".codex"),
+        Provider::Grok => Some(".grok"),
+        Provider::GrokDirect => None,
     }
 }
 
@@ -189,7 +197,7 @@ fn own_directory(state: &Path, account: &str) -> PathBuf {
 /// The one account that takes part when the person listed none.
 fn only(provider: Provider, directory: Option<PathBuf>, usual: Option<PathBuf>) -> SignIn {
     let directory = match provider {
-        Provider::Claude | Provider::Codex => directory,
+        Provider::Claude | Provider::Codex | Provider::Grok | Provider::GrokDirect => directory,
         // Follow Codex where it is signed in. Otherwise Psyche signs in.
         Provider::ChatGpt => directory.or(usual).filter(|folder| codex_signed_in(folder)),
     };
@@ -207,15 +215,26 @@ pub(crate) fn settings(
     lookup: impl Fn(&str) -> Result<Option<String>, String>,
 ) -> Result<Subscription, String> {
     let (client, own_folder) = variables(provider);
-    let path = |name: &str| match lookup(name)?.filter(|value| !value.is_empty()) {
-        None => Ok(None),
-        Some(value) => folder(&value)
-            .map(Some)
-            .ok_or_else(|| format!("{name} must be an absolute path")),
+    let path = |name: Option<&str>| {
+        let Some(name) = name else { return Ok(None) };
+        match lookup(name)?.filter(|value| !value.is_empty()) {
+            None => Ok(None),
+            Some(value) => folder(&value)
+                .map(Some)
+                .ok_or_else(|| format!("{name} must be an absolute path")),
+        }
     };
+    let home = config::home_from(|name| lookup(name).ok().flatten().map(OsString::from))?;
+    // A relative home would move with the client's own working folder.
+    let state = std::path::absolute(home.join("subscriptions")).ok();
+    let own = state.as_ref().map(|state| state.join(provider.name()));
     let home = |name: &str| lookup(name).ok().flatten().as_deref().and_then(folder);
-    let usual = home(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
-        .map(|home| home.join(usual_folder(provider)));
+    let usual = match usual_folder(provider) {
+        Some(name) => {
+            home(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(|home| home.join(name))
+        }
+        None => own.clone(),
+    };
     // Naming the client's usual folder means the same sign-in as naming none.
     // For ChatGPT, naming none means a sign-in that Psyche holds.
     let named = |path: PathBuf| {
@@ -238,9 +257,16 @@ pub(crate) fn settings(
             ..Listed::default()
         },
     };
-    let home = config::home_from(|name| lookup(name).ok().flatten().map(OsString::from))?;
-    // A relative home would move with the client's own working folder.
-    let state = std::path::absolute(home.join("subscriptions")).ok();
+    let oauth = match lookup(GROK_OAUTH)? {
+        Some(raw) if provider == Provider::GrokDirect => Some(Box::new(registration(&raw)?)),
+        _ => None,
+    };
+    if provider == Provider::GrokDirect {
+        // There is no other program whose folder could be the default.
+        for sign_in in &mut sign_ins {
+            sign_in.directory = sign_in.directory.take().or_else(|| own.clone());
+        }
+    }
     for sign_in in sign_ins.iter_mut().filter(|sign_in| sign_in.managed) {
         let state = state.as_deref().ok_or("PSYCHE_HOME cannot be used")?;
         sign_in.directory = Some(own_directory(state, &sign_in.account));
@@ -250,8 +276,9 @@ pub(crate) fn settings(
         sign_ins,
         pin,
         order,
-        program: client.map(path).transpose()?.flatten(),
+        program: path(client)?,
         state,
+        oauth,
     })
 }
 
@@ -264,17 +291,66 @@ pub(crate) fn variable(name: &str) -> Result<Option<String>, String> {
 }
 
 pub(crate) fn missing(provider: Provider) -> String {
-    match variables(provider).0 {
-        Some(variable) => format!(
+    match (variables(provider).0, provider) {
+        (Some(variable), _) => format!(
             "the official {} client was not found. Install it or set {variable}",
             provider.name()
         ),
-        None => format!("{SETTING}: {} cannot be used", provider.name()),
+        (None, Provider::GrokDirect) => format!(
+            "grok-direct needs {GROK_OAUTH} with the client_id that xAI issued to this product, and \"paid_usage_off\" listing every account whose pay-as-you-go and prepaid credits are off, such as [\"grok-direct\"]. grok-subscription needs neither"
+        ),
+        (None, _) => format!("{SETTING}: {} cannot be used", provider.name()),
     }
 }
 
-const LOGIN: &str =
-    "use psyche login claude|codex [ACCOUNT] or psyche login chatgpt [ACCOUNT] [--device]";
+/// Read `PSYCHE_GROK_OAUTH`. The client ID is public, but it is not repeated.
+fn registration(raw: &str) -> Result<OAuthClient, String> {
+    let refuse = |why: &str| format!("{GROK_OAUTH}{why}");
+    let Ok(Value::Object(mut fields)) = serde_json::from_str(raw) else {
+        return Err(refuse(" must be a JSON object"));
+    };
+    let mut text = |name: &str| match fields.remove(name) {
+        None => Ok(None),
+        Some(Value::String(text)) => Ok(Some(text)),
+        Some(_) => Err(refuse(&format!(": {name} must be text"))),
+    };
+    let id = text("client_id")?.unwrap_or_default();
+    let (issuer, api) = (text("issuer")?, text("api")?);
+    let scopes = text("scopes")?;
+    let unpaid = fields.remove("paid_usage_off");
+    let port = fields.remove("callback_port");
+    if !fields.is_empty() {
+        return Err(refuse(
+            " has an unknown setting. Use client_id, scopes, callback_port, paid_usage_off, issuer and api",
+        ));
+    }
+    let mut client = match (issuer, api) {
+        (None, None) => OAuthClient::new(&id),
+        (Some(issuer), Some(api)) => OAuthClient::with_servers(&id, &issuer, &api),
+        _ => return Err(refuse(" needs both issuer and api, or neither")),
+    }
+    .map_err(|error| match error {
+        ModelError::Fatal(why) => refuse(&format!(": {why}")),
+        _ => refuse(" is invalid"),
+    })?;
+    if let Some(scopes) = scopes {
+        client = client.scopes(&scopes);
+    }
+    if let Some(port) = port {
+        let port = port.as_u64().and_then(|port| u16::try_from(port).ok());
+        client = client.callback_port(port.ok_or_else(|| refuse(": invalid callback_port"))?);
+    }
+    let accounts = match &unpaid {
+        None => Some(Vec::new()),
+        Some(Value::Array(names)) => names.iter().map(Value::as_str).collect(),
+        Some(_) => None,
+    };
+    let accounts =
+        accounts.ok_or_else(|| refuse(": paid_usage_off must be a list of account labels"))?;
+    Ok(client.paid_usage_is_off(&accounts))
+}
+
+const LOGIN: &str = "use psyche login claude|codex|grok [ACCOUNT] or psyche login chatgpt|grok-direct [ACCOUNT] [--device]";
 
 /// `psyche login claude [ACCOUNT]` runs the official client's own sign-in on
 /// this terminal. The client prints a link and accepts a pasted code, so it
@@ -296,7 +372,8 @@ pub fn login(args: &[String]) -> Result<Exit, Failure> {
         _ => return Err(usage()),
     };
     let provider = Provider::parse(provider).ok_or_else(usage)?;
-    if device && provider != Provider::ChatGpt {
+    // An official client chooses its own way to sign in.
+    if device && !matches!(provider, Provider::ChatGpt | Provider::GrokDirect) {
         return Err(usage());
     }
     let settings = settings(provider, variable).map_err(|why| Failure::new(Exit::Config, why))?;
@@ -305,6 +382,9 @@ pub fn login(args: &[String]) -> Result<Exit, Failure> {
             Exit::Usage,
             format!("this account is not listed in {SETTING}"),
         ));
+    }
+    if provider == Provider::GrokDirect {
+        return direct_login(&settings, account, device);
     }
     if provider == Provider::ChatGpt {
         return chatgpt(&settings, account, device);
@@ -317,6 +397,56 @@ pub fn login(args: &[String]) -> Result<Exit, Failure> {
         return Ok(Exit::Failed);
     }
     settings.renewed(account);
+    Ok(Exit::Success)
+}
+
+/// Sign in with the product's own registration. `device` needs no browser here.
+fn direct_login(
+    settings: &Subscription,
+    account: Option<&str>,
+    device: bool,
+) -> Result<Exit, Failure> {
+    if settings.oauth.is_none() {
+        return Err(Failure::new(Exit::Config, missing(settings.provider)));
+    }
+    let failed = |error| {
+        let why = match error {
+            ModelError::Fatal(why) => why,
+            _ => "xAI sign-in did not answer. Try again later".into(),
+        };
+        Failure::new(Exit::Failed, why)
+    };
+    let session = settings.grok_session(account).map_err(failed)?;
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    let cancel = Cancel::default();
+    let result = if device {
+        let show = |prompt: &psyche_model::DevicePrompt| {
+            println!("Open {} and enter {}", prompt.url, prompt.code);
+        };
+        runtime.block_on(session.login_device(show, &cancel))
+    } else {
+        let open = |url: &str| {
+            println!("Open this address to sign in:\n{url}");
+            let opener = if cfg!(target_os = "macos") {
+                "open"
+            } else {
+                "xdg-open"
+            };
+            // Without a browser the printed address is enough.
+            let _ = std::process::Command::new(opener)
+                .arg(url)
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn();
+        };
+        runtime.block_on(session.login_browser(open, &cancel))
+    };
+    result.map_err(failed)?;
+    settings.renewed(account);
+    println!("Signed in.");
     Ok(Exit::Success)
 }
 
@@ -417,7 +547,15 @@ mod tests {
     use serde_json::json;
 
     fn read(table: Option<Value>, extra: &[(&str, &str)]) -> Result<Subscription, String> {
-        settings(Provider::Claude, |name| {
+        read_for(Provider::Claude, table, extra)
+    }
+
+    fn read_for(
+        provider: Provider,
+        table: Option<Value>,
+        extra: &[(&str, &str)],
+    ) -> Result<Subscription, String> {
+        settings(provider, |name| {
             Ok(match name {
                 SETTING => table.as_ref().map(Value::to_string),
                 "PSYCHE_HOME" => Some("/state".into()),
@@ -457,6 +595,7 @@ mod tests {
         for (provider, name, variable) in [
             (Provider::Claude, ".claude", "CLAUDE_CONFIG_DIR"),
             (Provider::Codex, ".codex", "CODEX_HOME"),
+            (Provider::Grok, ".grok", "GROK_HOME"),
         ] {
             let home = tempfile::tempdir().unwrap();
             let usual = home.path().join(name);
@@ -489,6 +628,12 @@ mod tests {
             let other = both(&home.path().join("other"));
             assert_eq!(read(Some(other), None).unwrap().sign_ins.len(), 2);
         }
+        // Psyche's own Grok sign-in has a usual folder too.
+        let own = read_for(Provider::GrokDirect, None, &[]).unwrap();
+        let usual = own.sign_ins[0].directory.as_ref().unwrap();
+        let twice = json!({"grok-direct":[{"account":"a"},{"account":"b","config_dir":usual}]});
+        let refused = read_for(Provider::GrokDirect, Some(twice), &[]).unwrap_err();
+        assert!(refused.contains("repeats"));
     }
 
     #[test]
@@ -623,6 +768,48 @@ mod tests {
     }
 
     #[test]
+    fn grok_uses_its_own_folder_or_the_products_registration() {
+        let own = [("GROK_HOME", "/one"), ("PSYCHE_GROK_CLI", "/bin/g")];
+        let grok = read_for(Provider::Grok, None, &own).unwrap();
+        assert_eq!(grok.sign_ins[0].directory, Some("/one".into()));
+        assert_eq!(grok.program, Some("/bin/g".into()));
+        assert!(grok.oauth.is_none());
+        let direct = |raw: &str| read_for(Provider::GrokDirect, None, &[(GROK_OAUTH, raw)]);
+        let ready =
+            direct(r#"{"client_id":"ours","paid_usage_off":["grok-direct"],"callback_port":7000}"#);
+        let ready = ready.unwrap();
+        let registered = OAuthClient::new("ours").unwrap();
+        assert_eq!(
+            ready.oauth,
+            Some(Box::new(
+                registered
+                    .callback_port(7000)
+                    .paid_usage_is_off(&["grok-direct"])
+            ))
+        );
+        assert_eq!(
+            ready.sign_ins[0].directory,
+            Some("/state/subscriptions/grok-direct".into())
+        );
+        for wrong in [
+            "marker",
+            "{}",
+            r#"{"client_id":"mark er"}"#,
+            r#"{"client_id":"a","paid_usage_off":"marker"}"#,
+            r#"{"client_id":"a","api_key":"marker"}"#,
+            r#"{"client_id":"a","callback_port":70000}"#,
+            r#"{"client_id":"a","issuer":"https://marker.invalid"}"#,
+            r#"{"client_id":"a","issuer":"https://marker.invalid","api":"https://api.x.ai/v1"}"#,
+        ] {
+            let error = direct(wrong).unwrap_err();
+            assert!(
+                error.contains(GROK_OAUTH) && !error.contains("mark"),
+                "{error}"
+            );
+        }
+    }
+
+    #[test]
     fn only_a_known_subscription_replaces_the_shared_gateway() {
         let select = |value: Option<&str>| selected(|_| value.map(Into::into));
         assert_eq!(select(None), Ok(None));
@@ -638,6 +825,10 @@ mod tests {
         assert_eq!(
             select(Some("codex-subscription")),
             Ok(Some(Provider::Codex))
+        );
+        assert_eq!(
+            select(Some("grok-direct-subscription")),
+            Ok(Some(Provider::GrokDirect))
         );
         assert!(select(Some("other-subscription")).is_err());
     }

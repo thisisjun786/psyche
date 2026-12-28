@@ -69,6 +69,7 @@ async fn a_busy_client_that_never_answers_ends_at_the_deadline() {
         order: vec![],
         program: None,
         state: None,
+        oauth: None,
     };
     let lane = Lane {
         harness: &Busy,

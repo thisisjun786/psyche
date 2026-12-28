@@ -11,6 +11,7 @@ use psyche_core::config;
 use psyche_core::program::{self, Failure};
 use std::io::{self, Write};
 use std::process::ExitCode;
+use std::time::Duration;
 
 fn start() -> Result<Exit, Failure> {
     let args = std::env::args_os()
@@ -72,7 +73,13 @@ fn start() -> Result<Exit, Failure> {
 }
 
 fn main() -> ExitCode {
-    match start() {
+    let ended = start();
+    // An official client may still be saving its sign-in after a stop.
+    if !psyche_model::settle(Duration::from_secs(1)) {
+        let _ = writeln!(io::stderr(), "psyche: saving a subscription sign-in");
+        psyche_model::settle(psyche_model::SETTLES_WITHIN);
+    }
+    match ended {
         Ok(exit) => exit.into(),
         Err(Failure(exit, cause)) => {
             if writeln!(io::stderr().lock(), "psyche: {cause}").is_err() {

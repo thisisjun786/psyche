@@ -456,7 +456,9 @@ fn endpoint(
     if let Some(name) = take("subscription")? {
         let provider = Provider::parse(&name).filter(|_| fields.is_empty());
         let provider = provider.ok_or_else(|| {
-            refuse(".subscription must be claude, chatgpt or codex, with no other setting")
+            refuse(
+                ".subscription must be claude, chatgpt, codex, grok or grok-direct, with no other setting",
+            )
         })?;
         return subscription::settings(provider, lookup).map(Endpoint::Subscription);
     }

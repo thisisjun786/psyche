@@ -20,6 +20,7 @@ fn settings(names: &[&str], pin: Option<&str>, order: &[&str]) -> Subscription {
         order: order.iter().map(|name| (*name).into()).collect(),
         program: None,
         state: None,
+        oauth: None,
     }
 }
 

@@ -106,6 +106,7 @@ fn setup(server: &Server, names: &[&str]) -> Setup {
         order: names.iter().map(|name| (*name).into()).collect(),
         program: None,
         state: Some(folder.path().join("state")),
+        oauth: None,
     };
     let log = Log::default();
     let gateway = open(&settings, server, &log);
@@ -573,6 +574,7 @@ async fn an_api_key_is_never_a_way_out() {
         order: vec![],
         program: None,
         state: None,
+        oauth: None,
     };
     let gateway = open(&settings, &server, &Log::default());
     stopped(ask(&gateway).await);

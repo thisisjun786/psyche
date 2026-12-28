@@ -24,9 +24,14 @@ use super::{
     anthropic::Anthropic,
     failure::{classify, invalid_wire, later, malformed},
     responses::{Responses, responses_diagnostic},
+    riya::request::grok_body,
     riya::{self, Chat, Riya, RiyaReceipt, request::chat_body},
     sse::{Frames, MAX_EVENT},
-    subscription::{self, Direct, Lane, Provider, Serving, Subscription},
+    subscription::{
+        self, Direct, Lane, Provider, Serving, Subscription,
+        grok::{self, Trouble, direct::Direct as GrokHttp},
+        slots::{Ask, Halt, Report, Slot},
+    },
 };
 
 const CONNECTION: &str = "The connection to the model failed.";
@@ -124,6 +129,8 @@ enum Carrier {
     Subscription(Arc<Lane>),
     /// Straight to the provider, on a sign-in of this computer.
     Direct(Arc<Direct>),
+    /// Grok over HTTP, with the product's own OAuth client.
+    Grok(Http, Arc<GrokHttp>),
 }
 
 #[derive(Clone)]
@@ -154,6 +161,7 @@ impl Model for Gateway {
             Carrier::Http(_) => None,
             Carrier::Subscription(lane) => Some(&lane.slots),
             Carrier::Direct(lane) => Some(&lane.slots),
+            Carrier::Grok(_, direct) => Some(&direct.slots),
         };
         if let Some(slots) = slots
             && let Some(account) = prior.and_then(|prior| prior.account.as_deref())
@@ -164,8 +172,14 @@ impl Model for Gateway {
         let dialect = match &self.carrier {
             Carrier::Http(Http {
                 riya: Some(route), ..
-            }) => Dialect::Chat(&route.provider),
-            Carrier::Http(_) | Carrier::Subscription(_) => Dialect::Direct,
+            })
+            | Carrier::Grok(
+                Http {
+                    riya: Some(route), ..
+                },
+                _,
+            ) => Dialect::Chat(&route.provider),
+            Carrier::Http(_) | Carrier::Grok(..) | Carrier::Subscription(_) => Dialect::Direct,
             Carrier::Direct(lane) => {
                 tag = lane.tag(&request.model);
                 Dialect::ChatGpt(&tag)
@@ -194,8 +208,28 @@ impl Gateway {
         clock: Arc<dyn Clock>,
         emit: impl Fn(Measurement) + Send + Sync + 'static,
     ) -> Result<Self, ModelError> {
+        if settings.provider == Provider::GrokDirect {
+            let direct = Arc::new(GrokHttp::open(settings)?);
+            let (url, route) = GrokHttp::route(settings)?;
+            let recorder = Recorder {
+                clock,
+                emit: Arc::new(emit),
+            };
+            // Each request brings its own bearer in place of this value.
+            let mut gateway = Self::open(
+                Format::Responses,
+                affinity,
+                (&url, "sign-in"),
+                recorder,
+                Some(route),
+            )?;
+            if let Carrier::Http(http) = gateway.carrier {
+                gateway.carrier = Carrier::Grok(http, direct);
+            }
+            return Ok(gateway);
+        }
         let carrier = match settings.provider {
-            Provider::Claude | Provider::Codex => {
+            Provider::Claude | Provider::Codex | Provider::Grok | Provider::GrokDirect => {
                 Carrier::Subscription(Arc::new(Lane::open(settings)?))
             }
             Provider::ChatGpt => Carrier::Direct(Arc::new(subscription::direct(settings)?)),
@@ -344,7 +378,13 @@ impl Gateway {
     ) -> Self {
         if let Carrier::Http(Http {
             riya: Some(riya), ..
-        }) = &mut self.carrier
+        })
+        | Carrier::Grok(
+            Http {
+                riya: Some(riya), ..
+            },
+            _,
+        ) = &mut self.carrier
         {
             riya.emit = Some(Arc::new(emit));
         }
@@ -439,6 +479,9 @@ impl Gateway {
                 return subscription::start(lane, &wire.plain, attempt, cancel).await;
             }
             Carrier::Direct(lane) => return self.start_direct(lane, wire, model, cancel).await,
+            Carrier::Grok(http, direct) => {
+                return self.start_grok(http, direct, wire, model, cancel).await;
+            }
         };
         let affinity = self.affinity.as_str();
         let request = http
@@ -460,7 +503,7 @@ impl Gateway {
                 let body = chat_body(wire, secret)?;
                 (
                     request.header("authorization", &http.key).body(body),
-                    Decoder::Chat(Chat::default(), secret),
+                    Decoder::Chat(Chat::default(), secret.to_owned()),
                 )
             }
             (None, Format::Messages) => (
@@ -513,6 +556,7 @@ impl Gateway {
             decoder,
             pieces,
             pending_error,
+            grok: None,
         }))
     }
 
@@ -574,7 +618,106 @@ impl Gateway {
             decoder,
             pieces: VecDeque::new(),
             pending_error: None,
+            grok: None,
         }))
+    }
+
+    async fn start_grok<'a>(
+        &'a self,
+        http: &'a Http,
+        direct: &'a GrokHttp,
+        wire: &Wire,
+        model: String,
+        cancel: &'a Cancel,
+    ) -> Result<Box<dyn Answering + 'a>, ModelError> {
+        let deadline = tokio::time::Instant::now() + MAX_ATTEMPT;
+        let permit = self.admit(cancel)?;
+        let mut attempt = self.recorder.start(model.clone(), self.format, cancel);
+        attempt.permit = permit;
+        if let Some(route) = &http.riya {
+            attempt.bind_riya(route);
+        }
+        let mut account = None;
+        let reached = {
+            let opening = Opening {
+                http,
+                direct,
+                wire,
+                cancel,
+                attempt: tokio::sync::Mutex::new(&mut attempt),
+            };
+            let slots = &direct.slots;
+            slots.serve(&model, None, &mut account, &opening).await
+        };
+        attempt.usage.account = account;
+        let (response, secret) = reached.inspect_err(|error| {
+            if *error != ModelError::Cancelled {
+                attempt.completion = Completion::Failed;
+            }
+        })?;
+        Ok(Box::new(Answer {
+            deadline,
+            attempt: Some(attempt),
+            response: Some(response),
+            cancel,
+            decoder: Decoder::Chat(Chat::default(), secret),
+            incoming: Incoming::Events(Frames::default()),
+            pieces: VecDeque::new(),
+            pending_error: None,
+            grok: Some(direct),
+        }))
+    }
+}
+
+/// One request that any Grok account of this connection can answer.
+struct Opening<'l, 'g, 'a> {
+    http: &'l Http,
+    direct: &'l GrokHttp,
+    wire: &'l Wire,
+    cancel: &'l Cancel,
+    attempt: tokio::sync::Mutex<&'g mut SendGuard<'a>>,
+}
+
+impl Ask for Opening<'_, '_, '_> {
+    type Answer = (Response, String);
+
+    fn ask<'a>(&'a self, slot: &'a Arc<Slot>) -> BoxFuture<'a, Result<Self::Answer, Halt>> {
+        Box::pin(async {
+            let session = self.direct.session(slot)?;
+            let mut attempt = self.attempt.lock().await;
+            let mut stale: Option<String> = None;
+            loop {
+                let secret = session
+                    .bearer(stale.as_deref(), self.cancel)
+                    .await
+                    .inspect_err(|halt| {
+                        if *halt == Halt::SignedOut {
+                            slot.report(Report::AuthError);
+                        }
+                    })?;
+                let body = grok_body(self.wire, &secret)?;
+                let request = self
+                    .http
+                    .client
+                    .post(&self.http.url)
+                    .bearer_auth(&secret)
+                    .header("content-type", "application/json")
+                    .header("accept", "text/event-stream")
+                    .body(body);
+                attempt.retry_reason = None;
+                let error = match attempt.dispatch(self.cancel, request).await {
+                    Ok(response) => return Ok((response, secret)),
+                    Err(error) => error,
+                };
+                match attempt.trouble.take() {
+                    // xAI refused the bearer before reading the request.
+                    // Renew it once and send the same request again.
+                    Some(Trouble::SignIn) if stale.is_none() => stale = Some(secret),
+                    Some(trouble) => return Err(trouble.stop(slot)),
+                    None => return Err(error.into()),
+                }
+            }
+        })
     }
 }
 
@@ -699,7 +842,15 @@ impl SendGuard<'_> {
         // within the attempt. A new attempt starts on the next sign-in.
         let served = self.served.as_ref();
         let limit = served.and_then(|serving| serving.stopped(body, &self.model));
-        let error = limit.unwrap_or_else(|| classify(status, body, retry));
+        let error = if let Some(limit) = limit {
+            limit
+        } else if self.billing.as_ref().is_some_and(|b| b.route.grok) {
+            let (error, trouble) = grok::classify(status, body, retry);
+            self.trouble = trouble;
+            error
+        } else {
+            classify(status, body, retry)
+        };
         self.rejected = self.first_piece.is_none()
             && matches!(error, ModelError::TooLong | ModelError::Refused(_));
         if matches!(error, ModelError::Later { .. }) {
@@ -709,8 +860,9 @@ impl SendGuard<'_> {
     }
 }
 
-enum Decoder<'a> {
-    Chat(Chat, &'a str),
+enum Decoder {
+    /// With the credential, which no answer may repeat.
+    Chat(Chat, String),
     Messages(Box<Anthropic>),
     Responses(Responses),
 }
@@ -745,10 +897,11 @@ struct Answer<'a> {
     attempt: Option<SendGuard<'a>>,
     response: Option<Response>,
     cancel: &'a Cancel,
-    decoder: Decoder<'a>,
+    decoder: Decoder,
     incoming: Incoming,
     pieces: VecDeque<Piece>,
     pending_error: Option<ModelError>,
+    grok: Option<&'a GrokHttp>,
 }
 
 impl Answer<'_> {
@@ -797,7 +950,14 @@ impl Answer<'_> {
                 let event: Value = serde_json::from_str(raw).map_err(|_| malformed())?;
                 let previous = attempt.usage.clone();
                 let result = if !event["error"].is_null() {
-                    Err(attempt.provider_error(200, &event, None))
+                    let error = attempt.provider_error(200, &event, None);
+                    match (attempt.trouble.take(), self.grok) {
+                        (Some(trouble), Some(direct)) => {
+                            let account = attempt.usage.account.as_deref().unwrap_or_default();
+                            Err(direct.interrupted(account, trouble, &attempt.model))
+                        }
+                        _ => Err(error),
+                    }
                 } else {
                     attempt
                         .observe_chat(&event)

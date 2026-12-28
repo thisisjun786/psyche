@@ -3,7 +3,7 @@
 mod chat;
 pub(super) mod request;
 
-use super::{Measurement, SendGuard, failure::malformed};
+use super::{Measurement, SendGuard, failure::malformed, subscription::grok::same_model};
 use psyche_types::{ModelError, Usage};
 use serde_json::Value;
 use std::sync::Arc;
@@ -85,6 +85,8 @@ pub(super) struct Riya {
     pub account: String,
     pub provider: String,
     pub emit: Option<Arc<dyn Fn(RiyaReceipt) + Send + Sync>>,
+    /// Whether xAI's variations of Chat Completions apply.
+    pub grok: bool,
 }
 
 impl Riya {
@@ -100,12 +102,13 @@ impl Riya {
             account,
             provider: format!("riya-{}", base16ct::lower::encode_string(&route)),
             emit: None,
+            grok: false,
         }
     }
 }
 
 pub(super) struct Billing<'a> {
-    route: &'a Riya,
+    pub(super) route: &'a Riya,
     pub(super) prompt: Option<u64>,
     pub(super) cost: Option<String>,
 }
@@ -144,6 +147,13 @@ impl Billing<'_> {
                 .or(usage.input);
         }
         usage.output = value["completion_tokens"].as_u64().or(usage.output);
+        // xAI leaves reasoning out of the completion count, not out of the total.
+        if self.route.grok
+            && let Some(total) = value["total_tokens"].as_u64()
+            && let Some(output) = prompt.and_then(|prompt| total.checked_sub(prompt))
+        {
+            usage.output = Some(output);
+        }
         for reported in [&value["cost_usd"], &value["cost"]] {
             let amount = match reported {
                 Value::Number(number) => number.to_string(),
@@ -177,9 +187,12 @@ impl<'a> SendGuard<'a> {
                 billing.observe(&mut self.usage, value);
             }
         }
-        if (!event["model"].is_null() && event["model"] != self.model)
-            || (!event["account"].is_null() && event["account"] != billing.route.account)
-        {
+        let same = match event["model"].as_str() {
+            Some(name) if billing.route.grok => same_model(&self.model, name),
+            Some(name) => name == self.model,
+            None => event["model"].is_null(),
+        };
+        if !same || (!event["account"].is_null() && event["account"] != billing.route.account) {
             return Err(ModelError::Fatal(
                 "RIYA received a different model or account".into(),
             ));

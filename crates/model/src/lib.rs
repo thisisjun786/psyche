@@ -13,8 +13,9 @@ pub mod chatgpt {
     pub use crate::live::{AuthError, BrowserLogin, DeviceLogin, Login, codex_signed_in};
 }
 pub use live::{
-    Clock, Connection, Gateway, Measurement, Provider, RiyaReceipt, SignIn, Standing, Subscription,
-    SubscriptionStop, recorded_diagnostic, responses_diagnostic, subscription_diagnostic,
+    Clock, Connection, DevicePrompt, Gateway, GrokSession, Measurement, OAuthClient, Provider,
+    RiyaReceipt, SETTLES_WITHIN, SignIn, Standing, Subscription, SubscriptionStop,
+    recorded_diagnostic, responses_diagnostic, settle, subscription_diagnostic,
 };
 use psyche_outlets::model::{Answering, ModelError, Piece, Stop};
 use psyche_types::Cancel;

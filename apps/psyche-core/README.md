@@ -162,7 +162,8 @@ To use a Claude subscription in place of a gateway address and key, set
 [Use a subscription](../../model-gateway/README.md#use-a-subscription).
 Background work then defaults to the model `haiku`. For a ChatGPT subscription
 set `chatgpt-subscription`, or `codex-subscription` to go through the official
-`codex` client. Background work then defaults to `gpt-6-luna`.
+`codex` client. Background work then defaults to `gpt-6-luna`. For Grok use
+`grok-subscription`, whose background default is `grok-4.5`.
 
 `PSYCHE_HOME` defaults to `$HOME/.psyche`. Set `PSYCHE_MODEL` to
 the model name supplied by your gateway. `PSYCHE_FORMAT` selects
@@ -257,7 +258,7 @@ export PSYCHE_CALL_KINDS='{
   absolute `RIYA_FILE:` reference, and an optional `account` labels the key in
   receipts. Shell tools never receive this table or the named keys.
   `{"subscription": "claude"}` alone sends this kind to that subscription. Use
-  `chatgpt` or `codex` for a ChatGPT one.
+  `chatgpt` or `codex` for a ChatGPT one, and `grok` or `grok-direct` for Grok.
 
 | Thinking | `anthropic-messages` | `openai-responses` | `openai-chat` |
 | --- | --- | --- | --- |

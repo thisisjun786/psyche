@@ -219,6 +219,16 @@ impl Slot {
         self.known().limited(model, clock::now())
     }
 
+    /// When the fullest known window resets, for a limit reported without a time.
+    pub fn renewal(&self) -> Option<u64> {
+        let (known, now) = (self.known(), clock::now());
+        let windows = known.windows.values();
+        windows
+            .filter(|window| window.reset_at.is_some_and(|at| at > now))
+            .max_by(|a, b| a.used.total_cmp(&b.used))
+            .and_then(|window| window.reset_at)
+    }
+
     /// Name the account now signed in here. What was known about another one
     /// says nothing about its limits.
     pub fn belongs_to(&self, owner: &str) {
@@ -386,6 +396,13 @@ impl Slots {
             ranked,
             assigned: Mutex::default(),
         })
+    }
+
+    pub fn find(&self, account: &str) -> Option<&Slot> {
+        let mut slots = self.slots.iter();
+        slots
+            .find(|slot| slot.account == account)
+            .map(|slot| &**slot)
     }
 
     fn assigned(&self) -> MutexGuard<'_, Vec<(String, usize)>> {

@@ -1080,7 +1080,7 @@ fn a_late_pronoun_about_a_mixed_message_sets_no_rule_and_asks() {
 }
 
 #[test]
-fn a_late_value_stays_out_of_reasoning_and_out_of_a_split_preview() {
+fn a_late_value_stays_out_of_recorded_reasoning() {
     use std::{sync::mpsc, time::Duration};
     let root = tempfile::tempdir().unwrap();
     let root = root.path();
@@ -1122,7 +1122,7 @@ fn a_late_value_stays_out_of_reasoning_and_out_of_a_split_preview() {
         "{events:?}"
     );
     let done = events.last().unwrap()["answer"].as_str().unwrap();
-    assert!(done.contains("That is a good phrase."), "{done}");
+    assert_eq!(done, "It is [not kept]. That is a good phrase.");
     rpc.close();
     // Only the message that the person has not withdrawn still holds it.
     let history = journal(root, "visit");

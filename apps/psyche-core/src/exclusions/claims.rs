@@ -389,7 +389,8 @@ fn words(text: &str) -> impl Iterator<Item = &str> {
 /// `heard` means the person recently made such a request. Without one, only a
 /// sentence that names the conversation or memory is a claim.
 fn claims(sentence: &str, heard: bool, private: bool) -> bool {
-    let text = normal(sentence);
+    // The core's own mark in place of a value is not the model's claim.
+    let text = normal(sentence).replace("[not kept", "[");
     // A question, an offer or advice does not report a result.
     if text
         .trim_end_matches(['"', '*', ' ', '\n', ')'])
@@ -846,6 +847,7 @@ mod tests {
     fn a_report_about_other_things_stays_after_an_unmet_request() {
         for text in [
             "I removed the old hero section.",
+            "It is [not kept].",
             "I deleted the 12 emails you mentioned.",
         ] {
             assert!(!claims(text, true, false), "{text}");

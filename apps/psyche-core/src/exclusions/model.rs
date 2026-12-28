@@ -119,17 +119,8 @@ impl<M: Model> Model for Parent<M> {
                 let Some(withdrawn) = sent else {
                     return Ok(inner);
                 };
-                return Ok(Box::new(Checked {
-                    inner,
-                    exclusions: self.exclusions.clone(),
-                    withdrawn,
-                    held: String::new(),
-                    shown: String::new(),
-                    said: false,
-                    recorded: false,
-                    blocks: Vec::new(),
-                    ready: VecDeque::new(),
-                }) as Box<dyn Answering>);
+                let checked = Checked::new(inner, self.exclusions.clone(), withdrawn);
+                return Ok(Box::new(checked) as Box<dyn Answering>);
             };
             let stream = self
                 .inner
@@ -244,7 +235,21 @@ struct Checked<'a> {
     ready: VecDeque<Piece>,
 }
 
-impl Checked<'_> {
+impl<'a> Checked<'a> {
+    fn new(inner: Box<dyn Answering + 'a>, exclusions: Exclusions, withdrawn: usize) -> Self {
+        Self {
+            inner,
+            exclusions,
+            withdrawn,
+            held: String::new(),
+            shown: String::new(),
+            said: false,
+            recorded: false,
+            blocks: Vec::new(),
+            ready: VecDeque::new(),
+        }
+    }
+
     fn preview(&mut self, facts: &Facts, finished: bool) {
         if self.exclusions.spans_sentences() {
             // No single sentence shows such a value, so read them together.
@@ -392,5 +397,35 @@ impl Answering for Checked<'_> {
                 }
             }
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::exclusions::words::Kind;
+
+    #[tokio::test]
+    async fn a_preview_never_shows_half_of_a_value_with_two_sentences() {
+        let dir = tempfile::tempdir().unwrap();
+        let owner = psyche_types::Owner::new("p", "u", "a").unwrap();
+        let user = Exclusions::open(dir.path(), &owner, &[]).unwrap();
+        user.talk.lock().unwrap().late = vec![(
+            Kind::Named("gate passphrase".into()),
+            "red fox. tan owl".into(),
+        )];
+        let mut pieces: VecDeque<Piece> = "It is red fox. tan owl. That is good."
+            .split_inclusive(' ')
+            .map(|part| Piece::Text(part.into()))
+            .collect();
+        pieces.push_back(Piece::End(Stop::Done));
+        let mut checked = Checked::new(Box::new(Answer(pieces)), user, 0);
+        let mut shown = String::new();
+        while let Some(piece) = checked.next().await {
+            if let Piece::Text(text) = piece.unwrap() {
+                shown += &text;
+            }
+        }
+        assert_eq!(shown, "It is [not kept]. That is good.");
     }
 }

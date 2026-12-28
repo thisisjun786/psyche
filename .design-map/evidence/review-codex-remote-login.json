@@ -1,0 +1,11 @@
+{
+  "ref": "openai-codex",
+  "kind": "코드 대조",
+  "date": "2026-12-28",
+  "finding": "Rust codex-rs/login/src/device_code_auth.rs가 브라우저 없는 원격·SSH 기기에서 /deviceauth/usercode 발급과 폴링으로 ChatGPT 구독 OAuth를 완료하고, codex-rs/app-server가 JSON-RPC로 세션을 제공한다.",
+  "takeaway": "헤드리스 원격 기기나 멀티 머신 환경에서는 로컬 콜백 브라우저 로그인만 가정하지 말고 device-code 로그인 또는 호스트 현지 인증을 기본 경로로 설계한다.",
+  "avoid": "단일 기기 브라우저 OAuth 토큰을 임의의 다른 컴퓨터로 복제·동기화해 공급자 약관과 토큰 회전 충돌을 유발하지 않는다.",
+  "question": "원격 기기에서 Psyche가 구독 모델에 접근할 때 기기별 공식 로그인(device-code)과 호스트 위임(원격 실행) 중 어느 쪽을 기본으로 둘까?",
+  "limit": "실제 원격 리눅스 헤드리스 환경에서의 OpenAI device-code 로그인 왕복은 미실행이며 고정 커밋 코드 대조 범위다.",
+  "url": "https://github.com/openai/codex/blob/8eb11e410dab255ba2cb9ab4545b73e4805a3e1a/codex-rs/login/src/device_code_auth.rs#L1-L90"
+}

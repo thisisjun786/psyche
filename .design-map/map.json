@@ -2319,6 +2319,70 @@
       }
     },
     {
+      "id": "riya/official-subscription-lanes",
+      "kind": "mechanism",
+      "tier": "P1",
+      "milestone": "next",
+      "engine": "riya",
+      "title": "공식 구독 모델 연동 · Claude Agent SDK · 크로스 기기 인증",
+      "refs": [
+        "ailoy",
+        "claude-agent-sdk-rs",
+        "senpi",
+        "openai-codex",
+        "t3code",
+        "agent-client-protocol"
+      ],
+      "adrs": [
+        "0034"
+      ],
+      "status": "planned",
+      "dialogue": "needed",
+      "scene": "비공식 OAuth 위장 프록시 없이 Claude Agent SDK·Codex·Grok·Google 공식 경로로 구독 모델을 붙이고 기기별 현지 인증 원칙을 지킨다.",
+      "must_keep": [
+        "Claude 구독은 공식 Claude Agent SDK(또는 공식 claude CLI stream-json)로 연결하되 도구·압축 주도권은 Psyche가 소유한다",
+        "상주 세션 재사용과 캐시 파괴 차단(토큰 알림·자체 압축·claude.ai 커넥터 비활성화)으로 토큰 낭비를 최소화한다",
+        "다른 기기 연동 시 개인 구독 OAuth 토큰을 복제·풀링하지 않고 기기별 현지 공식 로그인(또는 device-code)과 호스트 위임으로 분리한다",
+        "Antigravity(agy acp)처럼 내장 도구 분리가 어려운 공식 CLI는 순수 모델 두뇌와 분리해 ACP 외부 작업 위임 레인으로 다룬다"
+      ],
+      "not_enough": [
+        "claude-cli 헤더·시스템 문구를 위장해 소비자 OAuth 토큰으로 직접 HTTP API를 호출하거나 TUI 가상 터미널 흉내를 내는 구현",
+        "매 턴 새 claude -p 프로세스를 띄워 전체 대화를 재전송하거나 타 기기 OAuth 토큰을 중앙 서버에 모아 중계하는 구현"
+      ],
+      "current_gap": "현재 RIYA는 공식 API 키 경로만 구현돼 있다. Claude Agent SDK Rust 전송·상주 세션·Codex/Grok/Google 구독 레인과 크로스 기기 인증 경계는 대담 확정 전이다.",
+      "evidence": [
+        "review-ailoy-cli-models",
+        "review-claude-agent-sdk-rs",
+        "review-senpi-claude-sdk-oauth",
+        "review-codex-remote-login",
+        "review-t3code-cross-device-auth",
+        "review-acp-rust-sdk"
+      ],
+      "decision_lines": [
+        {
+          "name": "공식 Claude Agent SDK 채택",
+          "line": "약관 위반 위장 프록시·TUI 조종 대신 공식 Claude Agent SDK로 가고, 도구 실행과 압축 소유권은 Psyche에 둔다."
+        },
+        {
+          "name": "크로스 기기 인증 경계(대담 필요)",
+          "line": "기기별 공식 로그인(device-code 포함)과 LINA 호스트 위임, 상주 세션 수명, 1.8배 한도 고지 범위를 대담에서 확정한다."
+        }
+      ],
+      "target_repo": "thisisjun786/psyche",
+      "live_paths": [
+        "model-gateway/",
+        "crates/model/",
+        "crates/mock-gateway/"
+      ],
+      "ignore_paths": [],
+      "done_when": [
+        "순수 Rust 전송층이 공식 claude CLI stream-json·인프로세스 MCP 선언으로 도구를 직접 실행하지 않고 호출만 수집한다 (test)",
+        "상주 세션 재사용과 캐시 파괴 환경 차단(NON_LOGIN_ENV 제거 포함)이 회귀 테스트로 검증된다 (test)",
+        "원격·다른 기기 설정에서 OAuth 토큰 복제 없이 현지 로그인·device-code·호스트 위임 경계가 강제된다 (test)"
+      ],
+      "issues": []
+    },
+    {
       "id": "pillar/safety-isolation",
       "kind": "pillar",
       "tier": "P0",

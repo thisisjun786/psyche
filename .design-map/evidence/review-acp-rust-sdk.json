@@ -1,0 +1,11 @@
+{
+  "ref": "agent-client-protocol",
+  "kind": "코드 대조",
+  "date": "2026-12-28",
+  "finding": "공식 Rust ACP 스키마·SDK 저장소가 에디터·하네스와 외부 에이전트 간 표준 JSON-RPC(stdio/스트림, v1·v2) 계약을 제공해 agy acp·codex-acp 같은 공식 CLI 에이전트를 일관되게 연결한다.",
+  "takeaway": "Antigravity(agy acp)처럼 내장 도구·프롬프트를 완전히 떼기 어려운 공식 에이전트는 억지로 모델 프록시화하지 말고 공식 Rust ACP 어댑터로 독립 작업 위임 레인에 분리한다.",
+  "avoid": "내장 도구를 끌 수 없는 ACP 에이전트를 Psyche 본체(Icarus·Moirai)의 순수 모델 두뇌(RIYA)와 혼용해 프롬프트·압축 주도권이 충돌하게 만들지 않는다.",
+  "question": "Psyche의 RIYA 모델 레인과 Icarus의 외부 ACP 에이전트 위임 레인을 어떤 계약 경계로 분리할까?",
+  "limit": "agent-client-protocol 고정 커밋 스키마 구조 대조 범위이며 실제 agy acp와의 Rust 연동 테스트는 미실행이다.",
+  "url": "https://github.com/agentclientprotocol/agent-client-protocol/blob/507bb6e52d209f2e923ac27493478d4661b2fb1b/Cargo.toml#L1-L40"
+}

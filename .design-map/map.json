@@ -2217,9 +2217,9 @@
         240
       ],
       "proof": {
-        "commit": "744f305f75bb41a71c2b172b50ddbe15c9953889",
+        "commit": "668ffe3d6585386f82546b6ee45a341374a3df77",
         "checked_at": "2026-12-28",
-        "evidence": "2862 tests and 21 doctests passed, 83 skipped. Late exclusions hid the remaining digits at all seven splits. Nearby numbers stayed readable. 02681349b covers live and PG18 checks."
+        "evidence": "2864 tests and 21 doctests passed, 83 skipped. Ambiguous late exclusions stopped an echo and a tool call. Only consent removed the source. 02681349b covers live and PG18 checks."
       }
     },
     {

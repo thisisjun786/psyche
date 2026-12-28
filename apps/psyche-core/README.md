@@ -503,7 +503,7 @@ retained SHA-256 head) with `PSYCHE_SEAT_POSTGRES`. See the
 | Journal, existing forks, history and replay | Icarus removes the text and keeps sequence numbers. Later requests show `[withdrawn by the user]`. | [`erase.rs`](../../crates/record/src/erase.rs), [`purge.rs`](../../crates/record/src/file/purge.rs) | `withdrawal_reaches_preexisting_forks_and_cached_replay` |
 | Summary of a shortened conversation | Icarus drops a summary made from the message and builds the context again from surviving lines. | [`history.rs`](../../crates/runtime/src/host/history.rs) | `old_snapshot_cannot_revive_a_withdrawn_message`, `forget_after_shortening_cleans_the_rebuild_and_stale_reply` |
 | Notes in any session | A note made from the message leaves the next request and the journal. Notes from other sources stay. | [`history.rs`](../../crates/runtime/src/host/history.rs) | `standing_memory_opens_a_new_session_once_until_withdrawn`, `a_memory_that_shared_a_withdrawn_note_can_be_recalled_again` |
-| Replies, tool arguments and tool results | Icarus removes verbatim copies and matching quoted sentences. They also lose a number of four or more digits (five in tool results) or a password-like word from the message, unless you stated it in another message of that conversation. Conversations that never referred to the message keep their own numbers. Other wordings can remain. | [`erase.rs`](../../crates/record/src/erase.rs) | `erasure_preserves_identity_approval_and_the_live_writer_across_replacement`, `a_reply_that_repeated_only_the_code_loses_it_with_the_message`, `a_short_code_leaves_tool_calls_but_not_an_unrelated_conversation` |
+| Replies, tool arguments and tool results | Icarus removes verbatim copies and matching quoted sentences. They also lose a number of four or more digits (five in tool results) or a password-like word from the message, but not a date, a time or a year outside a statement such as “my PIN is 1984”, unless you stated it in another message of that conversation. Conversations that never referred to the message keep their own numbers. Other wordings can remain. | [`erase.rs`](../../crates/record/src/erase.rs) | `erasure_preserves_identity_approval_and_the_live_writer_across_replacement`, `a_reply_that_repeated_only_the_code_loses_it_with_the_message`, `a_short_code_leaves_tool_calls_but_not_an_unrelated_conversation` |
 | Running turn | The next request of the turn, also after a restart, omits the message. Other messages added to the turn still arrive. | [`forget.rs`](../../crates/runtime/src/live/forget.rs) | `forgetting_mid_turn_then_restarting_leaves_no_trace`, `forgetting_unread_words_keeps_the_next_boundary_message` |
 | Child session | A child whose task came from the message sends no further request with it. Other children keep their task. | [`forget.rs`](../../crates/runtime/src/live/forget.rs) | `a_running_child_loses_its_task_only_with_the_source_of_that_task` |
 | Engine records | The commit seat clears dependent bodies. A later independent correction survives. | [`withdraw.sql`](../../crates/seat-pg/src/withdraw.sql), [file seat](../../crates/runtime/src/drive/seat/mod.rs) | `withdrawal_erases_only_the_root_and_descendants`, `immediate_correction_outlives_its_withdrawn_line` |
@@ -546,7 +546,8 @@ storage. It cannot recover earlier values. A detail without a name gets no
 lasting rule.
 
 Core asks instead of guessing when “it” could mean two details or follows a
-statement without a named detail, or when the end of a value is unclear. Put a
+statement without a named detail, when a second code would stay, or when the end
+of a value is unclear. Put a
 value with a comma, a sentence end or “and” in double quotes. If the value
 matches a protected number such as a payment card, Core rejects the request
 before contacting the provider. Paraphrases, values stated without their name
@@ -555,7 +556,8 @@ later and text in other languages than English and Korean are outside the rule.
 Start a private answer when the session is idle. If you say “don't keep it”
 after the message with the value, even while its answer is being written, Core
 sets the rule, hides the value in that answer, refuses tool calls that repeat it
-and asks whether to forget the earlier message. Only a “yes” removes it. Only a
+and asks whether to forget the earlier message. If that message says more than
+one thing, “don't keep that” sets no rule and only asks. Only a “yes” removes it. Only a
 direct instruction can set the rule. Quotes and attached documents are filtered
 by existing rules and cannot change them.
 

@@ -15,11 +15,12 @@ use std::{
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
-use words::{Kind, Kinds, Late};
+use words::{Kind, Kinds, Late, Previous};
 
 const PRIVATE: &str = "Core left this detail out of the record. The provider may receive it for one answer. The rule and your other words remain. Earlier records are unchanged.";
 const RULE: &str = "Core will leave this detail out when you state it by name in this sessions folder. Earlier records and files are unchanged.";
 const LATE: &str = "Core will leave this detail out from now on. An earlier message still holds it until you withdraw that message.";
+const UNCLEAR: &str = "Core set no rule, because it cannot tell which words you mean. An earlier message still holds them until you withdraw that message.";
 const RELEASE: &str =
     "Core released this rule for future messages. Earlier values were not restored.";
 const UNAVAILABLE: &str = "Cannot verify exclusions. Nothing sent. Check the sessions folder.";
@@ -172,7 +173,15 @@ impl Exclusions {
         self.talk.lock().is_ok_and(|talk| !talk.late.is_empty())
     }
 
-    /// A tool call would record a late value again and could send it on.
+    fn spans_sentences(&self) -> bool {
+        self.talk.lock().is_ok_and(|talk| {
+            talk.late
+                .iter()
+                .any(|(_, value)| claims::sentence(value).is_some_and(|end| end < value.len()))
+        })
+    }
+
+    /// A tool call or reasoning block would record a late value again.
     fn repeats(&self, args: &str) -> bool {
         self.talk
             .lock()
@@ -201,10 +210,20 @@ impl Exclusions {
         };
         let kinds = match wish {
             Late::Kinds(kinds) => kinds,
-            _ => said()
-                .next_back()
-                .map(|(_, text)| words::stated(text))
-                .unwrap_or_default(),
+            _ => {
+                let Some((seq, before)) = said().next_back() else {
+                    return Ok(None);
+                };
+                match words::previous(before) {
+                    Previous::Nothing => return Ok(None),
+                    Previous::Kinds(kinds) => kinds,
+                    Previous::Unclear => {
+                        self.hear(text);
+                        self.talk.lock().map_err(|_| UNAVAILABLE)?.asked = false;
+                        return Ok(Some((vec![seq], UNCLEAR)));
+                    }
+                }
+            }
         };
         if kinds.is_empty() {
             return Ok(None);

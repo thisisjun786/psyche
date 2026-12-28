@@ -1050,3 +1050,81 @@ fn a_late_value_split_between_finished_blocks_stays_hidden() {
     assert_eq!(history.matches("44172903").count(), 1, "{history}");
     assert!(!history.contains("2903 is upstairs"), "{history}");
 }
+
+#[test]
+fn a_late_pronoun_about_a_mixed_message_sets_no_rule_and_asks() {
+    let root = tempfile::tempdir().unwrap();
+    let root = root.path();
+    let server = Gateway::new(vec![reply("Noted."), reply("Hello Omar."), reply("OK")]);
+    success(run(
+        root,
+        &server,
+        "visit",
+        "My name is Omar. My sister has cancer.",
+    ));
+    let mut rpc = Rpc::open(root, &server);
+    rpc.send(json!({"type":"prompt","id":1,"text":"Don't keep that."}));
+    let events = rpc.until("forget_question");
+    let notice = events.iter().find(|e| e["type"] == "privacy_notice");
+    assert!(
+        notice.is_some_and(|e| e.to_string().contains("Core set no rule")),
+        "{events:?}"
+    );
+    rpc.send(json!({"type":"prompt","id":2,"text":"yes"}));
+    rpc.until("forgotten");
+    rpc.close();
+    assert_no_file_contains(root, "cancer");
+    // No hidden rule for "name" was left behind.
+    success(run(root, &server, "visit", "My name is Omar."));
+    assert!(journal(root, "visit").contains("My name is Omar."));
+}
+
+#[test]
+fn a_late_value_stays_out_of_reasoning_and_out_of_a_split_preview() {
+    use std::{sync::mpsc, time::Duration};
+    let root = tempfile::tempdir().unwrap();
+    let root = root.path();
+    let (held, started) = mpsc::channel();
+    let (release, wait) = mpsc::channel();
+    let server = Gateway::routed(1, move |_| {
+        held.send(()).unwrap();
+        wait.recv_timeout(Duration::from_secs(20)).unwrap();
+        let thought = json!({"type":"reasoning","id":"r1",
+            "summary":[{"type":"summary_text","text":"They said red fox. tan owl"}]});
+        let answer = "It is red fox. tan owl. That is a good phrase.";
+        let mut body = String::new();
+        for piece in answer.split_inclusive(' ') {
+            let event = json!({"type":"response.output_text.delta","delta":piece});
+            body += &format!("data: {event}\n\n");
+        }
+        let event = json!({"type":"response.completed","response":{"output":[
+            thought,
+            {"type":"message","role":"assistant","content":[{"type":"output_text","text":answer}]}
+        ]}});
+        Some(format!("{body}data: {event}\n\n"))
+    });
+    let mut rpc = Rpc::open(root, &server);
+    rpc.send(json!({"type":"prompt","id":1,
+        "text":"My gate passphrase is \"red fox. tan owl\". Is it good?"}));
+    let accepted = rpc.until("accepted").pop().unwrap();
+    started.recv_timeout(Duration::from_secs(20)).unwrap();
+    rpc.send(
+        json!({"type":"words","id":2,"run":accepted["run"],"when":"follow",
+        "text":"Don't keep it."}),
+    );
+    rpc.until("forget_question");
+    release.send(()).unwrap();
+    let events = rpc.until("done");
+    assert!(
+        events
+            .iter()
+            .all(|e| !e.to_string().contains("red fox") && !e.to_string().contains("tan owl")),
+        "{events:?}"
+    );
+    let done = events.last().unwrap()["answer"].as_str().unwrap();
+    assert!(done.contains("That is a good phrase."), "{done}");
+    rpc.close();
+    // Only the message that the person has not withdrawn still holds it.
+    let history = journal(root, "visit");
+    assert_eq!(history.matches("tan owl").count(), 1, "{history}");
+}

@@ -246,6 +246,13 @@ struct Checked<'a> {
 
 impl Checked<'_> {
     fn preview(&mut self, facts: &Facts, finished: bool) {
+        if self.exclusions.spans_sentences() {
+            // No single sentence shows such a value, so read them together.
+            if !finished {
+                return;
+            }
+            self.held = self.exclusions.without(&self.held);
+        }
         while let Some(end) = claims::sentence(&self.held)
             .or_else(|| (finished && !self.held.is_empty()).then_some(self.held.len()))
         {
@@ -315,6 +322,11 @@ impl Checked<'_> {
             whole.as_deref() == Some(parts.iter().flatten().cloned().collect::<String>().as_str());
         for ((block, text), part) in blocks.into_iter().zip(&texts).zip(parts) {
             let block = match part {
+                // Reasoning cannot be edited under its signature. Leave it out.
+                None if matches!(&block, Block::Opaque { raw, .. } if self.exclusions.repeats(&raw.0)) =>
+                {
+                    continue;
+                }
                 None => self.guarded(block),
                 Some(part) if same || (apart && Some(&part) == text.as_ref()) => block,
                 Some(part) if apart => Block::Text(part),

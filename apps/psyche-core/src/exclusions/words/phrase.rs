@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 //! Find where a person's own words name a detail and where its value ends.
 //! When the end is not certain, ask instead of guessing.
-use super::{ASK, Kind, identifier, work};
+use super::{ASK, Kind, claims, identifier};
 use std::ops::Range;
 
 /// Blank out quoted examples, including punctuation that would otherwise
@@ -66,7 +66,29 @@ const NOT_KEEP: [&str; 5] = [
     "\u{b0a8}\u{ae30}\u{c9c0}",
 ];
 
-pub(super) const NEGATIONS: [&str; 3] = ["don't ", "do not ", "never "];
+pub(super) const NEGATIONS: [&str; 4] = ["don't ", "dont ", "do not ", "never "];
+
+/// "I don't want you to keep it" asks for the same thing.
+pub(super) const WISHES: [&str; 18] = [
+    "don't want you to ",
+    "dont want you to ",
+    "do not want you to ",
+    "don't need to ",
+    "dont need to ",
+    "do not need to ",
+    "no need to ",
+    "rather you didn't ",
+    "rather you did not ",
+    "rather you not ",
+    "prefer you didn't ",
+    "prefer you not ",
+    "prefer that you not ",
+    "prefer it if you didn't ",
+    "don't need you to ",
+    "do not need you to ",
+    "can you not ",
+    "could you not ",
+];
 
 /// A period inside an address or a version does not end a sentence. One that
 /// touches the next instruction does.
@@ -147,7 +169,12 @@ pub(super) fn lead(text: &str) -> (&str, bool) {
 
 /// A clause that tells the core how to treat a value, not part of the value.
 fn instructs(clause: &str) -> bool {
-    NEGATIONS.iter().any(|p| clause.starts_with(p))
+    let wish = ["i'd ", "i would ", "i ", "you ", "there's ", "there is "]
+        .iter()
+        .find_map(|p| clause.strip_prefix(p))
+        .unwrap_or(clause);
+    WISHES.iter().any(|p| wish.starts_with(p))
+        || NEGATIONS.iter().any(|p| clause.starts_with(p))
         || [
             "use it",
             "use this",
@@ -292,7 +319,7 @@ fn label_at(direct: &str, at: usize, needs_identifier: bool) -> Option<Declared>
     }
     let last = words[words.len() - 1];
     if (needs_identifier && !identifier(last))
-        || (work(last) || work(words[0])) && !identifier(last)
+        || (claims::work_word(last) || claims::work_word(words[0])) && !identifier(last)
     {
         return None;
     }
@@ -332,6 +359,16 @@ pub(super) fn declared(direct: &str) -> Vec<Declared> {
         }
     }
     found
+}
+
+/// Where "the code is ..." and similar names start before this offset.
+pub(super) fn theirs(direct: &str, until: usize) -> Vec<usize> {
+    direct
+        .match_indices("the ")
+        .map(|(at, owner)| (at, at + owner.len()))
+        .filter(|&(at, start)| start < until && begins(direct, at))
+        .filter_map(|(_, start)| label_at(direct, start, true).map(|d| d.at))
+        .collect()
 }
 
 /// Drop the particle that follows a Korean noun.
@@ -393,8 +430,9 @@ fn joined(a: Option<char>, b: Option<char>) -> bool {
         || (a.is_alphabetic() && b.is_alphabetic() && !hangul(a) && !hangul(b))
 }
 
-/// Match a value at this offset, ignoring case and the kind of apostrophe, and return its length here.
-pub(super) fn at(text: &str, at: usize, value: &str, whole: bool) -> Option<usize> {
+/// Match a whole value at this offset, ignoring case and the kind of
+/// apostrophe. Return its length here.
+pub(super) fn at(text: &str, at: usize, value: &str) -> Option<usize> {
     let mut rest = text[at..].chars();
     let mut len = 0;
     for expected in value.chars() {
@@ -405,9 +443,8 @@ pub(super) fn at(text: &str, at: usize, value: &str, whole: bool) -> Option<usiz
         }
         len += c.len_utf8();
     }
-    let inside = whole
-        && (joined(text[..at].chars().next_back(), value.chars().next())
-            || joined(value.chars().next_back(), rest.next()));
+    let inside = joined(text[..at].chars().next_back(), value.chars().next())
+        || joined(value.chars().next_back(), rest.next());
     (len > 0 && !inside).then_some(len)
 }
 
@@ -434,6 +471,49 @@ fn continues(rest: &str) -> bool {
         .trim_start();
     let next = token(next, 0);
     next.contains(|c: char| c.is_ascii_digit()) && !next.contains(':')
+}
+
+/// A second code that the withheld values do not cover. A clock time is not one.
+pub(super) fn leftover(text: &str, values: &[String]) -> bool {
+    let mut text = text.to_owned();
+    for value in values {
+        text = text.replace(value.as_str(), " ");
+    }
+    text.split(|c: char| c.is_whitespace() || ",;()\"".contains(c))
+        .any(|word| word.contains(|c: char| c.is_ascii_digit()) && !word.contains(':'))
+}
+
+/// Whether the person names the detail as their own, as in "my code".
+pub(super) fn owned(lower: &str, at: usize) -> bool {
+    ["my", "our", "\u{b0b4}", "\u{c81c}", "\u{c6b0}\u{b9ac}"]
+        .iter()
+        .any(|owner| {
+            lower[..at]
+                .trim_end()
+                .strip_suffix(owner)
+                .is_some_and(|rest| !rest.ends_with(char::is_alphanumeric))
+        })
+}
+
+/// A one-word name such as "code" is also an ordinary word. "My code is slow"
+/// and "my email is full of spam" do not state a value.
+pub(super) fn remark(direct: &str, start: usize, label: &str, joins: bool) -> bool {
+    let head = &direct[start..sentence_end(direct, start)];
+    let head = head.split(',').next().unwrap_or(head);
+    // Without "is", only "my code 4417" states a value, not "my code has 3 bugs".
+    let head = match head.split_whitespace().next() {
+        Some(first) if !joins => first,
+        _ => head,
+    };
+    let code = head.contains(|c: char| c.is_ascii_digit() || c == '@' || c == '_');
+    match label {
+        "code" | "number" | "pin" | "phone" | "email" | "account" | "address" | "badge" => !code,
+        "name" => joins && head.split_whitespace().nth(2).is_some(),
+        "password" | "passcode" | "secret" | "login" | "username" => {
+            joins && !code && head.split_whitespace().nth(2).is_some()
+        }
+        _ => false,
+    }
 }
 
 /// "My password is wrong" talks about the detail. "missinglink" and "lost

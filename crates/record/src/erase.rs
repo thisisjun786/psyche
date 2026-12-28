@@ -46,19 +46,32 @@ fn merge(mut spans: Vec<(usize, usize)>) -> Vec<(usize, usize)> {
 }
 
 /// A long number or a password-like word. Dates, times and years are common
-/// in unrelated replies and do not identify this message.
+/// in unrelated replies and do not identify this message. "My PIN is 1984"
+/// still states a code.
 fn codes(text: &str) -> impl Iterator<Item = &str> {
+    let mut before = "";
     text.split(|c: char| c.is_whitespace() || "\"'`,;()[]{}<>".contains(c))
-        .map(|word| {
+        .filter(|word| !word.is_empty())
+        .map(move |word| {
+            let last = std::mem::replace(&mut before, word);
+            let stated = last.ends_with([':', '='])
+                || ["is", "pin", "code", "number", "password", "passcode"]
+                    .iter()
+                    .any(|name| last.eq_ignore_ascii_case(name))
+                || ["\u{bc88}\u{d638}", "\u{c554}\u{d638}", "\u{cf54}\u{b4dc}"]
+                    .iter()
+                    .any(|name| last.contains(name));
             let word = word.trim_matches(|c: char| !c.is_ascii_alphanumeric());
             // A Korean particle can follow the number without a space.
             let end = word.find(|c: char| !c.is_ascii()).unwrap_or(word.len());
-            word[..end].trim_end_matches(|c: char| !c.is_ascii_alphanumeric())
+            let word = word[..end].trim_end_matches(|c: char| !c.is_ascii_alphanumeric());
+            (word, stated)
         })
-        .filter(|word| {
+        .filter(|(word, stated)| {
             let digits = word.bytes().filter(u8::is_ascii_digit).count();
             let has = |f: fn(&u8) -> bool| word.bytes().any(|b| f(&b));
-            let year = word.len() == 4 && (word.starts_with("19") || word.starts_with("20"));
+            let year =
+                !stated && word.len() == 4 && (word.starts_with("19") || word.starts_with("20"));
             let date = digits == 8
                 && word.len() == 10
                 && word
@@ -73,6 +86,7 @@ fn codes(text: &str) -> impl Iterator<Item = &str> {
                 && has(u8::is_ascii_lowercase);
             long || password
         })
+        .map(|(word, _)| word)
 }
 
 impl Copies {
@@ -591,6 +605,14 @@ mod tests {
         assert!(restored.codes.is_empty() && restored.tokens == copies.tokens);
         copies.keep_codes_in("My order is 552873.");
         assert!(!copies.codes.contains("552873"));
+
+        let codes = |text| codes(text).collect::<Vec<_>>();
+        assert_eq!(codes("My PIN is 1984."), ["1984"]);
+        assert_eq!(
+            codes("\u{b0b4} \u{be44}\u{bc00}\u{bc88}\u{d638}\u{b294} 1984"),
+            ["1984"]
+        );
+        assert!(codes("I was born in 1984.").is_empty());
     }
 
     #[test]

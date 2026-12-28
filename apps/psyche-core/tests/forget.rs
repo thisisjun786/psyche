@@ -775,3 +775,47 @@ fn a_short_code_leaves_tool_calls_but_not_an_unrelated_conversation() {
     assert!(!entries("case").contains("4829"), "{}", entries("case"));
     assert!(entries("unrelated").contains("Use port 4829 for the server."));
 }
+
+#[test]
+fn a_code_passed_to_a_helper_leaves_its_task_with_the_message() {
+    let mut chat = Chat::new();
+    let event = |item: Value| {
+        let event = json!({"type":"response.completed","response":{"output":[item]}});
+        format!("data: {event}\n\n")
+    };
+    let done = || {
+        event(json!({"type":"message","role":"assistant",
+            "content":[{"type":"output_text","text":"DONE"}]}))
+    };
+    let task = json!({"name":"runner","folder":".","tools":["read"],
+        "task":"Look up code 48290173 in the list."});
+    chat.gateway = Gateway::new(vec![
+        event(
+            json!({"type":"function_call","call_id":"c1","name":"delegate",
+            "arguments":task.to_string()}),
+        ),
+        done(),
+        done(),
+    ]);
+    let out = chat
+        .command("run")
+        .args(["--allow", "delegate,read"])
+        .arg("My locker number is 48290173.")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let holding = || {
+        let sessions = std::fs::read_dir(chat.dir.path().join("sessions")).unwrap();
+        sessions
+            .filter_map(|e| std::fs::read_dir(e.unwrap().path()).ok())
+            .flatten()
+            .filter(|file| {
+                let text = std::fs::read(file.as_ref().unwrap().path()).unwrap();
+                String::from_utf8_lossy(&text).contains("48290173")
+            })
+            .count()
+    };
+    assert!(holding() >= 2, "the helper has its own journal");
+    assert!(chat.run(FORGET).contains("Forgot message"));
+    assert_eq!(holding(), 0);
+}

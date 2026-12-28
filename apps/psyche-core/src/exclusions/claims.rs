@@ -3,29 +3,85 @@
 //! it reports that with a receipt. A model sentence that claims either one is
 //! therefore never evidence. Replace it with what the core has recorded.
 
+use super::words::refers;
+
+// One spelling for the same words.
+fn normal(text: &str) -> String {
+    text.replace('\u{2019}', "'")
+        .to_lowercase()
+        .replace("dont ", "don't ")
+}
+
+/// "Don't keep it", "no need to remember that" and similar words. The object
+/// must be about the person, so "don't keep it formal" is ordinary work.
+fn unkept(text: &str) -> bool {
+    KEEP.iter().any(|verb| {
+        text.match_indices(verb).any(|(at, _)| {
+            let rest = &text[at + verb.len()..];
+            if text[..at].ends_with(char::is_alphanumeric) || !rest.starts_with(' ') {
+                return false;
+            }
+            let clause = text[..at].rsplit(['.', '!', '?', ';', '\n']).next();
+            let before: Vec<&str> = words(clause.unwrap_or_default()).collect();
+            let near = &before[before.len().saturating_sub(3)..];
+            let far = &before[before.len().saturating_sub(6)..];
+            let has = |words: &[&str], list: &[&str]| words.iter().any(|w| list.contains(w));
+            let no = ["don't", "not", "never", "without", "stop", "didn't", "no"];
+            let asks =
+                has(far, &no) && has(far, &["want", "need", "rather", "prefer", "can", "could"]);
+            // "I don't remember the date" does not ask for anything.
+            if !asks && (!has(near, &no) || has(near, &["i", "we", "they", "why"])) {
+                return false;
+            }
+            let object = rest.trim_start();
+            let object = object.strip_prefix("down ").unwrap_or(object);
+            let first = object
+                .split(|c: char| !c.is_alphanumeric() && c != '\'')
+                .next()
+                .unwrap_or_default();
+            let after = &object[first.len()..];
+            let after = after.strip_prefix(" down").unwrap_or(after);
+            let sentence = &object[..sentence(object).unwrap_or(object.len())];
+            match first {
+                "it" | "this" | "that" | "them" | "these" | "those" => {
+                    // "This function is unused. Don't keep it" is about code.
+                    (refers(after) && (!work(text) || about_record(text)))
+                        || (first == "that"
+                            && matches!(words(after).next(), Some("i" | "i'm" | "my")))
+                }
+                "my" | "our" => true,
+                "what" => matches!(words(after).next(), Some("i" | "i'm" | "we")),
+                "to" => false,
+                _ => {
+                    (matches!(*verb, "remember" | "memorize") && !work(text))
+                        || sentence.contains("in mind")
+                        || sentence.contains("in memory")
+                }
+            }
+        })
+    })
+}
+
 /// A direct request about what is remembered. If the core did not act on it,
 /// the answer always says so, whatever words the model chose.
 pub(super) fn request(text: &str) -> bool {
-    let text = text.replace('\u{2019}', "'").to_lowercase();
+    let text = normal(text);
     if project(&text) {
         return false;
     }
     let words: Vec<&str> = words(&text).collect();
     let direct = words.iter().enumerate().any(|(i, word)| {
         let before = &words[i.saturating_sub(3)..i];
-        let next = words.get(i + 1).copied().unwrap_or_default();
         let negated = before
             .iter()
             .any(|w| matches!(*w, "don't" | "not" | "never" | "won't"));
-        match *word {
-            "forget" => !negated && before.last() != Some(&"i") && next != "to",
-            "keep" | "remember" | "retain" | "memorize" => {
-                negated && !next.ends_with("ing") && !before.contains(&"i") && next != "to"
-            }
-            _ => false,
-        }
+        *word == "forget"
+            && !negated
+            && before.last() != Some(&"i")
+            && words.get(i + 1) != Some(&"to")
     });
     direct
+        || unkept(&text)
         || (removal(&words) && about_record(&text))
         || forget_korean(&text)
         || [
@@ -95,52 +151,8 @@ pub(super) fn work(text: &str) -> bool {
         })
     });
     file || project(text)
-        || words(text).any(|w| {
-            matches!(
-                w,
-                "import"
-                    | "imports"
-                    | "unused"
-                    | "struct"
-                    | "enum"
-                    | "function"
-                    | "functions"
-                    | "method"
-                    | "methods"
-                    | "variable"
-                    | "variables"
-                    | "leak"
-                    | "leaks"
-                    | "cache"
-                    | "buffer"
-                    | "test"
-                    | "tests"
-                    | "dependency"
-                    | "dependencies"
-                    | "package"
-                    | "module"
-                    | "component"
-                    | "class"
-                    | "bug"
-                    | "bugs"
-                    | "error"
-                    | "errors"
-                    | "warning"
-                    | "warnings"
-                    | "whitespace"
-                    | "column"
-                    | "table"
-                    | "script"
-                    | "directory"
-                    | "container"
-                    | "parser"
-                    | "compiler"
-                    | "line"
-                    | "lines"
-                    | "change"
-                    | "changes"
-            )
-        })
+        || text.contains("dead code")
+        || words(text).any(work_word)
         || [
             "\u{c624}\u{b958}",
             "\u{c5d0}\u{b7ec}",
@@ -152,6 +164,98 @@ pub(super) fn work(text: &str) -> bool {
         ]
         .iter()
         .any(|w| text.contains(w))
+}
+
+pub(super) fn work_word(word: &str) -> bool {
+    matches!(
+        word,
+        "api"
+            | "app"
+            | "branch"
+            | "buffer"
+            | "bug"
+            | "bugs"
+            | "build"
+            | "button"
+            | "cache"
+            | "change"
+            | "changes"
+            | "chapter"
+            | "class"
+            | "column"
+            | "commit"
+            | "compiler"
+            | "component"
+            | "container"
+            | "css"
+            | "dependencies"
+            | "dependency"
+            | "deprecated"
+            | "directory"
+            | "draft"
+            | "emails"
+            | "endpoint"
+            | "enum"
+            | "error"
+            | "errors"
+            | "essay"
+            | "file"
+            | "files"
+            | "footer"
+            | "function"
+            | "functions"
+            | "header"
+            | "helper"
+            | "helpers"
+            | "import"
+            | "imports"
+            | "intro"
+            | "introduction"
+            | "layout"
+            | "leak"
+            | "leaks"
+            | "line"
+            | "lines"
+            | "localstorage"
+            | "logs"
+            | "method"
+            | "methods"
+            | "migration"
+            | "module"
+            | "output"
+            | "package"
+            | "page"
+            | "paragraph"
+            | "parser"
+            | "project"
+            | "query"
+            | "receipt"
+            | "regex"
+            | "repo"
+            | "schema"
+            | "script"
+            | "section"
+            | "sentence"
+            | "server"
+            | "slide"
+            | "slides"
+            | "struct"
+            | "table"
+            | "test"
+            | "tests"
+            | "title"
+            | "tone"
+            | "ui"
+            | "unused"
+            | "variable"
+            | "variables"
+            | "warning"
+            | "warnings"
+            | "whitespace"
+            | "widget"
+            | "wording"
+            | "work"
+    )
 }
 
 /// "Forget it" in Korean, but not "I forgot it" or "don't forget it".
@@ -170,7 +274,7 @@ fn forget_korean(text: &str) -> bool {
 /// Whether the person's words ask for something to be forgotten or not kept.
 /// This only decides how closely to read the next answers.
 pub(super) fn wish(text: &str) -> bool {
-    let text = text.replace('\u{2019}', "'").to_lowercase();
+    let text = normal(text);
     let words: Vec<&str> = words(&text).collect();
     let has = |phrases: &[&str]| phrases.iter().any(|p| text.contains(p));
     let forget = words.iter().enumerate().any(|(i, word)| {
@@ -180,15 +284,9 @@ pub(super) fn wish(text: &str) -> bool {
                 .any(|w| matches!(*w, "don't" | "not" | "never" | "won't"))
             && words.get(i + 1) != Some(&"to")
     });
-    let refuse = words.iter().enumerate().any(|(i, word)| {
-        KEEP.contains(word)
-            && words[i.saturating_sub(3)..i]
-                .iter()
-                .any(|w| matches!(*w, "don't" | "not" | "never" | "without" | "stop"))
-    });
     let remove = removal(&words) && about_record(&text);
     forget
-        || refuse
+        || unkept(&text)
         || remove
         || forget_korean(&text)
         || has(&[
@@ -211,6 +309,9 @@ pub(super) fn wish(text: &str) -> bool {
 }
 
 const KEEP: &[&str] = &[
+    "write",
+    "hold on to",
+    "hold onto",
     "keep",
     "keeping",
     "kept",
@@ -237,6 +338,10 @@ const KEEP: &[&str] = &[
 
 /// Whether these words are about the conversation or memory.
 fn about_record(text: &str) -> bool {
+    // "The files you told me to delete" is work the person asked for.
+    let text = &text
+        .replace("you told me to", "")
+        .replace("i told you to", "");
     RECORD.iter().any(|p| text.contains(p))
         || (!work(text) && PLACES.iter().any(|p| text.contains(p)))
 }
@@ -263,12 +368,12 @@ const RECORD: &[&str] = &[
     "my history",
     "you told me",
     "i told you",
-    "you said",
-    "i said",
-    "you shared",
-    "i shared",
-    "you mentioned",
-    "i mentioned",
+    "what you said",
+    "what i said",
+    "what you shared",
+    "what i shared",
+    "what you mentioned",
+    "what i mentioned",
     "your message",
     "my message",
     "your earlier message",
@@ -284,7 +389,7 @@ fn words(text: &str) -> impl Iterator<Item = &str> {
 /// `heard` means the person recently made such a request. Without one, only a
 /// sentence that names the conversation or memory is a claim.
 fn claims(sentence: &str, heard: bool, private: bool) -> bool {
-    let text = sentence.replace('\u{2019}', "'").to_lowercase();
+    let text = normal(sentence);
     // A question, an offer or advice does not report a result.
     if text
         .trim_end_matches(['"', '*', ' ', '\n', ')'])
@@ -292,7 +397,8 @@ fn claims(sentence: &str, heard: bool, private: bool) -> bool {
     {
         return false;
     }
-    if !about_record(&text) && (!heard || work(&text)) {
+    let record = about_record(&text);
+    if !record && (!heard || work(&text)) {
         return false;
     }
     if korean(&text, private) {
@@ -307,6 +413,36 @@ fn claims(sentence: &str, heard: bool, private: bool) -> bool {
         )
     {
         return true;
+    }
+    // "I removed the old banner" is about something else.
+    let refers = all.iter().any(|w| {
+        matches!(
+            w.split('\'').next().unwrap_or_default(),
+            "it" | "that"
+                | "this"
+                | "them"
+                | "those"
+                | "these"
+                | "everything"
+                | "anything"
+                | "your"
+                | "message"
+                | "messages"
+                | "detail"
+                | "details"
+                | "number"
+                | "password"
+                | "code"
+                | "address"
+                | "name"
+                | "information"
+                | "info"
+                | "note"
+                | "memory"
+        )
+    });
+    if !record && !refers && all.len() > 3 {
+        return false;
     }
     all.iter().enumerate().any(|(i, word)| {
         let before = &all[i.saturating_sub(5)..i];
@@ -681,5 +817,45 @@ mod tests {
         assert!(text.contains("2 earlier messages") && text.contains("badge number"));
         // The statement itself is not another claim.
         assert_eq!(facts.correct(&text, &mut false), text);
+    }
+
+    #[test]
+    fn everyday_requests_are_heard_and_advice_is_not() {
+        for text in [
+            "My locker number is 4417, dont keep it",
+            "I don't want you to keep it.",
+            "No need to remember it.",
+            "Don't write it down.",
+            "Don't save my address.",
+            "Please don't remember what I told you.",
+        ] {
+            assert!(request(text) && wish(text), "{text}");
+        }
+        for text in [
+            "Don't store the token in localStorage. Use a cookie.",
+            "Write 200 words about otters. Don't keep it formal.",
+            "Don't keep it running.",
+            "This function is unused. Don't keep it.",
+            "I don't remember it.",
+        ] {
+            assert!(!request(text) && !wish(text), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_report_about_other_things_stays_after_an_unmet_request() {
+        for text in [
+            "I removed the old hero section.",
+            "I deleted the 12 emails you mentioned.",
+        ] {
+            assert!(!claims(text, true, false), "{text}");
+        }
+        for text in [
+            "Done, I removed it.",
+            "I've deleted that message.",
+            "Deleted.",
+        ] {
+            assert!(claims(text, true, false), "{text}");
+        }
     }
 }

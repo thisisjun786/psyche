@@ -161,6 +161,10 @@ impl Wire<'_> {
                     "Withdrawal unconfirmed. Check session history before retrying.",
                 );
             }
+            // Core wrote this cause, and it can ask the person to rephrase.
+            [Event::Error { code, cause, .. }] if code == "invalid" => {
+                return self.error(id, -32000, cause);
+            }
             _ => return self.error(id, -32000, "Turn was not started"),
         };
         let text = notice + &text;

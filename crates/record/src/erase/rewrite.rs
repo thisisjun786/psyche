@@ -191,7 +191,7 @@ impl Snapshot {
                 match &mut item.event {
                     Entry::Words(m) if self.losses.contains_key(&seq) => m.text = WITHDRAWN.into(),
                     Entry::Words(m) if child => {
-                        copies.redact(&mut m.text);
+                        copies.redact_reply(&mut m.text);
                     }
                     Entry::Note(_, n) if self.losses.contains_key(&seq) => {
                         n.text.clear();

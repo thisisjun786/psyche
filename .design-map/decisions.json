@@ -488,6 +488,16 @@
       "item_ids": [
         "mnemosyne/pg-single-backup"
       ]
+    },
+    {
+      "id": "per-task-model-reasoning-config",
+      "kind": "decided",
+      "date": "2026-12-28",
+      "title": "작업 종류마다 모델·공급자·추론량을 따로 정한다",
+      "now": "0.0.1에서 대화·요약·추출·정리·드리머·반응·세계 7종에 설정을 한 벌씩 둔다. 빈 항목은 배경 공통값과 내장 기본값을 물려받는다. 지원하지 않는 조합은 시작할 때 거절하고 판정 전용 경로는 유지한다.",
+      "item_ids": [
+        "pillar/per-task-model-reasoning-config"
+      ]
     }
   ]
 }

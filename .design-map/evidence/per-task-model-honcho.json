@@ -1,0 +1,11 @@
+{
+  "ref": "honcho",
+  "kind": "Source comparison",
+  "date": "2026-12-28",
+  "finding": "At 69acf8be, ConfiguredModelSettings (src/config.py:260) holds model, transport, effort, thinking budget, output cap and overrides. Deriver, summary, organizer, both dream specialists and each dialectic level own one. Card refresh reuses deduction's (src/dreamer/specialists.py:1263). Validators reject Anthropic budgets of 1-1023 and dream or dialectic budgets that reach the output cap.",
+  "takeaway": "Give each call kind one validated config bundle. Share it only within a task family.",
+  "avoid": "Do not forward an unsupported budget and leave the operator to supply the provider's shape.",
+  "question": "Which wire formats accept a token budget, and which accept effort only?",
+  "limit": "Source reading only. src/llm/backends/openai.py:435 sends effort and puts any budget in extra_body.reasoning.max_tokens without translation. No speed or cost was measured.",
+  "url": "https://github.com/plastic-labs/honcho/blob/69acf8be378a0736d646ec07501046facfcd419f/src/config.py#L260"
+}

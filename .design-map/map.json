@@ -2887,6 +2887,85 @@
       }
     },
     {
+      "id": "pillar/per-task-model-reasoning-config",
+      "kind": "pillar",
+      "tier": "P1",
+      "milestone": "first-release",
+      "engine": "pillars",
+      "title": "작업 종류별 모델·공급자·추론량 설정",
+      "en_title": "Per-call-kind model, provider and reasoning budget configuration",
+      "refs": [
+        "honcho"
+      ],
+      "adrs": [
+        "0034"
+      ],
+      "status": "in_progress",
+      "dialogue": "aligned",
+      "scene": "본 대화는 깊게 생각하는 모델을 쓰고, 기억 추출은 다른 공급자의 빠른 모델로 생각 없이 돌린다. 설정이 맞지 않으면 시작할 때 알려 준다.",
+      "must_keep": [
+        "chat·summary·extract·organize·dreamer·reaction·world 7종을 따로 설정한다. 판정(judgment) 전용 경로는 그대로 둔다",
+        "묶음마다 공급자·주소·형식, 모델, thinking(default·off·effort·budget_tokens), max_output_tokens를 둔다",
+        "빈 항목은 작업별 설정 → 배경 공통값 → 내장 기본값 순으로 물려받는다. 추출의 내장 기본값은 생각 끔이다",
+        "지원하지 않는 조합과 budget_tokens >= max_output_tokens는 시작할 때 항목 이름과 함께 거절한다",
+        "작업별 경로도 배경 예산·재시도 상한·사용량 영수증과 비밀값 가리기를 그대로 거친다"
+      ],
+      "not_enough": [
+        "지원하지 않는 생각 설정을 조용히 버리거나 다른 강도로 바꿔 보내는 구현",
+        "설정은 7종으로 나눴지만 응답 대조가 effort none에 묶여 바꾼 추출 설정의 답을 버리는 구현",
+        "모델 이름만 바꾸고 주소·형식·인증은 본 대화와 공유해 공급자를 섞지 못하는 구현",
+        "작업별 경로가 실패하면 몰래 대화 모델이나 다른 공급자로 넘어가는 구현"
+      ],
+      "current_gap": "Background kinds share one model and the chat endpoint. Effort is hardcoded per call site, output caps per runner, and no per-kind thinking budget exists.",
+      "evidence": [
+        "per-task-model-honcho",
+        "per-task-model-baseline",
+        "magpie-thinking-disabled"
+      ],
+      "decision_lines": [
+        {
+          "name": "7종 설정표",
+          "line": "Honcho처럼 작업마다 설정 한 벌을 둔다. 연역·귀납·피어카드는 dreamer 하나로 묶고 반응 선택은 따로 둔다."
+        },
+        {
+          "name": "기록한 설정으로 대조",
+          "line": "form/mod.rs는 none을 가정하지 않고 요청에 기록한 effort·thinking으로 응답을 대조한다. 재시작 뒤에도 같다."
+        },
+        {
+          "name": "작업별 출력 한도",
+          "line": "max_output_tokens를 실행기 공통값에서 작업별 값으로 옮긴다. 생각 토큰도 이 한도에 들어간다."
+        },
+        {
+          "name": "공급자 혼합",
+          "line": "생각 끔을 지키지 않는 경로를 피하도록 배경 작업마다 주소와 형식을 따로 고를 수 있다. 선택은 코어가 한다."
+        }
+      ],
+      "target_repo": "thisisjun786/psyche",
+      "live_paths": [
+        "apps/psyche-core/",
+        "crates/types/",
+        "crates/model/",
+        "crates/runtime/",
+        "crates/cognition/src/mind/",
+        "crates/cognition/src/moirai/",
+        "crates/world/src/life/",
+        "crates/world/src/draw/"
+      ],
+      "ignore_paths": [],
+      "done_when": [
+        "7종에 서로 다른 모델과 생각 설정을 주면 각 요청 본문에 해당 값만 실리고 판정 경로는 바뀌지 않는다 (test)",
+        "작업별 값, 배경 공통값, 내장 기본값의 상속을 항목마다 확인하고 설정이 없으면 기존 요청과 같다 (test)",
+        "effort만 받는 형식의 budget_tokens와 출력 한도 이상의 budget_tokens는 호출 0건으로 시작을 거절한다 (test)",
+        "추출 effort나 thinking을 바꿔도 기록한 요청과 응답이 맞고 재시작 뒤 옛 none 기록도 읽는다 (test)",
+        "같은 실행기의 두 작업이 각자의 max_output_tokens를 보낸다 (test)",
+        "대화와 추출이 다른 주소·형식·인증을 쓰고 추출 경로가 실패해도 대화 경로로 넘어가지 않는다 (test)",
+        "작업별 경로의 호출도 배경 한도와 영수증에 집계되고 새 인증값이 기록에 남지 않는다 (test)"
+      ],
+      "issues": [
+        382
+      ]
+    },
+    {
       "id": "pillar/licence-boundary",
       "kind": "pillar",
       "tier": "P1",

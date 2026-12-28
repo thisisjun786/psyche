@@ -578,7 +578,7 @@ pub(super) fn remark(
     (joins, the): (bool, bool),
 ) -> bool {
     let head = &direct[start..sentence_end(direct, start)];
-    let head = head.split(',').next().unwrap_or(head);
+    let head = head.split_once(", ").map_or(head, |(before, _)| before);
     // Without "is", only "my code 4417" states a value, not "my code has 3 bugs".
     let head = match head.split_whitespace().next() {
         Some(first) if !joins => first,
@@ -596,12 +596,7 @@ pub(super) fn remark(
         .split(|c: char| !c.is_alphanumeric())
         .next()
         .unwrap_or_default();
-    // "hashed with bcrypt"
-    let treated = || {
-        first.len() > 4
-            && first.ends_with("ed")
-            && (!more || goes_on(head[first.len()..].trim_start()))
-    };
+    let descriptive = || description_tail(&head[first.len()..]);
     // "Throwing an error on line 12" tells what the code does. "Running 1234"
     // can be the value, and so can any other detail that has a digit.
     let digits = |text: &str| text.contains(|c: char| c.is_ascii_digit());
@@ -613,7 +608,7 @@ pub(super) fn remark(
     let told = joins && (discussed(head) || (acts && happening(direct, start)));
     match label {
         "code" | "number" | "pin" | "phone" | "email" | "badge" => {
-            told || (joins && treated())
+            told || (joins && first.len() > 4 && first.ends_with("ed") && descriptive())
                 || (label == "code" && claims::work(head))
                 || (!code && !capitals && (!joins || more || (the && !upper)))
         }
@@ -622,7 +617,9 @@ pub(super) fn remark(
         // reads like an activity, so only a known remark is left alone.
         "address" => joins && discussed(head),
         "account" | "name" | "password" | "passcode" | "secret" | "login" | "username" => {
-            joins && !typed.starts_with(char::is_uppercase) && (discussed(head) || processed(first))
+            joins
+                && !typed.starts_with(char::is_uppercase)
+                && (discussed(head) || (processed(first) && descriptive()))
         }
         _ => false,
     }
@@ -662,22 +659,38 @@ fn processed(first: &str) -> bool {
     )
 }
 
-/// Words that follow a description, as in "hashed with bcrypt".
-fn goes_on(rest: &str) -> bool {
+fn ends_description(rest: &str) -> bool {
+    rest.trim_start().is_empty()
+        || rest.starts_with('\n')
+        || rest
+            .strip_prefix(['.', ',', '!', '?', ';', ':'])
+            .is_some_and(|after| after.is_empty() || after.starts_with(char::is_whitespace))
+}
+
+/// "hashed with bcrypt" describes a password. "hashed-wolf" and "hashed
+/// wolf" can be the password itself.
+fn description_tail(rest: &str) -> bool {
+    if ends_description(rest) {
+        return true;
+    }
+    let Some(rest) = rest.strip_prefix(char::is_whitespace) else {
+        return false;
+    };
+    let rest = rest.trim_start();
     [
         "again", "now", "since", "because", "so", "and", "but", "for", "on", "in", "from", "today",
         "of", "with", "by", "twice", "after", "before", "to", "when", "as", "at", "inside",
     ]
     .iter()
-    .any(|next| whole(rest, next).is_some())
+    .any(|next| {
+        rest.strip_prefix(next)
+            .is_some_and(|tail| tail.starts_with(char::is_whitespace) || ends_description(tail))
+    })
 }
 
 /// "My password is wrong" talks about the detail. "missinglink" and "lost
 /// horse" can be values.
 fn discussed(rest: &str) -> bool {
-    let ends = |rest: &str| {
-        rest.trim_start().is_empty() || rest.starts_with(['.', ',', '!', '?', ';', ':', '\n'])
-    };
     if [
         "wrong",
         "lost",
@@ -714,7 +727,7 @@ fn discussed(rest: &str) -> bool {
         "duplicated",
     ]
     .iter()
-    .any(|word| whole(rest, word).is_some_and(|rest| ends(rest) || goes_on(rest.trim_start())))
+    .any(|word| whole(rest, word).is_some_and(description_tail))
     {
         return true;
     }
@@ -732,7 +745,9 @@ fn discussed(rest: &str) -> bool {
         "at the",
     ]
     .iter()
-    .any(|word| whole(rest, word).is_some_and(|rest| ends(rest) || rest.starts_with(' ')))
+    .any(|word| {
+        whole(rest, word).is_some_and(|rest| ends_description(rest) || rest.starts_with(' '))
+    })
 }
 
 /// Read the value that follows a name. `asked` marks a detail this message

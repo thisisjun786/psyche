@@ -2022,17 +2022,14 @@ mod tests {
             "saved.wolf7",
             "used twice7",
             "locked@home",
+            "stored in#cave",
+            "wrong.otter7",
         ] {
             let turn = prepare(format!("My password is {value}."), &mut rules).unwrap();
             assert_eq!(turn.stored, "My password is [not kept: password].");
             assert_eq!(turn.values, [value]);
         }
-        for remark in ["encrypted", "hashed with sha256", "stored in plain text"] {
-            let text = format!("My password is {remark}.");
-            let turn = prepare(text.clone(), &mut rules).unwrap();
-            assert_eq!(turn.stored, text);
-            assert!(turn.values.is_empty());
-        }
+        assert!(prepare("My password is stored,otter7.".into(), &mut rules).is_err());
     }
 
     #[test]
@@ -2062,6 +2059,7 @@ mod tests {
             }
         }
         for text in [
+            "My password is encrypted.",
             "My password is hashed with sha256.",
             "My password is not working.",
             "My password is stored in plain text.",

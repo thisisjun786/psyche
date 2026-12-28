@@ -543,7 +543,8 @@ A named detail gets a lasting rule for this owner in this sessions folder. Core
 stores the name, never the value, and leaves out later statements of that
 detail in every session. For a one-word name such as “code”, that means a value
 with a digit, in capitals or of one word, because “my code is really messy” is
-about work. “You can keep my wifi password now” permits future
+about work. “My wife is asking for a card” tells what happens and stays too.
+“You can keep my wifi password now” permits future
 storage. It cannot recover earlier values. A detail without a name gets no
 lasting rule.
 

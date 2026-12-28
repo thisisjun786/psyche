@@ -1217,8 +1217,11 @@ fn withhold(
         if matches!(kind, Kind::Named(_))
             && !asked.contains(&kind)
             && !identifier(label.rsplit(' ').next().unwrap_or_default())
-            && label != "name"
-            && !phrase::plausible(&plain, &direct, separator(&lower, after).1)
+            && {
+                let (joins, start) = separator(&lower, after);
+                (!joins || phrase::happening(&direct, start))
+                    && !phrase::plausible(&plain, &direct, start)
+            }
         {
             continue;
         }
@@ -1908,6 +1911,13 @@ mod tests {
             ("name", "My name is Mary Ann Smith", "Mary Ann Smith"),
             ("address", "My address is Rose Cottage", "Rose Cottage"),
             ("wife", "My wife is Anna.", "Anna"),
+            ("diagnosis", "My diagnosis is asthma.", "asthma"),
+            ("hobby", "My hobby is knitting.", "knitting"),
+            (
+                "diagnosis",
+                "My diagnosis is type two diabetes",
+                "type two diabetes",
+            ),
             ("code", "The code is 5521.", "5521"),
         ] {
             let turn = filter(text.into(), &Kinds::from([Kind::Named(label.into())]));
@@ -1915,6 +1925,7 @@ mod tests {
         }
         for (label, text) in [
             ("wife", "My wife is asking for a card, write one"),
+            ("wife", "My wife is at home."),
             ("code", "My code is broken: error E0308 in main.rs"),
             ("code", "The code in line 5 is wrong"),
             (

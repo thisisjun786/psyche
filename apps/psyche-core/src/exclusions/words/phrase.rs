@@ -515,6 +515,22 @@ pub(super) fn plausible(plain: &str, direct: &str, start: usize) -> bool {
             .any(|w| w.starts_with(|c: char| c.is_ascii_uppercase()) && w != "I")
 }
 
+/// "My wife is asking for a card" and "my wife is at home" tell what happens.
+/// Under a rule every other statement can hold the value.
+pub(super) fn happening(direct: &str, start: usize) -> bool {
+    let said = &direct[start..sentence_end(direct, start)];
+    let first = said
+        .split(|c: char| !c.is_alphanumeric() && c != '\'')
+        .next()
+        .unwrap_or_default();
+    (first.ends_with("ing") && said.trim_end().contains(' '))
+        || matches!(
+            first,
+            "at" | "in" | "on" | "with" | "from" | "here" | "there" | "away" | "very" | "so"
+        )
+        || discussed(said)
+}
+
 /// A refusal to keep something, in any wording. It only decides whether the
 /// core asks when it did not understand the instruction exactly.
 pub(super) fn refused(direct: &str) -> bool {

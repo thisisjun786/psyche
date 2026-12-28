@@ -197,19 +197,24 @@ pub async fn connect(config: Config) -> Result<Client> {
 }
 
 pub async fn offline(db: &Client) -> Result<()> {
-    let busy: bool = db
-        .query_one(
-            "SELECT EXISTS (SELECT FROM pg_stat_activity WHERE datname=current_database()
-         AND pid<>pg_backend_pid() AND (backend_type IS NULL OR backend_type='client backend'))",
-            &[],
-        )
-        .await
-        .map_err(|_| "cannot check database activity")?
-        .get(0);
-    if busy {
-        return Err("database in use; stop other clients first".into());
+    // A client that has just left, such as our own last connection, needs a
+    // moment to disappear.
+    for _ in 0..40 {
+        let busy: bool = db
+            .query_one(
+                "SELECT EXISTS (SELECT FROM pg_stat_activity WHERE datname=current_database()
+             AND pid<>pg_backend_pid() AND (backend_type IS NULL OR backend_type='client backend'))",
+                &[],
+            )
+            .await
+            .map_err(|_| "cannot check database activity")?
+            .get(0);
+        if !busy {
+            return Ok(());
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    Ok(())
+    Err("database in use; stop other clients first".into())
 }
 
 async fn target() -> Result<Client> {

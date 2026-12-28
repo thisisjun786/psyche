@@ -66,8 +66,9 @@ impl Databases {
     }
 
     /// Give the new database `to` the grants, connection limit and settings of
-    /// `from`, which PostgreSQL keeps outside the contents.
-    pub async fn copy_rules(&mut self, from: &str, to: &str) -> Result<()> {
+    /// `from`, which PostgreSQL keeps outside the contents. Returns the
+    /// settings that this role may not make or that PostgreSQL refuses here.
+    pub async fn copy_rules(&mut self, from: &str, to: &str) -> Result<Vec<String>> {
         let tx = self.admin.transaction().await?;
         let rows = tx
             .query(
@@ -102,21 +103,33 @@ impl Databases {
                 &[&from, &to],
             )
             .await?;
+        let mut skipped = Vec::new();
         for row in settings {
             let (target, name, value): (&str, &str, &str) = (row.get(0), row.get(1), row.get(2));
             // Going through the setting itself keeps lists such as search_path.
             // Each one is undone at once, so it cannot affect the next.
             tx.batch_execute("SAVEPOINT setting").await?;
-            tx.execute("SELECT set_config($1,$2,true)", &[&name, &value])
-                .await?;
-            let name = name.split('.').map(quoted).collect::<Vec<_>>().join(".");
-            tx.batch_execute(&format!("{target} SET {name} FROM CURRENT"))
-                .await?;
-            tx.batch_execute(&format!("RESET {name}; RELEASE setting"))
-                .await?;
+            let result = async {
+                tx.execute("SELECT set_config($1,$2,true)", &[&name, &value])
+                    .await?;
+                let name = name.split('.').map(quoted).collect::<Vec<_>>().join(".");
+                tx.batch_execute(&format!("{target} SET {name} FROM CURRENT"))
+                    .await?;
+                tx.batch_execute(&format!("RESET {name}; RELEASE setting"))
+                    .await
+            }
+            .await;
+            match result {
+                Err(error) if error.as_db_error().is_some() => {
+                    tx.batch_execute("ROLLBACK TO setting; RELEASE setting")
+                        .await?;
+                    skipped.push(name.to_owned());
+                }
+                result => result?,
+            }
         }
         tx.commit().await?;
-        Ok(())
+        Ok(skipped)
     }
 
     /// Whether new connections are accepted. They are not while a switch of

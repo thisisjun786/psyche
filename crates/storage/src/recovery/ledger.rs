@@ -303,8 +303,9 @@ impl Ledger {
     }
 
     /// The latest event that restored data has to include. Read it before a
-    /// restore. If it is still the same afterwards, nothing was missed. The
-    /// restore's own event and its confirmation do not count.
+    /// restore. If it is still the same afterwards, nothing was missed and
+    /// nobody has confirmed the review that the restore asks for. The restore's
+    /// own event does not count.
     pub fn last_change(&self) -> Result<Sha256> {
         Ok(self.lock()?.last_change)
     }
@@ -361,7 +362,7 @@ impl Ledger {
                 return Err(Error::Ledger);
             }
             matched |= head == floor;
-            if !event.starts_with("restore\t") && !event.starts_with("confirm\t") {
+            if !event.starts_with("restore\t") {
                 last_change = head;
             }
             match event.split('\t').collect::<Vec<_>>().as_slice() {

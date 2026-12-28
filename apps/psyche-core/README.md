@@ -655,8 +655,12 @@ Run `psyche rollback` to go back to the version and data from before the last
 update. The earlier executable restores that backup set into a separate
 database and folder and applies every withdrawal made since. The live database
 then refuses all connections until the data folder, the executable and the
-database are switched. Its grants, connection limit and settings stay. The
-command refuses a database that does not belong to this withdrawal ledger.
+database are switched. Its grants, connection limit and settings stay. A setting
+that the role may not make, or that means something only inside the replaced
+database, is named in the reply for you to set again. The command refuses a
+database that does not belong to this withdrawal ledger. If the new version does
+not start, run `rollback` from another copy of the program, such as `psyche` in
+the `previous` folder inside the `state` folder. It replaces the installed one.
 What was forgotten after the update stays forgotten. Other changes made after
 the update are not carried over. The command names the database and folder that
 still hold them. **Later withdrawals do not reach these copies.** Remove them

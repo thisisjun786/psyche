@@ -54,6 +54,21 @@ impl Backups {
     ) -> Result<Self> {
         let directory = File::open(root)?;
         directory.try_lock().map_err(|_| Error::Busy)?;
+        // A killed run cannot remove its unfinished folders, which hold data
+        // that may since have been withdrawn. Nobody else works here now.
+        for entry in fs::read_dir(root)? {
+            let entry = entry?;
+            let name = entry.file_name();
+            let unfinished = name.to_str().is_some_and(|name| {
+                [".stage-", ".retired-"]
+                    .iter()
+                    .filter_map(|kind| name.strip_prefix(kind))
+                    .any(|id| Uuid::parse_str(id).is_ok())
+            });
+            if unfinished && entry.file_type()?.is_dir() {
+                fs::remove_dir_all(entry.path())?;
+            }
+        }
         Ok(Self {
             root: root.into(),
             directory,

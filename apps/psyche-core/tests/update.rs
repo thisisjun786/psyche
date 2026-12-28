@@ -289,9 +289,8 @@ async fn a_later_version_migrates_the_data_and_a_rollback_brings_both_back() {
             .get(0);
         assert_eq!(half, 0);
     }
-    let undone = format!("psyche_undone_{}", set.strip_prefix("set-").unwrap());
-    assert!(reply.contains(&undone));
-    assert_eq!(f.databases().await, [undone.as_str()]);
+    let [undone] = f.databases().await.try_into().unwrap();
+    assert!(undone.starts_with("psyche_undone_") && reply.contains(&undone));
     assert_eq!(f.schema(&undone).await, before + 1);
     failure(f.psyche(&["rollback"]), "no update to take back");
     assert!(f.ledger().pending_review().unwrap().is_some());

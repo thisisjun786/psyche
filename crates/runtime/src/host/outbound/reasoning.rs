@@ -6,7 +6,7 @@ use psyche_types::{Format, Json, ModelError};
 use serde::Deserialize;
 use serde_json::value::RawValue;
 
-const PREFIX: &str = "magpie-claude1:";
+pub(super) const PREFIX: &str = "magpie-claude1:";
 const MASKED_THINKING: &str = "psyche_masked_thinking";
 
 // Borrow the tokens rather than re-encoding an object or resolving duplicate
@@ -239,6 +239,10 @@ mod tests {
         let mut other = signed;
         if let Block::Opaque { provider, .. } = &mut other {
             *provider = Format::Messages.name().into();
+        }
+        assert!(Privacy(&[]).protect(&mut vec![other.clone()]).is_err());
+        if let Block::Opaque { raw, .. } = &mut other {
+            raw.0 = raw.0.replace("magpie", r"\u006dagpie");
         }
         assert!(Privacy(&[]).protect(&mut vec![other]).is_err());
         raw.0 =

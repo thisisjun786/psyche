@@ -260,6 +260,11 @@ impl Privacy<'_> {
             let mut token =
                 serde_json::Deserializer::from_str(&rest[start..]).into_iter::<String>();
             let value = token.next().ok_or_else(blocked)?.map_err(|_| blocked())?;
+            // A carrier outside its typed slot cannot bypass the envelope
+            // check by escaping the prefix in the original JSON.
+            if value.starts_with(reasoning::PREFIX) {
+                return Err(blocked());
+            }
             self.exact(&value)?;
             rest = &rest[start + token.byte_offset()..];
             keys += usize::from(rest.trim_start().starts_with(':'));

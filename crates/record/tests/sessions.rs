@@ -522,6 +522,11 @@ async fn titles_are_masked_before_publication() {
     db.set_title(&key(), "PASSWORD=\"violet meadow\"").unwrap();
     let title = fs::read_to_string(folder.journal().with_extension("title")).unwrap();
     assert!(!title.contains("violet"));
+    db.set_title(&key(), "4111111111111111").unwrap();
+    assert_eq!(
+        fs::read_to_string(folder.journal().with_extension("title")).unwrap(),
+        psyche_masking::SECRET
+    );
     let mut seed = 0x166_u64;
     let gaps = [" ", "\n", "\t", "\r\n", "  ", "\u{2003}"];
     for gap in gaps {

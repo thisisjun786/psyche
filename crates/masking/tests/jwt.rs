@@ -27,6 +27,12 @@ fn only_compact_tokens_with_json_objects_are_secrets() {
         format!("{}.e30.", URL.encode(r#"{"alg":"none"}"#)),
         format!("{}.e30.YQ", URL.encode("{\n}")),
     ] {
+        for prefix in ["new-", "eyJexample-", "key="] {
+            assert_eq!(
+                stored(&format!("{prefix}{text}")),
+                format!("{prefix}{SECRET}")
+            );
+        }
         assert_eq!(stored(&text), SECRET);
         assert_eq!(psyche_masking::model_content(&text), SECRET);
         assert_eq!(captured(&text), SECRET);

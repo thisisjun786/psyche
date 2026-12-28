@@ -37,7 +37,17 @@ pub(super) fn mask(text: &str) -> Cow<'_, str> {
         {
             continue;
         }
-        let Some(header) = object(&parts[1]) else {
+        // A hyphen joins prose and also belongs to the base64url alphabet.
+        // Try the complete header first, then a joined token after a label
+        // such as "new-". Never decode every suffix of a long candidate.
+        let part = &parts[1];
+        let (offset, header) = if let Some(header) = object(part) {
+            (0, header)
+        } else if let Some(join) = part.rfind("-e")
+            && let Some(header) = object(&part[join + 1..])
+        {
+            (join + 1, header)
+        } else {
             continue;
         };
         if object(&parts[2]).is_none()
@@ -46,7 +56,7 @@ pub(super) fn mask(text: &str) -> Cow<'_, str> {
         {
             continue;
         }
-        out.push_str(&text[copied..span.start()]);
+        out.push_str(&text[copied..span.start() + offset]);
         out.push_str(SECRET);
         copied = span.end();
     }

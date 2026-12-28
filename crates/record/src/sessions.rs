@@ -321,7 +321,7 @@ impl Sessions {
     pub fn set_title(&self, key: &SessionKey, title: &str) -> io::Result<()> {
         self.check_key(key)?;
         let _guard = self.writing()?;
-        let title = crate::text::stored(title, &self.hidden, None);
+        let title = crate::text::mask_input(title, &self.hidden);
         let path = self.path(key);
         fs::metadata(&path)?;
         let temp = Temporary::path(&path);

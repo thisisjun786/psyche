@@ -114,6 +114,10 @@ pub(super) struct Evidence {
     pub ranges: BTreeMap<Ref, Vec<Quote>>,
     pub covered: BTreeSet<u64>,
     pub verdicts: BTreeMap<u64, Verdict>,
+    /// Settled predecessors left out of an answer about the present.
+    pub stale: BTreeSet<u64>,
+    /// Originals cited by those predecessors alone.
+    pub dropped: BTreeSet<Ref>,
 }
 
 impl Evidence {

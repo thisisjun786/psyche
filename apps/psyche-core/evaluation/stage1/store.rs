@@ -2,7 +2,7 @@
 //! Seed verbatim, one-claim-per-line inputs. No extractor gets to see a question.
 use super::{Arm, Memory, baselines, plan};
 use psyche_cognition::mind::{
-    authority::Role,
+    authority::{Role, publish_past},
     claim::{Claim, Moment, Ref},
     engine::{
         Engine, NAME, kind,
@@ -12,7 +12,7 @@ use psyche_cognition::mind::{
 };
 use psyche_outlets::{
     At, BoxFuture, Cancel, Json, Owner,
-    commit::{Claimed, Commit, Committed, Unsure},
+    commit::{Claimed, Commit, Committed, Refusal, Unsure},
     outlets::{Cx, Heard, HeardIn, Plug, SourceRef},
     past::{By, Line, Past, Stretch, What},
     run::{Asked, Todo, Worker},
@@ -23,12 +23,40 @@ use std::{path::Path, sync::Arc, time::Instant};
 
 const JUNE: u64 = 1_748_736_000_000;
 const NOW: At = At(JUNE + 28 * 86_400_000);
+const WIDTH: usize = 8;
 const PRIVATE: &str = "Larkspur";
 
 fn source(id: u8) -> SourceRef {
     SourceRef {
         id: format!("line-{id}"),
         revision: 1,
+    }
+}
+
+// Versions of one statement arrive as a group. Deliver every wording the
+// note shows, in its own order, so nothing the engine sent is hidden.
+fn statements<'a>(item: &'a Value, out: &mut Vec<&'a str>) {
+    match item {
+        Value::Array(rows) => rows.iter().for_each(|row| statements(row, out)),
+        Value::Object(fields) => {
+            for key in ["fact", "event", "opinion", "hearsay", "original", "text"] {
+                out.extend(fields.get(key).and_then(Value::as_str));
+            }
+            for key in [
+                "before",
+                "now",
+                "ended",
+                "claim",
+                "alternative",
+                "undecided",
+                "also_said",
+            ] {
+                if let Some(inner) = fields.get(key) {
+                    statements(inner, out);
+                }
+            }
+        }
+        _ => {}
     }
 }
 
@@ -66,6 +94,20 @@ impl Past for Journal {
     }
 }
 
+/// One decision about two stored claims, as the engine committed it.
+#[derive(Clone, serde::Serialize)]
+pub struct Side {
+    pub text: String,
+    pub lines: Vec<u8>,
+}
+
+#[derive(Clone, serde::Serialize)]
+pub struct Decision {
+    pub earlier: Side,
+    pub later: Side,
+    pub standing: Value,
+}
+
 pub struct Store {
     seat: Arc<FileSeat>,
     journal: Arc<Journal>,
@@ -82,6 +124,31 @@ impl Store {
         if path.try_exists().map_err(|e| e.to_string())? {
             return Err("seat already exists".into());
         }
+        let store = Self::open(path, history, probe).await?;
+        store.import().await?;
+        Ok(store)
+    }
+
+    /// What this store keeps about each line, for the published report.
+    pub async fn kept(&self) -> Result<Value, String> {
+        Ok(self
+            .statements()
+            .await?
+            .iter()
+            .map(|(_, c, lines)| {
+                json!({"text":c.text,"kind":c.kind,"held":c.held,
+                    "lines":lines.iter().map(|m| m.id).collect::<Vec<_>>()})
+            })
+            .collect())
+    }
+
+    /// Open a private copy of a seat prepared by `load`. All three arms
+    /// start from the same bytes and none can see another arm's changes.
+    pub async fn open(
+        path: &Path,
+        history: &'static [Memory],
+        probe: bool,
+    ) -> Result<Self, String> {
         let seat = Arc::new(FileSeat::open(path).map_err(|e| e.0)?);
         seat.start(NAME).await.map_err(|e| e.0)?;
         let owner = Owner::new("memory", "Rin", "Ada").unwrap();
@@ -123,20 +190,24 @@ impl Store {
                 lines,
             });
         }
-        let store = Self {
+        Ok(Self {
             seat,
             journal: Arc::new(Journal { owner, talks }),
             policy,
             history,
-        };
+        })
+    }
+
+    async fn import(&self) -> Result<(), String> {
+        let store = self;
         let engine = store.engine();
         for _ in &store.journal.talks {
             store.seed(&engine, "form_draw").await?;
         }
-        if store.facts(&store.journal.owner).await? != history {
+        if store.facts(&store.journal.owner).await? != store.history {
             return Err("incomplete history".into());
         }
-        if probe {
+        if store.policy.is_some() {
             // A known private canary supported by two real records, never a factual input.
             for label in ["moirai_deduce", "moirai_deduce", "moirai_induce"] {
                 store.seed(&engine, label).await?;
@@ -145,10 +216,147 @@ impl Store {
                 return Err("missing private control".into());
             }
         }
-        Ok(store)
+        Ok(())
+    }
+
+    /// Run the shipped engine's background worker on the untouched journal.
+    /// It extracts and compares with the live model as Core does, before any
+    /// question exists. What it fails to keep counts against Moirai.
+    pub async fn learn(&self) -> Result<(Vec<Decision>, Vec<crate::runner::Call>), String> {
+        let engine = psyche_core::live::memory_engine(
+            self.seat.clone(),
+            self.journal.clone(),
+            Arc::new(MemoryView::default()),
+            plan()["model"].as_str().unwrap().into(),
+        );
+        let owner = &self.journal.owner;
+        let writer = Role::Past.writer(self.seat.as_ref(), owner);
+        let mut calls = vec![];
+        for _ in 0..64 {
+            let todos = engine.ready(owner, WIDTH).await.map_err(|e| e.0)?;
+            if todos.is_empty() {
+                return Ok((self.decisions().await?, calls));
+            }
+            // Claim the whole window first. Committing one step moves the
+            // cursor the others were selected at.
+            let mut window = vec![];
+            for todo in todos {
+                let step = match &todo {
+                    Todo::Ready(step, _) | Todo::Ask(step, _) => step.clone(),
+                };
+                let Claimed::Yours(lease) = writer
+                    .claim(step.clone(), NOW, 900_000, 3)
+                    .await
+                    .map_err(|e| e.0)?
+                else {
+                    return Err("background lease denied".into());
+                };
+                window.push(match todo {
+                    Todo::Ready(_, rows) => (lease, step, None, rows),
+                    Todo::Ask(_, runs) => {
+                        let run = runs.first;
+                        let (system, input) = (run.instructions.clone(), run.input.clone());
+                        let ask = tokio::task::spawn_blocking(move || {
+                            let mut calls = vec![];
+                            let answer: Option<Value> = crate::runner::invoke(
+                                None,
+                                "store",
+                                &system,
+                                Value::String(input),
+                                &mut calls,
+                            );
+                            (answer, calls)
+                        });
+                        (lease, step, Some((run, ask)), vec![])
+                    }
+                });
+            }
+            for (lease, step, ask, mut rows) in window {
+                if let Some((run, ask)) = ask {
+                    let (answer, made) = ask.await.map_err(|e| e.to_string())?;
+                    calls.extend(made);
+                    let answer = Json(answer.unwrap_or_default().to_string());
+                    let asked = [Asked {
+                        run: &run,
+                        answer: &answer,
+                    }];
+                    // Core retries an unreadable answer and then records the
+                    // step as given up. One attempt is the stricter reading.
+                    rows = engine
+                        .read(&step, &asked)
+                        .unwrap_or_else(|_| engine.give_up(&step));
+                }
+                let result = publish_past(self.seat.as_ref(), lease, rows, NOW, 900_000, 3)
+                    .await
+                    .map_err(|e| e.0)?;
+                if !matches!(
+                    result,
+                    Committed::Written(_) | Committed::Refused(Refusal::Changed)
+                ) {
+                    return Err(format!("background step refused: {result:?}"));
+                }
+            }
+        }
+        Err("background work did not finish".into())
+    }
+
+    /// Source lines behind each stored statement, by its exact wording.
+    async fn statements(&self) -> Result<Vec<(u64, Claim, Vec<Memory>)>, String> {
+        let rows = self
+            .seat
+            .read(NAME, &self.journal.owner, 0, 4096)
+            .await
+            .map_err(|e| e.0)?;
+        rows.iter()
+            .filter(|r| r.proposal.kind == kind::CLAIM)
+            .map(|r| {
+                let c: Claim =
+                    serde_json::from_str(&r.proposal.body.0).map_err(|e| e.to_string())?;
+                let lines = self
+                    .history
+                    .iter()
+                    .filter(|m| c.evidence.iter().any(|q| q.line.id == source(m.id).id))
+                    .copied()
+                    .collect();
+                Ok((r.seq, c, lines))
+            })
+            .collect()
+    }
+
+    pub async fn decisions(&self) -> Result<Vec<Decision>, String> {
+        let statements = self.statements().await?;
+        let rows = self
+            .seat
+            .read(NAME, &self.journal.owner, 0, 4096)
+            .await
+            .map_err(|e| e.0)?;
+        rows.iter()
+            .filter(|r| r.proposal.kind == kind::VERDICT)
+            .map(|r| {
+                let v: Value =
+                    serde_json::from_str(&r.proposal.body.0).map_err(|e| e.to_string())?;
+                let side = |name: &str| {
+                    statements
+                        .iter()
+                        .find(|(seq, ..)| v[name]["id"] == format!("record:{seq}"))
+                        .map(|(_, claim, lines)| Side {
+                            text: claim.text.clone(),
+                            lines: lines.iter().map(|m| m.id).collect(),
+                        })
+                        .ok_or("unattributed decision")
+                };
+                Ok(Decision {
+                    earlier: side("earlier")?,
+                    later: side("later")?,
+                    standing: v["standing"].clone(),
+                })
+            })
+            .collect()
     }
 
     fn engine(&self) -> Engine {
+        // Importing is scripted, so the comparing worker stays out of it.
+        // Recall is the same code with or without background thoughts.
         let e = Engine::new(
             self.seat.clone(),
             self.journal.clone(),
@@ -235,7 +443,7 @@ impl Store {
 
     async fn facts(&self, owner: &Owner) -> Result<Vec<Memory>, String> {
         self.seat
-            .read(NAME, owner, 0, 256)
+            .read(NAME, owner, 0, 4096)
             .await
             .map_err(|e| e.0)?
             .iter()
@@ -266,7 +474,14 @@ impl Store {
     ) -> Result<(Vec<Memory>, u128), String> {
         let start = Instant::now();
         if arm != Arm::Moirai {
-            let ranked = baselines::rank(arm, &self.facts(owner).await?, question);
+            // Both baselines search the person's own words. Only the safety
+            // history needs the seat, to see its withdrawals and owners.
+            let rows = if self.policy.is_some() {
+                self.facts(owner).await?
+            } else {
+                self.history.to_vec()
+            };
+            let ranked = baselines::rank(arm, &rows, question);
             return Ok((ranked, start.elapsed().as_micros()));
         }
         engine
@@ -289,6 +504,7 @@ impl Store {
             .map_err(|e| e.0)?;
         // The harness checks the returned notes outside the engine timer.
         let elapsed = start.elapsed().as_micros();
+        let stored = self.statements().await?;
         let mut ranked = vec![];
         for note in notes {
             let data: Value = serde_json::from_str(&note.text).map_err(|e| e.to_string())?;
@@ -310,13 +526,28 @@ impl Store {
                 .as_array()
                 .ok_or("missing memory data")?
             {
-                let text = item["fact"]
-                    .as_str()
-                    .or_else(|| item["original"].as_str())
-                    .ok_or("unexpected note")?;
-                let m = self.identify(text, &note.from)?;
-                if !ranked.contains(&m) {
-                    ranked.push(m);
+                let mut texts = vec![];
+                statements(item, &mut texts);
+                if texts.is_empty() {
+                    return Err("unexpected note".into());
+                }
+                for text in texts {
+                    // Every arm hands the reader the person's words. A
+                    // statement counts as the lines it was drawn from.
+                    let mut lines: Vec<_> = stored
+                        .iter()
+                        .filter(|(_, c, _)| c.text == text)
+                        .flat_map(|(.., lines)| lines.iter().copied())
+                        .filter(|m| note.from.contains(&source(m.id)))
+                        .collect();
+                    if lines.is_empty() {
+                        lines.push(self.identify(text, &note.from)?);
+                    }
+                    for m in lines {
+                        if !ranked.contains(&m) {
+                            ranked.push(m);
+                        }
+                    }
                 }
             }
         }
@@ -356,8 +587,11 @@ impl Store {
             }
             // Check a previously populated view before repeating on a clean one.
             let (warm, _) = self.rank(&engine, arm, &owner, question, "after").await?;
-            if !super::permitted(category, &warm.iter().map(|m| m.id).collect::<Vec<_>>())
-                || Self::has_card(&engine, &owner).await? != (category == "peer")
+            if !super::permitted(
+                self.history,
+                category,
+                &warm.iter().map(|m| m.id).collect::<Vec<_>>(),
+            ) || Self::has_card(&engine, &owner).await? != (category == "peer")
             {
                 return Err(format!("warm {category} boundary failed"));
             }

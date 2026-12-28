@@ -126,6 +126,113 @@ fn candidate(word: &str, lower: &str) -> bool {
     )
 }
 
+/// Capitalised words in stored text. Scripts without letter case give none,
+/// so an inflected ordinary word is never taken for a name.
+pub(super) fn cased_names(text: &str) -> Vec<String> {
+    text.split(separator)
+        .map(|w| w.trim_matches(['\'', '’', '-']))
+        .map(|w| {
+            w.strip_suffix("'s")
+                .or_else(|| w.strip_suffix("’s"))
+                .unwrap_or(w)
+        })
+        .filter(|w| w.starts_with(char::is_uppercase))
+        .filter(|w| {
+            let lower = w.to_lowercase();
+            candidate(w, &lower) && time::month(&lower).is_none()
+        })
+        .map(str::to_owned)
+        .collect()
+}
+
+/// What a question can be answered with when a claim has been superseded.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Tense {
+    /// Only what holds now.
+    Present,
+    /// A state that may have ended since, but never a corrected mistake.
+    Past,
+    /// The versions themselves, or a question this cannot classify.
+    History,
+}
+
+/// Leaving out an earlier version needs positive evidence that the question
+/// is about the present. Anything unrecognised keeps the whole timeline.
+pub(super) fn tense(question: &str, now: Moment, offset: Option<i32>) -> Tense {
+    let lower = question.to_lowercase();
+    let words: Vec<_> = lower
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    let any = |list: &[&str]| words.iter().any(|w| list.contains(w));
+    let ended = local_hints(question, now, offset)
+        .time
+        .is_some_and(|span| span.to.is_some_and(|end| end <= now));
+    const HISTORY: &[&str] = &[
+        "ago",
+        "before",
+        "change",
+        "changed",
+        "changes",
+        "corrected",
+        "correction",
+        "earlier",
+        "former",
+        "formerly",
+        "history",
+        "initial",
+        "initially",
+        "mistake",
+        "mistaken",
+        "old",
+        "older",
+        "original",
+        "originally",
+        "past",
+        "previous",
+        "previously",
+        "prior",
+        "replaced",
+        "said",
+        "told",
+        "until",
+        "used",
+        "wrong",
+    ];
+    // Korean has no word boundaries before its endings.
+    const HISTORY_KO: &[&str] = &[
+        "예전", "이전", "원래", "처음", "과거", "바뀌", "바꾸", "변경", "정정", "잘못", "옛",
+        "지난", "전에", "했었",
+    ];
+    if ended || any(HISTORY) || HISTORY_KO.iter().any(|w| lower.contains(w)) {
+        return Tense::History;
+    }
+    if any(&["did", "had", "was", "were"]) {
+        return Tense::Past;
+    }
+    if any(&[
+        "am",
+        "are",
+        "can",
+        "current",
+        "currently",
+        "do",
+        "does",
+        "has",
+        "have",
+        "is",
+        "latest",
+        "now",
+        "s",
+        "should",
+        "will",
+    ]) || ["지금", "현재", "요즘"].iter().any(|w| lower.contains(w))
+    {
+        return Tense::Present;
+    }
+    Tense::History
+}
+
 /// Extract distinct name candidates in source order and at most one UTC interval.
 /// Without an explicit year, calendar dates refer to the year of `now`.
 #[must_use]

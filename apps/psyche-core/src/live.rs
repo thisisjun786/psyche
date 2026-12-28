@@ -4,6 +4,7 @@ use crate::cli::{Exit, Options, WorkMode};
 use crate::pieria::Product;
 use crate::program::{Backend, Failure, Folder, Start};
 use crate::{assembly, bridge::Bridge, config, hands, index, input, listing, session};
+mod current;
 mod tiers;
 use psyche_cognition::mind::{
     claim::Moment,
@@ -143,6 +144,20 @@ impl PeerPolicy {
     }
 }
 
+/// The memory engine Core runs. The evaluation builds it here too, so a score
+/// describes the shipped assembly. Comparing statements lets a later one
+/// end or correct an earlier one. Without it both would stand forever.
+pub fn memory_engine(
+    seat: Arc<dyn Commit>,
+    past: Arc<dyn psyche_outlets::past::Past>,
+    view: Arc<dyn psyche_cognition::mind::ports::View>,
+    model: String,
+) -> Mind {
+    Mind::new(seat, past, view, model)
+        .with_short_facts()
+        .with_thought(Arc::new(psyche_cognition::mind::period::Period))
+}
+
 // A launcher can narrow a product's declaration but cannot add a feature.
 fn peer_feelings() -> Result<bool, Failure> {
     use psyche_contract::{Contract, Feature};
@@ -161,11 +176,16 @@ fn peer_feelings() -> Result<bool, Failure> {
 }
 
 fn switch(name: &str) -> Result<bool, Failure> {
+    switch_or(name, false)
+}
+
+fn switch_or(name: &str, default: bool) -> Result<bool, Failure> {
     match std::env::var_os(name)
         .as_deref()
         .map(std::ffi::OsStr::to_str)
     {
-        None | Some(Some("off")) => Ok(false),
+        None => Ok(default),
+        Some(Some("off")) => Ok(false),
         Some(Some("on")) => Ok(true),
         _ => Err(Failure::new(
             Exit::Config,
@@ -1269,14 +1289,13 @@ impl Backend for App {
                 notes.retain(|n| n.from.iter().all(|source| !gone.contains(source)));
                 retained = notes;
             }
-            if switch("PSYCHE_MIND")? {
-                let mut engine = Mind::new(
+            if switch_or("PSYCHE_MIND", true)? {
+                let mut engine = memory_engine(
                     seat.clone(),
                     Arc::new(db.clone()),
                     Arc::new(MemoryView::default()),
                     tiers.background.clone(),
-                )
-                .with_short_facts();
+                );
                 if let Some(raw) = std::env::var_os("PSYCHE_PEER_POLICY") {
                     let mut policy: PeerPolicy = serde_json::from_slice(raw.as_encoded_bytes())
                         .map_err(|_| {
@@ -1304,7 +1323,11 @@ impl Backend for App {
                 }
                 engine.restore(&key.owner, &key.name, &retained);
                 plugs.opening.push(Box::new(engine.clone()));
-                plugs.heard.push(Box::new(engine.clone()));
+                plugs.heard.push(Box::new(current::CurrentTalk {
+                    engine: engine.clone(),
+                    db: db.clone(),
+                    seat: seat.clone(),
+                }));
                 plugs.ended.push(Box::new(engine.clone()));
                 mind = Some(engine);
             } else {

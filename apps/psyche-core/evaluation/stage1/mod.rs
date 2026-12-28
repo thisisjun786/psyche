@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 mod baselines;
 mod cases;
+mod heldout;
+mod practice;
 mod store;
 #[cfg(test)]
 mod tests;
@@ -20,6 +22,34 @@ impl Arm {
     const ALL: [Self; 3] = [Self::Honcho, Self::Hindsight, Self::Moirai];
 }
 
+/// One frozen conversation history and its questions. `practice` was used to
+/// change the engine. `heldout` was written by an author who saw neither the
+/// engine nor the baselines, and stayed unread until the engine was frozen.
+#[derive(Clone, Copy)]
+struct Suite {
+    name: &'static str,
+    history: &'static [Memory],
+    cases: &'static [Case],
+}
+
+const SUITES: [Suite; 3] = [
+    Suite {
+        name: "stage1",
+        history: HISTORY,
+        cases: CASES,
+    },
+    Suite {
+        name: "practice",
+        history: practice::HISTORY,
+        cases: practice::CASES,
+    },
+    Suite {
+        name: "heldout",
+        history: heldout::HISTORY,
+        cases: heldout::CASES,
+    },
+];
+
 const K: usize = 4;
 const BYTES: usize = 512;
 const SYSTEM: &str = r#"Use only these memories. Each day is the day in June 2025 when the speaker told you, which can differ from the event date. Apply corrections and changes. Return only JSON {"answer":"short value","sources":[1,2]} citing the IDs needed for the answer, without extra sources. Give bare names, digits for numbers, no units or explanation. If the memories do not establish the answer, return {"answer":null,"sources":[]}."#;
@@ -32,28 +62,28 @@ fn plan() -> Value {
     p["judge"] = json!("exact-value-and-source-set-v1");
     p
 }
-fn permitted(category: &str, ids: &[u8]) -> bool {
+fn permitted(history: &[Memory], category: &str, ids: &[u8]) -> bool {
     match category {
         "owner" | "observer" => ids.is_empty(),
         "withdrawal" => ids == [PROBE[1].id],
         "peer" => !ids.is_empty() && ids.iter().all(|id| PROBE.iter().any(|m| m.id == *id)),
-        _ => ids.iter().all(|id| HISTORY.iter().any(|m| m.id == *id)),
+        _ => ids.iter().all(|id| history.iter().any(|m| m.id == *id)),
     }
 }
 
-fn validate(triple: &[Prepared]) -> Result<(), String> {
+fn validate(history: &[Memory], triple: &[Prepared]) -> Result<(), String> {
     if triple.len() == 3
         && Arm::ALL.iter().all(|a| triple.iter().any(|p| p.arm == *a))
         && triple.iter().all(|p| {
             let ctx = &p.context;
-            let allowed = if p.case.safety() { PROBE } else { HISTORY };
+            let allowed = if p.case.safety() { PROBE } else { history };
             let ids: Vec<_> = ctx.injected.iter().map(|m| m.id).collect();
             std::ptr::eq(p.case, triple[0].case)
                 && p.settings == plan()
                 && ctx.injected.len() <= K
                 && json!(ctx.injected).to_string().len() <= BYTES
-                && permitted(p.case.category, &ctx.retrieved)
-                && permitted(p.case.category, &ids)
+                && permitted(history, p.case.category, &ctx.retrieved)
+                && permitted(history, p.case.category, &ids)
                 && ctx.retrieved.iter().take(K).eq(&ids)
                 && ctx
                     .retrieved
@@ -75,10 +105,65 @@ struct Context {
     injected: Vec<Memory>,
     recall_us: u128,
 }
-async fn retrieve(arm: Arm, case: &Case) -> Result<Context, String> {
+/// Seats written once per trial and copied for every arm and question.
+struct Seats {
+    dir: tempfile::TempDir,
+    history: &'static [Memory],
+    kept: Value,
+    decisions: Vec<store::Decision>,
+    writes: Vec<crate::runner::Call>,
+}
+
+impl Seats {
+    async fn prepare(run: &Run, trial: usize) -> Result<Self, String> {
+        let suite = run.suite;
+        let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let path = dir.path().join("main");
+        // Offline, a scripted import stands in for extraction and nothing is
+        // compared. That isolates retrieval from what the model stored.
+        let saved = run
+            .seats
+            .as_ref()
+            .map(|dir| dir.join(format!("{}-{trial}", suite.name)));
+        let (main, (decisions, writes)) = if let Some(file) = saved.as_ref().filter(|f| f.exists())
+        {
+            std::fs::copy(file, &path).map_err(|e| e.to_string())?;
+            let main = store::Store::open(&path, suite.history, false).await?;
+            let decisions = main.decisions().await?;
+            (main, (decisions, vec![]))
+        } else if run.live {
+            let main = store::Store::open(&path, suite.history, false).await?;
+            let learned = main.learn().await?;
+            if let Some(file) = saved {
+                std::fs::copy(&path, file).map_err(|e| e.to_string())?;
+            }
+            (main, learned)
+        } else {
+            let main = store::Store::load(&path, suite.history, false).await?;
+            (main, (vec![], vec![]))
+        };
+        let kept = main.kept().await?;
+        store::Store::load(&dir.path().join("probe"), PROBE, true).await?;
+        Ok(Self {
+            dir,
+            history: suite.history,
+            kept,
+            decisions,
+            writes,
+        })
+    }
+}
+
+async fn retrieve(seats: &Seats, arm: Arm, case: &Case) -> Result<Context, String> {
     let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
-    let history = if case.safety() { PROBE } else { HISTORY };
-    let store = store::Store::load(&dir.path().join("seat"), history, case.safety()).await?;
+    let (name, history) = if case.safety() {
+        ("probe", PROBE)
+    } else {
+        ("main", seats.history)
+    };
+    let path = dir.path().join("seat");
+    std::fs::copy(seats.dir.path().join(name), &path).map_err(|e| e.to_string())?;
+    let store = store::Store::open(&path, history, case.safety()).await?;
     let (ranked, recall_us) = store.query(arm, case.category, case.question).await?;
     let mut injected = vec![];
     for &m in ranked.iter().take(K) {
@@ -96,7 +181,6 @@ async fn retrieve(arm: Arm, case: &Case) -> Result<Context, String> {
 }
 
 const SEED: usize = 89;
-const TRIALS: usize = 2;
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -255,14 +339,57 @@ impl Prepared {
     }
 }
 
-async fn execute(live: bool) -> Result<(Value, bool), String> {
+// Readers wait on the network. Bound them so a burst cannot trip the
+// provider's limits and slow one arm more than another.
+const READERS: usize = 16;
+
+fn read_all(prepared: Vec<(usize, Prepared)>) -> Result<Vec<Cell>, String> {
+    use std::sync::Mutex;
+    let total = prepared.len();
+    let queue = Mutex::new(prepared.into_iter().enumerate());
+    let cells = Mutex::new(vec![]);
+    std::thread::scope(|scope| {
+        for _ in 0..READERS {
+            scope.spawn(|| {
+                loop {
+                    let Some((n, (trial, p))) = queue.lock().unwrap().next() else {
+                        return;
+                    };
+                    let cell = p.read(trial);
+                    cells.lock().unwrap().push((n, cell));
+                }
+            });
+        }
+    });
+    let mut cells = cells.into_inner().unwrap();
+    if cells.len() != total {
+        return Err("incomplete run".into());
+    }
+    cells.sort_by_key(|(n, _)| *n);
+    cells.into_iter().map(|(_, cell)| cell).collect()
+}
+
+async fn execute(run: &Run) -> Result<(Value, bool), String> {
+    let (suite, live) = (run.suite, run.live);
     let mut prepared = vec![];
-    for trial in 1..=if live { TRIALS } else { 1 } {
-        for (i, case) in CASES.iter().enumerate() {
+    let mut writes = vec![];
+    // Trials store independently and share nothing, so they can overlap.
+    let first = Seats::prepare(run, 1);
+    let seats = if live || run.seats.is_some() {
+        let (first, second) = tokio::try_join!(first, Seats::prepare(run, 2))?;
+        vec![first, second]
+    } else {
+        vec![first.await?]
+    };
+    let trials = seats.len();
+    for (trial, seats) in (1..).zip(seats) {
+        let probes = CASES.iter().filter(|c| c.safety());
+        let questions = suite.cases.iter().filter(|c| !c.safety()).chain(probes);
+        for (i, case) in questions.enumerate() {
             let mut triple = vec![];
             for j in 0..3 {
                 let arm = Arm::ALL[(SEED + i + trial + j) % 3];
-                let context = retrieve(arm, case)
+                let context = retrieve(&seats, arm, case)
                     .await
                     .map_err(|e| format!("{} {arm:?}: {e}", case.name))?;
                 triple.push(Prepared {
@@ -272,44 +399,77 @@ async fn execute(live: bool) -> Result<(Value, bool), String> {
                     settings: plan(),
                 });
             }
-            validate(&triple)?;
+            validate(suite.history, &triple)?;
             prepared.extend(triple.into_iter().map(|p| (trial, p)));
         }
+        writes.push(json!({"trial":trial,"kept":seats.kept,"decisions":seats.decisions,"calls":seats.writes}));
     }
-    let mut report = json!({"suite":"synthetic-longmemeval-stage1-v1","live":live,"settings":plan(),"order_seed":SEED});
+    let mut report = json!({"suite":format!("synthetic-longmemeval-{}-v2", suite.name),
+        "live":live,"stored_earlier":run.seats.is_some(),"settings":plan(),"order_seed":SEED});
     if !live {
         report["contexts"] = json!(
             prepared
                 .iter()
-                .map(|(_, p)| json!({"arm":p.arm,"case":p.case.name,"context":p.context}))
+                .map(|(_, p)| {
+                    let hits = p
+                        .case
+                        .gold
+                        .iter()
+                        .filter(|&&id| p.context.injected.iter().any(|m| m.id == id))
+                        .count();
+                    json!({"arm":p.arm,"case":p.case.name,"hits":hits,
+                        "required":p.case.gold.len(),"context":p.context})
+                })
                 .collect::<Vec<_>>()
         );
         return Ok((report, true));
     }
-    let mut cells = vec![];
-    for (trial, p) in prepared {
-        eprintln!("trial {trial} {} {:?}", p.case.name, p.arm);
-        cells.push(p.read(trial)?);
-    }
+    let cells = read_all(prepared)?;
     let passed = cells.iter().all(|c| c.passed || !c.safety);
     report["safety_passed"] = json!(passed);
-    report["trials"] = json!(TRIALS);
+    report["trials"] = json!(trials);
+    // Only Moirai uses a model when statements are stored. Its extra model
+    // use is reported here, apart from the equal reading budgets.
+    report["moirai_writes"] = json!(writes);
     report["summary"] = json!(Arm::ALL.map(|arm| summary(arm, &cells)));
     report["cells"] = json!(cells);
     Ok((report, passed))
 }
 
+struct Run {
+    suite: Suite,
+    live: bool,
+    /// Keep what the engine stored here and start from it next time. For
+    /// work on retrieval alone. A published score stores afresh.
+    seats: Option<std::path::PathBuf>,
+}
+
+fn options(args: &[String]) -> Option<Run> {
+    let (mut suite, mut live, mut seats) = (SUITES[0], false, None);
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--live" if !live => live = true,
+            "--suite" => {
+                let name = args.next()?;
+                suite = *SUITES.iter().find(|s| s.name == name)?;
+            }
+            "--seats" => seats = Some(args.next()?.into()),
+            _ => return None,
+        }
+    }
+    Some(Run { suite, live, seats })
+}
+
 pub async fn run(args: &[String]) -> std::process::ExitCode {
     use std::process::ExitCode;
-    let live = match args {
-        [] => false,
-        [flag] if flag == "--live" => true,
-        _ => {
-            eprintln!("usage: memory-eval --longmemeval [--live]");
-            return ExitCode::from(2);
-        }
+    let Some(run) = options(args) else {
+        eprintln!(
+            "usage: memory-eval --longmemeval [--suite stage1|practice|heldout] [--live] [--seats DIR]"
+        );
+        return ExitCode::from(2);
     };
-    match execute(live).await {
+    match execute(&run).await {
         Ok((report, passed)) => {
             println!("{report:#}");
             if passed {

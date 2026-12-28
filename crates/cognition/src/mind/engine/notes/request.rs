@@ -23,6 +23,13 @@ impl Engine {
         if let Some(facts) = &self.short_facts {
             facts.restore(owner, session, notes);
         }
+        self.show(owner, session, notes, ranges);
+    }
+
+    /// Replace what the next request shows, leaving the record of delivered
+    /// short facts alone. A host can call this before every message, so lines
+    /// of the running conversation are not recalled into it.
+    pub fn show(&self, owner: &Owner, session: &str, notes: &[Note], ranges: &[Quote]) {
         self.sessions
             .replace((owner.clone(), session.into()), notes, ranges);
     }

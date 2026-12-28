@@ -2,6 +2,7 @@
 //! Read-only recall for a conversation or a journal search. The caller owns
 //! authentication and supplies a question vector from the view's index space.
 //! No prompt, generation, or write occurs here.
+mod bridge;
 mod changes;
 mod conformance;
 mod evidence;
@@ -12,11 +13,13 @@ mod pages;
 mod parallel;
 mod rank;
 mod render;
+mod superseded;
 #[cfg(test)]
 mod tests;
 mod typed;
 mod usage;
 mod window;
+mod wording;
 
 pub use typed::{ClaimAdvice, RecallAdvice, RecallScore, TypedJudge};
 pub use usage::{RankAudit, RankReason, Selection, Usage};
@@ -155,6 +158,7 @@ pub async fn recall(view: &dyn View, query: &Query<'_>) -> Result<Recall, Unsure
     }
     // Reserve time for hydration, optional reranking and the final seat check.
     let mut ranking = rank::search(view, query, deadline - budget / 3).await;
+    bridge::follow(view, query, &mut ranking, deadline - budget / 3).await;
     if ranking.hits.is_empty() {
         return Ok(Recall {
             ranking,
@@ -168,6 +172,7 @@ pub async fn recall(view: &dyn View, query: &Query<'_>) -> Result<Recall, Unsure
             rank::expand(view, query, &mut ranking, deadline - budget / 3).await;
         }
         let mut evidence = Evidence::load(view, query, &ranking).await?;
+        evidence.retire(view, query).await?;
         evidence.exclude(query.given)?;
         let direct = ranking.hits[..direct]
             .iter()

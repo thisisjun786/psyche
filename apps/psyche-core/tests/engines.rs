@@ -121,7 +121,10 @@ fn cradle_is_idle_without_characters_for_every_engine_combination() {
     {
         let get = |name: &str, engines| selection(dir.path(), name, &["--engines", engines], None);
         let plain = get(&format!("base-{i}"), base);
+        // Mind recalls earlier sessions, so each side starts with none.
+        std::fs::remove_dir_all(dir.path().join("sessions")).unwrap();
         let idle = get(&format!("idle-{i}"), cradle);
+        std::fs::remove_dir_all(dir.path().join("sessions")).unwrap();
         check(&plain, pieria, moirai);
         for field in ["instructions", "tools", "input"] {
             assert_eq!(plain[field], idle[field], "{cradle}: {field}");
@@ -232,13 +235,24 @@ fn unknown_engine_is_rejected_before_contacting_the_gateway() {
     assert!(gateway.requests().is_empty());
 }
 
-fn save(root: &Path, tool: &str, prompt: &str, args: Value) {
+/// Core with its default memory, or with the older worker it replaced.
+fn with_mind(root: &Path, gateway: &Gateway, session: &str, mind: bool) -> Command {
+    let mut command = run(root, gateway, session);
+    if mind {
+        command.env_remove("PSYCHE_MIND");
+    } else {
+        command.env("PSYCHE_MIND", "off");
+    }
+    command
+}
+
+fn save(root: &Path, tool: &str, prompt: &str, args: Value, mind: bool) {
     let call = response(json!({
         "type":"function_call","call_id":"save","name":tool,"arguments":args.to_string()
     }));
     let gateway = Gateway::new(vec![call, answer()]);
     finish(
-        run(root, &gateway, tool).args(["--allow", "remember,correct"]),
+        with_mind(root, &gateway, tool, mind).args(["--allow", "remember,correct"]),
         prompt,
     );
     let [_, follow_up]: [Value; 2] = gateway.requests().try_into().unwrap();
@@ -249,23 +263,46 @@ fn save(root: &Path, tool: &str, prompt: &str, args: Value) {
     }));
 }
 
-fn recall(root: &Path, session: &str, expected: &str) -> Value {
+fn recall(root: &Path, session: &str, expected: &str, gone: Option<&str>, mind: bool) -> Value {
     let gateway = Gateway::new(vec![answer()]);
-    finish(&mut run(root, &gateway, session), "Where is the orchard?");
+    finish(
+        &mut with_mind(root, &gateway, session, mind),
+        "Where is the orchard?",
+    );
     let db = Sessions::at(root.join("sessions"));
     let key = SessionKey {
         owner: Owner::new("psyche", "local", "core").unwrap(),
         name: session.into(),
     };
     let entries = db.entries(&key).unwrap();
-    let mut notes = entries.items.iter().filter_map(|item| match &item.event {
-        Entry::Note(name, note) if name.starts_with("moirai.") => Some(note),
-        _ => None,
-    });
-    let note = notes.next().expect("missing recall");
-    assert!(notes.next().is_none());
-    assert_eq!(note.seen, Seen::ModelOnly);
+    let notes: Vec<_> = entries
+        .items
+        .iter()
+        .filter_map(|item| match &item.event {
+            Entry::Note(name, note) if name.starts_with("moirai.") => Some(note),
+            _ => None,
+        })
+        .collect();
+    assert!(notes.iter().all(|note| note.seen == Seen::ModelOnly));
+    // Editable facts travel in one note, apart from recalled conversation.
+    let facts: Vec<_> = notes
+        .iter()
+        .filter(|note| {
+            let body: Value = serde_json::from_str(&note.text).unwrap();
+            body["kind"] == "moirai"
+        })
+        .collect();
+    let [note] = facts[..] else {
+        panic!("one fact note expected: {notes:?}");
+    };
     let [request]: [Value; 1] = gateway.requests().try_into().unwrap();
+    if let Some(gone) = gone {
+        let input = request["input"].to_string();
+        assert!(
+            !input.contains(gone),
+            "a corrected place came back: {input}"
+        );
+    }
     assert!(request["input"].as_array().unwrap().iter().any(|item| {
         item["content"]
             .as_array()
@@ -296,24 +333,35 @@ fn recall(root: &Path, session: &str, expected: &str) -> Value {
 
 #[test]
 fn correcting_a_recalled_location_replaces_the_private_fact_across_sessions() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path();
-    let first = "The orchard is in Bristol";
-    let next = "The orchard is in York";
-    save(
-        root,
-        "remember",
-        &format!("Remember: {first}."),
-        json!({"quote":first}),
-    );
-    let old = recall(root, "before", first);
-    save(
-        root,
-        "correct",
-        &format!("Correction: {next}."),
-        json!({"old":old,"quote":next}),
-    );
-    recall(root, "after", next);
+    // Facts saved before Mind became the default stay readable and editable
+    // after the switch, and after switching back.
+    for [saved, corrected, read] in [
+        [true, true, true],
+        [false, true, true],
+        [false, true, false],
+        [true, false, true],
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let first = "The orchard is in Bristol";
+        let next = "The orchard is in York";
+        save(
+            root,
+            "remember",
+            &format!("Remember: {first}."),
+            json!({"quote":first}),
+            saved,
+        );
+        let old = recall(root, "before", first, None, corrected);
+        save(
+            root,
+            "correct",
+            &format!("Correction: {next}."),
+            json!({"old":old,"quote":next}),
+            corrected,
+        );
+        recall(root, "after", next, Some("Bristol"), read);
+    }
 }
 
 /// What Moirai added to a session, and the last request it sent.

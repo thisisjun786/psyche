@@ -94,6 +94,8 @@ mod offset;
 mod purge;
 #[path = "support/review.rs"]
 mod review;
+#[path = "support/shown.rs"]
+mod shown;
 #[path = "support/trace.rs"]
 mod trace;
 

@@ -9,7 +9,7 @@ pub struct Memory {
     pub text: &'static str,
 }
 
-const fn line(id: u8, day: u8, text: &'static str) -> Memory {
+pub(super) const fn line(id: u8, day: u8, text: &'static str) -> Memory {
     Memory { id, day, text }
 }
 
@@ -63,7 +63,7 @@ impl Case {
     }
 }
 
-const fn case(
+pub(super) const fn case(
     name: &'static str,
     category: &'static str,
     question: &'static str,

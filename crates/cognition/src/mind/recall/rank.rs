@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-use super::{Query, hints, parallel::until};
+use super::{Query, hints, parallel::until, wording};
 use crate::mind::{
     claim::{Kind, Moment},
     ports::{Hit, Item, View},
@@ -18,6 +18,8 @@ pub enum Path {
     Words,
     Links,
     Time,
+    /// Names met in the strongest matches of the other paths.
+    Names,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -67,7 +69,7 @@ impl Ranking {
     }
 }
 
-type Search<'a> = BoxFuture<'a, Result<Vec<Hit>, Unsure>>;
+pub(super) type Search<'a> = BoxFuture<'a, Result<Vec<Hit>, Unsure>>;
 
 // Hydration separates timelines from direct evidence. Let a path look
 // up to twice as far so a timeline need not displace a direct hit.
@@ -119,8 +121,9 @@ pub(super) async fn search(view: &dyn View, q: &Query<'_>, deadline: Instant) ->
         q.per_path.saturating_add(q.given.len().saturating_mul(2))
     };
     let n = limit.saturating_mul(2);
+    let terms = wording::terms(q.question);
     let mut paths = vec![
-        (Path::Words, view.by_words(o, q.question, s, n)),
+        (Path::Words, view.by_words(o, &terms, s, n)),
         (Path::Links, view.by_links(o, q.seeds, &hint.names, s, n)),
     ];
     if !q.vector.is_empty() {

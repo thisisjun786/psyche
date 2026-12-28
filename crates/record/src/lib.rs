@@ -20,6 +20,8 @@ pub use trace::{SummaryId, SummaryNode, SummaryPage, SummaryTrace};
 pub mod tools;
 pub use erase::{WITHDRAWN, WithdrawalFilter};
 pub use file::FileStore;
+#[cfg(unix)]
+pub use file::JournalBackup;
 pub use psyche_outlets::Store;
 use psyche_outlets::store::{Opened, StoreError, Writer};
 use psyche_permission::{Allowed, Gate, fingerprint};

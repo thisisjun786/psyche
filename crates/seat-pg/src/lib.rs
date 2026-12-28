@@ -197,6 +197,11 @@ enum Open<'a> {
     Resume(Journal),
 }
 
+enum LedgerCheck<'a> {
+    OnWithdrawal,
+    OnOpen(Option<&'a str>),
+}
+
 enum WriteLock {
     Seat,
     RecoveryThenSeat,
@@ -234,12 +239,32 @@ impl PostgresSeat {
 
     /// Use a trusted local socket or a private transport. Credentials are never logged.
     pub async fn open(config: Config, name: &str) -> Result<Self> {
-        Self::bootstrap(config, Open::Named(name)).await
+        Self::bootstrap(config, Open::Named(name), LedgerCheck::OnWithdrawal).await
     }
 
     /// Create a new application journal, or require an exact existing binding.
     pub async fn open_journal(config: Config, binding: Option<Journal>) -> Result<Self> {
-        Self::bootstrap(config, binding.map_or(Open::Create, Open::Resume)).await
+        Self::bootstrap(
+            config,
+            binding.map_or(Open::Create, Open::Resume),
+            LedgerCheck::OnWithdrawal,
+        )
+        .await
+    }
+
+    /// A host that records category changes outside PostgreSQL must use the
+    /// enrolled ledger. Check before allocating even an empty journal.
+    pub async fn open_journal_with_recovery(
+        config: Config,
+        binding: Option<Journal>,
+        ledger: Option<&str>,
+    ) -> Result<Self> {
+        Self::bootstrap(
+            config,
+            binding.map_or(Open::Create, Open::Resume),
+            LedgerCheck::OnOpen(ledger),
+        )
+        .await
     }
 
     /// Installation-local bridge for product rows and their transaction scope.
@@ -252,7 +277,7 @@ impl PostgresSeat {
         self.journal.as_ref()
     }
 
-    async fn bootstrap(mut config: Config, mode: Open<'_>) -> Result<Self> {
+    async fn bootstrap(mut config: Config, mode: Open<'_>, check: LedgerCheck<'_>) -> Result<Self> {
         // Detect a half-open TCP connection without limiting active SQL work.
         config
             .connect_timeout(WAIT)
@@ -264,6 +289,20 @@ impl PostgresSeat {
         let mut client = connect(&config).await?;
         let tx = begin(&mut client.client).await?;
         migrate(&tx).await?;
+        if let LedgerCheck::OnOpen(ledger) = check
+            && tx
+                .query_opt(
+                    "SELECT FROM psyche_seat.recovery WHERE ledger::text IS DISTINCT FROM $1",
+                    &[&ledger],
+                )
+                .await
+                .map_err(db)?
+                .is_some()
+        {
+            return Err(Unsure(
+                "the recovery ledger is missing or belongs to another installation".into(),
+            ));
+        }
         let (id, journal) = match mode {
             Open::Named(name) => {
                 tx.execute(

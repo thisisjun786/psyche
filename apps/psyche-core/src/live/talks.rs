@@ -6,7 +6,7 @@ use psyche_record::{Session, Sessions};
 use psyche_types::*;
 use std::sync::Arc;
 
-pub(super) fn opening(key: &SessionKey) -> Entry {
+pub(crate) fn opening(key: &SessionKey) -> Entry {
     Entry::Opened(Box::new(Opening {
         affinity: key.clone(),
         format: Format::Messages,

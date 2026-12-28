@@ -64,7 +64,7 @@ impl Installation {
         .unwrap();
         let settings = serde_json::json!({
             "backups":root.join("sets"),"ledger":root.join("ledger"),"state":root.join("state"),
-            "data":root.join("live/data"),"interval_seconds":3600,"keep":2,
+            "data":root.join("live/data"),"sessions":root.join("live/data/sessions"),"interval_seconds":3600,"keep":2,
             "tables":[["lab.chat","conversation"],["lab.permissions","permission"],
                       ["lab.work","unfinished"],["lab.dates","schedule"],["lab.files","files"]]
         });

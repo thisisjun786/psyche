@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: MIT
-//! A disposable projection of the live provenance links in a PostgreSQL seat.
+//! Disposable projections of live seat provenance and memory dependencies.
+
+pub use crate::memory::dependencies;
+pub use dependencies::restore_dependencies;
 
 use reqwest::{Client as Http, RequestBuilder};
 use serde::{Deserialize, Serialize};

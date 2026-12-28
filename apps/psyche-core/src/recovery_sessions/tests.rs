@@ -1,0 +1,455 @@
+// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+use super::*;
+use crate::{exclusions::Exclusions, hands, index, live::talks::opening};
+use psyche_record::Session;
+use psyche_types::{Delivery, Entry, Message, MessageId, RunId, SessionKey};
+
+const SEAT: &str = "3cc885ea-4596-4a82-a462-8ecddf9bf2a3";
+const TOKEN: &str = "25fc80ec-4437-492d-b48e-0392df6ed62b";
+
+async fn record(db: &psyche_record::Sessions, key: &SessionKey, text: &str) -> String {
+    let mut writer = Session::open(
+        key.clone(),
+        RunId(1),
+        &hands::gate(),
+        db.create(key).unwrap(),
+    )
+    .await
+    .unwrap();
+    let items = writer
+        .record_batch(vec![
+            opening(key),
+            Entry::Words(Message {
+                id: MessageId(1),
+                delivery: Delivery::Immediate,
+                text: text.into(),
+            }),
+            Entry::Placed(MessageId(1)),
+            Entry::Ended {
+                why: "done".into(),
+                answer: None,
+            },
+        ])
+        .await
+        .unwrap();
+    writer.line_source(&items[1], 0).id
+}
+
+fn bind(root: &Path) {
+    fs::write(
+        root.join("engines.postgres"),
+        serde_json::to_vec(&[SEAT, TOKEN]).unwrap(),
+    )
+    .unwrap();
+}
+
+#[tokio::test]
+async fn replay_matches_real_seat_and_line_ids_and_preserves_unrelated_history() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("sessions");
+    let live = psyche_record::Sessions::at(&dir);
+    let main = index::key("old/thread");
+    let other = index::key("separate");
+    let lost = record(&live, &main, "Forget the lilacs").await;
+    let keep = record(&live, &other, "Remember the roses").await;
+    let sessions = RecoverySessions::new(dir.clone());
+    assert!(sessions.capture().is_err());
+    bind(&dir);
+    fs::write(dir.join("gateway.json"), "never-archive").unwrap();
+    let (bytes, lock) = sessions.capture().unwrap();
+    assert_eq!(
+        sessions.binding(&bytes).unwrap(),
+        Some((SEAT.into(), TOKEN.into()))
+    );
+    assert!(
+        !std::str::from_utf8(&bytes)
+            .unwrap()
+            .contains("never-archive")
+    );
+    assert!(live.resume(&main).is_err());
+    drop(lock);
+    let _writer = live.resume(&main).unwrap();
+    assert!(matches!(sessions.capture(), Err(Error::Busy)));
+    assert!(matches!(sessions.lock(), Err(Error::Busy)));
+    let dest = root.path().join("restored");
+    sessions
+        .restore(
+            Some(&bytes),
+            &dest,
+            &[(SEAT.into(), lost), ("another seat".into(), keep)],
+            &[],
+        )
+        .unwrap();
+    let restored = psyche_record::Sessions::at(&dest);
+    assert_eq!(
+        restored.history(&other).unwrap(),
+        live.history(&other).unwrap()
+    );
+    assert!(restored.entries(&main).unwrap().withdrawn.contains(&2));
+    assert!(
+        restored
+            .history(&main)
+            .unwrap()
+            .iter()
+            .all(|i| !matches!(&i.event,Entry::Words(w) if w.text.contains("lilacs")))
+    );
+    assert!(!dest.join("gateway.json").exists());
+}
+
+#[test]
+fn capture_and_replay_keep_only_the_latest_rule_names() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("sessions");
+    let sessions = RecoverySessions::new(dir.clone());
+    let (empty, lock) = sessions.capture().unwrap();
+    assert!(sessions.binding(&empty).unwrap().is_none());
+    drop(lock);
+    fs::create_dir_all(&dir).unwrap();
+    bind(&dir);
+    let owner = index::owner();
+    let rules = Exclusions::open(&dir, &owner, &[]).unwrap();
+    rules
+        .input("My room number is 4417, don't keep it.".into(), None, false)
+        .unwrap();
+    let (bytes, lock) = sessions.capture().unwrap();
+    assert!(!std::str::from_utf8(&bytes).unwrap().contains("4417"));
+    assert!(
+        rules
+            .input(
+                "My locker number is 5528, don't keep it.".into(),
+                None,
+                false
+            )
+            .is_err()
+    );
+    drop(lock);
+    let first = root.path().join("first");
+    sessions.restore(Some(&bytes), &first, &[], &[]).unwrap();
+    let old = Exclusions::open(&first, &owner, &[]).unwrap();
+    assert!(
+        !old.summary("My room number is 9918.".into())
+            .unwrap()
+            .contains("9918")
+    );
+    let latest = root.path().join("latest");
+    let id = crate::exclusions::owner_id(&owner);
+    sessions
+        .restore(
+            Some(&bytes),
+            &latest,
+            &[],
+            &[
+                (SEAT.into(), id.clone(), r#"["locker"]"#.into()),
+                ("other".into(), id, "[]".into()),
+            ],
+        )
+        .unwrap();
+    let new = Exclusions::open(&latest, &owner, &[]).unwrap();
+    assert!(
+        !new.summary("My locker number is 5528.".into())
+            .unwrap()
+            .contains("5528")
+    );
+    assert!(
+        new.summary("My room number is 9918.".into())
+            .unwrap()
+            .contains("9918")
+    );
+}
+
+#[test]
+fn an_empty_set_predating_the_first_journal_keeps_later_exclusions() {
+    let root = tempfile::tempdir().unwrap();
+    let sessions = RecoverySessions::new(root.path().join("empty"));
+    let (bytes, _lock) = sessions.capture().unwrap();
+    let owner = index::owner();
+    let id = exclusions::owner_id(&owner);
+    let policies = [(SEAT.into(), id, r#"["locker"]"#.into())];
+    for (name, part) in [("empty-set", Some(bytes.as_slice())), ("legacy-set", None)] {
+        let dir = root.path().join(name);
+        sessions.restore(part, &dir, &[], &policies).unwrap();
+        assert!(!dir.join(seat::MARKER).exists());
+        let rules = Exclusions::open(&dir, &owner, &[]).unwrap();
+        assert!(
+            !rules
+                .summary("My locker number is 8532.".into())
+                .unwrap()
+                .contains("8532")
+        );
+        let (archived, _) = RecoverySessions::new(dir).capture().unwrap();
+        assert!(
+            Backup::parse(&archived)
+                .unwrap()
+                .rules
+                .contains_key(&exclusions::owner_id(&owner))
+        );
+    }
+}
+
+#[test]
+fn missing_rules_and_links_fail_closed() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("sessions");
+    fs::create_dir(&dir).unwrap();
+    bind(&dir);
+    let owner = index::owner();
+    Exclusions::open(&dir, &owner, &[]).unwrap();
+    let sessions = RecoverySessions::new(dir.clone());
+    let kinds = dir
+        .join(format!(
+            "exclusions-{}",
+            crate::exclusions::owner_id(&owner)
+        ))
+        .join("kinds.json");
+    fs::remove_file(&kinds).unwrap();
+    assert!(sessions.capture().is_err());
+    let private = root.path().join("private");
+    fs::write(&private, "[]").unwrap();
+    std::os::unix::fs::symlink(private, kinds).unwrap();
+    assert!(sessions.capture().is_err());
+}
+
+#[tokio::test]
+async fn interrupted_publication_is_closed_to_offline_and_live_readers() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("sessions");
+    let live = psyche_record::Sessions::at(&dir);
+    let key = index::key("pending");
+    record(&live, &key, "private words").await;
+    let marker = root.path().join(".psyche-restore-pending");
+    fs::write(&marker, "pending").unwrap();
+    assert!(index::list(&key.owner, &dir).is_err());
+    assert!(index::receipts(&key.owner, &dir, &key.name).is_err());
+    assert!(seat::select(&dir, None, &mut vec![]).await.is_err());
+    fs::remove_file(&marker).unwrap();
+    assert_eq!(index::list(&key.owner, &dir).unwrap().len(), 1);
+    let seat = seat::select(&dir, None, &mut vec![]).await.unwrap();
+    assert!(matches!(
+        RecoverySessions::new(dir).lock(),
+        Err(Error::Busy)
+    ));
+    drop(seat);
+}
+
+#[tokio::test]
+#[ignore = "requires an isolated local PostgreSQL with database creation rights"]
+async fn postgres_replays_later_forget_and_exclusion_from_the_tracked_ledger() {
+    use psyche_seat_pg::PostgresSeat;
+    use psyche_storage::{
+        large_files::LargeFiles,
+        recovery::{Backups, Ledger, Plan},
+    };
+    use std::{env, process, sync::Arc};
+
+    async fn connect(url: &str) -> tokio_postgres::Client {
+        let (db, driver) = tokio_postgres::connect(url, tokio_postgres::NoTls)
+            .await
+            .unwrap();
+        tokio::spawn(driver);
+        db
+    }
+
+    let url = env::var("PSYCHE_RECOVERY_TEST_URL").unwrap();
+    // Give the real seat selection path its own environment without altering
+    // other tests. Drop the disposable databases even on a failed assertion.
+    let Some(root) = env::var_os("PSYCHE_SESSION_TEST_ROOT") else {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let admin = connect(&url).await;
+        let names = ["live", "empty"].map(|label| format!("sessions_{label}_{}", process::id()));
+        let mut child = process::Command::new(env::current_exe().unwrap());
+        for (name, var) in names
+            .iter()
+            .zip(["SESSION_TEST_LIVE", "SESSION_TEST_EMPTY"])
+        {
+            admin
+                .batch_execute(&format!("CREATE DATABASE {name}"))
+                .await
+                .unwrap();
+            child.env(var, format!("{}/{name}", url.rsplit_once('/').unwrap().0));
+        }
+        let path = root.join("settings.json");
+        fs::write(
+            &path,
+            serde_json::to_vec(
+                &serde_json::json!({"ledger":root.join("ledger"), "state":root.join("state")}),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let status = child.env("PSYCHE_SESSION_TEST_ROOT", root)
+            .env("PSYCHE_RECOVERY", path)
+            .env("ICARUS_API_KEY", "never-archive")
+            .env_remove("PSYCHE_RECOVERY_DIR").env_remove("PSYCHE_RECOVERY_CHECKPOINT")
+            .args(["--ignored", "--exact", "recovery_sessions::tests::postgres_replays_later_forget_and_exclusion_from_the_tracked_ledger"])
+            .status().unwrap();
+        for name in names {
+            admin
+                .batch_execute(&format!("DROP DATABASE {name} WITH (FORCE)"))
+                .await
+                .unwrap();
+        }
+        assert!(status.success());
+        return;
+    };
+    let root = PathBuf::from(root);
+    let live = env::var("SESSION_TEST_LIVE").unwrap();
+    let empty = env::var("SESSION_TEST_EMPTY").unwrap();
+    for address in [&live, &empty] {
+        PostgresSeat::prepare(address.parse().unwrap())
+            .await
+            .unwrap();
+    }
+    let mut source = connect(&live).await;
+    let mut target = connect(&empty).await;
+    let dir = root.join("sessions");
+    for folder in ["state", "ledger", "backups"] {
+        fs::create_dir(root.join(folder)).unwrap();
+    }
+    let ledger =
+        Ledger::create_tracked(&root.join("ledger"), &root.join("state/checkpoint")).unwrap();
+    ledger.enroll(&mut source).await.unwrap();
+    for wrong in [None, Some(SEAT)] {
+        assert!(
+            PostgresSeat::open_journal_with_recovery(live.parse().unwrap(), None, wrong)
+                .await
+                .is_err()
+        );
+    }
+    assert!(
+        source
+            .query_opt("SELECT FROM psyche_seat.journals", &[])
+            .await
+            .unwrap()
+            .is_none()
+    );
+    let seat = seat::select(&dir, Some(live.as_ref()), &mut vec![])
+        .await
+        .unwrap();
+    let key = index::key("source");
+    let other = index::key("unrelated");
+    let db = psyche_record::Sessions::at(&dir);
+    let id = record(&db, &key, "later forgotten").await;
+    record(&db, &other, "independent history").await;
+    // The note points to an engine record, not directly to the user line.
+    // The ledger contains only the root. The seat supplies the dependency.
+    use psyche_outlets::commit::{Claimed, Committed, Proposal, Step, StepKey};
+    use psyche_types::{At, Json, Note, Seen, SourceRef};
+    seat.start("moirai").await.unwrap();
+    let step = Step {
+        engine: "moirai".into(),
+        owner: key.owner.clone(),
+        key: StepKey("keep".into()),
+        basis: vec![],
+        seen: None,
+    };
+    let Claimed::Yours(claim) = seat.claim(step, At(1), 100, 3).await.unwrap() else {
+        panic!("missing claim")
+    };
+    let proposal = Proposal {
+        kind: "memory".into(),
+        at: At(1),
+        body: Json("{}".into()),
+        made_from: vec![SourceRef {
+            id: id.clone(),
+            revision: 1,
+        }],
+    };
+    assert_eq!(
+        seat.commit(claim, vec![proposal]).await.unwrap(),
+        Committed::Written(vec![1])
+    );
+    let mut writer = Session::open(
+        key.clone(),
+        RunId(2),
+        &hands::gate(),
+        db.resume(&key).unwrap(),
+    )
+    .await
+    .unwrap();
+    let note = writer
+        .record(Entry::Note(
+            "recall".into(),
+            Note {
+                text: "private interpretation".into(),
+                seen: Seen::Everyone,
+                from: vec![SourceRef {
+                    id: "record:1".into(),
+                    revision: 1,
+                }],
+            },
+        ))
+        .await
+        .unwrap();
+    drop(writer);
+    drop(seat);
+    let plan = Plan::new(&[])
+        .unwrap()
+        .with_sessions(Arc::new(RecoverySessions::new(dir.clone())));
+    let open = |ledger| {
+        Backups::open(
+            &root.join("backups"),
+            plan.clone(),
+            ledger,
+            60.try_into().unwrap(),
+            2.try_into().unwrap(),
+        )
+        .unwrap()
+    };
+    let mut sets = open(ledger);
+    let files = LargeFiles::built_in(root.join("data"));
+    db.set_title(&other, "never-archive").unwrap();
+    assert!(sets.run(&mut source, &files, true).await.is_err());
+    assert!(sets.list().unwrap().is_empty());
+    db.set_title(&other, "independent title").unwrap();
+    let archive = sets.run(&mut source, &files, true).await.unwrap().unwrap();
+    drop(sets);
+    let (seat, policy_log) = seat::select_for_chat(&dir, Some(live.as_ref()), &mut vec![])
+        .await
+        .unwrap();
+    let policy = Exclusions::open(&dir, &key.owner, &[])
+        .unwrap()
+        .with_policy_log(policy_log, &key.owner);
+    seat.withdraw_source(&id).await.unwrap();
+    policy
+        .input("My room number is 4417, don't keep it.".into(), None, false)
+        .unwrap();
+    drop(seat);
+    let dest = root.join("restored");
+    let reopened = seat::recovery(true).unwrap().unwrap();
+    open(reopened)
+        .restore(&mut target, &archive, &dest)
+        .await
+        .unwrap();
+    let dir = dest.join("sessions");
+    let restored = psyche_record::Sessions::at(&dir);
+    assert!(restored.entries(&key).unwrap().withdrawn.contains(&2));
+    assert!(
+        restored
+            .entries(&key)
+            .unwrap()
+            .withdrawn
+            .contains(&note.seq)
+    );
+    assert!(
+        !restored
+            .history(&key)
+            .unwrap()
+            .iter()
+            .any(|i| i.seq == note.seq)
+    );
+    assert_eq!(
+        restored.history(&other).unwrap(),
+        db.history(&other).unwrap()
+    );
+    let policy = Exclusions::open(&dir, &key.owner, &[]).unwrap();
+    assert!(
+        !policy
+            .summary("My room number is 1328.".into())
+            .unwrap()
+            .contains("1328")
+    );
+    seat::select(&dir, Some(empty.as_ref()), &mut vec![])
+        .await
+        .unwrap();
+}

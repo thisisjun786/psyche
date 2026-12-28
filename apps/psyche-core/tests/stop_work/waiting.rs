@@ -151,11 +151,7 @@ fn resumed(root: &Path, gateway: &Gateway, signal: &str, code: i32) -> bool {
     let journal = |file: fs::DirEntry| {
         fs::read_link(file.path()).is_ok_and(|path| {
             path.starts_with(root.join("sessions"))
-                && !path
-                    .file_name()
-                    .unwrap()
-                    .to_string_lossy()
-                    .starts_with("engines")
+                && path.extension().is_some_and(|ext| ext == "jsonl")
         })
     };
     let start = Instant::now();

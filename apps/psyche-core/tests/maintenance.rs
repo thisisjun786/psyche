@@ -140,6 +140,7 @@ async fn exercise(urls: Vec<String>) {
         command
             .env_clear()
             .env("PATH", std::env::var_os("PATH").unwrap())
+            .env("PSYCHE_HOME", root.join("data"))
             .env("PSYCHE_RECOVERY", &config)
             .env("PSYCHE_SEAT_POSTGRES", &urls[0])
             .env("PSYCHE_TARGET_POSTGRES", &urls[1])
@@ -148,7 +149,7 @@ async fn exercise(urls: Vec<String>) {
             .current_dir(root);
         command
     };
-    let invoke = |args: &[&str]| command(args).output().unwrap();
+    let invoke = |args: &[&str]| tokio::task::block_in_place(|| command(args).output().unwrap());
     success(invoke(&["backup", "init"]));
     let checkpoint = root.join("state/checkpoint");
     let saved = fs::read(&checkpoint).unwrap();
@@ -229,9 +230,12 @@ async fn exercise(urls: Vec<String>) {
     fs::write(&latest_copy, saved).unwrap();
     assert_eq!(success(invoke(&["backup", "due"])), "not due");
     let set = success(invoke(&["backup", "run"]));
-    db.batch_execute("UPDATE lab.chat SET message='later' WHERE source='keep'")
-        .await
-        .unwrap();
+    db.batch_execute(
+        "UPDATE lab.chat SET message='later' WHERE source='keep';
+        UPDATE lab.permissions SET allowed=false; UPDATE lab.dates SET due='2031-02-03'",
+    )
+    .await
+    .unwrap();
     branch.write("keep", b"later").unwrap();
     branch.commit().unwrap();
     branch.push(&db).await.unwrap();
@@ -246,6 +250,12 @@ async fn exercise(urls: Vec<String>) {
     check_no_key(&archive);
     let dest = root.join("restored");
     let restore = ["restore", &set, dest.to_str().unwrap()];
+    let sessions = archive.join("sessions");
+    let original = fs::read(&sessions).unwrap();
+    fs::write(&sessions, "changed").unwrap();
+    failure(invoke(&restore), "sessions");
+    assert!(!dest.exists());
+    fs::write(&sessions, original).unwrap();
     let chat = archive.join("lab.chat.copy");
     let bytes = fs::read(&chat).unwrap();
     fs::write(&chat, "broken").unwrap();
@@ -261,6 +271,15 @@ case "$0" in */new) echo 'psyche 2.0' ;; *) exit 1 ;; esac
     fs::set_permissions(&candidate, fs::Permissions::from_mode(0o755)).unwrap();
     let version = success(invoke(&["--version"]));
     let update = |checksum: &str| invoke(&["update", candidate.to_str().unwrap(), checksum]);
+    failure(invoke(&restore), "database in use");
+    assert!(!dest.exists());
+    failure(
+        command(&["update", candidate.to_str().unwrap(), &hash(bad)])
+            .env("PSYCHE_HOME", root.join("elsewhere"))
+            .output()
+            .unwrap(),
+        "data/sessions",
+    );
     failure(update(&hash(bad)), "database in use");
     drop(db);
     closed.await.unwrap().unwrap();
@@ -290,6 +309,28 @@ case "$0" in */new) echo 'psyche 2.0' ;; *) exit 1 ;; esac
     fs::write(&ledger, current.0).unwrap();
     fs::write(&witness, current.1).unwrap();
     success(invoke(&restore));
+    let preview = success(invoke(&["restore", "inspect"]));
+    for change in [
+        "lab.permissions",
+        "false",
+        "true",
+        "lab.dates",
+        "2031-02-03",
+        "2030-01-01",
+    ] {
+        assert!(preview.contains(change), "{preview}");
+    }
+    let without_source = success(
+        command(&["restore", "inspect"])
+            .env_remove("PSYCHE_SEAT_POSTGRES")
+            .output()
+            .unwrap(),
+    );
+    assert!(without_source.contains("Original database unavailable"));
+    assert!(without_source.contains("2030-01-01"));
+    assert!(!without_source.contains("2031-02-03"));
+    let token = preview.split_whitespace().last().unwrap();
+    failure(invoke(&["restore", "confirm", "wrong"]), "review");
     let db = connect(&urls[1].parse().unwrap()).await;
     let row = db
         .query_one("SELECT message FROM lab.chat", &[])
@@ -329,6 +370,27 @@ case "$0" in */new) echo 'psyche 2.0' ;; *) exit 1 ;; esac
     assert_eq!(branch.read("keep").unwrap(), b"the original");
     assert!(branch.read("secret").is_err());
     failure(invoke(&restore), "new folder");
+    drop(db);
+    let changed = connect(&source).await;
+    changed
+        .batch_execute("UPDATE lab.dates SET due='2032-03-04'")
+        .await
+        .unwrap();
+    drop(changed);
+    failure(invoke(&["restore", "confirm", token]), "review");
+    let preview = success(invoke(&["restore", "inspect"]));
+    success(invoke(&[
+        "restore",
+        "confirm",
+        preview.split_whitespace().last().unwrap(),
+    ]));
+    assert!(
+        Ledger::open_tracked(&root.join("ledger"), &checkpoint)
+            .unwrap()
+            .pending_review()
+            .unwrap()
+            .is_none()
+    );
     let acceptable = b"#!/bin/sh\necho 'psyche 2.0'\n";
     fs::write(&candidate, acceptable).unwrap();
     success(update(&hash(acceptable)));

@@ -26,6 +26,8 @@ pub(super) struct Part {
 }
 type Objects = BTreeMap<String, u64>;
 pub(super) struct Manifest {
+    pub hash: Sha256,
+    pub sessions: Option<Vec<u8>>,
     pub tables: Vec<Part>,
     pub objects: Objects,
     pub bundles: super::forge::backup::Bundles,
@@ -153,6 +155,7 @@ impl Plan {
         files: &LargeFiles,
         set: &Path,
         id: Uuid,
+        sessions: Option<&[u8]>,
     ) -> Result<Seal> {
         let bound = tx
             .query_opt("SELECT ledger FROM psyche_seat.recovery", &[])
@@ -182,6 +185,14 @@ impl Plan {
         for (key, len) in self.objects(tx).await? {
             transfer(files, target.streamed().unwrap(), &key, len).await?;
             manifest.push_str(&format!("{key}\t{len}\n"));
+        }
+        self.check_binding(tx, sessions).await?;
+        if let Some(bytes) = sessions {
+            let mut part = File::create_new(set.join("sessions")).await?;
+            part.write_all(bytes).await?;
+            part.flush().await?;
+            part.sync_all().await?;
+            manifest.push_str(&format!("sessions\t{}\n", digest(bytes)));
         }
         self.capture_git(tx, set, id, &mut manifest).await?;
         let mut file = File::create_new(set.join("manifest")).await?;
@@ -301,8 +312,25 @@ impl Plan {
         }
         let mut objects = Objects::new();
         let mut bundles = super::forge::backup::Bundles::new();
+        let mut sessions = None;
         for line in lines {
             let (key, len) = line.split_once('\t').ok_or_else(bad)?;
+            if key == "sessions" {
+                let path = set.join(key);
+                let hash = len.parse().map_err(|_| bad())?;
+                if sessions.is_some()
+                    || !fs::symlink_metadata(&path).await.is_ok_and(|m| m.is_file())
+                {
+                    return Err(Error::Mismatch(key.into()));
+                }
+                let bytes = fs::read(&path).await?;
+                if digest(&bytes) != hash {
+                    return Err(Error::Mismatch(key.into()));
+                }
+                table_files.insert(path);
+                sessions = Some(bytes);
+                continue;
+            }
             if let Some(id) = key.strip_prefix("git/") {
                 let id = uuid::Uuid::parse_str(id).map_err(|_| bad())?;
                 let hash = len.parse().map_err(|_| bad())?;
@@ -351,6 +379,8 @@ impl Plan {
             }
         }
         Ok(Manifest {
+            sessions,
+            hash: digest(manifest.as_bytes()),
             tables,
             objects,
             bundles,
@@ -384,6 +414,7 @@ async fn only_authenticated_manifests_report_unsupported_versions() {
         set_id: None,
         tables: Vec::new(),
         forge: None,
+        sessions: None,
     };
     for version in [1, 3] {
         let header = format!("psyche-backup-v{version}\n");

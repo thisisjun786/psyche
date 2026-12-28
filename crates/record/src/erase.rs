@@ -157,7 +157,7 @@ impl Copies {
         merge(spans)
     }
 
-    fn redact_reply(&self, text: &mut String) -> bool {
+    pub(super) fn redact_reply(&self, text: &mut String) -> bool {
         let spans = self.reply_spans(text);
         self.replace(text, &spans);
         !spans.is_empty()

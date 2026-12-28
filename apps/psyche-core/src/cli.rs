@@ -29,6 +29,8 @@ Usage:
   psyche backup init|run|due|watch|list Manage registered PostgreSQL, Git and file backups
   psyche verify SET                     Check a backup and the withdrawal ledger
   psyche restore SET NEW_FOLDER         Restore to PSYCHE_TARGET_POSTGRES
+  psyche restore inspect                Compare current and restored permissions and dates
+  psyche restore confirm TOKEN          Enable delivery after reviewing changes
   psyche update CANDIDATE SHA256        Back up, rehearse recovery, replace this executable
                                        and migrate the database
   psyche rollback                       Go back to the version and data before the update

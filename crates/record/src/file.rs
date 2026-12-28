@@ -18,6 +18,10 @@ use std::sync::{
     atomic::{AtomicU64, Ordering},
 };
 
+#[cfg(unix)]
+mod backup;
+#[cfg(unix)]
+pub use backup::JournalBackup;
 mod pool;
 mod purge;
 
@@ -39,9 +43,19 @@ struct Batch {
 /// Each handle owns the exclusive OS lock from the first open until drop.
 pub struct FileStore(Arc<Mutex<Journal>>);
 
+// A child between fork and exec can retain the descriptor after drop.
+pub(super) struct DirectoryLock(pub(super) File);
+
+impl Drop for DirectoryLock {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
 struct Journal {
     file: File,
     directory: Option<crate::Sessions>,
+    root_guard: Option<DirectoryLock>,
     path: PathBuf,
     #[cfg(unix)]
     file_id: (u64, u64),
@@ -152,6 +166,7 @@ impl FileStore {
         Ok(Self(Arc::new(Mutex::new(Journal {
             file,
             directory: None,
+            root_guard: None,
             path,
             #[cfg(unix)]
             file_id,

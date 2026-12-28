@@ -77,6 +77,12 @@ project, and pass the live withdrawal authority, also for a restored database.
 Each write asks the withdrawal authority before it locks the seat, so the
 authority may use the same database and pool.
 
+Installation recovery rebuilds the `memory_words` full-text index from
+the surviving memory payloads before publishing the database. The same
+search works on a new installation without that index. The separate
+`PgView` projection needs a fresh view and the engine's startup
+`follow` pass with the restored journal, seat and configured embedder.
+
 Every statement filters by scope. For enforcement by PostgreSQL too, connect as
 a role without `BYPASSRLS` that does not own the table. Grant it `USAGE` on the
 schema, `SELECT, UPDATE` on `seats`, `SELECT` on `sources` and `SELECT, INSERT,

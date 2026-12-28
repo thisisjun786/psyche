@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 use crate::{
     FileStore, Store, StoreError,
-    file::{snapshot, sync_parent, unsure},
+    file::{DirectoryLock, snapshot, sync_parent, unsure},
     validate,
 };
 use psyche_types::*;
@@ -19,8 +19,8 @@ pub use whole::{Entries, Launch, RebuildView};
 
 #[derive(Clone)]
 pub struct Sessions {
-    root: PathBuf,
-    hidden: Vec<String>,
+    pub(super) root: PathBuf,
+    pub(super) hidden: Vec<String>,
 }
 
 impl std::fmt::Debug for Sessions {
@@ -52,7 +52,7 @@ fn name(key: &SessionKey) -> String {
     }
     name
 }
-fn decode(path: &Path) -> Option<String> {
+pub(super) fn decode(path: &Path) -> Option<String> {
     if path.extension()? != "jsonl" {
         return None;
     }
@@ -99,6 +99,18 @@ impl Sessions {
             .join(name(key))
             .with_extension("jsonl")
     }
+    // A snapshot holds the root exclusively until the host has also taken
+    // its database snapshot. Ordinary writers still run concurrently.
+    fn writing(&self) -> io::Result<Option<DirectoryLock>> {
+        #[cfg(unix)]
+        {
+            let root = fs::File::open(&self.root)?;
+            root.try_lock_shared()?;
+            Ok(Some(DirectoryLock(root)))
+        }
+        #[cfg(not(unix))]
+        Ok(None)
+    }
     pub fn create(&self, key: &SessionKey) -> io::Result<FileStore> {
         if key.name.len() > MAX_NAME {
             return Err(io::Error::new(
@@ -115,13 +127,16 @@ impl Sessions {
             use std::os::unix::fs::DirBuilderExt;
             folders.mode(0o700);
         }
-        folders.recursive(true).create(&dir)?;
+        folders.recursive(true).create(&self.root)?;
+        let guard = self.writing()?;
+        folders.create(&dir)?;
         sync_parent(&dir)?;
-        FileStore::options(&path, true, true).map(|s| s.in_directory(key))
+        FileStore::options(&path, true, true).map(|s| s.in_directory(key, guard))
     }
     pub fn resume(&self, key: &SessionKey) -> io::Result<FileStore> {
         self.check_key(key)?;
-        FileStore::options(&self.path(key), false, false).map(|s| s.in_directory(key))
+        let guard = self.writing()?;
+        FileStore::options(&self.path(key), false, false).map(|s| s.in_directory(key, guard))
     }
     pub(super) fn keys(&self, owner: &Owner) -> Result<Vec<SessionKey>, StoreError> {
         let dir = match fs::read_dir(self.root.join(owner_id(owner))) {
@@ -305,6 +320,7 @@ impl Sessions {
     }
     pub fn set_title(&self, key: &SessionKey, title: &str) -> io::Result<()> {
         self.check_key(key)?;
+        let _guard = self.writing()?;
         let title = crate::text::stored(title, &self.hidden, None);
         let path = self.path(key);
         fs::metadata(&path)?;
@@ -367,6 +383,7 @@ impl Sessions {
         seq: u64,
         new_name: &str,
     ) -> Result<SessionKey, StoreError> {
+        let _guard = self.writing().map_err(unsure)?;
         // Prevent publication of a pre-erasure snapshot after the sweep.
         let _publication = self.publication_lock(from)?;
         let lines = snapshot(&self.path(from), from)?;

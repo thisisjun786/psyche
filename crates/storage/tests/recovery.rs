@@ -888,8 +888,12 @@ async fn check_sequences(mut source: Client, mut target: Client, dir: Temp) {
     );
 }
 
+#[path = "recovery/dependencies.rs"]
+mod dependencies;
 #[path = "recovery/forge.rs"]
 mod forge;
+#[path = "recovery/search.rs"]
+mod search;
 
 #[tokio::test]
 async fn product_schemas_follow_seat_visibility_and_withdrawal_across_restore() {
@@ -1519,7 +1523,7 @@ async fn historical_inventory_survives_registration_changes_and_free_sequences_a
             .await
             .unwrap()
             .unwrap();
-        assert_eq!(backups.list().unwrap(), [new.clone()]);
+        assert_eq!(backups.list().unwrap(), std::slice::from_ref(&new));
         for layout in [
             "CREATE TABLE app.dates(id text, due date) PARTITION BY RANGE(due);
              CREATE TABLE app.extra PARTITION OF app.dates DEFAULT;",
@@ -1535,9 +1539,76 @@ async fn historical_inventory_survives_registration_changes_and_free_sequences_a
                 .unwrap();
             let duplicate = backups.run(&mut source, &files, true).await;
             assert!(matches!(duplicate, Err(Error::Mismatch(name)) if name.contains("app.")));
-            assert_eq!(backups.list().unwrap(), [new.clone()]);
+            assert_eq!(backups.list().unwrap(), std::slice::from_ref(&new));
             backups.verify(&new).await.unwrap();
         }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn retry_after_publication_before_commit_replays_new_withdrawals() {
+    databases(|mut source, mut target, dir| async move {
+        let (log, files, hashes) = seed(&mut source, &dir).await;
+        let set = dir.0.join("set");
+        let dest = dir.0.join("restored");
+        plan().capture(&mut source, &files, &set, &log).await.unwrap();
+        // Interrupt the final database write, after publication.
+        target.batch_execute(
+            "CREATE TABLE psyche_seat.restore_receipt(review uuid PRIMARY KEY, roles text NOT NULL, folder bytea NOT NULL, inventory text NOT NULL, ready boolean NOT NULL DEFAULT false);
+             CREATE FUNCTION app.abort_commit() RETURNS trigger LANGUAGE plpgsql AS
+             $$ BEGIN RAISE EXCEPTION 'interruption'; END $$;
+             CREATE TRIGGER interrupt AFTER INSERT ON psyche_seat.restore_receipt FOR EACH ROW EXECUTE FUNCTION app.abort_commit()"
+        ).await.unwrap();
+        assert!(plan().restore(&mut target, &set, &dest, &log).await.is_err());
+        assert!(target.query("TABLE psyche_seat.recovery", &[]).await.unwrap().is_empty());
+        assert!(dest.join(".psyche-restore-pending").exists());
+        target.batch_execute("DROP TRIGGER interrupt ON psyche_seat.restore_receipt").await.unwrap();
+        log.withdraw(&log.id().to_string(), "one", "message").unwrap();
+        plan().restore(&mut target, &set, &dest, &log).await.unwrap();
+        assert!(!dest.join("files").join(hashes[0].to_string()).exists());
+        assert_eq!(fs::read(dest.join("files").join(hashes[1].to_string())).unwrap(), b"kept file");
+    }).await;
+}
+
+#[tokio::test]
+async fn changing_a_sql_null_to_json_null_requires_another_review() {
+    databases(|mut source, mut target, dir| async move {
+        let (log, files, _) = seed(&mut source, &dir).await;
+        for db in [&source, &target] {
+            db.batch_execute("ALTER TABLE app.permissions ADD COLUMN rule jsonb")
+                .await
+                .unwrap();
+        }
+        let set = dir.0.join("set");
+        plan()
+            .capture(&mut source, &files, &set, &log)
+            .await
+            .unwrap();
+        plan()
+            .restore(&mut target, &set, &dir.0.join("dest"), &log)
+            .await
+            .unwrap();
+        let preview = plan()
+            .review(&mut target, Some(&mut source), &log, None)
+            .await
+            .unwrap();
+        let token = preview.split_whitespace().last().unwrap();
+        target
+            .batch_execute("UPDATE app.permissions SET rule='null'::jsonb")
+            .await
+            .unwrap();
+        assert!(matches!(
+            plan()
+                .review(&mut target, Some(&mut source), &log, Some(token))
+                .await,
+            Err(Error::ReviewRequired)
+        ));
+        let changed = plan()
+            .review(&mut target, Some(&mut source), &log, None)
+            .await
+            .unwrap();
+        assert!(changed.contains("- 1x Permission") && changed.contains("+ 1x Permission"));
     })
     .await;
 }

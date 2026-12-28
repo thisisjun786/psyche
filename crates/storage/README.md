@@ -86,11 +86,17 @@ ledger directory and the core's latest `Checkpoint` outside every restore set.
    numbers may skip ahead. `verify` checks the
    manifest against the separate ledger and reads every part. Prepare a fresh
    database with `PostgresSeat::prepare` and the matching product migrations.
-   Restore into a new local file directory. Discard an interrupted target and
-   retry in a fresh one. Only one copy of a journal can be active.
+   Attach the core's `Sessions` adapter with `Plan::with_sessions` when
+   the database has a journal binding. The adapter holds writers out of
+   the snapshot and scrubs withdrawn sources before publication. Only
+   one copy of a journal can be active. Retry an interrupted restore with
+   the same set, database and folder. The sealed directory and PostgreSQL
+   receipt distinguish a rollback from a lost commit response. Keep the
+   target offline until the final search rebuild succeeds.
 4. Route notifications and sends through `Ledger::dispatch` with stable action
    IDs. Every restore pauses both until the core shows the restored permissions
-   and dates and records the person's confirmation with `confirm`. Reconcile
+   and dates and records the person's confirmation. `Plan::review` compares
+   registered rows and checks the resulting token under locks. Reconcile
    any previously started action before considering a new one.
 5. For an upgrade, pass the change to `Plan::upgrade`. It rehearses a new
    backup in a freshly migrated database and runs the change under the source
@@ -121,6 +127,13 @@ missed an event.
 `links::Neo4j` uses the Query API of a dedicated graph database. The caller
 supplies the authenticated scope and HTTP client. A PostgreSQL fallback tells
 the core to schedule a rebuild. After an unconfirmed commit, read back first.
+
+For databases using migration 0415, register the original dependency
+tables in foreign-key order. The owner-only `links::dependencies::Scope`
+checks the authenticated agent and holder's typed reverse walk against
+PostgreSQL. A mismatch quarantines that scope until a full rebuild passes.
+Restore rotates the epoch and audits the new generation in the import
+transaction. The disposable `psyche_links` tables stay outside backups.
 
 ## Hosting Git on the same computer
 

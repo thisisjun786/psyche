@@ -37,6 +37,7 @@ pub(crate) struct LateNotice {
 #[derive(Clone)]
 pub(crate) struct Exclusions {
     folder: PathBuf,
+    recovery: Option<(crate::seat::PolicyLog, String)>,
     hidden: Arc<[String]>,
     pending: Arc<Mutex<Option<Pending>>>,
     talk: Arc<Mutex<Talk>>,
@@ -61,19 +62,39 @@ impl Talk {
     }
 }
 
+pub(crate) fn owner_id(owner: &Owner) -> String {
+    let mut id = Sha256::new();
+    for name in [owner.product(), owner.person(), owner.agent()] {
+        id.update((name.len() as u64).to_be_bytes());
+        id.update(name);
+    }
+    base16ct::lower::encode_string(&id.finalize())
+}
+
+pub(crate) fn canonical_rules(bytes: &[u8], hidden: &[String]) -> std::io::Result<String> {
+    let kinds: Kinds = serde_json::from_slice(bytes)?;
+    if kinds
+        .iter()
+        .any(|kind| mask(kind.name(), hidden) != kind.name())
+    {
+        return Err(std::io::ErrorKind::InvalidData.into());
+    }
+    Ok(serde_json::to_string(&kinds)?)
+}
+
+fn mask(text: &str, hidden: &[String]) -> String {
+    let mut mask = psyche_record::StreamingMasker::new(hidden.to_vec());
+    let mut safe = mask.push(text);
+    safe.push_str(&mask.finish());
+    safe
+}
+
 impl Exclusions {
     pub(crate) fn open(dir: &Path, owner: &Owner, hidden: &[String]) -> Result<Self, &'static str> {
-        let mut id = Sha256::new();
-        for name in [owner.product(), owner.person(), owner.agent()] {
-            id.update((name.len() as u64).to_be_bytes());
-            id.update(name);
-        }
-        let folder = dir.join(format!(
-            "exclusions-{}",
-            base16ct::lower::encode_string(&id.finalize())
-        ));
+        let folder = dir.join(format!("exclusions-{}", owner_id(owner)));
         let this = Self {
             folder,
+            recovery: None,
             hidden: Arc::from(hidden),
             pending: Default::default(),
             talk: Default::default(),
@@ -81,6 +102,15 @@ impl Exclusions {
         // Check before revival, even if this invocation supplies no words.
         this.load(true).map_err(|_| UNAVAILABLE)?;
         Ok(this)
+    }
+
+    pub(crate) fn with_policy_log(
+        mut self,
+        log: Option<crate::seat::PolicyLog>,
+        owner: &Owner,
+    ) -> Self {
+        self.recovery = log.map(|log| (log, owner_id(owner)));
+        self
     }
 
     pub(crate) fn hidden(&self) -> &[String] {
@@ -290,10 +320,7 @@ impl Exclusions {
     }
 
     fn mask(&self, text: &str) -> String {
-        let mut mask = psyche_record::StreamingMasker::new(self.hidden.to_vec());
-        let mut safe = mask.push(text);
-        safe.push_str(&mask.finish());
-        safe
+        mask(text, &self.hidden)
     }
 
     /// A name outlives this answer in the stored rule.

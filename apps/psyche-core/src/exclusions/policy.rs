@@ -29,7 +29,9 @@ impl Exclusions {
         }
     }
 
-    pub(super) fn load(&self, initialize: bool) -> io::Result<(File, Kinds)> {
+    pub(super) fn load(&self, initialize: bool) -> io::Result<((File, File), Kinds)> {
+        let root = File::open(self.folder.parent().unwrap())?;
+        root.try_lock_shared()?;
         let lock = self.lock()?;
         let marker = self.folder.with_extension("initialized");
         let path = self.folder.join("kinds.json");
@@ -45,7 +47,7 @@ impl Exclusions {
         if !self.folder.symlink_metadata()?.is_dir() || !path.symlink_metadata()?.is_file() {
             return Err(io::ErrorKind::InvalidData.into());
         }
-        Ok((lock, serde_json::from_slice(&fs::read(path)?)?))
+        Ok(((root, lock), serde_json::from_slice(&fs::read(path)?)?))
     }
 
     // Publish a complete empty directory before the marker. After a crash
@@ -75,9 +77,17 @@ impl Exclusions {
     }
 
     pub(super) fn publish(&self, kinds: &Kinds) -> io::Result<()> {
+        let rules = serde_json::to_string(kinds)?;
         let mut file = tempfile::NamedTempFile::new_in(&self.folder)?;
-        file.write_all(&serde_json::to_vec(kinds)?)?;
+        file.write_all(rules.as_bytes())?;
         file.as_file().sync_all()?;
+        // A successful change must survive restoration of an older backup.
+        // Record only the owner digest and category names, never the input.
+        if let Some((log, owner)) = &self.recovery {
+            log.ledger
+                .exclude(&log.seat, owner, &rules)
+                .map_err(io::Error::other)?;
+        }
         file.persist(self.folder.join("kinds.json"))?;
         File::open(&self.folder)?.sync_all()
     }

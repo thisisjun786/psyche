@@ -10,7 +10,12 @@ pub use databases::Databases;
 pub mod forge;
 mod ledger;
 mod postgres;
+mod publication;
+mod review;
 mod sequences;
+mod sessions;
+pub use sessions::Sessions;
+mod search;
 
 use crate::large_files::{LargeFiles, Sha256};
 use crate::products::identifier;
@@ -22,6 +27,11 @@ use std::{
 };
 use tokio_postgres::{Client, IsolationLevel, Transaction};
 
+const DISPOSABLE: [&str; 3] = [
+    "psyche_seat.restore_receipt",
+    "psyche_links.generations",
+    "psyche_links.edges",
+];
 const MEMORIES: &str = "psyche_seat.memories";
 
 type Result<T> = std::result::Result<T, Error>;
@@ -83,6 +93,7 @@ pub struct Plan {
     set_id: Option<String>,
     tables: Vec<Table>,
     forge: Option<forge::Forge>,
+    sessions: Option<std::sync::Arc<dyn Sessions>>,
 }
 
 struct Scratch(PathBuf);
@@ -171,14 +182,15 @@ impl Plan {
                 registered: false,
             });
         }
-        if [
-            Role::Conversation,
-            Role::Permission,
-            Role::Unfinished,
-            Role::Schedule,
-        ]
-        .iter()
-        .any(|r| !product.iter().any(|(_, role)| role == r))
+        if !product.is_empty()
+            && [
+                Role::Conversation,
+                Role::Permission,
+                Role::Unfinished,
+                Role::Schedule,
+            ]
+            .iter()
+            .any(|r| !product.iter().any(|(_, role)| role == r))
         {
             return Err(Error::Registration);
         }
@@ -186,6 +198,7 @@ impl Plan {
             set_id: None,
             tables,
             forge: None,
+            sessions: None,
         })
     }
 
@@ -224,8 +237,11 @@ impl Plan {
         log: &Ledger,
     ) -> Result<()> {
         let _pins = files.using_all([]).await;
+        let capture = self.capture_sessions()?;
         let (tx, plan) = self.snapshot(db, false).await?;
-        let seal = plan.write(&tx, files, set, log.id()).await?;
+        let seal = plan
+            .write(&tx, files, set, log.id(), capture.bytes())
+            .await?;
         tx.commit().await?;
         log.capture_lock().await?.seal(seal)
     }
@@ -249,20 +265,42 @@ impl Plan {
         dest: &Path,
         log: &Ledger,
     ) -> Result<Review> {
+        let _sessions = self.sessions.as_ref().map(|s| s.lock()).transpose()?;
         let mut guard = log.lock()?;
         let manifest = self.inspect(set, &guard.seals, true).await?;
+        let dest = std::path::absolute(dest)?;
+        let replacing = dest.try_exists()?;
+        if replacing {
+            let tx = target.transaction().await?;
+            postgres::configure(&tx).await?;
+            if let Some(review) = publication::resume(&tx, &guard, manifest.hash, &dest).await? {
+                self.lock_tables(&tx, "ACCESS EXCLUSIVE").await?;
+                let imported = self.registered(&tx, "ACCESS EXCLUSIVE", None).await?;
+                imported.check_import(&tx, review).await?;
+                if !guard.changed_since_restore {
+                    imported.finish_search(&tx, review).await?;
+                    tx.commit().await?;
+                    publication::finish(&dest)?;
+                    return Ok(review);
+                }
+                // A later forget requires the whole replay, including Git
+                // history and journal copies. Commit the rollback first so
+                // another interruption always finds a recognizable state.
+                imported.empty(&tx).await?;
+            }
+            tx.commit().await?;
+        }
         let tx = target.transaction().await?;
-        self.restore_target(&tx, &manifest)
-            .await?
-            .load(&tx, set, &manifest, &guard, None)
-            .await?;
+        let restored = self.restore_target(&tx, &manifest).await?;
+        restored.load(&tx, set, &manifest, &guard, None).await?;
         // A failed transfer or interrupted Git rebuild must not publish a
         // partially populated destination. Keep staging on its filesystem.
-        let dest = std::path::absolute(dest)?;
-        let parent = dest.parent().ok_or(Error::Occupied)?;
         let scratch = Scratch::beside(&dest, log.id())?;
         let staged = scratch.0.join("data");
         self.restore_files(&tx, set, &staged).await?;
+        self.restore_sessions(&tx, &manifest, &staged, &guard)
+            .await?;
+        crate::links::restore_dependencies(&tx).await?;
         self.restore_git(&tx, set, &staged, &manifest.bundles, &guard)
             .await?;
         #[cfg(unix)]
@@ -270,14 +308,14 @@ impl Plan {
             use std::os::unix::fs::PermissionsExt;
             fs::set_permissions(&staged, fs::Permissions::from_mode(0o700))?;
         }
-        fs::File::open(&staged)?.sync_all()?;
-        // Reserve the name exclusively, even if another process created an
-        // empty directory while the transfer was running.
-        fs::create_dir(&dest)?;
-        let review = guard.pause()?;
-        fs::rename(staged, &dest)?;
-        fs::File::open(parent)?.sync_all()?;
-        tx.commit().await?;
+        if replacing {
+            publication::resume(&tx, &guard, manifest.hash, &dest).await?;
+            fs::rename(&dest, scratch.0.join("aborted"))?;
+        }
+        let review =
+            publication::publish(tx, &mut guard, manifest.hash, &staged, &dest, &restored).await?;
+        search::finalize(target, self, review).await?;
+        publication::finish(&dest)?;
         Ok(review)
     }
 
@@ -293,17 +331,25 @@ impl Plan {
         start: impl AsyncFnOnce(&Transaction<'_>) -> Result<T>,
     ) -> Result<T> {
         let _pins = files.using_all([]).await;
+        let capture = self.capture_sessions()?;
         let (live, plan) = self.snapshot(source, true).await?;
         let mut guard = log.lock()?;
-        guard.seal(plan.write(&live, files, set, log.id()).await?)?;
+        guard.seal(
+            plan.write(&live, files, set, log.id(), capture.bytes())
+                .await?,
+        )?;
         let manifest = self.inspect(set, &guard.seals, true).await?;
         let trial = empty.transaction().await?;
         self.restore_target(&trial, &manifest)
             .await?
             .load(&trial, set, &manifest, &guard, Some(&live))
             .await?;
-        let trial_files = set.with_file_name(format!("trial-{}", uuid::Uuid::new_v4()));
+        let trial_scratch = Scratch::new(set.parent().ok_or(Error::Occupied)?)?;
+        let trial_files = trial_scratch.0.join("data");
         self.restore_files(&trial, set, &trial_files).await?;
+        self.restore_sessions(&trial, &manifest, &trial_files, &guard)
+            .await?;
+        crate::links::restore_dependencies(&trial).await?;
         self.restore_git(&trial, set, &trial_files, &manifest.bundles, &guard)
             .await?;
         tokio::fs::remove_dir_all(trial_files).await?;

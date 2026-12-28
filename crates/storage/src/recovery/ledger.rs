@@ -30,7 +30,7 @@ pub struct Ledger {
 
 /// A review is specific to one restore, even when restoring the same set twice.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Review(Uuid);
+pub struct Review(pub(super) Uuid);
 
 pub(super) struct Seal {
     pub hash: Sha256,
@@ -54,6 +54,9 @@ pub(super) struct Locked {
     checkpoint: Option<PathBuf>,
     head: Sha256,
     last_change: Sha256,
+    pub policies: Vec<(String, String, String)>,
+    pub changed_since_restore: bool,
+    pub publication: Option<Sha256>,
     pub withdrawals: Vec<(String, String)>,
     pub seals: HashSet<Sha256>,
     pub cursors: BTreeMap<String, i64>,
@@ -178,10 +181,15 @@ impl Locked {
         Ok(())
     }
 
-    pub fn pause(&mut self) -> Result<Review> {
-        let review = Review(Uuid::new_v4());
-        self.append(&format!("restore\t{}", review.0))?;
-        Ok(review)
+    pub fn confirm(&mut self, review: Review) -> Result<()> {
+        if self.review != Some(review) {
+            return Err(Error::ReviewRequired);
+        }
+        self.append(&format!("confirm\t{}", review.0))
+    }
+
+    pub fn pause(&mut self, review: Review, publication: Sha256) -> Result<()> {
+        self.append(&format!("restore\t{}\t{publication}", review.0))
     }
 }
 
@@ -347,6 +355,9 @@ impl Ledger {
         let mut cursors = BTreeMap::new();
         let mut starts = HashSet::new();
         let mut review = None;
+        let mut publication = None;
+        let mut changed_since_restore = false;
+        let mut policies = BTreeMap::new();
         loop {
             line.clear();
             if input.read_line(&mut line)? == 0 {
@@ -370,11 +381,11 @@ impl Ledger {
                     seals.insert(value.parse().map_err(|_| Error::Ledger)?);
                     for item in seats {
                         let (name, cursor) = item.split_once(':').ok_or(Error::Ledger)?;
-                        reserve(
-                            &mut cursors,
-                            decode(name)?,
-                            cursor.parse().map_err(|_| Error::Ledger)?,
-                        );
+                        let name = decode(name)?;
+                        let cursor = cursor.parse().map_err(|_| Error::Ledger)?;
+                        changed_since_restore |=
+                            cursors.get(&name).is_none_or(|last| cursor > *last);
+                        reserve(&mut cursors, name, cursor);
                     }
                 }
                 ["blob", seat, id, prefix, size, hash] => {
@@ -396,12 +407,25 @@ impl Ledger {
                         .map_err(|_| Error::Ledger)?
                         .unwrap_or(0);
                     reserve(&mut cursors, name.clone(), cursor);
+                    changed_since_restore = true;
                     withdrawals.push((name, source));
                 }
                 ["start", key] => {
                     starts.insert(key.parse().map_err(|_| Error::Ledger)?);
                 }
-                ["restore", id] => review = Some(Review(id.parse().map_err(|_| Error::Ledger)?)),
+                ["exclude", seat, owner, kinds] => {
+                    changed_since_restore = true;
+                    policies.insert((decode(seat)?, decode(owner)?), decode(kinds)?);
+                }
+                ["restore", id, receipt @ ..] => {
+                    changed_since_restore = false;
+                    review = Some(Review(id.parse().map_err(|_| Error::Ledger)?));
+                    publication = match receipt {
+                        [] => None,
+                        [hash] => Some(hash.parse().map_err(|_| Error::Ledger)?),
+                        _ => return Err(Error::Ledger),
+                    };
+                }
                 ["confirm", id] if review.is_some_and(|r| r.0.to_string() == *id) => review = None,
                 _ => return Err(Error::Ledger),
             }
@@ -445,6 +469,12 @@ impl Ledger {
             head,
             last_change,
             blocked,
+            changed_since_restore,
+            publication,
+            policies: policies
+                .into_iter()
+                .map(|((seat, owner), rules)| (seat, owner, rules))
+                .collect(),
             withdrawals,
             seals,
             cursors,
@@ -493,17 +523,23 @@ impl Ledger {
             .map_err(io::Error::other)
     }
 
+    /// Retain category choices outside old sets. Never supply the excluded values.
+    pub fn exclude(&self, seat: &str, owner: &str, kinds: &str) -> Result<()> {
+        self.lock()?.append(&format!(
+            "exclude\t{}\t{}\t{}",
+            encode_string(seat.as_bytes()),
+            encode_string(owner.as_bytes()),
+            encode_string(kinds.as_bytes())
+        ))
+    }
+
     pub fn pending_review(&self) -> Result<Option<Review>> {
         Ok(self.lock()?.review)
     }
 
     /// Only the core may call this, after the person has reviewed permissions and dates.
     pub fn confirm(&self, review: Review) -> Result<()> {
-        let mut log = self.lock()?;
-        if log.review != Some(review) {
-            return Err(Error::ReviewRequired);
-        }
-        log.append(&format!("confirm\t{}", review.0))
+        self.lock()?.confirm(review)
     }
 
     /// The key identifies one external act across restores, retries and restarts.

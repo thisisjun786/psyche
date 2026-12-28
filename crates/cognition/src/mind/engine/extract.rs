@@ -191,10 +191,21 @@ impl Engine {
             // when the host has not withdrawn any original.
             if ledger.withdrawal != 0 || !covered.is_empty() {
                 for (key, draw) in redraw::missing(ledger, &id, &talk.lines)? {
-                    let subject = format!("{prefix}again/{key}");
+                    let mut subject = format!("{prefix}again/{key}");
                     let chunks = form::chunks(&draw.snapshot, draw.start, false);
-                    let chunk = chunks.first().ok_or_else(|| error("missing redraw"))?;
-                    work.push(self.draw(ledger, owner, &talk, &draw, subject, (0, chunk))?);
+                    let next = chunks
+                        .iter()
+                        .enumerate()
+                        .find(|(_, chunk)| {
+                            chunk.new_lines()[0].source == draw.snapshot[draw.start].source
+                                && chunk.fragment.as_ref().map_or(0, |r| r.start)
+                                    == draw.partial.unwrap_or(0)
+                        })
+                        .ok_or_else(|| error("missing redraw"))?;
+                    if let Some(end) = draw.partial {
+                        subject.push_str(&format!("/fragment/{end}"));
+                    }
+                    work.push(self.draw(ledger, owner, &talk, &draw, subject, next)?);
                     if work.len() == width {
                         return Ok(work);
                     }

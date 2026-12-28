@@ -9,12 +9,19 @@ pub(super) fn missing(
 ) -> Result<Vec<(String, Coverage)>, WorkerError> {
     let mut draws = Vec::new();
     let mut settled = HashSet::new();
+    let mut resume = std::collections::HashMap::new();
     let live: HashSet<_> = lines.iter().map(|line| &line.source).collect();
     // The newest coverage wins even if the redraw yielded nothing or gave up.
     for &i in ledger.forms.get(id).into_iter().flatten().rev() {
         let row = &ledger.rows[i];
         let report: Coverage =
             serde_json::from_str(&row.proposal.body.0).map_err(|_| error("invalid coverage"))?;
+        // A prefix is a checkpoint, not a settled line. Preserve the latest
+        // offset across restarts and unrelated stretch revisions.
+        if let (Some(end), [source]) = (report.partial, report.ids.as_slice()) {
+            resume.entry(source.clone()).or_insert(end);
+            continue;
+        }
         let lost = |r: &Ref| !live.contains(r);
         if !report.ids.iter().any(lost) {
             settled.extend(report.ids);
@@ -81,6 +88,7 @@ pub(super) fn missing(
             Coverage {
                 snapshot: snapshot.into(),
                 start,
+                partial: resume.get(&lines[first].source).copied(),
                 kept,
                 ..Default::default()
             },

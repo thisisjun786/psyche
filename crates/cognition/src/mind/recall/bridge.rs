@@ -31,7 +31,7 @@ pub(super) struct Hydrated {
     speaker: String,
     names: Vec<String>,
     /// The original lines this rests on.
-    lines: Vec<Ref>,
+    pub lines: Vec<Ref>,
 }
 
 pub(super) async fn hydrate(

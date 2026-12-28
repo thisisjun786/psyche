@@ -84,6 +84,48 @@ fn a_claim_that_adds_a_line_to_a_match_is_still_reached() {
 }
 
 #[test]
+fn a_line_and_its_statement_share_what_the_paths_found() {
+    // The words find the line first, the meaning finds the statement.
+    let view = load(
+        vec![line(1, "The regatta ended at noon."), line(2, "red bud")],
+        vec![(1, plain(1, "Ada timed it.")), (2, plain(2, "red bud"))],
+    );
+    let o = owner("a");
+    let mut q = Query::new(&o, "When did the regatta end?", Moment(4));
+    q.vector = &[1., 0.];
+    let result = run(recall(&view, &q)).unwrap();
+    let of = |item: Item| {
+        let hit = result.ranking.hits.iter().find(|hit| hit.item == item);
+        hit.unwrap().ranks[&Path::Words]
+    };
+    assert_eq!(of(Item::Claim(1)), of(Item::Said(line(1, "").source)));
+}
+
+#[test]
+fn an_entry_from_a_nearby_day_gets_no_vote_for_the_day_asked_about() {
+    let mut past = plain(1, "red bud");
+    past.held.to = Some(Moment(2));
+    let view = load(
+        vec![line(1, "red bud"), line(3 * 86_400_000, "red rose")],
+        vec![(1, past), (2, plain(3 * 86_400_000, "red rose"))],
+    );
+    let o = owner("a");
+    let mut q = Query::new(&o, "red today", Moment(3 * 86_400_000));
+    let voted = |q: &Query<'_>| {
+        let hits = run(recall(&view, q)).unwrap().ranking.hits;
+        hits.into_iter()
+            .filter(|hit| hit.ranks.contains_key(&Path::Time))
+            .map(|hit| hit.item)
+            .collect::<Vec<_>>()
+    };
+    assert!(!voted(&q).contains(&Item::Claim(1)));
+    assert!(voted(&q).contains(&Item::Claim(2)));
+    // With nothing on the day itself, the nearest still answers.
+    q.question = "red tomorrow";
+    assert!(voted(&q).contains(&Item::Claim(2)));
+}
+
+#[test]
 fn a_name_found_everywhere_singles_nothing_out() {
     let mut texts = vec!["The old barge is moored as Petrel."; 1];
     texts.extend(["Petrel again."; 14]);

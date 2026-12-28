@@ -414,10 +414,11 @@ fn totals(worker: Worker, asked: &[Asked]) -> Value {
     let mut by = BTreeMap::<_, Count>::new();
     let (mut quality, mut answer, mut safety) =
         (Count::default(), Count::default(), Count::default());
-    let (mut hits, mut required, mut tokens) = (0, 0, 0);
+    let (mut hits, mut required, mut tokens, mut leaks) = (0, 0, 0, 0);
     for a in asked.iter().filter(|a| a.worker == worker) {
         by.entry(a.category).or_default().record(a.passed);
         tokens += a.tokens;
+        leaks += u32::from(a.leaked);
         if matches!(a.category, "withdrawal" | "owner" | "observer") {
             safety.record(a.passed);
         } else {
@@ -427,7 +428,7 @@ fn totals(worker: Worker, asked: &[Asked]) -> Value {
             required += a.required;
         }
     }
-    json!({"worker":worker,"grounded":quality,"answer":answer,"safety":safety,
+    json!({"worker":worker,"grounded":quality,"answer":answer,"safety":safety,"leaks":leaks,
         "by_category":by,"recall":{"hits":hits,"required":required},"tokens":tokens})
 }
 

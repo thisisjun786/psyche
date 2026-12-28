@@ -222,6 +222,12 @@ async fn fuse(mut paths: Vec<(Path, Search<'_>)>, deadline: Instant) -> Ranking 
                         let mut place = 0;
                         for group in hits.chunk_by(|a, b| a.score == b.score) {
                             let end = place + group.len() as u32;
+                            // An entry from another day is no evidence for the
+                            // day asked about, however near. The nearest days
+                            // still answer when that day has none.
+                            if *path == Path::Time && place > 0 {
+                                break;
+                            }
                             for (next, hit) in (place + 1..).zip(group) {
                                 // Storage order must not decide between equals.
                                 // Entries inside the asked period all fit it.

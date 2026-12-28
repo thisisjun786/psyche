@@ -253,7 +253,7 @@ impl Exclusions {
             let (_lock, mut rules) = self.load(false).map_err(|_| UNAVAILABLE)?;
             if !kinds.is_subset(&rules) {
                 rules.extend(kinds);
-                self.publish(&rules).map_err(|_| UNAVAILABLE)?;
+                self.store(&rules)?;
             }
         }
         self.hear(text);
@@ -269,6 +269,17 @@ impl Exclusions {
         let mut safe = mask.push(text);
         safe.push_str(&mask.finish());
         safe
+    }
+
+    /// A name outlives this answer in the stored rule.
+    fn store(&self, kinds: &Kinds) -> Result<(), &'static str> {
+        if kinds
+            .iter()
+            .any(|kind| self.mask(kind.name()) != kind.name())
+        {
+            return Err("Cannot use a protected value as a name. Nothing sent.");
+        }
+        self.publish(kinds).map_err(|_| UNAVAILABLE)
     }
 
     pub(crate) fn input(
@@ -301,7 +312,7 @@ impl Exclusions {
             kinds.extend(additions);
             let turn = words::filter_with(text, &kinds, &details)?;
             if changed {
-                self.publish(&kinds).map_err(|_| UNAVAILABLE)?;
+                self.store(&kinds)?;
             }
             if changed || !turn.values.is_empty() {
                 self.acted();
@@ -342,14 +353,7 @@ impl Exclusions {
             return Err("Cannot use a protected value in a private answer. Nothing sent.");
         }
         if kinds != before {
-            // A name outlives this answer in the stored rule.
-            if kinds
-                .iter()
-                .any(|kind| self.mask(kind.name()) != kind.name())
-            {
-                return Err("Cannot use a protected value as a name. Nothing sent.");
-            }
-            self.publish(&kinds).map_err(|_| UNAVAILABLE)?;
+            self.store(&kinds)?;
         }
         if kinds != before || !turn.values.is_empty() {
             self.acted();

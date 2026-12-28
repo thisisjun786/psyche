@@ -188,3 +188,20 @@ fn attention_ends_when_the_core_acts_or_ordinary_work_begins() {
     let facts = user.facts(false, 1);
     assert!(!facts.heard && !facts.asked);
 }
+
+#[test]
+fn a_hidden_setting_never_becomes_the_name_of_a_rule() {
+    let dir = tempfile::tempdir().unwrap();
+    let owner = Owner::new("p", "u", "a").unwrap();
+    let user = Exclusions::open(dir.path(), &owner, &["hunter2secret".into()]).unwrap();
+    let words = "Don't keep my hunter2secret code.";
+    for typed in [None, Some(words.to_owned())] {
+        let text = if typed.is_some() {
+            "A document."
+        } else {
+            words
+        };
+        assert!(user.input(text.into(), typed, false).is_err());
+        assert!(user.load(false).unwrap().1.is_empty());
+    }
+}

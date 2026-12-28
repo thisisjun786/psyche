@@ -1,21 +1,25 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 //! The durable rule belongs to an owner. Values never reach the journal,
 //! including the very first write, nor the engines that read it later.
+mod claims;
 mod model;
 mod policy;
 mod words;
 
 use model::Pending;
-use psyche_types::Owner;
+use psyche_record::Entries;
+use psyche_types::{Entry, Owner};
 use sha2::{Digest, Sha256};
 use std::{
+    collections::VecDeque,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
-use words::Kinds;
+use words::{Kinds, Late};
 
-const PRIVATE: &str = "Core omitted the labeled digits from this message. The provider may receive them for one answer. The rule and other words remain. Earlier records are unchanged.";
-const RULE: &str = "Core will omit matching labeled numbers in this sessions folder. Earlier records and files are unchanged.";
+const PRIVATE: &str = "Core left this detail out of the record. The provider may receive it for one answer. The rule and your other words remain. Earlier records are unchanged.";
+const RULE: &str = "Core will leave this detail out when you state it by name in this sessions folder. Earlier records and files are unchanged.";
+const LATE: &str = "Core will leave this detail out from now on. An earlier message still holds it until you withdraw that message.";
 const RELEASE: &str =
     "Core released this rule for future messages. Earlier values were not restored.";
 const UNAVAILABLE: &str = "Cannot verify exclusions. Nothing sent. Check the sessions folder.";
@@ -25,6 +29,20 @@ pub(crate) struct Exclusions {
     folder: PathBuf,
     hidden: Arc<[String]>,
     pending: Arc<Mutex<Option<Pending>>>,
+    talk: Arc<Mutex<Talk>>,
+}
+
+/// What this process has heard. Nothing here is written to disk.
+#[derive(Default)]
+struct Talk {
+    /// Answers to read closely after a request to forget or not keep.
+    heard: u8,
+    /// The latest words asked to forget something and the core did not act.
+    asked: bool,
+    /// Values an earlier message holds and later answers must not repeat.
+    late: Vec<String>,
+    /// Recent parent requests and how many withdrawn lines each one shows.
+    sends: VecDeque<([u8; 32], usize)>,
 }
 
 impl Exclusions {
@@ -42,6 +60,7 @@ impl Exclusions {
             folder,
             hidden: Arc::from(hidden),
             pending: Default::default(),
+            talk: Default::default(),
         };
         // Check before revival, even if this invocation supplies no words.
         this.load(true).map_err(|_| UNAVAILABLE)?;
@@ -64,6 +83,141 @@ impl Exclusions {
         Some(self.mask(&filtered))
     }
 
+    /// Follow a short exchange such as "Shall I?" and "Yes".
+    fn hear(&self, words: &str) {
+        if let Ok(mut talk) = self.talk.lock() {
+            talk.heard = if claims::wish(words) {
+                3
+            } else {
+                talk.heard.saturating_sub(1)
+            };
+            talk.asked = claims::request(words);
+        }
+    }
+
+    fn acted(&self) {
+        if let Ok(mut talk) = self.talk.lock() {
+            talk.asked = false;
+        }
+    }
+
+    /// Reopening a conversation must not lower the attention it had.
+    pub(crate) fn recall(&self, entries: &Entries) {
+        for item in &entries.items {
+            if let Entry::Words(message) = &item.event {
+                self.hear(&message.text);
+            }
+        }
+    }
+
+    fn sending(&self, digest: [u8; 32], withdrawn: usize) -> Result<(), &'static str> {
+        let mut talk = self.talk.lock().map_err(|_| UNAVAILABLE)?;
+        talk.sends.retain(|(known, _)| *known != digest);
+        talk.sends.push_back((digest, withdrawn));
+        if talk.sends.len() > 8 {
+            talk.sends.pop_front();
+        }
+        Ok(())
+    }
+
+    fn sent(&self, digest: [u8; 32]) -> Result<Option<usize>, &'static str> {
+        let talk = self.talk.lock().map_err(|_| UNAVAILABLE)?;
+        Ok(talk
+            .sends
+            .iter()
+            .find_map(|(known, withdrawn)| (*known == digest).then_some(*withdrawn)))
+    }
+
+    fn facts(&self, private: bool, withdrawn: usize) -> claims::Facts {
+        let heard = self
+            .talk
+            .lock()
+            .is_ok_and(|talk| talk.heard > 0 || !talk.late.is_empty());
+        let names = if heard || private {
+            self.load(false)
+                .map(|(_, kinds)| kinds.iter().map(|k| k.name().to_owned()).collect())
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        claims::Facts {
+            heard: heard || private,
+            private,
+            asked: !private && self.talk.lock().is_ok_and(|talk| talk.asked),
+            withdrawn,
+            names,
+        }
+    }
+
+    fn without(&self, text: &str) -> String {
+        match self.talk.lock() {
+            Ok(talk) if !talk.late.is_empty() => words::conceal(text, &talk.late, ""),
+            _ => text.to_owned(),
+        }
+    }
+
+    /// The person can add "don't keep it" after a turn began. Set the rule at
+    /// once, keep the value out of answers that are still being written, and
+    /// return the messages that hold it.
+    pub(crate) fn late(
+        &self,
+        text: &str,
+        entries: &Entries,
+    ) -> Result<Option<(Vec<u64>, &'static str)>, &'static str> {
+        let wish = words::late(text);
+        if matches!(wish, Late::No) || self.pending.lock().map_err(|_| UNAVAILABLE)?.is_some() {
+            return Ok(None);
+        }
+        let said = || {
+            entries.items.iter().filter_map(|item| match &item.event {
+                Entry::Words(message) if !entries.withdrawn.contains(&item.seq) => {
+                    Some((item.seq, message.text.as_str()))
+                }
+                _ => None,
+            })
+        };
+        let kinds = match wish {
+            Late::Kinds(kinds) => kinds,
+            _ => said()
+                .next_back()
+                .map(|(_, text)| words::stated(text))
+                .unwrap_or_default(),
+        };
+        if kinds.is_empty() {
+            return Ok(None);
+        }
+        let mut matches = Vec::new();
+        let mut values = Vec::new();
+        for (seq, text) in said() {
+            match words::filter(text.to_owned(), &kinds) {
+                Ok(turn) if turn.values.is_empty() => {}
+                Ok(turn) => {
+                    matches.push(seq);
+                    values.extend(turn.values);
+                }
+                // The message may hold it in a form Core cannot separate.
+                Err(_) => matches.push(seq),
+            }
+        }
+        if matches.is_empty() {
+            return Ok(None);
+        }
+        {
+            let (_lock, mut rules) = self.load(false).map_err(|_| UNAVAILABLE)?;
+            if !kinds.is_subset(&rules) {
+                rules.extend(kinds);
+                self.publish(&rules).map_err(|_| UNAVAILABLE)?;
+            }
+        }
+        self.hear(text);
+        self.talk
+            .lock()
+            .map_err(|_| UNAVAILABLE)?
+            .late
+            .extend(values);
+        Ok(Some((matches, LATE)))
+    }
+
     fn mask(&self, text: &str) -> String {
         let mut mask = psyche_record::StreamingMasker::new(self.hidden.to_vec());
         let mut safe = mask.push(text);
@@ -77,6 +231,7 @@ impl Exclusions {
         instructions: Option<String>,
         active: bool,
     ) -> Result<(String, Option<&'static str>), &'static str> {
+        self.hear(instructions.as_deref().unwrap_or(&text));
         // The bridge serializes arrivals, but the model consumes its private
         // input asynchronously. An ended run can no longer claim that input.
         if active {
@@ -92,20 +247,24 @@ impl Exclusions {
             // Only typed words may establish a rule beside a document.
             // Releasing a rule always requires a standalone instruction.
             let (_lock, mut kinds) = self.load(false).map_err(|_| UNAVAILABLE)?;
+            let details = words::details(&instructions)?;
             let mut additions = Kinds::new();
             words::prepare(instructions, &mut additions)?;
             let instructed = !additions.is_empty();
             let changed = !additions.is_subset(&kinds);
             kinds.extend(additions);
-            let turn = words::filter(text, &kinds)?;
+            let turn = words::filter_with(text, &kinds, &details)?;
             if changed {
                 self.publish(&kinds).map_err(|_| UNAVAILABLE)?;
+            }
+            if changed || !turn.values.is_empty() {
+                self.acted();
             }
             let notice = if turn.values.is_empty() {
                 instructed.then_some(RULE)
             } else {
                 Some(
-                    "Core omitted the labeled digits from this input. The original file and earlier records are unchanged.",
+                    "Core left the named details out of this input. The original file and earlier records are unchanged.",
                 )
             };
             Ok((turn.stored, notice))
@@ -124,24 +283,34 @@ impl Exclusions {
         let configured = self.hidden.iter().any(|secret| text.contains(secret));
         let mut turn = words::prepare(text, &mut kinds)?;
         if active && !turn.values.is_empty() {
-            return Err("Wait for the current run to end before sending a private number.");
+            return Err(
+                "Wait for the current run to end before stating a detail that is not kept.",
+            );
         }
         if configured && !turn.values.is_empty() {
             return Err("Cannot use a hidden setting in a private answer. Nothing sent.");
         }
-        // The one-answer adapter adds these digits after the runtime has
+        // The one-answer adapter adds these values after the runtime has
         // checked the ordinary request. Screen them before staging a send.
-        if !turn.values.is_empty() {
-            let values = turn.values.join(", ");
-            if self.mask(&values) != values {
-                return Err("Cannot use a protected number in a private answer. Nothing sent.");
-            }
+        if turn.values.iter().any(|value| self.mask(value) != *value) {
+            return Err("Cannot use a protected value in a private answer. Nothing sent.");
         }
         if kinds != before {
+            // A name outlives this answer in the stored rule.
+            if kinds
+                .iter()
+                .any(|kind| self.mask(kind.name()) != kind.name())
+            {
+                return Err("Cannot use a protected value as a name. Nothing sent.");
+            }
             self.publish(&kinds).map_err(|_| UNAVAILABLE)?;
+        }
+        if kinds != before || !turn.values.is_empty() {
+            self.acted();
         }
         if turn.values.is_empty() {
             let notice = if kinds.len() < before.len() {
+                self.talk.lock().map_err(|_| UNAVAILABLE)?.late.clear();
                 Some(RELEASE)
             } else {
                 (kinds != before).then_some(RULE)

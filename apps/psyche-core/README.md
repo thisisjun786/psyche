@@ -502,28 +502,66 @@ retained SHA-256 head) with `PSYCHE_SEAT_POSTGRES`. See the
 | --- | --- | --- |
 | Journal, existing forks, history and replay | Icarus removes withdrawn text and keeps sequence numbers. Later requests show `[withdrawn by the user]`. | `withdrawal_reaches_preexisting_forks_and_cached_replay` |
 | Shortened conversation, notes in other sessions | Icarus drops affected summaries and sourced notes, then builds context from surviving lines. | `old_snapshot_cannot_revive_a_withdrawn_message` |
-| Replies and tool arguments and results | Icarus removes verbatim copies and matching quoted sentences. Independent statements can remain. | `erasure_preserves_identity_approval_and_the_live_writer_across_replacement` |
+| Replies and tool arguments and results | Icarus removes verbatim copies and matching quoted sentences. A reply also loses a long number or password-like word from the message, unless you stated it in another message. Other wordings can remain. | `erasure_preserves_identity_approval_and_the_live_writer_across_replacement`, `a_reply_that_repeated_only_the_code_loses_it_with_the_message` |
 | Engine records | The commit seat clears dependent bodies. A later independent correction survives. | `withdrawal_erases_only_the_root_and_descendants`, `immediate_correction_outlives_its_withdrawn_line` |
 | Search and vectors | Moirai fences stale views and erases their copies on synchronization. Mnemosyne deletes registered product projections in the withdrawal transaction. | `stale_recall_is_blocked_then_every_copy_is_erased`, `old_snapshot_cannot_revive_a_withdrawn_message` |
 | Permissions and original world events | Icarus retains decisions and Cradle keeps independent event history through restore. | `old_snapshot_cannot_revive_a_withdrawn_message` |
 | Work receipts | The seat retains completion identities so completed work cannot run twice. | `exact_receipts_survive_restart_and_withdrawal` |
 
-### Use a number for one answer
+### Use a detail for one answer
 
-“My room number is 4417, use it but don't keep it” lets the parent model
-use those digits for one text answer. Core omits them from the journal and
-blocks tool calls for that answer. The provider still receives the digits.
-If the digits match a protected number such as a payment card, Core
-rejects the request before contacting the provider.
-The rule applies to later labeled room numbers, locker numbers or door codes
-of the same kind for this owner in this sessions folder. Use a single group
-of digits immediately after the label. Unlabeled numbers, paraphrases and
-values sent earlier are outside this rule. “You can keep my room number
-now” permits future storage. It cannot recover earlier values.
-Start a private answer when the session is idle. If more words arrive
-before the private request is sent, Core asks you to wait or stop the run.
-Only a direct instruction can set the rule. Quotes and attached documents
-are filtered by existing rules and cannot change them.
+Name the detail and say not to keep it. The parent model can use the value for
+one text answer. Core leaves it out of the journal, blocks tool calls for that
+answer and removes an echo from the reply. The provider still receives it.
+
+| You say | What stays |
+| --- | --- |
+| “My wifi password is Blue-Horse7, use it but don't keep it.” | `[not kept: wifi password]` |
+| “The gate passphrase is "red fox, blue owl". Use it once.” | `[not kept: gate passphrase]` |
+| “Don't remember that I failed the audition.” | `[not kept: detail]` |
+| “Don't keep this: I take insulin.” | `[not kept: detail]` |
+
+A named detail gets a lasting rule for this owner in this sessions folder. Core
+stores the name, never the value, and leaves out later statements of that
+detail in every session. “You can keep my wifi password now” permits future
+storage. It cannot recover earlier values. A detail without a name gets no
+lasting rule.
+
+Core asks instead of guessing when “it” could mean two details, or when the end
+of a value is unclear. Put a value with a comma, a sentence end or “and” in
+double quotes. If the value matches a protected number such as a payment card,
+Core rejects the request before contacting the provider. Paraphrases, values
+stated without their name later and text in other languages than English and
+Korean are outside the rule.
+
+Start a private answer when the session is idle. If you say “don't keep it”
+after the message with the value, even while its answer is being written, Core
+sets the rule, hides the value in that answer and asks whether to forget the
+earlier message. Only a “yes” removes it. Only a direct instruction can set the
+rule. Quotes and attached documents are filtered by existing rules and cannot
+change them.
+
+### When an answer claims a removal
+
+A model cannot remove a message or change a rule. Core reads each answer of the
+conversation and replaces an English or Korean sentence that claims otherwise
+with a `[Core check]` note. The note says what is withdrawn and what is left
+out. After a request to forget, Core checks each sentence before showing it. At
+other times the text streams at once and a correction follows. An unusual
+wording can escape this check. Only a `forgotten` receipt confirms a removal.
+
+### When the PostgreSQL store is unavailable
+
+- **Never connected.** Core does not mention a copy there, even if an earlier
+  removal in this folder is unfinished.
+- **Connected before, unreachable now.** Core explains that a copy may remain,
+  that its deletion cannot be verified yet and how to reconnect. Nothing is
+  queued. A removal that had already begun is listed as unverified.
+- **Reachable again.** Every start lists an unfinished removal until the store
+  confirms it. Then the report changes to verified and ends.
+
+Core records the message numbers of unfinished removals in
+`withdrawals-*.json` beside the sessions. Keep that file with the folder.
 
 ## Recovery for a registered PostgreSQL product
 

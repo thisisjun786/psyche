@@ -46,9 +46,10 @@ fn unknown_or_incomplete_values_never_fall_through_to_chat() {
     let user = Exclusions::open(dir.path(), &owner, &["81520364".into()]).unwrap();
     for words in [
         "My room number is 81520364, don't keep it.",
-        "My room number is B24, don't keep it.",
-        "My locker number is 11-23, don't keep it.",
-        "My badge number is 0123, don't keep it.",
+        "My room number is 12 24, don't keep it.",
+        "My locker number is unknown, don't keep it.",
+        "My badge number is 81520364, don't keep it.",
+        "My 81520364 badge is red, don't keep it.",
         "1234 is my room number, don't keep it.",
     ] {
         assert!(user.input(words.into(), None, false).is_err());

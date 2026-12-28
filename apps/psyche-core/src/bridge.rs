@@ -21,6 +21,8 @@ use tokio::task::JoinHandle;
 pub struct Bridge {
     budget: Arc<Budget>,
     forget: crate::forget::Requests,
+    /// Withdrawals in progress, and whether PostgreSQL holds engine records.
+    requested: Option<(crate::forget::Requested, bool)>,
     pending_folder: Option<String>,
     exclusions: crate::exclusions::Exclusions,
     background: crate::background::Background,
@@ -29,6 +31,20 @@ pub struct Bridge {
     journal: Journal,
     pump: JoinHandle<()>,
     rt: Runtime,
+}
+
+/// What opening the session has already settled.
+pub(crate) struct Opened {
+    pub resumed: bool,
+    pub first: bool,
+    pub background: crate::background::Background,
+    pub pending_folder: Option<String>,
+    pub budget: Arc<Budget>,
+    pub exclusions: crate::exclusions::Exclusions,
+    /// The scope of an exclusion in the first message.
+    pub notice: Option<String>,
+    /// The state of a withdrawal that an earlier process began.
+    pub removal: Option<String>,
 }
 
 #[derive(Clone)]
@@ -217,8 +233,14 @@ impl Bridge {
         self.budget.totals(task)
     }
 
-    pub(crate) fn with_files(mut self, files: crate::forget::Files) -> Self {
+    pub(crate) fn with_files(
+        mut self,
+        files: crate::forget::Files,
+        requested: crate::forget::Requested,
+        connected: bool,
+    ) -> Self {
         self.forget.files = files;
+        self.requested = Some((requested, connected));
         self
     }
 
@@ -232,17 +254,19 @@ impl Bridge {
         db: Sessions,
         key: SessionKey,
         events: SyncSender<Input>,
-        (resumed, first, background, pending_folder, budget, exclusions, notice): (
-            bool,
-            bool,
-            crate::background::Background,
-            Option<String>,
-            Arc<Budget>,
-            crate::exclusions::Exclusions,
-            Option<&'static str>,
-        ),
+        opened: Opened,
         interrupted: Option<crate::signals::Interrupted>,
     ) -> Result<Self, Failure> {
+        let Opened {
+            resumed,
+            first,
+            background,
+            pending_folder,
+            budget,
+            exclusions,
+            notice,
+            removal,
+        } = opened;
         let journal = Journal { db, key };
         let announce = |event| {
             events
@@ -255,15 +279,21 @@ impl Bridge {
                 session: journal.key.name.clone(),
                 resumed,
             })?;
+            if let Some(scope) = &removal {
+                announce(Event::PrivacyNotice {
+                    id: 0,
+                    scope: scope.clone(),
+                })?;
+            }
             if first {
                 let (run, message) = journal
                     .latest()
                     .map_err(io::Error::other)?
                     .ok_or(io::ErrorKind::InvalidData)?;
-                if let Some(scope) = notice {
+                if let Some(scope) = &notice {
                     announce(Event::PrivacyNotice {
                         id: 1,
-                        scope: scope.into(),
+                        scope: scope.clone(),
                     })?;
                 }
                 announce(Event::Accepted {
@@ -376,6 +406,7 @@ impl Bridge {
         Ok(Self {
             budget,
             forget: Default::default(),
+            requested: None,
             pending_folder,
             exclusions,
             background,
@@ -460,7 +491,17 @@ impl Bridge {
             Request::Forget { seq, .. } => {
                 let key = &self.journal.key;
                 let source = user_source(key, &self.journal.db.entries(key)?, seq)?;
-                crate::forget::receipt(id, seq, self.live.forget(source).await)
+                let Some((requested, connected)) = &self.requested else {
+                    return Err(Error::Invalid("Withdrawal is not ready."));
+                };
+                let result = match requested.begin(seq) {
+                    Ok(()) => self.live.forget(source).await,
+                    Err(error) => Err(Error::Failure(error.to_string())),
+                };
+                if result.is_ok() && requested.verified(seq).is_err() {
+                    eprintln!("psyche: The removal is complete, but its progress note remains.");
+                }
+                crate::forget::receipt(id, seq, result, *connected)
             }
             Request::Shorten { words, .. } => {
                 let words = self.exclusions.summary(words).map_err(Error::Invalid)?;
@@ -642,6 +683,53 @@ impl Connection for Bridge {
                 }]);
             }
         };
+        // "Don't keep it" can arrive after the message it means, even while
+        // the answer to that message is still being written.
+        if let Request::Prompt { text, .. } | Request::Words { text, .. } = &request
+            && !self.forget.files.pending()
+        {
+            let late = self
+                .journal
+                .db
+                .entries(&self.journal.key)
+                .map_err(Error::from)
+                .and_then(|entries| {
+                    let late = self
+                        .exclusions
+                        .late(text, &entries)
+                        .map_err(Error::Invalid)?;
+                    if let Some((matches, _)) = &late
+                        && let Some(seq) = matches.last()
+                    {
+                        self.forget.propose(&self.journal.key, &entries, *seq)?;
+                    }
+                    Ok(late)
+                });
+            match late {
+                Ok(None) => {}
+                Ok(Some((matches, scope))) => {
+                    return Ok(vec![
+                        Event::PrivacyNotice {
+                            id,
+                            scope: scope.into(),
+                        },
+                        Event::ForgetQuestion {
+                            id,
+                            proposed: matches.last().copied(),
+                            matches,
+                        },
+                    ]);
+                }
+                Err(error) => {
+                    return Ok(vec![Event::Error {
+                        id: Some(id),
+                        run: None,
+                        code: "invalid".into(),
+                        cause: request_cause(error).into(),
+                    }]);
+                }
+            }
+        }
         if matches!(request, Request::Prompt { .. })
             && let Some(note) = self.pending_folder.take()
         {

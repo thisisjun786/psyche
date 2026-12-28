@@ -124,7 +124,11 @@ rebuild affected summaries. The first receipt for the changed input reports
 `withdrawn`. An unavailable message cannot be selected.
 A `privacy_notice` before `accepted` describes the local scope of an exclusion
 or release. Discard the submitted text instead of echoing its private value.
-A number for one private answer requires an idle session. While that number
+When the notice precedes `forget_question`, the rule is set and an earlier
+message still holds the value. Answer that question to withdraw the message.
+A notice with `id` 0 after `ready` reports a removal that is unfinished or has
+just been verified.
+A detail for one private answer requires an idle session. While that detail
 awaits its first send, additional words return an error without replacing it.
 Wait for the answer or stop the run before resubmitting those words.
 A direct forget instruction in `prompt` or `words` follows the same path.
@@ -183,7 +187,7 @@ and replay after withdrawal. See [withdrawal scope](README.md#what-withdrawal-co
 {"type":"history","id":8,"messages":[{"seq":2,"role":"user","text":"Read the guide."}]}
 {"type":"forget_question","id":12,"matches":[2,8],"proposed":8}
 {"type":"forget_cancelled","id":13}
-{"type":"forgotten","id":14,"seq":2,"scope":"Withdrawn from this journal and linked memories. Independent records and world events remain. External files, prior deliveries and backup copies are outside this deletion."}
+{"type":"forgotten","id":14,"seq":2,"scope":"Withdrawn from this journal and linked memories. Independent records and world events remain, and a reply can still describe it in other words. External files, prior deliveries and backup copies are outside this deletion."}
 {"type":"shortened","seq":25,"reason":"requested"}
 {"type":"still_running","id":5,"run":"r1","calls":["c3"]}
 {"type":"replayed","id":11}

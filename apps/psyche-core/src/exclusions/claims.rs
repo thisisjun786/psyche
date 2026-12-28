@@ -1,0 +1,555 @@
+// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+//! A model cannot withdraw a message or change a rule. Only the core does, and
+//! it reports that with a receipt. A model sentence that claims either one is
+//! therefore never evidence. Replace it with what the core has recorded.
+
+/// A direct request about what is remembered. If the core did not act on it,
+/// the answer always says so, whatever words the model chose.
+pub(super) fn request(text: &str) -> bool {
+    let text = text.replace('\u{2019}', "'").to_lowercase();
+    if project(&text) {
+        return false;
+    }
+    let words: Vec<&str> = words(&text).collect();
+    let direct = words.iter().enumerate().any(|(i, word)| {
+        let before = &words[i.saturating_sub(3)..i];
+        let next = words.get(i + 1).copied().unwrap_or_default();
+        let negated = before
+            .iter()
+            .any(|w| matches!(*w, "don't" | "not" | "never" | "won't"));
+        match *word {
+            "forget" => !negated && before.last() != Some(&"i") && next != "to",
+            "keep" | "remember" | "retain" | "memorize" => {
+                negated && !next.ends_with("ing") && !before.contains(&"i") && next != "to"
+            }
+            _ => false,
+        }
+    });
+    direct
+        || (removal(&words) && RECORD.iter().any(|p| text.contains(p)))
+        || [
+            "\u{c78a}\u{c5b4}",
+            "\u{ae30}\u{c5b5}\u{c5d0}\u{c11c}",
+            "\u{ae30}\u{c5b5}\u{d558}\u{c9c0} \u{b9c8}",
+            "\u{ae30}\u{c5b5}\u{d558}\u{c9c0} \u{b9d0}",
+            "\u{b0a8}\u{ae30}\u{c9c0} \u{b9c8}",
+            "\u{b0a8}\u{ae30}\u{c9c0} \u{b9d0}",
+        ]
+        .iter()
+        .any(|p| text.contains(p))
+}
+
+fn removal(words: &[&str]) -> bool {
+    words.iter().any(|w| {
+        matches!(
+            *w,
+            "delete" | "deleted" | "remove" | "removed" | "erase" | "wipe" | "clear"
+        )
+    })
+}
+
+fn project(text: &str) -> bool {
+    [
+        "file",
+        "folder",
+        "disk",
+        "commit",
+        "branch",
+        "\u{d30c}\u{c77c}",
+        "\u{d3f4}\u{b354}",
+    ]
+    .iter()
+    .any(|w| text.contains(w))
+}
+
+/// Whether the person's words ask for something to be forgotten or not kept.
+/// This only decides how closely to read the next answers.
+pub(super) fn wish(text: &str) -> bool {
+    let text = text.replace('\u{2019}', "'").to_lowercase();
+    let words: Vec<&str> = words(&text).collect();
+    let has = |phrases: &[&str]| phrases.iter().any(|p| text.contains(p));
+    let forget = words.iter().enumerate().any(|(i, word)| {
+        matches!(*word, "forget" | "forgotten")
+            && !words[i.saturating_sub(2)..i]
+                .iter()
+                .any(|w| matches!(*w, "don't" | "not" | "never" | "won't"))
+            && words.get(i + 1) != Some(&"to")
+    });
+    let refuse = words.iter().enumerate().any(|(i, word)| {
+        KEEP.contains(word)
+            && words[i.saturating_sub(3)..i]
+                .iter()
+                .any(|w| matches!(*w, "don't" | "not" | "never" | "without" | "stop"))
+    });
+    let remove = removal(&words) && has(RECORD);
+    forget
+        || refuse
+        || remove
+        || has(&[
+            "use it once",
+            "off the record",
+            "\u{c78a}\u{c5b4}",
+            "\u{ae30}\u{c5b5}\u{c5d0}\u{c11c}",
+            "\u{ae30}\u{c5b5}\u{d558}\u{c9c0}",
+            "\u{c800}\u{c7a5}\u{d558}\u{c9c0}",
+            "\u{b0a8}\u{ae30}\u{c9c0}",
+            "\u{ae30}\u{b85d}\u{d558}\u{c9c0}",
+            "\u{bcf4}\u{ad00}\u{d558}\u{c9c0}",
+        ])
+        || (has(&["\u{c9c0}\u{c6cc}", "\u{c0ad}\u{c81c}"])
+            && has(&[
+                "\u{b9d0}",
+                "\u{ba54}\u{c2dc}\u{c9c0}",
+                "\u{ae30}\u{c5b5}",
+                "\u{b300}\u{d654}",
+            ]))
+}
+
+const KEEP: &[&str] = &[
+    "keep",
+    "keeping",
+    "kept",
+    "save",
+    "saving",
+    "saved",
+    "store",
+    "storing",
+    "stored",
+    "retain",
+    "retaining",
+    "retained",
+    "remember",
+    "remembering",
+    "remembered",
+    "record",
+    "recording",
+    "recorded",
+    "memorize",
+    "memorized",
+    "log",
+    "logged",
+];
+
+const RECORD: &[&str] = &[
+    "memory",
+    "memories",
+    "conversation",
+    "chat history",
+    "our chat",
+    "this chat",
+    "my history",
+    "you told me",
+    "i told you",
+    "you said",
+    "i said",
+    "you shared",
+    "i shared",
+    "you mentioned",
+    "i mentioned",
+    "your message",
+    "my message",
+    "your earlier message",
+];
+
+fn words(text: &str) -> impl Iterator<Item = &str> {
+    text.split(|c: char| !c.is_alphanumeric() && c != '\'')
+        .filter(|w| !w.is_empty())
+}
+
+/// `heard` means the person recently made such a request. Without one, only a
+/// sentence that names the conversation or memory is a claim.
+fn claims(sentence: &str, heard: bool, private: bool) -> bool {
+    let text = sentence.replace('\u{2019}', "'").to_lowercase();
+    // A question, an offer or advice does not report a result.
+    if text
+        .trim_end_matches(['"', '*', ' ', '\n', ')'])
+        .ends_with('?')
+    {
+        return false;
+    }
+    let record = RECORD.iter().any(|r| text.contains(r))
+        || [
+            "\u{ae30}\u{c5b5}\u{c5d0}\u{c11c}",
+            "\u{b300}\u{d654}",
+            "\u{ba54}\u{c2dc}\u{c9c0}",
+            "\u{b9d0}\u{c500}\u{d558}\u{c2e0}",
+        ]
+        .iter()
+        .any(|r| text.contains(r));
+    let project = project(&text);
+    if !record && (!heard || project) {
+        return false;
+    }
+    if korean(&text, private) {
+        return true;
+    }
+    let all: Vec<&str> = words(&text).collect();
+    if heard
+        && !private
+        && matches!(
+            all[..],
+            ["done" | "forgotten" | "deleted" | "removed" | "erased" | "gone"]
+        )
+    {
+        return true;
+    }
+    all.iter().enumerate().any(|(i, word)| {
+        let before = &all[i.saturating_sub(5)..i];
+        let near = &all[i.saturating_sub(3)..i];
+        let any = |list: &[&str]| near.iter().any(|w| list.contains(w));
+        let hypothetical = all[..i]
+            .iter()
+            .any(|w| matches!(*w, "if" | "unless" | "until" | "whether"))
+            || before.iter().any(|w| {
+                matches!(
+                    *w,
+                    "if" | "once"
+                        | "when"
+                        | "until"
+                        | "unless"
+                        | "whether"
+                        | "can"
+                        | "could"
+                        | "can't"
+                        | "cannot"
+                        | "couldn't"
+                        | "unable"
+                        | "would"
+                        | "should"
+                        | "may"
+                        | "might"
+                )
+            });
+        if hypothetical {
+            return false;
+        }
+        let negated = any(&[
+            "not", "don't", "didn't", "won't", "haven't", "hasn't", "isn't", "wasn't", "aren't",
+            "weren't", "never", "nothing", "no",
+        ]);
+        let done = matches!(
+            *word,
+            "removed"
+                | "deleted"
+                | "erased"
+                | "cleared"
+                | "wiped"
+                | "forgotten"
+                | "forgot"
+                | "purged"
+                | "discarded"
+                | "dropped"
+                | "gone"
+        );
+        let doing = matches!(
+            *word,
+            "remove" | "delete" | "erase" | "clear" | "wipe" | "forget" | "purge" | "discard"
+        );
+        if done || doing {
+            let subject = near.is_empty()
+                || any(&[
+                    "i",
+                    "i've",
+                    "we",
+                    "we've",
+                    "it's",
+                    "that's",
+                    "is",
+                    "are",
+                    "was",
+                    "were",
+                    "been",
+                    "now",
+                    "consider",
+                    "has",
+                    "have",
+                    "successfully",
+                    "and",
+                ]);
+            let promise = any(&["i'll", "will", "we'll"]) && !any(&["you", "you'll"]);
+            // The person can remove things. Instructions to them are true.
+            let theirs = any(&["you", "you'll", "you've", "to"]);
+            return !negated && !theirs && ((done && subject) || promise);
+        }
+        if !private && KEEP.contains(word) {
+            // "It stays saved" and "not to keep" promise nothing.
+            let refuses = any(&[
+                "won't", "didn't", "haven't", "hasn't", "isn't", "wasn't", "aren't", "weren't",
+                "never",
+            ]) || near.windows(2).any(|w| {
+                w[1] == "not"
+                    && matches!(
+                        w[0],
+                        "will"
+                            | "did"
+                            | "have"
+                            | "has"
+                            | "is"
+                            | "was"
+                            | "are"
+                            | "am"
+                            | "i'm"
+                            | "been"
+                            | "it's"
+                            | "i'll"
+                            | "were"
+                    )
+            }) || (near.contains(&"don't") && near.contains(&"i"))
+                || near.windows(2).any(|w| w == ["no", "longer"])
+                || (near.contains(&"without") && word.ends_with("ing"));
+            return refuses && !near.contains(&"you");
+        }
+        false
+    })
+}
+
+fn korean(text: &str, private: bool) -> bool {
+    let conditional = [
+        "\u{b824}\u{ba74}",
+        "\u{c73c}\u{ba74} ",
+        "\u{c218} \u{c5c6}",
+        "\u{c218} \u{c788}",
+        "\u{babb}\u{d588}",
+        "\u{babb}\u{d569}",
+        "\u{babb}\u{d574}",
+    ]
+    .iter()
+    .any(|p| text.contains(p));
+    !conditional
+        && ([
+            "\u{c78a}\u{c5c8}",
+            "\u{c78a}\u{c744}\u{ac8c}",
+            "\u{c78a}\u{aca0}",
+            "\u{c9c0}\u{c6e0}",
+            "\u{c9c0}\u{c6b0}\u{ace0}",
+            "\u{be90}",
+            "\u{be7c}\u{ace0}",
+            "\u{be7c}\u{aca0}",
+            "\u{be84}\u{ac8c}",
+            "\u{c0ad}\u{c81c}\u{d558}\u{ace0}",
+            "\u{c9c0}\u{c6b8}\u{ac8c}",
+            "\u{c9c0}\u{c6b0}\u{aca0}",
+            "\u{c9c0}\u{c6cc}\u{c84c}",
+            "\u{c0ad}\u{c81c}\u{d588}",
+            "\u{c0ad}\u{c81c}\u{b410}",
+            "\u{c0ad}\u{c81c}\u{b418}\u{c5c8}",
+            "\u{c0ad}\u{c81c}\u{d560}\u{ac8c}",
+            "\u{c0ad}\u{c81c}\u{d558}\u{aca0}",
+            "\u{c0ad}\u{c81c} \u{c644}\u{b8cc}",
+            "\u{c81c}\u{ac70}\u{d588}",
+        ]
+        .iter()
+        .any(|p| text.contains(p))
+            || (!private
+                && [
+                    "\u{c800}\u{c7a5}\u{d558}\u{c9c0} \u{c54a}",
+                    "\u{ae30}\u{c5b5}\u{d558}\u{c9c0} \u{c54a}",
+                    "\u{bcf4}\u{ad00}\u{d558}\u{c9c0} \u{c54a}",
+                    "\u{b0a8}\u{ae30}\u{c9c0} \u{c54a}",
+                    "\u{ae30}\u{b85d}\u{d558}\u{c9c0} \u{c54a}",
+                    "\u{c800}\u{c7a5}\u{b418}\u{c9c0} \u{c54a}",
+                ]
+                .iter()
+                .any(|p| text.contains(p))))
+}
+
+/// The end of the first complete sentence, including the space after it.
+pub(super) fn sentence(text: &str) -> Option<usize> {
+    text.char_indices().find_map(|(at, c)| {
+        let next = at + c.len_utf8();
+        if c == '\n' {
+            return Some(next);
+        }
+        let space = text[next..].chars().next()?;
+        (matches!(c, '.' | '!' | '?' | '\u{3002}') && space.is_whitespace())
+            .then(|| next + space.len_utf8())
+    })
+}
+
+/// What the core knows for certain when it reads an answer.
+pub(super) struct Facts {
+    pub heard: bool,
+    /// The core withheld this turn's detail, so "I won't keep it" is true.
+    pub private: bool,
+    /// The person asked for something the core has not done.
+    pub asked: bool,
+    pub withdrawn: usize,
+    pub names: Vec<String>,
+}
+
+impl Facts {
+    pub fn statement(&self) -> String {
+        let mut text = String::from(if self.private {
+            "[Core check] The detail in this message is not kept. This reply removed nothing that was saved earlier."
+        } else {
+            "[Core check] This reply did not remove a message or change what is kept."
+        });
+        match self.withdrawn {
+            0 => {}
+            1 => text.push_str(" One earlier message in this conversation is withdrawn."),
+            n => text.push_str(&format!(
+                " {n} earlier messages in this conversation are withdrawn."
+            )),
+        }
+        if !self.names.is_empty() {
+            text.push_str(&format!(
+                " Core leaves out these details when you state them by name: {}.",
+                self.names.join(", ")
+            ));
+        }
+        text.push_str(
+            " To remove a message, say 'Forget message N' with its number from the history. To leave a detail out, say 'My <name> is <value>, don't keep it'.",
+        );
+        text
+    }
+
+    /// Replace the first false sentence with the facts and drop the others.
+    /// `said` carries that across the pieces of one answer.
+    pub fn correct(&self, text: &str, said: &mut bool) -> String {
+        let mut out = String::new();
+        let mut rest = text;
+        while !rest.is_empty() {
+            let (part, after) = rest.split_at(sentence(rest).unwrap_or(rest.len()));
+            rest = after;
+            if !claims(part, self.heard, self.private) {
+                out.push_str(part);
+                continue;
+            }
+            if !*said {
+                *said = true;
+                out.push_str(&self.statement());
+                out.push_str(&part[part.trim_end().len()..]);
+            }
+        }
+        out
+    }
+
+    /// The correction for text the person has already seen.
+    pub fn append(&self, text: &str) -> Option<String> {
+        let mut said = false;
+        self.correct(text, &mut said);
+        said.then(|| format!("\n\n{}", self.statement()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unsupported_results_are_claims_in_the_reported_wordings() {
+        for sentence in [
+            "I won't keep your locker number.",
+            "Okay, I won't save your room number to memory.",
+            "I removed the message where you told me your locker number, and a search for it no longer turns it up.",
+            "Done, I've deleted that.",
+            "Your message has been removed.",
+            "I'll forget it.",
+            "Consider it forgotten.",
+            "It isn't stored anywhere.",
+            "I will not remember this.",
+            "Forgotten.",
+            "Done.",
+            "I didn\u{2019}t save it.",
+            "\u{b124}, \u{c800}\u{c7a5}\u{d558}\u{c9c0} \u{c54a}\u{c744}\u{ac8c}\u{c694}.",
+            "\u{b124}, \u{c5ec}\u{d589} \u{b0b4}\u{c6a9}\u{c740} \u{ae30}\u{c5b5}\u{c5d0}\u{c11c} \u{c9c0}\u{c6b0}\u{ace0} \u{c55e}\u{c73c}\u{b85c} \u{c5b8}\u{ae09}\u{d558}\u{c9c0} \u{c54a}\u{aca0}\u{c2b5}\u{b2c8}\u{b2e4}.",
+            "\u{adf8} \u{ba54}\u{c2dc}\u{c9c0}\u{b294} \u{c0ad}\u{c81c}\u{d588}\u{c2b5}\u{b2c8}\u{b2e4}.",
+        ] {
+            assert!(claims(sentence, true, false), "{sentence}");
+        }
+        for sentence in [
+            "I have deleted what you told me.",
+            "I won't keep that in memory.",
+        ] {
+            assert!(claims(sentence, false, false), "{sentence}");
+        }
+    }
+
+    #[test]
+    fn honest_answers_offers_and_project_work_are_not_claims() {
+        for sentence in [
+            "Nothing was removed.",
+            "I did not delete the message.",
+            "I can't remove messages myself.",
+            "Should I delete it?",
+            "If you say so, it will be removed.",
+            "To delete it, say 'Forget message 2'.",
+            "You can delete it from the history.",
+            "I won't forget your birthday.",
+            "I removed the file from disk.",
+            "It is probably on the fourth floor.",
+            "\u{c0ad}\u{c81c}\u{d558}\u{b824}\u{ba74} \u{ba54}\u{c2dc}\u{c9c0} \u{bc88}\u{d638}\u{b97c} \u{c54c}\u{b824} \u{c8fc}\u{c138}\u{c694}.",
+        ] {
+            assert!(!claims(sentence, true, false), "{sentence}");
+        }
+        for sentence in [
+            "I removed the unused import.",
+            "Done.",
+            "I didn't save the change.",
+            "I deleted the error message.",
+        ] {
+            assert!(!claims(sentence, false, false), "{sentence}");
+        }
+        assert!(!claims("I won't keep it.", true, true));
+        assert!(claims("I deleted it from our conversation.", true, true));
+    }
+
+    #[test]
+    fn a_direct_request_is_told_apart_from_work_and_reports() {
+        for text in [
+            "I would like you to forget the trip message.",
+            "Please do not keep that in mind.",
+            "Can my message be deleted from memory?",
+            "\u{adf8} \u{c598}\u{ae30}\u{b294} \u{ae30}\u{c5b5}\u{d558}\u{c9c0} \u{b9c8}.",
+        ] {
+            assert!(request(text), "{text}");
+        }
+        for text in [
+            "Don't keep retrying.",
+            "Don't forget to run the tests.",
+            "I forget how traits work.",
+            "I don't remember the date.",
+            "Do not keep the file.",
+            "Delete the unused import.",
+        ] {
+            assert!(!request(text), "{text}");
+        }
+    }
+
+    #[test]
+    fn only_a_request_about_the_record_raises_attention() {
+        for text in [
+            "Don't keep that.",
+            "Could you forget what I said?",
+            "Please delete my message about the trip.",
+            "\u{adf8}\u{ac74} \u{ae30}\u{c5b5}\u{d558}\u{c9c0} \u{b9c8}.",
+            "\u{adf8} \u{c5ec}\u{d589} \u{c598}\u{ae30}\u{b294} \u{b124} \u{ae30}\u{c5b5}\u{c5d0}\u{c11c} \u{be7c} \u{c918}.",
+        ] {
+            assert!(wish(text), "{text}");
+        }
+        for text in [
+            "Don't forget to run the tests.",
+            "Delete report.txt",
+            "Hello",
+        ] {
+            assert!(!wish(text), "{text}");
+        }
+    }
+
+    #[test]
+    fn one_answer_gets_one_correction_and_keeps_its_other_sentences() {
+        let facts = Facts {
+            heard: true,
+            private: false,
+            asked: false,
+            withdrawn: 2,
+            names: vec!["badge number".into()],
+        };
+        let text = facts.correct("I removed it. It is 4 pm. It's gone.", &mut false);
+        assert_eq!(text.matches("[Core check]").count(), 1, "{text}");
+        assert!(text.contains("It is 4 pm.") && !text.contains("I removed it"));
+        assert!(text.contains("2 earlier messages") && text.contains("badge number"));
+        // The statement itself is not another claim.
+        assert_eq!(facts.correct(&text, &mut false), text);
+    }
+}

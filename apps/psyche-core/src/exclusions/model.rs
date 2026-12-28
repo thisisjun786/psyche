@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 //! Only the parent's next matching send may use the detail. In particular
 //! an appended summary prompt, child, retry or revived driver cannot use it.
-use super::{Exclusions, words::Turn};
+//! Every parent answer is also checked against what the core recorded.
+use super::{
+    Exclusions,
+    claims::{self, Facts},
+    words::{self, Turn},
+};
 use psyche_outlets::{
     BoxFuture,
     model::{
@@ -48,6 +53,15 @@ impl<M: Model> Model for Parent<M> {
         if !matches!(&request.affinity, Affinity::Session(key) if key == &self.key) {
             return Ok(safe);
         }
+        let withdrawn = request
+            .messages
+            .iter()
+            .flat_map(|message| &message.blocks)
+            .filter(|b| matches!(b, Block::Text(t) if t == psyche_record::WITHDRAWN))
+            .count();
+        self.exclusions
+            .sending(Sha256::digest(&safe.bytes).into(), withdrawn)
+            .map_err(|_| unavailable())?;
         let mut guard = self.exclusions.pending.lock().map_err(|_| unavailable())?;
         let Some(pending) = guard.as_mut() else {
             return Ok(safe);
@@ -67,8 +81,8 @@ impl<M: Model> Model for Parent<M> {
         let mut private = request.clone();
         private.tools.clear();
         private.messages.last_mut().unwrap().blocks.push(Block::Text(format!(
-            "Use these omitted values in order for this answer only: {}. Do not repeat them or use tools. Earlier records are unchanged.",
-            pending.turn.values.join(", ")
+            "Use these omitted values in order for this answer only: {}. Do not repeat them or use tools. Core keeps them out of the record. Earlier records are unchanged.",
+            serde_json::json!(pending.turn.values)
         )));
         // The receipt may attest only to the prefix common to both requests.
         // Tool declarations also differ, so there is no reusable breakpoint.
@@ -94,17 +108,36 @@ impl<M: Model> Model for Parent<M> {
                             digest[..] == Sha256::digest(&wire.bytes)[..]
                         })
                     })
-                    .and_then(|pending| pending.send.map(|(_, wire)| (wire, pending.turn.values)))
+                    .and_then(|pending| pending.send.map(|(_, wire)| (wire, pending.turn)))
             };
-            let Some((private, values)) = private else {
-                return self.inner.send(wire, cancel).await;
+            let sent = self
+                .exclusions
+                .sent(Sha256::digest(&wire.bytes).into())
+                .map_err(|_| unavailable())?;
+            let Some((private, turn)) = private else {
+                let inner = self.inner.send(wire, cancel).await?;
+                let Some(withdrawn) = sent else {
+                    return Ok(inner);
+                };
+                return Ok(Box::new(Checked {
+                    inner,
+                    exclusions: self.exclusions.clone(),
+                    withdrawn,
+                    held: String::new(),
+                    shown: String::new(),
+                    said: false,
+                    recorded: false,
+                    blocks: false,
+                    ready: VecDeque::new(),
+                }) as Box<dyn Answering>);
             };
             let stream = self
                 .inner
                 .send(&private, cancel)
                 .await
                 .map_err(safe_error)?;
-            Ok(Box::new(answer(stream, values).await?) as Box<dyn Answering>)
+            let facts = self.exclusions.facts(true, sent.unwrap_or_default());
+            Ok(Box::new(answer(stream, turn, &facts).await?) as Box<dyn Answering>)
         })
     }
 }
@@ -128,7 +161,8 @@ impl Answering for Answer {
 
 async fn answer(
     mut stream: Box<dyn Answering + '_>,
-    values: Vec<String>,
+    turn: Turn,
+    facts: &Facts,
 ) -> Result<Answer, ModelError> {
     let mut pieces = VecDeque::new();
     let mut deltas = String::new();
@@ -147,20 +181,11 @@ async fn answer(
             }
             Piece::Text(s) => deltas.push_str(&s),
             Piece::Block(Block::Text(s)) => text.push_str(&s),
-            Piece::Block(Block::Opaque { provider, raw, .. })
-                if provider == Format::Responses.name() =>
-            {
-                let item: serde_json::Value =
-                    serde_json::from_str(&raw.0).map_err(|_| unavailable())?;
-                if item["type"] == "message" && item["role"] == "assistant" {
-                    for part in item["content"].as_array().into_iter().flatten() {
-                        if part["type"] == "output_text" {
-                            text.push_str(part["text"].as_str().ok_or_else(unavailable)?);
-                        }
-                    }
+            Piece::Block(block @ Block::Opaque { .. }) => {
+                if let Some(words) = written(&block)? {
+                    text.push_str(&words);
                 }
             }
-            Piece::Block(Block::Opaque { .. }) => {}
             Piece::End(Stop::Done) => break,
             Piece::Block(_) | Piece::End(_) => {
                 // The gateway answered. Reject this turn without leaving
@@ -171,10 +196,158 @@ async fn answer(
             }
         }
     }
-    let mut mask = psyche_record::StreamingMasker::new(values);
-    let mut visible = mask.push(if text.is_empty() { &deltas } else { &text });
-    visible.push_str(&mask.finish());
+    let answer = if text.is_empty() { &deltas } else { &text };
+    let visible = facts.correct(
+        &words::conceal(answer, &turn.values, &turn.stored),
+        &mut false,
+    );
     pieces.push_back(Piece::Text(visible));
     pieces.push_back(Piece::End(Stop::Done));
     Ok(Answer(pieces))
+}
+
+/// The text of a finished Responses message. Other opaque items have none.
+fn written(block: &Block) -> Result<Option<String>, ModelError> {
+    let Block::Opaque { provider, raw, .. } = block else {
+        return Ok(None);
+    };
+    if provider != Format::Responses.name() {
+        return Ok(None);
+    }
+    let item: serde_json::Value = serde_json::from_str(&raw.0).map_err(|_| unavailable())?;
+    if item["type"] != "message" || item["role"] != "assistant" {
+        return Ok(None);
+    }
+    let mut text = String::new();
+    for part in item["content"].as_array().into_iter().flatten() {
+        if part["type"] == "output_text" {
+            text.push_str(part["text"].as_str().ok_or_else(unavailable)?);
+        }
+    }
+    Ok(Some(text))
+}
+
+// The live preview and the recorded answer must agree. After a request to
+// forget, hold each sentence until it is checked. Otherwise stream at once and
+// append a correction to a claim the person has already seen.
+struct Checked<'a> {
+    inner: Box<dyn Answering + 'a>,
+    exclusions: Exclusions,
+    withdrawn: usize,
+    held: String,
+    shown: String,
+    /// The preview, and then the recorded text, have been corrected.
+    said: bool,
+    recorded: bool,
+    blocks: bool,
+    ready: VecDeque<Piece>,
+}
+
+impl Checked<'_> {
+    fn preview(&mut self, facts: &Facts, finished: bool) {
+        while let Some(end) = claims::sentence(&self.held)
+            .or_else(|| (finished && !self.held.is_empty()).then_some(self.held.len()))
+        {
+            let sentence: String = self.held.drain(..end).collect();
+            let text = facts.correct(&self.exclusions.without(&sentence), &mut self.said);
+            if !text.is_empty() {
+                self.ready.push_back(Piece::Text(text));
+            }
+        }
+    }
+
+    fn finish_preview(&mut self) {
+        let facts = self.exclusions.facts(false, self.withdrawn);
+        self.preview(&facts, true);
+        if !self.said
+            && let Some(correction) = facts.append(&self.shown)
+        {
+            self.said = true;
+            self.ready.push_back(Piece::Text(correction));
+        }
+        self.shown.clear();
+    }
+
+    fn record(&mut self, text: &str) -> String {
+        let facts = self.exclusions.facts(false, self.withdrawn);
+        let text = self.exclusions.without(text);
+        if facts.heard {
+            return facts.correct(&text, &mut self.recorded);
+        }
+        let correction = (!self.recorded).then(|| facts.append(&text)).flatten();
+        self.recorded |= correction.is_some();
+        text + &correction.unwrap_or_default()
+    }
+
+    fn take(&mut self, piece: Piece) -> Result<(), ModelError> {
+        match piece {
+            Piece::Text(text) => {
+                let facts = self.exclusions.facts(false, self.withdrawn);
+                if facts.heard {
+                    self.held.push_str(&text);
+                    self.preview(&facts, false);
+                } else {
+                    self.shown.push_str(&text);
+                    self.ready.push_back(Piece::Text(text));
+                }
+            }
+            Piece::Block(block) => {
+                self.finish_preview();
+                let original = match &block {
+                    Block::Text(text) => Some(text.clone()),
+                    _ => written(&block)?,
+                };
+                // Keep a signed item byte for byte unless its words are false.
+                let block = match original {
+                    Some(text) => {
+                        self.blocks = true;
+                        let safe = self.record(&text);
+                        if safe == text {
+                            block
+                        } else {
+                            Block::Text(safe)
+                        }
+                    }
+                    None => block,
+                };
+                self.ready.push_back(Piece::Block(block));
+            }
+            Piece::Usage(_) => self.ready.push_back(piece),
+            Piece::End(ref stop) => {
+                self.finish_preview();
+                let facts = self.exclusions.facts(false, self.withdrawn);
+                if *stop == Stop::Done && facts.asked {
+                    let note = format!("\n\n{}", facts.statement());
+                    if !self.said {
+                        self.ready.push_back(Piece::Text(note.clone()));
+                    }
+                    if self.blocks && !self.recorded {
+                        self.ready.push_back(Piece::Block(Block::Text(note)));
+                    }
+                }
+                self.ready.push_back(piece);
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Answering for Checked<'_> {
+    fn next(&mut self) -> BoxFuture<'_, Option<Result<Piece, ModelError>>> {
+        Box::pin(async {
+            loop {
+                if let Some(piece) = self.ready.pop_front() {
+                    return Some(Ok(piece));
+                }
+                match self.inner.next().await? {
+                    Ok(piece) => {
+                        if let Err(error) = self.take(piece) {
+                            return Some(Err(error));
+                        }
+                    }
+                    Err(error) => return Some(Err(error)),
+                }
+            }
+        })
+    }
 }

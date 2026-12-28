@@ -10,7 +10,7 @@ use psyche_types::{Owner, SourceRef, Unsure};
 use std::path::PathBuf;
 
 mod selection;
-pub(crate) use selection::select;
+pub(crate) use selection::{connected, select};
 
 /// A completed key can return Already before claim checks its source revision.
 /// Check and register the line even when replaying a memory action.

@@ -139,6 +139,10 @@ impl Journal {
                 siblings.push((path, snapshot));
             }
         }
+        main.keep_independent(&mut copies);
+        for (_, snapshot) in &siblings {
+            snapshot.keep_independent(&mut copies);
+        }
         Self::check_tails(&self.path, &copies)?;
         // Do not take over a live sibling or run normal tail repair on its
         // behalf. Recheck the exact snapshot after acquiring its writer lock.

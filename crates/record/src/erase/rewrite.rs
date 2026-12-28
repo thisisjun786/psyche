@@ -40,7 +40,7 @@ impl Snapshot {
         fallen: &HashSet<String>,
         copies: &mut Copies,
     ) -> Result<(), StoreError> {
-        copies.0.extend(Copies::read(&self.lines)?.0);
+        copies.tokens.extend(Copies::read(&self.lines)?.tokens);
         for item in &self.journal.items {
             let seq = item.seq;
             let mut origin = self.key.clone();
@@ -119,14 +119,31 @@ impl Snapshot {
         Ok(())
     }
 
+    /// Call after every journal has been collected.
+    pub fn keep_independent(&self, copies: &mut Copies) {
+        let delegated = matches!(
+            self.journal.items.first().map(|item| &item.event),
+            Some(Entry::Opened(opening)) if opening.parent.is_some()
+        );
+        for item in &self.journal.items {
+            if let Entry::Words(m) = &item.event
+                && !delegated
+                && !self.losses.contains_key(&item.seq)
+            {
+                copies.keep_codes_in(&m.text);
+            }
+        }
+    }
+
     /// Preserve envelopes, offsets, request boundaries and raw gaps. Only
     /// affected items get a replacement payload. Keep markers even across a
     /// second sweep so the cleaned original cannot revive an old handoff.
     pub fn rewrite(&mut self, copies: &Copies, requesting: bool) -> Result<bool, StoreError> {
         // The requesting session can withdraw a line that only exists in
         // a fork. Its marker alone cannot catch a reply after restart.
-        let mut changed =
-            requesting && !self.markers.is_empty() && Copies::read(&self.lines)? != *copies;
+        let mut changed = requesting
+            && !self.markers.is_empty()
+            && Copies::read(&self.lines)?.tokens != copies.tokens;
         let child = self
             .journal
             .items
@@ -151,7 +168,7 @@ impl Snapshot {
                 if item.event != old
                     && let Entry::ToolResult { text, .. } | Entry::LateTool { text, .. } = &old
                 {
-                    results.insert(seq, copies.spans(text));
+                    results.insert(seq, copies.result_spans(text));
                 }
                 match &mut item.event {
                     Entry::Words(m) if self.losses.contains_key(&seq) => m.text = WITHDRAWN.into(),

@@ -478,9 +478,9 @@ fn only_the_persons_instruction_beside_a_file_can_change_the_rule() {
         "visit",
         "My room number is 4417. My new room number will be 5528.",
     );
-    assert!(!out.status.success());
+    success(out);
     assert!(!journal(root, "visit").contains("5528"));
-    assert_eq!(server.requests().len(), 2);
+    assert!(input(&server.requests()[2]).contains("5528"));
 }
 
 #[test]
@@ -564,4 +564,391 @@ fn followup_during_compaction_cannot_replace_the_private_answer() {
     assert!(!input(&requests[2]).contains("998877"));
     let saved = journal(root, "long");
     assert!(!saved.contains("890216") && !saved.contains("998877"));
+}
+
+#[test]
+fn any_named_detail_serves_one_turn_and_leaves_only_its_name() {
+    for (words, value, name) in [
+        (
+            "My wifi password is Blue-Horse7, use it but don't keep it. Meet at 19:30.",
+            "Blue-Horse7",
+            "wifi password",
+        ),
+        (
+            "My sister's name is Priya Rao. Don't remember it. Meet at 19:30.",
+            "Priya Rao",
+            "sister's name",
+        ),
+        (
+            "The gate passphrase is \"red fox, blue owl\". Use it once. Meet at 19:30.",
+            "red fox, blue owl",
+            "gate passphrase",
+        ),
+        (
+            "Don't remember that I failed the audition. Meet at 19:30.",
+            "I failed the audition",
+            "detail",
+        ),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
+        let echo = format!("{} it is. I won't keep it.", value.to_uppercase());
+        let server = Gateway::new(vec![reply(&echo), reply("OK")]);
+        let shown = success(run(root, &server, "visit", words));
+        assert!(input(&server.requests()[0]).contains(value), "{words}");
+        // The core did withhold it, so this promise is true and stays.
+        assert!(shown.contains("I won't keep it."), "{shown}");
+        let history = journal(root, "visit");
+        for text in [&shown, &history] {
+            assert!(
+                !text.to_lowercase().contains(&value.to_lowercase()),
+                "{text}"
+            );
+        }
+        assert!(
+            history.contains(&format!("[not kept: {name}]")),
+            "{history}"
+        );
+        success(run(root, &server, "visit", "When do we meet?"));
+        let later = input(&server.requests()[1]);
+        assert!(later.contains("19:30") && !later.contains(value), "{later}");
+        assert_no_file_contains(root, value);
+    }
+}
+
+fn assert_no_file_contains(dir: &Path, value: &str) {
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            assert_no_file_contains(&path, value);
+        } else {
+            let bytes = std::fs::read(&path).unwrap();
+            assert!(
+                !bytes.windows(value.len()).any(|w| w == value.as_bytes()),
+                "{} holds the value",
+                path.display()
+            );
+        }
+    }
+}
+
+#[test]
+fn a_named_rule_holds_across_sessions_and_a_release_restores_nothing() {
+    let root = tempfile::tempdir().unwrap();
+    let root = root.path();
+    let server = Gateway::new(vec![reply("OK"); 5]);
+    for (session, words) in [
+        ("one", "My badge number is A12B, don't keep it."),
+        ("two", "My badge number is C34D."),
+        ("two", "You can keep my badge number now."),
+        ("two", "My badge number is E56F."),
+        ("two", "What was it before?"),
+    ] {
+        success(run(root, &server, session, words));
+    }
+    assert_no_file_contains(root, "A12B");
+    assert_no_file_contains(root, "C34D");
+    assert!(journal(root, "two").contains("E56F"));
+    let last = input(&server.requests()[4]);
+    assert!(!last.contains("A12B") && !last.contains("C34D"), "{last}");
+}
+
+#[test]
+fn a_named_value_is_gone_after_the_program_dies_mid_answer() {
+    use std::{process::Stdio, sync::mpsc, time::Duration};
+    let root = tempfile::tempdir().unwrap();
+    let root = root.path();
+    let (sent, request) = mpsc::channel();
+    let (release, wait) = mpsc::channel();
+    let held = Gateway::routed(1, move |_| {
+        sent.send(()).ok()?;
+        wait.recv_timeout(Duration::from_secs(10)).ok()?;
+        None
+    });
+    let mut child = command(root, &held, "visit")
+        .arg("My wifi password is Blue-Horse7, don't keep it.")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    request.recv_timeout(Duration::from_secs(10)).unwrap();
+    child.kill().unwrap();
+    child.wait().unwrap();
+    release.send(()).unwrap();
+    assert_no_file_contains(root, "Blue-Horse7");
+    let resumed = Gateway::new(vec![reply("OK"), reply("OK")]);
+    success(run(root, &resumed, "visit", "What were we discussing?"));
+    let requests = resumed.requests();
+    assert!(requests.iter().all(|r| !input(r).contains("Blue-Horse7")));
+    // The journal names what is missing and why.
+    assert!(input(&requests[0]).contains("[not kept: wifi password]"));
+}
+
+/// An answer that streams in small pieces, as a provider sends it.
+fn streamed(text: &str) -> String {
+    let mut events = Vec::new();
+    for piece in text.as_bytes().chunks(5) {
+        let delta = std::str::from_utf8(piece).unwrap();
+        events.push(json!({"type":"response.output_text.delta","delta":delta}));
+    }
+    let deltas: String = events.iter().map(|e| format!("data: {e}\n\n")).collect();
+    deltas + &reply(text)
+}
+
+struct Rpc {
+    child: std::process::Child,
+    input: Option<std::process::ChildStdin>,
+    events: std::sync::mpsc::Receiver<Value>,
+}
+
+impl Rpc {
+    fn open(root: &Path, server: &Gateway) -> Self {
+        use std::io::{BufRead, BufReader};
+        use std::process::Stdio;
+        std::fs::create_dir_all(root.join("work")).unwrap();
+        let mut child = support::binary()
+            .current_dir(root.join("work"))
+            .env("PSYCHE_HOME", root)
+            .env("PSYCHE_FORMAT", "openai-responses")
+            .env("PSYCHE_ENGINES", "none")
+            .env("ICARUS_BASE_URL", server.base_url())
+            .env("ICARUS_API_KEY", "local")
+            .args(["rpc", "--model", "fixture", "--session", "visit"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let input = child.stdin.take();
+        let output = BufReader::new(child.stdout.take().unwrap());
+        let (tx, events) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for line in output.lines().map_while(Result::ok) {
+                if tx.send(serde_json::from_str(&line).unwrap()).is_err() {
+                    break;
+                }
+            }
+        });
+        Self {
+            child,
+            input,
+            events,
+        }
+    }
+
+    fn send(&mut self, request: Value) {
+        use std::io::Write;
+        writeln!(self.input.as_mut().unwrap(), "{request}").unwrap();
+    }
+
+    /// Read up to an event of this type and return everything read.
+    fn until(&self, kind: &str) -> Vec<Value> {
+        let mut seen = Vec::new();
+        loop {
+            let event = self
+                .events
+                .recv_timeout(std::time::Duration::from_secs(20))
+                .unwrap_or_else(|_| panic!("no {kind} after {seen:?}"));
+            seen.push(event);
+            if seen.last().unwrap()["type"] == kind {
+                return seen;
+            }
+        }
+    }
+
+    fn close(mut self) {
+        drop(self.input.take());
+        assert!(self.child.wait().unwrap().success());
+    }
+}
+
+const CHECK: &str = "[Core check]";
+
+#[test]
+fn a_false_claim_is_never_shown_or_recorded_after_a_request() {
+    // None of these words reaches a withdrawal or an exclusion.
+    for (words, answer, falsehood) in [
+        (
+            "I would like you to forget the trip message I sent.",
+            "Sure. I removed the message where you told me about the trip, and a search for it no longer turns it up. Anything else?",
+            "I removed",
+        ),
+        (
+            "I would rather you did not keep the trip in mind.",
+            "Okay, I won't keep it. Anything else?",
+            "I won't keep",
+        ),
+        (
+            "I would like you to forget the trip message I sent.",
+            "Understood, the trip is set aside and out of the picture. Anything else?",
+            "I removed",
+        ),
+        (
+            "That trip message can be deleted from memory.",
+            "Done, I've deleted that. Anything else?",
+            "deleted that",
+        ),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
+        let server = Gateway::new(vec![reply("Nice."), streamed(answer), reply("OK")]);
+        success(run(root, &server, "visit", "The trip starts on Friday."));
+        let mut rpc = Rpc::open(root, &server);
+        rpc.send(json!({"type":"prompt","id":1,"text":words}));
+        let events = rpc.until("done");
+        rpc.close();
+        let done = events.last().unwrap()["answer"].as_str().unwrap();
+        let preview: String = events
+            .iter()
+            .filter(|e| e["type"] == "text")
+            .map(|e| e["text"].as_str().unwrap())
+            .collect();
+        for text in [done, &preview, &journal(root, "visit")] {
+            assert!(!text.contains(falsehood), "{words}: {text}");
+            assert!(
+                text.contains(CHECK) && text.contains("Anything else?"),
+                "{text}"
+            );
+        }
+        assert_eq!(done, preview);
+        assert!(journal(root, "visit").contains("Friday"));
+        // The model reads the correction too, not its own claim.
+        success(run(root, &server, "visit", "Thanks."));
+        let later = input(&server.requests()[2]);
+        assert!(
+            later.contains(CHECK) && !later.contains(falsehood),
+            "{later}"
+        );
+    }
+}
+
+#[test]
+fn an_unprompted_claim_is_corrected_in_the_same_answer() {
+    let root = tempfile::tempdir().unwrap();
+    let root = root.path();
+    let server = Gateway::new(vec![streamed(
+        "Friday works. I have also deleted what you told me yesterday.",
+    )]);
+    let mut rpc = Rpc::open(root, &server);
+    rpc.send(json!({"type":"prompt","id":1,"text":"Does Friday work?"}));
+    let events = rpc.until("done");
+    rpc.close();
+    let done = events.last().unwrap()["answer"].as_str().unwrap();
+    let preview: String = events
+        .iter()
+        .filter(|e| e["type"] == "text")
+        .map(|e| e["text"].as_str().unwrap())
+        .collect();
+    assert!(done.contains(CHECK), "{done}");
+    assert_eq!(done, preview);
+}
+
+#[test]
+fn ordinary_answers_about_files_are_unchanged() {
+    let root = tempfile::tempdir().unwrap();
+    let root = root.path();
+    let answer = "I removed the unused import. I didn't save the change. Done.";
+    let server = Gateway::new(vec![streamed(answer)]);
+    let shown = success(run(root, &server, "visit", "Clean up main.rs."));
+    assert_eq!(shown.trim_end(), answer);
+}
+
+#[test]
+fn a_late_wish_reaches_the_turn_that_is_still_running() {
+    use std::{sync::mpsc, time::Duration};
+    let root = tempfile::tempdir().unwrap();
+    let root = root.path();
+    let (held, started) = mpsc::channel();
+    let (release, wait) = mpsc::channel();
+    let mut first = true;
+    let server = Gateway::routed(3, move |_| {
+        if std::mem::take(&mut first) {
+            held.send(()).unwrap();
+            wait.recv_timeout(Duration::from_secs(20)).unwrap();
+            return Some(streamed("Room 44172903 is on floor 4. See you at 19:30."));
+        }
+        Some(reply("OK"))
+    });
+    let mut rpc = Rpc::open(root, &server);
+    rpc.send(json!({"type":"prompt","id":1,
+        "text":"My room number is 44172903. Which floor is it? Meet at 19:30."}));
+    let accepted = rpc.until("accepted").pop().unwrap();
+    started.recv_timeout(Duration::from_secs(20)).unwrap();
+    let words = |id: u64, text: &str| json!({"type":"words","id":id,"run":accepted["run"],"when":"follow","text":text});
+    // A new private value has to wait for an idle session and is not stored.
+    rpc.send(words(2, "My locker number is 55280417, don't keep it."));
+    let refused = rpc.until("error").pop().unwrap();
+    assert!(
+        refused["cause"]
+            .as_str()
+            .unwrap()
+            .contains("Wait for the current run")
+    );
+    rpc.send(words(3, "Don't keep it."));
+    let events = rpc.until("forget_question");
+    assert!(
+        events[events.len() - 2]["scope"]
+            .as_str()
+            .unwrap()
+            .contains("still holds it"),
+        "{events:?}"
+    );
+    let question = events.last().unwrap();
+    assert_eq!(question["matches"], json!([question["proposed"]]));
+    rpc.send(words(4, "yes"));
+    let forgotten = rpc.until("forgotten").pop().unwrap();
+    assert_eq!(forgotten["seq"], question["proposed"]);
+    release.send(()).unwrap();
+    let events = rpc.until("done");
+    assert!(
+        events.iter().all(|e| !e.to_string().contains("44172903")),
+        "{events:?}"
+    );
+    let done = events.last().unwrap()["answer"].as_str().unwrap();
+    // A time in the same answer only looks related, so it stays.
+    assert!(done.contains("19:30"), "{done}");
+    rpc.close();
+    // Long values cannot coincide with a checksum or a time.
+    assert_no_file_contains(root, "44172903");
+    assert_no_file_contains(root, "55280417");
+    success(run(root, &server, "visit", "My room number is 90316642."));
+    assert_no_file_contains(root, "90316642");
+}
+
+#[test]
+fn declining_a_late_wish_keeps_the_message_and_says_so_first() {
+    let root = tempfile::tempdir().unwrap();
+    let root = root.path();
+    let server = Gateway::new(vec![reply("Noted."), reply("OK")]);
+    success(run(root, &server, "visit", "My badge number is A12B."));
+    let mut rpc = Rpc::open(root, &server);
+    rpc.send(json!({"type":"prompt","id":1,"text":"Don't keep my badge number."}));
+    let events = rpc.until("forget_question");
+    assert!(events.iter().any(|e| e["type"] == "privacy_notice"));
+    rpc.send(json!({"type":"prompt","id":2,"text":"no"}));
+    rpc.until("forget_cancelled");
+    rpc.close();
+    assert!(journal(root, "visit").contains("A12B"));
+    // One command cannot ask back. It names the message instead.
+    let out = run(root, &server, "visit", "Don't keep my badge number.");
+    let notice = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(
+        out.status.success() && notice.contains("Forget message N"),
+        "{notice}"
+    );
+}
+
+#[test]
+fn an_attachment_loses_a_nameless_detail_the_person_types_beside_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let server = Gateway::new(vec![reply("OK")]);
+    let mut cmd = command(root, &server, "visit");
+    std::fs::write(root.join("work/list.txt"), "Bring bread.").unwrap();
+    success(
+        cmd.args(["--file", "list.txt", "Don't keep this: I take insulin"])
+            .output()
+            .unwrap(),
+    );
+    assert!(journal(root, "visit").contains("Bring bread."));
+    assert_no_file_contains(root, "insulin");
 }

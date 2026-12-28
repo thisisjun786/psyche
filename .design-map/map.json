@@ -2217,9 +2217,9 @@
         240
       ],
       "proof": {
-        "commit": "35e2dc4c38c6a9ac09f466fb5a82110b1a8a9848",
+        "commit": "9abfbb36d31682b5f92a854771a2323e6bbebef9",
         "checked_at": "2026-12-28",
-        "evidence": "2856 tests and 21 doctests passed, 83 skipped. Duplicate tool and signed response fields kept no late copies. Diagnoses stayed private and counts were exact. 02681349b covers live and PG18 checks."
+        "evidence": "2858 tests and 21 doctests passed, 83 skipped. Six Korean values left no copies. Missing origins kept removal requests pending until confirmed. 02681349b covers live and PG18 checks."
       }
     },
     {

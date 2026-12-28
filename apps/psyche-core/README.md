@@ -502,7 +502,7 @@ retained SHA-256 head) with `PSYCHE_SEAT_POSTGRES`. See the
 | --- | --- | --- | --- |
 | Journal, existing forks, history and replay | Icarus removes the text and keeps sequence numbers. Later requests show `[withdrawn by the user]`. | [`erase.rs`](../../crates/record/src/erase.rs), [`purge.rs`](../../crates/record/src/file/purge.rs) | `withdrawal_reaches_preexisting_forks_and_cached_replay` |
 | Summary of a shortened conversation | Icarus drops a summary made from the message and builds the context again from surviving lines. | [`history.rs`](../../crates/runtime/src/host/history.rs) | `old_snapshot_cannot_revive_a_withdrawn_message`, `forget_after_shortening_cleans_the_rebuild_and_stale_reply` |
-| Notes in any session | A note made from the message leaves the next request and the journal. Notes from other sources stay. | [`history.rs`](../../crates/runtime/src/host/history.rs) | `standing_memory_opens_a_new_session_once_until_withdrawn`, `withdrawing_a_different_revision_keeps_the_previous_answer` |
+| Notes in any session | A note made from the message leaves the next request and the journal. Notes from other sources stay. | [`history.rs`](../../crates/runtime/src/host/history.rs) | `standing_memory_opens_a_new_session_once_until_withdrawn`, `a_memory_that_shared_a_withdrawn_note_can_be_recalled_again` |
 | Replies, tool arguments and tool results | Icarus removes verbatim copies and matching quoted sentences. Independent statements can remain. | [`erase.rs`](../../crates/record/src/erase.rs) | `erasure_preserves_identity_approval_and_the_live_writer_across_replacement` |
 | Running turn | The next request of the turn, also after a restart, omits the message. Other messages added to the turn still arrive. | [`forget.rs`](../../crates/runtime/src/live/forget.rs) | `forgetting_mid_turn_then_restarting_leaves_no_trace`, `forgetting_unread_words_keeps_the_next_boundary_message` |
 | Child session | A child whose task came from the message sends no further request with it. Other children keep their task. | [`forget.rs`](../../crates/runtime/src/live/forget.rs) | `a_running_child_loses_its_task_only_with_the_source_of_that_task` |
@@ -510,7 +510,7 @@ retained SHA-256 head) with `PSYCHE_SEAT_POSTGRES`. See the
 | Search and vectors | Moirai fences stale views and erases their copies on synchronization. A rebuilt view does not bring them back. Mnemosyne deletes registered product projections in the withdrawal transaction. | [view](../../crates/recall-pg/src/write.rs), [`copies.rs`](../../crates/storage/src/recovery/copies.rs) | `stale_recall_is_blocked_then_every_copy_is_erased`, `replay_restores_history_and_withdrawals_without_crossing_owners`, `forgetting_mid_turn_then_restarting_leaves_no_trace` |
 | Permissions | Icarus keeps the decision as given. | [`erase.rs`](../../crates/record/src/erase.rs) | `old_snapshot_cannot_revive_a_withdrawn_message` |
 | Original World events | Cradle keeps the event and its history, also through restore. | [world](../../crates/world/README.md) | `a_committed_event_stays_when_its_outside_source_is_withdrawn`, `old_snapshot_cannot_revive_a_withdrawn_message` |
-| Work receipts | The seat retains completion identities so completed work cannot run twice. | [`told.rs`](../../crates/cognition/src/moirai/told.rs) | `exact_receipts_survive_restart_and_withdrawal` |
+| Work receipts | The seat retains completion identities so completed work cannot run twice. | [`withdraw.sql`](../../crates/seat-pg/src/withdraw.sql), [file seat](../../crates/runtime/src/drive/seat/mod.rs) | `commit_first_withdraws_only_the_dependent_record`, `withdrawal_of_basis_after_commit_preserves_independent_records` |
 
 If the store refuses or ends during a withdrawal, Core reports it as
 unconfirmed and the same request can be repeated
@@ -520,7 +520,10 @@ While another process withdraws a message, a session that opens and a turn
 that needs the outcome wait for a few seconds at most. After a quarter of a second
 standard error names that wait. A stop ends it at once
 (`a_turn_waiting_for_a_withdrawal_says_so_and_stops_at_once`,
-`a_start_waiting_for_a_withdrawal_says_so_and_stops_at_once`). A withdrawal
+`a_start_waiting_for_a_withdrawal_says_so_and_stops_at_once`,
+`a_resumed_session_waiting_for_a_withdrawal_says_so_and_stops_at_once`). The
+next request finishes an erasure that a stop interrupted
+(`the_next_turn_finishes_an_erasure_that_a_stop_interrupted`). A withdrawal
 requested in the same session is not cut short by a stop.
 
 ### Use a number for one answer

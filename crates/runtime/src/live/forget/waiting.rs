@@ -13,19 +13,26 @@ const QUIET: Duration = Duration::from_millis(250);
 pub(in crate::live) struct Storage {
     seat: Arc<dyn SessionSeat>,
     stop: Cancel,
-    feed: Option<Feed>,
-    run: RunId,
+    notice: Option<Arc<dyn Fn() + Send + Sync>>,
+}
+
+/// The error of a check given up for a stop.
+pub(in crate::live) fn stopped() -> Error {
+    crate::host::session::Error::Cancelled.into()
 }
 
 impl Driver {
     pub(in crate::live) fn storage(&self, stop: Cancel) -> Option<Storage> {
-        Some(Storage {
-            seat: self.app.parts.seat.clone()?,
-            stop,
-            // An opening publishes its whole history first.
-            feed: (self.published != u64::MAX).then(|| self.feed.clone()),
-            run: self.session.run(),
-        })
+        let seat = self.app.parts.seat.clone()?;
+        // Nobody can read the events of a session that is still opening.
+        let notice = if self.published == u64::MAX {
+            let notice = self.app.parts.opening_waits.clone();
+            notice.filter(|_| !self.app.child)
+        } else {
+            let (feed, run) = (self.feed.clone(), self.session.run());
+            Some(Arc::new(move || feed.transient(run, EventKind::WaitingForStorage)) as _)
+        };
+        Some(Storage { seat, stop, notice })
     }
 }
 
@@ -41,8 +48,8 @@ impl Storage {
                 _ = self.stop.cancelled() => return Err(Unsure("stopped while waiting".into())),
                 _ = &mut quiet, if !said => {
                     said = true;
-                    if let Some(feed) = &self.feed {
-                        feed.transient(self.run, EventKind::WaitingForStorage);
+                    if let Some(notice) = &self.notice {
+                        notice();
                     }
                 }
             }
@@ -52,7 +59,7 @@ impl Storage {
     /// A check given up for a stop says nothing about the health of storage.
     pub(in crate::live) fn cause(&self, error: Error) -> Error {
         if self.stop.is_cancelled() && error == Error::Unavailable(Module::Mnemosyne) {
-            return crate::host::session::Error::Cancelled.into();
+            return stopped();
         }
         error
     }

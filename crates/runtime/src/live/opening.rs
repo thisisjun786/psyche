@@ -296,6 +296,7 @@ impl Driver {
                     _ => None,
                 })
                 .unwrap_or_default(),
+            purged: 0,
         };
         // Only a worker that exhausted its retries owes a probe. Some
         // required engines run inline and have no worker to report progress.

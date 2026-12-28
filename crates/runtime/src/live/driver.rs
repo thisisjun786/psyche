@@ -49,6 +49,8 @@ pub(super) struct Driver {
     pub(super) told: u64,
     /// The plugs know that the last stop is not certain. Checking again tells them only once it is.
     pub(super) unsure: bool,
+    /// How many withdrawn sources the last completed rewrite covered.
+    pub(super) purged: usize,
 }
 
 /// What the plugs still have to hear about the end of a run.
@@ -480,8 +482,7 @@ impl Driver {
 
     /// The writer gave up a wait because of a stop that is still queued.
     pub(super) fn stopping(&self, error: &Error) -> bool {
-        self.stop.token.is_cancelled()
-            && *error == Error::from(crate::host::session::Error::Cancelled)
+        self.stop.token.is_cancelled() && *error == super::forget::stopped()
     }
 
     pub(super) fn check_health(&self) -> Result<(), Error> {

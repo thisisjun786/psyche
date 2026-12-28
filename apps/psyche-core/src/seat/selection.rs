@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
-use super::{AppSeat, FileSeat, PostgresSeat, WAITING, allows};
+use super::{AppSeat, FileSeat, PostgresSeat, allows};
 use crate::{cli::Exit, program::Failure};
 use psyche_seat_pg::{Journal, local_config};
 use psyche_storage::recovery::{Checkpoint, Ledger};
@@ -122,14 +122,8 @@ pub(crate) async fn select(
                 "this folder uses PostgreSQL engine storage; set PSYCHE_SEAT_POSTGRES",
             ));
         }
-        let mut opening = tokio::task::spawn_blocking(move || FileSeat::open(path));
-        let result = tokio::select! {
-            result = &mut opening => result,
-            () = tokio::time::sleep(Duration::from_millis(250)) => {
-                eprintln!("{WAITING}");
-                opening.await
-            }
-        };
+        let opening = tokio::task::spawn_blocking(move || FileSeat::open(path));
+        let result = super::announced(opening).await;
         let file = result.map_err(unavailable)?.map_err(|error| {
             if error.0 == FileSeat::LOCK_TIMEOUT {
                 Failure::new(Exit::Session, FileSeat::LOCK_TIMEOUT)

@@ -137,3 +137,78 @@ fn a_start_waiting_for_a_withdrawal_says_so_and_stops_at_once() {
         .unwrap();
     assert!(output.status.success(), "{output:?}");
 }
+
+/// Take storage once the process has opened its journal, which is after its
+/// own first look at the storage and before the session opens.
+#[cfg(target_os = "linux")]
+fn resumed(root: &Path, gateway: &Gateway, signal: &str, code: i32) -> bool {
+    let mut child = command(root, gateway, "run", Format::Responses)
+        .arg("Again.")
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    let files = format!("/proc/{}/fd", child.id());
+    let journal = |file: fs::DirEntry| {
+        fs::read_link(file.path()).is_ok_and(|path| {
+            path.starts_with(root.join("sessions"))
+                && !path
+                    .file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .starts_with("engines")
+        })
+    };
+    let start = Instant::now();
+    while !fs::read_dir(&files).is_ok_and(|files| files.flatten().any(journal)) {
+        assert!(start.elapsed() < LIMIT, "the journal never opened");
+        assert!(child.try_wait().unwrap().is_none(), "ended too soon");
+    }
+    let lock = withdrawing(root);
+    while !fs::read_to_string(root.join("stderr"))
+        .unwrap()
+        .contains(WAITING)
+    {
+        if child.try_wait().unwrap().is_some() {
+            // The session opened before this test took the storage.
+            return false;
+        }
+        assert!(start.elapsed() < LIMIT, "no reason for the wait");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let at = Instant::now();
+    let kill = Command::new("kill")
+        .args([signal, &child.id().to_string()])
+        .status()
+        .unwrap();
+    assert!(kill.success());
+    let status = child.wait().unwrap();
+    assert!(at.elapsed() < AT_ONCE, "{:?}", at.elapsed());
+    assert_eq!(status.code(), Some(code), "{status}");
+    drop(lock);
+    true
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_resumed_session_waiting_for_a_withdrawal_says_so_and_stops_at_once() {
+    for (signal, code) in [("-INT", 130), ("-TERM", 143)] {
+        let temp = tempfile::tempdir().unwrap();
+        let root = &temp.path().canonicalize().unwrap();
+        let gateway = Gateway::new(vec![reply(Format::Responses, None); 21]);
+        let first = command(root, &gateway, "run", Format::Responses)
+            .arg("Go.")
+            .output()
+            .unwrap();
+        assert!(first.status.success(), "{first:?}");
+        assert!(
+            (0..20).any(|_| resumed(root, &gateway, signal, code)),
+            "the session always opened first"
+        );
+        // The stop is on record, so the next run starts afresh.
+        let output = command(root, &gateway, "run", Format::Responses)
+            .arg("Once more.")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+    }
+}

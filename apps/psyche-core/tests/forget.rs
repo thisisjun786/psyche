@@ -29,6 +29,10 @@ impl Chat {
     }
 
     fn command(&self, mode: &str) -> Command {
+        self.command_in("case", mode)
+    }
+
+    fn command_in(&self, session: &str, mode: &str) -> Command {
         let mut cmd = support::binary();
         let work = self.dir.path().join("work");
         std::fs::create_dir_all(&work).unwrap();
@@ -38,7 +42,7 @@ impl Chat {
             .env("ICARUS_BASE_URL", self.gateway.base_url())
             .env("ICARUS_API_KEY", "local")
             .env("PSYCHE_ENGINES", "none")
-            .args([mode, "--model", "fixture", "--session", "case"]);
+            .args([mode, "--model", "fixture", "--session", session]);
         cmd
     }
 
@@ -483,7 +487,15 @@ fn an_offline_retry_finishes_a_sweep_interrupted_by_a_busy_fork() {
 fn both_matches_are_named_and_a_question_or_wish_erases_nothing() {
     let chat = Chat::new();
     chat.run(SECRET);
+    chat.run("My other locker number is 1582.");
     let before = chat.arrivals();
+    let events = chat.rpc(&[FORGET]);
+    let question = events
+        .iter()
+        .find(|e| e["type"] == "forget_question")
+        .unwrap();
+    assert_eq!(question["matches"], json!([before[0].0, before[1].0]));
+    assert_eq!(chat.arrivals(), before);
     // Past events, plans, negations and quotations go to the model as words.
     for words in [
         "I forgot my locker number.",
@@ -724,4 +736,42 @@ fn a_reply_that_repeated_only_the_code_loses_it_with_the_message() {
             assert!(!text.contains("48290173"));
         }
     }
+}
+
+#[test]
+fn a_short_code_leaves_tool_calls_but_not_an_unrelated_conversation() {
+    let mut chat = Chat::new();
+    let item = |item: Value| {
+        let event = json!({"type":"response.completed","response":{"output":[item]}});
+        format!("data: {event}\n\n")
+    };
+    let say = |text: &str| {
+        item(json!({"type":"message","role":"assistant",
+            "content":[{"type":"output_text","text":text}]}))
+    };
+    chat.gateway = Gateway::new(vec![
+        say("Use port 4829 for the server."),
+        item(json!({"type":"function_call","call_id":"c1","name":"shell",
+            "arguments":json!({"command":"grep 4829 ."}).to_string()})),
+        say("Noted."),
+        say("OK"),
+    ]);
+    let other = chat
+        .command_in("unrelated", "run")
+        .arg("Which port?")
+        .output()
+        .unwrap();
+    assert!(other.status.success(), "{other:?}");
+    chat.command("run").arg(SECRET).output().unwrap();
+    assert!(chat.run(FORGET).contains("Forgot message"));
+    let db = Sessions::at(chat.dir.path().join("sessions"));
+    let entries = |name: &str| {
+        let key = SessionKey {
+            owner: Owner::new("psyche", "local", "core").unwrap(),
+            name: name.into(),
+        };
+        format!("{:?}", db.entries(&key).unwrap().items)
+    };
+    assert!(!entries("case").contains("4829"), "{}", entries("case"));
+    assert!(entries("unrelated").contains("Use port 4829 for the server."));
 }

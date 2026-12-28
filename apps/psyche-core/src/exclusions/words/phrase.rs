@@ -24,7 +24,8 @@ pub(super) fn opaque(text: &str) -> String {
         }
         closing = match c {
             '"' | '`' => Some(c),
-            '\'' if !apostrophe => Some(c),
+            // "My parents' house" does not open a quotation.
+            '\'' if !text[..at].ends_with(char::is_alphanumeric) => Some(c),
             '\u{201c}' => Some('\u{201d}'),
             '\u{2018}' => Some('\''),
             '\u{300c}' => Some('\u{300d}'),
@@ -57,21 +58,113 @@ pub(super) fn quoted(direct: &str) -> Vec<Range<usize>> {
     spans
 }
 
-/// A period inside an address or a version does not end a sentence.
+const NOT_KEEP: [&str; 5] = [
+    "\u{ae30}\u{c5b5}\u{d558}\u{c9c0}",
+    "\u{c800}\u{c7a5}\u{d558}\u{c9c0}",
+    "\u{ae30}\u{b85d}\u{d558}\u{c9c0}",
+    "\u{bcf4}\u{ad00}\u{d558}\u{c9c0}",
+    "\u{b0a8}\u{ae30}\u{c9c0}",
+];
+
+pub(super) const NEGATIONS: [&str; 3] = ["don't ", "do not ", "never "];
+
+/// A period inside an address or a version does not end a sentence. One that
+/// touches the next instruction does.
 pub(super) fn sentence_end(direct: &str, from: usize) -> usize {
     direct[from..]
         .char_indices()
         .find(|&(at, c)| {
-            c == '\n'
-                || (matches!(c, '.' | '!' | '?' | ';' | '\u{3002}')
-                    && direct[from + at + c.len_utf8()..]
-                        .chars()
-                        .next()
-                        .is_none_or(|next| {
+            let rest = &direct[from + at + c.len_utf8()..];
+            matches!(c, '\n' | '\u{3002}')
+                || (matches!(c, '.' | '!' | '?' | ';')
+                    && (rest.is_empty()
+                        || rest.starts_with(|next: char| {
                             next.is_whitespace() || "\"'\u{201d})\u{300d}".contains(next)
-                        }))
+                        })
+                        || rest.starts_with("please ")
+                        || NEGATIONS.iter().any(|p| rest.starts_with(p))))
         })
         .map_or(direct.len(), |(at, _)| from + at)
+}
+
+/// Each sentence with its mark, and the offset where it starts.
+pub(super) fn sentences(direct: &str) -> Vec<(usize, &str)> {
+    let mut all = Vec::new();
+    let mut from = 0;
+    while from < direct.len() {
+        let end = sentence_end(direct, from);
+        let mark = direct[end..].chars().next().map_or(0, char::len_utf8);
+        all.push((from, &direct[from..end + mark]));
+        from = end + mark;
+    }
+    all
+}
+
+fn whole<'a>(text: &'a str, word: &str) -> Option<&'a str> {
+    text.strip_prefix(word)
+        .filter(|rest| !rest.starts_with(|c: char| c.is_alphanumeric() || "-_'".contains(c)))
+}
+
+const CONNECTORS: [&str; 13] = [
+    "and", "but", "so", "just", "please", "then", "also", "ok", "okay", "sorry", "actually",
+    "thanks", "only",
+];
+
+fn mark(c: char) -> bool {
+    c.is_whitespace() || ",\u{ff0c}\u{2014}\u{2013}-():;.!?\"".contains(c)
+}
+
+/// Skip punctuation and words such as "and please".
+pub(super) fn connected(text: &str) -> &str {
+    let mut rest = text.trim_start_matches(mark);
+    while let Some(next) = CONNECTORS.iter().find_map(|word| whole(rest, word)) {
+        rest = next.trim_start_matches(mark);
+    }
+    rest
+}
+
+/// The same words at the end. Report whether they separate two clauses.
+pub(super) fn lead(text: &str) -> (&str, bool) {
+    let trimmed = |text: &str| {
+        let short = text.trim_end_matches(mark);
+        let separate = text[short.len()..].contains(|c: char| !c.is_whitespace() && c != '"');
+        (short.len(), separate)
+    };
+    let (mut end, mut separate) = trimmed(text);
+    while let Some(word) = CONNECTORS.iter().find(|word| {
+        text[..end]
+            .strip_suffix(**word)
+            .is_some_and(|rest| !rest.ends_with(|c: char| c.is_alphanumeric() || c == '\''))
+    }) {
+        // "I just don't keep it" is one clause.
+        separate |= matches!(*word, "and" | "but" | "so" | "please" | "then");
+        let (next, more) = trimmed(&text[..end - word.len()]);
+        end = next;
+        separate |= more;
+    }
+    (&text[..end], separate)
+}
+
+/// A clause that tells the core how to treat a value, not part of the value.
+fn instructs(clause: &str) -> bool {
+    NEGATIONS.iter().any(|p| clause.starts_with(p))
+        || [
+            "use it",
+            "use this",
+            "use that",
+            "forget it",
+            "forget this",
+            "forget that",
+        ]
+        .iter()
+        .any(|p| whole(clause, p).is_some())
+        || NOT_KEEP.iter().any(|p| clause.starts_with(p))
+}
+
+/// Words that carry no statement of their own.
+pub(super) fn filler(clause: &str) -> bool {
+    let rest = connected(clause);
+    rest.is_empty() || instructs(rest)
 }
 
 /// Skip the words that join a name to its value. Report whether any did.
@@ -113,6 +206,8 @@ pub(super) fn separator(lower: &str, after: usize) -> (bool, usize) {
 pub(super) struct Declared {
     pub at: usize,
     pub label: String,
+    /// Where the last word of the name starts.
+    pub last: usize,
 }
 
 fn begins(direct: &str, at: usize) -> bool {
@@ -123,6 +218,7 @@ fn label_at(direct: &str, at: usize, needs_identifier: bool) -> Option<Declared>
     let end = sentence_end(direct, at);
     let mut words: Vec<&str> = Vec::new();
     let mut from = at;
+    let mut start = at;
     while from < end && words.len() <= 4 {
         let rest = &direct[from..end];
         let word = rest
@@ -154,6 +250,7 @@ fn label_at(direct: &str, at: usize, needs_identifier: bool) -> Option<Declared>
                 .any(|next| next.ends_with(['\u{c740}', '\u{b294}']));
         let bare = if inside { word } else { korean_label(word) };
         words.push(bare);
+        start = from;
         from += word.len();
         if bare.len() < word.len() && !word.is_ascii() {
             // A Korean particle joins the name to its value.
@@ -202,6 +299,7 @@ fn label_at(direct: &str, at: usize, needs_identifier: bool) -> Option<Declared>
     Some(Declared {
         at,
         label: words.join(" "),
+        last: start,
     })
 }
 
@@ -226,11 +324,9 @@ pub(super) fn declared(direct: &str) -> Vec<Declared> {
         found = owned(&["the "], true);
     }
     if found.is_empty() {
-        let mut at = 0;
-        for part in direct.split_inclusive(['.', '!', '?', '\n']) {
-            let start = at + part.len() - part.trim_start().len();
-            at += part.len();
-            if start < at {
+        for (at, sentence) in sentences(direct) {
+            let start = at + sentence.len() - sentence.trim_start().len();
+            if start < at + sentence.len() {
                 found.extend(label_at(direct, start, true));
             }
         }
@@ -327,6 +423,42 @@ fn token(plain: &str, at: usize) -> &str {
     &rest[..end]
 }
 
+/// Another group or a second code follows. A clock time does not count.
+fn continues(rest: &str) -> bool {
+    let rest = rest.trim_start_matches(|c: char| mark(c) || c == '/' || c == '&');
+    let next = ["and ", "or ", "to "]
+        .iter()
+        .find_map(|p| rest.strip_prefix(p))
+        .unwrap_or(rest)
+        .trim_start();
+    let next = token(next, 0);
+    next.contains(|c: char| c.is_ascii_digit()) && !next.contains(':')
+}
+
+/// "My password is wrong" talks about the detail. "missinglink" and "lost
+/// horse" can be values.
+fn discussed(rest: &str) -> bool {
+    let ends = |rest: &str| {
+        rest.trim_start().is_empty() || rest.starts_with(['.', ',', '!', '?', ';', '\n'])
+    };
+    if ["wrong", "lost", "missing"].iter().any(|word| {
+        whole(rest, word).is_some_and(|rest| {
+            ends(rest)
+                || [
+                    "again", "now", "since", "because", "so", "and", "but", "for", "on", "in",
+                    "from", "today",
+                ]
+                .iter()
+                .any(|next| whole(rest.trim_start(), next).is_some())
+        })
+    }) {
+        return true;
+    }
+    ["not", "no longer", "the same", "what", "where", "why"]
+        .iter()
+        .any(|word| whole(rest, word).is_some_and(|rest| ends(rest) || rest.starts_with(' ')))
+}
+
 /// Read the value that follows a name. `asked` marks a detail this message
 /// tells us to leave out, so a missing value cannot be ignored.
 pub(super) fn value(
@@ -344,15 +476,12 @@ pub(super) fn value(
     if joins && let Some(span) = opens(direct, start) {
         return Ok(Some(plain[span].to_owned()));
     }
-    let word = token(plain, start);
+    let word = token(&plain[..sentence_end(direct, start)], start);
     let digits = word.contains(|c: char| c.is_ascii_digit());
     if !matches!(kind, Kind::Named(_)) || !joins {
         if digits {
             // Do not keep part of a code that has more than one group.
-            if plain[start + word.len()..]
-                .trim_start_matches(' ')
-                .starts_with(|c: char| c.is_ascii_digit())
-            {
+            if continues(&lower[start + word.len()..]) {
                 return Err(ASK);
             }
             return Ok(Some(word.to_owned()));
@@ -375,56 +504,19 @@ pub(super) fn value(
     ]
     .iter()
     .any(|verb| rest.starts_with(verb))
-    {
-        return Ok(None);
-    }
-    if !asked
-        && [
-            "not ",
-            "no longer",
-            "wrong",
-            "lost",
-            "missing",
-            "the same",
-            "what",
-            "where",
-            "why",
-        ]
-        .iter()
-        .any(|word| rest.starts_with(word))
+        || (!asked && discussed(rest))
     {
         return Ok(None);
     }
     let end = sentence_end(direct, start);
     let sentence = &direct[start..end];
-    let cut = [
-        ", use",
-        ", don't",
-        ", do not",
-        ", never",
-        ", please",
-        ", but",
-        ", so ",
-        ", just",
-        ", only",
-        ", then",
-        ", and don't",
-        ", and do not",
-        ", and use",
-        " but ",
-        " and don't",
-        " and do not",
-        " and then",
-        " and forget",
-        " and use it",
-        " so don't",
-        " (",
-        " - ",
-    ]
-    .iter()
-    .filter_map(|mark| sentence.find(mark))
-    .min()
-    .unwrap_or(sentence.len());
+    let cut = sentence
+        .char_indices()
+        .find(|&(at, c)| {
+            (mark(c) && instructs(connected(&sentence[at..])))
+                && (c != '-' || sentence[..at].ends_with(' '))
+        })
+        .map_or(sentence.len(), |(at, _)| at);
     let mut value = plain[start..start + cut].trim_end_matches([' ', ',']);
     for ending in [
         "\u{c785}\u{b2c8}\u{b2e4}",
@@ -447,12 +539,17 @@ pub(super) fn value(
         return if asked { Err(ASK) } else { Ok(None) };
     }
     let lower = value.to_ascii_lowercase();
-    if value.contains([',', '"', '\n']) || lower.contains(" and ") {
-        // One code before other words is certain. A phrase is not.
-        return if digits && value[word.len()..].starts_with([',', ' ']) && {
-            let rest = value[word.len()..].trim_start();
-            rest.starts_with(',') || rest.starts_with("and ")
-        } {
+    let mixed = [" and ", " but ", " (", " \u{2014} "];
+    if value.contains([',', '"', '\n']) || mixed.iter().any(|m| lower.contains(m)) {
+        // One code before other words is certain. A phrase or address is not.
+        let rest = &lower[word.len()..];
+        let noun = kind.name().rsplit(' ').next().unwrap_or_default();
+        let certain = digits
+            && identifier(noun)
+            && !matches!(noun, "address" | "\u{c8fc}\u{c18c}")
+            && (rest.starts_with(',') || mixed.iter().any(|m| rest.starts_with(m)))
+            && !continues(rest);
+        return if certain {
             Ok(Some(word.to_owned()))
         } else {
             Err(ASK)

@@ -4,7 +4,7 @@
 use super::*;
 use crate::{
     Sessions,
-    erase::{Copies, Snapshot},
+    erase::{Codes, Copies, Snapshot, scope},
     sessions::Temporary,
 };
 use psyche_outlets::store::Purge;
@@ -121,7 +121,8 @@ impl Journal {
             return Err(StoreError::Taken);
         }
         let mut copies = Copies::default();
-        main.collect(&fallen, &mut copies)?;
+        let mut codes = Codes::new();
+        main.collect(&fallen, &mut copies, &mut codes)?;
         let mut siblings = Vec::new();
         let _publication = self
             .directory
@@ -135,19 +136,21 @@ impl Journal {
                 }
                 let path = db.path(&other);
                 let mut snapshot = read(&path, &other)?;
-                snapshot.collect(&fallen, &mut copies)?;
+                snapshot.collect(&fallen, &mut copies, &mut codes)?;
                 siblings.push((path, snapshot));
             }
         }
-        main.keep_independent(&mut copies);
-        for (_, snapshot) in &siblings {
-            snapshot.keep_independent(&mut copies);
-        }
-        Self::check_tails(&self.path, &copies)?;
+        let journals: Vec<&Snapshot> = std::iter::once(&main)
+            .chain(siblings.iter().map(|(_, snapshot)| snapshot))
+            .collect();
+        let mut scopes = scope(&journals, &copies, &codes);
+        let siblings = siblings.into_iter().zip(scopes.split_off(1));
+        let copies = &scopes[0];
+        Self::check_tails(&self.path, copies)?;
         // Do not take over a live sibling or run normal tail repair on its
         // behalf. Recheck the exact snapshot after acquiring its writer lock.
         let mut pending = Vec::new();
-        for (path, mut snapshot) in siblings {
+        for ((path, mut snapshot), copies) in siblings {
             let before = snapshot.lines.clone();
             if !snapshot.rewrite(&copies, false)? {
                 Self::check_tails(&path, &copies)?;
@@ -166,7 +169,7 @@ impl Journal {
             }
             pending.push((store, snapshot));
         }
-        let changed = main.rewrite(&copies, true)?;
+        let changed = main.rewrite(copies, true)?;
         for (store, snapshot) in pending {
             store.0.lock().map_err(unsure)?.replace(&snapshot)?;
         }

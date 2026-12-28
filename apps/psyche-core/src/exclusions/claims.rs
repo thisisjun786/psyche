@@ -26,9 +26,9 @@ pub(super) fn request(text: &str) -> bool {
         }
     });
     direct
-        || (removal(&words) && RECORD.iter().any(|p| text.contains(p)))
+        || (removal(&words) && about_record(&text))
+        || forget_korean(&text)
         || [
-            "\u{c78a}\u{c5b4}",
             "\u{ae30}\u{c5b5}\u{c5d0}\u{c11c}",
             "\u{ae30}\u{c5b5}\u{d558}\u{c9c0} \u{b9c8}",
             "\u{ae30}\u{c5b5}\u{d558}\u{c9c0} \u{b9d0}",
@@ -62,6 +62,111 @@ fn project(text: &str) -> bool {
     .any(|w| text.contains(w))
 }
 
+/// Words of ordinary work on code and documents. A sentence about them does
+/// not report on what is remembered.
+pub(super) fn work(text: &str) -> bool {
+    let file = text.split_whitespace().any(|word| {
+        let word = word.trim_matches(|c: char| !c.is_alphanumeric());
+        word.rsplit_once('.').is_some_and(|(stem, end)| {
+            stem.ends_with(char::is_alphanumeric)
+                && matches!(
+                    end,
+                    "rs" | "py"
+                        | "js"
+                        | "ts"
+                        | "tsx"
+                        | "go"
+                        | "c"
+                        | "h"
+                        | "cpp"
+                        | "java"
+                        | "md"
+                        | "json"
+                        | "toml"
+                        | "yaml"
+                        | "yml"
+                        | "html"
+                        | "css"
+                        | "sh"
+                        | "txt"
+                        | "sql"
+                        | "lock"
+                )
+        })
+    });
+    file || project(text)
+        || words(text).any(|w| {
+            matches!(
+                w,
+                "import"
+                    | "imports"
+                    | "unused"
+                    | "struct"
+                    | "enum"
+                    | "function"
+                    | "functions"
+                    | "method"
+                    | "methods"
+                    | "variable"
+                    | "variables"
+                    | "leak"
+                    | "leaks"
+                    | "cache"
+                    | "buffer"
+                    | "test"
+                    | "tests"
+                    | "dependency"
+                    | "dependencies"
+                    | "package"
+                    | "module"
+                    | "component"
+                    | "class"
+                    | "bug"
+                    | "bugs"
+                    | "error"
+                    | "errors"
+                    | "warning"
+                    | "warnings"
+                    | "whitespace"
+                    | "column"
+                    | "table"
+                    | "script"
+                    | "directory"
+                    | "container"
+                    | "parser"
+                    | "compiler"
+                    | "line"
+                    | "lines"
+                    | "change"
+                    | "changes"
+            )
+        })
+        || [
+            "\u{c624}\u{b958}",
+            "\u{c5d0}\u{b7ec}",
+            "\u{d568}\u{c218}",
+            "\u{d14c}\u{c2a4}\u{d2b8}",
+            "\u{bc84}\u{adf8}",
+            "\u{ce90}\u{c2dc}",
+            "\u{bcc0}\u{c218}",
+        ]
+        .iter()
+        .any(|w| text.contains(w))
+}
+
+/// "Forget it" in Korean, but not "I forgot it" or "don't forget it".
+fn forget_korean(text: &str) -> bool {
+    text.match_indices("\u{c78a}\u{c5b4}").any(|(at, word)| {
+        let rest = &text[at + word.len()..];
+        rest.starts_with("\u{bc84}\u{b824}")
+            || rest.starts_with(|c: char| "\u{b77c}\u{b3c4}\u{c694}.!?~,".contains(c))
+            || rest.trim_start().is_empty()
+            || rest
+                .trim_start()
+                .starts_with(['\u{c918}', '\u{c8fc}', '\u{c904}', '\u{b2ec}'])
+    })
+}
+
 /// Whether the person's words ask for something to be forgotten or not kept.
 /// This only decides how closely to read the next answers.
 pub(super) fn wish(text: &str) -> bool {
@@ -81,14 +186,14 @@ pub(super) fn wish(text: &str) -> bool {
                 .iter()
                 .any(|w| matches!(*w, "don't" | "not" | "never" | "without" | "stop"))
     });
-    let remove = removal(&words) && has(RECORD);
+    let remove = removal(&words) && about_record(&text);
     forget
         || refuse
         || remove
+        || forget_korean(&text)
         || has(&[
             "use it once",
             "off the record",
-            "\u{c78a}\u{c5b4}",
             "\u{ae30}\u{c5b5}\u{c5d0}\u{c11c}",
             "\u{ae30}\u{c5b5}\u{d558}\u{c9c0}",
             "\u{c800}\u{c7a5}\u{d558}\u{c9c0}",
@@ -130,10 +235,28 @@ const KEEP: &[&str] = &[
     "logged",
 ];
 
+/// Whether these words are about the conversation or memory.
+fn about_record(text: &str) -> bool {
+    RECORD.iter().any(|p| text.contains(p))
+        || (!work(text) && PLACES.iter().any(|p| text.contains(p)))
+}
+
+/// These can also name a part of a program, so they do not count beside words
+/// of ordinary work.
+const PLACES: &[&str] = &[
+    "my memory",
+    "in memory",
+    "from memory",
+    "to memory",
+    "my memories",
+    "the conversation",
+    "\u{b300}\u{d654}",
+    "\u{ba54}\u{c2dc}\u{c9c0}",
+];
+
 const RECORD: &[&str] = &[
-    "memory",
-    "memories",
-    "conversation",
+    "our conversation",
+    "this conversation",
     "chat history",
     "our chat",
     "this chat",
@@ -149,6 +272,8 @@ const RECORD: &[&str] = &[
     "your message",
     "my message",
     "your earlier message",
+    "\u{ae30}\u{c5b5}\u{c5d0}\u{c11c}",
+    "\u{b9d0}\u{c500}\u{d558}\u{c2e0}",
 ];
 
 fn words(text: &str) -> impl Iterator<Item = &str> {
@@ -167,17 +292,7 @@ fn claims(sentence: &str, heard: bool, private: bool) -> bool {
     {
         return false;
     }
-    let record = RECORD.iter().any(|r| text.contains(r))
-        || [
-            "\u{ae30}\u{c5b5}\u{c5d0}\u{c11c}",
-            "\u{b300}\u{d654}",
-            "\u{ba54}\u{c2dc}\u{c9c0}",
-            "\u{b9d0}\u{c500}\u{d558}\u{c2e0}",
-        ]
-        .iter()
-        .any(|r| text.contains(r));
-    let project = project(&text);
-    if !record && (!heard || project) {
+    if !about_record(&text) && (!heard || work(&text)) {
         return false;
     }
     if korean(&text, private) {
@@ -487,8 +602,17 @@ mod tests {
             "Done.",
             "I didn't save the change.",
             "I deleted the error message.",
+            "I removed the memory leak in cache.rs.",
+            "\u{c624}\u{b958} \u{ba54}\u{c2dc}\u{c9c0}\u{b97c} \u{c0ad}\u{c81c}\u{d588}\u{c2b5}\u{b2c8}\u{b2e4}.",
         ] {
             assert!(!claims(sentence, false, false), "{sentence}");
+        }
+        // Ordinary work stays readable right after a request as well.
+        for sentence in [
+            "I removed the unused import.",
+            "The token isn't stored in the struct now.",
+        ] {
+            assert!(!claims(sentence, true, false), "{sentence}");
         }
         assert!(!claims("I won't keep it.", true, true));
         assert!(claims("I deleted it from our conversation.", true, true));
@@ -500,6 +624,8 @@ mod tests {
             "I would like you to forget the trip message.",
             "Please do not keep that in mind.",
             "Can my message be deleted from memory?",
+            "\u{adf8}\u{ac70} \u{c78a}\u{c5b4} \u{c918}.",
+            "\u{c78a}\u{c5b4}\u{bc84}\u{b824}.",
             "\u{adf8} \u{c598}\u{ae30}\u{b294} \u{ae30}\u{c5b5}\u{d558}\u{c9c0} \u{b9c8}.",
         ] {
             assert!(request(text), "{text}");
@@ -511,6 +637,10 @@ mod tests {
             "I don't remember the date.",
             "Do not keep the file.",
             "Delete the unused import.",
+            "Clear the memory cache in cache.rs on logout.",
+            // "I forgot the password." and "Don't forget it."
+            "\u{be44}\u{bc00}\u{bc88}\u{d638}\u{b97c} \u{c78a}\u{c5b4}\u{bc84}\u{b838}\u{c5b4}.",
+            "\u{c78a}\u{c5b4}\u{bc84}\u{b9ac}\u{c9c0} \u{b9c8}.",
         ] {
             assert!(!request(text), "{text}");
         }

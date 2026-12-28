@@ -279,11 +279,22 @@ impl Checked<'_> {
         text + &correction.unwrap_or_default()
     }
 
+    /// The runtime refuses masked arguments, so the call cannot run without
+    /// the value that the person asked not to keep.
+    fn guarded(&self, mut block: Block) -> Block {
+        if let Block::Call { args, .. } = &mut block
+            && self.exclusions.repeats(&args.0)
+        {
+            args.0 = psyche_record::MASKED_ARGUMENTS.into();
+        }
+        block
+    }
+
     fn take(&mut self, piece: Piece) -> Result<(), ModelError> {
         match piece {
             Piece::Text(text) => {
                 let facts = self.exclusions.facts(false, self.withdrawn);
-                if facts.heard {
+                if facts.heard || self.exclusions.concealing() {
                     self.held.push_str(&text);
                     self.preview(&facts, false);
                 } else {
@@ -308,7 +319,7 @@ impl Checked<'_> {
                             Block::Text(safe)
                         }
                     }
-                    None => block,
+                    None => self.guarded(block),
                 };
                 self.ready.push_back(Piece::Block(block));
             }

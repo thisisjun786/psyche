@@ -151,3 +151,40 @@ fn interrupted_first_open_can_finish_but_a_lost_policy_stays_closed() {
     fs::remove_dir_all(&user.folder).unwrap();
     assert!(open().is_err());
 }
+
+#[test]
+fn releasing_one_late_rule_keeps_the_other_value_out_of_answers() {
+    let dir = tempfile::tempdir().unwrap();
+    let owner = Owner::new("p", "u", "a").unwrap();
+    let user = Exclusions::open(dir.path(), &owner, &[]).unwrap();
+    user.input("Don't keep my room number.".into(), None, false)
+        .unwrap();
+    user.input("Don't keep my locker number.".into(), None, false)
+        .unwrap();
+    user.talk.lock().unwrap().late =
+        vec![(Kind::Room, "4417".into()), (Kind::Locker, "5528".into())];
+    user.input("You can keep my room number now.".into(), None, false)
+        .unwrap();
+    assert_eq!(user.without("4417, 5528"), "4417, [not kept]");
+    assert!(user.repeats(r#"{"command":"grep 5528 ."}"#));
+    assert!(!user.repeats(r#"{"command":"grep 4417 ."}"#));
+}
+
+#[test]
+fn attention_ends_when_the_core_acts_or_ordinary_work_begins() {
+    let dir = tempfile::tempdir().unwrap();
+    let owner = Owner::new("p", "u", "a").unwrap();
+    let user = Exclusions::open(dir.path(), &owner, &[]).unwrap();
+    let request = "Please forget the trip I mentioned.";
+    user.input(request.into(), None, false).unwrap();
+    let facts = user.facts(false, 0);
+    assert!(facts.heard && facts.asked);
+    user.input("Yes".into(), None, false).unwrap();
+    assert!(user.facts(false, 0).heard);
+    user.input("Clean up main.rs.".into(), None, false).unwrap();
+    assert!(!user.facts(false, 0).heard);
+    user.input(request.into(), None, false).unwrap();
+    user.acted();
+    let facts = user.facts(false, 1);
+    assert!(!facts.heard && !facts.asked);
+}

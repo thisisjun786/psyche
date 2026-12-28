@@ -34,6 +34,8 @@ pub(super) struct Session<C = Bridge> {
     // Only the server can construct a decision. Client replies select one
     // single-use request, never a tool, a run or replacement arguments.
     questions: HashMap<String, Request>,
+    /// What the core must tell the person as the session opens.
+    notice: Option<String>,
 }
 
 impl Session {
@@ -67,6 +69,13 @@ impl Session {
             return None;
         }
         let mut first = rx.try_recv().ok();
+        let mut notice = None;
+        if let Some(Input::Live(event)) = &first
+            && let Event::PrivacyNotice { scope, .. } = &**event
+        {
+            notice = Some(scope.clone());
+            first = rx.try_recv().ok();
+        }
         if let Some(Input::Live(event)) = &first
             && matches!(**event, Event::Status { .. })
         {
@@ -80,6 +89,7 @@ impl Session {
                 state,
                 turn: None,
                 questions: HashMap::new(),
+                notice,
             },
             first.into_iter().chain(rx),
         ))
@@ -109,6 +119,12 @@ impl<C: Connection> Session<C> {
                 }
             }
         }
+        // MCP has no message outside a call, so its open result holds this.
+        if wire.mode == Acp
+            && let Some(notice) = self.notice.take()
+        {
+            wire.text(name, &notice, false)?;
+        }
         if self.state.active().is_some() {
             self.turn = Some(Turn {
                 id: id.clone(),
@@ -118,7 +134,7 @@ impl<C: Connection> Session<C> {
                 stopping: false,
             });
         } else {
-            wire.opened(id, name, resume, None)?;
+            wire.opened(id, name, resume, None, self.notice.as_deref())?;
         }
         Ok(Some(self))
     }
@@ -286,7 +302,7 @@ impl<C: Connection> Session<C> {
                     }
                 } else if let Event::Done { answer, .. } = event {
                     if turn.loading {
-                        wire.opened(id, name, true, Some(&answer))?;
+                        wire.opened(id, name, true, Some(&answer), self.notice.as_deref())?;
                         return Ok(Registration::Keep);
                     }
                     wire.answer(id, &answer, None)?;
@@ -339,6 +355,7 @@ mod tests {
             state: Controller::default(),
             turn: None,
             questions: HashMap::new(),
+            notice: None,
         }
     }
 

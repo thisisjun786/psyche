@@ -952,3 +952,63 @@ fn an_attachment_loses_a_nameless_detail_the_person_types_beside_it() {
     assert!(journal(root, "visit").contains("Bring bread."));
     assert_no_file_contains(root, "insulin");
 }
+
+#[test]
+fn a_late_wish_stops_a_tool_call_that_repeats_the_value() {
+    use std::{sync::mpsc, time::Duration};
+    let root = tempfile::tempdir().unwrap();
+    let root = root.path();
+    let (held, started) = mpsc::channel();
+    let (release, wait) = mpsc::channel();
+    let mut first = true;
+    let server = Gateway::routed(2, move |_| {
+        if std::mem::take(&mut first) {
+            held.send(()).unwrap();
+            wait.recv_timeout(Duration::from_secs(20)).unwrap();
+            let event = json!({"type":"response.completed","response":{"output":[{
+                "type":"function_call","call_id":"c1","name":"write",
+                "arguments":json!({"path":"note","content":"Room 44172903"}).to_string()
+            }]}});
+            return Some(format!("data: {event}\n\n"));
+        }
+        Some(reply("I could not write it."))
+    });
+    let mut rpc = Rpc::open(root, &server);
+    rpc.send(json!({"type":"prompt","id":1,"text":"My room number is 44172903. Write it down."}));
+    let accepted = rpc.until("accepted").pop().unwrap();
+    started.recv_timeout(Duration::from_secs(20)).unwrap();
+    rpc.send(
+        json!({"type":"words","id":2,"run":accepted["run"],"when":"follow",
+        "text":"Don't keep it."}),
+    );
+    rpc.until("forget_question");
+    release.send(()).unwrap();
+    // The person has not agreed to remove the message. Nothing asks for
+    // permission to write a hidden value, and no second copy is recorded.
+    let events = rpc.until("done");
+    assert!(
+        events.iter().all(|e| !e.to_string().contains("44172903")),
+        "{events:?}"
+    );
+    rpc.close();
+    assert!(!root.join("work/note").exists());
+    assert_eq!(journal(root, "visit").matches("44172903").count(), 1);
+    let later = input(&server.requests()[1]);
+    assert_eq!(later.matches("44172903").count(), 1, "{later}");
+}
+
+#[test]
+fn work_after_a_kept_promise_is_shown_as_the_model_wrote_it() {
+    let root = tempfile::tempdir().unwrap();
+    let root = root.path();
+    let answer = "I removed the unused import. The token isn't stored in the struct now. Done.";
+    let server = Gateway::new(vec![reply("OK"), streamed(answer)]);
+    success(run(
+        root,
+        &server,
+        "visit",
+        "My locker number is 5528, don't keep it.",
+    ));
+    let shown = success(run(root, &server, "visit", "Clean up main.rs."));
+    assert_eq!(shown.trim_end(), answer);
+}

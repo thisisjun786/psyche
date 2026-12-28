@@ -298,7 +298,8 @@ releases the session for retry. External MCP server injection is unavailable.
 Launch `psyche t3 mcp`. In the [2025-06-18 protocol](https://modelcontextprotocol.io/specification/2025-06-18),
 advertise elicitation only when a person can answer. To resume, supply
 sessionId in the open arguments. Read the session ID from structuredContent.
-A recovered turn also returns its answer there. The optional progress token
+A recovered turn also returns its answer there, and `notice` lists a message
+removal that is not finished. The optional progress token
 enables masked text notifications. The final tool result contains the answer.
 
 ```jsonl

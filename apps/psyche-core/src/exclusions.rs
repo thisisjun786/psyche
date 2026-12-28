@@ -15,7 +15,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
-use words::{Kinds, Late};
+use words::{Kind, Kinds, Late};
 
 const PRIVATE: &str = "Core left this detail out of the record. The provider may receive it for one answer. The rule and your other words remain. Earlier records are unchanged.";
 const RULE: &str = "Core will leave this detail out when you state it by name in this sessions folder. Earlier records and files are unchanged.";
@@ -40,9 +40,15 @@ struct Talk {
     /// The latest words asked to forget something and the core did not act.
     asked: bool,
     /// Values an earlier message holds and later answers must not repeat.
-    late: Vec<String>,
+    late: Vec<(Kind, String)>,
     /// Recent parent requests and how many withdrawn lines each one shows.
     sends: VecDeque<([u8; 32], usize)>,
+}
+
+impl Talk {
+    fn values(&self) -> Vec<String> {
+        self.late.iter().map(|(_, value)| value.clone()).collect()
+    }
 }
 
 impl Exclusions {
@@ -86,18 +92,23 @@ impl Exclusions {
     /// Follow a short exchange such as "Shall I?" and "Yes".
     fn hear(&self, words: &str) {
         if let Ok(mut talk) = self.talk.lock() {
-            talk.heard = if claims::wish(words) {
+            let text = words.to_lowercase();
+            talk.asked = claims::request(words);
+            talk.heard = if talk.asked || (claims::wish(words) && !claims::work(&text)) {
                 3
+            } else if claims::work(&text) {
+                0
             } else {
                 talk.heard.saturating_sub(1)
             };
-            talk.asked = claims::request(words);
         }
     }
 
-    fn acted(&self) {
+    /// The core did what the person asked, so an answer that says so is true.
+    pub(crate) fn acted(&self) {
         if let Ok(mut talk) = self.talk.lock() {
             talk.asked = false;
+            talk.heard = 0;
         }
     }
 
@@ -106,6 +117,9 @@ impl Exclusions {
         for item in &entries.items {
             if let Entry::Words(message) = &item.event {
                 self.hear(&message.text);
+                if message.text.contains("[not kept: ") {
+                    self.acted();
+                }
             }
         }
     }
@@ -129,10 +143,7 @@ impl Exclusions {
     }
 
     fn facts(&self, private: bool, withdrawn: usize) -> claims::Facts {
-        let heard = self
-            .talk
-            .lock()
-            .is_ok_and(|talk| talk.heard > 0 || !talk.late.is_empty());
+        let heard = self.talk.lock().is_ok_and(|talk| talk.heard > 0);
         let names = if heard || private {
             self.load(false)
                 .map(|(_, kinds)| kinds.iter().map(|k| k.name().to_owned()).collect())
@@ -151,9 +162,21 @@ impl Exclusions {
 
     fn without(&self, text: &str) -> String {
         match self.talk.lock() {
-            Ok(talk) if !talk.late.is_empty() => words::conceal(text, &talk.late, ""),
+            Ok(talk) if !talk.late.is_empty() => words::conceal(text, &talk.values(), ""),
             _ => text.to_owned(),
         }
+    }
+
+    /// A late value can be split between pieces of an answer.
+    fn concealing(&self) -> bool {
+        self.talk.lock().is_ok_and(|talk| !talk.late.is_empty())
+    }
+
+    /// A tool call would record a late value again and could send it on.
+    fn repeats(&self, args: &str) -> bool {
+        self.talk
+            .lock()
+            .is_ok_and(|talk| words::holds(args, &talk.values()))
     }
 
     /// The person can add "don't keep it" after a turn began. Set the rule at
@@ -189,14 +212,19 @@ impl Exclusions {
         let mut matches = Vec::new();
         let mut values = Vec::new();
         for (seq, text) in said() {
-            match words::filter(text.to_owned(), &kinds) {
-                Ok(turn) if turn.values.is_empty() => {}
-                Ok(turn) => {
-                    matches.push(seq);
-                    values.extend(turn.values);
+            let mut holds = false;
+            for kind in &kinds {
+                match words::filter(text.to_owned(), &[kind.clone()].into()) {
+                    Ok(turn) => {
+                        holds |= !turn.values.is_empty();
+                        values.extend(turn.values.into_iter().map(|v| (kind.clone(), v)));
+                    }
+                    // The message may hold it in a form Core cannot separate.
+                    Err(_) => holds = true,
                 }
-                // The message may hold it in a form Core cannot separate.
-                Err(_) => matches.push(seq),
+            }
+            if holds {
+                matches.push(seq);
             }
         }
         if matches.is_empty() {
@@ -210,11 +238,10 @@ impl Exclusions {
             }
         }
         self.hear(text);
-        self.talk
-            .lock()
-            .map_err(|_| UNAVAILABLE)?
-            .late
-            .extend(values);
+        let mut talk = self.talk.lock().map_err(|_| UNAVAILABLE)?;
+        // The person sees the rule and the question about the message itself.
+        talk.asked = false;
+        talk.late.extend(values);
         Ok(Some((matches, LATE)))
     }
 
@@ -310,7 +337,8 @@ impl Exclusions {
         }
         if turn.values.is_empty() {
             let notice = if kinds.len() < before.len() {
-                self.talk.lock().map_err(|_| UNAVAILABLE)?.late.clear();
+                let mut talk = self.talk.lock().map_err(|_| UNAVAILABLE)?;
+                talk.late.retain(|(kind, _)| kinds.contains(kind));
                 Some(RELEASE)
             } else {
                 (kinds != before).then_some(RULE)

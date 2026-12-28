@@ -7,7 +7,10 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
 mod phrase;
-use phrase::{Declared, declared, opaque, quoted, sentence_end, separator};
+use phrase::{
+    Declared, NEGATIONS, connected, declared, filler, lead, opaque, quoted, sentence_end,
+    sentences, separator,
+};
 
 /// The stored rule holds only the name of a detail, never its value.
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -159,6 +162,78 @@ fn work(word: &str) -> bool {
     )
 }
 
+/// A clear task, which is not a statement about the person.
+fn task(clause: &str) -> bool {
+    let clause = connected(clause);
+    let mut words = clause.split(|c: char| !c.is_alphanumeric() && c != '\'');
+    let first = words.next().unwrap_or_default();
+    let personal = std::iter::once(first).chain(words.clone()).any(|w| {
+        matches!(
+            w,
+            "i" | "i'm"
+                | "i've"
+                | "i'd"
+                | "i'll"
+                | "my"
+                | "our"
+                | "we"
+                | "we're"
+                | "\u{b0b4}"
+                | "\u{b098}"
+                | "\u{c81c}"
+                | "\u{b098}\u{b294}"
+        )
+    });
+    !personal
+        && (matches!(
+            first,
+            "write"
+                | "create"
+                | "make"
+                | "generate"
+                | "draft"
+                | "run"
+                | "fix"
+                | "show"
+                | "print"
+                | "build"
+                | "add"
+                | "update"
+                | "read"
+                | "find"
+                | "list"
+                | "explain"
+                | "compute"
+                | "calculate"
+                | "summarize"
+                | "summarise"
+                | "translate"
+                | "draw"
+                | "test"
+                | "try"
+                | "refactor"
+                | "rename"
+                | "delete"
+                | "remove"
+                | "catch"
+                | "format"
+                | "clean"
+        ) || work(first)
+            || words.any(|w| work(w) || w == "logs")
+            || [
+                "\u{c918}",
+                "\u{c138}\u{c694}",
+                "\u{c918}\u{c694}",
+                "\u{b77c}",
+            ]
+            .iter()
+            .any(|p| {
+                clause
+                    .trim_end_matches(['.', '!', '?', '\n', ' '])
+                    .ends_with(p)
+            }))
+}
+
 /// What a direct instruction points at, before any value is read.
 #[derive(Default)]
 struct Wish {
@@ -169,6 +244,57 @@ struct Wish {
     named: Vec<String>,
     /// A clause the person wants left out, as a byte range.
     clause: Option<std::ops::Range<usize>>,
+    /// The detail follows the instruction, as in "don't keep this: ...".
+    inline: Option<usize>,
+    /// Where each instruction is, to tell it apart from other statements.
+    spans: Vec<std::ops::Range<usize>>,
+}
+
+impl Wish {
+    /// What the person says besides the instructions, from this offset on.
+    fn others<'a>(&self, direct: &'a str, from: usize) -> Vec<(usize, &'a str)> {
+        let mut parts = Vec::new();
+        for (base, sentence) in sentences(direct) {
+            let end = base + sentence.len();
+            let mut at = base.max(from);
+            for span in self.spans.iter().filter(|s| s.start < end && base < s.end) {
+                if at < span.start {
+                    parts.push((at, &direct[at..span.start]));
+                }
+                at = at.max(span.end);
+            }
+            if at < end {
+                parts.push((at, &direct[at..end]));
+            }
+        }
+        parts.retain(|(_, part)| !filler(part));
+        parts
+    }
+}
+
+/// The words after "it" show that it is the object of "keep". In "don't keep
+/// it short" and "don't store it in a global" it is not a detail.
+fn refers(rest: &str) -> bool {
+    let rest = rest.trim_start();
+    let mut words = rest.split(|c: char| !c.is_alphanumeric() && c != '\'');
+    let first = words.next().unwrap_or_default();
+    let next = words.next().unwrap_or_default();
+    match first {
+        "" => true,
+        "after" | "anywhere" | "please" | "once" | "afterwards" | "for" | "detail" | "one"
+        | "and" | "but" | "so" | "just" | "or" | "around" => true,
+        "in" | "on" | "to" => {
+            matches!(
+                next,
+                "memory" | "mind" | "your" | "our" | "my" | "record" | "file"
+            ) || (matches!(next, "the" | "this")
+                && matches!(
+                    words.next().unwrap_or_default(),
+                    "record" | "conversation" | "history" | "chat" | "journal"
+                ))
+        }
+        _ => false,
+    }
 }
 
 fn named(object: &str) -> String {
@@ -202,7 +328,7 @@ fn named(object: &str) -> String {
         .join(" ")
 }
 
-fn korean(sentence: &str, end: usize, wish: &mut Wish) {
+fn korean(sentence: &str, base: usize, end: usize, wish: &mut Wish) {
     for stem in [
         "\u{ae30}\u{c5b5}\u{d558}\u{c9c0}",
         "\u{c800}\u{c7a5}\u{d558}\u{c9c0}",
@@ -235,6 +361,8 @@ fn korean(sentence: &str, end: usize, wish: &mut Wish) {
                 .next()
                 .unwrap_or(subject)
                 .trim();
+            let start = subject.as_ptr() as usize - sentence.as_ptr() as usize;
+            wish.spans.push(base + start..end);
             let label = phrase::korean_label(subject);
             if subject.is_empty()
                 || subject.contains(|c: char| c.is_ascii_digit())
@@ -261,145 +389,87 @@ fn korean(sentence: &str, end: usize, wish: &mut Wish) {
     }
 }
 
+const KEEP: [&str; 10] = [
+    "keep ",
+    "remember ",
+    "save ",
+    "store ",
+    "record ",
+    "retain ",
+    "memorize ",
+    "memorise ",
+    "log ",
+    "write down ",
+];
+
 fn instruction(direct: &str, declared: &[Declared]) -> Result<Wish, &'static str> {
     let mut wish = Wish::default();
-    let mut start = 0;
-    for sentence in direct.split_inclusive(['.', '!', '?', ';', '\n']) {
-        let base = start;
-        start += sentence.len();
-        let sentence = sentence.trim_end_matches(['.', '!', '?', ';', '\n', ' ']);
+    let mut loose = Vec::new();
+    for (base, sentence) in sentences(direct) {
         if sentence.trim_start().starts_with('>') {
             continue;
         }
-        korean(sentence.trim(), start, &mut wish);
-        // A direct imperative can also follow a value or "use it but".
-        let states = |before: &str| {
-            let end = base + before.len();
-            before.contains(|c: char| c.is_ascii_digit())
-                || declared.iter().any(|d| d.at >= base && d.at < end)
-                || before.trim_end().ends_with('"')
-        };
-        let mut clause = sentence;
-        if let Some((before, after)) = clause.rsplit_once(" but ")
-            && (before.trim_start().starts_with("use ")
-                || before.ends_with("use it")
-                || states(before))
-        {
-            clause = after;
-        }
-        if let Some((before, after)) = clause.rsplit_once(" and ")
-            && (after.starts_with("don't ") || after.starts_with("do not "))
-            && (before.contains("use it") || before.contains("use this") || states(before))
-        {
-            clause = after;
-        }
-        if let Some((before, after)) = clause.rsplit_once(',')
-            && (before.trim_end().ends_with(|c: char| c.is_ascii_digit())
-                || (before.trim_start().starts_with("my ") && before.contains(" is "))
+        let inset = sentence.len() - sentence.trim_start().len();
+        let sentence = sentence.trim_end_matches(['.', '!', '?', ';', '\n', ' ', '\u{3002}']);
+        let end = base + sentence.len();
+        korean(sentence.trim_start(), base + inset, end, &mut wish);
+        // Two instructions in one sentence each count. Read them in order.
+        let mut commands: Vec<(usize, &str, &str)> = NEGATIONS
+            .iter()
+            .flat_map(|p| sentence.match_indices(p))
+            .filter(|&(at, _)| !sentence[..at].ends_with(|c: char| c.is_alphanumeric() || c == '_'))
+            .filter_map(|(at, p)| {
+                let rest = connected(&sentence[at + p.len()..]);
+                let (verb, object) = KEEP
+                    .iter()
+                    .find_map(|verb| Some((*verb, rest.strip_prefix(verb)?)))?;
+                Some((at, verb, object))
+            })
+            .collect();
+        commands.sort_by_key(|(at, _, _)| *at);
+        for (at, verb, object) in commands {
+            let (before, separate) = lead(&sentence[..at]);
+            let word = before
+                .rsplit(|c: char| !c.is_alphanumeric() && c != '\'')
+                .next()
+                .unwrap_or_default();
+            // Reported words and "I don't keep it" do not instruct anyone.
+            if matches!(
+                word,
+                "said" | "says" | "told" | "tells" | "say" | "asked" | "wrote"
+            ) || (!separate
+                && matches!(
+                    word,
+                    "i" | "we" | "you" | "they" | "he" | "she" | "who" | "people" | "to" | "that"
+                ))
+            {
+                continue;
+            }
+            let states = before.contains(|c: char| c.is_ascii_digit())
                 || declared
                     .iter()
                     .any(|d| d.at >= base && d.at < base + before.len())
-                || before.trim_end().ends_with('"')
-                || (before.contains(|c: char| c.is_ascii_digit())
-                    && LABELS.iter().any(|(label, _)| before.ends_with(label)))
-                || before.trim() == "please"
-                || before.contains("use it")
-                || before.contains("use this"))
-        {
-            clause = after;
-        }
-        let clause = clause.trim_start();
-        let clause = clause.strip_prefix("but ").unwrap_or(clause);
-        let clause = clause.strip_prefix("and ").unwrap_or(clause);
-        let clause = clause.strip_prefix("please ").unwrap_or(clause);
-        let Some(object) = ["don't ", "do not ", "never "]
-            .into_iter()
-            .find_map(|p| clause.strip_prefix(p))
-            .and_then(|s| {
-                [
-                    "keep ",
-                    "remember ",
-                    "save ",
-                    "store ",
-                    "record ",
-                    "retain ",
-                    "memorize ",
-                    "memorise ",
-                    "log ",
-                    "write down ",
-                ]
-                .into_iter()
-                .find_map(|v| s.strip_prefix(v))
-            })
-        else {
-            continue;
-        };
-        let object_at = base + (object.as_ptr() as usize - sentence.as_ptr() as usize);
-        let mut words = object.split(|c: char| c.is_whitespace() || c == ',');
-        let first = words.next().unwrap_or_default();
-        let next = words.next().unwrap_or_default();
-        let detail = object
-            .strip_prefix("my ")
-            .or_else(|| object.strip_prefix("our "))
-            .or_else(|| object.strip_prefix("the "))
-            .unwrap_or(object);
-        let detail = detail.strip_prefix("hotel ").unwrap_or(detail);
-        if let Some((_, kind, _)) = mentions(detail, &Kinds::new())
-            .into_iter()
-            .find(|&(at, _, _)| at == 0)
-        {
-            wish.kinds.insert(kind);
-        } else if matches!(first, "it" | "it:" | "this:" | "that:")
-            || (matches!(first, "this" | "that")
-                && matches!(
-                    next,
-                    "" | "in" | "after" | "for" | "anywhere" | "on" | "please" | "detail" | "one"
-                ))
-        {
-            wish.pronoun = Some(object_at);
-        } else if first == "that"
-            && matches!(
-                next,
-                "i" | "i'm" | "i've" | "i'd" | "my" | "we" | "we're" | "our"
-            )
-        {
-            let from = object_at + "that ".len();
-            wish.clause = Some(from..sentence_end(direct, from));
-        } else {
-            let personal = object.starts_with("my ") || object.starts_with("our ");
-            let label = named(detail);
-            let last = label.rsplit(' ').next().unwrap_or_default();
-            let known = declared.iter().any(|d| related(&label, &d.label));
-            if (personal
-                && (identifier(last) || !work(label.split(' ').next().unwrap_or_default())))
-                || known
-                || detail
-                    .split_whitespace()
-                    .take(2)
-                    .any(|w| identifier(w) && w != "email" && w != "account")
-            {
-                let certain = known
-                    || (identifier(last)
-                        && (personal
-                            || matches!(
-                                last,
-                                "number"
-                                    | "password"
-                                    | "passcode"
-                                    | "passphrase"
-                                    | "pin"
-                                    | "address"
-                            )));
-                if !certain || label.split(' ').count() > 4 {
-                    return Err(ASK);
-                }
-                wish.named.push(label);
+                || before.ends_with('_');
+            if !before.is_empty() && !separate && !states {
+                continue;
             }
+            read_object(
+                direct,
+                declared,
+                &mut wish,
+                &mut loose,
+                (base + at..end, verb, object),
+            )?;
         }
+    }
+    // Without an owner, "the password" is a detail only when the person asks
+    // for nothing else. "Never store the password. Fix login.rs" is work.
+    if wish.others(direct, 0).is_empty() {
+        wish.named.append(&mut loose);
     }
     // "Use it once" asks for the same treatment when one detail is stated.
     if declared.len() == 1
-        && [
+        && let Some(at) = [
             "use it once",
             "use it only once",
             "use it just once",
@@ -410,29 +480,154 @@ fn instruction(direct: &str, declared: &[Declared]) -> Result<Wish, &'static str
             "and forget it",
         ]
         .iter()
-        .any(|phrase| direct.contains(phrase))
+        .filter_map(|phrase| direct.rfind(phrase))
+        .max()
     {
-        wish.pronoun = Some(direct.len());
+        wish.pronoun = wish.pronoun.max(Some(at));
     }
     Ok(wish)
 }
 
-// "badge" and "badge number" are the same detail. "room number" and
-// "badge number" only share a generic noun.
-fn related(asked: &str, stated: &str) -> bool {
-    asked == stated
-        || stated.ends_with(&format!(" {asked}"))
-        || asked.split(' ').any(|word| {
-            !matches!(
-                word,
-                "number"
-                    | "code"
-                    | "password"
-                    | "address"
-                    | "\u{bc88}\u{d638}"
-                    | "\u{be44}\u{bc00}\u{bc88}\u{d638}"
-            ) && stated.split(' ').any(|other| other == word)
-        })
+/// Decide what one "don't keep ..." instruction is about.
+fn read_object(
+    direct: &str,
+    declared: &[Declared],
+    wish: &mut Wish,
+    loose: &mut Vec<String>,
+    (span, verb, object): (std::ops::Range<usize>, &str, &str),
+) -> Result<(), &'static str> {
+    let object_at = object.as_ptr() as usize - direct.as_ptr() as usize;
+    let first = object
+        .split(|c: char| !c.is_alphanumeric() && c != '\'')
+        .next()
+        .unwrap_or_default();
+    let after = &object[first.len()..];
+    let next = after
+        .split_whitespace()
+        .next()
+        .unwrap_or_default()
+        .trim_end_matches(|c: char| !c.is_alphanumeric());
+    let points = matches!(first, "this" | "that");
+    if matches!(first, "it" | "them" | "these" | "those") || points {
+        if after.trim_start().starts_with(':') {
+            wish.inline = Some(object_at + first.len() + after.find(':').unwrap_or_default() + 1);
+            wish.spans.push(span.start..wish.inline.unwrap_or_default());
+            return Ok(());
+        }
+        if refers(after)
+            || (points
+                && identifier(next)
+                && refers(&after[after.find(next).unwrap_or_default() + next.len()..]))
+        {
+            // "Don't log it" is about program output.
+            if verb != "log " {
+                wish.pronoun = Some(object_at);
+                let end = after
+                    .find([',', '(', '\u{2014}'])
+                    .map_or(span.end, |at| object_at + first.len() + at);
+                wish.spans.push(span.start..end);
+            }
+            return Ok(());
+        }
+        if first == "that"
+            && matches!(
+                next,
+                "i" | "i'm" | "i've" | "i'd" | "my" | "we" | "we're" | "our"
+            )
+        {
+            let from = object_at + "that ".len();
+            let until = sentence_end(direct, from);
+            wish.clause = Some(from..until);
+            wish.spans.push(span.start..until);
+            return Ok(());
+        }
+    }
+    wish.spans.push(span);
+    let detail = ["my ", "our ", "the "]
+        .iter()
+        .find_map(|p| object.strip_prefix(p))
+        .unwrap_or(object);
+    let detail = detail.strip_prefix("hotel ").unwrap_or(detail);
+    if let Some((_, kind, _)) = mentions(detail, &Kinds::new())
+        .into_iter()
+        .find(|&(at, _, _)| at == 0)
+    {
+        wish.kinds.insert(kind);
+        return Ok(());
+    }
+    let personal = object.starts_with("my ") || object.starts_with("our ");
+    let label = named(detail);
+    let last = label.rsplit(' ').next().unwrap_or_default();
+    let known = declared
+        .iter()
+        .any(|d| relation(&label, &d.label) != Relation::Other);
+    if known || (personal && identifier(last)) {
+        if label.split(' ').count() > 4 {
+            return Err(ASK);
+        }
+        wish.named.push(label);
+    } else if personal && !work(label.split(' ').next().unwrap_or_default()) {
+        return Err(ASK);
+    } else if matches!(
+        last,
+        "number" | "password" | "passcode" | "passphrase" | "pin" | "address"
+    ) && refers(&detail[label.len()..])
+    {
+        loose.push(label);
+    }
+    Ok(())
+}
+
+#[derive(PartialEq, Eq)]
+enum Relation {
+    Same,
+    Unsure,
+    Other,
+}
+
+// "badge" and "badge number" are the same detail. "bank password" and "bank
+// address" are not. "gym badge" and "work badge" may be, so ask.
+fn relation(asked: &str, stated: &str) -> Relation {
+    let generic = |word: &&str| {
+        matches!(
+            *word,
+            "number"
+                | "code"
+                | "password"
+                | "passcode"
+                | "passphrase"
+                | "pin"
+                | "address"
+                | "email"
+                | "name"
+                | "\u{bc88}\u{d638}"
+                | "\u{be44}\u{bc00}\u{bc88}\u{d638}"
+                | "\u{c554}\u{d638}"
+                | "\u{c8fc}\u{c18c}"
+                | "\u{c774}\u{b984}"
+        )
+    };
+    let split = |label: &'_ str| -> (BTreeSet<String>, BTreeSet<String>) {
+        let (nouns, own): (Vec<&str>, Vec<&str>) = label.split(' ').partition(generic);
+        let set = |words: Vec<&str>| words.into_iter().map(str::to_owned).collect();
+        (set(nouns), set(own))
+    };
+    if asked == stated || stated.ends_with(&format!(" {asked}")) {
+        return Relation::Same;
+    }
+    let ((nouns, own), (other_nouns, other)) = (split(asked), split(stated));
+    let alike = nouns.is_empty() || other_nouns.is_empty() || !nouns.is_disjoint(&other_nouns);
+    if !alike {
+        Relation::Other
+    } else if !own.is_empty() && own.is_subset(&other) {
+        Relation::Same
+    } else if !own.is_disjoint(&other)
+        || (other.is_empty() && !nouns.is_empty() && !nouns.contains("name"))
+    {
+        Relation::Unsure
+    } else {
+        Relation::Other
+    }
 }
 
 struct Targets {
@@ -443,27 +638,66 @@ struct Targets {
     bare: bool,
 }
 
+/// In "My therapist Priya is great" the name holds the value.
+fn certain(plain: &str, d: &Declared) -> Result<Kind, &'static str> {
+    let last = d.label.rsplit(' ').next().unwrap_or_default();
+    if d.last > d.at && !identifier(last) && plain[d.last..].starts_with(char::is_uppercase) {
+        return Err(ASK);
+    }
+    Ok(Kind::of(&d.label))
+}
+
+/// Everything after "don't keep this:", except a closing question that does
+/// not mention the person.
+fn inline(plain: &str, direct: &str, from: usize) -> String {
+    let mut all = sentences(&direct[from..]);
+    while all.len() > 1
+        && let Some((_, last)) = all.last()
+        && (last.trim().is_empty()
+            || (last.trim_end().ends_with('?')
+                && !last.split(|c: char| !c.is_alphanumeric()).any(|w| {
+                    matches!(w, "i" | "my" | "me" | "we" | "our" | "he" | "she" | "they")
+                })))
+    {
+        all.pop();
+    }
+    let end = all.last().map_or(from, |(at, s)| from + at + s.len());
+    let text = plain[from..end].trim();
+    text.strip_suffix('.').unwrap_or(text).to_owned()
+}
+
 fn targets(plain: &str, direct: &str) -> Result<Targets, &'static str> {
     let stated = declared(direct);
-    let wish = instruction(direct, &stated)?;
+    let mut wish = instruction(direct, &stated)?;
     let mut found = Targets {
-        kinds: wish.kinds,
+        kinds: std::mem::take(&mut wish.kinds),
         details: Vec::new(),
         bare: false,
     };
     for label in &wish.named {
         let before = found.kinds.len();
-        for d in stated.iter().filter(|d| related(label, &d.label)) {
-            found.kinds.insert(Kind::of(&d.label));
+        for d in &stated {
+            if relation(label, &d.label) == Relation::Same {
+                found.kinds.insert(certain(plain, d)?);
+            }
         }
         if found.kinds.len() == before {
+            if stated
+                .iter()
+                .any(|d| relation(label, &d.label) == Relation::Unsure)
+            {
+                return Err(ASK);
+            }
             let last = label.rsplit(' ').next().unwrap_or_default();
             if identifier(last) {
                 found.kinds.insert(Kind::of(label));
             }
         }
     }
-    if let Some(clause) = wish.clause {
+    if let Some(from) = wish.inline {
+        found.details.push(inline(plain, direct, from));
+    }
+    if let Some(clause) = wish.clause.clone() {
         // "Don't remember that my badge is A12" states a detail inside.
         let inside: Kinds = stated
             .iter()
@@ -475,20 +709,24 @@ fn targets(plain: &str, direct: &str) -> Result<Targets, &'static str> {
         }
         found.kinds.extend(inside);
     }
+    if found.details.iter().any(String::is_empty) {
+        return Err(ASK);
+    }
     let Some(until) = wish.pronoun else {
         return Ok(found);
     };
-    let mut kinds: Kinds = mentions(direct, &Kinds::new())
-        .into_iter()
-        .filter(|(at, _, _)| *at < until)
-        .map(|(_, kind, _)| kind)
-        .collect();
-    kinds.extend(
-        stated
-            .iter()
-            .filter(|d| d.at < until)
-            .map(|d| Kind::of(&d.label)),
-    );
+    let mut kinds = Kinds::new();
+    let mut anchor = 0;
+    for (at, kind, _) in mentions(direct, &Kinds::new()) {
+        if at < until {
+            kinds.insert(kind);
+            anchor = anchor.max(at);
+        }
+    }
+    for d in stated.iter().filter(|d| d.at < until) {
+        kinds.insert(certain(plain, d)?);
+        anchor = anchor.max(d.at);
+    }
     // A pronoun after another personal identifier cannot authorize keeping
     // that identifier under an unrelated label.
     let other = direct.match_indices("my ").any(|(at, _)| {
@@ -506,21 +744,32 @@ fn targets(plain: &str, direct: &str) -> Result<Targets, &'static str> {
     });
     match kinds.len() {
         _ if other => return Err(ASK),
-        1 => found.kinds.extend(kinds),
-        0 => {
-            let after = ["it:", "this:", "that:"]
+        1 => {
+            // A later statement can be what the person means instead.
+            let from = sentence_end(direct, anchor);
+            if wish
+                .others(direct, from)
                 .iter()
-                .filter_map(|p| direct.find(p).map(|at| at + p.len()))
-                .min();
+                .any(|&(at, part)| at < until && !task(part) && !part.trim_end().ends_with('?'))
+            {
+                return Err(ASK);
+            }
+            found.kinds.extend(kinds);
+        }
+        0 => {
             let quotes = quoted(direct);
-            if let Some(at) = after {
-                found.details.push(plain[at..].trim().to_owned());
-            } else if let [span] = &quotes[..] {
+            if let [span] = &quotes[..] {
                 found.details.push(plain[span.clone()].trim().to_owned());
             } else if !quotes.is_empty() || direct.contains(|c: char| c.is_ascii_digit()) {
                 return Err(ASK);
             } else {
-                found.bare = found.kinds.is_empty() && found.details.is_empty();
+                let others = wish.others(direct, 0);
+                if others.iter().any(|(_, part)| !task(part)) {
+                    // The core cannot tell which words to leave out.
+                    return Err(ASK);
+                }
+                found.bare =
+                    others.is_empty() && found.kinds.is_empty() && found.details.is_empty();
             }
         }
         _ => return Err(ASK),
@@ -737,6 +986,17 @@ fn withhold(
     Ok(Turn { stored, values })
 }
 
+/// Whether tool arguments repeat a whole value.
+pub(super) fn holds(text: &str, values: &[String]) -> bool {
+    values.iter().any(|value| {
+        // Inside JSON a quote or a line break has an escape.
+        let escaped = serde_json::json!(value).to_string();
+        let escaped = &escaped[1..escaped.len() - 1];
+        text.char_indices()
+            .any(|(at, _)| phrase::at(text, at, escaped, true).is_some())
+    })
+}
+
 /// Remove an answer's echo of a value, including its distinctive words. The
 /// words the person let us keep stay readable.
 pub(super) fn conceal(answer: &str, values: &[String], stored: &str) -> String {
@@ -744,10 +1004,11 @@ pub(super) fn conceal(answer: &str, values: &[String], stored: &str) -> String {
         .split(|c: char| !c.is_alphanumeric())
         .map(str::to_lowercase)
         .collect();
-    // Whole values match anywhere. A short word matches only as a word.
+    // A long value matches anywhere. A short one matches only on its own, so
+    // "12" does not change "2012".
     let mut hidden: Vec<(&str, bool)> = Vec::new();
     for value in values {
-        let long = value.chars().count() >= 4 || value.contains(|c: char| c.is_ascii_digit());
+        let long = value.chars().count() >= 4;
         hidden.push((value, !long));
         for word in value.split(|c: char| !c.is_alphanumeric()) {
             let lower = word.to_lowercase();
@@ -877,8 +1138,8 @@ mod tests {
             ),
             (
                 "Use this but don't keep it: I take insulin. Is grapefruit fine?",
-                "I take insulin. Is grapefruit fine?",
-                "Use this but don't keep it: [not kept: detail]",
+                "I take insulin",
+                "Use this but don't keep it: [not kept: detail]. Is grapefruit fine?",
             ),
             (
                 "Translate \"we are moving to Oslo\" and don't keep it.",
@@ -898,6 +1159,124 @@ mod tests {
             assert_eq!(turn.values, [value], "{text}");
             assert_eq!(turn.stored, stored);
         }
+    }
+
+    #[test]
+    fn ordinary_ways_to_ask_leave_out_the_whole_value() {
+        for (text, value) in [
+            ("My locker number is 4417, so don't keep it.", "4417"),
+            ("My locker number is 4417 \u{2014} don't keep it.", "4417"),
+            ("My locker number is 4417 (don't keep it).", "4417"),
+            (
+                "My locker number is 4417, and please don't keep it.",
+                "4417",
+            ),
+            ("My locker number is 4417, just don't keep it.", "4417"),
+            ("My locker number is 4417.Don't keep it.", "4417"),
+            ("My parents' door code is 4417, don't keep it.", "4417"),
+            (
+                "My locker number is 4417. Ok, don't save that number.",
+                "4417",
+            ),
+            (
+                "My email is alice@example.com, don't keep it.",
+                "alice@example.com",
+            ),
+            (
+                "My address is Flat 3 - 12 Elm Street, don't keep it.",
+                "Flat 3 - 12 Elm Street",
+            ),
+            (
+                "My gate pin is 4417 or 4418, don't keep it.",
+                "4417 or 4418",
+            ),
+            (
+                "My wifi password is Blue-Horse7 - don't keep it.",
+                "Blue-Horse7",
+            ),
+        ] {
+            let mut rules = Kinds::new();
+            let turn = prepare(text.into(), &mut rules).unwrap_or_else(|_| panic!("{text}"));
+            assert_eq!(turn.values, [value], "{text}");
+            assert_eq!(rules.len(), 1, "{text}");
+        }
+    }
+
+    #[test]
+    fn an_instruction_without_a_certain_value_asks() {
+        for text in [
+            "I'm pregnant. Don't keep it.",
+            "Mia is pregnant, don't keep it.",
+            "My name is Omar. I'm pregnant. Don't keep it.",
+            "I live at 12 Elm Street, don't keep it.",
+            "My name's Omar, don't keep it.",
+            "My address is 12, Elm Street, Bristol, don't keep it.",
+            "My locker number is 4417 or 4418, don't keep it.",
+            "My locker number is 4417 and 4418, don't keep it.",
+            "My therapist Priya is great, don't keep it.",
+            "My wifi password is Zebra9. Don't keep my cabin wifi password.",
+            "\u{b098} \u{c784}\u{c2e0}\u{d588}\u{c5b4}. \u{ae30}\u{c5b5}\u{d558}\u{c9c0} \u{b9c8}.",
+        ] {
+            let mut rules = Kinds::new();
+            assert!(prepare(text.into(), &mut rules).is_err(), "{text}");
+            assert!(rules.is_empty() && matches!(late(text), Late::No), "{text}");
+        }
+        for text in [
+            "Don't keep it.",
+            "Actually, please don't keep that.",
+            "Don't keep them.",
+        ] {
+            assert!(matches!(late(text), Late::Previous), "{text}");
+        }
+    }
+
+    #[test]
+    fn work_that_only_sounds_like_a_request_is_chat() {
+        for text in [
+            "Catch the error on line 42. Don't log it.",
+            "Write 500 words about otters. Don't keep it short.",
+            "My name is Omar. Write a story. Don't keep it short.",
+            "Fix the parser but don't store it in a global.",
+            "Never store the password in plain text. Fix login.rs.",
+            "Never store the password in plain text.",
+            "Write a draft. Don't save it.",
+            "Why do you never save it?",
+        ] {
+            let mut rules = Kinds::new();
+            let turn = prepare(text.into(), &mut rules).unwrap_or_else(|_| panic!("{text}"));
+            assert_eq!(turn.stored, text);
+            assert!(rules.is_empty() && matches!(late(text), Late::No), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_name_that_only_shares_a_word_is_another_detail() {
+        let text = "My bank address is Elm. Don't keep my bank password.";
+        let mut rules = Kinds::new();
+        let turn = prepare(text.into(), &mut rules).unwrap();
+        assert!(turn.values.is_empty());
+        assert!(rules == Kinds::from([Kind::Named("bank password".into())]));
+    }
+
+    #[test]
+    fn a_value_that_starts_like_a_remark_is_still_a_value() {
+        let rules = Kinds::from([Kind::Named("wifi password".into())]);
+        for value in [
+            "missinglink",
+            "lostworld",
+            "whatever",
+            "wrong-horse",
+            "lost horse",
+        ] {
+            let text = format!("My wifi password is {value}.");
+            assert_eq!(filter(text, &rules).unwrap().values, [value]);
+        }
+        for remark in ["wrong again", "not working", "lost", "what I told you"] {
+            let text = format!("My wifi password is {remark}.");
+            assert!(filter(text, &rules).unwrap().values.is_empty(), "{remark}");
+        }
+        // The number could be the new password, so the core asks.
+        assert!(filter("My wifi password is wrong, it is 8841.".into(), &rules).is_err());
     }
 
     #[test]
@@ -956,6 +1335,11 @@ mod tests {
         assert_eq!(
             conceal("abc4417xyz", &["4417".to_owned()], ""),
             "abc[not kept]xyz"
+        );
+        let report = "line 312 of the 2012 report, not 12";
+        assert_eq!(
+            conceal(report, &["12".to_owned()], ""),
+            "line 312 of the 2012 report, not [not kept]"
         );
     }
 

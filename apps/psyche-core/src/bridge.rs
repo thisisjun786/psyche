@@ -498,6 +498,9 @@ impl Bridge {
                     Ok(()) => self.live.forget(source).await,
                     Err(error) => Err(Error::Failure(error.to_string())),
                 };
+                if result.is_ok() {
+                    self.exclusions.acted();
+                }
                 if result.is_ok() && requested.verified(seq).is_err() {
                     eprintln!("psyche: The removal is complete, but its progress note remains.");
                 }

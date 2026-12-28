@@ -502,7 +502,7 @@ retained SHA-256 head) with `PSYCHE_SEAT_POSTGRES`. See the
 | --- | --- | --- |
 | Journal, existing forks, history and replay | Icarus removes withdrawn text and keeps sequence numbers. Later requests show `[withdrawn by the user]`. | `withdrawal_reaches_preexisting_forks_and_cached_replay` |
 | Shortened conversation, notes in other sessions | Icarus drops affected summaries and sourced notes, then builds context from surviving lines. | `old_snapshot_cannot_revive_a_withdrawn_message` |
-| Replies and tool arguments and results | Icarus removes verbatim copies and matching quoted sentences. A reply also loses a long number or password-like word from the message, unless you stated it in another message. Other wordings can remain. | `erasure_preserves_identity_approval_and_the_live_writer_across_replacement`, `a_reply_that_repeated_only_the_code_loses_it_with_the_message` |
+| Replies and tool arguments and results | Icarus removes verbatim copies and matching quoted sentences. They also lose a number of four or more digits (five in tool results) or a password-like word from the message, unless you stated it in another message of that conversation. Conversations that never referred to the message keep their own numbers. Other wordings can remain. | `erasure_preserves_identity_approval_and_the_live_writer_across_replacement`, `a_reply_that_repeated_only_the_code_loses_it_with_the_message`, `a_short_code_leaves_tool_calls_but_not_an_unrelated_conversation` |
 | Engine records | The commit seat clears dependent bodies. A later independent correction survives. | `withdrawal_erases_only_the_root_and_descendants`, `immediate_correction_outlives_its_withdrawn_line` |
 | Search and vectors | Moirai fences stale views and erases their copies on synchronization. Mnemosyne deletes registered product projections in the withdrawal transaction. | `stale_recall_is_blocked_then_every_copy_is_erased`, `old_snapshot_cannot_revive_a_withdrawn_message` |
 | Permissions and original world events | Icarus retains decisions and Cradle keeps independent event history through restore. | `old_snapshot_cannot_revive_a_withdrawn_message` |
@@ -527,8 +527,8 @@ detail in every session. “You can keep my wifi password now” permits future
 storage. It cannot recover earlier values. A detail without a name gets no
 lasting rule.
 
-Core asks instead of guessing when “it” could mean two details, or when the end
-of a value is unclear. Put a value with a comma, a sentence end or “and” in
+Core asks instead of guessing when “it” could mean two details or follows a
+statement without a named detail, or when the end of a value is unclear. Put a value with a comma, a sentence end or “and” in
 double quotes. If the value matches a protected number such as a payment card,
 Core rejects the request before contacting the provider. Paraphrases, values
 stated without their name later and text in other languages than English and
@@ -536,8 +536,8 @@ Korean are outside the rule.
 
 Start a private answer when the session is idle. If you say “don't keep it”
 after the message with the value, even while its answer is being written, Core
-sets the rule, hides the value in that answer and asks whether to forget the
-earlier message. Only a “yes” removes it. Only a direct instruction can set the
+sets the rule, hides the value in that answer, refuses tool calls that repeat it
+and asks whether to forget the earlier message. Only a “yes” removes it. Only a direct instruction can set the
 rule. Quotes and attached documents are filtered by existing rules and cannot
 change them.
 
@@ -547,7 +547,8 @@ A model cannot remove a message or change a rule. Core reads each answer of the
 conversation and replaces an English or Korean sentence that claims otherwise
 with a `[Core check]` note. The note says what is withdrawn and what is left
 out. After a request to forget, Core checks each sentence before showing it. At
-other times the text streams at once and a correction follows. An unusual
+other times the text streams at once and a correction follows. Sentences about
+ordinary work, such as a removed import, stay as written. An unusual
 wording can escape this check. Only a `forgotten` receipt confirms a removal.
 
 ### When the PostgreSQL store is unavailable

@@ -14,7 +14,7 @@ use std::{
 
 mod rewrite;
 mod token;
-pub(crate) use rewrite::Snapshot;
+pub(crate) use rewrite::{Codes, Snapshot, scope};
 use token::Token;
 
 pub const WITHDRAWN: &str = "[withdrawn by the user]";
@@ -110,11 +110,12 @@ impl Copies {
     /// The person stated these codes elsewhere too, and that message stays.
     pub(super) fn keep_codes_in(&mut self, text: &str) {
         self.codes
-            .retain(|code| text != code && !codes(text).any(|other| other == code));
+            .retain(|code| !codes(text).any(|other| other.eq_ignore_ascii_case(code)));
     }
 
-    /// Replies can shorten a message to its code. Four digits are often a
-    /// port or a line count in tool evidence, so that needs a longer code.
+    /// The model writes replies and tool arguments, and can shorten a message
+    /// to its code there. Four digits are often a port or a line count in tool
+    /// output, so that needs a longer code.
     fn reply_spans(&self, text: &str) -> Vec<(usize, usize)> {
         self.code_spans(text, 4)
     }
@@ -125,13 +126,19 @@ impl Copies {
 
     fn code_spans(&self, text: &str, least: usize) -> Vec<(usize, usize)> {
         let mut spans = self.spans(text);
+        // A reply can change the case. ASCII folding keeps byte offsets.
+        let lower = text.to_ascii_lowercase();
         for code in self.codes.iter().filter(|code| code.len() >= least) {
-            spans.extend(text.match_indices(code.as_str()).filter_map(|(at, _)| {
-                let end = at + code.len();
-                let inside = text[..at].ends_with(|c: char| c.is_ascii_alphanumeric())
-                    || text[end..].starts_with(|c: char| c.is_ascii_alphanumeric());
-                (!inside).then_some((at, end))
-            }));
+            spans.extend(
+                lower
+                    .match_indices(&code.to_ascii_lowercase())
+                    .filter_map(|(at, _)| {
+                        let end = at + code.len();
+                        let inside = text[..at].ends_with(|c: char| c.is_ascii_alphanumeric())
+                            || text[end..].starts_with(|c: char| c.is_ascii_alphanumeric());
+                        (!inside).then_some((at, end))
+                    }),
+            );
         }
         merge(spans)
     }
@@ -247,7 +254,7 @@ impl Copies {
         if self.tokens.is_empty() {
             return false;
         }
-        if !self.result_spans(raw).is_empty() {
+        if !self.reply_spans(raw).is_empty() {
             return true;
         }
         let mut bytes = raw.bytes().enumerate();
@@ -257,7 +264,7 @@ impl Copies {
                     bytes.next();
                 } else if b == b'"' {
                     if let Ok(value) = serde_json::from_str::<String>(&raw[start..=end])
-                        && !self.result_spans(&value).is_empty()
+                        && !self.reply_spans(&value).is_empty()
                     {
                         return true;
                     }
@@ -362,9 +369,7 @@ impl Copies {
                         Block::Call { tool, args, .. } => {
                             self.arguments(tool, &mut args.0);
                         }
-                        Block::Opaque { raw, .. }
-                            if self.copied_json(&raw.0) || !self.reply_spans(&raw.0).is_empty() =>
-                        {
+                        Block::Opaque { raw, .. } if self.copied_json(&raw.0) => {
                             *block = Block::Text(WITHDRAWN.into());
                         }
                         _ => {}
@@ -577,6 +582,9 @@ mod tests {
         assert_eq!(copies.reply_spans("7391").len(), 1);
         assert!(copies.result_spans("port 7391").is_empty());
         assert_eq!(copies.result_spans("grep 552873").len(), 1);
+        // The model writes tool arguments, and can change the case of a word.
+        assert!(copies.copied_json(r#"{"command":"grep 7391 ."}"#));
+        assert!(copies.copied_json(r#"{"command":"grep blue-horse7 ."}"#));
         // The stored form has no digest that a short code could be found in.
         let saved = serde_json::to_string(&copies).unwrap();
         let restored: Copies = serde_json::from_str(&saved).unwrap();

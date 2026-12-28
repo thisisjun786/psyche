@@ -554,3 +554,52 @@ fn withdrawal_reports_only_matching_numbers_and_uses_the_confirmed_source() {
         assert_eq!(server.requests().len(), 3);
     }
 }
+
+#[test]
+fn an_unfinished_removal_is_reported_without_losing_a_recovered_question() {
+    for mode in ["acp", "mcp"] {
+        let root = tempfile::tempdir().unwrap();
+        let server = Gateway::new(vec![text("noted"), write("recover"), text("recovered")]);
+        let mut c = Client::start(root.path(), &server, mode);
+        let s = c.open(3, root.path());
+        c.prompt(4, &s, "My locker number is 48290173.");
+        c.finished(4, "noted");
+        let folder = fs::read_dir(root.path().join("home/t3")).unwrap().next();
+        let stage = folder.unwrap().unwrap().path().join("engines.json.pending");
+        fs::create_dir(&stage).unwrap();
+        c.prompt(
+            5,
+            &s,
+            "Forget the message where I told you my locker number.",
+        );
+        assert!(c.next().get("error").is_some());
+        fs::remove_dir(&stage).unwrap();
+        c.prompt(6, &s, "write it");
+        c.question("recover");
+        c.child.kill().unwrap();
+        c.child.wait().unwrap();
+        c.child.stdin.take();
+        drop(c);
+
+        let mut c = Client::start(root.path(), &server, mode);
+        let unfinished = "was requested but not completed";
+        if c.acp {
+            let work = root.path().join("work");
+            let params = json!({"sessionId":s,"cwd":work,"mcpServers":[]});
+            c.call(3, "session/load", params);
+            while !c.next().to_string().contains(unfinished) {}
+        } else {
+            let params = json!({"name":"psyche_open","arguments":{"sessionId":s}});
+            c.call(3, "tools/call", params);
+        }
+        let current = c.question("recover");
+        c.decide(&current, false);
+        if c.acp {
+            while c.next()["id"] != 3 {}
+        } else {
+            let notice = c.result(3)["structuredContent"]["notice"].clone();
+            assert!(notice.as_str().unwrap().contains(unfinished), "{notice}");
+        }
+        assert!(!root.path().join("work/recover").exists());
+    }
+}

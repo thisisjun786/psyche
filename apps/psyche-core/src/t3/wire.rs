@@ -71,8 +71,12 @@ impl Wire<'_> {
         session: &str,
         resume: bool,
         recovered: Option<&str>,
+        notice: Option<&str>,
     ) -> io::Result<()> {
         let mut handle = json!({"sessionId":session});
+        if let Some(notice) = notice {
+            handle["notice"] = json!(notice)
+        }
         if let Some(answer) = recovered {
             handle["answer"] = json!(answer)
         }

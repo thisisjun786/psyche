@@ -19,16 +19,18 @@ const HITS: usize = 32;
 
 /// A statement and the line it was drawn from are one piece of evidence.
 /// Paths often find one of each, which splits its votes and lets an entry
-/// that matches weakly everywhere pass it. Each takes the best of them.
+/// that matches weakly everywhere pass it. The line and its best statement
+/// take the best rank of either. Other statements from the line may be about
+/// something else and keep their own, as does any date a statement carries.
 fn gather(ranking: &mut Ranking, texts: &HashMap<&Item, &Hydrated>) {
-    let mut votes = BTreeMap::<&[Ref], BTreeMap<Path, u32>>::new();
-    let lines = |hit: &Ranked| {
-        let lines = texts.get(&hit.item)?.lines.as_slice();
-        (!lines.is_empty()).then_some(lines)
+    let mut votes = HashMap::<&Ref, (BTreeMap<Path, u32>, bool)>::new();
+    let line = |hit: &Ranked| match texts.get(&hit.item)?.lines.as_slice() {
+        [line, rest @ ..] if rest.iter().all(|other| other == line) => Some(line),
+        _ => None,
     };
     for hit in &ranking.hits {
-        let Some(lines) = lines(hit) else { continue };
-        let best = votes.entry(lines).or_default();
+        let Some(line) = line(hit) else { continue };
+        let (best, _) = votes.entry(line).or_default();
         for (path, rank) in &hit.ranks {
             best.entry(*path)
                 .and_modify(|old| *old = (*old).min(*rank))
@@ -36,10 +38,19 @@ fn gather(ranking: &mut Ranking, texts: &HashMap<&Item, &Hydrated>) {
         }
     }
     for hit in &mut ranking.hits {
-        if let Some(best) = lines(hit).and_then(|lines| votes.get(lines)) {
-            hit.ranks.clone_from(best);
-            hit.score = hit.ranks.values().copied().map(Ranked::contribution).sum();
+        let Some((best, taken)) = line(hit).and_then(|line| votes.get_mut(line)) else {
+            continue;
+        };
+        let statement = matches!(hit.item, Item::Claim(_));
+        if statement && std::mem::replace(taken, true) {
+            continue;
         }
+        for (path, rank) in best {
+            if !statement || *path != Path::Time {
+                hit.ranks.insert(*path, *rank);
+            }
+        }
+        hit.score = hit.ranks.values().copied().map(Ranked::contribution).sum();
     }
     ranking.hits.sort_by(|a, b| b.score.total_cmp(&a.score));
 }
@@ -51,7 +62,8 @@ pub(super) async fn credit(
     deadline: Instant,
 ) {
     let mut open = wording::subjects(q.question);
-    if ranking.hits.len() < 2 {
+    // A search that used up the time is already reported as late.
+    if ranking.hits.len() < 2 || crate::mind::now() >= deadline {
         return;
     }
     let items: Vec<_> = ranking.hits.iter().map(|hit| hit.item.clone()).collect();

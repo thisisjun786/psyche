@@ -26,10 +26,14 @@ fn grammar(word: &str) -> bool {
 }
 
 /// Words that only frame the question in this one position: "What is my cat
-/// called?" and "what kind of bread", but not "Who called me?" or "a kind man".
-fn framing(token: &str, word: &str, next: Option<&str>) -> bool {
+/// called?" and "what kind of bread", but not "Who called?" or "a kind man".
+fn framing(text: &str, token: &str, word: &str, next: Option<&str>) -> bool {
     match word {
-        "called" | "named" => next.is_none() || token.ends_with(['?', '.', '!', '\u{ff1f}']),
+        "called" | "named" => {
+            let naming = ["What", "what", "What's", "what's"];
+            (next.is_none() || token.ends_with(['?', '.', '!', '\u{ff1f}']))
+                && text.split_whitespace().any(|w| naming.contains(&w))
+        }
         "kind" | "sort" | "type" => next.is_some_and(|w| w.eq_ignore_ascii_case("of")),
         _ => false,
     }
@@ -181,7 +185,9 @@ fn content(text: &str) -> Vec<Option<String>> {
             let mut words: Vec<_> = uncontracted(token)
                 .split(|c: char| !c.is_alphanumeric())
                 .filter(|w| !w.is_empty())
-                .map(|w| Some(w.to_lowercase()).filter(|w| !grammar(w) && !framing(token, w, next)))
+                .map(|w| {
+                    Some(w.to_lowercase()).filter(|w| !grammar(w) && !framing(text, token, w, next))
+                })
                 .collect();
             if open {
                 words.push(None);
@@ -257,7 +263,8 @@ pub(super) fn terms(question: &str) -> String {
         let lower = word.to_lowercase();
         // "Will" or "US" inside a sentence is a name.
         let name = i > 0 && word.starts_with(char::is_uppercase) && lower != "i";
-        if word.is_empty() || (!name && (grammar(&lower) || framing(whole, &lower, next))) {
+        if word.is_empty() || (!name && (grammar(&lower) || framing(question, whole, &lower, next)))
+        {
             continue;
         }
         kept.push(token.to_owned());
@@ -321,6 +328,8 @@ mod tests {
         assert!(!has("What is my cat's name now?", "name"));
         assert!(!has("What is my cat's name now?", "now"));
         assert!(has("Who called me yesterday?", "called"));
+        assert!(has("Who called?", "call"));
+        assert!(has("Which plumber have I called?", "call"));
         assert!(!has("What is my cat called?", "called"));
         assert!(!has("What kind of bread did I bake?", "kind"));
         assert!(has("Who was kind to me?", "kind"));

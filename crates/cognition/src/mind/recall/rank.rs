@@ -151,16 +151,12 @@ pub(super) async fn expand(
     view: &dyn View,
     q: &Query<'_>,
     ranking: &mut Ranking,
+    used: usize,
     deadline: Instant,
 ) {
     // A first-person hit can identify a speaker the question never names.
     // Use spare link slots for that speaker's other evidence. Only the
     // reranker gets to promote these indirect matches over direct hits.
-    let used = ranking
-        .hits
-        .iter()
-        .filter(|h| h.ranks.contains_key(&Path::Links))
-        .count();
     if used >= q.per_path || ranking.paths.get(&Path::Links) != Some(&Status::Complete) {
         return;
     }
@@ -222,12 +218,6 @@ async fn fuse(mut paths: Vec<(Path, Search<'_>)>, deadline: Instant) -> Ranking 
                         let mut place = 0;
                         for group in hits.chunk_by(|a, b| a.score == b.score) {
                             let end = place + group.len() as u32;
-                            // An entry from another day is no evidence for the
-                            // day asked about, however near. The nearest days
-                            // still answer when that day has none.
-                            if *path == Path::Time && place > 0 {
-                                break;
-                            }
                             for (next, hit) in (place + 1..).zip(group) {
                                 // Storage order must not decide between equals.
                                 // Entries inside the asked period all fit it.

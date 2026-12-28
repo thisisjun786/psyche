@@ -102,27 +102,45 @@ fn a_line_and_its_statement_share_what_the_paths_found() {
 }
 
 #[test]
-fn an_entry_from_a_nearby_day_gets_no_vote_for_the_day_asked_about() {
-    let mut past = plain(1, "red bud");
-    past.held.to = Some(Moment(2));
+fn one_long_line_does_not_crowd_out_another_answer() {
+    let things = (3..20).map(|n| (n, plain(1, &format!("Mira put thing{n} in bag {n}."))));
+    let answer = plain(2, "The kayak came from Otter Hire.");
     let view = load(
-        vec![line(1, "red bud"), line(3 * 86_400_000, "red rose")],
-        vec![(1, past), (2, plain(3 * 86_400_000, "red rose"))],
+        vec![
+            line(1, "Packed everything for the kayak trip today."),
+            line(2, "Got it from Otter Hire on the quay."),
+        ],
+        things.chain([(2, answer)]).collect(),
     );
-    let o = owner("a");
-    let mut q = Query::new(&o, "red today", Moment(3 * 86_400_000));
-    let voted = |q: &Query<'_>| {
-        let hits = run(recall(&view, q)).unwrap().ranking.hits;
-        hits.into_iter()
-            .filter(|hit| hit.ranks.contains_key(&Path::Time))
-            .map(|hit| hit.item)
-            .collect::<Vec<_>>()
+    let result = ask(&view, "Which shop did the kayak trip gear come from?");
+    assert!(position(&result, 2).unwrap() <= 2);
+}
+
+#[test]
+fn a_date_in_a_line_says_nothing_about_its_other_events() {
+    let day = 86_400_000;
+    let mut march = plain(1, "Mira saw the dentist.");
+    march.held = crate::mind::claim::Span {
+        from: Some(Moment(day)),
+        to: Some(Moment(day + 1)),
     };
-    assert!(!voted(&q).contains(&Item::Claim(1)));
-    assert!(voted(&q).contains(&Item::Claim(2)));
-    // With nothing on the day itself, the nearest still answers.
-    q.question = "red tomorrow";
-    assert!(voted(&q).contains(&Item::Claim(2)));
+    let mut april = plain(1, "Mira did a long run by the canal.");
+    april.held = crate::mind::claim::Span {
+        from: Some(Moment(40 * day)),
+        to: Some(Moment(40 * day + 1)),
+    };
+    let both = line(
+        1,
+        "Saw the dentist on 2 January, then did a long run on 10 February.",
+    );
+    let view = load(vec![both], vec![(1, march), (2, april)]);
+    let result = ask(&view, "How long was my run on 2 January 1970?");
+    let time = |id| {
+        let hit = &result.ranking.hits[position(&result, id).unwrap()];
+        hit.ranks[&Path::Time]
+    };
+    assert_eq!(time(1), 1);
+    assert!(time(2) > 1);
 }
 
 #[test]

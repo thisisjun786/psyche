@@ -809,7 +809,7 @@ does not install the runtimes or verify an external adapter's model choice.
 
 ```sh
 cargo run --locked -p psyche-core --example memory-eval -- --longmemeval
-cargo run --locked -p psyche-core --example memory-eval -- --longmemeval --suite heldout5 --live
+cargo run --locked -p psyche-core --example memory-eval -- --longmemeval --suite heldout6 --live
 cargo build --locked -p psyche-core --bins
 cargo run --locked -p psyche-core --example memory-eval -- --longmemeval --live --core
 ```
@@ -825,8 +825,9 @@ Live runs need Python 3, PyYAML and the Experiential entry in
 | [`heldout`](evaluation/stage1/heldout.rs) | 30 | Written blind. Its first run exposed weaknesses that were then fixed |
 | [`heldout2`](evaluation/stage1/heldout2.rs) | 50 | Written blind. The engine changed after its first run |
 | [`heldout3`](evaluation/stage1/heldout3.rs) | 50 | Written blind. The engine changed after its first run |
-| [`heldout4`](evaluation/stage1/heldout4.rs) | 50 | Written blind. After its first result, an outside review narrowed three recall rules. First and final scores are both reported |
-| [`heldout5`](evaluation/stage1/heldout5.rs) | 50 | Written blind. After its first result, an outside review narrowed three recall rules. First and final scores are both reported |
+| [`heldout4`](evaluation/stage1/heldout4.rs) | 50 | Written blind. The engine changed after its first run |
+| [`heldout5`](evaluation/stage1/heldout5.rs) | 50 | Written blind. Its misses guided the ranking and wording rules that followed |
+| [`heldout6`](evaluation/stage1/heldout6.rs) | 50 | Written blind. No result was read before the engine was final |
 
 Judge an engine change on `practice`. Once a held-out result has guided a
 change, replace that suite before claiming anything about unseen questions.

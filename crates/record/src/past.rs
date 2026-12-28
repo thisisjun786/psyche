@@ -157,15 +157,19 @@ fn spread(journals: &[(SessionKey, crate::Validated)], fallen: &mut HashSet<Sour
         }
     }
     let mut open: BTreeSet<_> = (0..journals.len()).collect();
-    while let Some(i) = open.pop_first() {
-        let (key, journal) = &journals[i];
-        for source in repeated(key, journal, fallen) {
-            if let Some(next) = citing.get(&source)
-                && !fallen.contains(&source)
-            {
-                open.extend(next);
+    // Finish a round before reading a session again, or a chain of citations
+    // would read the first sessions once for every later one.
+    while !open.is_empty() {
+        for i in std::mem::take(&mut open) {
+            let (key, journal) = &journals[i];
+            for source in repeated(key, journal, fallen) {
+                if let Some(next) = citing.get(&source)
+                    && !fallen.contains(&source)
+                {
+                    open.extend(next);
+                }
+                fallen.insert(source);
             }
-            fallen.insert(source);
         }
     }
 }

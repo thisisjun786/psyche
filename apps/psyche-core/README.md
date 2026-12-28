@@ -809,7 +809,7 @@ does not install the runtimes or verify an external adapter's model choice.
 
 ```sh
 cargo run --locked -p psyche-core --example memory-eval -- --longmemeval
-cargo run --locked -p psyche-core --example memory-eval -- --longmemeval --suite heldout3 --live
+cargo run --locked -p psyche-core --example memory-eval -- --longmemeval --suite heldout5 --live
 cargo build --locked -p psyche-core --bins
 cargo run --locked -p psyche-core --example memory-eval -- --longmemeval --live --core
 ```
@@ -824,7 +824,9 @@ Live runs need Python 3, PyYAML and the Experiential entry in
 | [`practice`](evaluation/stage1/practice.rs) | 25 | Used to change the engine |
 | [`heldout`](evaluation/stage1/heldout.rs) | 30 | Written blind. Its first run exposed weaknesses that were then fixed |
 | [`heldout2`](evaluation/stage1/heldout2.rs) | 50 | Written blind. The engine changed after its first run |
-| [`heldout3`](evaluation/stage1/heldout3.rs) | 50 | Written blind and committed before the engine that first ran it |
+| [`heldout3`](evaluation/stage1/heldout3.rs) | 50 | Written blind. The engine changed after its first run |
+| [`heldout4`](evaluation/stage1/heldout4.rs) | 50 | Written blind. Recall has not changed since its first result |
+| [`heldout5`](evaluation/stage1/heldout5.rs) | 50 | Written blind. Recall has not changed since its first result |
 
 Judge an engine change on `practice`. Once a held-out result has guided a
 change, replace that suite before claiming anything about unseen questions.

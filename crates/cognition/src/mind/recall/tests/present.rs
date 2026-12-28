@@ -68,6 +68,22 @@ fn a_match_does_not_vouch_for_itself_through_its_own_original() {
 }
 
 #[test]
+fn a_claim_that_adds_a_line_to_a_match_is_still_reached() {
+    let mut sale = plain(2, "Petrel went to Jonas.");
+    let mut both = sale.evidence[0].clone();
+    both.line = line(1, "").source;
+    sale.evidence.push(both);
+    let view = load(
+        vec![
+            line(1, "The barge is called Petrel."),
+            line(2, "Sold her to Jonas this morning."),
+        ],
+        vec![(1, plain(1, "The barge is called Petrel.")), (2, sale)],
+    );
+    assert!(position(&ask(&view, "Who has my barge?"), 2).is_some());
+}
+
+#[test]
 fn a_name_found_everywhere_singles_nothing_out() {
     let mut texts = vec!["The old barge is moored as Petrel."; 1];
     texts.extend(["Petrel again."; 14]);
@@ -221,6 +237,7 @@ fn a_question_about_then_is_not_read_as_now() {
         "Which city is my home in?",
         "Where do I have my home?",
         "What is my current registered home?",
+        "Where is my home now, first of all?",
         "내 home 지금 어디야?",
     ] {
         let text = ask(&view, question).note.unwrap().text;

@@ -270,11 +270,11 @@ async fn search(
                     .or_insert(rank);
             }
         }
-        // The original of a seed, or another claim drawn from it, says nothing
-        // new. Counting it would let a weak match vouch for itself.
+        // The original of a seed, or another claim drawn from it alone, says
+        // nothing new. Counting it would let a weak match vouch for itself.
         let items: Vec<_> = found.keys().cloned().collect();
         for other in hydrate(view, q, &items).await? {
-            if other.lines.iter().any(|line| told.contains(line)) {
+            if !other.lines.is_empty() && other.lines.iter().all(|line| told.contains(line)) {
                 found.remove(&other.item);
             }
         }

@@ -1275,9 +1275,11 @@ async fn a_memory_is_private_until_this_conversation_shows_the_same_text() {
     };
     s.record(note("The gate code is 4417.")).await.unwrap();
     s.record(note("The boat sails on Friday.")).await.unwrap();
-    say(&mut s, 1, "Remind the crew: The boat sails on Friday.").await;
+    s.record(note("4417")).await.unwrap();
+    let seq = say(&mut s, 1, "Remind the crew: The boat sails on Friday.").await;
+    say(&mut s, 2, "Order 1244179 shipped.").await;
     let caller = s.caller_bytes().unwrap();
-    let copies = |text: &str| {
+    let copies = |s: &Session<FileStore>, text: &str| {
         let call = Call {
             act: Act {
                 id: 1,
@@ -1289,6 +1291,13 @@ async fn a_memory_is_private_until_this_conversation_shows_the_same_text() {
         };
         psyche_record::copies_private_context(s.items().unwrap(), caller, "w", &call)
     };
-    assert!(copies("The gate code is 4417."));
-    assert!(!copies("The boat sails on Friday."));
+    assert!(copies(&s, "The gate code is 4417."));
+    assert!(copies(&s, "4417"));
+    assert!(!copies(&s, "The boat sails on Friday."));
+    let source = {
+        let items = s.items().unwrap();
+        s.line_source(items.iter().find(|i| i.seq == seq - 1).unwrap(), 0)
+    };
+    s.record(Entry::Withdrawn { source }).await.unwrap();
+    assert!(copies(&s, "The boat sails on Friday."));
 }

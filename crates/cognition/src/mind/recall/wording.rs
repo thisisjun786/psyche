@@ -19,19 +19,7 @@ const VOWELS: [char; 5] = ['a', 'e', 'i', 'o', 'u'];
 
 /// Words that say what kind of answer is wanted or that it is about today.
 /// "What is the name of the cat?" is about the cat, and "now" is in "for now".
-const ASKING: &[&str] = &[
-    "called",
-    "currently",
-    "kind",
-    "name",
-    "named",
-    "names",
-    "now",
-    "nowadays",
-    "still",
-    "sort",
-    "type",
-];
+const ASKING: &[&str] = &["currently", "name", "names", "now", "nowadays", "still"];
 
 fn grammar(word: &str) -> bool {
     GRAMMAR.contains(&word) || ASKING.contains(&word)
@@ -157,11 +145,17 @@ fn shapes(sentence: &str) -> bool {
         .split(|c: char| !c.is_alphanumeric())
         .filter(|w| !w.is_empty())
         .map(str::to_lowercase)
-        // What follows is an example of the shape.
-        .take_while(|w| w != "like" && w != "example")
         .collect();
+    // "Like March 5" after the shape it is an example of. A date is a condition.
+    let example = words.iter().position(|w| w == "like" || w == "example");
+    let words = &words[..example.unwrap_or(words.len())];
+    if example.is_some() && words.iter().all(|w| REPLY.contains(&w.as_str()))
+        || words.windows(2).any(|w| w[0] == "last" && w[1] != "name")
+    {
+        return false;
+    }
     let of = |list: &[&str], word: &String| list.contains(&word.as_str());
-    match words.as_slice() {
+    match words {
         [first, rest @ ..] if of(REPLY, first) => rest.iter().all(|w| of(SHAPE, w) || of(REPLY, w)),
         [rest @ .., last] if of(REPLY_KO, last) => rest.iter().all(|w| of(SHAPE_KO, w)),
         _ => false,
@@ -295,6 +289,8 @@ mod tests {
             "When is Mina's audition? Give her address too.",
             "Which did I buy? Answer with kayak or canoe.",
             "미나 오디션이 언제야? 주소도 적어줘.",
+            "Did I pay rent? Just last month.",
+            "What should I cook? Just like the stew Mina made.",
             "Use digits.",
             "Give the month of Mina's audition.",
             "I moved in March. When is the audition?",
@@ -311,6 +307,7 @@ mod tests {
         );
         assert!(!has("What is my cat's name now?", "name"));
         assert!(!has("What is my cat's name now?", "now"));
+        assert!(has("Who called me yesterday?", "called"));
     }
 
     #[test]

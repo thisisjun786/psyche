@@ -199,11 +199,9 @@ pub(super) fn tense(question: &str, now: Moment, offset: Option<i32>) -> Tense {
         "correction",
         "earlier",
         "ever",
-        "first",
         "former",
         "formerly",
         "history",
-        "last",
         "initial",
         "initially",
         "mistake",
@@ -244,7 +242,9 @@ pub(super) fn tense(question: &str, now: Moment, offset: Option<i32>) -> Tense {
         "그동안",
     ];
     let phrases = ["so far", "over the years"];
+    let today = any(&["current", "currently", "now"]);
     if ended
+        || !today && any(&["first", "last"])
         || phrases.iter().any(|w| lower.contains(w))
         || any(HISTORY)
         || HISTORY_KO.iter().any(|w| lower.contains(w))

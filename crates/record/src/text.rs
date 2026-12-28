@@ -204,11 +204,25 @@ impl<S: Store> Session<S> {
     }
 }
 
+/// Whether a passage states this text as such. A short value, such as a code,
+/// can turn up inside anything, so it has to be the whole passage.
+fn shows(passage: &str, text: &str) -> bool {
+    let text = text.trim();
+    if text.chars().nth(EMBEDDED_CHARS - 1).is_none() {
+        return passage.trim() == text;
+    }
+    passage.match_indices(text).any(|(start, _)| {
+        let edge = |c: Option<char>| c.is_none_or(|c| !c.is_alphanumeric());
+        edge(passage[..start].chars().next_back())
+            && edge(passage[start + text.len()..].chars().next())
+    })
+}
+
 /// Check direct copies before a call leaves its conversation. Only the
 /// shared host instructions are public. Caller boundaries come from the
 /// opening envelope. Inspect decoded strings without changing signed bytes.
-/// What the person said or a tool returned in this conversation is not private
-/// to it, even when a memory note repeats it.
+/// What the person said or a finished tool returned in this conversation is
+/// not private to it, even when a memory note repeats it.
 pub fn copies_private_context(items: &[Item], caller: [usize; 2], id: &str, call: &Call) -> bool {
     let mut private = Vec::new();
     for item in items {
@@ -234,12 +248,27 @@ pub fn copies_private_context(items: &[Item], caller: [usize; 2], id: &str, call
             private_text(&note.text, &note.from, &mut private);
         }
     }
+    // Taking the words back makes the memory private again. A reference from
+    // another session can match by position, which only keeps more private.
+    let gone: Vec<_> = items
+        .iter()
+        .filter_map(|item| match &item.event {
+            Entry::Withdrawn { source } => Some(source.id.as_str()),
+            _ => None,
+        })
+        .collect();
     private.retain(|text| {
         !items.iter().any(|item| match &item.event {
-            Entry::Words(message) => message.text.contains(text.as_str()),
-            Entry::ToolResult { text: result, .. } | Entry::LateTool { text: result, .. } => {
-                result.contains(text.as_str())
+            Entry::Words(message) => {
+                let own = format!("/{}/0", item.seq);
+                !gone.iter().any(|id| id.ends_with(&own)) && shows(&message.text, text)
             }
+            Entry::ToolResult {
+                text: result, how, ..
+            }
+            | Entry::LateTool {
+                text: result, how, ..
+            } => *how == How::Done && shows(result, text),
             _ => false,
         })
     });

@@ -381,6 +381,43 @@ async fn a_nearly_full_allowance_of_one_model_leaves_the_others_open() {
     assert_eq!(server.count("/codex/responses"), 2);
 }
 
+#[tokio::test]
+async fn a_separate_allowance_is_checked_before_credits_could_pay_for_it() {
+    // The name, its use, whether credits exist, then which models may go on.
+    for (name, percent, credits, sol, luna) in [
+        ("GPT-6.2-Sol", 97, true, false, true),
+        ("GPT-6.2-Sol", 97, false, true, true),
+        ("GPT-6.2-Sol", 100, false, false, true),
+        ("codex_other", 97, true, false, false),
+        ("codex_other", 40, true, true, true),
+        ("codex_other", 100, false, true, true),
+    ] {
+        let server = Server::start(move |seen| match seen.path.as_str() {
+            "/wham/usage" => ok(json!({
+                "rate_limit":{"allowed":true,"limit_reached":false,
+                    "primary_window":{"used_percent":10,"reset_at":now() + 5000}},
+                "additional_rate_limits":[{"limit_name":name,"metered_feature":"codex_x",
+                    "rate_limit":{"allowed":percent < 100,"limit_reached":percent == 100,
+                        "primary_window":{"used_percent":percent,"reset_at":now() + 9000}}}],
+                "credits":{"has_credits":credits,"unlimited":false}
+            })),
+            _ => answer(),
+        })
+        .await;
+        let setup = setup(&server, &["one"]);
+        for (model, open) in [("gpt-6.2-sol", sol), ("gpt-6-luna", luna)] {
+            let before = server.count("/codex/responses");
+            let mut request = request();
+            request.model = model.into();
+            let wire = setup.gateway.wire(&request).unwrap();
+            let result = send(&setup.gateway, &wire).await;
+            assert_eq!(result.is_ok(), open, "{name} {percent} {credits} {model}");
+            let sent = server.count("/codex/responses") - before;
+            assert_eq!(sent, usize::from(open));
+        }
+    }
+}
+
 /// Sign another person in to the same slot.
 fn replace(setup: &Setup, account: &str, user: &str) {
     let access = token_of(user, account, user, now() + 99_999);

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //! Read what the provider says is left of the plan.
-use crate::live::subscription::slots::{Report, Slot, Window};
+use crate::live::subscription::slots::{RESERVE, Report, Slot, Window};
 use reqwest::header::HeaderMap;
 use serde_json::Value;
 
@@ -13,8 +13,9 @@ pub(super) struct Reading {
     pub windows: Vec<(String, Window)>,
     /// Whether the account could pay past the plan. Unknown counts as yes.
     pub payable: bool,
-    /// The provider said the plan is used up.
-    pub reached: bool,
+    /// Used-up allowances as model family and reset time. No family covers
+    /// every model.
+    pub reached: Vec<(Option<String>, Option<u64>)>,
 }
 
 fn window(percent: f64, reset: Option<f64>, minutes: Option<f64>) -> Option<Window> {
@@ -28,6 +29,34 @@ fn window(percent: f64, reset: Option<f64>, minutes: Option<f64>) -> Option<Wind
 
 fn milliseconds(seconds: f64) -> Option<u64> {
     (seconds.is_finite() && seconds > 0.0).then_some((seconds * 1000.0) as u64)
+}
+
+/// The two windows of one allowance in a usage reply.
+fn allowance(rate: &Value) -> Vec<(String, Window)> {
+    let read = |name: &str| {
+        let value = &rate[format!("{name}_window")];
+        let minutes = value["limit_window_seconds"].as_f64().map(|s| s / 60.0);
+        let used = value["used_percent"].as_f64()?;
+        Some((
+            name.into(),
+            window(used, value["reset_at"].as_f64(), minutes)?,
+        ))
+    };
+    ["primary", "secondary"]
+        .map(read)
+        .into_iter()
+        .flatten()
+        .collect()
+}
+
+fn closed(rate: &Value) -> bool {
+    rate["limit_reached"] == true || rate["allowed"] == false
+}
+
+/// When every window used this far has reset.
+fn reopens(windows: &[(String, Window)], used: f64) -> Option<u64> {
+    let full = windows.iter().filter(|(_, window)| window.used >= used);
+    full.filter_map(|(_, window)| window.reset_at).max()
 }
 
 /// The allowance that only this model's requests draw from, if it has one.
@@ -63,46 +92,60 @@ impl Reading {
                 credit("x-codex-credits-has-credits"),
                 credit("x-codex-credits-unlimited"),
             ),
-            reached: false,
+            reached: Vec::new(),
         })
     }
 
     /// The body of a usage request. An unknown shape is not a reading.
     pub fn usage(body: &Value) -> Option<Self> {
         let rate = &body["rate_limit"];
-        let windows: Vec<_> = [
-            ("primary", &rate["primary_window"]),
-            ("secondary", &rate["secondary_window"]),
-        ]
-        .into_iter()
-        .filter_map(|(name, value)| {
-            let minutes = value["limit_window_seconds"].as_f64().map(|s| s / 60.0);
-            let used = value["used_percent"].as_f64()?;
-            Some((
-                name.into(),
-                window(used, value["reset_at"].as_f64(), minutes)?,
-            ))
-        })
-        .collect();
-        let reached = rate["limit_reached"] == true || rate["allowed"] == false;
+        let mut windows = allowance(rate);
+        let closed = closed(rate);
+        if !closed && windows.is_empty() && rate["allowed"] != true {
+            return None;
+        }
+        let mut reached = Vec::new();
+        if closed {
+            // Only a full window says when the plan opens again.
+            reached.push((None, reopens(&windows, 1.0)));
+        }
         let credits = &body["credits"];
-        (reached || !windows.is_empty() || rate["allowed"] == true).then(|| Self {
+        let payable = payable(
+            credits["has_credits"].as_bool(),
+            credits["unlimited"].as_bool(),
+        );
+        let more = body["additional_rate_limits"].as_array();
+        for limit in more.into_iter().flatten() {
+            let rate = &limit["rate_limit"];
+            let mut own = allowance(rate);
+            let name = limit["limit_name"].as_str().unwrap_or_default();
+            let name = name.trim().to_ascii_lowercase().replace(['_', ' '], "-");
+            if name.starts_with("gpt-") {
+                if self::closed(rate) {
+                    reached.push((Some(name.clone()), reopens(&own, 1.0)));
+                }
+                for (part, window) in &mut own {
+                    *part = format!("{name} {part}");
+                    window.family = Some(name.clone());
+                }
+                windows.append(&mut own);
+            } else if payable && (self::closed(rate) || own.iter().any(|(_, w)| w.used >= RESERVE))
+            {
+                // Nothing says which model this covers, and credits would pay
+                // for it. Without credits the provider refuses by itself.
+                reached.push((None, reopens(&own, RESERVE)));
+            }
+        }
+        Some(Self {
             windows,
-            payable: payable(
-                credits["has_credits"].as_bool(),
-                credits["unlimited"].as_bool(),
-            ),
+            payable,
             reached,
         })
     }
 
     /// Record this for the account it was read from.
     pub fn tell(self, slot: &Slot, owner: &str) {
-        if self.reached {
-            // Only a full window says when the plan opens again.
-            let full = self.windows.iter().filter(|(_, w)| w.used >= 1.0);
-            let reset_at = full.filter_map(|(_, w)| w.reset_at).max();
-            let family = None;
+        for (family, reset_at) in self.reached {
             slot.report_for(owner, Report::RateLimit { family, reset_at });
         }
         let mut windows = self.windows;

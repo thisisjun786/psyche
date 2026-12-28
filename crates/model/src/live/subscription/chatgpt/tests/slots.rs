@@ -283,7 +283,7 @@ fn a_reading_keeps_windows_and_notices_credits() {
         .collect();
     assert_eq!(used, [(0.2, false), (0.705, true)]);
     assert_eq!(reading.windows[0].1.reset_at, Some(NOW * 1000));
-    assert!(!reading.payable && !reading.reached);
+    assert!(!reading.payable && reading.reached.is_empty());
     // Unknown credits count as credits.
     for credits in [
         json!(null),
@@ -292,10 +292,7 @@ fn a_reading_keeps_windows_and_notices_credits() {
     ] {
         assert!(usage(credits).payable);
     }
-    assert!(
-        Reading::usage(&json!({"rate_limit":{"allowed":false}}))
-            .unwrap()
-            .reached
-    );
+    let closed = Reading::usage(&json!({"rate_limit":{"allowed":false}})).unwrap();
+    assert_eq!(closed.reached, [(None, None)]);
     assert_eq!(Reading::usage(&json!({"unexpected":true})), None);
 }

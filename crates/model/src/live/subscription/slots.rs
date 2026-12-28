@@ -25,7 +25,7 @@ use std::{
 
 /// Where the account can spend extra usage, stop early instead of crossing
 /// the limit inside a request.
-const RESERVE: f64 = 0.95;
+pub(in crate::live) const RESERVE: f64 = 0.95;
 const HOUR: u64 = 60 * 60 * 1000;
 /// The shortest subscription window, for a limit without a reset time.
 const WINDOW: u64 = 5 * HOUR;

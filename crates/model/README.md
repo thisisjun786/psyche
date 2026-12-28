@@ -103,7 +103,9 @@ Choice, limits and stops are the ones described above.
   sign-in. If that fails, the slot reports `AuthError`.
 - **Paid use.** Before a request without a reading from the last five minutes,
   Psyche asks for the plan's usage. If that is unknown, nothing is sent. A slot
-  closes at 95% when the account has credits or might have them. No setting
+  closes at 95% when the account has credits or might have them. An allowance
+  named after one model closes only that model. If a full one names no model and
+  credits could pay for it, the whole slot closes until it resets. No setting
   falls back to an API key, including one stored beside the Codex sign-in.
 - **History.** The endpoint accepts no output limit, so `max_output` is not sent.
   Encrypted reasoning is recorded with a digest of its account and replayed only

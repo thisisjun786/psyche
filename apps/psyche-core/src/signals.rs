@@ -2,30 +2,25 @@
 //! Keep the signal reader independent of the runtime's worker shutdown.
 use crate::{cli::Exit, session::Input};
 use psyche_runtime::{Error, Stopped};
+use psyche_types::Cancel;
 use std::io::{self, Write};
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, Ordering},
-    mpsc::SyncSender,
-};
+use std::sync::mpsc::SyncSender;
 use std::time::Duration;
 use tokio::{
     runtime::Runtime,
     signal::unix::{SignalKind, signal},
 };
 
-pub(crate) type Interrupted = Arc<AtomicBool>;
-
 fn warn() {
     let _ = writeln!(io::stderr(), "psyche: a tool may still be running");
 }
 
-pub(crate) fn listen(rt: &Runtime, events: SyncSender<Input>) -> io::Result<Interrupted> {
+pub(crate) fn listen(rt: &Runtime, events: SyncSender<Input>) -> io::Result<Cancel> {
     let _entered = rt.enter();
     let mut interrupt = signal(SignalKind::interrupt())?;
     let mut terminate = signal(SignalKind::terminate())?;
-    let flag = Interrupted::default();
-    let pending = flag.clone();
+    let stop = Cancel::default();
+    let pending = stop.clone();
     rt.spawn(async move {
         loop {
             let exit = tokio::select! {
@@ -33,16 +28,17 @@ pub(crate) fn listen(rt: &Runtime, events: SyncSender<Input>) -> io::Result<Inte
                 Some(()) = terminate.recv() => Exit::Terminated,
                 else => return,
             };
-            if pending.swap(true, Ordering::AcqRel) {
+            if pending.is_cancelled() {
                 warn();
                 std::process::exit(1);
             }
+            pending.cancel();
             // A full synchronous queue must not prevent a second signal.
             let tx = events.clone();
             tokio::task::spawn_blocking(move || tx.send(Input::Signal(exit)));
         }
     });
-    Ok(flag)
+    Ok(stop)
 }
 
 pub(crate) async fn confirm<F: Future<Output = Result<Stopped, Error>>>(

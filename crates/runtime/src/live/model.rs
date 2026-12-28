@@ -247,6 +247,10 @@ impl Driver {
         }
         self.cancel = Cancel::default();
         if let Err(error) = self.check_storage().await {
+            if self.stopping(&error) {
+                self.cut_receipt = report.receipt;
+                return Ok(());
+            }
             self.receipt(&mut report).await?;
             return Err(error);
         }

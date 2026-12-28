@@ -24,7 +24,7 @@ pub struct Bridge {
     pending_folder: Option<String>,
     exclusions: crate::exclusions::Exclusions,
     background: crate::background::Background,
-    interrupted: Option<crate::signals::Interrupted>,
+    interrupted: Option<psyche_types::Cancel>,
     live: Live,
     journal: Journal,
     pump: JoinHandle<()>,
@@ -116,6 +116,7 @@ impl Projection {
                 reason,
             } => {
                 let (act, revision) = (call.act.id, call.act.rev);
+                let reversible = crate::hands::reversible(&call, reason);
                 self.questions.insert((event.run, id), (act, revision));
                 Event::Permission {
                     seq,
@@ -127,6 +128,7 @@ impl Projection {
                     call: call_id,
                     tool: call.tool,
                     arguments: call.args,
+                    reversible,
                     reason,
                 }
             }
@@ -154,6 +156,10 @@ impl Projection {
             }
             EventKind::SummaryDeferred(reason) => {
                 eprintln!("psyche: Summary deferred by background budget ({reason:?}).");
+                return Ok(None);
+            }
+            EventKind::WaitingForStorage => {
+                eprintln!("{}", crate::seat::WAITING);
                 return Ok(None);
             }
             EventKind::Shortened { reason } => Event::Shortened { seq, reason },
@@ -241,7 +247,7 @@ impl Bridge {
             crate::exclusions::Exclusions,
             Option<&'static str>,
         ),
-        interrupted: Option<crate::signals::Interrupted>,
+        interrupted: Option<psyche_types::Cancel>,
     ) -> Result<Self, Failure> {
         let journal = Journal { db, key };
         let announce = |event| {
@@ -690,9 +696,7 @@ impl Connection for Bridge {
 
     fn close(self) -> io::Result<()> {
         self.pump.abort();
-        let interrupted = self
-            .interrupted
-            .is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Acquire));
+        let interrupted = self.interrupted.is_some_and(|stop| stop.is_cancelled());
         if interrupted {
             self.background.cancel.cancel();
             self.rt

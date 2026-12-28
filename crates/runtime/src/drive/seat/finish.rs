@@ -4,7 +4,7 @@ use super::*;
 impl DriverSeat for FileSeat {
     fn retry_allowed<'a>(&'a self, claim: &'a Claim) -> BoxFuture<'a, Result<bool, Unsure>> {
         Box::pin(async move {
-            let state = self.file.read()?;
+            let state = self.file.read().await?;
             let step = claim.step();
             Ok(state.engines.get(&step.engine).is_some_and(|engine| {
                 engine.running
@@ -22,7 +22,8 @@ impl DriverSeat for FileSeat {
         Box::pin(async move {
             Ok(self
                 .file
-                .read()?
+                .read()
+                .await?
                 .engines
                 .get(engine)
                 .and_then(|e| e.halted(owner)))
@@ -35,12 +36,14 @@ impl DriverSeat for FileSeat {
         owner: &'a Owner,
     ) -> BoxFuture<'a, Result<(), Unsure>> {
         Box::pin(async move {
-            self.file.update(|state| {
-                if let Some(e) = state.engines.get_mut(engine) {
-                    e.clear(owner);
-                }
-                Ok(())
-            })
+            self.file
+                .update(|state| {
+                    if let Some(e) = state.engines.get_mut(engine) {
+                        e.clear(owner);
+                    }
+                    Ok(())
+                })
+                .await
         })
     }
 
@@ -56,79 +59,81 @@ impl DriverSeat for FileSeat {
                 .iter()
                 .all(|p| (self.allows)(&step.engine, &step.owner, &p.kind));
             let written = |result: &Committed| matches!(result, Committed::Written(_));
-            self.file.update_if(written, |state| {
-                if let Some(done) = state.finished(step) {
-                    return Ok(Committed::Already(done.records.clone()));
-                }
-                let index = match state.authorize(&claim, &proposals) {
-                    Ok(i) => i,
-                    Err(reason) => return Ok(Committed::Refused(reason)),
-                };
-                if proposals.iter().any(|p| p.kind.trim().is_empty()) {
-                    return Ok(Committed::Refused(Refusal::Invalid));
-                }
-                if !allowed {
-                    return Ok(Committed::Refused(Refusal::NotAllowed));
-                }
-                let engine = state
-                    .engines
-                    .get_mut(&step.engine)
-                    .ok_or_else(|| Unsure("missing engine".into()))?;
-                if engine.halted(&step.owner).is_some() {
-                    return Ok(Committed::Refused(Refusal::Stopped));
-                }
-                let work = state.pending.swap_remove(index).work;
-                let mut last = state.completed.last().map_or(0, |done| done.last);
-                let mut records = Vec::with_capacity(proposals.len());
-                if proposals.is_empty() {
-                    last = increment(last)?;
-                }
-                for proposal in proposals {
-                    last = increment(last)?;
-                    let row = Row {
-                        seq: last,
-                        work: work.clone(),
-                        kind: proposal.kind,
-                        at: proposal.at.0,
-                        body: proposal.body.0,
-                        made_from: sources(&proposal.made_from),
+            self.file
+                .update_if(written, |state| {
+                    if let Some(done) = state.finished(step) {
+                        return Ok(Committed::Already(done.records.clone()));
+                    }
+                    let index = match state.authorize(&claim, &proposals) {
+                        Ok(i) => i,
+                        Err(reason) => return Ok(Committed::Refused(reason)),
                     };
-                    for (id, revision) in &row.made_from {
-                        state.sources.insert(id.clone(), Some(*revision));
+                    if proposals.iter().any(|p| p.kind.trim().is_empty()) {
+                        return Ok(Committed::Refused(Refusal::Invalid));
                     }
-                    state.sources.insert(row.source(), Some(1));
-                    state.records.push(row);
-                    records.push(last);
-                }
-                state.completed.push(Completion {
-                    last,
-                    work,
-                    records: records.clone(),
-                });
-                match disposition {
-                    Disposition::Ready => {}
-                    Disposition::Answer => engine.clear(&step.owner),
-                    Disposition::GiveUp => {
-                        let owner = owner_parts(&step.owner);
-                        if let Some(streak) =
-                            engine.consecutive.iter_mut().find(|s| s.owner == owner)
-                        {
-                            streak.keys.push(step.key.0.clone());
-                        } else {
-                            engine.consecutive.push(Streak {
-                                owner: owner.map(String::from),
-                                keys: vec![step.key.0.clone()],
-                            });
+                    if !allowed {
+                        return Ok(Committed::Refused(Refusal::NotAllowed));
+                    }
+                    let engine = state
+                        .engines
+                        .get_mut(&step.engine)
+                        .ok_or_else(|| Unsure("missing engine".into()))?;
+                    if engine.halted(&step.owner).is_some() {
+                        return Ok(Committed::Refused(Refusal::Stopped));
+                    }
+                    let work = state.pending.swap_remove(index).work;
+                    let mut last = state.completed.last().map_or(0, |done| done.last);
+                    let mut records = Vec::with_capacity(proposals.len());
+                    if proposals.is_empty() {
+                        last = increment(last)?;
+                    }
+                    for proposal in proposals {
+                        last = increment(last)?;
+                        let row = Row {
+                            seq: last,
+                            work: work.clone(),
+                            kind: proposal.kind,
+                            at: proposal.at.0,
+                            body: proposal.body.0,
+                            made_from: sources(&proposal.made_from),
+                        };
+                        for (id, revision) in &row.made_from {
+                            state.sources.insert(id.clone(), Some(*revision));
                         }
-                        if engine.halted(&step.owner).is_some() {
-                            state
-                                .pending
-                                .retain(|a| !a.work.belongs_to(&step.engine, &step.owner));
+                        state.sources.insert(row.source(), Some(1));
+                        state.records.push(row);
+                        records.push(last);
+                    }
+                    state.completed.push(Completion {
+                        last,
+                        work,
+                        records: records.clone(),
+                    });
+                    match disposition {
+                        Disposition::Ready => {}
+                        Disposition::Answer => engine.clear(&step.owner),
+                        Disposition::GiveUp => {
+                            let owner = owner_parts(&step.owner);
+                            if let Some(streak) =
+                                engine.consecutive.iter_mut().find(|s| s.owner == owner)
+                            {
+                                streak.keys.push(step.key.0.clone());
+                            } else {
+                                engine.consecutive.push(Streak {
+                                    owner: owner.map(String::from),
+                                    keys: vec![step.key.0.clone()],
+                                });
+                            }
+                            if engine.halted(&step.owner).is_some() {
+                                state
+                                    .pending
+                                    .retain(|a| !a.work.belongs_to(&step.engine, &step.owner));
+                            }
                         }
                     }
-                }
-                Ok(Committed::Written(records))
-            })
+                    Ok(Committed::Written(records))
+                })
+                .await
         })
     }
 }

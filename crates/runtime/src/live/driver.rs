@@ -49,6 +49,8 @@ pub(super) struct Driver {
     pub(super) told: u64,
     /// The plugs know that the last stop is not certain. Checking again tells them only once it is.
     pub(super) unsure: bool,
+    /// How many withdrawn sources the last completed rewrite covered.
+    pub(super) purged: usize,
 }
 
 /// What the plugs still have to hear about the end of a run.
@@ -468,13 +470,19 @@ impl Driver {
     // Check again after a long model call or permission wait, before release.
     pub(super) async fn check_storage(&mut self) -> Result<(), Error> {
         self.check_health()?;
-        if let Some(seat) = &self.app.parts.seat {
+        if let Some(seat) = self.storage(self.stop.token.clone()) {
+            let unavailable = || seat.cause(Error::Unavailable(Module::Mnemosyne));
             tokio::time::timeout(Duration::from_secs(5), seat.fallen_since(0, 1))
                 .await
-                .map_err(|_| Error::Unavailable(Module::Mnemosyne))?
-                .map_err(|_| Error::Unavailable(Module::Mnemosyne))?;
+                .map_err(|_| unavailable())?
+                .map_err(|_| unavailable())?;
         }
         self.check_health()
+    }
+
+    /// The writer gave up a wait because of a stop that is still queued.
+    pub(super) fn stopping(&self, error: &Error) -> bool {
+        self.stop.token.is_cancelled() && *error == super::forget::stopped()
     }
 
     pub(super) fn check_health(&self) -> Result<(), Error> {
@@ -537,9 +545,7 @@ impl Driver {
         loop {
             self.check_health()?;
             if let Err(error) = self.effects().await {
-                if self.stop.token.is_cancelled()
-                    && error == Error::from(crate::host::session::Error::Cancelled)
-                {
+                if self.stopping(&error) {
                     // Drain any remaining effects under the old signal before
                     // accepting the next one. A failed append is still fatal.
                     continue;
@@ -562,7 +568,10 @@ impl Driver {
                 command=rx.recv()=>self.command(command.map_or(Command::Close, |(cmd, _)| cmd)).await?,
                 report=async{match &mut self.flight{Some(task)=>task.await,None=>pending().await}}=>{
                     self.flight=None;
-                    self.returned(report.map_err(|_|Error::Unavailable(Module::Icarus))?).await?;
+                    let report = report.map_err(|_| Error::Unavailable(Module::Icarus))?;
+                    if let Err(error) = self.returned(report).await && !self.stopping(&error) {
+                        return Err(error);
+                    }
                 },
                 (act,result)=async{match &mut self.workers{Some(w)=>w.finished().await,None=>pending::<(Act,ActResult)>().await}}=>self.finished(act,result).await?,
                 attempt=async{match self.wake{Some((at,n))=>{sleep_until(at).await;n},None=>pending().await}}=>{

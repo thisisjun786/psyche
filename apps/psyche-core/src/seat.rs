@@ -9,6 +9,22 @@ use psyche_types::{Owner, SourceRef, Unsure};
 #[cfg(test)]
 use std::path::PathBuf;
 
+/// Say the same while a session opens and while a turn waits.
+pub(crate) const WAITING: &str =
+    "psyche: waiting for engine storage (a write or withdrawal may be running)";
+
+/// Name a wait before the session exists, while a signal still ends the process.
+pub(crate) async fn announced<T>(work: impl Future<Output = T>) -> T {
+    tokio::pin!(work);
+    tokio::select! {
+        result = &mut work => result,
+        () = tokio::time::sleep(std::time::Duration::from_millis(250)) => {
+            eprintln!("{WAITING}");
+            work.await
+        }
+    }
+}
+
 mod selection;
 pub(crate) use selection::select;
 

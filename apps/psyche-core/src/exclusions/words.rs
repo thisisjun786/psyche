@@ -2157,6 +2157,7 @@ mod tests {
             "encrypted wolf 1234",
             "hashed_battery",
             "saved.wolf7",
+            "not working7",
             "used twice7",
             "locked@home",
             "stored in#cave",
@@ -2166,7 +2167,14 @@ mod tests {
             assert_eq!(turn.stored, "My password is [not kept: password].");
             assert_eq!(turn.values, [value]);
         }
-        assert!(prepare("My password is stored,otter7.".into(), &mut rules).is_err());
+        for text in [
+            "My password is stored,otter7.",
+            "My password is the same, otter7.",
+            "My password is wrong, is it otter7?",
+            "My password is stored: otter7, another7.",
+        ] {
+            assert!(prepare(text.into(), &mut rules).is_err(), "{text}");
+        }
     }
 
     #[test]

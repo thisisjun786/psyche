@@ -643,8 +643,11 @@ pub(super) fn remark(
     label: &str,
     (joins, the): (bool, bool),
 ) -> bool {
-    let head = &direct[start..sentence_end(direct, start)];
-    let head = head.split_once(", ").map_or(head, |(before, _)| before);
+    let end = sentence_end(direct, start);
+    let sentence = &direct[start..end];
+    let head = sentence
+        .split_once(", ")
+        .map_or(sentence, |(before, _)| before);
     // Without "is", only "my code 4417" states a value, not "my code has 3 bugs".
     let head = match head.split_whitespace().next() {
         Some(first) if !joins => first,
@@ -662,40 +665,48 @@ pub(super) fn remark(
         .split(|c: char| !c.is_alphanumeric())
         .next()
         .unwrap_or_default();
-    let descriptive = || description_tail(&head[first.len()..]);
-    // "Throwing an error on line 12" tells what the code does. "Running 1234"
-    // can be the value, and so can any other detail that has a digit.
-    let digits = |text: &str| text.contains(|c: char| c.is_ascii_digit());
-    let acts = if label == "code" {
-        head.split_whitespace().nth(1).is_none_or(|w| !digits(w))
-    } else {
-        !digits(head)
-    };
-    let told = joins && (discussed(head) || (acts && happening(direct, start)));
     match label {
         "code" | "number" | "pin" | "phone" | "email" | "badge" => {
-            told || (joins && first.len() > 4 && first.ends_with("ed") && descriptive())
+            // A digit can make an apparent activity a value. Code about a
+            // particular line or error is recognized separately as work.
+            (joins && !code && (discussed(head) || happening(direct, start)))
+                || (joins && first.len() > 4 && first.ends_with("ed") && first == head.trim_end())
                 || (label == "code" && claims::work(head))
                 || (!code && !capitals && (!joins || more || (the && !upper)))
         }
         "account" | "address" if !joins => !code,
         // Any words can be a name, an address or a password. "Running wolf"
         // reads like an activity, so only a known remark is left alone.
-        "address" => joins && discussed(head),
-        "account" | "name" | "password" | "passcode" | "secret" | "login" | "username" => {
+        "address" | "account" | "name" | "password" | "passcode" | "secret" | "login"
+        | "username" => {
             joins
                 && !typed.starts_with(char::is_uppercase)
-                && (discussed(head) || (processed(first) && descriptive()))
+                && (discussed(description_clause(direct, start, end))
+                    || (label == "name" && document_position(sentence)))
         }
         _ => false,
     }
 }
 
-/// What a system does with a detail, as in "hashed with bcrypt". Other words
-/// with this ending, such as "wicked", can start a password.
-fn processed(first: &str) -> bool {
+/// A comma can introduce another value. Only separate a clear question
+/// or task with no code or quotation of its own.
+fn description_clause(direct: &str, start: usize, end: usize) -> &str {
+    let sentence = &direct[start..end];
+    if let Some((before, after)) = sentence.split_once(", ")
+        && after
+            .chars()
+            .all(|c| c.is_ascii_alphabetic() || matches!(c, ' ' | '\''))
+        && (super::task(after) || direct[end..].starts_with('?'))
+    {
+        return before;
+    }
+    sentence
+}
+
+/// Only a complete processing state is a remark. "Encrypted wolf" can be a password.
+fn processed(state: &str) -> bool {
     matches!(
-        first,
+        state,
         "hashed"
             | "salted"
             | "encrypted"
@@ -725,95 +736,81 @@ fn processed(first: &str) -> bool {
     )
 }
 
-fn ends_description(rest: &str) -> bool {
-    rest.trim_start().is_empty()
-        || rest.starts_with('\n')
-        || rest
-            .strip_prefix(['.', ',', '!', '?', ';', ':'])
-            .is_some_and(|after| after.is_empty() || after.starts_with(char::is_whitespace))
-}
-
-/// "hashed with bcrypt" describes a password. "hashed-wolf" and "hashed
-/// wolf" can be the password itself.
-fn description_tail(rest: &str) -> bool {
-    if ends_description(rest) {
-        return true;
-    }
-    let Some(rest) = rest.strip_prefix(char::is_whitespace) else {
-        return false;
-    };
-    let rest = rest.trim_start();
-    [
-        "again", "now", "since", "because", "so", "and", "but", "for", "on", "in", "from", "today",
-        "of", "with", "by", "twice", "after", "before", "to", "when", "as", "at", "inside",
-    ]
-    .iter()
-    .any(|next| {
-        rest.strip_prefix(next)
-            .is_some_and(|tail| tail.starts_with(char::is_whitespace) || ends_description(tail))
+fn document_position(text: &str) -> bool {
+    ["on line ", "on page "].iter().any(|prefix| {
+        text.trim_end()
+            .strip_prefix(prefix)
+            .is_some_and(|number| !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()))
     })
 }
 
-/// "My password is wrong" talks about the detail. "missinglink" and "lost
-/// horse" can be values.
-fn discussed(rest: &str) -> bool {
-    if [
-        "wrong",
-        "lost",
-        "missing",
-        "broken",
-        "slow",
-        "invalid",
-        "incorrect",
-        "expired",
-        "misspelled",
-        "spelled wrong",
-        "too short",
-        "too long",
-        "too weak",
-        "full",
-        "ugly",
-        "messy",
-        "ready",
-        "failing",
-        "working",
-        "outdated",
-        "public",
-        "private",
-        "correct",
-        "fine",
-        "done",
-        "optional",
-        "required",
-        "mandatory",
-        "empty",
-        "null",
-        "legacy",
-        "redundant",
-        "duplicated",
-    ]
-    .iter()
-    .any(|word| whole(rest, word).is_some_and(description_tail))
-    {
-        return true;
+/// Recognize a complete description. A preposition, negation or processing
+/// verb alone cannot tell a remark from a passphrase such as "on the moon".
+fn discussed(sentence: &str) -> bool {
+    let description = sentence.trim_end();
+    let description = description
+        .strip_prefix("not ")
+        .or_else(|| description.strip_prefix("no longer "))
+        .unwrap_or(description);
+    let state = [" again", " now", " today", " twice"]
+        .iter()
+        .find_map(|suffix| description.strip_suffix(suffix))
+        .unwrap_or(description);
+    if let Some(file) = state.strip_prefix("hardcoded in ") {
+        return file.contains('.')
+            && file.chars().all(|c| c.is_ascii_alphabetic() || c == '.')
+            && claims::work(file);
     }
-    [
-        "not",
-        "no longer",
-        "the same",
-        "what",
-        "where",
-        "why",
-        "on line",
-        "on the",
-        "on page",
-        "in the",
-        "at the",
-    ]
-    .iter()
-    .any(|word| {
-        whole(rest, word).is_some_and(|rest| ends_description(rest) || rest.starts_with(' '))
-    })
+    processed(state)
+        || [
+            "wrong",
+            "lost",
+            "missing",
+            "broken",
+            "slow",
+            "invalid",
+            "incorrect",
+            "expired",
+            "misspelled",
+            "spelled wrong",
+            "too short",
+            "too long",
+            "too weak",
+            "full",
+            "ugly",
+            "messy",
+            "ready",
+            "failing",
+            "working",
+            "outdated",
+            "public",
+            "private",
+            "correct",
+            "fine",
+            "done",
+            "optional",
+            "required",
+            "mandatory",
+            "empty",
+            "null",
+            "legacy",
+            "redundant",
+            "duplicated",
+            "the same",
+            "the same as before",
+            "what i told you",
+            "too short for the form",
+            "too long for the form",
+            "spelled wrong in the readme",
+            "full of spam",
+            "stored in plain text",
+            "stored in plaintext",
+            "validated on the server",
+            "checked on the server",
+            "hashed with bcrypt",
+            "hashed with sha256",
+        ]
+        .contains(&state)
 }
 
 /// Read the value that follows a name. `asked` marks a detail this message
@@ -857,10 +854,12 @@ pub(super) fn value(
         };
     }
     // The rule stays in force while people talk about the detail itself.
-    let rest = &lower[start..];
     let noun = kind.name().rsplit(' ').next().unwrap_or_default();
     if korean_command(sentence)
-        || (!asked && (identifier(noun) || noun == "name") && discussed(rest))
+        || (!asked
+            && (identifier(noun) || noun == "name")
+            && !plain[start..].starts_with(char::is_uppercase)
+            && discussed(description_clause(direct, start, end)))
         || (!asked && person(noun) && happening(direct, start) && !plausible(plain, direct, start))
     {
         return Ok(None);

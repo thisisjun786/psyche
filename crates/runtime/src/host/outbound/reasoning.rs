@@ -49,16 +49,16 @@ impl Privacy<'_> {
             return Err(blocked());
         }
         self.exact(&payload.thinking)?;
-        // A binary signature can itself contain a token-like substring.
+        // Base64 can contain a token-like substring regardless of the decoded bytes.
         // Require canonical base64, check text if present, and always check
         // configured literals in both the envelope and its original carrier.
         let signature = STANDARD.decode(&payload.signature).map_err(|_| blocked())?;
         let text = String::from_utf8_lossy(&signature);
         self.exact(&text.replace('\0', ""))?;
-        if matches!(text, std::borrow::Cow::Borrowed(_)) || payload.signature.starts_with("eyJ") {
+        if payload.signature.starts_with("eyJ") {
             self.exact(&payload.signature)?;
         } else {
-            // Ignore only interior JWT markers in the binary signature's
+            // Ignore only interior JWT markers in the signature's
             // inspection copy. The original still gets the literal check.
             self.exact(&payload.signature.replace("eyJ", "eyX"))?;
         }
@@ -92,13 +92,21 @@ mod tests {
     }
 
     #[test]
-    fn binary_signature_can_contain_an_incidental_token_prefix() {
-        let signed =
-            item(r#"{"type":"thinking","thinking":"Plan","signature":"AP8AeyJabcdefghijklm"}"#);
-        let mut blocks = vec![signed.clone()];
-        Privacy(&[]).received(&mut blocks).unwrap();
-        Privacy(&[]).protect(&mut blocks).unwrap();
-        assert_eq!(blocks, [signed]);
+    fn signatures_can_contain_an_incidental_token_prefix() {
+        for signature in [
+            "AP8AeyJabcdefghijklm".to_owned(),
+            STANDARD.encode(br#"abc{"label":"note"}"#),
+        ] {
+            assert!(signature[1..].contains("eyJ"));
+            let signed = item(&format!(
+                r#"{{"type":"thinking","thinking":"Plan","signature":"{signature}"}}"#
+            ));
+            let mut blocks = vec![signed.clone()];
+            Privacy(&[]).received(&mut blocks).unwrap();
+            Privacy(&[]).protect(&mut blocks).unwrap();
+            assert_eq!(blocks, [signed]);
+            assert!(Privacy(&[signature]).protect(&mut blocks).is_err());
+        }
     }
 
     #[test]

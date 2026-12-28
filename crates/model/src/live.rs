@@ -13,7 +13,8 @@ pub use responses::{recorded_diagnostic, responses_diagnostic};
 pub use riya::RiyaReceipt;
 use std::sync::Arc;
 pub use subscription::{
-    Provider, SignIn, Standing, Subscription, SubscriptionStop, subscription_diagnostic,
+    DevicePrompt, GrokSession, OAuthClient, Provider, SignIn, Standing, Subscription,
+    SubscriptionStop, subscription_diagnostic,
 };
 pub use transport::{Connection, Gateway};
 pub(crate) use transport::{http_client, loopback};
@@ -87,6 +88,8 @@ struct SendGuard<'a> {
     first_piece: Option<At>,
     usage: Usage,
     retry_reason: Option<&'static str>,
+    /// Why a subscription account stopped, for the choice of another one.
+    trouble: Option<subscription::grok::Trouble>,
 }
 
 impl Recorder {
@@ -110,6 +113,7 @@ impl Recorder {
             first_piece: None,
             usage: Usage::default(),
             retry_reason: None,
+            trouble: None,
         }
     }
 }

@@ -5,7 +5,8 @@ use std::{
     io::{self, BufRead, BufReader, Read, Write},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
-    sync::mpsc,
+    sync::{Arc, Mutex, PoisonError, mpsc},
+    time::Duration,
 };
 use tempfile::TempDir;
 
@@ -123,10 +124,12 @@ const MAX_LINE: u64 = 64 * 1024 * 1024;
 /// A client in its own process group. Drop kills and reaps the whole group
 /// before removing the private folder it was working in.
 pub(super) struct Process {
-    child: Child,
+    /// Present until drop.
+    child: Option<Child>,
+    grace: Duration,
     input: Option<mpsc::Sender<Vec<u8>>>,
     lines: tokio::sync::mpsc::Receiver<String>,
-    pub scratch: TempDir,
+    pub scratch: Arc<TempDir>,
 }
 
 impl Process {
@@ -154,10 +157,11 @@ impl Process {
         let (heard, lines) = tokio::sync::mpsc::channel(256);
         // Constructed first, so an error below still ends the child.
         let process = Self {
-            child,
+            child: Some(child),
+            grace: Duration::ZERO,
             input: Some(input),
             lines,
-            scratch,
+            scratch: Arc::new(scratch),
         };
         let (Some(mut stdin), Some(stdout)) = (stdin, stdout) else {
             return Err(io::ErrorKind::BrokenPipe.into());
@@ -199,6 +203,13 @@ impl Process {
         Ok(process)
     }
 
+    /// Let the client finish saving its own sign-in before it is killed.
+    #[must_use]
+    pub fn with_grace(mut self, grace: Duration) -> Self {
+        self.grace = grace;
+        self
+    }
+
     pub fn send(&self, mut line: String) {
         line.push('\n');
         // A closed pipe also ends the output, which reports the failure.
@@ -207,25 +218,70 @@ impl Process {
         }
     }
 
+    /// The private folder that lives as long as the client.
+    pub fn folder(&self) -> &Path {
+        self.scratch.path()
+    }
+
     /// `None` once the client has ended or sent something that is not text.
     pub async fn line(&mut self) -> Option<String> {
         self.lines.recv().await
     }
 }
 
+/// End the whole group and reap the child.
+fn end(mut child: Child, grace: Duration) {
+    // The child has not been waited for, so its ID still names this group.
+    #[cfg(unix)]
+    if let Some(group) = i32::try_from(child.id())
+        .ok()
+        .and_then(rustix::process::Pid::from_raw)
+    {
+        use rustix::process::{Signal, WaitId, WaitIdOptions, kill_process_group, waitid};
+        if !grace.is_zero() {
+            let _ = kill_process_group(group, Signal::TERM);
+            let deadline = std::time::Instant::now() + grace;
+            // Look without reaping. A reaped ID could name another group.
+            let look = WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
+            while std::time::Instant::now() < deadline
+                && matches!(waitid(WaitId::Pid(group), look), Ok(None))
+            {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+        let _ = kill_process_group(group, Signal::KILL);
+    }
+    #[cfg(not(unix))]
+    let _ = grace;
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
 impl Drop for Process {
     fn drop(&mut self) {
         self.input = None;
         self.lines.close();
-        // The child has not been waited for, so its ID still names this group.
-        #[cfg(unix)]
-        if let Some(group) = i32::try_from(self.child.id())
-            .ok()
-            .and_then(rustix::process::Pid::from_raw)
-        {
-            let _ = rustix::process::kill_process_group(group, rustix::process::Signal::KILL);
+        let Some(child) = self.child.take() else {
+            return;
+        };
+        let grace = self.grace;
+        if grace.is_zero() {
+            return end(child, grace);
         }
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        // Waiting here would hold up the caller, who may just have cancelled.
+        let held = Arc::new(Mutex::new(Some((child, self.scratch.clone()))));
+        let taken = held.clone();
+        let finish = |held: &Mutex<Option<(Child, Arc<TempDir>)>>, grace| {
+            let held = held.lock().unwrap_or_else(PoisonError::into_inner).take();
+            if let Some((child, _scratch)) = held {
+                end(child, grace);
+            }
+        };
+        let ending = std::thread::Builder::new()
+            .name("subscription-ending".into())
+            .spawn(move || finish(&taken, grace));
+        if ending.is_err() {
+            finish(&held, Duration::ZERO);
+        }
     }
 }

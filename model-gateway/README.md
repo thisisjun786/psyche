@@ -130,6 +130,45 @@ Psyche refuses an API key sign-in and plans that bill every request. When an
 account holds credits, Psyche closes it at 95% of its allowance, because the
 provider would go on with the credits after that.
 
+### Use a Grok subscription
+
+Install the official `grok` client, then select it:
+
+```sh
+export PSYCHE_GATEWAY=grok-subscription
+psyche login grok
+psyche run --model grok-4.6 --effort high "Say hello."
+```
+
+`psyche login grok` runs `grok login --device-auth` and prints a code to enter in
+any browser. Skip it if the client is already signed in. Turn off pay-as-you-go and
+prepaid credits in the account first. Psyche sends nothing while they are on. List
+several accounts under `"grok"` in `PSYCHE_SUBSCRIPTIONS` with one `config_dir` each,
+which the client knows as `GROK_HOME`. `PSYCHE_GROK_CLI` names the executable. Psyche never uses
+`XAI_API_KEY` here, even at a limit. Each request starts the client anew and
+sends the whole conversation, so long sessions use more of the allowance
+than a resident client would.
+
+`grok-direct-subscription` calls xAI without the client. It needs an OAuth client ID
+that xAI issued to you or your product. Never use the ID of another program.
+
+```sh
+export PSYCHE_GATEWAY=grok-direct-subscription
+export PSYCHE_GROK_OAUTH='{"client_id": "YOUR_CLIENT_ID", "paid_usage_off": ["grok-direct"]}'
+psyche login grok-direct            # or add --device on a remote computer
+```
+
+List an account under `paid_usage_off` only after you turned off pay-as-you-go and
+prepaid credits in it. A single account without a label of its own is `grok-direct`.
+Psyche opens no connection while one is missing, because xAI documents no way to check.
+Use `scopes` and `callback_port` if your registration requires them, and `issuer`
+with `api` for other xAI addresses. Tokens stay in
+`PSYCHE_HOME/subscriptions/grok-direct` or the account's `config_dir`, readable only by
+you. A shell command you approve can still read them.
+
+This route was tested only against a local server. xAI has not published whether
+`api.x.ai` accepts a subscription sign-in from a registered client.
+
 ## Check a receipt
 
 The [model Outlet](../crates/model/README.md) reports cumulative token counts.

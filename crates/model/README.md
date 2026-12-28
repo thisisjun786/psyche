@@ -17,7 +17,7 @@ startup. The encoder still refuses a token budget for direct Responses.
 
 `Gateway::open_subscription` answers through the provider's own client, signed
 in by a person on this computer. [`Provider`](src/live/subscription.rs) names the
-clients it can drive: the official `claude` command and `codex app-server`. Another client
+clients it can drive: the official `claude`, `codex app-server` and `grok` commands. Another client
 implements the private `Harness` and `Resident` traits there. A connection of any
 kind, including HTTP, can use the same [`Slots`](src/live/subscription/slots.rs):
 it implements `Ask` and tells each `Slot` what it learned as a `Report`.
@@ -79,8 +79,43 @@ The client has no setting for the output limit, so `max_output` has no effect
 here. It always asks for strict structured answers. A schema with optional fields
 goes into the instructions instead.
 
-Tests use scripted clients for [`claude`](tests/fixtures/claude_cli.py) and
-[`codex`](tests/fixtures/codex_cli.py) and contact no provider.
+### Grok
+
+`Provider::Grok` drives the official [Grok CLI](https://github.com/xai-org/grok-build)
+and works with an existing `grok login`. It shares the sign-ins, choice and
+limits above and differs in these ways:
+
+- **One run per request.** `grok -p` ends with its answer. Each request starts
+  a client and sends the whole conversation, so nothing stays resident. The
+  client also asks xAI for a session title, which appears in no receipt.
+- **Tools.** The client runs with no tools. The run stops if it reports any. Psyche's
+  tools travel as text, and calls come back as structured output that Psyche checks
+  before release. With tools or a schema, text arrives when the answer is complete.
+- **Included usage only.** Before every request Psyche asks `grok agent stdio` for
+  the account's usage and opens no session there. It sends nothing if the reply is
+  unclear, the allowance is spent, or pay-as-you-go or prepaid credits are on.
+- **Isolation.** The client gets a private home folder, the path of the person's
+  sign-in file and `GROK_DISABLE_API_KEY_AUTH=1`. It never sees `XAI_API_KEY` or
+  the person's own configuration, which can name a paid key. Cancelling sends
+  SIGTERM, then SIGKILL after three seconds, so a renewed sign-in can be saved.
+
+Delegating whole tasks to Grok's own agent is a separate job and not part of this
+lane. That agent runs its tools itself, while here the core authorizes every
+tool ([0034](../../docs/decisions/0034-psyche-proposes-core-commits.md)).
+
+`Provider::GrokDirect` calls `https://api.x.ai/v1` without a client. The product
+supplies its own [`OAuthClient`](src/live/subscription/grok/oauth.rs) with a client
+ID that xAI issued to it. Psyche contains no client ID and refuses the CLI's.
+`GrokSession` signs in with a browser and PKCE or with a device code. It keeps
+each account in one file that only its owner can read and renews it under a lock
+shared by all processes. A rejected bearer is renewed once before the account
+counts as signed out. xAI documents no usage check for this route, so the host must
+name with `paid_usage_is_off` every account that cannot be charged. xAI replaces
+the refresh token on use. If its reply is lost, that account needs a new sign-in.
+
+Tests use scripted clients for [`claude`](tests/fixtures/claude_cli.py),
+[`codex`](tests/fixtures/codex_cli.py) and [`grok`](tests/fixtures/grok_cli.py), or a
+local server. They contact no provider.
 
 ## Gateway security
 

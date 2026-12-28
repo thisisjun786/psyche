@@ -2331,7 +2331,8 @@
         "senpi",
         "openai-codex",
         "t3code",
-        "agent-client-protocol"
+        "agent-client-protocol",
+        "grok-build"
       ],
       "adrs": [
         "0034"
@@ -2349,14 +2350,15 @@
         "claude-cli 헤더·시스템 문구를 위장해 소비자 OAuth 토큰으로 직접 HTTP API를 호출하거나 TUI 가상 터미널 흉내를 내는 구현",
         "매 턴 새 프로세스로 전체 대화를 재전송하거나 타 기기 OAuth 토큰을 복제·풀링하고, extra usage 과금을 허용하거나 한도 팝업을 띄우는 구현"
       ],
-      "current_gap": "Claude 공식 CLI 경로와 ChatGPT 공식 codex app-server 경로(device-code 로그인 포함)는 구현됐다. ChatGPT 직접 HTTP와 Grok 경로는 아직 없고, 실제 구독 계정 왕복은 실행하지 않았다.",
+      "current_gap": "Claude·ChatGPT 공식 클라이언트와 Grok(공식 CLI·자체 client ID 직접 HTTP) 구독 경로는 구현됐다. Grok CLI는 매 요청 전체 대화를 재전송한다. ChatGPT 직접 HTTP는 아직 없고 실제 구독 계정 왕복은 미검증이다.",
       "evidence": [
         "review-ailoy-cli-models",
         "review-claude-agent-sdk-rs",
         "review-senpi-claude-sdk-oauth",
         "review-codex-remote-login",
         "review-t3code-cross-device-auth",
-        "review-acp-rust-sdk"
+        "review-acp-rust-sdk",
+        "review-grok-official-cli"
       ],
       "decision_lines": [
         {

@@ -81,6 +81,7 @@ impl Fixture {
             order: vec![],
             program: Some(self.root.path().join("codex")),
             state: Some(self.root.path().join("state")),
+            oauth: None,
         }
     }
 

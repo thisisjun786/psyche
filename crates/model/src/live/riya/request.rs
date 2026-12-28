@@ -178,7 +178,16 @@ fn messages(instructions: &str, input: &[Value], secret: &str) -> Result<Vec<Val
     Ok(messages)
 }
 
+/// Grok turns thinking off with an effort level and takes no token budget.
+pub(in crate::live) fn grok_body(wire: &Wire, secret: &str) -> Result<Vec<u8>, ModelError> {
+    encode(wire, secret, true)
+}
+
 pub(in crate::live) fn chat_body(wire: &Wire, secret: &str) -> Result<Vec<u8>, ModelError> {
+    encode(wire, secret, false)
+}
+
+fn encode(wire: &Wire, secret: &str, grok: bool) -> Result<Vec<u8>, ModelError> {
     let r: Responses = serde_json::from_slice(&wire.bytes).map_err(|_| invalid())?;
     if !r.stream
         || r.model.trim().is_empty()
@@ -196,13 +205,17 @@ pub(in crate::live) fn chat_body(wire: &Wire, secret: &str) -> Result<Vec<u8>, M
     // Gateways that accept a budget take it as `reasoning.max_tokens`.
     let (thinking, reasoning_effort, reasoning) = match r.reasoning {
         Some(Reasoning {
+            max_tokens: Some(_),
+            ..
+        }) if grok => return Err(invalid()),
+        Some(Reasoning {
             max_tokens: Some(tokens),
             ..
         }) => (None, None, Some(json!({"max_tokens":tokens}))),
         Some(Reasoning {
             effort: Some(effort),
             ..
-        }) if effort == "none" => (Some(json!({"type":"disabled"})), None, None),
+        }) if effort == "none" && !grok => (Some(json!({"type":"disabled"})), None, None),
         other => (None, other.and_then(|reasoning| reasoning.effort), None),
     };
     let body = serde_json::to_string(&Chat {
@@ -230,7 +243,7 @@ pub(in crate::live) fn chat_body(wire: &Wire, secret: &str) -> Result<Vec<u8>, M
 
 #[cfg(test)]
 mod tests {
-    use super::chat_body;
+    use super::{chat_body, grok_body};
     use crate::wire::wire;
     use psyche_types::*;
     use serde_json::{Value, json};
@@ -344,6 +357,27 @@ mod tests {
                 expected
             );
             assert_eq!(body["max_tokens"], 2048);
+        }
+    }
+
+    #[test]
+    fn grok_takes_effort_levels_only() {
+        use crate::thinking::Thinking;
+        for (setting, expected) in [
+            (Thinking::Off, Some("none")),
+            (Thinking::Effort("low".into()), Some("low")),
+            (Thinking::BudgetTokens(1500), None),
+        ] {
+            let mut r = request();
+            (r.effort, r.thinking) = setting.settings();
+            let wire =
+                crate::wire::encode(&r, Format::Responses, "same", None, Some("route")).unwrap();
+            let body = grok_body(&wire, KEY)
+                .ok()
+                .map(|body| serde_json::from_slice::<Value>(&body).unwrap());
+            let effort = body.as_ref().and_then(|b| b["reasoning_effort"].as_str());
+            assert_eq!(effort, expected);
+            assert!(body.is_none_or(|b| b["thinking"].is_null() && b["reasoning"].is_null()));
         }
     }
 

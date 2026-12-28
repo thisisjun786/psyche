@@ -8,6 +8,7 @@
 mod claude;
 mod clock;
 mod codex;
+pub(in crate::live) mod grok;
 mod process;
 pub(in crate::live) mod slots;
 mod turn;
@@ -18,6 +19,7 @@ use super::{
     transport::{MAX_ATTEMPT, SILENCE},
 };
 use crate::{budget::Completion, thinking::Protocol};
+pub use grok::oauth::{DevicePrompt, GrokSession, OAuthClient};
 use psyche_outlets::{BoxFuture, Cancel, model::Answering};
 use psyche_types::{At, ModelError, Piece, Stop, Usage};
 pub use slots::Standing;
@@ -42,6 +44,7 @@ const EXTRA_USAGE: &str =
     "This request needs paid extra usage, which stays off. Choose another model.";
 const CLIENT: &str =
     "The official subscription client did not start as expected. Install or update it.";
+const PAID: &str = "Grok did not confirm that this request cannot be charged. It was not sent. Turn off pay-as-you-go and prepaid credits in the account.";
 const UNMANAGED: &str = "The official subscription client offered tools or billing that Psyche does not manage. The request was stopped.";
 
 /// Why every sign-in of a subscription stopped, safe to show.
@@ -65,6 +68,7 @@ pub fn subscription_diagnostic(reason: &str) -> Option<SubscriptionStop> {
         SIGN_IN,
         EXTRA_USAGE,
         CLIENT,
+        PAID,
         UNMANAGED,
     ]
     .into_iter()
@@ -87,16 +91,22 @@ pub enum Provider {
     Claude,
     /// ChatGPT through the official `codex` client.
     Codex,
+    /// The official `grok` command.
+    Grok,
+    /// `api.x.ai` with a sign-in made through the product's own OAuth client.
+    GrokDirect,
 }
 
 impl Provider {
-    pub const ALL: [Self; 2] = [Self::Claude, Self::Codex];
+    pub const ALL: [Self; 4] = [Self::Claude, Self::Codex, Self::Grok, Self::GrokDirect];
 
     #[must_use]
     pub const fn name(self) -> &'static str {
         match self {
             Self::Claude => "claude",
             Self::Codex => "codex",
+            Self::Grok => "grok",
+            Self::GrokDirect => "grok-direct",
         }
     }
 
@@ -111,15 +121,19 @@ impl Provider {
     #[must_use]
     pub const fn protocol(self) -> Protocol {
         match self {
-            Self::Claude => Protocol::Messages,
+            Self::Claude | Self::Grok => Protocol::Messages,
             Self::Codex => Protocol::Responses,
+            Self::GrokDirect => Protocol::Chat,
         }
     }
 
-    fn harness(self) -> &'static dyn Harness {
+    /// `None` for a provider that Psyche reaches over HTTP itself.
+    fn harness(self) -> Option<&'static dyn Harness> {
         match self {
-            Self::Claude => &claude::Claude,
-            Self::Codex => &codex::Codex,
+            Self::Claude => Some(&claude::Claude),
+            Self::Codex => Some(&codex::Codex),
+            Self::Grok => Some(&grok::Grok),
+            Self::GrokDirect => None,
         }
     }
 }
@@ -149,6 +163,8 @@ pub struct Subscription {
     /// A private folder that remembers reached limits across processes.
     /// It holds reset times and no credential.
     pub state: Option<PathBuf>,
+    /// The product's own registration, for a provider reached over HTTP.
+    pub oauth: Option<Box<OAuthClient>>,
 }
 
 impl Subscription {
@@ -159,7 +175,7 @@ impl Subscription {
     /// Fails if the account is not configured or the client is not installed.
     pub fn login(&self, account: Option<&str>) -> Result<Command, ModelError> {
         let sign_in = self.find(account).ok_or_else(|| fatal(SIGN_IN))?;
-        let harness = self.provider.harness();
+        let harness = self.provider.harness().ok_or_else(|| fatal(SIGN_IN))?;
         let program = harness.program(self.program.as_deref())?;
         Ok(harness.login(&program, sign_in.directory.as_deref()))
     }
@@ -260,6 +276,7 @@ impl Lane {
     pub fn open(settings: &Subscription) -> Result<Self, ModelError> {
         let slots = Slots::open(settings)?;
         let harness = settings.provider.harness();
+        let harness = harness.ok_or_else(|| fatal("Invalid model configuration"))?;
         Ok(Self {
             harness,
             program: harness.program(settings.program.as_deref())?,
@@ -344,7 +361,7 @@ fn refused(error: &ModelError) -> bool {
     match error {
         ModelError::TooLong | ModelError::Refused(_) => true,
         ModelError::Fatal(reason) => subscription_diagnostic(reason).is_some_and(|stop| {
-            [EXHAUSTED, UNAVAILABLE, SIGN_IN, EXTRA_USAGE].contains(&stop.text)
+            [EXHAUSTED, UNAVAILABLE, SIGN_IN, EXTRA_USAGE, PAID].contains(&stop.text)
         }),
         _ => false,
     }

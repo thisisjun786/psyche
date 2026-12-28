@@ -75,6 +75,7 @@ impl Fixture {
                 .collect(),
             program: Some(self.root.path().join("claude")),
             state: Some(self.root.path().join("state")),
+            oauth: None,
         }
     }
 

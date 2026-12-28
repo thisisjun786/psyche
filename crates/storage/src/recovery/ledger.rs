@@ -53,6 +53,7 @@ pub(super) struct Locked {
     floor: Arc<Mutex<Sha256>>,
     checkpoint: Option<PathBuf>,
     head: Sha256,
+    last_change: Sha256,
     pub withdrawals: Vec<(String, String)>,
     pub seals: HashSet<Sha256>,
     pub cursors: BTreeMap<String, i64>,
@@ -301,6 +302,13 @@ impl Ledger {
         })
     }
 
+    /// The latest event that restored data has to include. Read it before a
+    /// restore. If it is still the same afterwards, nothing was missed. The
+    /// restore's own event and its confirmation do not count.
+    pub fn last_change(&self) -> Result<Sha256> {
+        Ok(self.lock()?.last_change)
+    }
+
     // A capture can finish just as a short withdrawal or delivery starts.
     // Wait only where the caller holds no database locks or transaction.
     pub(super) async fn capture_lock(&self) -> Result<Locked> {
@@ -331,6 +339,7 @@ impl Ledger {
         let floor = *self.floor.lock().map_err(|_| Error::Ledger)?;
         let mut matched = head == floor;
         let mut previous = head;
+        let mut last_change = head;
         let mut withdrawals = Vec::new();
         let mut bindings = BTreeMap::<_, Vec<_>>::new();
         let mut seals = HashSet::new();
@@ -352,6 +361,9 @@ impl Ledger {
                 return Err(Error::Ledger);
             }
             matched |= head == floor;
+            if !event.starts_with("restore\t") && !event.starts_with("confirm\t") {
+                last_change = head;
+            }
             match event.split('\t').collect::<Vec<_>>().as_slice() {
                 ["backup", value, seats @ ..] => {
                     seals.insert(value.parse().map_err(|_| Error::Ledger)?);
@@ -430,6 +442,7 @@ impl Ledger {
             file,
             witness,
             head,
+            last_change,
             blocked,
             withdrawals,
             seals,

@@ -377,10 +377,11 @@ impl Server {
         if log.exists() {
             fs::rename(&log, self.root.join("server.log.old")).map_err(at(&log))?;
         }
-        // The log must not collect rows that a person later withdraws.
+        // The log must not collect words that a person later withdraws. Errors
+        // quote them, so only messages about the server itself are kept.
         let options = format!(
-            "-k \"{}\" -p 5432 -c listen_addresses= -c log_min_error_statement=panic \
-             -c log_error_verbosity=terse -c log_statement=none",
+            "-k \"{}\" -p 5432 -c listen_addresses= -c log_min_messages=log \
+             -c log_min_error_statement=panic -c log_error_verbosity=terse -c log_statement=none",
             socket.display()
         );
         let seconds = deadline

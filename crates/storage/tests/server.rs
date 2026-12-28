@@ -108,12 +108,12 @@ async fn a_first_start_needs_no_setup_and_a_clean_stop_keeps_the_data() {
     db.batch_execute("CREATE TABLE one(word text PRIMARY KEY); INSERT INTO one VALUES ('locker')")
         .await
         .unwrap();
-    db.batch_execute("INSERT INTO one VALUES ('locker')")
-        .await
-        .unwrap_err();
+    for failing in ["INSERT INTO one VALUES ('locker')", "SELECT 'locker'::int"] {
+        db.batch_execute(failing).await.unwrap_err();
+    }
     let log = fs::read_to_string(f.server.log()).unwrap();
     assert!(
-        log.contains("duplicate key") && !log.contains("locker"),
+        log.contains("ready to accept") && !log.contains("locker"),
         "{log}"
     );
     for private in [f.root(), f.root().join("data"), f.root().join("run")] {

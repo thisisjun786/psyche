@@ -23,8 +23,9 @@ data stays separate from the unpacked files.
 
 The server opens no port. Its socket is in a folder that only this user can
 open, and whoever can open it owns every database. The environment of the
-product, with its keys, is not passed on. The log leaves out statements and
-row values.
+product, with its keys, is not passed on. The log covers the server itself.
+It leaves out failed statements, because their errors quote private text. The
+product receives those errors.
 
 After a crash or a reboot the next start recovers the committed data. The
 process ID that the dead server left behind counts only if that process is

@@ -635,8 +635,10 @@ database named `postgres`.
 
 Run `psyche rollback` to go back to the version and data from before the last
 update. The earlier executable restores that backup set into a separate
-database and folder and applies every withdrawal made since. Then the
-executable, the data folder and the database are switched, in this order.
+database and folder and applies every withdrawal made since. The live database
+then refuses all connections until the data folder, the executable and the
+database are switched. Its grants, connection limit and settings stay. The
+command refuses a database that does not belong to this withdrawal ledger.
 What was forgotten after the update stays forgotten. Other changes made after
 the update are not carried over. The command names the database and folder that
 still hold them. **Later withdrawals do not reach these copies.** Remove them

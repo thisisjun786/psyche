@@ -42,17 +42,135 @@ impl Databases {
             .map_err(busy)
     }
 
-    /// Replace `to` with an exact copy. Nobody may be connected to `from`.
+    /// Replace `to` with a copy of the contents. Nobody may be connected to
+    /// `from`. Rules about the database as a whole need [`Self::copy_rules`].
     pub async fn copy(&self, from: &str, to: &str) -> Result<()> {
         self.remove(to).await?;
+        let owner: String = self
+            .admin
+            .query_one(
+                "SELECT pg_get_userbyid(datdba)::text FROM pg_database WHERE datname=$1",
+                &[&from],
+            )
+            .await?
+            .get(0);
         self.admin
             .batch_execute(&format!(
-                "CREATE DATABASE {} TEMPLATE {}",
+                "CREATE DATABASE {} TEMPLATE {} OWNER {}",
                 quoted(to),
-                quoted(from)
+                quoted(from),
+                quoted(&owner)
             ))
             .await
             .map_err(busy)
+    }
+
+    /// Give the new database `to` the grants, connection limit and settings of
+    /// `from`, which PostgreSQL keeps outside the contents.
+    pub async fn copy_rules(&mut self, from: &str, to: &str) -> Result<()> {
+        let tx = self.admin.transaction().await?;
+        let rows = tx
+            .query(
+                "WITH source AS (SELECT * FROM pg_database WHERE datname=$1)
+                 SELECT format('ALTER DATABASE %I CONNECTION LIMIT %s', $2::text, datconnlimit)
+                 FROM source
+                 UNION ALL
+                 SELECT format('REVOKE ALL ON DATABASE %I FROM PUBLIC, %I', $2::text,
+                               pg_get_userbyid(datdba))
+                 FROM source WHERE datacl IS NOT NULL
+                 UNION ALL
+                 SELECT format('GRANT %s ON DATABASE %I TO %s%s', a.privilege_type, $2::text,
+                               CASE a.grantee WHEN 0 THEN 'PUBLIC'
+                               ELSE quote_ident(pg_get_userbyid(a.grantee)) END,
+                               CASE WHEN a.is_grantable THEN ' WITH GRANT OPTION' ELSE '' END)
+                 FROM source, aclexplode(datacl) a",
+                &[&from, &to],
+            )
+            .await?;
+        for row in rows {
+            tx.batch_execute(row.get(0)).await?;
+        }
+        let settings = tx
+            .query(
+                "SELECT CASE s.setrole WHEN 0 THEN format('ALTER DATABASE %I', $2::text)
+                        ELSE format('ALTER ROLE %I IN DATABASE %I',
+                                    pg_get_userbyid(s.setrole), $2::text) END,
+                        split_part(c, '=', 1), substr(c, strpos(c, '=') + 1)
+                 FROM pg_db_role_setting s JOIN pg_database d ON d.oid=s.setdatabase,
+                      unnest(s.setconfig) c
+                 WHERE d.datname=$1",
+                &[&from, &to],
+            )
+            .await?;
+        for row in settings {
+            let (target, name, value): (&str, &str, &str) = (row.get(0), row.get(1), row.get(2));
+            // Going through the setting itself keeps lists such as search_path.
+            // Each one is undone at once, so it cannot affect the next.
+            tx.batch_execute("SAVEPOINT setting").await?;
+            tx.execute("SELECT set_config($1,$2,true)", &[&name, &value])
+                .await?;
+            let name = name.split('.').map(quoted).collect::<Vec<_>>().join(".");
+            tx.batch_execute(&format!("{target} SET {name} FROM CURRENT"))
+                .await?;
+            tx.batch_execute(&format!("RESET {name}; RELEASE setting"))
+                .await?;
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// Whether new connections are accepted. They are not while a switch of
+    /// this database is unfinished.
+    pub async fn is_open(&self, name: &str) -> Result<bool> {
+        Ok(self
+            .admin
+            .query_opt(
+                "SELECT datallowconn FROM pg_database WHERE datname=$1",
+                &[&name],
+            )
+            .await?
+            .is_some_and(|row| row.get(0)))
+    }
+
+    pub async fn reopen(&self, name: &str) -> Result<()> {
+        self.admin
+            .batch_execute(&format!(
+                "ALTER DATABASE {} ALLOW_CONNECTIONS true",
+                quoted(name)
+            ))
+            .await?;
+        Ok(())
+    }
+
+    /// Refuse everyone from now on, or change nothing if somebody is there.
+    pub async fn close(&self, name: &str) -> Result<()> {
+        let was_open = self.is_open(name).await?;
+        self.admin
+            .batch_execute(&format!(
+                "ALTER DATABASE {} ALLOW_CONNECTIONS false",
+                quoted(name)
+            ))
+            .await?;
+        // A client that has just left needs a moment to disappear.
+        for _ in 0..40 {
+            let busy: bool = self
+                .admin
+                .query_one(
+                    "SELECT EXISTS (SELECT FROM pg_stat_activity WHERE datname=$1
+                     AND (backend_type IS NULL OR backend_type='client backend'))",
+                    &[&name],
+                )
+                .await?
+                .get(0);
+            if !busy {
+                return Ok(());
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        if was_open {
+            self.reopen(name).await?;
+        }
+        Err(Error::Busy)
     }
 
     pub async fn rename(&self, from: &str, to: &str) -> Result<()> {
@@ -66,8 +184,9 @@ impl Databases {
             .map_err(busy)
     }
 
-    /// Put `next` in the place of `live` and keep the replaced one as `aside`,
-    /// or change nothing. `check` runs while nobody can connect to either.
+    /// Put `next` in the place of the closed `live` and keep the replaced one,
+    /// open again, as `aside`. Otherwise change nothing. `check` runs while
+    /// nobody can connect to either.
     pub async fn switch(
         &mut self,
         live: &str,
@@ -85,6 +204,11 @@ impl Databases {
             .await
             .map_err(busy)?;
         }
+        tx.batch_execute(&format!(
+            "ALTER DATABASE {} ALLOW_CONNECTIONS true",
+            quoted(aside)
+        ))
+        .await?;
         check()?;
         tx.commit().await?;
         Ok(())

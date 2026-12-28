@@ -21,6 +21,24 @@ use tokio_postgres::{Client, Config, NoTls};
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const TARGET: &str = "PSYCHE_TARGET_POSTGRES";
 
+/// A lock on a folder. A program being started can hold a copy of the open
+/// folder for a moment, so dropping this releases the lock explicitly.
+pub struct Held(File);
+
+impl Held {
+    pub fn new(folder: &Path, busy: &'static str) -> Result<Self> {
+        let file = File::open(folder)?;
+        file.try_lock().map_err(|_| busy)?;
+        Ok(Self(file))
+    }
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Settings {
@@ -97,10 +115,8 @@ impl Settings {
     }
 
     /// One maintenance command at a time, in any process.
-    pub fn lock(&self) -> Result<File> {
-        let lock = File::open(&self.state)?;
-        lock.try_lock().map_err(|_| "maintenance already running")?;
-        Ok(lock)
+    pub fn lock(&self) -> Result<Held> {
+        Held::new(&self.state, "maintenance already running")
     }
 
     async fn run(&self, args: &[&str]) -> Result<String> {

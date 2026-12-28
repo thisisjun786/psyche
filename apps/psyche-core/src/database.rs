@@ -83,10 +83,15 @@ impl Database {
     /// in both forms of a connection string.
     pub fn beside(&self, name: &str) -> String {
         let address = &self.address;
-        if !address.contains("://") {
+        // A password can contain any of these separators.
+        let Some(url) = address
+            .strip_prefix("postgres://")
+            .or_else(|| address.strip_prefix("postgresql://"))
+        else {
             return format!("{address} dbname='{name}'");
-        }
-        let mark = if address.contains('?') { '&' } else { '?' };
+        };
+        let place = url.split_once('@').map_or(url, |(_, place)| place);
+        let mark = if place.contains('?') { '&' } else { '?' };
         format!("{address}{mark}dbname={name}")
     }
 
@@ -104,17 +109,21 @@ mod tests {
 
     #[tokio::test]
     async fn a_neighbour_keeps_everything_but_the_name() {
-        for address in [
-            "host=/tmp user=owner dbname=live password='a b'",
-            "postgres://owner:a%20b@localhost/live",
-            "postgres://owner:a%20b@localhost",
-            "postgres://owner:a%20b@localhost/live?connect_timeout=3",
+        for (address, password) in [
+            ("host=/tmp user=owner dbname=live password='a b'", "a b"),
+            ("host=/tmp user=owner password='a://b?c'", "a://b?c"),
+            ("postgres://owner:a%20b@localhost/live", "a b"),
+            ("postgresql://owner:a?b@localhost", "a?b"),
+            (
+                "postgres://owner:a%20b@localhost/live?connect_timeout=3",
+                "a b",
+            ),
         ] {
             let database = Database::open(address).await.unwrap();
             let config = Database::config(&database.beside("other_1")).unwrap();
             assert_eq!(config.get_dbname(), Some("other_1"));
             assert_eq!(config.get_user(), Some("owner"));
-            assert_eq!(config.get_password(), Some(&b"a b"[..]));
+            assert_eq!(config.get_password(), Some(password.as_bytes()));
         }
     }
 

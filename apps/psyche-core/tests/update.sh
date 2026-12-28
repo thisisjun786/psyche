@@ -60,5 +60,7 @@ export CARGO_TARGET_DIR="$target/earlier"
 # Build first, then run the two suites side by side.
 cargo test -q --locked -p psyche-core --test update -- --ignored &
 suite=$!
-cargo test -q --locked -p psyche-core --bin psyche release:: -- --ignored
-wait "$suite"
+result=0
+cargo test -q --locked -p psyche-core --bin psyche release:: -- --ignored || result=$?
+wait "$suite" || result=$?
+exit "$result"

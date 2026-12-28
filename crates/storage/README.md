@@ -114,7 +114,9 @@ import transaction after checking the surviving rows.
 `Backups::upgrade` publishes the rehearsed set before invoking the installer
 with the name of the set. `Backups::clear` empties a copy of the live database
 for the rehearsal. `Databases` copies, removes and swaps whole databases on one
-server. A swap changes both names in one transaction or neither.
+server. Close the live one before a swap. The swap changes both names in one
+transaction or neither. `Ledger::last_change` tells whether restored data has
+missed an event.
 
 `links::Neo4j` uses the Query API of a dedicated graph database. The caller
 supplies the authenticated scope and HTTP client. A PostgreSQL fallback tells

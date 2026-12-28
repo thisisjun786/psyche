@@ -20,6 +20,13 @@ pub struct Backups {
     keep: NonZeroUsize,
 }
 
+impl Drop for Backups {
+    fn drop(&mut self) {
+        // A child being started can hold a copy of the open folder.
+        let _ = self.directory.unlock();
+    }
+}
+
 fn stamp(id: &str) -> Option<u64> {
     let digits = id.strip_prefix("set-")?;
     if digits.len() != 20 || !digits.bytes().all(|b| b.is_ascii_digit()) {

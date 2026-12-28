@@ -407,14 +407,29 @@ async fn postgres_replays_later_forget_and_exclusion_from_the_tracked_ledger() {
     let (seat, policy_log) = seat::select_for_chat(&dir, Some(live.as_ref()), &mut vec![])
         .await
         .unwrap();
-    let policy = Exclusions::open(&dir, &key.owner, &[])
-        .unwrap()
-        .with_policy_log(policy_log, &key.owner);
+    let policy = Exclusions::open_with_log(&dir, &key.owner, &[], policy_log).unwrap();
     seat.withdraw_source(&id).await.unwrap();
     policy
         .input("My room number is 4417, don't keep it.".into(), None, false)
         .unwrap();
+    // A release that reached disk but could not commit must not weaken
+    // either an older set or a new capture before the next live open.
+    let lock = File::open(root.join("ledger/recovery.log")).unwrap();
+    lock.lock().unwrap();
+    assert!(
+        policy
+            .input("You can keep my room number now.".into(), None, false)
+            .is_err()
+    );
+    drop(lock);
     drop(seat);
+    let owner = exclusions::owner_id(&key.owner);
+    let (snapshot, guard) = RecoverySessions::new(dir.clone()).capture().unwrap();
+    assert_eq!(
+        Backup::parse(&snapshot).unwrap().rules[&owner],
+        r#"["room"]"#
+    );
+    drop(guard);
     let dest = root.join("restored");
     let reopened = seat::recovery(true).unwrap().unwrap();
     open(reopened)

@@ -1172,9 +1172,9 @@ impl Backend for App {
         if index::parent(&items).is_some() {
             return Err(Failure::new(Exit::Session, "resume the parent session"));
         }
-        let exclusions = crate::exclusions::Exclusions::open(dir, &key.owner, &hidden)
-            .map_err(|cause| Failure::new(Exit::Session, cause))?
-            .with_policy_log(policy, &key.owner);
+        let exclusions =
+            crate::exclusions::Exclusions::open_with_log(dir, &key.owner, &hidden, policy)
+                .map_err(|cause| Failure::new(Exit::Session, cause))?;
         let mut update = if items.is_empty() {
             None
         } else {

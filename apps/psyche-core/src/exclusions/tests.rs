@@ -205,3 +205,66 @@ fn a_hidden_setting_never_becomes_the_name_of_a_rule() {
         assert!(user.load(false).unwrap().1.is_empty());
     }
 }
+
+#[test]
+fn a_failed_policy_replacement_never_releases_a_rule_on_restore() {
+    let root = tempfile::tempdir().unwrap();
+    let owner = Owner::new("p", "u", "a").unwrap();
+    let log = crate::seat::PolicyLog {
+        ledger: psyche_storage::recovery::Ledger::create(root.path()).unwrap(),
+        seat: "seat".into(),
+    };
+    let user = Exclusions::open_with_log(root.path(), &owner, &[], Some(log.clone())).unwrap();
+    user.input("Don't keep my room number.".into(), None, false)
+        .unwrap();
+    let committed = log.ledger.checkpoint().unwrap();
+    let (_guard, _) = user.load(false).unwrap();
+    // Force the rename to fail after reading the policy.
+    let path = user.folder.join("kinds.json");
+    fs::remove_file(&path).unwrap();
+    fs::create_dir(&path).unwrap();
+    assert!(user.publish(&Kinds::new()).is_err());
+    assert_eq!(log.ledger.checkpoint().unwrap(), committed);
+}
+
+#[test]
+fn reopening_resolves_both_sides_of_the_rule_commit() {
+    let root = tempfile::tempdir().unwrap();
+    let owner = Owner::new("p", "u", "a").unwrap();
+    let user = Exclusions::open(root.path(), &owner, &[]).unwrap();
+    user.input("Don't keep my room number.".into(), None, false)
+        .unwrap();
+    let previous = user.folder.join(PREVIOUS);
+    let current = user.folder.join("kinds.json");
+    let original = fs::read(&current).unwrap();
+    let log = crate::seat::PolicyLog {
+        ledger: psyche_storage::recovery::Ledger::create(root.path()).unwrap(),
+        seat: "seat".into(),
+    };
+    let open = || Exclusions::open_with_log(root.path(), &owner, &[], Some(log.clone()));
+    let user = open().unwrap();
+    let release = "You can keep my room number now.";
+    let lock = File::open(root.path().join("recovery.log")).unwrap();
+    lock.lock().unwrap();
+    assert!(user.input(release.into(), None, false).is_err());
+    assert_eq!(fs::read(&current).unwrap(), b"[]");
+    assert_eq!(fs::read(&previous).unwrap(), original);
+    assert!(open().is_err());
+    assert!(Exclusions::open(root.path(), &owner, &[]).is_err());
+    drop(lock);
+
+    // The previous policy predates enrollment and has no ledger entry.
+    let user = open().unwrap();
+    assert_eq!(fs::read(&current).unwrap(), original);
+    assert!(!previous.exists());
+    assert!(!user.summary("Room 4417".into()).unwrap().contains("4417"));
+    user.input(release.into(), None, false).unwrap();
+    // Crash after the append, before the old file was removed.
+    fs::write(&previous, original).unwrap();
+    assert_eq!(
+        open().unwrap().summary("Room 4417".into()).unwrap(),
+        "Room 4417"
+    );
+    assert_eq!(fs::read(current).unwrap(), b"[]");
+    assert!(!previous.exists());
+}

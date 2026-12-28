@@ -4,6 +4,7 @@
 mod claims;
 mod model;
 mod policy;
+pub(crate) use policy::PREVIOUS;
 mod refusal;
 mod words;
 
@@ -90,11 +91,21 @@ fn mask(text: &str, hidden: &[String]) -> String {
 }
 
 impl Exclusions {
+    #[cfg(test)]
     pub(crate) fn open(dir: &Path, owner: &Owner, hidden: &[String]) -> Result<Self, &'static str> {
+        Self::open_with_log(dir, owner, hidden, None)
+    }
+
+    pub(crate) fn open_with_log(
+        dir: &Path,
+        owner: &Owner,
+        hidden: &[String],
+        log: Option<crate::seat::PolicyLog>,
+    ) -> Result<Self, &'static str> {
         let folder = dir.join(format!("exclusions-{}", owner_id(owner)));
         let this = Self {
             folder,
-            recovery: None,
+            recovery: log.map(|log| (log, owner_id(owner))),
             hidden: Arc::from(hidden),
             pending: Default::default(),
             talk: Default::default(),
@@ -102,15 +113,6 @@ impl Exclusions {
         // Check before revival, even if this invocation supplies no words.
         this.load(true).map_err(|_| UNAVAILABLE)?;
         Ok(this)
-    }
-
-    pub(crate) fn with_policy_log(
-        mut self,
-        log: Option<crate::seat::PolicyLog>,
-        owner: &Owner,
-    ) -> Self {
-        self.recovery = log.map(|log| (log, owner_id(owner)));
-        self
     }
 
     pub(crate) fn hidden(&self) -> &[String] {

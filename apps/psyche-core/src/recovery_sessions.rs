@@ -122,6 +122,14 @@ fn rules(dir: &Path, hidden: &[String]) -> Result<BTreeMap<String, String>, Erro
         {
             return Err(policy_error());
         }
+        // During an interrupted change, snapshot the predecessor. Restore
+        // overlays the last committed rules from the independent ledger.
+        let previous = folder.join(exclusions::PREVIOUS);
+        let path = match previous.symlink_metadata() {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => path,
+            Ok(meta) if meta.is_file() && meta.nlink() == 1 => previous,
+            _ => return Err(policy_error()),
+        };
         let categories =
             exclusions::canonical_rules(&fs::read(path)?, hidden).map_err(|_| policy_error())?;
         rules.insert(id, categories);

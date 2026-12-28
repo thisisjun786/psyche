@@ -523,6 +523,16 @@ impl Ledger {
             .map_err(io::Error::other)
     }
 
+    /// Resolve an interrupted local policy change against the same verified
+    /// history used by restore. None means the rules predate enrollment.
+    pub fn exclusions_for(&self, seat: &str, owner: &str) -> Result<Option<String>> {
+        Ok(self
+            .lock()?
+            .policies
+            .into_iter()
+            .find_map(|(s, o, kinds)| (s == seat && o == owner).then_some(kinds)))
+    }
+
     /// Retain category choices outside old sets. Never supply the excluded values.
     pub fn exclude(&self, seat: &str, owner: &str, kinds: &str) -> Result<()> {
         self.lock()?.append(&format!(

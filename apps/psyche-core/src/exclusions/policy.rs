@@ -7,6 +7,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub(crate) const PREVIOUS: &str = "kinds.previous";
+
 impl Exclusions {
     // Serialize only sessions of this owner. A stalled peer cannot block
     // startup forever, and a timeout never permits reading around a writer.
@@ -47,6 +49,7 @@ impl Exclusions {
         if !self.folder.symlink_metadata()?.is_dir() || !path.symlink_metadata()?.is_file() {
             return Err(io::ErrorKind::InvalidData.into());
         }
+        self.reconcile()?;
         Ok(((root, lock), serde_json::from_slice(&fs::read(path)?)?))
     }
 
@@ -76,19 +79,53 @@ impl Exclusions {
         File::open(root)?.sync_all()
     }
 
+    fn replace(&self, name: &str, bytes: &[u8]) -> io::Result<()> {
+        let mut file = tempfile::NamedTempFile::new_in(&self.folder)?;
+        file.write_all(bytes)?;
+        file.as_file().sync_all()?;
+        file.persist(self.folder.join(name))?;
+        File::open(&self.folder)?.sync_all()
+    }
+
+    // Only the ledger commits a change. Under the owner lock, recover either
+    // side of the append before any reader sees the local replacement.
+    fn reconcile(&self) -> io::Result<()> {
+        let previous = self.folder.join(PREVIOUS);
+        match previous.symlink_metadata() {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Ok(meta) if meta.is_file() => {}
+            _ => return Err(io::ErrorKind::InvalidData.into()),
+        }
+        let (log, owner) = self.recovery.as_ref().ok_or(io::ErrorKind::InvalidData)?;
+        let rules = match log
+            .ledger
+            .exclusions_for(&log.seat, owner)
+            .map_err(io::Error::other)?
+        {
+            Some(rules) => rules.into_bytes(),
+            None => fs::read(&previous)?,
+        };
+        let checked = super::canonical_rules(&rules, &self.hidden)?;
+        self.replace("kinds.json", checked.as_bytes())?;
+        fs::remove_file(previous)?;
+        File::open(&self.folder)?.sync_all()
+    }
+
     pub(super) fn publish(&self, kinds: &Kinds) -> io::Result<()> {
         let rules = serde_json::to_string(kinds)?;
-        let mut file = tempfile::NamedTempFile::new_in(&self.folder)?;
-        file.write_all(rules.as_bytes())?;
-        file.as_file().sync_all()?;
-        // A successful change must survive restoration of an older backup.
-        // Record only the owner digest and category names, never the input.
-        if let Some((log, owner)) = &self.recovery {
-            log.ledger
-                .exclude(&log.seat, owner, &rules)
-                .map_err(io::Error::other)?;
-        }
-        file.persist(self.folder.join("kinds.json"))?;
-        File::open(&self.folder)?.sync_all()
+        let Some((log, owner)) = &self.recovery else {
+            return self.replace("kinds.json", rules.as_bytes());
+        };
+        // The first change after enrollment may have no earlier ledger entry.
+        // Keep its predecessor until both the file and the ledger are durable.
+        self.replace(PREVIOUS, &fs::read(self.folder.join("kinds.json"))?)?;
+        self.replace("kinds.json", rules.as_bytes())?;
+        log.ledger
+            .exclude(&log.seat, owner, &rules)
+            .map_err(io::Error::other)?;
+        // The change is committed. Do not report a failed release if only
+        // cleanup failed. Any surviving marker is reconciled on the next load.
+        let _ = fs::remove_file(self.folder.join(PREVIOUS));
+        Ok(())
     }
 }

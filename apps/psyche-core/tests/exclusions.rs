@@ -664,6 +664,25 @@ fn a_diagnosis_rule_withholds_phrases_that_look_like_activities() {
 }
 
 #[test]
+fn a_password_rule_rejects_quoted_alternatives_before_sending_or_storing_either() {
+    let root = tempfile::tempdir().unwrap();
+    let root = root.path();
+    let server = Gateway::new(vec![reply("OK"); 2]);
+    success(run(root, &server, "one", "Don't keep my password."));
+    let out = run(
+        root,
+        &server,
+        "two",
+        r#"My password is "firstFox" or "otherOwl7"."#,
+    );
+    assert!(!out.status.success());
+    assert_eq!(server.requests().len(), 1);
+    for part in ["firstFox", "otherOwl7"] {
+        assert_no_file_contains(root, part);
+    }
+}
+
+#[test]
 fn a_password_rule_withholds_both_sides_of_an_escaped_quote() {
     let root = tempfile::tempdir().unwrap();
     let root = root.path();

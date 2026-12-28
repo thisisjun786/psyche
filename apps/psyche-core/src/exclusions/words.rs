@@ -1689,6 +1689,16 @@ mod tests {
         let rules = Kinds::from([Kind::Named("password".into())]);
         for text in [
             r#"My password is "foo"bar7"."#,
+            r#"My password is "foo" or "bar7"."#,
+            r#"My password is "foo" and "bar"."#,
+            r#"My password is "foo", "bar"."#,
+            r#"My password is "foo" bar7."#,
+            r#"My password is "foo" or bar."#,
+            r#"My password is 'foo' / 'bar'."#,
+            r#"My password is "foo"; "bar"."#,
+            r#"My password is foo7 and "bar"."#,
+            r#"My password is "foo" or "bar", don't keep it."#,
+            "My password is \u{201c}foo\u{201d} or \u{201c}bar\u{201d}.",
             r#"My password is "foo""bar7"."#,
             r#"My password is "foo\"bar7."#,
         ] {

@@ -2217,7 +2217,7 @@
         240
       ],
       "proof": {
-        "commit": "489a00852f70203d060b37403814a5f33fb7e286",
+        "commit": "02681349b8e8df1616db661ead26fb8e0e0caa5e",
         "checked_at": "2026-12-28",
         "evidence": "2781 passed, 69 skipped. PG18 outage, reconnect and old_snapshot tests passed. 26 live forget and do-not-keep checks on two models left no value on disk."
       }

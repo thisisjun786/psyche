@@ -38,6 +38,24 @@ pub struct Limits {
     pub retries: u64,
 }
 
+impl Limits {
+    fn share(self, task: Task) -> Self {
+        let split = |n: u64| {
+            if task == Task::Judgment {
+                n.div_ceil(2)
+            } else {
+                n / 2
+            }
+        };
+        Self {
+            calls: split(self.calls),
+            tokens: split(self.tokens),
+            cost_micros: self.cost_micros.map(split),
+            ..self
+        }
+    }
+}
+
 #[derive(Clone, Copy, Default, Debug)]
 pub struct Totals {
     pub tokens: u64,
@@ -48,8 +66,27 @@ pub struct Totals {
 }
 
 impl Totals {
-    fn add(&mut self, charge: Charge) {
+    fn check(self, limits: Limits) -> Result<(), Deferred> {
+        if self.tokens >= limits.tokens {
+            return Err(Deferred::Tokens);
+        }
+        if limits
+            .cost_micros
+            .is_some_and(|cap| self.unknown_cost || self.cost_micros >= cap)
+        {
+            return Err(Deferred::Cost);
+        }
+        if self.calls >= limits.calls {
+            return Err(Deferred::Calls);
+        }
+        Ok(())
+    }
+
+    fn count_call(&mut self) {
         self.calls = self.calls.saturating_add(1);
+    }
+
+    fn add_usage(&mut self, charge: Charge) {
         self.tokens = self.tokens.saturating_add(charge.tokens);
         self.cost_micros = self
             .cost_micros
@@ -79,15 +116,24 @@ enum Record {
     },
 }
 
+#[derive(Default)]
+struct Slot {
+    /// The task and its admission window survive a rollover until settlement.
+    pending: Option<(Task, u64)>,
+    used: Totals,
+}
+
 struct Ledger {
     file: File,
     tasks: BTreeMap<Task, Totals>,
-    background: Totals,
+    total: Totals,
+    worker: Slot,
+    judgment: Slot,
+    reserved: bool,
     failures: BTreeMap<Task, u64>,
     window_seconds: Option<NonZeroU64>,
     window: u64,
     writable: bool,
-    pending: Option<Task>,
     uncertain: bool,
 }
 
@@ -97,17 +143,31 @@ impl Ledger {
             let window = at / seconds;
             if window > self.window {
                 self.window = window;
-                self.background = Totals::default();
+                self.total = Totals::default();
+                self.worker.used = Totals::default();
+                self.judgment.used = Totals::default();
                 self.failures.clear();
             }
         }
     }
 
+    fn slot(&mut self, task: Task) -> &mut Slot {
+        if task == Task::Judgment {
+            &mut self.judgment
+        } else {
+            &mut self.worker
+        }
+    }
+
     fn apply(&mut self, record: Record) -> io::Result<()> {
         match record {
-            Record::Started { task, at } if task != Task::Foreground && self.pending.is_none() => {
+            Record::Started { task, at }
+                if task != Task::Foreground && self.slot(task).pending.is_none() =>
+            {
                 self.advance(at);
-                self.pending = Some(task);
+                self.slot(task).pending = Some((task, self.window));
+                self.slot(task).used.count_call();
+                self.total.count_call();
             }
             Record::Receipt {
                 task,
@@ -115,19 +175,26 @@ impl Ledger {
                 completion,
             } => {
                 if task != Task::Foreground {
-                    if self.pending != Some(task) {
+                    let slot = self.slot(task);
+                    let (started, window) = slot.pending.ok_or(io::ErrorKind::InvalidData)?;
+                    if started != task {
                         return Err(io::ErrorKind::InvalidData.into());
                     }
-                    self.pending = None;
-                    self.background.add(charge);
-                    let failures = self.failures.entry(task).or_default();
-                    match completion {
-                        Completion::Failed => *failures = failures.saturating_add(1),
-                        Completion::Completed => *failures = 0,
-                        Completion::Interrupted => {}
+                    slot.pending = None;
+                    if window == self.window {
+                        self.slot(task).used.add_usage(charge);
+                        self.total.add_usage(charge);
+                        let failures = self.failures.entry(task).or_default();
+                        match completion {
+                            Completion::Failed => *failures = failures.saturating_add(1),
+                            Completion::Completed => *failures = 0,
+                            Completion::Interrupted => {}
+                        }
                     }
                 }
-                self.tasks.entry(task).or_default().add(charge);
+                let lifetime = self.tasks.entry(task).or_default();
+                lifetime.count_call();
+                lifetime.add_usage(charge);
             }
             _ => return Err(io::ErrorKind::InvalidData.into()),
         }
@@ -150,25 +217,19 @@ impl Ledger {
         self.apply(record)
     }
 
-    fn admit(&self, task: Task, limits: Limits) -> Result<(), Deferred> {
-        let used = self.background;
+    fn admit(&mut self, task: Task, at: u64, limits: Limits) -> Result<(), Deferred> {
         if self.uncertain {
             return Err(Deferred::Unconfirmed);
         }
-        if self.pending.is_some() {
+        if self.slot(task).pending.is_some() {
             return Err(Deferred::Busy);
         }
-        if used.tokens >= limits.tokens {
-            return Err(Deferred::Tokens);
-        }
-        if limits
-            .cost_micros
-            .is_some_and(|cap| used.unknown_cost || used.cost_micros >= cap)
-        {
-            return Err(Deferred::Cost);
-        }
-        if used.calls >= limits.calls {
-            return Err(Deferred::Calls);
+        self.advance(at);
+        // A final receipt can exceed its share. Always check the session ceiling
+        // too, including unknown costs and sends made before the route was bound.
+        self.total.check(limits)?;
+        if self.reserved || task == Task::Judgment {
+            self.slot(task).used.check(limits.share(task))?;
         }
         // The judgment gateway counts its own failures. Deferring here would
         // hide a lasting outage and keep judgments off after it ends.
@@ -209,12 +270,14 @@ impl Budget {
         let mut ledger = Ledger {
             file,
             tasks: BTreeMap::new(),
-            background: Totals::default(),
+            total: Totals::default(),
+            worker: Slot::default(),
+            judgment: Slot::default(),
+            reserved: false,
             failures: BTreeMap::new(),
             window_seconds: limits.window_seconds,
             window: 0,
             writable: true,
-            pending: None,
             uncertain: false,
         };
         let mut reader = BufReader::new(ledger.file.try_clone()?);
@@ -237,11 +300,19 @@ impl Budget {
             }
             line.clear();
         }
-        ledger.uncertain |= ledger.pending.is_some();
+        ledger.uncertain |= ledger.worker.pending.is_some() || ledger.judgment.pending.is_some();
         Ok(Self {
             limits,
             ledger: Mutex::new(ledger),
         })
+    }
+
+    /// Bind the judgment route before starting workers. Reserve half of each
+    /// window's calls, tokens and optional cost for judgments (rounding up).
+    /// Without a route, ordinary workers retain the full session allowance.
+    /// Rebinding after a restart or for another snapshot never resets usage.
+    pub fn reserve_judgments(&self) {
+        self.ledger.lock().unwrap().reserved = true;
     }
 
     pub fn window_seconds(&self) -> Option<NonZeroU64> {
@@ -258,8 +329,8 @@ impl Budget {
             .unwrap_or_default()
     }
 
-    /// At most one unpriced background send may be outstanding. The check
-    /// and durable admission are atomic with respect to all other workers.
+    /// One judgment and one other background send may be outstanding together.
+    /// Each reserves a call against the shared limit before sending.
     pub fn begin(self: &Arc<Self>, task: Task) -> Result<Permit, Deferred> {
         let at = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -271,10 +342,7 @@ impl Budget {
     fn begin_at(self: &Arc<Self>, task: Task, at: u64) -> Result<Permit, Deferred> {
         if task != Task::Foreground {
             let mut ledger = self.ledger.lock().unwrap();
-            if ledger.pending.is_none() {
-                ledger.advance(at);
-            }
-            ledger.admit(task, self.limits)?;
+            ledger.admit(task, at, self.limits)?;
             if ledger.append(Record::Started { task, at }).is_err() {
                 ledger.uncertain = true;
                 return Err(Deferred::Unconfirmed);
@@ -287,7 +355,7 @@ impl Budget {
     }
 }
 
-#[must_use = "settle the send, including cancellation, before another background admission"]
+#[must_use = "settle the send, including cancellation, to release its slot"]
 pub struct Permit {
     budget: Arc<Budget>,
     task: Task,
@@ -312,6 +380,89 @@ impl Permit {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn late_failure_stays_in_its_admission_window_even_after_replay() {
+        let path = std::env::temp_dir().join(format!("late-budget-{}", std::process::id()));
+        let limits = Limits {
+            tokens: 10,
+            cost_micros: Some(10),
+            calls: 2,
+            retries: 0,
+            window_seconds: NonZeroU64::new(60),
+        };
+        let open = || Arc::new(Budget::open(&path, limits).unwrap());
+        let budget = open();
+        let memory = budget.begin_at(Task::Memory, 59).unwrap();
+        let judgment = budget.begin_at(Task::Judgment, 60).unwrap();
+        let charge = Charge {
+            tokens: 1,
+            cost_micros: Some(1),
+            incomplete: false,
+        };
+        judgment.finish(charge, Completion::Completed);
+        memory.finish(
+            Charge {
+                tokens: 10,
+                cost_micros: None,
+                incomplete: true,
+            },
+            Completion::Failed,
+        );
+        drop(budget);
+
+        let resumed = open();
+        let prior = resumed.totals(Task::Memory);
+        assert_eq!((prior.calls, prior.tokens), (1, 10));
+        assert!(prior.unknown_cost && prior.incomplete);
+        let next = resumed.begin_at(Task::Memory, 61).unwrap();
+        assert_eq!(
+            resumed.begin_at(Task::Judgment, 61).err(),
+            Some(Deferred::Calls)
+        );
+        next.finish(charge, Completion::Completed);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn judgment_allowance_renews_while_an_older_judgment_is_pending() {
+        let path = std::env::temp_dir().join(format!("judgment-window-{}", std::process::id()));
+        let limits = Limits {
+            tokens: 10,
+            cost_micros: None,
+            calls: 64,
+            retries: 0,
+            window_seconds: NonZeroU64::new(60),
+        };
+        let open = || Arc::new(Budget::open(&path, limits).unwrap());
+        let budget = open();
+        let last = budget.begin_at(Task::Judgment, 59).unwrap();
+        let memory = budget.begin_at(Task::Memory, 60).unwrap();
+        assert_eq!(
+            budget.begin_at(Task::Judgment, 60).err(),
+            Some(Deferred::Busy)
+        );
+        last.finish(Charge::default(), Completion::Interrupted);
+        memory.finish(Charge::default(), Completion::Completed);
+        for _ in 0..32 {
+            budget
+                .begin_at(Task::Judgment, 61)
+                .unwrap()
+                .finish(Charge::default(), Completion::Interrupted);
+        }
+        drop(budget);
+        let resumed = open();
+        assert_eq!(
+            resumed.begin_at(Task::Judgment, 119).err(),
+            Some(Deferred::Calls)
+        );
+        resumed
+            .begin_at(Task::Judgment, 120)
+            .unwrap()
+            .finish(Charge::default(), Completion::Completed);
+        assert_eq!(resumed.totals(Task::Judgment).calls, 34);
+        std::fs::remove_file(path).unwrap();
+    }
 
     #[test]
     fn only_a_new_window_restores_credit_and_interruptions_preserve_the_retry_count() {

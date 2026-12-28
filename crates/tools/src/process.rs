@@ -2,7 +2,7 @@
 //! Private process transport. The journal-facing adapter owns the only
 //! production call site. The request travels over stdin to the worker.
 use crate::CLEANUP_UNCONFIRMED;
-use crate::catalog::{Action, WORKER_HELLO, parse};
+use crate::catalog::{Access, Action, WORKER_HELLO, parse};
 use crate::output::MAX_BYTES;
 use crate::tree;
 use std::fs::File;
@@ -20,8 +20,13 @@ pub(crate) struct Process {
     request: Vec<u8>,
     output: PipeReader,
     bytes: Vec<u8>,
+    /// Bytes taken from the pipe, including any dropped over the limit.
+    taken: usize,
     metadata: Vec<u8>,
     file_output: bool,
+    confined: bool,
+    /// A detached process may still hold the output pipe after the worker.
+    may_outlive: bool,
     pub cut: Option<usize>,
     diagnosis: Option<String>,
     exceeded: bool,
@@ -73,16 +78,12 @@ impl Process {
         }
     }
 
-    pub fn gated(worker: &Path, root: &Path, name: &str, args: &str) -> io::Result<Self> {
-        Self::gated_with(worker, root, name, args, false)
-    }
-
-    pub fn gated_with(
+    pub fn gated(
         worker: &Path,
         root: &Path,
         name: &str,
         args: &str,
-        confined: bool,
+        access: Access,
     ) -> io::Result<Self> {
         let mut random = [0; 16];
         File::open("/dev/urandom")?.read_exact(&mut random)?;
@@ -111,31 +112,32 @@ impl Process {
             return Err(io::Error::last_os_error());
         }
         let mut command = Command::new(worker);
-        if confined || name != "shell" {
+        if access == Access::Confined || name != "shell" {
             command.env_clear();
         }
-        if confined {
-            command.arg("--confined");
+        // An older worker ignores a flag it does not know and stays bounded.
+        match access {
+            Access::Confined => drop(command.arg("--confined")),
+            Access::Full => drop(command.arg("--unconfined")),
+            Access::Session => {}
         }
         command
             .arg("--handshake")
             .current_dir(root)
-            .env_remove("ICARUS_API_KEY")
-            .env_remove("ICARUS_BASE_URL")
-            .env_remove("PSYCHE_SEAT_POSTGRES")
-            .env("PSYCHE_LAUNCH", &nonce)
             .stdin(Stdio::piped())
             .stdout(writer)
             .stderr(Stdio::piped());
-        // The host's per-task model settings and every key they can name.
+        // The host's own settings hold gateway keys and database addresses.
         for (name, _) in std::env::vars_os() {
-            if name == "PSYCHE_CALL_KINDS"
-                || name == "PSYCHE_SUBSCRIPTIONS"
-                || name.as_encoded_bytes().starts_with(b"PSYCHE_KEY_")
+            let bytes = name.as_encoded_bytes();
+            if [&b"PSYCHE_"[..], b"ICARUS_", b"RIYA_"]
+                .iter()
+                .any(|prefix| bytes.starts_with(prefix))
             {
                 command.env_remove(name);
             }
         }
+        command.env("PSYCHE_LAUNCH", &nonce);
         // SAFETY: setsid is async-signal-safe, and needs no shared state.
         unsafe {
             command.pre_exec(|| {
@@ -170,8 +172,11 @@ impl Process {
             request,
             output,
             bytes: Vec::new(),
+            taken: 0,
             metadata: Vec::new(),
             file_output: name != "shell",
+            confined: access == Access::Confined && name == "shell",
+            may_outlive: access == Access::Full && name == "shell",
             cut: None,
             diagnosis: None,
             exceeded: false,
@@ -191,6 +196,21 @@ impl Process {
         self.failed
     }
 
+    /// Whether the sandbox refused part of a command that still exited zero,
+    /// as in `python3 job.py | tail`. The exit status covers only the end.
+    pub fn denied(&self) -> bool {
+        self.confined
+            && !self.failed
+            && self
+                .bytes
+                .split(|&b| b == b'\n')
+                .map(<[u8]>::trim_ascii_end)
+                .any(|line| {
+                    line.ends_with(b": Permission denied")
+                        || line.ends_with(b": Operation not permitted")
+                })
+    }
+
     pub fn release(&mut self) -> io::Result<()> {
         let mut gate = self.child.stdin.take().ok_or(io::ErrorKind::BrokenPipe)?;
         gate.write_all(&std::mem::take(&mut self.request))?;
@@ -203,6 +223,7 @@ impl Process {
         match self.output.read(&mut chunk) {
             Ok(0) => Ok(true),
             Ok(n) => {
+                self.taken += n;
                 let keep = n.min(MAX_BYTES - self.bytes.len());
                 self.bytes.extend_from_slice(&chunk[..keep]);
                 self.exceeded |= keep < n;
@@ -215,6 +236,22 @@ impl Process {
             Err(e) if e.kind() == io::ErrorKind::Interrupted => Ok(false),
             Err(e) => Err(e),
         }
+    }
+
+    /// Read what the pipe holds right now, without waiting for its end.
+    fn drain_waiting(&mut self) -> io::Result<()> {
+        let mut waiting: libc::c_int = 0;
+        // SAFETY: the descriptor is open and FIONREAD writes one int.
+        if unsafe { libc::ioctl(self.output.as_raw_fd(), libc::FIONREAD, &raw mut waiting) } < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let goal = self.taken + usize::try_from(waiting).unwrap_or(0);
+        while self.taken < goal && !self.exceeded {
+            if self.drain()? {
+                break;
+            }
+        }
+        Ok(())
     }
 
     fn read_metadata(&mut self) -> io::Result<()> {
@@ -272,7 +309,19 @@ impl Process {
             if !status.success() && !self.failed() {
                 return Err(io::Error::other("worker exit unconfirmed"));
             }
-            if eof {
+            // Everything the command itself wrote is already in the pipe. Its
+            // detached processes can keep writing, so take only what is there.
+            if !eof && self.may_outlive {
+                self.drain_waiting()?;
+                // The worker has already confirmed its cleanup, so there is
+                // nothing to stop. The dropped output must still be reported.
+                if self.exceeded {
+                    self.diagnosis = Some(format!("output limit of {MAX_BYTES} bytes"));
+                    self.interrupted = true;
+                    return Ok(Some(self.partial()));
+                }
+            }
+            if eof || self.may_outlive {
                 let mut text = self.partial();
                 self.raw_len = text.len();
                 if self.file_output {
@@ -311,8 +360,18 @@ impl Process {
             return Err(io::Error::other("tool may still be running"));
         }
         let until = Instant::now() + Duration::from_secs(1);
-        while !self.drain()? || self.child.try_wait()?.is_none() {
+        loop {
+            let eof = self.drain()?;
+            let exited = self.child.try_wait()?.is_some();
+            if exited && eof {
+                break;
+            }
             if Instant::now() >= until {
+                // The command may have finished just before the stop and left
+                // a detached process with its pipe.
+                if exited && self.may_outlive {
+                    break;
+                }
                 return Err(io::Error::other("worker exit unconfirmed"));
             }
         }

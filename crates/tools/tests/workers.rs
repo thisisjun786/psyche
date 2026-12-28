@@ -2,6 +2,7 @@
 #![cfg(any(target_os = "linux", target_os = "macos"))]
 
 #[path = "../src/process.rs"]
+#[allow(dead_code)] // Each test uses part of this module.
 mod process;
 #[path = "../src/tree.rs"]
 mod tree;
@@ -11,7 +12,7 @@ mod tree;
 mod detached;
 
 use process::Process;
-use psyche_tools::{CLEANUP_UNCONFIRMED, TOOL_FAILED, catalog, output};
+use psyche_tools::{Access, CLEANUP_UNCONFIRMED, TOOL_FAILED, catalog, output};
 use serde_json::json;
 use std::fs;
 use std::io::Write;
@@ -32,11 +33,16 @@ impl Session {
     }
 
     fn gate(&self, name: &str, args: serde_json::Value) -> Process {
+        self.with(Access::Session, name, args)
+    }
+
+    fn with(&self, access: Access, name: &str, args: serde_json::Value) -> Process {
         Process::gated(
             Path::new(env!("CARGO_BIN_EXE_psyche-worker")),
             &self.0,
             name,
             &args.to_string(),
+            access,
         )
         .unwrap()
     }
@@ -405,12 +411,12 @@ fn explicit_confinement_restricts_writes_or_refuses_to_launch() {
     let root = session.0.join("root");
     fs::create_dir(&root).unwrap();
     let args = json!({"command":"printf ok > inside && printf bad > ../outside"});
-    let mut worker = Process::gated_with(
+    let mut worker = Process::gated(
         Path::new(env!("CARGO_BIN_EXE_psyche-worker")),
         &root,
         "shell",
         &args.to_string(),
-        true,
+        Access::Confined,
     )
     .unwrap();
     worker.release().unwrap();
@@ -464,12 +470,12 @@ fn confined_shell_and_children_stay_in_the_session() {
                    ! (printf bad > link) && ! ls .. && ! /usr/bin/curl --version && \
                    ! (kill -0 $PPID) && printf done || exit 1; \
                    sleep 30 & echo $! > server";
-    let mut worker = Process::gated_with(
+    let mut worker = Process::gated(
         Path::new(env!("CARGO_BIN_EXE_psyche-worker")),
         &root,
         "shell",
         &json!({"command": command}).to_string(),
-        true,
+        Access::Confined,
     )
     .unwrap();
     worker.release().unwrap();
@@ -604,7 +610,13 @@ fn an_incompatible_worker_never_gets_the_request() {
     )
     .unwrap();
     fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
-    let result = Process::gated(&path, &session.0, "shell", r#"{"command":"echo work"}"#);
+    let result = Process::gated(
+        &path,
+        &session.0,
+        "shell",
+        r#"{"command":"echo work"}"#,
+        Access::Session,
+    );
     let error = result.err().expect("launched an incompatible worker");
     assert!(error.to_string().contains("version"), "{error}");
     assert!(
@@ -612,4 +624,393 @@ fn an_incompatible_worker_never_gets_the_request() {
             .unwrap_or_default()
             .is_empty()
     );
+}
+
+fn run(session: &Session, access: Access, name: &str, args: serde_json::Value) -> (String, bool) {
+    let mut worker = session.with(access, name, args);
+    worker.release().unwrap();
+    let text = finish(&mut worker);
+    (text, worker.failed() || worker.denied())
+}
+
+#[test]
+fn full_access_runs_ordinary_programs_and_changes_modes() {
+    let session = Session::new();
+    // Confinement denies each of these. The script must never be skipped.
+    let command = "printf '#!/bin/sh\\necho ran\\n' > tool.sh && chmod +x tool.sh && ./tool.sh && \
+                   python3 -c 'print(6*7)' && git init -q . && git status --short && \
+                   openssl version && [ -r /etc/passwd ] && head -c 1 /etc/passwd >/dev/null";
+    let (text, failed) = run(&session, Access::Full, "shell", json!({"command": command}));
+    assert!(!failed, "{text}");
+    assert!(text.contains("ran\n42\n"), "{text}");
+    if catalog::full_shell().ends_with("bash") {
+        let bash = json!({"command": "a=(one two); [[ ${a[1]} == two ]]"});
+        assert!(!run(&session, Access::Full, "shell", bash).1);
+    }
+    let (text, failed) = run(
+        &session,
+        Access::Full,
+        "shell",
+        json!({"command": "./missing-program"}),
+    );
+    assert!(failed, "{text}");
+}
+
+#[test]
+fn full_access_connects_to_a_socket() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let command =
+        format!("python3 -c 'import socket; socket.create_connection((\"127.0.0.1\", {port}), 5)'");
+    let session = Session::new();
+    let (text, failed) = run(&session, Access::Full, "shell", json!({"command": command}));
+    assert!(!failed, "{text}");
+}
+
+#[test]
+fn stopping_a_full_access_shell_leaves_no_process() {
+    let session = Session::new();
+    let command = "sleep 60 & echo $! > child; (sleep 60 & echo $! > nested; wait) & \
+                   while [ ! -s nested ]; do sleep 0.01; done; touch ready; wait";
+    let mut worker = session.with(Access::Full, "shell", json!({"command": command}));
+    worker.release().unwrap();
+    let until = Instant::now() + Duration::from_secs(10);
+    while !session.0.join("ready").exists() {
+        assert!(Instant::now() < until);
+        assert!(worker.poll().unwrap().is_none());
+    }
+    worker.interrupt("Stopped").unwrap();
+    for name in ["child", "nested"] {
+        let pid = fs::read_to_string(session.0.join(name)).unwrap();
+        assert_reaped(pid.trim().parse().unwrap());
+    }
+}
+
+#[test]
+fn full_access_timeout_ends_the_tree() {
+    let session = Session::new();
+    let args = json!({"command": "sleep 60 & echo $! > child; wait", "timeout": 1});
+    let start = Instant::now();
+    let mut worker = session.with(Access::Full, "shell", args);
+    worker.release().unwrap();
+    finish(&mut worker);
+    assert!(worker.interrupted && start.elapsed() < Duration::from_secs(10));
+    let pid = fs::read_to_string(session.0.join("child")).unwrap();
+    assert_reaped(pid.trim().parse().unwrap());
+}
+
+#[test]
+fn absolute_paths_stay_inside_unless_access_is_full() {
+    let session = Session::new();
+    let root = session.0.canonicalize().unwrap();
+    let work = Session(root.join("work"));
+    fs::create_dir(&work.0).unwrap();
+    let inside = work.0.join("src/new.txt");
+    let outside = root.join("outside.txt");
+    fs::write(&outside, "secret").unwrap();
+    std::os::unix::fs::symlink(&outside, work.0.join("link")).unwrap();
+    for access in [Access::Confined, Access::Session, Access::Full] {
+        let call = |name, args| run(&work, access, name, args);
+        let (text, failed) = call("write", json!({"path": inside, "content": "one\ntwo\n"}));
+        assert!(!failed, "{text}");
+        let edits = json!([{"oldText": "two", "newText": "three"}]);
+        assert!(!call("edit", json!({"path": inside, "edits": edits})).1);
+        assert_eq!(call("read", json!({"path": inside})).0, "one\nthree\n");
+        assert!(call("ls", json!({"path": work.0})).0.contains("src/"));
+        assert!(
+            call("grep", json!({"path": work.0, "pattern": "^thr"}))
+                .0
+                .ends_with("new.txt:2:three")
+        );
+        let full = access == Access::Full;
+        for path in [json!(outside), json!("../outside.txt"), json!("link")] {
+            let (text, failed) = call("read", json!({"path": path}));
+            assert_eq!(failed, !full, "{path} {text}");
+            assert_eq!(text.contains("secret"), full);
+        }
+        let sibling = format!("{}-other/file", work.0.display());
+        if !full {
+            assert!(
+                call("read", json!({"path": sibling}))
+                    .0
+                    .contains("outside the session")
+            );
+            assert!(call("write", json!({"path": outside, "content": "x"})).1);
+            assert!(call("ls", json!({"path": "/"})).1);
+        }
+    }
+    assert_eq!(fs::read_to_string(&outside).unwrap(), "secret");
+    // Writing through a link changes its target and keeps the link.
+    let (text, failed) = run(
+        &work,
+        Access::Full,
+        "write",
+        json!({"path": "link", "content": "new"}),
+    );
+    assert!(!failed, "{text}");
+    assert_eq!(fs::read_to_string(&outside).unwrap(), "new");
+    assert!(work.0.join("link").is_symlink());
+    let (text, _) = run(
+        &work,
+        Access::Full,
+        "find",
+        json!({"path": root, "pattern": "outside"}),
+    );
+    assert_eq!(text, outside.to_str().unwrap());
+    let (text, failed) = run(&work, Access::Full, "ls", json!({"path": "/"}));
+    assert!(!failed && text.contains("usr/"), "{text}");
+    drop(work);
+}
+
+#[test]
+fn new_files_follow_the_umask_and_replacements_keep_their_mode() {
+    use std::os::unix::fs::PermissionsExt;
+    let session = Session::new();
+    let mode = |name: &str| {
+        fs::metadata(session.0.join(name))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777
+    };
+    fs::write(session.0.join("plain"), "").unwrap();
+    fs::create_dir(session.0.join("dir")).unwrap();
+    for access in [Access::Confined, Access::Full] {
+        let path = format!("new-{access:?}/file");
+        let args = json!({"path": path, "content": "x"});
+        assert!(!run(&session, access, "write", args.clone()).1);
+        assert_eq!(mode(&path), mode("plain"));
+        assert_eq!(mode(path.split('/').next().unwrap()), mode("dir"));
+        for bits in [0o755, 0o600] {
+            let file = session.0.join(&path);
+            fs::set_permissions(file, fs::Permissions::from_mode(bits)).unwrap();
+            assert!(!run(&session, access, "write", args.clone()).1);
+            assert_eq!(mode(&path), bits);
+        }
+    }
+}
+
+#[test]
+fn a_failed_match_names_the_edit_and_the_closest_line() {
+    let session = Session::new();
+    fs::write(
+        session.0.join("f.rs"),
+        "fn main() {\n    let total = 1;\n    print(total);\n}\nfn main() {\n}\n",
+    )
+    .unwrap();
+    let edit = |old: &str| {
+        let edits = json!([
+            {"oldText": "print(total)", "newText": "show(total)"},
+            {"oldText": old, "newText": "x"}
+        ]);
+        let (text, failed) = run(
+            &session,
+            Access::Session,
+            "edit",
+            json!({"path": "f.rs", "edits": edits}),
+        );
+        assert!(failed);
+        text
+    };
+    let text = edit("fn main() {\n    let total = 2;");
+    assert!(text.contains("edits[1].oldText: no match"), "{text}");
+    assert!(
+        text.contains("line 2:") && text.contains("\n2:     let total = 1;"),
+        "{text}"
+    );
+    assert!(edit("  let total = 1;\n  print(total);").contains("Only whitespace differs"));
+    assert!(edit("qqqqqqqqqqqq").contains("No similar text"));
+    let text = edit("fn main() {");
+    assert!(
+        text.contains("edits[1].oldText: match is not unique"),
+        "{text}"
+    );
+    assert!(text.contains("lines 1 and 5"), "{text}");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_masked_sandbox_denial_is_not_a_success() {
+    let session = Session::new();
+    for command in [
+        "python3 --version 2>&1 | tail -1",
+        "cat /etc/hosts; echo done",
+    ] {
+        let (text, failed) = run(
+            &session,
+            Access::Confined,
+            "shell",
+            json!({"command": command}),
+        );
+        assert!(failed, "{text}");
+    }
+    let (text, failed) = run(
+        &session,
+        Access::Confined,
+        "shell",
+        json!({"command": "echo fine"}),
+    );
+    assert!(!failed, "{text}");
+}
+
+/// Ends one detached process, even when an assertion fails first.
+struct Daemon(u32);
+
+impl Daemon {
+    fn alive(&self) -> bool {
+        // SAFETY: signal zero only queries this test's own process.
+        unsafe { libc::kill(self.0 as i32, 0) == 0 }
+    }
+}
+
+impl Drop for Daemon {
+    fn drop(&mut self) {
+        // SAFETY: the process belongs to this test and was last seen alive.
+        unsafe { libc::kill(self.0 as i32, libc::SIGKILL) };
+    }
+}
+
+#[test]
+fn a_detached_server_outlives_only_a_full_access_command_that_finishes() {
+    let session = Session::new();
+    let server = "import os, sys, time\nif sys.argv[1] == 'session': os.setsid()\nopen('pid', 'w').write(str(os.getpid()))\ntime.sleep(60)\n";
+    fs::write(session.0.join("server.py"), server).unwrap();
+    let ready = "while [ ! -s pid ]; do sleep 0.01; done; echo started";
+    // The second kind keeps the command's own output pipe open.
+    let starts = [
+        "nohup python3 server.py stay > log 2>&1 &",
+        "python3 server.py session &",
+    ];
+    let pid = || {
+        let text = fs::read_to_string(session.0.join("pid")).unwrap();
+        fs::remove_file(session.0.join("pid")).unwrap();
+        text.parse::<u32>().unwrap()
+    };
+    for start in starts {
+        let args = json!({"command": format!("sleep 60 & echo $! > job; {start} {ready}")});
+        let begun = Instant::now();
+        let (text, failed) = run(&session, Access::Full, "shell", args.clone());
+        let daemon = Daemon(pid());
+        assert!(!failed && text.starts_with("started\n"), "{text}");
+        assert!(text.contains("Detached processes keep running."), "{text}");
+        assert!(begun.elapsed() < Duration::from_secs(8));
+        assert!(daemon.alive(), "{start}");
+        // An ordinary job still ends with its command.
+        let job = fs::read_to_string(session.0.join("job")).unwrap();
+        assert_reaped(job.trim().parse().unwrap());
+        // A later call neither waits for the server nor ends it.
+        let (text, failed) = run(
+            &session,
+            Access::Full,
+            "shell",
+            json!({"command": "echo ok"}),
+        );
+        assert!(!failed && text.starts_with("ok"), "{text}");
+        assert!(daemon.alive(), "{start}");
+        let id = daemon.0;
+        drop(daemon);
+        assert_reaped(id);
+
+        // Any other mode ends the same server with the command.
+        let (text, _) = run(&session, Access::Session, "shell", args);
+        assert!(text.contains("Background processes ended."), "{text}");
+        assert_reaped(pid());
+
+        // So does a time limit, even with full access.
+        let args = json!({"command": format!("{start} {ready}; sleep 60"), "timeout": 2});
+        let mut worker = session.with(Access::Full, "shell", args);
+        worker.release().unwrap();
+        finish(&mut worker);
+        assert!(worker.interrupted);
+        assert_reaped(pid());
+    }
+}
+
+#[test]
+fn a_job_that_detaches_after_its_shell_exits_is_kept() {
+    let session = Session::new();
+    let script = "import os, time; open('pid', 'w').write(str(os.getpid())); time.sleep(0.1); os.setsid(); time.sleep(60)";
+    let command = format!("python3 -c \"{script}\" > /dev/null 2>&1 &");
+    let (text, failed) = run(&session, Access::Full, "shell", json!({"command": command}));
+    assert!(
+        !failed && text.contains("Detached processes keep running."),
+        "{text}"
+    );
+    let pid = fs::read_to_string(session.0.join("pid")).unwrap();
+    assert!(Daemon(pid.parse().unwrap()).alive());
+}
+
+#[test]
+fn output_dropped_after_a_full_access_command_exits_is_reported() {
+    use psyche_tools::output::MAX_BYTES;
+    let session = Session::new();
+    let early = MAX_BYTES - 20_000;
+    let command = format!(
+        "head -c {early} /dev/zero | tr '\\0' x; while [ ! -e go ]; do sleep 0.01; done; \
+         head -c 30000 /dev/zero | tr '\\0' y"
+    );
+    let mut worker = session.with(Access::Full, "shell", json!({"command": command}));
+    worker.release().unwrap();
+    let until = Instant::now() + Duration::from_secs(10);
+    while worker.partial().len() < early {
+        assert!(Instant::now() < until);
+        assert!(worker.poll().unwrap().is_none());
+    }
+    // Let the rest wait in the pipe until the worker is gone.
+    fs::write(session.0.join("go"), "").unwrap();
+    while worker.child.try_wait().unwrap().is_none() {
+        assert!(Instant::now() < until);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let text = finish(&mut worker);
+    assert!(worker.interrupted);
+    assert!(
+        text.starts_with("[stopped: output limit of"),
+        "{}",
+        &text[..80]
+    );
+    assert!(text.ends_with('y'));
+}
+
+#[test]
+fn a_write_through_a_linked_folder_reaches_the_file_its_link_names() {
+    use std::os::unix::fs::symlink;
+    let session = Session::new();
+    let root = &session.0;
+    fs::create_dir_all(root.join("real/deep")).unwrap();
+    symlink("real/deep", root.join("folder")).unwrap();
+    // From real/deep this names real/target, not the target beside `folder`.
+    symlink("../target", root.join("real/deep/link")).unwrap();
+    fs::write(root.join("target"), "untouched").unwrap();
+    fs::write(root.join("real/target"), "old").unwrap();
+    let args = json!({"path": "folder/link", "content": "new"});
+    let (text, failed) = run(&session, Access::Full, "write", args);
+    assert!(!failed, "{text}");
+    assert_eq!(
+        fs::read_to_string(root.join("target")).unwrap(),
+        "untouched"
+    );
+    assert_eq!(fs::read_to_string(root.join("real/target")).unwrap(), "new");
+    assert!(root.join("real/deep/link").is_symlink());
+}
+
+#[test]
+fn a_full_access_result_keeps_everything_written_before_the_exit() {
+    let session = Session::new();
+    // The detached process still holds the pipe, so there is no end of file.
+    let command = "python3 -c 'import os, time; os.setsid(); open(\"pid\", \"w\").write(str(os.getpid())); time.sleep(60)' & \
+                   while [ ! -s pid ]; do sleep 0.01; done; head -c 60000 /dev/zero | tr '\\0' z; printf end";
+    let mut worker = session.with(Access::Full, "shell", json!({"command": command}));
+    worker.release().unwrap();
+    let until = Instant::now() + Duration::from_secs(10);
+    while worker.child.try_wait().unwrap().is_none() {
+        assert!(Instant::now() < until);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let text = finish(&mut worker);
+    let pid = fs::read_to_string(session.0.join("pid")).unwrap();
+    let daemon = Daemon(pid.parse().unwrap());
+    assert!(daemon.alive() && !worker.failed());
+    assert_eq!(text.matches('z').count(), 60_000);
+    assert!(text.contains("zend\n[exit status: 0]"));
 }

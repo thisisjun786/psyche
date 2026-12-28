@@ -455,8 +455,9 @@ fn endpoint(
     };
     if let Some(name) = take("subscription")? {
         let provider = Provider::parse(&name).filter(|_| fields.is_empty());
-        let provider = provider
-            .ok_or_else(|| refuse(".subscription must be claude, with no other setting"))?;
+        let provider = provider.ok_or_else(|| {
+            refuse(".subscription must be claude or codex, with no other setting")
+        })?;
         return subscription::settings(provider, lookup).map(Endpoint::Subscription);
     }
     let mut take = |field: &str| match fields.remove(field) {

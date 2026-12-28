@@ -131,7 +131,7 @@ fn an_approved_parent_shell_cannot_write_outside_its_grant_without_plugs() {
         reply(format, Some(("shell-call", "shell", args))),
         reply(format, None),
     ]);
-    let output = run(root, format, &gateway, "all", "check");
+    let output = run(root, format, &gateway, "shell", "check");
     assert!(!root.join("outside").try_exists().unwrap(), "{output:?}");
     let journal = Sessions::at(root.join("sessions"))
         .entries(&parent_key())

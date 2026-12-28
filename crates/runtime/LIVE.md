@@ -46,8 +46,9 @@ Calls that copy private notes or session instructions are blocked before
 asking for approval or delegating. This checks direct text copies, including
 decoded argument strings and excerpts spanning the session instruction
 boundary. Fragments shorter than eight characters must match a whole
-argument value or call ID, so common headings and status words can occur
-in other text and field names. The check cannot recognize arbitrary
+argument value or call ID, so common status words can occur in other text
+and field names. The granted folder and Markdown headings in instructions
+are never private on their own. The check cannot recognize arbitrary
 paraphrases. Permitted questions retain the exact proposed call.
 
 Icarus calls the synchronous store factory on a blocking thread. It must open
@@ -60,6 +61,16 @@ Set `parts.child_tools` to exclude tools from inherited grants and reject
 delegations that request them explicitly. The default allows all otherwise
 eligible tools. Reopening can restrict the recorded grant further. It
 cannot expand it.
+
+Set `parts.guards` to a `WorkGuards` for unattended work. It names the tools
+that change files and the tools that can run the result. Three failing rounds
+of one tool in a row add a note to the next request that suggests another
+approach. With `verify`, an answer that follows an edit without a later
+successful run continues the same run once, with a note asking for a check.
+Another such note requires a successful run first. The runtime skips it when
+fewer than four turns remain or the grant lacks a running tool. Set `verify`
+only when those tools need no further approval. Both notes are recorded and
+appended, so earlier request bytes stay the same. The default is `None`.
 
 The parent syncs the child key before launch. Several children can run
 together. Each records its end before the parent delivers the result once.

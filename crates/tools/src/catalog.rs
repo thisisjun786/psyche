@@ -13,6 +13,26 @@ const MAX_LIMIT: usize = 10_000;
 const DEFAULT_TIMEOUT: u64 = 120;
 const MAX_TIMEOUT: u64 = 30 * 60;
 
+/// How far the session's tools reach. The host decides and tells the model.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum Access {
+    /// Files in the session directory and a sandboxed shell.
+    Confined,
+    /// Files in the session directory and an ordinary shell.
+    #[default]
+    Session,
+    /// Any file path and an ordinary shell, as the host account.
+    Full,
+}
+
+/// The shell of a session with full access. Commands often assume Bash.
+pub fn full_shell() -> &'static str {
+    ["/bin/bash", "/usr/bin/bash"]
+        .into_iter()
+        .find(|path| std::path::Path::new(path).is_file())
+        .unwrap_or("/bin/sh")
+}
+
 fn tool(name: &str, about: &str, properties: Value, required: &[&str]) -> Value {
     let mut definition = json!({
         "name": name,
@@ -32,9 +52,35 @@ fn tool(name: &str, about: &str, properties: Value, required: &[&str]) -> Value 
 
 /// Record this list in byte order when opening a session.
 pub fn catalog() -> Vec<Value> {
+    catalog_for(Access::Session)
+}
+
+/// Only descriptions depend on the access. Names and arguments never do.
+pub fn catalog_for(access: Access) -> Vec<Value> {
     let path = json!({
-        "type": "string", "minLength": 1, "description": "Path relative to the session directory."
+        "type": "string", "minLength": 1, "description": match access {
+            Access::Full => "Absolute path, or relative to the session directory.",
+            _ => "Path in the session directory, relative to it or absolute.",
+        }
     });
+    let shell = match access {
+        Access::Confined => {
+            "Run a sandboxed sh command in the session directory. Only basic file and text utilities run. Python, git, compilers, package managers, chmod, the network and outside paths are denied.".to_owned()
+        }
+        Access::Session => {
+            "Run an ordinary sh command in the session directory with every program the host account can use.".to_owned()
+        }
+        Access::Full => format!(
+            "Run an unrestricted {} command in the session directory with every installed program, package managers, the network and any path.",
+            full_shell().rsplit('/').next().unwrap_or("sh")
+        ),
+    };
+    let background = match access {
+        Access::Full => {
+            "Background jobs end with the command unless detached. To keep a server running, start it with nohup or setsid, end with & and redirect its output to a file."
+        }
+        _ => "Background jobs end with the command.",
+    };
     let mut root = path.clone();
     root["default"] = json!(".");
     let search = json!({"path": root, "pattern": {"type": "string", "minLength": 1}});
@@ -67,7 +113,7 @@ pub fn catalog() -> Vec<Value> {
         ),
         tool(
             "grep",
-            "Recursively search UTF-8 lines for literal text. Return path, line number and text in path and line order.",
+            "Recursively search UTF-8 lines with a regular expression such as `fn (read|write)_\\w+`. An invalid expression is searched as literal text. Return path, line number and text in path and line order.",
             search,
             &["pattern"],
         ),
@@ -93,7 +139,7 @@ pub fn catalog() -> Vec<Value> {
         tool(
             "shell",
             &format!(
-                "Run a shell command in the session directory. Timeout defaults to {DEFAULT_TIMEOUT} seconds, maximum {MAX_TIMEOUT} seconds. Background jobs end with the command."
+                "{shell} The last command sets the exit status. Timeout defaults to {DEFAULT_TIMEOUT} seconds, maximum {MAX_TIMEOUT} seconds. {background}"
             ),
             json!({
                 "command": {"type": "string", "minLength": 1},

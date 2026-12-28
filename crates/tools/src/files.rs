@@ -8,8 +8,13 @@
 //! Rename is atomic, but is not compare-and-swap against concurrent
 //! writers. The host serializes mutations. Replacement preserves rwx bits,
 //! not ownership, ACLs or xattrs. A killed writer can leave a staging file.
+//!
+//! `Reach::Any` drops the containment rules for a caller that already has the
+//! host account's full access. The kernel resolves links, parents and mounts.
 
 use psyche_tools::output::MAX_BYTES;
+use regex::Regex;
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::ffi::{CStr, CString};
 use std::fs::{File, Permissions};
@@ -17,6 +22,7 @@ use std::hash::{BuildHasher, RandomState};
 use std::io::{self, BufRead, BufReader, Write};
 use std::os::fd::{AsRawFd, FromRawFd, IntoRawFd};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 const LIMIT: Duration = Duration::from_secs(120);
@@ -41,6 +47,15 @@ impl Deadline {
         }
         Ok(())
     }
+}
+
+/// Which paths a file tool may name.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Reach {
+    /// The session directory only, without following links.
+    Session,
+    /// Any path the host account can open.
+    Any,
 }
 
 fn invalid(message: &str) -> io::Error {
@@ -114,35 +129,84 @@ fn prefix(
     Ok((text, more))
 }
 
-fn components(path: &str) -> io::Result<Vec<CString>> {
-    if path.is_empty() || path.starts_with('/') || path.as_bytes().contains(&0) {
-        return Err(invalid("expected a nonempty relative path without NUL"));
+/// A starting directory and the names to open beneath it, one at a time.
+struct Route {
+    start: &'static str,
+    parts: Vec<CString>,
+}
+
+fn route(path: &str, reach: Reach) -> io::Result<Route> {
+    if path.is_empty() || path.as_bytes().contains(&0) {
+        return Err(invalid("expected a nonempty path without NUL"));
     }
-    path.split('/')
+    let mut start = ".";
+    let mut rest = path;
+    let inside;
+    if path.starts_with('/') {
+        if reach == Reach::Any {
+            start = "/";
+        } else {
+            inside = within(&std::env::current_dir()?, path)?;
+            rest = &inside;
+        }
+    }
+    let parts = rest
+        .split('/')
         .filter(|part| !matches!(*part, "" | "."))
         .map(|part| {
-            if part == ".." {
+            if part == ".." && reach == Reach::Session {
                 return Err(invalid("parent traversal is forbidden"));
             }
             CString::new(part).map_err(|_| invalid("invalid name"))
         })
-        .collect()
+        .collect::<io::Result<_>>()?;
+    Ok(Route { start, parts })
 }
 
-fn open(dir: &File, name: &CStr, flags: i32) -> io::Result<File> {
+// Compare names only. Resolving an outside path would reveal whether it exists.
+fn within(root: &Path, path: &str) -> io::Result<String> {
+    Path::new(path)
+        .strip_prefix(root)
+        .ok()
+        .and_then(Path::to_str)
+        .map(str::to_owned)
+        .ok_or_else(|| invalid("path is outside the session directory"))
+}
+
+fn open(dir: &File, name: &CStr, flags: i32, reach: Reach) -> io::Result<File> {
+    create(dir, name, flags, reach, 0o600)
+}
+
+fn create(dir: &File, name: &CStr, flags: i32, reach: Reach, mode: u16) -> io::Result<File> {
     #[cfg(test)]
     if flags & libc::O_DIRECTORY == 0 {
         changes::before_open();
     }
-    let flags = flags | libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK | libc::O_NOCTTY;
+    let flags = flags | libc::O_CLOEXEC | libc::O_NONBLOCK | libc::O_NOCTTY;
+    let fd = match reach {
+        // SAFETY: the directory and C string live across openat. The variadic
+        // mode is promoted to int even on platforms with a 16-bit mode_t.
+        Reach::Any => unsafe {
+            libc::openat(dir.as_raw_fd(), name.as_ptr(), flags, i32::from(mode))
+        },
+        Reach::Session => beneath(dir, name, flags | libc::O_NOFOLLOW, mode),
+    };
+    if fd < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: openat transferred a new descriptor to us.
+    Ok(unsafe { File::from_raw_fd(fd) })
+}
+
+fn beneath(dir: &File, name: &CStr, flags: i32, mode: u16) -> i32 {
     #[cfg(target_os = "linux")]
-    let fd = {
+    {
         // SAFETY: all fields of open_how are unsigned integers.
         let mut how: libc::open_how = unsafe { std::mem::zeroed() };
         how.flags = flags as u64;
         how.resolve = libc::RESOLVE_BENEATH | libc::RESOLVE_NO_SYMLINKS | libc::RESOLVE_NO_XDEV;
         if flags & libc::O_CREAT != 0 {
-            how.mode = 0o600;
+            how.mode = mode.into();
         }
         // SAFETY: all input storage lives across the call, with the size
         // of the exact kernel structure passed as the last argument.
@@ -155,32 +219,28 @@ fn open(dir: &File, name: &CStr, flags: i32) -> io::Result<File> {
                 std::mem::size_of_val(&how),
             ) as i32
         }
-    };
-    // SAFETY: the directory and C string live across openat. The variadic
-    // mode is promoted to int even on platforms with a 16-bit mode_t.
-    #[cfg(target_os = "macos")]
-    let fd = unsafe { libc::openat(dir.as_raw_fd(), name.as_ptr(), flags, 0o600_i32) };
-    if fd < 0 {
-        return Err(io::Error::last_os_error());
     }
-    // SAFETY: openat transferred a new descriptor to us.
-    Ok(unsafe { File::from_raw_fd(fd) })
+    // SAFETY: as for the openat call above.
+    #[cfg(target_os = "macos")]
+    unsafe {
+        libc::openat(dir.as_raw_fd(), name.as_ptr(), flags, i32::from(mode))
+    }
 }
 
-fn directory(parts: &[CString], create: bool) -> io::Result<File> {
-    let mut dir = File::open(".")?;
-    for part in parts {
+fn directory(route: &Route, create: bool, reach: Reach) -> io::Result<File> {
+    let mut dir = File::open(route.start)?;
+    for part in &route.parts {
         let flags = libc::O_RDONLY | libc::O_DIRECTORY;
-        dir = match open(&dir, part, flags) {
+        dir = match open(&dir, part, flags, reach) {
             Err(e) if create && e.kind() == io::ErrorKind::NotFound => {
                 // SAFETY: part is a single name beneath a live directory.
-                if unsafe { libc::mkdirat(dir.as_raw_fd(), part.as_ptr(), 0o700) } < 0 {
+                if unsafe { libc::mkdirat(dir.as_raw_fd(), part.as_ptr(), 0o777) } < 0 {
                     let error = io::Error::last_os_error();
                     if error.kind() != io::ErrorKind::AlreadyExists {
                         return Err(error);
                     }
                 }
-                open(&dir, part, flags)?
+                open(&dir, part, flags, reach)?
             }
             other => other?,
         };
@@ -188,26 +248,58 @@ fn directory(parts: &[CString], create: bool) -> io::Result<File> {
     Ok(dir)
 }
 
-fn parent(path: &str, create: bool) -> io::Result<(File, CString)> {
-    let mut parts = components(path)?;
+fn parent(path: &str, create: bool, reach: Reach) -> io::Result<(File, CString)> {
+    let mut route = route(path, reach)?;
     if path.ends_with('/') || path.ends_with("/.") {
         return Err(invalid("expected a file name"));
     }
-    let name = parts.pop().ok_or_else(|| invalid("expected a file name"))?;
-    Ok((directory(&parts, create)?, name))
+    let name = route
+        .parts
+        .pop()
+        .ok_or_else(|| invalid("expected a file name"))?;
+    Ok((directory(&route, create, reach)?, name))
+}
+
+// Publishing by rename would replace a link itself. Name its target instead,
+// including one that does not exist yet.
+fn destination(path: &str, reach: Reach) -> io::Result<Cow<'_, str>> {
+    let mut target = Cow::Borrowed(path);
+    if reach == Reach::Session {
+        return Ok(target);
+    }
+    for _ in 0..40 {
+        let Ok(link) = std::fs::read_link(&*target) else {
+            return Ok(target);
+        };
+        let next = Path::new(&*target)
+            .parent()
+            .unwrap_or(Path::new("."))
+            .join(link);
+        target = Cow::Owned(
+            next.into_os_string()
+                .into_string()
+                .map_err(|_| invalid("non-UTF-8 link target"))?,
+        );
+    }
+    Err(invalid("too many symbolic links"))
 }
 
 fn stat(dir: &File, name: &CStr) -> io::Result<libc::stat> {
+    stat_with(dir, name, libc::AT_SYMLINK_NOFOLLOW)
+}
+
+/// Inspect what a caller named, following a link only with full reach.
+fn named(dir: &File, name: &CStr, reach: Reach) -> io::Result<libc::stat> {
+    match reach {
+        Reach::Session => stat(dir, name),
+        Reach::Any => stat_with(dir, name, 0),
+    }
+}
+
+fn stat_with(dir: &File, name: &CStr, flags: i32) -> io::Result<libc::stat> {
     let mut info = std::mem::MaybeUninit::uninit();
-    // SAFETY: fstatat initializes info on success, without resolving links.
-    let rc = unsafe {
-        libc::fstatat(
-            dir.as_raw_fd(),
-            name.as_ptr(),
-            info.as_mut_ptr(),
-            libc::AT_SYMLINK_NOFOLLOW,
-        )
-    };
+    // SAFETY: fstatat initializes info on success.
+    let rc = unsafe { libc::fstatat(dir.as_raw_fd(), name.as_ptr(), info.as_mut_ptr(), flags) };
     if rc < 0 {
         return Err(io::Error::last_os_error());
     }
@@ -215,23 +307,27 @@ fn stat(dir: &File, name: &CStr) -> io::Result<libc::stat> {
     Ok(unsafe { info.assume_init() })
 }
 
-fn regular(info: &libc::stat) -> bool {
-    info.st_mode & libc::S_IFMT == libc::S_IFREG && info.st_nlink == 1
+// Another link could be a way out of the session directory.
+fn regular(info: &libc::stat, reach: Reach) -> bool {
+    info.st_mode & libc::S_IFMT == libc::S_IFREG && (reach == Reach::Any || info.st_nlink == 1)
 }
 
-fn same_file(before: &libc::stat, now: &libc::stat) -> io::Result<()> {
-    if !regular(before)
-        || !regular(now)
+fn same_file(before: &libc::stat, now: &libc::stat, reach: Reach) -> io::Result<()> {
+    if !regular(before, reach)
+        || !regular(now, reach)
         || before.st_dev != now.st_dev
         || before.st_ino != now.st_ino
     {
-        return Err(invalid("file changed or is not a single-link regular file"));
+        return Err(invalid(match reach {
+            Reach::Session => "file changed or is not a single-link regular file",
+            Reach::Any => "file changed or is not a regular file",
+        }));
     }
     Ok(())
 }
 
-fn unchanged(before: &libc::stat, now: &libc::stat) -> io::Result<()> {
-    same_file(before, now)?;
+fn unchanged(before: &libc::stat, now: &libc::stat, reach: Reach) -> io::Result<()> {
+    same_file(before, now, reach)?;
     if before.st_size != now.st_size
         || before.st_mtime != now.st_mtime
         || before.st_mtime_nsec != now.st_mtime_nsec
@@ -260,25 +356,28 @@ struct Original {
     before: libc::stat,
 }
 
-fn open_regular(dir: &File, name: &CStr, access: i32) -> io::Result<Original> {
-    let info = stat(dir, name)?;
-    if !regular(&info) {
-        return Err(invalid("expected a single-link regular file"));
+fn open_regular(dir: &File, name: &CStr, access: i32, reach: Reach) -> io::Result<Original> {
+    let info = named(dir, name, reach)?;
+    if !regular(&info, reach) {
+        return Err(invalid(match reach {
+            Reach::Session => "expected a single-link regular file",
+            Reach::Any => "expected a regular file",
+        }));
     }
-    let file = open(dir, name, access)?;
+    let file = open(dir, name, access, reach)?;
     let opened = descriptor_stat(&file)?;
     if access == libc::O_RDONLY {
-        same_file(&info, &opened)?;
+        same_file(&info, &opened, reach)?;
     } else {
-        unchanged(&info, &opened)?;
+        unchanged(&info, &opened, reach)?;
     }
     Ok(Original { file, before: info })
 }
 
-fn load(dir: &File, name: &CStr) -> io::Result<Original> {
+fn load(dir: &File, name: &CStr, reach: Reach) -> io::Result<Original> {
     // A writable directory alone would let rename bypass the file's ACL.
     // Open without truncating so the kernel checks the caller's access.
-    open_regular(dir, name, libc::O_RDWR)
+    open_regular(dir, name, libc::O_RDWR, reach)
 }
 
 pub(crate) struct Capture {
@@ -295,13 +394,18 @@ impl Capture {
     }
 }
 
-pub(crate) fn read_output(path: &str, offset: usize, limit: usize) -> Result<Capture, String> {
+pub(crate) fn read_output(
+    path: &str,
+    offset: usize,
+    limit: usize,
+    reach: Reach,
+) -> Result<Capture, String> {
     result(path, |deadline| {
         if offset == 0 || limit == 0 {
             return Err(invalid("offset and limit must be positive"));
         }
-        let (dir, name) = parent(path, false)?;
-        let mut reader = BufReader::new(open_regular(&dir, &name, libc::O_RDONLY)?.file);
+        let (dir, name) = parent(path, false, reach)?;
+        let mut reader = BufReader::new(open_regular(&dir, &name, libc::O_RDONLY, reach)?.file);
         // A single skipped line may itself be arbitrarily large.
         let mut remaining = offset - 1;
         while remaining > 0 {
@@ -357,6 +461,7 @@ fn replace(
     original: Option<&Original>,
     text: &str,
     deadline: Deadline,
+    reach: Reach,
 ) -> io::Result<()> {
     deadline.check()?;
     let nonce = RandomState::new().hash_one(name);
@@ -364,7 +469,11 @@ fn replace(
     if temp.as_c_str() == name {
         return Err(invalid("staging name collision"));
     }
-    let mut file = open(dir, &temp, libc::O_CREAT | libc::O_EXCL | libc::O_WRONLY)?;
+    // The umask applies to a new file. A replacement stays private until it
+    // takes the original's permissions.
+    let mode = if original.is_some() { 0o600 } else { 0o666 };
+    let flags = libc::O_CREAT | libc::O_EXCL | libc::O_WRONLY;
+    let mut file = create(dir, &temp, flags, reach, mode)?;
     let mut update = || {
         for chunk in text.as_bytes().chunks(64 * 1024) {
             deadline.check()?;
@@ -376,13 +485,13 @@ fn replace(
         file.sync_all()?;
         #[cfg(test)]
         changes::after_staging();
-        unchanged(&descriptor_stat(&file)?, &stat(dir, &temp)?)?;
+        unchanged(&descriptor_stat(&file)?, &stat(dir, &temp)?, reach)?;
         deadline.check()?;
         let fd = dir.as_raw_fd();
         let rc = if let Some(old) = original {
             // A fresh fstat of the original descriptor would also see an
             // in-place save. Compare the name to the pre-read snapshot.
-            unchanged(&old.before, &stat(dir, name)?)?;
+            unchanged(&old.before, &stat(dir, name)?, reach)?;
             deadline.check()?;
             // SAFETY: both names are live, single components on the same fd.
             unsafe { libc::renameat(fd, temp.as_ptr(), fd, name.as_ptr()) }
@@ -417,39 +526,165 @@ fn replace(
     outcome
 }
 
-pub(crate) fn write(path: &str, content: &str) -> Result<String, String> {
+pub(crate) fn write_file(path: &str, content: &str, reach: Reach) -> Result<String, String> {
     result(path, |deadline| {
         if content.len() > MAX_BYTES {
             return Err(too_large());
         }
-        let (dir, name) = parent(path, true)?;
-        let original = match open_regular(&dir, &name, libc::O_WRONLY) {
+        let (dir, name) = parent(&destination(path, reach)?, true, reach)?;
+        let original = match open_regular(&dir, &name, libc::O_WRONLY, reach) {
             Ok(file) => Some(file),
             Err(e) if e.kind() == io::ErrorKind::NotFound => None,
             Err(e) => return Err(e),
         };
-        replace(&dir, &name, original.as_ref(), content, deadline)?;
+        replace(&dir, &name, original.as_ref(), content, deadline, reach)?;
         Ok(format!("Wrote {} bytes to {path}", content.len()))
     })
+}
+
+/// Keep the text that failed. Sorting for the search loses its edit number.
+#[derive(Debug)]
+enum Fault<'a> {
+    Missing(&'a str),
+    Repeated(&'a str),
+    Other(io::Error),
+}
+
+impl From<io::Error> for Fault<'_> {
+    fn from(error: io::Error) -> Self {
+        Self::Other(error)
+    }
+}
+
+impl std::fmt::Display for Fault<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Missing(_) => f.write_str("no match"),
+            Self::Repeated(_) => f.write_str("match is not unique"),
+            Self::Other(error) => error.fmt(f),
+        }
+    }
+}
+
+impl Fault<'_> {
+    /// Name the edit and show the file text it most likely meant.
+    fn explain(self, original: &str, edits: &[(&str, &str)], deadline: Deadline) -> io::Error {
+        let (Self::Missing(old) | Self::Repeated(old)) = self else {
+            let Self::Other(error) = self else {
+                unreachable!()
+            };
+            return error;
+        };
+        let index = edits
+            .iter()
+            .position(|(text, _)| std::ptr::eq(*text, old))
+            .unwrap_or_default();
+        let mut message = format!("edits[{index}].oldText: {self}");
+        match self {
+            Self::Missing(_) => match closest(original, old, deadline) {
+                Some(context) => message.push_str(&context),
+                None => message.push_str(". No similar text in the file. Read it again"),
+            },
+            _ => {
+                let start = original.find(old).unwrap_or_default();
+                let next = start + old.chars().next().map_or(0, char::len_utf8);
+                let again = original[next..].find(old).map_or(start, |at| next + at);
+                let line = |at: usize| original[..at].matches('\n').count() + 1;
+                message.push_str(&format!(
+                    ". It matches at lines {} and {}. Include more surrounding text",
+                    line(start),
+                    line(again)
+                ));
+            }
+        }
+        invalid(&message)
+    }
+}
+
+/// Find the line where the requested text comes closest and first differs.
+fn closest(original: &str, old: &str, deadline: Deadline) -> Option<String> {
+    const RUN: usize = 64;
+    const WIDTH: usize = 160;
+    let shared = |a: &str, b: &str| {
+        let front = a.bytes().zip(b.bytes()).take_while(|(a, b)| a == b).count();
+        let left = a.len().min(b.len()) - front;
+        let back = a.bytes().rev().zip(b.bytes().rev()).take(left);
+        front + back.take_while(|(a, b)| a == b).count()
+    };
+    let wanted: Vec<&str> = old
+        .trim()
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .take(RUN)
+        .collect();
+    let lines: Vec<&str> = original.lines().collect();
+    let first = *wanted.first()?;
+    // (matching lines, shared bytes of the first difference, its line index)
+    let mut best = (0, 0, 0);
+    for start in 0..lines.len() {
+        deadline.check().ok()?;
+        let mut run = 0;
+        let mut last = start;
+        let mut at = start;
+        let mut partial = 0;
+        while let (Some(want), Some(line)) = (wanted.get(run), lines.get(at)) {
+            let line = line.trim();
+            if line.is_empty() && at != start {
+                at += 1;
+                continue;
+            }
+            last = at;
+            if line != *want {
+                partial = shared(line, want);
+                break;
+            }
+            run += 1;
+            at += 1;
+        }
+        if (run, partial) > (best.0, best.1) {
+            best = (run, partial, last);
+        }
+    }
+    let (run, partial, at) = best;
+    if run == 0 && partial * 3 < first.len() {
+        return None;
+    }
+    let mut text = if run == wanted.len() {
+        ". Only whitespace differs. Closest text:".to_owned()
+    } else {
+        format!(". Closest text, first differing at line {}:", at + 1)
+    };
+    for (index, line) in lines
+        .iter()
+        .enumerate()
+        .take(at + 2)
+        .skip(at.saturating_sub(1))
+    {
+        let end = line.floor_char_boundary(WIDTH);
+        let more = if end < line.len() { "…" } else { "" };
+        text.push_str(&format!("\n{}: {}{more}", index + 1, &line[..end]));
+    }
+    Some(text)
 }
 
 // Index an eight-byte prefix of each long match. A matching window only
 // selects candidates; check every byte before accepting a position. Scan
 // overlapping windows so a repeated match cannot hide behind the first.
-fn locate_long(
+fn locate_long<'a>(
     original: &str,
-    ranges: &mut [(usize, &str, &str)],
+    ranges: &mut [(usize, &'a str, &str)],
     deadline: Deadline,
-) -> io::Result<()> {
+) -> Result<(), Fault<'a>> {
     if ranges.len() <= 32 || ranges[0].1.len() < 8 {
         for (position, old, _) in ranges {
             deadline.check()?;
             #[cfg(test)]
             matcher::scan();
-            let start = original.find(*old).ok_or_else(|| invalid("no match"))?;
+            let start = original.find(*old).ok_or(Fault::Missing(old))?;
             let next = start + old.chars().next().unwrap().len_utf8();
             if original[next..].contains(*old) {
-                return Err(invalid("match is not unique"));
+                return Err(Fault::Repeated(old));
             }
             *position = start;
         }
@@ -489,12 +724,12 @@ fn locate_long(
         }
     }
     // Report missing and repeated patterns in the original validation order.
-    for ((position, _, _), duplicate) in ranges.iter().zip(repeated) {
-        if *position == usize::MAX {
-            return Err(invalid("no match"));
+    for (&(position, old, _), duplicate) in ranges.iter().zip(repeated) {
+        if position == usize::MAX {
+            return Err(Fault::Missing(old));
         }
         if duplicate {
-            return Err(invalid("match is not unique"));
+            return Err(Fault::Repeated(old));
         }
     }
     Ok(())
@@ -504,11 +739,11 @@ fn locate_long(
 // A valid batch is prefix-free: matching both a word and its prefix would
 // violate uniqueness or overlap. Thus one binary search per character finds
 // every short match. At most sqrt(n) longer patterns can fit in n bytes.
-fn locate(
+fn locate<'a>(
     original: &str,
-    ranges: &mut [(usize, &str, &str)],
+    ranges: &mut [(usize, &'a str, &str)],
     deadline: Deadline,
-) -> io::Result<()> {
+) -> Result<(), Fault<'a>> {
     let threshold = original.len().isqrt();
     ranges.sort_unstable_by_key(|&(_, old, _)| old.len());
     let split = if ranges.len() <= 32 {
@@ -524,7 +759,7 @@ fn locate(
             .windows(2)
             .any(|pair| pair[1].1.starts_with(pair[0].1))
         {
-            return Err(invalid("edits overlap or match is not unique"));
+            return Err(invalid("edits overlap or match is not unique").into());
         }
         for (i, (start, _)) in original.char_indices().enumerate() {
             if i % 1024 == 0 {
@@ -533,27 +768,31 @@ fn locate(
             let suffix = &original[start..];
             let index = short.partition_point(|&(_, old, _)| old <= suffix);
             if index != 0 && suffix.starts_with(short[index - 1].1) {
-                let position = &mut short[index - 1].0;
+                let (position, old, _) = &mut short[index - 1];
                 if *position != usize::MAX {
-                    return Err(invalid("match is not unique"));
+                    return Err(Fault::Repeated(old));
                 }
                 *position = start;
             }
         }
-        if short.iter().any(|range| range.0 == usize::MAX) {
-            return Err(invalid("no match"));
+        if let Some(&(_, old, _)) = short.iter().find(|range| range.0 == usize::MAX) {
+            return Err(Fault::Missing(old));
         }
     }
     Ok(())
 }
 
-pub(crate) fn edit(path: &str, edits: &[(&str, &str)]) -> Result<String, String> {
+pub(crate) fn edit_file(
+    path: &str,
+    edits: &[(&str, &str)],
+    reach: Reach,
+) -> Result<String, String> {
     result(path, |deadline| {
         if edits.is_empty() {
             return Err(invalid("provide at least one edit"));
         }
-        let (dir, name) = parent(path, false)?;
-        let source = load(&dir, &name)?;
+        let (dir, name) = parent(&destination(path, reach)?, false, reach)?;
+        let source = load(&dir, &name, reach)?;
         if source.before.st_size > MAX_BYTES as i64 {
             return Err(too_large());
         }
@@ -579,7 +818,8 @@ pub(crate) fn edit(path: &str, edits: &[(&str, &str)]) -> Result<String, String>
         if size > MAX_BYTES {
             return Err(too_large());
         }
-        locate(&original, &mut ranges, deadline)?;
+        locate(&original, &mut ranges, deadline)
+            .map_err(|fault| fault.explain(&original, edits, deadline))?;
         ranges.sort_unstable_by_key(|range| range.0);
         let mut output = String::with_capacity(size);
         let mut cursor = 0;
@@ -592,7 +832,7 @@ pub(crate) fn edit(path: &str, edits: &[(&str, &str)]) -> Result<String, String>
             cursor = start + old.len();
         }
         output.push_str(&original[cursor..]);
-        replace(&dir, &name, Some(&source), &output, deadline)?;
+        replace(&dir, &name, Some(&source), &output, deadline, reach)?;
         Ok(format!("Applied {} edits to {path}", edits.len()))
     })
 }
@@ -769,9 +1009,9 @@ impl Output {
     }
 }
 
-pub(crate) fn list_output(path: &str) -> Result<Capture, String> {
+pub(crate) fn list_output(path: &str, reach: Reach) -> Result<Capture, String> {
     result(path, |deadline| {
-        let dir = directory(&components(path)?, false)?;
+        let dir = directory(&route(path, reach)?, false, reach)?;
         let mut pending = Pending::new();
         entries(&dir, deadline, |name| {
             pending.push(name);
@@ -790,24 +1030,47 @@ pub(crate) fn list_output(path: &str) -> Result<Capture, String> {
     })
 }
 
-/// Search session-relative paths or UTF-8 lines. Skip links, special files
-/// and non-UTF-8 content during a walk. Explicit unsafe targets fail closed.
-pub(crate) fn search_output(path: &str, query: &str, names: bool) -> Result<Capture, String> {
-    result(path, |deadline| {
-        if query.is_empty() {
+/// What a search accepts, matched against a path or one line without its end.
+enum Query<'a> {
+    Name(&'a str),
+    Line(Regex),
+}
+
+impl<'a> Query<'a> {
+    fn new(pattern: &'a str, names: bool) -> io::Result<Self> {
+        if pattern.is_empty() {
             return Err(invalid("provide a nonempty search string"));
         }
-        let parts = components(path)?;
-        let start = parts
-            .iter()
-            .map(|part| part.to_str().unwrap())
-            .collect::<Vec<_>>()
-            .join("/");
+        if names {
+            return Ok(Self::Name(pattern));
+        }
+        // Source text such as `call(` is often not a valid expression.
+        Regex::new(pattern)
+            .or_else(|_| Regex::new(&regex::escape(pattern)))
+            .map(Self::Line)
+            .map_err(|_| invalid("search pattern is too large"))
+    }
+}
+
+/// Search paths or UTF-8 lines. Skip links, special files and non-UTF-8
+/// content during a walk. Explicit unsafe targets fail closed.
+pub(crate) fn search_output(
+    path: &str,
+    query: &str,
+    names: bool,
+    reach: Reach,
+) -> Result<Capture, String> {
+    result(path, |deadline| {
+        let query = Query::new(query, names)?;
+        let route = route(path, reach)?;
+        let mut start = route.start.trim_start_matches('.').to_owned();
+        let parts: Vec<_> = route.parts.iter().map(|p| p.to_str().unwrap()).collect();
+        start.push_str(&parts.join("/"));
         let mut pending = Pending::new();
         pending.push(&start);
         let mut output = Output::default();
         while let Some(base) = pending.pop() {
-            match search_path(&base, query, names, &mut pending, &mut output, deadline) {
+            match search_path(&base, &query, reach, &mut pending, &mut output, deadline) {
                 Ok(true) => {}
                 Ok(false) => break,
                 Err(e) if e.kind() == io::ErrorKind::PermissionDenied => output.skipped += 1,
@@ -825,48 +1088,50 @@ pub(crate) fn search_output(path: &str, query: &str, names: bool) -> Result<Capt
 // Return false only when the output buffer cannot accept another row.
 fn search_path(
     base: &str,
-    query: &str,
-    names: bool,
+    query: &Query<'_>,
+    reach: Reach,
     pending: &mut Pending,
     output: &mut Output,
     deadline: Deadline,
 ) -> io::Result<bool> {
     deadline.check()?;
-    let dir = if base.is_empty() {
-        File::open(".")?
+    let named_path = base.trim_end_matches('/');
+    let dir = if named_path.is_empty() {
+        File::open(if base.is_empty() { "." } else { "/" })?
     } else {
-        let (parent, name) = parent(base.trim_end_matches('/'), false)?;
-        let info = stat(&parent, &name)?;
+        let (parent, name) = parent(named_path, false, reach)?;
+        let info = named(&parent, &name, reach)?;
         deadline.check()?;
-        if regular(&info) {
-            if names {
-                return Ok(!base.contains(query) || output.row(&[base]));
-            }
-            let file = open(&parent, &name, libc::O_RDONLY)?;
-            same_file(&info, &descriptor_stat(&file)?)?;
+        if regular(&info, reach) {
+            let lines = match query {
+                Query::Name(text) => return Ok(!base.contains(text) || output.row(&[base])),
+                Query::Line(lines) => lines,
+            };
+            let file = open(&parent, &name, libc::O_RDONLY, reach)?;
+            same_file(&info, &descriptor_stat(&file)?, reach)?;
             let (text, more) = match prefix(&mut BufReader::new(file), usize::MAX, deadline) {
                 Ok(page) => page,
                 Err(e) if e.kind() == io::ErrorKind::InvalidData => return Ok(true),
                 Err(e) => return Err(e),
             };
             output.partial |= more;
-            let mut lines = text.lines().enumerate().peekable();
-            while let Some((index, line)) = lines.next() {
+            let mut rows = text.lines().enumerate().peekable();
+            while let Some((index, line)) = rows.next() {
                 deadline.check()?;
-                if !line.contains(query) {
+                if !lines.is_match(line) {
                     continue;
                 }
                 if !output.row(&[base, ":", &(index + 1).to_string(), ":", line]) {
                     return Ok(false);
                 }
                 // A clipped match must never become an interior fragment.
-                if more && !text.ends_with('\n') && lines.peek().is_none() {
+                if more && !text.ends_with('\n') && rows.peek().is_none() {
                     return Ok(false);
                 }
             }
             return Ok(true);
         }
-        open(&parent, &name, libc::O_DIRECTORY | libc::O_RDONLY)?
+        open(&parent, &name, libc::O_DIRECTORY | libc::O_RDONLY, reach)?
     };
     let separator = if base.is_empty() || base.ends_with('/') {
         ""
@@ -884,7 +1149,7 @@ fn search_path(
         };
         if info.st_mode & libc::S_IFMT == libc::S_IFDIR {
             pending.push(&format!("{base}{separator}{child}/"));
-        } else if regular(&info) {
+        } else if regular(&info, reach) {
             pending.push(&format!("{base}{separator}{child}"));
         }
         Ok(())
@@ -894,17 +1159,27 @@ fn search_path(
 
 #[cfg(test)]
 fn read(path: &str, offset: usize, limit: usize) -> Result<String, String> {
-    read_output(path, offset, limit).map(|output| output.text)
+    read_output(path, offset, limit, Reach::Session).map(|output| output.text)
 }
 
 #[cfg(test)]
 fn search(path: &str, query: &str, names: bool) -> Result<String, String> {
-    search_output(path, query, names).map(|output| output.text)
+    search_output(path, query, names, Reach::Session).map(|output| output.text)
 }
 
 #[cfg(test)]
 fn ls(path: &str) -> Result<String, String> {
-    list_output(path).map(|output| output.text)
+    list_output(path, Reach::Session).map(|output| output.text)
+}
+
+#[cfg(test)]
+fn write(path: &str, content: &str) -> Result<String, String> {
+    write_file(path, content, Reach::Session)
+}
+
+#[cfg(test)]
+fn edit(path: &str, edits: &[(&str, &str)]) -> Result<String, String> {
+    edit_file(path, edits, Reach::Session)
 }
 
 #[cfg(test)]
@@ -984,11 +1259,11 @@ mod tests {
     fn rejects_unsafe_components_before_creating_any_parent() {
         let tree = Tree::new();
         for path in ["", ".", "/absolute", "bad\0name", "../other", "dir/.."] {
-            assert!(parent(path, false).is_err());
+            assert!(parent(path, false, Reach::Session).is_err());
         }
         assert!(write(&tree.path("new/../other"), "bad").is_err());
         assert_eq!(ls(&tree.0).unwrap(), "");
-        assert!(components(".").unwrap().is_empty());
+        assert!(route(".", Reach::Session).unwrap().parts.is_empty());
         assert!(search(&tree.0, "", false).is_err());
     }
 
@@ -1024,17 +1299,18 @@ mod tests {
         let other = Tree::new();
         let path = tree.path("sub/file");
         write(&path, "inside").unwrap();
-        let (dir, name) = parent(&path, false).unwrap();
-        let old = load(&dir, &name).unwrap();
+        let (dir, name) = parent(&path, false, Reach::Session).unwrap();
+        let old = load(&dir, &name, Reach::Session).unwrap();
         fs::rename(tree.path("sub"), tree.path("moved")).unwrap();
         symlink(format!("../{}", other.0), tree.path("sub")).unwrap();
-        replace(&dir, &name, Some(&old), "changed", Deadline::new()).unwrap();
+        let deadline = Deadline::new();
+        replace(&dir, &name, Some(&old), "changed", deadline, Reach::Session).unwrap();
         assert_eq!(ls(&other.0).unwrap(), "");
         assert_eq!(read(&tree.path("moved/file"), 1, 1).unwrap(), "changed");
     }
 
     #[test]
-    fn lists_one_level_and_searches_literal_text_in_path_order() {
+    fn lists_one_level_and_searches_in_path_order() {
         let tree = Tree::new();
         let a = tree.path("a.txt");
         let z = tree.path("z/file.txt");
@@ -1044,10 +1320,20 @@ mod tests {
         assert_eq!(ls(&tree.0).unwrap(), "a.txt\nbinary\nz/");
         assert_eq!(search(&tree.0, ".txt", true).unwrap(), format!("{a}\n{z}"));
         assert_eq!(
-            search(&tree.0, ".*", false).unwrap(),
+            search(&tree.0, r"^\.\*", false).unwrap(),
             format!("{a}:2:.*\n{a}:3:.* too\n{z}:1:.*")
         );
-        assert_eq!(search(&z, ".*", false).unwrap(), format!("{z}:1:.*"));
+        assert_eq!(search(&z, r"\.\*", false).unwrap(), format!("{z}:1:.*"));
+        assert_eq!(
+            search(&tree.0, "ig(n|m)ore$", false).unwrap(),
+            format!("{a}:1:ignore")
+        );
+        // An invalid expression still finds the text as written.
+        write(&z, "call(x)").unwrap();
+        assert_eq!(
+            search(&z, "call(", false).unwrap(),
+            format!("{z}:1:call(x)")
+        );
     }
 
     #[test]

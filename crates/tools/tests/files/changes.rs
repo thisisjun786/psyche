@@ -64,7 +64,13 @@ fn deadline_stops_find_and_grep_with_the_completed_row() {
         fs::write(&first, "hit\nhit again").unwrap();
         fs::write(folder.path("b.log"), "hit").unwrap();
         AFTER_ROW.set(Some(Box::new(expire)));
-        let capture = search_output(&folder.0, if names { ".log" } else { "hit" }, names).unwrap();
+        let capture = search_output(
+            &folder.0,
+            if names { ".log" } else { "hit" },
+            names,
+            Reach::Session,
+        )
+        .unwrap();
         assert_eq!(capture.cut, None);
         let output = capture.text;
         let row = if names {
@@ -290,14 +296,14 @@ fn each_subsecond_timestamp_can_invalidate_the_original() {
     let folder = Folder::new();
     let path = folder.path("draft");
     fs::write(&path, "original").unwrap();
-    let (dir, name) = parent(&path, false).unwrap();
+    let (dir, name) = parent(&path, false, Reach::Session).unwrap();
     let before = stat(&dir, &name).unwrap();
     let mut after = before;
     after.st_mtime_nsec ^= 1;
-    assert!(unchanged(&before, &after).is_err());
+    assert!(unchanged(&before, &after, Reach::Session).is_err());
     after = before;
     after.st_ctime_nsec ^= 1;
-    assert!(unchanged(&before, &after).is_err());
+    assert!(unchanged(&before, &after, Reach::Session).is_err());
 }
 
 #[test]

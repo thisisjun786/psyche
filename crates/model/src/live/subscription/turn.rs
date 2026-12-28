@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MIT
-//! One recorded Messages request, split into what a client needs to know.
+//! One recorded request, split into what a client needs to know.
+mod responses;
+
 use crate::live::failure::invalid_wire;
-use psyche_types::ModelError;
+use psyche_types::{Format, ModelError};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, value::RawValue};
 use sha2::{Digest, Sha256};
@@ -126,8 +128,12 @@ impl<'a> Message<'a> {
 }
 
 impl<'a> Turn<'a> {
-    pub fn read(plain: &'a [u8]) -> Result<Self, ModelError> {
-        Self::parse(plain).ok_or_else(invalid_wire)
+    pub fn read(plain: &'a [u8], format: Format) -> Result<Self, ModelError> {
+        match format {
+            Format::Messages => Self::parse(plain),
+            Format::Responses => responses::parse(plain),
+        }
+        .ok_or_else(invalid_wire)
     }
 
     fn parse(plain: &'a [u8]) -> Option<Self> {

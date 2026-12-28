@@ -24,7 +24,7 @@ Usage:
                                        Copy a session to a fresh ID
   psyche cache [--sessions DIR] [[--session] ID] [--jsonl]
                                        Show cache use for one or all sessions
-  psyche login claude [ACCOUNT]         Sign in with the official client on this computer
+  psyche login claude|codex [ACCOUNT]   Sign in with the official client on this computer
   psyche accounts                       Show the limits known for each subscription sign-in
   psyche start | stop | status          Run the database and report when it is ready
   psyche migrate                        Bring the database up to this version
@@ -43,7 +43,8 @@ PSYCHE_SEAT_POSTGRES selects the database: \"managed\" for the one Psyche runs, 
 the address of a local PostgreSQL server. Neither replaces the other on failure.
 Maintenance requires PSYCHE_RECOVERY. See the recovery guide in the Core README.
 Live commands require ICARUS_BASE_URL and ICARUS_API_KEY, or
-PSYCHE_GATEWAY=claude-subscription for a Claude subscription signed in here.
+PSYCHE_GATEWAY=claude-subscription (Claude) or codex-subscription (ChatGPT) for a
+subscription signed in here.
 PSYCHE_SUBSCRIPTIONS lists more than one sign-in and which to use first.
 
 Run and inspect a session:
@@ -67,6 +68,8 @@ OPTIONS for chat, run and rpc:
   --append-instructions TEXT   Append instructions in order (repeatable)
   --skill NAME                 Request a Larnax skill by name (repeatable)
   --mode default|plan          Set the session mode between turns (plan is read-only)
+  --unconfined                 Run approved shell commands without the sandbox and
+                               let file tools use any path. Approves nothing itself
 
 Psyche Core fills the Core Slot. A Plug adds behavior at a named Outlet.
 Icarus runs sessions. Pieria supplies instructions, Moirai recalls memories
@@ -88,7 +91,8 @@ Run only:
   --wait-engines               Wait for the selected engines before exiting
   --jsonl                      Stream events instead of printing the answer text
   --allow NAME[,NAME]          Allow listed tools this invocation
-  --allow all                  Allow all tools this invocation
+  --allow all                  Allow all tools this invocation and lift the sandbox.
+                               Commands act with your full account access
 Grants cover new acts and previously approved acts confirmed never started.
 Reading tools need no permission. Policy and plug restrictions still apply.
 Run never prompts. It refuses acts that lack permission.
@@ -181,6 +185,8 @@ pub struct Options {
     /// Older journals interleaved these two kinds of instruction.
     pub skills: Vec<(usize, String)>,
     pub mode: Option<WorkMode>,
+    /// Lift the sandbox without approving any action.
+    pub unconfined: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -413,6 +419,7 @@ fn conversation(
                     _ => return Err("expected default or plan"),
                 });
             }
+            "--unconfined" if !options.unconfined => options.unconfined = true,
             "--file" if mode != Mode::Rpc => {
                 input.push(Input::File(nonblank(args.next())?.into()));
             }
@@ -456,6 +463,27 @@ mod tests {
 
     fn parse_words(words: &[&str]) -> Result<Command, &'static str> {
         parse(words.iter().copied().map(String::from))
+    }
+
+    #[test]
+    fn unconfined_is_a_separate_choice_for_conversations() {
+        for words in [&["chat"][..], &["run", "go"], &["rpc"]] {
+            for flagged in [false, true] {
+                let mut words = words.to_vec();
+                if flagged {
+                    words.insert(1, "--unconfined");
+                }
+                let options = match parse_words(&words).unwrap() {
+                    Command::Chat { options, .. }
+                    | Command::Run { options, .. }
+                    | Command::Rpc { options, .. } => options,
+                    other => panic!("{other:?}"),
+                };
+                assert_eq!(options.unconfined, flagged);
+            }
+        }
+        assert!(parse_words(&["run", "--unconfined", "--unconfined", "go"]).is_err());
+        assert!(parse_words(&["sessions", "--unconfined"]).is_err());
     }
 
     #[test]

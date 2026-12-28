@@ -47,10 +47,19 @@ fn overlaps(a: Span, b: Span) -> bool {
     })
 }
 
-/// The later report came while the earlier statement's own day was still ahead.
-/// Its new date need not overlap the old one to take its place.
+/// The later report came while the earlier occurrence's own day was still ahead.
+/// Its new date need not overlap the old one to take its place. States are
+/// different: one announced for March and one for April can both come to hold.
 pub(super) fn replans(old: &Claim, fresh: &Claim) -> bool {
-    !overlaps(old.held, fresh.held)
+    const DAY: i64 = 86_400_000;
+    // "The booking is for Tuesday" may be read as a fact about that day.
+    let occurs = |c: &Claim| {
+        c.kind == Kind::Event
+            || (c.held.from.zip(c.held.to)).is_some_and(|(from, to)| to.0 - from.0 <= DAY)
+    };
+    occurs(old)
+        && occurs(fresh)
+        && !overlaps(old.held, fresh.held)
         && old
             .held
             .from
@@ -179,7 +188,9 @@ impl Pair<'_> {
                 }
             }
             // The old day never came to hold, whichever date is first.
-            Decision::Changed if replans(old, fresh) => Standing::Replaces(Why::Corrected),
+            Decision::Changed | Decision::Ended if replans(old, fresh) => {
+                Standing::Replaces(Why::Corrected)
+            }
             Decision::Changed | Decision::Ended => {
                 let ending = matches!(decision, Decision::Ended);
                 if old

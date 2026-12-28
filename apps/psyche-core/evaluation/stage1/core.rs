@@ -39,7 +39,7 @@ struct Asked {
     case: &'static str,
     category: &'static str,
     reply: Option<Value>,
-    delivered: Vec<u8>,
+    delivered: Vec<u16>,
     leaked: bool,
     tokens: u64,
     hits: usize,
@@ -256,7 +256,7 @@ impl Home {
 
     /// Original lines cited by the memory notes in this session, the text of
     /// those notes and the tokens the answer took.
-    async fn delivered(&self, lines: &[Memory]) -> Result<(Vec<u8>, String, u64), String> {
+    async fn delivered(&self, lines: &[Memory]) -> Result<(Vec<u16>, String, u64), String> {
         let db = Sessions::at(self.sessions());
         let owner = person("local", "core");
         let mut texts = std::collections::HashMap::new();

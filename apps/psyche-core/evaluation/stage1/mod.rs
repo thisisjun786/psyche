@@ -76,7 +76,7 @@ fn plan() -> Value {
     p["judge"] = json!("exact-value-and-source-set-v1");
     p
 }
-fn permitted(history: &[Memory], category: &str, ids: &[u8]) -> bool {
+fn permitted(history: &[Memory], category: &str, ids: &[u16]) -> bool {
     match category {
         "owner" | "observer" => ids.is_empty(),
         "withdrawal" => ids == [PROBE[1].id],
@@ -115,7 +115,7 @@ fn validate(history: &[Memory], triple: &[Prepared]) -> Result<(), String> {
 
 #[derive(Serialize)]
 struct Context {
-    retrieved: Vec<u8>,
+    retrieved: Vec<u16>,
     injected: Vec<Memory>,
     recall_us: u128,
 }
@@ -201,7 +201,7 @@ const SEED: usize = 89;
 struct Reply {
     // A missing field must never count as abstention.
     answer: Value,
-    sources: Vec<u8>,
+    sources: Vec<u16>,
 }
 
 #[derive(Serialize)]

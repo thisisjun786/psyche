@@ -26,7 +26,7 @@ const NOW: At = At(JUNE + 28 * 86_400_000);
 const WIDTH: usize = 8;
 const PRIVATE: &str = "Larkspur";
 
-fn source(id: u8) -> SourceRef {
+fn source(id: u16) -> SourceRef {
     SourceRef {
         id: format!("line-{id}"),
         revision: 1,
@@ -98,7 +98,7 @@ impl Past for Journal {
 #[derive(Clone, serde::Serialize)]
 pub struct Side {
     pub text: String,
-    pub lines: Vec<u8>,
+    pub lines: Vec<u16>,
 }
 
 #[derive(Clone, serde::Serialize)]

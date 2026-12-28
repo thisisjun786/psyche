@@ -285,6 +285,23 @@ fn a_plan_moved_before_its_day_is_replaced_in_the_order_it_was_reported() {
 }
 
 #[test]
+fn a_plan_called_off_before_its_day_is_replaced() {
+    let v = verdict(&plans(7, 5), "ended");
+    assert_eq!(v.standing, Standing::Replaces(Why::Corrected));
+}
+
+#[test]
+fn two_states_announced_in_turn_can_both_come_to_hold() {
+    let mut m = plans(15, 5);
+    m.near[0].claim.kind = Kind::Fact;
+    m.fresh[0].claim.kind = Kind::Fact;
+    assert_eq!(Period.ask(&m, NOW).len(), 1, "a booking for one day");
+    m.near[0].claim.held.to = m.fresh[0].claim.held.from;
+    m.fresh[0].claim.held.to = None;
+    assert!(Period.ask(&m, NOW).is_empty());
+}
+
+#[test]
 fn a_day_that_has_come_is_not_a_plan_to_move() {
     for said in [10, 12] {
         assert!(Period.ask(&plans(15, said), NOW).is_empty(), "{said}");

@@ -160,11 +160,12 @@ pub(super) enum Tense {
 /// Calling an adjective past only keeps an extra version.
 fn past_verb(word: &str) -> bool {
     const IRREGULAR: &[&str] = &[
-        "ate", "became", "began", "bought", "broke", "brought", "built", "came", "chose", "died",
-        "drove", "fell", "felt", "found", "gave", "got", "grew", "heard", "held", "kept", "knew",
-        "left", "lent", "lost", "made", "met", "paid", "ran", "sat", "saw", "sent", "slept",
-        "sold", "spent", "spoke", "stood", "taught", "thought", "took", "went", "woke", "won",
-        "wore", "wrote",
+        "ate", "became", "began", "bought", "broke", "brought", "built", "came", "chose", "cut",
+        "died", "drank", "drew", "flew", "forgot", "hit", "hurt", "put", "quit", "rang", "rode",
+        "sang", "swam", "threw", "wound", "drove", "fell", "felt", "found", "gave", "got", "grew",
+        "heard", "held", "kept", "knew", "left", "lent", "lost", "made", "met", "paid", "ran",
+        "sat", "saw", "sent", "slept", "sold", "spent", "spoke", "stood", "taught", "thought",
+        "took", "went", "woke", "won", "wore", "wrote",
     ];
     IRREGULAR.contains(&word)
         || word.len() > 4 && word.ends_with("ed") && !word.ends_with("eed") && word != "hundred"
@@ -198,9 +199,11 @@ pub(super) fn tense(question: &str, now: Moment, offset: Option<i32>) -> Tense {
         "correction",
         "earlier",
         "ever",
+        "first",
         "former",
         "formerly",
         "history",
+        "last",
         "initial",
         "initially",
         "mistake",
@@ -240,7 +243,12 @@ pub(super) fn tense(question: &str, now: Moment, offset: Option<i32>) -> Tense {
         "여태",
         "그동안",
     ];
-    if ended || any(HISTORY) || HISTORY_KO.iter().any(|w| lower.contains(w)) {
+    let phrases = ["so far", "over the years"];
+    if ended
+        || phrases.iter().any(|w| lower.contains(w))
+        || any(HISTORY)
+        || HISTORY_KO.iter().any(|w| lower.contains(w))
+    {
         return Tense::History;
     }
     let next_to = |first: &[&str], second: &[&str]| {

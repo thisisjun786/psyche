@@ -73,7 +73,7 @@ fn decide(reply: &Json, old: &Claim, new: &Claim) -> Result<Standing, WorkerErro
     };
     let reason = match response.decision.as_str() {
         "corrected" => Why::Corrected,
-        "changed" if crate::mind::period::replans(old, new) => Why::Corrected,
+        "changed" | "ended" if crate::mind::period::replans(old, new) => Why::Corrected,
         "changed" => Why::Changed,
         "ended" => Why::Ended,
         "repeat" => return Ok(Standing::Repeats),

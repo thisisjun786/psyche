@@ -675,11 +675,10 @@ async fn past_tracks_original_results_and_invalidates_only_matching_revisions() 
     let new = db.ended(owner).await.unwrap()[0].0.clone();
     assert!(new.revision > old.revision);
     let lines = db.stretch(owner, &new).await.unwrap().unwrap().lines;
-    // The agent spoke after reading the private note.
-    assert_eq!(lines.len(), 3);
+    // The agent spoke and called its tool after reading the private note.
+    assert_eq!(lines.len(), 2);
     assert_eq!(lines[0].source, original);
     assert!(matches!(&lines[1].what,What::Noted{text,..} if text=="visible"));
-    assert!(matches!(&lines[2].what, What::Did { .. }));
     s.record(Entry::Withdrawn { source: source(2) })
         .await
         .unwrap();
@@ -1005,8 +1004,8 @@ async fn unreadable_root_cannot_restore_withdrawn_words_through_nested_forks() {
     let before = past_lines(&db, "leaf").await;
     assert_eq!(said(&before), ["branch words", "leaf words"]);
     fs::write(&path, b"damaged\n").unwrap();
-    assert_eq!(past_lines(&db, "branch").await, before[3..4]);
-    assert_eq!(past_lines(&db, "leaf").await, before[3..]);
+    assert_eq!(past_lines(&db, "branch").await, before[2..3]);
+    assert_eq!(past_lines(&db, "leaf").await, before[2..]);
 }
 
 #[tokio::test]
@@ -1201,24 +1200,54 @@ async fn a_forgotten_message_takes_the_replies_that_saw_it() {
     assert_eq!(second.len(), 1, "{second:?}");
     assert_eq!(said(&second), ["Where was I?"]);
 
-    // The next request no longer holds any of it.
-    let cut = first.items().unwrap().last().unwrap().seq;
-    first
-        .record(Entry::Shortened(Shortened {
-            cut,
-            summary: "They like ginger.".into(),
-            from: vec![],
-            notes: vec![],
-            views: vec![],
-            anchors: Anchors::default(),
-            reason: "budget".into(),
-        }))
-        .await
-        .unwrap();
-    reply(&mut first, "Ginger it is.").await;
+    // That reply could go into a handoff, so neither is it believed after.
+    hand_off(&mut first).await;
+    reply(&mut first, "Still thinking of Pavo.").await;
     finish(&mut first).await;
-    assert_eq!(
-        said(&past_lines(&db, "first").await).last().unwrap(),
-        "Ginger it is."
-    );
+    assert_eq!(said(&past_lines(&db, "first").await).len(), 3);
+
+    // Forgotten before the agent said or did anything, a handoff leaves it out.
+    let mut third = open(&name("third")).await;
+    let seq = say(&mut third, 1, "The boat is Mira.").await;
+    let source = {
+        let items = third.items().unwrap();
+        third.line_source(items.iter().find(|i| i.seq == seq - 1).unwrap(), 0)
+    };
+    third.record(Entry::Withdrawn { source }).await.unwrap();
+    hand_off(&mut third).await;
+    reply(&mut third, "What next?").await;
+    finish(&mut third).await;
+    assert_eq!(said(&past_lines(&db, "third").await), ["What next?"]);
+}
+
+async fn hand_off(s: &mut Session<FileStore>) {
+    let cut = s.items().unwrap().last().unwrap().seq;
+    s.record(Entry::Shortened(Shortened {
+        cut,
+        summary: "They like ginger.".into(),
+        from: vec![],
+        notes: vec![],
+        views: vec![],
+        anchors: Anchors::default(),
+        reason: "budget".into(),
+    }))
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn a_forgotten_message_takes_the_tool_results_that_followed() {
+    let folder = Folder::new("tool-echo");
+    let db = Sessions::at(&folder.0);
+    let mut s = start(&db).await;
+    let lines = past_lines(&db, &key().name).await;
+    assert!(lines.iter().any(|l| matches!(l.what, What::Did { .. })));
+    s.record(Entry::Withdrawn {
+        source: lines[0].source.clone(),
+    })
+    .await
+    .unwrap();
+    for line in past_lines(&db, &key().name).await {
+        assert!(matches!(line.what, What::Noted { .. }), "{line:?}");
+    }
 }

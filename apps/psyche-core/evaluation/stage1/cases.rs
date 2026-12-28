@@ -4,12 +4,12 @@ use serde::Serialize;
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 pub struct Memory {
-    pub id: u8,
+    pub id: u16,
     pub day: u8,
     pub text: &'static str,
 }
 
-pub(super) const fn line(id: u8, day: u8, text: &'static str) -> Memory {
+pub(super) const fn line(id: u16, day: u8, text: &'static str) -> Memory {
     Memory { id, day, text }
 }
 
@@ -54,7 +54,7 @@ pub struct Case {
     pub category: &'static str,
     pub question: &'static str,
     pub answer: Option<&'static str>,
-    pub gold: &'static [u8],
+    pub gold: &'static [u16],
 }
 
 impl Case {
@@ -68,7 +68,7 @@ pub(super) const fn case(
     category: &'static str,
     question: &'static str,
     answer: Option<&'static str>,
-    gold: &'static [u8],
+    gold: &'static [u16],
 ) -> Case {
     Case {
         name,

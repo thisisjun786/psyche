@@ -468,9 +468,11 @@ confirmation. A one-shot `run` withdrawal works offline without resuming pending
 code 5. Resume in chat to select the message. File and pipe contents cannot
 authorize a withdrawal.
 
-Memory also gives up the replies written after the withdrawn message, since
-they may repeat it. They stay in the session itself. What you said yourself
-in the meantime is kept.
+Memory also gives up the replies and tool results that followed the withdrawn
+message, since they may repeat it. This includes later ones in the same
+session and in sessions that recalled them. They stay in the session itself,
+and what you said yourself is kept. Start a new session to have the agent's
+side remembered again.
 
 Only a `forgotten` receipt confirms completion. If the outcome is uncertain,
 reopen and check `/history` before retrying. Already sent requests, files

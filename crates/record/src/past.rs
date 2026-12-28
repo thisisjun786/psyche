@@ -7,7 +7,7 @@ use psyche_outlets::{
     past::{By, Line, Past, Stretch, What},
 };
 use psyche_types::*;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 pub(super) fn withdrawals(items: &[Item]) -> HashSet<SourceRef> {
     let mut fallen = HashSet::new();
@@ -56,9 +56,10 @@ pub(super) fn line_source(session: &str, seq: u64, part: usize, revision: u64) -
     }
 }
 
-/// The agent's own words can repeat what a person took back. Any it wrote
-/// after seeing a lost line are lost too, and so is what another session made
-/// of them. A handoff after the withdrawal clears the conversation of both.
+/// What the agent wrote or did after seeing a lost line can repeat it in any
+/// wording, so it is lost too, and so is what another session made of that.
+/// A handoff clears a conversation only if no such reply went into it.
+/// The person's own words always stay.
 fn repeated(
     key: &SessionKey,
     journal: &crate::Validated,
@@ -85,8 +86,10 @@ fn repeated(
             _ => None,
         })
         .collect();
-    // The last item that may hold lost words, and when the loss was known.
+    const NEVER: u64 = u64::MAX;
+    // The last lost line, and when a handoff could first have left it out.
     let mut held: Option<(u64, u64)> = None;
+    let mut calls = HashSet::new();
     let mut found = Vec::new();
     for item in &journal.items {
         let origin = origins
@@ -101,45 +104,70 @@ fn repeated(
         };
         for source in cited.iter().chain([&first]) {
             if fallen.contains(source) {
-                // A reply found earlier has no marker. What it repeats does,
-                // unless that was withdrawn in another session.
-                let known = match (withdrawn.get(source), held) {
-                    (Some(&at), Some((_, before))) => at.max(before),
-                    (Some(&at), None) => at,
-                    (None, Some((_, before)))
-                        if matches!(item.event, Entry::Answer { .. } | Entry::ChildSettled(_)) =>
-                    {
-                        before
-                    }
-                    (None, _) => u64::MAX,
-                };
-                held = Some((item.seq, known));
+                let known = withdrawn.get(source).copied().unwrap_or(NEVER);
+                held = Some((item.seq, held.map_or(known, |(_, at)| at.max(known))));
             }
         }
-        let Some((last, known)) = &mut held else {
-            continue;
-        };
         match &item.event {
-            Entry::Shortened(s) if s.cut >= *last && item.seq > *known => held = None,
-            Entry::Answer { answer, .. } => {
-                *last = item.seq;
+            Entry::Shortened(s)
+                if held.is_some_and(|(last, known)| s.cut >= last && item.seq > known) =>
+            {
+                held = None;
+            }
+            Entry::Answer { answer, .. } if held.is_some() => {
+                held = Some((item.seq, NEVER));
                 let mut answer = answer.clone();
                 visible(&mut answer);
-                let texts = answer.blocks.iter().enumerate();
-                found.extend(
-                    texts
-                        .filter(|(_, block)| matches!(block, Block::Text(_)))
-                        .map(|(part, _)| line(part)),
-                );
+                for (part, block) in answer.blocks.into_iter().enumerate() {
+                    match block {
+                        Block::Text(_) => found.push(line(part)),
+                        Block::Call { id, .. } => {
+                            calls.insert(id);
+                        }
+                        _ => {}
+                    }
+                }
             }
-            Entry::ChildSettled(_) => {
-                *last = item.seq;
+            Entry::ToolResult { id, .. }
+            | Entry::LateTool { id, .. }
+            | Entry::ChildSettled(ChildSettled { call_id: id, .. })
+                if calls.contains(id) =>
+            {
                 found.push(first);
             }
             _ => {}
         }
     }
     found
+}
+
+/// Follow lost lines through every session whose notes repeat them.
+fn spread(journals: &[(SessionKey, crate::Validated)], fallen: &mut HashSet<SourceRef>) {
+    if fallen.is_empty() {
+        return;
+    }
+    let mut citing = HashMap::<&SourceRef, Vec<usize>>::new();
+    for (i, (_, journal)) in journals.iter().enumerate() {
+        for item in &journal.items {
+            if let Entry::Note(_, note) = &item.event {
+                for source in &note.from {
+                    citing.entry(source).or_default().push(i);
+                }
+            }
+        }
+    }
+    let mut open: BTreeSet<_> = (0..journals.len()).collect();
+    while let Some(i) = open.pop_first() {
+        let (key, journal) = &journals[i];
+        for source in repeated(key, journal, fallen) {
+            if let Some(next) = citing.get(&source)
+                && !fallen.contains(&source)
+            {
+                open.extend(next);
+            }
+            fallen.insert(source);
+        }
+    }
 }
 
 fn stretches(
@@ -308,13 +336,7 @@ impl Sessions {
                 journals.push((key, journal));
             }
         }
-        let mut known = 0;
-        while fallen.len() > known {
-            known = fallen.len();
-            for (key, journal) in &journals {
-                fallen.extend(repeated(key, journal, &fallen));
-            }
-        }
+        spread(&journals, &mut fallen);
         for (key, journal) in journals {
             // The agent wrote a delegated task and its result returns to the
             // conversation that asked. Neither is something the person said.

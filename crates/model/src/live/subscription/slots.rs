@@ -221,7 +221,9 @@ impl Slot {
             let until = reset_at.filter(|at| *at > now).unwrap_or(now + WINDOW);
             self.change(|known| {
                 known.limits.retain(|_, until| *until > now);
-                known.limits.insert(family.unwrap_or_default(), until);
+                // Two windows can close the same models. Both must reset.
+                let limit = known.limits.entry(family.unwrap_or_default()).or_default();
+                *limit = until.max(*limit);
             });
         };
         match report {

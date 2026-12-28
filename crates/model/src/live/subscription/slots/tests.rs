@@ -215,6 +215,10 @@ fn limits_end_at_their_reset_and_are_shared_through_the_state_folder() {
     // The longer limit counts for the model that both cover.
     assert_eq!(first.limited(OPUS), Some(now + DAY));
     assert_eq!(first.limited(HAIKU), Some(now + HOUR));
+    // A shorter window that is also reached does not reopen the longer one.
+    first.report(limit(None, now + 7 * DAY));
+    second.report(limit(None, now + 5 * HOUR));
+    assert_eq!(first.limited(HAIKU), Some(now + 7 * DAY));
     // A reset in the past cannot be right, so the shortest window applies.
     let third = Slot::new(&self::settings(&["b"], None, &[]), &settings.sign_ins[0]);
     third.report(limit(None, now - 1));

@@ -2452,9 +2452,9 @@
         375
       ],
       "proof": {
-        "commit": "23da9ef55ea2466f2d14fac89c0b8f0811b32dc6",
+        "commit": "b261be91845410b07c860615d1820c5a05050bc7",
         "checked_at": "2026-12-28",
-        "evidence": "2968 workspace tests and 21 doctests passed, 84 skipped. Offline replay, journal, previews, tools and JWT checks passed. Median of 101 warmed fields per policy was under 0.04 ms."
+        "evidence": "2981 workspace tests and 21 doctests passed, 84 skipped. Offline replay, journal, previews, tools and JWT checks passed. Median of 101 warmed fields per policy was under 0.04 ms."
       }
     },
     {

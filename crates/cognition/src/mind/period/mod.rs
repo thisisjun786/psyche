@@ -47,6 +47,18 @@ fn overlaps(a: Span, b: Span) -> bool {
     })
 }
 
+/// The later report came while the earlier statement's own day was still ahead.
+/// Its new date need not overlap the old one to take its place.
+pub(super) fn replans(old: &Claim, fresh: &Claim) -> bool {
+    !overlaps(old.held, fresh.held)
+        && old
+            .held
+            .from
+            .zip(old.said_at)
+            .zip(fresh.said_at)
+            .is_some_and(|((day, planned), moved)| planned < day && planned <= moved && moved < day)
+}
+
 fn comparable(a: &Claim, b: &Claim) -> bool {
     a.fiction == b.fiction
         && match a.kind {
@@ -130,7 +142,7 @@ impl Pair<'_> {
                 .any(|x| b.evidence.iter().any(|y| x.line == y.line));
             return same_line.then_some(Decision::Repeat);
         }
-        if !overlaps(a.held, b.held) {
+        if !overlaps(a.held, b.held) && !replans(a, b) {
             Some(Decision::Unrelated)
         } else if identical {
             Some(Decision::Repeat)
@@ -166,6 +178,8 @@ impl Pair<'_> {
                     Standing::Undecided
                 }
             }
+            // The old day never came to hold, whichever date is first.
+            Decision::Changed if replans(old, fresh) => Standing::Replaces(Why::Corrected),
             Decision::Changed | Decision::Ended => {
                 let ending = matches!(decision, Decision::Ended);
                 if old

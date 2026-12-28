@@ -254,3 +254,39 @@ fn identical_event_reports_can_share_a_line_or_a_known_start() {
         Standing::Repeats
     );
 }
+
+/// A plan reported on day 1 for day 10, and a second report on `said` naming
+/// day `day`.
+fn plans(day: i64, said: i64) -> Material {
+    const DAY: i64 = 86_400_000;
+    let mut m = material();
+    for (k, day, said) in [(&mut m.near[0], 10, 1), (&mut m.fresh[0], day, said)] {
+        k.claim.kind = Kind::Event;
+        k.claim.text = format!("Nia's recital is on day {day}.");
+        k.claim.said_at = Some(Moment(said * DAY));
+        k.claim.held = Span {
+            from: Some(Moment(day * DAY)),
+            to: Some(Moment((day + 1) * DAY)),
+        };
+    }
+    m
+}
+
+#[test]
+fn a_plan_moved_before_its_day_is_replaced_in_the_order_it_was_reported() {
+    for day in [15, 7] {
+        let m = plans(day, 5);
+        let v = verdict(&m, "changed");
+        assert_eq!(v.standing, Standing::Replaces(Why::Corrected), "{day}");
+        assert_eq!((v.earlier, v.later), (record(1), record(2)));
+        // Two recitals can both be planned. Only the answer can tell.
+        assert_eq!(answer(&m, json!([])), Offer::default());
+    }
+}
+
+#[test]
+fn a_day_that_has_come_is_not_a_plan_to_move() {
+    for said in [10, 12] {
+        assert!(Period.ask(&plans(15, said), NOW).is_empty(), "{said}");
+    }
+}

@@ -24,13 +24,19 @@ Usage:
                                        Copy a session to a fresh ID
   psyche cache [--sessions DIR] [[--session] ID] [--jsonl]
                                        Show cache use for one or all sessions
+  psyche start | stop | status          Run the database and report when it is ready
+  psyche migrate                        Bring the database up to this version
   psyche backup init|run|due|watch|list Manage registered PostgreSQL, Git and file backups
   psyche verify SET                     Check a backup and the withdrawal ledger
   psyche restore SET NEW_FOLDER         Restore to PSYCHE_TARGET_POSTGRES
-  psyche update CANDIDATE SHA256        Rehearse recovery before replacing this executable
+  psyche update CANDIDATE SHA256        Back up, rehearse recovery, replace this executable
+                                       and migrate the database
+  psyche rollback                       Go back to the version and data before the update
   psyche -h, --help                     Show this help
   psyche -V, --version                  Show the version
 
+PSYCHE_SEAT_POSTGRES selects the database: \"managed\" for the one Psyche runs, or
+the address of a local PostgreSQL server. Neither replaces the other on failure.
 Maintenance requires PSYCHE_RECOVERY. See the recovery guide in the Core README.
 Live commands require ICARUS_BASE_URL and ICARUS_API_KEY.
 

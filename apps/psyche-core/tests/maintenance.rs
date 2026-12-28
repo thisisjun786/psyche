@@ -77,8 +77,7 @@ fn hash(bytes: &[u8]) -> String {
 async fn operator_round_trip() {
     let url = std::env::var("PSYCHE_RECOVERY_TEST_URL").unwrap();
     let admin = connect(&url.parse().unwrap()).await;
-    let names =
-        ["live", "trial", "target"].map(|kind| format!("operator_{}_{kind}", std::process::id()));
+    let names = ["live", "target"].map(|kind| format!("operator_{}_{kind}", std::process::id()));
     let mut urls = Vec::new();
     for name in &names {
         admin
@@ -143,14 +142,7 @@ async fn exercise(urls: Vec<String>) {
             .env("PATH", std::env::var_os("PATH").unwrap())
             .env("PSYCHE_RECOVERY", &config)
             .env("PSYCHE_SEAT_POSTGRES", &urls[0])
-            .env(
-                "PSYCHE_TARGET_POSTGRES",
-                if args[0] == "update" {
-                    &urls[1]
-                } else {
-                    &urls[2]
-                },
-            )
+            .env("PSYCHE_TARGET_POSTGRES", &urls[1])
             .env("ICARUS_API_KEY", "sentinel-never-archive")
             .args(args)
             .current_dir(root);
@@ -298,7 +290,7 @@ case "$0" in */new) echo 'psyche 2.0' ;; *) exit 1 ;; esac
     fs::write(&ledger, current.0).unwrap();
     fs::write(&witness, current.1).unwrap();
     success(invoke(&restore));
-    let db = connect(&urls[2].parse().unwrap()).await;
+    let db = connect(&urls[1].parse().unwrap()).await;
     let row = db
         .query_one("SELECT message FROM lab.chat", &[])
         .await

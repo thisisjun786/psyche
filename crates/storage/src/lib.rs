@@ -5,4 +5,6 @@ pub mod large_files;
 pub mod links;
 pub mod products;
 pub mod recovery;
+#[cfg(unix)]
+pub mod server;
 pub mod store;

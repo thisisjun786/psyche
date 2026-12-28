@@ -4,7 +4,9 @@
 mod archive;
 mod backups;
 mod copies;
+mod databases;
 pub use backups::Backups;
+pub use databases::Databases;
 pub mod forge;
 mod ledger;
 mod postgres;
@@ -40,7 +42,8 @@ pub enum Error {
     Occupied,
     #[error("missing or inconsistent recovery data: {0}")]
     Mismatch(String),
-    #[error("PostgreSQL recovery failed")]
+    // The code alone. A message can quote private text.
+    #[error("PostgreSQL recovery failed{}", .0.code().map_or(String::new(), |c| format!(" ({})", c.code())))]
     Database(#[from] tokio_postgres::Error),
     #[error(transparent)]
     Io(#[from] io::Error),
@@ -85,7 +88,19 @@ pub struct Plan {
 struct Scratch(PathBuf);
 impl Scratch {
     fn new(root: &Path) -> Result<Self> {
-        let dir = root.join(format!(".stage-{}", uuid::Uuid::new_v4()));
+        Self::create(root.join(format!(".stage-{}", uuid::Uuid::new_v4())))
+    }
+
+    /// Named after the ledger and the destination, so that the next attempt
+    /// removes what a killed one left, and nobody else's folder. The caller
+    /// must hold the lock of the ledger.
+    fn beside(dest: &Path, ledger: uuid::Uuid) -> Result<Self> {
+        let dir = staging(dest, ledger)?;
+        remove(&dir)?;
+        Self::create(dir)
+    }
+
+    fn create(dir: PathBuf) -> Result<Self> {
         let mut builder = fs::DirBuilder::new();
         #[cfg(unix)]
         {
@@ -96,6 +111,20 @@ impl Scratch {
         Ok(Self(dir))
     }
 }
+
+fn staging(dest: &Path, ledger: uuid::Uuid) -> Result<PathBuf> {
+    let mut name = std::ffi::OsString::from(format!(".stage-{}-", ledger.simple()));
+    name.push(dest.file_name().ok_or(Error::Occupied)?);
+    Ok(dest.with_file_name(name))
+}
+
+fn remove(folder: &Path) -> Result<()> {
+    match fs::remove_dir_all(folder) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error.into()),
+        _ => Ok(()),
+    }
+}
+
 impl Drop for Scratch {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
@@ -231,7 +260,7 @@ impl Plan {
         // partially populated destination. Keep staging on its filesystem.
         let dest = std::path::absolute(dest)?;
         let parent = dest.parent().ok_or(Error::Occupied)?;
-        let scratch = Scratch::new(parent)?;
+        let scratch = Scratch::beside(&dest, log.id())?;
         let staged = scratch.0.join("data");
         self.restore_files(&tx, set, &staged).await?;
         self.restore_git(&tx, set, &staged, &manifest.bundles, &guard)
@@ -283,4 +312,21 @@ impl Plan {
         live.commit().await?;
         Ok(result)
     }
+}
+
+#[cfg(test)]
+#[test]
+fn a_staging_folder_replaces_only_our_own() {
+    let root = tempfile::tempdir().unwrap();
+    let dest = root.path().join("recovered");
+    let (ours, other) = (uuid::Uuid::new_v4(), uuid::Uuid::new_v4());
+    let stranger = root.path().join(".stage-recovered");
+    fs::create_dir(&stranger).unwrap();
+    let neighbour = Scratch::beside(&dest, other).unwrap();
+    let killed = Scratch::beside(&dest, ours).unwrap();
+    fs::write(killed.0.join("withdrawn"), "text").unwrap();
+    std::mem::forget(killed);
+    let next = Scratch::beside(&dest, ours).unwrap();
+    assert_eq!(fs::read_dir(&next.0).unwrap().count(), 0);
+    assert!(stranger.exists() && neighbour.0.exists());
 }

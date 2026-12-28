@@ -11,6 +11,7 @@ pub mod completion;
 pub mod config;
 pub mod controller;
 mod cradle;
+pub mod database;
 mod evidence;
 mod exclusions;
 mod forget;

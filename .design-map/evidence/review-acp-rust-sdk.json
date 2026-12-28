@@ -1,0 +1,11 @@
+{
+  "ref": "agent-client-protocol",
+  "kind": "Source comparison",
+  "date": "2026-12-28",
+  "finding": "The official Rust ACP schema and SDK repository defines a standard JSON-RPC contract (stdio/streams, v1 and v2) between editors or harnesses and external agents. It connects official CLI agents such as agy acp and codex-acp consistently.",
+  "takeaway": "Put agents with fixed built-in tools, such as agy acp, in a separate ACP delegation lane, not a model proxy.",
+  "avoid": "Do not mix such ACP agents with RIYA's pure model lane; prompt and compaction control would conflict.",
+  "question": "Which contract boundary should separate Psyche's RIYA model lane from Icarus's external ACP agent delegation lane?",
+  "limit": "Schema structure comparison at a pinned agent-client-protocol commit. Rust integration with a real agy acp was not tested.",
+  "url": "https://github.com/agentclientprotocol/agent-client-protocol/blob/507bb6e52d209f2e923ac27493478d4661b2fb1b/Cargo.toml#L1-L40"
+}

@@ -1,0 +1,11 @@
+{
+  "ref": "senpi",
+  "kind": "Source comparison",
+  "date": "2026-12-28",
+  "finding": "The anthropic-subscription lane keeps a resident official Claude Agent SDK session. It sets autoCompactEnabled=false, DISABLE_COMPACT=1, CLAUDE_CODE_TOTAL_TOKENS_REMINDER=off and ENABLE_CLAUDEAI_MCP_SERVERS=false to prevent cache breaks and double compaction.",
+  "takeaway": "Reuse sessions; disable reminders, compaction and connectors; raise the MCP description limit.",
+  "avoid": "Do not assume SDK tuning removes the roughly 1.8x sdk-cli limit weighting or extra usage billing.",
+  "question": "How should Psyche's session journal and Moirai compaction align with the lifetime and recovery of a resident Claude Code process?",
+  "limit": "The five-hour limit and extra usage deductions on real Claude subscriptions are cited from an external report (anthropics/claude-code#97074). We did not measure them.",
+  "url": "https://github.com/code-yeongyu/senpi/blob/86bc1484bbd2a77ea69eb724c1540970599f21e3/packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/query-environment.ts#L1-L55"
+}

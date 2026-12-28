@@ -2319,6 +2319,77 @@
       }
     },
     {
+      "id": "riya/official-subscription-lanes",
+      "kind": "mechanism",
+      "tier": "P1",
+      "milestone": "first-release",
+      "engine": "riya",
+      "title": "공식 구독 모델 연동 · Claude Agent SDK · 크로스 기기 인증",
+      "refs": [
+        "ailoy",
+        "claude-agent-sdk-rs",
+        "senpi",
+        "openai-codex",
+        "t3code",
+        "agent-client-protocol"
+      ],
+      "adrs": [
+        "0034"
+      ],
+      "status": "planned",
+      "dialogue": "aligned",
+      "scene": "0.0.1부터 Claude·ChatGPT·Grok 공식 구독을 비위장 Rust 경로로 붙이고 Google은 API로 유지하며, 한 컴퓨터 현지 인증과 LINA 원격 위임을 분리한다.",
+      "must_keep": [
+        "Claude 구독은 공식 Agent SDK·claude CLI stream-json으로 연결하되 도구·압축 주도권은 Psyche가 소유한다",
+        "상주 세션 재사용과 캐시 파괴 차단을 유지하고, 한도 안내 팝업 없이 extra usage 과금은 절대 사용하지 않는다",
+        "한 컴퓨터 내 기존 공식 로그인 읽기 전용 재사용·다계정 전환·원격 device-code 로그인은 Psyche가 맡고 기기 간 위임은 LINA가 전담한다",
+        "0.0.1에 Claude·ChatGPT·Grok 공식 구독(약관 확인된 공식 경로)을 포함하고 Google은 우선 API 키 경로만 유지한다"
+      ],
+      "not_enough": [
+        "claude-cli 헤더·시스템 문구를 위장해 소비자 OAuth 토큰으로 직접 HTTP API를 호출하거나 TUI 가상 터미널 흉내를 내는 구현",
+        "매 턴 새 프로세스로 전체 대화를 재전송하거나 타 기기 OAuth 토큰을 복제·풀링하고, extra usage 과금을 허용하거나 한도 팝업을 띄우는 구현"
+      ],
+      "current_gap": "현재 RIYA는 공식 API 키 경로만 구현돼 있다. 대담 합의를 마쳤으며 0.0.1용 Claude·ChatGPT·Grok 공식 구독 Rust 전송·상주 세션·로컬 다계정 전환 구현이 필요하다.",
+      "evidence": [
+        "review-ailoy-cli-models",
+        "review-claude-agent-sdk-rs",
+        "review-senpi-claude-sdk-oauth",
+        "review-codex-remote-login",
+        "review-t3code-cross-device-auth",
+        "review-acp-rust-sdk"
+      ],
+      "decision_lines": [
+        {
+          "name": "공식 구독 정책·과금 차단",
+          "line": "위장 프록시·TUI 조종 대신 공식 SDK·CLI를 쓰고 도구·압축은 Psyche가 소유한다. 한도 안내 팝업은 띄우지 않으며 extra usage 과금은 절대 금지한다."
+        },
+        {
+          "name": "한 컴퓨터 인증 vs LINA 위임",
+          "line": "Psyche는 같은 컴퓨터의 기존 공식 로그인 읽기 전용 재사용·다계정 전환·원격 device-code 로그인을 맡고, 다른 기기 원격 위임은 LINA가 전담한다(토큰 복제 금지)."
+        },
+        {
+          "name": "0.0.1 공급자 포트폴리오",
+          "line": "0.0.1에 Claude·ChatGPT·Grok 공식 구독을 포함하고 Google은 우선 API 키만 지원한다(AI Ultra 파트너·Antigravity ACP 위임은 후속)."
+        }
+      ],
+      "target_repo": "thisisjun786/psyche",
+      "live_paths": [
+        "model-gateway/",
+        "crates/model/",
+        "crates/mock-gateway/"
+      ],
+      "ignore_paths": [],
+      "done_when": [
+        "순수 Rust 전송층이 공식 claude CLI stream-json·인프로세스 MCP 선언으로 도구를 직접 실행하지 않고 호출만 수집한다 (test)",
+        "상주 세션 재사용·캐시 파괴 차단·extra usage 진입 차단(한도 도달 시 정지 또는 로컬 계정 전환)이 회귀 테스트로 검증된다 (test)",
+        "같은 컴퓨터 공식 로그인 읽기 전용 재사용·다계정 전환·device-code 지원 및 타 기기 토큰 복제 금지 경계가 검증된다 (test)",
+        "0.0.1 범위로 Claude·ChatGPT·Grok 공식 구독 경로와 Google API 키 전용 경로가 계약·통합 테스트로 검증된다 (test)"
+      ],
+      "issues": [
+        385
+      ]
+    },
+    {
       "id": "pillar/safety-isolation",
       "kind": "pillar",
       "tier": "P0",

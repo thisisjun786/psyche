@@ -1,0 +1,11 @@
+{
+  "ref": "t3code",
+  "kind": "Source comparison",
+  "date": "2026-12-28",
+  "finding": "T3 Code's credentialOwner (provider|t3) contract lets each host own its official CLI and SDK authentication locally. Remote devices delegate work through authenticated RPC and Linked Environments, which avoids copying the original OAuth tokens.",
+  "takeaway": "Pair each device's own official CLI login with authenticated remote execution. Do not copy tokens.",
+  "avoid": "Do not pool personal OAuth tokens on a central server; it risks terms breaches and account suspension.",
+  "question": "Where should the boundary fall between LINA's multi-device connections and Psyche RIYA's per-device official subscription authentication?",
+  "limit": "Source comparison of T3 Code and agent-client-protocol at pinned commits. A real multi-device Psyche-LINA integration was not run.",
+  "url": "https://github.com/pingdotgg/t3code/blob/cd484708b0f5e48b21d475656f858973c87a924b/packages/contracts/src/providerSetup.ts#L1-L80"
+}

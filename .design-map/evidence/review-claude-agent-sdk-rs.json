@@ -1,0 +1,11 @@
+{
+  "ref": "claude-agent-sdk-rs",
+  "kind": "Source comparison",
+  "date": "2026-12-28",
+  "finding": "The Rust SubprocessTransport starts the claude CLI with --input-format/--output-format stream-json --verbose over two-way pipes. It provides per-OS executable discovery, Windows CREATE_NO_WINDOW and separate async locks for stdin and stdout.",
+  "takeaway": "Follow its process discovery, buffer limits and per-OS spawn flags when driving the official claude binary.",
+  "avoid": "Do not depend fully on an unofficial crate. Isolate the CLI wire format behind an adapter.",
+  "question": "Should Psyche take an external crate as a dependency, or implement a minimal two-way stream-json transport inside crates/model?",
+  "limit": "Source comparison at a pinned 2026-10 commit. Compatibility with the latest Claude Code CLI (2.1.346+) and session resume were not run.",
+  "url": "https://github.com/tyrchen/claude-agent-sdk-rs/blob/2af170209806aaa4f3d90651463ced80626fc870/src/internal/transport/subprocess.rs#L1-L260"
+}

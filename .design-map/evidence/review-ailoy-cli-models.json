@@ -1,0 +1,11 @@
+{
+  "ref": "ailoy",
+  "kind": "Source comparison",
+  "date": "2026-12-28",
+  "finding": "Pure Rust drives claude -p stream-json with in-process MCP (initialize/mcp_message), codex app-server over JSON-RPC (isolated CODEX_HOME plus DISABLED_FEATURES) and the Gemini CLI (BeforeTool hook). It keeps only the CLI login; the Rust runtime owns tool execution.",
+  "takeaway": "Speak the CLI's stdio protocol and in-process MCP from Rust, and strip API key variables (NON_LOGIN_ENV).",
+  "avoid": "Do not start a process and resend the transcript per call; it breaks the cache and 20-block lookback.",
+  "question": "Can ailoy's pure Rust in-process MCP be combined with senpi's resident session reuse to keep both the cache and tool ownership?",
+  "limit": "Source comparison only. Long-lived sessions on real Claude or Codex subscription accounts and cross-device login were not run.",
+  "url": "https://github.com/brekkylab/ailoy/blob/69ad0292255b7eb50d766d2470ae9587c4b8849d/src/model/impl/claude_cli.rs#L1-L130"
+}

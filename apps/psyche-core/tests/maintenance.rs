@@ -487,26 +487,34 @@ async fn two_products(urls: Vec<String>) {
         ])),
     )
     .unwrap();
-    let declare = |name: &str, statements: &[&str]| {
-        let folder = root.join(name);
+    let declare = |schema: &str, name: &str, statements: &[&str]| {
+        let folder = root.join(schema);
         fs::create_dir_all(&folder).unwrap();
         let list: String = statements
             .iter()
             .map(|sql| format!("    - {sql}\n"))
             .collect();
-        let schema = name.to_ascii_lowercase();
+        let schemas = if statements.is_empty() {
+            String::new()
+        } else {
+            format!("schemas:\n  product_{schema}:\n{list}")
+        };
         fs::write(
             folder.join("product.yaml"),
             format!(
-                "format: unstable-1\nname: {name}\nmade_for: {}\nschemas:\n  product_{schema}:\n{list}",
+                "format: unstable-1\nname: {name}\nmade_for: {}\n{schemas}",
                 env!("CARGO_PKG_VERSION")
             ),
         )
         .unwrap();
         folder
     };
-    let harbor = declare("Harbor", &["CREATE TABLE berths (note text)"]);
-    let clinic = declare("Clinic", &["CREATE TABLE visits (note text, day bigint)"]);
+    let harbor = declare("harbor", "Harbor", &["CREATE TABLE berths (note text)"]);
+    let clinic = declare(
+        "clinic",
+        "2nd Clinic-서울",
+        &["CREATE TABLE visits (note text, day bigint)"],
+    );
     let run = |product: Option<&std::path::Path>, live: &str, args: &[&str]| {
         let mut command = psyche();
         command
@@ -522,12 +530,22 @@ async fn two_products(urls: Vec<String>) {
         tokio::task::block_in_place(|| command.output().unwrap())
     };
     success(run(Some(&harbor), &urls[0], &["migrate"]));
+    // Removing the last namespace cannot bypass the installed history.
+    declare("harbor", "Harbor", &[]);
+    failure(
+        run(Some(&harbor), &urls[0], &["migrate"]),
+        "invalid product table registration",
+    );
+    // A differently cased name cannot claim the same table, even with identical SQL.
+    declare("harbor", "harbor", &["CREATE TABLE berths (note text)"]);
+    failure(run(Some(&harbor), &urls[0], &["migrate"]), "product_harbor");
     success(run(Some(&clinic), &urls[0], &["migrate"]));
     // A later version of one product leaves the other one alone. A rewritten
     // past is refused.
-    declare("Harbor", &["CREATE TABLE berths (other text)"]);
+    declare("harbor", "Harbor", &["CREATE TABLE berths (other text)"]);
     failure(run(Some(&harbor), &urls[0], &["migrate"]), "product_harbor");
     declare(
+        "harbor",
         "Harbor",
         &[
             "CREATE TABLE berths (note text)",

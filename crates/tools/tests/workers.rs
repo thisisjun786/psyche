@@ -929,7 +929,7 @@ fn a_detached_server_outlives_only_a_full_access_command_that_finishes() {
 #[test]
 fn a_job_that_detaches_after_its_shell_exits_is_kept() {
     let session = Session::new();
-    let script = "import os, time; time.sleep(0.1); os.setsid(); open('pid', 'w').write(str(os.getpid())); time.sleep(60)";
+    let script = "import os, time; open('pid', 'w').write(str(os.getpid())); time.sleep(0.1); os.setsid(); time.sleep(60)";
     let command = format!("python3 -c \"{script}\" > /dev/null 2>&1 &");
     let (text, failed) = run(&session, Access::Full, "shell", json!({"command": command}));
     assert!(

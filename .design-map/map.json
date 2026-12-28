@@ -2341,6 +2341,7 @@
       "scene": "0.0.1부터 Claude·ChatGPT·Grok 공식 구독을 비위장 Rust 경로로 붙이고 Google은 API로 유지하며, 한 컴퓨터 현지 인증과 LINA 원격 위임을 분리한다.",
       "must_keep": [
         "Claude 구독은 공식 Agent SDK·claude CLI stream-json으로 연결하되 도구·압축 주도권은 Psyche가 소유한다",
+        "ChatGPT uses direct HTTP with official Codex OAuth, so background work needs no extra CLI process",
         "상주 세션 재사용과 캐시 파괴 차단을 유지하고, 한도 안내 팝업 없이 extra usage 과금은 절대 사용하지 않는다",
         "한 컴퓨터 내 기존 공식 로그인 읽기 전용 재사용·다계정 전환·원격 device-code 로그인은 Psyche가 맡고 기기 간 위임은 LINA가 전담한다",
         "0.0.1에 Claude·ChatGPT·Grok 공식 구독(약관 확인된 공식 경로)을 포함하고 Google은 우선 API 키 경로만 유지한다"
@@ -2349,7 +2350,7 @@
         "claude-cli 헤더·시스템 문구를 위장해 소비자 OAuth 토큰으로 직접 HTTP API를 호출하거나 TUI 가상 터미널 흉내를 내는 구현",
         "매 턴 새 프로세스로 전체 대화를 재전송하거나 타 기기 OAuth 토큰을 복제·풀링하고, extra usage 과금을 허용하거나 한도 팝업을 띄우는 구현"
       ],
-      "current_gap": "Claude 공식 CLI 경로와 ChatGPT 공식 codex app-server 경로(device-code 로그인 포함)는 구현됐다. ChatGPT 직접 HTTP와 Grok 경로는 아직 없고, 실제 구독 계정 왕복은 실행하지 않았다.",
+      "current_gap": "Claude 공식 CLI, ChatGPT 직접 HTTP(브라우저·device-code·Codex 읽기 전용), 공식 codex app-server 경로는 구현됐다. Grok 경로는 아직 없고, 실제 구독 계정 왕복은 실행하지 않았다.",
       "evidence": [
         "review-ailoy-cli-models",
         "review-claude-agent-sdk-rs",
@@ -2362,6 +2363,10 @@
         {
           "name": "공식 구독 정책·과금 차단",
           "line": "위장 프록시·TUI 조종 대신 공식 SDK·CLI를 쓰고 도구·압축은 Psyche가 소유한다. 한도 안내 팝업은 띄우지 않으며 extra usage 과금은 절대 금지한다."
+        },
+        {
+          "name": "ChatGPT direct HTTP",
+          "line": "ChatGPT sends direct HTTP as Psyche with Codex OAuth or a read-only Codex sign-in, like OmO and OpenClaw. Claude keeps the resident official CLI."
         },
         {
           "name": "한 컴퓨터 인증 vs LINA 위임",
@@ -2377,7 +2382,10 @@
         "model-gateway/",
         "crates/model/",
         "crates/mock-gateway/",
-        "apps/psyche-core/"
+        "crates/mock-gateway/",
+        "apps/psyche-core/",
+        "crates/types/",
+        "crates/runtime/"
       ],
       "ignore_paths": [],
       "done_when": [

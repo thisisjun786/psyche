@@ -508,6 +508,16 @@
       "item_ids": [
         "riya/official-subscription-lanes"
       ]
+    },
+    {
+      "id": "riya-chatgpt-direct-http",
+      "kind": "decided",
+      "date": "2026-12-28",
+      "title": "Reach ChatGPT subscriptions over direct HTTP and keep Claude on its CLI",
+      "now": "ChatGPT uses Codex OAuth over Psyche's HTTP path or reads an existing Codex sign-in, with no extra process. Claude keeps the resident official CLI.",
+      "item_ids": [
+        "riya/official-subscription-lanes"
+      ]
     }
   ]
 }

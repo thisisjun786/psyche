@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: MIT
-//! Official subscriptions, reached through each provider's own client.
+//! Official subscriptions, reached the way each provider allows.
 //!
-//! The host names the sign-ins on this computer and their order. Psyche never
-//! reads, copies or refreshes a credential. The official client does that in
-//! its own directory. A sign-in at its limit is left alone until it resets, so
-//! a request moves to the next one or stops. Nothing here can buy extra usage.
+//! The host names the sign-ins on this computer and their order. An official
+//! client alone reads and refreshes its credential. ChatGPT is also reached
+//! over HTTP, with a sign-in that Psyche holds or one that it only reads from
+//! the official client. A sign-in at its limit is left alone until it resets,
+//! so a request moves to the next one or stops. Nothing here can buy extra usage.
+mod chatgpt;
 mod claude;
 mod clock;
 mod codex;
@@ -18,10 +20,13 @@ use super::{
     transport::{MAX_ATTEMPT, SILENCE},
 };
 use crate::{budget::Completion, thinking::Protocol};
+pub use chatgpt::{AuthError, BrowserLogin, DeviceLogin, Login, codex_signed_in};
+pub(in crate::live) use chatgpt::{Direct, Serving};
 use psyche_outlets::{BoxFuture, Cancel, model::Answering};
 use psyche_types::{At, ModelError, Piece, Stop, Usage};
 pub use slots::Standing;
-use slots::{Ask, Halt, Slot, Slots};
+use slots::{Ask, Slots};
+pub(in crate::live) use slots::{Halt, Slot};
 use std::{
     collections::VecDeque,
     path::PathBuf,
@@ -72,6 +77,11 @@ pub fn subscription_diagnostic(reason: &str) -> Option<SubscriptionStop> {
     .map(|text| SubscriptionStop { text, resumes })
 }
 
+/// Open a direct connection to the official service.
+pub(in crate::live) fn direct(settings: &Subscription) -> Result<Direct, ModelError> {
+    Direct::open(settings, &chatgpt::Endpoints::default())
+}
+
 fn exhausted(first: u64, all: bool) -> ModelError {
     let text = if all { EXHAUSTED } else { UNAVAILABLE };
     ModelError::Fatal(format!("{text}{RESET}{}", clock::utc(first)))
@@ -81,21 +91,25 @@ fn fatal(reason: &str) -> ModelError {
     ModelError::Fatal(reason.into())
 }
 
-/// Providers with an official client that Psyche can drive.
+/// Providers whose subscriptions Psyche can use.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub enum Provider {
+    /// Through the official `claude` client.
     Claude,
+    /// ChatGPT over HTTP, with the official OAuth sign-in.
+    ChatGpt,
     /// ChatGPT through the official `codex` client.
     Codex,
 }
 
 impl Provider {
-    pub const ALL: [Self; 2] = [Self::Claude, Self::Codex];
+    pub const ALL: [Self; 3] = [Self::Claude, Self::ChatGpt, Self::Codex];
 
     #[must_use]
     pub const fn name(self) -> &'static str {
         match self {
             Self::Claude => "claude",
+            Self::ChatGpt => "chatgpt",
             Self::Codex => "codex",
         }
     }
@@ -112,25 +126,31 @@ impl Provider {
     pub const fn protocol(self) -> Protocol {
         match self {
             Self::Claude => Protocol::Messages,
-            Self::Codex => Protocol::Responses,
+            Self::ChatGpt | Self::Codex => Protocol::Responses,
         }
     }
 
-    fn harness(self) -> &'static dyn Harness {
+    fn harness(self) -> Result<&'static dyn Harness, ModelError> {
         match self {
-            Self::Claude => &claude::Claude,
-            Self::Codex => &codex::Codex,
+            Self::Claude => Ok(&claude::Claude),
+            Self::Codex => Ok(&codex::Codex),
+            // This provider needs no client.
+            Self::ChatGpt => Err(fatal(CLIENT)),
         }
     }
 }
 
-/// One existing sign-in of the official client on this computer.
+/// One sign-in on this computer.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct SignIn {
     /// A public label, recorded in receipts.
     pub account: String,
-    /// The client's configuration directory. `None` uses the client's default.
+    /// The official client's configuration directory, or Psyche's own if
+    /// `managed`. `None` uses the official client's default. ChatGPT needs one.
     pub directory: Option<PathBuf>,
+    /// Whether Psyche itself holds and renews this sign-in. Otherwise Psyche
+    /// never writes to `directory`. Only ChatGPT allows this.
+    pub managed: bool,
 }
 
 /// A subscription connection chosen by the host.
@@ -159,9 +179,35 @@ impl Subscription {
     /// Fails if the account is not configured or the client is not installed.
     pub fn login(&self, account: Option<&str>) -> Result<Command, ModelError> {
         let sign_in = self.find(account).ok_or_else(|| fatal(SIGN_IN))?;
-        let harness = self.provider.harness();
+        let harness = self.provider.harness()?;
         let program = harness.program(self.program.as_deref())?;
         Ok(harness.login(&program, sign_in.directory.as_deref()))
+    }
+
+    /// Start a ChatGPT sign-in that Psyche will hold for one account. Call
+    /// [`Self::renewed`] when it is finished.
+    ///
+    /// # Errors
+    /// Fails for another provider and for a sign-in that belongs to the
+    /// official client.
+    pub fn chatgpt_login(&self, account: Option<&str>) -> Result<Login, AuthError> {
+        let folder = self
+            .find(account)
+            .filter(|sign_in| self.provider == Provider::ChatGpt && sign_in.managed)
+            .and_then(|sign_in| sign_in.directory.as_deref())
+            .ok_or(AuthError::NotManaged)?;
+        chatgpt::login(folder)
+    }
+
+    fn slot(&self, sign_in: &SignIn) -> Slot {
+        let slot = Slot::new(self, sign_in);
+        if self.provider == Provider::ChatGpt
+            && let Some(folder) = &sign_in.directory
+            && let Some(owner) = chatgpt::owner(folder, sign_in.managed)
+        {
+            slot.belongs_to(&owner);
+        }
+        slot
     }
 
     fn find(&self, account: Option<&str>) -> Option<&SignIn> {
@@ -174,15 +220,28 @@ impl Subscription {
     /// Forget that a sign-in failed, after the person signed in again.
     pub fn renewed(&self, account: Option<&str>) {
         if let Some(sign_in) = self.find(account) {
-            Slot::new(self, sign_in).renewed();
+            self.slot(sign_in).renewed();
         }
     }
 
     /// What earlier requests learned about each sign-in. This asks nobody.
     #[must_use]
     pub fn standings(&self) -> Vec<Standing> {
-        let sign_ins = self.sign_ins.iter();
-        sign_ins.map(|s| Slot::new(self, s).standing()).collect()
+        let standing = |sign_in| {
+            let mut standing = self.slot(sign_in).standing();
+            standing.needs_sign_in |= sign_in.absent();
+            standing
+        };
+        self.sign_ins.iter().map(standing).collect()
+    }
+}
+
+impl SignIn {
+    /// Whether Psyche keeps this sign-in and nobody has signed in yet.
+    #[must_use]
+    pub fn absent(&self) -> bool {
+        let folder = self.directory.as_deref().filter(|_| self.managed);
+        folder.is_some_and(|folder| !chatgpt::file(folder).exists())
     }
 }
 
@@ -259,7 +318,7 @@ impl Ask for Opening<'_, '_> {
 impl Lane {
     pub fn open(settings: &Subscription) -> Result<Self, ModelError> {
         let slots = Slots::open(settings)?;
-        let harness = settings.provider.harness();
+        let harness = settings.provider.harness()?;
         Ok(Self {
             harness,
             program: harness.program(settings.program.as_deref())?,

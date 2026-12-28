@@ -274,6 +274,16 @@ fn accounts_tell_a_limit_from_a_failed_sign_in() {
 }
 
 #[test]
+fn a_listed_chatgpt_account_is_not_ready_before_anyone_signs_in() {
+    let setup = Setup::new(json!({}));
+    let list = json!({"chatgpt":[{"account":"work"}]}).to_string();
+    let mut command = setup.command();
+    let command = command.env("PSYCHE_SUBSCRIPTIONS", list);
+    let shown = streams(&command.arg("accounts").output().unwrap()).0;
+    assert!(shown.ends_with("chatgpt  work  sign in again\n"), "{shown}");
+}
+
+#[test]
 fn login_runs_the_official_client_for_one_listed_account() {
     let setup = Setup::new(json!({"first":{},"second":{}}));
     let login = |args: &[&str]| setup.command().arg("login").args(args).output().unwrap();

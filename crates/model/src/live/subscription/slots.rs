@@ -25,7 +25,7 @@ use std::{
 
 /// Where the account can spend extra usage, stop early instead of crossing
 /// the limit inside a request.
-const RESERVE: f64 = 0.95;
+pub(in crate::live) const RESERVE: f64 = 0.95;
 const HOUR: u64 = 60 * 60 * 1000;
 /// The shortest subscription window, for a limit without a reset time.
 const WINDOW: u64 = 5 * HOUR;
@@ -93,6 +93,8 @@ struct Known {
     windows: BTreeMap<String, Window>,
     read_at: u64,
     signed_out: bool,
+    /// A digest of the account this describes, if the connection can tell.
+    owner: Option<String>,
 }
 
 fn covers(family: &str, model: &str) -> bool {
@@ -191,9 +193,11 @@ impl Slot {
     fn known(&self) -> MutexGuard<'_, Known> {
         let mut known = self.known.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(mut read) = self.file.as_deref().and_then(load) {
-            for (family, until) in &known.limits {
-                let limit = read.limits.entry(family.clone()).or_default();
-                *limit = (*limit).max(*until);
+            if read.owner == known.owner {
+                for (family, until) in &known.limits {
+                    let limit = read.limits.entry(family.clone()).or_default();
+                    *limit = (*limit).max(*until);
+                }
             }
             *known = read;
         }
@@ -215,11 +219,54 @@ impl Slot {
         self.known().limited(model, clock::now())
     }
 
+    /// Name the account now signed in here. What was known about another one
+    /// says nothing about its limits.
+    pub fn belongs_to(&self, owner: &str) {
+        let is = |known: &Known| known.owner.as_deref() == Some(owner);
+        if !is(&self.known()) {
+            self.change(|known| {
+                if !is(known) {
+                    *known = Known {
+                        owner: Some(owner.into()),
+                        ..Known::default()
+                    };
+                }
+            });
+        }
+    }
+
+    /// Whether a recent reading still describes the room this account has.
+    pub fn fresh(&self, owner: &str) -> bool {
+        let (known, now) = (self.known(), clock::now());
+        let read = known.read_at;
+        known.owner.as_deref() == Some(owner)
+            && now.saturating_sub(read) <= FRESH
+            && known
+                .windows
+                .values()
+                .filter_map(|window| window.reset_at)
+                .all(|at| at > now || at <= read)
+    }
+
     pub fn report(&self, report: Report) {
+        self.record(None, report);
+    }
+
+    /// Report on one account. A late report about an account that is no
+    /// longer signed in here is ignored.
+    pub fn report_for(&self, owner: &str, report: Report) {
+        self.record(Some(owner), report);
+    }
+
+    fn record(&self, owner: Option<&str>, report: Report) {
         let now = clock::now();
+        let current = |known: &Known| owner.is_none() || known.owner.as_deref() == owner;
         let limit = |family: Option<String>, reset_at: Option<u64>| {
             let until = reset_at.filter(|at| *at > now).unwrap_or(now + WINDOW);
             self.change(|known| {
+                if !current(known) {
+                    return;
+                }
                 known.limits.retain(|_, until| *until > now);
                 // Two windows can close the same models. Both must reset.
                 let limit = known.limits.entry(family.unwrap_or_default()).or_default();
@@ -236,14 +283,16 @@ impl Slot {
                     limit(window.family.clone(), window.reset_at);
                 }
                 self.change(|known| {
-                    known.windows.insert(name, window);
-                    known.read_at = now;
+                    if current(known) {
+                        known.windows.insert(name, window);
+                        known.read_at = now;
+                    }
                 });
             }
             Report::RateLimit { family, reset_at } => limit(family, reset_at),
             Report::AuthError => {
                 self.checked.store(false, Ordering::Relaxed);
-                self.change(|known| known.signed_out = true);
+                self.change(|known| known.signed_out |= current(known));
             }
         }
     }
@@ -363,6 +412,15 @@ impl Slots {
         let assigned = self.assigned();
         let own = assigned.iter().find(|(known, _)| known == model);
         own.or(assigned.last()).map(|(_, slot)| *slot)
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &Arc<Slot>> {
+        self.slots.iter()
+    }
+
+    /// The sign-in that will probably answer this model next.
+    pub fn likely(&self, model: &str) -> Option<&Arc<Slot>> {
+        self.slots.get(self.preferred(model).unwrap_or_default())
     }
 
     async fn choose<A: Ask>(&self, model: &str, tried: &[usize], request: &A) -> Option<usize> {

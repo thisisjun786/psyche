@@ -2,6 +2,17 @@
   "version": 1,
   "entries": [
     {
+      "id": "moirai-core-default",
+      "kind": "decided",
+      "date": "2026-12-28",
+      "title": "Use Mind when Core runs Moirai",
+      "now": "Core and the evaluator share the Mind engine. PSYCHE_MIND=off selects the earlier worker. Only messages placed in the conversation enter memory.",
+      "item_ids": [
+        "pillar/eval-and-trace",
+        "moirai/hindsight-recall"
+      ]
+    },
+    {
       "id": "moirai-stage1-paired",
       "kind": "decided",
       "date": "2026-12-28",

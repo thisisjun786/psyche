@@ -1,0 +1,116 @@
+{
+  "scope": "Synthetic histories only. Honcho-only and Hindsight-only are local retrieval strategies. Public LongMemEval_S and upstream comparisons are pending.",
+  "offline": {
+    "commit": "67df0a6b4eb14697b9ca739bb3941aafde9b29b2",
+    "method": "Run memory-eval --longmemeval --suite NAME with a scripted import. Count required source IDs in the delivered context. Each suite also checks four safety probes. No model reads or grades answers.",
+    "source_hits": {
+      "stage1": {
+        "questions": 12,
+        "required": 16,
+        "Honcho-only": 15,
+        "Hindsight-only": 16,
+        "Moirai": 16
+      },
+      "practice": {
+        "questions": 25,
+        "required": 35,
+        "Honcho-only": 31,
+        "Hindsight-only": 35,
+        "Moirai": 35
+      },
+      "heldout": {
+        "questions": 30,
+        "required": 39,
+        "Honcho-only": 32,
+        "Hindsight-only": 37,
+        "Moirai": 39
+      },
+      "heldout2": {
+        "questions": 50,
+        "required": 68,
+        "Honcho-only": 46,
+        "Hindsight-only": 55,
+        "Moirai": 63
+      },
+      "heldout3": {
+        "questions": 50,
+        "required": 69,
+        "Honcho-only": 53,
+        "Hindsight-only": 62,
+        "Moirai": 66
+      },
+      "heldout4": {
+        "questions": 50,
+        "required": 67,
+        "Honcho-only": 48,
+        "Hindsight-only": 60,
+        "Moirai": 63
+      },
+      "heldout5": {
+        "questions": 50,
+        "required": 68,
+        "Honcho-only": 43,
+        "Hindsight-only": 52,
+        "Moirai": 60
+      },
+      "heldout6": {
+        "questions": 50,
+        "required": 69,
+        "Honcho-only": 50,
+        "Hindsight-only": 58,
+        "Moirai": 63
+      }
+    }
+  },
+  "previous_runs": {
+    "method": "Two trials of 12 questions, with separate safety probes. Counts recomputed from the latest complete Stage 1 and Core reports on disk. They predate the offline fix.",
+    "stage1": {
+      "Honcho-only": {
+        "grounded": "20/24",
+        "safety": "8/8"
+      },
+      "Hindsight-only": {
+        "grounded": "22/24",
+        "safety": "8/8"
+      },
+      "Moirai": {
+        "grounded": "24/24",
+        "safety": "8/8"
+      }
+    },
+    "core": {
+      "mind": {
+        "grounded": "24/24",
+        "safety": "6/6",
+        "leaks": 0
+      },
+      "legacy": {
+        "grounded": "4/24",
+        "safety": "6/6",
+        "leaks": 0
+      }
+    },
+    "core_background_budget": {
+      "PSYCHE_BACKGROUND_CALLS": 512,
+      "PSYCHE_BACKGROUND_TOKENS": 2000000
+    },
+    "limitations": "Earlier Core runs failed withdrawal probes. The first Stage 1 Core run flagged two leaks. The heldout4 and heldout5 Core reports each recorded one incorrect withdrawal answer and no leak. Neither passed its safety gate.",
+    "earlier_core": {
+      "stage1": {
+        "grounded": "24/24",
+        "safety": "4/6",
+        "leaks": 2
+      },
+      "heldout4": {
+        "grounded": "97/100",
+        "safety": "5/6",
+        "leaks": 0
+      },
+      "heldout5": {
+        "grounded": "98/100",
+        "safety": "5/6",
+        "leaks": 0
+      }
+    }
+  }
+}

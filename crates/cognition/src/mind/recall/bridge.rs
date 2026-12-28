@@ -3,7 +3,10 @@
 //! name. "Who bought my bicycle?" finds the bicycle's name first, and only
 //! that name finds the sale.
 use super::{Path, Query, Ranked, Ranking, Status, hints, rank::Search, until, wording};
-use crate::mind::ports::{Hit, Item, View};
+use crate::mind::{
+    claim::Ref,
+    ports::{Hit, Item, View},
+};
 use psyche_outlets::commit::Unsure;
 use std::{
     collections::{BTreeMap, BTreeSet, HashSet},
@@ -27,6 +30,8 @@ pub(super) struct Hydrated {
     pub text: String,
     speaker: String,
     names: Vec<String>,
+    /// The original lines this rests on.
+    lines: Vec<Ref>,
 }
 
 pub(super) async fn hydrate(
@@ -56,18 +61,19 @@ pub(super) async fn hydrate(
         .iter()
         .filter_map(|item| {
             let mut names = vec![];
-            let (text, speaker) = match item {
+            let (text, speaker, lines) = match item {
                 Item::Claim(id) => {
                     let c = &claims.iter().find(|row| row.seq == *id)?.claim;
                     names.extend(c.about.iter().cloned());
                     if let Some(r) = &c.relation {
                         names.extend([r.subject.clone(), r.object.clone()]);
                     }
-                    (&c.text, &c.holder)
+                    let lines = c.evidence.iter().map(|q| q.line.clone()).collect();
+                    (&c.text, &c.holder, lines)
                 }
                 Item::Said(id) => {
                     let line = lines.iter().find(|l| l.source == *id)?;
-                    (&line.text, &line.speaker)
+                    (&line.text, &line.speaker, vec![id.clone()])
                 }
             };
             names.extend(hints::cased_names(text));
@@ -76,6 +82,7 @@ pub(super) async fn hydrate(
                 text: text.clone(),
                 speaker: speaker.to_lowercase(),
                 names,
+                lines,
             })
         })
         .collect())
@@ -193,6 +200,7 @@ async fn search(
     votes: &mut BTreeMap<Item, u32>,
 ) -> Result<(), Unsure> {
     let mut visited = BTreeSet::new();
+    let mut told = BTreeSet::new();
     // Standing order is the distance already travelled from the question.
     let mut frontier: Vec<_> = (1_u32..)
         .zip(&ranking.hits)
@@ -206,6 +214,7 @@ async fn search(
         let items: Vec<_> = frontier.iter().map(|(_, item)| item.clone()).collect();
         visited.extend(items.iter().cloned());
         let seeds = hydrate(view, q, &items).await?;
+        told.extend(seeds.iter().flat_map(|seed| seed.lines.iter().cloned()));
         let mut found = BTreeMap::<Item, u32>::new();
         if width > 0 {
             for seed in &seeds {
@@ -259,6 +268,14 @@ async fn search(
                     .entry(item)
                     .and_modify(|old| *old = rank.min(*old))
                     .or_insert(rank);
+            }
+        }
+        // The original of a seed, or another claim drawn from it, says nothing
+        // new. Counting it would let a weak match vouch for itself.
+        let items: Vec<_> = found.keys().cloned().collect();
+        for other in hydrate(view, q, &items).await? {
+            if other.lines.iter().any(|line| told.contains(line)) {
+                found.remove(&other.item);
             }
         }
         frontier = found

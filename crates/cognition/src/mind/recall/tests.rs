@@ -249,12 +249,15 @@ fn time_vote_promotes_todays_fact_over_the_three_path_winner() {
     let baseline = run(recall(&view, &q)).unwrap().ranking;
     assert_eq!(baseline.hits[0].item, Item::Claim(1));
     assert_eq!(baseline.hits[1].item, Item::Claim(2));
-    // Three searches, and the first entry to cover the question.
-    assert!((baseline.hits[0].score - 4.0 / 61.0).abs() < 1e-12);
-    for path in [Path::Meaning, Path::Words, Path::Links] {
+    // Two searches, and the first entry to cover the question. Both facts
+    // are about Mira, so the links do not prefer either.
+    assert!((baseline.hits[0].score - (3.0 / 61.0 + 1.0 / 62.0)).abs() < 1e-12);
+    assert_eq!(baseline.hits[0].ranks[&Path::Links], 2);
+    for path in [Path::Meaning, Path::Words] {
         assert_eq!(baseline.hits[0].ranks[&path], 1);
         assert_eq!(baseline.hits[1].ranks[&path], 2);
     }
+    assert_eq!(baseline.hits[1].ranks[&Path::Links], 2);
 
     q.question = "Mira orchid today";
     let ranked = run(recall(&view, &q)).unwrap().ranking;

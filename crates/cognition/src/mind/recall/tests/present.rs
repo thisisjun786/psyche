@@ -55,6 +55,19 @@ fn a_name_met_in_the_best_match_leads_to_the_next_fact() {
 }
 
 #[test]
+fn a_match_does_not_vouch_for_itself_through_its_own_original() {
+    let mut drawn = plain(1, "Ada's barge is moored as Petrel.");
+    drawn.evidence[0].line = line(1, "").source;
+    let view = load(
+        vec![line(1, "I moored her as Petrel, by the lock.")],
+        vec![(1, drawn)],
+    );
+    let result = ask(&view, "Where is my barge?");
+    assert_eq!(result.ranking.hits.len(), 1, "{:?}", result.ranking);
+    assert!(!result.ranking.hits[0].ranks.contains_key(&Path::Names));
+}
+
+#[test]
 fn a_name_found_everywhere_singles_nothing_out() {
     let mut texts = vec!["The old barge is moored as Petrel."; 1];
     texts.extend(["Petrel again."; 14]);

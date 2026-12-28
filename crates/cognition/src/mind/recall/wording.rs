@@ -17,6 +17,26 @@ const GRAMMAR: &[&str] = &[
 
 const VOWELS: [char; 5] = ['a', 'e', 'i', 'o', 'u'];
 
+/// Words that say what kind of answer is wanted or that it is about today.
+/// "What is the name of the cat?" is about the cat, and "now" is in "for now".
+const ASKING: &[&str] = &[
+    "called",
+    "currently",
+    "kind",
+    "name",
+    "named",
+    "names",
+    "now",
+    "nowadays",
+    "still",
+    "sort",
+    "type",
+];
+
+fn grammar(word: &str) -> bool {
+    GRAMMAR.contains(&word) || ASKING.contains(&word)
+}
+
 /// Regular English endings only. A form that no memory contains costs
 /// nothing, and an irregular word still matches itself.
 fn inflections(word: &str, out: &mut BTreeSet<String>) {
@@ -89,9 +109,9 @@ const REPLY: &[&str] = &[
 const SHAPE: &[&str] = &[
     "a", "an", "and", "answer", "as", "brief", "briefly", "date", "day", "digit", "digits",
     "exact", "figure", "first", "format", "full", "in", "it", "just", "last", "me", "month",
-    "name", "number", "numeral", "numerals", "of", "one", "only", "phrase", "please", "sentence",
-    "short", "single", "the", "time", "two", "unit", "units", "weekday", "with", "word", "words",
-    "year", "your",
+    "name", "number", "numeral", "numerals", "of", "one", "only", "phrase", "please", "plural",
+    "sentence", "short", "single", "singular", "title", "the", "time", "two", "unit", "units",
+    "weekday", "with", "word", "words", "year", "your",
 ];
 
 /// Korean says the same at the end of a sentence.
@@ -156,7 +176,7 @@ fn content(text: &str) -> Vec<Option<String>> {
             let mut words: Vec<_> = uncontracted(token)
                 .split(|c: char| !c.is_alphanumeric())
                 .filter(|w| !w.is_empty())
-                .map(|w| Some(w.to_lowercase()).filter(|w| !GRAMMAR.contains(&w.as_str())))
+                .map(|w| Some(w.to_lowercase()).filter(|w| !grammar(w)))
                 .collect();
             if open {
                 words.push(None);
@@ -230,7 +250,7 @@ pub(super) fn terms(question: &str) -> String {
         let lower = word.to_lowercase();
         // "Will" or "US" inside a sentence is a name.
         let name = i > 0 && word.starts_with(char::is_uppercase) && lower != "i";
-        if word.is_empty() || (!name && GRAMMAR.contains(&lower.as_str())) {
+        if word.is_empty() || (!name && grammar(&lower)) {
             continue;
         }
         kept.push(token.to_owned());
@@ -260,6 +280,7 @@ mod tests {
         for shape in [
             "Give the month and day, like March 5.",
             "Use digits.",
+            "Use the plural.",
             "Answer with one word.",
             "Just the first name, please.",
             "짧게 답해줘.",
@@ -280,6 +301,16 @@ mod tests {
         ] {
             assert_eq!(asked(asks), asks);
         }
+    }
+
+    #[test]
+    fn asking_for_a_name_is_not_a_search_for_names() {
+        assert_eq!(
+            terms("What is my cat's name now?").split(' ').next(),
+            Some("cat")
+        );
+        assert!(!has("What is my cat's name now?", "name"));
+        assert!(!has("What is my cat's name now?", "now"));
     }
 
     #[test]

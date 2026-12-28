@@ -95,6 +95,9 @@ identify arbitrary paraphrases. The original and linked notes lose their
 text, and affected summaries must be rebuilt from surviving messages.
 
 `Past` reads ended runs in end-time order, even if no engine was attached.
+It includes a person's words only once placed. A cancelled follow-up
+stays out of memory. Withdrawal affects replies from placement onward,
+while the words keep their original arrival identity and time.
 This trusted view includes the original notes given to the model. It pairs
 actual results with recorded calls. A withdrawal changes the stretch revision
 without changing the source of surviving words. What the agent wrote after

@@ -38,14 +38,7 @@ impl Sessions {
             .rev()
             .find(|i| matches!(i.event, Entry::Ended { .. }))
             .map_or(0, |i| i.seq);
-        let placed: HashMap<_, _> = journal
-            .items
-            .iter()
-            .filter_map(|i| match i.event {
-                Entry::Placed(id) => Some((id, i.seq)),
-                _ => None,
-            })
-            .collect();
+        let placed = crate::past::placements(&journal.items);
         let session = crate::identity(key).to_string();
         let mut origins = journal
             .origins

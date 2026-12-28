@@ -257,9 +257,10 @@ pub fn copies_private_context(items: &[Item], caller: [usize; 2], id: &str, call
             _ => None,
         })
         .collect();
+    let placed = crate::past::placements(items);
     private.retain(|text| {
         !items.iter().any(|item| match &item.event {
-            Entry::Words(message) => {
+            Entry::Words(message) if placed.contains_key(&message.id) => {
                 let own = format!("/{}/0", item.seq);
                 !gone.iter().any(|id| id.ends_with(&own)) && shows(&message.text, text)
             }

@@ -9,6 +9,17 @@ use psyche_outlets::{
 use psyche_types::*;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
+/// Arrival alone does not put queued words into a conversation.
+pub(super) fn placements(items: &[Item]) -> HashMap<MessageId, u64> {
+    items
+        .iter()
+        .filter_map(|item| match item.event {
+            Entry::Placed(id) => Some((id, item.seq)),
+            _ => None,
+        })
+        .collect()
+}
+
 pub(super) fn withdrawals(items: &[Item]) -> HashSet<SourceRef> {
     let mut fallen = HashSet::new();
     for item in items {
@@ -89,6 +100,7 @@ fn repeated(
     const NEVER: u64 = u64::MAX;
     // The last lost line, and when a handoff could first have left it out.
     let mut held: Option<(u64, u64)> = None;
+    let mut queued = HashMap::new();
     let mut calls = HashSet::new();
     let mut found = Vec::new();
     for item in &journal.items {
@@ -97,7 +109,21 @@ fn repeated(
             .find(|(end, _)| *end >= item.seq)
             .map_or(&own, |(_, id)| id);
         let line = |part| line_source(origin, item.seq, part, item.revision);
-        let first = line(0);
+        // The source keeps its arrival ID. Only replies after placement
+        // could have seen it, even if a handoff intervened.
+        let first = match &item.event {
+            Entry::Words(m) => {
+                queued.insert(m.id, line(0));
+                continue;
+            }
+            Entry::Placed(id) => {
+                let Some(source) = queued.remove(id) else {
+                    continue;
+                };
+                source
+            }
+            _ => line(0),
+        };
         let cited: &[SourceRef] = match &item.event {
             Entry::Note(_, note) => &note.from,
             _ => &[],
@@ -183,6 +209,7 @@ fn stretches(
     let mut runs = HashMap::new();
     let mut calls = HashMap::<String, (RunId, String, Json)>::new();
     let mut ends = HashMap::new();
+    let placed = placements(&journal.items);
     let session = crate::identity(key).to_string();
     let mut origins = journal
         .origins
@@ -265,6 +292,9 @@ fn stretches(
             Ok(())
         };
         match item.event {
+            // Older readers included undelivered arrivals. Invalidate that
+            // revision so a rebuilt view also drops the unsent words.
+            Entry::Words(m) if !placed.contains_key(&m.id) => stretch.source.revision += 1,
             Entry::Words(m) => add(
                 0,
                 What::Said {

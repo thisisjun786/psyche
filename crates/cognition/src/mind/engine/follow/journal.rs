@@ -110,6 +110,7 @@ impl Engine {
         let person_label = self.person_label(owner);
         // One read of the past serves every stretch this pass needs.
         let mut read = HashMap::<SourceRef, Stretch>::new();
+        let mut shifted = 0;
         // Past gives end order. A late insertion can move the positions of
         // later stretches of that session, but never of another session.
         for (i, (source, at)) in ended.iter().cloned().enumerate() {
@@ -122,15 +123,18 @@ impl Engine {
                 continue;
             }
             if !read.contains_key(&source) {
-                // A shifted session is read again as a whole.
+                // A shifted session is read again as a whole. A withdrawal can
+                // shift many, so from the second one on read all that is left.
                 let session = known.get(&source).map(|p| &p.session);
+                shifted += usize::from(session.is_some());
                 let wanted: Vec<_> = ended[i..]
                     .iter()
                     .map(|(s, _)| s)
                     .filter(|s| {
                         *s == &source
                             || !read.contains_key(s)
-                                && known.get(s).is_none_or(|p| Some(&p.session) == session)
+                                && (shifted > 1
+                                    || known.get(s).is_none_or(|p| Some(&p.session) == session))
                     })
                     .cloned()
                     .collect();

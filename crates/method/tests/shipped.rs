@@ -103,6 +103,12 @@ fn kit_faults(files: &Files) -> Vec<String> {
             if !value.is_sequence() && !(list == "listed" && value.as_str() == Some("all")) {
                 faults.push(format!("{kind}: {list} is no list"));
             }
+            if value
+                .as_sequence()
+                .is_some_and(|items| items.iter().any(|name| !name.is_string()))
+            {
+                faults.push(format!("{kind}: {list} holds something other than a name"));
+            }
             for name in names(value) {
                 if !skills.contains(name) {
                     faults.push(format!("{kind}: {name} is no skill"));
@@ -268,6 +274,30 @@ fn each_broken_rule_is_named() {
     // (file, text to replace, replacement, fault). An empty text to replace appends.
     let edits = [
         (
+            "kits/timetable/manifest.yaml",
+            "entry: [timetable-lookup]",
+            "entry: []",
+            "no entry skill",
+        ),
+        (
+            "kits/image/manifest.yaml",
+            "never: []",
+            "never: [123]",
+            "other than a name",
+        ),
+        (
+            "skills/tdd/SKILL.md",
+            "",
+            "[x](../image-judge/SKILL.md)",
+            "no code run is given",
+        ),
+        (
+            "workflows/index.yaml",
+            "key: review\n",
+            "key: reviewed\n",
+            "playbook does not exist",
+        ),
+        (
             "kits/image/manifest.yaml",
             "kind: image",
             "kind: other",
@@ -383,4 +413,17 @@ fn each_broken_rule_is_named() {
         let found = faults(&files);
         assert!(found.iter().any(|f| f.contains(fault)), "{path}: {found:?}");
     }
+}
+
+#[test]
+fn a_requested_skill_can_supply_a_check() {
+    let mut files = shipped();
+    let kit = files.get_mut("kits/image/manifest.yaml").unwrap();
+    *kit = kit.replacen(", image-judge]", "]", 1).replacen(
+        "on_request: []",
+        "on_request: [image-judge]",
+        1,
+    );
+    assert!(kit.contains("on_request: [image-judge]"));
+    assert_eq!(kit_faults(&files), Vec::<String>::new());
 }

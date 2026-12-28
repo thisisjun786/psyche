@@ -9,7 +9,7 @@
   <a href="docs/decisions/README.md">Decisions</a>
 </p>
 
-Psyche is a collection of agent systems. The aim is for each part to work on its own so you can take only the ones you need. Today Icarus runs agents on its own, written in Rust, and Pieria, Moirai and Cradle each plug into it. Each of the three works without the other two. Older parts still depend on the original core.
+Psyche is a collection of agent systems. The aim is for each part to work on its own so you can take only the ones you need. Today Icarus runs agents on its own, written in Rust, and Pieria, Moirai and Cradle each plug into it. Each of the three works without the other two.
 
 The built-in example, **Psyche Core**, connects the parts into one working agent: the `psyche` command. You can talk to it line by line, run a single request or drive it from another program. For a full-screen session, run `psyche-terminal`.
 
@@ -73,7 +73,7 @@ Psyche keeps a session going. Conversations, goals, workers, accounts, apps and 
 | --- | --- |
 | **Icarus** | Runs as Rust crates. [`crates/runtime/`](crates/runtime/README.md) drives conversations and engine work, with the loop, the journal, permissions, model calls and tools in crates beside it. |
 | **Pieria** | [`crates/behavior/`](crates/behavior/README.md) compiles product definitions into instructions and supplies context through Icarus Outlets. |
-| **Moirai** | [`crates/cognition/`](crates/cognition/README.md) learns from ended conversations and recalls in later ones, as a Plug and a worker for Icarus. It also holds the trust ranking, the ontology rules and the packing of memories. The older database-backed interpretation lives beside the crate and still uses core |
+| **Moirai** | [`crates/cognition/`](crates/cognition/README.md) learns from ended conversations and recalls in later ones, as a Plug and a worker for Icarus. It also holds the trust ranking, the ontology rules and the packing of memories. |
 | **Cradle** | [`crates/world/`](crates/world/README.md) moves meetings and days of characters forward, as a worker for Icarus. |
 | **Mnemosyne** | [`crates/storage/`](crates/storage/README.md) holds recovery code, the database schema, migrations, large file store and the [build for the bundled PostgreSQL server](crates/storage/postgres/server/README.md) |
 | **Larnax** | [`crates/method/`](crates/method/README.md) selects reviewed methods and pins the chosen version for a run. |

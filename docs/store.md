@@ -24,7 +24,7 @@ The `report` tool saves inline Markdown images such as `![Sales](charts/sales.pn
 
 The tool refuses a report that shows more than 8,000 characters. The count is the Markdown outside `lina:fold` blocks and the titles of folds and callouts, so detail moved into a fold does not count. Before an agent writes a report in Korean it calls `report_guide`, which answers LINA's rules for a report document and the pinned Korean Protocol they build on ([report-document](../crates/method/skills/report-document/SKILL.md)). No other text follows those rules. [Maintaining the report rules](../crates/method/skills/report-document/references/maintaining.md) covers the source, the trial and the rollback.
 
-- [`crates/storage/postgres/renames.tsv`](../crates/storage/postgres/renames.tsv) maps every renamed object, from before migration `0206` and later, to its current name (tables, views, sequences, functions, domain types, indexes). `data report --before` reads it to match old reports against renamed tables.
+- [`crates/storage/postgres/renames.tsv`](../crates/storage/postgres/renames.tsv) maps every renamed object, from before migration `0206` and later, to its current name (tables, views, sequences, functions, domain types, indexes). `scripts/ci/check_old_names.py` and the upgrade rehearsal read it.
 
 ## Goal digest sizes
 
@@ -39,7 +39,7 @@ A `turn`, `goal_turn` or `subagent` row also keeps `conversation_id`, since a le
 | Role | Used by | Access |
 | --- | --- | --- |
 | `lina` | migrations, backup and restore through the owner connection | cluster superuser |
-| `lina_app` | the running application | scoped to `lina.agent_id` via `lina_agent_rows` / `public.lina_apply_agent_rls`; shared reads on `scope = 'agents'` and `*` rows; restrictive person/group `holder` RLS (`public.lina_apply_holder_rls`, `public.lina_current_holders()`, `public.lina_current_person()`) on every `memory` table with `agent_id`, `talk.conversations`, and `talk.messages`, plus owner-only restrictive RLS on `goals.goals`, `goals.todos`, `goals.decisions`, and `goals.decision_feedback` (unnamed-person default `lina.holder_default_owner` stays `'on'` until multi-person chat opens); `talk.stored_files()` gives the removal pass and `storage check` the distinct large-file pointers (sha256, size) of every agent's messages and nothing else of a message, not the message or its agent; any agent's scope may call it |
+| `lina_app` | the running application | scoped to `lina.agent_id` via `lina_agent_rows` / `public.lina_apply_agent_rls`; shared reads on `scope = 'agents'` and `*` rows; restrictive person/group `holder` RLS (`public.lina_apply_holder_rls`, `public.lina_current_holders()`, `public.lina_current_person()`) on every `memory` table with `agent_id`, `talk.conversations`, and `talk.messages`, plus owner-only restrictive RLS on `goals.goals`, `goals.todos`, `goals.decisions`, and `goals.decision_feedback` (unnamed-person default `lina.holder_default_owner` stays `'on'` until multi-person chat opens); `talk.stored_files()` gives file cleanup and integrity checks the distinct large-file pointers (sha256, size) of every agent's messages and nothing else of a message, not the message or its agent; any agent's scope may call it |
 
 - Agent-scoped queries run inside `Store::scoped` (`SET LOCAL lina.agent_id`). Shared goal and dispatch queries run inside `Store::shared`, where RLS hides agent-private rows.
 - `memory.milestones` identifies a project page's deliverable, kind and occurrence. `memory.correct_milestone` records a claim and its evidence in the page's scope. A repeated source key returns the original claim. `memory.support_claim` attaches another line in that scope to the current claim by ID. `memory.milestone_due` reads the interval from recording up to, but excluding, replacement. Deleting the last supporting line removes the claim even from historical reads. The previous claim keeps its replacement time, so the current date stays unknown.
@@ -68,7 +68,7 @@ The files in `crates/storage/postgres/migrations/` are the published schema hist
 
 ## Backups and integrity checks
 
-[`psyche-storage`](../crates/storage/README.md#recovering-a-postgresql-installation) captures, verifies and restores an installation. `Plan::upgrade` rehearses an upgrade on a restored copy and compares the contents first.
+[`psyche-storage`](../crates/storage/README.md#recovering-a-postgresql-installation) captures, verifies and restores an installation. `Plan::upgrade` proves that a new backup restores with the same contents, then runs the change on the live database. It does not try the change on the copy.
 
 - `public.backup_runs` and `public.installation` keep the original server's backup history and store ID. `world.agent_server_changes` keeps when each tool server last came onto an agent's list or left it, written by a trigger on `world.agents`.
 - Restoring by hand a dump taken before migration `0204` or `0205` into a fresh cluster requires `CREATE ROLE honcho NOLOGIN` (pre-`0204`) or `CREATE ROLE lina_refiner NOLOGIN` (pre-`0205`) first. Those migrations drop them afterward.

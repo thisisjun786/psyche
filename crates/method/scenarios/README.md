@@ -7,8 +7,8 @@ A definition says what a person gets, what a run asks for and what it may do. Th
 [playbook](../workflows/) and the [kit](../kits/) it names. It holds no script, account, secret, schedule, approval or
 run result, and a host refuses an unknown field.
 
-No check recognizes personal data here. The
-reviewer reads every text for them, and for real names and street addresses.
+CI finds email addresses, home paths, host names and tokens. The reviewer reads every text
+for phone and account numbers, real names and street addresses.
 
 | Field | Holds |
 | --- | --- |

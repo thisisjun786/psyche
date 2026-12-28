@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-//! Pure forms of the original memory/refine/{person,extract,reads} rules
-//! and the passage checks of its memory/own_words.rs.
+//! Pure forms of the memory/refine/{person,extract,reads} rules and the
+//! memory/own_words.rs passage checks of the original server (commit 148fd1b20).
 
 use std::collections::{BTreeMap, BTreeSet};
 

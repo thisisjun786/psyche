@@ -1,6 +1,6 @@
 # World source inventory
 
-Source names are relative to cad96c58e, before the move to `crates/world`. `server-core` stands for the original server crate. The inherited sources were removed after their rules moved ([#34](https://github.com/thisisjun786/psyche/issues/34)).
+Source names are relative to cad96c58e, before the move to `crates/world`. `server-core/` stands for the `src/` folder of the original server crate. The inherited sources were removed after their rules moved ([#34](https://github.com/thisisjun786/psyche/issues/34)).
 
 | Source | Carry into the worker | Leave with its owner and why |
 | --- | --- | --- |

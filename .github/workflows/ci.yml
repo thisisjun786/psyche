@@ -449,6 +449,12 @@ jobs:
       - if: needs.changes.outputs.toolbox == 'true'
         run: bun test watch-pr
         working-directory: crates/method/skills/follow-playbook/scripts
+      # A change to a skill script starts no Rust lane, and a kit can name that script.
+      - name: Shipped skills, kits and scenarios fit together
+        if: needs.changes.outputs.toolbox == 'true'
+        run: |
+          rustup toolchain install
+          cargo test --locked -p psyche-method --test shipped
       - name: Skip notice
         if: needs.changes.outputs.toolbox != 'true'
         run: echo "Toolbox lane skipped (no affected paths)."

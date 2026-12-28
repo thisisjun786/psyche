@@ -643,17 +643,24 @@ fn a_diagnosis_rule_withholds_phrases_that_look_like_activities() {
         "one",
         "My diagnosis is Asthma. Don't keep it.",
     ));
-    for value in ["eating disorder", "learning disability"] {
+    let values = ["eating disorder", "learning disability"];
+    for value in values {
         let words = format!("My diagnosis is {value}.");
         success(run(root, &server, "two", &words));
-        let request = server.requests().pop().unwrap();
-        assert!(input(&request).contains(value));
-        assert!(journal(root, "two").contains("[not kept: diagnosis]"));
-        assert_no_file_contains(root, value);
     }
     success(run(root, &server, "two", "Continue."));
-    let later = input(&server.requests()[3]);
-    assert!(!later.contains("eating disorder") && !later.contains("learning disability"));
+    let requests = server.requests();
+    for (i, value) in values.iter().enumerate() {
+        assert!(input(&requests[i + 1]).contains(value));
+        assert!(requests[i + 2..].iter().all(|r| !input(r).contains(value)));
+        assert_no_file_contains(root, value);
+    }
+    assert_eq!(
+        journal(root, "two")
+            .matches("[not kept: diagnosis]")
+            .count(),
+        2
+    );
 }
 
 #[test]

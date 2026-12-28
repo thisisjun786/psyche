@@ -540,9 +540,17 @@ pub(super) fn plausible(plain: &str, direct: &str, start: usize) -> bool {
             .any(|w| w.starts_with(|c: char| c.is_ascii_uppercase()) && w != "I")
 }
 
-/// "My wife is asking for a card" and "my wife is at home" tell what happens.
-/// Under a rule every other statement can hold the value.
-pub(super) fn happening(direct: &str, start: usize) -> bool {
+/// An activity can describe a person. For other details the activity
+/// can itself be the value, as in "My hobby is working with wood."
+fn person(noun: &str) -> bool {
+    [
+        "wife", "husband", "partner", "spouse", "mother", "father", "parent", "mom", "dad",
+        "sister", "brother", "child", "son", "daughter", "friend",
+    ]
+    .contains(&noun)
+}
+
+fn happening(direct: &str, start: usize) -> bool {
     let said = &direct[start..sentence_end(direct, start)];
     let first = said
         .split(|c: char| !c.is_alphanumeric() && c != '\'')
@@ -786,7 +794,11 @@ pub(super) fn value(
     }
     // The rule stays in force while people talk about the detail itself.
     let rest = &lower[start..];
-    if KOREAN_KEEP.iter().any(|verb| rest.starts_with(verb)) || (!asked && discussed(rest)) {
+    let noun = kind.name().rsplit(' ').next().unwrap_or_default();
+    if KOREAN_KEEP.iter().any(|verb| rest.starts_with(verb))
+        || (!asked && (identifier(noun) || noun == "name") && discussed(rest))
+        || (!asked && person(noun) && happening(direct, start) && !plausible(plain, direct, start))
+    {
         return Ok(None);
     }
     let end = sentence_end(direct, start);
@@ -827,7 +839,6 @@ pub(super) fn value(
     if value.contains([',', '"', '\n']) || mixed.iter().any(|m| lower.contains(m)) {
         // One code before other words is certain. A phrase or address is not.
         let rest = &lower[word.len()..];
-        let noun = kind.name().rsplit(' ').next().unwrap_or_default();
         let certain = digits
             && identifier(noun)
             && !matches!(noun, "address" | "\u{c8fc}\u{c18c}")

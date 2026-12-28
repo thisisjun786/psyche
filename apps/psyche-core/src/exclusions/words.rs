@@ -1368,8 +1368,7 @@ fn withhold(
             && !identifier(label.rsplit(' ').next().unwrap_or_default())
             && {
                 let (joins, start) = separator(&lower, after);
-                (!joins || phrase::happening(&direct, start))
-                    && !phrase::plausible(&plain, &direct, start)
+                !joins && !phrase::plausible(&plain, &direct, start)
             }
         {
             continue;

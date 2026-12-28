@@ -184,7 +184,7 @@ def _needs_rust_workspace(path: str) -> bool:
         return False
     if _matches_prefix(path, STANDALONE_KIT_PREFIXES):
         return False
-    # Skill runtime scripts (JS/TS) run in Toolbox only; SKILL.md files may be include_str!'d by crates/method tests.
+    # Toolbox runs skill scripts (JS/TS) and crates/method/tests/shipped.rs, which reads them; SKILL.md files may be include_str!'d by crates/method tests.
     if path.startswith("crates/method/skills/") and not path.endswith(".md"):
         return False
     return True

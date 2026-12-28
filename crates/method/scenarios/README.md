@@ -1,14 +1,14 @@
 # Official scenarios
 
-These files use the inherited [host format](../src/platform/assets/scenarios.rs). The standalone [`psyche-method` library](../README.md#standalone-library) does not load this directory. Keep one YAML file per scenario, named by its ID, and list removed IDs in `retired.txt`.
+A host reads these files. The standalone [`psyche-method` library](../README.md#standalone-library) does not load this directory. Keep one YAML file per scenario, named by its ID, and list removed IDs in `retired.txt`.
 See [Scenario review](../README.md#scenario-review) for what a pull request that adds or changes one shows.
 
 A definition says what a person gets, what a run asks for and what it may do. The procedure stays in the
 [playbook](../workflows/) and the [kit](../kits/) it names. It holds no script, account, secret, schedule, approval or
-run result, and an unknown field is refused.
+run result, and a host refuses an unknown field.
 
-The inherited checks recognize only some email, phone and account number formats. The
-reviewer reads every text for them, and for real names and street addresses.
+CI finds email addresses, home paths, host names and tokens. The reviewer reads every text
+for phone and account numbers, real names and street addresses.
 
 | Field | Holds |
 | --- | --- |

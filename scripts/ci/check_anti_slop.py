@@ -72,7 +72,7 @@ RULES: tuple[Rule, ...] = (
         severity="error",
         scope="rust_test",
         pattern=re.compile(r"#\s*\[\s*ignore\b"),
-        message="ignored Rust test (cargo_test_parallel.py fails on ignored tests); fix or delete it",
+        message="ignored Rust test; fix or delete it",
     ),
     Rule(
         id="rust-prod-stub",
@@ -183,7 +183,7 @@ def collect_files(root: Path) -> dict[Scope, list[Path]]:
                 scoped["ts_test"].append(path)
 
     for rs_root in (
-        root / "core", root / "crates/storage", root / "crates/cognition",
+        root / "crates/storage", root / "crates/cognition",
         root / "services" / "node", root / "services" / "telegram", root / "crates/mock-gateway",
     ):
         if not rs_root.is_dir():

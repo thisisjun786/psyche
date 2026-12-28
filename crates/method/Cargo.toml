@@ -4,12 +4,6 @@ version.workspace = true
 edition = "2024"
 publish = false
 license.workspace = true
-# tests/kits.rs still requires the excluded application's harness.
-autotests = false
-
-[[test]]
-name = "layers"
-path = "tests/layers.rs"
 
 [dependencies]
 serde_norway = "0.9.42"

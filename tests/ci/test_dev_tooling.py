@@ -77,13 +77,13 @@ def _find_free_port() -> int:
             {"ci-scripts-pytest", "app-test", "core-fmt", "core-clippy", "helper-test", "library-tests-check"},
         ),
         (
-            ["core/src/lib.rs"],
+            ["crates/runtime/src/lib.rs"],
             ["core"],
             {"lint-ruff", "core-fmt", "core-clippy"},
             {"app-test", "ci-scripts-pytest", "helper-test"},
         ),
         (
-            ["core/src/goals/check.rs"],
+            ["crates/storage/src/platform.rs"],
             ["arm64", "core", "macos"],
             {"core-fmt", "core-clippy"},
             {"app-test", "helper-test"},
@@ -111,8 +111,8 @@ def test_verify_plan_classifies_surfaces_and_checks(
 
 
 def test_verify_plan_json_output_is_order_independent():
-    first = _run_verify_cli("--files", "core/src/lib.rs", "apps/web/src/app.tsx")
-    second = _run_verify_cli("--files", "apps/web/src/app.tsx", "core/src/lib.rs")
+    first = _run_verify_cli("--files", "crates/runtime/src/lib.rs", "apps/web/src/app.tsx")
+    second = _run_verify_cli("--files", "apps/web/src/app.tsx", "crates/runtime/src/lib.rs")
     assert first.returncode == 0
     assert second.returncode == 0
     assert first.stdout == second.stdout
@@ -146,12 +146,12 @@ def test_default_comparison_follows_checkout_then_event(tmp_path, monkeypatch, b
 def test_verify_plan_counts_both_paths_of_a_rename_across_surfaces(tmp_path: Path, committed: bool):
     repo = tmp_path / "repo"
     (repo / "apps" / "web" / "src").mkdir(parents=True)
-    (repo / "core" / "src").mkdir(parents=True)
+    (repo / "crates" / "runtime" / "src").mkdir(parents=True)
     (repo / "apps" / "web" / "src" / "moved.tsx").write_text("export const moved = 1;\n" * 20)
     _git(repo, "init", "-q")
     _git(repo, "add", "-A")
     _git(repo, "commit", "-q", "-m", "base")
-    _git(repo, "mv", "apps/web/src/moved.tsx", "core/src/moved.rs")
+    _git(repo, "mv", "apps/web/src/moved.tsx", "crates/runtime/src/moved.rs")
     if committed:
         _git(repo, "commit", "-q", "-m", "move across surfaces")
         base = "HEAD~1"
@@ -161,7 +161,7 @@ def test_verify_plan_counts_both_paths_of_a_rename_across_surfaces(tmp_path: Pat
     changed = verify_plan.collect_git_changed_files(base, repo_root=repo)
     plan = verify_plan.build_plan(list(changed), base=base)
 
-    assert set(plan.changed_files) == {"apps/web/src/moved.tsx", "core/src/moved.rs"}
+    assert set(plan.changed_files) == {"apps/web/src/moved.tsx", "crates/runtime/src/moved.rs"}
     assert {"app", "core"} <= set(plan.affected_surfaces)
     command_ids = {item["id"] for item in plan.runnable_commands}
     assert {"app-test", "core-clippy"} <= command_ids

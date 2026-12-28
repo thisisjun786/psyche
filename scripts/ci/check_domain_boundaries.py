@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fail when lina-core code crosses a core domain boundary that is not already listed as known debt.
+"""Fail when an engine or migration crosses a core domain boundary that is not already listed as known debt.
 
     python3 scripts/ci/check_domain_boundaries.py            # check the working tree
     python3 scripts/ci/check_domain_boundaries.py --shrink   # drop allowlist entries the code no longer has
@@ -8,7 +8,7 @@ ARCHITECTURE.md (Core domains) gives each domain its own code and schema.
 
 - use: domain imports follow ARROWS, with memory also allowed to use talk::records and goals also allowed to use talk::goals.
   The node binary uses lina_core only through NODE_API.
-- read / write / call: production SQL under the core and engine source roots may name domain objects only from the
+- read / write / call: production SQL under the engine source roots may name domain objects only from the
   owning module. Only the platform owner may name its listed public tables.
 - In migrations, check the latest definition of each domain function, procedure or view. Other domains' functions
   and public objects are allowed. Identify the definition by migration path and qualified name.
@@ -78,7 +78,7 @@ ARROWS = {
 NODE_API = ("goals::contract", "nodes", "wire", "http_client", "large_files",
             "permissions::keep::remote::Inventory", "permissions::keep::remote::Retention",
             "permissions::keep::remote::Operation", "permissions::keep::remote::Outcome")
-# Shared-platform modules under core/src (ARCHITECTURE.md, core domain rules) and the `public` tables each
+# Shared-platform modules under a source root (ARCHITECTURE.md, core domain rules) and the `public` tables each
 # owns. Only modules that hold their own tables are listed: this is table ownership, not new arrows.
 PLATFORM = {
     "scheduler": {("public", "routines"), ("public", "fires")},
@@ -86,7 +86,7 @@ PLATFORM = {
               ("public", "machine_roster")},
     "storage_results": {("public", "storage_results")},
 }
-SOURCE_ROOTS = ("core/src", "crates/world/src", "crates/storage/src", "crates/method/src", "crates/cognition/src")
+SOURCE_ROOTS = ("crates/world/src", "crates/storage/src", "crates/method/src", "crates/cognition/src")
 NODE_SRC = "services/node/src"
 ALLOWLIST = ".github/domain-boundary-allowlist.txt"
 RULES = ("use", "read", "write", "call")

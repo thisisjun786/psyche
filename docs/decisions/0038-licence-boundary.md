@@ -10,7 +10,7 @@ The **core slot** is the contract for plugging parts together into one agent. Th
 
 Each product has one core. It decides who the agent is, which engines to plug in, what is allowed, what to keep as fact and what appears on screen. The parts that carry out those decisions, including permission checks and the record, are MIT licensed.
 
-**Psyche Core** is the built-in example that occupies the slot. Its assembly, command line, controller and terminal app belong in `apps/psyche-core/` under the [Sustainable Use License 1.0](../../core/LICENSE). A product can replace the example with its own core and keep the other parts unchanged. Companies may use Psyche Core internally. Nobody may sell it or offer it as a paid service.
+**Psyche Core** is the built-in example that occupies the slot. Its assembly, command line, controller and terminal app belong in `apps/psyche-core/` under the [Sustainable Use License 1.0](../../apps/psyche-core/LICENSE). A product can replace the example with its own core and keep the other parts unchanged. Companies may use Psyche Core internally. Nobody may sell it or offer it as a paid service.
 
 ## Alternatives
 
@@ -20,6 +20,6 @@ Each product has one core. It decides who the agent is, which engines to plug in
 
 ## Consequences
 
-Keep dependencies pointing from the example to the engines. An MIT crate must build and run its tests without either core directory. Today's `core/` keeps the same source-available terms except for ten engine files with explicit MIT headers. Each remaining engine part becomes MIT when it moves to an engine crate. The inherited folder goes away once its parts have moved.
+Keep dependencies pointing from the example to the engines. An MIT crate must build and run its tests without the example core. The inherited server folder kept the same source-available terms until its removal ([#34](https://github.com/thisisjun786/psyche/issues/34)). An engine part became MIT when it moved to an engine crate.
 
 Preserve inherited notices and data restrictions. Earlier releases keep their published terms. The [licence policy](../licenses.md) records the exceptions and the notices each archive must carry.

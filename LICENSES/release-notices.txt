@@ -3,7 +3,7 @@
 # Archive: lina-server (Linux targets).
 # scripts/ci/check_ported_notices.py checks this list.
 LICENSE lina-server
-core/LICENSE lina-server
+apps/psyche-core/LICENSE lina-server
 LICENSES/Hermes-MIT.txt lina-server
 LICENSES/LCM-X-MIT.txt lina-server
 LICENSES/Apache-2.0.txt lina-server

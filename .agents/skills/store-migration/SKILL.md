@@ -17,7 +17,7 @@ in [docs/store.md](../../../docs/store.md).
    list the migration path in `REVIEWED_DROPS` in `scripts/ci/check_migration_data.py` in the same
    pull request.
 4. Preserve live user data on upgrade: backfill existing rows inside the migration, record object
-   renames in `crates/storage/postgres/renames.tsv` when needed for `data report --before`, and keep
+   renames in `crates/storage/postgres/renames.tsv`, and keep
    `Store::scoped` vs `Store::shared` RLS boundaries intact.
 5. Never reintroduce retired table, column, route, or program names checked by
    `scripts/ci/check_old_names.py`.
@@ -32,16 +32,14 @@ python3 scripts/ci/check_migration_data.py --base origin/main
 python3 scripts/ci/check_old_names.py
 ```
 
-2. Run upgrade, data-report, and RLS integration tests:
+2. Replay the migration chain and rehearse the latest upgrade on a private PostgreSQL (needs Docker):
 
 ```sh
-cargo test --locked --package lina-core --test memory_suite migrate
-cargo test --locked --package lina-core --test memory_suite data_report
-cargo test --locked --package lina-core --test store_rules
+bash crates/storage/tests/upgrade.sh
 ```
 
-3. For schema or table moves, include an invariant test that seeds a store stopped before the new
-   migration, runs `migrate`, and verifies existing rows survive intact.
+3. The script stops when a newer migration has no rehearsal. Extend it to seed a populated row before
+   the new migration, apply it, and verify that existing rows survive intact.
 
 ## Before the last push and before merging
 

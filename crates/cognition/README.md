@@ -10,8 +10,6 @@
 - `src/trust.rs`: deterministic trust ranking for contested memory lines (`Evidence`, `Verdict`, `rank`, `rank_group`).
 - `src/recall.rs`: per-session recall deduplication, compaction tracking, and byte/character budget packing (`Sessions`, `Session`, `Search`, `Hit`, `QuotedItem`).
 
-Database-backed interpretation and recall in `crates/cognition/src/memory/` and `crates/cognition/src/application/` still depend on the excluded core. Until the core builds, `autotests = false` and `autobenches = false` keep `tests/` and `benches/` out of the cognition crate. The core manifest and harness own them. The history and person grounding tests still need the missing `confirmation.sql` fixture.
-
 ## Closed conversations
 
 Use `with_past` to read the host journal. `Past::ended` lists stretches by end
@@ -98,7 +96,7 @@ the prefix on withdrawal. The worker cannot authorize an action.
 
 ## License
 
-Moirai is [MIT licensed](../../LICENSE), including the [engine files still in the core](../../docs/licenses.md#licence-policy).
+Moirai is [MIT licensed](../../LICENSE).
 
 ## Verification
 

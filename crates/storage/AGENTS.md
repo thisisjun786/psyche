@@ -9,17 +9,14 @@ For a new table, column or stored function, follow `.agents/skills/store-migrati
 | Task | Path |
 | --- | --- |
 | Pools, agent scope, the core lock | `crates/storage/src/store.rs` |
-| The `Store` the core uses, a wrapper of this one | `core/src/store.rs` |
 | Blobs by SHA-256, signed addresses, S3 | `crates/storage/src/large_files.rs`, [docs/store.md](../../docs/store.md) |
 | HTTP clients | `crates/storage/src/http_client.rs` |
 | First start: roles, extensions, row security | `crates/storage/postgres/initdb/10-lina-store.sh` |
 | Image and settings of the database | `crates/storage/postgres/compose.yaml` |
 | Build of the PostgreSQL that comes with storage | `crates/storage/postgres/server/` |
 | Old names and their current ones | `crates/storage/postgres/renames.tsv` |
-| How migrations get into the binary | `core/build.rs` |
-| Backup, restore, check, data report | `crates/storage/src/cli/` |
-| Tests of the whole migration chain | `core/tests/memory_suite/migrate.rs` |
-| Tests of rules the database holds | `core/tests/store_rules/` |
+| Backup, restore, upgrade rehearsal | `crates/storage/src/recovery/` |
+| Live recovery tests | `crates/storage/tests/recovery.rs` |
 
 ## Conventions
 
@@ -44,4 +41,4 @@ For a new table, column or stored function, follow `.agents/skills/store-migrati
 
 ## Commands
 
-The checks are under [Verification](README.md#verification). `cargo test --locked -p psyche-storage` covers the HTTP client and the large files only. The database tests in `core/tests/` depend on the [excluded core](../../docs/development/not-running-yet.md#mnemosyne).
+The checks are under [Verification](README.md#verification). `cargo test --locked -p psyche-storage` needs no database. The recovery and link tests need the services named there.

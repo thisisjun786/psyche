@@ -2,34 +2,10 @@
 # When a crossing is gone, run the script with --shrink.
 
 .github/actions/detect-changes/action.yml services/helper
-.github/actions/linux-rust-tests/action.yml deploy/server/lina-node.apparmor
-.github/domain-boundary-allowlist.txt core/src/main.rs 2
-core/src/adapters/tools.rs contracts/openapi/talk.yaml
-core/src/application/upkeep/backup.rs deploy/server/install.sh
-core/src/permissions/policy.rs apps/web/index.html
-core/src/platform/models/model/magpie.rs contracts/openapi/platform-node.yaml
-core/tests/fixtures/judge/world-eval.md core/src/adapters/serve.rs 3
-core/tests/fixtures/judge/world-eval.md core/src/platform/outgoing/dispatch.rs
-core/tests/fixtures/judge/world-eval.md core/src/talk/awaiting.rs
-crates/method/tests/kits/browser.rs services/browser/test/kit.test.ts
-crates/method/tests/kits/refs.rs behavior-engine/prompts/workers/lead.md
-crates/storage/tests/memory_suite/storage_backup.rs deploy/server/install.sh
-core/tests/runtime_comparison.rs core/src/talk/before.rs
-core/tests/talk/harness.rs contracts/openapi/talk.yaml
-core/tests/talk/reads.rs contracts/openapi/channels.yaml
-core/tests/talk/reads.rs contracts/openapi/goals.yaml
-core/tests/talk/reads.rs contracts/openapi/platform.yaml
-core/tests/talk/reads.rs contracts/openapi/talk.yaml
-docs/store.md core/src/data_report.rs
 ruff.toml services/helper/macos/unlock/tools/installer.py
 scripts/ci/check_domain_boundaries.py services/node/src
 scripts/ci/check_module_graph.py apps/scripts
 scripts/ci/check_old_names.py apps/web/tests/chat-layout.spec.ts
-scripts/ci/check_old_names.py core/src/adapters/serve.rs
-scripts/ci/check_old_names.py core/src/main.rs
-scripts/ci/check_old_names.py core/src/memory/readers
-scripts/ci/check_old_names.py core/tests/goals_suite/cors.rs
-scripts/ci/check_old_names.py core/tests/node_suite.rs
 scripts/ci/check_old_names.py deploy/server/install.sh
 scripts/ci/check_old_names.py docs/releases/
 scripts/ci/check_old_names.py services/node/src/main.rs
@@ -52,20 +28,6 @@ scripts/ci/classify_changes.py apps/web/src/fixtures
 scripts/ci/classify_changes.py apps/web/src/push.ts
 scripts/ci/classify_changes.py apps/web/src/screens/talk.tsx
 scripts/ci/classify_changes.py apps/web/tests/core-talk.spec.ts
-scripts/ci/classify_changes.py core/src/adapters/serve/goal_
-scripts/ci/classify_changes.py core/src/adapters/serve/node
-scripts/ci/classify_changes.py core/src/adapters/serve/oauth.rs
-scripts/ci/classify_changes.py core/src/adapters/serve/talk
-scripts/ci/classify_changes.py core/src/adapters/tools/goal_
-scripts/ci/classify_changes.py core/src/platform/nodes
-scripts/ci/classify_changes.py core/src/platform/scheduler/script
-scripts/ci/classify_changes.py core/tests/engine_local/goal.rs
-scripts/ci/classify_changes.py core/tests/engine_local/precheck.rs
-scripts/ci/classify_changes.py core/tests/goal_suite
-scripts/ci/classify_changes.py core/tests/lina_node
-scripts/ci/classify_changes.py core/tests/node_suite
-scripts/ci/classify_changes.py core/tests/talk/secrets
-scripts/ci/classify_changes.py core/tests/worker_
 scripts/ci/classify_changes.py deploy/server/install.sh
 scripts/ci/classify_changes.py services/helper 2
 scripts/ci/classify_changes.py services/helper/macos/README.md
@@ -87,25 +49,6 @@ tests/ci/test_check_anti_slop.py apps/web/src/sample.test.tsx
 tests/ci/test_check_anti_slop.py apps/web/src/sample.ts
 tests/ci/test_check_anti_slop.py apps/web/tests/e2e.spec.ts
 tests/ci/test_check_anti_slop.py apps/web/tests/sample.test.ts
-tests/ci/test_check_anti_slop.py core/src/arms.rs 2
-tests/ci/test_check_anti_slop.py core/src/file_test_only.rs
-tests/ci/test_check_anti_slop.py core/src/outbound.rs 2
-tests/ci/test_check_anti_slop.py core/src/sample.rs 4
-tests/ci/test_check_anti_slop.py core/src/scoped.rs 3
-tests/ci/test_check_anti_slop.py core/src/tests.rs
-tests/ci/test_check_anti_slop.py core/tests/integration.rs
-tests/ci/test_check_domain_boundaries.py core/src/adapters/serve/talk.rs
-tests/ci/test_check_domain_boundaries.py core/src/capture/mod.rs
-tests/ci/test_check_domain_boundaries.py core/src/channels/mod.rs
-tests/ci/test_check_domain_boundaries.py core/src/goals.rs
-tests/ci/test_check_domain_boundaries.py core/src/goals/session.rs
-tests/ci/test_check_domain_boundaries.py core/src/goals/tests.rs
-tests/ci/test_check_domain_boundaries.py core/src/other/new.rs
-tests/ci/test_check_domain_boundaries.py core/src/platform/nodes.rs
-tests/ci/test_check_domain_boundaries.py core/src/platform/scheduler.rs 2
-tests/ci/test_check_domain_boundaries.py core/src/platform/scheduler/tick.rs
-tests/ci/test_check_domain_boundaries.py core/src/talk.rs
-tests/ci/test_check_domain_boundaries.py core/src/talk/run.rs
 tests/ci/test_check_domain_boundaries.py services/node/src/job.rs
 tests/ci/test_check_domain_boundaries.py services/node/src/main.rs 3
 tests/ci/test_check_domain_boundaries.py services/node/src/worker.rs
@@ -121,10 +64,6 @@ tests/ci/test_classify_changes.py apps/web/src/app.tsx
 tests/ci/test_classify_changes.py apps/web/src/screens/talk.tsx
 tests/ci/test_classify_changes.py contracts/openapi/goals.yaml 2
 tests/ci/test_classify_changes.py contracts/openapi/other.json
-tests/ci/test_classify_changes.py core/src/adapters/serve/talk.rs
-tests/ci/test_classify_changes.py core/src/goals/session.md
-tests/ci/test_classify_changes.py core/src/talk/history.rs
-tests/ci/test_classify_changes.py core/tests/engine_wire.rs
 tests/ci/test_classify_changes.py deploy/server/install.sh
 tests/ci/test_classify_changes.py services/helper/macos/README.md
 tests/ci/test_classify_changes.py services/helper/macos/app/Sources/HelperApp/main.swift
@@ -132,15 +71,8 @@ tests/ci/test_classify_changes.py services/node/Cargo.toml
 tests/ci/test_classify_changes.py services/telegram/Cargo.toml
 tests/ci/test_dev_tooling.py apps/web/src/app.tsx 3
 tests/ci/test_dev_tooling.py apps/web/src/moved.tsx 2
-tests/ci/test_dev_tooling.py core/src/goals/check.rs
-tests/ci/test_dev_tooling.py core/src/moved.rs 2
 crates/method/skills/container-image/scripts/check.test.mjs deploy/slot/Dockerfile
 crates/method/skills/report-document/references/maintaining.md apps/web/src/markdown.tsx
-crates/method/skills/report-document/references/maintaining.md core/src/adapters/tools/report.rs
-crates/method/skills/report-document/references/maintaining.md core/src/adapters/tools/report/length.rs
-crates/method/skills/report-document/references/maintaining.md core/src/adapters/tools/report_guide.rs
-crates/method/skills/report-document/references/maintaining.md core/src/talk/attempts.rs
-crates/method/skills/report-document/references/maintaining.md core/src/talk/run.rs
 crates/method/skills/report-document/scripts/check.mjs apps/client/src/words.ts
 crates/method/skills/report-document/scripts/check.mjs apps/web/src/markdown.tsx
 crates/method/skills/report-document/scripts/check.test.mjs apps/client/src/words.ts

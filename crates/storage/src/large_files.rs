@@ -373,7 +373,7 @@ impl LargeFiles {
         })))
     }
 
-    /// Writes nothing to `root` until the first upload, so `storage check` reads a restored folder without changing it.
+    /// Writes nothing to `root` until the first upload, so a check reads a restored folder without changing it.
     pub fn built_in(root: PathBuf) -> Self {
         let mut key = [0; 32];
         getrandom::fill(&mut key).expect("the system random source");

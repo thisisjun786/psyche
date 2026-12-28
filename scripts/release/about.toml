@@ -1,8 +1,8 @@
-# Policy for the crate notices of the lina-core release archive (CRATE-NOTICES.txt), made by cargo-about from
+# Policy for the crate notices of the server release archive (CRATE-NOTICES.txt), made by cargo-about from
 # Cargo.lock in the release workflow. Dev-dependencies never ship.
 ignore-dev-dependencies = true
 ignore-build-dependencies = false
-# The server archive carries LICENSE for MIT code and core/LICENSE for the core.
+# The server archive carries LICENSE for MIT code and apps/psyche-core/LICENSE for Psyche Core.
 private = { ignore = true }
 
 # The targets the release builds the core for.

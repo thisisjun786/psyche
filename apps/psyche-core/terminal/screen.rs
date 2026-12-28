@@ -467,6 +467,7 @@ mod tests {
                 permission: "p".into(),
                 tool: "write".into(),
                 arguments: "a\x1b]52;xx\x07b".into(),
+                reversible: false,
                 reason: QuestionReason::Unknown,
                 call: "c".into(),
             })

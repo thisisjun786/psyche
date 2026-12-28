@@ -31,7 +31,7 @@ use psyche_outlets::{
     commit::{Commit, Proposal, Step, StepKey, WriteAuthority},
     outlets::SourceRef,
     past::Past,
-    run::{Asked, Private, Runs, Todo, Worker, WorkerError},
+    run::{Asked, CallKind, CallProfile, Private, Runs, Todo, Worker, WorkerError},
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -53,7 +53,26 @@ pub mod kind {
     pub const TURN_INPUT: &str = "mind_turn_input";
 }
 const VERSION: &str = "1";
-const THOUGHT_EFFORT: &str = "low";
+
+/// The settings of each kind of request this engine makes.
+#[derive(Clone)]
+struct Profiles {
+    extract: CallProfile,
+    organize: CallProfile,
+    dreamer: CallProfile,
+    reaction: CallProfile,
+}
+
+impl Profiles {
+    fn new(model: &str) -> Self {
+        Self {
+            extract: CallProfile::new(model, "none"),
+            organize: CallProfile::new(model, "low"),
+            dreamer: CallProfile::new(model, "high"),
+            reaction: CallProfile::new(model, "high"),
+        }
+    }
+}
 
 fn record(seq: u64) -> SourceRef {
     SourceRef {
@@ -127,7 +146,7 @@ pub struct Engine {
     short_facts: Option<crate::moirai::Recall>,
     dreamer: Option<Arc<peer::Dreamer>>,
     thoughts: Vec<Arc<dyn Thought>>,
-    model: String,
+    profiles: Profiles,
     person_label: Option<(Owner, String)>,
     pending: Arc<Mutex<HashMap<Owner, Requests>>>,
     ledgers: Arc<Mutex<HashMap<Owner, ledger::Ledger>>>,
@@ -145,7 +164,7 @@ impl Engine {
             past,
             past_epoch: Moment(0),
             view,
-            model,
+            profiles: Profiles::new(&model),
             person_label: None,
             embed: None,
             judge: None,
@@ -158,6 +177,20 @@ impl Engine {
             pending: Arc::default(),
             ledgers: Arc::default(),
         }
+    }
+
+    /// Replace the settings of one kind of request. Kinds this engine never
+    /// asks for change nothing.
+    pub fn with_profile(mut self, call: CallKind, profile: CallProfile) -> Self {
+        let slot = match call {
+            CallKind::Extract => &mut self.profiles.extract,
+            CallKind::Organize => &mut self.profiles.organize,
+            CallKind::Dreamer => &mut self.profiles.dreamer,
+            CallKind::Reaction => &mut self.profiles.reaction,
+            CallKind::Chat | CallKind::Summary | CallKind::World => return self,
+        };
+        *slot = profile;
+        self
     }
 
     /// Set the origin of the unsigned timestamps supplied by `Past` for

@@ -113,6 +113,9 @@ impl Worker for Two {
             Ok(Some(Todo::Ask(
                 self.step(n),
                 Runs::one(Private {
+                    call: None,
+                    thinking: None,
+                    max_output: None,
                     owner: who(),
                     label: "l".into(),
                     lane: Lane("l".into()),

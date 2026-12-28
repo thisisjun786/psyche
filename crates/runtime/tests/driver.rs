@@ -137,6 +137,9 @@ impl Worker for Scene {
                 return Ok(Some(Todo::Ready(step, vec![proposal("gap")])));
             }
             let run = |text: &str| Private {
+                call: None,
+                thinking: None,
+                max_output: None,
                 owner: owner.clone(),
                 label: "draw".into(),
                 lane: Lane("lane".into()),

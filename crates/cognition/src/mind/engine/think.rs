@@ -12,7 +12,7 @@ use crate::mind::{
 use psyche_outlets::{
     At, Json, Owner,
     commit::Proposal,
-    run::{Lane, Limits, Private, Shape, Urgency, WorkerError},
+    run::{CallKind, CallProfile, Lane, Limits, Private, Shape, Urgency, WorkerError},
 };
 use serde::{Deserialize, Serialize};
 use std::{collections::HashSet, sync::Arc};
@@ -240,15 +240,30 @@ fn fresh(
 }
 
 impl Engine {
+    /// A reflection or comparison.
     pub(super) fn private(&self, owner: &Owner, name: &str, q: &Question) -> Private {
+        self.private_as(CallKind::Organize, &self.profiles.organize, owner, name, q)
+    }
+
+    pub(super) fn private_as(
+        &self,
+        call: CallKind,
+        profile: &CallProfile,
+        owner: &Owner,
+        name: &str,
+        q: &Question,
+    ) -> Private {
         let label = format!("moirai_{name}");
         Private {
             owner: owner.clone(),
             lane: Lane(label.clone()),
             label: label.clone(),
             looks: vec![],
-            model: self.model.clone(),
-            effort: super::THOUGHT_EFFORT.into(),
+            call: Some(call),
+            model: profile.model.clone(),
+            effort: profile.effort.clone(),
+            thinking: profile.thinking.clone(),
+            max_output: profile.max_output,
             instructions: q.instructions.clone(),
             input: q.input.clone(),
             shape: Shape {

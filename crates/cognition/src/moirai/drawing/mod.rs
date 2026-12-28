@@ -5,7 +5,7 @@ use super::{ENGINE, Material, Moirai, VERSION, part_key};
 use psyche_outlets::{
     At, BoxFuture, Json, Owner,
     commit::{Proposal, Step},
-    run::{Asked, Lane, Limits, Private, Runs, Shape, Todo, Worker, WorkerError},
+    run::{Asked, CallKind, Lane, Limits, Private, Runs, Shape, Todo, Worker, WorkerError},
 };
 use serde_json::{Value, json};
 
@@ -90,8 +90,11 @@ fn prepare(
         owner: step.owner.clone(),
         label: format!("moirai.{stage}"),
         lane: Lane(format!("moirai/{stage}/{VERSION}")),
-        model: worker.model.clone(),
-        effort: worker.effort.clone(),
+        call: Some(CallKind::Extract),
+        model: worker.profile.model.clone(),
+        effort: worker.profile.effort.clone(),
+        thinking: worker.profile.thinking.clone(),
+        max_output: worker.profile.max_output,
         instructions: rules::instructions(verify),
         input: input.to_string(),
         looks: Vec::new(),

@@ -170,8 +170,13 @@ impl Engine {
             input: json!({"question":question, "answer":answer, "public_phrases":reactions, "private_impressions":cards.input}).to_string(),
             schema: psyche_outlets::Json(json!({"type":"object","properties":{"choice":{"type":"integer","minimum":0,"maximum":reactions.len()}},"required":["choice"],"additionalProperties":false}).to_string()),
         };
-        let mut request = self.private(owner, "answer", &prompt);
-        request.effort = "high".into();
+        let mut request = self.private_as(
+            psyche_outlets::run::CallKind::Reaction,
+            &self.profiles.reaction,
+            owner,
+            "answer",
+            &prompt,
+        );
         request.urgency = psyche_outlets::run::Urgency::Person;
         request.limits.ms = 8000;
         request

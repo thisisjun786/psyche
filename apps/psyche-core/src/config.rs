@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+use crate::calls::Calls;
 use std::{env, ffi::OsString, path::PathBuf};
 
 pub use psyche_types::Format;
@@ -36,6 +37,30 @@ impl Gateway {
     }
 }
 
+/// Keys `PSYCHE_CALL_KINDS` can name, for output that no session masks.
+pub fn call_keys() -> impl Iterator<Item = String> {
+    env::vars_os().filter_map(|(name, value)| {
+        let named = name.to_str()?.starts_with(crate::calls::KEY_PREFIX);
+        named.then(|| value.into_string().ok())?
+    })
+}
+
+/// Read `PSYCHE_CALL_KINDS` before opening a session or a store.
+///
+/// # Errors
+/// Names the wrong setting without repeating its value.
+pub fn check_calls() -> Result<(), String> {
+    Calls::from_env()?.probe()
+}
+
+/// A URL without trailing slashes or a final `/v1`.
+pub(crate) fn root(url: &str) -> &str {
+    let root = url.trim_end_matches('/');
+    root.strip_suffix("/v1")
+        .unwrap_or(root)
+        .trim_end_matches('/')
+}
+
 pub fn gateway() -> Result<Gateway, &'static str> {
     gateway_from(|name| env::var(name).ok())
 }
@@ -43,11 +68,7 @@ pub fn gateway() -> Result<Gateway, &'static str> {
 fn gateway_from(lookup: impl Fn(&str) -> Option<String>) -> Result<Gateway, &'static str> {
     const INVALID_ROOT: &str = "missing or invalid ICARUS_BASE_URL";
     let url = lookup("ICARUS_BASE_URL").ok_or(INVALID_ROOT)?;
-    let root = url.trim_end_matches('/');
-    let root = root
-        .strip_suffix("/v1")
-        .unwrap_or(root)
-        .trim_end_matches('/');
+    let root = root(&url);
     if root.trim().is_empty() || url.contains(char::is_control) {
         return Err(INVALID_ROOT);
     }
@@ -125,11 +146,14 @@ pub(crate) fn model_with_default(
     selected: Option<&str>,
     default: Option<&str>,
 ) -> Result<ModelConfig, &'static str> {
+    let calls = Calls::from_env().map_err(|_| "invalid PSYCHE_CALL_KINDS")?;
     model_from(|name| match name {
         "PSYCHE_MODEL" => selected
+            .or(calls.chat_model())
             .map(str::to_owned)
             .or_else(|| env::var(name).ok())
             .or_else(|| default.map(str::to_owned)),
+        "PSYCHE_FORMAT" if let Some(format) = calls.chat_format() => Some(format.name().into()),
         _ => env::var(name).ok(),
     })
 }

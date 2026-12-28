@@ -86,6 +86,9 @@ async fn only_the_active_send_can_exceed_the_limit() {
         })
         .collect();
     let run = Private {
+        call: None,
+        thinking: None,
+        max_output: None,
         owner: Owner::new("mind", "test", "cli").unwrap(),
         model: OPUS.into(),
         label: "test".into(),

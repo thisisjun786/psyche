@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex};
 pub struct World {
     schedule: Schedule,
     seat: Arc<dyn Commit>,
-    model: String,
+    profile: CallProfile,
     memories: Option<Arc<dyn Memories>>,
     // Advisory only. The seat owns the retry budget across restarts.
     copied: Mutex<Option<StepKey>>,
@@ -38,12 +38,18 @@ impl World {
         Self {
             schedule,
             seat,
-            model,
+            profile: CallProfile::new(model, "low"),
             extract: draw,
             shortened: Mutex::new(None),
             memories: None,
             copied: Mutex::new(None),
         }
+    }
+    /// Replace the model, thinking and output limit of every step.
+    #[must_use]
+    pub fn with_profile(mut self, profile: CallProfile) -> Self {
+        self.profile = profile;
+        self
     }
     #[must_use]
     pub fn with_memories(mut self, memories: Arc<dyn Memories>) -> Self {
@@ -145,7 +151,7 @@ impl World {
         {
             input["retry"] = json!(memory::REASON);
         }
-        request::ask(step, slot, &self.model, input)
+        request::ask(step, slot, &self.profile, input)
     }
 }
 

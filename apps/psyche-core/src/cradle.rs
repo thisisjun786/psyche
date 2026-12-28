@@ -6,7 +6,7 @@ use psyche_outlets::{
     At, BoxFuture, Owner,
     commit::Commit,
     outlets::{Cx, Heard, HeardIn, Note, Opening, OpeningIn, Plug, PlugError, SourceRef},
-    run::WorkerError,
+    run::{CallProfile, WorkerError},
 };
 use psyche_world::{
     Activity, Day, Meeting, Participant, Schedule, World,
@@ -136,11 +136,11 @@ impl Village {
         self,
         owner: Owner,
         seat: Arc<dyn Commit>,
-        model: &str,
+        profile: &CallProfile,
     ) -> Result<Living, &'static str> {
         let setting = Setting {
             owner,
-            model: model.to_owned(),
+            profile: profile.clone(),
             begin: self.begin,
             utc_offset_min: self.utc_offset_min,
             cast: self.cast,
@@ -230,7 +230,7 @@ impl Talk {
         home: &Path,
         owner: &Owner,
         seat: Arc<dyn Commit>,
-        model: &str,
+        profile: &CallProfile,
         talks: Arc<dyn Talks>,
     ) -> Result<Option<Self>, &'static str> {
         let agent = owner.agent().to_owned();
@@ -240,7 +240,7 @@ impl Talk {
         if village.cast.iter().all(|person| person.id != agent) {
             return Ok(None);
         }
-        let living = village.start(self::owner(owner), seat, model)?;
+        let living = village.start(self::owner(owner), seat, profile)?;
         Ok(Some(Self {
             living: Arc::new(living),
             agent,
@@ -288,7 +288,7 @@ pub(crate) fn worker(
     home: &Path,
     owner: &Owner,
     seat: Arc<dyn Commit>,
-    model: &str,
+    profile: &CallProfile,
     talks: Option<Arc<dyn Talks>>,
 ) -> Result<Option<(Owner, Engine)>, &'static str> {
     if !enabled {
@@ -305,11 +305,12 @@ pub(crate) fn worker(
                 .collect::<Result<_, _>>()?;
             let schedule =
                 Schedule::new(world.clone(), activities).map_err(|_| "invalid Cradle schedule")?;
-            Engine::Planned(Box::new(World::new(schedule, seat, model.to_owned())))
+            let world = World::new(schedule, seat, profile.model.clone());
+            Engine::Planned(Box::new(world.with_profile(profile.clone())))
         }
         Some(File::Living(village)) => {
             let talks = talks.filter(|_| village.cast.iter().any(|p| p.id == owner.agent()));
-            let mut living = village.start(world.clone(), seat, model)?;
+            let mut living = village.start(world.clone(), seat, profile)?;
             if let Some(talks) = talks {
                 let agent = owner.agent().to_owned();
                 living = living.with_news(Arc::new(Outlook { agent, talks }));
@@ -330,6 +331,14 @@ mod tests {
     };
     use psyche_runtime::drive::seat::FileSeat;
     use serde_json::json;
+
+    fn profile() -> CallProfile {
+        CallProfile {
+            thinking: Some(Json(r#"{"type":"enabled","budget_tokens":2048}"#.into())),
+            max_output: Some(3000),
+            ..CallProfile::new("model", "medium")
+        }
+    }
 
     fn cast(id: &str) -> serde_json::Value {
         json!({"agent_id":id,"character":"test role","place":"here","free":true,"stance":""})
@@ -363,7 +372,7 @@ mod tests {
                 home,
                 &crate::index::owner(),
                 seat.clone(),
-                "model",
+                &profile(),
                 None,
             )
         };
@@ -384,10 +393,9 @@ mod tests {
         let Some(Todo::Ask(_, runs)) = living.next(&owner, waking).await.unwrap() else {
             panic!("expected a first morning");
         };
-        assert_eq!(
-            (runs.first.owner, runs.first.model),
-            (owner, "model".into())
-        );
+        assert_eq!(CallProfile::of(&runs.first), profile());
+        assert_eq!(runs.first.call, Some(psyche_types::CallKind::World));
+        assert_eq!(runs.first.owner, owner);
 
         let mut unknown = village();
         unknown["cast"][0]["home"] = json!("nowhere");
@@ -423,8 +431,16 @@ mod tests {
         seat.start("world").await.unwrap();
         let person = |agent| Owner::new("psyche", "local", agent).unwrap();
         let talks = Arc::new(Ledger::default());
-        let talk =
-            |agent| Talk::new(home, &person(agent), seat.clone(), "model", talks.clone()).unwrap();
+        let talk = |agent| {
+            Talk::new(
+                home,
+                &person(agent),
+                seat.clone(),
+                &profile(),
+                talks.clone(),
+            )
+            .unwrap()
+        };
         assert!(talk("core").is_none(), "nobody of that name lives here");
 
         let load = worker(
@@ -432,7 +448,7 @@ mod tests {
             home,
             &person("a"),
             seat.clone(),
-            "model",
+            &profile(),
             Some(talks.clone()),
         );
         let Some((owner, Engine::Living(living))) = load.unwrap() else {
@@ -546,7 +562,7 @@ mod tests {
                 home,
                 &crate::index::owner(),
                 seat.clone(),
-                "model",
+                &profile(),
                 None,
             )
         };
@@ -571,7 +587,7 @@ mod tests {
         let caller = crate::index::owner();
         let load = || {
             planned(
-                worker(true, home, &caller, seat.clone(), "model", None)
+                worker(true, home, &caller, seat.clone(), &profile(), None)
                     .unwrap()
                     .unwrap(),
             )
@@ -599,7 +615,8 @@ mod tests {
         };
         assert_eq!(step.key.0, "meet/a+b@10/1");
         assert_eq!(runs.first.owner, owner);
-        assert_eq!(runs.first.model, "model");
+        assert_eq!(CallProfile::of(&runs.first), profile());
+        assert_eq!(runs.first.call, Some(psyche_types::CallKind::World));
         assert_eq!(runs.first.urgency, Urgency::Idle);
     }
 
@@ -618,7 +635,7 @@ mod tests {
                 home,
                 &crate::index::owner(),
                 seat.clone(),
-                "model",
+                &profile(),
                 None,
             )
         };

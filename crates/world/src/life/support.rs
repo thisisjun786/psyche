@@ -4,6 +4,7 @@ use super::ledger::*;
 use contracts::{
     At, Json, Owner,
     commit::{Proposal, Record, StepKey},
+    run::CallProfile,
 };
 use serde_json::json;
 
@@ -37,7 +38,7 @@ pub fn setting() -> Setting {
     };
     Setting {
         owner: Owner::new("archive", "visitor", "world").unwrap(),
-        model: "scripted".into(),
+        profile: CallProfile::new("scripted", "low"),
         begin: MIDNIGHT,
         utc_offset_min: 540,
         cast: vec![

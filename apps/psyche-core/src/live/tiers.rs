@@ -1,18 +1,75 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 //! Bind one session to explicit foreground and background model routes.
 use super::*;
-use psyche_model::budget::{Budget, Limits, Task};
-use psyche_runtime::{drive::receipts::FileReceipts, host::private::PrivateHost};
+use crate::calls::{self, Plan, Route};
+use psyche_model::{
+    Connection,
+    budget::{Budget, Limits, Task},
+};
+use psyche_runtime::{SummaryModel, drive::receipts::FileReceipts, host::private::PrivateHost};
+use psyche_types::CallProfile;
 
-/// Output tokens for one background memory request, thinking included.
-const MEMORY: u32 = 32_768;
+/// Kinds served by the memory engines' shared host.
+pub(super) const MEMORY: [CallKind; 4] = [
+    CallKind::Extract,
+    CallKind::Organize,
+    CallKind::Dreamer,
+    CallKind::Reaction,
+];
 
 pub(super) struct Tiers {
-    pub background: String,
     pub budget: Arc<Budget>,
-    gateway: Gateway,
+    plan: Plan,
+    connections: Connections,
     receipts: Arc<FileReceipts>,
     pub(super) hidden: Vec<String>,
+}
+
+/// One gateway for each distinct connection. Calls to it share its sockets.
+struct Connections {
+    /// `ICARUS_BASE_URL`, unless every call has its own endpoint.
+    shared: Option<Gateway>,
+    endpoints: Vec<(Connection, Gateway)>,
+}
+
+impl Connections {
+    fn open(plan: &Plan, affinity: &str) -> Result<Self, Failure> {
+        let invalid = |_| Failure::new(Exit::Config, "invalid gateway configuration");
+        let routes = || {
+            CallKind::ALL
+                .into_iter()
+                .filter(|call| *call != CallKind::Chat)
+                .map(|call| &plan.route(call).endpoint)
+                .chain([&plan.background.endpoint, &plan.chat])
+        };
+        let shared = if routes().any(Option::is_none) {
+            let clock = Arc::new(Wall);
+            Some(Gateway::from_env(plan.format, affinity.into(), clock, |_| {}).map_err(invalid)?)
+        } else {
+            None
+        };
+        let mut endpoints: Vec<(Connection, Gateway)> = Vec::new();
+        for endpoint in routes().flatten() {
+            if endpoints.iter().all(|(known, _)| known != endpoint) {
+                let gateway =
+                    Gateway::open_connection(endpoint, affinity.into(), Arc::new(Wall), |_| {})
+                        .map_err(invalid)?;
+                endpoints.push((endpoint.clone(), gateway));
+            }
+        }
+        Ok(Self { shared, endpoints })
+    }
+
+    fn get(&self, endpoint: &Option<Connection>) -> &Gateway {
+        match endpoint {
+            None => self.shared.as_ref(),
+            Some(endpoint) => self
+                .endpoints
+                .iter()
+                .find_map(|(known, gateway)| (known == endpoint).then_some(gateway)),
+        }
+        .expect("every planned connection is open")
+    }
 }
 
 fn amount(name: &str) -> Result<Option<u64>, Failure> {
@@ -47,19 +104,20 @@ impl Tiers {
     pub fn open(
         dir: &Path,
         key: &SessionKey,
-        gateway: Gateway,
+        plan: Plan,
+        affinity: &str,
         hidden: &[String],
     ) -> Result<Self, Failure> {
-        let background = std::env::var_os("PSYCHE_BACKGROUND_MODEL")
-            .unwrap_or_else(|| "deepseek-flash-latest".into())
-            .into_string()
-            .ok()
-            .filter(|s| {
-                !s.trim().is_empty()
-                    && !s.contains(char::is_control)
-                    && !hidden.iter().any(|v| s.contains(v))
-            })
-            .ok_or_else(|| Failure::new(Exit::Config, "invalid PSYCHE_BACKGROUND_MODEL"))?;
+        if plan
+            .models()
+            .any(|model| hidden.iter().any(|value| model.contains(value)))
+        {
+            return Err(Failure::new(
+                Exit::Config,
+                "invalid background model: its name contains a hidden value",
+            ));
+        }
+        let connections = Connections::open(&plan, affinity)?;
         let limits = Limits {
             window_seconds: amount("PSYCHE_BACKGROUND_WINDOW_SECONDS")?
                 .map(|n| {
@@ -80,36 +138,69 @@ impl Tiers {
         let budget = Budget::open(&file, limits)
             .map_err(|_| Failure::new(Exit::Session, "cannot confirm the session model budget"))?;
         Ok(Self {
-            background,
             budget: Arc::new(budget),
-            gateway,
+            plan,
+            connections,
             receipts: Arc::new(FileReceipts::at(dir)),
             hidden: hidden.to_vec(),
         })
     }
 
     pub fn foreground(&self, model: &str) -> Arc<Gateway> {
-        Arc::new(
-            self.gateway
-                .metered(self.budget.clone(), Task::Foreground, model),
-        )
+        let gateway = self.connections.get(&self.plan.chat);
+        Arc::new(gateway.metered(self.budget.clone(), Task::Foreground, model))
     }
 
-    pub fn background(&self, task: Task) -> Arc<Gateway> {
-        Arc::new(
-            self.gateway
-                .metered(self.budget.clone(), task, &self.background),
-        )
+    fn metered(&self, task: Task, route: &Route) -> Arc<Gateway> {
+        let gateway = self.connections.get(&route.endpoint);
+        Arc::new(gateway.metered(self.budget.clone(), task, &route.profile.model))
     }
 
-    pub fn host(&self, task: Task) -> Arc<PrivateHost> {
-        // A reasoning model spends this on thinking first. Comparing or
-        // extracting many statements at once does not fit in a short answer,
-        // and a cut answer holds up that work until its claim expires.
-        let max_output = if task == Task::Memory { MEMORY } else { 4096 };
-        Arc::new(
-            PrivateHost::recording(self.background(task), max_output, self.receipts.clone())
-                .with_hidden(self.hidden.clone()),
+    pub fn profile(&self, call: CallKind) -> CallProfile {
+        self.plan.route(call).profile.clone()
+    }
+
+    /// The original Moirai draw thinks at low effort unless told otherwise.
+    pub fn drawing(&self) -> CallProfile {
+        self.plan.route(CallKind::Extract).profile_or("low")
+    }
+
+    pub fn summary(&self) -> SummaryModel {
+        let route = self.plan.route(CallKind::Summary);
+        SummaryModel {
+            profile: route.profile.clone(),
+            model: self.metered(Task::Summary, route),
+            separate: (route.endpoint != self.plan.chat).then(|| {
+                route
+                    .endpoint
+                    .as_ref()
+                    .map_or(self.plan.format, |endpoint| endpoint.protocol.format())
+            }),
+        }
+    }
+
+    /// Checks the host makes outside the named kinds.
+    pub fn periodic(&self) -> Arc<Gateway> {
+        self.metered(Task::Periodic, &self.plan.background)
+    }
+
+    pub fn memory(&self) -> Arc<PrivateHost> {
+        self.host(Task::Memory, calls::MEMORY, &MEMORY)
+    }
+
+    pub fn world(&self) -> Arc<PrivateHost> {
+        self.host(Task::World, calls::SHORT, &[CallKind::World])
+    }
+
+    fn host(&self, task: Task, max_output: u32, kinds: &[CallKind]) -> Arc<PrivateHost> {
+        let host = PrivateHost::recording(
+            self.metered(task, &self.plan.background),
+            max_output,
+            self.receipts.clone(),
         )
+        .with_hidden(self.hidden.clone());
+        Arc::new(kinds.iter().fold(host, |host, &call| {
+            host.with_route(call, self.metered(task, self.plan.route(call)))
+        }))
     }
 }

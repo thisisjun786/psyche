@@ -481,3 +481,122 @@ fn thought_order_follows_originals_when_a_cut_gains_a_digit() {
         );
     }
 }
+
+#[test]
+fn a_reply_is_matched_to_the_settings_its_request_was_made_with() {
+    use psyche_outlets::run::{CallKind, CallProfile};
+    let dir = Scratch::new();
+    let seat = Arc::new(Seat::open(&dir.0));
+    block(seat.start(NAME)).unwrap();
+    let talks = [talk(
+        1,
+        vec![(By::Person, "The meeting is on Friday.".into())],
+    )];
+    let profile = CallProfile {
+        thinking: Some(Json(r#"{"type":"enabled","budget_tokens":2048}"#.into())),
+        max_output: Some(9000),
+        ..CallProfile::new("small", "low")
+    };
+    let engine = worker(&seat, &talks).with_profile(CallKind::Extract, profile.clone());
+    let Some(Todo::Ask(step, runs)) = block(engine.ready(&owner(), 1)).unwrap().pop() else {
+        panic!("expected extraction")
+    };
+    let run = &runs.first;
+    assert_eq!(run.call, Some(CallKind::Extract));
+    assert_eq!(CallProfile::of(run), profile);
+    let answer = Json(r#"{"claims":[]}"#.into());
+    let other = |change: fn(&mut Private)| {
+        let mut run = run.clone();
+        change(&mut run);
+        engine.read(
+            &step,
+            &[Asked {
+                run: &run,
+                answer: &answer,
+            }],
+        )
+    };
+    assert!(other(|run| run.effort = "none".into()).is_err());
+    assert!(other(|run| run.thinking = None).is_err());
+    assert!(other(|run| run.max_output = None).is_err());
+    let claim = json!([{"line":1,"holder":"Nia","kind":"event","text":"Meets on Friday."}]);
+    publish(&engine, &seat, step, run, claim);
+}
+
+#[test]
+fn changing_the_settings_keeps_earlier_extractions_after_a_restart() {
+    use psyche_outlets::run::{CallKind, CallProfile};
+    let dir = Scratch::new();
+    let said = |n: u64, text: &str| talk(n, vec![(By::Person, text.into())]);
+    let mut talks = vec![said(1, "The meeting is on Friday.")];
+    {
+        let seat = Arc::new(Seat::open(&dir.0));
+        block(seat.start(NAME)).unwrap();
+        let engine = worker(&seat, &talks);
+        let Some(Todo::Ask(step, runs)) = block(engine.ready(&owner(), 1)).unwrap().pop() else {
+            panic!("expected extraction")
+        };
+        assert_eq!(runs.first.effort, "none");
+        let claim = json!([{"line":1,"holder":"Nia","kind":"event","text":"Meets on Friday."}]);
+        publish(&engine, &seat, step, &runs.first, claim);
+    }
+    talks.push(said(2, "The review is on Monday."));
+    let seat = Arc::new(Seat::open(&dir.0));
+    let engine =
+        worker(&seat, &talks).with_profile(CallKind::Extract, CallProfile::new("small", "low"));
+    let todos = block(engine.ready(&owner(), 10)).unwrap();
+    let [Todo::Ask(step, runs)] = todos.as_slice() else {
+        panic!("expected only the new conversation")
+    };
+    assert_eq!(
+        (runs.first.effort.as_str(), runs.first.model.as_str()),
+        ("low", "small")
+    );
+    assert!(runs.first.input.contains("Monday") && !runs.first.input.contains("Friday"));
+    let claim = json!([{"line":1,"holder":"Nia","kind":"event","text":"Reviews on Monday."}]);
+    publish(&engine, &seat, step.clone(), &runs.first, claim);
+    let rows = block(seat.read(NAME, &owner(), 0, 100)).unwrap();
+    let kept = rows
+        .iter()
+        .filter(|r| r.proposal.kind == kind::CLAIM)
+        .count();
+    assert_eq!(kept, 2);
+}
+
+#[test]
+fn every_kind_of_request_carries_only_its_own_settings() {
+    use crate::mind::thought::Question;
+    use psyche_outlets::run::{CallKind, CallProfile};
+    let dir = Scratch::new();
+    let seat = Arc::new(Seat::open(&dir.0));
+    let profile = |call: CallKind| CallProfile {
+        max_output: Some(1000 + call as u32),
+        ..CallProfile::new(call.name(), "medium")
+    };
+    let engine = CallKind::ALL
+        .into_iter()
+        .fold(worker(&seat, &[]), |e, call| {
+            e.with_profile(call, profile(call))
+        });
+    let q = Question {
+        key: "key".into(),
+        instructions: String::new(),
+        input: "{}".into(),
+        schema: Json("{}".into()),
+    };
+    let cards = crate::mind::engine::peer::AnswerCards {
+        input: json!({}),
+        sources: vec![],
+    };
+    for (run, call) in [
+        (engine.private(&owner(), "period", &q), CallKind::Organize),
+        (engine.dreaming(&owner(), "deduce", &q), CallKind::Dreamer),
+        (
+            engine.private_answer(&owner(), &cards, "", "", &[]),
+            CallKind::Reaction,
+        ),
+    ] {
+        assert_eq!(run.call, Some(call));
+        assert_eq!(CallProfile::of(&run), profile(call));
+    }
+}

@@ -44,8 +44,7 @@ fn draw(
     };
     let run = chunk.request(&form::Model {
         owner,
-        model: "fixture",
-        effort: "",
+        profile: &psyche_outlets::run::CallProfile::new("fixture", "none"),
     });
     let request: serde_json::Value = serde_json::from_str(&run.input)?;
     assert_eq!(

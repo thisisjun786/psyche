@@ -103,6 +103,9 @@ impl Client {
         now: &str,
     ) -> Result<String> {
         let mut run = Private {
+            call: None,
+            thinking: None,
+            max_output: None,
             owner: owner.clone(),
             label: "answer".into(),
             lane: Lane("answer".into()),

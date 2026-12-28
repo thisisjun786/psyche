@@ -189,6 +189,7 @@ impl Sessions for RecoverySessions {
         let hidden: Vec<_> = ["ICARUS_API_KEY", "PSYCHE_JUDGMENT_API_KEY"]
             .into_iter()
             .filter_map(|key| std::env::var(key).ok())
+            .chain(crate::config::call_keys())
             .filter(|value| crate::config::mask_credential(value))
             .collect();
         let journals = psyche_record::Sessions::at(&self.path)

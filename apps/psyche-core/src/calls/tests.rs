@@ -1,0 +1,263 @@
+// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+use super::*;
+use serde_json::json;
+
+const KEYS: [(&str, &str); 2] = [
+    ("PSYCHE_KEY_ONE", "first-key-marker"),
+    ("PSYCHE_KEY_TWO", "second-key-marker"),
+];
+
+fn read(table: Option<Value>, background: Option<&str>) -> Result<Calls, String> {
+    Calls::read(|name| {
+        Ok(match name {
+            SETTING => table.as_ref().map(Value::to_string),
+            MODEL => background.map(Into::into),
+            _ => KEYS
+                .iter()
+                .find(|(key, _)| *key == name)
+                .map(|(_, value)| (*value).into()),
+        })
+    })
+}
+
+fn plan_on(calls: &Calls, session: Format, riya: bool) -> Result<Plan, String> {
+    calls.plan_with(session, ("", None), 8192, None, riya)
+}
+
+fn plan(table: Value) -> Result<Plan, String> {
+    plan_on(&read(Some(table), None)?, Format::Messages, false)
+}
+
+fn refused(table: Value) -> String {
+    let error = plan(table).err().expect("refused");
+    assert!(error.contains(SETTING), "{error}");
+    assert!(!error.contains("marker"), "{error}");
+    error
+}
+
+fn at(url: &str, format: &str, key: &str) -> Value {
+    json!({"url":url, "wire_format":format, "api_key_env":key})
+}
+
+#[test]
+fn without_a_table_every_kind_keeps_its_previous_settings() {
+    for (configured, model) in [(None, "deepseek-flash-latest"), (Some("small"), "small")] {
+        let calls = read(None, configured).unwrap();
+        for format in [Format::Messages, Format::Responses] {
+            let plan = plan_on(&calls, format, false).unwrap();
+            assert_eq!(plan.format, format);
+            assert!(plan.chat.is_none());
+            for (call, effort) in [
+                (CallKind::Summary, "low"),
+                (CallKind::Extract, "none"),
+                (CallKind::Organize, "low"),
+                (CallKind::Dreamer, "high"),
+                (CallKind::Reaction, "high"),
+                (CallKind::World, "low"),
+            ] {
+                let route = plan.route(call);
+                assert_eq!(route.profile, CallProfile::new(model, effort));
+                assert!(route.endpoint.is_none());
+            }
+            let legacy = plan.route(CallKind::Extract).profile_or("low");
+            assert_eq!(legacy.effort, "low");
+        }
+        assert_eq!(calls.chat_max_output(), 8192);
+        assert!(calls.chat_thinking().is_none() && calls.chat_model().is_none());
+        assert!(calls.hidden().is_empty());
+    }
+}
+
+#[test]
+fn each_field_falls_back_from_the_kind_to_the_background_to_the_default() {
+    let plan = plan(json!({
+        "background": {"model":"shared", "thinking":"medium", "max_output_tokens":6000,
+            "endpoint":at("https://one.invalid", "openai-chat", "PSYCHE_KEY_ONE")},
+        "extract": {"model":"tiny", "thinking":{"budget_tokens":1500}},
+        "organize": {"thinking":"default"},
+        "world": {"max_output_tokens":2000,
+            "endpoint":at("https://two.invalid", "openai-responses", "PSYCHE_KEY_TWO")}
+    }))
+    .unwrap();
+    let url = |call| plan.route(call).endpoint.as_ref().unwrap().url.as_str();
+    let extract = &plan.route(CallKind::Extract).profile;
+    assert_eq!(
+        (extract.model.as_str(), extract.max_output),
+        ("tiny", Some(6000))
+    );
+    assert_eq!(thinking::budget(extract.thinking.as_ref()), Some(1500));
+    assert_eq!(url(CallKind::Extract), "https://one.invalid");
+    // An explicit default overrides the shared effort.
+    assert_eq!(plan.route(CallKind::Organize).profile.effort, "");
+    let dreamer = &plan.route(CallKind::Dreamer).profile;
+    assert_eq!(
+        (dreamer.model.as_str(), dreamer.effort.as_str()),
+        ("shared", "medium")
+    );
+    let world = plan.route(CallKind::World);
+    assert_eq!(world.profile.max_output, Some(2000));
+    let endpoint = world.endpoint.as_ref().unwrap();
+    assert_eq!(endpoint.url, "https://two.invalid");
+    assert_eq!(endpoint.key, "second-key-marker");
+    // Background settings never reach the conversation.
+    assert!(plan.chat.is_none());
+}
+
+#[test]
+fn the_table_overrides_the_background_model_variable() {
+    let calls = read(
+        Some(json!({"background":{"model":"table"}})),
+        Some("variable"),
+    )
+    .unwrap();
+    let plan = plan_on(&calls, Format::Messages, false).unwrap();
+    assert!(plan.models().all(|model| model == "table"));
+    let error = read(None, Some(" \n")).err().unwrap();
+    assert_eq!(error, "invalid PSYCHE_BACKGROUND_MODEL");
+}
+
+#[test]
+fn chat_settings_apply_only_to_the_conversation() {
+    let calls = read(
+        Some(
+            json!({"chat":{"model":"writer", "thinking":{"budget_tokens":2048},
+            "max_output_tokens":16000,
+            "endpoint":at("https://one.invalid", "anthropic-messages", "PSYCHE_KEY_ONE")}}),
+        ),
+        None,
+    )
+    .unwrap();
+    assert_eq!(calls.chat_model(), Some("writer"));
+    assert_eq!(calls.chat_format(), Some(Format::Messages));
+    assert_eq!(calls.chat_max_output(), 16000);
+    let (effort, object) = calls.chat_thinking().unwrap();
+    let plan = |selected, limit| {
+        let recorded = (effort.as_str(), object.as_ref());
+        calls.plan_with(Format::Messages, recorded, limit, selected, false)
+    };
+    let ready = plan(Some("openai-responses"), 16000).unwrap();
+    assert_eq!(ready.format, Format::Responses);
+    assert!(ready.route(CallKind::Extract).endpoint.is_none());
+    // Nothing else names the format spoken at ICARUS_BASE_URL.
+    assert!(plan(None, 16000).err().unwrap().contains("PSYCHE_FORMAT"));
+    // A reopened session keeps its own, smaller limit.
+    let error = plan(Some("openai-responses"), 2048).err().unwrap();
+    assert!(error.contains("less than max_output_tokens"));
+    let error = calls
+        .plan_with(
+            Format::Responses,
+            ("", None),
+            16000,
+            Some("openai-responses"),
+            false,
+        )
+        .err()
+        .unwrap();
+    assert!(error.contains("different wire format"));
+}
+
+#[test]
+fn a_recorded_budget_cannot_move_to_a_protocol_without_one() {
+    let calls = read(None, None).unwrap();
+    let budget = Json(r#"{"type":"enabled","budget_tokens":2048}"#.into());
+    let plan = |effort, riya| {
+        calls.plan_with(Format::Responses, (effort, Some(&budget)), 8192, None, riya)
+    };
+    assert!(
+        plan("", false)
+            .err()
+            .unwrap()
+            .contains("only effort levels")
+    );
+    assert!(plan("", true).is_ok());
+    assert!(plan("none", false).is_ok());
+}
+
+#[test]
+fn unsupported_settings_are_refused_before_any_request() {
+    let responses = at("https://one.invalid", "openai-responses", "PSYCHE_KEY_ONE");
+    for (table, reason) in [
+        (
+            json!({"extract":{"thinking":{"budget_tokens":2048}, "endpoint":responses}}),
+            "extract: openai-responses accepts only effort levels",
+        ),
+        (
+            json!({"organize":{"thinking":{"budget_tokens":0}}}),
+            "organize: budget_tokens must be positive",
+        ),
+        (
+            json!({"extract":{"thinking":{"budget_tokens":4000}, "max_output_tokens":4000}}),
+            "extract: budget_tokens (4000) must be less than max_output_tokens (4000)",
+        ),
+        // The built-in world limit applies to an inherited budget too.
+        (
+            json!({"background":{"thinking":{"budget_tokens":4096}}}),
+            "world: budget_tokens (4096) must be less than max_output_tokens (4096)",
+        ),
+        (
+            json!({"chat":{"thinking":{"budget_tokens":8192}}}),
+            "chat: budget_tokens (8192)",
+        ),
+        (json!({"marker":{}}), "unknown call kind"),
+        (json!({"judgment":{}}), "unknown call kind"),
+        (
+            json!({"world":{"thinking":"marker"}}),
+            "world.thinking must be",
+        ),
+        (
+            json!({"world":{"thinking":"none"}}),
+            "world.thinking must be",
+        ),
+        (
+            json!({"world":{"thinking":{"budget_tokens":-1}}}),
+            "world.thinking must be",
+        ),
+        (json!({"world":{"max_output_tokens":0}}), "positive integer"),
+        (
+            json!({"world":{"max_output_tokens":4_294_967_296_u64}}),
+            "positive integer",
+        ),
+        (json!({"world":{"model":" "}}), "world.model"),
+        (json!({"world":{"marker":1}}), "unknown setting"),
+        (json!({"world":"marker"}), "world must be an object"),
+        (json!(["marker"]), "JSON object"),
+    ] {
+        let error = refused(table);
+        assert!(error.contains(reason), "{error}");
+    }
+}
+
+#[test]
+fn an_endpoint_is_one_unit_and_its_errors_never_show_a_key() {
+    let valid = at("https://one.invalid/v1/", "openai-chat", "PSYCHE_KEY_ONE");
+    for (field, value, reason) in [
+        ("url", Value::Null, ".url"),
+        ("wire_format", json!("marker"), ".wire_format"),
+        ("api_key_env", json!("sk-marker"), "PSYCHE_KEY_"),
+        ("api_key_env", json!("PSYCHE_KEY_"), "PSYCHE_KEY_"),
+        ("api_key_env", json!("ICARUS_API_KEY"), "PSYCHE_KEY_"),
+        ("api_key_env", json!("PSYCHE_KEY_THREE"), "no usable key"),
+        ("api_key", json!("marker"), "unknown setting"),
+    ] {
+        let mut endpoint = valid.clone();
+        endpoint[field] = value;
+        let error = refused(json!({"extract":{"endpoint":endpoint}}));
+        assert!(error.contains(reason), "{error}");
+    }
+    for missing in ["url", "wire_format", "api_key_env"] {
+        let mut endpoint = valid.clone();
+        endpoint.as_object_mut().unwrap().remove(missing);
+        assert!(refused(json!({"extract":{"endpoint":endpoint}})).contains(missing));
+    }
+    let mut direct = at("https://one.invalid", "openai-responses", "PSYCHE_KEY_ONE");
+    direct["account"] = json!("research");
+    assert!(refused(json!({"extract":{"endpoint":direct}})).contains("only to openai-chat"));
+
+    let calls = read(Some(json!({"extract":{"endpoint":valid}})), None).unwrap();
+    assert_eq!(calls.hidden(), ["https://one.invalid", "first-key-marker"]);
+    assert!(calls.maskable() && calls.probe().is_ok());
+    let plain = at("http://one.invalid", "openai-chat", "PSYCHE_KEY_ONE");
+    let calls = read(Some(json!({"extract":{"endpoint":plain}})), None).unwrap();
+    let error = calls.probe().unwrap_err();
+    assert!(error.contains("extract.endpoint") && !error.contains("one.invalid"));
+}

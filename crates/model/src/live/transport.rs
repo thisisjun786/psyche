@@ -2,6 +2,7 @@
 use super::{Clock, Measurement, Recorder, SendGuard};
 use crate::{
     budget::{Budget, Completion, Task},
+    thinking::Protocol,
     wire,
 };
 use psyche_types::{Format, Receipt, Request};
@@ -101,6 +102,19 @@ pub(crate) fn http_client(url: &reqwest::Url) -> Option<ClientBuilder> {
 #[cfg(test)]
 mod tests;
 
+/// One provider connection chosen by the host instead of `ICARUS_*`.
+/// It has no `Debug`, because it holds the key.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Connection {
+    pub protocol: Protocol,
+    /// The API root, with or without a final `/v1`.
+    pub url: String,
+    /// The key. For Chat Completions also an absolute `RIYA_FILE:` reference.
+    pub key: String,
+    /// A public label for the key, recorded in Chat Completions receipts.
+    pub account: String,
+}
+
 #[derive(Clone)]
 pub struct Gateway {
     budget: Option<(Arc<Budget>, Task, String)>,
@@ -156,6 +170,41 @@ impl Gateway {
         route.recorder.emit = Arc::new(emit);
         route
     }
+    /// Open a connection chosen by the host. No environment setting applies.
+    pub fn open_connection(
+        connection: &Connection,
+        affinity: String,
+        clock: Arc<dyn Clock>,
+        emit: impl Fn(Measurement) + Send + Sync + 'static,
+    ) -> Result<Self, ModelError> {
+        let recorder = Recorder {
+            clock,
+            emit: Arc::new(emit),
+        };
+        let format = connection.protocol.format();
+        let (url, reference) = (&connection.url, riya::key_path(&connection.key));
+        if connection.protocol != Protocol::Chat {
+            if reference.is_some() {
+                return Err(ModelError::Fatal("Invalid model configuration".into()));
+            }
+            return Self::open(format, affinity, (url, &connection.key), recorder, None);
+        }
+        let key = match reference {
+            Some(path) => riya::load_key(path)?,
+            None => connection.key.clone(),
+        };
+        let route = Self::chat_route(url, connection.account.clone(), &key)?;
+        Self::open(format, affinity, (url, &key), recorder, Some(route))
+    }
+
+    // Neither the public label nor the URL may hold the key.
+    fn chat_route(base: &str, account: String, key: &str) -> Result<Riya, ModelError> {
+        if key.is_empty() || account.contains(key) || base.contains(key) {
+            return Err(ModelError::Fatal("Invalid RIYA route".into()));
+        }
+        Ok(Riya::new(base, account))
+    }
+
     /// The base is the API root, with or without a final `/v1`.
     pub fn from_env(
         format: Format,
@@ -194,10 +243,8 @@ impl Gateway {
             (Some("RIYA" | "riya"), Some(path)) if format == Format::Responses => {
                 let account = read("RIYA_ACCOUNT")?;
                 let key = riya::load_key(path)?;
-                if account.contains(&key) || base.contains(&key) {
-                    return Err(ModelError::Fatal("Invalid RIYA route".into()));
-                }
-                (key, Some(Riya::new(&base, account)))
+                let route = Self::chat_route(&base, account, &key)?;
+                (key, Some(route))
             }
             _ => {
                 return Err(ModelError::Fatal(

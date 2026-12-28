@@ -78,17 +78,17 @@ impl State {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub(crate) struct ClaimLog(Arc<Mutex<State>>);
 
 impl ClaimLog {
-    pub(crate) fn bind(
+    /// Every route of one claim reports here, so its attempts share one order.
+    pub(crate) fn observe(
+        &self,
         claim: &Claim,
         model: &dyn MeasuredModel,
         outlet: Arc<dyn Outlet>,
-    ) -> (Arc<dyn Model>, Self) {
-        let state = Arc::new(Mutex::new(State::default()));
-        let log = Self(state.clone());
+    ) -> Arc<dyn Model> {
         let step = claim.step();
         let (owner, engine, key, fence) = (
             step.owner.clone(),
@@ -96,8 +96,8 @@ impl ClaimLog {
             step.key.0.clone(),
             claim.fence(),
         );
-        let observer = state.clone();
-        let model = model.observed(Arc::new(move |measurement| {
+        let observer = self.0.clone();
+        model.observed(Arc::new(move |measurement| {
             let mut state = observer.lock().unwrap();
             let result = state.finish(measurement).and_then(|(attempt, receipt)| {
                 outlet.append(
@@ -114,8 +114,7 @@ impl ClaimLog {
             if result.is_err() {
                 state.lost += 1;
             }
-        }));
-        (model, log)
+        }))
     }
 
     pub(crate) fn begin(&self, wire: &Wire, new_request: bool) -> SendGuard<'_> {

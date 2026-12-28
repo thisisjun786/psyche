@@ -261,8 +261,11 @@ pub(super) fn run(
         owner: setting.owner.clone(),
         label: name.into(),
         lane: Lane(agent.map_or_else(|| name.into(), |id| format!("{name}/{id}"))),
-        model: setting.model.clone(),
-        effort: "low".into(),
+        call: Some(CallKind::World),
+        model: setting.profile.model.clone(),
+        effort: setting.profile.effort.clone(),
+        thinking: setting.profile.thinking.clone(),
+        max_output: setting.profile.max_output,
         instructions: format!("{instructions}\n\nSchema: {schema}"),
         input: input.to_string(),
         shape: Shape {

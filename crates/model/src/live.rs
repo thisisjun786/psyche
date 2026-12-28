@@ -11,7 +11,7 @@ use psyche_types::{At, Format, Receipt, Reset, Usage, Wire};
 pub use responses::{recorded_diagnostic, responses_diagnostic};
 pub use riya::RiyaReceipt;
 use std::sync::Arc;
-pub use transport::Gateway;
+pub use transport::{Connection, Gateway};
 pub(crate) use transport::{http_client, loopback};
 
 // Leave room for large parallel batches while bounding pending tool work

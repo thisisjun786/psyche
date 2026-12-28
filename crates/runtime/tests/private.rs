@@ -19,6 +19,9 @@ use tokio::time::Instant;
 
 fn run() -> Private {
     Private {
+        call: None,
+        thinking: None,
+        max_output: None,
         owner: Owner::new("app", "user", "agent").unwrap(),
         label: "step".into(),
         lane: Lane("facts".into()),
@@ -687,4 +690,27 @@ async fn looks_require_a_handler_a_declared_name_and_a_complete_turn() {
             error: false,
         }]
     );
+}
+
+#[tokio::test]
+async fn two_kinds_on_one_host_send_their_own_settings_and_output_limits() {
+    let (host, log) = host(vec![done("1"), done("2"), done("3")]);
+    let thinking = Some(Json(r#"{"type":"enabled","budget_tokens":100}"#.into()));
+    let mut extract = run();
+    extract.call = Some(CallKind::Extract);
+    extract.max_output = Some(200);
+    extract.thinking.clone_from(&thinking);
+    let mut organize = run();
+    organize.call = Some(CallKind::Organize);
+    organize.max_output = Some(700);
+    for task in [extract, organize, run()] {
+        let result = host.private(task, None, &Cancel::default()).await;
+        assert!(matches!(result.end, PrivateEnd::Answer(_)));
+    }
+    let requests = log.requests.lock().unwrap();
+    let sent: Vec<_> = requests
+        .iter()
+        .map(|r| (r.max_output, r.thinking.clone()))
+        .collect();
+    assert_eq!(sent, [(200, thinking), (700, None), (321, None)]);
 }

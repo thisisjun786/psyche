@@ -1,7 +1,10 @@
 //! One worker per launch. The parent sends the complete request only after
 //! the launch record is durable. A broken pipe cannot release a partial act.
+#[cfg(not(target_os = "macos"))]
 mod confine;
 mod files;
+#[cfg(any(target_os = "macos", test))]
+mod seatbelt;
 
 use catalog::Action;
 use psyche_tools::catalog;
@@ -11,7 +14,9 @@ use std::io::{self, Read, Write};
 use std::os::fd::AsFd;
 #[cfg(target_os = "linux")]
 use std::os::unix::process::{CommandExt, ExitStatusExt};
-use std::process::{Command, ExitCode, ExitStatus, Stdio};
+#[cfg(not(target_os = "macos"))]
+use std::process::ExitStatus;
+use std::process::{Command, ExitCode, Stdio};
 
 fn captured(output: files::Capture, empty: &str) -> String {
     if let Some(cut) = output.cut {
@@ -63,6 +68,16 @@ fn supervise(command: &str) -> Result<(String, bool), String> {
     if unsafe { libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) } != 0 {
         return Err("cannot supervise shell descendants".into());
     }
+    let required = std::env::args_os().nth(1).as_deref() == Some("--confined".as_ref());
+    #[cfg(target_os = "macos")]
+    let mut shell = if required {
+        let root = std::fs::canonicalize(".")
+            .map_err(|e| format!("shell confinement unavailable: {e}"))?;
+        seatbelt::shell(&root)?
+    } else {
+        Command::new("/bin/sh")
+    };
+    #[cfg(not(target_os = "macos"))]
     let mut shell = Command::new("/bin/sh");
     // Merge the command's stderr into its stdout. The worker's own stderr
     // carries completion metadata, never bytes of interrupted output.
@@ -76,35 +91,35 @@ fn supervise(command: &str) -> Result<(String, bool), String> {
         .args(["-c", command]);
     #[cfg(target_os = "macos")]
     let (reader, writer) = io::pipe().map_err(|e| e.to_string())?;
-    let status = if std::env::args_os().nth(1).as_deref() == Some("--confined".as_ref()) {
+    #[cfg(target_os = "macos")]
+    let status = {
+        use std::os::fd::AsRawFd;
+        use std::os::unix::process::CommandExt;
+
+        let fd = writer.as_raw_fd();
+        // SAFETY: fcntl is async-signal-safe. Only the child duplicates
+        // the live writer, above the shell's usual redirection slots.
+        unsafe {
+            shell.pre_exec(move || {
+                if libc::fcntl(fd, libc::F_DUPFD, 10) < 0 {
+                    return Err(io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+        let mut child = shell
+            .spawn()
+            .map_err(|e| format!("cannot run shell: {e}"))?;
+        drop(writer);
+        child
+            .wait()
+            .map_err(|e| format!("cannot wait for shell: {e}"))?
+    };
+    #[cfg(not(target_os = "macos"))]
+    let status = if required {
         shell.env("PATH", "/usr/lib/klibc/bin:/usr/bin:/bin");
         confined(shell)?
     } else {
-        #[cfg(target_os = "macos")]
-        {
-            use std::os::fd::AsRawFd;
-            use std::os::unix::process::CommandExt;
-
-            let fd = writer.as_raw_fd();
-            // SAFETY: fcntl is async-signal-safe. Only the child duplicates
-            // the live writer, above the shell's usual redirection slots.
-            unsafe {
-                shell.pre_exec(move || {
-                    if libc::fcntl(fd, libc::F_DUPFD, 10) < 0 {
-                        return Err(io::Error::last_os_error());
-                    }
-                    Ok(())
-                });
-            }
-            let mut child = shell
-                .spawn()
-                .map_err(|e| format!("cannot run shell: {e}"))?;
-            drop(writer);
-            child
-                .wait()
-                .map_err(|e| format!("cannot wait for shell: {e}"))?
-        }
-        #[cfg(not(target_os = "macos"))]
         shell
             .status()
             .map_err(|e| format!("cannot run shell: {e}"))?
@@ -140,7 +155,7 @@ fn supervise(command: &str) -> Result<(String, bool), String> {
     Ok((String::new(), status.success()))
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 fn confined(mut shell: Command) -> Result<ExitStatus, String> {
     confine::restrict_shell()?;
     shell.status().map_err(|e| e.to_string())

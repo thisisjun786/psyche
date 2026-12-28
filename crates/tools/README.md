@@ -76,10 +76,18 @@ launch identity. Closing the gate before the last byte leaves the request
 inert. The worker protocol is private to the host. It provides no protection
 against a user who can already run arbitrary programs as the host account.
 
-Use `Hands::with_confinement(true)` to require shell confinement. It needs
-native x86-64 Linux, Landlock ABI 6 and seccomp. Unsupported hosts refuse
-the call. A confined shell has a limited set of
-system utilities, runtime libraries and read access to the null device.
+Use `Hands::with_confinement(true)` to require shell confinement. Native
+x86-64 Linux uses Landlock ABI 6 and seccomp. macOS uses the system
+`/usr/bin/sandbox-exec` with a deny-by-default Seatbelt profile. Only the
+child enters the sandbox, so the worker can still supervise it. The profile
+grants writes in the canonical session directory, allows selected system
+executables and their runtime, and grants no network access. Startup
+requires listing the root directory itself, which does not grant access
+to its subdirectories. Apple has deprecated this launcher. If the launcher
+or policy is unavailable, the command fails without an unconfined retry.
+
+A confined shell has a limited set of system utilities, runtime libraries
+and read access to the null device.
 File contents and directory listings outside the session are restricted.
 Some metadata queries can still succeed.
 

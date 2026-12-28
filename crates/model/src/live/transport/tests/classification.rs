@@ -164,6 +164,92 @@ fn reply(status: u16, body: &str) -> String {
 }
 
 #[tokio::test]
+async fn escaped_failure_event_prevents_a_later_completion() {
+    let failed =
+        r#"data: {"type":"response\u002efailed","response":{"error":{"code":"server_error"}}}"#;
+    let done = r#"data: {"type":"response.completed","response":{"output":[]}}"#;
+    let body = reply(200, &format!("{failed}\n\n{done}\n\n"));
+    assert_eq!(run(Format::Responses, body).await, Err(later()));
+}
+
+fn json_reply(body: &str) -> String {
+    format!(
+        "HTTP/1.0 200 OK\r\nContent-Type: Application/JSON; charset=utf-8\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
+    )
+}
+
+#[tokio::test]
+async fn direct_json_responses_keep_output_and_usage() {
+    let body = json!({
+        "status":"completed", "model":"served", "error":null,
+        "output":[{"type":"message","content":[{"type":"output_text","text":"hello"}]}],
+        "usage":{"input_tokens":9,"input_tokens_details":{"cached_tokens":2},"output_tokens":3}
+    });
+    let reply = json_reply(&body.to_string());
+    let (result, measurement, _, observed) =
+        measured(Format::Responses, reply.clone(), AfterUsage::Continue).await;
+    assert_eq!(result, Ok(Stop::Done));
+    assert!(measurement.first_piece.is_some());
+    assert_eq!(measurement.usage, observed);
+    assert_eq!(observed.model.as_deref(), Some("served"));
+    assert_eq!(observed.input, Some(7));
+    assert_eq!(observed.cache_read, Some(2));
+    assert_eq!(observed.output, Some(3));
+    assert_eq!(run(Format::Messages, reply).await, Err(later()));
+}
+
+#[tokio::test]
+async fn direct_json_errors_preserve_classification_and_cancellation() {
+    let body = json!({
+        "error":{"code":"context_length_exceeded"},
+        "usage":{"input_tokens":9,"input_tokens_details":{"cached_tokens":2}}
+    });
+    for (action, expected) in [
+        (AfterUsage::Continue, ModelError::TooLong),
+        (AfterUsage::Cancel, ModelError::Cancelled),
+    ] {
+        let (result, measurement, _, observed) =
+            measured(Format::Responses, json_reply(&body.to_string()), action).await;
+        assert_eq!(result, Err(expected));
+        assert_eq!(measurement.rejected, matches!(action, AfterUsage::Continue));
+        assert_eq!(measurement.usage, observed);
+        assert_eq!(observed.input, Some(7));
+    }
+}
+
+#[tokio::test]
+async fn direct_json_requires_one_complete_terminal_body_before_releasing_calls() {
+    let output = json!([
+        {"type":"function_call","call_id":"1","name":"read","arguments":"{}"}
+    ]);
+    let body = json!({"status":"completed","output":output}).to_string();
+    for invalid in [
+        body[..body.len() - 1].to_owned(),
+        format!("{body} junk"),
+        body.replace("completed", "in_progress"),
+        json!({"output":output}).to_string(),
+    ] {
+        assert!(run(Format::Responses, json_reply(&invalid)).await.is_err());
+    }
+}
+
+#[tokio::test]
+async fn direct_json_counts_trailing_whitespace_toward_the_body_limit() {
+    let mut body = r#"{"status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"ok"}]}]}"#.to_owned();
+    body.extend(std::iter::repeat_n(' ', 16 * 1024 * 1024 - body.len()));
+    assert_eq!(
+        run(Format::Responses, json_reply(&body)).await,
+        Ok(Stop::Done)
+    );
+    body.push(' ');
+    assert_eq!(
+        run(Format::Responses, json_reply(&body)).await,
+        Err(later())
+    );
+}
+
+#[tokio::test]
 async fn bad_request_content_and_model_name_are_repeatable_refusals() {
     for format in [Format::Messages, Format::Responses] {
         for (status, error) in [

@@ -15,7 +15,7 @@ use psyche_outlets::{
 use reqwest::{
     Client, ClientBuilder, Response,
     dns::{Addrs, Name, Resolve, Resolving},
-    header::{HeaderValue, RETRY_AFTER},
+    header::{CONTENT_TYPE, HeaderValue, RETRY_AFTER},
 };
 use serde_json::Value;
 
@@ -24,7 +24,7 @@ use super::{
     failure::{classify, later, malformed},
     responses::Responses,
     riya::{self, Chat, Riya, RiyaReceipt, request::chat_body},
-    sse::Frames,
+    sse::{Frames, MAX_EVENT},
 };
 
 const CONNECTION: &str = "The connection to the model failed.";
@@ -363,13 +363,20 @@ impl Gateway {
             Err(error) if pieces.is_empty() || error == ModelError::Cancelled => return Err(error),
             Err(error) => (None, Some(error)),
         };
+        let incoming = if matches!(decoder, Decoder::Responses(_))
+            && response.as_ref().is_some_and(json_response)
+        {
+            Incoming::Json(Vec::new())
+        } else {
+            Incoming::Events(Frames::default())
+        };
         Ok(Box::new(Answer {
             deadline,
             attempt: Some(attempt),
             response,
             cancel,
             decoder,
-            frames: Frames::default(),
+            incoming,
             pieces,
             pending_error,
         }))
@@ -486,13 +493,28 @@ enum Decoder<'a> {
     Responses(Responses),
 }
 
+fn json_response(response: &Response) -> bool {
+    response.status() == reqwest::StatusCode::OK
+        && response
+            .headers()
+            .get(CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.split(';').next())
+            .is_some_and(|mime| mime.trim().eq_ignore_ascii_case("application/json"))
+}
+
+enum Incoming {
+    Events(Frames),
+    Json(Vec<u8>),
+}
+
 struct Answer<'a> {
     deadline: tokio::time::Instant,
     attempt: Option<SendGuard<'a>>,
     response: Option<Response>,
     cancel: &'a Cancel,
     decoder: Decoder<'a>,
-    frames: Frames,
+    incoming: Incoming,
     pieces: VecDeque<Piece>,
     pending_error: Option<ModelError>,
 }
@@ -507,13 +529,29 @@ impl Answer<'_> {
             self.pieces = chat.finish(secret, attempt)?.into();
             return Ok(());
         }
+        let direct = matches!(self.incoming, Incoming::Json(_));
         if !matches!(self.decoder, Decoder::Chat(..)) {
-            #[derive(serde::Deserialize)]
-            struct Event<'a> {
-                r#type: &'a str,
-            }
-            let event: Event = serde_json::from_str(raw).map_err(|_| malformed())?;
-            if matches!(event.r#type, "error" | "response.failed") {
+            let failed = if direct {
+                #[derive(serde::Deserialize)]
+                struct Body<'a> {
+                    #[serde(borrow)]
+                    error: Option<&'a serde_json::value::RawValue>,
+                }
+                serde_json::from_str::<Body>(raw).is_ok_and(|body| body.error.is_some())
+            } else {
+                #[derive(serde::Deserialize)]
+                struct Event<'a> {
+                    #[serde(borrow)]
+                    r#type: std::borrow::Cow<'a, str>,
+                }
+                match serde_json::from_str::<Event>(raw) {
+                    Ok(event) => matches!(event.r#type.as_ref(), "error" | "response.failed"),
+                    // Let Responses report its own structural diagnostic.
+                    Err(_) if matches!(self.decoder, Decoder::Responses(_)) => false,
+                    Err(_) => return Err(malformed()),
+                }
+            };
+            if failed {
                 let failure: Value = serde_json::from_str(raw).map_err(|_| malformed())?;
                 self.pending_error = Some(attempt.provider_error(200, &failure, None));
                 if attempt.usage != psyche_types::Usage::default() {
@@ -543,8 +581,14 @@ impl Answer<'_> {
             }
             Decoder::Messages(d) => self.pieces = d.event(raw)?.into(),
             Decoder::Responses(d) => {
-                let result = d.event(raw);
+                let result = if direct { d.body(raw) } else { d.event(raw) };
                 attempt.prompt = d.prompt;
+                if let Some(reason) = d.retry_reason {
+                    // Later carries only the delay. The live host may discard measurements.
+                    use std::io::Write;
+                    attempt.retry_reason = Some(reason);
+                    let _ = writeln!(std::io::stderr(), "{reason}");
+                }
                 match result {
                     Ok(pieces) => self.pieces = pieces.into(),
                     Err(error) if d.usage != psyche_types::Usage::default() => {
@@ -557,6 +601,33 @@ impl Answer<'_> {
             }
         }
         Ok(())
+    }
+
+    async fn receive(&mut self) -> Result<Option<String>, ModelError> {
+        if let Incoming::Events(frames) = &mut self.incoming
+            && let Some(raw) = frames.ready.pop_front()
+        {
+            return Ok(Some(raw));
+        }
+        let response = self.response.as_mut().ok_or_else(later)?;
+        let attempt = self.attempt.as_mut().ok_or_else(later)?;
+        let chunk = interruptible(self.cancel, response.chunk(), &mut attempt.retry_reason).await?;
+        match (&mut self.incoming, chunk) {
+            (Incoming::Events(frames), chunk) => frames.feed(&chunk.ok_or_else(later)?)?,
+            (Incoming::Json(bytes), Some(chunk)) => {
+                if chunk.len() > MAX_EVENT - bytes.len() {
+                    return Err(later());
+                }
+                bytes.extend_from_slice(&chunk);
+            }
+            (Incoming::Json(bytes), None) => {
+                // Only EOF rules out trailing data after a complete call.
+                self.response = None;
+                let raw = String::from_utf8(std::mem::take(bytes)).map_err(|_| malformed())?;
+                return Ok(Some(raw));
+            }
+        }
+        Ok(None)
     }
 
     async fn read(&mut self) -> Result<Piece, ModelError> {
@@ -577,25 +648,19 @@ impl Answer<'_> {
             if tokio::time::Instant::now() >= self.deadline {
                 return Err(later());
             }
-            if let Some(raw) = self.frames.ready.pop_front() {
-                self.decode(&raw)?;
-                if let Some(attempt) = &mut self.attempt {
-                    for piece in &self.pieces {
-                        match piece {
-                            Piece::Text(_) | Piece::Block(_) => attempt.received(),
-                            Piece::Usage(usage) => attempt.usage = usage.clone(),
-                            Piece::End(_) => {}
-                        }
+            let Some(raw) = self.receive().await? else {
+                continue;
+            };
+            self.decode(&raw)?;
+            if let Some(attempt) = &mut self.attempt {
+                for piece in &self.pieces {
+                    match piece {
+                        Piece::Text(_) | Piece::Block(_) => attempt.received(),
+                        Piece::Usage(usage) => attempt.usage = usage.clone(),
+                        Piece::End(_) => {}
                     }
                 }
-                continue;
             }
-            let response = self.response.as_mut().ok_or_else(later)?;
-            let attempt = self.attempt.as_mut().ok_or_else(later)?;
-            let bytes = interruptible(self.cancel, response.chunk(), &mut attempt.retry_reason)
-                .await?
-                .ok_or_else(later)?;
-            self.frames.feed(&bytes)?;
         }
     }
 }

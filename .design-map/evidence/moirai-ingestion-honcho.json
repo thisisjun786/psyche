@@ -1,0 +1,11 @@
+{
+  "ref": "honcho",
+  "kind": "Code and benchmark review",
+  "date": "2026-12-28",
+  "finding": "The LongMemEval_S run logged 23,794 extraction batches for 500 questions (47.6 each), averaging 12.4 observations, with a 16,384-token batch cap. Current src/deriver/prompts.py extracts facts about one target peer and uses other speakers as context. Each item has source_indices and content. There is no verification call. search_messages and grep_messages read raw messages.",
+  "takeaway": "Batch up to 16K tokens, cite source lines and leave other speakers' prose to raw message search.",
+  "avoid": "Do not treat the benchmark as a thinking-off result. It ran with a 1,024-token thinking budget.",
+  "question": "Does disabling thinking keep recall at the same level when batch size and model stay fixed?",
+  "limit": "The run used commit a1d689b and Gemini 2.5 Flash Lite. Code was read at a later commit, where the batch default is 1,024 tokens (maximum 16,384) and thinking is unset. No model was called.",
+  "url": "https://github.com/plastic-labs/honcho/blob/69acf8be378a0736d646ec07501046facfcd419f/src/deriver/prompts.py"
+}

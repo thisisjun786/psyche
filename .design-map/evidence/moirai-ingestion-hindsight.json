@@ -1,0 +1,11 @@
+{
+  "ref": "hindsight",
+  "kind": "Code review",
+  "date": "2026-12-28",
+  "finding": "fact_extraction.py defaults to concise mode, asks whether a fact would be useful in 6 months and labels only actions the assistant performed as assistant facts. No second model call verifies them. Optional scan.py asks a model for topic starts and caps pieces at 40,000 characters. fold.py merges queued appends to one document. Internal recall includes raw chunks up to 1,000 tokens.",
+  "takeaway": "Select durable facts and performed assistant actions once, then return raw context with recall.",
+  "avoid": "Do not present scan as the default. Fixed 3,000-character chunks are, and scan adds a model call.",
+  "question": "Do existing compaction boundaries keep a topic whole without paying for a separate split call?",
+  "limit": "Static review with no model calls. The 1,000-token chunk budget is the internal recall default. The HTTP option defaults to 8,192. Hindsight ingestion calls per question were not measured.",
+  "url": "https://github.com/hindsightai/hindsight/blob/fc7ea87f381ddba852e4038da6d8fb1539415ec7/hindsight-api-slim/hindsight_api/engine/retain/fact_extraction.py"
+}

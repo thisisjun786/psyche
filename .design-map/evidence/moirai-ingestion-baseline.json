@@ -1,0 +1,11 @@
+{
+  "ref": "moirai-ingestion-baseline",
+  "kind": "Benchmark measurement",
+  "date": "2026-12-28",
+  "finding": "Per LongMemEval_S question, Moirai made 87.1 form_draw calls and 80.3 form_check calls (92.2% of chunks), 167.4 in total, using about 2-3M tokens. Chunks stop at 8 KiB or 24 utterances. Assistant text was 87.4% of the input and was extracted equally. Each claim has 11 fields including a verbatim quote. Thinking at low effort took 46.8% of Haiku output.",
+  "takeaway": "Cut calls with larger batches and one pass. Cut output by dropping quotes and thinking.",
+  "avoid": "Do not claim savings from call counts alone. Compare tokens, recall and answer accuracy on the same items.",
+  "question": "How much recall comes from the second pass once line, source, schema and speaker checks run in code?",
+  "limit": "Rates and token totals come from the 2026-12-28 run and were not rerun for this record. Chunk limits, claim fields, low effort and the second call were confirmed in code at e0446a04b.",
+  "url": "https://github.com/thisisjun786/psyche/blob/e0446a04b/crates/cognition/src/mind/form/request.rs"
+}

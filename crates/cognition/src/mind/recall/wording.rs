@@ -25,6 +25,16 @@ fn grammar(word: &str) -> bool {
     GRAMMAR.contains(&word) || ASKING.contains(&word)
 }
 
+/// Words that only frame the question in this one position: "What is my cat
+/// called?" and "what kind of bread", but not "Who called me?" or "a kind man".
+fn framing(token: &str, word: &str, next: Option<&str>) -> bool {
+    match word {
+        "called" | "named" => next.is_none() || token.ends_with(['?', '.', '!', '\u{ff1f}']),
+        "kind" | "sort" | "type" => next.is_some_and(|w| w.eq_ignore_ascii_case("of")),
+        _ => false,
+    }
+}
+
 /// Regular English endings only. A form that no memory contains costs
 /// nothing, and an irregular word still matches itself.
 fn inflections(word: &str, out: &mut BTreeSet<String>) {
@@ -164,13 +174,14 @@ fn shapes(sentence: &str) -> bool {
 
 /// Lower-case words in order. Grammar and punctuation leave a gap.
 fn content(text: &str) -> Vec<Option<String>> {
-    text.split_whitespace()
-        .flat_map(|token| {
+    let mut tokens = text.split_whitespace().peekable();
+    std::iter::from_fn(|| Some((tokens.next()?, tokens.peek().copied())))
+        .flat_map(|(token, next)| {
             let open = token.ends_with(|c: char| !c.is_alphanumeric());
             let mut words: Vec<_> = uncontracted(token)
                 .split(|c: char| !c.is_alphanumeric())
                 .filter(|w| !w.is_empty())
-                .map(|w| Some(w.to_lowercase()).filter(|w| !grammar(w)))
+                .map(|w| Some(w.to_lowercase()).filter(|w| !grammar(w) && !framing(token, w, next)))
                 .collect();
             if open {
                 words.push(None);
@@ -237,14 +248,16 @@ pub(super) fn pairs(text: &str) -> BTreeSet<[String; 2]> {
 pub(super) fn terms(question: &str) -> String {
     let mut kept = Vec::new();
     let mut plain = BTreeSet::new();
-    for (i, token) in question.split_whitespace().enumerate() {
+    let mut tokens = question.split_whitespace().enumerate().peekable();
+    while let Some((i, token)) = tokens.next() {
+        let next = tokens.peek().map(|(_, next)| *next);
         // The bare "s" of a possessive would match every "it's".
-        let token = uncontracted(token);
+        let (whole, token) = (token, uncontracted(token));
         let word = token.trim_matches(|c: char| !c.is_alphanumeric());
         let lower = word.to_lowercase();
         // "Will" or "US" inside a sentence is a name.
         let name = i > 0 && word.starts_with(char::is_uppercase) && lower != "i";
-        if word.is_empty() || (!name && grammar(&lower)) {
+        if word.is_empty() || (!name && (grammar(&lower) || framing(whole, &lower, next))) {
             continue;
         }
         kept.push(token.to_owned());
@@ -308,6 +321,10 @@ mod tests {
         assert!(!has("What is my cat's name now?", "name"));
         assert!(!has("What is my cat's name now?", "now"));
         assert!(has("Who called me yesterday?", "called"));
+        assert!(!has("What is my cat called?", "called"));
+        assert!(!has("What kind of bread did I bake?", "kind"));
+        assert!(has("Who was kind to me?", "kind"));
+        assert_eq!(subjects("What is my cat called?").len(), 1);
     }
 
     #[test]

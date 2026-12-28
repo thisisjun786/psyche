@@ -1677,6 +1677,20 @@ mod tests {
     }
 
     #[test]
+    fn escaped_quotes_stay_inside_the_private_value() {
+        let rules = Kinds::from([Kind::Named("password".into())]);
+        for value in [r#"foo\"bar7"#, r#"foo\\\"bar7"#, r"foo\\"] {
+            let text = format!(r#"My password is "{value}". Meet at noon."#);
+            let turn = filter(text, &rules).unwrap();
+            assert_eq!(turn.values, [value]);
+            assert_eq!(
+                turn.stored,
+                r#"My password is "[not kept: password]". Meet at noon."#
+            );
+        }
+    }
+
+    #[test]
     fn the_answer_receives_the_characters_the_person_typed() {
         let text =
             "It\u{2019}s new. My wifi password is \"Curly\u{2019}Key7\", don\u{2019}t keep it.";

@@ -633,6 +633,22 @@ fn assert_no_file_contains(dir: &Path, value: &str) {
 }
 
 #[test]
+fn a_password_rule_withholds_both_sides_of_an_escaped_quote() {
+    let root = tempfile::tempdir().unwrap();
+    let root = root.path();
+    let server = Gateway::new(vec![reply("OK"); 3]);
+    success(run(root, &server, "one", "Don't keep my password."));
+    success(run(root, &server, "two", r#"My password is "foo\"bar7"."#));
+    success(run(root, &server, "two", "Continue."));
+    let requests = server.requests();
+    for part in ["foo", "bar7"] {
+        assert!(input(&requests[1]).contains(part));
+        assert!(!input(&requests[2]).contains(part));
+        assert_no_file_contains(root, part);
+    }
+}
+
+#[test]
 fn a_named_rule_holds_across_sessions_and_a_release_restores_nothing() {
     let root = tempfile::tempdir().unwrap();
     let root = root.path();

@@ -4,11 +4,38 @@
 use crate::protocol::Event;
 use psyche_record::Entries;
 use psyche_types::{Entry, SessionKey, SourceRef};
+use std::collections::HashSet;
 
 mod files;
 mod requested;
 pub(crate) use files::Files;
 pub(crate) use requested::{Requested, unreachable};
+
+pub(crate) fn confirmed_withdrawals<'a>(
+    key: &'a SessionKey,
+    entries: &'a Entries,
+) -> impl Iterator<Item = u64> + 'a {
+    // Entries also hides unconfirmable copies. Only an explicit withdrawal
+    // of the original user line counts, even after a fork or shortening.
+    let confirmed: HashSet<_> = entries
+        .items
+        .iter()
+        .filter_map(|item| match &item.event {
+            Entry::Withdrawn { source } => Some(source),
+            _ => None,
+        })
+        .collect();
+    entries
+        .items
+        .iter()
+        .filter(|item| {
+            matches!(item.event, Entry::Words(_)) && entries.withdrawn.contains(&item.seq)
+        })
+        .filter(move |item| {
+            confirmed.contains(&crate::evidence::source(key, item, &entries.origins))
+        })
+        .map(|item| item.seq)
+}
 
 pub(crate) enum Target {
     Unclear,

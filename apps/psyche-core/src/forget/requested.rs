@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 //! Remember which withdrawals began until the core has verified them. The
 //! file holds message numbers only. It proves a request, never a copy.
+use psyche_record::Entries;
 use psyche_types::SessionKey;
 use sha2::{Digest, Sha256};
 use std::{
@@ -79,10 +80,14 @@ impl Requested {
 
     /// Opening a session completes every withdrawal the store has confirmed.
     /// Report those once. Keep the others visible at each start.
-    pub fn reconcile(&self, withdrawn: &BTreeSet<u64>) -> io::Result<Option<String>> {
+    pub fn reconcile(&self, key: &SessionKey, entries: &Entries) -> io::Result<Option<String>> {
         let pending = self.list()?;
+        if pending.is_empty() {
+            return Ok(None);
+        }
+        let confirmed: BTreeSet<_> = super::confirmed_withdrawals(key, entries).collect();
         let (done, open): (BTreeSet<u64>, BTreeSet<u64>) =
-            pending.into_iter().partition(|seq| withdrawn.contains(seq));
+            pending.into_iter().partition(|seq| confirmed.contains(seq));
         let mut report = Vec::new();
         if !done.is_empty() {
             self.save(&open)?;
@@ -93,11 +98,11 @@ impl Requested {
         }
         if !open.is_empty() {
             report.push(format!(
-                "Removal of message {} was requested but not completed. The message is still stored. Repeat 'Forget message N' to finish.",
+                "Removal of message {} was requested but not completed. A copy may remain. Repeat 'Forget message N' to finish.",
                 numbers(&open)
             ));
         }
-        Ok((!report.is_empty()).then(|| report.join(" ")))
+        Ok(Some(report.join(" ")))
     }
 }
 

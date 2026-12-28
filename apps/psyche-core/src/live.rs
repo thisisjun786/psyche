@@ -1445,7 +1445,7 @@ impl Backend for App {
         let requested = crate::forget::Requested::at(dir, &key);
         let removal = if resumed {
             let entries = db.entries(&key).map_err(storage)?;
-            requested.reconcile(&entries.withdrawn).unwrap_or_else(|_| {
+            requested.reconcile(&key, &entries).unwrap_or_else(|_| {
                 Some("Cannot read whether earlier removals are complete. Check /history.".into())
             })
         } else {

@@ -15,9 +15,9 @@ use psyche_outlets::{
     },
 };
 use psyche_record::Sessions;
-use psyche_types::{Cancel, Entry, SessionKey};
+use psyche_types::{Cancel, SessionKey};
 use sha2::{Digest, Sha256};
-use std::collections::{HashSet, VecDeque};
+use std::collections::VecDeque;
 
 pub(super) struct Pending {
     pub turn: Turn,
@@ -54,26 +54,7 @@ impl Exclusions {
 impl<M> Parent<M> {
     fn withdrawn(&self) -> Result<usize, ModelError> {
         let entries = self.db.entries(&self.key).map_err(|_| unavailable())?;
-        // Entries also hides unconfirmable copies. Only an explicit withdrawal
-        // of the original user line counts, even after a fork or shortening.
-        let confirmed: HashSet<_> = entries
-            .items
-            .iter()
-            .filter_map(|item| match &item.event {
-                Entry::Withdrawn { source } => Some(source),
-                _ => None,
-            })
-            .collect();
-        Ok(entries
-            .items
-            .iter()
-            .filter(|item| {
-                matches!(item.event, Entry::Words(_)) && entries.withdrawn.contains(&item.seq)
-            })
-            .filter(|item| {
-                confirmed.contains(&crate::evidence::source(&self.key, item, &entries.origins))
-            })
-            .count())
+        Ok(crate::forget::confirmed_withdrawals(&self.key, &entries).count())
     }
 }
 

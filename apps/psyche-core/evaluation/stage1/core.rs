@@ -171,7 +171,10 @@ impl Home {
         }
         let output = command.arg(words).output().map_err(text)?;
         let error = String::from_utf8_lossy(&output.stderr);
-        if !output.status.success() || error.contains("Leaving work pending") {
+        // Status 6 says a tool was refused. The words are in the journal all the
+        // same, and every caller checks the result it needs.
+        let carried = output.status.success() || output.status.code() == Some(6);
+        if !carried || error.contains("Leaving work pending") {
             return Err(format!("{session}: {} {error}", output.status));
         }
         String::from_utf8(output.stdout).map_err(text)

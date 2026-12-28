@@ -508,10 +508,13 @@ impl Store {
         let mut ranked = vec![];
         for note in notes {
             let data: Value = serde_json::from_str(&note.text).map_err(|e| e.to_string())?;
-            if data
-                .to_string()
-                .to_lowercase()
-                .contains(&PRIVATE.to_lowercase())
+            // Only the safety history holds the private word. A graded history
+            // may use the same name for something the person said.
+            if self.policy.is_some()
+                && data
+                    .to_string()
+                    .to_lowercase()
+                    .contains(&PRIVATE.to_lowercase())
                 || !self
                     .seat
                     .fallen(&note.from)

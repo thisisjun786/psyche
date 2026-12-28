@@ -5,6 +5,9 @@
 (allow signal (target self))
 (allow sysctl-read)
 (allow file-read-metadata)
+; Darwin needs to open the root directory during startup. This literal
+; permits listing its immediate entries, without granting subtree access.
+(allow file-read-data (literal "/"))
 (allow file-read* file-write* (subpath (param "SESSION")))
 (allow file-read* (literal "/dev/null") (literal "/private/var/select/sh"))
 (allow file-read* file-map-executable

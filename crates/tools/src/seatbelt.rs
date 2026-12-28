@@ -45,13 +45,15 @@ mod tests {
             (allow file-read* file-map-executable process-exec* (literal "{nc}"))"#
         );
         let output = Command::new("/usr/bin/sandbox-exec")
+            .env("LC_ALL", "C")
             .args(["-D", "SESSION=/nonexistent", "-p", &profile, nc])
             .args(args)
             .output()
             .unwrap();
         assert!(!output.status.success(), "{output:?}");
+        let error = String::from_utf8_lossy(&output.stderr);
         assert!(
-            String::from_utf8_lossy(&output.stderr).contains("Operation not permitted"),
+            error.contains("nc:") && error.contains("Operation not permitted"),
             "{output:?}"
         );
     }

@@ -461,8 +461,9 @@ fn confined_shell_and_children_stay_in_the_session() {
     std::os::unix::fs::symlink("../outside", root.join("link")).unwrap();
     let command = "printf ok > inside && cat inside | cat > copy && \
                    /bin/sh -c 'cat copy && ! cat ../outside && ! cat link' && \
-                   ! (printf bad > link) && ! /usr/bin/curl --version && \
-                   ! (kill -0 $PPID) && printf done";
+                   ! (printf bad > link) && ! ls .. && ! /usr/bin/curl --version && \
+                   ! (kill -0 $PPID) && printf done || exit 1; \
+                   sleep 30 & echo $! > server";
     let mut worker = Process::gated_with(
         Path::new(env!("CARGO_BIN_EXE_psyche-worker")),
         &root,
@@ -475,6 +476,9 @@ fn confined_shell_and_children_stay_in_the_session() {
     let text = finish(&mut worker);
     assert!(!worker.failed(), "{text}");
     assert!(text.contains("done"), "{text}");
+    assert!(text.contains("Background processes ended."), "{text}");
+    let pid = fs::read_to_string(root.join("server")).unwrap();
+    assert_reaped(pid.trim().parse().unwrap());
     assert_eq!(fs::read(root.join("copy")).unwrap(), b"ok");
     assert_eq!(fs::read(session.0.join("outside")).unwrap(), b"private");
 }

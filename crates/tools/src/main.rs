@@ -14,7 +14,9 @@ use std::io::{self, Read, Write};
 use std::os::fd::AsFd;
 #[cfg(target_os = "linux")]
 use std::os::unix::process::{CommandExt, ExitStatusExt};
-use std::process::{Command, ExitCode, ExitStatus, Stdio};
+#[cfg(not(target_os = "macos"))]
+use std::process::ExitStatus;
+use std::process::{Command, ExitCode, Stdio};
 
 fn captured(output: files::Capture, empty: &str) -> String {
     if let Some(cut) = output.cut {

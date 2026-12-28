@@ -81,12 +81,13 @@ x86-64 Linux uses Landlock ABI 6 and seccomp. macOS uses the system
 `/usr/bin/sandbox-exec` with a deny-by-default Seatbelt profile. Only the
 child enters the sandbox, so the worker can still supervise it. The profile
 grants writes in the canonical session directory, allows selected system
-executables and their runtime, and grants no network access. Apple has
-deprecated this launcher. If the launcher or policy is unavailable, the
-command fails without retrying outside confinement.
+executables and their runtime, and grants no network access. Startup
+requires listing the root directory itself, which does not grant access
+to its subdirectories. Apple has deprecated this launcher. If the launcher
+or policy is unavailable, the command fails without an unconfined retry.
 
-A confined shell has a limited set of
-system utilities, runtime libraries and read access to the null device.
+A confined shell has a limited set of system utilities, runtime libraries
+and read access to the null device.
 File contents and directory listings outside the session are restricted.
 Some metadata queries can still succeed.
 

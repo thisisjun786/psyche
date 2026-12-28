@@ -81,11 +81,7 @@ impl Engine {
                 || saved.of != line.of
                 || saved.at != line.at
                 || saved.utc_offset_min != line.utc_offset_min
-                || quote.start >= quote.end
-                || line
-                    .text
-                    .get(quote.start as usize..quote.end as usize)
-                    .is_none()
+                || line.passage(&quote).is_none()
             {
                 return Err(error("reflection evidence changed"));
             }

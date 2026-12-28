@@ -82,32 +82,12 @@ impl Progress<'_> {
                 .push(json!(key));
         } else {
             let ledger = seat.lock().map_err(storage)?;
-            let ids: Vec<_> = if let Some(keys) = step.key.0.strip_prefix("check/2/") {
-                let mut query = ledger
-                    .db
-                    .prepare("SELECT parents FROM worker_records WHERE seq=?1 AND kind=?2")?;
-                let mut ids = vec![];
-                for key in keys.split(',') {
-                    let data: String = query
-                        .query_row(rusqlite::params![key.parse::<i64>()?, kind::DOUBT], |row| {
-                            row.get(0)
-                        })?;
-                    for r in serde_json::from_str::<Vec<psyche_cognition::mind::claim::Ref>>(&data)?
-                    {
-                        if !ids.contains(&r.id) {
-                            ids.push(r.id);
-                        }
-                    }
-                }
-                ids
-            } else {
-                ledger
-                    .lines()?
-                    .into_iter()
-                    .filter(|(l, done)| !done && step.basis.iter().any(|r| r.id == l.source.id))
-                    .map(|(l, _)| l.source.id)
-                    .collect()
-            };
+            let ids: Vec<_> = ledger
+                .lines()?
+                .into_iter()
+                .filter(|(l, done)| !done && step.basis.iter().any(|r| r.id == l.source.id))
+                .map(|(l, _)| l.source.id)
+                .collect();
             self.pending["extraction"]
                 .as_array_mut()
                 .unwrap()
@@ -236,7 +216,7 @@ pub async fn run(
         let vacant = width - active.len();
         if let Some(first) = todo.first() {
             let phase = stage(step(first));
-            if !matches!(phase, "form" | "check") {
+            if phase != "form" {
                 progress
                     .form_ms
                     .get_or_insert_with(|| start.elapsed().as_millis());

@@ -248,7 +248,7 @@ impl Engine {
             label: label.clone(),
             looks: vec![],
             model: self.model.clone(),
-            effort: super::EFFORT.into(),
+            effort: super::THOUGHT_EFFORT.into(),
             instructions: q.instructions.clone(),
             input: q.input.clone(),
             shape: Shape {

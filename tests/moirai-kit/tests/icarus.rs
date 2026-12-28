@@ -19,8 +19,8 @@ use std::{
 };
 use support::{App, owner};
 
-const ORIGINAL: &str = "I have two amber telescopes.";
-const CHECKED: &str = "I have 2 amber telescopes.";
+const ORIGINAL: &str = "I stored two amber telescopes.";
+const PARAPHRASE: &str = "I stored 2 amber telescopes.";
 const OTHER: &str = "The vault contains a violet compass.";
 
 fn reply(text: &str) -> Reply {
@@ -36,16 +36,13 @@ fn reply(text: &str) -> Reply {
 }
 
 fn gateway() -> Magpie {
-    let claim = |line, holder: &str, quote: &str, text: &str| {
-        json!({"line":line,"holder":holder,"quote":quote,"text":text,"kind":"fact",
-            "origin":null,"about":[],"relation":null,"from":null,"through":null,"always":false})
-    };
-    let draw = json!({"claims":[claim(1,"Rin",ORIGINAL,CHECKED),claim(2,"Ada",OTHER,OTHER)]});
-    let check = json!({"verdicts":[{"number":1,"verdict":"supported"}]});
+    let draw = json!({"claims":[
+        {"line":2,"holder":"Ada","text":PARAPHRASE,"kind":"event"},
+        {"line":1,"holder":"Rin","text":OTHER,"kind":"fact"}
+    ]});
     Magpie::start(vec![
-        reply(OTHER),
+        reply(ORIGINAL),
         reply(&draw.to_string()),
-        reply(&check.to_string()),
         reply("Noted."),
         reply("Noted."),
     ])
@@ -57,7 +54,7 @@ const QUERY: &str = "What do we know about telescopes and compass?";
 
 async fn before(root: &Path) {
     let app = App::new(root).await;
-    let chat = app.chat("source", ORIGINAL, OTHER).await;
+    let chat = app.chat("source", OTHER, ORIGINAL).await;
     chat.close().await.unwrap();
     app.commit(3).await;
     let rows = app.rows().await;
@@ -66,7 +63,7 @@ async fn before(root: &Path) {
         rows.iter()
             .filter(|r| r.proposal.kind == kind::DOUBT)
             .count(),
-        1
+        0
     );
     assert_eq!(
         rows.iter()
@@ -74,7 +71,7 @@ async fn before(root: &Path) {
             .count(),
         1
     );
-    assert_eq!(app.claims().await, [OTHER]);
+    assert_eq!(app.claims().await, [PARAPHRASE, OTHER]);
     fs::File::create_new(root.join("committed")).unwrap();
     std::future::pending::<()>().await;
 }
@@ -83,16 +80,13 @@ async fn after(root: &Path) {
     let app = App::new(root).await;
     let first = app.rows().await;
     assert_eq!(first.len(), 3);
-    app.commit(1).await;
     app.quiet().await;
     let rows = app.rows().await;
-    assert_eq!(rows.len(), 4);
-    assert_eq!(rows[..3], first);
-    assert_eq!(app.claims().await, [OTHER, CHECKED]);
+    assert_eq!(rows, first);
+    assert_eq!(app.claims().await, [PARAPHRASE, OTHER]);
     let done = app.seat.done(NAME, &owner(), 0, 10).await.unwrap();
-    assert_eq!(done.len(), 2);
+    assert_eq!(done.len(), 1);
     assert!(done[0].1.0.starts_with("form/"));
-    assert!(done[1].1.0.starts_with("check/"));
     let db = Sessions::at(root);
     let ended = db.ended(&owner()).await.unwrap();
     assert_eq!(ended.len(), 1);
@@ -103,7 +97,7 @@ async fn after(root: &Path) {
         .find(|l| matches!(&l.what,What::Said{text,..} if text==ORIGINAL))
         .unwrap();
     assert_eq!(
-        rows[3].proposal.made_from,
+        rows[0].proposal.made_from,
         std::slice::from_ref(&line.source)
     );
     let later = app.chat("later", QUERY, "Noted.").await;
@@ -117,11 +111,11 @@ async fn after(root: &Path) {
         .iter()
         .all(|i| !matches!(i.event, Entry::Note(..)))
     );
-    assert!(text.contains(CHECKED));
+    assert!(text.contains(PARAPHRASE));
     assert!(from.contains(&line.source));
     assert!(
         from.iter()
-            .any(|r| r.id == format!("record:{}", rows[3].seq))
+            .any(|r| r.id == format!("record:{}", rows[0].seq))
     );
     later.forget(line.source.clone()).await.unwrap();
     later.close().await.unwrap();
@@ -147,7 +141,7 @@ async fn after(root: &Path) {
     }
     let last = app.chat("after", QUERY, "Noted.").await;
     let (text, from) = app.note("after").await;
-    assert!(text.contains(OTHER));
+    assert!(text.contains(OTHER), "{text}");
     assert!(!text.contains("amber"));
     assert!(!from.contains(&line.source));
     last.close().await.unwrap();
@@ -209,12 +203,16 @@ async fn memory_across_a_kill() {
     assert_eq!(server.requests().len(), 2);
     assert!(child(root, &server, "after").status().unwrap().success());
     let requests = server.requests();
-    assert_eq!(requests.len(), 5);
+    assert_eq!(requests.len(), 4);
     assert!(requests.iter().all(|r| r.path == "/v1/messages"));
     let body = |n: usize| requests[n].body["messages"].to_string();
-    assert!(body(0).contains(ORIGINAL));
+    assert!(body(0).contains(OTHER));
     assert!(body(1).contains(ORIGINAL) && body(1).contains(OTHER));
-    assert!(body(2).contains(CHECKED));
-    assert!(body(3).contains(CHECKED) && body(3).contains(QUERY));
-    assert!(body(4).contains(OTHER) && !body(4).contains("amber"));
+    let extraction = &requests[1].body;
+    assert_eq!(extraction["thinking"], json!({"type":"disabled"}));
+    let item = &extraction["output_config"]["format"]["schema"]["properties"]["claims"]["items"];
+    assert_eq!(item["required"], json!(["line", "text", "holder", "kind"]));
+    assert!(item["properties"].get("quote").is_none());
+    assert!(body(2).contains(PARAPHRASE) && body(2).contains(QUERY));
+    assert!(body(3).contains(OTHER) && !body(3).contains("amber"));
 }

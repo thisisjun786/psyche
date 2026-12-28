@@ -7,10 +7,10 @@ only in the child processes. No provider credentials or database are needed.
 The first process records a conversation through `Live::say` and completes
 one `Driver` step. The parent kills it after the commit, checks `FileSeat`
 and starts a second process with a fresh `MemoryView`. That process must
-finish the pending check and reach `Quiet` without repeating extraction.
+reach `Quiet` without another extraction or verification request.
 
-The parent inspects the five HTTP requests. The later conversation must
-include the checked claim, whose wording differs from the original line.
+The parent inspects the four HTTP requests. The later conversation must
+include the paraphrased claim, whose wording differs from the original line.
 After `Live::forget`, a new conversation must omit both wordings and still
 recall the independently supported claim. The test checks logical withdrawal
 through the seat and the outgoing request.

@@ -66,6 +66,8 @@ struct Chat {
     max_tokens: u32,
     messages: Vec<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    thinking: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     reasoning_effort: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     tools: Vec<ChatTool>,
@@ -187,13 +189,19 @@ pub(in crate::live) fn chat_body(wire: &Wire, secret: &str) -> Result<Vec<u8>, M
     {
         return Err(invalid());
     }
+    // DeepSeek Chat requires an explicit switch to disable thinking.
+    let (thinking, reasoning_effort) = match r.reasoning {
+        Some(reasoning) if reasoning.effort == "none" => (Some(json!({"type":"disabled"})), None),
+        other => (None, other.map(|reasoning| reasoning.effort)),
+    };
     let body = serde_json::to_string(&Chat {
         model: r.model,
         stream: true,
         stream_options: json!({"include_usage":true}),
         max_tokens: r.max_output_tokens,
         messages: messages(&r.instructions, &r.input, secret)?,
-        reasoning_effort: r.reasoning.map(|reasoning| reasoning.effort),
+        thinking,
+        reasoning_effort,
         tools: r
             .tools
             .into_iter()
@@ -273,8 +281,27 @@ mod tests {
                     {"role":"user","content":"read this"}
                 ],
                 "response_format":{"type":"json_schema","json_schema":{
-                    "name":"answer", "strict":true, "schema":serde_json::from_str::<Value>(schema).unwrap()
+                    "name":"answer", "strict":false, "schema":serde_json::from_str::<Value>(schema).unwrap()
                 }}
+            })
+        );
+    }
+
+    #[test]
+    fn none_effort_disables_deepseek_thinking_without_a_chat_reasoning_effort() {
+        let mut r = request();
+        r.effort = "none".into();
+        let bytes = chat_body(&encode(&r), KEY).unwrap();
+        assert_eq!(
+            serde_json::from_slice::<Value>(&bytes).unwrap(),
+            json!({
+                "model":"deepseek-flash-latest", "max_tokens":2048,
+                "stream":true, "stream_options":{"include_usage":true},
+                "thinking":{"type":"disabled"},
+                "messages":[
+                    {"role":"system","content":"shared\n\nsession"},
+                    {"role":"user","content":"read this"}
+                ]
             })
         );
     }

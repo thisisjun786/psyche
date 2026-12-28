@@ -41,8 +41,7 @@ fn observations(engine: &Engine, step: &Step, run: &Private) -> Vec<Proposal> {
         .unwrap()
         .iter()
         .map(|row| {
-            json!({"line":row["line"],"text":row["text"],"quote":row["text"],
-            "holder":row["speaker"],"kind":"event","about":["Orchard"]})
+            json!({"line":row["line"],"text":row["text"],"holder":row["speaker"],"kind":"event","about":["Orchard"]})
         })
         .collect();
     engine
@@ -157,7 +156,7 @@ fn long_timeline_revises_and_rebuilds_after_middle_withdrawal() {
     let (draw, run) = forms(&engine, 1).pop().unwrap();
     let reply = Json(
         json!({"claims":[{"line":1,"text":"Orchard parcel060.",
-        "quote":"Orchard parcel060.","holder":"Nia","kind":"event","about":["Orchard"]}]})
+        "holder":"Nia","kind":"event","about":["Orchard"]}]})
         .to_string(),
     );
     let rows = engine

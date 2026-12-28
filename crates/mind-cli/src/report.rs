@@ -11,6 +11,7 @@ use std::collections::BTreeSet;
 #[derive(Deserialize)]
 struct Form {
     ids: Vec<Ref>,
+    partial: Option<usize>,
     undrawn: Vec<Ref>,
     dropped: Vec<DropItem<Ref>>,
 }
@@ -40,7 +41,7 @@ fn line(db: &Connection, source: &Ref) -> Result<i64> {
 }
 
 fn form_step(db: &Connection, ids: &str) -> Result<i64> {
-    // The engine batches doubts from exactly one form.
+    // Legacy check receipts refer to doubts from exactly one form.
     let seq = ids
         .split(',')
         .next()
@@ -58,9 +59,13 @@ fn load<T: serde::de::DeserializeOwned>(db: &Connection, step: i64) -> Result<T>
 }
 
 pub fn coverage(tx: &Transaction<'_>, step: &Step, proposals: &[Proposal], end: i64) -> Result<()> {
-    let mut omitted = proposals.iter().filter(|p| p.kind == kind::LEFT_OUT);
     if step.key.0.starts_with("form/") {
-        let body = &omitted.next().context("missing form coverage")?.body.0;
+        let body = &proposals
+            .iter()
+            .find(|p| p.kind == kind::LEFT_OUT)
+            .context("missing form coverage")?
+            .body
+            .0;
         let form: Form =
             serde_json::from_str(body).map_err(|_| anyhow::anyhow!("invalid form coverage"))?;
         ensure!(!form.ids.is_empty(), "empty form");
@@ -85,6 +90,9 @@ pub fn coverage(tx: &Transaction<'_>, step: &Step, proposals: &[Proposal], end: 
             "INSERT INTO coverage(step,report) VALUES(?1,?2)",
             params![end, serde_json::to_string(&report)?],
         )?;
+        if form.partial.is_some() {
+            return Ok(());
+        }
         for id in report.sources {
             ensure!(
                 tx.execute(
@@ -94,64 +102,6 @@ pub fn coverage(tx: &Transaction<'_>, step: &Step, proposals: &[Proposal], end: 
                 "source already committed or withdrawn"
             );
         }
-    } else if let Some(ids) = step.key.0.strip_prefix("check/2/") {
-        let form = form_step(tx, ids)?;
-        ensure!(!proposals.is_empty(), "empty check");
-        let mut report: Report = load(tx, form)?;
-        // Each original item produced one claim or doubt, except the form drops.
-        let mut rows = tx.prepare(
-            "SELECT kind,parents FROM worker_records WHERE end=?1 AND kind IN (?2,?3) ORDER BY seq",
-        )?;
-        let mut rows = rows.query(params![form, kind::CLAIM, kind::DOUBT])?;
-        let mut doubts = Vec::new();
-        let mut kept = BTreeSet::new();
-        let mut item = 0;
-        while let Some(row) = rows.next()? {
-            while report.dropped.iter().any(|d| d.item == item) {
-                item += 1;
-            }
-            let parents: Vec<Ref> = serde_json::from_str(&row.get::<_, String>(1)?)?;
-            if row.get::<_, String>(0)? == kind::DOUBT {
-                doubts.push((item, parents.into_iter().next().context("missing source")?));
-            } else {
-                kept.extend(parents);
-            }
-            item += 1;
-        }
-        for p in proposals.iter().filter(|p| p.kind == kind::CLAIM) {
-            kept.extend(p.made_from.iter().map(Ref::from));
-        }
-        for p in omitted {
-            let body: Value = serde_json::from_str(&p.body.0)?;
-            let source: Ref = serde_json::from_value(body["ids"][0].clone())?;
-            let pos = doubts
-                .iter()
-                .position(|(_, s)| *s == source)
-                .context("unknown doubt")?;
-            let (item, _) = doubts.remove(pos);
-            let line = line(tx, &source)?;
-            match body["reason"].as_str() {
-                Some("unsupported") => {
-                    report.dropped.push(DropItem {
-                        item,
-                        line: Some(line),
-                        reason: "Unsupported".into(),
-                    });
-                    if !kept.contains(&source) {
-                        report.undrawn.push(line);
-                    }
-                }
-                Some("unreviewed") => report.unreviewed.push(json!({"item":item,"line":line})),
-                _ => anyhow::bail!("incomplete check"),
-            }
-        }
-        report.dropped.sort_by_key(|d| d.item);
-        report.undrawn.sort_unstable();
-        report.undrawn.dedup();
-        tx.execute(
-            "UPDATE coverage SET report=?2 WHERE step=?1",
-            params![form, serde_json::to_string(&report)?],
-        )?;
     }
     Ok(())
 }

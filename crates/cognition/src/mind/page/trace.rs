@@ -62,11 +62,7 @@ pub fn trace<'a>(page: &Claim, index: usize, m: &'a Material) -> Option<Trace<'a
         let mut supported = false;
         for q in &c.evidence {
             if let Some(line) = lines.get(&q.line)
-                && q.start < q.end
-                && line
-                    .text
-                    .get(usize::try_from(q.start).ok()?..usize::try_from(q.end).ok()?)
-                    .is_some()
+                && line.passage(q).is_some()
             {
                 sources.insert(&q.line);
                 supported = true;

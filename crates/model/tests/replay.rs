@@ -2,6 +2,7 @@
 use psyche_model::replay::{private_request, replay};
 use psyche_model::wire::{affinity, wire};
 use psyche_types::*;
+use serde_json::{Value, json};
 
 fn key(name: &str) -> SessionKey {
     SessionKey {
@@ -978,15 +979,14 @@ fn changing_models_and_back_cannot_restore_private_items() {
     }
 }
 
-#[test]
-fn private_input_is_separate_from_both_lane_keys() {
-    let mut run = Private {
+fn private_run(effort: &str) -> Private {
+    Private {
         looks: vec![],
         owner: key("parent").owner,
         label: "job".into(),
         lane: Lane("summaries".into()),
         model: "m".into(),
-        effort: "high".into(),
+        effort: effort.into(),
         instructions: "task".into(),
         input: "first".into(),
         shape: Shape {
@@ -996,7 +996,66 @@ fn private_input_is_separate_from_both_lane_keys() {
         },
         urgency: Urgency::Idle,
         limits: limits(),
-    };
+    }
+}
+
+#[test]
+fn private_none_effort_disables_messages_thinking_even_with_a_conflicting_setting() {
+    let mut request = private_request(&private_run("none"), 256);
+    for thinking in [None, Some(Json(r#"{"type":"adaptive"}"#.into()))] {
+        request.thinking = thinking;
+        let sent = wire(&request, Format::Messages, "lane").unwrap();
+        assert_eq!(
+            serde_json::from_slice::<Value>(&sent.bytes).unwrap(),
+            json!({
+                "model":"m", "stream":true, "max_tokens":256, "metadata":{"user_id":"lane"},
+                "cache_control":{"type":"ephemeral"}, "thinking":{"type":"disabled"},
+                "output_config":{"format":{"type":"json_schema","schema":{}}},
+                "tools":[],
+                "system":[{"type":"text","text":"task","cache_control":{"type":"ephemeral"}}],
+                "messages":[{"role":"user","content":[{"type":"text","text":"first"}]}]
+            })
+        );
+    }
+}
+
+#[test]
+fn private_none_effort_does_not_request_encrypted_reasoning_in_responses() {
+    let request = private_request(&private_run("none"), 256);
+    let sent = wire(&request, Format::Responses, "lane").unwrap();
+    assert_eq!(
+        serde_json::from_slice::<Value>(&sent.bytes).unwrap(),
+        json!({
+            "model":"m", "stream":true, "store":false, "max_output_tokens":256,
+            "prompt_cache_key":psyche_model::wire::cache_key(&request),
+            "reasoning":{"effort":"none"},
+            "text":{"format":{"type":"json_schema","name":"reply","strict":true,"schema":{}}},
+            "tools":[], "instructions":"task",
+            "input":[{"role":"user","content":[{"type":"input_text","text":"first"}]}]
+        })
+    );
+}
+
+#[test]
+fn responses_preserves_optional_fields_inside_array_items() {
+    let mut run = private_run("none");
+    let mut schema = json!({"type":"object","required":["claims"],"properties":{
+        "claims":{"type":"array","items":{"type":"object","required":["line"],
+            "properties":{"line":{"type":"integer"},"always":{"type":"boolean"}}}}
+    }});
+    for strict in [false, true] {
+        run.shape.schema = Json(schema.to_string());
+        let sent = wire(&private_request(&run, 256), Format::Responses, "lane").unwrap();
+        let body: Value = serde_json::from_slice(&sent.bytes).unwrap();
+        assert_eq!(body["text"]["format"]["strict"], strict);
+        assert_eq!(body["text"]["format"]["schema"], schema);
+        schema["properties"]["claims"]["items"]["required"] = json!(["line", "always"]);
+    }
+}
+
+#[test]
+fn private_input_is_separate_from_both_lane_keys() {
+    let mut run = private_run("high");
     let first = private_request(&run, 256);
     run.input = "second".into();
     let second = private_request(&run, 256);

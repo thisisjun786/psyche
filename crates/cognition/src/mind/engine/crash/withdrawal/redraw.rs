@@ -11,7 +11,7 @@ pub(super) fn draw(worker: &Engine, step: &Step, run: &Private) -> Vec<Proposal>
         .iter()
         .map(|line| {
             json!({"line":line["line"], "holder":line["speaker"], "kind":"fact",
-               "quote":line["text"], "text":line["text"]})
+               "text":line["text"]})
         })
         .collect();
     read(
@@ -116,7 +116,7 @@ fn joined(first: usize, overlap: bool) -> (Scratch, Arc<Seat>, Engine) {
     let (dir, seat, mut worker) = setup();
     worker.thoughts.clear();
     let (step, run) = ask(&worker);
-    // The wire format offers one quote per item. Commit a joint observation
+    // The wire format offers one line per item. Commit a joint observation
     // through the seat, keeping the original word-free coverage and third claim.
     let mut rows = draw(&worker, &step, &run);
     let mut combined: Claim = serde_json::from_str(&rows[first].body.0).unwrap();
@@ -305,4 +305,79 @@ fn redraw_does_not_duplicate_an_independent_claim_on_the_same_line() {
     assert_eq!(&after[..before.len()], before);
     assert_eq!(after.len(), before.len() + 1);
     assert_eq!(after.last().unwrap().proposal.kind, kind::LEFT_OUT);
+}
+
+#[test]
+fn redraw_resumes_an_oversized_survivor_until_its_last_fragment() {
+    use crate::mind::claim::Ref;
+    use psyche_outlets::past::{By, What};
+
+    let (_dir, seat, worker) = setup();
+    let ended = block(worker.past.ended(&owner())).unwrap();
+    let mut talk = block(worker.past.stretch(&owner(), &ended[0].0))
+        .unwrap()
+        .unwrap();
+    talk.lines.truncate(2);
+    let words = format!("{}I have two cats.", "🧭".repeat(35_000));
+    talk.lines[1].what = What::Said {
+        by: By::Person,
+        text: words.clone(),
+    };
+
+    // A legacy joint claim has fallen. Only its word-free coverage survives.
+    let ids: Vec<_> = talk.lines.iter().map(|l| Ref::from(&l.source)).collect();
+    let step = block(worker.ledger(&owner())).unwrap().step(
+        &owner(),
+        "form/1/talk/1/0".into(),
+        vec![talk.source.clone()],
+    );
+    write(
+        &seat,
+        step,
+        vec![Proposal {
+            kind: kind::LEFT_OUT.into(),
+            at: NOW,
+            body: Json(json!({"ids":ids,"joint":[ids]}).to_string()),
+            made_from: vec![],
+        }],
+    );
+    seat.withdraw("home");
+    let mut restored = String::new();
+    for i in 0..4 {
+        let mut engine = fixture::engine(seat.clone());
+        engine.thoughts.clear();
+        engine.past = Arc::new(fixture::Talk(talk.clone()));
+        if i == 3 {
+            assert!(block(engine.next(&owner(), NOW)).unwrap().is_none());
+            break;
+        }
+        let (step, run) = ask(&engine);
+        assert!(step.key.0.contains("/again/"));
+        let input: Value = serde_json::from_str(&run.input).unwrap();
+        let line = &input["new"][0];
+        let fragment = line["text"].as_str().unwrap();
+        restored.push_str(fragment);
+        let claims = if fragment.ends_with("cats.") {
+            json!([{"line":line["line"],"holder":"Nia","kind":"fact","text":"I have two cats."}])
+        } else {
+            json!([])
+        };
+        let rows = read(
+            &engine,
+            &step,
+            &run,
+            &Json(json!({"claims":claims}).to_string()),
+        );
+        write(&seat, step, rows);
+        if i == 0 {
+            talk.source.revision += 1;
+        }
+    }
+    assert_eq!(restored, words);
+    let rows = snapshot(&seat).rows;
+    let claim = rows
+        .iter()
+        .find(|r| r.proposal.kind == kind::CLAIM)
+        .unwrap();
+    assert_eq!(claim.proposal.made_from, [talk.lines[1].source.clone()]);
 }

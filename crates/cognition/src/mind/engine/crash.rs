@@ -162,7 +162,7 @@ fn uninterrupted() -> Vec<Snapshot> {
         .iter()
         .map(|(_, key)| key.0.split('/').next().unwrap())
         .collect();
-    assert_eq!(steps, ["form", "check", "think", "think", "turn"]);
+    assert_eq!(steps, ["form", "think", "think", "turn"]);
     assert_eq!(
         last.rows
             .iter()
@@ -171,12 +171,12 @@ fn uninterrupted() -> Vec<Snapshot> {
         4
     );
     assert!(
-        history[1]
+        !history[1]
             .rows
             .iter()
             .any(|r| r.proposal.kind == kind::DOUBT)
     );
-    assert_eq!(history[4].rows, last.rows);
+    assert_eq!(history[3].rows, last.rows);
     history
 }
 

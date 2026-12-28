@@ -30,9 +30,7 @@ pub(super) fn store(tx: &Transaction<'_>, step: &Step, proposals: &[Proposal]) -
                 ensure!(v.rests_on() == p.made_from, "verdict basis mismatch");
                 ledger::write(tx, &[], &[v])?
             }
-            kind::DOUBT | kind::LEFT_OUT | kind::TURN_INPUT | kind::LINK => {
-                ledger::write(tx, &[], &[])?
-            }
+            kind::LEFT_OUT | kind::TURN_INPUT | kind::LINK => ledger::write(tx, &[], &[])?,
             _ => anyhow::bail!("unknown engine record"),
         };
         ids.push(u64::try_from(end)?);

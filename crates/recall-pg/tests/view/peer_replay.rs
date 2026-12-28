@@ -135,7 +135,7 @@ async fn private_patterns_recheck_the_live_seat_before_serving_an_old_projection
         .enumerate()
         .map(|(i, text)| {
             json!({
-                "line":i+1,"quote":text,"text":text,"kind":"fact","holder":"guest"
+                "line":i+1,"text":text,"kind":"fact","holder":"guest"
             })
         })
         .collect();

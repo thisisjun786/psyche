@@ -309,50 +309,82 @@ fn opening_a_legacy_ledger_keeps_unknown_offsets_unknown() -> Result<()> {
 }
 
 #[tokio::test]
-async fn pre_epoch_sources_keep_their_date_through_review() -> Result<()> {
+async fn one_pass_preserves_pre_epoch_dates_and_whole_line_evidence() -> Result<()> {
     use psyche_cognition::mind::recall::MemoryView;
     let dir = tempfile::tempdir()?;
     let mut ledger = Ledger::open(dir.path(), "history")?;
-    let input = r#"{"session":"s","id":"1","speaker":"Mira","at":"1969-01-02T23:30:00-05:00","text":"I have two cats."}"#;
+    let input = r#"{"session":"s","id":"1","speaker":"Mira","at":"1969-01-02T23:30:00-05:00","text":"I have two cats. 🐈"}"#;
     ledger.stage(input.as_bytes())?;
     let original = ledger.lines()?[0].0.at;
     assert!(original.0 < 0);
     let seat = Arc::new(seat::Seat::new(ledger)?);
     let engine = seat.engine(Arc::new(MemoryView::default()), "local".into());
-    let draw = json!({"claims":[{"line":1,"quote":"I have two cats.","text":"I have 2 cats.",
-        "holder":"Mira","kind":"fact","about":[]}]});
-    let review = json!({"verdicts":[{"number":1,"verdict":"supported"}]});
-    for (label, answer) in [("form_draw", draw), ("form_check", review)] {
-        let Some(Todo::Ask(step, runs)) = engine.next(&seat.owner, At(1)).await.unwrap() else {
-            panic!("expected {label}");
-        };
-        assert_eq!(runs.first.label, label);
-        let request: Value = serde_json::from_str(&runs.first.input)?;
-        let date = if label == "form_draw" {
-            &request["new"][0]["date"]
-        } else {
-            &request["date"]
-        };
-        assert_eq!(date, "1969-01-02");
-        let Claimed::Yours(claim) = seat.claim(step.clone(), At(1), 100, 1).await.unwrap() else {
-            panic!("not claimed")
-        };
-        let proposals = engine
-            .read(
-                &step,
-                &[Asked {
-                    run: &runs.first,
-                    answer: &Json(answer.to_string()),
-                }],
-            )
-            .unwrap();
-        assert!(matches!(
-            seat.commit(claim, proposals).await.unwrap(),
-            Committed::Written(_)
-        ));
-    }
+    let Some(Todo::Ask(step, runs)) = engine.next(&seat.owner, At(1)).await.unwrap() else {
+        panic!("expected form_draw");
+    };
+    assert_eq!(runs.first.label, "form_draw");
+    assert_eq!(runs.first.effort, "none");
+    assert!(runs.others.is_empty());
+    assert_eq!(step.key.0, "form/1/stretch:s/1/0");
+    let request: Value = serde_json::from_str(&runs.first.input)?;
+    assert_eq!(request["new"][0]["date"], "1969-01-02");
+    let answer = json!({"claims":[{"line":1,"text":"I have 2 cats.",
+        "holder":"Mira","kind":"fact"}]});
+    let Claimed::Yours(claim) = seat.claim(step.clone(), At(1), 100, 1).await.unwrap() else {
+        panic!("not claimed")
+    };
+    let proposals = engine
+        .read(
+            &step,
+            &[Asked {
+                run: &runs.first,
+                answer: &Json(answer.to_string()),
+            }],
+        )
+        .unwrap();
+    assert!(matches!(
+        seat.commit(claim, proposals).await.unwrap(),
+        Committed::Written(_)
+    ));
+    assert!(engine.next(&seat.owner, At(2)).await.unwrap().is_none());
     let claims = seat.lock().unwrap().claims()?;
+    assert_eq!(claims.len(), 1);
+    assert_eq!(
+        claims[0].1.evidence,
+        vec![Quote {
+            line: seat.lock().unwrap().lines()?[0].0.source.clone(),
+            start: 0,
+            end: u32::try_from("I have two cats. 🐈".len())?,
+        }]
+    );
     assert_eq!(claims[0].1.said_at, Some(original));
     assert_eq!(claims[0].1.learned_at, original);
+    Ok(())
+}
+
+#[tokio::test]
+async fn one_pass_restart_reads_old_receipts_without_scheduling_doubts() -> Result<()> {
+    use psyche_cognition::mind::recall::MemoryView;
+    let dir = tempfile::tempdir()?;
+    let mut ledger = Ledger::open(dir.path(), "legacy")?;
+    ledger.stage(INPUT.split(|&b| b == b'\n').next().unwrap())?;
+    // A pre-upgrade extraction committed just before the review could start.
+    ledger.db.execute_batch(r#"
+        UPDATE sources SET done=3;
+        INSERT INTO entries(seq) VALUES(2),(3);
+        INSERT INTO worker_done VALUES('form/1/stretch:s/1/0',3,2);
+        INSERT INTO worker_records VALUES
+          (2,3,'mind_doubt',0,'[{"id":"a","revision":1}]',
+           '{"line":{"id":"a","revision":1},"item":{"line":1,"text":"Oslo","quote":"Oslo","holder":"Tim","kind":"fact","about":[]}}'),
+          (3,3,'mind_left_out',0,'[]',
+           '{"ids":[{"id":"a","revision":1}],"context":[],"undrawn":[],"dropped":[]}');
+        INSERT INTO coverage VALUES(3,'{"sources":["a"],"undrawn":[],"dropped":[],"unreviewed":[]}');
+    "#)?;
+    drop(ledger);
+    let ledger = Ledger::open(dir.path(), "legacy")?;
+    assert_eq!(report::reports(&ledger, 0)?[0]["sources"], json!(["a"]));
+    let seat = Arc::new(seat::Seat::new(ledger)?);
+    let engine = seat.engine(Arc::new(MemoryView::default()), "local".into());
+    assert!(engine.next(&seat.owner, At(1)).await.unwrap().is_none());
     Ok(())
 }

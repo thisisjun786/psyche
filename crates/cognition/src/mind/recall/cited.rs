@@ -38,9 +38,7 @@ pub(super) fn cited<'a>(
     let words = |quote: &crate::mind::claim::Quote| {
         let said = line(&quote.line)?;
         let (start, end) = (quote.start as usize, quote.end as usize);
-        if said.text.get(start..end)?.trim().is_empty() {
-            return None;
-        }
+        said.passage(quote)?;
         let from = said.text.floor_char_boundary(start.saturating_sub(MARGIN));
         let to = said.text.ceil_char_boundary(end.saturating_add(MARGIN));
         Some(format!("{}: {}", said.speaker, &said.text[from..to]))

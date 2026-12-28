@@ -6,6 +6,14 @@ original lines, permissions and model calls. The commit seat stores the
 records and receipts. The search index can be rebuilt from the journal and
 the surviving records.
 
+A closed stretch usually takes one extraction request. The worker splits
+long sessions at an estimated 16K input or output tokens and disables thinking
+for extraction. It reserves space for a claim per new line, up to 256 lines
+per request. A claim cites the line number and speaker in the submitted
+batch. The worker resolves the original ID, revision and byte range locally.
+It never schedules a verification call, including for old doubt receipts.
+General assistant explanations stay searchable in the journal.
+
 ## Connect a host
 
 1. Authenticate the owner. Start the seat with `engine::NAME` and restrict

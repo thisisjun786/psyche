@@ -242,7 +242,7 @@ async fn drive(pg: bool) {
         barrier(&format!("{phase}-selected"));
     }
     let answer = if draw {
-        json!({"claims":[{"line":1,"kind":"fact","holder":"Ada","quote":OLD,"text":OLD}]})
+        json!({"claims":[{"line":1,"kind":"fact","holder":"Ada","text":OLD}]})
     } else {
         assert_eq!(runs.first.label, "moirai_period");
         json!({"answers":[{"id":0,"decision":"corrected","correction":"서울"}],"through":0,"others":"compatible"})

@@ -168,7 +168,7 @@ fn draw(engine: &Engine, seat: &Seat, n: usize) {
     let text = format!("Nia collected {n} kg");
     assert!(runs.first.input.contains(&text));
     let answer = Json(
-        json!({"claims":[{"line":1,"text":text,"quote":text,"kind":"event","holder":"Nia",
+        json!({"claims":[{"line":1,"text":text,"kind":"event","holder":"Nia",
         "about":["Nia"],"relation":["Nia","collected",format!("{n} kg")]}]})
         .to_string(),
     );
@@ -641,7 +641,8 @@ fn withdrawing_a_fact_erases_the_page_body_even_with_an_empty_model_edit() {
             panic!()
         };
         let text = format!("Nia collected {n} kg");
-        let reply = json!({"claims":[{"line":1,"text":text,"quote":text,"kind":"fact","holder":"Nia","about":["Nia"]}]});
+        let reply =
+            json!({"claims":[{"line":1,"text":text,"kind":"fact","holder":"Nia","about":["Nia"]}]});
         let rows = worker
             .read(
                 &step,

@@ -71,14 +71,12 @@ pub(super) fn answer(run: &Private) -> Json {
         "form_draw" => {
             let claim = |i: usize, text: &str| {
                 let row = &input["new"][i];
-                json!({"line": row["line"], "quote":row["text"], "text":text,
-                    "holder":row["speaker"],"kind":"fact","origin":null,"about":[],
-                    "relation":null,"from":null,"through":null,"always":false})
+                json!({"line": row["line"], "text":text,
+                    "holder":row["speaker"],"kind":"fact"})
             };
-            // The numeral doesn't occur verbatim, so only this claim needs a check.
+            // A paraphrase still rests on its original line.
             json!({"claims":[claim(0,"I live in Oslo."),claim(1,"I have 2 cats.")]})
         }
-        "form_check" => json!({"verdicts":[{"number":1,"verdict":"supported"}]}),
         "moirai_summary" => {
             json!({"text":format!("Nia says: {}", input["text"].as_str().unwrap())})
         }

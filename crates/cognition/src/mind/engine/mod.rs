@@ -53,7 +53,7 @@ pub mod kind {
     pub const TURN_INPUT: &str = "mind_turn_input";
 }
 const VERSION: &str = "1";
-const EFFORT: &str = "low";
+const THOUGHT_EFFORT: &str = "low";
 
 fn record(seq: u64) -> SourceRef {
     SourceRef {
@@ -360,9 +360,6 @@ impl Engine {
             // Comparisons can share endpoints. Settle one before selecting
             // another comparison or an unrelated extraction.
             work = self.recompare(owner, &ledger, 1, &pairs)?;
-        }
-        if work.is_empty() {
-            work = self.check(owner, &ledger, width).await?;
         }
         if pairs.0.is_empty() && work.len() < width {
             work.extend(

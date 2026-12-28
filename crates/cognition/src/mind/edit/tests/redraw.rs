@@ -58,7 +58,7 @@ fn redraw_after(words: &str, withdraw: bool) -> (Fixture, Engine, Arc<MemoryView
         panic!("expected redraw")
     };
     assert!(step.key.0.contains("/again/"));
-    let answer = Json(json!({"claims":[{"line":1,"kind":"fact","holder":"Ada","quote":old.text,"text":old.text,"about":["Oslo"]}]}).to_string());
+    let answer = Json(json!({"claims":[{"line":1,"kind":"fact","holder":"Ada","text":old.text,"about":["Oslo"]}]}).to_string());
     let rows = engine
         .read(
             &step,

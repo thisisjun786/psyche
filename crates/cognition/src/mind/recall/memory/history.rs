@@ -116,8 +116,16 @@ impl Index {
                     .flatten()
                     .filter(|id| !self.hidden.contains(id))
                     .filter_map(|id| self.claim(*id))
-                    .flat_map(|c| &c.evidence)
-                    .filter(|q| &q.line == *source)
+                    // A paraphrase can cite an entire line. It cannot
+                    // release that line when another claim restricts it.
+                    .flat_map(|c| {
+                        c.evidence.iter().filter(move |q| {
+                            &q.line == *source
+                                && (q.start != 0
+                                    || q.end as usize != line.text.len()
+                                    || c.text == line.text)
+                        })
+                    })
                     .cloned()
                     .collect();
                 if let Some(excerpt) = line.clone().quoted(&quotes) {

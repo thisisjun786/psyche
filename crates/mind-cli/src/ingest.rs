@@ -15,7 +15,7 @@ pub struct Ingest {
     /// Maximum simultaneous model requests across all spaces, from 1 to 256.
     #[arg(long,default_value_t=8,value_parser=clap::value_parser!(u32).range(1..=256))]
     jobs: u32,
-    /// Stop after extraction and review, before deriving further memories.
+    /// Stop after extraction, before deriving further memories.
     #[arg(long)]
     no_think: bool,
 }

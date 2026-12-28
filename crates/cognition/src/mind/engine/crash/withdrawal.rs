@@ -465,66 +465,29 @@ fn withdrawn_before_form_is_neither_a_source_nor_context() {
 }
 
 #[test]
-fn check_reconstructs_neighbors_after_withdrawal_and_preserves_independent_evidence() {
+fn a_paraphrase_survives_reopening_and_withdrawal_of_an_unrelated_line() {
     let (_dir, seat, worker) = setup();
     advance(&seat, &worker);
     seat.withdraw("home");
-    let (step, run) = ask(&worker);
-    assert!(step.key.0.starts_with("check/"));
+    let worker = fixture::engine(seat.clone());
+    let (_, run) = ask(&worker);
+    assert_eq!(run.label, "moirai_summary");
     assert!(!run.input.contains("Oslo"));
     assert!(run.input.contains("cats"));
-    let proposals = read(
-        &worker,
-        &step,
-        &run,
-        &Json(json!({"verdicts":[{"number":1,"verdict":"lower-label"}]}).to_string()),
-    );
-    assert_eq!(
-        proposals[0]
-            .made_from
-            .iter()
-            .map(|s| s.id.as_str())
-            .collect::<Vec<_>>(),
-        ["pets"]
-    );
-    assert!(proposals[0].body.0.contains("opinion"));
-    write(&seat, step, proposals);
+    let rows = snapshot(&seat).rows;
+    let kept = rows
+        .iter()
+        .find(|r| r.proposal.kind == kind::CLAIM)
+        .unwrap();
+    assert_eq!(kept.proposal.made_from.len(), 1);
+    assert_eq!(kept.proposal.made_from[0].id, "pets");
     let note = heard(&worker);
     assert!(note.contains("cats") && !note.contains("Oslo"));
 }
 
 #[test]
-fn one_check_per_chunk_survives_a_bad_verdict_and_later_withdrawal() {
-    let (_dir, seat, worker) = setup();
-    let (step, run) = ask(&worker);
-    let answer = json!({"claims":[
-        {"line":1,"quote":"Oslo","text":"Oslo 9","holder":"Nia","kind":"fact"},
-        {"line":2,"quote":"cats","text":"2 cats","holder":"Nia","kind":"fact"}
-    ]});
-    write(
-        &seat,
-        step.clone(),
-        read(&worker, &step, &run, &Json(answer.to_string())),
-    );
-    let (step, run) = ask(&worker);
-    let input: serde_json::Value = serde_json::from_str(&run.input).unwrap();
-    assert_eq!(input["claims"].as_array().unwrap().len(), 2);
-    let reply = json!({"verdicts":[null,{"number":2,"verdict":"supported"}]});
-    let proposals = read(&worker, &step, &run, &Json(reply.to_string()));
-    assert!(proposals[0].body.0.contains("opinion"));
-    assert!(proposals[1].body.0.contains("fact"));
-    assert_eq!(proposals[1].made_from[0].id, "pets");
-    write(&seat, step, proposals);
-    seat.withdraw("home");
-    let (_, run) = ask(&fixture::engine(seat));
-    assert_eq!(run.label, "moirai_summary");
-    assert!(!run.input.contains("Oslo"));
-}
-
-#[test]
 fn withdrawal_during_thought_fences_answer_and_next_wake_rebuilds() {
     let (_dir, seat, worker) = setup();
-    advance(&seat, &worker);
     advance(&seat, &worker);
     let (step, run) = ask(&worker);
     assert!(run.input.contains("Oslo"));
@@ -565,13 +528,13 @@ fn bad_items_are_local_and_coverage_contains_no_answer_text() {
     let (_dir, _, worker) = setup();
     let (step, run) = ask(&worker);
     let raw = json!({"claims":[null,{"line":2,"quote":"missing","text":"secret"},
-        {"line":1,"quote":"I live in Oslo.","text":"I live in Oslo.","holder":"Nia","kind":"fact"},
-        {"line":1,"quote":"Oslo","text":"Oslo","holder":"Nia","kind":"fact"}]});
+        {"line":1,"text":"I live in Oslo.","holder":"Nia","kind":"fact"},
+        {"line":1,"text":"Oslo","holder":"Nia","kind":"fact"}]});
     let proposals = read(&worker, &step, &run, &Json(raw.to_string()));
     assert_eq!(proposals.len(), 3);
     assert_eq!(proposals[0].kind, kind::CLAIM);
-    // A fragment waits for review and still falls with its source.
-    assert_eq!(proposals[1].kind, kind::DOUBT);
+    // A second claim falls with the same source.
+    assert_eq!(proposals[1].kind, kind::CLAIM);
     assert_eq!(proposals[1].made_from[0].id, "home");
     assert_eq!(proposals[2].kind, kind::LEFT_OUT);
     let body: serde_json::Value = serde_json::from_str(&proposals[2].body.0).unwrap();

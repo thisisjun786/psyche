@@ -145,7 +145,11 @@ impl Case {
             let What::Said { text, .. } = &talk.lines[0].what else {
                 panic!()
             };
-            self.settle(engine,"form_draw",json!({"claims":[{"line":1,"text":text,"quote":text,"holder":"Nia","kind":"fact"}]}));
+            self.settle(
+                engine,
+                "form_draw",
+                json!({"claims":[{"line":1,"text":text,"holder":"Nia","kind":"fact"}]}),
+            );
         }
     }
     fn deduce(&self, engine: &Engine, facet: &str) {
@@ -600,7 +604,7 @@ fn an_authorized_correction_and_a_new_experience_can_reverse_a_taste() {
     case.settle(
         &engine,
         "form_draw",
-        json!({"claims":[{"line":1,"text":text,"quote":text,"holder":"Nia","kind":"fact"}]}),
+        json!({"claims":[{"line":1,"text":text,"holder":"Nia","kind":"fact"}]}),
     );
     for _ in 0..2 {
         case.settle(

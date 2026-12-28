@@ -1631,7 +1631,7 @@
         "0003",
         "0034"
       ],
-      "status": "planned",
+      "status": "in_progress",
       "dialogue": "aligned",
       "scene": "긴 상담이 끝나면 사용자의 취향·결정과 에이전트가 실제로 한 일만 한 번에 기억한다. 길었던 일반 설명은 나중에 원문 검색으로 찾는다.",
       "must_keep": [
@@ -1647,11 +1647,12 @@
         "인용문을 없애면서 원문 연결까지 끊어 철회한 말에서 나온 기억이 남는 구현",
         "호출 수만 줄이고 회상·정답률 하락이나 생각 토큰이 계속 나가는 것을 확인하지 않는 구현"
       ],
-      "current_gap": "8KiB·24발화마다 모든 화자를 똑같이 뽑고 인용문을 복사한 뒤 두 번째 모델 호출로 검사한다. LongMemEval_S 질문당 약 167회를 부른다.",
+      "current_gap": "Single-pass extraction is covered offline. Shortened boundaries, live token usage and paired LongMemEval_S recall and answer accuracy remain open.",
       "evidence": [
         "moirai-ingestion-honcho",
         "moirai-ingestion-hindsight",
-        "moirai-ingestion-baseline"
+        "moirai-ingestion-baseline",
+        "moirai-selective-offline"
       ],
       "decision_lines": [
         {
@@ -1679,7 +1680,11 @@
         "crates/record/",
         "crates/compact/",
         "crates/recall-pg/",
-        "crates/mind-cli/"
+        "crates/mind-cli/",
+        "apps/psyche-core/tests/background.rs",
+        "apps/psyche-core/tests/engines/cradle_memory.rs",
+        "apps/psyche-core/evaluation/stage1/store.rs",
+        "tests/moirai-kit/"
       ],
       "ignore_paths": [],
       "done_when": [

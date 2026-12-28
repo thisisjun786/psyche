@@ -2,20 +2,6 @@
 use super::*;
 use crate::mind::{claim::Claim, engine::kind};
 
-impl Coverage {
-    pub(super) fn already_kept(&self, item: &Value) -> bool {
-        self.kept.iter().any(|(source, text)| {
-            item["text"].as_str().map(str::trim) == Some(text)
-                && item["line"]
-                    .as_u64()
-                    .and_then(|n| usize::try_from(n).ok())
-                    .and_then(|n| n.checked_sub(1))
-                    .and_then(|i| self.snapshot.get(i))
-                    .is_some_and(|line| &line.source == source)
-        })
-    }
-}
-
 pub(super) fn missing(
     ledger: &Ledger,
     id: &str,
@@ -23,12 +9,19 @@ pub(super) fn missing(
 ) -> Result<Vec<(String, Coverage)>, WorkerError> {
     let mut draws = Vec::new();
     let mut settled = HashSet::new();
+    let mut resume = std::collections::HashMap::new();
     let live: HashSet<_> = lines.iter().map(|line| &line.source).collect();
     // The newest coverage wins even if the redraw yielded nothing or gave up.
     for &i in ledger.forms.get(id).into_iter().flatten().rev() {
         let row = &ledger.rows[i];
         let report: Coverage =
             serde_json::from_str(&row.proposal.body.0).map_err(|_| error("invalid coverage"))?;
+        // A prefix is a checkpoint, not a settled line. Preserve the latest
+        // offset across restarts and unrelated stretch revisions.
+        if let (Some(end), [source]) = (report.partial, report.ids.as_slice()) {
+            resume.entry(source.clone()).or_insert(end);
+            continue;
+        }
         let lost = |r: &Ref| !live.contains(r);
         if !report.ids.iter().any(lost) {
             settled.extend(report.ids);
@@ -95,6 +88,7 @@ pub(super) fn missing(
             Coverage {
                 snapshot: snapshot.into(),
                 start,
+                partial: resume.get(&lines[first].source).copied(),
                 kept,
                 ..Default::default()
             },

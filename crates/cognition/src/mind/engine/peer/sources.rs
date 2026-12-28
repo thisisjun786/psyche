@@ -179,7 +179,7 @@ impl Engine {
                 continue;
             }
             let range = q.start as usize..q.end as usize;
-            let Some(quote) = line.text.get(range.clone()) else {
+            let Some(quote) = line.passage(q) else {
                 continue;
             };
             let Some(reason) = line.text.get(event.reason.clone()) else {

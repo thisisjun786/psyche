@@ -309,7 +309,7 @@ mod tests {
             let chunk = &chunks(&rows, 0, false)[0];
             let run = chunk.request(&model);
             let answer = Json(
-                serde_json::json!({"claims":[{"line":1,"quote":text,"text":text,
+                serde_json::json!({"claims":[{"line":1,"text":text,
                     "holder":rows[0].speaker,"kind":"opinion","always":true}]})
                 .to_string(),
             );
@@ -317,17 +317,7 @@ mod tests {
                 run: &run,
                 answer: &answer,
             };
-            let draft = chunk.read(&model, &asked, Moment(50)).unwrap();
-            let verdict = Json(r#"{"verdicts":[{"number":1,"verdict":"supported"}]}"#.into());
-            let checks: Vec<_> = draft
-                .checks()
-                .iter()
-                .map(|run| Asked {
-                    run,
-                    answer: &verdict,
-                })
-                .collect();
-            let formed = draft.finish(&checks).unwrap();
+            let formed = chunk.read(&model, &asked, Moment(50)).unwrap();
             assert_eq!(formed.claims[0].always, always, "{what:?}");
             assert_eq!(formed.claims[0].text, text);
         }

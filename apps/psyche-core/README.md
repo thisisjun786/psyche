@@ -825,8 +825,8 @@ Live runs need Python 3, PyYAML and the Experiential entry in
 | [`heldout`](evaluation/stage1/heldout.rs) | 30 | Written blind. Its first run exposed weaknesses that were then fixed |
 | [`heldout2`](evaluation/stage1/heldout2.rs) | 50 | Written blind. The engine changed after its first run |
 | [`heldout3`](evaluation/stage1/heldout3.rs) | 50 | Written blind. The engine changed after its first run |
-| [`heldout4`](evaluation/stage1/heldout4.rs) | 50 | Written blind. Recall has not changed since its first result |
-| [`heldout5`](evaluation/stage1/heldout5.rs) | 50 | Written blind. Recall has not changed since its first result |
+| [`heldout4`](evaluation/stage1/heldout4.rs) | 50 | Written blind. After its first result, an outside review narrowed three recall rules. First and final scores are both reported |
+| [`heldout5`](evaluation/stage1/heldout5.rs) | 50 | Written blind. After its first result, an outside review narrowed three recall rules. First and final scores are both reported |
 
 Judge an engine change on `practice`. Once a held-out result has guided a
 change, replace that suite before claiming anything about unseen questions.

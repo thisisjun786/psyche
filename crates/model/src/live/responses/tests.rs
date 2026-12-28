@@ -253,3 +253,107 @@ fn plain_input_requires_a_known_consistent_cached_count() {
         );
     }
 }
+
+#[test]
+fn translated_calls_preserve_arguments_and_correlate_results_in_output_order() {
+    let reasoning = r#"{"type":"reasoning","status":null}"#;
+    let args = r#"{ "path":"a\u002eb", "n":1.20e3 }"#;
+    let output = format!(
+        r#"{reasoning},
+        {{"type":"function_call","id":"toolu_1","name":"read","arguments":{args}}},
+        {{"type":"thinking","status":null}},
+        {{"type":"message","role":"assistant","content":null}},
+        {{"type":"function_call","status":null,"call_id":"toolu_2","name":"read","arguments":"{{}}"}}"#
+    );
+    assert_eq!(
+        complete(&output).unwrap(),
+        vec![
+            replay(reasoning),
+            Piece::Block(Block::Call {
+                id: "toolu_1".into(),
+                item_id: None,
+                tool: "read".into(),
+                args: Json(args.into())
+            }),
+            Piece::Block(Block::Call {
+                id: "toolu_2".into(),
+                item_id: None,
+                tool: "read".into(),
+                args: Json("{}".into())
+            }),
+            Piece::Usage(Usage::default()),
+            Piece::End(Stop::Calls)
+        ]
+    );
+}
+
+#[test]
+fn object_arguments_and_single_ids_are_independent() {
+    for item in [
+        r#"{"type":"function_call","call_id":"c","name":"t","arguments":{}}"#,
+        r#"{"type":"function_call","id":"c","name":"t","arguments":"{}"}"#,
+    ] {
+        assert!(matches!(&complete(item).unwrap()[..],
+            [Piece::Block(Block::Call {id, args, ..}), _, Piece::End(Stop::Calls)]
+            if id=="c" && args.0=="{}"));
+    }
+}
+
+#[test]
+fn conflicting_or_missing_call_fields_never_release_a_batch() {
+    for fields in [
+        r#""id":"invoke","arguments":"{}""#,
+        r#""id":"fc2","call_id":"","arguments":"{}""#,
+        r#""id":"fc2","call_id":1,"arguments":"{}""#,
+        r#""id":"fc2","arguments":"{","arguments":{}"#,
+        r#""id":"fc2","arguments":[]"#,
+        r#""id":"fc2","arguments":null"#,
+        r#""arguments":"{}""#,
+    ] {
+        assert!(
+            complete(&format!(
+                r#"{CALL},{{"type":"function_call","name":"read",{fields}}}"#
+            ))
+            .is_err()
+        );
+    }
+}
+
+#[test]
+fn translated_stop_signals_veto_even_complete_calls() {
+    for (field, expected) in [
+        (
+            r#""incomplete_details":{"reason":"max_output_tokens"}"#,
+            Stop::CutOff,
+        ),
+        (r#""finish_reason":"length""#, Stop::CutOff),
+        (r#""stop_reason":"max_tokens""#, Stop::CutOff),
+        (r#""finish_reason":"content_filter""#, Stop::Refused),
+        (r#""stop_reason":"refusal""#, Stop::Refused),
+    ] {
+        let event = format!(
+            r#"{{"type":"response.completed","response":{{{field},"usage":{{"output_tokens":241}},"output":[{CALL}]}}}}"#
+        );
+        assert_eq!(
+            Responses::new("configured".into()).event(&event).unwrap(),
+            vec![
+                Piece::Usage(Usage {
+                    output: Some(241),
+                    ..Usage::default()
+                }),
+                Piece::End(expected)
+            ]
+        );
+    }
+}
+
+#[test]
+fn duplicate_call_diagnostic_contains_no_provider_text() {
+    let call = CALL.replace("invoke", "sensitive-identifier");
+    assert_eq!(
+        complete(&format!("{call},{call}")),
+        Err(ModelError::Fatal(
+            "Responses repeated a function call ID.".into()
+        ))
+    );
+}

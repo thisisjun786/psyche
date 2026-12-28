@@ -432,3 +432,27 @@ fn postgres_loss_mid_request_blocks_the_proposed_action_and_any_reply() {
     assert!(!work.join("released").exists());
     assert!(!home.join("sessions/engines.json").exists());
 }
+
+#[test]
+fn rejected_responses_record_the_structural_reason_without_the_payload() {
+    let root = tempfile::tempdir().unwrap();
+    fs::create_dir(root.path().join("work")).unwrap();
+    let call = json!({"type":"function_call","call_id":"private-identifier",
+        "name":"read","arguments":"{\"path\":\"private-path\"}"});
+    let event = json!({"type":"response.completed","response":{"status":"completed",
+        "usage":{"output_tokens":241},"output":[call,call]}});
+    let server = Gateway::new(vec![format!("data: {event}\n\n")]);
+    let output = run(root.path(), &server, Format::Responses, LONG_KEY, "invalid");
+    assert!(!output.status.success());
+    let file = format!("s{}.jsonl", base16ct::lower::encode_string(b"invalid"));
+    let journal = fs::read_dir(root.path().join("home/sessions"))
+        .unwrap()
+        .find_map(|entry| fs::read_to_string(entry.unwrap().path().join(&file)).ok())
+        .unwrap();
+    assert!(journal.contains("Responses repeated a function call ID."));
+    for text in ["private-identifier", "private-path", LONG_KEY] {
+        assert!(!journal.contains(text));
+        assert!(!String::from_utf8_lossy(&output.stderr).contains(text));
+    }
+    assert_eq!(server.requests().len(), 1);
+}

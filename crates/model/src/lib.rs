@@ -14,8 +14,8 @@ pub mod chatgpt {
 }
 pub use live::{
     Clock, Connection, DevicePrompt, Gateway, GrokSession, Measurement, OAuthClient, Provider,
-    RiyaReceipt, SignIn, Standing, Subscription, SubscriptionStop, recorded_diagnostic,
-    responses_diagnostic, settle, subscription_diagnostic,
+    RiyaReceipt, SETTLES_WITHIN, SignIn, Standing, Subscription, SubscriptionStop,
+    recorded_diagnostic, responses_diagnostic, settle, subscription_diagnostic,
 };
 use psyche_outlets::model::{Answering, ModelError, Piece, Stop};
 use psyche_types::Cancel;

@@ -6,6 +6,9 @@ use std::{
     time::Duration,
 };
 
+/// The longest that anything counted here can take.
+pub const SETTLES_WITHIN: Duration = Duration::from_secs(35);
+
 static COUNT: Mutex<usize> = Mutex::new(0);
 static CHANGED: Condvar = Condvar::new();
 
@@ -28,8 +31,9 @@ impl Drop for Unfinished {
 
 /// Wait until stopped clients have ended and renewed sign-ins are saved.
 ///
-/// Call this before the program exits. It blocks for at most `limit` and
-/// returns whether everything finished.
+/// Call this before the program exits, once no request is waiting. It blocks
+/// for at most `limit` and returns whether everything finished, which it has
+/// after [`SETTLES_WITHIN`].
 pub fn settle(limit: Duration) -> bool {
     let count = COUNT.lock().unwrap_or_else(PoisonError::into_inner);
     let waited = CHANGED.wait_timeout_while(count, limit, |count| *count > 0);

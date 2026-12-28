@@ -553,6 +553,29 @@ fn a_cancelled_request_still_saves_the_renewed_sign_in() {
 }
 
 #[tokio::test]
+async fn a_cancelled_renewal_that_sent_nothing_does_not_hold_up_the_program() {
+    let xai = Xai::new(|_, before| granted(before)).await;
+    xai.sign_in("work", 60);
+    // Another process is renewing this sign-in.
+    let lock = xai.root.path().join("work/grok-direct.json.lock");
+    let lock = std::fs::File::create(lock).unwrap();
+    lock.lock().unwrap();
+    let gateway = xai.open(&["work"]);
+    let wire = gateway.wire(&request()).unwrap();
+    let cancel = Cancel::default();
+    let (result, ()) = tokio::join!(gateway.send(&wire, &cancel), async {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        cancel.cancel();
+    });
+    assert_eq!(result.err(), Some(ModelError::Cancelled));
+    let settled = tokio::task::spawn_blocking(|| psyche_model::settle(Duration::from_secs(10)));
+    assert!(settled.await.unwrap());
+    lock.unlock().unwrap();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(xai.seen.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn a_rejected_bearer_is_renewed_once_and_the_same_request_repeats() {
     let xai = Xai::new(|seen, before| match (seen.path.as_str(), before) {
         ("/oauth2/token", n) => granted(n),

@@ -75,7 +75,10 @@ fn start() -> Result<Exit, Failure> {
 fn main() -> ExitCode {
     let ended = start();
     // An official client may still be saving its sign-in after a stop.
-    psyche_model::settle(Duration::from_secs(10));
+    if !psyche_model::settle(Duration::from_secs(1)) {
+        let _ = writeln!(io::stderr(), "psyche: saving a subscription sign-in");
+        psyche_model::settle(psyche_model::SETTLES_WITHIN);
+    }
     match ended {
         Ok(exit) => exit.into(),
         Err(Failure(exit, cause)) => {

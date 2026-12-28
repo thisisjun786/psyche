@@ -3,7 +3,11 @@
 //! Psyche ships no client ID and refuses the one that belongs to the official CLI.
 use crate::live::{
     failure::later,
-    subscription::{clock, fatal, slots::Halt, unfinished::Unfinished},
+    subscription::{
+        clock, fatal,
+        slots::Halt,
+        unfinished::{SETTLES_WITHIN, Unfinished},
+    },
     transport::{http_client, loopback},
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -205,7 +209,8 @@ impl GrokSession {
         let invalid = || fatal("Invalid model configuration");
         let http = http_client(&client.issuer)
             .ok_or_else(invalid)?
-            .timeout(Duration::from_secs(30))
+            // Leave time to save the reply before the program may exit.
+            .timeout(SETTLES_WITHIN - Duration::from_secs(5))
             .build()
             .map_err(|_| invalid())?;
         Ok(Self(Arc::new(Session { client, file, http })))
@@ -397,13 +402,13 @@ impl GrokSession {
         // thread. Its connections cannot outlive that thread's runtime.
         let session = Self::new(self.0.client.clone(), self.0.file.clone())?;
         let (stale, unfinished) = (stale.map(String::from), Unfinished::new());
-        let (send, renewed) = tokio::sync::oneshot::channel();
+        let (mut send, renewed) = tokio::sync::oneshot::channel();
         let renewal = move || {
             let runtime = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build();
             let result = match runtime {
-                Ok(runtime) => runtime.block_on(session.0.renew(stale.as_deref())),
+                Ok(runtime) => runtime.block_on(session.0.renew(stale.as_deref(), &mut send)),
                 Err(_) => Err(later().into()),
             };
             drop(unfinished);
@@ -427,8 +432,18 @@ fn usable(tokens: &Tokens, stale: Option<&str>, margin: u64) -> bool {
 }
 
 impl Session {
-    async fn renew(&self, stale: Option<&str>) -> Result<String, Halt> {
-        let _lock = self.lock().await?;
+    async fn renew(
+        &self,
+        stale: Option<&str>,
+        caller: &mut tokio::sync::oneshot::Sender<Result<String, Halt>>,
+    ) -> Result<String, Halt> {
+        // Until a request is sent there is nothing to save, so a renewal that
+        // nobody waits for ends here instead of holding up the program.
+        let _lock = tokio::select! {
+            biased;
+            () = caller.closed() => return Err(ModelError::Cancelled.into()),
+            lock = self.lock() => lock?,
+        };
         // Another process may have renewed while this one waited.
         let tokens = self.load()?;
         if usable(&tokens, stale, RENEW_BEFORE_MS) {

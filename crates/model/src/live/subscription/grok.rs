@@ -197,11 +197,15 @@ impl Harness for Grok {
 enum Form {
     Text,
     /// The whole answer follows the caller's schema.
-    Shaped,
+    Shaped {
+        nullable: bool,
+    },
     /// An envelope of calls and an answer, which may follow a schema itself.
     Calls {
         tools: Vec<String>,
         shaped: bool,
+        /// Whether that schema accepts null.
+        nullable: bool,
     },
 }
 
@@ -356,12 +360,18 @@ impl Prepared {
         prompt.extend(images);
         let (form, schema) = match (&turn.schema, offered.is_empty()) {
             (None, true) => (Form::Text, None),
-            (Some(schema), true) => (Form::Shaped, Some(schema.clone())),
+            (Some(shape), true) => {
+                let nullable = nullable(shape);
+                (Form::Shaped { nullable }, Some(shape.clone()))
+            }
             (shape, false) => {
                 let schema = envelope(shape.as_deref())?;
-                let shaped = shape.is_some();
-                let tools = offered;
-                (Form::Calls { tools, shaped }, Some(schema))
+                let form = Form::Calls {
+                    tools: offered,
+                    shaped: shape.is_some(),
+                    nullable: shape.as_deref().is_some_and(nullable),
+                };
+                (form, Some(schema))
             }
         };
         Ok(Self {
@@ -373,6 +383,27 @@ impl Prepared {
             prompt: Value::Array(prompt).to_string(),
         })
     }
+}
+
+/// Whether the caller's own schema accepts null as an answer.
+fn nullable(schema: &str) -> bool {
+    fn allows(schema: &Value) -> bool {
+        let Value::Object(rules) = schema else {
+            return schema != &Value::Bool(false);
+        };
+        let list = |rule: &Value| rule.as_array().cloned().unwrap_or_default();
+        rules.iter().all(|(name, rule)| match name.as_str() {
+            "type" => rule == "null" || list(rule).iter().any(|kind| kind == "null"),
+            "const" => rule.is_null(),
+            "enum" => list(rule).iter().any(Value::is_null),
+            "anyOf" | "oneOf" => list(rule).iter().any(allows),
+            "allOf" => list(rule).iter().all(allows),
+            // Following a reference is not worth it. The answer is asked again.
+            "$ref" => false,
+            _ => true,
+        })
+    }
+    serde_json::from_str(schema).is_ok_and(|schema| allows(&schema))
 }
 
 fn envelope(shape: Option<&str>) -> Result<String, Halt> {
@@ -528,12 +559,24 @@ impl Run {
         let mut calls = Vec::new();
         match &self.form {
             Form::Text => answer(std::mem::take(&mut self.text), true),
-            Form::Shaped if structured.is_null() => return Err(malformed().into()),
-            Form::Shaped => answer(structured.to_string(), false),
-            Form::Calls { tools, shaped } => {
+            Form::Shaped { nullable } => {
+                let given = end.get("structuredOutput");
+                if !given.is_some_and(|value| *nullable || !value.is_null()) {
+                    return Err(malformed().into());
+                }
+                answer(structured.to_string(), false);
+            }
+            Form::Calls {
+                tools,
+                shaped,
+                nullable,
+            } => {
                 calls = read_calls(&structured["calls"], tools)?;
-                match &structured["answer"] {
+                let given = structured.get("answer").ok_or_else(malformed)?;
+                match given {
+                    // The envelope always allows null, for an answer that only calls.
                     Value::Null if *shaped && !calls.is_empty() => {}
+                    Value::Null if *nullable => answer("null".into(), false),
                     Value::String(text) if !shaped => answer(text.clone(), false),
                     // An answer beside calls is only a draft.
                     shape if *shaped && !shape.is_null() => {
@@ -694,6 +737,21 @@ pub(in crate::live) fn same_model(requested: &str, answered: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_a_schema_that_allows_null_accepts_it() {
+        for (schema, allowed) in [
+            (r#"{"type":["string","null"]}"#, true),
+            (r#"{"anyOf":[{"type":"number"},{"type":"null"}]}"#, true),
+            (r#"{"enum":["a",null]}"#, true),
+            (r#"{"description":"anything"}"#, true),
+            (r#"{"type":"object"}"#, false),
+            (r#"{"type":["string","null"],"enum":["a"]}"#, false),
+            (r##"{"$ref":"#/x"}"##, false),
+        ] {
+            assert_eq!(super::nullable(schema), allowed, "{schema}");
+        }
+    }
+
     #[test]
     fn only_a_date_can_follow_the_name_of_the_same_model() {
         for (answered, same) in [

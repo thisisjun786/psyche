@@ -402,6 +402,63 @@ async fn a_shaped_answer_keeps_its_schema_with_and_without_tools() {
 }
 
 #[tokio::test]
+async fn null_is_an_answer_only_if_the_schema_of_the_caller_allows_it() {
+    let empty = json!({"answer":null,"calls":[]});
+    for (kind, tools, end, accepted) in [
+        (
+            r#"["object","null"]"#,
+            true,
+            json!({"structuredOutput":null}),
+            false,
+        ),
+        (
+            r#"["object","null"]"#,
+            true,
+            json!({"structuredOutput":{"calls":[]}}),
+            false,
+        ),
+        (
+            r#"["object","null"]"#,
+            true,
+            json!({"structuredOutput":empty.clone()}),
+            true,
+        ),
+        (
+            r#"["object","null"]"#,
+            false,
+            json!({"structuredOutput":null}),
+            true,
+        ),
+        (r#"["object","null"]"#, false, json!({}), false),
+        (
+            r#""object""#,
+            true,
+            json!({"structuredOutput":empty.clone()}),
+            false,
+        ),
+        (
+            r#""object""#,
+            false,
+            json!({"structuredOutput":null}),
+            false,
+        ),
+    ] {
+        let fixture = Fixture::one(json!([{"end":end}]));
+        let mut request = if tools { with_tools() } else { request() };
+        request.shape = Some(Shape {
+            name: "answer".into(),
+            schema: Json(format!(r#"{{"type":{kind}}}"#)),
+            tries: 1,
+        });
+        let result = ask(&fixture.open(&["first"]), &request).await;
+        assert_eq!(result.is_ok(), accepted, "{kind} {tools} {end}");
+        if let Ok(pieces) = result {
+            assert_eq!(pieces[0], Piece::Text("null".into()));
+        }
+    }
+}
+
+#[tokio::test]
 async fn a_client_that_brings_its_own_tools_is_stopped() {
     for reply in [
         json!({"tools":["run_terminal_command"],"text":["no"]}),

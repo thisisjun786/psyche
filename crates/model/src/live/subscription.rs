@@ -38,7 +38,7 @@ use std::{
     time::Duration,
 };
 use turn::Turn;
-pub use unfinished::settle;
+pub use unfinished::{SETTLES_WITHIN, settle};
 
 /// Fixed texts a host may show. They carry no account, path or provider reply.
 const EXHAUSTED: &str =

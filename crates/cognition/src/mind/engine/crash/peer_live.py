@@ -42,16 +42,9 @@ def exercise(binary, home, *, product=False):
                     "claims": [
                         {
                             "line": 1,
-                            "quote": w,
                             "text": w,
                             "holder": "local",
                             "kind": "fact",
-                            "origin": None,
-                            "about": None,
-                            "relation": None,
-                            "from": None,
-                            "through": None,
-                            "always": None,
                         }
                         for w in WORDS
                         if w in data

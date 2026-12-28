@@ -380,7 +380,7 @@ impl Store {
         let body = match label {
             "form_draw" => {
                 let input: Value = serde_json::from_str(&run.input).map_err(|e| e.to_string())?;
-                let claims:Vec<_>=input["new"].as_array().ok_or("missing lines")?.iter().map(|row|json!({"line":row["line"],"holder":row["speaker"],"text":row["text"],"quote":row["text"],"kind":"fact"})).collect();
+                let claims:Vec<_>=input["new"].as_array().ok_or("missing lines")?.iter().map(|row|json!({"line":row["line"],"holder":row["speaker"],"text":row["text"],"kind":"fact"})).collect();
                 json!({"claims":claims})
             }
             "moirai_deduce" => {

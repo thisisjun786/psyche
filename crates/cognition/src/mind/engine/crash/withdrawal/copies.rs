@@ -71,7 +71,6 @@ fn following_a_withdrawal_erases_copies_even_without_selecting_more_work() {
     let (_dir, seat, engine) = setup();
     let worker = engine.with_thought(Arc::new(Compare));
     advance(&seat, &worker);
-    advance(&seat, &worker);
     let Some(Todo::Ready(step, rows)) = block(worker.next(&owner(), NOW)).unwrap() else {
         panic!("expected a comparison")
     };
@@ -85,13 +84,7 @@ fn following_a_withdrawal_erases_copies_even_without_selecting_more_work() {
     let (pending, run) = ask(&worker);
     assert!(run.input.contains("cats"));
     let before = snapshot(&seat);
-    for kind in [
-        kind::CLAIM,
-        kind::DOUBT,
-        kind::VERDICT,
-        kind::LEFT_OUT,
-        kind::TURN_INPUT,
-    ] {
+    for kind in [kind::CLAIM, kind::VERDICT, kind::LEFT_OUT, kind::TURN_INPUT] {
         assert!(before.rows.iter().any(|r| r.proposal.kind == kind));
     }
     seat.withdraw("pets");

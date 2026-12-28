@@ -10,6 +10,10 @@ WITH blocked AS MATERIALIZED (
             CROSS JOIN LATERAL jsonb_array_elements(c.body->'evidence') q
             WHERE dep.owner=$1 AND dep.source=l.ref AND NOT dep.required
               AND dep.child NOT IN (SELECT ref FROM blocked) AND q->'line'=l.ref
+              -- A whole-line paraphrase cannot unmask a restricted source.
+              AND ((q->>'start')::bigint <> 0
+                OR (q->>'end')::bigint <> octet_length(l.body->>'text')
+                OR c.body->>'text'=l.body->>'text')
         ) END AS quotes
     FROM psyche_recall.docs l
     WHERE owner=$1 AND ref=ANY($2::jsonb[]) AND seq IS NULL AND NOT fallen

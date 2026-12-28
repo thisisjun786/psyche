@@ -36,8 +36,6 @@ pub(super) struct Ledger {
     finished: HashMap<String, HashSet<String>>,
     pub exhausted: HashSet<SourceRef>,
     pub forms: HashMap<String, Vec<usize>>,
-    pub doubts: Vec<usize>,
-    pub checked: HashSet<u64>,
     pub has_joint_link: bool,
 }
 
@@ -105,7 +103,6 @@ impl Ledger {
                     }
                 }
                 super::kind::LINK => self.has_joint_link |= super::link::joint_link(row)?,
-                super::kind::DOUBT => self.doubts.push(i),
                 super::kind::LEFT_OUT => {
                     if let Some(("form", key)) = parts(&row.key)
                         && let Some((talk, _)) = key.split_once('/')
@@ -142,10 +139,6 @@ impl Ledger {
                         .entry(kind.to_owned())
                         .or_default()
                         .insert(subject.to_owned());
-                    if kind == "check" {
-                        self.checked
-                            .extend(subject.split(',').filter_map(|s| s.parse::<u64>().ok()));
-                    }
                 }
                 self.through.push(seq);
                 self.done.push(key);
@@ -230,7 +223,6 @@ impl Ledger {
         if !fallen.is_empty() {
             self.rows.retain(|row| !fallen.contains(&row.seq));
             self.forms.clear();
-            self.doubts.clear();
             self.exhausted.clear();
             self.pages = Default::default();
             self.hidden.clear();
@@ -354,13 +346,10 @@ pub(super) fn proposals(
             && parents.iter().all(|p| {
                 known.contains(p) || material.verdicts.iter().any(|(seq, _)| record(*seq) == *p)
             })
-            && claim.evidence.iter().all(|q| {
-                material.said.iter().any(|s| {
-                    s.source == q.line
-                        && q.start < q.end
-                        && s.text.get(q.start as usize..q.end as usize).is_some()
-                })
-            })
+            && claim
+                .evidence
+                .iter()
+                .all(|q| material.said.iter().any(|s| s.passage(q).is_some()))
             && !claim.text.trim().is_empty()
             && (claim.kind != Kind::Reading || claim.holder == material.holder)
             && claim

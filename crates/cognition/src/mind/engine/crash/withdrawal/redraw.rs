@@ -11,7 +11,7 @@ pub(super) fn draw(worker: &Engine, step: &Step, run: &Private) -> Vec<Proposal>
         .iter()
         .map(|line| {
             json!({"line":line["line"], "holder":line["speaker"], "kind":"fact",
-               "quote":line["text"], "text":line["text"]})
+               "text":line["text"]})
         })
         .collect();
     read(
@@ -116,7 +116,7 @@ fn joined(first: usize, overlap: bool) -> (Scratch, Arc<Seat>, Engine) {
     let (dir, seat, mut worker) = setup();
     worker.thoughts.clear();
     let (step, run) = ask(&worker);
-    // The wire format offers one quote per item. Commit a joint observation
+    // The wire format offers one line per item. Commit a joint observation
     // through the seat, keeping the original word-free coverage and third claim.
     let mut rows = draw(&worker, &step, &run);
     let mut combined: Claim = serde_json::from_str(&rows[first].body.0).unwrap();

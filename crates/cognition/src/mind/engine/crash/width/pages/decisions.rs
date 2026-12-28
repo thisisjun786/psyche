@@ -71,7 +71,7 @@ fn settle(seat: &Seat, engine: &Engine, decision: Option<Standing>) {
                             "3 km"
                         };
                         json!({"claims":[{"line":1,"holder":row["speaker"],"kind":"event","text":text,
-                            "quote":text,"relation":[subject,"walked",distance]}]})
+                            "relation":[subject,"walked",distance]}]})
                     }
                     "moirai_period" => {
                         let pairs = input.as_array().unwrap();

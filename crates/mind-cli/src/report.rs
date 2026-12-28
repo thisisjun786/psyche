@@ -11,6 +11,7 @@ use std::collections::BTreeSet;
 #[derive(Deserialize)]
 struct Form {
     ids: Vec<Ref>,
+    partial: Option<usize>,
     undrawn: Vec<Ref>,
     dropped: Vec<DropItem<Ref>>,
 }
@@ -89,6 +90,9 @@ pub fn coverage(tx: &Transaction<'_>, step: &Step, proposals: &[Proposal], end: 
             "INSERT INTO coverage(step,report) VALUES(?1,?2)",
             params![end, serde_json::to_string(&report)?],
         )?;
+        if form.partial.is_some() {
+            return Ok(());
+        }
         for id in report.sources {
             ensure!(
                 tx.execute(

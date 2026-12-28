@@ -1,0 +1,204 @@
+// SPDX-License-Identifier: MIT
+use super::*;
+use crate::mind::ports::{Item, Scope};
+
+fn talk(n: u64, lines: Vec<(By, String)>) -> Stretch {
+    let source = |id| SourceRef { id, revision: 1 };
+    Stretch {
+        source: source(format!("talk-{n}")),
+        session: format!("session-{n}"),
+        lines: lines
+            .into_iter()
+            .enumerate()
+            .map(|(i, (by, text))| Line {
+                source: source(format!("line-{n}-{i}")),
+                what: What::Said { by, text },
+                at: At(n),
+                of: None,
+                utc_offset_min: None,
+            })
+            .collect(),
+    }
+}
+
+fn worker(seat: &Arc<Seat>, talks: &[Stretch]) -> Engine {
+    Engine::new(
+        seat.clone(),
+        Arc::new(Talks(talks.to_vec())),
+        Arc::new(MemoryView::default()),
+        "offline".into(),
+    )
+}
+
+fn publish(engine: &Engine, seat: &Seat, step: Step, run: &Private, items: Value) {
+    let answer = Json(json!({"claims":items}).to_string());
+    let proposals = engine
+        .read(
+            &step,
+            &[Asked {
+                run,
+                answer: &answer,
+            }],
+        )
+        .unwrap();
+    assert!(proposals.iter().all(|p| p.kind != kind::DOUBT));
+    write(seat, lease(seat, step, NOW), proposals);
+}
+
+#[test]
+fn fifty_sessions_make_fifty_calls_and_no_checks() {
+    let dir = Scratch::new();
+    let seat = Arc::new(Seat::open(&dir.0));
+    block(seat.start(NAME)).unwrap();
+    let mut assistants = 0;
+    let mut old_draws: usize = 0;
+    let talks: Vec<_> = (0..50)
+        .map(|n| {
+            let mut bytes = 0;
+            let rows = (0..10)
+                .map(|i| {
+                    let who = if i == 0 || (i == 1 && n < 15) {
+                        By::Person
+                    } else {
+                        assistants += 1;
+                        By::Agent
+                    };
+                    let text = format!(
+                        "Meeting {n} is on Friday. {}",
+                        "Detail. ".repeat(if n < 37 { 115 } else { 85 })
+                    );
+                    if i == 0 || bytes + text.len() > 8192 {
+                        old_draws += 1;
+                        bytes = 0;
+                    }
+                    bytes += text.len();
+                    (who, text)
+                })
+                .collect();
+            talk(n, rows)
+        })
+        .collect();
+    assert_eq!(assistants, 435);
+    // Apply the recorded 92.2% review rate to this fixture's old 8 KiB
+    // chunks. Only the new worker calls are measured here.
+    assert_eq!(old_draws, 87);
+    assert_eq!(old_draws + (old_draws * 922 + 500) / 1000, 167);
+    let engine = worker(&seat, &talks);
+    let mut calls = 0;
+    let mut bytes = (0, 0);
+    for todo in block(engine.ready(&owner(), 100)).unwrap() {
+        let Todo::Ask(step, runs) = todo else {
+            panic!("expected extraction")
+        };
+        calls += runs.iter().count();
+        let run = &runs.first;
+        assert_eq!(run.label, "form_draw");
+        assert_eq!(run.effort, "none");
+        let input: Value = serde_json::from_str(&run.input).unwrap();
+        assert_eq!(input["new"].as_array().unwrap().len(), 10);
+        let row = &input["new"][0];
+        let text = row["text"].as_str().unwrap().split_once('.').unwrap().0;
+        let compact = json!([{"line":1,"holder":"Nia","kind":"event","text":text}]);
+        let legacy = json!([{"line":1,"holder":"Nia","kind":"event","text":text,
+            "quote":format!("{text}."),"origin":null,"about":[],"relation":null,
+            "from":null,"through":null,"always":false}]);
+        bytes.0 += json!({"claims":legacy}).to_string().len();
+        bytes.1 += json!({"claims":compact}).to_string().len();
+        publish(&engine, &seat, step, run, compact);
+    }
+    assert_eq!(bytes, (10_180, 4_290));
+    assert_eq!(calls, 50);
+    assert!(forms(&worker(&seat, &talks), 100).is_empty());
+    assert_eq!(claims(&seat).len(), 50);
+}
+
+#[test]
+fn tutorial_remains_searchable_beside_attributed_actions_and_acceptance() {
+    let dir = Scratch::new();
+    let seat = Arc::new(Seat::open(&dir.0));
+    block(seat.start(NAME)).unwrap();
+    let talks = [talk(
+        1,
+        vec![
+            (By::Person, "How do I plan the trip?".into()),
+            (By::Agent, "A tutorial on cartography.".into()),
+            (By::Agent, "I suggest Lisbon.".into()),
+            (By::Person, "Yes, let's choose Lisbon.".into()),
+            (By::Agent, "I booked the hotel.".into()),
+            (By::Agent, "I'll send the tickets.".into()),
+        ],
+    )];
+    let engine = worker(&seat, &talks);
+    let (step, run) = forms(&engine, 1).pop().unwrap();
+    publish(
+        &engine,
+        &seat,
+        step,
+        &run,
+        json!([
+            {"line":1,"holder":"Nia","kind":"event","text":"Nia asked about trip planning."},
+            {"line":3,"holder":"Nia","kind":"fact","text":"I chose Lisbon."},
+            {"line":4,"holder":"Nia","kind":"event","text":"Nia accepted the Lisbon proposal."},
+            {"line":5,"holder":"agent","kind":"event","text":"I booked the hotel."},
+            {"line":6,"holder":"agent","kind":"fact","text":"I'll send the tickets."}
+        ]),
+    );
+    assert!(forms(&engine, 1).is_empty());
+    let saved = claims(&seat);
+    assert_eq!(saved.len(), 4);
+    for (claim, sources) in saved {
+        let i = [0, 3, 4, 5]
+            .into_iter()
+            .find(|&i| sources == [talks[0].lines[i].source.clone()])
+            .unwrap();
+        assert_eq!(claim.holder, if i < 4 { "Nia" } else { "agent" });
+    }
+    let view = engine.read_view(&owner()).unwrap();
+    let hits = block(view.by_words(&owner(), "cartography", Scope::default(), 10)).unwrap();
+    assert_eq!(hits.len(), 1);
+    let Item::Said(source) = &hits[0].item else {
+        panic!("expected raw tutorial")
+    };
+    let around = block(view.lines(&owner(), std::slice::from_ref(source), 1)).unwrap();
+    assert_eq!(around.len(), 3);
+    assert_eq!(around[1].text, "A tutorial on cartography.");
+}
+
+#[test]
+fn one_oversized_utterance_resumes_at_utf8_boundaries_after_a_revision() {
+    let dir = Scratch::new();
+    let seat = Arc::new(Seat::open(&dir.0));
+    block(seat.start(NAME)).unwrap();
+    let text = "🧭\n\"".repeat(20_000);
+    let mut talks = [talk(1, vec![(By::Person, text.clone())])];
+    let mut restored = String::new();
+    for n in 0..5 {
+        let engine = worker(&seat, &talks);
+        let Some((step, run)) = forms(&engine, 1).pop() else {
+            break;
+        };
+        assert!(run.input.len() + run.instructions.len() + run.shape.schema.0.len() <= 16_384 * 4);
+        let input: Value = serde_json::from_str(&run.input).unwrap();
+        restored.push_str(input["new"][0]["text"].as_str().unwrap());
+        publish(
+            &engine,
+            &seat,
+            step,
+            &run,
+            json!([{"line":1,"holder":"Nia","kind":"fact","text":format!("Compass {n}")}]),
+        );
+        if n == 0 {
+            talks[0].source.revision += 1;
+        }
+    }
+    assert_eq!(restored, text);
+    let saved = claims(&seat);
+    assert_eq!(saved.len(), 3);
+    assert!(
+        saved
+            .iter()
+            .all(|(_, refs)| refs == std::slice::from_ref(&talks[0].lines[0].source))
+    );
+    seat.withdraw("line-1-0");
+    assert!(claims(&seat).is_empty());
+}

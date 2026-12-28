@@ -1037,6 +1037,23 @@ fn private_none_effort_does_not_request_encrypted_reasoning_in_responses() {
 }
 
 #[test]
+fn responses_preserves_optional_fields_inside_array_items() {
+    let mut run = private_run("none");
+    let mut schema = json!({"type":"object","required":["claims"],"properties":{
+        "claims":{"type":"array","items":{"type":"object","required":["line"],
+            "properties":{"line":{"type":"integer"},"always":{"type":"boolean"}}}}
+    }});
+    for strict in [false, true] {
+        run.shape.schema = Json(schema.to_string());
+        let sent = wire(&private_request(&run, 256), Format::Responses, "lane").unwrap();
+        let body: Value = serde_json::from_slice(&sent.bytes).unwrap();
+        assert_eq!(body["text"]["format"]["strict"], strict);
+        assert_eq!(body["text"]["format"]["schema"], schema);
+        schema["properties"]["claims"]["items"]["required"] = json!(["line", "always"]);
+    }
+}
+
+#[test]
 fn private_input_is_separate_from_both_lane_keys() {
     let mut run = private_run("high");
     let first = private_request(&run, 256);

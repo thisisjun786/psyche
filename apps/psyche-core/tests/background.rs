@@ -270,23 +270,15 @@ async fn resume_mind(private_response: fn(&str) -> String) {
     }
     assert!(run.child.try_wait().unwrap().is_none());
 
-    // Not the words as spoken, so the claim needs a second look.
-    let kept = "The orchard is in Bristol, 1 city.";
+    // A paraphrase is published in the same step as its coverage.
+    let kept = "The orchard is in Bristol.";
     let line = &pending["new"][0];
     assert_eq!(line["role"], "person");
-    let claim = json!({"line":line["line"],"quote":SEED,"text":kept,"holder":line["speaker"],
-        "kind":"fact","origin":null,"about":[],"relation":null,"from":null,"through":null,
-        "always":false});
+    let claim = json!({"line":line["line"],"text":kept,"holder":line["speaker"],"kind":"fact"});
     let answer = |request: Request, text: &str| {
         request.reply("200 OK", "text/event-stream", &private_response(text));
     };
     answer(draw, &json!({"claims":[claim]}).to_string());
-    let check = Request::accept(&server);
-    assert_eq!(check.input("form_check")["claims"][0]["text"], kept);
-    answer(
-        check,
-        r#"{"verdicts":[{"number":1,"verdict":"supported"}]}"#,
-    );
     // Both later sessions are read as well, and hold nothing to keep.
     let mut later = Vec::new();
     while later.len() < 4 {

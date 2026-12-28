@@ -24,6 +24,17 @@ pub struct Said {
 }
 
 impl Said {
+    /// Resolve a locally computed passage or a legacy quote only against
+    /// the cited revision. A missing or blank original supplies no evidence.
+    pub(crate) fn passage(&self, quote: &Quote) -> Option<&str> {
+        if quote.line != self.source {
+            return None;
+        }
+        self.text
+            .get(quote.start as usize..quote.end as usize)
+            .filter(|s| !s.trim().is_empty())
+    }
+
     /// A line also cited by a restricted claim can support a visible claim
     /// only at the bytes the latter actually quotes. Keep UTF-8 offsets stable.
     pub fn quoted(mut self, quotes: &[Quote]) -> Option<Self> {

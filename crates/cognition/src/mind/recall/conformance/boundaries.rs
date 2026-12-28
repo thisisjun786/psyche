@@ -43,15 +43,20 @@ pub(super) async fn citations(v: &dyn View, o: &Owner) {
         v.clear(o).await.unwrap();
         let source = line(1, 1, text);
         let mut public = depot(&source, "Launch", 1);
+        public.text = text.split_whitespace().next().unwrap().into();
         public.evidence[0].end = "발사".len() as u32;
         let mut private = depot(&source, "Secret", 1);
         private.visibility = Visibility::Private;
         private.holder = "someone else".into();
         let batch = Batch {
             said: vec![(source.clone(), vec![])],
-            claims: vec![(1, public, vec![]), (2, private, vec![])],
+            claims: vec![
+                (1, public, vec![]),
+                (2, private, vec![]),
+                (3, depot(&source, "Launch", 1), vec![]),
+            ],
             upto: Mark {
-                record: 2,
+                record: 3,
                 withdrawal: 0,
             },
             ..Batch::default()
@@ -77,7 +82,7 @@ pub(super) async fn citations(v: &dyn View, o: &Owner) {
             &Batch {
                 fallen: vec![record(1)],
                 upto: Mark {
-                    record: 2,
+                    record: 3,
                     withdrawal: 1,
                 },
                 ..Batch::default()

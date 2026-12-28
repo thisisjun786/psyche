@@ -281,7 +281,7 @@ mod tests {
                     {"role":"user","content":"read this"}
                 ],
                 "response_format":{"type":"json_schema","json_schema":{
-                    "name":"answer", "strict":true, "schema":serde_json::from_str::<Value>(schema).unwrap()
+                    "name":"answer", "strict":false, "schema":serde_json::from_str::<Value>(schema).unwrap()
                 }}
             })
         );

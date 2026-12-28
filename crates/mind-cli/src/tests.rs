@@ -325,7 +325,7 @@ async fn one_pass_preserves_pre_epoch_dates_and_whole_line_evidence() -> Result<
     assert_eq!(runs.first.label, "form_draw");
     assert_eq!(runs.first.effort, "none");
     assert!(runs.others.is_empty());
-    assert_eq!(step.key.0, "form/1/stretch:s/1/batch/0");
+    assert_eq!(step.key.0, "form/1/stretch:s/1/0");
     let request: Value = serde_json::from_str(&runs.first.input)?;
     assert_eq!(request["new"][0]["date"], "1969-01-02");
     let answer = json!({"claims":[{"line":1,"text":"I have 2 cats.",

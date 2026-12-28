@@ -150,6 +150,22 @@ fn messages_header(
     Ok(())
 }
 
+// Responses strict mode requires every declared property at every level.
+// Preserve optional fields on the wire. The private host still validates
+// the answer against the original schema.
+fn has_optional_fields(schema: &Value) -> bool {
+    if let Some(properties) = schema["properties"].as_object() {
+        let required = schema["required"].as_array();
+        if properties.iter().any(|(key, sub)| {
+            !required.is_some_and(|list| list.iter().any(|name| name == key))
+                || has_optional_fields(sub)
+        }) {
+            return true;
+        }
+    }
+    schema.get("items").is_some_and(has_optional_fields)
+}
+
 fn responses_header(out: &mut String, r: &Request, tools: &[&Tool]) -> Result<(), ModelError> {
     // Account affinity travels in transport headers for Responses.
     out.push_str(r#","store":false"#);
@@ -169,9 +185,13 @@ fn responses_header(out: &mut String, r: &Request, tools: &[&Tool]) -> Result<()
     if let Some(shape) = &r.shape {
         write!(
             out,
-            r#","text":{{"format":{{"type":"json_schema","name":{},"strict":true,"schema":{}}}}}"#,
+            r#","text":{{"format":{{"type":"json_schema","name":{},"strict":{},"schema":{}}}}}"#,
             quote(&shape.name),
-            raw(&shape.schema)?
+            !has_optional_fields(
+                &serde_json::from_str(&shape.schema.0)
+                    .map_err(|e| ModelError::Fatal(format!("invalid recorded JSON: {e}")))?
+            ),
+            shape.schema.0
         )
         .unwrap();
     }

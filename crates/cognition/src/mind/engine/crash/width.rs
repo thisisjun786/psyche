@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 mod pages;
+mod selective;
 use super::*;
 use crate::mind::{claim::Claim, recall::MemoryView};
 use psyche_outlets::{
@@ -85,8 +86,7 @@ fn answer(run: &Private) -> Json {
     let input: Value = serde_json::from_str(&run.input).unwrap();
     let row = &input["new"][0];
     Json(
-        json!({"claims":[{"line":row["line"],"text":row["text"],"quote":row["text"],
-        "holder":row["speaker"],"kind":"event","about":["kg"]}]})
+        json!({"claims":[{"line":row["line"],"text":row["text"],"holder":row["speaker"],"kind":"event","about":["kg"]}]})
         .to_string(),
     )
 }
@@ -280,7 +280,7 @@ fn equal_scores_choose_the_same_near_claims_and_seed_order() {
 }
 
 #[test]
-fn check_restores_draw_context_and_fences_withdrawal() {
+fn one_draw_fences_all_exposed_lines_and_rebuilds_after_withdrawal() {
     let dir = Scratch::new();
     let seat = Arc::new(Seat::open(&dir.0));
     block(seat.start(NAME)).unwrap();
@@ -322,100 +322,40 @@ fn check_restores_draw_context_and_fences_withdrawal() {
         )
     };
     let engine = open();
-    for (step, run) in forms(&engine, 2) {
-        let reply = if run.input.contains("We are at five") {
-            assert!(run.input.contains("ceramic kilns"));
-            let skipped = engine.give_up(&step);
-            let report: Value = serde_json::from_str(&skipped[0].body.0).unwrap();
-            assert_eq!(report["undrawn"], json!([{"id":"l24","revision":1}]));
-            assert_eq!(report["ids"], report["undrawn"]);
-            assert_eq!(report["dropped"], json!([]));
-            json!({"claims":[{"line":25,"quote":"We are at five now.","text":"5 ceramic kilns are operating.","holder":"Nia","kind":"fact"}]})
-        } else {
-            json!({"claims":[]})
-        };
-        let rows = engine
-            .read(
-                &step,
-                &[Asked {
-                    run: &run,
-                    answer: &Json(reply.to_string()),
-                }],
-            )
-            .unwrap();
-        write(&seat, lease(&seat, step, NOW), rows);
-    }
-    let worker = open();
-    let check = |engine: &Engine| {
-        let Some(Todo::Ask(step, runs)) = block(engine.next(&owner(), NOW)).unwrap() else {
-            panic!()
-        };
-        assert_eq!(runs.first.label, "form_check");
-        let data: Value = serde_json::from_str(&runs.first.input).unwrap();
-        let words: Vec<_> = data["lines"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|l| l[2].as_str().unwrap().to_owned())
-            .collect();
-        (step, *runs.first, words)
-    };
-    let (step, run, words) = check(&worker);
-    assert_eq!(
-        words,
-        [
-            "Workshop minutes",
-            "How many ceramic kilns are operating?",
-            "Let me count.",
-            "We are at five now."
-        ]
-    );
-    for n in [0, 22, 23, 24] {
+    let mut wave = forms(&engine, 2);
+    assert_eq!(wave.len(), 1);
+    let (step, run) = wave.pop().unwrap();
+    for n in 0..25 {
         assert!(step.basis.contains(&source(format!("l{n}"))));
     }
     let held = lease(&seat, step, NOW);
     seat.withdraw("l23");
-    let verdict = Json(json!({"verdicts":[{"number":1,"verdict":"supported"}]}).to_string());
-    let rows = worker
-        .read(
-            held.step(),
-            &[Asked {
-                run: &run,
-                answer: &verdict,
-            }],
-        )
-        .unwrap();
+    let rows = read(&engine, &held, &run);
     assert_eq!(
         block(seat.commit(held, rows)).unwrap(),
         Committed::Refused(Refusal::Withdrawn)
     );
-    let (step, run, words) = check(&worker);
-    assert_eq!(
-        words,
-        [
-            "Workshop minutes",
-            "How many ceramic kilns are operating?",
-            "We are at five now."
-        ]
-    );
+    let (step, run) = forms(&engine, 1).pop().unwrap();
     assert!(!step.basis.contains(&source("l23".into())));
-    let (cold, replay, _) = check(&open());
+    assert!(!run.input.contains("Let me count."));
+    assert!(run.input.contains("ceramic kilns") && run.input.contains("We are at five"));
+    let (cold, replay) = forms(&open(), 1).pop().unwrap();
     assert_eq!(cold, step);
     assert_eq!(replay, run);
 }
 
 #[test]
-fn eight_chunks_of_one_talk_have_independent_draws_and_checks() {
+fn large_session_restarts_after_out_of_order_commits_without_gaps() {
     let dir = Scratch::new();
     let seat = Arc::new(Seat::open(&dir.0));
     block(seat.start(NAME)).unwrap();
-    let past = Talks(vec![Stretch {
+    let past = Arc::new(Talks(vec![Stretch {
         source: SourceRef {
             id: "talk".into(),
             revision: 1,
         },
         session: "same".into(),
-        lines: (0..192)
+        lines: (0..96)
             .map(|n| Line {
                 of: None,
                 utc_offset_min: None,
@@ -426,58 +366,47 @@ fn eight_chunks_of_one_talk_have_independent_draws_and_checks() {
                 },
                 what: What::Said {
                     by: By::Person,
-                    text: format!("Parcel {n} contains two lamps."),
+                    text: format!("Parcel {n}. {}", "x".repeat(4400)),
                 },
             })
             .collect(),
-    }]);
-    let engine = Engine::new(
-        seat.clone(),
-        Arc::new(past),
-        Arc::new(MemoryView::default()),
-        "fixture".into(),
-    );
-    for label in ["form_draw", "form_check"] {
-        let wave = block(engine.ready(&owner(), 8)).unwrap();
-        assert_eq!(wave.len(), 8);
-        for todo in wave.into_iter().rev() {
-            let Todo::Ask(step, runs) = todo else {
-                panic!()
-            };
-            assert_eq!(runs.first.label, label);
-            let held = lease(&seat, step, NOW);
-            let reply = if label == "form_draw" {
-                let input: Value = serde_json::from_str(&runs.first.input).unwrap();
-                let row = &input["new"][0];
-                let text = row["text"].as_str().unwrap().replace("two", "2");
-                json!({"claims":[{"line":row["line"],"quote":row["text"],"text":text,
-                    "holder":row["speaker"],"kind":"fact"}]})
-            } else {
-                json!({"verdicts":[{"number":1,"verdict":"supported"}]})
-            };
+    }]));
+    let open = || {
+        Engine::new(
+            seat.clone(),
+            past.clone(),
+            Arc::new(MemoryView::default()),
+            "fixture".into(),
+        )
+    };
+    let mut seen = vec![];
+    for limit in [3, 8] {
+        let engine = open();
+        let mut wave = forms(&engine, 8);
+        assert_eq!(wave.len(), if limit == 3 { 8 } else { 5 });
+        for (step, run) in wave.drain(..).rev().take(limit) {
+            let input: Value = serde_json::from_str(&run.input).unwrap();
+            let items:Vec<_> = input["new"].as_array().unwrap().iter().map(|row|{
+                let n = row["line"].as_u64().unwrap();
+                seen.push(n);
+                json!({"line":n,"text":format!("Parcel {}.",n-1),"holder":row["speaker"],"kind":"fact"})
+            }).collect();
             let rows = engine
                 .read(
-                    held.step(),
+                    &step,
                     &[Asked {
-                        run: &runs.first,
-                        answer: &Json(reply.to_string()),
+                        run: &run,
+                        answer: &Json(json!({"claims":items}).to_string()),
                     }],
                 )
                 .unwrap();
-            write(&seat, held, rows);
+            write(&seat, lease(&seat, step, NOW), rows);
         }
     }
-    assert!(block(engine.ready(&owner(), 8)).unwrap().is_empty());
-    let saved = claims(&seat);
-    assert_eq!(saved.len(), 8);
-    for n in (0..192).step_by(24) {
-        let (c, sources) = saved
-            .iter()
-            .find(|(c, _)| c.text == format!("Parcel {n} contains 2 lamps."))
-            .unwrap();
-        assert_eq!(*sources, c.rests_on());
-        assert_eq!(sources[0].id, format!("source{n}"));
-    }
+    seen.sort_unstable();
+    assert_eq!(seen, (1..=96).collect::<Vec<_>>());
+    assert!(forms(&open(), 8).is_empty());
+    assert_eq!(claims(&seat).len(), 96);
 }
 
 #[test]
@@ -517,7 +446,7 @@ fn frozen_questions_commit_in_reverse_without_repeating_or_skipping_a_pair() {
     let (step, run) = forms(&engine, 8).pop().unwrap();
     let input: Value = serde_json::from_str(&run.input).unwrap();
     let claims:Vec<_>=input["new"].as_array().unwrap().iter().map(|row|{
-        json!({"line":row["line"],"text":row["text"],"quote":row["text"],"holder":row["speaker"],"kind":"event","about":["kg"]})
+        json!({"line":row["line"],"text":row["text"],"holder":row["speaker"],"kind":"event","about":["kg"]})
     }).collect();
     let answer = Json(json!({"claims":claims}).to_string());
     let held = lease(&seat, step, NOW);

@@ -36,26 +36,13 @@ fn revise(worker: &mut Engine, new_id: bool) {
 }
 
 fn observations(seat: &Seat, worker: &mut Engine) -> Vec<u64> {
-    // The first 24 lines and the last line go through separate extraction calls.
-    let mut talk = original(worker);
-    let filler = talk.lines.pop().unwrap();
-    talk.lines.splice(
-        1..1,
-        (1..24).map(|i| {
-            let mut line = filler.clone();
-            line.source.id = format!("filler-{i}");
-            line
-        }),
-    );
-    worker.past = Arc::new(fixture::Talk(talk));
-    for (n, text) in [(1, "I live in Oslo."), (25, "I have two cats.")] {
-        let (step, run) = ask(worker);
-        assert_eq!(run.label, "form_draw");
-        let answer =
-            json!({"claims":[{"line":n,"quote":text,"text":text,"holder":"Nia","kind":"fact"}]});
-        let proposals = read(worker, &step, &run, &Json(answer.to_string()));
-        write(seat, step, proposals);
-    }
+    let (step, run) = ask(worker);
+    let answer = json!({"claims":[
+        {"line":1,"text":"I live in Oslo.","holder":"Nia","kind":"fact"},
+        {"line":2,"text":"I have two cats.","holder":"Nia","kind":"fact"}
+    ]});
+    let proposals = read(worker, &step, &run, &Json(answer.to_string()));
+    write(seat, step, proposals);
     let facts: Vec<_> = snapshot(seat)
         .rows
         .into_iter()
@@ -219,7 +206,7 @@ fn revised_tail_invalidates_only_its_fact_and_joint_reading_before_redraw_and_on
 #[test]
 fn deleting_one_finished_summary_does_not_repeat_the_other() {
     let (_dir, seat, mut worker) = setup();
-    for _ in 0..4 {
+    for _ in 0..3 {
         advance(&seat, &worker);
     }
     let Some(Todo::Ready(step, rows)) = block(worker.next(&owner(), NOW)).unwrap() else {
@@ -255,7 +242,6 @@ fn deleting_one_finished_summary_does_not_repeat_the_other() {
 fn a_revised_source_expires_an_inflight_reflection_without_withdrawing_the_new_words() {
     let (_dir, seat, mut worker) = setup();
     advance(&seat, &worker);
-    advance(&seat, &worker);
     let (pending, run) = ask(&worker);
     assert_eq!(run.label, "moirai_summary");
     revise(&mut worker, false);
@@ -277,7 +263,6 @@ fn a_revised_source_expires_an_inflight_reflection_without_withdrawing_the_new_w
 #[test]
 fn reflection_rechecks_the_journal_even_if_the_indexed_revision_looks_current() {
     let (_dir, seat, mut worker) = setup();
-    advance(&seat, &worker);
     advance(&seat, &worker);
     let mut talk = original(&worker);
     talk.lines[0].what = What::Said {

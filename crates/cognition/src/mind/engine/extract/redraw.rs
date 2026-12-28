@@ -2,20 +2,6 @@
 use super::*;
 use crate::mind::{claim::Claim, engine::kind};
 
-impl Coverage {
-    pub(super) fn already_kept(&self, item: &Value) -> bool {
-        self.kept.iter().any(|(source, text)| {
-            item["text"].as_str().map(str::trim) == Some(text)
-                && item["line"]
-                    .as_u64()
-                    .and_then(|n| usize::try_from(n).ok())
-                    .and_then(|n| n.checked_sub(1))
-                    .and_then(|i| self.snapshot.get(i))
-                    .is_some_and(|line| &line.source == source)
-        })
-    }
-}
-
 pub(super) fn missing(
     ledger: &Ledger,
     id: &str,

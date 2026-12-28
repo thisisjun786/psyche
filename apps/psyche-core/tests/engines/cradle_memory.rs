@@ -30,9 +30,8 @@ fn respond(request: &Request, facet: Option<&str>) -> Reply {
             let line = &input(request)["new"][0];
             let quote = &line["text"];
             if WORDS.iter().any(|w| quote == w) {
-                json!({"claims":[{"line":line["line"],"quote":quote,"text":quote,
-                     "holder":"local","kind":"fact","origin":null,"about":null,
-                     "relation":null,"from":null,"through":null,"always":null}]})
+                json!({"claims":[{"line":line["line"],"text":quote,
+                     "holder":"local","kind":"fact"}]})
             } else {
                 json!({"claims":[]})
             }

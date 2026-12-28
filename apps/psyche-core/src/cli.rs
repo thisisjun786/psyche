@@ -24,7 +24,7 @@ Usage:
                                        Copy a session to a fresh ID
   psyche cache [--sessions DIR] [[--session] ID] [--jsonl]
                                        Show cache use for one or all sessions
-  psyche login claude [ACCOUNT]         Sign in with the official client on this computer
+  psyche login claude|codex [ACCOUNT]   Sign in with the official client on this computer
   psyche accounts                       Show the limits known for each subscription sign-in
   psyche start | stop | status          Run the database and report when it is ready
   psyche migrate                        Bring the database up to this version
@@ -43,7 +43,8 @@ PSYCHE_SEAT_POSTGRES selects the database: \"managed\" for the one Psyche runs, 
 the address of a local PostgreSQL server. Neither replaces the other on failure.
 Maintenance requires PSYCHE_RECOVERY. See the recovery guide in the Core README.
 Live commands require ICARUS_BASE_URL and ICARUS_API_KEY, or
-PSYCHE_GATEWAY=claude-subscription for a Claude subscription signed in here.
+PSYCHE_GATEWAY=claude-subscription (Claude) or codex-subscription (ChatGPT) for a
+subscription signed in here.
 PSYCHE_SUBSCRIPTIONS lists more than one sign-in and which to use first.
 
 Run and inspect a session:

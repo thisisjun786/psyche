@@ -21,6 +21,7 @@ const GATEWAY: &str = "PSYCHE_GATEWAY";
 pub(crate) const fn background_model(provider: Provider) -> &'static str {
     match provider {
         Provider::Claude => "haiku",
+        Provider::Codex => "gpt-6-luna",
     }
 }
 
@@ -29,10 +30,11 @@ pub(crate) const fn background_model(provider: Provider) -> &'static str {
 const fn variables(provider: Provider) -> (&'static str, &'static str) {
     match provider {
         Provider::Claude => ("PSYCHE_CLAUDE_CLI", "CLAUDE_CONFIG_DIR"),
+        Provider::Codex => ("PSYCHE_CODEX_CLI", "CODEX_HOME"),
     }
 }
 
-/// The provider in `PSYCHE_GATEWAY=claude-subscription`.
+/// The provider in a setting such as `PSYCHE_GATEWAY=claude-subscription`.
 pub(crate) fn selected(
     lookup: impl Fn(&str) -> Option<String>,
 ) -> Result<Option<Provider>, &'static str> {
@@ -45,13 +47,14 @@ pub(crate) fn selected(
     };
     Provider::parse(name)
         .map(Some)
-        .ok_or("PSYCHE_GATEWAY names an unknown subscription. Use claude-subscription")
+        .ok_or("PSYCHE_GATEWAY names an unknown subscription. Use claude-subscription or codex-subscription")
 }
 
 /// The client's folder inside the home folder when nothing else is chosen.
 const fn usual_folder(provider: Provider) -> &'static str {
     match provider {
         Provider::Claude => ".claude",
+        Provider::Codex => ".codex",
     }
 }
 
@@ -233,18 +236,15 @@ pub(crate) fn missing(provider: Provider) -> String {
 /// # Errors
 /// Names a wrong argument or setting, or a client that is not installed.
 pub fn login(args: &[String]) -> Result<Exit, Failure> {
+    const USE: &str = "use psyche login claude|codex [ACCOUNT]";
     let (provider, account) = match args {
         [_, provider] => (provider, None),
         [_, provider, account] => (provider, Some(account.as_str())),
         _ => {
-            return Err(Failure::new(
-                Exit::Usage,
-                "use psyche login claude [ACCOUNT]",
-            ));
+            return Err(Failure::new(Exit::Usage, USE));
         }
     };
-    let provider = Provider::parse(provider)
-        .ok_or_else(|| Failure::new(Exit::Usage, "use psyche login claude [ACCOUNT]"))?;
+    let provider = Provider::parse(provider).ok_or_else(|| Failure::new(Exit::Usage, USE))?;
     let settings = settings(provider, variable).map_err(|why| Failure::new(Exit::Config, why))?;
     if account.is_some_and(|name| settings.sign_ins.iter().all(|s| s.account != name)) {
         return Err(Failure::new(
@@ -291,10 +291,25 @@ fn describe(standing: &Standing) -> String {
 /// # Errors
 /// Names an invalid setting.
 pub fn accounts(out: &mut impl Write) -> Result<Exit, Failure> {
+    let wrong = |why| Failure::new(Exit::Config, why);
+    let selected = selected(|name| variable(name).ok().flatten())
+        .map_err(|why| Failure::new(Exit::Config, why))?;
+    let raw = variable(SETTING).map_err(wrong)?;
+    let mut shown = Vec::new();
     for provider in Provider::ALL {
-        let settings =
-            settings(provider, variable).map_err(|why| Failure::new(Exit::Config, why))?;
-        for standing in settings.standings() {
+        let standings = settings(provider, variable).map_err(wrong)?.standings();
+        let named = match &raw {
+            Some(raw) => listed(provider, raw, Some).map_err(wrong)?.is_some(),
+            None => false,
+        };
+        let used = |s: &Standing| s.needs_sign_in || s.used.is_some() || !s.limits.is_empty();
+        let chosen = named || selected == Some(provider) || standings.iter().any(used);
+        shown.push((provider, chosen, standings));
+    }
+    // Leave out a client that nobody set up or used, unless that is all.
+    let any = shown.iter().any(|(_, chosen, _)| *chosen);
+    for (provider, _, standings) in shown.into_iter().filter(|s| s.1 || !any) {
+        for standing in standings {
             let (name, state) = (&standing.account, describe(&standing));
             writeln!(out, "{}  {name}  {state}", provider.name())?;
         }
@@ -345,29 +360,41 @@ mod tests {
 
     #[test]
     fn the_usual_folder_is_one_sign_in_however_it_is_named() {
-        let home = tempfile::tempdir().unwrap();
-        let usual = home.path().join(".claude");
-        let link = home.path().join("link");
-        std::fs::create_dir(&usual).unwrap();
-        #[cfg(unix)]
-        std::os::unix::fs::symlink(&usual, &link).unwrap();
-        #[cfg(not(unix))]
-        let link = usual.clone();
-        let env = [("HOME", home.path().to_str().unwrap())];
-        let env = [env[0], ("USERPROFILE", env[0].1)];
-        for path in [&usual, &link] {
-            let list = json!({"claude":[{"account":"a"},{"account":"b","config_dir":path}]});
-            assert!(read(Some(list), &env).unwrap_err().contains("repeats"));
-            let own = [
-                env[0],
-                env[1],
-                ("CLAUDE_CONFIG_DIR", path.to_str().unwrap()),
-            ];
-            assert_eq!(read(None, &own).unwrap().sign_ins[0].directory, None);
+        for (provider, name, variable) in [
+            (Provider::Claude, ".claude", "CLAUDE_CONFIG_DIR"),
+            (Provider::Codex, ".codex", "CODEX_HOME"),
+        ] {
+            let home = tempfile::tempdir().unwrap();
+            let usual = home.path().join(name);
+            let link = home.path().join("link");
+            std::fs::create_dir(&usual).unwrap();
+            #[cfg(unix)]
+            std::os::unix::fs::symlink(&usual, &link).unwrap();
+            #[cfg(not(unix))]
+            let link = usual.clone();
+            let read = |list: Option<Value>, own: Option<&Path>| {
+                settings(provider, |key| {
+                    Ok(match key {
+                        "HOME" | "USERPROFILE" => home.path().to_str().map(Into::into),
+                        SETTING => list.as_ref().map(ToString::to_string),
+                        _ if key == variable => own.and_then(Path::to_str).map(Into::into),
+                        _ => None,
+                    })
+                })
+            };
+            let both = |path: &Path| {
+                let accounts = json!([{"account":"a"},{"account":"b","config_dir":path}]);
+                json!({provider.name(): accounts})
+            };
+            for path in [&usual, &link] {
+                let refused = read(Some(both(path)), None).unwrap_err();
+                assert!(refused.contains("repeats"));
+                let own = read(None, Some(path)).unwrap();
+                assert_eq!(own.sign_ins[0].directory, None);
+            }
+            let other = both(&home.path().join("other"));
+            assert_eq!(read(Some(other), None).unwrap().sign_ins.len(), 2);
         }
-        let other = home.path().join("other");
-        let list = json!({"claude":[{"account":"a"},{"account":"b","config_dir":other}]});
-        assert_eq!(read(Some(list), &env).unwrap().sign_ins.len(), 2);
     }
 
     #[test]
@@ -429,6 +456,10 @@ mod tests {
         assert_eq!(
             select(Some("claude-subscription")),
             Ok(Some(Provider::Claude))
+        );
+        assert_eq!(
+            select(Some("codex-subscription")),
+            Ok(Some(Provider::Codex))
         );
         assert!(select(Some("other-subscription")).is_err());
     }

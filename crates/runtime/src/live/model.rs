@@ -267,17 +267,18 @@ impl Driver {
                 && !self.run.can_retry())
         {
             self.receipt(&mut report).await?;
-            if let Some(reason) = report
-                .error
-                .as_ref()
-                .and_then(psyche_model::responses_diagnostic)
-            {
+            let diagnostic = match report.error.as_ref() {
+                Some(ModelError::Fatal(reason)) if reason == PROTECTED_FIELD => {
+                    Some(PROTECTED_FIELD)
+                }
+                Some(error) => psyche_model::responses_diagnostic(error),
+                None => None,
+            };
+            if let Some(reason) = diagnostic {
                 self.session.note(reason).await?;
-                self.app.health.stop_gateway(reason);
-            } else if let Some(ModelError::Fatal(reason)) = &report.error
-                && reason == PROTECTED_FIELD
-            {
-                self.app.health.stop_gateway(PROTECTED_FIELD);
+                if self.session.stored_text(reason) == reason {
+                    self.app.health.stop_gateway(reason);
+                }
             }
             return Err(Error::Unavailable(Module::Gateway));
         }

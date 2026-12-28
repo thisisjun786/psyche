@@ -52,12 +52,13 @@ impl Privacy<'_> {
         let signature = STANDARD.decode(&payload.signature).map_err(|_| blocked())?;
         if let Ok(text) = std::str::from_utf8(&signature) {
             self.exact(text)?;
-        }
-        if signature.contains(&0) && !payload.signature.starts_with("eyJ") {
-            // Only an interior match in a binary signature is ambiguous.
-            self.exact(&payload.signature.replace("eyJ", "___"))?;
-        } else {
             self.exact(&payload.signature)?;
+        } else if payload.signature.starts_with("eyJ") {
+            return Err(blocked());
+        } else {
+            // Ignore only interior JWT markers in the binary signature's
+            // inspection copy. The original still gets the literal check.
+            self.exact(&payload.signature.replace("eyJ", "eyX"))?;
         }
         self.literals(&Json(decoded))?;
         self.literals(raw)?;

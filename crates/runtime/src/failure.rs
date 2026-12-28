@@ -81,11 +81,11 @@ impl RunHealth {
         });
     }
 
-    pub(crate) fn stop_gateway(&self, diagnostic: &'static str) {
+    pub(crate) fn gateway_retries_exhausted(&self) {
         self.record_stop(Stop {
             cause: Module::Gateway,
             exhausted: None,
-            gateway_diagnostic: Some(diagnostic),
+            gateway_diagnostic: Some("The model retry limit was reached."),
         });
     }
 

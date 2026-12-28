@@ -113,6 +113,7 @@ pub enum Outcome {
     Halted([StepKey; 3]),
     Cancelled,
     Yielded,
+    LocalPolicyBlock,
     ModelFailed(String),
     Worker(WorkerError),
     Unsure(Unsure),
@@ -327,6 +328,7 @@ impl Driver<'_> {
                     }
                     PrivateEnd::Cancelled => return Err(Outcome::Cancelled),
                     PrivateEnd::Yielded => return Err(Outcome::Yielded),
+                    PrivateEnd::LocalPolicyBlock => return Err(Outcome::LocalPolicyBlock),
                     PrivateEnd::ModelFailed(reason) => return Err(Outcome::ModelFailed(reason)),
                     PrivateEnd::TooLong => {
                         if remaining == 0 {

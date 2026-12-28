@@ -46,6 +46,8 @@ pub enum Why {
     StillRunning,
     Limit,
     ModelFailed,
+    MalformedStream,
+    LocalPolicyBlock,
     CutOff,
     KeepsDying,
 }
@@ -661,7 +663,9 @@ impl Run {
                         self.compacted = true;
                         return vec![Do::Write, Do::Compact { attempt }];
                     }
-                    ModelError::Later if self.can_retry() => {}
+                    ModelError::Later | ModelError::MalformedStream if self.can_retry() => {}
+                    ModelError::MalformedStream => return self.end(Why::MalformedStream),
+                    ModelError::LocalPolicyBlock => return self.end(Why::LocalPolicyBlock),
                     ModelError::Fatal | ModelError::TooLong | ModelError::Later => {
                         return self.model_failed();
                     }
@@ -700,7 +704,12 @@ impl Run {
                 }
                 None => vec![],
             },
-            (State::Judging, Event::Denied { id, rev }) if judged(id, rev).is_some() => {
+            (State::Judging, Event::PolicyBlocked { id, rev }) if judged(id, rev).is_some() => {
+                self.end(Why::LocalPolicyBlock)
+            }
+            (State::Judging, Event::Denied { id, rev } | Event::PolicyDenied { id, rev })
+                if judged(id, rev).is_some() =>
+            {
                 self.mark(id, Mark::Blocked);
                 self.settle()
             }

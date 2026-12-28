@@ -81,6 +81,21 @@ async fn provider_delay_and_default_wait_preserve_the_summary_and_retry_front() 
 }
 
 #[tokio::test(start_paused = true)]
+async fn malformed_optional_summary_exhausts_its_retry_then_uses_the_original_history() {
+    for format in FORMATS {
+        let dir = tempfile::tempdir().unwrap();
+        let steps = script(WINDOW, [Malformed, Malformed, Text("finished")]);
+        let (live, model, _) = start_paused(&dir.path().join("chat"), format, WINDOW, steps).await;
+        let receipts = finish(live, 0).await;
+        assert_eq!(receipts.len(), 4);
+        let sent = model.sent.lock().unwrap();
+        assert_eq!(sent[1].bytes, sent[2].bytes);
+        assert!(sent[0].is_continued_by(&sent[3]));
+        assert!(!body(&sent[3]).contains("concise handoff"));
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn summary_exhausts_the_same_single_retry_and_keeps_both_receipts() {
     for format in FORMATS {
         for window in WINDOWS {

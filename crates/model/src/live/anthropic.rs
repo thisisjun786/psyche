@@ -93,13 +93,17 @@ impl Anthropic {
 
     pub(crate) fn event(&mut self, raw: &str) -> Result<Vec<Piece>, ModelError> {
         if !self.closed
+            && raw.trim_start().starts_with('{')
             && let Ok(event) = serde_json::from_str(raw)
             && let Some(pieces) = self.accept(event)
         {
             return Ok(pieces);
         }
         self.closed = true;
-        Err(ModelError::Later { after_ms: None })
+        if self.calls > super::MAX_CALLS {
+            return Err(super::failure::later());
+        }
+        Err(super::failure::malformed())
     }
 
     fn accept(&mut self, event: Event<'_>) -> Option<Vec<Piece>> {
@@ -172,10 +176,10 @@ impl Anthropic {
                     "tool_use" => {
                         // Messages streams calls before the stop reason, so bound them
                         // as they arrive. Responses can inspect the entire output first.
-                        if self.calls >= super::MAX_CALLS {
+                        self.calls += 1;
+                        if self.calls > super::MAX_CALLS {
                             return None;
                         }
-                        self.calls += 1;
                         #[derive(Deserialize)]
                         struct Tool<'a> {
                             id: String,

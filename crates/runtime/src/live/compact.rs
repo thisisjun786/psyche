@@ -337,7 +337,13 @@ impl Driver {
         }
         // A change in history invalidates summary text, never a provider wait.
         if let Some(error) = report.error.take_if(|e| !matches!(e, ModelError::TooLong)) {
-            if !overflow && matches!(error, ModelError::Later { .. }) && !self.run.can_retry() {
+            if !overflow
+                && matches!(
+                    error,
+                    ModelError::Later { .. } | ModelError::MalformedStream(_)
+                )
+                && !self.run.can_retry()
+            {
                 return self.send_unshortened(report).await;
             }
             let failed = self.model_failure(error);

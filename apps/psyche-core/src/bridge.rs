@@ -90,6 +90,22 @@ impl Journal {
         Ok((!ended).then(|| run.0.to_string()))
     }
 
+    // Public history omits failed attempts. Only a fixed diagnostic from
+    // the final attempt of this run may leave the trusted journal view.
+    fn malformed_reason(&self, run: RunId, seq: u64) -> Option<&'static str> {
+        let entries = self.db.entries(&self.key).ok()?;
+        let last = entries
+            .items
+            .iter()
+            .rev()
+            .filter(|i| i.run == run && i.seq < seq)
+            .find(|i| matches!(i.event, Entry::Answer { .. } | Entry::Used(_)))?;
+        let Entry::Answer { answer, .. } = &last.event else {
+            return None;
+        };
+        psyche_model::recorded_diagnostic(answer.native_stop.as_deref()?)
+    }
+
     fn tool(&self, event: &psyche_runtime::Event, call: &str) -> Result<String, Error> {
         for item in self.history()?.into_iter().rev() {
             if item.run == event.run
@@ -204,6 +220,21 @@ impl Projection {
                     answer: answer.unwrap_or_default(),
                 },
                 "Stopped" => Event::Stopped { seq, run },
+                "LocalPolicyBlock" => Event::Error {
+                    id: None,
+                    run: Some(run),
+                    code: "local_policy_block".into(),
+                    cause: "Local policy blocked a protected model field or repeated unsafe tool arguments.".into(),
+                },
+                "MalformedStream" => {
+                    let detail = self.journal.malformed_reason(event.run, seq);
+                    Event::Error {
+                        id: None,
+                        run: Some(run),
+                        code: "malformed_stream".into(),
+                        cause: detail.unwrap_or("The provider returned a malformed model response.").into(),
+                    }
+                }
                 _ => Event::Error {
                     id: None,
                     run: Some(run),
@@ -390,7 +421,9 @@ impl Bridge {
                             code: "module_unavailable".into(),
                             cause: module_cause(module, &health),
                         }))
-                    } else if matches!(event.kind, EventKind::ToolEnded { .. }) {
+                    } else if matches!(event.kind, EventKind::ToolEnded { .. })
+                        || matches!(&event.kind, EventKind::Ended { why, .. } if why == "MalformedStream")
+                    {
                         tokio::task::block_in_place(|| projection.project(event))
                     } else {
                         projection.project(event)

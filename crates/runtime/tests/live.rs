@@ -582,7 +582,7 @@ async fn live_masking_releases_decided_text_before_end_and_flushes_once() {
 }
 
 #[tokio::test]
-async fn a_rejected_reply_drops_its_pending_prefix_before_a_block_only_retry() {
+async fn a_policy_block_drops_its_pending_prefix_before_the_next_input() {
     let dir = tempfile::tempdir().unwrap();
     let model = automatic(|turn| {
         if turn == 1 {
@@ -617,8 +617,13 @@ async fn a_rejected_reply_drops_its_pending_prefix_before_a_block_only_retry() {
         loop {
             match events.recv().await.unwrap().kind {
                 EventKind::Text(text) => previews.push(text),
-                EventKind::Failure(reason) => rejected |= reason.contains("protected"),
-                EventKind::Used(_) | EventKind::Retrying { .. } => {}
+                EventKind::Used(_) | EventKind::Unread { .. } => {}
+                EventKind::Ended { why, answer: None } => {
+                    assert_eq!(why, "LocalPolicyBlock");
+                    assert!(!rejected);
+                    rejected = true;
+                    live.say("try again", Delivery::Immediate).await.unwrap();
+                }
                 EventKind::Ended { answer, .. } => {
                     assert_eq!(answer.as_deref(), Some("retry «redacted-secret»"));
                     break;

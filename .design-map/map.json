@@ -2465,7 +2465,7 @@
         "0015",
         "0034"
       ],
-      "status": "planned",
+      "status": "verified",
       "dialogue": "aligned",
       "scene": "모델이 도구 인자에 비밀값을 적으면 그 호출만 거절된다. 모델은 이유를 보고 고쳐서 일을 이어 간다.",
       "must_keep": [
@@ -2480,7 +2480,6 @@
         "로컬 차단을 게이트웨이 장애로 알리거나 다른 공급자로 우회해 다시 보내는 구현",
         "오류 문구를 보고 원인을 추측하거나 진단 메시지에 가려야 할 원값을 싣는 구현"
       ],
-      "current_gap": "received() runs the heuristic field check on tool arguments and stops the turn before the existing MASKED_ARGUMENTS refusal can run.",
       "evidence": [
         "masking-failure-incidents",
         "agent-violation-feedback",
@@ -2524,7 +2523,12 @@
       ],
       "issues": [
         376
-      ]
+      ],
+      "proof": {
+        "commit": "883f6e703c9871ee81affd8f178f89ac0cf84993",
+        "checked_at": "2026-12-28",
+        "evidence": "2,966 tests and 21 doctests passed offline, 84 skipped. masking, outbound and gateway_keys cover safe siblings, correction, redaction, retry limits, zero sends, recovery and three diagnostic codes."
+      }
     },
     {
       "id": "pillar/failure-mode-policy",

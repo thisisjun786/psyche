@@ -277,7 +277,12 @@ impl Driver {
             if let Some(advisor) = &self.app.parts.advisor
                 && matches!(
                     self.run.why,
-                    Why::CutOff | Why::ModelFailed | Why::KeepsDying | Why::Limit
+                    Why::CutOff
+                        | Why::ModelFailed
+                        | Why::MalformedStream
+                        | Why::LocalPolicyBlock
+                        | Why::KeepsDying
+                        | Why::Limit
                 )
             {
                 let context = self.advice_context()?;
@@ -345,7 +350,12 @@ impl Driver {
                 // User stops still suppress success and unknown effects always win.
                 if matches!(
                     self.run.why,
-                    Why::Answer | Why::ModelFailed | Why::Limit | Why::CutOff
+                    Why::Answer
+                        | Why::ModelFailed
+                        | Why::MalformedStream
+                        | Why::LocalPolicyBlock
+                        | Why::Limit
+                        | Why::CutOff
                 ) || reason == "unknown"
                 {
                     why = reason.into();

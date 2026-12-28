@@ -214,12 +214,19 @@ fn cutoffs_preserve_usage_only() {
 #[test]
 fn failed_or_malformed_answer_cannot_release_an_earlier_call() {
     assert!(complete(&format!("{CALL},{CALL}")).is_err());
+    let broken_message = r#"{"type":"message","content":[null]}"#;
+    assert!(matches!(
+        complete(&format!("{CALL},{broken_message}")),
+        Err(ModelError::MalformedStream(_))
+    ));
     for args in ["false", "[]", "{", "{} {}"] {
         let invalid =
             format!(r#"{{"type":"function_call","call_id":"x","name":"t","arguments":"{args}"}}"#);
         assert_eq!(
             complete(&format!("{CALL},{invalid}")),
-            Err(ModelError::Later { after_ms: None })
+            Err(ModelError::MalformedStream(
+                "Responses function arguments must be a complete JSON object."
+            ))
         );
     }
     assert!(complete(&format!("{CALL},{{\"type\":\"function_call\"}}")).is_err());
@@ -376,8 +383,8 @@ fn duplicate_call_diagnostic_contains_no_provider_text() {
     let call = CALL.replace("invoke", "sensitive-identifier");
     assert_eq!(
         complete(&format!("{call},{call}")),
-        Err(ModelError::Fatal(
-            "Responses repeated a function call ID.".into()
+        Err(ModelError::MalformedStream(
+            "Responses repeated a function call ID."
         ))
     );
 }
@@ -408,6 +415,7 @@ fn direct_body_must_confirm_completion_and_preserve_rejected_usage() {
     ] {
         let raw = format!(r#"{{{metadata},"output":[{CALL}],"usage":{{"output_tokens":14008}}}}"#);
         let error = decoder.body(&raw).unwrap_err();
+        assert!(matches!(error, ModelError::MalformedStream(_)));
         assert!(responses_diagnostic(&error).is_some());
         assert_eq!(decoder.usage.output, Some(14008));
     }
@@ -421,11 +429,12 @@ fn direct_body_must_confirm_completion_and_preserve_rejected_usage() {
         ]
     ));
     assert_eq!(
-        responses_diagnostic(&ModelError::Fatal(
-            "Responses event is malformed. private".into()
+        responses_diagnostic(&ModelError::MalformedStream(
+            "Responses event is malformed. private"
         )),
         None
     );
+    assert_eq!(responses_diagnostic(&ModelError::Fatal(EVENT.into())), None);
 }
 
 #[test]
@@ -436,6 +445,9 @@ fn item_previews_cannot_supply_missing_terminal_calls() {
         assert!(decoder.event(&preview).unwrap().is_empty());
     }
     let final_event = r#"{"type":"response.completed","response":{"finish_reason":"tool_calls","output":[],"usage":{"output_tokens":241}}}"#;
-    assert!(decoder.event(final_event).is_err());
+    assert!(matches!(
+        decoder.event(final_event),
+        Err(ModelError::MalformedStream(_))
+    ));
     assert_eq!(decoder.usage.output, Some(241));
 }

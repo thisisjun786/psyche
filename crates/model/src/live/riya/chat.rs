@@ -64,7 +64,7 @@ impl Chat {
                 Some("tool_calls") if !self.calls.is_empty() => Stop::Calls,
                 Some("length") => Stop::CutOff,
                 Some("content_filter") => Stop::Refused,
-                _ => return Err(later()),
+                _ => return Err(malformed()),
             });
         }
         if delta["content"].is_null() {
@@ -75,7 +75,7 @@ impl Chat {
         // A provider must not be able to echo the credential across deltas.
         let pending = &self.text[self.sent..];
         if pending.contains(secret) {
-            return Err(malformed());
+            return Err(ModelError::LocalPolicyBlock);
         }
         let hold = (1..secret.len().min(pending.len() + 1))
             .rev()
@@ -93,7 +93,10 @@ impl Chat {
 
     fn fragment(&mut self, part: &Value) -> Result<(), ModelError> {
         let index = part["index"].as_u64().ok_or_else(malformed)?;
-        if index >= MAX_CALLS as u64 || index > self.calls.len() as u64 {
+        if index > self.calls.len() as u64 {
+            return Err(malformed());
+        }
+        if index >= MAX_CALLS as u64 {
             return Err(later());
         }
         if index == self.calls.len() as u64 {
@@ -127,7 +130,7 @@ impl Chat {
         secret: &str,
         attempt: &super::SendGuard<'_>,
     ) -> Result<Vec<Piece>, ModelError> {
-        let stop = self.stop.take().ok_or_else(later)?;
+        let stop = self.stop.take().ok_or_else(malformed)?;
         let mut pieces = Vec::new();
         if self.sent < self.text.len() {
             pieces.push(Piece::Text(self.text[self.sent..].into()));
@@ -139,7 +142,7 @@ impl Chat {
         // preceding tool results. Keep it out of visible text and previews.
         if !self.reasoning.is_empty() && matches!(stop, Stop::Done | Stop::Calls) {
             if self.reasoning.contains(secret) {
-                return Err(malformed());
+                return Err(ModelError::LocalPolicyBlock);
             }
             let billing = attempt.billing.as_ref().ok_or_else(malformed)?;
             let raw =
@@ -156,10 +159,11 @@ impl Chat {
                 if call.id.trim().is_empty()
                     || call.tool.trim().is_empty()
                     || !ids.insert(call.id.clone())
-                    || call.tool.contains(secret)
-                    || call.id.contains(secret)
                 {
                     return Err(malformed());
+                }
+                if call.tool.contains(secret) || call.id.contains(secret) {
+                    return Err(ModelError::LocalPolicyBlock);
                 }
                 check_arguments(&call.arguments, secret)?;
                 pieces.push(Piece::Block(Block::Call {

@@ -219,6 +219,26 @@ async fn direct_json_errors_preserve_classification_and_cancellation() {
 }
 
 #[tokio::test]
+async fn malformed_stream_events_do_not_expose_provider_data() {
+    for format in [Format::Messages, Format::Responses] {
+        for raw in [
+            r#"{"private":"payload""#,
+            r#"{"type":42,"private":"payload"}"#,
+            r#"{"type":"error","error":["payload"]}"#,
+            r#"{"type":"response.failed","response":null}"#,
+            r#"{"type":"error","error":{}}"#,
+            "[DONE]",
+        ] {
+            let error = run(format, reply(200, &format!("data: {raw}\n\n")))
+                .await
+                .unwrap_err();
+            assert!(matches!(error, ModelError::MalformedStream(_)));
+            assert!(!format!("{error:?}").contains("payload"));
+        }
+    }
+}
+
+#[tokio::test]
 async fn direct_json_requires_one_complete_terminal_body_before_releasing_calls() {
     let output = json!([
         {"type":"function_call","call_id":"1","name":"read","arguments":"{}"}
@@ -230,7 +250,10 @@ async fn direct_json_requires_one_complete_terminal_body_before_releasing_calls(
         body.replace("completed", "in_progress"),
         json!({"output":output}).to_string(),
     ] {
-        assert!(run(Format::Responses, json_reply(&invalid)).await.is_err());
+        assert!(matches!(
+            run(Format::Responses, json_reply(&invalid)).await,
+            Err(ModelError::MalformedStream(_))
+        ));
     }
 }
 

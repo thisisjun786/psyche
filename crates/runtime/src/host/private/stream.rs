@@ -26,7 +26,9 @@ pub(super) async fn answer(
     let new_request = wire.is_none();
     let wire = match wire {
         Some(wire) => wire,
-        None => wire.insert(Privacy(control.hidden).wire(request, |safe| model.wire(safe))?),
+        None => {
+            wire.insert(Privacy(control.hidden).checked_wire(request, |safe| model.wire(safe))?)
+        }
     };
     if control.stopped().is_some() {
         return Err(ModelError::Cancelled);

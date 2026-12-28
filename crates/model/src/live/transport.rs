@@ -21,8 +21,8 @@ use serde_json::Value;
 
 use super::{
     anthropic::Anthropic,
-    failure::{classify, later, malformed},
-    responses::Responses,
+    failure::{classify, invalid_wire, later, malformed},
+    responses::{Responses, responses_diagnostic},
     riya::{self, Chat, Riya, RiyaReceipt, request::chat_body},
     sse::{Frames, MAX_EVENT},
 };
@@ -279,9 +279,9 @@ impl Gateway {
         struct Header {
             model: String,
         }
-        let Header { model } = serde_json::from_slice(&wire.bytes).map_err(|_| malformed())?;
+        let Header { model } = serde_json::from_slice(&wire.bytes).map_err(|_| invalid_wire())?;
         if wire.ends.last().is_some_and(|&end| end > wire.plain.len()) {
-            return Err(malformed());
+            return Err(invalid_wire());
         }
         // Foreground requests replay the core's latest durable model choice.
         if let Some((_, task, expected)) = &self.budget
@@ -305,7 +305,7 @@ impl Gateway {
                     .to_str()
                     .ok()
                     .and_then(|key| key.strip_prefix("Bearer "))
-                    .ok_or_else(malformed)?;
+                    .ok_or_else(invalid_wire)?;
                 if model.contains(char::is_control) {
                     return Err(ModelError::Fatal("Invalid RIYA request".into()));
                 }
@@ -524,7 +524,7 @@ impl Answer<'_> {
         let attempt = self.attempt.as_mut().ok_or_else(later)?;
         if raw == "[DONE]" {
             let Decoder::Chat(chat, secret) = &mut self.decoder else {
-                return Err(later());
+                return Err(malformed());
             };
             self.pieces = chat.finish(secret, attempt)?.into();
             return Ok(());
@@ -688,10 +688,12 @@ impl Answering for Answer<'_> {
             }
             if matches!(
                 result,
-                Err(ModelError::Later { .. }) | Ok(Piece::End(psyche_types::Stop::CutOff))
+                Err(ModelError::Later { .. } | ModelError::MalformedStream(_))
+                    | Ok(Piece::End(psyche_types::Stop::CutOff))
             ) && let Some(attempt) = &mut self.attempt
             {
-                attempt.retry_reason.get_or_insert(ANSWER);
+                let detail = result.as_ref().err().and_then(responses_diagnostic);
+                attempt.retry_reason.get_or_insert(detail.unwrap_or(ANSWER));
             }
             if matches!(result, Err(_) | Ok(Piece::End(_))) {
                 self.response = None;

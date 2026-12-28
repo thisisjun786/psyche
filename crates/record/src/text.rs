@@ -290,6 +290,35 @@ pub fn copies_private_context(items: &[Item], caller: [usize; 2], id: &str, call
 /// including when restoring a run before its permission decision.
 pub const MASKED_ARGUMENTS: &str = r#"{"_psyche_masked":true}"#;
 
+fn mask_arguments(args: &mut Json, hidden: &[String]) -> bool {
+    if args.0 == MASKED_ARGUMENTS
+        || !Inspect::new(hidden).json(&args.0)
+        || psyche_masking::file_content(&args.0, false) != args.0
+    {
+        args.0 = MASKED_ARGUMENTS.into();
+        return true;
+    }
+    false
+}
+
+/// Prepare editable fields before the stream checks signed items and IDs.
+/// Leave adjacent text intact for the runtime's whole-span masking pass.
+/// This does not authorize a call or replace the final journal check.
+pub fn mask_received_fields(blocks: &mut [Block], hidden: &[String]) -> Option<()> {
+    for block in blocks {
+        match block {
+            Block::Call { args, .. } => {
+                mask_arguments(args, hidden);
+            }
+            Block::Opaque { provider, raw, .. } if provider == Format::Responses.name() => {
+                responses::mask(&mut raw.0, hidden)?;
+            }
+            _ => {}
+        }
+    }
+    Some(())
+}
+
 fn answer_text(answer: &mut Answer, hidden: &[String]) -> Option<()> {
     for block in &mut answer.blocks {
         match block {
@@ -319,8 +348,7 @@ pub fn mask_answer(answer: &Answer, hidden: &[String]) -> Option<(Answer, Vec<us
         let Block::Call { args, .. } = block else {
             continue;
         };
-        if args.0 == MASKED_ARGUMENTS || !Inspect::new(hidden).json(&args.0) {
-            args.0 = MASKED_ARGUMENTS.into();
+        if mask_arguments(args, hidden) {
             blocked.push(index);
         }
     }

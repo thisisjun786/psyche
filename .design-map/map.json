@@ -1877,13 +1877,14 @@
         "단순 pg_dump만 뜨고 대용량 파일이나 철회 장부 재적용을 빠뜨리는 구현",
         "이미 적용된 마이그레이션을 사후 수정해 기존 저장소 업그레이드를 깨뜨리는 구현"
       ],
-      "current_gap": "저장소 기능과 복원 시험을 검증했다. 제품별 표 등록, 별도 장부 보관, 승인·일정 확인 화면과 회상 색인 재구축은 연결하는 코어가 맡는다.",
+      "current_gap": "Core restores PostgreSQL sessions. Keep the ledger and checkpoint independently. File-only seats need migration before enrollment.",
       "evidence": [
         "atlas-honcho-removal",
         "review-postgresql",
         "review-pgvector",
         "review-xtdb",
-        "review-provenance-semirings"
+        "review-provenance-semirings",
+        "mnemosyne-recovery"
       ],
       "decision_lines": [
         {
@@ -1907,7 +1908,11 @@
       "live_paths": [
         "crates/storage/",
         "crates/seat-pg/",
-        "crates/recall-pg/"
+        "crates/recall-pg/",
+        "apps/psyche-core/",
+        "crates/record/",
+        "Cargo.lock",
+        ".github/workflows/ci.yml"
       ],
       "ignore_paths": [],
       "done_when": [
@@ -1917,7 +1922,8 @@
         "빈 환경에 복원한 대화·권한·미완료 작업 중 하나라도 다르면 업그레이드를 시작하지 않는다 (test)",
         "다시 만든 결과에서 이유를 설명할 수 없는 차이가 한 건이라도 나오면 기존 결과를 교체하지 않는다 (test)",
         "복원으로 달라진 승인·일정을 사용자가 확인할 때까지 알림과 발송이 시작되지 않는다 (test)",
-        "백업 시점 이후 발송한 건은 복원으로 되돌아가지 않는 별도 외부 발송 장부와 대조해 재발송하지 않는다 (test)"
+        "백업 시점 이후 발송한 건은 복원으로 되돌아가지 않는 별도 외부 발송 장부와 대조해 재발송하지 않는다 (test)",
+        "Retry interrupted restores with the latest exclusions, withdrawals and rebuilt indexes (test)"
       ],
       "issues": [
         28,
@@ -1927,9 +1933,9 @@
         272
       ],
       "proof": {
-        "commit": "583bb57224291616b1f9afd0e22eab190b3597f2",
+        "commit": "7fd719143cb45618f6e0cab8062d97e5b6d1ce52",
         "checked_at": "2026-12-28",
-        "evidence": "PostgreSQL 18.7·pgvector·Neo4j 5.26 연동 포함 저장소 34건, 좌석 19건 통과. 동시점 복원, 손상 거부, 철회 노출 0건, 독립 사건·발급 위치 보존, 연결 대조·교체 거부, 복원 중 변조·업그레이드 충돌 차단, 재확인 전 발송 차단과 중복 방지 검증."
+        "evidence": "PostgreSQL 18.7 passed 40 recovery, 6 session, 2 operator, 39 recall and 11 update tests covering withdrawals, retries, dependency audits, search and approval. 2,929 tests and 21 doctests passed."
       }
     },
     {

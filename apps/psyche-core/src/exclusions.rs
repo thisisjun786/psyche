@@ -211,10 +211,6 @@ impl Exclusions {
         text: &str,
         entries: &Entries,
     ) -> Result<Option<LateNotice>, &'static str> {
-        let wish = words::late(text);
-        if matches!(wish, Late::No) || self.pending.lock().map_err(|_| UNAVAILABLE)?.is_some() {
-            return Ok(None);
-        }
         let said = || {
             entries.items.iter().filter_map(|item| match &item.event {
                 Entry::Words(message) if !entries.withdrawn.contains(&item.seq) => {
@@ -223,13 +219,15 @@ impl Exclusions {
                 _ => None,
             })
         };
-        let kinds = match wish {
+        let kinds = match words::late(text) {
+            Late::No => return Ok(None),
+            _ if self.pending.lock().map_err(|_| UNAVAILABLE)?.is_some() => return Ok(None),
             Late::Kinds(kinds) => words::resolve(kinds, said().rev().map(|(_, text)| text)),
-            _ => {
+            Late::Previous(reference) => {
                 let Some((seq, before)) = said().next_back() else {
                     return Ok(None);
                 };
-                match words::previous(before) {
+                match words::previous(before, reference) {
                     Previous::Nothing => return Ok(None),
                     Previous::Kinds(kinds) => kinds,
                     Previous::Unclear => {

@@ -340,9 +340,8 @@ pub(super) fn beside(text: &str) -> Beside {
 /// What a direct instruction points at, before any value is read.
 #[derive(Default)]
 struct Wish {
-    /// "it", "this" or "that" stands for a detail stated elsewhere.
-    /// It can only mean something stated before this offset.
-    pronoun: Option<usize>,
+    /// A pronoun can only refer to details stated before this offset.
+    pronoun: Option<(usize, Reference)>,
     kinds: Kinds,
     named: Vec<String>,
     /// A clause the person wants left out, as a byte range.
@@ -484,7 +483,7 @@ fn korean(sentence: &str, base: usize, end: usize, wish: &mut Wish) -> Result<()
                 | "\u{adf8}"
         )
     {
-        wish.pronoun = Some(end);
+        wish.pronoun = Some((end, Reference::One));
     } else if let Some((_, kind, _)) = mentions(subject, &Kinds::new()).pop() {
         wish.kinds.insert(kind);
     } else if label.split(' ').count() <= 4 {
@@ -613,8 +612,9 @@ fn instruction(direct: &str, declared: &[Declared]) -> Result<Wish, &'static str
         .iter()
         .filter_map(|phrase| direct.rfind(phrase))
         .max()
+        && wish.pronoun.is_none_or(|(before, _)| before < at)
     {
-        wish.pronoun = wish.pronoun.max(Some(at));
+        wish.pronoun = Some((at, Reference::One));
     }
     Ok(wish)
 }
@@ -656,7 +656,12 @@ fn read_object(
         {
             // "Don't log it" is about program output.
             if verb != "log " {
-                wish.pronoun = Some(object_at);
+                let reference = if matches!(first, "them" | "these" | "those") {
+                    Reference::Plural
+                } else {
+                    Reference::One
+                };
+                wish.pronoun = Some((object_at, reference));
                 let end = after
                     .find([',', '(', '\u{2014}'])
                     .map_or(span.end, |at| object_at + first.len() + at);
@@ -806,7 +811,7 @@ struct Targets {
     /// Values without a name. They get no lasting rule.
     details: Vec<String>,
     /// Only a pronoun. It can refer to the message before this one.
-    bare: bool,
+    bare: Option<Reference>,
     /// What "it" stands for ends here and began with this sentence.
     statement: Option<std::ops::Range<usize>>,
     spans: Vec<std::ops::Range<usize>>,
@@ -868,7 +873,7 @@ fn targets(plain: &str, direct: &str) -> Result<Targets, &'static str> {
     let mut found = Targets {
         kinds: std::mem::take(&mut wish.kinds),
         details: Vec::new(),
-        bare: false,
+        bare: None,
         statement: None,
         spans: wish.spans.clone(),
     };
@@ -912,7 +917,7 @@ fn targets(plain: &str, direct: &str) -> Result<Targets, &'static str> {
     if found.details.iter().any(String::is_empty) {
         return Err(ASK);
     }
-    let Some(until) = wish.pronoun else {
+    let Some((until, reference)) = wish.pronoun else {
         return Ok(found);
     };
     let mut kinds = Kinds::new();
@@ -987,8 +992,9 @@ fn targets(plain: &str, direct: &str) -> Result<Targets, &'static str> {
                     // The core cannot tell which words to leave out.
                     return Err(ASK);
                 }
-                found.bare =
-                    others.is_empty() && found.kinds.is_empty() && found.details.is_empty();
+                if others.is_empty() && found.kinds.is_empty() && found.details.is_empty() {
+                    found.bare = Some(reference);
+                }
             }
         }
         _ => return Err(ASK),
@@ -1096,7 +1102,7 @@ fn unmet(plain: &str, lower: &str, direct: &str, found: &Targets, turn: &Turn) -
         return true;
     }
     let nothing = found.kinds.is_empty() && found.details.is_empty();
-    let refused = nothing && !found.bare && refused(direct);
+    let refused = nothing && found.bare.is_none() && refused(direct);
     // "My sister is pregnant. That shouldn't be saved."
     if refused
         && sentences(direct)
@@ -1145,12 +1151,19 @@ fn copied(values: &[String]) -> Vec<String> {
     values.iter().map(|value| copies(value).0).collect()
 }
 
+/// Only an explicit plural can select several earlier details.
+#[derive(Clone, Copy)]
+pub(super) enum Reference {
+    One,
+    Plural,
+}
+
 /// An instruction whose value is not in the same message.
 pub(super) enum Late {
     No,
     Kinds(Kinds),
     /// It can only mean the previous message.
-    Previous,
+    Previous(Reference),
 }
 
 /// "The number" after "my locker number is 4417" means the locker number.
@@ -1179,14 +1192,17 @@ pub(super) fn late(text: &str) -> Late {
         Ok(found)
             if found.kinds.is_empty()
                 && found.details.is_empty()
-                && !found.bare
+                && found.bare.is_none()
                 && short
                 && declared(&direct).is_empty()
                 && refused(&direct) =>
         {
-            Late::Previous
+            Late::Previous(Reference::One)
         }
-        Ok(found) if found.bare => Late::Previous,
+        Ok(Targets {
+            bare: Some(reference),
+            ..
+        }) => Late::Previous(reference),
         Ok(found) if !found.kinds.is_empty() && found.details.is_empty() => {
             match filter(text.to_owned(), &found.kinds) {
                 Ok(turn) if turn.values.is_empty() => Late::Kinds(found.kinds),
@@ -1201,14 +1217,15 @@ pub(super) fn late(text: &str) -> Late {
 pub(super) enum Previous {
     Nothing,
     Kinds(Kinds),
-    /// It says more than its named details, so no rule covers all of it.
+    /// The request does not identify which earlier details to exclude.
     Unclear,
 }
 
-pub(super) fn previous(text: &str) -> Previous {
+pub(super) fn previous(text: &str, reference: Reference) -> Previous {
     let (plain, lower) = copies(text);
     let direct = opaque(&lower);
     let mut all = Kinds::new();
+    let mut values = BTreeSet::new();
     for (at, sentence) in sentences(&direct) {
         let words = &plain[at..at + sentence.len()];
         if filler(sentence) || words.contains("[not kept: ") {
@@ -1226,6 +1243,12 @@ pub(super) fn previous(text: &str) -> Previous {
                 if !phrase::leftover(words, &turn.values) && phrase::clause(sentence).is_none() =>
             {
                 all.extend(kinds);
+                if matches!(reference, Reference::One) {
+                    values.extend(turn.values);
+                    if all.len() > 1 || values.len() > 1 {
+                        return Previous::Unclear;
+                    }
+                }
             }
             _ => return Previous::Unclear,
         }
@@ -1791,7 +1814,7 @@ mod tests {
             "Actually, please don't keep that.",
             "Don't keep them.",
         ] {
-            assert!(matches!(late(text), Late::Previous), "{text}");
+            assert!(matches!(late(text), Late::Previous(_)), "{text}");
         }
     }
 
@@ -1967,7 +1990,7 @@ mod tests {
                 let _ = filter(turn.stored, &rules);
             }
             late(&text);
-            previous(&text);
+            previous(&text, Reference::One);
         }
     }
 
@@ -2019,21 +2042,28 @@ mod tests {
             "My locker is 4417 and the combo is 12-34-56.",
             "My locker number is 4417 and I have diabetes.",
         ] {
-            assert!(matches!(previous(text), Previous::Unclear), "{text}");
+            assert!(
+                matches!(previous(text, Reference::One), Previous::Unclear),
+                "{text}"
+            );
         }
         for text in [
             "My locker number is 4417.",
             "My locker number is 4417. Meet at 19:30.",
+            "My room number is 4417. My room number is 4417.",
             "The password is Horse.",
             "The code is 4417.",
         ] {
             assert!(
-                matches!(previous(text), Previous::Kinds(k) if k.len() == 1),
+                matches!(previous(text, Reference::One), Previous::Kinds(k) if k.len() == 1),
                 "{text}"
             );
         }
         for text in ["Fix the login test.", "What time is it?"] {
-            assert!(matches!(previous(text), Previous::Nothing), "{text}");
+            assert!(
+                matches!(previous(text, Reference::One), Previous::Nothing),
+                "{text}"
+            );
         }
     }
 
@@ -2357,10 +2387,10 @@ mod tests {
             "\u{ae30}\u{c5b5}\u{d560} \u{d544}\u{c694} \u{c5c6}\u{c5b4}.",
             "\u{c800}\u{c7a5}\u{d558}\u{ba74} \u{c548} \u{b3fc}.",
         ] {
-            assert!(matches!(late(text), Late::Previous), "{text}");
+            assert!(matches!(late(text), Late::Previous(_)), "{text}");
         }
         for text in ["Don't keep it short.", "Did you not keep it?", "Fix it."] {
-            assert!(!matches!(late(text), Late::Previous), "{text}");
+            assert!(!matches!(late(text), Late::Previous(_)), "{text}");
         }
         // "The number" can only mean the number that was stated.
         for text in [
@@ -2474,7 +2504,9 @@ mod tests {
                 assert!(turn.is_err() || !turn.unwrap().values.is_empty(), "{text}");
                 // The same refusal can come as the next message.
                 let heard = match late(refusal) {
-                    Late::Previous => !matches!(previous(said), Previous::Nothing),
+                    Late::Previous(reference) => {
+                        !matches!(previous(said, reference), Previous::Nothing)
+                    }
                     Late::Kinds(_) => true,
                     Late::No => prepare((*refusal).into(), &mut Kinds::new()).is_err(),
                 };
@@ -2536,7 +2568,10 @@ mod tests {
                 let turn = prepare(text.clone(), &mut rules);
                 assert_eq!(turn.map(|t| t.stored), Ok(text.clone()));
                 assert!(rules.is_empty() && !claims::request(&text), "{text}");
-                assert!(matches!(previous(said), Previous::Nothing), "{said}");
+                assert!(
+                    matches!(previous(said, Reference::One), Previous::Nothing),
+                    "{said}"
+                );
             }
         }
     }

@@ -11,6 +11,7 @@ The storage engine owns the PostgreSQL schema, migrations, bootstrap scripts, ob
 - `src/large_files.rs`: S3-compatible and built-in large-file blob store (`LargeFiles`, signed transfers, GC pinning).
 - `postgres/migrations/`: forward-only, immutable SQL migrations (`NNNN_<snake_case>.sql`). Never edit or delete an applied migration.
 - `postgres/compose.yaml`: pinned `pgvector/pgvector` image and container configuration for PostgreSQL.
+- `src/server.rs`: starts, holds and stops the PostgreSQL that comes with storage ([how it works](postgres/server/README.md#run-it)).
 - `postgres/server/`: build and test of the PostgreSQL that comes with storage, for a product that does not connect to one already running ([README](postgres/server/README.md)).
 - `postgres/initdb/`: first-start initialization scripts creating the roles and database extensions.
 - `postgres/renames.tsv`: map of renamed store objects, from before `0206` and later, to their current names.
@@ -110,7 +111,10 @@ and retired directories after an interruption before removing them offline.
 Use `Backups::restore` with the same ordered table roles and an empty target.
 Managed restore and upgrade rehearsal install the copy protections in the
 import transaction after checking the surviving rows.
-`Backups::upgrade` publishes the rehearsed set before invoking the installer.
+`Backups::upgrade` publishes the rehearsed set before invoking the installer
+with the name of the set. `Backups::clear` empties a copy of the live database
+for the rehearsal. `Databases` copies, removes and swaps whole databases on one
+server. A swap changes both names in one transaction or neither.
 
 `links::Neo4j` uses the Query API of a dedicated graph database. The caller
 supplies the authenticated scope and HTTP client. A PostgreSQL fallback tells
@@ -165,6 +169,8 @@ agents. Run synchronous Git work on a blocking worker.
 For live recovery tests use a disposable PostgreSQL with pgvector and database
 creation rights. Set `PSYCHE_RECOVERY_TEST_URL` to its connection string and run
 `cargo nextest run --locked -p psyche-storage --features postgres-tests`.
+The same command runs the lifecycle tests, which also need
+`PSYCHE_POSTGRES_PROGRAMS` set to an unpacked server archive.
 For link tests also set `PGHOST`, `PGPORT`, `PGUSER`, `PGDATABASE` and
 `PSYCHE_TEST_NEO4J_QUERY_URL` for an isolated writable Neo4j Query API v2
 endpoint, then use `--features neo4j-tests`.

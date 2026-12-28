@@ -4,7 +4,9 @@
 mod archive;
 mod backups;
 mod copies;
+mod databases;
 pub use backups::Backups;
+pub use databases::Databases;
 pub mod forge;
 mod ledger;
 mod postgres;

@@ -201,16 +201,16 @@ impl Update {
 }
 
 /// Marks a point where tests can end the process.
-fn reached() {
+pub(crate) fn reached() {
     #[cfg(test)]
     tests::crash_point();
 }
 
-fn at<E: Display>(path: &Path) -> impl Fn(E) -> String {
+pub(crate) fn at<E: Display>(path: &Path) -> impl Fn(E) -> String {
     move |error| format!("{}: {error}", path.display())
 }
 
-fn sync(folder: &Path) -> Result<(), String> {
+pub(crate) fn sync(folder: &Path) -> Result<(), String> {
     File::open(folder)
         .and_then(|folder| folder.sync_all())
         .map_err(at(folder))?;
@@ -218,7 +218,7 @@ fn sync(folder: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn rename(from: &Path, to: &Path) -> Result<(), String> {
+pub(crate) fn rename(from: &Path, to: &Path) -> Result<(), String> {
     fs::rename(from, to).map_err(at(to))?;
     reached();
     Ok(())
@@ -242,7 +242,7 @@ fn hash(mut from: impl Read, mut to: impl Write) -> io::Result<String> {
 
 /// The checksum of a regular file whose contents are durable. Links are refused
 /// because replacing one would leave its target behind.
-fn digest(path: &Path) -> Result<String, String> {
+pub(crate) fn digest(path: &Path) -> Result<String, String> {
     if !path.symlink_metadata().map_err(at(path))?.is_file() {
         return Err(at(path)("not a regular file"));
     }
@@ -253,7 +253,7 @@ fn digest(path: &Path) -> Result<String, String> {
 
 /// The checksum covers the bytes written here, so later changes to the
 /// candidate cannot reach the installation.
-fn copy(candidate: &Path, to: &Path, sha256: &str, mode: u32) -> Result<(), String> {
+pub(crate) fn copy(candidate: &Path, to: &Path, sha256: &str, mode: u32) -> Result<(), String> {
     let found = candidate.metadata().map_err(at(candidate))?;
     if !found.is_file() || found.permissions().mode() & 0o111 == 0 {
         return Err(at(candidate)("not an executable file"));
@@ -330,7 +330,7 @@ fn probe(program: &Path, limit: Duration) -> Result<(), String> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::{
         cell::Cell,
@@ -355,7 +355,7 @@ mod tests {
     }
 
     /// Returns `None` if the action died at its nth step.
-    fn crash_at<T>(step: usize, action: impl FnOnce() -> T) -> Option<T> {
+    pub(crate) fn crash_at<T>(step: usize, action: impl FnOnce() -> T) -> Option<T> {
         CRASH.set(Some(step));
         let result = catch_unwind(AssertUnwindSafe(action));
         CRASH.set(None);

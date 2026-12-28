@@ -2,6 +2,8 @@
 #![forbid(unsafe_code)]
 
 mod maintenance;
+mod release;
+mod service;
 mod update;
 
 use psyche_core::cli::{self, Command, Exit};
@@ -20,9 +22,15 @@ fn start() -> Result<Exit, Failure> {
         .collect::<Result<Vec<_>, _>>()?;
     if matches!(
         args.first().map(String::as_str),
-        Some("backup" | "verify" | "restore" | "update")
+        Some("backup" | "verify" | "restore" | "update" | "rollback")
     ) {
         return maintenance::execute(&args);
+    }
+    if args
+        .first()
+        .is_some_and(|first| service::COMMANDS.contains(&first.as_str()))
+    {
+        return service::execute(&args);
     }
     let command = cli::parse(args).map_err(|message| Failure::new(Exit::Usage, message))?;
     if matches!(

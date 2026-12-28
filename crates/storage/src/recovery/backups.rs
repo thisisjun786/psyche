@@ -171,14 +171,22 @@ impl Backups {
         Ok(next)
     }
 
+    /// Turn a full copy of the installation into an empty one with the same
+    /// schema, for a rehearsal and for going back to this version later.
+    /// Bindings of local logins stay.
+    pub async fn clear(&self, copy: &mut Client) -> Result<()> {
+        self.plan.clear(copy).await
+    }
+
     /// Publish the rehearsed set before replacing the executable, even when
-    /// its health check subsequently fails. Rotation waits for a normal tick.
+    /// its health check subsequently fails. The installer receives its name.
+    /// Rotation waits for a normal tick.
     pub async fn upgrade(
         &mut self,
         source: &mut Client,
         trial: &mut Client,
         files: &LargeFiles,
-        install: impl FnOnce() -> Result<()>,
+        install: impl FnOnce(&str) -> Result<()>,
     ) -> Result<String> {
         let id = self.next(true)?.ok_or(Error::Busy)?;
         let scratch = Scratch::new(&self.root)?;
@@ -186,7 +194,7 @@ impl Backups {
         self.named(&id)
             .upgrade(source, trial, files, &stage, &self.log, async |_| {
                 self.publish(&stage, &id)?;
-                install()
+                install(&id)
             })
             .await?;
         Ok(id)

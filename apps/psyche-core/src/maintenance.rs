@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 //! Trusted local operator commands. Do not load model or session settings.
-use crate::update;
-use psyche_core::{cli::Exit, program::Failure};
+use crate::{release::Release, service};
+use psyche_core::{cli::Exit, database::Database, program::Failure};
 use psyche_seat_pg::{PostgresSeat, local_config};
 use psyche_storage::{
     large_files::LargeFiles,
@@ -18,24 +18,23 @@ use std::{
 };
 use tokio_postgres::{Client, Config, NoTls};
 
-type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
-const SOURCE: &str = "PSYCHE_SEAT_POSTGRES";
+pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const TARGET: &str = "PSYCHE_TARGET_POSTGRES";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Settings {
+pub struct Settings {
     backups: PathBuf,
-    state: PathBuf,
+    pub state: PathBuf,
     ledger: PathBuf,
-    data: PathBuf,
+    pub data: PathBuf,
     interval_seconds: NonZeroU64,
     keep: NonZeroUsize,
     tables: Vec<(String, Role)>,
 }
 
 impl Settings {
-    fn load(path: &Path) -> Result<Self> {
+    pub fn load(path: &Path) -> Result<Self> {
         let settings: Self = serde_json::from_slice(&fs::read(path)?).map_err(
             |_| "invalid PSYCHE_RECOVERY settings; check paths, tables, interval_seconds and keep",
         )?;
@@ -70,19 +69,48 @@ impl Settings {
         Ok(settings)
     }
 
-    async fn run(&self, args: &[&str]) -> Result<String> {
+    pub fn ledger(&self) -> Result<Ledger> {
+        Ok(Ledger::open_tracked(
+            &self.ledger,
+            &self.state.join("checkpoint"),
+        )?)
+    }
+
+    fn plan(&self) -> Result<Plan> {
         let product: Vec<_> = self
             .tables
             .iter()
             .map(|(name, role)| (name.as_str(), *role))
             .collect();
-        let plan = Plan::new(&product)?;
+        Ok(Plan::new(&product)?)
+    }
+
+    pub fn backups(&self, log: Ledger) -> Result<Backups> {
+        let forge = Forge::new(self.data.join("git"), log.clone());
+        Ok(Backups::open(
+            &self.backups,
+            self.plan()?.with_forge(&forge),
+            log,
+            self.interval_seconds,
+            self.keep,
+        )?)
+    }
+
+    /// One maintenance command at a time, in any process.
+    pub fn lock(&self) -> Result<File> {
+        let lock = File::open(&self.state)?;
+        lock.try_lock().map_err(|_| "maintenance already running")?;
+        Ok(lock)
+    }
+
+    async fn run(&self, args: &[&str]) -> Result<String> {
         let checkpoint = self.state.join("checkpoint");
         if args == ["backup", "init"] {
-            let mut source = connect(database(SOURCE)?).await?;
+            let live = source().await?;
+            let mut source = client(&live).await?;
             Forge::prepare(&source).await?;
             let log = if checkpoint.try_exists()? {
-                Ledger::open_tracked(&self.ledger, &checkpoint)?
+                self.ledger()?
             } else {
                 if source
                     .query_opt("SELECT FROM psyche_seat.recovery LIMIT 1", &[])
@@ -94,26 +122,20 @@ impl Settings {
                 }
                 Ledger::create_tracked(&self.ledger, &checkpoint)?
             };
-            plan.with_forge(&Forge::new(self.data.join("git"), log.clone()))
+            self.plan()?
+                .with_forge(&Forge::new(self.data.join("git"), log.clone()))
                 .check_registration(&mut source)
                 .await?;
             log.enroll(&mut source).await?;
             return Ok("enrolled; use backup due to run the schedule".into());
         }
-        let log = Ledger::open_tracked(&self.ledger, &checkpoint)?;
-        let forge = Forge::new(self.data.join("git"), log.clone());
-        let mut sets = Backups::open(
-            &self.backups,
-            plan.with_forge(&forge),
-            log,
-            self.interval_seconds,
-            self.keep,
-        )?;
+        let mut sets = self.backups(self.ledger()?)?;
         let files = LargeFiles::built_in(self.data.clone());
         match args {
             ["backup", "list"] => Ok(sets.list()?.join("\n")),
             ["backup", mode @ ("due" | "run")] => {
-                let mut source = connect(database(SOURCE)?).await?;
+                let live = source().await?;
+                let mut source = client(&live).await?;
                 let overdue = *mode == "due" && sets.overdue()?;
                 let set = sets.run(&mut source, &files, *mode == "run").await?;
                 if overdue {
@@ -135,37 +157,21 @@ impl Settings {
                 sets.restore(&mut target, id, dest).await?;
                 Ok("restored; review permissions and schedules before enabling delivery".into())
             }
-            ["update", candidate, checksum] => {
-                let installed = env::current_exe()?;
-                let lock = File::open(installed.parent().ok_or("missing installation folder")?)?;
-                lock.try_lock().map_err(|_| "another update is running")?;
-                update::recover(&installed)?;
-                let mut source = connect(database(SOURCE)?).await?;
-                offline(&source).await?;
-                let mut trial = target().await?;
-                let id = sets
-                    .upgrade(&mut source, &mut trial, &files, || {
-                        update::install(&installed, Path::new(candidate), checksum)
-                            .map_err(|cause| Error::Io(io::Error::other(cause)))
-                    })
-                    .await?;
-                Ok(format!("updated; recovery set {id}"))
-            }
             _ => Err("invalid maintenance command; see psyche --help".into()),
         }
     }
 }
 
-fn database(key: &str) -> Result<Config> {
-    let (mut config, _) = env::var(key)
-        .ok()
-        .and_then(|s| local_config(&s).ok())
-        .ok_or_else(|| format!("{key} must specify a local PostgreSQL database"))?;
-    config.connect_timeout(Duration::from_secs(8));
-    Ok(config)
+async fn source() -> Result<Database> {
+    let setting = service::setting().map_err(|e| e.1)?;
+    Ok(Database::open(&setting).await.map_err(|e| e.1)?)
 }
 
-async fn connect(config: Config) -> Result<Client> {
+async fn client(database: &Database) -> Result<Client> {
+    connect(Database::config(database.address()).map_err(|e| e.1)?).await
+}
+
+pub async fn connect(config: Config) -> Result<Client> {
     let (client, driver) = config
         .connect(NoTls)
         .await
@@ -174,7 +180,7 @@ async fn connect(config: Config) -> Result<Client> {
     Ok(client)
 }
 
-async fn offline(db: &Client) -> Result<()> {
+pub async fn offline(db: &Client) -> Result<()> {
     let busy: bool = db
         .query_one(
             "SELECT EXISTS (SELECT FROM pg_stat_activity WHERE datname=current_database()
@@ -191,7 +197,11 @@ async fn offline(db: &Client) -> Result<()> {
 }
 
 async fn target() -> Result<Client> {
-    let config = database(TARGET)?;
+    let (mut config, _) = env::var(TARGET)
+        .ok()
+        .and_then(|s| local_config(&s).ok())
+        .ok_or_else(|| format!("{TARGET} must specify a local PostgreSQL database"))?;
+    config.connect_timeout(Duration::from_secs(8));
     let db = connect(config.clone()).await?;
     offline(&db).await?;
     PostgresSeat::prepare(config)
@@ -219,6 +229,13 @@ pub fn execute(args: &[String]) -> std::result::Result<Exit, Failure> {
         .worker_threads(2)
         .enable_all()
         .build()?;
+    if matches!(args[0], "update" | "rollback") {
+        let message = runtime
+            .block_on(release(&settings, path.into(), &args))
+            .map_err(|error| Failure::new(Exit::Failed, error.to_string()))?;
+        writeln!(io::stdout(), "{message}")?;
+        return Ok(Exit::Success);
+    }
     if !watch {
         return tick(&runtime, &settings, &args);
     }
@@ -230,15 +247,29 @@ pub fn execute(args: &[String]) -> std::result::Result<Exit, Failure> {
     }
 }
 
+async fn release(settings: &Settings, recovery: PathBuf, args: &[&str]) -> Result<String> {
+    let release = Release {
+        settings,
+        recovery,
+        setting: service::setting().map_err(|e| e.1)?,
+        installed: env::current_exe()?,
+    };
+    match args {
+        ["update", candidate, checksum] => release.update(Path::new(candidate), checksum).await,
+        ["rollback"] => release.rollback().await,
+        _ => Err("invalid maintenance command; see psyche --help".into()),
+    }
+}
+
 fn tick(
     runtime: &tokio::runtime::Runtime,
     settings: &Settings,
     args: &[&str],
 ) -> std::result::Result<Exit, Failure> {
     let scheduled = args == ["backup", "due"];
-    let lock = File::open(&settings.state)?;
-    lock.try_lock()
-        .map_err(|_| Failure::new(Exit::Failed, "maintenance already running"))?;
+    let _lock = settings
+        .lock()
+        .map_err(|error| Failure::new(Exit::Failed, error.to_string()))?;
     let warning = settings.state.join("backup-failed");
     match runtime.block_on(settings.run(args)) {
         Ok(message) => {

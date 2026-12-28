@@ -255,6 +255,25 @@ mod tests {
     }
 
     #[test]
+    fn generic_json_rejects_misplaced_carriers_with_or_without_escapes() {
+        let encoded = STANDARD
+            .encode(br#"{"type":"thinking","thinking":"hidden phrase","signature":"c2lnbmVk"}"#);
+        let privacy = Privacy(&["hidden phrase".into()]);
+        for prefix in [PREFIX, r"\u006dagpie-claude1:"] {
+            let args = Json(format!(r#"{{"value":"{prefix}{encoded}","value":"ok"}}"#));
+            assert!(privacy.json(&args).is_err());
+            let mut blocks = vec![Block::Call {
+                id: "call".into(),
+                item_id: None,
+                tool: "example".into(),
+                args,
+            }];
+            assert!(privacy.received(&mut blocks).is_err());
+            assert!(privacy.protect(&mut blocks).is_err());
+        }
+    }
+
+    #[test]
     fn reject_hidden_or_malformed_signed_data_before_record_and_replay() {
         let hidden = ["hidden phrase".to_owned()];
         for body in [

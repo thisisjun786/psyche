@@ -246,9 +246,9 @@ impl Privacy<'_> {
         let raw = &json.0;
         serde_json::from_str::<&serde_json::value::RawValue>(raw).map_err(|_| blocked())?;
         self.exact(raw)?;
-        // A JSON map collapses duplicate keys. Inspect every escaped string
-        // in source order, including ones shadowed by a later field.
-        if raw.contains('\\') {
+        // Walk strings in source order so duplicate keys cannot hide
+        // escaped values or a misplaced carrier in either spelling.
+        if raw.contains('\\') || raw.contains(reasoning::PREFIX) {
             self.strings(raw)?;
         }
         Ok(())

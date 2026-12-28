@@ -27,7 +27,7 @@ fn only_compact_tokens_with_json_objects_are_secrets() {
         format!("{}.e30.", URL.encode(r#"{"alg":"none"}"#)),
         format!("{}.e30.YQ", URL.encode("{\n}")),
     ] {
-        for prefix in ["new-", "eyJexample-", "key="] {
+        for prefix in ["new-", "eyJexample-", "key=", "ewallet.", "eyJfake.part."] {
             assert_eq!(
                 stored(&format!("{prefix}{text}")),
                 format!("{prefix}{SECRET}")

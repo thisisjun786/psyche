@@ -25,8 +25,12 @@ pub(super) fn mask(text: &str) -> Cow<'_, str> {
     }
     let mut out = String::new();
     let mut copied = 0;
-    for parts in TOKEN.captures_iter(text) {
+    let mut search = 0;
+    while let Some(parts) = TOKEN.captures_at(text, search) {
         let span = parts.get(0).unwrap();
+        // A rejected prefix such as "ewallet." can consume the real header
+        // as its payload. Retry at the next segment, never at every byte.
+        search = parts.get(2).unwrap().start();
         let tail = &text[span.end()..];
         // Leave sentence punctuation outside the token. A fourth segment
         // or padding is not part of the compact serialization.
@@ -59,6 +63,7 @@ pub(super) fn mask(text: &str) -> Cow<'_, str> {
         out.push_str(&text[copied..span.start() + offset]);
         out.push_str(SECRET);
         copied = span.end();
+        search = copied;
     }
     if copied == 0 {
         return Cow::Borrowed(text);

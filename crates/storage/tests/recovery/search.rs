@@ -50,7 +50,7 @@ async fn restore_builds_word_and_vector_indexes_after_replaying_forgets() {
             "ANALYZE psyche_seat.memories; SET enable_seqscan=off;
              SET hnsw.ef_search=40; SET hnsw.iterative_scan=off"
         ).await.unwrap();
-        let terms = include_str!("../../../recall-pg/src/memory_terms.sql")
+        let terms = include_str!("../../migrations/memory_terms.sql")
             .replace("@text@", "payload->'memory'->>'text'");
         let query = format!("SELECT source FROM psyche_seat.memories WHERE payload IS NOT NULL
             AND to_tsvector('simple',{terms}) @@ plainto_tsquery('simple',$1)");

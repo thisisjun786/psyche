@@ -936,7 +936,7 @@ mod tests {
                 self.client()
                     .await
                     .execute(
-                        include_str!("../../../crates/seat-pg/src/withdraw.sql"),
+                        include_str!("../../../crates/storage/migrations/withdraw.sql"),
                         &[&1_i64, &"regret"],
                     )
                     .await

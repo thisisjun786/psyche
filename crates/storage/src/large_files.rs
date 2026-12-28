@@ -1,7 +1,5 @@
-//! Mnemosyne stores blobs over the [`Threshold`] by SHA-256 and gives the forge
-//! a [`Pointer`]. The host supplies a local folder or an S3-compatible store. Nodes and the
-//! app move the bytes only through signed addresses the core issues: presigned URLs of the external store, or the
-//! core's own signed paths, which stream the built-in store.
+//! Mnemosyne stores blobs by SHA-256 in a local folder or an S3-compatible store that the host supplies. Psyche reads
+//! and writes the folder itself. It moves the bytes of an external store only through presigned URLs.
 
 use std::collections::HashSet;
 use std::fmt;
@@ -18,27 +16,17 @@ use futures_util::{Stream, StreamExt as _};
 use hmac::{Hmac, KeyInit, Mac};
 use regex::Regex;
 use reqwest::{Client, StatusCode};
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Deserializer};
 use sha2::Digest as _;
-use subtle::ConstantTimeEq as _;
 use tokio::fs::{self, File};
 use tokio::io::AsyncWriteExt as _;
 use tokio::sync::{OwnedRwLockReadGuard, RwLock};
-use url::{Url, form_urlencoded};
+use url::Url;
 use uuid::Uuid;
 
-pub const LARGEST: u64 = 5 * 1024 * 1024 * 1024;
-pub const ADDRESS_LIFE: Duration = Duration::from_secs(3600);
-/// Signing domain shared with existing hosts. Changing it invalidates outstanding addresses.
-pub const ADDRESS_DOMAIN: &str = "lina.large-file-address.v1";
-pub const FOLDER: &str = "large-files";
-pub const STREAMED: &str = "/api/lina/large-files/";
-const API: &str = "/api/lina";
-const MIB: u64 = 1024 * 1024;
+const ADDRESS_LIFE: Duration = Duration::from_secs(3600);
 const PARTIAL: &str = "partial";
 const CALL_LIMIT: Duration = Duration::from_secs(30);
-const POINTER_HEAD: &[u8] = b"lina-large-file 1\nsha256 ";
-
 static XML: LazyLock<[Regex; 5]> = LazyLock::new(|| {
     [
         r"(?s)<Contents>(.*?)</Contents>",
@@ -89,88 +77,6 @@ impl<'de> Deserialize<'de> for Sha256 {
     }
 }
 
-/// The largest file the core takes as it is; a larger one goes to the store. Each install sets its own and the core
-/// publishes it in this shape. The default is also what a core from before the setting takes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Threshold {
-    pointer_threshold: u64,
-}
-
-#[derive(Debug, thiserror::Error)]
-#[error(
-    "{0:?} is not a number of bytes from {min} ({min_mib} MiB) to {max} ({max_mib} MiB)",
-    min = Threshold::MIN,
-    min_mib = Threshold::MIN / MIB,
-    max = Threshold::MAX,
-    max_mib = Threshold::MAX / MIB
-)]
-pub struct NotThreshold(String);
-
-impl Threshold {
-    /// The core reads no stored file, so this stays above a run's result, its progress and the content of an act.
-    pub const MIN: u64 = MIB;
-    /// The largest whole MiB that fits, in base64 and with a data URL's prefix, in the 20 MiB of a talk message. A
-    /// larger threshold would leave files too long for a message and too small for the store.
-    pub const MAX: u64 = 14 * MIB;
-    pub const DEFAULT: Self = Self {
-        pointer_threshold: 8 * MIB,
-    };
-
-    pub fn bytes(self) -> u64 {
-        self.pointer_threshold
-    }
-}
-
-impl FromStr for Threshold {
-    type Err = NotThreshold;
-
-    fn from_str(text: &str) -> Result<Self, NotThreshold> {
-        text.parse()
-            .ok()
-            .filter(|bytes| (Self::MIN..=Self::MAX).contains(bytes))
-            .map(|pointer_threshold| Self { pointer_threshold })
-            .ok_or_else(|| NotThreshold(text.to_owned()))
-    }
-}
-
-impl fmt::Display for Threshold {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let bytes = self.pointer_threshold;
-        if bytes.is_multiple_of(MIB) {
-            write!(f, "{} MiB", bytes / MIB)
-        } else {
-            write!(f, "{bytes} bytes")
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Pointer {
-    pub sha256: Sha256,
-    pub size: u64,
-}
-
-impl Pointer {
-    pub fn parse(bytes: &[u8]) -> Option<Self> {
-        let rest = str::from_utf8(bytes.strip_prefix(POINTER_HEAD)?).ok()?;
-        let (sha256, size) = rest.strip_suffix('\n')?.split_once("\nsize ")?;
-        let pointer = Self {
-            sha256: sha256.parse().ok()?,
-            size: size.parse().ok()?,
-        };
-        // Reject upper-case hex, signs, or leading zeros by requiring canonical serialization match.
-        (pointer.bytes() == bytes).then_some(pointer)
-    }
-
-    pub fn bytes(&self) -> Vec<u8> {
-        format!(
-            "lina-large-file 1\nsha256 {}\nsize {}\n",
-            self.sha256, self.size
-        )
-        .into_bytes()
-    }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Bucket {
     Files,
@@ -190,12 +96,6 @@ impl Bucket {
             .into_iter()
             .find(|bucket| bucket.folder() == name)
     }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum For {
-    Machine,
-    App,
 }
 
 #[derive(Clone, Debug)]
@@ -248,14 +148,12 @@ pub struct UsingGuard {
 
 struct S3 {
     address: Address,
-    app: Address,
     key: Key,
     client: Client,
 }
 
 pub struct BuiltIn {
     root: PathBuf,
-    key: [u8; 32],
 }
 
 enum Backend {
@@ -265,22 +163,14 @@ enum Backend {
 
 pub struct LargeFiles {
     backend: Backend,
-    threshold: Threshold,
     gc_gate: Arc<RwLock<()>>,
     pinned: Arc<Mutex<HashSet<Sha256>>>,
 }
 
 #[derive(Debug)]
-pub struct Download {
-    pub url: String,
-    pub expires_at: i64,
-}
-
-#[derive(Debug)]
 pub struct Upload {
-    pub url: String,
-    pub headers: Vec<(&'static str, String)>,
-    pub expires_at: i64,
+    pub url: Url,
+    pub headers: [(&'static str, String); 2],
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -310,23 +200,11 @@ impl From<reqwest::Error> for LargeFilesError {
     }
 }
 
-#[derive(Debug, PartialEq, Eq)]
-pub enum Transfer {
-    Get { media_type: String },
-    Put { size: u64 },
-}
-
-#[derive(Debug, PartialEq, Eq)]
-pub enum Denied {
-    Signature,
-    Expired,
-}
-
 #[derive(Debug, thiserror::Error)]
 pub enum TakeError {
     #[error("the sender stopped before the end")]
     Interrupted,
-    #[error("the bytes are not the size and sha256 the address was signed for")]
+    #[error("the bytes are not the expected size and sha256")]
     Differs,
     #[error(transparent)]
     Folder(#[from] io::Error),
@@ -341,28 +219,12 @@ impl Drop for Partial {
 }
 
 impl LargeFiles {
-    /// Returns the S3 endpoint origin machines fetch large files from, or `None` when the
-    /// built-in store serves large files directly from the core origin.
-    pub fn machine_origin(&self) -> Option<String> {
-        match &self.backend {
-            Backend::S3(s3) => Some(s3.address.endpoint.as_str().to_owned()),
-            Backend::BuiltIn(_) => None,
-        }
-    }
-
-    pub fn new(
-        address: Address,
-        app: Option<Address>,
-        region: &str,
-        key_id: String,
-        secret: String,
-    ) -> Self {
+    pub fn new(address: Address, region: &str, key_id: String, secret: String) -> Self {
         let client = crate::http_client::builder()
             .timeout(CALL_LIMIT)
             .build()
             .expect("a client with a time limit builds");
         Self::of(Backend::S3(Box::new(S3 {
-            app: app.unwrap_or_else(|| address.clone()),
             address,
             key: Key {
                 id: key_id,
@@ -375,23 +237,12 @@ impl LargeFiles {
 
     /// Writes nothing to `root` until the first upload, so a check reads a restored folder without changing it.
     pub fn built_in(root: PathBuf) -> Self {
-        let mut key = [0; 32];
-        getrandom::fill(&mut key).expect("the system random source");
-        Self::of(Backend::BuiltIn(BuiltIn { root, key }))
-    }
-
-    pub fn with_threshold(self, threshold: Threshold) -> Self {
-        Self { threshold, ..self }
-    }
-
-    pub fn threshold(&self) -> Threshold {
-        self.threshold
+        Self::of(Backend::BuiltIn(BuiltIn { root }))
     }
 
     fn of(backend: Backend) -> Self {
         Self {
             backend,
-            threshold: Threshold::DEFAULT,
             gc_gate: Arc::new(RwLock::new(())),
             pinned: Arc::new(Mutex::new(HashSet::new())),
         }
@@ -450,64 +301,32 @@ impl LargeFiles {
         Ok(true)
     }
 
-    pub fn name(&self, bucket: Bucket) -> String {
+    /// A URL that reads the object from an external store. Read the built-in store through [`Self::streamed`].
+    pub fn download(&self, bucket: Bucket, sha256: &Sha256) -> Option<Url> {
         match &self.backend {
-            Backend::S3(s3) => s3.address.name(bucket),
-            Backend::BuiltIn(_) => format!("{FOLDER}/{}", bucket.folder()),
+            Backend::S3(s3) => {
+                let url = s3.address.object(bucket, &sha256.to_string());
+                Some(s3.sign("GET", url, &[]))
+            }
+            Backend::BuiltIn(_) => None,
         }
     }
 
-    /// The built-in store answers with `media_type`; an external store answers with the type its upload named.
-    pub fn download(&self, to: For, bucket: Bucket, sha256: &Sha256, media_type: &str) -> Download {
-        let now = now();
-        let url = match &self.backend {
-            Backend::S3(s3) => {
-                let url = s3.reached(to).object(bucket, &sha256.to_string());
-                presign("GET", url, &[], &s3.key, now).into()
-            }
-            Backend::BuiltIn(built_in) => {
-                let media_type = media_type.to_owned();
-                built_in.address(bucket, sha256, &Transfer::Get { media_type }, now)
-            }
+    /// Where to send an object for an external store. Write to the built-in store through [`Self::streamed`].
+    pub fn upload(&self, bucket: Bucket, sha256: &Sha256, content_type: &str) -> Option<Upload> {
+        let Backend::S3(s3) = &self.backend else {
+            return None;
         };
-        Download {
-            url,
-            expires_at: expires_at(now),
-        }
-    }
-
-    pub fn upload(
-        &self,
-        to: For,
-        bucket: Bucket,
-        sha256: &Sha256,
-        size: u64,
-        content_type: &str,
-    ) -> Upload {
-        let now = now();
-        let (url, headers) = match &self.backend {
-            Backend::S3(s3) => {
-                let checksum = STANDARD.encode(sha256.0);
-                let signed = [
-                    ("content-type", content_type),
-                    ("x-amz-checksum-sha256", &checksum),
-                ];
-                let obj = s3.reached(to).object(bucket, &sha256.to_string());
-                (
-                    presign("PUT", obj, &signed, &s3.key, now).into(),
-                    signed.map(|(k, v)| (k, v.to_owned())).to_vec(),
-                )
-            }
-            Backend::BuiltIn(built_in) => (
-                built_in.address(bucket, sha256, &Transfer::Put { size }, now),
-                Vec::new(),
-            ),
-        };
-        Upload {
-            url,
-            headers,
-            expires_at: expires_at(now),
-        }
+        let checksum = STANDARD.encode(sha256.0);
+        let signed = [
+            ("content-type", content_type),
+            ("x-amz-checksum-sha256", &checksum),
+        ];
+        let obj = s3.address.object(bucket, &sha256.to_string());
+        Some(Upload {
+            url: s3.sign("PUT", obj, &signed),
+            headers: signed.map(|(k, v)| (k, v.to_owned())),
+        })
     }
 
     /// An external store vouches for the hash with its own checksum; the built-in store only ever keeps bytes it hashed itself.
@@ -557,13 +376,6 @@ impl LargeFiles {
 }
 
 impl S3 {
-    fn reached(&self, to: For) -> &Address {
-        match to {
-            For::Machine => &self.address,
-            For::App => &self.app,
-        }
-    }
-
     async fn holds(
         &self,
         bucket: Bucket,
@@ -641,65 +453,6 @@ impl S3 {
 impl BuiltIn {
     fn object(&self, bucket: Bucket, sha256: &Sha256) -> PathBuf {
         self.root.join(bucket.folder()).join(sha256.to_string())
-    }
-
-    fn signature(&self, method: &str, bucket: Bucket, sha256: &Sha256, query: &str) -> String {
-        let signed = format!(
-            "{ADDRESS_DOMAIN}\0{method}\n{}\n{sha256}\n{query}",
-            bucket.folder()
-        );
-        base16ct::lower::encode_string(&hmac(&self.key, &signed))
-    }
-
-    pub fn address(
-        &self,
-        bucket: Bucket,
-        sha256: &Sha256,
-        transfer: &Transfer,
-        now: DateTime<Utc>,
-    ) -> String {
-        let (method, param) = match transfer {
-            Transfer::Get { media_type } => ("GET", format!("type={}", encode(media_type))),
-            Transfer::Put { size } => ("PUT", format!("size={size}")),
-        };
-        let query = format!("expires={}&{param}", expires_at(now));
-        let signature = self.signature(method, bucket, sha256, &query);
-        format!(
-            "{STREAMED}{}/{sha256}?{query}&signature={signature}",
-            bucket.folder()
-        )
-    }
-
-    pub fn admits(
-        &self,
-        method: &str,
-        bucket: Bucket,
-        sha256: &Sha256,
-        query: &str,
-    ) -> Result<Transfer, Denied> {
-        let (query, signature) = query.rsplit_once("&signature=").ok_or(Denied::Signature)?;
-        let ours = self.signature(method, bucket, sha256, query);
-        if !bool::from(ours.as_bytes().ct_eq(signature.as_bytes())) {
-            return Err(Denied::Signature);
-        }
-        let field = |name: &str| {
-            form_urlencoded::parse(query.as_bytes())
-                .find(|(key, _)| key == name)
-                .map(|(_, value)| value.into_owned())
-        };
-        let expires: i64 = field("expires")
-            .and_then(|at| at.parse().ok())
-            .ok_or(Denied::Signature)?;
-        if now().timestamp() >= expires {
-            return Err(Denied::Expired);
-        }
-        let admitted = match method {
-            "PUT" => field("size")
-                .and_then(|size| size.parse().ok())
-                .map(|size| Transfer::Put { size }),
-            _ => field("type").map(|media_type| Transfer::Get { media_type }),
-        };
-        admitted.ok_or(Denied::Signature)
     }
 
     pub async fn open(&self, bucket: Bucket, sha256: &Sha256) -> io::Result<Option<(File, u64)>> {
@@ -785,18 +538,6 @@ impl BuiltIn {
     }
 }
 
-/// The address a client sends the bytes of a signed transfer to. A path under [`STREAMED`] is on the core the client
-/// already talks to, whose `/api/lina` is at `api`; anything else must be an address in full, so an answer cannot
-/// name another host by a path such as `//host/`. The signature is the whole credential: a client sends neither
-/// address its core token.
-pub fn transfer_address(api: &str, url: &str) -> Result<Url, url::ParseError> {
-    if !url.starts_with(STREAMED) {
-        return Url::parse(url);
-    }
-    let under_api = &url[API.len()..];
-    Url::parse(&format!("{}{under_api}", api.trim_end_matches('/')))
-}
-
 fn object(contents: &str) -> Result<Object, LargeFilesError> {
     let field = |idx: usize, name| {
         XML[idx]
@@ -819,10 +560,6 @@ fn object(contents: &str) -> Result<Object, LargeFilesError> {
 fn now() -> DateTime<Utc> {
     DateTime::<Utc>::from(SystemTime::now())
 }
-fn expires_at(now: DateTime<Utc>) -> i64 {
-    now.timestamp() + ADDRESS_LIFE.as_secs().cast_signed()
-}
-
 fn encode(text: &str) -> String {
     text.bytes()
         .map(|b| match b {
@@ -960,35 +697,11 @@ mod tests {
         }
     }
 
-    #[test]
-    fn an_address_names_and_signs_the_known_sha256_of_its_bytes() {
-        let sha = sha_of(b"test");
-        assert_eq!(sha.to_string(), SHA);
-        let store = BuiltIn { root: PathBuf::new(), key: [7; 32] };
-        let now = DateTime::from_timestamp(1_764_734_706, 0).unwrap();
-        assert_eq!(
-            store.address(Bucket::Files, &sha, &Transfer::Put { size: 4 }, now),
-            format!("{STREAMED}files/{SHA}?expires=1764738306&size=4&signature=4ecd9cd94b7535b9f80d9d9c1287337739f37acd2f9eb6bfac9d4ed3afa8bdb6")
-        );
-    }
-
-    #[test]
-    fn a_pointer_is_exactly_its_three_lines() {
-        let pointer = Pointer { sha256: SHA.parse().unwrap(), size: 9_000_000 };
-        let ok = format!("lina-large-file 1\nsha256 {SHA}\nsize 9000000\n");
-        assert_eq!((pointer.bytes(), Pointer::parse(&pointer.bytes())), (ok.as_bytes().to_vec(), Some(pointer)));
-        for bad in [
-            ok.trim_end().to_owned(), format!("{ok}\n"), ok.replace(" 1\n", " 2\n"),
-            ok.replace(SHA, &SHA.to_uppercase()), ok.replace(SHA, &SHA[1..]),
-            ok.replace("9000000", "+9000000"), ok.replace("9000000", "09000000"), ok.replace('\n', "\r\n"),
-        ] { assert_eq!(Pointer::parse(bad.as_bytes()), None, "{bad:?}"); }
-    }
-
     async fn spawn_store(router: axum::Router) -> Arc<LargeFiles> {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}/files", listener.local_addr().unwrap());
         tokio::spawn(async move { axum::serve(listener, router).await });
-        Arc::new(LargeFiles::new(Address::parse(&base).unwrap(), None, "us-east-1", "id".into(), "secret".into()))
+        Arc::new(LargeFiles::new(Address::parse(&base).unwrap(), "us-east-1", "id".into(), "secret".into()))
     }
 
     #[tokio::test]
@@ -1072,7 +785,7 @@ mod tests {
             let home = std::env::temp_dir().join(format!("lina-large-files-{}-{name}", std::process::id()));
             let _ = std::fs::remove_dir_all(&home);
             std::fs::create_dir_all(&home).unwrap();
-            let root = home.join(FOLDER);
+            let root = home.join("large-files");
             Self(LargeFiles::built_in(root.clone()), root)
         }
         fn home(&self) -> &std::path::Path { self.1.parent().unwrap() }
@@ -1104,7 +817,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_built_in_store_keeps_only_the_bytes_an_upload_was_signed_for() {
+    async fn the_built_in_store_keeps_only_the_named_bytes() {
         let kept = Kept::new("take");
         let (film, sha) = (&b"a film in two parts"[..], sha_of(b"a film in two parts"));
         let size = film.len() as u64;
@@ -1171,71 +884,5 @@ mod tests {
         kept.home_opens(true);
         assert!(held().await.unwrap(), "the object the first upload was answered for stays");
         assert_eq!(left(), (vec![sha.to_string()], vec![]));
-    }
-
-    fn query(address: &str) -> &str { address.split_once('?').unwrap().1 }
-
-    #[test]
-    fn a_signed_path_admits_only_the_request_it_was_signed_for() {
-        let (kept, other) = (Kept::new("sign"), Kept::new("sign-other"));
-        let (store, now) = (kept.store(), now());
-        let (sha, sha_1): (Sha256, Sha256) = (SHA.parse().unwrap(), SHA_1.parse().unwrap());
-        let film = || Transfer::Get { media_type: "video/mp4".into() };
-        let get = store.address(Bucket::Files, &sha, &film(), now);
-        let put = store.address(Bucket::Files, &sha, &Transfer::Put { size: 9_000_000 }, now);
-        assert!(get.starts_with(&format!("/api/lina/large-files/files/{SHA}?expires=")), "{get}");
-        assert_eq!(store.admits("GET", Bucket::Files, &sha, query(&get)), Ok(film()));
-        assert_eq!(store.admits("PUT", Bucket::Files, &sha, query(&put)), Ok(Transfer::Put { size: 9_000_000 }));
-
-        let life = ADDRESS_LIFE.as_secs().cast_signed();
-        let later = get.replace(&(now.timestamp() + life).to_string(), &(now.timestamp() + life + 1).to_string());
-        let longer = put.replace("size=9000000", "size=9000001");
-        assert!(later != get && longer != put);
-        for (method, bucket, hash, query, why) in [
-            ("PUT", Bucket::Files, &sha, query(&get), "a read used to write"),
-            ("GET", Bucket::Files, &sha, query(&put), "a write used to read"),
-            ("HEAD", Bucket::Files, &sha, query(&get), "another method"),
-            ("GET", Bucket::Brain, &sha, query(&get), "another bucket"),
-            ("GET", Bucket::Files, &sha_1, query(&get), "another hash"),
-            ("GET", Bucket::Files, &sha, query(&later), "a longer life"),
-            ("PUT", Bucket::Files, &sha, query(&longer), "another size"),
-            ("GET", Bucket::Files, &sha, &query(&get).replace("mp4", "webm"), "another type"),
-            ("GET", Bucket::Files, &sha, query(&get).rsplit_once("&signature=").unwrap().0, "no signature"),
-            ("GET", Bucket::Files, &sha, "", "no query"),
-        ] {
-            assert_eq!(store.admits(method, bucket, hash, query), Err(Denied::Signature), "{why}");
-        }
-        assert_eq!(other.store().admits("GET", Bucket::Files, &sha, query(&get)), Err(Denied::Signature), "another core's key");
-
-        let unsigned = query(&get).rsplit_once("&signature=").unwrap().0;
-        for (prefix, want) in [
-            ("lina.large-file-address.v1\0", Ok(film())),
-            ("lina.mcp-bearer.v1\0", Err(Denied::Signature)),
-            ("", Err(Denied::Signature)),
-        ] {
-            let signature = base16ct::lower::encode_string(&hmac(&store.key, &format!("{prefix}GET\nfiles\n{SHA}\n{unsigned}")));
-            assert_eq!(store.admits("GET", Bucket::Files, &sha, &format!("{unsigned}&signature={signature}")), want, "{prefix:?}");
-        }
-
-        let (hour_ago, long_ago) = (now - ADDRESS_LIFE, now - ADDRESS_LIFE * 2);
-        for signed_at in [hour_ago, long_ago] {
-            let old = store.address(Bucket::Files, &sha, &film(), signed_at);
-            assert_eq!(store.admits("GET", Bucket::Files, &sha, query(&old)), Err(Denied::Expired));
-            assert_eq!(store.admits("PUT", Bucket::Files, &sha, query(&old)), Err(Denied::Signature));
-        }
-    }
-
-    #[test]
-    fn a_transfer_goes_to_the_core_only_for_a_path_of_its_built_in_store() {
-        let path = format!("/api/lina/large-files/files/{SHA}?expires=1&size=2&signature=3");
-        for core in ["http://core.example:8600/api/lina", "http://core.example:8600/api/lina/"] {
-            assert_eq!(transfer_address(core, &path).unwrap().as_str(), format!("http://core.example:8600{path}"));
-        }
-        assert_eq!(transfer_address("https://lina.example/home/api/lina", &path).unwrap().as_str(), format!("https://lina.example/home{path}"));
-        let external = format!("https://store.example.com/files/{SHA}?X-Amz-Signature=0");
-        assert_eq!(transfer_address("http://core.example:8600/api/lina", &external).unwrap().as_str(), external);
-        for elsewhere in [format!("//store.example.com{path}"), "/api/lina/agents".into(), "/files/x".into(), format!("large-files/files/{SHA}"), String::new()] {
-            assert!(transfer_address("http://core.example:8600/api/lina", &elsewhere).is_err(), "{elsewhere}");
-        }
     }
 }

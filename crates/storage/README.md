@@ -2,25 +2,31 @@
 
 > [Psyche modules](../../docs/development/modules.md)
 
-The storage engine owns the PostgreSQL schema, migrations, bootstrap scripts, object-rename metadata and the `psyche-storage` crate.
+The storage engine owns every PostgreSQL table of an installation: its migrations, the tables that products register, backup and restore, and what a withdrawal removes. It also starts the PostgreSQL that comes with it and stores large files.
 
 ## Contents
 
-- `src/store.rs`: PostgreSQL connection pool, RLS scoping (`scope`/`within`), `OwnerStore`, `CoreLock`, and generic `Store<E>`.
+- `migrations/`: the tables of the [seat](migrations/seat) and of [recall](migrations/recall), the withdrawal walk (`withdraw.sql`) and the search terms of a memory (`memory_terms.sql`).
+- `src/schema.rs`: the one place that installs those tables, on a new database or from any earlier version. `PostgresSeat` and `PgView` call it when they open.
+- `src/products.rs`: [tables that a product registers](#product-owned-postgresql-schemas).
+- `src/recovery/`: [backup, restore and upgrade rehearsal](#recovering-a-postgresql-installation).
+- `src/wal.rs`: the checkpoint requested after a withdrawal ([limits](#what-forgetting-leaves-behind)).
 - `src/http_client.rs` constructs HTTP clients and installs the TLS provider (aws-lc-rs).
-- `src/large_files.rs`: S3-compatible and built-in large-file blob store (`LargeFiles`, signed transfers, GC pinning).
-- `postgres/migrations/`: forward-only, immutable SQL migrations (`NNNN_<snake_case>.sql`). Never edit or delete an applied migration.
+- `src/large_files.rs`: large files by SHA-256 in a local folder or an S3-compatible store (`LargeFiles`, signed S3 addresses, GC pinning).
+- `postgres/migrations/`: the published history of the store that predates Psyche Core (`NNNN_<snake_case>.sql`). Psyche does not run it. Its files are immutable, and CI replays them for stores that still use them. Restore reads its dependency tables when a host registers them.
 - `postgres/compose.yaml`: pinned `pgvector/pgvector` image and container configuration for PostgreSQL.
 - `src/server.rs`: starts, holds and stops the PostgreSQL that comes with storage ([how it works](postgres/server/README.md#run-it)).
 - `postgres/server/`: build and test of the PostgreSQL that comes with storage, for a product that does not connect to one already running ([README](postgres/server/README.md)).
-- `postgres/initdb/`: first-start initialization scripts creating the roles and database extensions.
+- `postgres/initdb/`: first-start script of that original store, which creates its roles and extensions.
 - `postgres/renames.tsv`: map of renamed store objects, from before `0206` and later, to their current names.
 
 ## Product-owned PostgreSQL schemas
 
 A trusted host opens a seat and passes its stable product ID and
 [contract declarations](../contract/README.md#product-schemas) to
-`products::migrate(&mut owner, "harbor", &contract.schemas)`. The owner runs
+`products::migrate(&mut owner, "harbor", &contract.schemas)`. Psyche Core does
+this for the folder in `PSYCHE_PRODUCT` on `psyche migrate`, `psyche start` and
+on a restore target. The owner runs
 the seat migrations and manages the product namespaces. Only the host assigns
 product IDs (lowercase identifiers up to 63 bytes). A product cannot adopt an
 existing schema. Every update must include all previously registered namespaces
@@ -49,6 +55,39 @@ The installation's recovery plan discovers these tables automatically.
 On a fresh target rerun the matching product declarations and bind local
 logins before opening access. The archive seals the schema, history and
 guards with the rows. It cannot grant privileges or supply executable SQL.
+
+A registered table needs no other setup. The same backup, restore and
+withdrawal cover it as cover Psyche's own tables. The test
+`a_second_product_gets_the_same_backup_restore_and_forgetting` in
+[`maintenance.rs`](../../apps/psyche-core/tests/maintenance.rs) proves this
+through the `psyche` command with two products that are not Psyche.
+
+## What forgetting leaves behind
+
+A withdrawal removes the text in one transaction from the seat's records and
+memories, the registered product tables and the registered copies. Recall
+erases its documents and index entries on its next synchronization, and Icarus
+removes the text from its session journals. A query, a logical dump or a new
+backup made after that no longer contains it. A restore of an older backup
+applies the withdrawal ledger before it opens.
+
+PostgreSQL also writes every change to its write-ahead log (WAL) first. After
+the withdrawal commits, and after a restore, storage runs `CHECKPOINT` once.
+This needs a superuser or a member of `pg_checkpoint`. If the server refuses,
+the withdrawal is still complete and the server's own checkpoint follows later.
+The checkpoint lets PostgreSQL remove or recycle older WAL files. It does not
+erase them, so the bytes can remain in these places:
+
+- the current WAL file, and recycled files until PostgreSQL overwrites them
+- WAL that `wal_keep_size`, a replication slot, a standby or a WAL archive keeps
+- old row versions and index entries until `VACUUM` and later writes reuse the
+  space, and page images of them that later changes write to the WAL
+- physical base backups, volume snapshots and free disk blocks
+- backup sets made earlier, until their rotation removes them
+
+Psyche never forces a WAL switch and never deletes WAL files, because a crash,
+a standby or a point-in-time recovery can still need them. To bound the time,
+limit WAL and backup retention on the server and encrypt the disk.
 
 ## Recovering a PostgreSQL installation
 

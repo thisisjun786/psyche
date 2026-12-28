@@ -1,15 +1,17 @@
 # Mnemosyne storage
 
-The PostgreSQL schema and its migrations, and the `psyche-storage` crate: connections, the large-file store and the one HTTP client. The [README](README.md) lists the parts, and [store.md](../../docs/store.md) describes schemas, roles and locks.
+Every PostgreSQL table of Psyche, and the `psyche-storage` crate: product tables, recovery, the large-file store and the one HTTP client. The [README](README.md) lists the parts, and [store.md](../../docs/store.md) describes the original LINA store under `postgres/migrations/`.
 
-For a new table, column or stored function, follow `.agents/skills/store-migration/SKILL.md`. This guide does not repeat its steps.
+For a change to that original store, follow `.agents/skills/store-migration/SKILL.md`. This guide does not repeat its steps.
 
 ## Where to look
 
 | Task | Path |
 | --- | --- |
-| Pools, agent scope, the core lock | `crates/storage/src/store.rs` |
-| Blobs by SHA-256, signed addresses, S3 | `crates/storage/src/large_files.rs`, [docs/store.md](../../docs/store.md) |
+| Tables of the seat and of recall | `crates/storage/migrations/`, installed by `crates/storage/src/schema.rs` |
+| Tables that a product registers | `crates/storage/src/products.rs` |
+| Withdrawal and the checkpoint after it | `crates/storage/migrations/withdraw.sql`, `crates/storage/src/wal.rs` |
+| Blobs by SHA-256 in a folder or S3 | `crates/storage/src/large_files.rs`, [docs/store.md](../../docs/store.md) |
 | HTTP clients | `crates/storage/src/http_client.rs` |
 | First start: roles, extensions, row security | `crates/storage/postgres/initdb/10-lina-store.sh` |
 | Image and settings of the database | `crates/storage/postgres/compose.yaml` |
@@ -22,11 +24,9 @@ For a new table, column or stored function, follow `.agents/skills/store-migrati
 ## Conventions
 
 - The crate depends on no other Psyche crate, and `contracts/module-graph.json` allows it `contracts` only. A type of a core domain does not belong here.
-- `Store::scoped` runs as one agent and `Store::shared` as none. Both wake the event streams after the commit. `Store::shared_quiet` does not.
-- Return `Ok(Err(..))` inside `Store::scoped_attempt` to roll back and still hand the caller a value.
-- Use `within` to act as another agent inside a transaction. It puts the old scope back, also after an error.
-- The app connects as `lina_app`, which owns no table, so row security always applies. `app_config` refuses any other user. Migrations run as the owner.
-- **Row security on a new table.** Since migration `0206` an event trigger adds the agent policy to tables with an `agent_id` column, but only in `talk`, `goals`, `memory`, `world`, `permissions` and `public`. In any other schema, such as `learning`, `channels` or `capture`, call `public.lina_apply_agent_rls` yourself. The `holder` policy is never automatic: call `public.lina_apply_holder_rls`.
+- To change a table of the seat or of recall, append a file under `crates/storage/migrations/` and to the list in `crates/storage/src/schema.rs`. Installed databases keep a checksum or version of the earlier files, so never edit those.
+- No other crate has SQL that creates or alters a table. `forge` has its own tables, which `Forge::prepare` creates.
+- **Row security on a new table of the original store.** Since migration `0206` an event trigger adds the agent policy to tables with an `agent_id` column, but only in `talk`, `goals`, `memory`, `world`, `permissions` and `public`. In any other schema, such as `learning`, `channels` or `capture`, call `public.lina_apply_agent_rls` yourself. The `holder` policy is never automatic: call `public.lina_apply_holder_rls`.
 - To change a stored function, write it again in a new migration. Start from its latest definition, which may be in a much later file than the first one.
 - Gaps in the migration numbers are normal.
 
@@ -38,7 +38,7 @@ For a new table, column or stored function, follow `.agents/skills/store-migrati
 - **Using an old object name.** `scripts/ci/check_old_names.py` takes the names from `crates/storage/postgres/renames.tsv`. It skips the oldest migrations and lists each later one that has to use an old name.
 - **Trusting paths in the comments of old migrations.** Some name documents that are gone, and an applied file cannot be corrected. Use [store.md](../../docs/store.md).
 - **Changing `crates/storage/postgres/initdb/10-lina-store.sh` to fix a running store.** It runs only on the first start of an empty cluster. An existing store needs a migration.
-- **Returning a connection to the pool after an aborted statement.** `Lease` in `crates/storage/src/store.rs` closes it and cancels the query, so that it holds no lock.
+- **Forcing `pg_switch_wal` or deleting WAL to forget sooner.** Recovery can still need it. The README lists [what forgetting leaves behind](README.md#what-forgetting-leaves-behind).
 
 ## Commands
 

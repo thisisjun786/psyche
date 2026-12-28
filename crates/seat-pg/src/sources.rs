@@ -110,10 +110,33 @@ impl PostgresSeat {
             .map_err(db)?;
         }
         self.log_withdrawal(&tx, id).await?;
-        tx.execute(include_str!("withdraw.sql"), &[&self.id, &id])
+        let withdrawn: i64 = tx
+            .query_one(schema::WITHDRAW, &[&self.id, &id])
             .await
-            .map_err(db)?;
-        tx.commit().await.map_err(db)
+            .map_err(db)?
+            .get(0);
+        tx.commit().await.map_err(db)?;
+        drop(client);
+        if withdrawn > 0 {
+            self.shorten_wal().await;
+        }
+        Ok(())
+    }
+
+    // The withdrawal has committed. Nothing here may fail or hold it up. A
+    // checkpoint can take long, so it has a connection of its own.
+    async fn shorten_wal(&self) {
+        self.checkpoint.due.store(true, Ordering::SeqCst);
+        let (config, checkpoint) = (self.config.clone(), self.checkpoint.clone());
+        let task = tokio::spawn(async move {
+            let _one = checkpoint.running.lock().await;
+            if checkpoint.due.swap(false, Ordering::SeqCst)
+                && let Ok(session) = connect(&config).await
+            {
+                wal::nudge(&session).await;
+            }
+        });
+        let _ = timeout(CHECKPOINT_WAIT, task).await;
     }
 
     async fn log_withdrawal(&self, tx: &Transaction<'_>, id: &str) -> Result<()> {

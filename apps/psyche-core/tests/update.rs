@@ -254,7 +254,7 @@ async fn a_later_version_migrates_the_data_and_a_rollback_brings_both_back() {
         log.withdraw(&log.id().to_string(), "lab", "regret")
             .unwrap();
         db.execute(
-            include_str!("../../../crates/seat-pg/src/withdraw.sql"),
+            include_str!("../../../crates/storage/migrations/withdraw.sql"),
             &[&1_i64, &"regret"],
         )
         .await

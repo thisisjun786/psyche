@@ -101,7 +101,7 @@ impl<'a> MemoryBook<'a> {
     ) -> Result<Vec<(Entry, f64)>> {
         // Match the restore-time expression index. Keeping the predicate on
         // the original table lets PostgreSQL use GIN before ranking candidates.
-        let split = |text: &str| include_str!("memory_terms.sql").replace("@text@", text);
+        let split = |text: &str| psyche_storage::schema::MEMORY_TERMS.replace("@text@", text);
         let text = split("m.payload->'memory'->>'text'");
         let query = split("$8::text");
         let sql = format!(

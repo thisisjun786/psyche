@@ -19,10 +19,10 @@ pub(super) async fn configure(tx: &Transaction<'_>) -> Result<()> {
         )
         .await?
         .try_get(0)?;
-    const SUPPORTED: [i32; 7] = [1, 2, 3, 4, 5, 6, 7];
-    if versions != SUPPORTED {
+    let supported = crate::schema::versions();
+    if versions != supported {
         return Err(Error::Mismatch(format!(
-            "unsupported seat schema {versions:?}, expected {SUPPORTED:?}"
+            "unsupported seat schema {versions:?}, expected {supported:?}"
         )));
     }
     Ok(())
@@ -427,11 +427,8 @@ impl Plan {
                 .await?;
             }
             // Exactly the seat's cycle-safe made_from walk and body-erasure trigger.
-            tx.execute(
-                include_str!("../../../seat-pg/src/withdraw.sql"),
-                &[&seat, source],
-            )
-            .await?;
+            tx.execute(crate::schema::WITHDRAW, &[&seat, source])
+                .await?;
         }
         let expected = self.survivors(tx, manifest, live).await?;
         tx.batch_execute("SET CONSTRAINTS psyche_seat.erase_product_source IMMEDIATE")

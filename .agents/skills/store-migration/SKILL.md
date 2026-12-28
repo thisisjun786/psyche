@@ -18,7 +18,7 @@ in [docs/store.md](../../../docs/store.md).
    pull request.
 4. Preserve live user data on upgrade: backfill existing rows inside the migration, record object
    renames in `crates/storage/postgres/renames.tsv`, and keep
-   `Store::scoped` vs `Store::shared` RLS boundaries intact.
+   the RLS boundary between agent-private and shared rows intact.
 5. Never reintroduce retired table, column, route, or program names checked by
    `scripts/ci/check_old_names.py`.
 

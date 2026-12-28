@@ -27,6 +27,7 @@ pub mod live;
 mod memory;
 mod memory_tools;
 mod pieria;
+pub mod product;
 pub mod program;
 pub mod protocol;
 pub mod recovery_sessions;

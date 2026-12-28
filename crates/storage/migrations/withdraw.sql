@@ -30,3 +30,4 @@ marked AS (
 )
 UPDATE psyche_seat.seats SET last_fall = last_fall + (SELECT count(*) FROM marked)
 WHERE id = $1
+RETURNING (SELECT count(*) FROM marked)

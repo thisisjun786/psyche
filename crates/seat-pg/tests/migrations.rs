@@ -140,10 +140,10 @@ async fn check_upgrade(cfg: tokio_postgres::Config) {
     db.batch_execute(concat!(
         "CREATE SCHEMA psyche_seat;
          CREATE TABLE psyche_seat.migrations(version integer PRIMARY KEY);",
-        include_str!("../migrations/001.sql"),
-        include_str!("../migrations/002.sql"),
-        include_str!("../migrations/003.sql"),
-        include_str!("../migrations/004.sql"),
+        include_str!("../../storage/migrations/seat/001.sql"),
+        include_str!("../../storage/migrations/seat/002.sql"),
+        include_str!("../../storage/migrations/seat/003.sql"),
+        include_str!("../../storage/migrations/seat/004.sql"),
         "INSERT INTO psyche_seat.migrations VALUES (1),(2),(3),(4);
          INSERT INTO psyche_seat.seats(name,fence,last_record) VALUES (gen_random_uuid()::text,1,1);
          INSERT INTO psyche_seat.journals(seat) VALUES (1);
@@ -235,12 +235,12 @@ async fn populated_v6_upgrade_keeps_sources_and_protects_new_memory() {
     tokio::spawn(driver);
     db.batch_execute(concat!(
         "CREATE SCHEMA psyche_seat; CREATE TABLE psyche_seat.migrations(version integer PRIMARY KEY);",
-        include_str!("../migrations/001.sql"),
-        include_str!("../migrations/002.sql"),
-        include_str!("../migrations/003.sql"),
-        include_str!("../migrations/004.sql"),
-        include_str!("../migrations/005.sql"),
-        include_str!("../migrations/006.sql"),
+        include_str!("../../storage/migrations/seat/001.sql"),
+        include_str!("../../storage/migrations/seat/002.sql"),
+        include_str!("../../storage/migrations/seat/003.sql"),
+        include_str!("../../storage/migrations/seat/004.sql"),
+        include_str!("../../storage/migrations/seat/005.sql"),
+        include_str!("../../storage/migrations/seat/006.sql"),
         "INSERT INTO psyche_seat.migrations SELECT generate_series(1,6);
          INSERT INTO psyche_seat.seats(name) VALUES ('original');
          INSERT INTO psyche_seat.sources VALUES (1,'letter',3,NULL);"

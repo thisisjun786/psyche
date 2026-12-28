@@ -50,8 +50,7 @@ impl Plan {
         // MemoryBook works without an index on first installation. Build it
         // even when the backup predates the index. Keep private terms out of
         // planner statistics just like the original payload.
-        let terms = include_str!("../../../recall-pg/src/memory_terms.sql")
-            .replace("@text@", "payload->'memory'->>'text'");
+        let terms = crate::schema::MEMORY_TERMS.replace("@text@", "payload->'memory'->>'text'");
         tx.batch_execute(&format!(
             "CREATE INDEX memory_words ON psyche_seat.memories
              USING gin(to_tsvector('simple',{terms})) WHERE payload IS NOT NULL;

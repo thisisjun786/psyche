@@ -108,7 +108,7 @@ pub async fn plan(db: &mut Client, id: i64, root: &str, expected: i64) {
         root,
         expected,
         "current",
-        include_str!("../../src/withdraw.sql"),
+        include_str!("../../../storage/migrations/withdraw.sql"),
     )
     .await;
 }

@@ -49,18 +49,12 @@ async fn databases<F: Future<Output = ()> + Send + 'static>(
             .batch_execute(&format!("CREATE DATABASE {name}"))
             .await
             .unwrap();
-        let db = connect(config.dbname(name)).await;
-        db.batch_execute(concat!(
-            "CREATE SCHEMA psyche_seat; CREATE TABLE psyche_seat.migrations(version integer PRIMARY KEY);",
-            include_str!("../../seat-pg/migrations/001.sql"),
-            include_str!("../../seat-pg/migrations/002.sql"),
-            include_str!("../../seat-pg/migrations/003.sql"),
-            include_str!("../../seat-pg/migrations/004.sql"),
-            include_str!("../../seat-pg/migrations/005.sql"),
-            include_str!("../../seat-pg/migrations/006.sql"),
-            include_str!("../../seat-pg/migrations/007_memory.sql"),
-            "INSERT INTO psyche_seat.migrations VALUES (1),(2),(3),(4),(5),(6),(7);
-             CREATE EXTENSION vector; CREATE SCHEMA app;
+        let mut db = connect(config.dbname(name)).await;
+        let tx = db.transaction().await.unwrap();
+        psyche_storage::schema::install(&tx).await.unwrap();
+        tx.commit().await.unwrap();
+        db.batch_execute(
+            "CREATE EXTENSION vector; CREATE SCHEMA app;
              CREATE TABLE app.chat(seat bigint,source text,body text);
              CREATE TABLE app.permissions(id text, allowed boolean);
              CREATE TABLE app.work(id text, progress int);
@@ -68,8 +62,10 @@ async fn databases<F: Future<Output = ()> + Send + 'static>(
              CREATE TABLE app.memories(seat bigint,source text,words text,embedding vector(2));
              CREATE TABLE app.files(seat bigint,source text,bucket text,sha256 text,size bigint);
              CREATE TABLE app.world(event text, id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-                event_len int GENERATED ALWAYS AS (length(event)) STORED);"
-        )).await.unwrap();
+                event_len int GENERATED ALWAYS AS (length(event)) STORED);",
+        )
+        .await
+        .unwrap();
         clients.push(db);
     }
     let result = tokio::spawn(test(clients.remove(0), clients.remove(0), Temp::new())).await;
@@ -154,7 +150,7 @@ async fn check_replay(mut source: Client, mut target: Client, dir: Temp) {
         .unwrap();
     source
         .execute(
-            include_str!("../../seat-pg/src/withdraw.sql"),
+            include_str!("../migrations/withdraw.sql"),
             &[&1i64, &"message"],
         )
         .await
@@ -650,7 +646,7 @@ async fn check_withdrawn_rehearsal(mut source: Client, mut target: Client, dir: 
         .unwrap();
     source
         .execute(
-            include_str!("../../seat-pg/src/withdraw.sql"),
+            include_str!("../migrations/withdraw.sql"),
             &[&1i64, &"message"],
         )
         .await
@@ -1032,7 +1028,7 @@ async fn check_products(mut db: Client, mut target: Client, dir: Temp) {
     log.withdraw(&log.id().to_string(), "one", "message")
         .unwrap();
     db.execute(
-        include_str!("../../seat-pg/src/withdraw.sql"),
+        include_str!("../migrations/withdraw.sql"),
         &[&1i64, &"message"],
     )
     .await
@@ -1239,7 +1235,7 @@ async fn product_inserts_wait_for_revisions_but_updates_do_not_wait_on_withdrawa
         edit.commit().await.unwrap();
         withdrawal
             .execute(
-                include_str!("../../seat-pg/src/withdraw.sql"),
+                include_str!("../migrations/withdraw.sql"),
                 &[&1i64, &"message"],
             )
             .await

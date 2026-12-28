@@ -41,10 +41,10 @@ async fn offline_rebuild_and_withdrawal() {
 async fn exercise(mut db: Client) {
     db.batch_execute(concat!(
         "CREATE SCHEMA psyche_seat;",
-        include_str!("../../seat-pg/migrations/001.sql"),
-        include_str!("../../seat-pg/migrations/002.sql"),
-        include_str!("../../seat-pg/migrations/003.sql"),
-        include_str!("../../seat-pg/migrations/004.sql"),
+        include_str!("../migrations/seat/001.sql"),
+        include_str!("../migrations/seat/002.sql"),
+        include_str!("../migrations/seat/003.sql"),
+        include_str!("../migrations/seat/004.sql"),
         "INSERT INTO psyche_seat.seats(name,last_fall) VALUES ('first',2), ('second',0);
          INSERT INTO psyche_seat.records
            SELECT seat, n, CASE WHEN n=4 THEN 'other' ELSE 'writer' END,
@@ -122,7 +122,7 @@ async fn exercise(mut db: Client) {
     assert_eq!(preserved.links, expected);
 
     db.execute(
-        include_str!("../../seat-pg/src/withdraw.sql"),
+        include_str!("../migrations/withdraw.sql"),
         &[&1_i64, &"record:1"],
     )
     .await

@@ -22,7 +22,7 @@ For the first public alpha, the [release plan](../DESIGN-MAP.md) calls for
 | **Pieria** | Compiles product definitions into instructions and supplies context to Icarus. |
 | **Moirai** | Records and recalls memories, tracks sources and ranks evidence in `crates/cognition/src/mind/` and `crates/cognition/src/moirai/`. |
 | **Cradle** | Runs daily life and drawing through `crates/world/src/life/` and `crates/world/src/draw/`. |
-| **Mnemosyne** | Maintains database schemas, migrations, recovery, the bundled PostgreSQL build and large files. |
+| **Mnemosyne** | Owns every database table and migration, including those of products, with backup, restore, withdrawal, the bundled PostgreSQL build and large files. |
 | **Larnax** | Selects reviewed methods and pins a version for each run. Hosts supply the tools and verify results. |
 | **RIYA** | The [built-in gateway](../../model-gateway/README.md) implements Chat Completions in `psyche-model`. The mock server supplies scripted replies for tests. |
 

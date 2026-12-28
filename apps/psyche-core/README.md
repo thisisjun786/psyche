@@ -133,7 +133,7 @@ close stops it. To keep it running, use these commands:
 | `psyche start` | Prints `database ready`, applies this version's migrations and prints `core ready` |
 | `psyche status` | Prints whether the database is ready. Exits 1 if it is stopped |
 | `psyche stop` | Writes everything to disk and stops. Refuses while a conversation is open |
-| `psyche migrate` | Applies this version's migrations in one transaction |
+| `psyche migrate` | Applies this version's migrations in one transaction, then those of the product in `PSYCHE_PRODUCT` in another |
 
 If `engines.json` already contains engine state, use a new
 folder. If the setting is present and the server is unreachable, Psyche
@@ -608,11 +608,11 @@ retained SHA-256 head) with `PSYCHE_SEAT_POSTGRES`. See the
 | Replies, tool arguments and tool results | Icarus removes verbatim copies and matching quoted sentences. They also lose a number of four or more digits (five in tool results) or a password-like word from the message, but not a date, a time or a year outside a statement such as “my PIN is 1984”, unless you stated it in another message of that conversation. Conversations that never referred to the message keep their own numbers. Other wordings can remain. | [`erase.rs`](../../crates/record/src/erase.rs) | `erasure_preserves_identity_approval_and_the_live_writer_across_replacement`, `a_reply_that_repeated_only_the_code_loses_it_with_the_message`, `a_short_code_leaves_tool_calls_but_not_an_unrelated_conversation` |
 | Running turn | The next request of the turn, also after a restart, omits the message. Other messages added to the turn still arrive. | [`forget.rs`](../../crates/runtime/src/live/forget.rs) | `forgetting_mid_turn_then_restarting_leaves_no_trace`, `forgetting_unread_words_keeps_the_next_boundary_message` |
 | Child session | A child whose task came from the message sends no further request with it. Other children keep their task. | [`forget.rs`](../../crates/runtime/src/live/forget.rs) | `a_running_child_loses_its_task_only_with_the_source_of_that_task` |
-| Engine records | The commit seat clears dependent bodies. A later independent correction survives. | [`withdraw.sql`](../../crates/seat-pg/src/withdraw.sql), [file seat](../../crates/runtime/src/drive/seat/mod.rs) | `withdrawal_erases_only_the_root_and_descendants`, `immediate_correction_outlives_its_withdrawn_line` |
+| Engine records | The commit seat clears dependent bodies. A later independent correction survives. | [`withdraw.sql`](../../crates/storage/migrations/withdraw.sql), [file seat](../../crates/runtime/src/drive/seat/mod.rs) | `withdrawal_erases_only_the_root_and_descendants`, `immediate_correction_outlives_its_withdrawn_line` |
 | Search and vectors | Moirai fences stale views and erases their copies on synchronization. A rebuilt view does not bring them back. Mnemosyne deletes registered product projections in the withdrawal transaction. | [view](../../crates/recall-pg/src/write.rs), [`copies.rs`](../../crates/storage/src/recovery/copies.rs) | `stale_recall_is_blocked_then_every_copy_is_erased`, `replay_restores_history_and_withdrawals_without_crossing_owners`, `forgetting_mid_turn_then_restarting_leaves_no_trace` |
 | Permissions | Icarus keeps the decision as given. | [`erase.rs`](../../crates/record/src/erase.rs) | `old_snapshot_cannot_revive_a_withdrawn_message` |
 | Original World events | Cradle keeps the event and its history, also through restore. | [world](../../crates/world/README.md) | `a_committed_event_stays_when_its_outside_source_is_withdrawn`, `old_snapshot_cannot_revive_a_withdrawn_message` |
-| Work receipts | The seat retains completion identities so completed work cannot run twice. | [`withdraw.sql`](../../crates/seat-pg/src/withdraw.sql), [file seat](../../crates/runtime/src/drive/seat/mod.rs) | `commit_first_withdraws_only_the_dependent_record`, `withdrawal_of_basis_after_commit_preserves_independent_records` |
+| Work receipts | The seat retains completion identities so completed work cannot run twice. | [`withdraw.sql`](../../crates/storage/migrations/withdraw.sql), [file seat](../../crates/runtime/src/drive/seat/mod.rs) | `commit_first_withdraws_only_the_dependent_record`, `withdrawal_of_basis_after_commit_preserves_independent_records` |
 
 If the store refuses or ends during a withdrawal, Core reports it as
 unconfirmed and the same request can be repeated
@@ -745,17 +745,22 @@ and Git. The commands never copy the environment or the settings file.
 }
 ```
 
-1. Run `psyche migrate`. For Core alone omit `tables`. For a product, apply
-   its migrations and register ordinary tables in foreign key
-   order using the [storage roles](../../crates/storage/README.md).
-   Product schemas created by `products::migrate` are discovered automatically.
-   Rerun their matching declarations on the target and bind local logins there.
+1. Run `psyche migrate`. For Core alone omit `tables`. With `PSYCHE_PRODUCT`
+   set, this also creates the tables that the product declares under
+   [`schemas`](../../crates/contract/README.md#product-schemas). Backup,
+   restore and withdrawal then include them. A restore declares them on the
+   target if the same `PSYCHE_PRODUCT` is set. If the installation holds the
+   tables of several products, run `psyche migrate` on the target for the
+   others first. Bind local logins there. List only tables that a product
+   creates in another way, in foreign key order using the
+   [storage roles](../../crates/storage/README.md).
    Include canonical engine settings as product rows. Use `data/git` for
    the Forge and `data` for large files. Stop writers and run
    `psyche backup init` once. Keep `PSYCHE_RECOVERY` set for every session.
-   Core logs withdrawals and category changes outside the sets. Other
-   writers must attach the same ledger and install product copy protections
-   as described in the storage guide.
+   It also makes a withdrawal delete the rows of the listed tables that came
+   from the withdrawn source. Core logs withdrawals and category changes
+   outside the sets. Other writers must attach the same ledger as described in
+   the storage guide.
 2. Run `psyche backup watch` in the foreground, or call `psyche backup due`
    from a timer more often than the configured interval to allow for jitter.
    Both capture immediately when no set exists. A missed

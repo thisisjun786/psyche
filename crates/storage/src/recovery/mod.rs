@@ -281,6 +281,7 @@ impl Plan {
                     imported.finish_search(&tx, review).await?;
                     tx.commit().await?;
                     publication::finish(&dest)?;
+                    crate::wal::nudge(target).await;
                     return Ok(review);
                 }
                 // A later forget requires the whole replay, including Git
@@ -316,6 +317,9 @@ impl Plan {
             publication::publish(tx, &mut guard, manifest.hash, &staged, &dest, &restored).await?;
         search::finalize(target, self, review).await?;
         publication::finish(&dest)?;
+        // The import wrote the set's text to the target's log before the
+        // replay removed what was withdrawn since.
+        crate::wal::nudge(target).await;
         Ok(review)
     }
 

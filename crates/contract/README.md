@@ -70,7 +70,9 @@ Omitting `schemas` gives an empty map. Each name must be unique, match
 one entry, and each entry must be a nonblank string.
 
 The reader preserves the SQL without opening migration files or running it.
-The host supplies a trusted product ID separately to storage. Storage
+The host supplies a trusted product ID separately to storage. Psyche Core uses
+the product's name in lowercase and creates the tables on `psyche migrate`,
+`psyche start` and restore. Storage
 validates the SQL and adds the `seat bigint` and `source text` columns.
 
 ## Version compatibility

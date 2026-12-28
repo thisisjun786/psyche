@@ -201,6 +201,10 @@ def test_every_live_workspace_member_selects_its_direct_lanes():
 
 @pytest.mark.parametrize("path", [
     "apps/psyche-core/src/live.rs",
+    "apps/psyche-core/src/maintenance.rs",
+    "apps/psyche-core/src/product.rs",
+    "apps/psyche-core/src/service.rs",
+    "apps/psyche-core/tests/maintenance.rs",
     "apps/psyche-core/src/seat/selection.rs",
     "apps/psyche-core/src/seat/selection/tests.rs",
     "apps/psyche-core/tests/gateway_keys.rs",
@@ -212,7 +216,7 @@ def test_live_core_database_tests_select_postgres(path):
     assert psyche_lanes.classify([path]).postgres
 
 
-@pytest.mark.parametrize("path", ["crates/seat-pg/migrations/001.sql", "crates/recall-pg/migrations/001.sql"])
+@pytest.mark.parametrize("path", ["crates/storage/migrations/seat/001.sql", "crates/storage/migrations/recall/001.sql"])
 def test_database_migrations_are_reported_and_tested(path):
     decision = psyche_lanes.classify([path])
     assert decision.irreversible_paths == (path,)

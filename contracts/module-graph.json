@@ -43,8 +43,7 @@
         "contracts"
       ],
       "additional_paths": [
-        "crates/embed",
-        "crates/recall-pg"
+        "crates/embed"
       ]
     },
     "world-engine": {
@@ -72,7 +71,8 @@
       "allowed_dependencies": [
         "contracts",
         "cognition-engine",
-        "icarus"
+        "icarus",
+        "postgres-seat"
       ],
       "additional_paths": [
         "crates/mind-cli"
@@ -95,9 +95,14 @@
     },
     "postgres-seat": {
       "path": "crates/seat-pg",
+      "additional_paths": [
+        "crates/recall-pg"
+      ],
       "allowed_dependencies": [
         "contracts",
-        "icarus"
+        "cognition-engine",
+        "icarus",
+        "storage-engine"
       ]
     },
     "mock-gateway": {

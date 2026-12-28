@@ -12,6 +12,7 @@ use psyche_cognition::mind::{
     },
 };
 use psyche_outlets::{BoxFuture, Owner, commit::Unsure};
+use psyche_storage::schema;
 use serde_json::json;
 use tokio_postgres::{Row, types::ToSql};
 
@@ -62,164 +63,8 @@ impl PgView {
     pub async fn new(pool: Pool, dims: i32) -> Result<Self, Unsure> {
         let mut client = pool.get().await.map_err(unsure)?;
         let tx = client.transaction().await.map_err(unsure)?;
-        tx.batch_execute(
-            "SELECT pg_catalog.pg_advisory_xact_lock(733621904);
-                          SET LOCAL search_path = pg_catalog;
-                          CREATE EXTENSION IF NOT EXISTS vector WITH SCHEMA public;",
-        )
-        .await
-        .map_err(unsure)?;
-        // Identifiers cannot be bound. PostgreSQL quotes the installed namespace.
-        let vector_schema: String = tx
-            .query_one(
-                "SELECT pg_catalog.quote_ident(n.nspname)
-             FROM pg_catalog.pg_extension e JOIN pg_catalog.pg_namespace n ON n.oid=e.extnamespace
-             WHERE e.extname='vector'",
-                &[],
-            )
-            .await
-            .map_err(unsure)?
-            .get(0);
-        if !tx
-            .query_one(
-                "SELECT to_regclass('psyche_recall.config') IS NOT NULL",
-                &[],
-            )
-            .await
-            .map_err(unsure)?
-            .get::<_, bool>(0)
-        {
-            tx.batch_execute(
-                &include_str!("../migrations/001.sql").replace("@vector@", &vector_schema),
-            )
-            .await
-            .map_err(unsure)?;
-            tx.execute(
-                "INSERT INTO psyche_recall.config(dims) VALUES ($1)",
-                &[&dims],
-            )
-            .await
-            .map_err(unsure)?;
-        }
-        let stored: i32 = tx
-            .query_one("SELECT dims FROM psyche_recall.config", &[])
-            .await
-            .map_err(unsure)?
-            .get(0);
-        if dims != stored {
-            return Err(unsure("embedding dimension differs from existing view"));
-        }
-        if !tx
-            .query_one(
-                "SELECT to_regclass('psyche_recall.verdicts') IS NOT NULL",
-                &[],
-            )
-            .await
-            .map_err(unsure)?
-            .get::<_, bool>(0)
-        {
-            tx.batch_execute(include_str!("../migrations/002.sql"))
-                .await
-                .map_err(unsure)?;
-        }
-        if !tx
-            .query_one(
-                "SELECT to_regclass('psyche_recall.live_vectors') IS NOT NULL",
-                &[],
-            )
-            .await
-            .map_err(unsure)?
-            .get::<_, bool>(0)
-        {
-            tx.batch_execute(
-                &include_str!("../migrations/003.sql").replace("@vector@", &vector_schema),
-            )
-            .await
-            .map_err(unsure)?;
-        }
-        if !tx.query_one(
-            "SELECT EXISTS(SELECT FROM pg_catalog.pg_attribute
-             WHERE attrelid='psyche_recall.live_vectors'::regclass AND attname='known' AND NOT attisdropped)",
-            &[],
-        ).await.map_err(unsure)?.get::<_, bool>(0) {
-            tx.batch_execute(include_str!("../migrations/004.sql"))
-                .await
-                .map_err(unsure)?;
-        }
-        if !tx
-            .query_one(
-                "SELECT to_regprocedure('psyche_recall.erase_doc()') IS NOT NULL",
-                &[],
-            )
-            .await
-            .map_err(unsure)?
-            .get::<_, bool>(0)
-        {
-            tx.batch_execute(include_str!("../migrations/005.sql"))
-                .await
-                .map_err(unsure)?;
-        }
-        if !tx
-            .query_one(
-                "SELECT to_regclass('psyche_recall.relations') IS NOT NULL",
-                &[],
-            )
-            .await
-            .map_err(unsure)?
-            .get::<_, bool>(0)
-        {
-            tx.batch_execute(include_str!("../migrations/006.sql"))
-                .await
-                .map_err(unsure)?;
-        }
-        if !tx
-            .query_one(
-                "SELECT EXISTS(SELECT FROM pg_catalog.pg_constraint
-             WHERE conrelid='psyche_recall.docs'::regclass AND conname='line_origin')",
-                &[],
-            )
-            .await
-            .map_err(unsure)?
-            .get::<_, bool>(0)
-        {
-            tx.batch_execute(include_str!("../migrations/007.sql"))
-                .await
-                .map_err(unsure)?;
-        }
-        if !tx.query_one(
-            "SELECT EXISTS(SELECT FROM pg_catalog.pg_attribute
-             WHERE attrelid='psyche_recall.relations'::regclass AND attname='fiction' AND NOT attisdropped)",
-            &[],
-        ).await.map_err(unsure)?.get::<_,bool>(0) {
-            tx.batch_execute(include_str!("../migrations/008.sql"))
-                .await
-                .map_err(unsure)?;
-        }
-        if !tx
-            .query_one(
-                "SELECT to_regclass('psyche_recall.missing_vectors') IS NOT NULL",
-                &[],
-            )
-            .await
-            .map_err(unsure)?
-            .get::<_, bool>(0)
-        {
-            tx.batch_execute(include_str!("../migrations/009.sql"))
-                .await
-                .map_err(unsure)?;
-        }
-        if !tx
-            .query_one(
-                "SELECT to_regprocedure('psyche_recall.restricted(text,boolean)') IS NOT NULL",
-                &[],
-            )
-            .await
-            .map_err(unsure)?
-            .get::<_, bool>(0)
-        {
-            tx.batch_execute(include_str!("../migrations/010_lineage_visibility.sql"))
-                .await
-                .map_err(unsure)?;
+        let recall = schema::install_recall(&tx, dims).await.map_err(unsure)?;
+        if recall.reorder {
             // Existing projections need the same effective order as a fresh replay.
             for row in tx
                 .query(
@@ -234,38 +79,11 @@ impl PgView {
                 write::refresh(&tx, row.get(0), &refs, &[]).await?;
             }
         }
-        if !tx
-            .query_one(
-                "SELECT EXISTS(SELECT FROM pg_catalog.pg_constraint
-                 WHERE conrelid='psyche_recall.docs'::regclass AND conname='searchable_document_kind')",
-                &[],
-            )
-            .await
-            .map_err(unsure)?
-            .get::<_, bool>(0)
-        {
-            tx.batch_execute(include_str!("../migrations/011_authority_hypothesis.sql"))
-                .await
-                .map_err(unsure)?;
-        }
-        if !tx
-            .query_one(
-                "SELECT to_regclass('psyche_recall.peer_entries') IS NOT NULL",
-                &[],
-            )
-            .await
-            .map_err(unsure)?
-            .get::<_, bool>(0)
-        {
-            tx.batch_execute(include_str!("../migrations/012_peer_entries.sql"))
-                .await
-                .map_err(unsure)?;
-        }
         tx.commit().await.map_err(unsure)?;
         Ok(Self {
             pool,
             dims,
-            vector_schema,
+            vector_schema: recall.vector_schema,
         })
     }
 }

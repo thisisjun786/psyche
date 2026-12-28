@@ -2012,6 +2012,30 @@ mod tests {
     }
 
     #[test]
+    fn a_processing_word_cannot_expose_the_rest_of_a_password() {
+        let mut rules = Kinds::new();
+        prepare("My password is initial7, don't keep it.".into(), &mut rules).unwrap();
+        for value in [
+            "stored-horse7",
+            "encrypted wolf 1234",
+            "hashed_battery",
+            "saved.wolf7",
+            "used twice7",
+            "locked@home",
+        ] {
+            let turn = prepare(format!("My password is {value}."), &mut rules).unwrap();
+            assert_eq!(turn.stored, "My password is [not kept: password].");
+            assert_eq!(turn.values, [value]);
+        }
+        for remark in ["encrypted", "hashed with sha256", "stored in plain text"] {
+            let text = format!("My password is {remark}.");
+            let turn = prepare(text.clone(), &mut rules).unwrap();
+            assert_eq!(turn.stored, text);
+            assert!(turn.values.is_empty());
+        }
+    }
+
+    #[test]
     fn a_value_that_reads_like_an_activity_is_left_out() {
         for label in ["password", "passcode", "secret", "login", "username"] {
             let mut rules = Kinds::new();

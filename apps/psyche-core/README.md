@@ -875,7 +875,7 @@ Live runs need Python 3, PyYAML and the Experiential entry in
 | [`heldout2`](evaluation/stage1/heldout2.rs) | 50 | Written blind. The engine changed after its first run |
 | [`heldout3`](evaluation/stage1/heldout3.rs) | 50 | Written blind. The engine changed after its first run |
 | [`heldout4`](evaluation/stage1/heldout4.rs) | 50 | Written blind. The engine changed after its first run |
-| [`heldout5`](evaluation/stage1/heldout5.rs) | 50 | Written blind. Its misses guided the ranking and wording rules that followed |
+| [`heldout5`](evaluation/stage1/heldout5.rs) | 50 | Written blind. One of its misses guided the wording rule that followed |
 | [`heldout6`](evaluation/stage1/heldout6.rs) | 50 | Written blind. No result was read before the engine was final |
 
 Judge an engine change on `practice`. Once a held-out result has guided a

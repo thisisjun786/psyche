@@ -151,12 +151,16 @@ pub(super) async fn expand(
     view: &dyn View,
     q: &Query<'_>,
     ranking: &mut Ranking,
-    used: usize,
     deadline: Instant,
 ) {
     // A first-person hit can identify a speaker the question never names.
     // Use spare link slots for that speaker's other evidence. Only the
     // reranker gets to promote these indirect matches over direct hits.
+    let used = ranking
+        .hits
+        .iter()
+        .filter(|h| h.ranks.contains_key(&Path::Links))
+        .count();
     if used >= q.per_path || ranking.paths.get(&Path::Links) != Some(&Status::Complete) {
         return;
     }

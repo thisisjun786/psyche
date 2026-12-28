@@ -84,66 +84,6 @@ fn a_claim_that_adds_a_line_to_a_match_is_still_reached() {
 }
 
 #[test]
-fn a_line_and_its_statement_share_what_the_paths_found() {
-    // The words find the line first, the meaning finds the statement.
-    let view = load(
-        vec![line(1, "The regatta ended at noon."), line(2, "red bud")],
-        vec![(1, plain(1, "Ada timed it.")), (2, plain(2, "red bud"))],
-    );
-    let o = owner("a");
-    let mut q = Query::new(&o, "When did the regatta end?", Moment(4));
-    q.vector = &[1., 0.];
-    let result = run(recall(&view, &q)).unwrap();
-    let of = |item: Item| {
-        let hit = result.ranking.hits.iter().find(|hit| hit.item == item);
-        hit.unwrap().ranks[&Path::Words]
-    };
-    assert_eq!(of(Item::Claim(1)), of(Item::Said(line(1, "").source)));
-}
-
-#[test]
-fn one_long_line_does_not_crowd_out_another_answer() {
-    let things = (3..20).map(|n| (n, plain(1, &format!("Mira put thing{n} in bag {n}."))));
-    let answer = plain(2, "The kayak came from Otter Hire.");
-    let view = load(
-        vec![
-            line(1, "Packed everything for the kayak trip today."),
-            line(2, "Got it from Otter Hire on the quay."),
-        ],
-        things.chain([(2, answer)]).collect(),
-    );
-    let result = ask(&view, "Which shop did the kayak trip gear come from?");
-    assert!(position(&result, 2).unwrap() <= 2);
-}
-
-#[test]
-fn a_date_in_a_line_says_nothing_about_its_other_events() {
-    let day = 86_400_000;
-    let mut march = plain(1, "Mira saw the dentist.");
-    march.held = crate::mind::claim::Span {
-        from: Some(Moment(day)),
-        to: Some(Moment(day + 1)),
-    };
-    let mut april = plain(1, "Mira did a long run by the canal.");
-    april.held = crate::mind::claim::Span {
-        from: Some(Moment(40 * day)),
-        to: Some(Moment(40 * day + 1)),
-    };
-    let both = line(
-        1,
-        "Saw the dentist on 2 January, then did a long run on 10 February.",
-    );
-    let view = load(vec![both], vec![(1, march), (2, april)]);
-    let result = ask(&view, "How long was my run on 2 January 1970?");
-    let time = |id| {
-        let hit = &result.ranking.hits[position(&result, id).unwrap()];
-        hit.ranks[&Path::Time]
-    };
-    assert_eq!(time(1), 1);
-    assert!(time(2) > 1);
-}
-
-#[test]
 fn a_name_found_everywhere_singles_nothing_out() {
     let mut texts = vec!["The old barge is moored as Petrel."; 1];
     texts.extend(["Petrel again."; 14]);

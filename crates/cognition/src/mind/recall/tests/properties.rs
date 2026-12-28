@@ -19,17 +19,15 @@ fn unknown_origins_keep_distinct_equal_words_and_their_ranks() {
     let mut q = Query::new(&o, "signal", Moment(4));
     q.vector = &[1., 0.];
     let result = run(recall(&view, &q)).unwrap();
-    // A statement and its line share the better rank. The claim whose lines
-    // nobody recorded shares with neither.
     let expected = [
-        (Item::Claim(1), 1),
-        (Item::Said(line(1, "").source), 1),
-        (Item::Claim(2), 2),
-        (Item::Said(line(2, "").source), 2),
-        (Item::Claim(3), 3),
+        Item::Claim(1),
+        Item::Claim(2),
+        Item::Claim(3),
+        Item::Said(line(1, "").source),
+        Item::Said(line(2, "").source),
     ];
     assert_eq!(result.ranking.hits.len(), expected.len());
-    for (hit, (item, rank)) in result.ranking.hits.iter().zip(expected) {
+    for ((hit, item), rank) in result.ranking.hits.iter().zip(expected).zip(1_u32..) {
         assert_eq!(hit.item, item);
         assert_eq!(hit.ranks[&Path::Meaning], rank);
         assert_eq!(hit.ranks[&Path::Words], rank);

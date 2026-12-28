@@ -167,8 +167,6 @@ pub async fn recall(view: &dyn View, query: &Query<'_>) -> Result<Recall, Unsure
     };
     // Reserve time for hydration, optional reranking and the final seat check.
     let mut ranking = rank::search(view, query, deadline - budget / 3).await;
-    let linked = |hit: &&Ranked| hit.ranks.contains_key(&Path::Links);
-    let linked = ranking.hits.iter().filter(linked).count();
     cover::credit(view, query, &mut ranking, deadline - budget / 3).await;
     bridge::follow(view, query, &mut ranking, deadline - budget / 3).await;
     if ranking.hits.is_empty() {
@@ -181,7 +179,7 @@ pub async fn recall(view: &dyn View, query: &Query<'_>) -> Result<Recall, Unsure
     until(deadline, async {
         let direct = ranking.hits.len();
         if query.judge.is_some() {
-            rank::expand(view, query, &mut ranking, linked, deadline - budget / 3).await;
+            rank::expand(view, query, &mut ranking, deadline - budget / 3).await;
         }
         let mut evidence = Evidence::load(view, query, &ranking).await?;
         evidence.retire(view, query).await?;

@@ -25,20 +25,6 @@ fn grammar(word: &str) -> bool {
     GRAMMAR.contains(&word) || ASKING.contains(&word)
 }
 
-/// Words that only frame the question in this one position: "What is my cat
-/// called?" and "what kind of bread", but not "Who called?" or "a kind man".
-fn framing(text: &str, token: &str, word: &str, next: Option<&str>) -> bool {
-    match word {
-        "called" | "named" => {
-            let naming = ["What", "what", "What's", "what's"];
-            (next.is_none() || token.ends_with(['?', '.', '!', '\u{ff1f}']))
-                && text.split_whitespace().any(|w| naming.contains(&w))
-        }
-        "kind" | "sort" | "type" => next.is_some_and(|w| w.eq_ignore_ascii_case("of")),
-        _ => false,
-    }
-}
-
 /// Regular English endings only. A form that no memory contains costs
 /// nothing, and an irregular word still matches itself.
 fn inflections(word: &str, out: &mut BTreeSet<String>) {
@@ -176,18 +162,44 @@ fn shapes(sentence: &str) -> bool {
     }
 }
 
+/// The question without the verb of "What is my cat called?". There it only
+/// asks for a name. In "What time was she called?" or "the man I called" it
+/// is what happened.
+fn unnamed(question: &str) -> String {
+    const CALLERS: &[&str] = &["he", "i", "she", "that", "they", "we", "who", "you"];
+    let mut kept = String::with_capacity(question.len());
+    for sentence in question.split_inclusive(['?', '.', '!', '\n', '\u{ff1f}']) {
+        let words: Vec<_> = sentence
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|w| !w.is_empty())
+            .map(str::to_lowercase)
+            .collect();
+        let words: Vec<_> = words.iter().map(String::as_str).collect();
+        let naming = matches!(
+            words.as_slice(),
+            ["what", "is" | "s" | "was" | "are" | "were", .., by, "called" | "named"]
+                if !CALLERS.contains(by)
+        );
+        let end = sentence.trim_end_matches(|c: char| !c.is_alphanumeric());
+        if let (true, Some((head, _))) = (naming, end.rsplit_once(char::is_whitespace)) {
+            kept.push_str(head);
+            kept.push_str(&sentence[end.len()..]);
+        } else {
+            kept.push_str(sentence);
+        }
+    }
+    kept
+}
+
 /// Lower-case words in order. Grammar and punctuation leave a gap.
 fn content(text: &str) -> Vec<Option<String>> {
-    let mut tokens = text.split_whitespace().peekable();
-    std::iter::from_fn(|| Some((tokens.next()?, tokens.peek().copied())))
-        .flat_map(|(token, next)| {
+    text.split_whitespace()
+        .flat_map(|token| {
             let open = token.ends_with(|c: char| !c.is_alphanumeric());
             let mut words: Vec<_> = uncontracted(token)
                 .split(|c: char| !c.is_alphanumeric())
                 .filter(|w| !w.is_empty())
-                .map(|w| {
-                    Some(w.to_lowercase()).filter(|w| !grammar(w) && !framing(text, token, w, next))
-                })
+                .map(|w| Some(w.to_lowercase()).filter(|w| !grammar(w)))
                 .collect();
             if open {
                 words.push(None);
@@ -200,7 +212,7 @@ fn content(text: &str) -> Vec<Option<String>> {
 /// Each subject of the question with the regular forms it may take.
 pub(super) fn subjects(question: &str) -> Vec<BTreeSet<String>> {
     let mut seen = BTreeSet::new();
-    content(question)
+    content(&unnamed(question))
         .into_iter()
         .flatten()
         .filter(|word| seen.insert(word.clone()))
@@ -252,19 +264,17 @@ pub(super) fn pairs(text: &str) -> BTreeSet<[String; 2]> {
 /// Keep the wording of the question, drop its grammar and add the regular
 /// forms of what is left. A question made only of grammar stays as it is.
 pub(super) fn terms(question: &str) -> String {
+    let question = &unnamed(question);
     let mut kept = Vec::new();
     let mut plain = BTreeSet::new();
-    let mut tokens = question.split_whitespace().enumerate().peekable();
-    while let Some((i, token)) = tokens.next() {
-        let next = tokens.peek().map(|(_, next)| *next);
+    for (i, token) in question.split_whitespace().enumerate() {
         // The bare "s" of a possessive would match every "it's".
-        let (whole, token) = (token, uncontracted(token));
+        let token = uncontracted(token);
         let word = token.trim_matches(|c: char| !c.is_alphanumeric());
         let lower = word.to_lowercase();
         // "Will" or "US" inside a sentence is a name.
         let name = i > 0 && word.starts_with(char::is_uppercase) && lower != "i";
-        if word.is_empty() || (!name && (grammar(&lower) || framing(question, whole, &lower, next)))
-        {
+        if word.is_empty() || (!name && grammar(&lower)) {
             continue;
         }
         kept.push(token.to_owned());
@@ -327,13 +337,19 @@ mod tests {
         );
         assert!(!has("What is my cat's name now?", "name"));
         assert!(!has("What is my cat's name now?", "now"));
-        assert!(has("Who called me yesterday?", "called"));
-        assert!(has("Who called?", "call"));
-        assert!(has("Which plumber have I called?", "call"));
-        assert!(!has("What is my cat called?", "called"));
-        assert!(!has("What kind of bread did I bake?", "kind"));
-        assert!(has("Who was kind to me?", "kind"));
-        assert_eq!(subjects("What is my cat called?").len(), 1);
+        assert!(!has("What is my cat called?", "call"));
+        assert!(!has("In May I got a cat. What's my cat called?", "call"));
+        for question in [
+            "Who called me yesterday?",
+            "Who called?",
+            "Which plumber have I called?",
+            "What plumber have I called?",
+            "What was the name of the man I called?",
+            "What time was the plumber called?",
+            "What a day! Who called?",
+        ] {
+            assert!(has(question, "call"), "{question}");
+        }
     }
 
     #[test]

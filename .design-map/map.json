@@ -3951,6 +3951,8 @@
         "scripts/ci/psyche_lanes.py",
         ".github/psyche-crossings.txt",
         "docs/development/not-running-yet.md",
+        "scripts/ci/auto_revert.py",
+        "scripts/ci/device.py",
         "scripts/ci/revert_status.py",
         "deny.toml"
       ],
@@ -3960,6 +3962,7 @@
         "push·workflow_dispatch와 빈 diff PR에서 모든 실행 레인이 true로 평가된다 (test)",
         "Checks가 pinned design-map 검증을, Rust workspace가 cargo deny check를 통과시킨다 (check)",
         "코드 PR이 Merge Queue 없이 빠른 레인으로 3분 안팎에 통과하고 무거운 키트·간접 DB는 main에서 검증된다 (check)",
+        "main 전체 검사나 재시도가 성공하면 복구가 확인된 봇 실패 알림만 닫고, 더 새 실패와 사람이 연 이슈는 유지한다 (test)",
         "auto-revert가 현재 잡 구조에서 동일 실패 2회 재현 시만 롤백하고 Scope Canary가 분류 누락을 보고한다 (test)",
         "이관 전까지 actionlint·design-map·고정 검증 카드 등 공통 CI가 design-map 재사용 워크플로로 통일된다 (check)"
       ],

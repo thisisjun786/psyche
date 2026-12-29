@@ -26,11 +26,17 @@ class Actions:
         self.current = self.run
         self.outcome = "failure"
         self.retries = 0
+        self.closed = False
         self.comments = []
         self.jobs = {i: [{"name": "Checks", "conclusion": "failure"}] for i in (1, 2)}
 
     def __call__(self, path, method="GET", body=None):
         route = path.removeprefix("repos/o/r/").split("?")[0]
+        if route == "issues/9":
+            if method == "PATCH":
+                assert body["state"] == "closed"
+                self.closed = True
+            return {"state": "closed" if self.closed else "open"}
         if method == "POST":
             if route == "issues":
                 return {"number": 9}
@@ -84,6 +90,9 @@ def test_retry_to_output(green, tmp_path, monkeypatch, case):
     monkeypatch.setattr(device.revert_probe, "probe", check)
     device.handle(api, "o/r", api.run, "investigate")
     assert api.retries == 1
+    assert api.closed == (case == "once")
+    if api.closed:
+        assert tip in api.comments[-1] and f"{api.run['html_url']}/attempts/2" in api.comments[-1]
     if case.startswith("bad-"):
         assert output.read_text().splitlines() == ["issue=9", f"culprit={culprit}"]
         assert seen.count(culprit) == 2
@@ -286,7 +295,7 @@ def test_device_revision_precedes_the_suspect(green, tmp_path):
 def test_a_broken_device_still_reaches_an_issue(tmp_path, issue, path):
     jobs = YAML(typ="safe").load(WORKFLOWS / "auto-revert.yml")["jobs"]
     report = jobs["report"]
-    assert set(report["needs"]) == set(jobs) - {"report"}
+    assert set(report["needs"]) == set(jobs) - {"report", "resolve"}
     [step] = report["steps"]
     assert "uses" not in step
     sent = tmp_path / "sent"
@@ -304,6 +313,12 @@ def test_only_trusted_code_receives_write_permissions():
     workflow = loader.load(WORKFLOWS / "auto-revert.yml")
     assert workflow["permissions"] == {}
     jobs = workflow["jobs"]
+    resolve = jobs.pop("resolve")
+    assert resolve["permissions"] == {"contents": "read", "issues": "write"}
+    checkout, close = resolve["steps"]
+    assert checkout["uses"].startswith("actions/checkout@")
+    assert checkout["with"] == {"fetch-depth": 0, "persist-credentials": False}
+    assert close["run"] == "python3 -m scripts.ci.device resolve"
     assert set(jobs) == {"baseline", "investigate", "publish", "mirror", "merge", "report"}
     baseline = jobs.pop("baseline")
     assert jobs.pop("report")["permissions"] == {"issues": "write"}
@@ -330,3 +345,84 @@ def test_only_trusted_code_receives_write_permissions():
                 assert step["with"]["ref"] == "${{ inputs.target || github.sha }}"
         else:
             assert all("uses" not in s for s in job["steps"])
+
+
+def run_resolution(monkeypatch, api, run):
+    event = {"repository": {"default_branch": "main"}, "workflow_run": run}
+    Path("event.json").write_text(json.dumps(event))
+    monkeypatch.setenv("GITHUB_EVENT_PATH", "event.json")
+    monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
+    monkeypatch.setattr(device, "_gh", api)
+    monkeypatch.setattr(device.sys, "argv", ["device", "resolve"])
+    device.main()
+
+
+@pytest.mark.parametrize("event", ["push", "schedule", "workflow_dispatch"])
+def test_green_trunk_closes_only_resolved_bot_failures(green, monkeypatch, event):
+    tip = merge(green, "fixed")[0]
+    newer = merge(tip, "newer")[0]
+    run = dict(Actions(green, tip).run, conclusion="success", event=event, display_title=f"Full CI {tip}",
+               created_at="2026-12-20T00:00:00Z", html_url="https://github.com/o/r/actions/runs/19")
+    title = f"CI: main failed at {green[:12]}"
+    issue = {"state": "open", "user": {"login": "github-actions[bot]", "id": 41898282}, "title": title,
+             "created_at": "2026-12-19T00:00:00Z", "body": "[Initial failure](https://github.com/o/r/actions/runs/12/attempts/1)."}
+    same = dict(issue, title=f"CI: main failed at {tip[:12]}")
+    rows = [
+        issue, dict(issue, title=title + " and was not repaired",
+                    body=f"CI failed at {green} (https://github.com/o/r/actions/runs/13), and the job stopped."),
+        same, dict(same, created_at="2026-12-21T00:00:00Z"),
+        dict(issue, title=f"CI: main failed at {newer[:12]}"),
+        dict(issue, title=title.replace("main", "dev")), dict(issue, title=title + " extra"),
+        dict(issue, user={"login": "human", "id": 123}), dict(issue, user={"login": "github-actions[bot]", "id": 1}),
+        dict(issue, pull_request={}), dict(issue, title="CI: main failed at 0123456789ab"),
+        dict(issue, state="closed"),
+    ]
+    issues = {i: dict(row, number=i) for i, row in enumerate(rows, 1)}
+    comments = {}
+
+    def api(path, method="GET", body=None):
+        route = path.removeprefix("repos/o/r/issues")
+        if route.startswith("?"):
+            assert parse_qs(urlsplit(path).query)["state"] == ["open"]
+            return list(issues.values())
+        number = int(route.split("/")[1])
+        if method == "GET":
+            return issues[number]
+        if method == "POST":
+            assert route == f"/{number}/comments" and number not in comments
+            comments[number] = body["body"]
+        else:
+            assert method == "PATCH" and body["state"] == "closed" and number in comments
+            issues[number].update(body)
+
+    for _ in range(2):
+        run_resolution(monkeypatch, api, run)
+    assert set(comments) == {1, 2, 3}
+    assert all(tip in text and run["html_url"] in text for text in comments.values())
+    assert {i for i, row in issues.items() if row["state"] == "closed"} == {1, 2, 3, 12}
+
+
+@pytest.mark.parametrize("change,allowed", [
+    ({}, True), ({"event": "schedule"}, True), ({"run_attempt": 2}, True),
+    ({"event": "workflow_dispatch"}, True),
+    ({"event": "workflow_dispatch", "display_title": "workflow_dispatch"}, False),
+    ({"event": "workflow_dispatch", "display_title": "Full CI wrong"}, False),
+    ({"event": "pull_request"}, False), ({"head_branch": "dev"}, False),
+    ({"path": ".github/workflows/other.yml"}, False), ({"conclusion": "cancelled"}, False),
+    ({"conclusion": "failure"}, False),
+])
+def test_resolution_requires_green_full_trunk_ci(monkeypatch, tmp_path, change, allowed):
+    monkeypatch.chdir(tmp_path)
+    sha = "a" * 40
+    run = dict(Actions("", sha).run, conclusion="success", display_title=f"Full CI {sha}") | change
+    ctx = {"github": {"event": {"repository": {"default_branch": "main"}, "workflow_run": run}}}
+    job = YAML(typ="safe").load(WORKFLOWS / "auto-revert.yml")["jobs"]["resolve"]
+    assert gha.condition(job["if"], ctx) is allowed
+    calls = []
+
+    def empty(path):
+        calls.append(path)
+        return []
+
+    run_resolution(monkeypatch, empty, run)
+    assert len(calls) == int(allowed)

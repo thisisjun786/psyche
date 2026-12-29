@@ -58,14 +58,14 @@ pub(super) fn attach(route: &Arc<Route>, engine: Mind) -> Mind {
 /// The product's dedicated judge or, without one, the background model.
 pub(super) fn judge(
     dedicated: Option<Arc<Route>>,
-    (tiers, model): (&tiers::Tiers, &str),
+    (tiers, opening): (&tiers::Tiers, &Opening),
     seat: Arc<dyn Commit>,
     owner: psyche_types::Owner,
 ) -> Judge {
     match dedicated {
         Some(route) => Judge::Dedicated(route),
         None => Judge::Model {
-            judge: tiers.judge(model),
+            judge: tiers.judge(&opening.model, opening.max_output),
             hidden: tiers.hidden.clone(),
             seat,
             owner,

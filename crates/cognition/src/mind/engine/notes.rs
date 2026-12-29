@@ -10,7 +10,7 @@ use super::{Engine, follow::NoteBudget, link::Pairs, moment, record};
 use crate::mind::{
     claim::{Claim, Kind, Moment, Quote, Ref},
     ports::{EmbeddingSpace, Mark, Use},
-    recall::{Limits, Path, Query, Status, Withdrawals, recall, until},
+    recall::{Limits, Path, Query, RankAudit, Status, Withdrawals, recall, until},
 };
 use psyche_outlets::{
     BoxFuture, Owner,
@@ -230,6 +230,8 @@ impl Engine {
                 .map_err(|e| PlugError(e.0))?;
             let mut omitted = 0;
             let mut contested = None;
+            let mut ranks = vec![];
+            let habits = self.usage.as_ref().map(|ledger| ledger.habits(owner));
             let result = async {
                 let answer = match input {
                     Request::Opening(_, now) => {
@@ -302,6 +304,14 @@ impl Engine {
                             }
                             rows.retain(|r| r.seq != earlier);
                         }
+                        // An impression nobody used for long waits for a question.
+                        if let Some(habits) = &habits {
+                            rows.retain(|r| {
+                                r.claim.always
+                                    || r.claim.kind != Kind::Reading
+                                    || !habits.archived.contains(&r.seq)
+                            });
+                        }
                         let selection = opening::select(
                             (owner.agent(), self.person_label(owner)),
                             &talks,
@@ -320,6 +330,7 @@ impl Engine {
                         query.utc_offset_min = cx.utc_offset_min;
                         query.vector = &vector;
                         query.given = visible;
+                        query.usage = habits.as_ref().map(|habits| &habits.usage);
                         query.chars = chars;
                         query.limits = self.recall_limits;
                         query.cancel = cx.cancel.clone();
@@ -338,7 +349,7 @@ impl Engine {
                             .combined(pairs.clone(), invalid)
                             .map_err(|e| PlugError(e.0))?;
                         self.sessions
-                            .recall(view.as_ref(), query, deadline, &mut contested)
+                            .recall(view.as_ref(), query, deadline, &mut contested, &mut ranks)
                             .await?
                     }
                 };
@@ -374,6 +385,12 @@ impl Engine {
                     }
                     if let Some(pair) = contested.filter(|_| !notes.is_empty()) {
                         self.notice(owner, pair);
+                    }
+                    if let Some(ledger) = &self.usage
+                        && !notes.is_empty()
+                        && !ranks.is_empty()
+                    {
+                        ledger.ranked(owner, moment(cx.now), ranks);
                     }
                     return Ok(notes);
                 }

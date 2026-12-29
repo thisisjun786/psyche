@@ -76,6 +76,7 @@ fn search(sessions: &Sessions, view: &MemoryView) -> Option<(Note, Vec<Quote>)> 
         query,
         Instant::now() + Duration::from_millis(1500),
         &mut None,
+        &mut vec![],
     ))
     .unwrap()
 }
@@ -152,6 +153,7 @@ fn search_fits_the_remaining_budget_after_editable_facts_including_provenance() 
         query,
         Instant::now() + Duration::from_millis(1500),
         &mut None,
+        &mut vec![],
     ))
     .unwrap()
     .unwrap();

@@ -146,6 +146,7 @@ pub struct Engine {
     short_facts: Option<crate::moirai::Recall>,
     recall_chars: usize,
     recall_limits: super::recall::Limits,
+    usage: Option<Arc<dyn super::recall::UsageLedger>>,
     dreamer: Option<Arc<peer::Dreamer>>,
     thoughts: Vec<Arc<dyn Thought>>,
     profiles: Profiles,
@@ -179,6 +180,7 @@ impl Engine {
             short_facts: None,
             recall_chars: Heard::MAX_CHARS,
             recall_limits: super::recall::Limits::default(),
+            usage: None,
             dreamer: None,
             thoughts: vec![],
             pending: Arc::default(),
@@ -255,6 +257,13 @@ impl Engine {
 
     pub fn with_judge(mut self, judge: Arc<dyn Judge>) -> Self {
         self.judge = Some(judge);
+        self
+    }
+
+    /// Let confirmed use order memories that are equally relevant, and stop
+    /// volunteering archived impressions. Without it, neither happens.
+    pub fn with_usage(mut self, ledger: Arc<dyn super::recall::UsageLedger>) -> Self {
+        self.usage = Some(ledger);
         self
     }
 

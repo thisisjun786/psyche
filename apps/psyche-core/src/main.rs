@@ -46,6 +46,9 @@ fn start() -> Result<Exit, Failure> {
     if args.first().is_some_and(|first| first == "models") {
         return psyche_core::models::execute(&args, &mut io::stdout().lock());
     }
+    if args.first().is_some_and(|first| first == "doctor") {
+        return psyche_core::doctor::execute(&args, &mut io::stdout().lock());
+    }
     if args.first().is_some_and(|first| first == "world") {
         config::gateway().map_err(|message| Failure::new(Exit::Config, message))?;
         config::check_calls().map_err(|message| Failure::new(Exit::Config, message))?;

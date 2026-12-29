@@ -1,5 +1,10 @@
 // SPDX-License-Identifier: MIT
 use super::{super::decision::DAY_MS, Evidence, Item, Moment, Query, Ranked};
+use psyche_outlets::Owner;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 /// Counts for one item in the authenticated query scope. Only confirmed uses
 /// and handoffs advance last_used_at. Prompt exposure is never a vote.
@@ -11,7 +16,25 @@ pub struct Usage {
     pub last_used_at: Option<Moment>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// What the host knows about how one owner's memories were used.
+#[derive(Debug, Default)]
+pub struct Habits {
+    pub usage: BTreeMap<Item, Usage>,
+    /// Out of the working set. A question still finds these. They are no
+    /// longer volunteered when a conversation opens.
+    pub archived: BTreeSet<u64>,
+}
+
+/// The host's side of usage hygiene. Recall itself writes nothing, and what
+/// it delivered is no evidence of use.
+pub trait UsageLedger: Send + Sync {
+    /// The latest snapshot in memory. This is on the path of an answer.
+    fn habits(&self, owner: &Owner) -> Arc<Habits>;
+    /// Why each memory of a delivered note was selected, or was not.
+    fn ranked(&self, owner: &Owner, now: Moment, ranks: Vec<(u64, RankAudit)>);
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct RankReason {
     /// Ordinal of the raw count band (0, 1–2, 3–9, 10+).
     pub bucket: u8,
@@ -53,7 +76,7 @@ impl Usage {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum Selection {
     Selected,
     ExcludedByBudget,
@@ -61,7 +84,7 @@ pub enum Selection {
     Suppressed,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct RankAudit {
     pub reason: RankReason,
     pub selection: Selection,

@@ -4,11 +4,12 @@
 use super::{Moment, Owner, Pool, Ref, Unsure, key};
 use deadpool_postgres::Transaction;
 use psyche_cognition::mind::{
-    hygiene::{Memory, Signal, Stored},
-    recall::{RankAudit, Selection, Withdrawals},
+    hygiene::{LastRank, Memory, Signal, Stored},
+    recall::{RankAudit, Selection, Usage, Withdrawals},
 };
 use psyche_outlets::outlets::SourceRef;
-use serde_json::json;
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 type Result<T> = std::result::Result<T, Unsure>;
 
@@ -25,6 +26,13 @@ fn refused(m: &Memory) -> Unsure {
     Unsure(format!("memory {:?} cannot be stored", m.source.id))
 }
 
+fn keys(sources: &[Ref]) -> (Vec<&str>, Vec<i64>) {
+    sources
+        .iter()
+        .map(|s| (s.id.as_str(), s.revision as i64))
+        .unzip()
+}
+
 /// Bind the authenticated scope once. The host supplies the live withdrawal
 /// authority even when reading a restored snapshot of the seat database.
 pub struct MemoryBook<'a> {
@@ -36,10 +44,42 @@ pub struct MemoryBook<'a> {
     private: bool,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+/// Rows moved in one transaction. The seat stays locked for that long.
+const CHUNK: usize = 256;
+
+#[derive(Clone, Debug, PartialEq)]
 pub struct Entry {
     pub stored: Stored,
     pub working: bool,
+}
+
+/// One host-confirmed event for one memory, under its stable ID.
+#[derive(Clone, Debug)]
+pub struct Report {
+    pub source: Ref,
+    pub event: String,
+    pub signal: Signal,
+    pub at: Moment,
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Settled {
+    /// Withdrawn or replaced before they were stored.
+    pub left_out: Vec<Ref>,
+    /// Events that were new.
+    pub counted: usize,
+    pub archived: usize,
+    /// When the next memory is due, unless it is used before.
+    pub next: Option<Moment>,
+}
+
+impl Settled {
+    fn wait(&mut self, row: &Entry) {
+        let at = row.stored.prunable_at();
+        if at < Moment(i64::MAX) {
+            self.next = Some(self.next.map_or(at, |next| next.min(at)));
+        }
+    }
 }
 
 pub struct Search {
@@ -95,7 +135,7 @@ impl<'a> MemoryBook<'a> {
     async fn rows(
         &self,
         tx: &Transaction<'_>,
-        source: Option<&Ref>,
+        sources: Option<&[Ref]>,
         working: bool,
         words: Option<&str>,
     ) -> Result<Vec<(Entry, f64)>> {
@@ -111,11 +151,13 @@ impl<'a> MemoryBook<'a> {
                ON (s.seat,s.id,s.revision)=(m.seat,m.source,m.revision)
              CROSS JOIN (SELECT plainto_tsquery('simple',{query}) AS query OFFSET 0) q
              WHERE m.seat=$1 AND m.owner=$2 AND m.project=$3 AND (NOT m.private OR $4)
-               AND ($5::text IS NULL OR (m.source,m.revision)=($5,$6))
+               AND ($5::text[] IS NULL OR (m.source,m.revision) IN
+                    (SELECT * FROM unnest($5::text[],$6::bigint[])))
                AND (NOT $7 OR m.working) AND m.payload IS NOT NULL AND s.fallen IS NULL
                AND ($8::text IS NULL OR to_tsvector('simple',{text}) @@ q.query)
              ORDER BY m.source,m.revision"
         );
+        let keys = sources.map(keys).unzip();
         let rows = tx
             .query(
                 &sql,
@@ -124,8 +166,8 @@ impl<'a> MemoryBook<'a> {
                     &self.owner,
                     &self.project,
                     &self.private,
-                    &source.map(|s| &s.id),
-                    &source.map(|s| s.revision as i64),
+                    &keys.0,
+                    &keys.1,
                     &working,
                     &words,
                 ],
@@ -154,17 +196,24 @@ impl<'a> MemoryBook<'a> {
     }
 
     async fn one(&self, tx: &Transaction<'_>, source: &Ref) -> Result<Entry> {
-        let mut rows = self.rows(tx, Some(source), false, None).await?;
+        let mut rows = self
+            .rows(tx, Some(std::slice::from_ref(source)), false, None)
+            .await?;
         if rows.len() != 1 {
             return Err(mismatch());
         }
         Ok(rows.remove(0).0)
     }
 
-    async fn visible(&self, now: Moment, words: Option<&str>) -> Result<Vec<(Entry, f64)>> {
+    async fn visible(
+        &self,
+        now: Moment,
+        sources: Option<&[Ref]>,
+        words: Option<&str>,
+    ) -> Result<Vec<(Entry, f64)>> {
         let mut db = self.pool.get().await.map_err(unavailable)?;
         let tx = self.begin(&mut db, false).await?;
-        let mut rows = self.rows(&tx, None, false, words).await?;
+        let mut rows = self.rows(&tx, sources, false, words).await?;
         tx.commit().await.map_err(unavailable)?;
         drop(db);
         let refs: Vec<_> = rows
@@ -183,18 +232,73 @@ impl<'a> MemoryBook<'a> {
     /// Stored::doctor for non-fatal health warnings.
     pub async fn read(&self, now: Moment) -> Result<Vec<Entry>> {
         Ok(self
-            .visible(now, None)
+            .visible(now, None, None)
             .await?
             .into_iter()
             .map(|(r, _)| r)
             .collect())
     }
 
+    /// Only these, for a host that knows what it is looking for.
+    pub async fn find(&self, now: Moment, sources: &[Ref]) -> Result<Vec<Entry>> {
+        let found = self.visible(now, Some(sources), None).await?;
+        Ok(found.into_iter().map(|(r, _)| r).collect())
+    }
+
+    /// Counts without any text: whether each memory is in the working set and
+    /// how it was used. A memory that is both working and unused is left out.
+    pub async fn habits(&self) -> Result<Vec<(Ref, bool, Usage)>> {
+        let mut db = self.pool.get().await.map_err(unavailable)?;
+        let tx = self.begin(&mut db, false).await?;
+        let rows = tx
+            .query(
+                "SELECT m.source,m.revision,m.working,m.payload->'usage'
+                 FROM psyche_seat.memories m JOIN psyche_seat.sources s
+                   ON (s.seat,s.id,s.revision)=(m.seat,m.source,m.revision)
+                 WHERE m.seat=$1 AND m.owner=$2 AND m.project=$3 AND (NOT m.private OR $4)
+                   AND m.payload IS NOT NULL AND s.fallen IS NULL
+                   AND (NOT m.working OR m.payload->'usage'->>'last_used_at' IS NOT NULL)",
+                &[&self.seat, &self.owner, &self.project, &self.private],
+            )
+            .await
+            .map_err(unavailable)?;
+        tx.commit().await.map_err(unavailable)?;
+        rows.iter()
+            .map(|r| {
+                let source = Ref {
+                    id: r.get(0),
+                    revision: r.get::<_, i64>(1) as u64,
+                };
+                let usage = serde_json::from_value(r.get(3)).map_err(unavailable)?;
+                Ok((source, r.get(2), usage))
+            })
+            .collect()
+    }
+
+    /// IDs of the latest events that memories here remember. A host that
+    /// starts again finds in them how far its reports came.
+    pub async fn events(&self) -> Result<BTreeSet<String>> {
+        let mut db = self.pool.get().await.map_err(unavailable)?;
+        let tx = self.begin(&mut db, false).await?;
+        let rows = tx
+            .query(
+                "SELECT DISTINCT e.id FROM psyche_seat.memories m,
+                        jsonb_array_elements_text(
+                            (m.payload->'exposures')||(m.payload->'events')) AS e(id)
+                 WHERE m.seat=$1 AND m.owner=$2 AND m.project=$3 AND (NOT m.private OR $4)",
+                &[&self.seat, &self.owner, &self.project, &self.private],
+            )
+            .await
+            .map_err(unavailable)?;
+        tx.commit().await.map_err(unavailable)?;
+        Ok(rows.iter().map(|r| r.get(0)).collect())
+    }
+
     /// Matches words in the first 65,536 characters of each text, since
     /// PostgreSQL rejects larger vectors. The selected text is complete.
     pub async fn search(&self, now: Moment, words: &str, limit: usize) -> Result<Search> {
         let mut hits: Vec<_> = self
-            .visible(now, Some(words))
+            .visible(now, None, Some(words))
             .await?
             .into_iter()
             .map(|(e, score)| {
@@ -273,16 +377,254 @@ impl<'a> MemoryBook<'a> {
         Ok(true)
     }
 
-    async fn save(&self, tx: &Transaction<'_>, entry: &Entry) -> Result<()> {
-        let m = &entry.stored.memory;
-        let changed = tx.execute("UPDATE psyche_seat.memories SET working=$6,payload=$7
-            WHERE seat=$1 AND owner=$2 AND project=$3 AND source=$4 AND revision=$5 AND payload IS NOT NULL",
-            &[&self.seat,&self.owner,&self.project,&m.source.id,&(m.source.revision as i64),&entry.working,&json!(entry.stored)])
-            .await.map_err(unavailable)?;
-        if changed != 1 || self.one(tx, &m.source).await? != *entry {
+    /// Every row is read back and compared before the caller may commit.
+    async fn save(&self, tx: &Transaction<'_>, entries: &[Entry]) -> Result<()> {
+        let sources: Vec<Ref> = entries
+            .iter()
+            .map(|e| e.stored.memory.source.clone())
+            .collect();
+        let (ids, revisions) = keys(&sources);
+        let working: Vec<bool> = entries.iter().map(|e| e.working).collect();
+        let payloads: Vec<Value> = entries.iter().map(|e| json!(e.stored)).collect();
+        let changed = tx
+            .execute(
+                "UPDATE psyche_seat.memories m SET working=n.working,payload=n.payload
+                 FROM unnest($4::text[],$5::bigint[],$6::bool[],$7::jsonb[])
+                      AS n(source,revision,working,payload)
+                 WHERE m.seat=$1 AND m.owner=$2 AND m.project=$3
+                   AND (m.source,m.revision)=(n.source,n.revision) AND m.payload IS NOT NULL",
+                &[
+                    &self.seat,
+                    &self.owner,
+                    &self.project,
+                    &ids,
+                    &revisions,
+                    &working,
+                    &payloads,
+                ],
+            )
+            .await
+            .map_err(unavailable)?;
+        let stored = self.rows(tx, Some(&sources), false, None).await?;
+        let exact = entries.iter().all(|e| stored.iter().any(|(s, _)| s == e));
+        if changed != entries.len() as u64 || stored.len() != entries.len() || !exact {
             return Err(mismatch());
         }
         Ok(())
+    }
+
+    fn check<'m>(&self, items: impl Iterator<Item = &'m Memory>) -> Result<()> {
+        for m in items {
+            if m.text.trim().is_empty() || m.text.contains('\0') || m.private && !self.private {
+                return Err(refused(m));
+            }
+        }
+        Ok(())
+    }
+
+    /// Those of `sources` that the live authority still lets stand. Ask it
+    /// before taking the seat lock.
+    async fn standing(&self, sources: &[Ref]) -> Result<HashSet<Ref>> {
+        let refs: Vec<SourceRef> = sources.iter().map(Into::into).collect();
+        let fallen = self.live.fallen(&refs).await?;
+        let fallen: HashSet<_> = fallen.iter().map(|f| &f.id).collect();
+        Ok(sources
+            .iter()
+            .filter(|s| !fallen.contains(&s.id))
+            .cloned()
+            .collect())
+    }
+
+    /// The number of the last seat record stored here, withdrawn ones
+    /// included. A host continues its flush after it.
+    pub async fn through(&self) -> Result<u64> {
+        let mut db = self.pool.get().await.map_err(unavailable)?;
+        let tx = self.begin(&mut db, false).await?;
+        let last: Option<i64> = tx
+            .query_one(
+                "SELECT max(substring(source FROM '^record:([0-9]{1,18})$')::bigint)
+                 FROM psyche_seat.memories WHERE seat=$1 AND owner=$2 AND project=$3",
+                &[&self.seat, &self.owner, &self.project],
+            )
+            .await
+            .map_err(unavailable)?
+            .get(0);
+        tx.commit().await.map_err(unavailable)?;
+        Ok(last.unwrap_or(0) as u64)
+    }
+
+    /// Store everything pending, then the events reported since, and only then
+    /// archive what is due. Use this after an absence, before the conversation
+    /// goes on. Work moves in short transactions, in order, so an interruption
+    /// leaves a stored prefix and the same call can finish later. Nothing is
+    /// archived while an earlier part could not be stored. Each batch of events
+    /// is stored before the next one, so give them oldest first. Conflicts fail
+    /// as they do in [`Self::resume`].
+    pub async fn settle(
+        &self,
+        now: Moment,
+        pending: &[Memory],
+        events: &[Vec<Report>],
+        ranks: &[(Ref, LastRank)],
+    ) -> Result<Settled> {
+        self.check(pending.iter())?;
+        let mut done = Settled::default();
+        for chunk in pending.chunks(CHUNK) {
+            done.left_out.extend(self.flush(chunk).await?);
+        }
+        for batch in events {
+            done.counted += self.report(batch, &[]).await?;
+        }
+        self.report(&[], ranks).await?;
+        let mut db = self.pool.get().await.map_err(unavailable)?;
+        let tx = self.begin(&mut db, false).await?;
+        let mut due = Vec::new();
+        for (row, _) in self.rows(&tx, None, true, None).await? {
+            if row.stored.prunable(now) {
+                due.push(row.stored.memory.source);
+            } else {
+                done.wait(&row);
+            }
+        }
+        tx.commit().await.map_err(unavailable)?;
+        drop(db);
+        for chunk in due.chunks(CHUNK) {
+            let standing: Vec<Ref> = self.standing(chunk).await?.into_iter().collect();
+            let mut db = self.pool.get().await.map_err(unavailable)?;
+            let tx = self.begin(&mut db, true).await?;
+            // Look again under the lock. A use may have been reported since.
+            let mut rows = Vec::new();
+            for (mut row, _) in self.rows(&tx, Some(&standing), true, None).await? {
+                if row.stored.prunable(now) {
+                    row.working = false;
+                    rows.push(row);
+                } else {
+                    done.wait(&row);
+                }
+            }
+            self.save(&tx, &rows).await?;
+            tx.commit().await.map_err(unavailable)?;
+            done.archived += rows.len();
+        }
+        Ok(done)
+    }
+
+    async fn flush(&self, items: &[Memory]) -> Result<Vec<Ref>> {
+        let sources: Vec<Ref> = items.iter().map(|m| m.source.clone()).collect();
+        let standing = self.standing(&sources).await?;
+        let mut db = self.pool.get().await.map_err(unavailable)?;
+        let tx = self.begin(&mut db, true).await?;
+        let (ids, revisions) = keys(&sources);
+        let current: BTreeMap<String, (bool, i64)> = tx
+            .query(
+                "SELECT id,fallen IS NOT NULL,revision FROM psyche_seat.sources
+                 WHERE seat=$1 AND id=ANY($2)",
+                &[&self.seat, &ids],
+            )
+            .await
+            .map_err(unavailable)?
+            .iter()
+            .map(|r| (r.get(0), (r.get(1), r.get(2))))
+            .collect();
+        let mut left_out = Vec::new();
+        let mut kept = Vec::new();
+        for m in items {
+            let revision = m.source.revision as i64;
+            match current.get(&m.source.id) {
+                _ if !standing.contains(&m.source) => left_out.push(m.source.clone()),
+                None => return Err(refused(m)),
+                Some((fallen, now)) if *fallen || revision < *now => {
+                    left_out.push(m.source.clone());
+                }
+                Some((_, now)) if revision > *now => return Err(refused(m)),
+                Some(_) => kept.push(m),
+            }
+        }
+        let private: Vec<bool> = items.iter().map(|m| m.private).collect();
+        let payloads: Vec<Value> = items
+            .iter()
+            .map(|m| json!(Stored::new(m.clone())))
+            .collect();
+        tx.execute(
+            "INSERT INTO psyche_seat.memories(seat,owner,project,source,revision,private,working,payload)
+             SELECT $1,$2,$3,n.source,n.revision,n.private,true,n.payload
+             FROM unnest($4::text[],$5::bigint[],$6::bool[],$7::jsonb[])
+                  AS n(source,revision,private,payload)
+             JOIN psyche_seat.sources s
+               ON (s.seat,s.id,s.revision)=($1,n.source,n.revision) AND s.fallen IS NULL
+             WHERE n.source<>ALL($8)
+             ON CONFLICT DO NOTHING",
+            &[
+                &self.seat,
+                &self.owner,
+                &self.project,
+                &ids,
+                &revisions,
+                &private,
+                &payloads,
+                &left_out.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
+            ],
+        )
+        .await
+        .map_err(unavailable)?;
+        // A repeat may meet later usage or an archived row. Keep those.
+        let stored: BTreeMap<_, _> = self
+            .rows(&tx, Some(&sources), false, None)
+            .await?
+            .into_iter()
+            .map(|(row, _)| (row.stored.memory.source.clone(), row.stored.memory))
+            .collect();
+        for m in kept {
+            if stored.get(&m.source) != Some(m) {
+                return Err(refused(m));
+            }
+        }
+        tx.commit().await.map_err(unavailable)?;
+        Ok(left_out)
+    }
+
+    /// Apply many confirmed events, and the latest ranking of each memory, in
+    /// short transactions. Memories that are not stored here, or were
+    /// withdrawn, are skipped. Returns how many events were new. Repeating a
+    /// call after an uncertain result counts nothing twice.
+    pub async fn report(&self, events: &[Report], ranks: &[(Ref, LastRank)]) -> Result<usize> {
+        let mut by_source: BTreeMap<Ref, (Vec<&Report>, Option<LastRank>)> = BTreeMap::new();
+        for event in events {
+            by_source
+                .entry(event.source.clone())
+                .or_default()
+                .0
+                .push(event);
+        }
+        for (source, rank) in ranks {
+            let last = &mut by_source.entry(source.clone()).or_default().1;
+            if last.is_none_or(|old| old.at <= rank.at) {
+                *last = Some(*rank);
+            }
+        }
+        let sources: Vec<Ref> = by_source.keys().cloned().collect();
+        let mut counted = 0;
+        for chunk in sources.chunks(CHUNK) {
+            let standing: Vec<Ref> = self.standing(chunk).await?.into_iter().collect();
+            let mut db = self.pool.get().await.map_err(unavailable)?;
+            let tx = self.begin(&mut db, true).await?;
+            let mut changed = Vec::new();
+            for (mut row, _) in self.rows(&tx, Some(&standing), false, None).await? {
+                let (events, rank) = &by_source[&row.stored.memory.source];
+                let mut new = 0;
+                for e in events {
+                    new += usize::from(row.stored.apply(&e.event, e.signal, e.at));
+                }
+                let ranked = rank.is_some_and(|rank| row.stored.rank(rank));
+                counted += new;
+                if new > 0 || ranked {
+                    changed.push(row);
+                }
+            }
+            self.save(&tx, &changed).await?;
+            tx.commit().await.map_err(unavailable)?;
+        }
+        Ok(counted)
     }
 
     /// The next conversation write and idle sweep share one entry point.
@@ -294,15 +636,8 @@ impl<'a> MemoryBook<'a> {
     /// block the flush.
     pub async fn resume(&self, now: Moment, pending: &[Memory], next: &Memory) -> Result<Vec<Ref>> {
         let incoming = || pending.iter().chain([next]);
-        for m in incoming() {
-            if m.text.trim().is_empty() || m.text.contains('\0') || m.private && !self.private {
-                return Err(refused(m));
-            }
-        }
-        let is_due = |row: &Entry| {
-            let m = &row.stored.memory;
-            now >= m.prune_at || !m.retention.permits(now)
-        };
+        self.check(incoming())?;
+        let is_due = |row: &Entry| row.stored.prunable(now);
         // Ask the live authority before taking the seat lock. It may need the
         // same lock or connection pool.
         let mut db = self.pool.get().await.map_err(unavailable)?;
@@ -330,7 +665,7 @@ impl<'a> MemoryBook<'a> {
             // A row that came due since the check waits for the next sweep.
             if is_due(&row) && checked.contains(&(&row.stored.memory.source).into()) {
                 row.working = false;
-                self.save(&tx, &row).await?;
+                self.save(&tx, std::slice::from_ref(&row)).await?;
             }
         }
         if !checked.contains(&(&next.source).into()) || !self.persist(&tx, next).await? {
@@ -350,7 +685,7 @@ impl<'a> MemoryBook<'a> {
         }
         if row.working {
             row.working = false;
-            self.save(&tx, &row).await?;
+            self.save(&tx, std::slice::from_ref(&row)).await?;
         }
         tx.commit().await.map_err(unavailable)
     }
@@ -374,7 +709,7 @@ impl<'a> MemoryBook<'a> {
         let mut row = self.one(&tx, source).await?;
         let changed = row.stored.apply(event, signal, now);
         if changed {
-            self.save(&tx, &row).await?;
+            self.save(&tx, std::slice::from_ref(&row)).await?;
         }
         tx.commit().await.map_err(unavailable)?;
         Ok(changed)

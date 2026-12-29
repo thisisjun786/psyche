@@ -273,6 +273,8 @@ sending. Choose `default` to leave the effort to the provider.
 An extra `background` entry applies to every kind except `chat`. Each empty
 field takes the value from `background`, then the default above. Without the
 setting, requests stay as they were. Typed judgments keep their own route.
+Without a dedicated judge the background model answers them, within
+`background.max_output_tokens` or else the session's limit.
 
 ```sh
 export PSYCHE_KEY_FAST="..."
@@ -432,9 +434,15 @@ Contacts are delivered while a `chat` or `rpc` session is open. In chat, use
 `PSYCHE_DECISIONS=on` keeps decisions the person has left open in this folder.
 `/undecided 17 Which bank to use` marks one from message 17 and `/undecided` lists
 them. After 90 days, opening a `chat` or `rpc` session asks about the one that has
-waited longest, and then not again for 14 days. Answer with `/decide ID confirm`,
-`keep_deferred` or `discard`. Forgetting the message erases its decision. A
-person who has asked for quiet is not asked.
+waited longest, and then not again for 14 days. The pause starts only once the
+question was written out. Answer with `/decide ID confirm`, `keep_deferred` or
+`discard`. Forgetting the message erases its decision. A person who has asked for
+quiet is not asked.
+
+An open decision lapses after 365 days. `/decide ID pin` keeps it open until it is
+settled. `psyche doctor` warns about those of the current folder that have been open
+for 183 days or more, and counts the ones in other folders. It changes nothing, and
+a warning still exits 0.
 
 Start a named session.
 
@@ -1376,3 +1384,25 @@ that did not change. It never sends lines the conversation still shows. Set
 `PSYCHE_MIND=off` for the earlier short-fact worker. Facts saved by either stay readable and
 editable in the other. After the switch, Mind also reads earlier conversations
 once, within the background budget.
+
+Ten minutes after the last exchange, a `chat` or `rpc` session draws the pages that
+summarize one subject each. A page that needs a model shares the memory budget, and
+at most four of them ask before the next exchange. `psyche run` does not wait for them.
+
+With [PostgreSQL storage](#engine-storage), Psyche also keeps account of its memories:
+
+- **Use.** A memory counts as used when the answer repeats words that only the memory
+  supplied, and as handed off when the task of a started child does. This compares
+  words and can miss a paraphrase. Showing a memory to the model never counts.
+- **Order.** Of memories that are equally relevant to a question, those used more come
+  first (0, 1 to 2, 3 to 9, 10 or more times). The advantage drops one step after 30
+  days without use and ends after 180. It never outweighs relevance.
+- **Archive.** A memory leaves the working set 30 days after it was learned or last
+  used. A question still finds it. An archived impression of the person is no longer
+  volunteered at the start of a session. Lasting requests stay.
+- **Order of work.** Opening a session first stores the memories and uses that the last
+  one left, and only then archives. If they cannot be stored, the session does not
+  open and nothing is archived.
+
+Forgetting a message erases the memories and pages made from it, archived or not. The
+file seat has no archive and no order by use.

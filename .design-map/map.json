@@ -2005,7 +2005,7 @@
         "비슷한 요약이나 저장 성공 응답만 믿고 원본을 지우거나 이관과 삭제를 별도 호출로 나누는 방식",
         "복귀 시 미정리 기억을 저장하기 전에 만료 정리나 첫 대화 기록부터 시작하는 방식"
       ],
-      "current_gap": "No built-in product uses the store yet. A host still has to connect receipts, usage events and the doctor warning.",
+      "current_gap": "The file seat keeps no archive or usage order. Use is confirmed by matching words, so a paraphrase is missed. Handoffs cover delegated tasks only.",
       "evidence": [
         "omh-omp-memory-hygiene"
       ],
@@ -2027,7 +2027,8 @@
         "crates/behavior/",
         "crates/storage/",
         "crates/seat-pg/",
-        "crates/mind-cli/"
+        "crates/mind-cli/",
+        "apps/psyche-core/"
       ],
       "ignore_paths": [],
       "done_when": [
@@ -2044,9 +2045,9 @@
         326
       ],
       "proof": {
-        "commit": "18407f29db1a8375d0fc13d1bf0715db6ab33bb0",
-        "checked_at": "2026-12-28",
-        "evidence": "Workspace 2691 passed, 68 skipped. 21 doctests. PG 18.7: recall 28, seat 21, recovery 28, v6 upgrade by a plain owner, RLS reader, one-transaction rollback and withdrawal on an old copy."
+        "commit": "44104f5654a640d073208032e2b57d7fe2a8a0f5",
+        "checked_at": "2026-12-29",
+        "evidence": "PG 18.7: a simulated year in psyche-core with 2771 memories, at most 231 working; archive, recall, withdrawal and failed stores pass. psyche-core 273, cognition 673, recall hygiene 4, pipes 14."
       }
     },
     {

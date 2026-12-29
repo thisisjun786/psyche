@@ -253,6 +253,10 @@ impl Parts {
         }
     }
 }
+/// Output tokens for a direct private check without its own limit, thinking
+/// included.
+const PRIVATE_OUTPUT: u32 = 32_768;
+
 #[derive(Clone)]
 pub struct Icarus {
     parts: Arc<Parts>,
@@ -270,7 +274,7 @@ impl Icarus {
                     .private_model
                     .clone()
                     .unwrap_or_else(|| parts.model.clone()),
-                4096,
+                PRIVATE_OUTPUT,
             )
             .with_hidden(parts.hidden.clone()),
         );

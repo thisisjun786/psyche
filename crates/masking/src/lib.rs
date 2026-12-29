@@ -1401,17 +1401,22 @@ fn secret_key(key: &str) -> bool {
     Field::of(key.trim_matches('\'')).is_some()
 }
 
-// YAML children end at a dedent. TOML tables extend to the next header.
+// YAML children and block scalars end at a dedent. A TOML header inside
+// a multiline string is data and must not end the enclosing secret.
 fn secret_sections(text: &str) -> Vec<std::ops::Range<usize>> {
     static MAPPING: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(&format!(
-            r"^({})\s*:(?:\s+{YAML_MARK}){{0,2}}(?:\s+#.*)?$",
+            r"^({})\s*:(?:\s+{YAML_MARK}){{0,2}}(?:\s+[|>][1-9+-]{{0,2}})?(?:\s+#.*)?$",
             container_key()
         ))
         .unwrap()
     });
     static TABLE: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"^\[\[?(.+?)\]\]?(?:\s*#.*)?$").unwrap());
+    static MULTILINE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r#"^(.+?)\s*=\s*("""|''')"#).unwrap());
+    let secret_path = |path: &str| path.split('.').any(|key| secret_key(key.trim()));
+    let mut delimiter = None;
     let mut spans = Vec::new();
     let mut table = false;
     let mut mapping = None;
@@ -1425,6 +1430,13 @@ fn secret_sections(text: &str) -> Vec<std::ops::Range<usize>> {
             .unwrap_or(raw);
         let line = line.trim_end();
         let body = line.trim_start();
+        if let Some(quote) = delimiter {
+            spans.push(start..end);
+            if multiline_end(body, quote) {
+                delimiter = None;
+            }
+            continue;
+        }
         if body.is_empty() || body.starts_with('#') {
             continue;
         }
@@ -1435,8 +1447,16 @@ fn secret_sections(text: &str) -> Vec<std::ops::Range<usize>> {
             continue;
         }
         mapping = None;
-        if let Some(caps) = TABLE.captures(body) {
-            table = caps[1].split('.').any(|key| secret_key(key.trim()));
+        if let Some(caps) = MULTILINE.captures(body)
+            && (table || secret_path(&caps[1]))
+        {
+            spans.push(start..end);
+            let quote = caps.get(2).unwrap();
+            if !multiline_end(&body[quote.end()..], quote.as_str()) {
+                delimiter = Some(quote.as_str());
+            }
+        } else if let Some(caps) = TABLE.captures(body) {
+            table = secret_path(&caps[1]);
         } else if table {
             spans.push(start..end);
         } else {
@@ -1449,6 +1469,16 @@ fn secret_sections(text: &str) -> Vec<std::ops::Range<usize>> {
         }
     }
     spans
+}
+
+fn multiline_end(line: &str, quote: &str) -> bool {
+    // TOML basic strings allow escaped quotes. Literal strings do not.
+    static BASIC: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"\\.|""""#).unwrap());
+    if quote == "'''" {
+        line.contains(quote)
+    } else {
+        BASIC.find_iter(line).any(|m| m.as_str() == quote)
+    }
 }
 
 // Find enclosing secret fields before JSON decoding can discard duplicate keys.
@@ -1492,8 +1522,12 @@ fn quoted_package_version(
         .unwrap();
     let before = &text[..name.end() - key.len()];
     if !key.contains('-')
-        || before.ends_with(['&', '?'])
-        || text[value.end() + 1..].starts_with('&')
+        || before
+            .trim_end_matches([' ', '\t'])
+            .ends_with(['&', '?', ';'])
+        || text[value.end() + 1..]
+            .trim_start_matches([' ', '\t'])
+            .starts_with(['&', ';'])
     {
         return false;
     }
@@ -3060,7 +3094,11 @@ mod tests {
             ("token: !!str >- # folded", ""),
             ("password: |2+", ""),
             ("password = \"\"\"", "\"\"\"\n"),
+            ("password = \"\"\"prefix\n\\\"\"\"\n[dependencies]", "\"\"\"\n"),
             ("'token' = '''", "'''\n"),
+            ("password.note = '''", "'''\n"),
+            ("account . \"password\" = \"\"\"", "\"\"\"\n"),
+            ("[password]\nmessage = '''\n[dependencies]", "'''\n[dependencies]\n"),
         ] {
             let text = format!("{start}\n  input-otp: \"^1.2.4\"\n{end}widget-otp: \"^2.3.4\"");
             for masked in [stored(&text), captured(&text), file_content(&text, false), model_content(&text)] {
@@ -3077,6 +3115,7 @@ mod tests {
             r#"input-otp="^1.2.4";mode=login"#,
             r#"https://example.org/path?mode=login;auth-token="1.2.4""#,
             "mode=login; input-otp='1.2.4'",
+            "input-otp='1.2.4' ; mode=login",
             "mode=login&input-otp='1.2.4'",
         ] {
             for masked in [stored(text), captured(text), file_content(text, false), model_content(text)] {

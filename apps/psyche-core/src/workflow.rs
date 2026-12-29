@@ -15,7 +15,6 @@ use std::path::{Path, PathBuf};
 /// Reviewed skills of the project, one folder each.
 const SKILLS: &str = ".agents/skills";
 const MAX_SKILL: u64 = 64 * 1024;
-const MAX_SKILLS: usize = 100;
 const DOMAIN: &str = "conversation";
 
 /// The journal's name for a mode, and what the model is told.
@@ -138,10 +137,10 @@ fn folders(folder: &Path) -> Vec<String> {
     let mut names: Vec<_> = entries
         .flatten()
         .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
-        .filter_map(|entry| entry.file_name().into_string().ok())
+        // A name that is not UTF-8 opens no file here and counts as skipped.
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
         .collect();
     names.sort();
-    names.truncate(MAX_SKILLS);
     names
 }
 
@@ -226,6 +225,15 @@ mod tests {
         let text = library.on_request(DOMAIN, "deploy").unwrap().instructions();
         assert!(text.starts_with("Larnax skill deploy (Team, "), "{text}");
         assert!(text.ends_with(")\nCheck the staging host."), "{text}");
+
+        // However many there are, each one is offered.
+        for n in 0..150 {
+            let name = format!("many-{n}");
+            write(&root, &name, &page(&name, "Go."));
+        }
+        let (skills, skipped) = workflow.skills();
+        assert_eq!(skills.iter().filter(|s| s.project).count(), 151);
+        assert_eq!(skipped, 3);
 
         // A linked folder of skills is ignored as a whole.
         let linked = dir.path().join("linked-work");

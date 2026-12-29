@@ -488,3 +488,6 @@ def test_retry_and_completion_share_one_workflow_slot_per_ci_run():
 
     assert group(19, 1, "failure") == group(19, 2, "success")
     assert group(19, 1, "failure") != group(20, 1, "failure")
+    # A shared job group would evict a pending resolution when a third run finishes.
+    assert len({group(i, 1, "success") for i in (19, 20, 21)}) == 3
+    assert "concurrency" not in workflow["jobs"]["resolve"]

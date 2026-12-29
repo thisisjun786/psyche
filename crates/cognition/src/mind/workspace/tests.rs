@@ -399,6 +399,51 @@ impl Workspaces for One {
 }
 
 #[test]
+fn a_page_about_a_change_is_readable_where_both_sides_are() {
+    let old = said(ALPHA, 1, "The store is Postgres.");
+    let page = |new: &Said| {
+        let mut page = claim(&old, "The store moved to SQLite.", Layer::Workspace);
+        page.kind = Kind::Page;
+        page.derived_from = [1, 2, 3].map(record).into();
+        let mut short = page.clone();
+        // It can name the verdict and only one of its claims.
+        short.derived_from = [1, 3].map(record).into();
+        let changed = Verdict {
+            earlier: record(1),
+            later: record(2),
+            standing: Standing::Replaces(Why::Changed),
+            boundary: None,
+            learned_at: Moment(7),
+        };
+        let view = Arc::new(MemoryView::default());
+        let batch = Batch {
+            said: vec![(old.clone(), vec![]), (new.clone(), vec![])],
+            claims: vec![
+                (1, claim(&old, &old.text, Layer::Workspace), vec![]),
+                (2, claim(new, &new.text, Layer::Workspace), vec![]),
+                (4, page, vec![]),
+                (5, short, vec![]),
+            ],
+            verdicts: vec![(3, changed)],
+            upto: Mark {
+                record: 5,
+                withdrawal: 0,
+            },
+            ..Batch::default()
+        };
+        block(view.apply(&owner(), &batch)).unwrap();
+        let read = |here| {
+            let rows = block(scope(here).view(view.clone()).claims(&owner(), &[4, 5]));
+            rows.unwrap().iter().map(|row| row.seq).collect::<Vec<_>>()
+        };
+        (read(ALPHA), read(BETA))
+    };
+    let text = "The store is SQLite.";
+    assert_eq!(page(&said(ALPHA, 2, text)), (vec![4, 5], vec![]));
+    assert_eq!(page(&said(BETA, 1, text)), (vec![], vec![]));
+}
+
+#[test]
 fn an_approval_stands_until_one_readable_here_replaces_it() {
     let lines = [
         said(ALPHA, 1, "The policy allows two reviewers."),

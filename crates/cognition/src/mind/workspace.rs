@@ -110,7 +110,8 @@ impl WorkspaceScope {
 #[derive(Default)]
 struct Seen {
     lines: HashMap<String, bool>,
-    /// The evidence of each readable claim, or nothing for a hidden one.
+    /// The evidence of each readable claim or verdict, or nothing for a
+    /// hidden one.
     claims: HashMap<u64, Option<Vec<Quote>>>,
     /// The literal words of personal statements said elsewhere. The rest of
     /// such a line belongs to the other workspace.
@@ -154,7 +155,8 @@ impl Scoped {
 
     /// The claims this workspace may read. A direct statement needs all of
     /// its lines here or the personal layer. Anything made from other claims
-    /// needs every one of them, however it is labeled.
+    /// needs every one of them, however it is labeled. A page also names the
+    /// verdicts it reports, and those need both of their claims.
     pub(crate) async fn admit(
         &self,
         owner: &Owner,
@@ -164,13 +166,33 @@ impl Scoped {
         let mut rows = HashMap::<u64, Kept>::new();
         let mut wanted: BTreeSet<_> = asked.iter().copied().collect();
         let mut order = BTreeSet::new();
+        let mut verdicts = HashMap::<u64, [u64; 2]>::new();
         loop {
             {
                 let seen = self.seen();
                 wanted.retain(|id| !seen.claims.contains_key(id) && order.insert(*id));
             }
             if wanted.is_empty() {
-                break;
+                // What no claim answers to can be a verdict on one of them.
+                let open = |id: &u64| !rows.contains_key(id) && !verdicts.contains_key(id);
+                let open: HashSet<_> = order.iter().copied().filter(open).collect();
+                if open.is_empty() || rows.is_empty() {
+                    break;
+                }
+                let claims: Vec<_> = rows.keys().copied().collect();
+                for (id, verdict) in self.base.verdicts(owner, &claims).await? {
+                    if open.contains(&id)
+                        && let (Some(old), Some(new)) =
+                            (sequence(&verdict.earlier), sequence(&verdict.later))
+                    {
+                        verdicts.insert(id, [old, new]);
+                        wanted.extend([old, new]);
+                    }
+                }
+                if wanted.is_empty() {
+                    break;
+                }
+                continue;
             }
             let page: Vec<_> = std::mem::take(&mut wanted).into_iter().collect();
             for row in self.base.claims(owner, &page).await? {
@@ -181,8 +203,14 @@ impl Scoped {
         let lines = rows.values().flat_map(|row| &row.claim.evidence);
         self.locate(owner, lines.map(|quote| &quote.line)).await?;
         let mut seen = self.seen();
-        // A claim always follows what it was made from.
+        // A claim or verdict always follows what it was made from.
         for id in order {
+            if let Some(ends) = verdicts.get(&id) {
+                let ends = ends.map(|end| seen.claims.get(&end).cloned().flatten());
+                let evidence = ends.into_iter().collect::<Option<Vec<_>>>();
+                seen.claims.insert(id, evidence.map(|all| all.concat()));
+                continue;
+            }
             let allowed = rows.get(&id).is_some_and(|row| {
                 let claim = &row.claim;
                 let here = |quote: &Quote| seen.lines.get(&quote.line.id) == Some(&true);

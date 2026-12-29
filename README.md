@@ -42,7 +42,7 @@ This installs `psyche`, `psyche-terminal` and the helper `psyche-worker`. The [m
 | **Larnax** | Finds, assembles and pins the right method for a job |
 | **RIYA** | Carries each call to the model and account the core chose, and brings back the answer and what was used |
 
-RIYA stands for *Routing Intelligence, Yielding Access*. It never picks a model or an account by itself. That is for the core to decide.
+<sub>*RIYA stands for Routing Intelligence, Yielding Access.*</sub>
 
 Each product has one core. It decides who the agent is, which engines to use, what to allow, what to keep as fact and what to show on screen. The **Core Slot** is the contract for connecting those parts. You will be able to replace Psyche Core with your own core without changing the engines.
 

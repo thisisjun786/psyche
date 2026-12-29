@@ -368,4 +368,12 @@ fn file_tools_ask_only_outside_and_in_the_repository_records() {
     // A child is judged by its own calls. An engine's action keeps its card.
     assert_eq!(hook("delegate", json!({"name": "a", "task": "b"})), None);
     assert_eq!(hook("remember", json!({"quote": "a"})), Some(Unclear));
+    // The host can name one that only saves the person's words. A name of the
+    // worker's own tools changes nothing.
+    let named = workspace.clone().with_local(&["remember", "shell"]);
+    let saved = call("remember", &json!({"quote": "a"}));
+    assert_eq!(named.crossing(&saved), None);
+    let other = call("correct", &json!({"quote": "a"}));
+    assert_eq!(named.crossing(&other), Some(Unclear));
+    assert_eq!(shell(&named, "git push"), Some(Outward));
 }

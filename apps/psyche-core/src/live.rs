@@ -1369,7 +1369,10 @@ impl Backend for App {
                 match approvals {
                     Approvals::Every => None,
                     Approvals::Workspace => {
-                        Some(hands::Workspace::at(Path::new(&opening.grant.folder))?)
+                        // Memory takes only the person's exact words of this
+                        // turn and keeps them here, so it needs no question.
+                        let folder = Path::new(&opening.grant.folder);
+                        Some(hands::Workspace::at(folder)?.with_local(&crate::memory::TOOLS))
                     }
                 },
             ),

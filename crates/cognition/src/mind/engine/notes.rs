@@ -211,14 +211,8 @@ impl Engine {
         };
         let seat = Seat(self.seat.as_ref());
         for attempt in 0..2 {
-            let ended = self.past.ended(owner).await.map_err(|e| PlugError(e.0))?;
             let current = self
-                .follow_ended(
-                    owner,
-                    &cx.cancel,
-                    &ended,
-                    Some(NoteBudget { deadline, embed_by }),
-                )
+                .follow_ended(owner, &cx.cancel, Some(NoteBudget { deadline, embed_by }))
                 .await
                 .map_err(|e| PlugError(e.0))?;
             // A view that could not catch up may still hold words that were

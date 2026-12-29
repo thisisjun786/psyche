@@ -261,7 +261,7 @@ fn spelled(value: &impl serde::Serialize) -> String {
 pub fn mode_line(mode: WorkMode) -> &'static str {
     match mode {
         WorkMode::Plan => "Plan mode. Only reads and lookups run. Use /plan off to start work.",
-        WorkMode::Default => "Plan mode is off. Changes ask for permission again.",
+        WorkMode::Default => "Plan mode is off. The usual permissions apply again.",
     }
 }
 

@@ -457,6 +457,65 @@
       }
     },
     {
+      "id": "core-slot/compile-time-layers",
+      "kind": "mechanism",
+      "tier": "P0",
+      "milestone": "next",
+      "engine": "core-slot",
+      "title": "4계층 컴파일 시점 강제 · 실행기와 모델 구현 분리",
+      "refs": [],
+      "adrs": [
+        "0034",
+        "0035"
+      ],
+      "status": "verified",
+      "dialogue": "aligned",
+      "scene": "다른 제품이 RIYA 없이 자기 모델을 끼워도 이카루스가 그대로 빌드되고, 새 크레이트가 계층을 어기면 CI가 바로 막는다.",
+      "must_keep": [
+        "요청 재구성·인코딩·사용량·예산 계약은 outlets의 requests 기능에 두고 실행기는 psyche-model을 모른다",
+        "전용 판정 모델이 없을 때의 대체 판정은 psyche-model 안에서 주 모델 통로로 하고 플러그는 JudgmentProvider만 안다",
+        "워크스페이스의 모든 크레이트를 계층 검사에 등록하고 엔진끼리나 엔진과 실행기 사이 의존을 막는다"
+      ],
+      "not_enough": [
+        "재수출이나 테스트 의존으로 실행기에 모델 크레이트가 다시 들어오는 구현",
+        "등록되지 않은 새 크레이트가 조용히 통과하는 계층 검사"
+      ],
+      "evidence": [],
+      "decision_lines": [
+        {
+          "name": "계약과 구현 분리",
+          "line": "실행기와 게이트웨이가 함께 쓰는 순수 규칙은 코어 슬롯에, 네트워크와 예산 파일은 psyche-model에 둔다."
+        },
+        {
+          "name": "대체 판정의 범위",
+          "line": "주 모델의 대체 판정은 아무도 기다리지 않는 드문 질문에만 쓴다. 회상·충돌 판정은 전용 모델 없이 자동화하지 않는다."
+        }
+      ],
+      "target_repo": "thisisjun786/psyche",
+      "live_paths": [
+        "crates/outlets/",
+        "crates/runtime/",
+        "crates/model/",
+        "crates/types/",
+        "apps/psyche-core/",
+        "scripts/ci/check_icarus_layers.py"
+      ],
+      "ignore_paths": [],
+      "done_when": [
+        "psyche-runtime이 모든 의존 종류에서 psyche-model 없이 빌드된다 (test)",
+        "미등록 크레이트와 behavior -> model, runtime -> model 의존을 계층 검사가 거부한다 (test)",
+        "전용 판정 주소가 없으면 psyche-model이 주 모델 통로로 구조화된 판정을 돌려준다 (test)"
+      ],
+      "issues": [
+        419
+      ],
+      "proof": {
+        "commit": "340c80f0352799a777867e0d3446d89c135b8220",
+        "checked_at": "2026-12-29",
+        "evidence": "cargo tree shows no psyche-model below the runtime. 100 layer-check tests cover unlisted crates and all 42 separated pairs. ModelJudge tests cover retry, shape and budget stops."
+      }
+    },
+    {
       "id": "core-slot/mit-shared-assembly-kit",
       "kind": "mechanism",
       "tier": "P0",

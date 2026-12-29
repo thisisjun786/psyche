@@ -339,7 +339,7 @@ impl Contacts {
                     promise: p.promise.clone(),
                     agent: p.agent.clone(),
                     due_ms: p.due,
-                    text: p.text.clone(),
+                    text: self.shown(&p.text),
                 })
                 .collect(),
         })
@@ -383,6 +383,14 @@ impl Contacts {
             return Err("An exclusion covers this text. Nothing was saved.");
         }
         Ok(text.into())
+    }
+
+    /// A promise stays due even if the person has excluded some of its words
+    /// since. Leave those out, or all of them if the filter is unavailable.
+    fn shown(&self, text: &str) -> String {
+        self.exclusions
+            .receipt(text.into())
+            .unwrap_or_else(|| "The text of this report is unavailable.".into())
     }
 
     pub async fn promise(
@@ -498,6 +506,10 @@ impl Contacts {
         };
         self.commit(|room| {
             let now = Wall.now();
+            // Judging and earlier attempts took time.
+            if self.policy.quiet_at(now) {
+                return Ok((None, held(id, "quiet_hours")));
+            }
             let Some(ticket) = room.book.queue(&self.agent) else {
                 return Ok((None, held(id, "contact_closed")));
             };
@@ -544,6 +556,9 @@ impl Contacts {
     /// Present at most one thing. `cleared` carries the judge's answer for a
     /// check-in across a second look at the room.
     async fn step(&self, cleared: &mut Option<u64>) -> Result<Next, &'static str> {
+        // An answer holds for this look only. A check-in postponed now is judged
+        // again when it next fits.
+        let approved = cleared.take();
         let now = Wall.now();
         let mut room = self.settled().await?;
         let quiet = self.policy.quiet_at(now);
@@ -574,7 +589,7 @@ impl Contacts {
                     promise: p.promise,
                     agent: p.agent,
                     due_ms: p.due,
-                    text: p.text,
+                    text: self.shown(&p.text),
                     notify: room.preference == ContactPreference::Open && !quiet,
                 })));
             }
@@ -606,7 +621,7 @@ impl Contacts {
                 Some(at) if at <= now => {}
                 at => return Ok(sleep(at.map(|at| at.0))),
             }
-            if *cleared != Some(seq) {
+            if approved != Some(seq) {
                 refusal = self
                     .welcome(&format!("Check in with: {:?}", waiting.text))
                     .await

@@ -232,3 +232,21 @@ fn a_damaged_policy_never_opens_the_session() {
     assert!(String::from_utf8_lossy(&output.stderr).contains("PSYCHE_CONTACTS"));
     assert!(desk.writer.requests().is_empty());
 }
+
+#[test]
+fn a_report_leaves_out_what_the_person_excluded_later() {
+    let desk = Desk::new(1, 1);
+    let mut rpc = desk.open("ada");
+    let text = "Your locker number is 4417. The backup is done.";
+    rpc.ask(json!({"type":"promise","promise":"p1","due_ms":now(),"text":text}));
+    assert_eq!(rpc.wait("report")["text"], text);
+    rpc.ask(json!({"type":"prompt","text":"Do not keep my locker number."}));
+    rpc.wait("done");
+    let room = room(&mut rpc);
+    let kept = room["reports"][0]["text"].as_str().unwrap();
+    assert!(
+        !kept.contains("4417") && kept.contains("backup is done"),
+        "{room}"
+    );
+    assert_eq!(room["reports"][0]["promise"], "p1");
+}

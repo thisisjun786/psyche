@@ -424,7 +424,7 @@ mod tests {
             "file:///etc/passwd",
             "https://",
             "https:///x",
-            "https://me:key@docs.rs/",
+            "https://me:key@docs/",
             "https://docs.rs/a b",
             "https://docs.rs/한",
             &format!("https://docs.rs/{}", "a".repeat(MAX_URL)),

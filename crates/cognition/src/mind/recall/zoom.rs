@@ -17,8 +17,8 @@ pub(super) struct Turn {
     pub center: bool,
 }
 
-/// Choose the turns, nearest to their match first and then by its rank, and add their originals
-/// to the evidence. They pass the same view, period, withdrawal and visible
+/// Choose the turns, nearest to their match first and then by its rank, and add
+/// their originals to the evidence. They pass the same view, period, withdrawal and visible
 /// range checks as every other line. The note then names each one it shows as
 /// a source, so the final seat check covers them again.
 pub(super) async fn load(

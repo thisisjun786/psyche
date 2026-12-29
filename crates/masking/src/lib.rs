@@ -3749,6 +3749,15 @@ mod tests {
     }
 
     #[test]
+    fn a_quote_after_a_possessive_can_open_a_phrase_containing_braces() {
+        for note in ["R's '}'", "t's note '} text'", "rb's 'text }'", "f's 'a } b'", "R's '}', mark: 'ok'"] {
+            check_secret_then_dependency(&format!(
+                "password: {{note: {note}, 'input-otp': '^1.2.4'}}"
+            ));
+        }
+    }
+
+    #[test]
     fn closed_python_strings_starting_with_s_release_public_versions() {
         for note in ["r's'", "r'S'", "r's/'", "r's folder/path/'", "r's ['", "r's {data}'", "f's!'"] {
             let text = format!(

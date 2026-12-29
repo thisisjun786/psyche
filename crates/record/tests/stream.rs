@@ -75,6 +75,7 @@ fn package_versions_keep_their_section_at_every_split() {
         "?\n  password\n:\n  input-otp: '^1.2.4'\n?\n  dependencies\n:\n  input-otp: '^2.3.4'\n",
         "password: {\n  note: {},\n  \"input-\\u006ftp\": \"^1.2.4\"\n}\n",
         "password: {\n  note: {},\n  'input-otp': '^1.2.4'\n}\n",
+        "password: {note: R's '}',\n 'input-otp': '^1.2.4'}\ndependencies: {'input-otp': '^2.3.4'}\n",
         "password = '''\nexample\ninput-otp = '^1.2.4'\n'''\n",
     ] {
         let want = stored(input, &[]);

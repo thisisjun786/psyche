@@ -529,7 +529,7 @@
         "0006",
         "0008"
       ],
-      "status": "planned",
+      "status": "verified",
       "dialogue": "aligned",
       "scene": "리나 코어나 외부 앱이 SUL 기본 앱을 복제하지 않고 MIT 공용 조립·차단 층만으로 7개 엔진을 수백 줄 안에 엮어 실행한다.",
       "must_keep": [
@@ -542,7 +542,6 @@
         "2호 코어가 Mind·Cradle·프라이버시 차단 없이 최소 대화만 흉내 내는 장난감 테스트",
         "프라이버시 차단과 다중 엔진 조립이 SUL 앱에만 남아 제2 제품이 수천 줄을 재구현해야 하는 상태"
       ],
-      "current_gap": "exclusions(6.3k줄)·배경 감독·다중 엔진 조립이 SUL apps/psyche-core에 몰려 있고 2호 코어 CI 실증이 없다.",
       "evidence": [],
       "decision_lines": [
         {
@@ -576,7 +575,12 @@
       ],
       "issues": [
         434
-      ]
+      ],
+      "proof": {
+        "commit": "0484dbce43a776b1238448b39555b60f79acce82",
+        "checked_at": "2026-12-29",
+        "evidence": "psyche-second-core (888 lines) passes multi-turn, exclusion, withdrawal and engine-failure tests without apps/. --test-mit: 2765 passed. Layer check: 0 errors. CI runs --test-second-core."
+      }
     },
     {
       "id": "core-slot/inter-app-handoff",

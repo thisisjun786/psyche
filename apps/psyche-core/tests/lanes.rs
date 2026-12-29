@@ -421,6 +421,86 @@ async fn a_ranking_that_misses_or_repeats_a_document_is_refused() {
     }
 }
 
+/// The one suite that every embedding and reranking model has to pass, whether
+/// it runs here or behind an API.
+async fn meets_the_contract(subject: &dyn Subject, route: RouteKey, more: Vec<Capability>) {
+    let folder = tempfile::tempdir().unwrap();
+    let mut options = standard(route.lane);
+    options.extend(more);
+    let registration = Registration {
+        name: "suite".into(),
+        route,
+        metadata: None,
+        options: options.clone(),
+    };
+    let registry = Registry::new(folder.path().to_owned(), |_| {});
+    let record = registry
+        .register(&registration, subject, &Cancel::default())
+        .await
+        .unwrap();
+    assert_eq!(record.allow(&options), Ok(()));
+}
+
+#[tokio::test]
+async fn remote_models_meet_the_shared_contract() {
+    let meaning = |text: &str| {
+        let money = text.contains("Interest");
+        vec![f32::from(!money), f32::from(money)]
+    };
+    let server = Magpie::answering(move |request| {
+        if request.path.ends_with("rerank") {
+            mock::ranking(
+                request,
+                |text| if text.contains("Paris") { 0.9 } else { 0.1 },
+            )
+        } else {
+            mock::vectors(request, meaning)
+        }
+    });
+    server.embeddings_asked(move |_, text| Row::Vector(meaning(text)));
+    let book = Book::default();
+    let route = open(root(&server), "m", &book);
+    use EmbedProtocol::{Cohere, Gemini, Jina, OpenAi, Voyage};
+    for protocol in [OpenAi, Cohere, Voyage, Jina, Gemini] {
+        let remote = RemoteEmbed::new(route.clone(), protocol, 2);
+        let key = remote.route_key().unwrap();
+        meets_the_contract(&remote, key, vec![Capability::Dimensions(2)]).await;
+    }
+    for protocol in [RerankProtocol::Cohere, RerankProtocol::Voyage] {
+        let remote = RemoteRerank::new(route.clone(), protocol);
+        let key = remote.route_key().unwrap();
+        meets_the_contract(&remote, key, vec![Capability::Top(1)]).await;
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires explicitly fetched defaults in PSYCHE_EMBED_CACHE"]
+async fn local_models_meet_the_shared_contract() {
+    use psyche_embed::{DEFAULT_EMBED, DEFAULT_JUDGE, LocalEmbed, LocalJudge};
+    use psyche_outlets::capability::{EmbedSubject, RerankSubject, RouteKind};
+    let cache = std::env::var_os("PSYCHE_EMBED_CACHE").unwrap();
+    let cache = Path::new(&cache);
+    let key = |lane, model: &str| RouteKey {
+        lane,
+        route_kind: RouteKind::Local,
+        api_protocol: "onnx".into(),
+        provider_or_endpoint: "psyche-embed".into(),
+        client_version: None,
+        model_id: model.into(),
+    };
+    let embed = LocalEmbed::open(cache, DEFAULT_EMBED).unwrap();
+    let size = vec![Capability::Dimensions(embed.dims())];
+    meets_the_contract(&EmbedSubject(&embed), key(Lane::Embed, DEFAULT_EMBED), size).await;
+    let judge = LocalJudge::open(cache, DEFAULT_JUDGE).unwrap();
+    let top = vec![Capability::Top(1)];
+    meets_the_contract(
+        &RerankSubject(&judge),
+        key(Lane::Rerank, DEFAULT_JUDGE),
+        top,
+    )
+    .await;
+}
+
 fn question(id: u64, prompt: &str, primitive: Primitive) -> JudgmentQuestion {
     JudgmentQuestion {
         id,

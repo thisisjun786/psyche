@@ -221,6 +221,66 @@ fn a_question_about_the_past_keeps_the_earlier_values() {
 }
 
 #[test]
+fn a_question_about_then_follows_each_state_but_no_mistake() {
+    let facts = [
+        ("Ben Stone is married to Amy Reed.", true),
+        ("Amy Reed is a citizen of Iceland.", false),
+        ("Ben Stone is married to Cora Lane.", true),
+        ("Cora Lane is a citizen of Portugal.", false),
+    ];
+    let past = "What was the citizenship of the spouse of Ben Stone?";
+    let present = "What is the citizenship of the spouse of Ben Stone?";
+    let o = owner("a");
+    let links = |view: &MemoryView, question| -> Vec<_> {
+        let q = Query::new(&o, question, Moment(1_000_000));
+        let links = run(super::super::chain::walk(view, &q)).unwrap();
+        links.into_iter().map(|l| l.text).collect()
+    };
+    let all = [facts[2].0, facts[3].0, facts[0].0, facts[1].0];
+    let view = world(&facts);
+    assert_eq!(links(&view, past), all);
+    assert_eq!(links(&view, present), all[..2]);
+    shows(&at_24k(&view, past), &all);
+    for (why, kept) in [(Why::Changed, 4), (Why::Corrected, 2)] {
+        let view = world(&facts);
+        let id = |text| find(&view, text).id["line-".len()..].parse().unwrap();
+        let standing = Standing::Replaces(why);
+        decide(&view, id(facts[0].0), id(facts[2].0), standing, None);
+        assert_eq!(links(&view, past), all[..kept]);
+        assert_eq!(links(&view, present), all[..2]);
+    }
+}
+
+#[test]
+fn the_latest_line_of_facts_comes_first_when_every_step_has_two_values() {
+    let view = world(&[
+        ("Mia Fox wrote Low Tide.", false),
+        ("Ada Bell wrote Low Tide.", false),
+        ("Ada Bell is married to Ian Cole.", false),
+        ("Ada Bell is married to Tom Reed.", true),
+        ("Mia Fox is married to Lee Shaw.", false),
+        ("Tom Reed is a citizen of Iceland.", false),
+        ("Tom Reed is a citizen of Portugal.", false),
+        ("Ian Cole is a citizen of Austria.", false),
+        ("Lee Shaw is a citizen of Canada.", false),
+    ]);
+    // Read as past because of its verb, so earlier values are followed too.
+    let question = "Who published what is the citizenship of the spouse of the author of Low Tide?";
+    let o = owner("a");
+    let q = Query::new(&o, question, Moment(1_000_000));
+    let links = run(super::super::chain::walk(&view, &q)).unwrap();
+    let texts: Vec<_> = links.iter().map(|l| l.text.as_str()).collect();
+    assert_eq!(
+        texts[..3],
+        [
+            "Ada Bell wrote Low Tide.",
+            "Ada Bell is married to Tom Reed.",
+            "Tom Reed is a citizen of Portugal."
+        ]
+    );
+}
+
+#[test]
 fn several_values_that_can_hold_together_all_stay() {
     let view = world(&[
         ("Low Tide was written by Ada Bell.", false),
@@ -281,9 +341,9 @@ fn a_chain_ignores_invented_facts_and_later_knowledge() {
             "Duluth is the capital of Italy.",
             "Rome is the capital of Italy.",
             "Atlantis is the capital of Italy.",
-            "Duluth is twinned with Oban.",
-            "Rome is twinned with Paris.",
-            "Atlantis is twinned with Mu.",
+            "Duluth trades with Oban.",
+            "Rome trades with Paris.",
+            "Atlantis trades with Mu.",
         ])
         .map(|(n, text)| line(n, text))
         .collect();
@@ -291,7 +351,7 @@ fn a_chain_ignores_invented_facts_and_later_knowledge() {
     story.fiction = true;
     let view = load(lines, vec![(3, story)]);
     let o = owner("a");
-    let question = "Which city is the capital of Italy twinned with?";
+    let question = "Which city does the capital of Italy trade with?";
     let links = |known_by| {
         let mut q = Query::new(&o, question, Moment(1_000));
         q.scope.known_by = known_by;
@@ -300,10 +360,7 @@ fn a_chain_ignores_invented_facts_and_later_knowledge() {
     };
     assert_eq!(
         links(None),
-        [
-            "Rome is the capital of Italy.",
-            "Rome is twinned with Paris."
-        ]
+        ["Rome is the capital of Italy.", "Rome trades with Paris."]
     );
     assert!(links(Some(Moment(1))).is_empty());
 }

@@ -7,10 +7,10 @@
 use super::{
     Query,
     hints::{self, Tense, tense},
-    limits, rank, wording,
+    limits, rank, sequence, wording,
 };
 use crate::mind::{
-    claim::{Moment, Ref},
+    claim::{Moment, Ref, Standing, Why},
     ports::{Hit, Item, View},
 };
 use psyche_outlets::commit::Unsure;
@@ -318,8 +318,8 @@ struct Fact {
     part: BTreeSet<usize>,
     /// The other things it mentions.
     next: Vec<Vec<String>>,
-    /// A later value for something that an earlier statement gave otherwise.
-    newer: bool,
+    /// Another statement gives another value for the same thing.
+    contested: bool,
 }
 
 struct Reader<'a> {
@@ -404,33 +404,33 @@ impl Reader<'_> {
                 &b.item,
             ))
         });
-        if self.tense != Tense::History {
-            let mut latest = BTreeMap::<usize, (When, Vec<Vec<String>>)>::new();
-            for (fact, slot) in &found {
-                if let Some(slot) = slot {
-                    let value = (fact.when, fact.next.clone());
-                    latest
-                        .entry(*slot)
-                        .and_modify(|old| {
-                            if value.0 > old.0 {
-                                old.clone_from(&value);
-                            }
-                        })
-                        .or_insert(value);
-                }
+        let mut latest = BTreeMap::<usize, (When, Vec<Vec<String>>)>::new();
+        for (fact, slot) in &found {
+            if let Some(slot) = slot {
+                let value = (fact.when, fact.next.clone());
+                latest
+                    .entry(*slot)
+                    .and_modify(|old| {
+                        if value.0 > old.0 {
+                            old.clone_from(&value);
+                        }
+                    })
+                    .or_insert(value);
             }
-            let mut other = BTreeSet::new();
-            found.retain(|(fact, slot)| {
-                let Some(slot) = slot else { return true };
-                let same = latest[slot].1 == fact.next;
-                if !same {
-                    other.insert(*slot);
-                }
-                same
-            });
-            for (fact, slot) in &mut found {
-                fact.newer = slot.is_some_and(|slot| other.contains(&slot));
+        }
+        let mut other = BTreeSet::new();
+        found.retain(|(fact, slot)| {
+            let Some(slot) = slot else { return true };
+            let same = latest[slot].1 == fact.next;
+            if !same {
+                other.insert(*slot);
             }
+            // Only the present has a single value. A question about then
+            // may mean any of them, the latest first.
+            same || self.tense != Tense::Present
+        });
+        for (fact, slot) in &mut found {
+            fact.contested = slot.is_some_and(|slot| other.contains(&slot));
         }
         found.truncate(FAN);
         found.into_iter().map(|(fact, _)| fact).collect()
@@ -501,12 +501,13 @@ impl Reader<'_> {
             met,
             part,
             next,
-            newer: false,
+            contested: false,
         })
     }
 
     /// Load entries. Invented ones and settled predecessors lead nowhere, and
-    /// neither do the originals that only they cite.
+    /// neither do the originals that only they cite. A question about the past
+    /// still follows what was true once, but never a corrected mistake.
     async fn load(&self, view: &dyn View, hits: Vec<Hit>) -> Result<Vec<Entry>, Unsure> {
         let q = self.query;
         let (mut ids, mut refs) = (vec![], BTreeSet::new());
@@ -523,9 +524,27 @@ impl Reader<'_> {
         } else {
             view.recallable_at(q.owner, &ids, q.scope.known_by).await?
         };
-        let (gone, live): (Vec<_>, Vec<_>) = rows.into_iter().partition(|row| {
-            row.claim.fiction || row.replaced_by.is_some() && self.tense == Tense::Present
-        });
+        let replaced: Vec<_> = rows
+            .iter()
+            .filter(|row| row.replaced_by.is_some())
+            .map(|row| row.seq)
+            .collect();
+        let settled: BTreeSet<_> = match self.tense {
+            Tense::Present => replaced.into_iter().collect(),
+            Tense::Past if !replaced.is_empty() => {
+                let verdicts = view.verdicts(q.owner, &replaced).await?;
+                verdicts
+                    .iter()
+                    .filter(|(_, v)| v.standing == Standing::Replaces(Why::Corrected))
+                    .filter(|(_, v)| q.scope.known_by.is_none_or(|cut| v.learned_at <= cut))
+                    .filter_map(|(_, v)| sequence(&v.earlier))
+                    .collect()
+            }
+            Tense::Past | Tense::History => BTreeSet::new(),
+        };
+        let (gone, live): (Vec<_>, Vec<_>) = rows
+            .into_iter()
+            .partition(|row| row.claim.fiction || settled.contains(&row.seq));
         let cited = |row: &crate::mind::ports::Kept| -> Vec<Ref> {
             row.claim.evidence.iter().map(|q| q.line.clone()).collect()
         };
@@ -611,7 +630,7 @@ async fn together(mut pending: Vec<rank::Search<'_>>) -> Result<Vec<Vec<Hit>>, U
 
 /// The facts that lead from a name in the question to its answer, in order.
 /// Empty unless they add something that ranking alone cannot tell: a fact that
-/// needs another one, or the latest of several values.
+/// needs another one, or one of several values for the same thing.
 pub(super) async fn walk(view: &dyn View, q: &Query<'_>) -> Result<Vec<Link>, Unsure> {
     let question = read(q.question);
     let mut starts: Vec<_> = names(&question)
@@ -704,7 +723,7 @@ pub(super) async fn walk(view: &dyn View, q: &Query<'_>) -> Result<Vec<Link>, Un
     };
     let mut links = Vec::<Link>::new();
     for walk in ends.iter().filter(|walk| order(walk) == best) {
-        if walk.facts.len() < 2 && !walk.facts.iter().any(|fact| fact.newer) {
+        if walk.facts.len() < 2 && !walk.facts.iter().any(|fact| fact.contested) {
             continue;
         }
         let fresh: Vec<_> = walk

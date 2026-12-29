@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Only the parent's next matching send may use the detail. In particular
 //! an appended summary prompt, child, retry or revived driver cannot use it.
 //! Every parent answer is also checked against what the core recorded.

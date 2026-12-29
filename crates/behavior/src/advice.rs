@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Advice on whether to join a group chat or speak first. A direct question
 //! needs none. No plug, tool or delegation is dispatched here.
 use psys_outlets::{Cancel, judgment::*};

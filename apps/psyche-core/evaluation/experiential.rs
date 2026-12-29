@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 //! One online evaluation request through RIYA. The caller owns retries and
 //! accounting. Failures carry no detail, because it could hold the key or a prompt.
 use psys_model::{Clock, Connection, Gateway, collect, keychain::Entry};

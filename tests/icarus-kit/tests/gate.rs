@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Drive the runtime through a real `Gateway` against a loopback server. This
 //! lives here because the runtime itself must not know a model crate.
 use psys_model::{Clock, Gateway};

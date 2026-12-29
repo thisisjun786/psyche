@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 #[path = "live_scenes/crashes.rs"]
 mod crashes;
 #[path = "live_scenes/disk.rs"]

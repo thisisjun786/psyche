@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Preserve raw provider fragments as strings inside the versioned envelope.
 use super::{family::*, pieces::*};
 use psys_outlets::store::StoreError;

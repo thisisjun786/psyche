@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Run at most one proposed step per wake.
 pub mod receipts;
 pub mod seat;

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 // allow: SIZE_OK — one crash scenario runs both sides of the same test executable.
 mod common;
 

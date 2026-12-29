@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: AGPL-3.0-only
 """Check the dependencies of every workspace crate.
 
 Contracts sit at the bottom. Engines and the runtime use only them, so they

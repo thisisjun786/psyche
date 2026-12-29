@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! What both engines need to find and ask for their next step.
 use psys_outlets::{commit::RecordReader, run::WorkerError};
 use psys_types::{

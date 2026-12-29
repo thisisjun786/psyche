@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 //! `psys` starts the `psyche` installed beside it, so an update or a rollback
 //! replaces one program whichever name a person typed.
 #![forbid(unsafe_code)]

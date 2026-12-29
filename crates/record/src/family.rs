@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Journal payloads for shortening and child sessions. The enclosing record
 //! supplies the sequence number when reporting damage.
 

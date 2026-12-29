@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Facts that only another fact leads to, the latest of several values, and
 //! long originals, all read from the note that a host would send by default.
 use super::*;

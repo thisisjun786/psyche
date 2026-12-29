@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use super::{Error, Plan, Result, Role, Sha256, Table, digest};
 use futures_util::{SinkExt, TryStreamExt};
 use std::{io::Cursor, path::Path};

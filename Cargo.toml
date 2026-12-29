@@ -29,7 +29,7 @@ resolver = "3"
 
 # The one version of everything this repository ships (docs/development/versioning.md).
 [workspace.package]
-license = "MIT"
+license = "AGPL-3.0-only"
 version = "0.0.1-alpha.1"
 edition = "2024"
 repository = "https://github.com/thisisjun786/psyche"

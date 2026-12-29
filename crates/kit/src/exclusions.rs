@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! The durable rule belongs to an owner. Values never reach the journal,
 //! including the very first write, nor the engines that read it later.
 mod claims;

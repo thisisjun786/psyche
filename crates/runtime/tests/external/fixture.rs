@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use std::{path::Path, process::Command};
 
 pub fn build(output: &Path) {

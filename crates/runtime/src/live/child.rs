@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! One dedicated session. Only the parent holds the task and observes its end.
 use super::{driver::Driver, *};
 use crate::children::{Action, Children};
@@ -43,14 +43,35 @@ pub(super) struct Group {
     tasks: JoinSet<Completion>,
     control: watch::Sender<Control>,
     pub(super) running: std::collections::HashSet<u64>,
+    /// Each running child's session, tool signal and own request to stop.
+    stops: std::collections::HashMap<u64, (String, Arc<StopSignal>, psys_types::Cancel)>,
 }
 
 impl Group {
     pub fn launch(&mut self, app: Icarus, job: Job) {
         if self.running.insert(job.act.id) {
+            let alone = psys_types::Cancel::default();
+            self.stops.insert(
+                job.act.id,
+                (
+                    job.start.child.name.clone(),
+                    job.stop.clone(),
+                    alone.clone(),
+                ),
+            );
             self.tasks
-                .spawn(execute(app, job, self.control.subscribe()));
+                .spawn(execute(app, job, self.control.subscribe(), alone));
         }
+    }
+
+    /// The child ends through its own journal and is collected like any other.
+    pub fn stop_one(&self, session: &str) -> bool {
+        let Some((_, stop, alone)) = self.stops.values().find(|(name, ..)| name == session) else {
+            return false;
+        };
+        alone.cancel();
+        stop.cancel();
+        true
     }
 
     pub async fn next(&mut self) -> Result<Completion, Error> {
@@ -64,6 +85,7 @@ impl Group {
             .expect("nonempty group")
             .map_err(|_| Error::Unavailable(Module::Icarus))?;
         self.running.remove(&done.act.id);
+        self.stops.remove(&done.act.id);
         Ok(done)
     }
 
@@ -99,9 +121,10 @@ fn execute(
     mut app: Icarus,
     mut job: Job,
     control: watch::Receiver<Control>,
+    alone: psys_types::Cancel,
 ) -> BoxFuture<'static, Completion> {
     Box::pin(async move {
-        let items = job.drive(&mut app, control).await;
+        let items = job.drive(&mut app, control, alone).await;
         Completion {
             act: job.act,
             start: job.start,
@@ -115,6 +138,7 @@ impl Job {
         &mut self,
         app: &mut Icarus,
         mut control: watch::Receiver<Control>,
+        alone: psys_types::Cancel,
     ) -> Result<Option<Vec<Item>>, Error> {
         let key = &self.start.child;
         let grant = &self.start.grant;
@@ -222,6 +246,7 @@ impl Job {
                 command = async {
                     tokio::select! {
                         _ = control.changed() => *control.borrow(),
+                        _ = alone.cancelled() => Control::Stop,
                         _ = tokio::time::sleep(Duration::from_millis(remaining)) => Control::Stop,
                     }
                 } => {

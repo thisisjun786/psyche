@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Everything a core asks of the storage behind its engines.
 use psys_outlets::seat::{DriverSeat, SessionSeat, SourceSeat};
 

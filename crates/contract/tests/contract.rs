@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Reading a product's contract, through the files a product writes.
 
 use std::fs;
@@ -80,18 +80,19 @@ fn reads_every_part_of_the_example() {
 
 #[test]
 fn crlf_notice_leaves_the_product_text_intact() {
-    let notice = "<!-- SPDX-License-Identifier: MIT -->
-"
-    .replace('\n', "\r\n");
-    let instructions = format!("  First line.\r\n{notice}Last line.  \r\n");
-    let folder = Folder::new(&[
-        ("product.yaml", PRODUCT),
-        ("texts/every-agent.md", &format!("{notice}{instructions}")),
-        ("texts/app-words.md", &format!("{notice}the quay\r\n")),
-    ]);
-    let texts = folder.read().unwrap().texts;
-    assert_eq!(texts.every_agent.unwrap(), instructions);
-    assert_eq!(texts.app_words.as_deref(), Some("the quay"));
+    // The current example and the one that earlier copies came from.
+    for licence in ["AGPL-3.0-only", "MIT"] {
+        let notice = format!("<!-- {}: {licence} -->\r\n", "SPDX-License-Identifier");
+        let instructions = format!("  First line.\r\n{notice}Last line.  \r\n");
+        let folder = Folder::new(&[
+            ("product.yaml", PRODUCT),
+            ("texts/every-agent.md", &format!("{notice}{instructions}")),
+            ("texts/app-words.md", &format!("{notice}the quay\r\n")),
+        ]);
+        let texts = folder.read().unwrap().texts;
+        assert_eq!(texts.every_agent.unwrap(), instructions);
+        assert_eq!(texts.app_words.as_deref(), Some("the quay"));
+    }
 }
 
 #[test]

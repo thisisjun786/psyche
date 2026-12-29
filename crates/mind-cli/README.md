@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: MIT -->
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # psyche-mind
 
 Keep a conversation in a local ledger, find memories with their sources,

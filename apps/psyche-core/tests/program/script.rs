@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Script only the live handle and directory operations missing from the skeleton.
 use psys::cli::{Exit, Options};
 use psys::guides::Snapshot;

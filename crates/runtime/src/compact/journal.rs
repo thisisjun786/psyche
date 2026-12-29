@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Translate shared journal entries into safe cut points, never provider bytes.
 use super::{Budget, Error, Group, Plan, Protect, Summary, Trigger, plan_groups};
 use psys_types::*;

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Judgments from the main model channel, for a product without a dedicated
 //! judge. The model fills in a strict JSON schema. Anything else is no answer.
 //! It is slow and costs a full model request, so ask it only rare questions.

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 use psys::completion::{Dispatch, Part, Receipt, Records, Step};
 use psys_outlets::commit::RecordReader;
 use psys_runtime::drive::seat::FileSeat;

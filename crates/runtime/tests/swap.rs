@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Memory, feelings and a world attach in the same way. Each can be left out or exchanged without a change to the
 //! other two, and none of them can loosen what the host refuses.
 use psys_outlets::{BoxFuture, Cancel, Json, Owner, outlets::*, plug_test};

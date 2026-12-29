@@ -1,4 +1,4 @@
--- SPDX-License-Identifier: MIT
+-- SPDX-License-Identifier: AGPL-3.0-only
 , intervals AS NOT MATERIALIZED (
     SELECT e.*, CASE WHEN starts IS NULL AND stop IS NULL THEN coalesce(uttered,known)
         ELSE coalesce(starts,'-9223372036854775808'::bigint) END AS lo,

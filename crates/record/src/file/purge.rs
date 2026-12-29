@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! A replacement is locked before publication. The old lock survives until
 //! the rename, parent sync and identity check of its successor have finished.
 use super::*;

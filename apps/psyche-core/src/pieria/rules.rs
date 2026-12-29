@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Corrections of one agent, evaluated afresh before every message. The person
 //! classifies and decides. No model text reaches these records.
 use super::log::{ATTEMPTS, BUSY, Log, Row, record};

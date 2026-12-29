@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 import spec from '../../crates/outlets/src/host/v1.json' with { type: 'json' }
 
 type Frame = Record<string, unknown>

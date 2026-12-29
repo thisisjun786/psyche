@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Run through tests/crash.sh against the dedicated crash database.
 use deadpool_postgres::{Manager, Pool};
 use psys_cognition::mind::{

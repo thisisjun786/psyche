@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! An outward action of a child can be uncertain too. The plugs hear of it under the child's own session.
 use super::*;
 use psys_outlets::outlets::{Cx, Plug, PlugError, Plugs, Uncertain, UncertainIn};

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 use psys::initiative::*;
 use psys_behavior::advice::Change;
 use psys_outlets::{At, Owner, outlets::SourceRef};

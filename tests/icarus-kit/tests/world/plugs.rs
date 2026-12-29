@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use super::{living, support::*};
 use psys_behavior::Context;
 use psys_outlets::{

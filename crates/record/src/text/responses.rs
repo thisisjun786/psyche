@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Keep provider formatting, IDs, annotations and reasoning verbatim.
 use serde::Deserialize;
 use serde_json::value::RawValue;

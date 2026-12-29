@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! A single outward tool, bound by the host to an authenticated session.
 //! The journal issues the only capability that can release its request.
 #[cfg(all(target_arch = "x86_64", target_pointer_width = "64"))]

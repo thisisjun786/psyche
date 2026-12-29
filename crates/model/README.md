@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: MIT -->
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # psys-model
 
 This crate sends model requests, collects streamed replies, meters them against

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Rebuildable, owner-scoped PostgreSQL projection of the mind journal.
 #![forbid(unsafe_code)]
 

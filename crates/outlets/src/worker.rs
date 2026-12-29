@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Product-independent external work. Only the opaque launch ID crosses
 //! the process boundary. Session and act identity stay on the host.
 use psys_types::{Act, RunId, SessionKey};

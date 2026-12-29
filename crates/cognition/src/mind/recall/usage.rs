@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use super::{super::decision::DAY_MS, Evidence, Item, Moment, Query, Ranked};
 use psys_outlets::Owner;
 use std::{

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Register the product's own tables with storage. From then on every backup,
 //! restore and withdrawal covers them, also while another product is selected.
 use crate::{cli::Exit, program::Failure};

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use psys_model::judgment::{DecisionProtocol::SystemOne, JudgmentGateway};
 use psys_outlets::{At, Cancel, Owner, judgment::*};
 use serde_json::{Value, json};

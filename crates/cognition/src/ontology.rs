@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Reconcile correction candidates after the adapters finish their scoped reads.
 //! This module neither traverses a store nor performs an action.
 

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! World slots are supplied by the product. Nothing here reads the wall clock.
 use psys_outlets::commit::{Commit, Record, Step, StepKey};
 use psys_outlets::{At, Owner, outlets::SourceRef, run::WorkerError};

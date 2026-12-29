@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 #[path = "random_orders/disk.rs"]
 mod disk;
 #[path = "random_orders/script.rs"]

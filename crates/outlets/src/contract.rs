@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! The outlets as data. `contracts/outlets.json` holds what `live` returns, and comparing it with the file of the
 //! last release shows which part of the release number rises. `examples/contract` reads and writes that file.
 use crate::{model::Instructions, outlets::*, *};

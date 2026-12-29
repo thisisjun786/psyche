@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use psys_loop::Event;
 use psys_outlets::{
     BoxFuture,

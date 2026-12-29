@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use psys_outlets::usage::{Attempt, Observations, below_half, miss, receipt, total};
 use psys_outlets::wire;
 use psys_types::{Format, Receipt, Reset, Usage, Wire};

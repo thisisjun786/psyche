@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use crate::compact::fold::{Fold, FoldError, Step};
 use psys_types::*;
 use std::{

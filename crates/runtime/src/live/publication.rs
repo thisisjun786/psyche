@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! The worker gate controls both the first preview and durable replay.
 use super::{Error, EventKind, Publication, driver::Driver};
 use psys_loop::Why;

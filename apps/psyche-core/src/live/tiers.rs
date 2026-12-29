@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Bind one session to explicit foreground and background model routes.
 use super::*;
 use crate::calls::{self, Endpoint, Plan, Route};
@@ -7,7 +7,7 @@ use psys_model::{
     budget::{Budget, Limits},
     judgment::ModelJudge,
 };
-use psys_outlets::budget::Task;
+use psys_outlets::{budget::Task, thinking::EFFORTS};
 use psys_runtime::{
     SummaryModel,
     drive::receipts::{FileReceipts, Recorded, Source},
@@ -170,6 +170,30 @@ impl Tiers {
             connections,
             receipts: Arc::new(FileReceipts::at(dir)),
             hidden: hidden.to_vec(),
+        })
+    }
+
+    /// A worker keeps the session's connection. It may use the session's
+    /// model or one the host configured there, so a model cannot choose what
+    /// the account pays for. Anything else falls back to the parent's.
+    pub fn worker_model(&self) -> Arc<psys_runtime::ChildModel> {
+        let allowed: Vec<String> = self.plan.chat_models().map(str::to_owned).collect();
+        let check = self.plan.checker();
+        Arc::new(move |parent, worker| {
+            let model = worker.model.as_ref().unwrap_or(&parent.model);
+            if model != &parent.model && !allowed.contains(model) {
+                return None;
+            }
+            let (effort, thinking) = match &worker.effort {
+                Some(effort) if EFFORTS.contains(&effort.as_str()) => (effort.clone(), None),
+                _ => (parent.effort.clone(), parent.thinking.clone()),
+            };
+            check(model, &effort, thinking.as_ref()).then(|| psys_runtime::WorkerModel {
+                format: parent.format,
+                model: model.clone(),
+                effort,
+                thinking,
+            })
         })
     }
 

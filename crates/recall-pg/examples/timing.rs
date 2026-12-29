@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Run `timing load 0 200000`, then ANALYZE.
 //! Capture the exact baseline with `timing measure > exact.json`.
 //! Compare all-inclusive historical meaning with `timing known-by exact.json`.

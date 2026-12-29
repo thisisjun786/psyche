@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
 use crate::seat::kinds::propose;
 use psys_outlets::commit::{Committed, Refusal};

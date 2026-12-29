@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use super::{Clock, Recorder, SendGuard};
 use crate::budget::{Budget, Permit};
 use psys_types::{Format, Receipt, Request};

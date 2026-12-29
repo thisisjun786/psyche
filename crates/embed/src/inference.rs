@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use crate::cache::load;
 use crate::catalog::{Kind, Model};
 use crate::{DIMS, Error};

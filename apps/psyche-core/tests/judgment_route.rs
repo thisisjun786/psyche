@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 //! The dedicated route end to end. A host with an observer runs in a child
 //! process, because the settings come from the environment.
 mod support;

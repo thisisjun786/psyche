@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use crate::Owner;
 use alloc::{string::String, sync::Arc, vec::Vec};
 use core::{

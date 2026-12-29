@@ -1,4 +1,5 @@
-# Only the listed license alternatives may satisfy third-party dependencies.
+# Only the listed license alternatives may satisfy third-party dependencies. Keep GPL and AGPL
+# out: the commercial licence can only cover code that permits it (docs/licenses.md).
 [licenses]
 allow = [
     "Apache-2.0",
@@ -10,11 +11,36 @@ allow = [
     "Unicode-3.0",
     "Zlib",
 ]
+# Psyche's own published crates, by name, so that no third-party crate can bring the AGPL in.
+# scripts/ci/check_packages.py keeps the list complete.
+exceptions = [
+    { crate = "psyche-system", allow = ["AGPL-3.0-only"] },
+    { crate = "psys", allow = ["AGPL-3.0-only"] },
+    { crate = "psys-behavior", allow = ["AGPL-3.0-only"] },
+    { crate = "psys-cognition", allow = ["AGPL-3.0-only"] },
+    { crate = "psys-contract", allow = ["AGPL-3.0-only"] },
+    { crate = "psys-embed", allow = ["AGPL-3.0-only"] },
+    { crate = "psys-kit", allow = ["AGPL-3.0-only"] },
+    { crate = "psys-loop", allow = ["AGPL-3.0-only"] },
+    { crate = "psys-masking", allow = ["AGPL-3.0-only"] },
+    { crate = "psys-method", allow = ["AGPL-3.0-only"] },
+    { crate = "psys-mind-cli", allow = ["AGPL-3.0-only"] },
+    { crate = "psys-model", allow = ["AGPL-3.0-only"] },
+    { crate = "psys-outlets", allow = ["AGPL-3.0-only"] },
+    { crate = "psys-permission", allow = ["AGPL-3.0-only"] },
+    { crate = "psys-recall-pg", allow = ["AGPL-3.0-only"] },
+    { crate = "psys-record", allow = ["AGPL-3.0-only"] },
+    { crate = "psys-runtime", allow = ["AGPL-3.0-only"] },
+    { crate = "psys-seat-pg", allow = ["AGPL-3.0-only"] },
+    { crate = "psys-storage", allow = ["AGPL-3.0-only"] },
+    { crate = "psys-tools", allow = ["AGPL-3.0-only"] },
+    { crate = "psys-types", allow = ["AGPL-3.0-only"] },
+    { crate = "psys-world", allow = ["AGPL-3.0-only"] },
+]
 
-# Only the built-in application uses the Sustainable Use License.
-[[licenses.exceptions]]
-crate = "psys"
-allow = ["SUL-1.0"]
+# The crates that are never published. scripts/ci/check_ported_notices.py checks their licence.
+[licenses.private]
+ignore = true
 
 [advisories]
 ignore = [

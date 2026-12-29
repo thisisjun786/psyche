@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! What the mind does with claims when it is idle. Every kind of understanding has this one form, so a new one needs
 //! no new store, no new way to withdraw and no new way to be found: it reads claims and offers claims.
 use super::{

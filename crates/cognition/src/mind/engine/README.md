@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: MIT -->
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # Moirai in the cognition engine
 
 `Engine` reads closed conversations and proposes records. The host owns the

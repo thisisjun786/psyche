@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Match decoded output but replace only the original bytes of each match.
 use std::ops::Range;
 

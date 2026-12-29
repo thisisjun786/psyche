@@ -1,14 +1,18 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 #![doc = include_str!("README.md")]
 #![forbid(unsafe_code)]
 
 mod calls;
 mod grant;
+mod receipt;
+pub(crate) mod spec;
 pub mod worker;
 use calls::Calls;
 use psys_outlets::outlets::{ChildEnded, ChildIn, Outlet};
 use psys_types::events::Event;
 use psys_types::*;
+pub use receipt::{WorkerAct, WorkerReceipt, WorkerUsage};
+pub use spec::{ChildModel, WorkerMode, WorkerModel, WorkerSpec, delegate_tool};
 use std::collections::HashSet;
 use std::io;
 

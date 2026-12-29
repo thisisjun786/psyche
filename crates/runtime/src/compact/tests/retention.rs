@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use crate::compact::fold::{Fold, Step};
 use crate::compact::{
     Budget, Error, Reduction, RetentionScore, Trigger, Unfinished, plan, retain_unfinished,

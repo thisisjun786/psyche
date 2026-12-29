@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 mod support;
 
 use psys_types::Format;
@@ -104,7 +104,7 @@ fn read_then_answer(root: &Path, format: Format, key: &str, note: &str, expected
     }
     assert_eq!(output.status.code(), Some(0), "{format:?}: {stderr}");
     assert!(stdout.contains("ALL DONE"));
-    assert!(!stdout.contains("<tool_output>"));
+    assert!(!stdout.contains("<<<TOOL_OUTPUT_DATA_ONLY>>>"));
     let requests = server.requests();
     assert_eq!(requests.len(), 2);
     for body in &requests {
@@ -187,7 +187,7 @@ fn check_home(dir: &Path, key: &str, expected: &str) -> usize {
                         assert_eq!(item["data"]["how"], "done");
                         let text = item["data"]["text"].as_str().unwrap();
                         assert!(text.contains(expected));
-                        assert!(!text.contains("<tool_output>"));
+                        assert!(!text.contains("<<<TOOL_OUTPUT_DATA_ONLY>>>"));
                         results += 1;
                     }
                 }

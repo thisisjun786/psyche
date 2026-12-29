@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use crate::{
     catalog::{self, Access},
     process::Process,
@@ -42,6 +42,7 @@ pub struct Hands {
     root: PathBuf,
     worker: PathBuf,
     access: Access,
+    search: Option<String>,
 }
 
 impl Hands {
@@ -51,7 +52,15 @@ impl Hands {
             root,
             worker,
             access: Access::Session,
+            search: None,
         }
+    }
+
+    /// Search with this SearXNG-compatible address instead of the public
+    /// default. Only a web lookup's worker receives it.
+    pub fn with_search(mut self, url: Option<String>) -> Self {
+        self.search = url.filter(|url| !url.is_empty());
+        self
     }
 
     /// Require OS confinement for shell calls. Refuse if unavailable.
@@ -208,6 +217,7 @@ impl Tools for Hands {
                 &call.tool,
                 &call.args,
                 self.access,
+                self.search.as_deref(),
             )
             .map_err(|e| format!("cannot launch worker: {e}"))?;
             let identity = Identity {

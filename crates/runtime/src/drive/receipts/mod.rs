@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! One measurement per engine send. No engine events enter a session.
 mod file;
 mod judgment;

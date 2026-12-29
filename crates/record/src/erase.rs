@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Keep the identity and ordering of a record while removing its contents.
 //! A late provider reply can arrive after the original has already been erased.
 use crate::{MASKED_ARGUMENTS, Session, Store, StoreError};

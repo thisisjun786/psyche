@@ -1,0 +1,309 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! What a parent asks of one worker. A spec only narrows the parent's grant.
+//! It never names authority the parent does not already hold.
+use psys_types::{ChildGrant, Format, Json, Kind, Opening, Tool};
+use serde::{Deserialize, Serialize};
+use std::path::{Component, Path};
+
+pub(crate) const NAME: &str = "delegate";
+const MAX_LABEL: usize = 48;
+
+/// The arguments of the `delegate` tool. A host can write the same JSON.
+/// An omitted restriction inherits the grant. An explicit null is invalid.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkerSpec {
+    pub name: String,
+    pub task: String,
+    /// The part the worker plays, such as `reviewer`. It grants nothing.
+    #[serde(
+        default,
+        deserialize_with = "specified",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub role: Option<String>,
+    /// Relative to the parent's folder.
+    #[serde(
+        default,
+        deserialize_with = "specified",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub folder: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "specified",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub mode: Option<WorkerMode>,
+    /// Exactly these tools. Every one must be available to the worker.
+    #[serde(
+        default,
+        deserialize_with = "specified",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub tools: Option<Vec<String>>,
+    /// Hints. The host decides, and the parent's own setting is the fallback.
+    #[serde(
+        default,
+        deserialize_with = "specified",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub model: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "specified",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub effort: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkerMode {
+    /// Only tools the host classifies as reads.
+    ReadOnly,
+    /// Everything the worker may use. Refused unless that includes a change.
+    Edit,
+}
+
+/// The model settings a host chose for one worker.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorkerModel {
+    pub format: Format,
+    pub model: String,
+    pub effort: String,
+    pub thinking: Option<Json>,
+}
+
+/// Resolve the hints of a spec against the parent's current opening. `None`
+/// keeps the parent's settings, so an unknown name never fails the work.
+pub type ChildModel = dyn Fn(&Opening, &WorkerSpec) -> Option<WorkerModel> + Send + Sync;
+
+fn specified<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
+    d: D,
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(d).map(Some)
+}
+
+fn label(text: &str) -> bool {
+    !text.trim().is_empty() && text.chars().count() <= MAX_LABEL && !text.contains(char::is_control)
+}
+
+impl WorkerSpec {
+    pub fn new(name: impl Into<String>, task: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            task: task.into(),
+            role: None,
+            folder: None,
+            mode: None,
+            tools: None,
+            model: None,
+            effort: None,
+        }
+    }
+
+    pub fn parse(args: &str) -> Option<Self> {
+        let spec: Self = serde_json::from_str(args).ok()?;
+        let hint = |text: &Option<String>| text.as_ref().is_none_or(|t| !t.trim().is_empty());
+        (!spec.name.trim().is_empty()
+            && spec.name.chars().count() <= MAX_LABEL
+            && !spec.task.trim().is_empty()
+            && spec.role.as_deref().is_none_or(label)
+            && hint(&spec.model)
+            && hint(&spec.effort))
+        .then_some(spec)
+    }
+
+    /// The tool arguments that `parse` reads back.
+    pub fn args(&self) -> String {
+        serde_json::to_string(self).expect("a spec holds only strings")
+    }
+
+    /// The worker's first message.
+    pub fn prompt(&self) -> String {
+        match &self.role {
+            Some(role) => format!("Your role: {}\n\n{}", role.trim(), self.task),
+            None => self.task.clone(),
+        }
+    }
+
+    /// Narrow the parent's grant, or refuse. `classify` must be the host's own
+    /// judgment of each tool, never the worker's.
+    pub fn grant(
+        &self,
+        parent: &ChildGrant,
+        tools: &[Tool],
+        turns: u64,
+        eligible: impl Fn(&str) -> bool,
+        classify: impl Fn(&str) -> Kind,
+    ) -> Option<ChildGrant> {
+        let root = Path::new(&parent.folder);
+        let relative = Path::new(self.folder.as_deref().unwrap_or("."));
+        if relative.as_os_str().is_empty()
+            || relative
+                .components()
+                .any(|p| !matches!(p, Component::Normal(_) | Component::CurDir))
+            || root.canonicalize().ok()?.as_os_str() != root.as_os_str()
+        {
+            return None;
+        }
+        let folder = root.join(relative).canonicalize().ok()?;
+        if !folder.is_dir() || !folder.starts_with(root) {
+            return None;
+        }
+        let mut grant = parent.clone();
+        grant.folder = folder.to_str()?.into();
+        grant
+            .tools
+            .retain(|t| t != NAME && tools.iter().any(|tool| tool.name == *t) && eligible(t));
+        if self.mode == Some(WorkerMode::ReadOnly) {
+            grant.tools.retain(|t| classify(t) == Kind::Read);
+        }
+        if let Some(requested) = &self.tools {
+            grant.tools.retain(|t| requested.contains(t));
+            if grant.tools.len() != requested.len()
+                || requested.iter().any(|t| !grant.tools.contains(t))
+            {
+                return None;
+            }
+        }
+        if self.mode == Some(WorkerMode::Edit)
+            && !grant.tools.iter().any(|t| classify(t) == Kind::Outward)
+        {
+            return None;
+        }
+        grant.limits.turns = parent.limits.turns.checked_sub(turns)?;
+        (grant.limits.turns > 0 && grant.limits.ms > 0 && grant.is_subset_of(parent))
+            .then_some(grant)
+    }
+}
+
+/// Include this definition in both the opening catalog and the root grant.
+pub fn delegate_tool() -> Tool {
+    let label =
+        |about: &str| serde_json::json!({"type":"string","minLength":1,"description":about});
+    Tool {
+        name: NAME.into(),
+        about: "Give a named child a task, such as a search, an isolated fix or a review, and get its summary back. Optionally restrict its relative folder and tools. It cannot delegate or ask for approval.".into(),
+        schema: Json(serde_json::json!({
+            "type":"object", "additionalProperties":false, "required":["name","task"],
+            "properties":{
+                "name":{"type":"string","minLength":1,"maxLength":MAX_LABEL},
+                "task":{"type":"string","minLength":1},
+                "role":{"type":"string","minLength":1,"maxLength":MAX_LABEL,"description":"The part the child plays, such as reviewer."},
+                "folder":{"type":"string","minLength":1},
+                "mode":{"type":"string","enum":["read_only","edit"],"description":"read_only leaves only tools that change nothing. Omit to inherit."},
+                "tools":{"type":"array","items":{"type":"string","minLength":1},"uniqueItems":true},
+                "model":label("A model the person named for this work. An unavailable one falls back to yours."),
+                "effort":label("Thinking effort, such as low or high. Omit to keep yours.")
+            }
+        }).to_string()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn classify(name: &str) -> Kind {
+        match name {
+            "read" => Kind::Read,
+            NAME => Kind::Child,
+            _ => Kind::Outward,
+        }
+    }
+
+    #[test]
+    fn only_omitted_restrictions_inherit_authority() {
+        for args in [
+            r#"{"name":"east","task":"inspect","tools":null}"#,
+            r#"{"name":"east","task":"inspect","folder":null}"#,
+            r#"{"name":"east","task":"inspect","mode":null}"#,
+            r#"{"name":"east","task":"inspect","mode":"full"}"#,
+            r#"{"name":"east","task":"inspect","role":"a\nb"}"#,
+            r#"{"name":"east","task":"inspect","model":" "}"#,
+            r#"{"name":"east","task":"inspect","turns":50}"#,
+            r#"{"name":"east","task":" "}"#,
+        ] {
+            assert!(WorkerSpec::parse(args).is_none(), "{args}");
+        }
+        let mut spec = WorkerSpec::new("east", "inspect");
+        assert_eq!(spec.args(), r#"{"name":"east","task":"inspect"}"#);
+        assert_eq!(spec.prompt(), "inspect");
+        spec.role = Some("reviewer".into());
+        spec.mode = Some(WorkerMode::ReadOnly);
+        assert_eq!(WorkerSpec::parse(&spec.args()), Some(spec.clone()));
+        assert_eq!(spec.prompt(), "Your role: reviewer\n\ninspect");
+    }
+
+    #[test]
+    fn child_can_only_spend_remaining_turns_and_use_available_tools_inside_the_root() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap().join("root");
+        std::fs::create_dir_all(root.join("east")).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(dir.path(), root.join("out")).unwrap();
+        let mut parent = ChildGrant {
+            folder: root.to_str().unwrap().into(),
+            tools: [NAME, "read", "write", "unavailable"]
+                .map(Into::into)
+                .to_vec(),
+            limits: psys_types::Limits {
+                turns: 4,
+                retries: 2,
+                deaths: 1,
+                all_deaths: 2,
+                ms: 70,
+            },
+        };
+        let tool = |name: &str| Tool {
+            name: name.into(),
+            about: name.into(),
+            schema: Json("{}".into()),
+        };
+        let tools = [delegate_tool(), tool("read"), tool("write")];
+        let mut spec =
+            WorkerSpec::parse(r#"{"name":"east","task":"inspect","folder":"east"}"#).unwrap();
+        let grant = |spec: &WorkerSpec, parent: &ChildGrant, turns| {
+            spec.grant(parent, &tools, turns, |_| true, classify)
+        };
+        let child = grant(&spec, &parent, 3).unwrap();
+        assert_eq!(child.tools, ["read", "write"]);
+        assert_eq!(child.limits.turns, 1);
+        assert_eq!(child.limits.ms, 70);
+        assert!(grant(&spec, &parent, 4).is_none());
+        assert!(
+            spec.grant(&parent, &tools, 1, |_| false, classify)
+                .unwrap()
+                .tools
+                .is_empty()
+        );
+
+        spec.mode = Some(WorkerMode::Edit);
+        assert_eq!(grant(&spec, &parent, 1).unwrap().tools, ["read", "write"]);
+        spec.mode = Some(WorkerMode::ReadOnly);
+        assert_eq!(grant(&spec, &parent, 1).unwrap().tools, ["read"]);
+        // A contradiction is refused. Neither restriction silently wins.
+        spec.tools = Some(vec!["write".into()]);
+        assert!(grant(&spec, &parent, 1).is_none());
+        spec.mode = Some(WorkerMode::Edit);
+        spec.tools = Some(vec!["read".into()]);
+        assert!(grant(&spec, &parent, 1).is_none());
+        // An editor cannot come from a parent that only reads.
+        spec.tools = None;
+        parent.tools.retain(|t| t != "write");
+        assert!(grant(&spec, &parent, 1).is_none());
+        spec.mode = None;
+
+        for tool in [NAME, "unavailable", "write"] {
+            spec.tools = Some(vec![tool.into()]);
+            assert!(grant(&spec, &parent, 1).is_none());
+        }
+        spec.tools = Some(vec![]);
+        for path in ["..", "east/..", "/", "out", "missing"] {
+            spec.folder = Some(path.into());
+            assert!(grant(&spec, &parent, 1).is_none());
+        }
+    }
+}

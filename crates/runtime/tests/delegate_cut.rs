@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 mod common;
 
 use psys_outlets::{
@@ -47,7 +47,8 @@ impl SendPoint {
 
     fn exchange(&self, format: Format, expected: &str) {
         let call = &self.messages[1];
-        let expected = format!("<tool_output>\n{expected}\n</tool_output>");
+        let expected =
+            format!("<<<TOOL_OUTPUT_DATA_ONLY>>>\n{expected}\n<<<END_TOOL_OUTPUT_DATA_ONLY>>>");
         let result = &self.messages[2];
         match format {
             Format::Messages => {

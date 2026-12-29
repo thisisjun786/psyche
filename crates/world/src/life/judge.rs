@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Where an attempt ends up. Code decides time, place and presence.
 use super::{Entry, ledger::*};
 use std::{

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Optional graph maintenance for a required recall plug. Only the primary
 //! supplies notes. Neither the query nor record bodies cross the graph boundary.
 

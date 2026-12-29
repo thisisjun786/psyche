@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: AGPL-3.0-only
 set -euo pipefail
 [[ $# == 2 ]] || { echo "usage: check-h.sh DATA NEW_OUTPUT" >&2; exit 64; }
 kit=$(cd "$(dirname "$0")" && pwd)

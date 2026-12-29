@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use crate::{ENGINE, PostgresSeat, client, config, name};
 use psys_outlets::commit::Commit;
 use tokio::time::{Duration, timeout};

@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: MIT -->
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # Psyche System
 
 `psyche-system` brings the core slot and the seven engines of
@@ -49,8 +49,7 @@ assert!(harbor.compile(&["tides"])?.contains("Skipper"));
 
 [`tests/harbor.rs`](tests/harbor.rs) builds a small core with all seven engines
 and runs two conversations. The built-in core with a command line is
-[`psys`](../../apps/psyche-core/README.md), under its own licence. This package
-does not depend on it.
+[`psys`](../../apps/psyche-core/README.md). This package does not depend on it.
 
 ```sh
 cargo test --locked -p psyche-system

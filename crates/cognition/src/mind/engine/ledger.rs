@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use super::{NAME, error, record};
 use crate::mind::{
     claim::{Claim, Kind, Moment, Ref},

@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: MIT -->
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # PostgreSQL recall view
 
 The tables belong to [Mnemosyne](../storage/README.md). Migration numbers below

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
 use psys_outlets::outlets::{Cx, Instructing, OpeningIn, Plug, PlugError, Plugs};
 use psys_runtime::host::dispatch::Dispatcher;

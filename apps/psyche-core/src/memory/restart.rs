@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 use super::Memory;
 use psys_kit::actions::wrap;
 use psys_outlets::commit::Commit;

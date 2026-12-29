@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use psys_types::Unsure;
 use std::net::{IpAddr, Ipv4Addr};
 use tokio_postgres::{Config, config::Host};

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Host-selected capabilities on a shared receipt stream. A proposed kind
 //! never selects its own writer. The host owns original lines.
 use super::{

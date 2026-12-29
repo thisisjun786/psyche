@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Decisions the person has left open. They mark one, and a later session asks
 //! about it once its review is due. Only their answer settles it.
 use super::log::{ATTEMPTS, BUSY, ENGINE, Log, Row, UNAVAILABLE, record};

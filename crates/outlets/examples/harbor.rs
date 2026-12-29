@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! A local host for exercising a single session without a model or a tool.
 use psys_outlets::{
     Owner,

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use futures_lite::future::block_on;
 use psys_cognition::mind::ports::{Embed, Judge, Use};
 use psys_embed::{LocalEmbed, LocalJudge};

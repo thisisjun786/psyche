@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! The Claude subscription connection against a scripted client. Nothing here
 //! signs in, reads a credential or reaches a provider.
 #![cfg(unix)]
@@ -244,11 +244,11 @@ async fn one_client_serves_tool_calls_and_later_messages_without_running_a_tool(
     assert_eq!(answered[0]["tool_use_id"], "a");
     assert_eq!(
         answered[0]["content"][0]["text"],
-        "<tool_output>\ncontents\n</tool_output>"
+        "<<<TOOL_OUTPUT_DATA_ONLY>>>\ncontents\n<<<END_TOOL_OUTPUT_DATA_ONLY>>>"
     );
     assert_eq!(
         answered[1]["content"][0]["text"],
-        "<tool_output>\ndenied\n</tool_output>"
+        "<<<TOOL_OUTPUT_DATA_ONLY>>>\ndenied\n<<<END_TOOL_OUTPUT_DATA_ONLY>>>"
     );
     assert_eq!(answered[1]["is_error"], true);
     assert_eq!(sent[2]["messages"][4]["content"][0]["text"], "Second");
@@ -373,7 +373,7 @@ async fn a_changed_history_starts_a_new_client_from_the_recorded_conversation() 
     assert_eq!(interrupted[3]["content"][0]["name"], "mcp__psyche__read");
     assert_eq!(
         interrupted[4]["content"][0]["content"],
-        "<tool_output>\ncontents\n</tool_output>"
+        "<<<TOOL_OUTPUT_DATA_ONLY>>>\ncontents\n<<<END_TOOL_OUTPUT_DATA_ONLY>>>"
     );
     assert_eq!(interrupted[4]["content"][1]["text"], "Also this");
     assert_eq!(messages(3).as_array().unwrap().len(), 7);
@@ -395,7 +395,7 @@ async fn a_reached_limit_moves_to_the_next_sign_in_and_then_stops() {
     assert_eq!(moved["account"], "second");
     assert_eq!(
         moved["messages"][2]["content"][0]["content"],
-        "<tool_output>\ncontents\n</tool_output>"
+        "<<<TOOL_OUTPUT_DATA_ONLY>>>\ncontents\n<<<END_TOOL_OUTPUT_DATA_ONLY>>>"
     );
 
     let error = ask(&gateway, &request).await.unwrap_err();
@@ -677,7 +677,7 @@ async fn a_call_the_client_would_answer_itself_starts_a_new_one() {
         let sent = fixture.log("request").pop().unwrap();
         assert_eq!(
             sent["messages"][2]["content"][0]["content"],
-            "<tool_output>\nno such tool\n</tool_output>"
+            "<<<TOOL_OUTPUT_DATA_ONLY>>>\nno such tool\n<<<END_TOOL_OUTPUT_DATA_ONLY>>>"
         );
     }
 }

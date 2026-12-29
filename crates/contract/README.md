@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: MIT -->
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
 
 # A product's contract
 
@@ -22,7 +22,7 @@ when the product reads the folder again. The host applies those changes.
 whole `Contract` or an `Unreadable` error with a `Fault` for each problem
 it finds. The reader follows symbolic links and ignores a top-level
 `README.md`.
-It skips the example's leading MIT notice in each Markdown text file.
+It skips the example's leading licence notice in each Markdown text file.
 
 - Unknown files, fields and features are errors. A field or feature that
   names a core duty is also an error. A contract cannot switch off a duty.

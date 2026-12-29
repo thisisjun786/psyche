@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Dedicated, product-selected judgment gateway. Each send makes one bounded
 //! HTTP attempt. Share a gateway across sessions to retain outage history.
 mod channel;

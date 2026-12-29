@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! The only place that accepts claims. The lock covers model calls too, so
 //! withdrawal cannot race the last evidence check or a second ingest.
 use anyhow::{Context, Result, ensure};

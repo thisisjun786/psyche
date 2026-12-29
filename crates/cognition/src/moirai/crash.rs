@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 
 use super::{Moirai, answer, fixture, seat::Seat, tests::citations};
 use psys_outlets::{

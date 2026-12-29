@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 #[cfg(target_os = "linux")]
 #[path = "child_actions/external.rs"]
 mod external;

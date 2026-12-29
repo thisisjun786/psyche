@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 //! The recall index that a folder keeps beside its PostgreSQL seat. The seat
 //! and the journals stay the only sources: the index can always be built again.
 use crate::{cli::Exit, program::Failure};

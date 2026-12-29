@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use super::{stream::Report, workers::Workers, *};
 use crate::host::session::SessionOutlets;
 use psys_loop::{Do, Event as Input, Run, State, Why};

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Portable thinking settings and the protocols that can carry them.
 use psys_types::{Format, Json};
 

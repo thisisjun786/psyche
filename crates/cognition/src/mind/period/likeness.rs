@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Decide from the statements themselves, never with a model, whether two of
 //! them say one thing or might conflict. Similar wording is weak evidence:
 //! "Seoul" and "Busan" can fill the same sentence.

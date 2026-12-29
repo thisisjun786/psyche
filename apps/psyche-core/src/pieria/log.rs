@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Pieria's rows in the core's commit seat. Every write compares the last row
 //! it read, so two processes can never spend the same allowance.
 use crate::live::Wall;

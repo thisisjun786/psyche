@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: AGPL-3.0-only
 # Build once with cargo build -p psys-recall-pg --example crash.
 # With DATABASE_URL tunneled to the dedicated postgres DB, run
 # bash crates/recall-pg/tests/crash.sh CHUNK. Omit the chunk for all 100.

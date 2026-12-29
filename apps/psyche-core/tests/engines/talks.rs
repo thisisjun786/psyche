@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
 use psys_outlets::{
     At, Json,
@@ -109,7 +109,7 @@ fn work_with_world(root: &Path, session: &str, engines: &str, world: &str) -> Ve
         .unwrap();
     assert_eq!(
         result["output"],
-        "<tool_output>\npears\n[exit status: 0]\n</tool_output>"
+        "<<<TOOL_OUTPUT_DATA_ONLY>>>\npears\n[exit status: 0]\n<<<END_TOOL_OUTPUT_DATA_ONLY>>>"
     );
     requests
 }

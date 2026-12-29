@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Probe models over a local server, a scripted client and counting stand-ins.
 //! Nothing here reaches a provider.
 use psys_model::{

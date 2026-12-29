@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Resolve only a person's instruction against their current journal. Never ask
 //! a model to choose the source or to attest that withdrawal succeeded.
 use psys_record::Entries;

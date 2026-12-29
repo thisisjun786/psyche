@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Follow names and things from the strongest matches to evidence the question cannot
 //! name. "Who bought my bicycle?" finds the bicycle's name first, and only
 //! that name finds the sale.

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use std::{env, path::Path, time::SystemTime};
 use tokio_postgres::{Client, Config, NoTls};
 

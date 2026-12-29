@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Session records grow by appending. Only the store can erase withdrawn text.
 use crate::{BoxFuture, Json};
 use psys_types::SourceRef;

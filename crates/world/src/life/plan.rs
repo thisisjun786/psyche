@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! What a character is after over several days.
 use super::{Entry, ask, ledger::*, meet};
 use std::cmp::Reverse;

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! A thought gets an independent chance to see the best match on each path.
 use super::{order::Numbers, record};
 use crate::mind::{

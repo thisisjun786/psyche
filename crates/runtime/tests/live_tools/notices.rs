@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Plugs hear of a stop and of an act with an unknown outcome. They can change neither.
 use super::interruptions::{scenarios::scenario, settings};
 use super::*;

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Deterministic request bytes from the recorded conversation. Nothing here
 //! sends them. A gateway names the [`Dialect`] of the route it chose.
 use psys_types::*;
@@ -334,30 +334,23 @@ fn role_name(role: Role) -> &'static str {
     }
 }
 
-// Frame only the model's copy. Leave code and JSON alone except for tags
-// that could impersonate this boundary, including case and spacing variants.
+// Escape only literal boundaries in the model's copy, leaving code and markup intact.
 fn tool_output(text: &str) -> String {
-    const OPEN: &str = "<tool_output>\n";
-    const CLOSE: &str = "\n</tool_output>";
-    let mut out = String::with_capacity(OPEN.len() + text.len() + CLOSE.len());
+    const OPEN: &str = "<<<TOOL_OUTPUT_DATA_ONLY>>>";
+    const CLOSE: &str = "<<<END_TOOL_OUTPUT_DATA_ONLY>>>";
+    let mut out = String::with_capacity(OPEN.len() + text.len() + CLOSE.len() + 2);
     out.push_str(OPEN);
-    let mut parts = text.split('<');
-    out.push_str(parts.next().unwrap());
-    for part in parts {
-        // A shortened result can end in the middle of a closing tag.
-        let marker = if let Some(end) = part.trim_start().strip_prefix('/') {
-            end.trim_start()
-                .split(|c: char| !c.is_alphanumeric() && c != '_')
-                .next()
-                .unwrap()
-                .eq_ignore_ascii_case("tool_output")
-        } else {
-            part.split_once('>')
-                .is_some_and(|(tag, _)| tag.trim().eq_ignore_ascii_case("tool_output"))
-        };
-        out.push_str(if marker { "&lt;" } else { "<" });
-        out.push_str(part);
+    out.push('\n');
+    let mut start = 0;
+    for (i, _) in text.match_indices('<') {
+        if text[i..].starts_with(OPEN) || text[i..].starts_with(CLOSE) {
+            out.push_str(&text[start..i]);
+            out.push_str("&lt;");
+            start = i + 1;
+        }
     }
+    out.push_str(&text[start..]);
+    out.push('\n');
     out.push_str(CLOSE);
     out
 }

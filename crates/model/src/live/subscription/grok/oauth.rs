@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Sign in to xAI with the product's own registered OAuth client.
 //! Psyche ships no client ID and refuses the one that belongs to the official CLI.
 use crate::live::{

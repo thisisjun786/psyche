@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: AGPL-3.0-only
 [package]
 name = "psys-world"
 description = "Cradle, the Psyche world engine: simulates the daily life and meetings of agents"

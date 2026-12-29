@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Show the best matches in the conversation they came from. A statement drawn
 //! from one turn can miss what was asked before it or settled after it.
 use super::{Evidence, Item, Query, Ranking, Ref, View};

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! A link survives both endpoints. It routes a question, never a verdict.
 use super::{error, kind, ledger::Ledger};
 use crate::mind::claim::{Ref, Standing, Verdict, Why};

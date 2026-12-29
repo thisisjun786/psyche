@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use psys_behavior::decision::{Choice, Entry, Reader, question};
 use psys_outlets::{Owner, outlets::SourceRef};
 

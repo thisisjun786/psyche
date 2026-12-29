@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use super::{PostgresSeat, client, config, name};
 use psys_outlets::commit::{Claimed, Commit, RecordReader, Step, StepKey};
 use psys_types::{At, Owner};

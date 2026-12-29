@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Seed verbatim, one-claim-per-line inputs. No extractor gets to see a question.
 use super::{Arm, JUNE, Memory, NOW, baselines, plan};
 use crate::experiential::{Client, settings_key};

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Which offered notes follow each of the person's messages, and in what order:
 //! corrections, then open commitments, then everything the engines selected.
 //! Plug names decide the class. No engine is imported and no note is parsed.

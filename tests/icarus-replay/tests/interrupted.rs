@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use psys_loop::{Do, Limits as RunLimits, Run, State, Why};
 use psys_model::collect;
 use psys_outlets::{

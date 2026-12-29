@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Bounded read and temporary presentation. The host grants a specific
 //! immutable snapshot, never a path supplied by the proposing engine.
 use psys_outlets::{Owner, outlets::SourceRef};

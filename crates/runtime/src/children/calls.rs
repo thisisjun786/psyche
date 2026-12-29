@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use super::invalid;
 use psys_types::{Answer, Block, RunId, Stop};
 use std::{collections::HashMap, io};

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Ask about exactly the two surviving statements, even with no shared
 //! vocabulary. Neither the previous answer nor its reason is sent.
 use super::{Ledger, Pairs, Positions, error};

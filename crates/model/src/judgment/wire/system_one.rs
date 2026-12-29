@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use super::{Body, STATE, Unsent, fitting, name, share};
 use psys_outlets::judgment::*;
 use serde::{Serialize, Serializer, ser::SerializeMap};

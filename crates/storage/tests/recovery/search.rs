@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use super::{Client, databases, plan, seed};
 
 async fn index_files(db: &Client) -> Vec<u32> {

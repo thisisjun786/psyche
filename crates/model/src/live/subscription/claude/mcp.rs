@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Psyche's tools as an MCP server on the client's own pipes. The server
 //! describes tools and passes calls on. It has no way to run one.
 use crate::live::subscription::turn::{Answered, Tool};

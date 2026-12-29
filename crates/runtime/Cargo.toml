@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: AGPL-3.0-only
 [package]
 name = "psys-runtime"
 description = "Icarus, the Psyche agent runtime: sessions, model calls, tools, compaction and child sessions"

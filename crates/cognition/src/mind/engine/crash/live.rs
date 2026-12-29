@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Standalone integration test (see live.sh). The engine crate cannot depend
 //! on either host. Use an isolated, empty PostgreSQL cluster.
 mod erasure;

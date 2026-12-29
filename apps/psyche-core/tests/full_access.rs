@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 //! What `--allow all` and `--unconfined` change, from the command line to the
 //! provider's requests. Every reply is scripted.
 mod support;

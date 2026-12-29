@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Direct corrections. Use the same commit seat as `Engine`.
 //!
 //! 1. Authenticate the owner. Journal one fresh, immutable, single-line stretch

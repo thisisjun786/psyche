@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! A probability adapter, separate from the writing model and action plugs.
 //! A text model is not a judgment provider by itself. An adapter has to ask it
 //! for a fixed JSON schema and turn only valid answers into judgments.

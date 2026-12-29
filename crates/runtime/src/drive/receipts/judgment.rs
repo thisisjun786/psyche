@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! One private measurement per dedicated judgment send. No prompts or answers.
 use psys_outlets::judgment::{FallbackReason, JudgmentError, JudgmentUsage};
 

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Dispatch CLI operations without giving read-only commands a live runtime.
 use crate::cli::{self, Command, Exit, Options};
 use crate::guides::{self, Snapshot};

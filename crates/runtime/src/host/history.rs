@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Source checks around the model crate's journal projection.
 use super::fallen;
 use psys_outlets::replay::replay;

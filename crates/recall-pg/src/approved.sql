@@ -1,4 +1,4 @@
--- SPDX-License-Identifier: MIT
+-- SPDX-License-Identifier: AGPL-3.0-only
 -- Walk the standing chain across any number of intervening edits. A draft
 -- alone cannot revoke approval. An explicit retraction of the approval can.
 , successors(root,ref) AS (

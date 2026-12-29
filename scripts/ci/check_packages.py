@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: AGPL-3.0-only
 """Check that every published package is ready for crates.io.
 
     python3 scripts/ci/check_packages.py            # check the workspace
@@ -12,8 +12,11 @@ import argparse
 import json
 import subprocess
 import sys
+import tomllib
 from graphlib import TopologicalSorter
 from pathlib import Path
+
+LICENCE = "AGPL-3.0-only"
 
 
 def workspace(root: Path) -> list[dict]:
@@ -55,14 +58,14 @@ def check(root: Path, packages: list[dict]) -> list[str]:
         # crates.io refuses more than five of each and longer keywords.
         errors += [f"{name}: use at most five {field}" for field in ("keywords", "categories") if len(package[field]) > 5]
         errors += [f"{name}: shorten the keyword {word!r} to 20 characters" for word in package["keywords"] if len(word) > 20]
-        if bool(package["license"]) == bool(package["license_file"]):
-            errors.append(f"{name}: set either license or license-file")
-        # The MIT terms ask for the notice in every copy, and an archive holds only its own folder.
+        if package["license"] != LICENCE:
+            errors.append(f"{name}: declare {LICENCE}, not {package['license'] or package['license_file']}")
+        # The AGPL asks for its text in every copy, and an archive holds only its own folder.
         licence = folder / "LICENSE"
         if not licence.is_file():
             errors.append(f"{name}: link LICENSE to the licence at the root")
-        elif package["license"] == "MIT" and licence.read_bytes() != (root / "LICENSE").read_bytes():
-            errors.append(f"{name}: LICENSE differs from the MIT licence at the root")
+        elif licence.read_bytes() != (root / "LICENSE").read_bytes():
+            errors.append(f"{name}: LICENSE differs from the licence at the root")
         for dep in package["dependencies"]:
             if not dep.get("path"):
                 continue
@@ -76,13 +79,31 @@ def check(root: Path, packages: list[dict]) -> list[str]:
     return errors
 
 
+def check_lists(root: Path, packages: list[dict]) -> list[str]:
+    """The dependency policies refuse the AGPL, so each names the published packages that may use it."""
+    deny = tomllib.loads((root / "deny.toml").read_text(encoding="utf-8"))["licenses"]
+    about = tomllib.loads((root / "scripts/release/about.toml").read_text(encoding="utf-8"))
+    lists = {
+        "deny.toml": {entry["crate"]: entry["allow"] for entry in deny.get("exceptions", [])},
+        "scripts/release/about.toml": {
+            name: table["accepted"] for name, table in about.items() if isinstance(table, dict) and "accepted" in table
+        },
+    }
+    expected = {name: [LICENCE] for name in published(packages)}
+    return [
+        f"{path}: accept {LICENCE} for exactly the published packages. Check {', '.join(wrong)}"
+        for path, found in lists.items()
+        if (wrong := sorted(name for name in expected | found if expected.get(name) != found.get(name)))
+    ]
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[2])
     parser.add_argument("--order", action="store_true", help="print the packages in the order to publish them")
     args = parser.parse_args()
     packages = workspace(args.root)
-    errors = check(args.root, packages)
+    errors = check(args.root, packages) + check_lists(args.root, packages)
     for error in errors:
         print(error, file=sys.stderr)
     if args.order and not errors:

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Program contributions to a new session, in registration order.
 use psys_outlets::BoxFuture;
 use psys_outlets::outlets::{

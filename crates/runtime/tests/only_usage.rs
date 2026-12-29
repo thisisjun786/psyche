@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! The provider counts the input and then the line breaks or falls silent. Not one word of an answer came, so the source
 //! is not to blame and must not be given up.
 mod common;

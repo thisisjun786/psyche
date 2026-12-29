@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Official subscriptions, reached the way each provider allows.
 //!
 //! The host names the sign-ins on this computer and their order. An official

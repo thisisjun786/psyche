@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Pure run decisions. The caller performs effects in order and supplies events.
 #![no_std]
 #![forbid(unsafe_code, clippy::disallowed_methods, clippy::disallowed_types)]

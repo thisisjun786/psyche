@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Embedding, reranking, decision and image requests against a local server
 //! that speaks each provider's published form. Nothing here reaches a provider.
 use psys_cognition::mind::ports::{Judge, RankJudge};

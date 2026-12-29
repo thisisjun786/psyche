@@ -158,7 +158,7 @@ def test_words_that_only_contain_the_letters_pass(repo: Path, text: str):
 
 
 @pytest.mark.parametrize(("path", "fixed", "leak"), [
-    ("LICENSE", "Copyright (c) 2026 LINA", "LINA Server"),
+    ("README.md", "Copyright (c) 2026 LINA", "LINA Server"),
     ("crates/storage/tests/upgrade.sh", "CREATE ROLE lina_refiner;", "CREATE ROLE lina_server;"),
     ("docs/store.md", "`lina_app` sets `lina.agent_id`", "the `lina` role"),
 ])

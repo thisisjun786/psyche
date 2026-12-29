@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Modified World runner instructions. Only input changes between private runs of the same kind.
 use super::draft::parse;
 use super::history::{self, source};

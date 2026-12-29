@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Rebuildable, owner-local view. A read observes one complete batch boundary.
 use super::{parallel::compute, record, sequence};
 use crate::mind::{

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Bounded, read-only estimates for engines. The host binds one dedicated
 //! model path and owns source visibility, accounting and the stop signal.
 pub use crate::drive::receipts::JudgmentReceipt;

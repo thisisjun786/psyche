@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! The app that asks. It stays responsible until the other core accepts.
 use super::{Decline, Link, Message, Refusal, Reply, Report, Request, Result, Status};
 use serde::{Deserialize, Serialize};

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use super::{Context, is_guess_by, record};
 use crate::mind::{
     claim::{Claim, Kind, Moment, Replaces, Span, Why},

@@ -1,7 +1,7 @@
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: AGPL-3.0-only
 [package]
 name = "psys-second-core"
-description = "A second product core with its own required memory and world, built only from MIT crates"
+description = "A second product core with its own required memory and world, built without Psyche Core"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

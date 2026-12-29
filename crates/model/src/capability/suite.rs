@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! One short trial per option. Its answer is fixed, so the output shows
 //! whether the option worked.
 use psys_outlets::{

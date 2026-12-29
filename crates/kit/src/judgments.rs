@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Advice from a judge that must never stop a conversation. One product route
 //! and budget serve a session. A new runner binds each snapshot.
 use crate::Report;

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Grok over HTTP with the product's own sign-in, against a local server.
 #![cfg(unix)]
 

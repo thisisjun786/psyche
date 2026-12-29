@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 use crate::support::{Gateway, binary};
 use psys_cognition::moirai::Remember;
 use psys_outlets::{

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Which PostgreSQL this installation uses. The one setting names either the
 //! managed server or a server that a person runs, so neither can stand in for
 //! the other. Without it, engine storage stays in a file.

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Restartable World progression. Only the host can claim and accept the proposals.
 pub(crate) mod draft;
 mod history;

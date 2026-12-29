@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Send recorded Responses requests straight to the provider.
 use super::{
     AuthError, Endpoints,

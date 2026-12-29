@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Without an argument this prints the contract of this build, the text of `contracts/outlets.json`. With the path of
 //! an earlier contract file it prints what changed since, and which part of the release number rises.
 mod file;

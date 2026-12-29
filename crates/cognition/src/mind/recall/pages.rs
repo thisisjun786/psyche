@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! A timeline competes for space only when several direct hits support it.
 use super::{
     Evidence, Item, Query, Quote, Ranking, Status, View, evidence::page_support, record, sequence,

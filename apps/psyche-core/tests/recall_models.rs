@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Recall by meaning, end to end. Settings come from the environment, so a
 //! host with scripted models runs in a child process.
 #[allow(dead_code)]

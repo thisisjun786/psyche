@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! The contracts between Icarus and what is plugged into it. Shapes only: nothing here does input or output.
 #![forbid(unsafe_code)]
 pub use embed::{Embed, Embedding, PortError, Space, Use};

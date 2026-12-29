@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 //! What the command says about a withdrawal. The kit decides what to withdraw.
 use crate::protocol::Event;
 use psys_kit::forget::{Requested, numbers};

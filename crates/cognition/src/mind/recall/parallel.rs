@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Keep View futures on their caller's executor. Only synchronous in-memory
 //! scans move to worker threads. A pending operation needs a deadline wake
 //! even when the underlying port never wakes its caller.

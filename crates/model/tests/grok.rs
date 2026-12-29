@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! The official Grok client lane against a scripted client. Nothing here signs
 //! in, reads a credential or reaches a provider.
 #![cfg(unix)]
@@ -350,7 +350,7 @@ async fn psyche_receives_calls_and_returns_recorded_results() {
     );
     assert_eq!(
         document["conversation"][2]["content"][1]["result"],
-        json!({"id":two,"text":format!("<tool_output>\nresult of {two}\n</tool_output>"),"error":true})
+        json!({"id":two,"text":format!("<<<TOOL_OUTPUT_DATA_ONLY>>>\nresult of {two}\n<<<END_TOOL_OUTPUT_DATA_ONLY>>>"),"error":true})
     );
 }
 

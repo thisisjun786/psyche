@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Select intact offers for one replayed request. No session state or delivery writes.
 use psys_outlets::{
     model::{Block, Request},

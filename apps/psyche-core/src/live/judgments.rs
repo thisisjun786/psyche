@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 //! What the agent asks its judge: which memories fit and whether to speak first.
 use super::*;
 use psys_behavior::advice::{Decision, speak_first};

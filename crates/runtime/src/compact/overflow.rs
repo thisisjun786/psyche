@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Overflow recovery is a single model attempt over a known accepted prefix.
 use super::{Error, journal::outstanding};
 use psys_types::*;

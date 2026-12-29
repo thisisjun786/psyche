@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Build real variants away from the checkout. A compile error cannot kill a mutant.
 use std::{
     env, fs,

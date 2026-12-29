@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
 use psys_outlets::worker::{Progress, Protocol};
 use psys_runtime::{Decision, Live, Module, Stopped as StopStatus, advice, external};

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Per-owner accounting. Supply one final usage or receipt per send, never both.
 use psys_outlets::model::{Receipt, Usage};
 use std::collections::BTreeMap;

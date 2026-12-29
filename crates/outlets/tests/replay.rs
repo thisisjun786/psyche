@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use psys_outlets::replay::{private_request, replay};
 use psys_outlets::wire::{affinity, wire};
 use psys_types::*;
@@ -293,6 +293,7 @@ fn check_turn(
     assert_eq!(tail.matches(SKILL).count(), usize::from(number >= 2));
 
     let body: serde_json::Value = serde_json::from_slice(&sent.bytes).unwrap();
+    let framed = "<<<TOOL_OUTPUT_DATA_ONLY>>>\noutput\n<<<END_TOOL_OUTPUT_DATA_ONLY>>>";
     let messages = match format {
         Format::Messages => {
             let messages = body["messages"].as_array().unwrap();
@@ -307,6 +308,7 @@ fn check_turn(
             if number >= 2 {
                 assert_eq!(messages[1]["content"][0]["type"], "tool_use");
                 assert_eq!(messages[2]["content"][0]["type"], "tool_result");
+                assert_eq!(messages[2]["content"][0]["content"], framed);
             }
             messages
         }
@@ -316,6 +318,7 @@ fn check_turn(
             if number >= 2 {
                 assert_eq!(input[1]["type"], "function_call");
                 assert_eq!(input[2]["type"], "function_call_output");
+                assert_eq!(input[2]["output"], framed);
             }
             input
         }

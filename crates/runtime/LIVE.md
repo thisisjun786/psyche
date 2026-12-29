@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: MIT -->
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # Live conversations
 
 Construct `Parts::new(model, gate, sessions)` with a shared model, a
@@ -85,6 +85,12 @@ request lists those children after the words. The list is a model-only note
 with the name and call ID of each child in the order they were called. It is
 appended, so the earlier part of the request stays the same for the prompt
 cache. No child at work means no note.
+
+Set `parts.child_model` to resolve the `model` and `effort` hints of a
+`WorkerSpec` when the child opens. The child's recorded opening then keeps the
+choice across restarts. `Live::stop_child` stops one child and returns
+`Status::Late` if it has already ended. `WorkerReceipt::read` collects the
+result, usage and executed tools of one child from its journal.
 
 Set `parts.child_carry` to give each child a value of your own, such as the
 number of an order. The runtime asks for it once the delegation is approved,

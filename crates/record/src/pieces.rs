@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Lossless model values inside a record. The enclosing reader supplies the sequence.
 
 use psys_outlets::store::StoreError;

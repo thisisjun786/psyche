@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use psys_outlets::{
     BoxFuture,
     commit::{Claim, Claimed, Commit, Committed, Proposal, Record, RecordReader, Step, StepKey},
@@ -293,7 +293,10 @@ async fn in_flight(format: Format, copy: bool) {
     let assistant = messages.iter().find(|m| m["role"] == "assistant").unwrap();
     assert_eq!(assistant["content"][0]["text"], psys_record::WITHDRAWN);
     let result = messages.last().unwrap();
-    let withdrawn = format!("<tool_output>\n{}\n</tool_output>", psys_record::WITHDRAWN);
+    let withdrawn = format!(
+        "<<<TOOL_OUTPUT_DATA_ONLY>>>\n{}\n<<<END_TOOL_OUTPUT_DATA_ONLY>>>",
+        psys_record::WITHDRAWN
+    );
     match format {
         Format::Messages => {
             assert_eq!(result["role"], "user");

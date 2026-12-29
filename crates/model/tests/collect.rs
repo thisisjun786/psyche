@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use psys_model::collect;
 use psys_outlets::{BoxFuture, model::Answering};
 use psys_types::{Block, Cancel, Json, ModelError, Piece, Stop};

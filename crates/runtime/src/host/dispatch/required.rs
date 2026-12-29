@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Retry just the failed lookup. Successful siblings may have advanced
 //! their own delivery indexes and must not be asked for the same notes twice.
 use super::*;

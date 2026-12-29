@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Optional engine reads. No access to the runtime's general tool dispatcher.
 use std::{
     collections::{HashMap, HashSet},

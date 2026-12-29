@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Compare standing records without rewriting them. Each verdict rests on both
 //! records. Unrelated pairs and unreadable answers go to `Offer::left_out`.
 mod likeness;

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: AGPL-3.0-only
 [package]
 name = "psys-outlets"
 description = "Outlet and Plug interfaces for extending an agent run, with session storage and model contracts"

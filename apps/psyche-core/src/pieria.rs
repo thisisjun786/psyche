@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 //! One checked product per invocation, including offline session operations.
 use crate::{cli::Exit, program::Failure};
 use psys_behavior::{Behavior, Conduct, Definition};

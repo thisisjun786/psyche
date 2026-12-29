@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 use psys_behavior::advice::{Action::*, Decision, Reason, Turn};
 use psys_outlets::{At, BoxFuture, Cancel, Owner, judgment::*};
 use psys_runtime::judgment::{JudgmentHost, JudgmentReceipt, JudgmentRunner};

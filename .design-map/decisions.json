@@ -2,6 +2,30 @@
   "version": 1,
   "entries": [
     {
+      "id": "agpl-dual-license-and-cla",
+      "kind": "changed",
+      "date": "2026-12-30",
+      "title": "저장소 전체를 AGPL-3.0-only와 상업 라이선스로 통일하고 CLA 도입",
+      "was": "엔진과 코어 슬롯은 MIT, 프시케 코어만 SUL 1.0이었다.",
+      "now": "자체 코드는 모두 AGPL-3.0-only이며 LINA가 상업 라이선스를 따로 준다. 외부 기여자는 CLA에 서명한다. 제3자 의존성은 허용형만 받고, 엔진은 프시케 코어 없이 계속 빌드된다.",
+      "item_ids": [
+        "pillar/licence-boundary",
+        "core-slot/mit-shared-assembly-kit"
+      ]
+    },
+    {
+      "id": "tool-output-data-only",
+      "kind": "changed",
+      "date": "2026-12-30",
+      "title": "Label tool results as data only",
+      "was": "A neutral XML tag identified tool results and required special handling for similar markup.",
+      "now": "The shared rule names both data-only markers. Escape exact copies of either in model requests and preserve ordinary markup.",
+      "item_ids": [
+        "icarus/rust-session-loop",
+        "pieria/harness-instruction-layers"
+      ]
+    },
+    {
       "id": "tool-output-boundary",
       "kind": "changed",
       "date": "2026-12-30",

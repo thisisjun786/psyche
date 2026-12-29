@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Host-driven memory. Only the seat owns progress. Pending requests retain
 //! the exact evidence needed by the synchronous `Worker::read` callback.
 #[cfg(test)]

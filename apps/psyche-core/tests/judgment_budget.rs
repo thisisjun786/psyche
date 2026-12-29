@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 use psys_model::budget::{Budget, Limits};
 use psys_outlets::{
     At, BoxFuture, Cancel, Owner,

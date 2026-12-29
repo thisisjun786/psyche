@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Trusted local operator commands. Never start a model or a conversation.
 use crate::{release::Release, service};
 use psys::{

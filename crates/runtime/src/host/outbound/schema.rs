@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Inspect a separate view of JSON Schema. The adapter gets the original bytes.
 use super::{Privacy, blocked};
 use psys_types::{Json, ModelError};

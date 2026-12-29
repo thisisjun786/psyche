@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use crate::{ledger, report};
 use anyhow::{Result, ensure};
 use psys_cognition::mind::{

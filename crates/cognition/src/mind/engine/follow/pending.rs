@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Overlay pending comparisons on the durable view.
 use super::{Batch, Engine, Mark, Owner, Ref, Said, Unsure, WorkerError, unsure};
 use crate::mind::engine::link::Pairs;

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 //! `psyche key`: provider keys in the system keychain. No command shows a key,
 //! so a shell tool that runs Psyche cannot print one.
 use crate::{cli::Exit, program::Failure};

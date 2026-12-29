@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use super::{Living, News};
 use crate::life::{body, book::tests::Pages, ledger::*, support::*};
 use psys_outlets::{

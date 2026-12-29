@@ -56,7 +56,7 @@ for the person go through [`Report`](src/lib.rs) and hold no conversation text.
 | --- | --- |
 | [`actions`](src/actions.rs) | Add an engine's tools, such as saving a memory, to the session's tools. The adapter checks each call against the journal first |
 | [`forget`](src/forget.rs) | Find the message a person wants withdrawn and follow an interrupted withdrawal |
-| [`hands`](src/hands.rs), [`children`](src/children.rs) | Bind the session's and each child's tools to a trusted worker program |
+| [`hands`](src/hands.rs), [`children`](src/children.rs) | Bind the session's and each child's tools to a trusted worker program, switch plan mode, read workers' receipts |
 | [`judgments`](src/judgments.rs) | Ask a judge for advice without letting it stop a conversation |
 | [`seat`](src/seat.rs) | `CoreSeat`, the storage that all of the above share |
 | [`seat_test`](src/seat_test.rs) | Hide a seat's concrete type to test a core against the interface alone |
@@ -66,3 +66,23 @@ for the person go through [`Report`](src/lib.rs) and hold no conversation text.
 ```sh
 cargo test --locked -p psys-kit
 ```
+
+## Delegate to workers
+
+Any product can start local workers without Psyche Core. [One test](tests/workers.rs)
+assembles them from the crates under `crates/` alone.
+
+1. Add `children::delegate_tool()` to the parent's tools and `delegate` to its
+   grant. Set `Parts::child_hands`, `child_tools` and `classify` from `hands`
+   and `children`.
+2. The model calls `delegate` with a `WorkerSpec`: a name and task, then an
+   optional role, folder, mode, tools, model and effort. The grant is the
+   intersection with the parent's. `read_only` keeps only tools that `classify`
+   as reads. A worker cannot start another one.
+3. Set `Parts::child_model` to follow model hints. Return `None` to keep the
+   parent's settings. Without it, hints are recorded and ignored.
+4. Stop one worker with `Live::stop_child` and its session. Stopping the parent
+   stops all of them. Both wait until the worker's processes have ended.
+5. Read `children::receipts` for each worker's summary, outcome, model, token
+   usage and executed tools. It is derived from the journals, so it is the same
+   after a restart. The evidence says what ran, not that the result is right.

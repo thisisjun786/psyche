@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 //! `psyche doctor`: points out what has been left open for too long. It reads
 //! and never repairs, so running it cannot settle or expire anything.
 use crate::{

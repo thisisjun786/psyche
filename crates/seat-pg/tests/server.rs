@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Run serially under tests/live.sh. Each cut restarts the entire private server.
 mod common;
 

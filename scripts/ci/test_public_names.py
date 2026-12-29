@@ -10,19 +10,19 @@ from scripts.ci import check_old_names, check_psyche_alone
 TERMS = "Icarus Pieria Moirai Cradle Mnemosyne Larnax RIYA Core Slot Outlet Plug"
 MODULES = "docs/development/modules.md"
 HEADER = "| Package | Folder | Owner | Licence | Purpose |\n| --- | --- | --- | --- | --- |"
-ROW = "| `psys-runtime` | [`crates/runtime/`](../../crates/runtime/README.md) | Icarus | MIT | Host |"
+ROW = "| `psys-runtime` | [`crates/runtime/`](../../crates/runtime/README.md) | Icarus | AGPL-3.0-only | Host |"
 
 
 @pytest.fixture
 def repo(tmp_path: Path) -> Path:
     subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
     for name, text in {
-        "Cargo.toml": '[workspace]\nmembers = ["crates/runtime"]\n[workspace.package]\nlicense = "MIT"',
+        "Cargo.toml": '[workspace]\nmembers = ["crates/runtime"]\n[workspace.package]\nlicense = "AGPL-3.0-only"',
         "crates/runtime/Cargo.toml": '[package]\nname = "psys-runtime"\nlicense.workspace = true',
         ".design-map/map.json": '{"engines":[{"id":"icarus","live_paths":["crates/runtime/"]}]}',
         **{path: TERMS for path in check_old_names.GUIDES},
         MODULES: f"{TERMS}\n{HEADER}\n{ROW}",
-        "docs/licenses.md": "| `LICENSE` | Its copyright line names LINA, the holder of the original work. |",
+        "docs/licenses.md": "| `LICENSE` | Copyright (c) 2026 LINA |",
         "docs/decisions/0006-example.md": "LINA",
         check_psyche_alone.CROSSINGS: "",
     }.items():
@@ -72,7 +72,7 @@ def test_a_product_name_cannot_return_to_a_public_surface(repo, capsys, path, na
     (MODULES, f"{TERMS}\n{HEADER} | --- |\n{ROW}"),
     (MODULES, f"{TERMS}\n{HEADER}\n{ROW}\n\n| Package | Folder | Purpose |\n| --- | --- | --- |\n{ROW}"),
     (MODULES, f"{TERMS}\n{HEADER}\n" + ROW.replace("Icarus", "RIYA")),
-    (MODULES, f"{TERMS}\n{HEADER}\n" + ROW.replace("MIT", "SUL 1.0")),
+    (MODULES, f"{TERMS}\n{HEADER}\n" + ROW.replace("AGPL-3.0-only", "MIT")),
     ("crates/model/README.md", "The model Outlet"),
     ("crates/runtime/README.md", "Icarus calls riya"),
     (MODULES, f"{TERMS}\n{HEADER}\n{ROW}\n{ROW}"),
@@ -95,9 +95,9 @@ def test_removing_the_module_map_cannot_bypass_the_workspace_check(repo):
     assert any(MODULES in error for error in check_old_names.check(repo))
 
 
-def test_a_matching_table_cannot_relicense_an_engine(repo):
+def test_a_matching_table_cannot_relicense_a_package(repo):
     (repo / "crates/runtime/Cargo.toml").write_text('[package]\nname = "psys-runtime"\nlicense = "Apache-2.0"')
-    (repo / MODULES).write_text(f"{TERMS}\n{HEADER}\n" + ROW.replace("MIT", "Apache-2.0"))
+    (repo / MODULES).write_text(f"{TERMS}\n{HEADER}\n" + ROW.replace("AGPL-3.0-only", "Apache-2.0"))
     assert any("crates/runtime" in error for error in check_old_names.check(repo))
 
 
@@ -111,16 +111,18 @@ def test_shared_ownership_includes_nested_engine_paths_once(repo):
     assert not check_old_names.check(repo)
 
 
-@pytest.mark.parametrize("declared", ['license-file = "LICENSE"', 'license = "MIT"', 'license-file = "../../LICENSE"'])
-def test_only_core_uses_its_own_licence(repo, declared):
+@pytest.mark.parametrize(("declared", "passes"), [
+    ("license.workspace = true", True),
+    ('license-file = "LICENSE"', False),
+    ('license = "MIT"', False),
+])
+def test_psyche_core_shares_the_project_licence(repo, declared, passes):
     app = repo / "apps/psyche-core"
     (app / "Cargo.toml").write_text(f'[package]\nname = "psys"\n{declared}')
-    (repo / "Cargo.toml").write_text('[workspace]\nmembers = ["apps/psyche-core"]')
+    (repo / "Cargo.toml").write_text(
+        '[workspace]\nmembers = ["apps/psyche-core"]\n[workspace.package]\nlicense = "AGPL-3.0-only"')
     (repo / ".design-map/map.json").write_text('{"engines":[{"id":"psyche-core","live_paths":["apps/psyche-core/"]}]}')
-    row = "| `psys` | [`apps/psyche-core/`](../../apps/psyche-core/README.md) | Psyche Core | SUL 1.0 | App |"
+    row = "| `psys` | [`apps/psyche-core/`](../../apps/psyche-core/README.md) | Psyche Core | AGPL-3.0-only | App |"
     (repo / MODULES).write_text(f"{TERMS}\n{HEADER}\n{row}")
     errors = check_old_names.check(repo)
-    if declared == 'license-file = "LICENSE"':
-        assert not errors
-    else:
-        assert any("apps/psyche-core" in error for error in errors)
+    assert not errors if passes else any("apps/psyche-core" in error for error in errors)

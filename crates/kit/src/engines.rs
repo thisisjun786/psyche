@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! What a core lets each engine write, and which required part of a run each
 //! background worker stands for. The core declares both in one table.
 use psys_runtime::Module;

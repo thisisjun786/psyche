@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+# SPDX-License-Identifier: AGPL-3.0-only
 # Build this version and a later one with one more migration, then update
 # between them and back on the shipped PostgreSQL, as single programs and as
 # whole archives with a product's parts. No earlier release exists.

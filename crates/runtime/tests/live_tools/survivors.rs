@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use super::interruptions::{scenarios::scenario, settings};
 use super::*;
 use std::sync::{Mutex, atomic::AtomicBool};
@@ -237,7 +237,10 @@ impl Model for Conversation {
                         assert!(text.contains("could not be confirmed as ended"), "{text}");
                     }
                     "read" | "retry" => {
-                        assert_eq!(text, "<tool_output>\nsample data\n</tool_output>")
+                        assert_eq!(
+                            text,
+                            "<<<TOOL_OUTPUT_DATA_ONLY>>>\nsample data\n<<<END_TOOL_OUTPUT_DATA_ONLY>>>"
+                        )
                     }
                     _ => panic!("unexpected tool result {block}"),
                 }

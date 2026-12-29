@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 use psys_cognition::moirai::{Recall, Remember};
 use psys_outlets::commit::RecordReader;
 use psys_outlets::{

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 use psys::cli::Exit;
 use psys::protocol::{Event, QuestionReason, Request};
 use psys::session::{Input, Mode, drive, read_commands};

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Assemble the first message, fixed instructions and opening notes separately.
 
 use crate::cli::{Input, Options};

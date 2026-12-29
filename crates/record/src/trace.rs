@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! One session's summary tree, projected from a withdrawal-checked snapshot.
 use crate::{Entries, past::visible};
 use psys_types::{Block, Entry, Item, Seen, Stop};

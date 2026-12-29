@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
 use serde_json::{Value, json};
 use std::sync::Mutex;
@@ -352,7 +352,7 @@ fn check_pair(format: Format, request: &Wire, index: usize, mixed: bool) {
                 assert_eq!(results[1]["is_error"], false);
                 assert_eq!(
                     results[1]["content"],
-                    "<tool_output>\nsample data\n</tool_output>"
+                    "<<<TOOL_OUTPUT_DATA_ONLY>>>\nsample data\n<<<END_TOOL_OUTPUT_DATA_ONLY>>>"
                 );
             }
         }
@@ -374,7 +374,7 @@ fn check_pair(format: Format, request: &Wire, index: usize, mixed: bool) {
                 assert_eq!(input[start + 3]["call_id"], "clean");
                 assert_eq!(
                     input[start + 3]["output"],
-                    "<tool_output>\nsample data\n</tool_output>"
+                    "<<<TOOL_OUTPUT_DATA_ONLY>>>\nsample data\n<<<END_TOOL_OUTPUT_DATA_ONLY>>>"
                 );
             }
         }

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
 use serde_json::{Value, json};
 
@@ -109,7 +109,8 @@ impl Script {
             } else {
                 RESULT[i]
             };
-            let framed = format!("<tool_output>\n{value}\n</tool_output>");
+            let framed =
+                format!("<<<TOOL_OUTPUT_DATA_ONLY>>>\n{value}\n<<<END_TOOL_OUTPUT_DATA_ONLY>>>");
             assert_eq!(slots[n + i], (ID[i], framed.as_str()));
         }
     }

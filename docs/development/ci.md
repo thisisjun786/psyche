@@ -141,17 +141,34 @@ the check against temporary Cargo workspaces.
 `python3 scripts/ci/check_packages.py` reads the same Cargo declarations. Every package that
 is not marked `publish = false` needs its crates.io fields, the licence text in its own folder
 and the exact workspace version on each package it uses. A development dependency names only
-its path, because Cargo then leaves it out of the archive. `--order` prints the
+its path, because Cargo then leaves it out of the archive. `deny.toml` and
+`scripts/release/about.toml` must accept the AGPL for exactly these packages. `--order` prints the
 [order of an upload](versioning.md#making-a-release).
 
 ## The second core
 
-`python3 scripts/ci/check_ported_notices.py --test-second-core` copies the MIT
+`python3 scripts/ci/check_ported_notices.py --test-second-core` copies the
 crates to a temporary folder without `apps/` and runs the tests of
 [`psys-second-core`](../../crates/second-core/README.md) there. The first shard of the
 Rust workspace job runs it. A failure means that a product can no longer
 replace Psyche Core. Move what it lacks into `crates/kit/`, and keep the second
-core within 1,000 lines. `--test-mit` runs every MIT crate the same way.
+core within 1,000 lines. `--test-engines` runs every crate the same way.
+
+## Contributor signatures
+
+[CLA](../../.github/workflows/cla.yml) checks that everyone who wrote a commit in a
+pull request has signed [CLA.md](../../CLA.md). An unsigned author gets one
+comment with the sentence to post. The repository owner and Dependabot need no signature.
+
+Signatures live on the `cla-signatures` branch, in the file that `path-to-signatures` names. The
+workflow needs that branch and file to exist, and cannot write to a protected
+branch. If the CLA changes in a way that needs new signatures, add a file for the
+next version there, starting from `{"signedContributors": []}`, and point the workflow at it.
+
+The workflow runs with a write token on pull requests from forks, so it must never
+check out or run their code. The check is not required by the branch rules. Before merging
+outside work, see that it passed and that the commit authors are real GitHub accounts:
+the action compares a commit without an account by its author name alone.
 
 ## Guide paths
 

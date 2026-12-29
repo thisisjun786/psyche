@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Only ranges still present in the request suppress recall. The host replaces
 //! the snapshot on replay, withdrawal or compaction.
 mod opening;

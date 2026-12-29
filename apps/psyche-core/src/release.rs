@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Moves an installation to a new version and back, with its database.
 //!
 //! The installation folder's lock covers both commands. Everything needed to

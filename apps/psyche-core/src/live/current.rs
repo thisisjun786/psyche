@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Recall for one conversation, without repeating what it already shows.
 use super::Mind;
 use psys_cognition::mind::claim::{Quote, Ref};

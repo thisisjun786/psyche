@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Receipts for a question the host asks without a driver, such as a judgment.
 use super::{ClaimLog, Outlet, SendGuard};
 use psys_outlets::{

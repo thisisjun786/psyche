@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 mod common;
 #[path = "live/compact_mask.rs"]
 mod compact_mask;

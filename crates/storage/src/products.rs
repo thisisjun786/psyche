@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Host-side registration of product-owned, source-linked PostgreSQL tables.
 use crate::recovery::Error;
 use sha2::{Digest, Sha256};

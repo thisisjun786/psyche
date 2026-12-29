@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! A model that supports everything, shared by the tests of the probe and the
 //! adapter. It reaches no provider.
 use psys_model::capability::{Registration, Registry, Stale};

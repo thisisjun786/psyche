@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! The product as a person meets it. Only the model provider is scripted.
 use psys_outlets::{
     BoxFuture,
@@ -77,7 +77,7 @@ impl Provider {
             }
             None if sent.contains("Is the line down?") => String::new(),
             // An echo is the hardest answer for a rule about not keeping something.
-            None if sent.contains("5528") => "Locker 5528 is on the left.".into(),
+            None if sent.contains("55281974") => "Locker 55281974 is on the left.".into(),
             None => "Noted.".into(),
         }
     }
@@ -202,37 +202,38 @@ fn turns_use_the_products_own_memory_and_world() {
 
 #[test]
 fn an_excluded_detail_reaches_one_answer_and_nothing_that_lasts() {
+    // Long enough not to turn up by chance in a stored hash or timestamp.
     let dir = tempfile::tempdir().unwrap();
     let provider = Arc::new(Provider::default());
     let mut core = open(dir.path(), "visit", &provider).unwrap();
     let reply = core
-        .say("My locker number is 5528, don't keep it. Which side is it on?")
+        .say("My locker number is 55281974, don't keep it. Which side is it on?")
         .unwrap();
-    assert!(provider.last_chat().contains("5528"));
+    assert!(provider.last_chat().contains("55281974"));
     assert!(reply.answer.contains("is on the left."), "{reply:?}");
     assert!(
-        !reply.answer.contains("5528") && reply.notice.is_some(),
+        !reply.answer.contains("55281974") && reply.notice.is_some(),
         "{reply:?}"
     );
     until("the notebook", || {
         !provider.engines.lock().unwrap().is_empty() && !core.facts().unwrap().is_empty()
     });
     core.say("And the next one?").unwrap();
-    assert!(!provider.last_chat().contains("5528"));
+    assert!(!provider.last_chat().contains("55281974"));
     core.close().unwrap();
-    assert!(!stored(dir.path()).contains("5528"));
+    assert!(!stored(dir.path()).contains("55281974"));
 
     // The rule outlives the process and covers other conversations.
     let mut core = open(dir.path(), "later", &provider).unwrap();
-    core.say("My locker number is 5528.").unwrap();
+    core.say("My locker number is 55281974.").unwrap();
     core.say("Which locker was it?").unwrap();
-    assert!(!provider.last_chat().contains("5528"));
+    assert!(!provider.last_chat().contains("55281974"));
     core.close().unwrap();
-    assert!(!stored(dir.path()).contains("5528"));
+    assert!(!stored(dir.path()).contains("55281974"));
     let engines = provider.engines.lock().unwrap().join("\n");
-    assert!(!engines.contains("5528"), "{engines}");
+    assert!(!engines.contains("55281974"), "{engines}");
     let chats = provider.chats();
-    assert_eq!(chats.iter().filter(|c| c.contains("5528")).count(), 2);
+    assert_eq!(chats.iter().filter(|c| c.contains("55281974")).count(), 2);
 }
 
 #[test]

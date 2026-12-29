@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Observe one search or one space, even when the encoder is shared.
 use psys_outlets::{
     BoxFuture, Cancel, Embed, PortError, Use,

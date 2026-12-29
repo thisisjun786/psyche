@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Read-only recall for a conversation or a journal search. The caller owns
 //! authentication and supplies a question vector from the view's index space.
 //! No prompt, generation, or write occurs here.

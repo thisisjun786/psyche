@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 #[path = "two_late/disk.rs"]
 mod disk;
 #[path = "two_late/model.rs"]

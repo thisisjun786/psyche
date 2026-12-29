@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 #![cfg(target_os = "macos")]
 
 use serde_json::json;

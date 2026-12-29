@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Opt-in, single-writer room state. Share one book across all agents in a
 //! product. No method here executes an act or sends an external notification.
 use psys_behavior::advice::{Action, Change};

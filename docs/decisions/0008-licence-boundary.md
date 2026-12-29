@@ -1,16 +1,16 @@
 # 0008. The core slot is MIT and Psyche Core is source-available
 
-**Accepted** · [Decision index](README.md) · [Licence policy](../licenses.md#licence-policy) · Supersedes the licence terms in [0006](0006-lina-is-built-on-psyche.md)
+**Superseded by [0009](0009-agpl-dual-license-and-cla.md)** · [Decision index](README.md) · [Licence policy](../licenses.md#licence-policy) · Supersedes the licence terms in [0006](0006-lina-is-built-on-psyche.md)
 
 ## The choice
 
 A company wants to use memory and world simulation with its own agent. Another wants to run the example agent in its office. Which files can each use?
 
-The **core slot** is the contract for plugging parts together into one agent. The [MIT licence](../../LICENSE) covers the slot and the engines, including Moirai, Cradle and Icarus. The slot includes the outlets and plugs in `crates/outlets`, their types and the runtime assembly interface (`Parts` and `Icarus::new` in `crates/runtime`).
+The **core slot** is the contract for plugging parts together into one agent. The MIT licence covers the slot and the engines, including Moirai, Cradle and Icarus. The slot includes the outlets and plugs in `crates/outlets`, their types and the runtime assembly interface (`Parts` and `Icarus::new` in `crates/runtime`).
 
 Each product has one core. It decides who the agent is, which engines to plug in, what is allowed, what to keep as fact and what appears on screen. The parts that carry out those decisions, including permission checks and the record, are MIT licensed.
 
-**Psyche Core** is the built-in example that occupies the slot. Its assembly, command line, controller and terminal app belong in `apps/psyche-core/` under the [Sustainable Use License 1.0](../../apps/psyche-core/LICENSE). A product can replace the example with its own core and keep the other parts unchanged. Companies may use Psyche Core internally. Nobody may sell it or offer it as a paid service.
+**Psyche Core** is the built-in example that occupies the slot. Its assembly, command line, controller and terminal app belong in `apps/psyche-core/` under the Sustainable Use License 1.0. A product can replace the example with its own core and keep the other parts unchanged. Companies may use Psyche Core internally. Nobody may sell it or offer it as a paid service.
 
 ## Alternatives
 

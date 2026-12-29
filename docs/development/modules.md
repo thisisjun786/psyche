@@ -2,7 +2,7 @@
 
 [Psyche](../../README.md) · [Development](README.md)
 
-Psyche has seven engines. The [Rust workspace](../../Cargo.toml) contains libraries and tools under `crates/` and the built-in application under `apps/psyche-core/`. The package tables follow the current manifests and show which parts of Psyche share each package. See the [licence boundary](../decisions/0008-licence-boundary.md).
+Psyche has seven engines. The [Rust workspace](../../Cargo.toml) contains libraries and tools under `crates/` and the built-in application under `apps/psyche-core/`. The package tables follow the current manifests and show which parts of Psyche share each package. Engines and the Core Slot never depend on Psyche Core. See [the licence and separation rules](../decisions/0009-agpl-dual-license-and-cla.md).
 
 ## First public release
 
@@ -51,27 +51,27 @@ The **Core Slot** is the contract a product core implements to connect the engin
 
 | Package | Folder | Owner | Licence | Purpose |
 | --- | --- | --- | --- | --- |
-| `psys` | [`apps/psyche-core/`](../../apps/psyche-core/README.md) | Psyche Core | SUL 1.0 | Built-in Psyche Core, which assembles the engines and provides `psyche`, its short name `psys` and `psyche-terminal` |
-| `psys-kit` | [`crates/kit/`](../../crates/kit/README.md) | Core Slot | MIT | Assembly any core can use: privacy exclusions, background supervision, engine rights, withdrawal, memory actions and tool binding |
-| `psys-second-core` | [`crates/second-core/`](../../crates/second-core/README.md) | Core Slot | MIT | A small product with its own memory and world. CI runs it without Psyche Core on disk |
-| `psyche-system` | [`crates/psyche-system/`](../../crates/psyche-system/README.md) | Core Slot | MIT | One dependency for the core slot and all seven engines |
-| `psys-contract` | [`crates/contract/`](../../crates/contract/README.md) | Core Slot | MIT | Product declarations including `made_for`, features, agents, world, texts and methods |
-| `psys-outlets` | [`crates/outlets/`](../../crates/outlets/README.md) | Core Slot | MIT | Outlet and Plug interfaces, private runs, models, session storage and engine commits. Its `requests` feature adds journal replay, request encoding, usage and budget contracts |
-| `psys-permission` | [`crates/permission/`](../../crates/permission/README.md) | Core Slot | MIT | Checks exact outward acts and user decisions against host policy |
+| `psys` | [`apps/psyche-core/`](../../apps/psyche-core/README.md) | Psyche Core | AGPL-3.0-only | Built-in Psyche Core, which assembles the engines and provides `psyche`, its short name `psys` and `psyche-terminal` |
+| `psys-kit` | [`crates/kit/`](../../crates/kit/README.md) | Core Slot | AGPL-3.0-only | Assembly any core can use: privacy exclusions, background supervision, engine rights, withdrawal, memory actions and tool binding |
+| `psys-second-core` | [`crates/second-core/`](../../crates/second-core/README.md) | Core Slot | AGPL-3.0-only | A small product with its own memory and world. CI runs it without Psyche Core on disk |
+| `psyche-system` | [`crates/psyche-system/`](../../crates/psyche-system/README.md) | Core Slot | AGPL-3.0-only | One dependency for the core slot and all seven engines |
+| `psys-contract` | [`crates/contract/`](../../crates/contract/README.md) | Core Slot | AGPL-3.0-only | Product declarations including `made_for`, features, agents, world, texts and methods |
+| `psys-outlets` | [`crates/outlets/`](../../crates/outlets/README.md) | Core Slot | AGPL-3.0-only | Outlet and Plug interfaces, private runs, models, session storage and engine commits. Its `requests` feature adds journal replay, request encoding, usage and budget contracts |
+| `psys-permission` | [`crates/permission/`](../../crates/permission/README.md) | Core Slot | AGPL-3.0-only | Checks exact outward acts and user decisions against host policy |
 
 Shared schemas and the module graph live in [`contracts/`](../../contracts/README.md). The [Psyche Terminal guide](../../terminal/README.md) covers the `psyche-terminal` command included with Psyche Core.
 
-## Icarus runtime workspace crates (MIT)
+## Icarus runtime workspace crates
 
 | Package | Folder | Owner | Licence | Purpose |
 | --- | --- | --- | --- | --- |
-| `psys-runtime` | [`crates/runtime/`](../../crates/runtime/README.md) | Icarus | MIT | Combines the loop, Outlets, journal, permissions and tools. It holds [child sessions](../../crates/runtime/src/children/README.md) and [compaction](../../crates/runtime/src/compact/README.md) |
-| `psys-types` | [`crates/types/`](../../crates/types/README.md) | Icarus | MIT | Shared identities, calls, journal entries, child recovery and model data |
-| `psys-loop` | [`crates/loop/`](../../crates/loop/README.md) | Icarus | MIT | State transitions for run events and host effects |
-| `psys-record` | [`crates/record/`](../../crates/record/README.md) | Icarus | MIT | File-backed session journals, crash recovery and durable approval records |
-| `psys-model` | [`crates/model/`](../../crates/model/README.md) | Icarus, RIYA | MIT | RIYA transport, subscriptions, stream collection, the budget ledger and judgments |
-| `psys-tools` | [`crates/tools/`](../../crates/tools/README.md) | Icarus | MIT | Tool runner and `psyche-worker` helper |
-| `psys-masking` | [`crates/masking/`](../../crates/masking/README.md) | Icarus | MIT | Secret and personal data masking |
+| `psys-runtime` | [`crates/runtime/`](../../crates/runtime/README.md) | Icarus | AGPL-3.0-only | Combines the loop, Outlets, journal, permissions and tools. It holds [child sessions](../../crates/runtime/src/children/README.md) and [compaction](../../crates/runtime/src/compact/README.md) |
+| `psys-types` | [`crates/types/`](../../crates/types/README.md) | Icarus | AGPL-3.0-only | Shared identities, calls, journal entries, child recovery and model data |
+| `psys-loop` | [`crates/loop/`](../../crates/loop/README.md) | Icarus | AGPL-3.0-only | State transitions for run events and host effects |
+| `psys-record` | [`crates/record/`](../../crates/record/README.md) | Icarus | AGPL-3.0-only | File-backed session journals, crash recovery and durable approval records |
+| `psys-model` | [`crates/model/`](../../crates/model/README.md) | Icarus, RIYA | AGPL-3.0-only | RIYA transport, subscriptions, stream collection, the budget ledger and judgments |
+| `psys-tools` | [`crates/tools/`](../../crates/tools/README.md) | Icarus | AGPL-3.0-only | Tool runner and `psyche-worker` helper |
+| `psys-masking` | [`crates/masking/`](../../crates/masking/README.md) | Icarus | AGPL-3.0-only | Secret and personal data masking |
 
 Code that only the runtime uses is a module of `psys-runtime`. Two small packages stay separate for a reason. `psys-loop` builds with `no_std` and takes no external library, which a module could not enforce. `psys-masking` uses no other Psyche package, so any program can mask text with it.
 
@@ -79,16 +79,16 @@ Code that only the runtime uses is a module of `psys-runtime`. Two small package
 
 | Package | Folder | Owner | Licence | Purpose |
 | --- | --- | --- | --- | --- |
-| `psys-behavior` | [`crates/behavior/`](../../crates/behavior/README.md) | Pieria | MIT | Pieria instruction and context Plugs |
-| `psys-cognition` | [`crates/cognition/`](../../crates/cognition/README.md) | Moirai | MIT | Moirai memory ledger, worker, ontology and recall |
-| `psys-mind-cli` | [`crates/mind-cli/`](../../crates/mind-cli/README.md) | Moirai | MIT | The `psyche-mind` command for working with a local memory ledger |
-| `psys-recall-pg` | [`crates/recall-pg/`](../../crates/recall-pg/README.md) | Mnemosyne, Moirai | MIT | PostgreSQL and pgvector recall store for Moirai |
-| `psys-embed` | [`crates/embed/`](../../crates/embed/README.md) | Moirai | MIT | Embedding client for recall indexing |
-| `psys-world` | [`crates/world/`](../../crates/world/README.md) | Cradle | MIT | Cradle simulation and drawing worker |
-| `psys-storage` | [`crates/storage/`](../../crates/storage/README.md) | Mnemosyne | MIT | Mnemosyne storage and recovery |
-| `psys-seat-pg` | [`crates/seat-pg/`](../../crates/seat-pg/README.md) | Mnemosyne | MIT | PostgreSQL session storage and commit Outlets |
-| `psys-method` | [`crates/method/`](../../crates/method/README.md) | Larnax | MIT | Larnax method selection, package review, kit checks and the design map |
-| `psys-mock-gateway` | [`crates/mock-gateway/`](../../crates/mock-gateway/README.md) | RIYA | MIT | Local HTTP server for deterministic model tests |
+| `psys-behavior` | [`crates/behavior/`](../../crates/behavior/README.md) | Pieria | AGPL-3.0-only | Pieria instruction and context Plugs |
+| `psys-cognition` | [`crates/cognition/`](../../crates/cognition/README.md) | Moirai | AGPL-3.0-only | Moirai memory ledger, worker, ontology and recall |
+| `psys-mind-cli` | [`crates/mind-cli/`](../../crates/mind-cli/README.md) | Moirai | AGPL-3.0-only | The `psyche-mind` command for working with a local memory ledger |
+| `psys-recall-pg` | [`crates/recall-pg/`](../../crates/recall-pg/README.md) | Mnemosyne, Moirai | AGPL-3.0-only | PostgreSQL and pgvector recall store for Moirai |
+| `psys-embed` | [`crates/embed/`](../../crates/embed/README.md) | Moirai | AGPL-3.0-only | Embedding client for recall indexing |
+| `psys-world` | [`crates/world/`](../../crates/world/README.md) | Cradle | AGPL-3.0-only | Cradle simulation and drawing worker |
+| `psys-storage` | [`crates/storage/`](../../crates/storage/README.md) | Mnemosyne | AGPL-3.0-only | Mnemosyne storage and recovery |
+| `psys-seat-pg` | [`crates/seat-pg/`](../../crates/seat-pg/README.md) | Mnemosyne | AGPL-3.0-only | PostgreSQL session storage and commit Outlets |
+| `psys-method` | [`crates/method/`](../../crates/method/README.md) | Larnax | AGPL-3.0-only | Larnax method selection, package review, kit checks and the design map |
+| `psys-mock-gateway` | [`crates/mock-gateway/`](../../crates/mock-gateway/README.md) | RIYA | AGPL-3.0-only | Local HTTP server for deterministic model tests |
 
 ## Older parts that stay
 

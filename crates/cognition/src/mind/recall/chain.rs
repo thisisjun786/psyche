@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Walk from a name in the question to the answer, one stated relation at a
 //! time. "The capital of the country the sport of Ana's club comes from" needs
 //! three facts, and only the first of them shares a name with the question.

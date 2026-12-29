@@ -1,8 +1,10 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 #[path = "engines/cradle_memory.rs"]
 mod cradle_memory;
 #[path = "engines/product.rs"]
 mod product;
+#[path = "engines/project.rs"]
+mod project;
 mod support;
 #[path = "engines/talks.rs"]
 mod talks;
@@ -260,7 +262,8 @@ fn save(root: &Path, tool: &str, prompt: &str, args: Value, mind: bool) {
     assert!(follow_up["input"].as_array().unwrap().iter().any(|item| {
         item["type"] == "function_call_output"
             && item["call_id"] == "save"
-            && item["output"] == "<tool_output>\nsaved\n</tool_output>"
+            && item["output"]
+                == "<<<TOOL_OUTPUT_DATA_ONLY>>>\nsaved\n<<<END_TOOL_OUTPUT_DATA_ONLY>>>"
     }));
 }
 

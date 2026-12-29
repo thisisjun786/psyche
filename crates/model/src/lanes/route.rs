@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Where a request goes, on whose account and under which limits.
 use super::{Attempt, Fault};
 use crate::live::{Clock, check_json, http_client, is_reference, load_key, loopback};

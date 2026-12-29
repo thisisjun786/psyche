@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! A small core built from this one package. It reads a product, talks through
 //! a loopback provider and lets every engine do its own work on one seat.
 use psyche_system::{

@@ -1,8 +1,8 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Private process transport. The journal-facing adapter owns the only
 //! production call site. The request travels over stdin to the worker.
 use crate::CLEANUP_UNCONFIRMED;
-use crate::catalog::{Access, Action, WORKER_HELLO, parse};
+use crate::catalog::{Access, Action, WORKER_HELLO, is_web, parse};
 use crate::output::MAX_BYTES;
 use crate::tree;
 use std::fs::File;
@@ -84,6 +84,7 @@ impl Process {
         name: &str,
         args: &str,
         access: Access,
+        search: Option<&str>,
     ) -> io::Result<Self> {
         let mut random = [0; 16];
         File::open("/dev/urandom")?.read_exact(&mut random)?;
@@ -138,6 +139,11 @@ impl Process {
             }
         }
         command.env("PSYCHE_LAUNCH", &nonce);
+        if let Some(url) = search
+            && is_web(name)
+        {
+            command.env(crate::SEARCH_URL, url);
+        }
         // SAFETY: setsid is async-signal-safe, and needs no shared state.
         unsafe {
             command.pre_exec(|| {

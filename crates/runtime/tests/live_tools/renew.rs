@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
 use interruptions::scenarios::scenario;
 use psys_outlets::outlets::{ActBefore, ActIn, Cx, Narrow, Plug, PlugError, Plugs};

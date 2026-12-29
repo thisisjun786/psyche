@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use super::{Data, Seat, SourceRef, sound, standing};
 use psys_outlets::commit::*;
 

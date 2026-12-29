@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! The two published forms of a decision request. A provider receives only the
 //! authorized prompts and typed alternatives. Scope, filtering thresholds and
 //! local deadlines stay with the caller.

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use psys_loop::{Do, Event, Found, Limits, Mark, Run, State};
 use psys_outlets::seat_test::block;
 use psys_permission::{Gate, Rules};

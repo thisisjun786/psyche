@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 mod common;
 #[path = "delegation/parallel.rs"]
 mod parallel;

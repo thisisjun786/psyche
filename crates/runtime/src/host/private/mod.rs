@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Short runs with no session or outward actions. Only usage and the outcome survive.
 
 mod looks;

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 //! The `psyche` program on a subscription, with a scripted official client.
 //! No account, credential or provider is involved.
 #![cfg(unix)]
@@ -154,8 +154,11 @@ fn psyche_runs_checks_masks_and_records_every_tool_call() {
     assert_eq!(sent.len(), 2);
     let results = &sent[1]["messages"][2]["content"];
     let read = results[0]["content"][0]["text"].as_str().unwrap();
-    assert!(read.starts_with("<tool_output>\nThe key is"), "{read}");
-    assert!(read.ends_with("\n</tool_output>"));
+    assert!(
+        read.starts_with("<<<TOOL_OUTPUT_DATA_ONLY>>>\nThe key is"),
+        "{read}"
+    );
+    assert!(read.ends_with("\n<<<END_TOOL_OUTPUT_DATA_ONLY>>>"));
     assert_eq!(results[1]["is_error"], true);
     let log = fs::read_to_string(setup.path().join("client/log.jsonl")).unwrap();
     assert!(!log.contains(KEY));

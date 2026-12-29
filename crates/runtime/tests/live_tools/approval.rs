@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! No plugs. Count releases at the worker, including across a restart.
 use super::*;
 use interruptions::{scenarios::scenario, settings};

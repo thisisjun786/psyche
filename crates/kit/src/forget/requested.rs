@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Remember which withdrawals began until the core has verified them. The
 //! file holds message numbers only. It proves a request, never a copy.
 use psys_record::Entries;

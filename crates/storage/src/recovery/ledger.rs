@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! The core keeps this file and its latest checkpoint outside every restore set.
 //! A reservation without a receipt is deliberately just as final as a delivery.
 use super::{Error, Result, digest};

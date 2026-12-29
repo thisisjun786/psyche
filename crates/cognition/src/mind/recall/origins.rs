@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use super::{Owner, Ref, Unsure, View, sequence};
 use crate::mind::ports::Said;
 use psys_outlets::past::Of;

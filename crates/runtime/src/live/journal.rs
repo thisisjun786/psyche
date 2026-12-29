@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Validate opening changes through Session before committing one Store batch.
 //! No live command, launch or model send runs while the batch is open.
 use super::*;

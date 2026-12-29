@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 mod support;
 
 use psys_cognition::mind::engine::{NAME, kind};

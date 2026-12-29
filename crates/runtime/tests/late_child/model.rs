@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
 use serde_json::{Value, json};
 
@@ -84,7 +84,10 @@ impl Script {
             ];
         }
         // A subsequent message must never replace the original result slot.
-        let pending = format!("<tool_output>\n{}\n</tool_output>", PENDING_RESULT);
+        let pending = format!(
+            "<<<TOOL_OUTPUT_DATA_ONLY>>>\n{}\n<<<END_TOOL_OUTPUT_DATA_ONLY>>>",
+            PENDING_RESULT
+        );
         if messages {
             assert_eq!(input[1]["role"], "assistant");
             assert_eq!(input[2]["role"], "user");

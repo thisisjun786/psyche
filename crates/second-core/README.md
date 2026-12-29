@@ -34,5 +34,5 @@ cargo test --locked -p psys-second-core
 python3 scripts/ci/check_ported_notices.py --test-second-core
 ```
 
-The second command copies only the MIT crates to a temporary folder and runs
+The second command copies the crates to a temporary folder without Psyche Core and runs
 the same tests there. CI runs it whenever Rust code changes.

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Harder conversations used while changing the engine. Scores here are
 //! tuning feedback and never evidence of generalisation.
 use super::cases::{Case, Memory, case, line};

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 //! A trusted launcher pairs original reactions with meetings while Cradle is off.
 use super::*;
 use psys_cognition::mind::engine::{kind, peer::PeerEntry};

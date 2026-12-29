@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use super::{Decision, Kept, Material, Moment, Offer, Pair, Question, pairs};
 use psys_outlets::Json;
 use serde::Deserialize;

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use super::{first_wake, instant, next, wake_at, wakes_after};
 use crate::life::{ledger::*, support::*};
 use psys_outlets::outlets::SourceRef;

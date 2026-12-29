@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use psys_masking::{SECRET, captured, captured_json, file_content, model_content, undecided_start};
 use serde_json::json;
 

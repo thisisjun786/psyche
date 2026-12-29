@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! One request per batch. The host supplies live lines in session order.
 //! Only the original snapshot can supply a source or a speaker.
 mod batch;

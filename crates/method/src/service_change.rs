@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Change a running service, prove it recovered, and roll back when it did
 //! not. This module orders the steps and keeps the record. The host performs
 //! every action and decides every permission. See

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use psys_storage::{
     http_client,
     links::{Link, Neo4j, RebuildError, Scope, Source},

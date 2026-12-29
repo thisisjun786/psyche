@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Pictures from a provider. A lost answer never causes a second purchase: the
 //! request stays open under its ticket until its result is known.
 mod flux;

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Layer 0 of issue #338. The model receives no instructions, so only code
 //! can refuse these calls. Every request is checked for an empty system part.
 use super::*;

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Replaces one installation and takes the change back unless the new one works.
 //!
 //! An installation is an unpacked archive (see [`bundle`]) or one executable.

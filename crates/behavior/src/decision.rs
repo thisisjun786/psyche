@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Choose at most one overdue decision to ask the user about. Selection is not
 //! delivery: the host shows the question, holds the receipt and commits the
 //! answer. The README lists how to connect this to Moirai.

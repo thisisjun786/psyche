@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: AGPL-3.0-only
 # The Rust restart tests call back here to kill only this run's container.
 set -euo pipefail
 if [[ ${SEAT_DISPOSABLE_HOST:-} != 1 ]]; then

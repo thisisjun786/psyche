@@ -5,6 +5,7 @@ mod confine;
 mod files;
 #[cfg(any(target_os = "macos", test))]
 mod seatbelt;
+mod web;
 
 use catalog::Action;
 use files::Reach;
@@ -59,8 +60,26 @@ fn execute(action: Action, reach: Reach) -> Result<(String, bool), String> {
         ),
         Action::Ls { path } => captured(files::list_output(&path, reach)?, "Empty directory."),
         Action::Shell { command, .. } => return supervise(&command),
+        Action::WebFetch { url, offset } => return Ok(looked_up(web::fetch(&url, offset))),
+        Action::WebSearch { query } => {
+            let endpoint = std::env::var(psys_tools::SEARCH_URL).ok();
+            return Ok(looked_up(web::search(&query, endpoint.as_deref())));
+        }
     };
     Ok((text, true))
+}
+
+/// Being offline is ordinary, so say how to go on.
+fn looked_up(found: Result<String, String>) -> (String, bool) {
+    match found {
+        Ok(text) => (text, true),
+        Err(reason) => (
+            format!(
+                "Web lookup failed: {reason}. Try another address, or continue without the web and say what is unverified."
+            ),
+            false,
+        ),
+    }
 }
 
 // The trusted host puts the access mode first.

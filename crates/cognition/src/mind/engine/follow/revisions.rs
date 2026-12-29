@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! A journal edit does not advance either seat cursor. Keep exact, word-free
 //! identities so a later revision of a corrected line is still admissible.
 use super::*;

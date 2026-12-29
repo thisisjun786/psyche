@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: AGPL-3.0-only
 """Exercise the crates.io check against Cargo's own description of a small workspace."""
 
 from pathlib import Path
@@ -10,7 +10,7 @@ from scripts.ci import check_packages
 ROOT = Path(__file__).resolve().parents[2]
 PUBLIC = """version = "0.0.1-alpha.1"
 edition = "2024"
-license = "MIT"
+license = "AGPL-3.0-only"
 description = "A part"
 repository = "https://example.com/parts"
 homepage = "https://example.com"
@@ -22,7 +22,7 @@ categories = ["asynchronous"]
 
 @pytest.fixture
 def repo(tmp_path: Path) -> Path:
-    (tmp_path / "LICENSE").write_text("MIT")
+    (tmp_path / "LICENSE").write_text("AGPL")
     (tmp_path / "Cargo.toml").write_text('[workspace]\nmembers = ["base", "top", "mock"]\nresolver = "3"\n')
     for name, dependencies in {
         "base": '[dev-dependencies]\nmock = { path = "../mock" }\n',
@@ -62,7 +62,8 @@ def test_a_package_follows_the_ones_it_needs(repo: Path) -> None:
     ("base", 'description = "A part"\n', "", "base: add description"),
     ("base", '["agent"]', '["a-keyword-of-21-chars"]', "base: shorten the keyword"),
     ("base", '["agent"]', '["a", "b", "c", "d", "e", "f"]', "base: use at most five keywords"),
-    ("base", 'license = "MIT"', 'license = "MIT"\nlicense-file = "LICENSE"', "base: set either license or license-file"),
+    ("base", 'license = "AGPL-3.0-only"', 'license = "MIT"', "base: declare AGPL-3.0-only, not MIT"),
+    ("base", 'license = "AGPL-3.0-only"', 'license-file = "LICENSE"', "base: declare AGPL-3.0-only, not LICENSE"),
     ("base", 'mock = { path = "../mock" }', 'mock = { path = "../mock", version = "0.0.1-alpha.1" }',
      "base: name only the path of the development dependency mock"),
     ("base", "[dev-dependencies]", "[dependencies]", "base: depends on mock, which is not published"),
@@ -81,4 +82,23 @@ def test_the_archive_carries_the_licence_text(repo: Path) -> None:
     (repo / "top/LICENSE").unlink()
     assert errors(repo) == ["top: link LICENSE to the licence at the root"]
     (repo / "top/LICENSE").write_text("other terms")
-    assert errors(repo) == ["top: LICENSE differs from the MIT licence at the root"]
+    assert errors(repo) == ["top: LICENSE differs from the licence at the root"]
+
+
+@pytest.mark.parametrize(("path", "entry"), [
+    ("deny.toml", '    {{ crate = "{0}", allow = ["AGPL-3.0-only"] }},\n'),
+    ("scripts/release/about.toml", '{0}.accepted = ["AGPL-3.0-only"]\n'),
+])
+def test_only_the_published_packages_may_use_the_agpl(tmp_path: Path, path: str, entry: str) -> None:
+    packages = check_packages.workspace(ROOT)
+    (tmp_path / "scripts/release").mkdir(parents=True)
+    for name in ("deny.toml", "scripts/release/about.toml"):
+        (tmp_path / name).write_text((ROOT / name).read_text())
+    assert check_packages.check_lists(tmp_path, packages) == []
+    text = (ROOT / path).read_text()
+    kit = entry.format("psys-kit")
+    assert kit in text
+    for changed, wrong in {"": "psys-kit", kit + entry.format("stranger"): "stranger"}.items():
+        (tmp_path / path).write_text(text.replace(kit, changed))
+        assert check_packages.check_lists(tmp_path, packages) == [
+            f"{path}: accept AGPL-3.0-only for exactly the published packages. Check {wrong}"]

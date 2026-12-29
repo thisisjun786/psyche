@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Inspect immutable carriers separately from readable provider fields.
 use super::{Privacy, blocked};
 use base64::{Engine as _, engine::general_purpose::STANDARD};

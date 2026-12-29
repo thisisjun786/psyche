@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Whether an account reads to its end. A model can stop in the middle of a
 //! sentence and still close the JSON around it, and a committed account is
 //! what both people remember from then on.

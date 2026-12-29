@@ -22,7 +22,7 @@ from pathlib import Path, PurePosixPath
 
 TABLE = "docs/licenses.md"
 RELEASE_LIST = "LICENSES/release-notices.txt"
-ARCHIVES = {"lina-server", "psyche"}
+ARCHIVES = {"psyche-server", "psyche"}
 COLUMNS = ["Slice", "Paths", "Source", "Licence", "Notice files", "Source offer", "Ships in", "Decision"]
 NOTICE_NAME = re.compile(r"^(LICEN[SC]E|NOTICE|COPYING|UNLICENSE|THIRD-PARTY|UPSTREAM|PATENTS)")
 MARKER = re.compile(r"\b(vendored|adapted|ported) from\b", re.IGNORECASE)
@@ -161,7 +161,8 @@ def check_mit_workspace(root: Path, tracked: list[str], run_tests: bool) -> list
 def check_archive(root: Path, file: Path, carried: dict[str, set[str]]) -> list[str]:
     """Read the finished tarball without extracting the release payload."""
     name = file.name.removesuffix(".tar.gz")
-    kind = next((a for a in ARCHIVES if name == a or name.startswith(a + "-")), None)
+    # "psyche-server-..." also starts with "psyche-", so the longest name counts.
+    kind = max((a for a in ARCHIVES if name == a or name.startswith(a + "-")), key=len, default=None)
     if not kind or name == file.name or file.is_symlink() or not file.is_file():
         return [f"{file}: expected a .tar.gz file named for one of {sorted(ARCHIVES)}"]
 

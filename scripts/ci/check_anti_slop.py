@@ -152,15 +152,13 @@ def collect_files(root: Path) -> dict[Scope, list[Path]]:
     }
 
     sources = (
-        root / "apps" / "web" / "src",
-        root / "apps" / "client" / "src",
-        root / "apps" / "glasses" / "src",
+        root / "contracts/host",
         *(root / "crates/method/skills").glob("*/scripts"),
     )
-    for app_src in sources:
-        if not app_src.is_dir():
+    for source in sources:
+        if not source.is_dir():
             continue
-        for path in app_src.rglob("*"):
+        for path in source.rglob("*"):
             if path.is_symlink() or not path.is_file():
                 continue
             rel = path.relative_to(root)
@@ -169,22 +167,11 @@ def collect_files(root: Path) -> dict[Scope, list[Path]]:
             if _is_ts_test(path.name):
                 scoped["ts_test"].append(path)
             elif path.suffix in _TS_EXTS and ".test." not in path.name:
-                if rel.parts[:4] in (("apps", "client", "src", "api"), ("apps", "web", "src", "kit")):
-                    continue
                 scoped["ts_prod"].append(path)
-
-    app_tests = root / "apps" / "web" / "tests"
-    if app_tests.is_dir():
-        for path in app_tests.rglob("*"):
-            if path.is_symlink() or not path.is_file():
-                continue
-            rel = path.relative_to(root)
-            if not _has_skipped_dir(rel.parts) and _is_ts_test(path.name):
-                scoped["ts_test"].append(path)
 
     for rs_root in (
         root / "crates/storage", root / "crates/cognition",
-        root / "services" / "node", root / "services" / "telegram", root / "crates/mock-gateway",
+        root / "crates/mock-gateway",
     ):
         if not rs_root.is_dir():
             continue

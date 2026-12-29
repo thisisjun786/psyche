@@ -142,3 +142,40 @@ def test_a_path_in_core_counts_only_when_its_file_is_not_here(repo: Path):
     write(repo, {})
     code, out = run(repo)
     assert code == 1 and "a path into LINA's files: core/src/memory/recall.rs" in out
+
+
+@pytest.mark.parametrize("path", ["crates/lina/a.rs", "docs/lina-guide.md", "tools/LinaHome.txt"])
+def test_a_file_named_for_the_product_fails(repo: Path, path: str):
+    write(repo, {path: "text\n"})
+    code, out = run(repo)
+    assert code == 1 and f"{path}: rename the file" in out
+
+
+@pytest.mark.parametrize("text", ["Carolina and Selina", "a disciplinary rule", "DISCIPLINARY", "alina", "a linac"])
+def test_words_that_only_contain_the_letters_pass(repo: Path, text: str):
+    write(repo, {CODE: f"{text}\n"})
+    assert run(repo)[0] == 0
+
+
+@pytest.mark.parametrize(("path", "fixed", "leak"), [
+    ("LICENSE", "Copyright (c) 2026 LINA", "LINA Server"),
+    ("crates/storage/tests/upgrade.sh", "CREATE ROLE lina_refiner;", "CREATE ROLE lina_server;"),
+    ("docs/store.md", "`lina_app` sets `lina.agent_id`", "the `lina` role"),
+])
+def test_an_exemption_covers_only_its_fixed_words(repo: Path, path: str, fixed: str, leak: str):
+    write(repo, {path: f"{fixed}\n"})
+    assert run(repo)[0] == 0
+    write(repo, {path: f"{fixed}\n{fixed} {leak}\n"})
+    code, out = run(repo)
+    assert code == 1 and f"{path}:2: use Psyche" in out and f"{path}:1:" not in out
+
+
+def test_applied_migrations_and_decisions_keep_the_name(repo: Path):
+    write(repo, {"crates/storage/postgres/migrations/0082_lina_agent.sql": "-- LINA\n", "docs/decisions/0035-lina-is-built-on-psyche.md": "LINA\n",
+                 "README.md": "[why](docs/decisions/0035-lina-is-built-on-psyche.md)\n"})
+    assert run(repo)[0] == 0
+
+
+def test_the_repository_has_no_known_crossing():
+    listed = (SCRIPT.parents[2] / CROSSINGS).read_text(encoding="utf-8").splitlines()
+    assert [line for line in listed if line.strip() and not line.startswith("#")] == []

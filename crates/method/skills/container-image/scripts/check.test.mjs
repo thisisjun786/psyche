@@ -19,12 +19,12 @@ function run(t, dockerfile, ...args) {
   return { status: out.status, lines: out.stdout.trim().split('\n').filter(Boolean), stderr: out.stderr };
 }
 
-const thin = (extra = '') => `FROM lina-slot-build@${BASE}
-LABEL lina.image.role=task \\
-      lina.owner=thumbs \\
-      lina.image.expires=2026-12-22 \\
-      lina.base.digest=${BASE} \\
-      lina.source="tools/thumbs/Dockerfile@4f2c1e0"
+const thin = (extra = '') => `FROM slot-build@${BASE}
+LABEL psyche.image.role=task \\
+      psyche.owner=thumbs \\
+      psyche.image.expires=2026-12-22 \\
+      psyche.base.digest=${BASE} \\
+      psyche.source="tools/thumbs/Dockerfile@4f2c1e0"
 ${extra}USER root
 RUN apt-get update && apt-get install -y --no-install-recommends libvips-tools && rm -rf /var/lib/apt/lists/*
 `;
@@ -36,9 +36,9 @@ test('a thin task layer on the pinned base with the five labels and a goal-issue
 });
 
 test('labels may come from docker build --label instead of the Dockerfile', t => {
-  const out = run(t, `FROM lina-slot-build@${BASE}\nRUN true\n`, '--tag', 'thumbs-42:vips',
-    '--label', 'lina.image.role=task', '--label', 'lina.owner=thumbs', '--label', 'lina.image.expires=1797897600',
-    '--label', `lina.base.digest=${BASE}`, '--label', 'lina.source=tools/thumbs/Dockerfile');
+  const out = run(t, `FROM slot-build@${BASE}\nRUN true\n`, '--tag', 'thumbs-42:vips',
+    '--label', 'psyche.image.role=task', '--label', 'psyche.owner=thumbs', '--label', 'psyche.image.expires=1797897600',
+    '--label', `psyche.base.digest=${BASE}`, '--label', 'psyche.source=tools/thumbs/Dockerfile');
   assert.equal(out.status, 0, out.lines.join('\n'));
 });
 
@@ -49,24 +49,24 @@ ENV DEPLOY_TOKEN=\${DEPLOY_TOKEN}
 COPY .env /app/.env
 COPY keys/id_ed25519 /root/.ssh/id_ed25519
 VOLUME /cache
-LABEL lina.image.role=task lina.owner=nightly lina.source=tools/publisher/Dockerfile
+LABEL psyche.image.role=task psyche.owner=nightly psyche.source=tools/publisher/Dockerfile
 `, '--tag', 'publisher:latest');
   assert.equal(out.status, 1);
   const text = out.lines.join('\n');
   for (const rule of [':latest', 'is not pinned', 'ARG DEPLOY_TOKEN', 'ENV DEPLOY_TOKEN', 'COPY .env', 'COPY keys/id_ed25519',
-    'VOLUME /cache', 'lina.image.expires is missing', 'lina.base.digest must be', 'is not <goal>-<issue>:<short-tag>']) {
+    'VOLUME /cache', 'psyche.image.expires is missing', 'psyche.base.digest must be', 'is not <goal>-<issue>:<short-tag>']) {
     assert.match(text, new RegExp(rule.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')), `missing problem: ${rule}`);
   }
 });
 
 test('the run labels the node sets are refused on a task layer', t => {
-  const out = run(t, thin('LABEL lina.run=r1 lina.node=n1\n'), '--tag', 'thumbs-42:vips', '--label', 'lina.expires=1797897600');
+  const out = run(t, thin('LABEL psyche.run=r1 psyche.node=n1\n'), '--tag', 'thumbs-42:vips', '--label', 'psyche.expires=1797897600');
   assert.equal(out.status, 1);
   assert.equal(out.lines.filter(l => /set by the node/.test(l)).length, 3);
 });
 
 test('an expiry that passed, a digest label that differs from FROM, and a latest tag fail', t => {
-  const out = run(t, thin().replace('2026-12-22', '2026-12-01').replace(`lina.base.digest=${BASE}`, `lina.base.digest=sha256:${'b'.repeat(64)}`),
+  const out = run(t, thin().replace('2026-12-22', '2026-12-01').replace(`psyche.base.digest=${BASE}`, `psyche.base.digest=sha256:${'b'.repeat(64)}`),
     '--tag', 'thumbs-42:latest');
   assert.equal(out.status, 1);
   const text = out.lines.join('\n');
@@ -76,7 +76,7 @@ test('an expiry that passed, a digest label that differs from FROM, and a latest
 });
 
 test('a later stage may build FROM an earlier pinned stage, and an unpinned stage fails', t => {
-  const staged = thin().replace(`FROM lina-slot-build@${BASE}`, `FROM lina-slot-build@${BASE} AS build\nRUN make\nFROM build`);
+  const staged = thin().replace(`FROM slot-build@${BASE}`, `FROM slot-build@${BASE} AS build\nRUN make\nFROM build`);
   const ok = run(t, staged, '--tag', 'thumbs-42:vips');
   assert.equal(ok.status, 0, ok.lines.join('\n'));
   const loose = run(t, `FROM node:24 AS web\nRUN npm ci\n${thin()}`, '--tag', 'thumbs-42:vips');
@@ -85,12 +85,12 @@ test('a later stage may build FROM an earlier pinned stage, and an unpinned stag
 });
 
 test('a final stage built FROM an earlier stage keeps the labels that stage set', t => {
-  const staged = thin().replace('USER root', 'USER root\nFROM build\nRUN true').replace(`FROM lina-slot-build@${BASE}`, `FROM lina-slot-build@${BASE} AS build`);
+  const staged = thin().replace('USER root', 'USER root\nFROM build\nRUN true').replace(`FROM slot-build@${BASE}`, `FROM slot-build@${BASE} AS build`);
   const ok = run(t, staged, '--tag', 'thumbs-42:vips');
   assert.equal(ok.status, 0, ok.lines.join('\n'));
-  const missing = run(t, staged.replace(' \\\n      lina.owner=thumbs', ''), '--tag', 'thumbs-42:vips');
+  const missing = run(t, staged.replace(' \\\n      psyche.owner=thumbs', ''), '--tag', 'thumbs-42:vips');
   assert.equal(missing.status, 1);
-  assert.deepEqual(missing.lines.map(l => l.replace(/^.*?:\d+: /, '')), ['label lina.owner is missing']);
+  assert.deepEqual(missing.lines.map(l => l.replace(/^.*?:\d+: /, '')), ['label psyche.owner is missing']);
 });
 
 test('a layer that takes the base digest as a build argument passes once the builder gives it', t => {
@@ -106,19 +106,18 @@ test('an ARG declared only before FROM does not reach the stage, as in docker bu
   const recipe = thin().replaceAll(BASE, '${BASE_DIGEST}').replace('FROM ', 'ARG BASE_DIGEST\nFROM ');
   const out = run(t, recipe, '--tag', 'thumbs-42:vips', '--build-arg', `BASE_DIGEST=${BASE}`);
   assert.equal(out.status, 1);
-  assert.deepEqual(out.lines.map(l => l.replace(/^.*?:\d+: /, '')), ['label lina.base.digest must be the sha256:<digest> of the base in FROM']);
+  assert.deepEqual(out.lines.map(l => l.replace(/^.*?:\d+: /, '')), ['label psyche.base.digest must be the sha256:<digest> of the base in FROM']);
 });
 
-test('the base slot image recipe holds the base contract', t => {
-  const file = join(here, '../../../../../deploy/slot/Dockerfile');
-  const out = spawnSync(process.execPath, [join(here, 'check.mjs'), file, '--base'], { encoding: 'utf8' });
-  assert.equal(out.status, 0, out.stdout + out.stderr);
+test('a base image with an owner, a source and no task-only label passes', t => {
+  const out = run(t, 'FROM ubuntu:26.04\nLABEL psyche.image.role=base psyche.owner=node psyche.source=images/base/Dockerfile\nRUN true\n', '--base');
+  assert.equal(out.status, 0, out.lines.join('\n'));
 });
 
 test('a base image that carries task-only labels or no owner fails', t => {
-  const out = run(t, `FROM ubuntu:26.04\nLABEL lina.image.role=base lina.source=x lina.image.expires=2027-01-01 lina.base.digest=${BASE}\n`, '--base');
+  const out = run(t, `FROM ubuntu:26.04\nLABEL psyche.image.role=base psyche.source=x psyche.image.expires=2027-01-01 psyche.base.digest=${BASE}\n`, '--base');
   assert.equal(out.status, 1);
   const text = out.lines.join('\n');
-  assert.match(text, /lina.owner is missing/);
+  assert.match(text, /psyche.owner is missing/);
   assert.equal(out.lines.filter(l => /belongs on task images only/.test(l)).length, 2);
 });

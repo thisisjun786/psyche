@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
-"""Reject product names on public Psyche surfaces and new paths into the original product.
+"""Reject the name of the original product, LINA, and paths into its files, in every tracked file.
 
     python3 scripts/ci/check_psyche_alone.py                  # check the working tree
     python3 scripts/ci/check_psyche_alone.py --base HEAD^1    # also: the list gained nothing since that commit
     python3 scripts/ci/check_psyche_alone.py --shrink         # drop crossings the code no longer has
     python3 scripts/ci/check_psyche_alone.py --list           # print every crossing the code has, as lines for the list
 
-Recognise a path by its folder, whether code opens it, a comment names it or a link points to it. .github/psyche-crossings.txt holds what came along,
-one crossing per line: <file> <path> [<count>]. It only shrinks.
+The name fails in any spelling (LINA_HOME, lina-server, X-Lina-Token, linaHome), in a file's text and in its path.
+EXEMPT lists what must keep it, and why. An entry covers whole files or only the exact words that are fixed there.
+
+Recognise a path by its folder, whether code opens it, a comment names it or a link points to it. .github/psyche-crossings.txt holds the known
+crossings, one per line: <file> <path> [<count>]. It is empty, and with --base it cannot grow.
 
 A path that is put together at run time is not seen here. The build or a test then misses the file.
 """
@@ -38,17 +41,40 @@ UNREAD = (
     CROSSINGS, "scripts/ci/check_psyche_alone.py", "tests/ci/test_check_psyche_alone.py",
 )
 
-# The original core, its protocol fixtures and immutable migrations still use
-# product identifiers. Keep those separate from the names presented by Psyche.
-PUBLIC = re.compile(
-    r"README\.md|Cargo\.toml|docs/(?:development/modules|licenses)\.md"
-    r"|(?:crates/[^/]+|apps/psyche-core)/(?:README\.md|Cargo\.toml)"
-    r"|(?:model-gateway|terminal|contracts)/README\.md"
-    r"|apps/psyche-core/(?:src|preset|terminal)/.+\.(?:rs|md|yaml|toml|txt)|crates/behavior/shared\.md"
-)
-PRODUCT = re.compile(r"(?i)(?<![a-z0-9])lina(?![a-z0-9])")
+NAME = re.compile(r"(?<![A-Z])LINA(?![A-Z])|(?<![A-Za-z])lina(?![a-z])|(?<![A-Z])Lina(?![a-z])")
+# Roles, settings and functions that the published migrations create. A script or a test that replays them must use these names.
+SQL_NAMES = (r"\blina_(?:app|refiner|agent_rows|agent_rls|agent_rls_on_ddl|current_agent|current_person|current_holders|valid_holder|apply_agent_rls|apply_holder_rls)\b"
+             r"|\blina\.(?:agent_id|holder_default_owner)\b|\blina_\*")
+HOLDER = r"Copyright \(c\) 2026 LINA\b"
+ALL = r".+"
+# A path, or a folder that ends in "/": the words that may stay, and why.
+EXEMPT = {
+    "crates/storage/postgres/migrations/": ALL,  # Applied migrations never change.
+    "docs/decisions/": ALL,  # Decision records keep why Psyche and its first product are apart.
+    ".design-map/": ALL,  # The map and its evidence record the same history.
+    "docs/DESIGN-MAP.md": ALL,  # Generated from the map.
+    "scripts/ci/check_psyche_alone.py": ALL,  # This check and its tests spell the name they look for.
+    "tests/ci/test_check_psyche_alone.py": ALL,
+    "scripts/ci/test_public_names.py": ALL,
+    "docs/development/ci.md": r"the name LINA in any spelling",  # Documents this check.
+    # The holder of the original copyright. The notice must stay with the code (docs/licenses.md).
+    "LICENSE": HOLDER,
+    "apps/psyche-core/LICENSE": HOLDER,
+    "crates/runtime/examples/one_turn.rs": HOLDER,
+    "crates/tools/src/confine.rs": HOLDER,
+    "docs/licenses.md": r"Its copyright line names LINA, the holder",
+    # Recognises that holder's own notices and rejects its retired licence.
+    "scripts/ci/check_ported_notices.py": r"LicenseRef-LINA-Module-1\.1|\(\?:the \)\?LINA\\b|\)\*LINA\\b",
+    "tests/ci/test_release_notices.py": ALL,
+    "crates/behavior/tests/definitions.rs": r'!text\.contains\("LINA"\)',  # Asserts that the shared rules lack the name.
+    "crates/storage/AGENTS.md": SQL_NAMES,
+    "crates/storage/postgres/initdb/10-original-store.sh": SQL_NAMES,
+    "crates/storage/tests/recovery/dependencies.rs": SQL_NAMES,
+    "crates/storage/tests/upgrade.sh": SQL_NAMES,
+    "docs/store.md": SQL_NAMES,
+}
+# Any guide may link to the decision that sets the boundary.
 BOUNDARY_ADR = "0035-lina-is-built-on-psyche.md"
-PROVENANCE_ROWS = ("| Storage server notices |", "| Hermes Agent |", "| LCM-X table layout |", "| Work-instruction skills |")
 
 Key = tuple[str, str]
 
@@ -119,18 +145,27 @@ def grown(before: Counter[Key], now: Counter[Key], root: Path) -> Counter[Key]:
     return +more
 
 
+def exemption(path: str) -> str | None:
+    folders = [f"{folder}/" for folder in Path(path).parents]
+    return next((EXEMPT[key] for key in (path, *folders) if key in EXEMPT), None)
+
+
 def product_names(root: Path) -> list[str]:
+    """Every use of the name that EXEMPT does not cover."""
     errors = []
-    for path in git(root, "ls-files", "-z").split("\0"):
-        if not PUBLIC.fullmatch(path):
-            continue
+    for path in filter(None, git(root, "ls-files", "-z").split("\0")):
         file = root / path
-        if file.is_symlink() or not file.is_file():
+        allowed = exemption(path)
+        if allowed == ALL or not (file.is_symlink() or file.is_file()):
             continue
-        for number, line in enumerate(file.read_text(encoding="utf-8").splitlines(), 1):
-            if path == "docs/licenses.md" and line.startswith(PROVENANCE_ROWS):
-                continue
-            if PRODUCT.search(line.replace(BOUNDARY_ADR, "")):
+        if NAME.search(path):
+            errors.append(f"{path}: rename the file, its path holds the name of the original product")
+        data = str(file.readlink()).encode() if file.is_symlink() else file.read_bytes()
+        if b"\0" in data[:8000]:
+            continue
+        for number, line in enumerate(data.decode("utf-8", "replace").split("\n"), 1):
+            line = line.replace(BOUNDARY_ADR, "")
+            if NAME.search(re.sub(allowed, "", line) if allowed else line):
                 errors.append(f"{path}:{number}: use Psyche or the name supplied by the product")
     return errors
 

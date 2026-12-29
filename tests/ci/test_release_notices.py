@@ -16,9 +16,9 @@ sys.path.insert(0, str(REPO / "scripts" / "ci"))
 import check_ported_notices as cpn
 
 HEAD = "| " + " | ".join(cpn.COLUMNS) + " |\n|" + " --- |" * len(cpn.COLUMNS) + "\n"
-ROW = "| Vendor | `vendor/` | example.org | MIT | `vendor/LICENSE` | None | `lina-server` | Keep. |\n"
+ROW = "| Vendor | `vendor/` | example.org | MIT | `vendor/LICENSE` | None | `psyche-server` | Keep. |\n"
 OWN = "| Path | What |\n| --- | --- |\n| `LICENSE` | Own. |\n"
-RELEASE = "LICENSE lina-server psyche\nvendor/LICENSE lina-server\napps/psyche-core/LICENSE lina-server psyche\n"
+RELEASE = "LICENSE psyche-server psyche\nvendor/LICENSE psyche-server\napps/psyche-core/LICENSE psyche-server psyche\n"
 TERMS = (REPO / "apps/psyche-core/LICENSE").read_bytes()
 MIT_TEXT = (REPO / "LICENSE").read_bytes()
 MIT = "// SPDX-License-Identifier: MIT\n"
@@ -88,7 +88,7 @@ SERVER_NOTICES = ("LICENSE", "apps/psyche-core/LICENSE", "vendor/LICENSE", "LICE
 def server(tmp_path):
     root = _tree(tmp_path, {
         "LICENSES/extra.txt": "Dependency\n",
-        cpn.RELEASE_LIST: RELEASE + "LICENSES/extra.txt lina-server\n",
+        cpn.RELEASE_LIST: RELEASE + "LICENSES/extra.txt psyche-server\n",
     })
     (root / "CRATE-NOTICES.txt").write_text("Rust dependencies\n")
     return root
@@ -96,7 +96,7 @@ def server(tmp_path):
 
 @pytest.mark.parametrize("missing", SERVER_NOTICES)
 def test_finished_archive_needs_every_notice_at_its_own_path(server, release, missing):
-    name = "lina-server-linux-arm64"
+    name = "psyche-server-linux-arm64"
     with tarfile.open(release / f"{name}.tar.gz", "w:gz") as archive:
         for path in SERVER_NOTICES:
             folder = "elsewhere" if path == missing else "licenses"
@@ -107,7 +107,7 @@ def test_finished_archive_needs_every_notice_at_its_own_path(server, release, mi
 
 @pytest.mark.parametrize("source", ["changed", "link", "duplicate", "vendor"])
 def test_server_requires_a_single_regular_copy_of_the_mit_text(server, release, source):
-    name = "lina-server-linux-x64"
+    name = "psyche-server-linux-x64"
     path = f"{name}/licenses/LICENSE"
     (server / "changed").write_bytes(MIT_TEXT.replace(b"2026", b"2025"))
     (server / "link").symlink_to("LICENSE")
@@ -123,7 +123,7 @@ def test_server_requires_a_single_regular_copy_of_the_mit_text(server, release, 
     assert len(errors) == 1 and path in errors[0], errors
 
 
-@pytest.mark.parametrize("filename", [None, "other.tar.gz", "lina-server.zip", "lina-server.tar.gz"])
+@pytest.mark.parametrize("filename", [None, "other.tar.gz", "psyche-server.zip", "psyche-server.tar.gz"])
 def test_empty_unrecognized_or_unreadable_release_fails(tmp_path, release, filename):
     root = _tree(tmp_path, {})
     if filename:
@@ -133,10 +133,10 @@ def test_empty_unrecognized_or_unreadable_release_fails(tmp_path, release, filen
 
 
 def test_truncation_after_the_last_notice_still_fails(server, release):
-    file = release / "lina-server.tar.gz"
+    file = release / "psyche-server.tar.gz"
     with tarfile.open(file, "w:gz") as archive:
         for notice in SERVER_NOTICES:
-            archive.add(server / notice, f"lina-server/licenses/{notice}")
+            archive.add(server / notice, f"psyche-server/licenses/{notice}")
     assert cpn.check(server, release_dir=release) == []
     file.write_bytes(file.read_bytes()[:-8])
     errors = cpn.check(server, release_dir=release)
@@ -145,10 +145,10 @@ def test_truncation_after_the_last_notice_still_fails(server, release):
 
 def test_release_only_outputs_the_complete_checked_batch(tmp_path):
     stage, output = tmp_path / "stage", tmp_path / "out"
-    targets = ("lina-server-linux-arm64", "lina-server-linux-x64")
+    targets = ("psyche-server-linux-arm64", "psyche-server-linux-x64")
     for name in targets:
         folder = stage / name
-        subprocess.run(["bash", REPO / "scripts/release/add_notices.sh", "lina-server", folder], check=True)
+        subprocess.run(["bash", REPO / "scripts/release/add_notices.sh", "psyche-server", folder], check=True)
         (folder / "licenses/CRATE-NOTICES.txt").write_text("Rust dependencies\n")
 
     notice = stage / targets[-1] / "licenses/LICENSES/Hermes-MIT.txt"
@@ -188,7 +188,7 @@ def test_a_new_inherited_source_with_no_row_fails_by_its_path(tmp_path, files, n
         (ROW.replace("`vendor/LICENSE`", "in the files"), "names no notice file"),
         (ROW.replace("`vendor/LICENSE`", " "), "empty or missing cell"),
         (ROW.replace("`vendor/LICENSE`", "`vendor/NOTICE`"), "vendor/NOTICE, which does not exist"),
-        (ROW.replace("`lina-server`", "everywhere"), "ships in 'everywhere'"),
+        (ROW.replace("`psyche-server`", "everywhere"), "ships in 'everywhere'"),
     ],
 )
 def test_a_row_with_no_notice_or_no_archive_fails(tmp_path, row, said):
@@ -200,7 +200,7 @@ def test_a_row_with_no_notice_or_no_archive_fails(tmp_path, row, said):
 def test_a_required_notice_missing_from_the_server_release_fails(tmp_path, path):
     release = "".join(line for line in RELEASE.splitlines(keepends=True) if line.split()[0] != path)
     errors = cpn.check(_tree(tmp_path, {cpn.RELEASE_LIST: release}))
-    archives = ["lina-server"] if path == "vendor/LICENSE" else ["lina-server", "psyche"]
+    archives = ["psyche-server"] if path == "vendor/LICENSE" else ["psyche", "psyche-server"]
     assert errors == [f"{cpn.RELEASE_LIST}: the archive {name} must carry {path} ({cpn.TABLE})" for name in archives]
 
 
@@ -213,7 +213,7 @@ def test_without_the_table_the_check_fails(tmp_path):
 def test_a_license_file_carried_by_release_list_for_package_deps_passes(tmp_path):
     files = {
         "LICENSES/Apache-2.0.txt": "Apache-2.0\n",
-        cpn.RELEASE_LIST: RELEASE + "LICENSES/Apache-2.0.txt lina-server\n",
+        cpn.RELEASE_LIST: RELEASE + "LICENSES/Apache-2.0.txt psyche-server\n",
     }
     assert cpn.check(_tree(tmp_path, files)) == []
 

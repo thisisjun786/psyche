@@ -58,7 +58,7 @@ fn every_type_that_is_named_is_described() {
 #[test]
 fn no_contract_holds_a_word_of_one_product() {
     let text = FILE.to_lowercase();
-    for word in ["goal", "card", "conversation", "todo", "lina", "messenger"] {
+    for word in ["goal", "card", "conversation", "todo", "messenger"] {
         assert!(!text.contains(word), "{word}");
     }
 }

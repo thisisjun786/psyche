@@ -1,6 +1,6 @@
 # Mnemosyne storage
 
-Every PostgreSQL table of Psyche, and the `psyche-storage` crate: product tables, recovery, the large-file store and the one HTTP client. The [README](README.md) lists the parts, and [store.md](../../docs/store.md) describes the original LINA store under `postgres/migrations/`.
+Every PostgreSQL table of Psyche, and the `psyche-storage` crate: product tables, recovery, the large-file store and the one HTTP client. The [README](README.md) lists the parts, and [store.md](../../docs/store.md) describes the original store under `postgres/migrations/`.
 
 For a change to that original store, follow `.agents/skills/store-migration/SKILL.md`. This guide does not repeat its steps.
 
@@ -13,7 +13,7 @@ For a change to that original store, follow `.agents/skills/store-migration/SKIL
 | Withdrawal and the checkpoint after it | `crates/storage/migrations/withdraw.sql`, `crates/storage/src/wal.rs` |
 | Blobs by SHA-256 in a folder or S3 | `crates/storage/src/large_files.rs`, [docs/store.md](../../docs/store.md) |
 | HTTP clients | `crates/storage/src/http_client.rs` |
-| First start: roles, extensions, row security | `crates/storage/postgres/initdb/10-lina-store.sh` |
+| First start: roles, extensions, row security | `crates/storage/postgres/initdb/10-original-store.sh` |
 | Image and settings of the database | `crates/storage/postgres/compose.yaml` |
 | Start and stop of the PostgreSQL that comes with storage | `crates/storage/src/server.rs` |
 | Build of the PostgreSQL that comes with storage | `crates/storage/postgres/server/` |
@@ -37,7 +37,7 @@ For a change to that original store, follow `.agents/skills/store-migration/SKIL
 - **A function that touches another domain's tables.** `scripts/ci/check_domain_boundaries.py` reads the latest definition of each function and view in the migrations.
 - **Using an old object name.** `scripts/ci/check_old_names.py` takes the names from `crates/storage/postgres/renames.tsv`. It skips the oldest migrations and lists each later one that has to use an old name.
 - **Trusting paths in the comments of old migrations.** Some name documents that are gone, and an applied file cannot be corrected. Use [store.md](../../docs/store.md).
-- **Changing `crates/storage/postgres/initdb/10-lina-store.sh` to fix a running store.** It runs only on the first start of an empty cluster. An existing store needs a migration.
+- **Changing `crates/storage/postgres/initdb/10-original-store.sh` to fix a running store.** It runs only on the first start of an empty cluster. An existing store needs a migration.
 - **Forcing `pg_switch_wal` or deleting WAL to forget sooner.** Recovery can still need it. The README lists [what forgetting leaves behind](README.md#what-forgetting-leaves-behind).
 
 ## Commands

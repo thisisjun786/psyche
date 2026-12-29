@@ -6,7 +6,7 @@ A passed CI run is compared with the earlier attempts of the same run and, for a
 failed or cancelled merge-queue and push runs of the last LOOKBACK days whose head commit has the same tree. Every job
 that failed or hit its time limit there and passed here is flaky: one comment in the ledger issue
 (LEDGER_TITLE) names the check, the failed and passed runs and the tests the failed log names. A test (or a check
-without test names) recorded REPEAT times within LOOKBACK days gets one Upkeep issue (lina#2005).
+without test names) recorded REPEAT times within LOOKBACK days gets one Upkeep issue.
 """
 
 from __future__ import annotations
@@ -125,7 +125,7 @@ def issue_body(subject: str, found: list[dict], ledger_url: str) -> str:
     return (f"## Summary\n{_quote(subject)} failed and then passed on the same tree {len(found)} times within "
             f"{LOOKBACK.days} days ([ledger]({ledger_url})).{runs}\n\n"
             "## Done when\n- [ ] The cause is named and fixed, and the check passes repeatedly on one tree.\n\n"
-            "## Context\nDepends on: none. Opened by the Flaky checks workflow (lina#2005).\n\nSize: S")
+            "## Context\nDepends on: none. Opened by the Flaky checks workflow.\n\nSize: S")
 
 
 def _paged(api: Api, path: str, key: str | None = None, limit: int | None = None) -> list[dict]:
@@ -163,13 +163,13 @@ def _open_once(api: Api, repo: str, body: dict, state: str) -> tuple[dict, bool]
 
 def ledger(api: Api, repo: str) -> dict:
     body = ("Checks that failed and then passed on the same tree, one comment each, written by the Flaky checks "
-            f"workflow (lina#2005). A test recorded {REPEAT} times within {LOOKBACK.days} days gets an Upkeep issue.")
+            f"workflow. A test recorded {REPEAT} times within {LOOKBACK.days} days gets an Upkeep issue.")
     return _open_once(api, repo, {"title": LEDGER_TITLE, "body": body}, "open")[0]
 
 
 def of_candidate(run: dict) -> bool:
-    """Whether the core asked for the run to check a Forge merge candidate, which must create no issue (lina#1139)."""
-    return (run["head_branch"] or "").startswith("lina-checks-")
+    """Whether the core asked for the run to check a Forge merge candidate, which must create no issue."""
+    return (run["head_branch"] or "").startswith("candidate-checks-")
 
 
 def failed_counterparts(api: Api, repo: str, run: dict, attempts: list[list[dict]]) -> list[tuple[dict, list[dict]]]:

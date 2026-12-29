@@ -54,11 +54,6 @@ echo "ok only system libraries"
 if [[ $(uname -s) == Linux ]]; then
     echo "needs $(readelf --version-info "$work/$name/psyche" | grep -oE 'GLIBC_[0-9.]+' | sort -Vu | tail -1) or newer"
 fi
-if find "$work/$name" -iname '*lina*' ! -path '*/licenses/*' | grep . ||
-    grep -il 'lina' "$work/$name/README.txt" "$work/$name/psyche-archive.json"; then
-    fail "the archive names a product"
-fi
-echo "ok names no product"
 
 # The folder can be renamed, moved and have a space in its path.
 mv "$work/$name" "$place"

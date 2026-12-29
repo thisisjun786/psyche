@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Checks a Dockerfile against the container image contract of docs/core/nodes.md#container-images-for-runs.
+// Checks a Dockerfile against the contract every container image of a run keeps.
 //
 //   node check.mjs <Dockerfile> --tag <goal>-<issue>:<short-tag> [--label key=value]... [--build-arg key=value]...
 //   node check.mjs <Dockerfile> --base [--label key=value]... [--build-arg key=value]...
@@ -8,7 +8,7 @@
 import { readFileSync, realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-const RUN_LABELS = ['lina.run', 'lina.goal', 'lina.expires', 'lina.node'];
+const RUN_LABELS = ['psyche.run', 'psyche.goal', 'psyche.expires', 'psyche.node'];
 const DIGEST = /^sha256:[0-9a-f]{64}$/;
 const SECRET_NAME = /(TOKEN|SECRET|PASSWORD|PASSWD|PRIVATE_KEY|API_?KEY|ACCESS_KEY|CREDENTIAL)/i;
 const SECRET_FILE = /(^|\/)(\.env(\.[^/]*)?|\.netrc|\.npmrc|\.pypirc|\.ssh|id_(rsa|ed25519|ecdsa|dsa)[^/]*|[^/]*\.(pem|key|p12|pfx))$/;
@@ -114,7 +114,7 @@ function check(text, opts) {
         labels = parent ? { ...parent.labels } : {};
         if (as > 0) stages.set(w[as + 1], { digest: from.digest, labels });
         if (/:latest(@|$)/.test(ref)) at(ins.line, `FROM ${ref} uses :latest; pin the base by digest`);
-        if (!opts.base && !from.stage && !pinned) at(ins.line, `FROM ${ref} is not pinned; write FROM <base>@sha256:<digest>, the base image the run's node holds (docker images --digests --filter label=lina.image.role=base)`);
+        if (!opts.base && !from.stage && !pinned) at(ins.line, `FROM ${ref} is not pinned; write FROM <base>@sha256:<digest>, the base image the run's node holds (docker images --digests --filter label=psyche.image.role=base)`);
         if (opts.base && !from.stage && !pinned && !/:[^/]+$/.test(ref)) at(ins.line, `FROM ${ref} names no version; give a tag or a digest`);
         break;
       }
@@ -149,23 +149,23 @@ function check(text, opts) {
     if (k in all) at(line, `label ${k} is set by the node for images a run builds; remove it`);
   }
   const want = opts.base ? 'base' : 'task';
-  if (all['lina.image.role'] !== want) at(line, `label lina.image.role must be ${want}`);
-  for (const k of ['lina.owner', 'lina.source']) {
+  if (all['psyche.image.role'] !== want) at(line, `label psyche.image.role must be ${want}`);
+  for (const k of ['psyche.owner', 'psyche.source']) {
     if (!all[k] || /\$/.test(all[k])) at(line, `label ${k} is missing`);
   }
   if (opts.base) {
-    for (const k of ['lina.image.expires', 'lina.base.digest']) {
+    for (const k of ['psyche.image.expires', 'psyche.base.digest']) {
       if (k in all) at(line, `label ${k} belongs on task images only; a base image is kept until it is replaced`);
     }
   } else {
-    const exp = all['lina.image.expires'];
+    const exp = all['psyche.image.expires'];
     const when = exp === undefined ? NaN : expiresAt(exp);
-    if (exp === undefined) at(line, 'label lina.image.expires is missing; give the UTC date the image may be removed, 7 days ahead by default');
-    else if (Number.isNaN(when)) at(line, `label lina.image.expires=${exp} is neither Unix seconds nor a UTC date (YYYY-MM-DD or ISO-8601 ending in Z)`);
-    else if (when <= opts.now) at(line, `label lina.image.expires=${exp} has already passed`);
-    const base = all['lina.base.digest'];
-    if (!base || !DIGEST.test(base)) at(line, 'label lina.base.digest must be the sha256:<digest> of the base in FROM');
-    else if (from.digest && base !== from.digest) at(line, `label lina.base.digest=${base} differs from the digest in FROM (${from.digest})`);
+    if (exp === undefined) at(line, 'label psyche.image.expires is missing; give the UTC date the image may be removed, 7 days ahead by default');
+    else if (Number.isNaN(when)) at(line, `label psyche.image.expires=${exp} is neither Unix seconds nor a UTC date (YYYY-MM-DD or ISO-8601 ending in Z)`);
+    else if (when <= opts.now) at(line, `label psyche.image.expires=${exp} has already passed`);
+    const base = all['psyche.base.digest'];
+    if (!base || !DIGEST.test(base)) at(line, 'label psyche.base.digest must be the sha256:<digest> of the base in FROM');
+    else if (from.digest && base !== from.digest) at(line, `label psyche.base.digest=${base} differs from the digest in FROM (${from.digest})`);
     if (!opts.tag) at(0, 'name the image with --tag <goal>-<issue>:<short-tag>');
     else {
       const m = opts.tag.match(/^(?:.*\/)?([a-z0-9]+(?:[._-][a-z0-9]+)*-[0-9]+):([A-Za-z0-9_][A-Za-z0-9_.-]{0,127})$/);

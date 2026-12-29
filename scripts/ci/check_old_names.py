@@ -5,7 +5,7 @@
 
 The old names are the store names of crates/storage/postgres/renames.tsv and the rules below: the work machine program, the
 header, the routes and API fields, the settings key, the module paths and the engine names.
-Migrations that already ran, the changelog, release notes, the frozen ARCHITECTURE and MANIFESTO and the map itself
+Migrations that already ran, the changelog, the frozen ARCHITECTURE and MANIFESTO and the map itself
 keep the old names. A file that must name one (the one-time moves and their tests) is listed in ALLOWED with why.
 
 The word "channel" is held the same way: in docs, API descriptions and comments it names only an outside messenger of
@@ -42,19 +42,17 @@ class Rule(NamedTuple):
 
 
 RULES = [
-    Rule("program", re.compile(r"lina-runner|lina_runner|LINA_RUNNER|runner_tools|runner_suite|serve/runner|(?i:\brunner protocol\b)"),
+    Rule("program", re.compile(r"runner_tools|runner_suite|serve/runner|(?i:\brunner protocol\b)"),
          "the host supplies the node program"),
-    Rule("worker", re.compile(r"lina-worker|lina_worker|LINA_WORKER|LINA Worker(?= \(| machines?\b| programs?\b| /)"),
-         "distinguish the host node from a worker run"),
     Rule("header", re.compile(r"(?i)x-hermes-session-token"), "use the authentication header defined by the host"),
-    Rule("route", re.compile(r"/api/lina/runner\b|/runner/(join|poll|runs|large-files)\b|/work/items\b|/work/settings\b|/api/lina/devices\b"),
+    Rule("route", re.compile(r"/runner/(join|poll|runs|large-files)\b|/work/items\b|/work/settings\b"),
          "use the routes defined by the host"),
     Rule("field", re.compile(r"\b(no_machine|MachinesView|RecordMachine|byMachine)\b"),
          "the API names a node: no_node, NodesView, RecordNode, byNode"),
     Rule("file", re.compile(r"\b(?:board|desk|goals|push|settings|talk|work)-client\.yaml\b|\bapi/nodes\.yaml\b|\bapi/runner\.yaml\b|\bcore/runner\.md\b|\bcore/work\.md\b|\bcore/brain\.md\b|\bwork-machines\.md\b"),
          "the files are api/{talk,goals,world,permissions,platform}.yaml, api/platform-node.yaml, core/nodes.md, core/goals.md and core/pages.md"),
     Rule("settings key", re.compile(r"devices\??\.workers\b"), "the settings key is devices.nodes"),
-    Rule("module", re.compile(r"\b(crate|lina_core)::(work|brain|refine|policy|ask|keep|roster)\b"),
+    Rule("module", re.compile(r"\bcrate::(work|brain|refine|policy|ask|keep|roster)\b"),
          "the module is under its domain: talk, goals, memory, world or permissions"),
     # See docs/development/modules.md for the seven engine names.
     Rule("engine", re.compile(r"(?i)\b(context|memory|brain|refine|refiner|goal|work|policy|dream) engine\b"
@@ -64,7 +62,7 @@ RULES = [
          "use the skill directory and session ID supplied by the host"),
     Rule("home", re.compile(r"\bHERMES_[A-Z]|\$\{?hermes_home\b|~/\.hermes\b|(?<![\w.])\.hermes/"),
          "Psyche Core uses PSYCHE_HOME (~/.psyche)"),
-    Rule("agent folder", re.compile(r"\bprofiles/<|\bprofiles/\{|join\(\"profiles\"\)|\bprofile_roots\b|LINA_HOME/profiles\b"),
+    Rule("agent folder", re.compile(r"\bprofiles/<|\bprofiles/\{|join\(\"profiles\"\)|\bprofile_roots\b"),
          "the host supplies the agent state directory"),
     Rule("events source", re.compile(r"VALUES \('work',|\bsource = 'work'|source === \"work\"|source: \"work\"|\"source\": \"work\""),
          "the goals domain's events carry source 'goals'"),
@@ -73,7 +71,7 @@ RULES = [
     Rule("tier", re.compile(r"\btier-[23]\b"),
          "say proxy judgment for tier 2 and the approval floor for tier 3"),
 ]
-CHANNEL_USE = ("\"channel\" names only an outside messenger of the channels domain (docs/core/channels.md); name the thing "
+CHANNEL_USE = ("\"channel\" names only an outside messenger of the channels domain ; name the thing "
                "itself, or say which messenger or \"outside channel\"")
 # What the channels domain holds of a channel: "channel messages", "channel readers".
 _HELD = (r"(?:accounts?|domain|exclusions?|exports?|extract\w*|handling|imports?|intake|items?|lines?|messages?|notices?"
@@ -99,7 +97,6 @@ CHANNEL_NAME = re.compile(r"[_<{$]|::|^-|^/|\w\.\w|/.*/|[a-z]Channel|Channels?[A
 CHANNEL_HOMES = re.compile(r"(?i)channel")
 # Path prefixes that use the word otherwise on purpose, and why.
 CHANNEL_EXCEPTIONS = {
-    "apps/web/tests/chat-layout.spec.ts": "the channels of a CSS colour",
     "crates/method/skills/recall/SKILL.md": "the chat and issue channels of whichever team the skill is used in",
 }
 # The last migration written before this rule. An applied migration never changes; a later one is checked.
@@ -122,7 +119,7 @@ COMMENTS = {
     **dict.fromkeys((".sh", ".yml", ".yaml", ".toml", ".service", ".conf", "Dockerfile", "Makefile"), _HASH),
     **dict.fromkeys((".html", ".svg", ".xml", ".plist"), _MARKUP),
 }
-API = "contracts/openapi/"
+API = "contracts/"
 # A description in an API file: quoted, inside a flow mapping, or the rest of the line and the deeper lines under it.
 # A mapping or a list there is the schema of a property with that name, not text.
 API_TEXT = re.compile(
@@ -142,7 +139,7 @@ STORE_USE = "the store name is the one in the third column of " + MAP
 
 # Paths no rule reads.
 SKIPPED = re.compile(
-    r"^(CHANGELOG\.md|.*/CHANGELOG\.md|changelog\.d/.*|docs/releases/.*|LICENSES/.*"
+    r"^(CHANGELOG\.md|.*/CHANGELOG\.md|changelog\.d/.*|LICENSES/.*"
     r"|(?:docs/)?(?:ARCHITECTURE|MANIFESTO)(?:\.ko)?\.md"
     r"|.*\.lock|.*lock\.json|.*\.generated\.ts|crates/storage/postgres/renames\.tsv"
     r"|scripts/ci/check_old_names\.py|tests/ci/test_check_old_names\.py)$"
@@ -150,14 +147,6 @@ SKIPPED = re.compile(
 
 # A file that names an old name on purpose: the kinds it may hold, and why.
 ALLOWED = {
-    # The node program moves the folder and the marker the earlier program wrote.
-    "services/node/src/main.rs": {"program"},
-    "services/node/src/skills.rs": {"program"},
-    "docs/core/nodes.md": {"program"},
-    # Before it goes back to an older release, the restore script reads that release's store.
-    "deploy/server/install.sh": {"store"},
-    "scripts/release/check_upgrade.sh": {"store"},
-    "docs/core/README.md": {"agent folder"},
     # The migration renames the events' source.
     f"{MIGRATIONS}0212_events_source_goals.sql": {"events source"},
     # An applied migration names the node table where it was, and 0220 moves the platform tables to public.
@@ -200,14 +189,6 @@ ALLOWED = {
     f"{MIGRATIONS}0451_world_misreading_and_counted_silence.sql": {"store"},
     f"{MIGRATIONS}0453_memory_exclusions.sql": {"store"},
     f"{MIGRATIONS}0461_cognition_owns_affection.sql": {"store"},
-    # Dated research records say where these tables were when they were read.
-    "docs/research/2166-long-term-behaviour.md": {"store"},
-    "docs/research/2166-seed-and-rubric.md": {"store"},
-    "docs/research/2188-worker-task-context.md": {"store"},
-    # The upgrade notes name what an installed server still holds and what its clients still send.
-    "docs/operations/upgrade-domain-names.md": {
-        "program", "settings key", "header", "route", "agent folder", "events source", "tool field", "placeholder", "home",
-    },
 }
 
 
@@ -241,7 +222,7 @@ def prose(path: str, text: str) -> list[tuple[int, str]]:
     if not pattern:
         return []
     parts = [(m.start("comment"), m.group("comment")) for m in pattern.finditer(text) if m.group("comment")]
-    if path.startswith(API):
+    if path.startswith(API) and path.endswith((".yaml", ".yml")):
         parts += [(m.start("text"), m.group("text")) for m in API_TEXT.finditer(text)]
     # Line comments that follow each other are one text.
     joined: list[tuple[int, str]] = []

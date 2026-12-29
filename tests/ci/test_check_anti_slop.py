@@ -20,8 +20,8 @@ class RuleFixture(NamedTuple):
     negatives: list[str]
 
 
-TS_TEST = "apps/web/src/sample.test.ts"
-TS_SOURCE = "apps/web/src/sample.ts"
+TS_TEST = "contracts/host/sample.test.ts"
+TS_SOURCE = "contracts/host/sample.ts"
 
 
 RULE_FIXTURES: dict[str, RuleFixture] = {
@@ -49,7 +49,7 @@ RULE_FIXTURES: dict[str, RuleFixture] = {
         ],
     ),
     "snapshot-test": RuleFixture(
-        "apps/web/src/sample.test.tsx",
+        "contracts/host/sample.test.tsx",
         [
             "expect(tree).toMatchSnapshot();\n",
             "expect(html).toMatchInlineSnapshot(`<div/>`);\n",
@@ -117,7 +117,7 @@ RULE_FIXTURES: dict[str, RuleFixture] = {
         ],
     ),
     "unannotated-skip": RuleFixture(
-        "apps/web/tests/sample.test.ts",
+        "contracts/host/sample.test.ts",
         [
             'test.skip("later", () => {});\n',
             'it.skip("x", () => {}); // skipped\n',
@@ -241,13 +241,13 @@ def test_rule_allows_negative_fixture(tmp_path: Path, rule_id: str, rel_path: st
     assert not matched, f"expected {rule_id} to allow {snippet!r}, got {matched}"
 
 
-def test_generated_and_vendored_paths_are_excluded(tmp_path: Path):
+def test_installed_built_and_browser_test_files_are_excluded(tmp_path: Path):
     _write_files(
         tmp_path,
         {
-            "apps/client/src/api/schema.generated.ts": "export const x = (1 as any); try {} catch {}\n",
-            "apps/web/src/kit/vendor.ts": "export const y = (2 as any); try {} catch {}\n",
-            "apps/web/tests/e2e.spec.ts": 'test.skip(true, "playwright conditional skip");\n',
+            "contracts/host/node_modules/vendor.ts": "export const x = (1 as any); try {} catch {}\n",
+            "contracts/host/dist/bundle.mjs": "try {} catch {}\n",
+            "apps/site/tests/e2e.spec.ts": 'test.skip(true, "playwright conditional skip");\n',
         },
     )
     scanned, findings = cas.check(tmp_path)
@@ -256,24 +256,24 @@ def test_generated_and_vendored_paths_are_excluded(tmp_path: Path):
 
 
 def test_cli_exits_one_on_error_and_emits_gha_annotation(tmp_path: Path):
-    _write_files(tmp_path, {"apps/web/src/bad.test.ts": 'const ok = 1;\ntest.only("bad", () => {});\n'})
+    _write_files(tmp_path, {"contracts/host/bad.test.ts": 'const ok = 1;\ntest.only("bad", () => {});\n'})
     proc = _run_cli(tmp_path)
     assert proc.returncode == 1, proc.stdout + proc.stderr
-    assert "::error file=apps/web/src/bad.test.ts,line=2::[focused-test]" in proc.stdout
+    assert "::error file=contracts/host/bad.test.ts,line=2::[focused-test]" in proc.stdout
     assert "1 error(s), 0 warning(s)" in proc.stdout
 
 
 def test_cli_warns_without_failing_unless_strict(tmp_path: Path):
-    _write_files(tmp_path, {"apps/web/src/prod.ts": "export const x = (1 as any);\n"})
+    _write_files(tmp_path, {"contracts/host/prod.ts": "export const x = (1 as any);\n"})
 
     normal = _run_cli(tmp_path)
     assert normal.returncode == 0, normal.stdout + normal.stderr
-    assert "::warning file=apps/web/src/prod.ts,line=1::[unsafe-any-cast]" in normal.stdout
+    assert "::warning file=contracts/host/prod.ts,line=1::[unsafe-any-cast]" in normal.stdout
     assert "0 error(s), 1 warning(s)" in normal.stdout
 
     strict = _run_cli(tmp_path, "--strict")
     assert strict.returncode == 1, strict.stdout + strict.stderr
-    assert "::warning file=apps/web/src/prod.ts,line=1::[unsafe-any-cast]" in strict.stdout
+    assert "::warning file=contracts/host/prod.ts,line=1::[unsafe-any-cast]" in strict.stdout
 
 
 @pytest.mark.parametrize("suffix,probe,rule", [
@@ -299,7 +299,7 @@ def test_regex_with_backtick_in_markdown_tsx_does_not_hide_later_code(tmp_path: 
 """
     assert "`" in text
     probe = "export const probe = (1 as any);\n"
-    _write_files(tmp_path, {"apps/web/src/markdown.tsx": text.rstrip("\n") + "\n" + probe})
+    _write_files(tmp_path, {"contracts/host/markdown.tsx": text.rstrip("\n") + "\n" + probe})
     _, findings = cas.check(tmp_path)
     probe_line = text.rstrip("\n").count("\n") + 2
     assert ("unsafe-any-cast", probe_line) in {(f.rule_id, f.line) for f in findings}
@@ -323,7 +323,7 @@ test("renders the hint", () => {
 
 
 def test_jsx_text_in_a_tsx_test_is_not_scanned_as_code(tmp_path: Path):
-    _write_files(tmp_path, {"apps/web/src/hint.test.tsx": _JSX_TEXT_TEST})
+    _write_files(tmp_path, {"contracts/host/hint.test.tsx": _JSX_TEXT_TEST})
     _, findings = cas.check(tmp_path)
     assert findings == []
 
@@ -340,7 +340,7 @@ describe.only("after a generic arrow", () => {});
 const label = <b>{`${name}`} test.only() text</b>;
 test.only("after a template in markup", () => {});
 """
-    _write_files(tmp_path, {"apps/web/src/focus.test.tsx": source})
+    _write_files(tmp_path, {"contracts/host/focus.test.tsx": source})
     _, findings = cas.check(tmp_path)
     assert [(f.rule_id, f.line) for f in findings] == [("focused-test", n) for n in (1, 3, 4, 7, 9)]
 

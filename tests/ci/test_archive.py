@@ -91,11 +91,8 @@ def test_a_product_adds_its_parts_and_leaves_psyches_alone(ready):
     assert listed["files"] == archive.entries(folder)
     assert listed["files"].items() >= psyche["files"].items()
     assert listed["files"].keys() - psyche["files"].keys() == {"print-shop", "shop/settings.json"}
-    # Neither the scripts nor the archive know any product.
-    for script in ("archive.py", "build_archive.sh", "test_archive.sh"):
-        text = (REPO / "scripts/release" / script).read_text().lower()
-        assert "lina" not in text.replace("'*lina*'", "").replace("'lina'", ""), script
-    assert "lina" not in json.dumps({**psyche, "files": [f for f in psyche["files"] if "licenses/" not in f]}).lower()
+    # check_psyche_alone.py keeps product names out of the scripts.
+    assert psyche["name"] == "psyche"
 
 
 @pytest.mark.parametrize("name", ["psyche", "Postgres", "README.txt", archive.LIST])

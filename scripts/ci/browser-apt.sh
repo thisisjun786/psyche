@@ -8,7 +8,7 @@ fi
 
 # install_browsers <playwright command> <browser>...
 # apt moves to its next mirror only when a connection goes silent, so a mirror that trickles held the step until the job's
-# own limit (lina#2896). Each part of a try has a limit; apt keeps finished packages, so the next try goes on from there.
+# own limit. Each part of a try has a limit; apt keeps finished packages, so the next try goes on from there.
 install_browsers() {
   local cli=$1 limit=${BROWSER_INSTALL_SECONDS:-120} mirrors=/etc/apt/apt-mirrors.txt try code
   shift

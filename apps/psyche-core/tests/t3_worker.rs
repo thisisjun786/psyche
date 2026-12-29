@@ -92,14 +92,24 @@ async fn a_single_approved_review_returns_verified_bytes_even_with_a_slow_reader
 #[tokio::test]
 async fn no_retry_or_success_from_another_launch_missing_changed_extra_or_masked_files() {
     let fixture = Fixture::new();
-    for task in ["wrong", "missing", "changed", "extra", "masked"] {
+    let tasks = [
+        "wrong",
+        "missing",
+        "changed",
+        "extra",
+        "masked",
+        "no-receipt",
+        "duplicate",
+        "wrong-path",
+    ];
+    for task in tasks {
         let (job, _) = fixture.start(task).await;
         assert_eq!(job.finish().await.unwrap(), Outcome::Unknown, "{task}");
         let worker = fixture.worker();
         assert_eq!(worker.recover(key(task)).await.unwrap(), Outcome::Unknown);
         assert!(worker.dispatch(key(task), task, |_, _| true).await.is_err());
     }
-    assert_eq!(fixture.launches().len(), 5);
+    assert_eq!(fixture.launches().len(), tasks.len());
 }
 
 #[tokio::test]
@@ -116,6 +126,15 @@ async fn cancel_waits_for_the_entire_tree_and_does_not_stop_another_session() {
         .join("state")
         .join(progress.id)
         .join("work");
+    // The worker has already written a matching file and flushed its receipt.
+    // Completion still depends on the whole tree exiting successfully.
+    timeout(Duration::from_secs(5), async {
+        while !work.join("sent").exists() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
     let pids = fs::read_to_string(work.join("pids")).unwrap();
     let alive = || {
         pids.split_whitespace()
@@ -133,6 +152,10 @@ async fn cancel_waits_for_the_entire_tree_and_does_not_stop_another_session() {
     );
     assert_eq!(alive(), 0);
     assert_eq!(job.finish().await.unwrap(), Outcome::Unknown);
+    assert_eq!(
+        fixture.worker().recover(key("wait")).await.unwrap(),
+        Outcome::Unknown
+    );
     assert!(matches!(
         other.finish().await.unwrap(),
         Outcome::Verified { .. }

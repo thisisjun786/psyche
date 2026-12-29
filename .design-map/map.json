@@ -1039,9 +1039,9 @@
         308
       ],
       "proof": {
-        "commit": "0fbb84bc5e03953a084e2ccf9f41c4c8371edb6d",
-        "checked_at": "2026-12-28",
-        "evidence": "2430 workspace tests and 19 doctests passed, 55 skipped. Linux CLI and threaded JSON-RPC tests cover isolated release, artifact checks, tree reaping, retry warnings and receipts after truncation."
+        "commit": "f88c5e8ef3767f40f8e0f14453d1a729aae7d3b1",
+        "checked_at": "2026-12-29",
+        "evidence": "555 runtime tests passed. Linux verified both protocols, release, confinement, receipts, retry warnings and orphan reaping on exit, cancellation or host death. No Python in the launch trace."
       }
     },
     {

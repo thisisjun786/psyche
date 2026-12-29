@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 //! A single outward tool, bound by the host to an authenticated session.
 //! The journal issues the only capability that can release its request.
+#[cfg(all(target_arch = "x86_64", target_pointer_width = "64"))]
+mod supervisor;
 mod wire;
 
 use psyche_outlets::{
@@ -15,7 +17,7 @@ use psyche_types::{ActResult, Call, Kind, SessionKey};
 use std::{
     fs::{self, File},
     io::{self, Read, Write},
-    os::unix::fs::DirBuilderExt,
+    os::unix::{fs::DirBuilderExt, process::CommandExt},
     path::{Path, PathBuf},
     process::{ChildStdin, Command, Stdio},
     sync::{Arc, Mutex},
@@ -23,9 +25,30 @@ use std::{
 };
 use tokio::sync::{mpsc, oneshot};
 
+const MAX_FRAME: usize = 4096;
+const SUPERVISE: &str = "--psyche-supervise-worker";
+
+/// Call at the very start of a trusted single-threaded executable, before
+/// starting the application or its async runtime. Return this status directly.
+pub fn supervisor_entry() -> Option<std::process::ExitCode> {
+    use std::process::ExitCode;
+    let mut args = std::env::args_os().skip(1);
+    if args.next()?.as_os_str() != SUPERVISE {
+        return None;
+    }
+    #[cfg(all(target_arch = "x86_64", target_pointer_width = "64"))]
+    if let (Some(worker), Some(proof), None) = (args.next(), args.next(), args.next())
+        && supervisor::run(Path::new(&worker), Path::new(&proof)).unwrap_or(false)
+    {
+        return Some(ExitCode::SUCCESS);
+    }
+    Some(ExitCode::FAILURE)
+}
+
 struct ExternalWorker {
     session: SessionKey,
     tool: String,
+    supervisor: PathBuf,
     program: PathBuf,
     state: PathBuf,
     protocol: Protocol,
@@ -33,11 +56,12 @@ struct ExternalWorker {
 }
 
 /// Install a dedicated child tool factory. The host owns the executable
-/// and a private persistent state directory outside writable project trees.
-/// Keep both paths independent of model input.
+/// running supervisor_entry, the worker and a private persistent state
+/// directory outside writable project trees. Keep paths independent of model input.
 pub fn install(
     parts: &mut crate::Parts,
     tool: String,
+    supervisor: PathBuf,
     program: PathBuf,
     state: PathBuf,
     protocol: Protocol,
@@ -48,6 +72,7 @@ pub fn install(
         Ok(Arc::new(ExternalWorker {
             session: key.clone(),
             tool: tool.clone(),
+            supervisor: supervisor.clone(),
             program: program.clone(),
             state: state.clone(),
             protocol,
@@ -62,7 +87,8 @@ impl ExternalWorker {
         if begun.session() != &self.session
             || call.tool != self.tool
             || call.act.kind != Kind::Outward
-            || call.args.len() > 4096
+            || call.args.len() > MAX_FRAME
+            || !self.supervisor.is_absolute()
             || !self.program.is_absolute()
             || !self.state.is_absolute()
         {
@@ -81,12 +107,14 @@ impl ExternalWorker {
         let private = |p: &Path| fs::DirBuilder::new().mode(0o700).create(p);
         private(&root).ok()?;
         private(&work).ok()?;
-        let mut child = Command::new("/usr/bin/python3")
-            .args(["-I", "-S", "-B", "-c", include_str!("supervisor.py")])
+        let mut child = Command::new(&self.supervisor)
+            .process_group(0)
+            .arg(SUPERVISE)
             .arg(&self.program)
             .arg(root.join("gone"))
             .env_clear()
             .env("PSYCHE_LAUNCH", &id)
+            .env("PSYCHE_HOST_PID", std::process::id().to_string())
             .current_dir(&work)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

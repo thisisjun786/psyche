@@ -3,7 +3,8 @@ use super::*;
 use psyche_outlets::worker::{Progress, Protocol};
 use psyche_runtime::{Decision, Live, Module, Stopped as StopStatus, advice, external};
 use serde_json::json;
-use std::os::unix::fs::PermissionsExt;
+#[path = "../external/fixture.rs"]
+mod fixture;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::{sync::mpsc, time::timeout};
 
@@ -125,12 +126,7 @@ impl Scene {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().to_owned();
         let program = root.join("worker");
-        let source = match protocol {
-            Protocol::JsonLines => include_str!("worker.py"),
-            Protocol::JsonRpc => include_str!("report.py"),
-        };
-        fs::write(&program, source).unwrap();
-        fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
+        fixture::build(&program);
         let state = root.join("state");
         fs::create_dir(&state).unwrap();
         let gate = Gate::new(Box::new(Policy(state.clone(), mode == "revoke")));
@@ -145,7 +141,15 @@ impl Scene {
         let (send, progress) = mpsc::channel(8);
         let answers = Arc::new(ChildAnswers::default());
         parts.advisor = Some(answers.clone());
-        external::install(&mut parts, "write".into(), program, state, protocol, send);
+        external::install(
+            &mut parts,
+            "write".into(),
+            env!("CARGO_BIN_EXE_psyche-supervisor").into(),
+            program,
+            state,
+            protocol,
+            send,
+        );
         parts.hidden = vec!["secret-password".into()];
         let mut settings = opening(dir.path(), Format::Messages);
         if mode == "limit" {
@@ -512,21 +516,6 @@ fn artifact_evidence_must_be_a_private_regular_file_with_exact_bytes() {
     assert!(verify().is_some());
     fs::write(file, "broken").unwrap();
     assert!(verify().is_none());
-}
-
-#[test]
-fn supervisor_confines_real_workers() {
-    assert!(
-        Command::new("/usr/bin/python3")
-            .arg("-ISB")
-            .arg(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/tests/external/test_supervisor.py"
-            ))
-            .status()
-            .unwrap()
-            .success()
-    );
 }
 
 #[tokio::test]

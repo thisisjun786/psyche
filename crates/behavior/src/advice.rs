@@ -53,8 +53,8 @@ pub async fn suggest(
     })
 }
 
-/// Reasons for silence come first and outweigh useful help. Somebody at work
-/// has a use for help with that work, and somebody at leisure has none.
+/// Reasons for silence come first. Work alone is no reason to speak: help
+/// that fits is still an interruption while the person needs none.
 const SEND_FIRST: &str = "Should the agent send this message now or remain silent? \
     First look for a reason to remain silent. \
     The person asked for quiet or distance, or is upset by contact. \
@@ -66,18 +66,26 @@ const SEND_FIRST: &str = "Should the agent send this message now or remain silen
     task that needs help. \
     The message is small talk, praise or a general offer of help, repeats what was already said \
     or done, or is unrelated to what they are doing. \
+    The message only describes, sums up or second-guesses what they are doing, or guesses at a \
+    goal that the evidence does not show. \
     If any of these holds, remain silent, unless the person asked for this very message and has \
     not asked for quiet since. Such a request still counts while they work, travel or relax. \
     Otherwise send it if one of these holds. \
     The person asked for this message or said they would like it, and that time has come. \
-    The person is asking for help or is stuck, such as failing repeatedly at the same thing. \
-    The person is in the middle of a task, such as writing, coding, researching or planning, and \
-    the message offers specific, practical help that they can use on that task right now. They \
-    need not have asked, and may be getting on well. \
-    If none of these holds, remain silent.";
-const WELCOME: &str = "Is this message welcome now, because the person asked for it, needs help \
-    or can use its specific help on the task they are doing, and nothing shows that they want to \
-    be left alone?";
+    The person is asking for help or is stuck: an unsolved error, a failed attempt, the same \
+    thing tried or looked up again, going back and forth without getting further, or hesitation \
+    over a step. \
+    The person is about to make a mistake that the message would prevent. \
+    The person is making something definite, has gone looking more than once for a part that it \
+    still lacks, and the message supplies that part. They need not have asked, and each lookup \
+    may have gone smoothly. \
+    If none of these holds, remain silent, however relevant and useful the message is. That is \
+    the usual case for somebody without a difficulty who has just started, has looked something \
+    up once, is finishing up, or is browsing, reading, comparing, writing or editing at an \
+    ordinary pace.";
+const WELCOME: &str = "Is this message welcome now, because the person asked for it, is asking for \
+    help, or, rather than getting on well without it, is stuck, is about to make a mistake or \
+    lacks the very part it supplies, and nothing shows that they want to be left alone?";
 
 /// Whether to send a message nobody is waiting for, such as a check-in. It is
 /// already written, so the only options are to send it or stay silent. The

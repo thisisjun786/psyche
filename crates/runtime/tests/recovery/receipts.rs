@@ -6,7 +6,7 @@ use psyche_outlets::{
     wire::{front, wire},
 };
 use psyche_runtime::{
-    drive::receipts::{Attempt, FileReceipts, Outlet},
+    drive::receipts::{Attempt, FileReceipts, Outlet, Recorded, Source},
     host::private::PrivateHost,
 };
 use std::{fs, sync::Mutex};
@@ -20,6 +20,7 @@ enum Reply {
     Answer,
     Cancel(Cancel),
     Failed,
+    Deferred,
 }
 
 type Emit = Arc<dyn Fn(Measurement) + Send + Sync>;
@@ -119,6 +120,9 @@ impl Model for Provider {
                 Reply::Retry => ModelError::Later { after_ms: Some(1) },
                 Reply::Long => ModelError::TooLong,
                 Reply::Failed => ModelError::Fatal("offline".into()),
+                Reply::Deferred => {
+                    return Err(ModelError::BudgetDeferred(psyche_types::BudgetStop::Busy));
+                }
                 Reply::CountedRejection | Reply::Answer | Reply::Cancel(_) => {
                     let rejected = matches!(reply, Reply::CountedRejection);
                     let cancel = if let Reply::Cancel(c) = reply {
@@ -617,4 +621,67 @@ async fn failed_cancelled_written_and_quiet_are_distinct() {
     assert_eq!(rows[0].receipt.plain, None);
     assert_eq!(rows[1].receipt.output, Some(2));
     assert_eq!(rows[2].receipt.account.as_deref(), Some("pool"));
+}
+
+/// A question without a claim records each send, and tells a retry of the same
+/// bytes from a new request. A closed budget made no send.
+#[tokio::test]
+async fn a_question_without_a_driver_records_its_own_sends() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let ask = |outlet: Arc<dyn Outlet>, replies: Vec<Reply>, missing: Arc<AtomicUsize>| {
+        let provider = Provider {
+            script: Arc::new(Mutex::new(replies.into_iter())),
+            emit: None,
+        };
+        let source = Source {
+            owner: owner(),
+            engine: "advice".into(),
+            step: "question/1".into(),
+        };
+        let missing = move |lost| missing.store(lost, Ordering::Relaxed);
+        Recorded::new(&provider, source, outlet, Arc::new(missing))
+    };
+    let wire = |byte| Wire {
+        bytes: vec![byte],
+        plain: vec![byte],
+        ends: vec![1],
+        marks: vec![],
+    };
+    let dir = fresh();
+    let files = || Arc::new(FileReceipts::at(dir.path()));
+    let missing = Arc::new(AtomicUsize::new(0));
+    let model = ask(
+        files(),
+        vec![Reply::Deferred, Reply::Retry, Reply::Answer, Reply::Answer],
+        missing.clone(),
+    );
+    let (first, second, cancel) = (wire(1), wire(2), Cancel::default());
+    for (wire, answers) in [
+        (&first, false),
+        (&first, false),
+        (&first, true),
+        (&second, true),
+    ] {
+        assert_eq!(model.send(wire, &cancel).await.is_ok(), answers);
+    }
+    drop(model);
+    assert_eq!(missing.load(Ordering::Relaxed), 0);
+    let rows = files().read(&owner()).unwrap().attempts;
+    let numbers: Vec<_> = rows
+        .iter()
+        .map(|row| (row.receipt.request, row.receipt.attempt))
+        .collect();
+    assert_eq!(numbers, [(1, 2), (1, 3), (2, 1)]);
+    for row in &rows {
+        assert_eq!(
+            (row.engine.as_str(), row.step.as_str(), row.fence),
+            ("advice", "question/1", 0)
+        );
+    }
+
+    // A receipt that cannot be written is reported, and the answer still comes.
+    let model = ask(Arc::new(Full), vec![Reply::Answer], missing.clone());
+    assert!(model.send(&first, &cancel).await.is_ok());
+    drop(model);
+    assert_eq!(missing.load(Ordering::Relaxed), 1);
 }

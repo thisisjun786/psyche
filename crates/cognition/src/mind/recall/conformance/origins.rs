@@ -102,7 +102,7 @@ pub(super) async fn check(v: &dyn View, o: &Owner, other: &Owner) {
             item: Item::Claim(4),
             ranks: Default::default(),
             score: 1.,
-            inside: None,
+            inside: false,
             judged: None,
             advice: None,
             audit: None,

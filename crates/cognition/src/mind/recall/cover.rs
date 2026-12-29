@@ -55,5 +55,5 @@ pub(super) async fn credit(
         }
     }
     // Stable, so hits without the credit keep their order.
-    ranking.hits.sort_by(Ranked::order);
+    ranking.hits.sort_by(|a, b| b.score.total_cmp(&a.score));
 }

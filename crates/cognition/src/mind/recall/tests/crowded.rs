@@ -68,18 +68,29 @@ fn a_crowded_period_keeps_its_relevant_entry_in_any_storage_order() {
 }
 
 #[test]
-fn entries_only_the_date_supports_follow_relevance_not_storage() {
-    let hits = |ids: &[u64], score| {
-        let hit = |&id| Hit {
-            item: Item::Claim(id),
-            score,
-        };
-        ids.iter().map(hit).collect::<Vec<_>>()
+fn many_entries_that_only_share_the_date_do_not_bury_a_topical_match() {
+    let mut stored: Vec<_> = (0..120)
+        .map(|n| (told(&format!("chore {n}"), YESTERDAY + n), vec![]))
+        .collect();
+    let topical = ["planted orchid", "orchid"];
+    stored.extend(topical.map(|text| (told(text, 1_000), vec![])));
+    stored.push((told("saw orchid", YESTERDAY + 500), vec![]));
+    let found = ranked(&stored, "What planted orchid yesterday?", None);
+    let mut first = found[..3].to_vec();
+    first.sort_unstable();
+    assert_eq!(first, ["orchid", "planted orchid", "saw orchid"]);
+}
+
+#[test]
+fn a_period_without_a_topic_counts_all_of_its_entries_alike() {
+    let hit = |id, score| Hit {
+        item: Item::Claim(id),
+        score,
     };
-    let closest = [hits(&[1, 2, 3], 1.0), hits(&[4], 0.5)].concat();
-    let merged = period::merge(vec![Item::Claim(9), Item::Claim(2)], closest, 4);
-    let expected = [hits(&[9, 2, 1, 3], 1.0)].concat();
-    assert_eq!(merged, expected);
+    let closest = vec![hit(1, 1.0), hit(2, 1.0), hit(4, 0.5)];
+    assert_eq!(period::merge(vec![], closest.clone(), 9), closest);
+    let merged = period::merge(vec![hit(9, 0.5), hit(2, 0.25)], closest, 3);
+    assert_eq!(merged, [hit(9, 1.5), hit(2, 1.25), hit(1, 1.0)]);
 }
 
 /// Prefers old entries, like a reranker that never sees a date.
@@ -160,15 +171,30 @@ fn a_date_never_lifts_a_suspected_injection_or_a_missing_source() {
         audit: None,
     };
     let mut hits = vec![
-        hit(1, None, 0.9, None),
-        hit(2, None, 0.8, None),
-        hit(3, None, 0.7, None),
-        hit(4, None, 0.6, None),
-        hit(5, Some(1), 0.2, Some(0.9)),
-        hit(6, Some(2), 0.1, Some(0.1)),
-        hit(7, Some(3), -1., None),
+        hit(1, false, 0.9, None),
+        hit(2, false, 0.8, None),
+        hit(3, false, 0.7, None),
+        hit(4, false, 0.6, None),
+        hit(5, true, 0.2, Some(0.9)),
+        hit(6, true, 0.1, Some(0.1)),
+        hit(7, true, -1., None),
     ];
     period::keep(&mut hits);
     let ids: Vec<_> = hits.iter().map(|h| h.item.clone()).collect();
     assert_eq!(ids, [1, 2, 6, 3, 4, 5, 7].map(Item::Claim));
+}
+
+#[test]
+fn a_question_about_a_day_alone_is_answered_from_that_day() {
+    let mut stored: Vec<_> = (0..60)
+        .map(|n| (told(&format!("I did what I do, part {n}"), n), vec![]))
+        .collect();
+    stored.push((told("I fixed the gate", YESTERDAY + 1), vec![]));
+    stored.extend((0..20).map(|n| (told(&format!("chore {n}"), YESTERDAY + 2 + n), vec![])));
+    let found = ranked(&stored, "What did I do yesterday?", None);
+    let that_day = |text: &String| !text.contains("part");
+    assert!(
+        found.iter().take(12).filter(|t| that_day(t)).count() >= 6,
+        "{found:?}"
+    );
 }

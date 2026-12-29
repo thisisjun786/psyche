@@ -17,6 +17,7 @@ const SHARE: usize = 3;
 const LIFTED: usize = 4;
 
 /// A search by time scores an entry inside the span 1, and one outside less.
+/// [`merge`] adds the relevance of those inside.
 pub(super) fn holds(hit: &Hit) -> bool {
     hit.score >= 1.0
 }
@@ -43,7 +44,7 @@ pub(super) async fn relevant(
     terms: &str,
     limit: usize,
     deadline: Instant,
-) -> Vec<Item> {
+) -> Vec<Hit> {
     let Some(within) = overlap(q.scope.within, span) else {
         return vec![];
     };
@@ -74,15 +75,24 @@ pub(super) async fn relevant(
     }
     let mut found: Vec<_> = votes.into_iter().collect();
     found.sort_by(|a, b| b.1.total_cmp(&a.1));
-    found.into_iter().map(|(item, _)| item).collect()
+    found
+        .into_iter()
+        .map(|(item, vote)| Hit {
+            item,
+            score: vote as f32,
+        })
+        .collect()
 }
 
 /// Put the relevant entries before the rest of the period and its neighbours.
-pub(super) fn merge(relevant: Vec<Item>, closest: Vec<Hit>, limit: usize) -> Vec<Hit> {
-    let seen: std::collections::BTreeSet<_> = relevant.iter().cloned().collect();
+pub(super) fn merge(relevant: Vec<Hit>, closest: Vec<Hit>, limit: usize) -> Vec<Hit> {
+    let seen: std::collections::BTreeSet<_> = relevant.iter().map(|hit| hit.item.clone()).collect();
     relevant
         .into_iter()
-        .map(|item| Hit { item, score: 1.0 })
+        .map(|hit| Hit {
+            score: 1.0 + hit.score,
+            ..hit
+        })
         .chain(closest.into_iter().filter(|hit| !seen.contains(&hit.item)))
         .take(limit)
         .collect()
@@ -96,21 +106,21 @@ pub(super) fn keep(hits: &mut [Ranked]) {
     let (mut inside, mut lifted) = (0, 0);
     for at in 0..hits.len() {
         if lifted < LIFTED
-            && hits[at].inside.is_none()
+            && !hits[at].inside
             && inside < (at + 1) / SHARE
             && let Some(ahead) = hits[at..].iter().position(liftable)
         {
             hits[at..=at + ahead].rotate_right(1);
             lifted += 1;
         }
-        inside += usize::from(hits[at].inside.is_some());
+        inside += usize::from(hits[at].inside);
     }
 }
 
 /// A fitting date never lifts a suspected injection, or a statement whose
 /// source is missing. A typed judge puts the latter below zero.
 fn liftable(hit: &Ranked) -> bool {
-    hit.inside.is_some()
+    hit.inside
         && hit.advice.is_none_or(|advice| {
             advice.prompt_injection.unwrap_or(0.0) < 0.5 && hit.judged.is_some_and(|s| s >= 0.0)
         })

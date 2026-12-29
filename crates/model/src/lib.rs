@@ -4,10 +4,6 @@
 pub mod budget;
 pub mod judgment;
 mod live;
-pub mod replay;
-pub mod thinking;
-pub mod usage;
-pub mod wire;
 /// Sign in to a ChatGPT subscription.
 pub mod chatgpt {
     pub use crate::live::{AuthError, BrowserLogin, DeviceLogin, Login, codex_signed_in};
@@ -28,9 +24,9 @@ pub mod keychain {
     pub use crate::live::keychain::{Entry, KeychainError};
 }
 pub use live::{
-    Clock, Connection, DevicePrompt, Gateway, GrokSession, Measurement, OAuthClient, Provider,
-    RiyaReceipt, SETTLES_WITHIN, SignIn, Standing, Subscription, SubscriptionStop,
-    recorded_diagnostic, responses_diagnostic, settle, subscription_diagnostic,
+    Clock, Connection, DevicePrompt, Gateway, GrokSession, OAuthClient, Provider, RiyaReceipt,
+    SETTLES_WITHIN, SignIn, Standing, Subscription, recorded_diagnostic, responses_diagnostic,
+    settle, subscription_diagnostic,
 };
 use psyche_outlets::model::{Answering, ModelError, Piece, Stop};
 use psyche_types::Cancel;

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-use psyche_model::wire::{affinity, wire};
+use psyche_outlets::wire::{affinity, wire};
 use psyche_outlets::{
     At, BoxFuture, Cancel, Owner,
     commit::{Commit, Committed, Record, RecordReader},

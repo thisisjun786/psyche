@@ -5,16 +5,13 @@ use super::{
     account::{Account, Credential, UsageError, identity},
     limits::{Reading, spent},
 };
-use crate::{
-    live::{
-        failure::{classify, later},
-        subscription::{
-            Subscription, fatal,
-            slots::{Ask, Halt, Report, Slot, Slots},
-        },
-        transport::{failed_body, http, interruptible},
+use crate::live::{
+    failure::{classify, later},
+    subscription::{
+        Subscription, fatal,
+        slots::{Ask, Halt, Report, Slot, Slots},
     },
-    wire::readdress,
+    transport::{failed_body, http, interruptible},
 };
 use psyche_outlets::BoxFuture;
 use psyche_types::{Cancel, ModelError};
@@ -22,11 +19,35 @@ use reqwest::{
     Client, Response, StatusCode,
     header::{HeaderMap, RETRY_AFTER},
 };
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::sync::{Arc, Mutex, PoisonError};
 
 /// Stands for no account, so nothing recorded under it is ever replayed.
 const NOBODY: &str = "0000000000000000";
+
+/// Readdress an encoded request after another account takes over. It returns
+/// None when the request already belongs to this account.
+fn readdress(bytes: &[u8], tag: &str) -> Result<Option<Vec<u8>>, ModelError> {
+    #[derive(serde::Deserialize)]
+    struct Key<'a> {
+        prompt_cache_key: &'a str,
+    }
+    let invalid = |_| ModelError::Fatal("Invalid model request".into());
+    let key: Key = serde_json::from_slice(bytes).map_err(invalid)?;
+    let (shared, owner) = key
+        .prompt_cache_key
+        .split_once('-')
+        .ok_or_else(|| ModelError::Fatal("Invalid model request".into()))?;
+    if owner == tag {
+        return Ok(None);
+    }
+    let mut body: Value = serde_json::from_slice(bytes).map_err(invalid)?;
+    body["prompt_cache_key"] = json!(format!("{shared}-{tag}"));
+    if let Some(input) = body["input"].as_array_mut() {
+        input.retain(|item| item["type"] != "reasoning");
+    }
+    serde_json::to_vec(&body).map(Some).map_err(invalid)
+}
 
 pub(in crate::live) struct Direct {
     pub slots: Slots,

@@ -3,6 +3,7 @@
 //! Pieria instructs, Moirai learns in the background and recalls. The same
 //! questions go to the default memory and to the worker it replaced.
 use super::*;
+use crate::experiential::{BASE, EFFORT, MODEL};
 use psyche_outlets::past::{Past, What};
 use psyche_record::{Session, Sessions};
 use psyche_types::*;
@@ -142,21 +143,17 @@ impl Home {
     }
 
     fn command(&self, psyche: &Path, session: &str, engines: &str, wait: bool) -> Command {
-        let mut command = Command::new("python3");
+        let mut command = Command::new(psyche);
         command
-            .arg(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/evaluation/experiential.py"
-            ))
-            .arg("--exec")
-            .arg(psyche)
             .arg("--evaluation-at-ms")
             .arg(NOW.0.to_string())
-            .args(["run", "--model", "deepseek-flash-latest"])
-            .args(["--effort", "high", "--session", session])
+            .args(["run", "--model", MODEL])
+            .args(["--effort", EFFORT, "--session", session])
             .args(["--engines", engines])
             .current_dir(self.dir.path().join("work"))
             .env("PSYCHE_HOME", self.dir.path())
+            .env("ICARUS_BASE_URL", BASE)
+            .env("PSYCHE_FORMAT", "openai-responses")
             .envs(BUDGET.map(|(name, value)| (name, value.to_string())))
             .env_remove("PSYCHE_MIND")
             .env_remove("EXPERIENTIAL_API_KEY")
@@ -170,7 +167,7 @@ impl Home {
         command
     }
 
-    /// The credential helper hands the key to the child process only.
+    /// The key goes into the environment of this child process only.
     fn run(&self, session: &str, engines: &str, wait: bool, words: &str) -> Result<String, String> {
         let exe = std::env::current_exe().map_err(text)?;
         let psyche = exe
@@ -180,6 +177,8 @@ impl Home {
             .filter(|path| path.exists())
             .ok_or("build the psyche command first")?;
         let mut command = self.command(&psyche, session, engines, wait);
+        let key = settings_key().map_err(|_| "check the Experiential key in the OMP settings")?;
+        command.env("ICARUS_API_KEY", key);
         let output = command.arg(words).output().map_err(text)?;
         let error = String::from_utf8_lossy(&output.stderr);
         // Status 6 says a tool was refused. The words are in the journal all the
@@ -531,6 +530,9 @@ mod tests {
         for worker in [Worker::Mind, Worker::Legacy] {
             let home = Home::new(worker).unwrap();
             let command = home.command(Path::new("psyche"), "ask", "pieria,moirai", false);
+            assert_eq!(command.get_program(), "psyche");
+            // Only starting the command loads the key.
+            assert!(command.get_envs().all(|(name, _)| name != "ICARUS_API_KEY"));
             let args: Vec<_> = command.get_args().collect();
             let run = args.iter().position(|arg| *arg == "run").unwrap();
             assert_eq!(args[run - 2], "--evaluation-at-ms");

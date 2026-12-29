@@ -40,7 +40,7 @@ impl Model for Scenario {
     }
 
     fn wire_after(&self, request: &Request, prior: Option<&Receipt>) -> Result<Wire, ModelError> {
-        psyche_model::wire::wire_after(request, self.format, "stable", prior)
+        psyche_outlets::wire::wire_after(request, self.format, "stable", prior)
     }
 
     fn send<'a>(

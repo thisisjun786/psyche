@@ -2,7 +2,11 @@
 //! Bind one session to explicit foreground and background model routes.
 use super::*;
 use crate::calls::{self, Endpoint, Plan, Route};
-use psyche_model::budget::{Budget, Limits, Task};
+use psyche_model::{
+    budget::{Budget, Limits},
+    judgment::ModelJudge,
+};
+use psyche_outlets::budget::Task;
 use psyche_runtime::{SummaryModel, drive::receipts::FileReceipts, host::private::PrivateHost};
 use psyche_types::CallProfile;
 use std::{ffi::OsString, num::NonZeroU64};
@@ -193,14 +197,13 @@ impl Tiers {
 
     /// Rare questions of the app itself. The session's model answers them
     /// unless the background has one of its own.
-    pub fn judge(&self, model: &str) -> (PrivateHost, CallProfile) {
+    pub fn judge(&self, model: &str) -> Arc<ModelJudge> {
         let mut route = self.plan.background.clone();
         if route.profile.model.is_empty() {
             route.profile.model = model.into();
         }
-        let host = PrivateHost::new(self.metered(Task::Periodic, &route), calls::SHORT)
-            .with_hidden(self.hidden.clone());
-        (host, route.profile)
+        let gateway = self.metered(Task::Periodic, &route);
+        Arc::new(ModelJudge::new(gateway, route.profile, calls::SHORT))
     }
 
     pub fn memory(&self) -> Arc<PrivateHost> {
@@ -227,7 +230,7 @@ impl Tiers {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use psyche_model::budget::{Charge, Completion, Deferred};
+    use psyche_outlets::budget::{Charge, Completion, Deferred};
 
     fn open(path: &Path, values: &[(&str, &str)]) -> Arc<Budget> {
         let limits = limits(|name| {

@@ -26,6 +26,17 @@ For the first public alpha, the [release plan](../DESIGN-MAP.md) calls for
 | **Larnax** | Selects reviewed methods and pins a version for each run. Hosts supply the tools and verify results. |
 | **RIYA** | The [built-in gateway](../../model-gateway/README.md) implements Chat Completions in `psyche-model`. The mock server supplies scripted replies for tests. |
 
+## Layers
+
+| Layer | Packages | May use |
+| --- | --- | --- |
+| Contracts | `psyche-types`, `psyche-outlets` | Only a lower contract |
+| Engines | `psyche-behavior`, `psyche-cognition`, `psyche-world`, `psyche-model`, `psyche-storage`, `psyche-method` | Contracts, never another engine or the runtime |
+| Runtime and adapters | `psyche-runtime` with its helper crates, `psyche-seat-pg`, `psyche-recall-pg`, `psyche-embed` | Contracts. The runtime uses no engine. An adapter names the one engine it serves and storage |
+| Applications | `psyche-core`, `psyche-mind-cli` | Everything they assemble |
+
+[The layer check](ci.md#the-crates) lists the exact edges of every package.
+
 ## Core and product contract
 
 The **Core Slot** is the contract a product core implements to connect the engines. An **Outlet** names a point in a run, such as the arrival of a message. A **Plug** supplies behavior at that point. The core checks proposals and commits records. A Plug cannot grant permission or prevent a stop ([0034](../decisions/0034-psyche-proposes-core-commits.md)).
@@ -34,7 +45,7 @@ The **Core Slot** is the contract a product core implements to connect the engin
 | --- | --- | --- | --- | --- |
 | `psyche-core` | [`apps/psyche-core/`](../../apps/psyche-core/README.md) | Psyche Core | SUL 1.0 | Built-in Psyche Core, which assembles the engines and provides `psyche` and `psyche-terminal` |
 | `psyche-contract` | [`crates/contract/`](../../crates/contract/README.md) | Core Slot | MIT | Product declarations including `made_for`, features, agents, world, texts and methods |
-| `psyche-outlets` | [`crates/outlets/`](../../crates/outlets/README.md) | Core Slot | MIT | Outlet and Plug interfaces, private runs, models, session storage and engine commits |
+| `psyche-outlets` | [`crates/outlets/`](../../crates/outlets/README.md) | Core Slot | MIT | Outlet and Plug interfaces, private runs, models, session storage and engine commits. Its `requests` feature adds journal replay, request encoding, usage and budget contracts |
 | `psyche-permission` | [`crates/permission/`](../../crates/permission/README.md) | Core Slot | MIT | Checks exact outward acts and user decisions against host policy |
 
 Shared schemas and the module graph live in [`contracts/`](../../contracts/README.md). The [Psyche Terminal guide](../../terminal/README.md) covers the `psyche-terminal` command included with Psyche Core.
@@ -47,7 +58,7 @@ Shared schemas and the module graph live in [`contracts/`](../../contracts/READM
 | `psyche-types` | [`crates/types/`](../../crates/types/README.md) | Icarus | MIT | Shared identities, calls, journal entries, child recovery and model data |
 | `psyche-loop` | [`crates/loop/`](../../crates/loop/README.md) | Icarus | MIT | State transitions for run events and host effects |
 | `psyche-record` | [`crates/record/`](../../crates/record/README.md) | Icarus | MIT | File-backed session journals, crash recovery and durable approval records |
-| `psyche-model` | [`crates/model/`](../../crates/model/README.md) | Icarus, RIYA | MIT | Journal replay, RIYA transport, stream collection and usage receipts |
+| `psyche-model` | [`crates/model/`](../../crates/model/README.md) | Icarus, RIYA | MIT | RIYA transport, subscriptions, stream collection, the budget ledger and judgments |
 | `psyche-children` | [`crates/children/`](../../crates/children/README.md) | Icarus | MIT | Child session lifecycle and recovery |
 | `psyche-compact` | [`crates/compact/`](../../crates/compact/README.md) | Icarus | MIT | Context compaction and continuation summaries |
 | `psyche-tools` | [`crates/tools/`](../../crates/tools/README.md) | Icarus | MIT | Tool runner and `psyche-worker` helper |

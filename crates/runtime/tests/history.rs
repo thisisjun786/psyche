@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-use psyche_model::wire::wire;
+use psyche_outlets::wire::wire;
 use psyche_outlets::{
     BoxFuture,
     outlets::{
@@ -275,7 +275,7 @@ async fn offset_metadata_never_changes_either_wire() {
             );
             assert!(outer["item"].get("utc_offset_min").is_none());
         }
-        let (_, request, _) = psyche_model::replay::replay(&key(), s.items().unwrap()).unwrap();
+        let (_, request, _) = psyche_outlets::replay::replay(&key(), s.items().unwrap()).unwrap();
         assert_eq!(request.messages[0].blocks.len(), 4);
         let pair = [Format::Messages, Format::Responses]
             .map(|format| wire(&request, format, "test").unwrap().bytes);

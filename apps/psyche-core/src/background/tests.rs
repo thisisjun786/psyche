@@ -101,7 +101,7 @@ struct Script {
 
 impl Model for Script {
     fn wire(&self, request: &Request) -> Result<Wire, ModelError> {
-        use psyche_model::wire::{affinity, wire};
+        use psyche_outlets::wire::{affinity, wire};
         wire(
             request,
             psyche_outlets::model::Format::Messages,

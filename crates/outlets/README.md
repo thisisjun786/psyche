@@ -18,6 +18,19 @@ The [Harbor example](examples/harbor.rs) assembles a note and returns it at EOF.
 A product can supply its own work without changing an engine. Keep durable
 records and permission decisions in the core.
 
+## Prepare requests and spend a budget
+
+The `requests` feature holds the rules that a runtime and a model gateway must
+share, so that neither depends on the other. Engines do not need it.
+
+- [`replay`](src/replay.rs) turns a journal into the next request and
+  [`wire`](src/wire.rs) into bytes. [`thinking`](src/thinking.rs) holds the
+  portable setting. Nothing in them sends a request.
+- [`usage`](src/usage.rs) counts a send. A model that reports each attempt
+  implements `MeasuredModel`.
+- [`budget`](src/budget.rs) has the `Allowance` a sender asks before background
+  work. The host supplies the ledger, such as `psyche_model::budget::Budget`.
+
 ## Extend a run
 
 An [Outlet](src/engine.rs) names a point in a run. Implement `Plug<O>` for
@@ -136,7 +149,8 @@ calls in the same session. `At` remains an instant for ordering and deadlines.
 
 * [Model](src/model.rs) separates preparing bytes with `Model::wire` from
   sending them with `Model::send`. The returned `Answering` stream must
-  reach `Piece::End` before any call can run.
+  reach `Piece::End` before any call can run. `Model::diagnostic` names a
+  failure by a fixed text that is safe to record. Wrappers pass it through.
 * [Embed](src/embed.rs) turns stored text or queries into vectors with a
   host-selected model. Compare vectors only within the same model name.
 * [Store](src/store.rs) opens a session and issues a `Writer`. Each append

@@ -269,7 +269,7 @@ impl Script {
 
 impl Model for Script {
     fn wire(&self, r: &Request) -> Result<Wire, ModelError> {
-        psyche_model::wire::wire(r, Format::Messages, "equiv")
+        psyche_outlets::wire::wire(r, Format::Messages, "equiv")
     }
     fn send<'a>(
         &'a self,

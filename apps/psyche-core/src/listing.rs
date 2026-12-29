@@ -449,7 +449,7 @@ mod tests {
 
     #[test]
     fn expiration_requires_more_than_an_hour() {
-        use psyche_model::{
+        use psyche_outlets::{
             usage::{Attempt, receipt},
             wire,
         };

@@ -1,17 +1,22 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
-use crate::{cases::Card, memory::Memory, records::Actions};
+use crate::{
+    cases::Card,
+    experiential::{Client, Completion, EFFORT, Failure, MAX_OUTPUT, MODEL, unfenced},
+    memory::Memory,
+    records::Actions,
+};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use std::{
     io::Write,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
-    time::Instant,
+    process::{Command, Output, Stdio},
+    time::{Duration, Instant},
 };
 
 pub enum Backend {
     Fixture,
-    Live,
+    Live(Box<Result<Client, Failure>>),
     Runtimes { pi: PathBuf, icarus: PathBuf },
 }
 
@@ -53,13 +58,6 @@ pub struct Call {
     status: &'static str,
 }
 
-#[derive(Deserialize)]
-struct Completion {
-    model: Option<String>,
-    content: String,
-    tokens: Option<u64>,
-}
-
 impl Backend {
     pub fn labels(&self) -> [&'static str; 2] {
         match self {
@@ -74,17 +72,17 @@ impl Backend {
         input: &Input<'_>,
         calls: &mut Vec<Call>,
     ) -> Option<(Vec<Finding>, Option<Reply>)> {
-        let adapter: Option<&Path> = match self {
+        let route = match self {
             Self::Fixture => {
                 let (findings, reply) = fixture(input);
                 return Some((findings, Some(reply)));
             }
-            Self::Live => None,
-            Self::Runtimes { pi, icarus } => Some(if candidate { icarus } else { pi }),
+            Self::Live(client) => Route::Riya(client),
+            Self::Runtimes { pi, icarus } => Route::Adapter(if candidate { icarus } else { pi }),
         };
-        let findings: Vec<Finding> = invoke(adapter, "deduce", DEDUCE, json!(input), calls)?;
+        let findings: Vec<Finding> = invoke(route, "deduce", DEDUCE, json!(input), calls)?;
         let reply = invoke(
-            adapter,
+            route,
             "apply",
             APPLY,
             json!({"card": input.card, "question": input.question, "findings": findings}),
@@ -99,10 +97,78 @@ fn pinned(stage: &str) -> bool {
     matches!(stage, "stage1" | "store")
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum Route<'a> {
+    Adapter(&'a Path),
+    /// A key that could not be loaded is recorded with every call.
+    Riya(&'a Result<Client, Failure>),
+}
+
+impl Route<'_> {
+    fn send(
+        self,
+        stage: &str,
+        system: &str,
+        user: &str,
+        max_output: u32,
+    ) -> Result<Completion, &'static str> {
+        let status = |failure| match failure {
+            Failure::Configuration => "configuration",
+            Failure::Transient => TRANSIENT,
+            Failure::Failed => "adapter_failed",
+        };
+        match self {
+            Self::Riya(client) => {
+                let client = client.as_ref().map_err(|e| status(*e))?;
+                let mut done = client.complete(system, user, max_output).map_err(status)?;
+                if !pinned(stage) {
+                    done.model = None;
+                } else if done.model.is_none() {
+                    return Err("adapter_failed");
+                }
+                Ok(done)
+            }
+            Self::Adapter(path) => {
+                let mut request = json!({"system": system, "user": user, "settings": settings()});
+                request["settings"]["max_tokens"] = json!(max_output);
+                let output = launch(path, &request.to_string()).map_err(|_| "unavailable")?;
+                match output.status.code() {
+                    Some(0) => serde_json::from_slice(&output.stdout).map_err(|_| "unparseable"),
+                    Some(3) => Err("configuration"),
+                    Some(75) => Err(TRANSIENT),
+                    _ => Err("adapter_failed"),
+                }
+            }
+        }
+    }
+}
+
+const TRANSIENT: &str = "transient";
+
+fn launch(path: &Path, request: &str) -> std::io::Result<Output> {
+    let mut child = Command::new(path)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()?;
+    let sent = child.stdin.take().unwrap().write_all(request.as_bytes());
+    let output = child.wait_with_output()?;
+    sent.map(|()| output)
+}
+
+/// How long to wait before the next retry, or `None` to give up.
+pub(crate) fn wait(stage: &str, retries: usize) -> Option<Duration> {
+    match (pinned(stage), retries) {
+        (true, 0..3) => Some(Duration::from_secs(4 << retries)),
+        (false, 0) => Some(Duration::ZERO),
+        _ => None,
+    }
+}
+
 // Both runtime adapters see exactly the same tasks and inference limits. A
 // process receives only the request on stdin, never the oracle or arm label.
 pub(crate) fn invoke<T: DeserializeOwned>(
-    adapter: Option<&Path>,
+    route: Route<'_>,
     stage: &'static str,
     system: &str,
     user: Value,
@@ -114,13 +180,9 @@ pub(crate) fn invoke<T: DeserializeOwned>(
         Value::String(text) => text,
         other => other.to_string(),
     };
-    let mut request = json!({"system": system, "user": user});
-    if adapter.is_some() || pinned(stage) {
-        request["settings"] = settings();
-        if stage == "store" {
-            request["settings"]["max_tokens"] = json!(32_768);
-        }
-    }
+    // Background extraction answers for a whole conversation at once, under
+    // the same cap Core gives it. Only the reader keeps the short one.
+    let max_output = if stage == "store" { 32_768 } else { MAX_OUTPUT };
     let start = Instant::now();
     let mut call = Call {
         stage,
@@ -131,58 +193,21 @@ pub(crate) fn invoke<T: DeserializeOwned>(
         status: "unavailable",
     };
     let result = loop {
-        let mut command = match adapter {
-            Some(path) => Command::new(path),
-            None => {
-                let mut python = Command::new("python3");
-                python.arg(concat!(
-                    env!("CARGO_MANIFEST_DIR"),
-                    "/evaluation/experiential.py"
-                ));
-                if pinned(stage) {
-                    python
-                        .arg(format!("--{stage}"))
-                        .env_remove("EXPERIENTIAL_API_KEY");
+        let response = match route.send(stage, system, &user, max_output) {
+            Ok(response) => response,
+            // Only a failed transport is sent again. No answer was seen, so a
+            // retry cannot select a better one. The receipt records each one.
+            Err(status) => {
+                if status == TRANSIENT
+                    && let Some(pause) = wait(stage, call.retries)
+                {
+                    call.retries += 1;
+                    std::thread::sleep(pause);
+                    continue;
                 }
-                python
+                call.status = status;
+                break None;
             }
-        };
-        let output = command
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .and_then(|mut child| {
-                let sent = child
-                    .stdin
-                    .take()
-                    .unwrap()
-                    .write_all(request.to_string().as_bytes());
-                let output = child.wait_with_output()?;
-                sent.map(|_| output)
-            });
-        let Ok(output) = output else { break None };
-        // Only a failed transport is sent again. No answer was seen, so a
-        // retry cannot select a better one. The receipt records each one.
-        let allowed = if pinned(stage) { 3 } else { 1 };
-        if output.status.code() == Some(75) && call.retries < allowed {
-            call.retries += 1;
-            if pinned(stage) {
-                std::thread::sleep(std::time::Duration::from_secs(2 << call.retries));
-            }
-            continue;
-        }
-        if !output.status.success() {
-            call.status = match output.status.code() {
-                Some(3) => "configuration",
-                Some(75) => "transient",
-                _ => "adapter_failed",
-            };
-            break None;
-        }
-        call.status = "unparseable";
-        let Ok(response) = serde_json::from_slice::<Completion>(&output.stdout) else {
-            break None;
         };
         // A transient failure has no receipt. The successful retry alone
         // cannot tell us the total cost of this stage.
@@ -190,11 +215,13 @@ pub(crate) fn invoke<T: DeserializeOwned>(
             call.tokens = response.tokens;
         }
         call.model = response.model;
-        let Some(answer) = decode(stage, &response.content) else {
-            break None;
+        let answer = decode(stage, &response.content);
+        call.status = if answer.is_some() {
+            "ok"
+        } else {
+            "unparseable"
         };
-        call.status = "ok";
-        break Some(answer);
+        break answer;
     };
     call.elapsed_ms = Some(start.elapsed().as_millis());
     calls.push(call);
@@ -202,12 +229,7 @@ pub(crate) fn invoke<T: DeserializeOwned>(
 }
 
 pub(crate) fn decode<T: DeserializeOwned>(stage: &str, content: &str) -> Option<T> {
-    let content = content.trim();
-    let text = content
-        .strip_prefix("```json")
-        .and_then(|s| s.strip_suffix("```"))
-        .unwrap_or(content)
-        .trim();
+    let text = unfenced(content);
     // Serde accepts positional arrays for structs. An abstention needs named fields.
     if pinned(stage) && !text.starts_with('{') {
         return None;
@@ -216,7 +238,7 @@ pub(crate) fn decode<T: DeserializeOwned>(stage: &str, content: &str) -> Option<
 }
 
 pub fn settings() -> Value {
-    json!({"provider": "experiential", "model": "deepseek-flash-latest", "reasoning_effort": "high", "max_tokens": 2048})
+    json!({"provider": "experiential", "model": MODEL, "reasoning_effort": EFFORT, "max_tokens": MAX_OUTPUT})
 }
 
 // Match only what reached inference. This has no access to Case, expected

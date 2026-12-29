@@ -6,7 +6,7 @@ use super::{Commit, Error, driver::Driver, stream::Report};
 use crate::host::history;
 use psyche_compact::{Accepted, Budget, Recovery, Reduction, Trigger, plan, recover};
 use psyche_loop::{Do, Event as Input};
-use psyche_model::replay::replay;
+use psyche_outlets::replay::replay;
 use psyche_types::{
     Anchors, Block, ChildHow, ConversationItem, Entry, Format, How, Item, ModelError, Receipt,
     Request, Reset, Role, Shortened, SourceRef, Stop,
@@ -507,7 +507,7 @@ pub(super) fn fit_output(window: Option<u64>, used: u64, request: &mut Request) 
     };
     let room = window.saturating_sub(used).saturating_sub(MARGIN);
     let limit = u64::from(request.max_output);
-    let thinking = psyche_model::thinking::budget(request.thinking.as_ref())
+    let thinking = psyche_outlets::thinking::budget(request.thinking.as_ref())
         .filter(|_| request.effort != "none")
         .map_or(0, u64::from);
     let least = limit.min(thinking + ANSWER);
@@ -526,7 +526,7 @@ pub(super) fn fit_output(window: Option<u64>, used: u64, request: &mut Request) 
 pub(super) fn prompt_tokens(items: &[Item], request: &Request, summary: Option<&Summary>) -> u64 {
     match summary {
         // This prompt stops at the last accepted input, not at the last item.
-        Some(Summary::Overflow(_, accepted)) => psyche_model::usage::total(accepted)
+        Some(Summary::Overflow(_, accepted)) => psyche_outlets::usage::total(accepted)
             .unwrap_or_else(|| Costs::new(&[]).used(&[], request)),
         _ => Costs::new(items).used(items, request),
     }

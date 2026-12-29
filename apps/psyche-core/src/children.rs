@@ -5,7 +5,7 @@ use crate::{hands, program::Failure};
 use psyche_model::Gateway;
 use psyche_outlets::BoxFuture;
 use psyche_outlets::model::{
-    Affinity, Answering, Block, Model, ModelError, Receipt, Request, Wire,
+    Affinity, Answering, Block, Diagnostic, Model, ModelError, Receipt, Request, Wire,
 };
 use psyche_record::Begun;
 use psyche_record::tools::{Effect, Gone, Identity, Pending, Reopened, Survivors, Tools};
@@ -48,6 +48,10 @@ impl Model for ChildGuidance {
             }
         }
         self.gateway.wire_after(&child, prior)
+    }
+
+    fn diagnostic(&self, error: &ModelError) -> Option<Diagnostic> {
+        self.gateway.diagnostic(error)
     }
 
     fn send<'a>(

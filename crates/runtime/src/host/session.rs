@@ -349,7 +349,7 @@ impl<'a, S: Store> SessionOutlets<'a, S> {
                 ..*last
             });
         }
-        let (_, request, _) = psyche_model::replay::replay(self.session.key(), &items)
+        let (_, request, _) = psyche_outlets::replay::replay(self.session.key(), &items)
             .map_err(|_| Error::Sequence)?;
         let gone = known(&items);
         let child = self.parent()?.is_some();
@@ -664,8 +664,8 @@ impl<'a, S: Store> SessionOutlets<'a, S> {
 #[cfg(test)]
 mod selection_tests {
     use super::*;
-    use psyche_model::{replay::replay, wire::wire};
     use psyche_outlets::{BoxFuture, model::Request};
+    use psyche_outlets::{replay::replay, wire::wire};
     use psyche_permission::{Gate, Rules};
     use psyche_record::FileStore;
     use psyche_types::{

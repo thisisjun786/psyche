@@ -103,7 +103,7 @@ async fn receive(
             attempt.started = true;
         }
         match piece {
-            Piece::Usage(update) => psyche_model::usage::merge(&mut attempt.counts, update),
+            Piece::Usage(update) => psyche_outlets::usage::merge(&mut attempt.counts, update),
             Piece::Text(piece) => preview.push_str(&piece),
             Piece::Block(block) => {
                 match &block {

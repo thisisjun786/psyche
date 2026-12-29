@@ -74,7 +74,7 @@ one runs. `Session::record` syncs the earlier `Entry::Pending` and the later
 Call `advance` when the conversation itself needs to pass outstanding children.
 Process preceding non-child calls in the runtime first.
 
-`psyche_model::replay` renders `PENDING_RESULT` and appends late settlements
+`psyche_outlets::replay` renders `PENDING_RESULT` and appends late settlements
 as messages naming the original tool, call, outcome and text. Both entries
 remain in the journal. Send the recorded result once. Never add a second
 tool result or render a replacement from mutable state.

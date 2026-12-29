@@ -476,7 +476,8 @@ async fn postgres_replays_later_forget_and_exclusion_from_the_tracked_ledger() {
 #[tokio::test]
 async fn recovery_keeps_spent_and_unsettled_budgets_with_their_journals() {
     use crate::live::budget_name;
-    use psyche_model::budget::{Budget, Charge, Completion, Deferred, Limits, Task};
+    use psyche_model::budget::{Budget, Limits};
+    use psyche_outlets::budget::{Charge, Completion, Deferred, Task};
     use std::sync::Arc;
 
     let root = tempfile::tempdir().unwrap();

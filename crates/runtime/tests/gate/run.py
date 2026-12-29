@@ -128,7 +128,7 @@ def session(exe, engine, prompts, key=None, long=False):
             command = [exe]
         else:
             # Avoid a test-name prefix on the first JSON frame on single-core hosts.
-            command = [exe, "benchmark::mock_gateway_session", "--exact", "--nocapture", "--format=terse"]
+            command = [exe, "mock_gateway_session", "--exact", "--nocapture", "--format=terse"]
             env.update(ICARUS_GATE_DRIVER="1", ICARUS_BASE_URL=gateway.url, ICARUS_API_KEY=gateway.token)
         server = threading.Thread(target=gateway.serve_forever, args=(0.01,), daemon=True)
         with subprocess.Popen(command, env=env, cwd=workspace, stdin=subprocess.PIPE,
@@ -187,9 +187,13 @@ def binaries():
     result = {}
     for package, targets in (("psyche-runtime", ["live_tools", "live_scenes", "live", "delegation",
                                                 "child_actions", "dispatch"]),
-                             ("psyche-record", ["damage"])):
+                             ("psyche-record", ["damage"]),
+                             # The runtime alone has no model, so the kit assembles the session.
+                             ("icarus-kit", ["gate"])):
         command = ["cargo", "test", "--release", "--locked", "--no-run", "--message-format=json",
                    "-p", package]
+        if package == "icarus-kit":
+            command.extend(["--manifest-path", "tests/icarus-kit/Cargo.toml"])
         if package == "psyche-runtime":
             command.append("--lib")
         for target in targets:
@@ -235,7 +239,7 @@ def checks(bins):
         for name in names:
             require(f"test {name} ... ok" in result.stdout, f"Missing or skipped check: {name}")
         print(f"{target}: {len(names)} passed")
-    local(bins["live_tools"])
+    local(bins["gate"])
 
 
 def compare(icarus, pi, key=None):
@@ -276,9 +280,9 @@ def run_gate(pi, live):
     require(sys.platform == "linux", "The full RSS gate requires Linux.")
     bins = binaries()
     checks(bins)
-    compare(bins["live_tools"], pi)
+    compare(bins["gate"], pi)
     if live:
-        compare(bins["live_tools"], pi, credential())
+        compare(bins["gate"], pi, credential())
     print("Four axes passed. Errors: 0")
 
 

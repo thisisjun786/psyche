@@ -81,7 +81,7 @@ impl<'a> Costs<'a> {
                 Entry::Shortened(_) | Entry::ModelChanged { .. } => break,
                 Entry::Withdrawn { .. } => withdrawn = true,
                 Entry::Used(r)
-                    if let Some(input) = psyche_model::usage::total(r)
+                    if let Some(input) = psyche_outlets::usage::total(r)
                         && let Some((answer, tail)) = items[index + 1..].split_first()
                         && matches!(&answer.event, Entry::Answer { answer, .. } if matches!(answer.end, Some(Stop::Done | Stop::Calls))) =>
                 {

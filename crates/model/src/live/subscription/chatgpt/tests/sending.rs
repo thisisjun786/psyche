@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 use super::*;
-use crate::{Gateway, Measurement, Provider, SignIn, Subscription, subscription_diagnostic};
+use crate::{Gateway, Provider, SignIn, Subscription, subscription_diagnostic};
 use psyche_outlets::model::Model;
+use psyche_outlets::{model::Diagnostic, usage::Measurement};
 use psyche_types::{
     Affinity, Block, CHATGPT_STATE, Cancel, ConversationItem, Instructions, Json, Lane, ModelError,
     Piece, Request, Role, Stop, Tool, Wire,
@@ -161,7 +162,7 @@ fn asked(server: &Server) -> Vec<String> {
     requests.iter().map(account).collect()
 }
 
-fn stopped(result: Result<Vec<Piece>, ModelError>) -> crate::SubscriptionStop {
+fn stopped(result: Result<Vec<Piece>, ModelError>) -> Diagnostic {
     let Err(ModelError::Fatal(reason)) = result else {
         panic!("not stopped: {result:?}");
     };

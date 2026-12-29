@@ -1,17 +1,17 @@
 // SPDX-License-Identifier: MIT
-use super::{Clock, Measurement, Recorder, SendGuard};
-use crate::{
-    budget::{Budget, Completion, Permit, Task},
-    thinking::Protocol,
-    wire::{self, Dialect},
-};
+use super::{Clock, Recorder, SendGuard};
+use crate::budget::{Budget, Permit};
 use psyche_types::{Format, Receipt, Request};
 use std::sync::Arc;
 use std::{collections::VecDeque, env, time::Duration};
 
 use psyche_outlets::{
     BoxFuture, Cancel,
-    model::{Answering, Model, ModelError, Piece, Wire},
+    budget::{Completion, Task},
+    model::{Answering, Diagnostic, Model, ModelError, Piece, Wire},
+    thinking::Protocol,
+    usage::{MeasuredModel, Measurement},
+    wire::{self, Dialect},
 };
 use reqwest::{
     Client, ClientBuilder, Response,
@@ -31,6 +31,7 @@ use super::{
         self, Direct, Lane, Provider, Serving, Subscription,
         grok::{self, Trouble, direct::Direct as GrokHttp},
         slots::{Ask, Halt, Report, Slot},
+        subscription_diagnostic,
     },
 };
 
@@ -182,11 +183,22 @@ impl Model for Gateway {
             ) => Dialect::Chat(&route.provider),
             Carrier::Http(_) | Carrier::Grok(..) | Carrier::Subscription(_) => Dialect::Direct,
             Carrier::Direct(lane) => {
+                crate::chatgpt::check_effort(&request.model, &request.effort)
+                    .map_err(|reason| ModelError::Fatal(reason.into()))?;
                 tag = lane.tag(&request.model);
                 Dialect::ChatGpt(&tag)
             }
         };
         wire::encode(request, self.format, &self.affinity, prior, dialect)
+    }
+    fn diagnostic(&self, error: &ModelError) -> Option<Diagnostic> {
+        match error {
+            ModelError::Fatal(reason) => subscription_diagnostic(reason),
+            error => responses_diagnostic(error).map(|text| Diagnostic {
+                text,
+                resumes: None,
+            }),
+        }
     }
     fn send<'a>(
         &'a self,
@@ -194,6 +206,12 @@ impl Model for Gateway {
         cancel: &'a Cancel,
     ) -> BoxFuture<'a, Result<Box<dyn Answering + 'a>, ModelError>> {
         Box::pin(self.start(wire, cancel))
+    }
+}
+
+impl MeasuredModel for Gateway {
+    fn observed(&self, emit: Arc<dyn Fn(Measurement) + Send + Sync>) -> Arc<dyn Model> {
+        Arc::new(self.with_observer(move |measurement| emit(measurement)))
     }
 }
 
@@ -856,7 +874,7 @@ impl SendGuard<'_> {
             }
         } else {
             let response = body.get("response").unwrap_or(body);
-            let mut counts = crate::usage::Observations::new(self.format);
+            let mut counts = psyche_outlets::usage::Observations::new(self.format);
             if self.format == Format::Responses {
                 self.prompt = response["error"]["usage"]["input_tokens"]
                     .as_u64()
@@ -868,7 +886,7 @@ impl SendGuard<'_> {
                 response["model"].as_str().map(String::from),
                 response["account"].as_str().map(String::from),
             );
-            crate::usage::merge(&mut self.usage, update);
+            psyche_outlets::usage::merge(&mut self.usage, update);
         }
         // Only an answer in progress arrives here, so its limit is not retried
         // within the attempt. A new attempt starts on the next sign-in.

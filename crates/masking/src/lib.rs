@@ -3054,6 +3054,38 @@ mod tests {
     }
 
     #[test]
+    fn multiline_secret_values_protect_package_fields() {
+        for (start, end) in [
+            ("password: |", ""),
+            ("token: !!str >- # folded", ""),
+            ("password: |2+", ""),
+            ("password = \"\"\"", "\"\"\"\n"),
+            ("'token' = '''", "'''\n"),
+        ] {
+            let text = format!("{start}\n  input-otp: \"^1.2.4\"\n{end}widget-otp: \"^2.3.4\"");
+            for masked in [stored(&text), captured(&text), file_content(&text, false), model_content(&text)] {
+                assert!(!masked.contains("1.2.4"), "{masked}");
+                assert!(masked.contains("2.3.4"), "{masked}");
+            }
+        }
+    }
+
+    #[test]
+    fn quoted_form_parameters_are_not_dependencies() {
+        for text in [
+            r#"mode=login;input-otp="^1.2.4""#,
+            r#"input-otp="^1.2.4";mode=login"#,
+            r#"https://example.org/path?mode=login;auth-token="1.2.4""#,
+            "mode=login; input-otp='1.2.4'",
+            "mode=login&input-otp='1.2.4'",
+        ] {
+            for masked in [stored(text), captured(text), file_content(text, false), model_content(text)] {
+                assert!(!masked.contains("1.2.4"), "{masked}");
+            }
+        }
+    }
+
+    #[test]
     fn secret_sections_protect_versions_until_the_next_sibling() {
         for (protected, public) in [
             ("password:\n  input-otp: \"^1.2.4\"\n", "dependencies:\n  input-otp: \"^1.2.4\""),

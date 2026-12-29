@@ -409,6 +409,7 @@ fn one_hundred_parallel_sessions_keep_prompts_events_and_receipts_separate() {
                 );
                 let mut expected = serde_json::to_value(&events[2]).unwrap();
                 expected["engine"] = Value::Null;
+                expected["cost_usd"] = Value::Null;
                 expected["session"] = json!(session);
                 assert_eq!(serde_json::from_str::<Value>(&cache).unwrap(), expected);
             });

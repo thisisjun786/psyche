@@ -639,9 +639,12 @@ mod tests {
                 .contains("Now it is 1970-01-01 Thursday 13:00 there.")
         );
         let reopened = Plug::<Opening>::at(&a, &opening, &late).await.unwrap();
-        assert!(reopened[0].text.contains(
-            "Now it is 1970-01-01 Thursday 13:00 there. At 1970-01-01 Thursday 08:00 you were at Here."
-        ));
+        // Nothing was due since, so they are where they were.
+        assert!(
+            reopened[0]
+                .text
+                .contains("Now it is 1970-01-01 Thursday 13:00 there and you are at Here.")
+        );
         talks.0.lock().unwrap().extend(hour);
         let again = Plug::<Heard>::at(&a, &heard, &late).await;
         assert_eq!(again.unwrap(), [], "the same hour twice");

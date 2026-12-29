@@ -796,6 +796,7 @@ fn seeded_whitespace_across_every_entry_kind() {
                     read: None,
                     written: None,
                     output: None,
+                    cost_usd: None,
                     account: Some(value.clone()),
                     front_len: 0,
                     front: [0; 32],

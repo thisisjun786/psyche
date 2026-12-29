@@ -20,6 +20,9 @@ fn entry() -> Piece {
     )
 }
 
+/// How long a failed step of the world stays claimed: a request with all its retries, twice.
+const LEASE_MS: u64 = 2 * 360_000;
+
 struct Journal {
     _dir: tempfile::TempDir,
     seat: Arc<FileSeat>,
@@ -199,9 +202,9 @@ async fn unreadable_answers_exhaust_each_step_once_and_leave_the_owner_halted() 
     for attempt in 1..=9 {
         assert_eq!(journal.calls(), attempt);
         assert_eq!(journal.done().await as u64, (attempt - 1) / 3);
-        // Advance past the world's lease (two 120-second run budgets).
-        journal.wall.fetch_add(241_000, Ordering::SeqCst);
-        tokio::time::advance(Duration::from_secs(241)).await;
+        // Advance past the world's lease.
+        journal.wall.fetch_add(LEASE_MS + 1000, Ordering::SeqCst);
+        tokio::time::advance(Duration::from_millis(LEASE_MS + 1000)).await;
         settle().await;
     }
     assert!(bg.jobs[0].is_finished());

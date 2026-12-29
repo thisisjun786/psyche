@@ -358,6 +358,14 @@ async fn absence(year: &Year, now: At) {
     // Far more exchanges than one batch holds. The first is given an archived
     // memory, and all of them use it.
     const USES: u64 = 100;
+    let restarted = || {
+        Hygiene::new(
+            year.hygiene.store.clone(),
+            year.seat.clone(),
+            year.diary.clone(),
+            owner(),
+        )
+    };
     let plumber = year.row(261, "Lindqvist").await.stored;
     for n in 0..USES {
         let mut lines = vec![
@@ -371,6 +379,9 @@ async fn absence(year: &Year, now: At) {
         year.diary.add(&format!("missed/{n}"), at, lines);
     }
     let before = year.sizes().await;
+    // A second session of the same person has been idle since.
+    let idle = restarted();
+    idle.state().until = Some(At(year.at(241).0 - 1));
     assert!(year.hygiene.open(now).await.is_err());
     assert_eq!(year.sizes().await, before);
     db.batch_execute("DROP TRIGGER fault ON psyche_seat.memories")
@@ -387,15 +398,8 @@ async fn absence(year: &Year, now: At) {
     let used = uses().await;
     assert_eq!(used.confirmed, plumber.usage.confirmed + USES);
     assert_eq!(used.exposures, plumber.usage.exposures + 1);
-    let restarted = || {
-        Hygiene::new(
-            year.hygiene.store.clone(),
-            year.seat.clone(),
-            year.diary.clone(),
-            owner(),
-        )
-    };
     assert_eq!(restarted().open(now).await.unwrap().counted, 0);
+    assert_eq!(idle.open(now).await.unwrap().counted, 0);
     assert_eq!(uses().await, used);
     // Children of the first two settle only now. Just the handoff is new, and
     // it counts once, whether this process or the next one sees it.
@@ -413,6 +417,7 @@ async fn absence(year: &Year, now: At) {
     }
     let mut expected = used;
     expected.handoffs += 2;
+    expected.last_used_at = Some(moment(At(now.0 + 2)));
     assert_eq!(uses().await, expected);
 }
 

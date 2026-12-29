@@ -423,6 +423,8 @@ fn reports(ended: &Ended, texts: &BTreeMap<Ref, String>) -> Vec<Report> {
     let (run, at) = (&ended.run, moment(ended.at));
     let (mut asked, mut answer) = (ended.asked.clone(), String::new());
     let (mut task, mut earlier) = (String::new(), String::new());
+    // A handoff happened when its child settled, which can be much later.
+    let mut handed = at;
     let add = |to: &mut String, text: &str| {
         to.push('\n');
         to.push_str(text);
@@ -446,6 +448,7 @@ fn reports(ended: &Ended, texts: &BTreeMap<Ref, String>) -> Vec<Report> {
                 let args: serde_json::Value = serde_json::from_str(&args.0).unwrap_or_default();
                 let known = ended.since.is_some_and(|since| line.at <= since);
                 let to = if known { &mut earlier } else { &mut task };
+                handed = handed.max(moment(line.at));
                 add(to, args["task"].as_str().unwrap_or_default());
             }
             _ => {}
@@ -466,7 +469,10 @@ fn reports(ended: &Ended, texts: &BTreeMap<Ref, String>) -> Vec<Report> {
         signal,
         at,
     };
-    let handoff = |s: &&Ref| report(s, "handoff", Signal::HandoffAttached);
+    let handoff = |s: &&Ref| Report {
+        at: handed,
+        ..report(s, "handoff", Signal::HandoffAttached)
+    };
     if ended.since.is_some() {
         let before = repeated(&given, &asked, &words(&earlier));
         attached.retain(|source| !before.contains(source));

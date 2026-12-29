@@ -81,7 +81,8 @@ project, and pass the live withdrawal authority, also for a restored database.
 - `record` applies one event confirmed by the host: an exposure, a use, a
   handoff or a decision event. Give each event a stable ID and retry an
   uncertain result with it. A record remembers its last 64
-  IDs, and separately those of its last 64 exposures.
+  IDs, and separately those of its last 64 exposures. It ignores an unknown event
+  that is no newer than one it has forgotten, so report a backlog oldest first.
 - `report` applies many events, and the latest ranking of each memory. `habits`
   returns the counts and archive flags without any text.
 - `read`, `find` and `search` include archived rows. Pass rows with `Stored::due` to

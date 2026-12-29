@@ -65,6 +65,18 @@ pub struct Stored {
     /// and must not push out the ones that count.
     events: Vec<String>,
     exposures: Vec<String>,
+    #[serde(default)]
+    event_times: Times,
+    #[serde(default)]
+    exposure_times: Times,
+}
+
+/// When the events of one list happened, in the same order.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+struct Times {
+    kept: Vec<Moment>,
+    /// The latest that the list has forgotten.
+    forgotten: Option<Moment>,
 }
 
 /// How many event IDs a record remembers to recognize a retry.
@@ -92,6 +104,8 @@ impl Stored {
             ranked: None,
             events: Vec::new(),
             exposures: Vec::new(),
+            event_times: Times::default(),
+            exposure_times: Times::default(),
         }
     }
 
@@ -146,26 +160,33 @@ impl Stored {
 
     /// Apply one event under the host's stable ID for it. A blank ID, or one
     /// of the last [`EVENTS_KEPT`] applied to this record, changes nothing.
-    /// Exposures are counted separately.
+    /// An unknown one no newer than those already forgotten may be one of them,
+    /// so it changes nothing either. Two hosts can therefore report the same
+    /// backlog. Exposures are counted separately.
     #[must_use]
     pub fn apply(&mut self, event: &str, signal: Signal, now: Moment) -> bool {
-        let seen = |s: &Self| match signal {
-            Signal::Exposed => s.exposures.iter().any(|e| e == event),
-            _ => s.events.iter().any(|e| e == event),
+        let (ids, times) = match signal {
+            Signal::Exposed => (&self.exposures, &self.exposure_times),
+            _ => (&self.events, &self.event_times),
         };
-        if event.trim().is_empty() || seen(self) {
+        let maybe = times.forgotten.is_some_and(|last| now <= last);
+        let seen = maybe || ids.iter().any(|e| e == event);
+        if event.trim().is_empty() || seen {
             return false;
         }
         let changed = self.change(signal, now);
         if changed {
-            let ids = match signal {
-                Signal::Exposed => &mut self.exposures,
-                _ => &mut self.events,
+            let (ids, times) = match signal {
+                Signal::Exposed => (&mut self.exposures, &mut self.exposure_times),
+                _ => (&mut self.events, &mut self.event_times),
             };
             if ids.len() == EVENTS_KEPT {
                 ids.remove(0);
+                let first = (!times.kept.is_empty()).then(|| times.kept.remove(0));
+                times.forgotten = times.forgotten.max(first);
             }
             ids.push(event.into());
+            times.kept.push(now);
         }
         changed
     }
@@ -261,5 +282,42 @@ mod tests {
         }
         assert_eq!(row.events.len(), EVENTS_KEPT);
         assert_eq!(row.exposures.len(), EVENTS_KEPT);
+    }
+
+    #[test]
+    fn a_backlog_that_two_hosts_report_counts_once() {
+        let mut row = Stored::new(Memory {
+            source: Ref {
+                id: "a".into(),
+                revision: 1,
+            },
+            text: "a".into(),
+            created_at: Moment(0),
+            prune_at: Moment(1_000),
+            private: false,
+            retention: Retention::Standard,
+            opening: Opening::None,
+        });
+        const RUNS: i64 = 3 * EVENTS_KEPT as i64;
+        for _ in 0..2 {
+            for n in 1..=RUNS {
+                let _ = row.apply(&format!("{n}#shown"), Signal::Exposed, Moment(n));
+                let _ = row.apply(&format!("{n}#used"), Signal::ConfirmedUse, Moment(n));
+            }
+        }
+        let count = RUNS as u64;
+        assert_eq!((row.usage.exposures, row.usage.confirmed), (count, count));
+        // It survives storage, and what comes next still counts.
+        let text = serde_json::to_string(&row).unwrap();
+        let mut row: Stored = serde_json::from_str(&text).unwrap();
+        assert!(!row.apply("1#used", Signal::ConfirmedUse, Moment(1)));
+        assert!(row.apply("next", Signal::ConfirmedUse, Moment(RUNS + 1)));
+        // A record from before the times were kept opens too.
+        let mut old = serde_json::to_value(&row).unwrap();
+        let fields = old.as_object_mut().unwrap();
+        fields.retain(|name, _| !name.ends_with("_times"));
+        let mut old: Stored = serde_json::from_value(old).unwrap();
+        assert!(!old.apply("next", Signal::ConfirmedUse, Moment(RUNS + 1)));
+        assert!(old.apply("later", Signal::ConfirmedUse, Moment(RUNS + 2)));
     }
 }

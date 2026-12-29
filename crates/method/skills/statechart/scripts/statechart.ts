@@ -69,7 +69,10 @@ try {
     const workerArgs = command.mode === "lean"
       ? ["lean", stage, command.leanFile, command.theorem, command.tactics ? "1" : "0", ...(command.viewFile ? [command.viewFile] : [])]
       : ["tla", stage, command.specFile, command.configFile, ...(command.viewFile ? [command.viewFile] : [])];
-    const worker = spawn(process.execPath, [...runtime, path.join(import.meta.dirname, "worker.ts"), ...workerArgs], { detached: true, stdio: ["ignore", "inherit", "inherit"], env: { ...process.env, TMPDIR: tmp, TEMP: tmp, TMP: tmp } });
+    // On Node 24, process.exit() can join a V8 compiler thread waiting for the
+    // main thread to collect garbage. Keep optimization synchronous in the worker.
+    const workerRuntime = process.versions.deno || process.versions.bun ? runtime : [...runtime, "--no-concurrent-recompilation"];
+    const worker = spawn(process.execPath, [...workerRuntime, path.join(import.meta.dirname, "worker.ts"), ...workerArgs], { detached: true, stdio: ["ignore", "inherit", "inherit"], env: { ...process.env, TMPDIR: tmp, TEMP: tmp, TMP: tmp } });
     janitor = spawn(process.execPath, [...runtime, path.join(import.meta.dirname, "janitor.ts"), String(worker.pid), stage, tmp], { detached: true, stdio: ["pipe", "ignore", "ignore"] });
     const toJanitor = janitor.stdin; toJanitor?.on("error", () => {});
     const exited = new Promise<number>((resolve) => {

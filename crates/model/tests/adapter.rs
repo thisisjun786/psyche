@@ -13,7 +13,9 @@ use psyche_model::{
 };
 use psyche_outlets::{
     BoxFuture, Cancel,
-    capability::{Capability, Change, Failure, Lane, Output, Reason, Subject, Trial, Trouble},
+    capability::{
+        Capability, Change, Failure, Lane, Output, Reason, Subject, Trial, Trouble, Verdict,
+    },
     thinking::Protocol,
 };
 use psyche_types::At;
@@ -214,6 +216,27 @@ async fn an_option_added_after_the_probe_is_withheld_until_it_is_tried() {
     assert_eq!((entry.withheld, subject.asked()), (vec![untried], 0));
     let entry = adapter.reprobe(&entry.id, &Cancel::default()).await;
     assert!(entry.unwrap().options.contains(&added));
+}
+
+#[tokio::test]
+async fn an_option_that_failed_itself_does_not_name_the_failure_of_the_base() {
+    let folder = tempfile::tempdir().unwrap();
+    let registry = registry(folder.path()).0;
+    register(&registry, &model(Lane::Text), &Able::default()).await;
+    let mut record = registry.records().unwrap().remove(0);
+    let results = [
+        (Capability::Answer, Failure::Rejected),
+        (Capability::ThinkingOff, Failure::StillThinking),
+    ];
+    for (option, failure) in &results {
+        let mut tried = record.options.iter_mut();
+        let tried = tried.find(|tried| tried.option == *option).unwrap();
+        tried.verdict = Verdict::Failed(*failure);
+        assert_eq!(record.offers(option), Err(Reason::Failed(*failure)));
+    }
+    // It was proven, but no request works without the base.
+    let base = Err(Reason::Failed(Failure::Rejected));
+    assert_eq!(record.offers(&Capability::Tools), base);
 }
 
 #[tokio::test]
@@ -453,7 +476,9 @@ async fn no_output_or_error_repeats_a_secret() {
     assert_eq!(errors.last(), Some(&AdapterError::Storage));
 
     let accounts = adapter.accounts();
-    assert_eq!(accounts[2].id.account, "[hidden]");
+    assert_eq!(accounts[2].id.account, "[hidden 3]");
+    let checked = adapter.check_account(&accounts[2].id);
+    assert_eq!(checked.as_ref(), Ok(&accounts[2]));
     let models = adapter.models().unwrap();
     let mut shown = json!([accounts, models, probed, errors]).to_string();
     shown += &format!("{accounts:?}{models:?}{probed:?}{health:?}{errors:?}");

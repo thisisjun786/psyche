@@ -21,9 +21,6 @@ use std::{
     sync::{Arc, Mutex, PoisonError},
 };
 
-/// Shown in place of a name that turned out to contain its own key.
-const HIDDEN: &str = "[hidden]";
-
 /// The accounts and models that a host connected. It has no `Debug`, because
 /// it can hold a key.
 #[derive(Default)]
@@ -36,6 +33,8 @@ pub struct RiyaAdapter {
 
 struct KeyAccount {
     id: AccountId,
+    /// Shown in place of a name that turned out to contain the key.
+    hidden: String,
     source: Source,
 }
 
@@ -94,7 +93,8 @@ impl RiyaAdapter {
             account: account.into(),
         };
         self.free(&id)?;
-        self.keys.push(KeyAccount { id, source });
+        let hidden = format!("[hidden {}]", self.keys.len() + 1);
+        self.keys.push(KeyAccount { id, hidden, source });
         Ok(())
     }
 
@@ -206,7 +206,7 @@ impl KeyAccount {
             }
         };
         let public = |text: &str| match &key {
-            Some(key) if !key.is_empty() && text.contains(key.as_str()) => HIDDEN.into(),
+            Some(key) if !key.is_empty() && text.contains(key.as_str()) => self.hidden.clone(),
             _ => text.to_owned(),
         };
         Account {
@@ -367,7 +367,9 @@ impl Adapter for RiyaAdapter {
     }
 
     fn check_account(&self, id: &AccountId) -> Result<Account, AdapterError> {
-        if let Some(key) = self.keys.iter().find(|key| key.id == *id) {
+        // A caller knows a hidden name only as it was shown.
+        let named = |key: &&KeyAccount| key.id == *id || key.account().id == *id;
+        if let Some(key) = self.keys.iter().find(named) {
             if let Source::Keychain(entry, last) = &key.source {
                 let found = entry.key().err();
                 *last.lock().unwrap_or_else(PoisonError::into_inner) = found;

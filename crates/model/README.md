@@ -240,7 +240,7 @@ adapter.connect("example", registration, Arc::new(gateway))?;
 - After a client update, call `connect` again with the new `route_key`. The entry
   then shows the change as stale.
 - No value or error holds a key, token, folder or readable address. A name that
-  contains its own key is refused or shown as `[hidden]`. An account label is
+  contains its own key is refused or shown as `[hidden 1]`. An account label is
   shown as the host wrote it.
 
 ## Gateway security

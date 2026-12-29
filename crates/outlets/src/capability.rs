@@ -423,11 +423,15 @@ impl Record {
     /// text lane, verdicts from another address or protocol do not count.
     ///
     /// # Errors
-    /// Says why it would not.
+    /// Says why it would not. The option's own result comes before that of the
+    /// lane's base.
     pub fn offers(&self, option: &Capability) -> Result<(), Reason> {
         let (probed, current) = (&self.probed.route, &self.current.route);
         if current.lane != Lane::Text && !probed.same_place(current) {
             return Err(Reason::Unverified);
+        }
+        if let Verdict::Failed(failure) = self.verdict(option) {
+            return Err(Reason::Failed(failure));
         }
         self.allow(std::slice::from_ref(option))
             .map_err(|refusal| refusal.reason)

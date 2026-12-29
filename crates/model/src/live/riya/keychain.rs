@@ -9,7 +9,7 @@ use secret_tool as store;
 use std::{
     collections::BTreeMap,
     fmt,
-    sync::{Mutex, PoisonError, TryLockError},
+    sync::{Mutex, MutexGuard, PoisonError},
 };
 
 /// The service name for keys that Psyche stores itself.
@@ -21,6 +21,18 @@ const LONGEST: usize = 4096;
 /// Keys already read by this process. One read keeps every retry on the same
 /// key and asks a person at most once.
 static READ: Mutex<BTreeMap<Entry, String>> = Mutex::new(BTreeMap::new());
+/// Held while the keychain is asked, which can wait for a person. `READ` is
+/// never held that long, so a known key can always be looked up. Take this
+/// one first.
+static ASKING: Mutex<()> = Mutex::new(());
+
+fn asking() -> MutexGuard<'static, ()> {
+    ASKING.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn read() -> MutexGuard<'static, BTreeMap<Entry, String>> {
+    READ.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 /// Fixed reasons that never repeat a name, a key or the system's own message.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -115,26 +127,25 @@ impl Entry {
     /// # Errors
     /// Fails if the keychain has no usable key or does not release it.
     pub fn key(&self) -> Result<String, KeychainError> {
-        let mut read = READ.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(key) = read.get(self) {
-            return Ok(key.clone());
+        if let Some(key) = self.known() {
+            return Ok(key);
+        }
+        let _asking = asking();
+        // Another thread may have asked for it in the meantime.
+        if let Some(key) = self.known() {
+            return Ok(key);
         }
         let bytes = store::get(&self.service, &self.account)?;
         let key = String::from_utf8(bytes).map_err(|_| KeychainError::Key)?;
         let key = usable(&key)?;
-        read.insert(self.clone(), key.into());
+        read().insert(self.clone(), key.into());
         Ok(key.into())
     }
 
     /// The key if this process has already read it. It never asks the keychain
-    /// or waits for another read.
+    /// or waits for someone who does.
     pub(crate) fn known(&self) -> Option<String> {
-        let read = match READ.try_lock() {
-            Ok(read) => read,
-            Err(TryLockError::Poisoned(read)) => read.into_inner(),
-            Err(TryLockError::WouldBlock) => return None,
-        };
-        read.get(self).cloned()
+        read().get(self).cloned()
     }
 
     /// Store a key, replacing an earlier one. One final newline is dropped.
@@ -143,6 +154,7 @@ impl Entry {
     /// Fails if the key is unusable or the keychain refuses it.
     pub fn set(&self, key: &str) -> Result<(), KeychainError> {
         let key = usable(key)?;
+        let _asking = asking();
         self.forget();
         store::set(&self.service, &self.account, key)
     }
@@ -150,13 +162,13 @@ impl Entry {
     /// # Errors
     /// Fails if the keychain has no such key or does not answer.
     pub fn delete(&self) -> Result<(), KeychainError> {
+        let _asking = asking();
         self.forget();
         store::delete(&self.service, &self.account)
     }
 
     fn forget(&self) {
-        let mut read = READ.lock().unwrap_or_else(PoisonError::into_inner);
-        read.remove(self);
+        read().remove(self);
     }
 }
 

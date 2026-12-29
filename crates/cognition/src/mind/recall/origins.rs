@@ -47,7 +47,7 @@ pub async fn roots(view: &dyn View, owner: &Owner, seq: u64) -> Result<Roots, Un
     })
 }
 
-async fn view_lines(
+pub(super) async fn view_lines(
     view: &dyn View,
     owner: &Owner,
     refs: &BTreeSet<Ref>,

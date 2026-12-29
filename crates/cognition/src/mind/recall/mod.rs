@@ -7,6 +7,7 @@ mod changes;
 mod cited;
 mod conformance;
 mod cover;
+pub mod deadlines;
 mod evidence;
 mod hints;
 mod memory;

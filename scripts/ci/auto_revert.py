@@ -26,6 +26,7 @@ class Merge:
 
 
 MOVED = "Later changes on the trunk may depend on this merge. Check them before reverting."
+RETRY_PASSED = "The failure did not reproduce. Likely flaky."
 
 
 def blocker(run: Run, history: Iterable[Run], merge: Merge) -> str | None:
@@ -53,7 +54,7 @@ def reproduction(retry: Run, failed: set[str], repeated: set[str]) -> str | None
     if retry["run_attempt"] != 2:
         return "Could not isolate the single retry."
     if retry["conclusion"] == "success":
-        return "The failure did not reproduce. Likely flaky."
+        return RETRY_PASSED
     if retry["conclusion"] != "failure" or not failed or failed != repeated:
         return "The retry did not reproduce the same failed jobs."
     return None

@@ -1,9 +1,10 @@
 name: Investigate a failed merge
 # scripts/ci/main_gate.py finds the run by this name.
-run-name: Failed main CI ${{ github.event.workflow_run.id }}
+run-name: ${{ github.event.workflow_run.conclusion == 'success' && 'Passed' || 'Failed' }} main CI ${{ github.event.workflow_run.id }}
 
 on:
-  # Guards event/branch/path and checks out only an earlier green default-branch baseline commit.
+  # Only default-branch code runs: the event-time default branch for resolution,
+  # or an earlier green baseline for repairs. Never check out a triggering PR.
   workflow_run: # zizmor: ignore[dangerous-triggers]
     workflows: [CI]
     branches: [main]
@@ -12,6 +13,29 @@ on:
 permissions: {}
 
 jobs:
+  resolve:
+    if: >-
+      github.event.workflow_run.head_branch == github.event.repository.default_branch &&
+      github.event.workflow_run.path == '.github/workflows/ci.yml' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'schedule' ||
+       (github.event.workflow_run.event == 'workflow_dispatch' &&
+        github.event.workflow_run.display_title == format('Full CI {0}', github.event.workflow_run.head_sha)))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    concurrency: resolve-trunk-ci-issues
+    steps:
+      - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -m scripts.ci.device resolve
+
   baseline:
     if: &failed >-
       github.event.workflow_run.head_branch == github.event.repository.default_branch &&

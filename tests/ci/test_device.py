@@ -426,3 +426,28 @@ def test_resolution_requires_green_full_trunk_ci(monkeypatch, tmp_path, change, 
 
     run_resolution(monkeypatch, empty, run)
     assert len(calls) == int(allowed)
+
+
+def test_green_retry_only_covers_its_own_later_alerts_on_the_same_commit(green, monkeypatch):
+    run = dict(Actions("", green).run, conclusion="success", run_attempt=2, created_at="2026-12-20T00:00:00Z")
+    title = f"CI: main failed at {green[:12]}"
+    issue = {"user": {"login": "github-actions[bot]", "id": 41898282}, "state": "open",
+             "title": title, "created_at": "2026-12-20T00:01:00Z"}
+    pages = [
+        [dict(issue, number=i, body="[Initial failure](https://example.org/190/attempts/1).") for i in range(1, 101)],
+        [dict(issue, number=101, body="[Initial failure](https://example.org/19/attempts/1)."),
+         dict(issue, number=102, title=title + " and was not repaired",
+              body=f"CI failed at {green} (https://example.org/19), and the job stopped.")],
+    ]
+    closed = []
+
+    def api(path, method="GET", body=None):
+        if "?" in path:
+            return pages[int(parse_qs(urlsplit(path).query)["page"][0]) - 1]
+        if method == "GET":
+            return issue
+        if method == "PATCH":
+            closed.append(path)
+
+    run_resolution(monkeypatch, api, run)
+    assert closed == ["repos/o/r/issues/101", "repos/o/r/issues/102"]

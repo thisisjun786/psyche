@@ -399,9 +399,57 @@ jobs:
       # Only the server suite requires control of the postmaster and its
       # persistent volume. Run it through the managed live.sh launcher.
 
+  postgres-update-run:
+    name: PostgreSQL update run
+    needs: [changes]
+    if: (github.event_name != 'workflow_dispatch' || inputs.only == 'all' || inputs.only == 'rust') && needs.changes.outputs.postgres == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      RUSTFLAGS: "-C linker=clang -C link-arg=-fuse-ld=mold"
+      # tests/update.sh builds here, and the other steps reuse its dependencies.
+      BUILT: target/update/build
+    steps:
+      - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a # v7.0.1
+        with:
+          ref: ${{ inputs.target || github.sha }}
+          persist-credentials: false
+      - run: rustup toolchain install
+      - name: Install mold linker
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mold clang
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          key: postgres-update
+          save-if: ${{ github.event_name == 'push' }}
+          workspaces: ". -> target/update/build"
+      - id: server
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: server
+          key: storage-postgres-linux-x86_64-${{ hashFiles('LICENSE', 'crates/storage/postgres/server/**') }}
+      - name: Build the PostgreSQL that Psyche ships
+        if: steps.server.outputs.cache-hit != 'true'
+        run: crates/storage/postgres/server/build-in-container.sh linux-x86_64 server
+      - name: Check and unpack the PostgreSQL archive
+        run: |
+          archive=$(ls server/storage-postgres-[0-9]*.tar.gz)
+          crates/storage/postgres/server/test.sh "$archive"
+          mkdir "$RUNNER_TEMP/postgres"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/postgres" --strip-components 1
+          echo "PSYCHE_POSTGRES_PROGRAMS=$RUNNER_TEMP/postgres" >> "$GITHUB_ENV"
+      - name: Update and go back between two versions, interrupted at every step
+        run: bash apps/psyche-core/tests/update.sh
+      - name: Start, kill and stop the managed server
+        run: |
+          export CARGO_TARGET_DIR="$PWD/$BUILT"
+          cargo test --locked -p psyche-storage --features postgres-tests --test server
+          cargo test --locked -p psyche-core --test gateway_keys a_conversation_brings_its_own_database_and_takes_it_down_again -- --exact --ignored
+
   postgres-seat:
     name: PostgreSQL seat
-    needs: [changes, postgres-seat-run]
+    needs: [changes, postgres-seat-run, postgres-update-run]
     if: "!cancelled() && (github.event_name != 'workflow_dispatch' || inputs.only == 'all' || inputs.only == 'rust')"
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -411,6 +459,7 @@ jobs:
           CHANGES_RESULT: ${{ needs.changes.result }}
           RUN_POSTGRES: ${{ needs.changes.outputs.postgres }}
           POSTGRES_RESULT: ${{ needs.postgres-seat-run.result }}
+          UPDATE_RESULT: ${{ needs.postgres-update-run.result }}
         run: |
           if [[ "$CHANGES_RESULT" != "success" ]]; then
             echo "Changes job did not succeed ($CHANGES_RESULT)" >&2
@@ -420,10 +469,10 @@ jobs:
             echo "PostgreSQL seat lane skipped (no affected paths)."
             exit 0
           fi
-          if [[ "$POSTGRES_RESULT" == "success" ]]; then
+          if [[ "$POSTGRES_RESULT" == "success" && "$UPDATE_RESULT" == "success" ]]; then
             exit 0
           fi
-          echo "PostgreSQL seat run=$POSTGRES_RESULT" >&2
+          echo "PostgreSQL seat run=$POSTGRES_RESULT, update run=$UPDATE_RESULT" >&2
           exit 1
 
   toolbox:

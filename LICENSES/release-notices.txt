@@ -1,20 +1,25 @@
 # The licence and notice files each release archive must carry (docs/licenses.md).
 # One line: a path in this repository, then the archives that hold a copy of it.
-# Archive: lina-server (Linux targets).
+# Archives: psyche (everything Psyche needs to run, scripts/release/archive.py) and the inherited lina-server.
 # scripts/ci/check_ported_notices.py checks this list.
-LICENSE lina-server
-apps/psyche-core/LICENSE lina-server
+LICENSE lina-server psyche
+apps/psyche-core/LICENSE lina-server psyche
 LICENSES/Hermes-MIT.txt lina-server
 LICENSES/LCM-X-MIT.txt lina-server
-LICENSES/Apache-2.0.txt lina-server
+LICENSES/Apache-2.0.txt lina-server psyche
 LICENSES/Pretendard-OFL-1.1.txt lina-server
 LICENSES/Lucide-ISC.txt lina-server
-crates/method/NOTICES.md lina-server
-LICENSES/Paperthin-MIT.txt lina-server
-LICENSES/pstack-MIT.txt lina-server
-LICENSES/Korean-Protocol-MIT.txt lina-server
+crates/method/NOTICES.md lina-server psyche
+LICENSES/Paperthin-MIT.txt lina-server psyche
+LICENSES/pstack-MIT.txt lina-server psyche
+LICENSES/Korean-Protocol-MIT.txt lina-server psyche
 LICENSES/prompt-kit-MIT.txt lina-server
 LICENSES/ai-elements-NOTICE.txt lina-server
 LICENSES/use-stick-to-bottom-MIT.txt lina-server
 LICENSES/liquid-glass-shuding-MIT.txt lina-server
 LICENSES/liquid-glass-react-MIT.txt lina-server
+apps/psyche-core/terminal/Localix-MIT.txt psyche
+apps/psyche-core/terminal/Flowdown-MIT.txt psyche
+crates/storage/postgres/server/licenses/PostgreSQL.txt psyche
+crates/storage/postgres/server/licenses/pgvector.txt psyche
+crates/storage/postgres/server/licenses/Snowball-BSD-3-Clause.txt psyche

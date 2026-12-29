@@ -1,0 +1,99 @@
+name: Psyche archive
+run-name: Psyche archive${{ inputs.postgres_version && format(' with PostgreSQL {0}', inputs.postgres_version) || '' }}
+
+# Builds everything Psyche needs to run on each platform and updates between two versions of it. It publishes nothing.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/archive.yml'
+      - 'crates/storage/postgres/server/**'
+      - 'scripts/release/**'
+  schedule:
+    - cron: "41 4 * * 1"
+  workflow_dispatch:
+    inputs:
+      postgres_version:
+        description: Another minor version of PostgreSQL to try. Empty for the one in versions.env
+        type: string
+        default: ""
+      postgres_sha256:
+        description: The SHA-256 of its .tar.bz2 source
+        type: string
+        default: ""
+  workflow_call:
+    inputs:
+      postgres_version:
+        description: Another minor version of PostgreSQL to try. Empty for the one in versions.env
+        type: string
+        default: ""
+      postgres_sha256:
+        description: The SHA-256 of its .tar.bz2 source
+        type: string
+        default: ""
+
+permissions: {}
+
+concurrency:
+  group: archive-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  archive:
+    name: Archive (${{ matrix.target }})
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {target: linux-x86_64, os: ubuntu-24.04}
+          - {target: linux-arm64, os: ubuntu-24.04-arm}
+          - {target: macos-arm64, os: macos-15}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    env:
+      CARGO_INCREMENTAL: "0"
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Take the requested PostgreSQL version
+        if: inputs.postgres_version != ''
+        env:
+          VERSION: ${{ inputs.postgres_version }}
+          SHA256: ${{ inputs.postgres_sha256 }}
+        run: python3 scripts/ci/postgres_minor.py apply "$VERSION" "$SHA256"
+      - run: rustup toolchain install
+      - uses: taiki-e/install-action@fa9a24974447b01f323a039fb99616ba813a2037 # v2.91.10
+        with:
+          tool: cargo-about
+      - name: Build PostgreSQL
+        run: |
+          case "$TARGET" in
+            linux-*) crates/storage/postgres/server/build-in-container.sh "$TARGET" server ;;
+            *) crates/storage/postgres/server/build.sh "$TARGET" server ;;
+          esac
+      - name: Test and unpack PostgreSQL
+        run: |
+          for archive in server/*.tar.gz; do
+            crates/storage/postgres/server/test.sh "$archive"
+          done
+          mkdir "$RUNNER_TEMP/postgres"
+          tar -xzf server/storage-postgres-[0-9]*.tar.gz -C "$RUNNER_TEMP/postgres" --strip-components 1
+          echo "PSYCHE_POSTGRES_PROGRAMS=$RUNNER_TEMP/postgres" >> "$GITHUB_ENV"
+      - name: Build the archive
+        run: scripts/release/build_archive.sh "$TARGET" server/storage-postgres-[0-9]*.tar.gz out
+      - name: Start the archive with nothing else installed
+        run: scripts/release/test_archive.sh out/psyche-*.tar.gz
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: psyche-${{ matrix.target }}
+          path: out/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Update and go back between two versions, interrupted at every step
+        run: bash apps/psyche-core/tests/update.sh
+      - name: Start, kill and stop the managed server
+        run: cargo test --locked -p psyche-storage --features postgres-tests --test server

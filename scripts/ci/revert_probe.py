@@ -160,6 +160,9 @@ _RUST_STEPS = {
         "Preserve conversation order after withdrawal and restart": "test",
         "Withdraw either original on both seats with the PostgreSQL index": "test",
     },
+    "postgres-update-run": {
+        "Start, kill and stop the managed server": "test",
+    },
 }
 
 

@@ -18,7 +18,7 @@ import check_ported_notices as cpn
 HEAD = "| " + " | ".join(cpn.COLUMNS) + " |\n|" + " --- |" * len(cpn.COLUMNS) + "\n"
 ROW = "| Vendor | `vendor/` | example.org | MIT | `vendor/LICENSE` | None | `lina-server` | Keep. |\n"
 OWN = "| Path | What |\n| --- | --- |\n| `LICENSE` | Own. |\n"
-RELEASE = "LICENSE lina-server\nvendor/LICENSE lina-server\napps/psyche-core/LICENSE lina-server\n"
+RELEASE = "LICENSE lina-server psyche\nvendor/LICENSE lina-server\napps/psyche-core/LICENSE lina-server psyche\n"
 TERMS = (REPO / "apps/psyche-core/LICENSE").read_bytes()
 MIT_TEXT = (REPO / "LICENSE").read_bytes()
 MIT = "// SPDX-License-Identifier: MIT\n"
@@ -200,7 +200,8 @@ def test_a_row_with_no_notice_or_no_archive_fails(tmp_path, row, said):
 def test_a_required_notice_missing_from_the_server_release_fails(tmp_path, path):
     release = "".join(line for line in RELEASE.splitlines(keepends=True) if line.split()[0] != path)
     errors = cpn.check(_tree(tmp_path, {cpn.RELEASE_LIST: release}))
-    assert errors == [f"{cpn.RELEASE_LIST}: the archive lina-server must carry {path} ({cpn.TABLE})"]
+    archives = ["lina-server"] if path == "vendor/LICENSE" else ["lina-server", "psyche"]
+    assert errors == [f"{cpn.RELEASE_LIST}: the archive {name} must carry {path} ({cpn.TABLE})" for name in archives]
 
 
 def test_without_the_table_the_check_fails(tmp_path):

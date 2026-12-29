@@ -10,6 +10,8 @@ Scripts for CI, releases and local development. Their tests are in [tests/ci](..
 | Check the base of a pull request | `scripts/ci/main_gate.py` |
 | Read SQL or Rust for the domain boundary check | `scripts/ci/domain_sql.py`, `scripts/ci/domain_rust.py` |
 | Check licences and notices | `scripts/ci/check_ported_notices.py` |
+| Pack Psyche, or add a product's parts | [scripts/release](release/README.md) |
+| Watch for PostgreSQL security updates | `scripts/ci/postgres_minor.py` |
 | Check migration numbers and data changes | `scripts/ci/check_migration_numbers.py`, `scripts/ci/check_migration_data.py` |
 | List local checks for a change | `scripts/dev/verify_plan.py` |
 | Reserve ports for several worktrees | `scripts/dev/worktree_registry.py` |

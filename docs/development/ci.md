@@ -6,7 +6,7 @@
 | --- | --- |
 | **Checks** | The scripts in `scripts/ci/` that can run here, and their tests |
 | **Rust** | Format, Clippy and tests for the root workspace and `tests/icarus-replay/` |
-| **PostgreSQL seat** | Storage and recall checks, including conversation order after the memory CLI withdraws a line and restarts |
+| **PostgreSQL seat** | Storage and recall checks, including conversation order after the memory CLI withdraws a line and restarts. A second job builds the PostgreSQL that Psyche ships and [updates between two versions](#updates-and-archives) |
 | **Toolbox** | Tests of the skills |
 
 Every push has its own run. A newer commit to a pull request replaces its previous run.
@@ -23,6 +23,28 @@ After a merge, [Sync design map summary](../../.github/workflows/sync-design-map
 runs the same script with `--write-doc` to regenerate and verify
 `docs/DESIGN-MAP.md` in the latest `main` checkout. It updates one summary-only
 PR and enables auto-merge under the usual checks and review.
+
+## Updates and archives
+
+`PostgreSQL update run` builds the shipped PostgreSQL from source, or takes it
+from the cache while its folder is unchanged. It then runs
+`apps/psyche-core/tests/update.sh`, which builds this version and a later one
+with one more migration, updates between them and goes back. Both directions are
+interrupted at every step, for single programs and for whole archives.
+
+[Psyche archive](../../.github/workflows/archive.yml) builds the
+[complete archive](../../scripts/release/README.md) on Linux x86-64, Linux ARM64
+and macOS, starts it with nothing else installed and repeats the update tests.
+It runs weekly, by hand and for pull requests that change `scripts/release/` or
+the PostgreSQL build. The archives stay with the run for 14 days.
+
+[PostgreSQL security updates](../../.github/workflows/postgres-minor.yml) asks
+postgresql.org every day for a newer minor version. It runs the archive workflow
+with it and opens a pull request that names the result.
+`scripts/ci/postgres_minor.py` finds and applies the version. The run turns red
+when PostgreSQL ends support for the major version. A branch
+`automation/postgres-<version>` means that the version was proposed. Delete the
+branch to have it proposed again.
 
 ## Icarus replay and loop exploration
 

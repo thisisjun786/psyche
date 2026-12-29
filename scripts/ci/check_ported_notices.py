@@ -22,7 +22,7 @@ from pathlib import Path, PurePosixPath
 
 TABLE = "docs/licenses.md"
 RELEASE_LIST = "LICENSES/release-notices.txt"
-ARCHIVES = {"lina-server"}
+ARCHIVES = {"lina-server", "psyche"}
 COLUMNS = ["Slice", "Paths", "Source", "Licence", "Notice files", "Source offer", "Ships in", "Decision"]
 NOTICE_NAME = re.compile(r"^(LICEN[SC]E|NOTICE|COPYING|UNLICENSE|THIRD-PARTY|UPSTREAM|PATENTS)")
 MARKER = re.compile(r"\b(vendored|adapted|ported) from\b", re.IGNORECASE)
@@ -167,9 +167,8 @@ def check_archive(root: Path, file: Path, carried: dict[str, set[str]]) -> list[
 
     licences = PurePosixPath(name, "licenses")
     expected: dict[PurePosixPath, Path | None] = {licences / path: root / path for path in carried[kind]}
-    if kind == "lina-server":
-        # Generated from Cargo.lock at release time, with no repository copy.
-        expected[licences / "CRATE-NOTICES.txt"] = None
+    # Generated from Cargo.lock at release time, with no repository copy.
+    expected[licences / "CRATE-NOTICES.txt"] = None
 
     directories = {parent for notice in expected for parent in notice.parents}
     errors, seen = [], set()
@@ -256,7 +255,7 @@ def check(root: Path, *, test_mit: bool = False, release_dir: Path | None = None
             errors.append(f"Cannot check the MIT workspace: {error}")
     elif test_mit:
         errors.append("Cargo.toml is missing: cannot test the MIT workspace")
-    own = {"lina-server": {CORE_LICENCE}}
+    own = {archive: {CORE_LICENCE} for archive in ARCHIVES}
 
     carried, all_carried, release = {}, set(), root / RELEASE_LIST
     if not release.is_file():

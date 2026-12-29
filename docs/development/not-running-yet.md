@@ -21,7 +21,7 @@ The PostgreSQL job rehearses the store upgrade with `crates/storage/tests/upgrad
 
 The four server restart tests in `crates/seat-pg/tests/server.rs` need the private container and volume managed by `crates/seat-pg/tests/live.sh`. The CI job uses a shared PostgreSQL service and cannot kill it during other suites.
 
-Two suites need the unpacked PostgreSQL archive from [the storage build](../../crates/storage/postgres/server/README.md), which no CI job builds. `crates/storage/tests/server.rs` starts, kills and stops the managed server. `apps/psyche-core/tests/update.sh` updates between two builds of Psyche with one migration between them, interrupts the update and the rollback at every step, and checks that forgotten data stays gone. The ignored test in `apps/psyche-core/tests/gateway_keys.rs` that opens a conversation on the managed database needs the same archive.
+The archive runs on macOS and ARM64 Linux only when [its workflow](../../.github/workflows/archive.yml) does: every week, and for a pull request that changes how it is built. No release publishes it yet.
 
 ## Larnax
 

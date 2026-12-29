@@ -345,7 +345,7 @@ async fn release(settings: &Settings, recovery: PathBuf, args: &[&str]) -> Resul
         settings,
         recovery,
         setting: service::setting().map_err(|e| e.1)?,
-        installed: env::current_exe()?,
+        installed: crate::bundle::unit(&env::current_exe()?),
     };
     match args {
         ["update", candidate, checksum] => release.update(Path::new(candidate), checksum).await,

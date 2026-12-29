@@ -46,7 +46,7 @@ jobs:
           postgres="false"
           if has_failure "Rust kits (icarus)"; then icarus="true"; fi
           if has_failure "Rust kits (storage)"; then storage="true"; fi
-          if has_failure "PostgreSQL seat run" || has_failure "PostgreSQL seat"; then postgres="true"; fi
+          if has_failure "PostgreSQL seat run" || has_failure "PostgreSQL update run" || has_failure "PostgreSQL seat"; then postgres="true"; fi
           {
             echo "run_id=${RUN_ID}"
             echo "rust_kits_icarus=${icarus}"

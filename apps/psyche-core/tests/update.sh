@@ -1,21 +1,24 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 # Build this version and a later one with one more migration, then update
-# between them and back on the shipped PostgreSQL. No earlier release exists.
+# between them and back on the shipped PostgreSQL, as single programs and as
+# whole archives with a product's parts. No earlier release exists.
 # Usage: PSYCHE_POSTGRES_PROGRAMS=<unpacked archive> tests/update.sh
+# Needs Python 3.12 or newer.
 set -euo pipefail
 : "${PSYCHE_POSTGRES_PROGRAMS:?set it to the unpacked PostgreSQL archive}"
 export PSYCHE_POSTGRES_PROGRAMS CARGO_PROFILE_DEV_DEBUG=0
 repo=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$repo"
 target=${CARGO_TARGET_DIR:-$repo/target}/update
+export CARGO_TARGET_DIR=$target/build
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
 # A fixed place lets Cargo reuse the dependencies of the last run.
 source=$target/later-source
 rm -rf "$source"
-mkdir -p "$source" "$work/programs"
+mkdir -p "$source"
 git ls-files -z --cached --others --exclude-standard |
     while IFS= read -r -d '' file; do [[ ! -e $file ]] || printf '%s\0' "$file"; done |
     tar -c --null -T - | tar -x -C "$source"
@@ -44,18 +47,43 @@ replace("crates/storage/src/schema.rs", r"const SEAT: \[&str; \d+\] = (.*?)\n\];
 replace("Cargo.toml", r'\nversion = "[^"]+"', '\nversion = "99.0.0"')
 PY
 
-# The two builds share nothing, so they can run side by side.
-(cd "$source" && CARGO_TARGET_DIR="$target/later" cargo build -q -p psyche-core --bin psyche) &
-later=$!
-CARGO_TARGET_DIR="$target/earlier" cargo test -q --locked -p psyche-core --bin psyche --test update --no-run
-CARGO_TARGET_DIR="$target/earlier" cargo build -q --locked -p psyche-core --bin psyche
-wait "$later"
+# Both builds share the compiled dependencies. Only the programs have the same
+# place, so the later ones are taken away first.
+keep() {
+    mkdir -p "$work/$1"
+    for program in psyche psyche-worker psyche-terminal; do
+        strip -o "$work/$1/$program" "$CARGO_TARGET_DIR/debug/$program"
+    done
+}
+(cd "$source" && cargo build -q -p psyche-core -p psyche-tools --bins)
+keep later
+cargo build -q --locked -p psyche-core -p psyche-tools --bins
+keep earlier
+export PSYCHE_EARLIER="$work/earlier/psyche" PSYCHE_LATER="$work/later/psyche"
+
+# The same two versions as archives of a product that added a part. The later
+# one also brings other database programs.
+target_name=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["target"])' \
+    "$PSYCHE_POSTGRES_PROGRAMS/manifest.json")
+mkdir "$work/notices"
+echo "Not generated for this test" > "$work/notices/CRATE-NOTICES.txt"
 for version in earlier later; do
-    strip -o "$work/programs/$version" "$target/$version/debug/psyche"
+    cp -R "$PSYCHE_POSTGRES_PROGRAMS" "$work/postgres"
+    echo "$version" > "$work/postgres/share/mark"
+    mkdir -p "$work/parts/shop"
+    echo "$version" > "$work/parts/shop/mark"
+    base=$(python3 scripts/release/archive.py build --target "$target_name" --programs "$work/$version" \
+        --postgres "$work/postgres" --notices "$work/notices" --out "$work/base-$version")
+    packed=$(python3 scripts/release/archive.py extend "$base" --name print-shop --version "$version" \
+        --parts "$work/parts" --out "$work/packed")
+    tar -xzf "$packed" -C "$work"
+    mv "$work/$(basename "$packed" .tar.gz)" "$work/$version-archive"
+    rm -r "$work/postgres" "$work/parts" "$work/base-$version"
 done
-export PSYCHE_EARLIER="$work/programs/earlier" PSYCHE_LATER="$work/programs/later"
-export CARGO_TARGET_DIR="$target/earlier"
+export PSYCHE_EARLIER_ARCHIVE="$work/earlier-archive" PSYCHE_LATER_ARCHIVE="$work/later-archive"
+
 # Build first, then run the two suites side by side.
+cargo test -q --locked -p psyche-core --bin psyche --test update --no-run
 cargo test -q --locked -p psyche-core --test update -- --ignored &
 suite=$!
 result=0

@@ -1987,7 +1987,10 @@
         "crates/record/",
         "crates/model/",
         "Cargo.lock",
-        ".github/workflows/ci.yml"
+        ".github/workflows/ci.yml",
+        ".github/workflows/archive.yml",
+        ".github/workflows/postgres-minor.yml",
+        "scripts/release/"
       ],
       "ignore_paths": [],
       "done_when": [
@@ -1998,7 +2001,7 @@
         "다시 만든 결과에서 이유를 설명할 수 없는 차이가 한 건이라도 나오면 기존 결과를 교체하지 않는다 (test)",
         "복원으로 달라진 승인·일정을 사용자가 확인할 때까지 알림과 발송이 시작되지 않는다 (test)",
         "백업 시점 이후 발송한 건은 복원으로 되돌아가지 않는 별도 외부 발송 장부와 대조해 재발송하지 않는다 (test)",
-        "Retry interrupted restores with the latest exclusions, withdrawals and rebuilt indexes (test)"
+        "Retry interrupted restores, updates and rollbacks with the latest exclusions, withdrawals and indexes (test)"
       ],
       "issues": [
         28,

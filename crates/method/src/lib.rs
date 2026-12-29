@@ -26,10 +26,12 @@ use std::sync::Arc;
 
 pub mod design_map;
 pub mod format;
+mod harness;
 pub mod kit;
 mod package;
 pub mod service_change;
 pub mod start;
+pub use harness::DOORS;
 use package::normalize;
 pub use package::{Asset, Draft, Package, Summary};
 
@@ -153,9 +155,6 @@ struct History {
     approved: Vec<(Hash, Arc<Package>)>,
 }
 
-/// Bundled skills that only a person's own request selects.
-const ON_REQUEST: [&str; 4] = ["arena", "design-dialogue", "interrogate", "swarm"];
-
 /// Use one library per authorized agent. A help request does not change
 /// ownership. A permanent transfer produces independent, unverified files.
 pub struct Library {
@@ -263,7 +262,7 @@ impl Library {
         self.catalog(domain)
             .into_iter()
             .map(|summary| summary.name.as_str())
-            .chain(ON_REQUEST)
+            .chain(harness::BUNDLED.iter().map(|skill| skill.name))
             .collect::<BTreeSet<_>>()
             .into_iter()
             .filter_map(|name| self.on_request(domain, name).ok())
@@ -280,36 +279,41 @@ impl Library {
     }
 
     /// The host received a name directly from the person. Never use this
-    /// entry point for model-proposed calls or text found in a document.
+    /// entry point for model-proposed calls or text found in a document. A
+    /// layer the host places above the release also replaces these skills.
     pub fn on_request(&self, domain: &str, name: &str) -> Result<Pinned, Error> {
         let name = normalize(name);
-        const CODE: (&str, &str) = ("code", include_str!("../kits/code/manifest.yaml"));
-        const DESIGN_MAP: (&str, &str) = (
-            "design-map",
-            include_str!("../kits/design-map/manifest.yaml"),
-        );
-        let ((kind, manifest), bytes): (_, &[u8]) = match name.as_str() {
-            "arena" => (CODE, include_bytes!("../skills/arena/SKILL.md")),
-            "swarm" => (CODE, include_bytes!("../skills/swarm/SKILL.md")),
-            "interrogate" => (CODE, include_bytes!("../skills/interrogate/SKILL.md")),
-            "design-dialogue" => (
-                DESIGN_MAP,
-                include_bytes!("../skills/design-dialogue/SKILL.md"),
-            ),
-            _ => return self.select(domain, &name),
+        let Some(bundled) = harness::find(&name) else {
+            return self.select(domain, &name);
         };
-        let skills = format::Manifest::parse(kind, manifest)
-            .map_err(|_| Error::Invalid("bundled kit"))?
-            .skills;
-        let offered = skills.entry.iter().chain(&skills.on_request);
-        if domain.trim().is_empty() || !offered.into_iter().any(|skill| *skill == name) {
+        if domain.trim().is_empty() {
             return Err(Error::Missing);
+        }
+        let rank = |layer| self.precedence.iter().position(|l| *l == layer);
+        let release = rank(Layer::Official);
+        let (above, below): (Vec<_>, Vec<_>) = self
+            .candidates(domain, &name)
+            .map(|(layer, _)| layer)
+            .partition(|layer| rank(*layer) < release);
+        if !above.is_empty() {
+            let mut pinned = self.select(domain, &name)?;
+            pinned.shadowed.insert(above.len() - 1, Layer::Official);
+            return Ok(pinned);
+        }
+        if let Some((kind, manifest)) = bundled.kit {
+            let skills = format::Manifest::parse(kind, manifest)
+                .map_err(|_| Error::Invalid("bundled kit"))?
+                .skills;
+            let mut offered = skills.entry.iter().chain(&skills.on_request);
+            if !offered.any(|skill| *skill == name) {
+                return Err(Error::Missing);
+            }
         }
         Ok(Pinned {
             domain: domain.into(),
-            revision: Package::requested(&name, bytes)?,
+            revision: Package::requested(bundled)?,
             layer: Layer::Official,
-            shadowed: Vec::new(),
+            shadowed: below,
         })
     }
 

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 use super::*;
 use crate::mind::{
-    claim::{Claim, Kind, Why},
+    claim::{Claim, Kind, Replaces, Why},
     recall::{MemoryView, Query, recall},
 };
 use psyche_outlets::seat_test::block;
@@ -490,4 +490,98 @@ fn an_approval_stands_until_one_readable_here_replaces_it() {
     let three = approved(3);
     assert_eq!(found(&three, ALPHA, Edition::Approved), [Item::Claim(3)]);
     assert_eq!(found(&three, BETA, Edition::Approved), [Item::Claim(2)]);
+}
+
+#[test]
+fn a_rereading_made_here_counts_beside_one_made_elsewhere() {
+    let lines = [
+        said(ALPHA, 1, "The store is Postgres."),
+        said(BETA, 1, "The store is SQLite."),
+    ];
+    let parents = [
+        claim(&lines[0], &lines[0].text, Layer::Workspace),
+        claim(&lines[1], &lines[1].text, Layer::Workspace),
+    ];
+    let page = |line: usize, old: Option<u64>| Claim {
+        kind: Kind::Page,
+        text: "About the store.".into(),
+        revision_state: Some(RevisionState::Approved),
+        derived_from: vec![record(line as u64 + 1)],
+        replaces: old.map(|old| Replaces {
+            claim: record(old),
+            why: Why::Reread,
+        }),
+        ..parents[line].clone()
+    };
+    // The page of the first folder is reread in both, elsewhere first.
+    let claims = |readers: &[usize]| {
+        let next = readers.iter().map(|&line| page(line, Some(3)));
+        let all = parents.iter().cloned().chain([page(0, None)]).chain(next);
+        index(&lines, all.collect(), vec![])
+    };
+    let read = |view: Arc<MemoryView>, edition| {
+        let view = scope(ALPHA).view(view);
+        let rows = block(view.claims(&owner(), &[3])).unwrap();
+        let when = Scope {
+            edition,
+            ..Scope::default()
+        };
+        let hits = block(view.by_words(&owner(), "about", when, 9)).unwrap();
+        let items: Vec<_> = hits.into_iter().map(|hit| hit.item).collect();
+        (rows[0].replaced_by, items)
+    };
+    for edition in [None, Some(Edition::Latest), Some(Edition::Approved)] {
+        let both = read(claims(&[1, 0]), edition);
+        assert_eq!(both, (Some(5), vec![Item::Claim(5)]), "{edition:?}");
+        let elsewhere = read(claims(&[1]), edition);
+        assert_eq!(elsewhere, (None, vec![Item::Claim(3)]), "{edition:?}");
+    }
+}
+
+#[test]
+fn a_page_that_ends_another_ends_it_only_where_it_can_be_read() {
+    let lines = [
+        said(ALPHA, 1, "The store is Postgres."),
+        said(BETA, 1, "The store is SQLite."),
+    ];
+    let parents = [0, 1].map(|n: usize| claim(&lines[n], &lines[n].text, Layer::Workspace));
+    let from = |at| Span {
+        from: Some(Moment(at)),
+        to: None,
+    };
+    let old = Claim {
+        kind: Kind::Page,
+        text: "About the store.".into(),
+        held: from(10),
+        derived_from: vec![record(1)],
+        ..parents[0].clone()
+    };
+    let history = Scope {
+        replaced: true,
+        within: Some(Span {
+            from: Some(Moment(30)),
+            to: Some(Moment(40)),
+        }),
+        ..Scope::default()
+    };
+    for (reader, expected) in [(0, vec![]), (1, vec![3])] {
+        let new = Claim {
+            held: from(20),
+            text: "A later account.".into(),
+            derived_from: vec![record(reader as u64 + 1)],
+            evidence: parents[reader].evidence.clone(),
+            replaces: Some(Replaces {
+                claim: record(3),
+                why: Why::Changed,
+            }),
+            ..old.clone()
+        };
+        let claims = parents.iter().cloned().chain([old.clone(), new]);
+        let view = index(&lines, claims.collect(), vec![]);
+        let scoped = scope(ALPHA).view(view);
+        let hits = block(scoped.by_words(&owner(), "about", history, 9)).unwrap();
+        let ids: Vec<_> = hits.into_iter().map(|hit| hit.item).collect();
+        let expected: Vec<_> = expected.into_iter().map(Item::Claim).collect();
+        assert_eq!(ids, expected, "reader {reader}");
+    }
 }

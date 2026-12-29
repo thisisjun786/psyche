@@ -7,7 +7,7 @@
 //! second store exists, so withdrawing a line removes it from both layers.
 //! An unknown origin and an unlabeled statement stay hidden elsewhere.
 use super::{
-    claim::{Layer, Moment, Quote, Ref, RevisionState, Span, Standing, Verdict, Why},
+    claim::{Kind, Layer, Moment, Quote, Ref, RevisionState, Span, Standing, Verdict, Why},
     ports::{Batch, Edition, Hit, Item, Kept, Mark, PeerRows, Said, Scope, View},
     recall::{Interval, sequence},
 };
@@ -122,6 +122,14 @@ pub(crate) struct Scoped {
     base: Arc<dyn View>,
     scope: WorkspaceScope,
     seen: Mutex<Seen>,
+}
+
+struct Successor {
+    old: u64,
+    new: u64,
+    why: Why,
+    /// Where the old one ends, for `Changed` and `Ended`.
+    end: Option<Moment>,
 }
 
 type Reply<'a, T> = BoxFuture<'a, Result<T, Unsure>>;
@@ -270,6 +278,60 @@ impl Scoped {
         Ok(hits)
     }
 
+    /// Everything that replaced one of these claims, readable here or not. A
+    /// reading or a page names its predecessor itself, without a verdict.
+    async fn successors(
+        &self,
+        owner: &Owner,
+        ids: &[u64],
+        known_by: Option<Moment>,
+    ) -> Result<Vec<Successor>, Unsure> {
+        let known = |at: Moment| known_by.is_none_or(|cut| at <= cut);
+        let mut found = Vec::new();
+        for (_, verdict) in self.base.verdicts(owner, ids).await? {
+            if let Standing::Replaces(why) = verdict.standing
+                && known(verdict.learned_at)
+                && let (Some(old), Some(new)) =
+                    (sequence(&verdict.earlier), sequence(&verdict.later))
+                && ids.contains(&old)
+            {
+                let end = verdict.boundary;
+                found.push(Successor { old, new, why, end });
+            }
+        }
+        for row in self.base.claims_at(owner, ids, known_by).await? {
+            if row.replaced_by.is_none() || !matches!(row.claim.kind, Kind::Reading | Kind::Page) {
+                continue;
+            }
+            for next in self.base.versions(owner, row.seq).await? {
+                if let Some(link) = &next.claim.replaces
+                    && sequence(&link.claim) == Some(row.seq)
+                    && known(next.claim.learned_at)
+                {
+                    found.push(Successor {
+                        old: row.seq,
+                        new: next.seq,
+                        why: link.why,
+                        end: next.claim.held.from,
+                    });
+                }
+            }
+        }
+        Ok(found)
+    }
+
+    async fn readable(
+        &self,
+        owner: &Owner,
+        ids: &[u64],
+        known_by: Option<Moment>,
+    ) -> Result<Vec<Successor>, Unsure> {
+        let mut found = self.successors(owner, ids, known_by).await?;
+        let allowed = self.admit(owner, found.iter().map(|s| s.new)).await?;
+        found.retain(|s| allowed.contains(&s.new));
+        Ok(found)
+    }
+
     /// Whether the last approval is `id`, by the approvals readable here. The
     /// chain may run through edits that are not.
     async fn approved(
@@ -281,46 +343,26 @@ impl Scoped {
         let mut seen = HashSet::from([id]);
         let mut pending = vec![id];
         while !pending.is_empty() {
-            let mut next = BTreeSet::new();
-            // A page can name its predecessor itself, without a verdict.
-            for row in self.base.claims_at(owner, &pending, known_by).await? {
-                next.extend(row.replaced_by.filter(|new| seen.insert(*new)));
-            }
-            for (_, verdict) in self.base.verdicts(owner, &pending).await? {
-                let Standing::Replaces(why) = verdict.standing else {
-                    continue;
-                };
-                let (Some(old), Some(new)) = (sequence(&verdict.earlier), sequence(&verdict.later))
-                else {
-                    continue;
-                };
-                if known_by.is_some_and(|cut| verdict.learned_at > cut) || !pending.contains(&old) {
-                    continue;
-                }
-                if old == id
-                    && new != id
-                    && matches!(why, Why::Corrected | Why::Ended)
-                    && self.admit(owner, [new]).await?.contains(&new)
-                {
-                    return Ok(false);
+            let mut retracts = HashSet::new();
+            let mut next = Vec::new();
+            for Successor { old, new, why, .. } in
+                self.successors(owner, &pending, known_by).await?
+            {
+                if old == id && matches!(why, Why::Corrected | Why::Ended) {
+                    retracts.insert(new);
                 }
                 if seen.insert(new) {
-                    next.insert(new);
+                    next.push(new);
                 }
             }
-            pending = next.into_iter().collect();
-            let rows = self.claims_at(owner, &pending, known_by).await?;
-            let retracts = |row: &Kept| {
-                row.claim.replaces.as_ref().is_some_and(|old| {
-                    sequence(&old.claim) == Some(id)
-                        && matches!(old.why, Why::Corrected | Why::Ended)
-                })
-            };
+            let rows = self.claims_at(owner, &next, known_by).await?;
             if rows.iter().any(|row| {
-                row.claim.revision_state == Some(RevisionState::Approved) || retracts(row)
+                row.claim.revision_state == Some(RevisionState::Approved)
+                    || retracts.contains(&row.seq)
             }) {
                 return Ok(false);
             }
+            pending = next;
         }
         Ok(true)
     }
@@ -343,14 +385,11 @@ impl Scoped {
             .collect();
         let rows = self.claims_at(owner, &ids, scope.known_by).await?;
         let mut ends = HashMap::<u64, Moment>::new();
-        for (_, verdict) in self.verdicts(owner, &ids).await? {
-            if matches!(
-                verdict.standing,
-                Standing::Replaces(Why::Changed | Why::Ended)
-            ) && scope.known_by.is_none_or(|cut| verdict.learned_at <= cut)
-                && let (Some(old), Some(end)) = (sequence(&verdict.earlier), verdict.boundary)
+        for next in self.readable(owner, &ids, scope.known_by).await? {
+            if matches!(next.why, Why::Changed | Why::Ended)
+                && let Some(end) = next.end
             {
-                let first = ends.entry(old).or_insert(end);
+                let first = ends.entry(next.old).or_insert(end);
                 *first = end.min(*first);
             }
         }
@@ -473,15 +512,9 @@ impl Scoped {
         // The view names one successor. Another one may be readable here.
         let mut successors = HashMap::<u64, u64>::new();
         if !retired.is_empty() {
-            for (_, verdict) in self.verdicts(owner, &retired).await? {
-                if matches!(verdict.standing, Standing::Replaces(_))
-                    && known_by.is_none_or(|cut| verdict.learned_at <= cut)
-                    && let (Some(old), Some(new)) =
-                        (sequence(&verdict.earlier), sequence(&verdict.later))
-                {
-                    let first = successors.entry(old).or_insert(new);
-                    *first = new.min(*first);
-                }
+            for Successor { old, new, .. } in self.readable(owner, &retired, known_by).await? {
+                let first = successors.entry(old).or_insert(new);
+                *first = new.min(*first);
             }
         }
         for row in &mut rows {

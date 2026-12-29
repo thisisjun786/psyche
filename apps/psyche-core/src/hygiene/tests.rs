@@ -53,7 +53,30 @@ impl Diary {
             let (stretch, groups) = (stretch.clone(), vec![]);
             (GroupedStretch { stretch, groups }, *at)
         };
-        carry(self.0.lock().unwrap().iter().map(flat).collect(), |_| true)
+        carry(self.0.lock().unwrap().iter().map(flat).collect(), |_| {
+            Some(None)
+        })
+    }
+
+    /// A child started by this run settles now.
+    fn settle(&self, id: &str, at: At, task: &str) {
+        let mut all = self.0.lock().unwrap();
+        let run = all.iter_mut().find(|(run, _)| run.source.id == id);
+        let run = &mut run.unwrap().0;
+        run.source.revision += 1;
+        let source = source(&format!("line/{id}/{}", run.source.revision));
+        run.lines.push(Line {
+            source,
+            of: None,
+            at,
+            utc_offset_min: None,
+            what: What::Did {
+                tool: "delegate".into(),
+                args: Json(json!({"name":"a","task":task}).to_string()),
+                how: How::Done,
+                text: "ok".into(),
+            },
+        });
     }
 
     /// Forget one message, as the journal reports it afterwards.
@@ -278,7 +301,7 @@ fn a_memory_given_earlier_in_the_session_counts_until_it_is_cut() {
         };
         events(carry(
             vec![grouped(0, 10, 0), grouped(1, 20, after_cut)],
-            |_| true,
+            |_| Some(None),
         ))
     };
     assert_eq!(cut(9), expected);

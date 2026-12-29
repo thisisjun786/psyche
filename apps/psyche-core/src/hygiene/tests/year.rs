@@ -387,14 +387,33 @@ async fn absence(year: &Year, now: At) {
     let used = uses().await;
     assert_eq!(used.confirmed, plumber.usage.confirmed + USES);
     assert_eq!(used.exposures, plumber.usage.exposures + 1);
-    let restarted = Hygiene::new(
-        year.hygiene.store.clone(),
-        year.seat.clone(),
-        year.diary.clone(),
-        owner(),
-    );
-    assert_eq!(restarted.open(now).await.unwrap().counted, 0);
+    let restarted = || {
+        Hygiene::new(
+            year.hygiene.store.clone(),
+            year.seat.clone(),
+            year.diary.clone(),
+            owner(),
+        )
+    };
+    assert_eq!(restarted().open(now).await.unwrap().counted, 0);
     assert_eq!(uses().await, used);
+    // Children of the first two settle only now. Just the handoff is new, and
+    // it counts once, whether this process or the next one sees it.
+    for (n, id) in [(1, "run/missed/0"), (2, "run/missed/1")] {
+        let at = At(now.0 + n);
+        year.diary.settle(id, at, "Call Otto Lindqvist.");
+        let settled = if n == 1 {
+            year.hygiene.tend(at).await
+        } else {
+            restarted().open(at).await
+        };
+        assert_eq!(settled.unwrap().counted, 1);
+        year.diary.settle(id, at, "Call Otto Lindqvist again.");
+        assert_eq!(restarted().open(at).await.unwrap().counted, 0);
+    }
+    let mut expected = used;
+    expected.handoffs += 2;
+    assert_eq!(uses().await, expected);
 }
 
 /// Nobody says anything, and the next memory still leaves on time.

@@ -22,7 +22,7 @@ use psyche_outlets::{
 use psyche_recall_pg::memory::{MemoryBook, Report, Settled};
 use psyche_types::{At, Owner, SourceRef, StepKey, Unsure};
 use std::{
-    collections::{BTreeMap, BTreeSet, HashSet},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     sync::{Arc, Mutex, PoisonError},
     time::Duration,
 };
@@ -276,12 +276,16 @@ impl Hygiene {
             }
         };
         let stored = ended.partition_point(|(_, at)| until.is_some_and(|until| *at <= until));
-        let recent = &ended[stored.saturating_sub(RECENT_RUNS)..];
-        let new: HashSet<_> = {
+        // A child can settle long after its run. That raises the revision, and
+        // only the new handoff may count, since older events are forgotten.
+        let (old, recent) = ended.split_at(stored.saturating_sub(RECENT_RUNS));
+        let new: HashMap<_, _> = {
             let state = self.state();
-            let runs = recent.iter().map(|(run, _)| run);
-            runs.filter(|run| !state.reported.contains(run))
-                .cloned()
+            let old = old.iter().filter(|(run, _)| run.revision > 1);
+            old.map(|(run, _)| (run, until))
+                .chain(recent.iter().map(|(run, _)| (run, None)))
+                .filter(|(run, _)| !state.reported.contains(run))
+                .map(|(run, since)| (run.clone(), since))
                 .collect()
         };
         if new.is_empty() {
@@ -296,7 +300,7 @@ impl Hygiene {
             .filter_map(|run| ends.get(&run.stretch.source).map(|at| (run, *at)))
             .collect();
         all.sort_by_key(|(_, at)| *at);
-        Ok((carry(all, |run| new.contains(run)), until))
+        Ok((carry(all, |run| new.get(run).copied()), until))
     }
 
     /// When upkeep has work of its own. After a failure it waits a while.
@@ -354,6 +358,8 @@ struct Ended {
     carried: BTreeSet<Ref>,
     /// What the person had said there.
     asked: String,
+    /// The rest was reported before. Only a handoff since then is new.
+    since: Option<At>,
 }
 
 impl Ended {
@@ -365,8 +371,11 @@ impl Ended {
 /// Follow each session through its runs, oldest first. A note stays in view
 /// until a compaction cut passes it. A copied session starts without the notes
 /// of its original, because the journal does not report those as its own.
-/// Returns the wanted runs.
-fn carry(runs: Vec<(GroupedStretch, At)>, wanted: impl Fn(&SourceRef) -> bool) -> Vec<Ended> {
+/// Returns the wanted runs, each with its [`Ended::since`].
+fn carry(
+    runs: Vec<(GroupedStretch, At)>,
+    wanted: impl Fn(&SourceRef) -> Option<Option<At>>,
+) -> Vec<Ended> {
     type Seen = (u64, Vec<Ref>, String);
     let mut sessions = BTreeMap::<String, Vec<Seen>>::new();
     let mut found = Vec::new();
@@ -374,10 +383,10 @@ fn carry(runs: Vec<(GroupedStretch, At)>, wanted: impl Fn(&SourceRef) -> bool) -
         let seen = sessions.entry(stretch.session.clone()).or_default();
         let cut = groups.iter().map(|g| g.after_cut).min().unwrap_or(0);
         seen.retain(|(exchange, ..)| *exchange > cut);
-        let view = wanted(&stretch.source).then(|| {
+        let view = wanted(&stretch.source).map(|since| {
             let carried = seen.iter().flat_map(|(_, from, _)| from).cloned().collect();
             let asked: Vec<_> = seen.iter().map(|(.., said)| &**said).collect();
-            (carried, asked.join("\n"))
+            (carried, asked.join("\n"), since)
         });
         for (n, line) in stretch.lines.iter().enumerate() {
             let said = match &line.what {
@@ -394,12 +403,13 @@ fn carry(runs: Vec<(GroupedStretch, At)>, wanted: impl Fn(&SourceRef) -> bool) -
                 seen.push((exchange, from, said));
             }
         }
-        if let Some((carried, asked)) = view {
+        if let Some((carried, asked, since)) = view {
             found.push(Ended {
                 run: stretch,
                 at,
                 carried,
                 asked,
+                since,
             });
         }
     }
@@ -411,7 +421,8 @@ fn carry(runs: Vec<(GroupedStretch, At)>, wanted: impl Fn(&SourceRef) -> bool) -
 /// only the memory said, and handed off if the task of a started child does.
 fn reports(ended: &Ended, texts: &BTreeMap<Ref, String>) -> Vec<Report> {
     let (run, at) = (&ended.run, moment(ended.at));
-    let (mut asked, mut answer, mut task) = (ended.asked.clone(), String::new(), String::new());
+    let (mut asked, mut answer) = (ended.asked.clone(), String::new());
+    let (mut task, mut earlier) = (String::new(), String::new());
     let add = |to: &mut String, text: &str| {
         to.push('\n');
         to.push_str(text);
@@ -433,7 +444,9 @@ fn reports(ended: &Ended, texts: &BTreeMap<Ref, String>) -> Vec<Report> {
                 ..
             } if tool == "delegate" => {
                 let args: serde_json::Value = serde_json::from_str(&args.0).unwrap_or_default();
-                add(&mut task, args["task"].as_str().unwrap_or_default());
+                let known = ended.since.is_some_and(|since| line.at <= since);
+                let to = if known { &mut earlier } else { &mut task };
+                add(to, args["task"].as_str().unwrap_or_default());
             }
             _ => {}
         }
@@ -446,24 +459,26 @@ fn reports(ended: &Ended, texts: &BTreeMap<Ref, String>) -> Vec<Report> {
         .collect();
     let asked = words(&asked);
     let used = repeated(&given, &asked, &words(&answer));
-    let attached = repeated(&given, &asked, &words(&task));
+    let mut attached = repeated(&given, &asked, &words(&task));
     let report = |source: &Ref, what: &str, signal| Report {
         source: source.clone(),
         event: event(&run.source, what),
         signal,
         at,
     };
+    let handoff = |s: &&Ref| report(s, "handoff", Signal::HandoffAttached);
+    if ended.since.is_some() {
+        let before = repeated(&given, &asked, &words(&earlier));
+        attached.retain(|source| !before.contains(source));
+        return attached.iter().map(handoff).collect();
+    }
     let mut found: Vec<_> = given
         .iter()
         .filter(|(source, _)| shown.contains(source))
         .map(|(source, _)| report(source, "shown", Signal::Exposed))
         .collect();
     found.extend(used.iter().map(|s| report(s, "used", Signal::ConfirmedUse)));
-    found.extend(
-        attached
-            .iter()
-            .map(|s| report(s, "handoff", Signal::HandoffAttached)),
-    );
+    found.extend(attached.iter().map(handoff));
     found
 }
 

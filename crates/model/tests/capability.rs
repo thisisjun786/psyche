@@ -572,7 +572,8 @@ async fn a_capable_provider_passes_and_a_refused_option_fails() {
             return Err(400);
         }
         let thinks = body["reasoning_effort"].is_string();
-        Ok(said("391", if thinks { 70 } else { 3 }, None))
+        let (output, thinking) = if thinks { (70, 60) } else { (3, 0) };
+        Ok(said("391", output, Some(thinking)))
     });
     let folder = tempfile::tempdir().unwrap();
     let gateway = provider.open();

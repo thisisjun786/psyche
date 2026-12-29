@@ -184,8 +184,8 @@ the person asks. An option without a usable answer then keeps its last verdict.
 
 | Option | What proves it |
 | --- | --- |
-| Thinking off | No thinking block, no counted thinking token and no output tokens beyond the visible text. Without a token count it fails |
-| Effort, budget | Thinking arrived or was counted, and stayed within the budget. Two effort levels are not compared with each other |
+| Thinking off | No thinking block, a provider count of zero thinking tokens and no output tokens beyond the visible text. Without that count it fails as unmeasured |
+| Effort, budget | Thinking arrived or was counted, and stayed within the budget. Without a count, the whole output has to fit in the budget. Two effort levels are not compared with each other |
 | Tools, structured answer, image input | The expected call, JSON value or colors |
 | Embed | Vectors of the requested size that place a paraphrase closer than another topic |
 | Rerank | The right document first, and exactly as many as requested |

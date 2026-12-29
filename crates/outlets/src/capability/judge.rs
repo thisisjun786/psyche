@@ -36,7 +36,9 @@ pub fn judge(option: &Capability, trial: &Trial, output: &Output) -> Verdict {
 }
 
 /// Tokens that the visible answer cannot account for. A token stands for at
-/// least one byte, so this never counts visible text as hidden thinking.
+/// least one byte, so this never counts visible text as hidden thinking. The
+/// model may have thought more than this, so it can prove an option broken but
+/// never prove a limit kept.
 fn hidden(answer: &Answered) -> Option<u64> {
     let visible = answer.text.len() as u64 + SLACK;
     Some(answer.output_tokens?.saturating_sub(visible))
@@ -52,10 +54,11 @@ fn text(option: &Capability, answer: &Answered) -> Proof {
             if answer.thinking || counted.is_some_and(|n| n > 0) {
                 return Err(Failure::StillThinking);
             }
-            match hidden(answer) {
-                Some(0) => Ok(()),
-                Some(_) => Err(Failure::StillThinking),
-                None => Err(Failure::Unmeasured),
+            match (hidden(answer), counted) {
+                (Some(1..), _) => Err(Failure::StillThinking),
+                (Some(0), Some(0)) => Ok(()),
+                // Only the provider's own count rules out a short thought.
+                _ => Err(Failure::Unmeasured),
             }
         }
         Capability::Effort(_) | Capability::ThinkingBudget(_) => {
@@ -69,10 +72,16 @@ fn text(option: &Capability, answer: &Answered) -> Proof {
                 });
             }
             if let Capability::ThinkingBudget(budget) = option {
-                match counted.or(hidden) {
-                    Some(spent) if spent > u64::from(*budget) => return Err(Failure::OverBudget),
-                    Some(_) => {}
-                    None => return Err(Failure::Unmeasured),
+                let budget = u64::from(*budget);
+                if counted.max(hidden).is_some_and(|spent| spent > budget) {
+                    return Err(Failure::OverBudget);
+                }
+                // Without a count, all output is the most it can have thought.
+                if counted
+                    .or(answer.output_tokens)
+                    .is_none_or(|most| most > budget)
+                {
+                    return Err(Failure::Unmeasured);
                 }
             }
             Ok(())
@@ -219,7 +228,6 @@ mod tests {
         use Failure::*;
         let off = |answer: &Answered| text(&Capability::ThinkingOff, answer);
         assert_eq!(off(&answer("49", Some(0), Some(3))), Ok(()));
-        assert_eq!(off(&answer("49", None, Some(3))), Ok(()));
         // Reported thinking, and thinking that shows only in the bill.
         assert_eq!(off(&answer("49", Some(1), Some(3))), Err(StillThinking));
         assert_eq!(off(&answer("49", None, Some(400))), Err(StillThinking));
@@ -227,7 +235,8 @@ mod tests {
         let mut block = answer("49", Some(0), Some(3));
         block.thinking = true;
         assert_eq!(off(&block), Err(StillThinking));
-        // Without a count nothing rules hidden thinking out.
+        // Without a count nothing rules hidden thinking out, however short.
+        assert_eq!(off(&answer("49", None, Some(3))), Err(Unmeasured));
         assert_eq!(off(&answer("49", None, None)), Err(Unmeasured));
         assert_eq!(off(&answer("", Some(0), Some(0))), Err(WrongOutput));
     }
@@ -242,7 +251,11 @@ mod tests {
         assert_eq!(effort(&answer("49", None, None)), Err(Unmeasured));
         let budget = |answer: &Answered| text(&Capability::ThinkingBudget(1024), answer);
         assert_eq!(budget(&answer("49", Some(900), None)), Ok(()));
+        assert_eq!(budget(&answer("49", None, Some(1024))), Ok(()));
+        // It may have thought 1,039 tokens, or fewer than the budget.
+        assert_eq!(budget(&answer("49", None, Some(1040))), Err(Unmeasured));
         assert_eq!(budget(&answer("49", None, Some(9000))), Err(OverBudget));
+        assert_eq!(budget(&answer("49", Some(9), Some(9000))), Err(OverBudget));
         assert_eq!(budget(&answer("49", Some(0), Some(3))), Err(NoThinking));
     }
 

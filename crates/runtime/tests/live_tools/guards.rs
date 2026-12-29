@@ -5,7 +5,7 @@ use super::*;
 use psyche_runtime::WorkGuards;
 use std::sync::Mutex;
 
-const CHECK: &str = "Files changed after the last successful command.";
+const CHECK: &str = "Files changed after the last successful check.";
 const PIVOT: &str = "The read_limited tool failed 3 times in a row.";
 
 struct Steps {

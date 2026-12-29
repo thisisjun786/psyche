@@ -1,0 +1,494 @@
+// SPDX-License-Identifier: MIT
+//! Guess what a shell command did to unchecked work. This only decides
+//! whether a reminder is due. It is no sandbox and grants nothing.
+//!
+//! Only well-known inspection and file commands are recognised. Everything
+//! else counts as running the work, because a needless reminder costs a turn
+//! and there are far too many build and test tools to list.
+
+#[cfg(test)]
+mod tests;
+
+/// In a pipeline the greatest effect wins. In a sequence the last one does.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Effect {
+    /// Neither changed the work nor ran it.
+    #[default]
+    Look,
+    /// Changed files that nothing has run since.
+    Change,
+    /// Ran something that can show whether the work holds.
+    Run,
+}
+use Effect::{Change, Look, Run};
+
+impl Effect {
+    fn then(self, next: Self) -> Self {
+        if next == Look { self } else { next }
+    }
+}
+
+/// Commands nested more deeply than this are not worth reading.
+const DEPTH: usize = 8;
+
+pub(super) fn effect(command: &str) -> Effect {
+    read(command, 0)
+}
+
+fn read(text: &str, depth: usize) -> Effect {
+    if depth > DEPTH {
+        return Run;
+    }
+    let Some(parts) = Lexer::new(text, depth).split() else {
+        return Run;
+    };
+    let (mut total, mut pipeline) = (Look, Look);
+    for part in parts {
+        let mut effect = program(&part.words, part.input.as_deref(), depth);
+        // `cargo test > log` captures evidence. `echo x > file` edits.
+        if part.writes {
+            effect = effect.max(Change);
+        }
+        effect = effect.max(part.nested);
+        // A redirect after `done` captures the whole block.
+        let closes = matches!(
+            part.words.first().map(String::as_str),
+            Some("done" | "fi" | "esac" | "}")
+        );
+        if part.joined || closes {
+            pipeline = pipeline.max(effect);
+        } else {
+            total = total.then(pipeline);
+            pipeline = effect;
+        }
+    }
+    total.then(pipeline)
+}
+
+/// One simple command.
+#[derive(Default)]
+struct Part {
+    words: Vec<String>,
+    /// Redirects its output to a file worth keeping.
+    writes: bool,
+    /// The effect of any command substitution.
+    nested: Effect,
+    /// The text of a here-document or here-string.
+    input: Option<String>,
+    /// Belongs to the same pipeline or block as the part before it.
+    joined: bool,
+}
+
+fn program(words: &[String], input: Option<&str>, depth: usize) -> Effect {
+    if depth > DEPTH {
+        return Run;
+    }
+    let mut words = words;
+    let (name, args) = loop {
+        let Some((first, rest)) = words.split_first() else {
+            return Look;
+        };
+        words = match first.as_str() {
+            "then" | "do" | "else" | "if" | "elif" | "while" | "until" | "!" | "{" | "time" => rest,
+            word if assigns(word) => rest,
+            "for" | "case" | "select" | "done" | "fi" | "esac" | "}" => return Look,
+            "command" if rest.first().is_some_and(|w| w == "-v" || w == "-V") => return Look,
+            "env" | "sudo" | "nohup" | "nice" | "timeout" | "stdbuf" | "command" | "exec"
+            | "xargs" => {
+                let own = |word: &&String| {
+                    word.starts_with(|c: char| c == '-' || c.is_ascii_digit())
+                        || word.contains("{}")
+                        || assigns(word)
+                };
+                &rest[rest.iter().take_while(own).count()..]
+            }
+            word => break (word, rest),
+        };
+    };
+    // `./test` is the work itself. `/bin/test` is not.
+    let name = ["/usr/bin/", "/bin/"]
+        .iter()
+        .find_map(|dir| name.strip_prefix(dir))
+        .unwrap_or(name);
+    let has = |flag: &str| args.iter().any(|arg| arg == flag);
+    if let [only] = args
+        && !name.contains('/')
+        && matches!(only.as_str(), "--version" | "-V")
+    {
+        return Look;
+    }
+    match name {
+        "ls" | "pwd" | "cat" | "head" | "tail" | "wc" | "stat" | "echo" | "printf" | "grep"
+        | "egrep" | "fgrep" | "rg" | "sort" | "uniq" | "cut" | "tr" | "nl" | "less" | "more"
+        | "file" | "du" | "df" | "tree" | "which" | "type" | "whoami" | "id" | "uname"
+        | "hostname" | "date" | "printenv" | "basename" | "dirname" | "realpath" | "readlink"
+        | "ps" | "test" | "[" | "[[" | "true" | ":" | "cd" | "pushd" | "popd" | "export"
+        | "set" | "unset" | "sleep" | "exit" => Look,
+        "tee" | "mv" | "cp" | "rm" | "rmdir" | "mkdir" | "touch" | "chmod" | "chown" | "ln"
+        | "patch" | "install" | "truncate" => {
+            let mut paths = args.iter().filter(|arg| !arg.starts_with('-')).peekable();
+            // `tee` alone only copies its input to its output.
+            let kept = if paths.peek().is_none() {
+                name != "tee"
+            } else {
+                paths.any(|path| !scratch(path))
+            };
+            if kept { Change } else { Look }
+        }
+        "sed" if in_place(args, "nrEsuz") => Change,
+        "awk" | "gawk" if has("inplace") => Change,
+        "sed" | "awk" | "gawk" => Look,
+        "find" if has("-delete") => Change,
+        "find" => args
+            .iter()
+            .position(|arg| matches!(arg.as_str(), "-exec" | "-execdir" | "-ok"))
+            .map_or(Look, |at| program(&args[at + 1..], None, depth + 1)),
+        "git" => git(args),
+        "bash" | "sh" | "zsh" | "dash" => {
+            let script =
+                |arg: &String| arg.starts_with('-') && !arg.starts_with("--") && arg.ends_with('c');
+            match args.iter().position(script) {
+                Some(at) => args.get(at + 1).map(String::as_str),
+                None => input.filter(|_| args.iter().all(|arg| arg.starts_with('-'))),
+            }
+            .map_or(Run, |script| read(script, depth + 1))
+        }
+        _ => match name.trim_end_matches(|c: char| c == '.' || c.is_ascii_digit()) {
+            "perl" | "ruby" if in_place(args, "pnlaw0") => Change,
+            "python" | "node" | "perl" | "ruby" => {
+                let inline = |arg: &String| matches!(arg.as_str(), "-c" | "-e" | "--eval");
+                let code = match args.iter().position(inline) {
+                    Some(at) => args.get(at + 1).map(String::as_str),
+                    None => input.filter(|_| args.iter().all(|arg| arg.starts_with('-'))),
+                };
+                if code.is_some_and(saves) { Change } else { Run }
+            }
+            _ => Run,
+        },
+    }
+}
+
+/// Git never runs the work. It only changes files by moving between versions.
+fn git(args: &[String]) -> Effect {
+    let mut args = args;
+    let (verb, args) = loop {
+        match args {
+            [flag, _, rest @ ..] if flag == "-C" || flag == "-c" => args = rest,
+            [flag, rest @ ..] if flag.starts_with('-') => args = rest,
+            [verb, rest @ ..] => break (verb.as_str(), rest),
+            [] => return Look,
+        }
+    };
+    let has = |flags: &[&str]| args.iter().any(|arg| flags.contains(&arg.as_str()));
+    let changes = match verb {
+        "am" | "cherry-pick" | "clean" | "merge" | "mv" | "pull" | "rebase" | "revert" | "rm" => {
+            true
+        }
+        "apply" => !has(&["--check", "--stat", "--numstat", "--summary"]),
+        "checkout" | "switch" => !has(&["-b", "-B", "-c", "-C"]),
+        "restore" => !has(&["--staged", "-S"]) || has(&["--worktree", "-W"]),
+        "reset" => has(&["--hard"]),
+        "stash" => has(&["pop", "apply"]),
+        // It runs the command that follows on each revision.
+        "bisect" if has(&["run"]) => return Run,
+        _ => false,
+    };
+    if changes { Change } else { Look }
+}
+
+/// `-i`, `-i.bak` or a cluster such as `-pi`. `before` lists the flags that
+/// may precede it without taking a value of their own.
+fn in_place(args: &[String], before: &str) -> bool {
+    args.iter().any(|arg| {
+        arg.starts_with("--in-place")
+            || arg.strip_prefix('-').is_some_and(|flags| {
+                flags
+                    .trim_start_matches(|c| before.contains(c))
+                    .starts_with('i')
+            })
+    })
+}
+
+/// Whether inline Python, JavaScript, Perl or Ruby plainly saves a file.
+fn saves(code: &str) -> bool {
+    const CALLS: [&str; 7] = [
+        "write_text(",
+        "write_bytes(",
+        "writeFile",
+        "File.write(",
+        "os.remove(",
+        "os.rename(",
+        "shutil.",
+    ];
+    const MODES: [&str; 6] = ["'w'", "\"w\"", "'a'", "\"a\"", "'wb'", "\"wb\""];
+    CALLS.iter().any(|call| code.contains(call))
+        || code.contains("open(") && MODES.iter().any(|mode| code.contains(mode))
+}
+
+/// Not part of the work.
+fn scratch(path: &str) -> bool {
+    (path.starts_with("/dev/") || path.starts_with("/tmp/")) && !path.contains("..")
+}
+
+fn assigns(word: &str) -> bool {
+    word.split_once('=').is_some_and(|(name, _)| {
+        !name.is_empty()
+            && !name.starts_with(|c: char| c.is_ascii_digit())
+            && name.chars().all(|c| c == '_' || c.is_ascii_alphanumeric())
+    })
+}
+
+/// What the word after a redirect names.
+enum Target {
+    Write,
+    Read,
+    Text,
+    Document { tabs: bool },
+}
+
+struct Document {
+    part: usize,
+    end: String,
+    tabs: bool,
+}
+
+/// Splits enough of the shell's grammar to find each command and its words.
+struct Lexer<'a> {
+    rest: &'a str,
+    depth: usize,
+    parts: Vec<Part>,
+    part: Part,
+    word: Option<String>,
+    target: Option<Target>,
+    documents: Vec<Document>,
+}
+
+impl<'a> Lexer<'a> {
+    fn new(rest: &'a str, depth: usize) -> Self {
+        Self {
+            rest,
+            depth,
+            parts: vec![],
+            part: Part::default(),
+            word: None,
+            target: None,
+            documents: vec![],
+        }
+    }
+
+    fn take(&mut self, prefix: &str) -> bool {
+        let rest = self.rest.strip_prefix(prefix);
+        self.rest = rest.unwrap_or(self.rest);
+        rest.is_some()
+    }
+
+    fn next(&mut self) -> Option<char> {
+        let mut chars = self.rest.chars();
+        let next = chars.next();
+        self.rest = chars.as_str();
+        next
+    }
+
+    /// The text before `end`, which is consumed too.
+    fn until(&mut self, end: char) -> Option<&'a str> {
+        let (text, rest) = self.rest.split_once(end)?;
+        self.rest = rest;
+        Some(text)
+    }
+
+    fn push(&mut self, text: &str) {
+        self.word.get_or_insert_default().push_str(text);
+    }
+
+    /// `None` when the text is not a complete command.
+    fn split(mut self) -> Option<Vec<Part>> {
+        let mut block = false;
+        while let Some(c) = self.next() {
+            match c {
+                '\\' if self.take("\n") => {}
+                '\\' => {
+                    let next = self.next()?;
+                    self.push(next.encode_utf8(&mut [0; 4]));
+                }
+                '\'' => {
+                    let text = self.until('\'')?;
+                    self.push(text);
+                }
+                '"' => self.quoted()?,
+                '$' if self.take("(") => self.substitution()?,
+                '`' => self.backticks()?,
+                '#' if self.word.is_none() => {
+                    let end = self.rest.find('\n').unwrap_or(self.rest.len());
+                    self.rest = &self.rest[end..];
+                }
+                '\n' => {
+                    self.end_part();
+                    // A pipeline may continue on the next line. A block does not.
+                    self.part.joined &= !block;
+                    block = false;
+                    self.bodies();
+                }
+                c if c.is_whitespace() => self.end_word(),
+                ';' | '(' => {
+                    self.end_part();
+                    self.part.joined &= c == '(';
+                }
+                ')' => {
+                    self.end_part();
+                    self.part.joined = true;
+                    block = true;
+                }
+                '|' => {
+                    self.end_part();
+                    self.part.joined = !self.take("|");
+                    self.take("&");
+                    block = false;
+                }
+                '&' if self.take(">") => self.write(),
+                '&' => {
+                    self.take("&");
+                    self.end_part();
+                    self.part.joined = false;
+                }
+                '>' => {
+                    // The number in `2>` is a descriptor.
+                    if let Some(word) = &self.word
+                        && word.bytes().all(|b| b.is_ascii_digit())
+                    {
+                        self.word = None;
+                    }
+                    self.write();
+                }
+                '<' => {
+                    self.end_word();
+                    if self.take("(") {
+                        self.substitution()?;
+                    } else if self.take("<<") {
+                        self.target = Some(Target::Text);
+                    } else if self.take("<") {
+                        let tabs = self.take("-");
+                        self.target = Some(Target::Document { tabs });
+                    } else {
+                        self.take("&");
+                        self.target = Some(Target::Read);
+                    }
+                }
+                c => self.push(c.encode_utf8(&mut [0; 4])),
+            }
+        }
+        self.end_part();
+        Some(self.parts)
+    }
+
+    fn write(&mut self) {
+        self.end_word();
+        // `>>` appends and `>|` overwrites. `>&2` only joins two streams.
+        let _ = self.take(">") || self.take("|");
+        self.target = Some(if self.take("&") {
+            Target::Read
+        } else {
+            Target::Write
+        });
+    }
+
+    fn quoted(&mut self) -> Option<()> {
+        self.push("");
+        loop {
+            match self.next()? {
+                '"' => return Some(()),
+                '\\' => match self.next()? {
+                    '\n' => {}
+                    c @ ('"' | '\\' | '$' | '`') => self.push(c.encode_utf8(&mut [0; 4])),
+                    c => {
+                        self.push("\\");
+                        self.push(c.encode_utf8(&mut [0; 4]));
+                    }
+                },
+                '$' if self.take("(") => self.substitution()?,
+                '`' => self.backticks()?,
+                c => self.push(c.encode_utf8(&mut [0; 4])),
+            }
+        }
+    }
+
+    fn substitution(&mut self) -> Option<()> {
+        let mut open = 1;
+        let end = self.rest.find(|c| {
+            open += match c {
+                '(' => 1,
+                ')' => -1,
+                _ => 0,
+            };
+            open == 0
+        })?;
+        let text = &self.rest[..end];
+        self.rest = &self.rest[end + 1..];
+        // `$((1 + 2))` runs nothing.
+        if !(text.starts_with('(') && text.ends_with(')')) {
+            self.nest(text);
+        }
+        self.push("$");
+        Some(())
+    }
+
+    fn backticks(&mut self) -> Option<()> {
+        let text = self.until('`')?;
+        self.nest(text);
+        self.push("$");
+        Some(())
+    }
+
+    fn nest(&mut self, text: &str) {
+        self.part.nested = self.part.nested.max(read(text, self.depth + 1));
+    }
+
+    fn end_word(&mut self) {
+        let Some(word) = self.word.take() else {
+            return;
+        };
+        match self.target.take() {
+            None => self.part.words.push(word),
+            Some(Target::Read) => {}
+            Some(Target::Write) => self.part.writes |= !scratch(&word),
+            Some(Target::Text) => self.part.input = Some(word),
+            Some(Target::Document { tabs }) => {
+                self.part.input = Some(String::new());
+                self.documents.push(Document {
+                    part: self.parts.len(),
+                    end: word,
+                    tabs,
+                });
+            }
+        }
+    }
+
+    fn end_part(&mut self) {
+        self.end_word();
+        self.target = None;
+        let part = &self.part;
+        if !part.words.is_empty() || part.writes || part.nested != Look || part.input.is_some() {
+            self.parts.push(std::mem::take(&mut self.part));
+        }
+    }
+
+    /// Reads the here-documents announced on the line that just ended.
+    fn bodies(&mut self) {
+        for document in std::mem::take(&mut self.documents) {
+            let mut at = 0;
+            let end = self.rest.split_inclusive('\n').find_map(|line| {
+                let start = at;
+                at += line.len();
+                let line = line.strip_suffix('\n').unwrap_or(line);
+                let line = if document.tabs {
+                    line.trim_start_matches('\t')
+                } else {
+                    line
+                };
+                (line == document.end).then_some(start)
+            });
+            let end = end.unwrap_or(at);
+            self.parts[document.part].input = Some(self.rest[..end].to_owned());
+            self.rest = &self.rest[at..];
+        }
+    }
+}

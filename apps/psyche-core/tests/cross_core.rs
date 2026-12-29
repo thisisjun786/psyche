@@ -279,9 +279,10 @@ async fn a_conversation_moves_to_another_core_and_back_without_loss_or_repeats()
 
     // Psyche Core finishes Harbor's turn and learns of the correction.
     let question = "Where is the orchard?";
-    let gateway = Gateway::new(vec![done()]);
+    // Harbor's last act changed a file, so Psyche Core asks once for a check.
+    let gateway = Gateway::new(vec![done(), done()]);
     let sent = finish(store.psyche(&gateway, "voyage", question), &gateway);
-    assert_eq!(sent.len(), 1);
+    assert_eq!(sent.len(), 2);
     assert_eq!(count(&sent[0], "function_call_output"), 4, "{}", sent[0]);
     assert_eq!(count(&sent[0], question), 1);
     assert!(sent[0].contains("moirai.invalidation"), "{}", sent[0]);
@@ -390,7 +391,8 @@ fn a_replacement_requires_matching_effects_after_restart_and_rollback() {
                 if phase == Phase::Interrupt {
                     cut(log(job), command);
                 } else {
-                    let gateway = Gateway::new(vec![log(job), done()]);
+                    // Psyche Core also asks for a check of the changed file.
+                    let gateway = Gateway::new(vec![log(job), done(), done()]);
                     finish(command(&gateway), &gateway);
                 }
             }

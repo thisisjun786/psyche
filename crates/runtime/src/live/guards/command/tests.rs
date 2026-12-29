@@ -1,0 +1,154 @@
+// SPDX-License-Identifier: MIT
+use super::*;
+
+fn all(expected: Effect, commands: &[&str]) {
+    for command in commands {
+        assert_eq!(effect(command), expected, "{command}");
+    }
+}
+
+#[test]
+fn inspection_neither_checks_nor_changes_the_work() {
+    all(
+        Look,
+        &[
+            "",
+            "ls -la src",
+            "pwd",
+            "cat a.rs | head -20",
+            "tail -n 5 log; wc -l log",
+            "stat job.py",
+            "echo done",
+            "echo 'cargo test > log'",
+            "echo \"a > b; rm c\"",
+            "echo sed -i",
+            "grep -rn 'fn main' src 2>/dev/null",
+            "ls missing 2>&1 || true",
+            "sed -n '1,20p' a.rs",
+            "sed -es/i/x/ a.rs",
+            "awk '$1 > 2' data",
+            "find . -name '*.rs' -exec wc -l {} +",
+            "find . -name '*.rs' | xargs -n 1 cat",
+            "cd src && ls # cargo test",
+            "for f in *.rs; do cat $f; done",
+            "if [ -f a ]; then echo yes; fi",
+            "bash -lc 'ls -la'",
+            "FOO=1 ls",
+            "echo $(date) $((1 + 2))",
+            "cat <<EOF\ncargo test\nEOF",
+            "python3 --version",
+            "command -v cargo",
+            "/bin/ls",
+            "ls > /dev/null",
+            "rm -rf /tmp/scratch",
+            "echo x | tee /dev/null",
+        ],
+    );
+}
+
+#[test]
+fn git_does_not_run_the_work() {
+    all(
+        Look,
+        &[
+            "git status",
+            "git diff HEAD~1",
+            "git --no-pager log -3",
+            "git -C repo show",
+            "git add -A && git commit -m \"$(cat <<'EOF'\nRun the tests\nEOF\n)\"",
+            "git checkout -b topic",
+            "git restore --staged a.rs",
+            "git apply --check a.patch",
+        ],
+    );
+    all(
+        Change,
+        &[
+            "git checkout -- a.rs",
+            "git -C repo apply a.patch",
+            "git reset --hard",
+            "git stash pop",
+        ],
+    );
+}
+
+#[test]
+fn builds_tests_scripts_and_unknown_programs_check_the_work() {
+    all(
+        Run,
+        &[
+            "cargo test",
+            "cargo test 2>&1 | tail -20",
+            "cargo test > log 2>&1; cat log",
+            "make && ls",
+            "RUST_LOG=debug timeout 60 cargo run",
+            "npm test | tee test.log",
+            "python3 job.py > report",
+            "python3 -m pytest -q",
+            "python3 -c 'import job; print(job.main())'",
+            "python3 - <<'EOF'\nimport job\nassert job.main() == 42\nEOF",
+            "./test",
+            "./run.sh",
+            "bash check.sh",
+            "bash -c 'cd app && npm test'",
+            "bash <<EOF\ncargo test\nEOF",
+            "sh -n run.sh",
+            "echo \"$(cargo test)\"",
+            "(cd app && make) > log",
+            "for t in a b; do ./run $t; done > log",
+            "find tests -name '*.sh' -exec bash {} \\;",
+            "ls tests | xargs -I{} python3 {}",
+            "cat input |\n  ./solve",
+            "some-unknown-tool --check",
+            "sed -i s/a/b/ a.rs && cargo test",
+            "cat > a.py <<'EOF'\nprint(1)\nEOF\npython3 a.py",
+            // Unreadable commands keep the benefit of the doubt.
+            "ls 'unterminated",
+        ],
+    );
+}
+
+#[test]
+fn commands_that_write_files_leave_the_work_unchecked() {
+    all(
+        Change,
+        &[
+            "echo x > a.rs",
+            "echo x >> a.rs",
+            "printf x >| a.rs",
+            "> a.rs",
+            "cat > a.py <<'EOF'\nimport os\nif 2 > 1: print(\"it's\")\nEOF",
+            "cat <<-EOF > a.py\n\tx\n\tEOF\nls",
+            "cat a | tee b",
+            "sed -i 's/a/b/' a.rs",
+            "sed -Ei.bak 's/a/b/' a.rs",
+            "sed --in-place s/a/b/ a.rs",
+            "perl -pi -e s/a/b/ a.rs",
+            "grep -l a src | xargs sed -i s/a/b/",
+            "find . -name '*.rs' -exec sed -i s/a/b/ {} +",
+            "find . -name '*.bak' -delete",
+            "mv a b",
+            "cp /tmp/a src/a",
+            "rm a",
+            "mkdir -p src",
+            "touch a",
+            "chmod +x run.sh",
+            "patch -p1 < fix.diff",
+            "sudo cp a b",
+            "bash -c 'echo x > a'",
+            "for f in *.rs; do sed -i s/a/b/ $f; done",
+            "python3 -c 'open(\"made\", \"w\").write(\"x\")'",
+            "python3 -c \"open(\\\"made\\\", \\\"w\\\")\" | cat",
+            "python3 - <<'EOF'\nfrom pathlib import Path\nPath('a').write_text('x')\nEOF",
+            "node -e \"fs.writeFileSync('a', 'x')\"",
+            "cargo test && sed -i s/a/b/ a.rs",
+        ],
+    );
+}
+
+#[test]
+fn deep_nesting_ends_early() {
+    all(Run, &[&"$(".repeat(50_000), &"find -exec ".repeat(50_000)]);
+    let nested = format!("{}ls{}", "$(".repeat(5_000), ")".repeat(5_000));
+    all(Run, &[&nested]);
+}

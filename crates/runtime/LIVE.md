@@ -67,6 +67,9 @@ that change files and the tools that can run the result. Three failing rounds
 of one tool in a row add a note to the next request that suggests another
 approach. With `verify`, an answer that follows an edit without a later
 successful run continues the same run once, with a note asking for a check.
+A shell `command` counts as an edit when it plainly writes files. It is no
+check when it only reads them, as `ls`, `cat` or `git status` do. Any command
+the runtime does not recognise counts as a check.
 Another such note requires a successful run first. The runtime skips it when
 fewer than four turns remain or the grant lacks a running tool. Set `verify`
 only when those tools need no further approval. Both notes are recorded and

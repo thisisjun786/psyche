@@ -179,6 +179,8 @@ fn a_granted_tool_runs_and_a_masked_answer_restarts_the_client() {
             {"type":"text","text":secret},
             call("s1", "shell", json!({"command":"touch made-by-shell"}))
         ],"stop":"tool_use"},
+        text("ALL DONE"),
+        // The new file asks once for a check.
         text("ALL DONE")
     ]}}));
     let output = setup.run("granted", &["--allow", "shell"]);

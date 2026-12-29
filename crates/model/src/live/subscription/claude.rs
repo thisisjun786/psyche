@@ -16,6 +16,7 @@ use super::{
     turn::{Mark, Role, Thinking, Turn, mark},
 };
 use crate::live::{
+    Thought,
     anthropic::Anthropic,
     failure::{classify, later, malformed},
 };
@@ -49,6 +50,9 @@ const FOLDERS: &[&str] = &[
 const STARTUP: Duration = Duration::from_secs(60);
 /// The limit report follows an answer at once. A tool can finish even sooner.
 const REPORT: Duration = Duration::from_millis(100);
+
+const BUDGET: &str = "MAX_THINKING_TOKENS";
+const SMALLEST_BUDGET: u64 = 1024;
 
 const QUIET: &str = "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC";
 
@@ -231,6 +235,7 @@ struct Session {
     decoder: Option<Anthropic>,
     /// The finished answer, held until the client settles.
     answer: Vec<Piece>,
+    thinking_tokens: Option<u64>,
     state: State,
     /// Tool requests the client has open.
     open: Vec<Request>,
@@ -411,11 +416,19 @@ impl Session {
         }
         match turn.thinking {
             Thinking::Unset => {}
+            // CLAUDE_CODE_DISABLE_THINKING only leaves the setting out, and a
+            // model that thinks by default would go on thinking.
             Thinking::Off => {
-                command.env("CLAUDE_CODE_DISABLE_THINKING", "1");
+                command.env(BUDGET, "0");
             }
             Thinking::Budget(tokens) => {
-                command.args(["--max-thinking-tokens", &tokens.to_string()]);
+                // The client would silently move any other budget into range.
+                if tokens < SMALLEST_BUDGET || tokens >= u64::from(turn.max_output) {
+                    return Err(ModelError::Refused("Invalid model input".into()).into());
+                }
+                command.env(BUDGET, tokens.to_string());
+                // Models that offer both would otherwise ignore the budget.
+                command.env("CLAUDE_CODE_DISABLE_ADAPTIVE_THINKING", "1");
             }
         }
         if let Some(effort) = &turn.effort {
@@ -464,6 +477,7 @@ impl Session {
             started: false,
             decoder: None,
             answer: Vec::new(),
+            thinking_tokens: None,
             state: State::Busy,
             open: Vec::new(),
             results: HashMap::new(),
@@ -593,6 +607,7 @@ impl Session {
             .as_mut()
             .ok_or_else(|| Halt::from(malformed()))?;
         let mut pieces = decoder.event(raw)?;
+        self.thinking_tokens = decoder.thinking_tokens;
         if self.structured {
             shape(&mut pieces);
         }
@@ -793,6 +808,13 @@ impl Resident for Session {
                 }
             }
         })
+    }
+
+    fn thought(&self) -> Thought {
+        Thought {
+            tokens: self.thinking_tokens,
+            seen: false,
+        }
     }
 
     fn ready(&self) -> bool {

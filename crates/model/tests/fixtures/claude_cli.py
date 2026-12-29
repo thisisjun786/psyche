@@ -19,7 +19,8 @@ FOLDER = sys.argv[1]
 ARGS = sys.argv[2:]
 ACCOUNT = os.path.basename(os.environ.get("CLAUDE_CONFIG_DIR", "default"))
 with open(os.path.join(FOLDER, "script.json")) as script:
-    SCRIPT = json.load(script)["accounts"][ACCOUNT]
+    WHOLE = json.load(script)
+SCRIPT = WHOLE["accounts"].get(ACCOUNT)
 SESSION = "00000000-0000-4000-8000-000000000000"
 
 
@@ -158,7 +159,11 @@ class Client:
         self.event("message_start", message=message)
         waiting = []
         for index, block in enumerate(reply["content"]):
-            if block["type"] == "text":
+            if block["type"] == "thinking":
+                start = {"type": "thinking", "thinking": "", "signature": ""}
+                self.event("content_block_start", index=index, content_block=start)
+                delta = {"type": "signature_delta", "signature": block["signature"]}
+            elif block["type"] == "text":
                 self.event("content_block_start", index=index, content_block={"type": "text", "text": ""})
                 delta = {"type": "text_delta", "text": block["text"]}
             else:
@@ -180,7 +185,7 @@ class Client:
                     opened = self.ask("tools/call", call)
         if reply.get("die"):
             sys.exit(1)
-        self.event("message_delta", delta={"stop_reason": reply["stop"]}, usage={"output_tokens": 7})
+        self.event("message_delta", delta={"stop_reason": reply["stop"]}, usage={"output_tokens": reply.get("output", 7)})
         self.event("message_stop")
         self.messages.append({"role": "assistant", "content": reply["content"]})
         if "limits" in reply:
@@ -205,6 +210,9 @@ class Client:
 
 
 def main():
+    if ARGS == ["--version"]:
+        print(WHOLE.get("version", "2.1.358") + " (Claude Code)")
+        return
     log("launch", args=ARGS, env=dict(os.environ), cwd=os.getcwd(), mode=os.stat(".").st_mode & 0o777)
     if ARGS[:2] == ["auth", "status"]:
         signed_in = {"loggedIn": True, "authMethod": "claude.ai", "apiProvider": "firstParty"}

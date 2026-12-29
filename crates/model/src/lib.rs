@@ -2,6 +2,7 @@
 //! Only a complete model response can supply executable calls.
 #![forbid(unsafe_code)]
 pub mod budget;
+pub mod capability;
 pub mod judgment;
 mod live;
 /// Sign in to a ChatGPT subscription.

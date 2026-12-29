@@ -4,7 +4,7 @@ mod chat;
 pub mod keychain;
 pub(super) mod request;
 
-use super::{Measurement, SendGuard, failure::malformed, subscription::grok::same_model};
+use super::{Measurement, SendGuard, Thought, failure::malformed, subscription::grok::same_model};
 use psyche_types::{ModelError, Usage};
 use serde_json::Value;
 use std::sync::Arc;
@@ -207,6 +207,22 @@ impl<'a> SendGuard<'a> {
                 billing.observe(&mut self.usage, value);
             }
         }
+        let counts = &event["usage"]["completion_tokens_details"]["reasoning_tokens"];
+        // Providers name streamed thinking differently. Only the first name is
+        // replayed, but each one shows that the model was thinking.
+        let delta = &event["choices"][0]["delta"];
+        let seen = ["reasoning_content", "reasoning", "reasoning_details"]
+            .iter()
+            .any(|name| match &delta[*name] {
+                Value::Null => false,
+                Value::String(text) => !text.is_empty(),
+                Value::Array(parts) => !parts.is_empty(),
+                _ => true,
+            });
+        self.thought.merge(Thought {
+            tokens: counts.as_u64(),
+            seen,
+        });
         let same = match event["model"].as_str() {
             Some(name) if billing.route.grok => same_model(&self.model, name),
             Some(name) => name == self.model,

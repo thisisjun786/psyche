@@ -33,6 +33,7 @@ async fn recover(loss: Loss) -> std::io::Result<()> {
         "same".into(),
         (&root, "fixture"),
         Recorder {
+            witness: None,
             clock: clock.clone(),
             emit: Arc::new(move |m| tx.send(m).unwrap()),
         },
@@ -150,6 +151,7 @@ async fn silent_tls_handshake_is_retryable_after_thirty_seconds() {
         "same".into(),
         (&root, "fixture"),
         Recorder {
+            witness: None,
             clock: Arc::new(Ticks(AtomicU64::new(10))),
             emit: Arc::new(|_| {}),
         },

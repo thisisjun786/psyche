@@ -17,7 +17,7 @@ mod turn;
 mod unfinished;
 
 use super::{
-    SendGuard,
+    SendGuard, Thought,
     failure::later,
     transport::{MAX_ATTEMPT, SILENCE},
 };
@@ -295,6 +295,10 @@ trait Resident: Send {
     fn next(&mut self) -> BoxFuture<'_, Result<Vec<Piece>, Halt>>;
     /// Whether the finished answer left the client ready for another request.
     fn ready(&self) -> bool;
+    /// Signs of thinking that this client's pieces leave out.
+    fn thought(&self) -> Thought {
+        Thought::default()
+    }
 }
 
 /// Clients kept between requests, oldest first. Parent and child sessions
@@ -302,6 +306,7 @@ trait Resident: Send {
 const RESIDENTS: usize = 4;
 
 pub(super) struct Lane {
+    pub provider: Provider,
     harness: &'static dyn Harness,
     program: PathBuf,
     pub slots: Slots,
@@ -338,11 +343,27 @@ impl Lane {
         let slots = Slots::open(settings)?;
         let harness = settings.provider.harness()?;
         Ok(Self {
+            provider: settings.provider,
             harness,
             program: harness.program(settings.program.as_deref())?,
             slots,
             residents: Mutex::default(),
         })
+    }
+
+    /// Ask the client for its version. It calls no model. `None` if it gives
+    /// no usable answer.
+    pub async fn version(&self) -> Option<String> {
+        let mut command = process::command(&self.program);
+        command.arg("--version");
+        let folder = tempfile::tempdir().ok()?;
+        let mut client = process::Process::spawn(command, folder, |_| {}).ok()?;
+        let line = tokio::time::timeout(VERSION, client.line()).await.ok()??;
+        let number = line
+            .split_whitespace()
+            .map(|word| word.trim_start_matches('v'))
+            .find(|word| word.starts_with(|c: char| c.is_ascii_digit()))?;
+        psyche_outlets::capability::public_name(number).then(|| number.to_owned())
     }
 
     fn residents(&self) -> std::sync::MutexGuard<'_, Vec<Box<dyn Resident>>> {
@@ -539,6 +560,9 @@ impl Answering for Answer<'_> {
                 return Some(result);
             }
             if let Some(attempt) = &mut self.attempt {
+                if let Some(resident) = &self.resident {
+                    attempt.thought.merge(resident.thought());
+                }
                 attempt.completion = match &result {
                     Ok(Piece::End(Stop::Done | Stop::Calls)) => Completion::Completed,
                     Err(ModelError::Cancelled) => Completion::Interrupted,
@@ -570,6 +594,9 @@ impl Answering for Answer<'_> {
         })
     }
 }
+
+/// How long a client may take to name its version.
+const VERSION: Duration = Duration::from_secs(10);
 
 /// How long a client may take to settle bookkeeping after an answer.
 const SETTLE: Duration = Duration::from_secs(5);

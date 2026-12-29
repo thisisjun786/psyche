@@ -72,6 +72,7 @@ async fn a_busy_client_that_never_answers_ends_at_the_deadline() {
         oauth: None,
     };
     let lane = Lane {
+        provider: Provider::Claude,
         harness: &Busy,
         program: PathBuf::new(),
         slots: Slots::open(&settings).unwrap(),
@@ -80,6 +81,7 @@ async fn a_busy_client_that_never_answers_ends_at_the_deadline() {
     let seen = Arc::new(Mutex::new(Vec::new()));
     let sink = seen.clone();
     let recorder = Recorder {
+        witness: None,
         clock: Arc::new(Still),
         emit: Arc::new(move |measured| sink.lock().unwrap().push(measured)),
     };

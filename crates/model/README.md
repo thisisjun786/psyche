@@ -42,6 +42,10 @@ it implements `Ask` and tells each `Slot` what it learned as a `Report`.
   allowance that resets in the next 24 hours is used first. Without any reading,
   the configured order decides. The client reports the room left without a model
   request.
+- **Thinking.** For Claude, off and a token budget travel as
+  `MAX_THINKING_TOKENS`. Newer models can ignore both, which only a
+  [probe](#verified-capabilities) shows. The client would adjust a budget under
+  1024 or above the output limit, so Psyche refuses it.
 - **Limits.** `Report::RateLimit` closes a sign-in until its reset, also in later
   processes. If the provider limits only one model family, the others stay open.
   A limit on the whole account closes them all. `Report::AuthError` has no reset:
@@ -154,6 +158,52 @@ Choice, limits and stops are the ones described above.
   there. Another account receives the conversation without it.
 
 Tests use local servers and contact no provider.
+
+## Verified capabilities
+
+A model's options come from what it did, not from what a provider or client
+accepts. [`capability::Registry`](src/capability.rs) keeps one file per
+registered model on this computer.
+
+1. Describe the connection with `Gateway::route_key` and pass a `Registration`
+   to `Registry::register`. The first call sends one short request per option
+   through that `Gateway`, within its budget. `capability::standard` lists the
+   usual options of a lane. Add the exact budgets, sizes and counts you use.
+2. Bind the `Record` with `Gateway::verified`. A request for another model, or
+   with an option that is unverified or failed, then ends before anything is
+   sent. `Gateway::permits` names the option as a typed `Refusal`. Nothing is
+   dropped or replaced.
+3. On every later start call `register` again. It sends nothing, even if the
+   first probe failed or was interrupted.
+
+`register` compares the route with the one that was probed. If the client
+version, endpoint, protocol or metadata differs, it stores the difference, calls
+the registry's warning callback and returns a stale record. Calls continue on
+the last verdicts. Only `Registry::reprobe` sends trials again, so call it when
+the person asks. An option without a usable answer then keeps its last verdict.
+
+| Option | What proves it |
+| --- | --- |
+| Thinking off | No thinking block, no counted thinking token and no output tokens beyond the visible text. Without a token count it fails |
+| Effort, budget | Thinking arrived or was counted, and stayed within the budget. Two effort levels are not compared with each other |
+| Tools, structured answer, image input | The expected call, JSON value or colors |
+| Embed | Vectors of the requested size that place a paraphrase closer than another topic |
+| Rerank | The right document first, and exactly as many as requested |
+| Decision | A valid probability answer to a question with a known result |
+| Image | The number and size in the returned files. Quality needs the provider's report |
+
+`max_output` is a ceiling that every request carries, so it is not an option
+here. No trial proves image edits, masks or several references yet. They stay
+unverified. RIYA itself sends only text so far. For the other lanes implement
+[`Subject`](../outlets/src/capability.rs) and hold the implementation in a
+`Gate`, which gives it out only for verified options.
+
+A `Gateway` without records checks nothing. Psyche Core does not bind any yet.
+
+A record holds the lane, route kind, protocol, client version, model, your name
+for it and the verdicts. An endpoint and the metadata appear only as SHA-256
+digests. Someone who guesses an address can confirm it by its digest. Keys and
+accounts are never stored, and a name that contains the key is refused.
 
 ## Gateway security
 

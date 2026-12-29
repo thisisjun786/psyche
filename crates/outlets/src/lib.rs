@@ -7,6 +7,8 @@ use std::{future::Future, pin::Pin};
 pub use store::Store;
 #[cfg(feature = "requests")]
 pub mod budget;
+#[cfg(feature = "requests")]
+pub mod capability;
 pub mod commit;
 pub mod contract;
 pub mod driver_seat_test;

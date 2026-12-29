@@ -75,6 +75,7 @@ async fn scripted(format: Format, failure: Failure) {
         "same".into(),
         (&root, "fixture"),
         Recorder {
+            witness: None,
             clock: clock.clone(),
             emit: Arc::new(move |o| tx.send(o).unwrap()),
         },
@@ -217,6 +218,7 @@ async fn failed_response_preserves_reported_usage_without_releasing_a_call() {
         "same".into(),
         (&root, "fixture"),
         Recorder {
+            witness: None,
             clock: Arc::new(Ticks(AtomicU64::new(10))),
             emit: Arc::new(move |m| tx.send(m).unwrap()),
         },

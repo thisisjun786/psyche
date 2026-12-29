@@ -66,6 +66,7 @@ async fn check_calls(format: Format) {
         "same".into(),
         (&root, "fixture"),
         Recorder {
+            witness: None,
             clock: Arc::new(Ticks(AtomicU64::new(0))),
             emit: Arc::new(move |m| tx.send(m).unwrap()),
         },
@@ -129,6 +130,7 @@ async fn steady_progress_survives_long_thinking_but_has_a_deadline() {
         "same".into(),
         (&root, "fixture"),
         Recorder {
+            witness: None,
             clock: Arc::new(Ticks(AtomicU64::new(0))),
             emit: Arc::new(|_| {}),
         },

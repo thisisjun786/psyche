@@ -3,7 +3,9 @@
 """Check the dependencies of every workspace crate.
 
 Contracts sit at the bottom. Engines and the runtime use only them, so they
-meet nowhere but in an application. Every crate has to be listed in ALLOWED."""
+meet nowhere but in an application. The assembly kit adds to the runtime what
+every application needs and names no engine. Every crate has to be listed in
+ALLOWED."""
 
 import argparse
 import json
@@ -36,11 +38,18 @@ ALLOWED = {
     "psyche-storage": set(),
     "psyche-mock-magpie": set(),
     "psyche-mind-cli": {"psyche-outlets", "psyche-model", "psyche-runtime", "psyche-cognition", "psyche-embed", "psyche-recall-pg"},
-    "psyche-core": {"psyche-types", "psyche-outlets", "psyche-model", "psyche-record", "psyche-permission", "psyche-runtime", "psyche-seat-pg", "psyche-tools", "psyche-cognition", "psyche-behavior", "psyche-world", "psyche-contract", "psyche-method", "psyche-storage", "psyche-embed", "psyche-recall-pg"},
+    "psyche-kit": {"psyche-types", "psyche-outlets", "psyche-permission", "psyche-record", "psyche-runtime", "psyche-tools"},
+    "psyche-second-core": {"psyche-types", "psyche-outlets", "psyche-record", "psyche-runtime", "psyche-kit"},
+    "psyche-core": {"psyche-kit", "psyche-types", "psyche-outlets", "psyche-model", "psyche-record", "psyche-permission", "psyche-runtime", "psyche-seat-pg", "psyche-tools", "psyche-cognition", "psyche-behavior", "psyche-world", "psyche-contract", "psyche-method", "psyche-storage", "psyche-embed", "psyche-recall-pg"},
 }
 REQUIRED = {"psyche-types", "psyche-loop", "psyche-outlets", "psyche-permission", "psyche-model", "psyche-record"}
 # These never see one another. Adding such an edge to ALLOWED is an error too.
 SEPARATE = {"psyche-behavior", "psyche-cognition", "psyche-world", "psyche-model", "psyche-storage", "psyche-method", "psyche-runtime"}
+# A product with engines of its own uses the kit unchanged, and the second core
+# proves it. Neither may bring one of these engines along.
+WITHOUT_ENGINES = {"psyche-kit", "psyche-second-core"}
+# Tests may use these. A normal or build dependency on them is still an error.
+DEV_ONLY = {"psyche-core": {"psyche-mock-magpie"}, "psyche-kit": {"psyche-world"}}
 
 
 def packages(root: Path) -> list[dict]:
@@ -98,6 +107,9 @@ def check_repo(root: Path) -> list[str]:
     for name in sorted(SEPARATE):
         for target in sorted(ALLOWED[name] & SEPARATE):
             errors.append(f"{name} -> {target}: remove this edge from ALLOWED. Only an application may join the two.")
+    for name in sorted(WITHOUT_ENGINES):
+        for target in sorted(ALLOWED[name] & (SEPARATE - {"psyche-runtime"})):
+            errors.append(f"{name} -> {target}: remove this edge from ALLOWED. A product brings its own engines.")
     for name in sorted(members.keys() - ALLOWED.keys()):
         errors.append(f"{name}: list this crate in ALLOWED with the workspace crates it may use.")
     for name, allowed in ALLOWED.items():
@@ -112,7 +124,7 @@ def check_repo(root: Path) -> list[str]:
             if path and Path(path).resolve() == paths.get(target):
                 if target in allowed:
                     continue
-                if name == "psyche-core" and target == "psyche-mock-magpie" and dep["kind"] == "dev":
+                if target in DEV_ONLY.get(name, ()) and dep["kind"] == "dev":
                     continue
             if (not path and target not in members and dep["source"] is not None
                     and name not in {"psyche-types", "psyche-loop"}):

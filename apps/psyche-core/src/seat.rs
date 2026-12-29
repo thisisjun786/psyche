@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
-use psyche_outlets::{BoxFuture, commit::Commit};
-use psyche_runtime::{
-    SessionSeat,
-    drive::{DriverSeat, seat::FileSeat},
-};
-use psyche_seat_pg::PostgresSeat;
-use psyche_types::{Owner, SourceRef, Unsure};
+use psyche_kit::engines::{Engine, Engines, Kinds};
+use psyche_runtime::{Module, drive::seat::FileSeat};
 #[cfg(test)]
-use std::path::PathBuf;
+use {
+    psyche_kit::seat::CoreSeat,
+    psyche_outlets::seat::{DriverSeat, SourceSeat},
+    psyche_types::{Owner, Unsure},
+    std::path::PathBuf,
+};
 
 /// Say the same while a session opens and while a turn waits.
 pub(crate) const WAITING: &str =
@@ -29,56 +29,62 @@ mod selection;
 #[cfg(test)]
 pub(crate) use selection::recovery;
 pub(crate) use selection::{
-    MARKER, PolicyLog, Selected, binding, connected, publish, select, select_for_chat,
+    MARKER, Selected, binding, connected, publish, select, select_for_chat,
 };
 
-/// A completed key can return Already before claim checks its source revision.
-/// Check and register the line even when replaying a memory action.
-pub(crate) trait MemorySeat: Commit {
-    fn register_source<'a>(&'a self, source: &'a SourceRef) -> BoxFuture<'a, Result<(), Unsure>>;
-}
-
-impl MemorySeat for FileSeat {
-    fn register_source<'a>(&'a self, source: &'a SourceRef) -> BoxFuture<'a, Result<(), Unsure>> {
-        Box::pin(async move { self.put(source) })
-    }
-}
-
-impl MemorySeat for PostgresSeat {
-    fn register_source<'a>(&'a self, source: &'a SourceRef) -> BoxFuture<'a, Result<(), Unsure>> {
-        Box::pin(PostgresSeat::register_source(self, source))
-    }
-}
-
-pub(crate) trait AppSeat: MemorySeat + DriverSeat + SessionSeat {}
-impl<T: MemorySeat + DriverSeat + SessionSeat> AppSeat for T {}
-
-fn allows(engine: &str, _: &Owner, kind: &str) -> bool {
-    match engine {
-        "completion" => matches!(
-            kind,
-            "edition" | "completed" | "plan" | "artifact" | "give_up"
+/// What each bundled engine may write, and the part of a run its worker is.
+pub(crate) fn engines() -> Engines {
+    use Kinds::{Exact, Prefix};
+    let engine = |name, module, kinds| Engine {
+        name,
+        module,
+        kinds,
+    };
+    Engines::new(vec![
+        engine(
+            "completion",
+            Module::Icarus,
+            &[
+                Exact("edition"),
+                Exact("completed"),
+                Exact("plan"),
+                Exact("artifact"),
+                Exact("give_up"),
+            ],
         ),
-        "pieria" => kind.starts_with("pieria_"),
-        "world" => kind.starts_with("world_") || kind.starts_with("life_"),
-        "moirai" => {
+        engine("pieria", Module::Icarus, &[Prefix("pieria_")]),
+        engine(
+            "world",
+            Module::CRADLE,
+            &[Prefix("world_"), Prefix("life_")],
+        ),
+        engine(
+            "moirai",
+            Module::MOIRAI,
             // Keep the current journal and correction records until Moirai is replaced.
-            kind.starts_with("mind_")
-                || matches!(
-                    kind,
-                    "memory" | "draft" | "give_up" | "selection" | "replace"
-                )
-        }
-        _ => false,
-    }
+            &[
+                Prefix("mind_"),
+                Exact("memory"),
+                Exact("draft"),
+                Exact("give_up"),
+                Exact("selection"),
+                Exact("replace"),
+            ],
+        ),
+    ])
+    .expect("every engine has one entry")
 }
 
 #[cfg(test)]
-pub(crate) fn open(path: PathBuf) -> Result<impl AppSeat, Unsure> {
+pub(crate) fn open(path: PathBuf) -> Result<impl CoreSeat, Unsure> {
+    let engines = engines();
+    let allows = move |engine: &str, owner: &Owner, kind: &str| engines.allows(engine, owner, kind);
     Ok(FileSeat::open(path)?.with_kind_policy(allows))
 }
 
 #[cfg(test)]
-pub(crate) mod alternate;
+pub(crate) fn alternate(path: PathBuf) -> impl SourceSeat + DriverSeat {
+    psyche_kit::seat_test::Alternate(open(path).unwrap())
+}
 #[cfg(test)]
 mod kinds;

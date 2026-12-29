@@ -120,18 +120,29 @@ target-specific dependencies. The showroom can depend on the engines it assemble
 | `psyche-tools` | The contracts and `psyche-record` |
 | `psyche-seat-pg` | The contracts and `psyche-storage` |
 | `psyche-recall-pg`, `psyche-embed` | `psyche-outlets`, `psyche-cognition`. `psyche-recall-pg` also uses `psyche-storage` |
+| `psyche-kit` | The contracts, `psyche-permission`, `psyche-record`, `psyche-runtime` and `psyche-tools`. Its tests also use `psyche-world` |
+| `psyche-second-core` | The contracts, `psyche-record`, `psyche-runtime` and `psyche-kit` |
 | `psyche-core`, `psyche-mind-cli` | The packages they assemble |
 
 `psyche-behavior`, `psyche-cognition`, `psyche-world`, `psyche-model`,
 `psyche-storage`, `psyche-method` and `psyche-runtime` never depend on one
 another. The check also refuses an entry in `ALLOWED` that would join two of
-them. `psyche-types` and `psyche-loop` take no external libraries.
+them, or give `psyche-kit` or `psyche-second-core` any of them but the runtime. `psyche-types` and `psyche-loop` take no external libraries.
 
 These rules include optional, target-specific, build and dev dependencies.
 Local paths must lead to the listed workspace packages, even under an alias.
 Remove forbidden declarations and break any reachable workspace dependency
 cycle. Run `python3 -m pytest tests/ci/test_check_icarus_layers.py` to test
 the check against temporary Cargo workspaces.
+
+## The second core
+
+`python3 scripts/ci/check_ported_notices.py --test-second-core` copies the MIT
+crates to a temporary folder without `apps/` and runs the tests of
+[`psyche-second-core`](../../crates/second-core/README.md) there. The first shard of the
+Rust workspace job runs it. A failure means that a product can no longer
+replace Psyche Core. Move what it lacks into `crates/kit/`, and keep the second
+core within 1,000 lines. `--test-mit` runs every MIT crate the same way.
 
 ## Guide paths
 

@@ -257,3 +257,30 @@ async fn host_completion_survives_reopening_the_selected_store() {
         Committed::Refused(Refusal::NotAllowed)
     );
 }
+
+#[test]
+fn an_interrupted_rule_change_follows_the_recovery_ledger() {
+    use psyche_kit::exclusions::{Exclusions, PREVIOUS, owner_id};
+    let root = tempfile::tempdir().unwrap();
+    let owner = crate::index::owner();
+    let folder = root.path().join(format!("exclusions-{}", owner_id(&owner)));
+    let log: Arc<dyn RuleLog> = Arc::new(PolicyLog {
+        ledger: Ledger::create(root.path()).unwrap(),
+        seat: "seat".into(),
+    });
+    let open = || Exclusions::open_with_log(root.path(), &owner, &[], Some(log.clone()));
+    let user = open().unwrap();
+    user.input("Don't keep my room number.".into(), None, false)
+        .unwrap();
+    let lock = fs::File::open(root.path().join("recovery.log")).unwrap();
+    lock.lock().unwrap();
+    let release = "You can keep my room number now.";
+    assert!(user.input(release.into(), None, false).is_err());
+    assert!(folder.join(PREVIOUS).exists());
+    assert!(open().is_err());
+    drop(lock);
+    // The release never reached the ledger, so the rule still stands.
+    let user = open().unwrap();
+    assert!(!folder.join(PREVIOUS).exists());
+    assert!(!user.summary("Room 4417".into()).unwrap().contains("4417"));
+}

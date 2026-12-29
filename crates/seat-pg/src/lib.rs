@@ -3,7 +3,7 @@
 use psyche_outlets::{
     BoxFuture,
     commit::*,
-    seat::{Disposition, DriverSeat, SessionSeat},
+    seat::{Disposition, DriverSeat, SessionSeat, SourceSeat},
 };
 use psyche_storage::{schema, wal};
 use psyche_types::{At, Json, Owner, SourceRef};

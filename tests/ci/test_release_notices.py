@@ -74,6 +74,35 @@ fn example_is_available() {
     assert cpn.check(root, test_mit=True) == []
 
 
+@pytest.mark.parametrize("source, passes", [
+    ("", True),
+    ('#[test]\nfn fails() { panic!("the second core is broken"); }\n', False),
+    # The application is not on disk, so reaching for it cannot compile.
+    ('const APP: &str = include_str!("../../../apps/psyche-core/LICENSE");\n', False),
+])
+def test_the_second_core_has_to_pass_without_the_application(tmp_path, source, passes):
+    root = _tree(tmp_path / "repo", {
+        "Cargo.toml": '[workspace]\nmembers = ["crates/second-core", "crates/other"]\nresolver = "3"\n',
+        "rust-toolchain.toml": (REPO / "rust-toolchain.toml").read_bytes(),
+        "crates/second-core/Cargo.toml": '[package]\nname = "psyche-second-core"\nversion = "0.1.0"\nlicense = "MIT"\n',
+        "crates/second-core/src/lib.rs": MIT + source,
+        # Only the full MIT run covers the rest of the workspace.
+        "crates/other/Cargo.toml": '[package]\nname = "other"\nversion = "0.1.0"\nlicense = "MIT"\n',
+        "crates/other/src/lib.rs": MIT + "#[test]\nfn fails() { panic!(); }\n",
+    })
+    assert (cpn.check(root, test_second_core=True) == []) == passes
+
+
+def test_a_missing_second_core_fails(tmp_path):
+    root = _tree(tmp_path / "repo", {
+        "Cargo.toml": '[workspace]\nmembers = ["crates/engine"]\n',
+        "rust-toolchain.toml": (REPO / "rust-toolchain.toml").read_bytes(),
+        "crates/engine/Cargo.toml": '[package]\nname = "engine"\nversion = "0.1.0"\nlicense = "MIT"\n',
+        "crates/engine/src/lib.rs": MIT,
+    })
+    assert cpn.check(root, test_second_core=True) == ["cargo check failed without Psyche Core"]
+
+
 @pytest.fixture
 def release(tmp_path):
     directory = tmp_path / "output"

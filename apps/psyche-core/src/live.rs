@@ -4,14 +4,13 @@ use crate::cli::{Exit, Options, WorkMode};
 use crate::models::RecallModels;
 use crate::pieria::Product;
 use crate::program::{Backend, Failure, Folder, Start};
-use crate::{assembly, bridge::Bridge, config, hands, index, input, listing, session};
+use crate::{bridge::Bridge, config, hands, index, input, listing, session};
 mod current;
 #[cfg(any(test, feature = "evaluation-clock"))]
 mod evaluation;
 pub(crate) mod judgments;
 mod tiers;
 use crate::calls::Calls;
-pub use judgments::JudgmentObserver;
 use psyche_cognition::mind::{
     claim::Moment,
     engine::{
@@ -21,9 +20,10 @@ use psyche_cognition::mind::{
     ports::View,
     recall::MemoryView,
 };
+use psyche_kit::assembly;
+pub use psyche_kit::judgments::JudgmentObserver;
 use psyche_model::{Clock, Gateway};
 use psyche_outlets::commit::Commit;
-use psyche_outlets::outlets::{Cx, Heard, HeardIn, Plug, PlugError};
 use psyche_outlets::store::{Opened, StoreError, Writer};
 use psyche_outlets::{BoxFuture, Store};
 use psyche_record::{FileStore, Session, Sessions};
@@ -35,11 +35,7 @@ use psyche_types::{
 };
 use sha2::{Digest, Sha256};
 use std::path::Path;
-use std::sync::{
-    Arc, OnceLock,
-    atomic::{AtomicBool, Ordering},
-    mpsc::SyncSender,
-};
+use std::sync::{Arc, OnceLock, mpsc::SyncSender};
 use std::time::{SystemTime, UNIX_EPOCH};
 pub(crate) use tiers::budget_name;
 
@@ -115,7 +111,7 @@ impl PeerPolicy {
             {
                 return Err(invalid());
             }
-            let source = crate::evidence::source(&origin, item, &[]);
+            let source = psyche_kit::evidence::source(&origin, item, &[]);
             if let Some(seq) = witness.world_record {
                 use psyche_world::life::ledger::{Body, VERSION};
                 let world = crate::cradle::owner(owner);
@@ -202,7 +198,7 @@ struct AnswerDisplay {
     feelings: bool,
     prompts: Vec<String>,
     reactions: Vec<String>,
-    exclusions: crate::exclusions::Exclusions,
+    exclusions: psyche_kit::exclusions::Exclusions,
 }
 
 // Compare visible letters, ignoring case and punctuation. Treat a compound
@@ -297,7 +293,7 @@ impl AnswerDisplay {
         log.items.iter().find_map(|i| match &i.event {
             Entry::Words(m) if m.id == *id && !log.withdrawn.contains(&i.seq) => Some((
                 m.text.clone(),
-                crate::evidence::source(&self.key, i, &log.origins),
+                psyche_kit::evidence::source(&self.key, i, &log.origins),
             )),
             _ => None,
         })
@@ -526,13 +522,13 @@ impl Clock for Wall {
 #[derive(Clone)]
 struct Locked {
     file: Arc<FileStore>,
-    files: crate::forget::Files,
+    files: psyche_kit::forget::Files,
     // Stored on the opening envelope. Markdown within either part is arbitrary.
     addition_bytes: Option<usize>,
 }
 
 impl Locked {
-    fn new(file: FileStore, files: crate::forget::Files) -> Self {
+    fn new(file: FileStore, files: psyche_kit::forget::Files) -> Self {
         Self {
             file: Arc::new(file),
             files,
@@ -599,30 +595,6 @@ impl crate::cradle::Talks for JournalTalks {
         self.db
             .unfinished_world_exchange(&self.key)
             .map_err(|e| format!("cannot check active exchange: {e:?}"))
-    }
-}
-
-// Delegated tasks share the application's plugs and owner. Only the
-// session opened for the person can receive the character's news.
-struct ConversationNews {
-    key: SessionKey,
-    talk: crate::cradle::Talk,
-}
-
-impl Plug<Heard> for ConversationNews {
-    fn name(&self) -> &str {
-        Plug::<Heard>::name(&self.talk)
-    }
-
-    fn at<'a>(
-        &'a self,
-        input: &'a HeardIn,
-        cx: &'a Cx,
-    ) -> BoxFuture<'a, Result<Vec<Note>, PlugError>> {
-        if input.session != self.key.name || input.owner != self.key.owner {
-            return Box::pin(async { Ok(Vec::new()) });
-        }
-        Plug::<Heard>::at(&self.talk, input, cx)
     }
 }
 
@@ -965,10 +937,8 @@ impl Backend for App {
         name: Option<&str>,
         text: &str,
     ) -> Result<crate::protocol::Event, Failure> {
-        use crate::{
-            forget::{Requests, Resolution},
-            protocol::Event,
-        };
+        use crate::protocol::Event;
+        use psyche_kit::forget::{Requests, Resolution};
         let ask = || Event::ForgetQuestion {
             id: 1,
             matches: vec![],
@@ -1002,7 +972,7 @@ impl Backend for App {
                 )
             })?;
         let crate::seat::Selected { seat, index, .. } = selected;
-        let requested = crate::forget::Requested::at(dir, &key);
+        let requested = psyche_kit::forget::Requested::at(dir, &key);
         let connected = crate::seat::connected(dir);
         let db = Sessions::at(dir).with_hidden(hidden.clone());
         let store = match db.resume(&key) {
@@ -1047,7 +1017,7 @@ impl Backend for App {
         // An interrupted sweep has already hidden the line from normal
         // selection. Only the exact number and its own durable marker can
         // authorize retrying that same withdrawal.
-        if let Some(crate::forget::Target::Sequence(seq)) = crate::forget::parse(text)
+        if let Some(psyche_kit::forget::Target::Sequence(seq)) = psyche_kit::forget::parse(text)
             && let Some(item) = items
                 .iter()
                 .find(|i| i.seq == seq && matches!(i.event, Entry::Words(_)))
@@ -1288,7 +1258,7 @@ impl Backend for App {
             return Err(Failure::new(Exit::Session, "resume the parent session"));
         }
         let exclusions =
-            crate::exclusions::Exclusions::open_with_log(dir, &key.owner, &hidden, policy)
+            psyche_kit::exclusions::Exclusions::open_with_log(dir, &key.owner, &hidden, policy)
                 .map_err(|cause| Failure::new(Exit::Session, cause))?;
         let mut update = if items.is_empty() {
             None
@@ -1355,7 +1325,7 @@ impl Backend for App {
         let affinity = base16ct::lower::encode_string(&affinity);
         let tiers = tiers::Tiers::open(dir, &key, routes, &affinity, &hidden)?;
         let judgments = dedicated.map(|gateway| {
-            Arc::new(judgments::Route::new(
+            Arc::new(judgments::route(
                 gateway,
                 &key,
                 &tiers,
@@ -1367,7 +1337,7 @@ impl Backend for App {
         let parent = key.clone();
         let writer = Arc::downgrade(&store.file);
         let sessions = db.clone();
-        let model = crate::children::ChildGuidance {
+        let model = psyche_kit::children::ChildGuidance {
             gateway,
             parent: opening.affinity.clone(),
         };
@@ -1420,7 +1390,7 @@ impl Backend for App {
         parts.context_window = context_window;
         parts.hidden = hidden.clone();
         let worker = hands::hands(key.clone(), &opening.grant.folder, dir, access)?;
-        parts.child_hands = Some(crate::children::factory(&opening.grant, dir, access)?);
+        parts.child_hands = Some(hands::children(&opening.grant, dir, access)?);
         parts.child_tools = hands::worker_tool;
         parts.classify = hands::classify;
         if self.bridge_scope.is_none() {
@@ -1432,15 +1402,17 @@ impl Backend for App {
         }
         let mut plugs = psyche_outlets::outlets::Plugs::default();
         parts.seat = Some(seat.clone());
-        parts.hands = Some(crate::memory_tools::wrap(
+        parts.hands = Some(psyche_kit::actions::wrap(
             worker,
             db.clone(),
             key.clone(),
-            seat.clone(),
-            moirai,
+            Arc::new(crate::memory::Memory {
+                seat: seat.clone(),
+                enabled: moirai,
+            }),
         ));
         let pieria_error = |cause: &str| Failure::new(Exit::Session, cause);
-        let judge = Arc::new(judgments::Judge::new(
+        let judge = Arc::new(judgments::judge(
             judgments.clone(),
             (&tiers, &opening.model),
             seat.clone(),
@@ -1538,7 +1510,7 @@ impl Backend for App {
                     engine = engine.with_profile(call, tiers.profile(call));
                 }
                 if let Some(route) = &judgments {
-                    engine = route.attach(engine);
+                    engine = judgments::attach(route, engine);
                 }
                 if let Some(raw) = std::env::var_os("PSYCHE_PEER_POLICY") {
                     let mut policy: PeerPolicy = serde_json::from_slice(raw.as_encoded_bytes())
@@ -1618,9 +1590,9 @@ impl Backend for App {
             if !resumed {
                 plugs.opening.push(Box::new(talk.clone()));
             }
-            plugs.heard.push(Box::new(ConversationNews {
+            plugs.heard.push(Box::new(assembly::Within {
                 key: key.clone(),
-                talk,
+                plug: talk,
             }));
             crate::cradle::require(&mut plugs);
         }
@@ -1718,7 +1690,11 @@ impl Backend for App {
         }
         parts.opening_waits = Some(Arc::new(|| eprintln!("{}", crate::seat::WAITING)));
         let app = Icarus::new(parts);
-        let mut background = crate::background::Background::new(options.wait_engines);
+        let mut background = psyche_kit::background::Background::new(
+            options.wait_engines,
+            crate::seat::engines(),
+            crate::report(),
+        );
         background.window_seconds = tiers.budget.window_seconds();
         let mut first = first;
         let mut notes = Vec::new();
@@ -1751,7 +1727,7 @@ impl Backend for App {
         let erasing = seat.clone();
         background.live = Some(live.clone());
         // Revival has synchronized withdrawals with the store by this point.
-        let requested = crate::forget::Requested::at(dir, &key);
+        let requested = psyche_kit::forget::Requested::at(dir, &key);
         let removal = if resumed {
             let entries = db.entries(&key).map_err(storage)?;
             let pending = requested.list().is_ok_and(|pending| !pending.is_empty());

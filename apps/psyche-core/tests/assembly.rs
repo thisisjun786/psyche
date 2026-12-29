@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
-use psyche_core::assembly::assemble;
+use psyche_kit::assembly::assemble;
 use psyche_outlets::BoxFuture;
 use psyche_outlets::outlets::{
     Cx, Instructing, Opening, OpeningIn, Outlet, Plug, PlugError, Plugs, Without,

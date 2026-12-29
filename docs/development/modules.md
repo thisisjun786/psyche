@@ -33,7 +33,8 @@ For the first public alpha, the [release plan](../DESIGN-MAP.md) calls for
 | Contracts | `psyche-types`, `psyche-outlets` | Only a lower contract |
 | Engines | `psyche-behavior`, `psyche-cognition`, `psyche-world`, `psyche-model`, `psyche-storage`, `psyche-method` | Contracts, never another engine or the runtime |
 | Runtime and adapters | `psyche-runtime` with its helper crates, `psyche-seat-pg`, `psyche-recall-pg`, `psyche-embed` | Contracts. The runtime uses no engine. An adapter names the one engine it serves and storage |
-| Applications | `psyche-core`, `psyche-mind-cli` | Everything they assemble |
+| Assembly | `psyche-kit` | Contracts, the runtime and its helper crates. It names no engine |
+| Applications | `psyche-core`, `psyche-second-core`, `psyche-mind-cli` | Everything they assemble |
 
 [The layer check](ci.md#the-crates) lists the exact edges of every package.
 
@@ -44,6 +45,8 @@ The **Core Slot** is the contract a product core implements to connect the engin
 | Package | Folder | Owner | Licence | Purpose |
 | --- | --- | --- | --- | --- |
 | `psyche-core` | [`apps/psyche-core/`](../../apps/psyche-core/README.md) | Psyche Core | SUL 1.0 | Built-in Psyche Core, which assembles the engines and provides `psyche` and `psyche-terminal` |
+| `psyche-kit` | [`crates/kit/`](../../crates/kit/README.md) | Core Slot | MIT | Assembly any core can use: privacy exclusions, background supervision, engine rights, withdrawal, memory actions and tool binding |
+| `psyche-second-core` | [`crates/second-core/`](../../crates/second-core/README.md) | Core Slot | MIT | A small product with its own memory and world. CI runs it without Psyche Core on disk |
 | `psyche-contract` | [`crates/contract/`](../../crates/contract/README.md) | Core Slot | MIT | Product declarations including `made_for`, features, agents, world, texts and methods |
 | `psyche-outlets` | [`crates/outlets/`](../../crates/outlets/README.md) | Core Slot | MIT | Outlet and Plug interfaces, private runs, models, session storage and engine commits. Its `requests` feature adds journal replay, request encoding, usage and budget contracts |
 | `psyche-permission` | [`crates/permission/`](../../crates/permission/README.md) | Core Slot | MIT | Checks exact outward acts and user decisions against host policy |

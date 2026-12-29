@@ -25,7 +25,9 @@
       "live_paths": [
         "crates/contract/",
         "crates/outlets/",
-        "crates/permission/"
+        "crates/permission/",
+        "crates/kit/",
+        "crates/second-core/"
       ],
       "ignore_paths": []
     },
@@ -554,10 +556,17 @@
       ],
       "target_repo": "thisisjun786/psyche",
       "live_paths": [
+        "crates/kit/",
+        "crates/second-core/",
         "crates/outlets/",
         "crates/runtime/",
+        "crates/seat-pg/",
         "apps/psyche-core/",
-        "docs/licenses.md"
+        "contracts/module-graph.json",
+        "docs/licenses.md",
+        "scripts/ci/check_icarus_layers.py",
+        "scripts/ci/check_ported_notices.py",
+        ".github/workflows/ci.yml"
       ],
       "ignore_paths": [],
       "done_when": [
@@ -565,7 +574,9 @@
         "2호 코어가 psyche-core 코드나 moirai.*/cradle.* 이름 없이 1,000줄 이하로 조립된다 (test)",
         "check_ported_notices.py --test-mit와 check_icarus_layers.py가 이동 후 0오류로 통과한다 (test)"
       ],
-      "issues": []
+      "issues": [
+        434
+      ]
     },
     {
       "id": "core-slot/inter-app-handoff",

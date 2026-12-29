@@ -1,0 +1,284 @@
+// SPDX-License-Identifier: MIT
+//! The product as a person meets it. Only the model provider is scripted.
+use psyche_outlets::{
+    BoxFuture,
+    commit::{Claimed, Commit},
+    model::{Answering, Format, Model},
+    wire::{affinity, wire},
+};
+use psyche_runtime::drive::seat::FileSeat;
+use psyche_second_core::{Core, Failure, Settings, notebook, tide};
+use psyche_types::{
+    At, Cancel, Json, ModelError, Owner, Piece, Proposal, Request, Step, StepKey, Stop, Wire,
+};
+use serde_json::{Value, json};
+use std::{
+    path::Path,
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
+
+/// Reads the bytes a provider would get and answers from them alone.
+#[derive(Default)]
+struct Provider {
+    chats: Mutex<Vec<String>>,
+    engines: Mutex<Vec<String>>,
+}
+
+struct Pieces(std::vec::IntoIter<Piece>);
+impl Answering for Pieces {
+    fn next(&mut self) -> BoxFuture<'_, Option<Result<Piece, ModelError>>> {
+        Box::pin(async { self.0.next().map(Ok) })
+    }
+}
+
+/// The `{"at": ...}` object an engine put into its request.
+fn engine_input(sent: &Value) -> Value {
+    fn find(value: &Value) -> Option<Value> {
+        match value {
+            Value::String(text) => serde_json::from_str::<Value>(text)
+                .ok()
+                .filter(|v| v.get("at").is_some()),
+            Value::Array(all) => all.iter().find_map(find),
+            Value::Object(map) => map.values().find_map(find),
+            _ => None,
+        }
+    }
+    find(&sent["messages"]).expect("an engine sends its input as JSON")
+}
+
+impl Provider {
+    fn reply(&self, sent: &str) -> String {
+        let body: Value = serde_json::from_str(sent).unwrap();
+        let engine = [notebook::INSTRUCTIONS, tide::INSTRUCTIONS]
+            .into_iter()
+            .position(|instructions| sent.contains(instructions));
+        if engine.is_some() {
+            self.engines.lock().unwrap().push(sent.into());
+        } else {
+            self.chats.lock().unwrap().push(sent.into());
+        }
+        match engine {
+            Some(0) => {
+                let input = engine_input(&body);
+                let lines = input["lines"].as_array().unwrap().iter().enumerate();
+                let facts: Vec<_> = lines
+                    .filter(|(_, line)| line.as_str().unwrap().starts_with("My "))
+                    .map(|(n, line)| json!({"line": n, "quote": line}))
+                    .collect();
+                json!({ "facts": facts }).to_string()
+            }
+            Some(_) => {
+                let input = engine_input(&body);
+                json!({"scene": format!("The {} ferry docked.", input["at"])}).to_string()
+            }
+            // An echo is the hardest answer for a rule about not keeping something.
+            None if sent.contains("5528") => "Locker 5528 is on the left.".into(),
+            None => "Noted.".into(),
+        }
+    }
+
+    fn chats(&self) -> Vec<String> {
+        self.chats.lock().unwrap().clone()
+    }
+
+    fn last_chat(&self) -> String {
+        self.chats().pop().unwrap()
+    }
+}
+
+impl Model for Provider {
+    fn wire(&self, request: &Request) -> Result<Wire, ModelError> {
+        wire(request, Format::Messages, &affinity(request, b"test"))
+    }
+
+    fn send<'a>(
+        &'a self,
+        wire: &'a Wire,
+        _: &'a Cancel,
+    ) -> BoxFuture<'a, Result<Box<dyn Answering + 'a>, ModelError>> {
+        Box::pin(async {
+            let text = self.reply(std::str::from_utf8(&wire.bytes).unwrap());
+            let pieces = vec![Piece::Text(text), Piece::End(Stop::Done)];
+            Ok(Box::new(Pieces(pieces.into_iter())) as Box<dyn Answering>)
+        })
+    }
+}
+
+/// A turn long past, so the world always has something to do on the first start.
+const DUE: u64 = 1_000;
+
+fn open(dir: &Path, name: &str, provider: &Arc<Provider>) -> Result<Core, Failure> {
+    let settings = Settings {
+        model: "scripted".into(),
+        hidden: vec!["provider-secret".into()],
+        turns: vec![DUE],
+        report: Arc::new(|line| eprintln!("{line}")),
+    };
+    Core::open(dir, name, provider.clone(), settings)
+}
+
+fn until(what: &str, mut ready: impl FnMut() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !ready() {
+        assert!(Instant::now() < deadline, "timed out waiting for {what}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// Everything the product wrote to disk.
+fn stored(dir: &Path) -> String {
+    let mut all = String::new();
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            all.push_str(&stored(&path));
+        } else {
+            all.push_str(&String::from_utf8_lossy(&std::fs::read(path).unwrap()));
+        }
+    }
+    all
+}
+
+#[test]
+fn turns_use_the_products_own_memory_and_world() {
+    let dir = tempfile::tempdir().unwrap();
+    let provider = Arc::new(Provider::default());
+    let mut core = open(dir.path(), "monday", &provider).unwrap();
+    core.say("My boat is the Heron.").unwrap();
+    until("the notebook", || core.facts().unwrap().len() == 1);
+    assert_eq!(core.say("Thank you.").unwrap().answer, "Noted.");
+    core.say("My berth is number nine.").unwrap();
+    core.close().unwrap();
+
+    // Another conversation knows the fact it needs, and what happened meanwhile.
+    let mut core = open(dir.path(), "tuesday", &provider).unwrap();
+    assert_eq!(core.facts().unwrap().len(), 2);
+    core.say("Which boat should I paint?").unwrap();
+    let sent = provider.last_chat();
+    assert!(
+        sent.contains("The person said earlier: My boat is the Heron."),
+        "{sent}"
+    );
+    assert!(!sent.contains("berth"), "{sent}");
+    assert!(sent.contains("The 1000 ferry docked."), "{sent}");
+    core.close().unwrap();
+
+    // Each engine step ran once, across three openings of the same seat.
+    let mut core = open(dir.path(), "monday", &provider).unwrap();
+    core.say("Is the berth free?").unwrap();
+    let sent = provider.last_chat();
+    assert!(
+        sent.contains("Thank you.") && sent.contains("number nine"),
+        "{sent}"
+    );
+    core.close().unwrap();
+    let asked = provider.engines.lock().unwrap();
+    let world = asked.iter().filter(|s| s.contains(tide::INSTRUCTIONS));
+    assert_eq!(world.count(), 1);
+    assert_eq!(asked.len() - 1, provider.chats().len());
+}
+
+#[test]
+fn an_excluded_detail_reaches_one_answer_and_nothing_that_lasts() {
+    let dir = tempfile::tempdir().unwrap();
+    let provider = Arc::new(Provider::default());
+    let mut core = open(dir.path(), "visit", &provider).unwrap();
+    let reply = core
+        .say("My locker number is 5528, don't keep it. Which side is it on?")
+        .unwrap();
+    assert!(provider.last_chat().contains("5528"));
+    assert!(reply.answer.contains("is on the left."), "{reply:?}");
+    assert!(
+        !reply.answer.contains("5528") && reply.notice.is_some(),
+        "{reply:?}"
+    );
+    until("the notebook", || {
+        !provider.engines.lock().unwrap().is_empty() && !core.facts().unwrap().is_empty()
+    });
+    core.say("And the next one?").unwrap();
+    assert!(!provider.last_chat().contains("5528"));
+    core.close().unwrap();
+    assert!(!stored(dir.path()).contains("5528"));
+
+    // The rule outlives the process and covers other conversations.
+    let mut core = open(dir.path(), "later", &provider).unwrap();
+    core.say("My locker number is 5528.").unwrap();
+    core.say("Which locker was it?").unwrap();
+    assert!(!provider.last_chat().contains("5528"));
+    core.close().unwrap();
+    assert!(!stored(dir.path()).contains("5528"));
+    let engines = provider.engines.lock().unwrap().join("\n");
+    assert!(!engines.contains("5528"), "{engines}");
+    let chats = provider.chats();
+    assert_eq!(chats.iter().filter(|c| c.contains("5528")).count(), 2);
+}
+
+#[test]
+fn withdrawing_a_message_takes_the_memory_with_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let provider = Arc::new(Provider::default());
+    let mut core = open(dir.path(), "monday", &provider).unwrap();
+    core.say("My boat is the Heron.").unwrap();
+    core.say("Good night.").unwrap();
+    until("the notebook", || core.facts().unwrap().len() == 1);
+    let (seq, text) = core.messages().unwrap().remove(0);
+    assert_eq!(text, "My boat is the Heron.");
+    core.forget(seq).unwrap();
+    assert!(core.facts().unwrap().is_empty());
+    assert_eq!(core.messages().unwrap().len(), 1);
+    core.close().unwrap();
+    assert!(!stored(dir.path()).contains("Heron"));
+
+    let mut core = open(dir.path(), "tuesday", &provider).unwrap();
+    core.say("Which boat should I paint?").unwrap();
+    assert!(!provider.last_chat().contains("Heron"));
+    assert!(core.facts().unwrap().is_empty());
+    core.close().unwrap();
+}
+
+/// Leave a record in the engine's own name that the engine cannot read.
+fn damage(dir: &Path, engine: &str, kind: &str) {
+    let seat = FileSeat::open(dir.join("seat")).unwrap();
+    let step = Step {
+        engine: engine.into(),
+        owner: Owner::new("harbour", "keeper", "log").unwrap(),
+        key: StepKey("damaged".into()),
+        basis: vec![],
+        seen: None,
+    };
+    let row = Proposal {
+        kind: kind.into(),
+        at: At(1),
+        body: Json("[]".into()),
+        made_from: vec![],
+    };
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    rt.block_on(async {
+        seat.start(engine).await.unwrap();
+        let Claimed::Yours(claim) = seat.claim(step, At(1), 1_000, 1).await.unwrap() else {
+            panic!("the step is free");
+        };
+        seat.commit(claim, vec![row]).await.unwrap();
+    });
+}
+
+#[test]
+fn a_required_engine_that_fails_stops_the_turn_under_its_own_name() {
+    for (engine, kind, name) in [
+        (notebook::NAME, notebook::FACT, "Notebook"),
+        (tide::NAME, tide::TURN, "Tide"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let provider = Arc::new(Provider::default());
+        damage(dir.path(), engine, kind);
+        let mut core = open(dir.path(), "monday", &provider).unwrap();
+        let Failure(cause) = core.say("Are you there?").unwrap_err();
+        assert!(cause.contains(name), "{cause}");
+        // No answer was made up without the part the product cannot do without.
+        assert!(provider.chats().is_empty());
+        assert!(core.close().is_err());
+    }
+}

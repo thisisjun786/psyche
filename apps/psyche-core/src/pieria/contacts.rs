@@ -4,14 +4,16 @@
 //! commit seat before anyone sees it.
 use super::log::{ATTEMPTS, BUSY, ENGINE, Log, Row, UNAVAILABLE, record};
 use crate::{
-    exclusions::Exclusions,
     initiative::{self, Intent, Limits, Pending, Preference},
-    live::{Wall, judgments::Judge},
+    live::{
+        Wall,
+        judgments::{self, Judge},
+    },
     protocol::{ContactPreference, Event, ReportView},
-    seat::AppSeat,
     session::Input,
 };
 use psyche_behavior::advice::{Action, Change};
+use psyche_kit::{exclusions::Exclusions, seat::CoreSeat};
 use psyche_model::Clock;
 use psyche_outlets::{
     BoxFuture,
@@ -251,7 +253,7 @@ fn preference(value: ContactPreference) -> Preference {
 
 impl Contacts {
     pub fn new(
-        seat: Arc<dyn AppSeat>,
+        seat: Arc<dyn CoreSeat>,
         (db, key): (Sessions, SessionKey),
         policy: Policy,
         (folder, may_read): (PathBuf, bool),
@@ -638,7 +640,11 @@ impl Contacts {
             };
             let short: String = text.chars().take(CONTEXT_CHARS).collect();
             lines.push(format!("{who}: {short:?}"));
-            sources.push(crate::evidence::source(&self.key, item, &entries.origins));
+            sources.push(psyche_kit::evidence::source(
+                &self.key,
+                item,
+                &entries.origins,
+            ));
             if lines.len() == CONTEXT_LINES {
                 break;
             }
@@ -677,10 +683,14 @@ impl Contacts {
              Local time: {}\nThe person last wrote: {spoke}\nRecent conversation:\n{lines}\n{wish}",
             self.policy.clock(now)
         );
-        let judged = self
-            .judge
-            .contact(&self.key.name, &evidence, moment.sources.clone(), cancel)
-            .await;
+        let judged = judgments::contact(
+            &self.judge,
+            &self.key.name,
+            &evidence,
+            moment.sources.clone(),
+            cancel,
+        )
+        .await;
         match judged {
             Some(decision) if decision.action == Action::Reply => Ok(()),
             Some(decision) => Err(format!("{:?}", decision.reason).to_lowercase()),

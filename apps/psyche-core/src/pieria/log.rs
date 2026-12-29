@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 //! Pieria's rows in the core's commit seat. Every write compares the last row
 //! it read, so two processes can never spend the same allowance.
-use crate::{live::Wall, seat::AppSeat};
+use crate::live::Wall;
+use psyche_kit::seat::CoreSeat;
 use psyche_model::Clock;
 use psyche_outlets::commit::{Claimed, Committed, Proposal, Refusal, Step, StepKey};
 use psyche_types::{Json, Owner, Record, SourceRef};
@@ -14,7 +15,7 @@ const PAGE: usize = 128;
 
 #[derive(Clone)]
 pub(super) struct Log {
-    pub seat: Arc<dyn AppSeat>,
+    pub seat: Arc<dyn CoreSeat>,
     pub owner: Owner,
 }
 

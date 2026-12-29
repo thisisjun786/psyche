@@ -95,6 +95,19 @@ impl RecallIndex {
         owner: &Owner,
         embed: Option<&dyn Embed>,
     ) -> Result<Arc<PgView>, &'static str> {
+        let opened = self.open(owner, embed).await;
+        if opened.is_err() {
+            // This session goes on without the index.
+            let _ = self.gate.unlock();
+        }
+        opened
+    }
+
+    async fn open(
+        &self,
+        owner: &Owner,
+        embed: Option<&dyn Embed>,
+    ) -> Result<Arc<PgView>, &'static str> {
         self.gate.try_lock_shared().map_err(|_| IN_USE)?;
         let stored = PgView::installed(&self.pool).await.map_err(unavailable)?;
         let dims = match embed {
@@ -133,7 +146,11 @@ impl RecallIndex {
     }
 
     async fn reset(&self, owner: &Owner, view: &PgView) -> Result<(), &'static str> {
-        self.gate.try_lock().map_err(|_| IN_USE)?;
+        if self.gate.try_lock().is_err() {
+            // The failed attempt may have dropped the shared lock.
+            let _ = self.gate.try_lock_shared();
+            return Err(IN_USE);
+        }
         let cleared = view.clear(owner).await.map_err(unavailable);
         self.gate.try_lock_shared().map_err(|_| IN_USE)?;
         cleared

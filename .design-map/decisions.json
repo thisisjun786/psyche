@@ -2,6 +2,19 @@
   "version": 1,
   "entries": [
     {
+      "id": "core-slot-thin-sul-and-mit-assembly",
+      "kind": "decided",
+      "date": "2026-12-29",
+      "title": "7엔진 유지 · MIT 공용 조립·차단 층 복원과 슬롯 배선 수리",
+      "now": "7개 엔진 청사진과 교체형 코어 슬롯을 유지한다. 이름 하드코딩·비공식 꼬리표·역의존을 수리하고, 프라이버시 차단과 공통 조립을 MIT 층으로 내려 SUL 코어를 얇은 쇼룸으로 복원한다.",
+      "item_ids": [
+        "core-slot/engine-agnostic-slot-wiring",
+        "core-slot/mit-shared-assembly-kit",
+        "pillar/workspace-crate-and-legacy-cleanup",
+        "pillar/licence-boundary"
+      ]
+    },
+    {
       "id": "riya-chatgpt-stream-completion",
       "kind": "decided",
       "date": "2026-12-29",

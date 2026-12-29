@@ -15,6 +15,9 @@
 //!   a withdrawal, makes the restored data unusable. While a new restore runs
 //!   it is empty. It never disappears before the rollback is complete, because
 //!   without it nobody could tell why the live database is closed.
+//! - `restart` exists from before an archive is replaced until the managed
+//!   server runs the programs of the installed one. It says `start` once the
+//!   server that a person keeps running has been stopped for that.
 //!
 //! The databases beside the live one are named after the ledger, so they can
 //! only be this installation's. Two installations on one server can share the
@@ -284,6 +287,19 @@ impl Release<'_> {
         connect(Database::config(&session.source.beside(name)).map_err(|e| e.1)?).await
     }
 
+    /// The product folder that belongs to `unit`, if the selected one is part of
+    /// the installed archive. Its contract fits only the version it came with.
+    fn product(&self, unit: &Path) -> Option<PathBuf> {
+        let selected = std::env::var_os("PSYCHE_PRODUCT")?;
+        let selected = Path::new(&selected);
+        let selected = selected
+            .canonicalize()
+            .or_else(|_| std::path::absolute(selected))
+            .ok()?;
+        let inside = selected.strip_prefix(&self.installed).ok()?;
+        Some(unit.join(inside))
+    }
+
     /// The unit can be a copy that has no database programs next to it.
     fn other(&self, unit: &Path, args: &[&str]) -> Result<Command> {
         let mut command = Command::new(program(unit));
@@ -295,6 +311,13 @@ impl Release<'_> {
                 PROGRAMS,
                 programs(&program(&self.installed)).map_err(|e| e.1)?,
             );
+        if let Some(product) = self.product(unit) {
+            if product.exists() {
+                command.env("PSYCHE_PRODUCT", product);
+            } else {
+                command.env_remove("PSYCHE_PRODUCT");
+            }
+        }
         Ok(command)
     }
 
@@ -324,23 +347,47 @@ impl Release<'_> {
         }
     }
 
+    fn restart_mark(&self) -> PathBuf {
+        self.settings.state.join("restart")
+    }
+
+    /// Called before an archive is replaced, so that no interruption can hide
+    /// that the server still runs the replaced programs.
+    fn plan_restart(&self) -> Result<()> {
+        let mark = self.restart_mark();
+        if self.setting != MANAGED || !self.installed.is_dir() || mark.exists() {
+            return Ok(());
+        }
+        write(&mark, b"")
+    }
+
     /// The managed server can still run the replaced archive's programs. One
     /// that a person keeps running would do so until the next stop.
     fn restart(&self, session: Session) -> Result<()> {
         drop(session);
-        if self.setting != MANAGED || !self.installed.is_dir() {
+        let mark = self.restart_mark();
+        let Some(stopped) = text(&mark)? else {
+            return Ok(());
+        };
+        if self.setting != MANAGED {
             return Ok(());
         }
         let server = server_of(&program(&self.installed)).map_err(|e| e.1)?;
-        let restarted = match server.ready() {
-            Ok(false) => Ok(()),
-            Ok(true) => server.stop().and_then(|_| server.start()),
-            Err(error) => Err(error),
-        };
+        let restarted = (|| -> Result<()> {
+            if server.ready()? {
+                write(&mark, b"start")?;
+                server.stop()?;
+                server.start()?;
+            } else if stopped == "start" {
+                server.start()?;
+            }
+            fs::remove_file(&mark).map_err(at(&mark))?;
+            Ok(())
+        })();
         restarted.map_err(|error| {
             format!(
-                "the installation is complete, but the database still runs its earlier programs; \
-                 run psyche stop and psyche start: {error}"
+                "the installation is complete, but the database does not run its programs yet; \
+                 run the same command again: {error}"
             )
             .into()
         })
@@ -430,6 +477,7 @@ impl Release<'_> {
                     to: to.into(),
                     schema,
                 })
+                .and_then(|()| self.plan_restart())
                 .and_then(|()| Ok(update::install(&self.installed, candidate, to)?))
                 .map_err(|cause| Error::Io(io::Error::other(cause.to_string())))
             })
@@ -547,6 +595,14 @@ impl Release<'_> {
                 result => drop(result?),
             }
         }
+        if record(&self.previous())?.is_none() && self.restart_mark().exists() {
+            self.restart(session)?;
+            return Ok(
+                "no update is left to take back; the database runs the installed \
+                       programs"
+                    .into(),
+            );
+        }
         let kept = self.back(&mut session).await?;
         self.restart(session)?;
         Ok(format!(
@@ -575,6 +631,7 @@ impl Release<'_> {
                 }
             }
             let _state = self.settings.lock()?;
+            self.plan_restart()?;
             self.switch(session, &record, &undone).await?;
         }
         session.databases.remove(&session.own("previous")).await?;

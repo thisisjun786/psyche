@@ -106,8 +106,13 @@ impl Installation {
     }
 
     fn run(&self, program: &str, args: &[&str]) -> Output {
-        Command::new(self.root().join(program))
-            .env_clear()
+        let mut command = Command::new(self.root().join(program));
+        command.env_clear();
+        let contract = self.root().join("bin/shop/contract");
+        if contract.exists() {
+            command.env("PSYCHE_PRODUCT", contract);
+        }
+        command
             .env("PATH", env::var_os("PATH").unwrap())
             .env("PSYCHE_HOME", self.root().join("home"))
             .env("PSYCHE_SEAT_POSTGRES", "managed")
@@ -439,12 +444,26 @@ async fn a_whole_archive_with_a_products_parts_moves_forward_and_back() {
     let restarted = f.started().await;
     assert_ne!(restarted, started);
     assert_eq!(success(update()), "this version is already installed");
+    assert_eq!(f.started().await, restarted, "nothing changed");
 
     let log = f.ledger();
     log.withdraw(&log.id().to_string(), "lab", "regret")
         .unwrap();
     // The saved archive goes back alone, in case the later one does not start.
-    success(f.run("state/previous/psyche/psyche", &["rollback"]));
+    // Somebody using the server delays its restart, but does not lose it.
+    let lease = f.server.lease().unwrap();
+    failure(
+        f.run("state/previous/psyche/psyche", &["rollback"]),
+        "run the same command again",
+    );
+    assert_eq!(f.started().await, restarted);
+    drop(lease);
+    let reply = success(f.psyche(&["rollback"]));
+    assert!(
+        reply.starts_with("no update is left to take back"),
+        "{reply}"
+    );
+    failure(f.psyche(&["rollback"]), "no update to take back");
     assert_eq!(success(f.psyche(&["--version"])), version);
     assert_eq!(f.schema("psyche").await, before);
     assert_eq!(PARTS.map(|part| f.mark(part)), ["earlier", "earlier"]);

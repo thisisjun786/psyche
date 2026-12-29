@@ -61,8 +61,8 @@ cargo build -q --locked -p psyche-core -p psyche-tools --bins
 keep earlier
 export PSYCHE_EARLIER="$work/earlier/psyche" PSYCHE_LATER="$work/later/psyche"
 
-# The same two versions as archives of a product that added a part. The later
-# one also brings other database programs.
+# The same two versions as archives of a product that added a part and a
+# contract for that version. The later one also brings other database programs.
 target_name=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["target"])' \
     "$PSYCHE_POSTGRES_PROGRAMS/manifest.json")
 mkdir "$work/notices"
@@ -72,6 +72,9 @@ for version in earlier later; do
     echo "$version" > "$work/postgres/share/mark"
     mkdir -p "$work/parts/shop"
     echo "$version" > "$work/parts/shop/mark"
+    mkdir "$work/parts/shop/contract"
+    printf 'format: unstable-1\nname: Print shop\nmade_for: %s\n' \
+        "$("$work/$version/psyche" --version | cut -d ' ' -f 2)" > "$work/parts/shop/contract/product.yaml"
     base=$(python3 scripts/release/archive.py build --target "$target_name" --programs "$work/$version" \
         --postgres "$work/postgres" --notices "$work/notices" --out "$work/base-$version")
     packed=$(python3 scripts/release/archive.py extend "$base" --name print-shop --version "$version" \

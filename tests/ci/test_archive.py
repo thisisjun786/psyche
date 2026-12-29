@@ -195,8 +195,10 @@ def test_a_changed_licence_or_source_or_major_version_needs_a_person(upstream):
     env = root / minor.SERVER / "versions.env"
     before = env.read_text()
     sha256 = release(licence.replace("without fee", "for a fee"))
-    with pytest.raises(minor.Refused, match="review"):
-        minor.apply(root, "18.8", sha256)
+    for _attempt in range(2):
+        with pytest.raises(minor.Refused, match="review"):
+            minor.apply(root, "18.8", sha256)
+        assert (root / minor.SERVER / "licenses/PostgreSQL.txt").read_text() == licence
     for version, sum_, reason in [("18.8", "0" * 64, "mismatch"), ("19.2", sha256, "not a later minor"),
                                   ("18.7", sha256, "not a later minor"), ("18.8; id", sha256, "expected")]:
         with pytest.raises(minor.Refused, match=reason):

@@ -94,6 +94,8 @@ def apply(root: Path, version: str, sha256: str) -> None:
     if hashlib.sha256(source).hexdigest() != sha256:
         raise Refused(f"SHA256 mismatch for PostgreSQL {version}")
     server = root / SERVER
+    licence = server / "licenses/PostgreSQL.txt"
+    reviewed = licence.read_bytes()
     with tempfile.TemporaryDirectory() as work:
         archive, postgres, vector = Path(work, "pg.tar.bz2"), Path(work, "postgres"), Path(work, "vector")
         archive.write_bytes(source)
@@ -105,7 +107,10 @@ def apply(root: Path, version: str, sha256: str) -> None:
         (vector / "LICENSE").write_bytes((server / "licenses/pgvector.txt").read_bytes())
         result = subprocess.run(["bash", server / "notices.sh", "--update-licences", postgres, vector])
     if result.returncode:
-        raise Refused("the PostgreSQL licence needs a review by a person")
+        # Otherwise the next attempt would compare the new text with itself.
+        licence.write_bytes(reviewed)
+        raise Refused(f"the PostgreSQL licence needs a review by a person: copy it with {SERVER}/notices.sh "
+                      "--update-licences, review the diff, and apply the version again")
     file = server / "versions.env"
     file.write_text(set_version(file.read_text(), version, sha256))
     print(f"changed {SERVER} from PostgreSQL {current} to {version}")

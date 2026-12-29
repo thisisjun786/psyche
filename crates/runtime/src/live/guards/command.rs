@@ -4,7 +4,9 @@
 //!
 //! Only well-known inspection and file commands are recognised. Everything
 //! else counts as running the work, because a needless reminder costs a turn
-//! and there are far too many build and test tools to list.
+//! and there are far too many build and test tools to list. It covers how
+//! commands are usually written, not the whole shell language. A rare form
+//! that it misreads costs or saves one reminder and nothing else.
 
 #[cfg(test)]
 mod tests;
@@ -135,21 +137,11 @@ fn program(words: &[String], input: Option<&str>, depth: usize) -> Effect {
         "sed" if args.iter().any(|arg| sed_writes(arg)) => Change,
         "awk" | "gawk" if has("inplace") || args.iter().any(|arg| prints_to_file(arg)) => Change,
         "sed" | "awk" | "gawk" => Look,
-        "find"
-            if ["-delete", "-fprint", "-fprint0", "-fprintf", "-fls"]
-                .iter()
-                .any(|action| has(action)) =>
-        {
-            Change
-        }
-        "find" => args
-            .iter()
-            .position(|arg| matches!(arg.as_str(), "-exec" | "-execdir" | "-ok" | "-okdir"))
-            .map_or(Look, |at| program(&args[at + 1..], None, depth + 1)),
+        "find" => find(args, depth),
         "git" => git(args),
         "bash" | "sh" | "zsh" | "dash" => {
             let script =
-                |arg: &String| arg.starts_with('-') && !arg.starts_with("--") && arg.ends_with('c');
+                |arg: &String| arg.starts_with('-') && !arg.starts_with("--") && arg.contains('c');
             match args.iter().position(script) {
                 Some(at) => args.get(at + 1).map(String::as_str),
                 None => input.filter(|_| args.iter().all(|arg| arg.starts_with('-'))),
@@ -159,7 +151,19 @@ fn program(words: &[String], input: Option<&str>, depth: usize) -> Effect {
         _ => match name.trim_end_matches(|c: char| c == '.' || c.is_ascii_digit()) {
             "perl" | "ruby" if has_flag(args, "pnlaw0", 'i') => Change,
             "python" | "node" | "perl" | "ruby" => {
-                let inline = |arg: &String| matches!(arg.as_str(), "-c" | "-e" | "--eval");
+                // Python takes code after `-c`, also as in `-Bc`. The others
+                // take it after `-e`, also as in `-ne`.
+                let (before, flag) = if name.starts_with("python") {
+                    ("bBdEiIOqsSuvx", "c")
+                } else {
+                    ("pnlaw0", "e")
+                };
+                let inline = |arg: &String| {
+                    arg == "--eval"
+                        || arg
+                            .strip_prefix('-')
+                            .is_some_and(|f| f.trim_start_matches(|c| before.contains(c)) == flag)
+                };
                 let code = match args.iter().position(inline) {
                     Some(at) => args.get(at + 1).map(String::as_str),
                     None => input.filter(|_| args.iter().all(|arg| arg.starts_with('-'))),
@@ -169,6 +173,26 @@ fn program(words: &[String], input: Option<&str>, depth: usize) -> Effect {
             _ => Run,
         },
     }
+}
+
+/// Takes the actions of `find` in order. Each may start a command of its own.
+fn find(args: &[String], depth: usize) -> Effect {
+    let mut total = Look;
+    let mut args = args;
+    while let Some((action, rest)) = args.split_first() {
+        args = rest;
+        match action.as_str() {
+            "-delete" | "-fprint" | "-fprint0" | "-fprintf" | "-fls" => total = Change,
+            "-exec" | "-execdir" | "-ok" | "-okdir" => {
+                let end = rest.iter().position(|word| word == ";" || word == "+");
+                let (command, after) = rest.split_at(end.unwrap_or(rest.len()));
+                total = total.then(program(command, None, depth + 1));
+                args = after;
+            }
+            _ => {}
+        }
+    }
+    total
 }
 
 /// The command that a wrapper such as `sudo` or `xargs` starts.

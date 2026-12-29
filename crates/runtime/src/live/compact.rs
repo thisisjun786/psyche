@@ -490,9 +490,54 @@ fn synced_recovery(items: &[Item], run: psyche_types::RunId) -> bool {
     false
 }
 
+/// Kept free because prompt sizes are estimates.
+const MARGIN: u64 = 4096;
+/// Room for an answer beyond any thinking budget. With less than this the
+/// answer would be cut, so a length refusal and a shorter prompt serve better.
+const ANSWER: u64 = 4096;
+
+/// Lower the output limit to the room its prompt leaves in the window.
+///
+/// The limit precedes the messages in the encoded request, so each new value
+/// breaks the match with the cached prefix. Halving changes it only rarely.
+/// Without room for an answer the limit stays, and a refusal starts recovery.
+pub(super) fn fit_output(window: Option<u64>, used: u64, request: &mut Request) {
+    let Some(window) = window.filter(|n| *n > 0) else {
+        return;
+    };
+    let room = window.saturating_sub(used).saturating_sub(MARGIN);
+    let limit = u64::from(request.max_output);
+    let thinking = psyche_model::thinking::budget(request.thinking.as_ref())
+        .filter(|_| request.effort != "none")
+        .map_or(0, u64::from);
+    let least = limit.min(thinking + ANSWER);
+    if room < least {
+        return;
+    }
+    let mut fitted = limit;
+    while fitted > room {
+        fitted = (fitted / 2).max(least);
+    }
+    // Never above the original limit, which is a u32.
+    request.max_output = fitted as u32;
+}
+
+/// Estimate the prompt of a request about to be sent.
+pub(super) fn prompt_tokens(items: &[Item], request: &Request, summary: Option<&Summary>) -> u64 {
+    match summary {
+        // This prompt stops at the last accepted input, not at the last item.
+        Some(Summary::Overflow(_, accepted)) => psyche_model::usage::total(accepted)
+            .unwrap_or_else(|| Costs::new(&[]).used(&[], request)),
+        _ => Costs::new(items).used(items, request),
+    }
+}
+
 fn budget(window: u64, request: &Request) -> Budget {
     let mut budget = Budget::new(window);
-    budget.reserve = budget.reserve.max(request.max_output.into());
+    // Shorten before the output limit has to shrink, but never give up more
+    // than half of a window for it. `fit_output` covers the rest.
+    let output = u64::from(request.max_output) + MARGIN;
+    budget.reserve = budget.reserve.max(output.min(window / 2));
     if budget.reserve >= window {
         budget.reserve = window / 2;
     }
@@ -509,3 +554,6 @@ fn new_work(items: &[Item]) -> bool {
             _ => false,
         })
 }
+
+#[cfg(test)]
+mod tests;

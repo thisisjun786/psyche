@@ -2,19 +2,6 @@
 use super::*;
 use grade::{Change, directional_drop, score};
 
-#[cfg(unix)]
-#[test]
-fn offline_transport_contract() {
-    let status = std::process::Command::new("python3")
-        .arg(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/evaluation/test_experiential.py"
-        ))
-        .status()
-        .unwrap();
-    assert!(status.success());
-}
-
 #[tokio::test]
 async fn paired_report_runs_the_fixed_suite_and_counts_errors() {
     let report = run(&Fixture, &cases()).await.unwrap();

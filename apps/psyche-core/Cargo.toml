@@ -53,6 +53,7 @@ psyche-world = { path = "../../crates/world" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "sync", "time"] }
 
 [dev-dependencies]
+serde_norway = "0.9.42"
 psyche-mock-magpie = { path = "../../crates/mock-gateway" }
 rustix = { version = "1", features = ["pty", "termios"] }
 tokio = { version = "1", features = ["test-util"] }

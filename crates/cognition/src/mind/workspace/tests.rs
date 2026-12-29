@@ -443,8 +443,10 @@ fn a_page_about_a_change_is_readable_where_both_sides_are() {
             ];
             let answers = orders.map(|order| {
                 let view = scope(here).view(view.clone());
-                let read = |ids: &&[u64]| block(view.claims(&owner(), ids)).unwrap();
-                let last = order.iter().map(read).last().unwrap();
+                let mut last = vec![];
+                for ids in order {
+                    last = block(view.claims(&owner(), ids)).unwrap();
+                }
                 last.iter().map(|row| row.seq).collect::<Vec<_>>()
             });
             let [first, rest @ ..] = answers;

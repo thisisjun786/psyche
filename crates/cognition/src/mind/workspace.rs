@@ -225,16 +225,16 @@ impl Scoped {
                 continue;
             }
             // What this lookup could not identify, another one may.
-            if !rows.contains_key(&id) {
+            let Some(row) = rows.get(&id) else {
                 continue;
-            }
-            let allowed = rows.get(&id).is_some_and(|row| {
-                let claim = &row.claim;
-                let here = |quote: &Quote| seen.lines.get(&quote.line.id) == Some(&true);
-                if claim.derived_from.is_empty() {
-                    return claim.layer == Layer::Personal
-                        || !claim.evidence.is_empty() && claim.evidence.iter().all(here);
-                }
+            };
+            let claim = &row.claim;
+            let here = |quote: &Quote| seen.lines.get(&quote.line.id) == Some(&true);
+            let direct = claim.derived_from.is_empty();
+            let allowed = if direct {
+                claim.layer == Layer::Personal
+                    || !claim.evidence.is_empty() && claim.evidence.iter().all(here)
+            } else {
                 let parents: Option<Vec<_>> = claim
                     .derived_from
                     .iter()
@@ -244,17 +244,12 @@ impl Scoped {
                     let cited = |quote: &Quote| parents.iter().any(|p| p.contains(quote));
                     claim.evidence.iter().all(|q| here(q) || cited(q))
                 })
-            });
-            let evidence = rows
-                .get(&id)
-                .filter(|_| allowed)
-                .map(|row| row.claim.evidence.clone());
-            seen.claims.insert(id, evidence);
-            if let Some(row) = rows.get(&id).filter(|row| {
-                allowed && row.claim.derived_from.is_empty() && row.claim.layer == Layer::Personal
-            }) {
-                for quote in &row.claim.evidence {
-                    let excerpt = (quote.clone(), row.claim.text.clone());
+            };
+            seen.claims
+                .insert(id, allowed.then(|| claim.evidence.clone()));
+            if direct && claim.layer == Layer::Personal {
+                for quote in &claim.evidence {
+                    let excerpt = (quote.clone(), claim.text.clone());
                     let known = seen.excerpts.entry(quote.line.clone()).or_default();
                     if !known.contains(&excerpt) {
                         known.push(excerpt);

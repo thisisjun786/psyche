@@ -1486,7 +1486,7 @@ fn multiline_end(line: &str, quote: &str) -> bool {
 fn secret_containers(text: &str) -> Vec<std::ops::Range<usize>> {
     static OPEN: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(&format!(
-            r"(?P<key>{})\s*[:=]\s*(?P<open>[\[{{])",
+            r"(?P<key>{})\s*[:=]\s*(?:{YAML_MARK}\s+){{0,2}}(?P<open>[\[{{])",
             container_key()
         ))
         .unwrap()
@@ -3164,11 +3164,11 @@ mod tests {
             ("&credentials !!seq", r#"[{'auth-token': '^1.2.4'}]"#),
             ("!<tag:yaml.org,2002:map> &credentials", r#"{"input-otp": "^1.2.4"}"#),
         ] {
-            let private = format!("password: {marks} {collection}");
-            let public = format!("dependencies: {marks} {collection}");
-            for text in [&private, &public] {
-                for masked in [stored(text), captured(text), file_content(text, false), model_content(text)] {
-                    assert_eq!(masked.contains("^1.2.4"), text == &public, "{masked}");
+            for (key, expected) in [("password", SECRET), ("dependencies", "^1.2.4")] {
+                let text = format!("{key}: {marks} {collection}");
+                let expected = collection.replace("^1.2.4", expected);
+                for masked in [stored(&text), captured(&text), file_content(&text, false), model_content(&text)] {
+                    assert!(masked.ends_with(&expected), "{masked}");
                 }
             }
         }

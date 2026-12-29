@@ -2,7 +2,7 @@
 # Cargo.lock when an archive is built. Dev-dependencies never ship.
 ignore-dev-dependencies = true
 ignore-build-dependencies = false
-# Each archive carries LICENSE for MIT code and apps/psyche-core/LICENSE for Psyche Core.
+# Skips the crates that are never published. The published ones are listed with their own licences.
 private = { ignore = true }
 
 # The targets the release builds the core for.
@@ -24,3 +24,7 @@ accepted = [
     "MIT-0",
     "CDLA-Permissive-2.0",
 ]
+
+# Psyche Core is the one crate under the Sustainable Use License. No dependency may use it.
+[psys]
+accepted = ["SUL-1.0"]

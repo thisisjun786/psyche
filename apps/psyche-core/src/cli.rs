@@ -12,7 +12,10 @@ pub const VERSION: &str = concat!("psyche ", env!("CARGO_PKG_VERSION"), "\n");
 pub const HELP: &str = "\
 Psyche Core
 Usage:
-  psyche [chat] [OPTIONS] [INPUT]       Chat, optionally with an initial message
+  psyche                                Work on the current folder in the full screen,
+                                       from its last conversation if there is one
+  psyche chat [OPTIONS] [INPUT]         Start a new line-by-line conversation,
+                                       optionally with an initial message
   psyche run [OPTIONS] [--jsonl] [--allow NAME[,NAME]] INPUT
                                        Run one instruction and exit
   psyche rpc [OPTIONS]                  Exchange JSON lines over stdin and stdout
@@ -50,7 +53,8 @@ Usage:
 PSYCHE_SEAT_POSTGRES selects the database: \"managed\" for the one Psyche runs, or
 the address of a local PostgreSQL server. Neither replaces the other on failure.
 Maintenance requires PSYCHE_RECOVERY. See the recovery guide in the Core README.
-Live commands require ICARUS_BASE_URL and ICARUS_API_KEY. PSYCHE_GATEWAY=RIYA takes
+Live commands use a ChatGPT or Claude sign-in found on this computer. To choose
+another model service, set ICARUS_BASE_URL and ICARUS_API_KEY. PSYCHE_GATEWAY=RIYA takes
 the key from the keychain entry named by RIYA_ACCOUNT if ICARUS_API_KEY is unset. Or set
 PSYCHE_GATEWAY=claude-subscription, chatgpt-subscription, codex-subscription
 (ChatGPT through the official client), grok-subscription or
@@ -64,9 +68,14 @@ Run and inspect a session:
 
 Use --sessions DIR to select the session directory for all session operations.
 The default is PSYCHE_HOME/sessions, with PSYCHE_HOME defaulting to $HOME/.psyche.
-PSYCHE_PRODUCT selects a trusted product folder (default: the bundled Psyche preset).
+PSYCHE_PRESET selects a bundled agent: coding (default) or companion.
+PSYCHE_PRODUCT selects a trusted product folder in place of both.
+PSYCHE_APPROVALS=workspace runs work in the folder at once and asks before a call
+reaches outside it, sends something out or deletes broadly. That is the default of
+the coding preset. PSYCHE_APPROVALS=every asks before every write and command, which
+is the default elsewhere.
 PSYCHE_AGENT selects an agent by file stem (default: first ID in sorted order).
-PSYCHE_WORLD=off and PSYCHE_FEELINGS=off disable those features independently.
+PSYCHE_WORLD=off and PSYCHE_FEELINGS=off disable those features of a product.
 PSYCHE_MODEL and PSYCHE_FORMAT select the model and request format at creation.
 
 OPTIONS for chat, run and rpc:

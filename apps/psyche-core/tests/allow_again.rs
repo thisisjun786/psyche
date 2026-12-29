@@ -104,6 +104,7 @@ fn command(root: &Path, format: Format, gateway: &Gateway, mode: &str) -> Comman
     cmd.env_clear()
         .current_dir(root.join("work"))
         .env("PSYCHE_HOME", root)
+        .env("PSYCHE_APPROVALS", "every")
         .env("ICARUS_BASE_URL", gateway.base_url())
         .env("ICARUS_API_KEY", "fixture-only")
         .env("PSYCHE_FORMAT", format.name())

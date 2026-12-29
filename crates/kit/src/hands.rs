@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Bind a session's tools to the installed worker and permission policy.
+use crate::boundary::Workspace;
+use psys_outlets::BoxFuture;
 use psys_permission::{Gate, Rules};
-use psys_record::tools::Tools;
+use psys_record::Begun;
+use psys_record::tools::{Effect, Gone, Identity, Pending, Reopened, Survivors, Tools};
 use psys_runtime::Reason;
 use psys_tools::{Access, Hands, catalog};
 use psys_types::{Call, Kind, SessionKey};
@@ -22,6 +25,22 @@ pub fn access(full: bool) -> Access {
 pub fn tools(access: Access) -> Vec<psys_types::Tool> {
     let mut tools = psys_tools::tools_for(access);
     tools.push(psys_runtime::delegate_tool());
+    tools
+}
+
+/// The tools of a session bound with [`workspace_hands`]. File tools reach any
+/// path, because the person can approve one outside the folder.
+#[must_use]
+pub fn workspace_tools() -> Vec<psys_types::Tool> {
+    let mut tools = tools(Access::Full);
+    let shell = psys_tools::tools_for(Access::Session)
+        .into_iter()
+        .find(|tool| tool.name == "shell");
+    for tool in &mut tools {
+        if let Some(shell) = shell.as_ref().filter(|shell| shell.name == tool.name) {
+            tool.clone_from(shell);
+        }
+    }
     tools
 }
 
@@ -88,6 +107,16 @@ struct Policy {
     allow: Vec<String>,
     plan: PlanMode,
     tools: Option<BTreeSet<String>>,
+    /// Work that stays in this folder needs no answer.
+    workspace: Option<Workspace>,
+}
+
+impl Policy {
+    fn stays(&self, call: &Call) -> bool {
+        self.workspace
+            .as_ref()
+            .is_some_and(|workspace| workspace.crossing(call).is_none())
+    }
 }
 
 impl Rules for Policy {
@@ -106,7 +135,8 @@ impl Rules for Policy {
                     && (key == parent || worker_tool(&call.tool))
                     && classify(&call.tool) == Kind::Outward
                     && call.act.kind == Kind::Outward
-                    && self.allow.iter().any(|s| s == "all" || s == &call.tool)
+                    && (self.allow.iter().any(|s| s == "all" || s == &call.tool)
+                        || self.stays(call))
             })
     }
 
@@ -130,10 +160,11 @@ impl Rules for Policy {
                 return Some(true);
             }
         }
-        match call.act.kind {
-            Kind::Read => Some(true),
-            Kind::Outward | Kind::Child => said_yes.then_some(true),
-        }
+        let free = match &self.workspace {
+            Some(_) => self.stays(call),
+            None => call.act.kind == Kind::Read,
+        };
+        (free || said_yes).then_some(true)
     }
 }
 
@@ -145,20 +176,27 @@ pub fn gate() -> Gate {
         allow: Vec::new(),
         plan: PlanMode::default(),
         tools: None,
+        workspace: None,
     }))
 }
 
+/// The gate of a running session. With a `workspace`, work and delegation in
+/// that folder run at once. A call that crosses its edge needs an answer to that
+/// exact call, and a child, which cannot ask, has to leave it to its parent.
+/// Without one, every write, command and delegation needs an answer.
 pub fn live_gate(
     parent: SessionKey,
     allow: Vec<String>,
     plan: PlanMode,
     tools: Option<BTreeSet<String>>,
+    workspace: Option<Workspace>,
 ) -> Gate {
     Gate::new(Box::new(Policy {
         parent: Some(parent),
         allow,
         plan,
         tools,
+        workspace,
     }))
 }
 
@@ -201,13 +239,69 @@ pub fn hands(
     Ok(Arc::new(bound(Hands::new(key, root, worker), access)))
 }
 
-/// Confine unless this invocation was explicitly given full access.
+/// Bind a session whose gate got the same `workspace`. Commands run in an
+/// ordinary shell. File tools stay in the folder and follow no link, except for
+/// a call that names a place outside it or reaches one inside through a link.
+/// The gate releases the first kind only after the person's answer.
+///
+/// # Errors
+///
+/// As for [`hands`].
+pub fn workspace_hands(
+    key: SessionKey,
+    workspace: Workspace,
+    dir: &Path,
+    worker: &Path,
+) -> Result<Arc<dyn Tools>, Unbound> {
+    let root = workspace.root().to_owned();
+    let worker = checked_worker(worker, &root, dir)?;
+    let bind = |access| {
+        let hands = Hands::new(key.clone(), root.clone(), worker.clone());
+        bound(hands, access)
+    };
+    Ok(Arc::new(Edge {
+        inside: bind(Access::Session),
+        outside: bind(Access::Full),
+        workspace,
+    }))
+}
+
+struct Edge {
+    workspace: Workspace,
+    inside: Hands,
+    outside: Hands,
+}
+
+impl Tools for Edge {
+    fn launch(&self, begun: Begun) -> BoxFuture<'_, Result<Box<dyn Pending>, String>> {
+        if self.workspace.needs_outside(begun.call()) {
+            self.outside.launch(begun)
+        } else {
+            self.inside.launch(begun)
+        }
+    }
+
+    // A launched worker is known by its process, whatever it may reach.
+    fn reopen<'a>(&'a self, identity: &'a Identity) -> BoxFuture<'a, Reopened> {
+        self.inside.reopen(identity)
+    }
+
+    fn survivors<'a>(&'a self, identity: &'a Identity) -> BoxFuture<'a, Survivors> {
+        self.inside.survivors(identity)
+    }
+
+    fn check<'a>(&'a self, gone: Gone<'a>) -> BoxFuture<'a, Effect> {
+        self.inside.check(gone)
+    }
+}
+
+/// Give the tools exactly this access.
 pub fn bound(hands: Hands, access: Access) -> Hands {
     let hands = hands.with_search(std::env::var(psys_tools::SEARCH_URL).ok());
-    if access == Access::Full {
-        hands.with_full_access()
-    } else {
-        hands.with_confinement(true)
+    match access {
+        Access::Confined => hands.with_confinement(true),
+        Access::Session => hands.with_confinement(false),
+        Access::Full => hands.with_full_access(),
     }
 }
 
@@ -231,7 +325,119 @@ pub fn checked_worker(worker: &Path, root: &Path, dir: &Path) -> Result<PathBuf,
 #[cfg(test)]
 mod tests {
     use super::*;
-    use psys_types::Act;
+    use psys_permission::{Answer, Decision};
+    use psys_types::{Act, RunId};
+
+    fn call(tool: &str, args: &str) -> Call {
+        let act = Act {
+            id: 1,
+            rev: 1,
+            kind: classify(tool),
+        };
+        Call {
+            act,
+            tool: tool.into(),
+            args: args.into(),
+        }
+    }
+
+    const FREE: [(&str, &str); 5] = [
+        ("read", r#"{"path":"a"}"#),
+        ("write", r#"{"path":"a","content":"b"}"#),
+        (
+            "edit",
+            r#"{"path":"a","edits":[{"oldText":"a","newText":"b"}]}"#,
+        ),
+        ("shell", r#"{"command":"cargo test"}"#),
+        ("delegate", r#"{"name":"a","task":"b"}"#),
+    ];
+    const CROSSING: [(&str, &str); 5] = [
+        ("read", r#"{"path":"/etc/hosts"}"#),
+        ("write", r#"{"path":"../a","content":"b"}"#),
+        ("shell", r#"{"command":"git push"}"#),
+        ("shell", r#"{"command":"rm -rf ."}"#),
+        ("remember", r#"{"quote":"a"}"#),
+    ];
+
+    #[test]
+    fn a_workspace_gate_asks_once_for_exactly_the_calls_that_cross() {
+        let temp = tempfile::tempdir().unwrap();
+        let parent = crate::fixture::key("parent");
+        let run = RunId(1);
+        let gate = |plan, workspace: bool| {
+            let workspace = workspace.then(|| Workspace::at(temp.path()).unwrap());
+            live_gate(parent.clone(), vec![], PlanMode::new(plan), None, workspace)
+        };
+        let decide = |gate: &Gate, call: &Call, answer: Option<&Answer>| {
+            gate.decide(&parent, run, call.clone(), answer)
+        };
+        let open = gate(false, true);
+        for (tool, args) in FREE {
+            let call = call(tool, args);
+            assert!(matches!(decide(&open, &call, None), Decision::Allowed(_)));
+            // Without a workspace only reads run without an answer.
+            let asked = matches!(decide(&gate(false, false), &call, None), Decision::Ask);
+            assert_eq!(asked, tool != "read", "{tool}");
+            // Planning stays read-only.
+            let denied = matches!(decide(&gate(true, true), &call, None), Decision::Denied);
+            assert_eq!(denied, tool != "read", "{tool}");
+        }
+        for (tool, args) in CROSSING {
+            let mut call = call(tool, args);
+            assert!(matches!(decide(&open, &call, None), Decision::Ask));
+            assert!(!open.may_resume(&parent, &call));
+            let answer = Answer::new(&parent, run, &call);
+            assert!(matches!(
+                decide(&open, &call, Some(&answer)),
+                Decision::Allowed(_)
+            ));
+            // The answer covers neither the next revision nor other arguments.
+            call.act.rev += 1;
+            assert!(matches!(decide(&open, &call, Some(&answer)), Decision::Ask));
+            call.act.rev -= 1;
+            call.args.push(' ');
+            assert!(matches!(decide(&open, &call, Some(&answer)), Decision::Ask));
+        }
+    }
+
+    #[test]
+    fn a_child_works_in_the_folder_and_cannot_cross_its_edge() {
+        let temp = tempfile::tempdir().unwrap();
+        let (parent, child) = (crate::fixture::key("parent"), crate::fixture::key("child"));
+        let workspace = Workspace::at(temp.path()).unwrap();
+        let gate = live_gate(
+            parent.clone(),
+            vec![],
+            PlanMode::default(),
+            None,
+            Some(workspace),
+        );
+        let decide = |call| gate.decide_child(&parent, &child, RunId(1), call);
+        for (tool, args) in &FREE[..4] {
+            assert!(matches!(decide(call(tool, args)), Decision::Allowed(_)));
+        }
+        // Children never delegate.
+        assert!(matches!(
+            decide(call(FREE[4].0, FREE[4].1)),
+            Decision::Denied
+        ));
+        for (tool, args) in CROSSING {
+            assert!(!matches!(decide(call(tool, args)), Decision::Allowed(_)));
+        }
+    }
+
+    #[test]
+    fn workspace_tools_name_any_path_and_an_ordinary_shell() {
+        let tools = workspace_tools();
+        let about = |name: &str| tools.iter().find(|t| t.name == name).unwrap();
+        assert!(about("read").schema.0.contains("Absolute path"));
+        assert!(
+            about("shell")
+                .about
+                .starts_with("Run an ordinary sh command")
+        );
+        assert_eq!(tools.len(), super::tools(Access::Confined).len());
+    }
 
     #[test]
     fn only_a_first_exact_edit_that_leaves_an_anchor_is_reversible() {

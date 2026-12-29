@@ -107,6 +107,21 @@ fn launch(root: &Path, gateway: &support::Gateway) -> (File, File, LocalModes, C
 
 fn open_terminal(program: &Path, root: &Path, gateway: &str) -> (File, File, LocalModes, Child) {
     fs::create_dir(root.join("work")).unwrap();
+    let mut command = Command::new(program);
+    command
+        .env_clear()
+        .env("PSYCHE_APPROVALS", "every")
+        .args(["--session", "terminal-test"]);
+    attach(command, &root.join("work"), root, gateway)
+}
+
+/// Run a program that shows the full screen in a new terminal.
+fn attach(
+    mut command: Command,
+    folder: &Path,
+    root: &Path,
+    gateway: &str,
+) -> (File, File, LocalModes, Child) {
     let master = File::from(openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).unwrap());
     fcntl_setfd(&master, FdFlags::CLOEXEC).unwrap();
     fcntl_setfl(&master, OFlags::NONBLOCK).unwrap();
@@ -122,16 +137,14 @@ fn open_terminal(program: &Path, root: &Path, gateway: &str) -> (File, File, Loc
     );
     resize(&slave, 160);
     let before = tcgetattr(&slave).unwrap().local_modes;
-    let child = Command::new(program)
-        .env_clear()
-        .current_dir(root.join("work"))
+    let child = command
+        .current_dir(folder)
         .env("PSYCHE_HOME", root)
         .env("PSYCHE_FORMAT", "openai-responses")
         .env("PSYCHE_MODEL", "fixture")
         .env("PSYCHE_ENGINES", "none")
         .env("ICARUS_API_KEY", "fixture-only")
         .env("ICARUS_BASE_URL", gateway)
-        .args(["--session", "terminal-test"])
         .stdin(slave.try_clone().unwrap())
         .stdout(slave.try_clone().unwrap())
         .spawn()
@@ -165,7 +178,11 @@ fn reader(mut input: File) -> impl FnMut(&str) {
                 output.drain(..i + word.len());
                 return;
             }
-            assert!(Instant::now() < deadline, "Waiting for {word}");
+            assert!(
+                Instant::now() < deadline,
+                "Waiting for {word} in {}",
+                String::from_utf8_lossy(&output).replace("\x1b", "E")
+            );
             match input.read(&mut buffer) {
                 Ok(0) => panic!("Terminal closed before {word}"),
                 Ok(n) => output.extend_from_slice(&buffer[..n]),
@@ -260,6 +277,92 @@ fn only_a_deliberate_choice_reaches_the_real_core_and_the_terminal_is_restored()
     until("\x1b[?1049l");
     assert!(child.wait().unwrap().success());
     assert_eq!(tcgetattr(&slave).unwrap().local_modes, before);
+}
+
+#[test]
+fn psyche_alone_opens_this_folder_and_continues_after_a_restart() {
+    let root = tempfile::tempdir().unwrap();
+    let (work, other) = (root.path().join("work"), root.path().join("other"));
+    for folder in [&work, &other] {
+        fs::create_dir(folder).unwrap();
+    }
+    let gateway = support::Gateway::new(vec![
+        reply(
+            json!({"type":"function_call","call_id":"save","name":"write",
+            "arguments":json!({"path":"plum.txt","content":"ripe"}).to_string()}),
+        ),
+        answer("Saved the plum note"),
+        answer("The note says ripe"),
+        answer("A quiet orchard"),
+        answer("Beside the first window"),
+        answer("Back in the first window"),
+        answer("Not the older conversation"),
+    ]);
+    // The start screen of a new conversation, whose ID begins with its time.
+    const FRESH: &str = "-- tokens   s1";
+    // Only the settings of the scripted gateway. No session and no preset.
+    let start = |folder: &Path| {
+        let mut command = support::binary();
+        command.env_remove("PSYCHE_PRESET");
+        let (master, _slave, _, child) = attach(command, folder, root.path(), &gateway.base_url());
+        let until = reader(master.try_clone().unwrap());
+        (master, child, until)
+    };
+    let leave = |mut master: File, mut child: Child, mut until: Box<dyn FnMut(&str)>| {
+        // The name returns once the turn has ended. Until then the key is ignored.
+        until("tokens   s1");
+        master.write_all(b"\x04").unwrap();
+        until("\x1b[?1049l");
+        assert!(child.wait().unwrap().success());
+    };
+
+    let (mut master, child, mut until) = start(&work);
+    until(FRESH);
+    master.write_all(b"Write a plum note\r").unwrap();
+    // The write ran without a question on the way.
+    until("Saved the plum note");
+    assert_eq!(fs::read_to_string(work.join("plum.txt")).unwrap(), "ripe");
+    leave(master, child, Box::new(until));
+
+    // The same folder goes on where it stopped.
+    let (mut master, child, mut until) = start(&work);
+    until("Saved the plum note");
+    master.write_all(b"What does it say?\r").unwrap();
+    until("The note says ripe");
+
+    // Another folder starts its own conversation, and so does a second window.
+    let (mut second, beside, mut seen) = start(&other);
+    seen(FRESH);
+    second.write_all(b"Hello\r").unwrap();
+    seen("A quiet orchard");
+    leave(second, beside, Box::new(seen));
+    let (mut second, beside, mut seen) = start(&work);
+    seen(FRESH);
+    second.write_all(b"Hello again\r").unwrap();
+    seen("Beside the first window");
+    leave(second, beside, Box::new(seen));
+    // An older conversation is free now, but the open one is still the latest.
+    until("tokens   s1");
+    master.write_all(b"And now?\r").unwrap();
+    until("Back in the first window");
+    let (mut second, beside, mut seen) = start(&work);
+    seen(FRESH);
+    second.write_all(b"Third\r").unwrap();
+    seen("Not the older conversation");
+    leave(second, beside, Box::new(seen));
+    leave(master, child, Box::new(until));
+
+    let requests: Vec<_> = gateway
+        .requests()
+        .iter()
+        .map(|r| r["input"].to_string())
+        .collect();
+    let knows: Vec<_> = requests
+        .iter()
+        .map(|r| r.contains("Write a plum note"))
+        .collect();
+    assert_eq!(knows, [true, true, true, false, false, true, false]);
+    assert!(!requests[6].contains("Hello again"));
 }
 
 #[test]

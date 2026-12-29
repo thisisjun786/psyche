@@ -511,9 +511,8 @@ fn settle_abandoned(ledger: &Path) -> io::Result<bool> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
         file => file?,
     };
-    if file.try_lock().is_err() {
-        return Ok(false);
-    }
+    // Going on without the lock could open what its holder leaves unsettled in the meantime.
+    file.try_lock()?;
     let Ok(records) = Snapshot::read(BufReader::new(&file)) else {
         return Ok(false);
     };
@@ -587,7 +586,7 @@ pub fn execute(
     let seat = rt.block_on(crate::seat::select(&dir, setting.as_deref(), &mut hidden))?;
     let key = index::session(&product.owner, "world");
     let abandoned = settle_abandoned(&dir.join(tiers::budget_name(&key)))
-        .map_err(|_| Failure::new(Exit::Session, "cannot settle the world's model budget"))?;
+        .map_err(|_| Failure::new(Exit::Session, "cannot confirm the session model budget"))?;
     if abandoned {
         eprintln!("psyche: an earlier world command was killed during a model call. Going on.");
     }
@@ -685,7 +684,7 @@ mod tests {
 
         let budget = open();
         let sent = budget.begin(Task::World).unwrap();
-        assert!(!settle_abandoned(&path).unwrap(), "its process still runs");
+        assert!(settle_abandoned(&path).is_err(), "its process still runs");
         drop((sent, budget));
         let stuck = open();
         assert_eq!(stuck.begin(Task::World).err(), Some(Deferred::Unconfirmed));

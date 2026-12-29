@@ -34,7 +34,7 @@ ALLOWED = {
     "psyche-contract": set(),
     "psyche-method": set(),
     "psyche-storage": set(),
-    "psyche-mock-magpie": set(),
+    "psyche-mock-gateway": set(),
     "psyche-mind-cli": {"psyche-outlets", "psyche-model", "psyche-runtime", "psyche-cognition", "psyche-embed", "psyche-recall-pg"},
     "psyche-core": {"psyche-types", "psyche-outlets", "psyche-model", "psyche-record", "psyche-permission", "psyche-runtime", "psyche-seat-pg", "psyche-tools", "psyche-cognition", "psyche-behavior", "psyche-world", "psyche-contract", "psyche-method", "psyche-storage", "psyche-embed", "psyche-recall-pg"},
 }
@@ -112,7 +112,7 @@ def check_repo(root: Path) -> list[str]:
             if path and Path(path).resolve() == paths.get(target):
                 if target in allowed:
                     continue
-                if name == "psyche-core" and target == "psyche-mock-magpie" and dep["kind"] == "dev":
+                if name == "psyche-core" and target == "psyche-mock-gateway" and dep["kind"] == "dev":
                     continue
             if (not path and target not in members and dep["source"] is not None
                     and name not in {"psyche-types", "psyche-loop"}):

@@ -74,9 +74,9 @@ history, such as encrypted Responses reasoning, fails before dispatch.
 Use a fresh session when changing formats. A conflicting model or account
 in the response stops the call.
 
-For a separate gateway such as Magpie, set `PSYCHE_GATEWAY=external` (the default), its
-`ICARUS_BASE_URL` and its own `ICARUS_API_KEY`. This mode supports Messages
-and Responses. It rejects RIYA key references. A failed request leaves the
+For any other endpoint compatible with OpenAI Responses or Anthropic Messages,
+set `PSYCHE_GATEWAY=external` (the default), its `ICARUS_BASE_URL` and its own
+`ICARUS_API_KEY`. This mode rejects RIYA key references. A failed request leaves the
 selected mode unchanged.
 
 ## Use a subscription
@@ -269,6 +269,6 @@ followed by a successful second run. It can fail when resuming the session
 consumes the scripted success before the new request.
 
 ```sh
-cargo build --locked -p psyche-core -p psyche-tools -p psyche-mock-magpie
+cargo build --locked -p psyche-core -p psyche-tools -p psyche-mock-gateway
 python3 model-gateway/smoke.py
 ```

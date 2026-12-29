@@ -196,7 +196,9 @@ limit deferred continues in the next window. A send belongs to the window in
 which it starts. Lifetime receipts survive renewal. Set these values to
 nonnegative integers. A zero window keeps one allowance for the lifetime of
 the session. A zero token or call limit pauses background sends. A typed
-judgment route reserves half of each allowance for itself.
+judgment route reserves half of each call, token and cost allowance for
+itself, rounded up. Other work uses the remaining half. Without this route
+workers have the full allowance.
 
 | Setting | Default | Applies to |
 | --- | --- | --- |
@@ -206,18 +208,21 @@ judgment route reserves half of each allowance for itself.
 | `PSYCHE_BACKGROUND_CALLS` | 512 | Sends including retries and judgment chunks |
 | `PSYCHE_BACKGROUND_RETRIES` | 2 | Retries after consecutive failures in one task class |
 
-A send can cross a limit. The core checks before each new send and admits
-only one background send at a time. It counts partial usage on failure or
-cancellation. Missing counts stay marked incomplete. The call limit still
-applies. With a cost limit, an unknown charge pauses further sends. Each
-decimal charge rounds up to a whole microdollar. Cancelled sends consume
-usage and call allowance without adding a provider failure.
+One judgment and one other background send can run at the same time.
+Each admission counts before sending. A final receipt can cross a limit,
+so the core checks the overall ceiling as well as each share before the
+next send. It counts partial usage on failure or cancellation. Missing
+counts stay marked incomplete. With a cost limit, an unknown charge
+pauses both slots. Each decimal charge rounds up to a whole microdollar.
+Cancelled sends consume usage and call allowance without adding a
+provider failure.
 
 The private `budget-*.ledger` files in the sessions directory record admissions
 and receipts without prompts or answers. Keep them with the journals. An
-unsettled admission after a crash suspends background sends for that session.
-The next `psyche world` command settles such a call of its own once the
-process that sent it is gone. The call counts, and its use stays unknown.
+unsettled admission after a crash holds its slot until reconciliation.
+It holds both slots when the allowance is undivided or a cost cap is set.
+Damaged records always suspend both slots. The next `psyche world` command
+settles its own abandoned call once the sending process is gone. The call counts, and its use stays unknown.
 Chat, cancellation and safety alerts remain available. The host can inspect
 usage by task with `Bridge::usage` and bind a dedicated probability provider
 with `Bridge::judgments`. Release the runner before reopening the session.
@@ -397,7 +402,9 @@ export PSYCHE_CONTACTS='{"cap":1,"window_ms":86400000,"first_gap_ms":3600000,
 - `decision` is `judge` unless set. Before each check-in or draft, Psyche asks
   whether it fits now and presents it only if the answer is to speak. The question
   holds the last twelve messages of the session, the local time and the time since
-  the person last wrote. The dedicated judgment route answers it or, without one,
+  the person last wrote, and what the host says they are doing. Being useful is not
+  enough. The person has to have asked for the message, ask for help or be visibly
+  stuck. While they browse, search or read on their own, the agent stays silent. The dedicated judgment route answers it or, without one,
   the background model within the background limits. If nobody answers, nothing is
   said. Use `host` only if your own scheduler has already decided. The person's
   preference, quiet hours and limits apply either way.
@@ -519,10 +526,10 @@ before finishing. After three failures of one tool in a row, Psyche suggests
 another approach. Both reminders follow the recorded conversation, so cached
 instructions stay valid, and neither extends the turn limit.
 
-## Known limit with Opus through Magpie
+## Known limit with Opus through an external gateway
 
 If a request is cut off while it is being sent, for example by a forced
-end, the gateway can show Opus the result of a finished tool as unknown
+end, a gateway that translates between API formats can show Opus the result of a finished tool as unknown
 when the session goes on. The session record and the request Psyche sends
 keep the real result. Astra did not show this in our checks.
 

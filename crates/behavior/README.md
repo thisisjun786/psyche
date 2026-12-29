@@ -26,7 +26,7 @@ Voice, duties and method require nonblank text. The combined limit is 128 KiB of
 
 List required tools in `needs` or use `&[]` when none are required. Pass the actual session inventory to `compile` or `Behavior::new`. A missing tool prevents opening the session. Backticks are ordinary text. A branch name like `main` has no effect on tool selection. For a method mentioning `send_mail(to, text)`, declare `needs: &["send_mail"]` if the tool is required. The list adds no instruction bytes.
 
-The [common rules](shared.md) always come first for an agent that works. A character or companion that only talks can use `Conduct::Conversation` with `Definition::compile_as` or `Behavior::with_conduct`. Its instructions open with a [short floor](conversation.md) about outside content, corrections, permissions and secrets, so its own voice leads. It may leave out its name, duties and method. Choose the conduct from what the product declares, never from a conversation.
+The [common rules](shared.md) always come first for an agent that works. A character or companion that only talks can use `Conduct::Conversation` with `Definition::compile_as` or `Behavior::with_conduct`. Its instructions open with a [short floor](conversation.md) about speaking in character, stated limits, outside content, corrections, permissions and secrets, so its own voice leads. It may leave out its name, duties and method. Choose the conduct from what the product declares, never from a conversation.
 
 A `name` that describes somebody, such as `29-year-old baker`, is written as `Your character: …` or `Your role: …` instead of `You are …`. A named agent that works reads `You are Mara, a Harbor Desk agent.` One that only talks reads `You are Mara.`
 
@@ -63,7 +63,7 @@ Answer a direct question without a judgment. The main model gets the persona, co
 
 Where several people talk and nobody addressed the agent, give `advice::Turn::decide` the current visible evidence, the core's verified skills and registered delegates, and its quiet preference. A single judgment batch checks response type, willingness and evidence. Abstention produces silence. Cancellation, a stale scope or an outage stops the decision. A proposal carries no execution authority.
 
-For a message nobody is waiting for, such as a check-in, call `advice::speak_first`. The message is already written, so the judge only chooses between sending it and silence, and separately says whether the person would welcome it. Both must clearly agree. Apply the person's request for quiet before asking.
+For a message nobody is waiting for, such as a check-in, call `advice::speak_first`. The message is already written, so the judge only chooses between sending it and silence, and separately says whether the person wants the interruption. Both must clearly agree. A useful message is not enough: the person asked for it, asks for help or is visibly stuck. Smooth browsing, searching or reading calls for silence. Apply the person's request for quiet before asking.
 
 To choose from several notes, skills or delegates, pass `advice::Materials` to `advice::Turn::advise`. It sends at most three batches, each depending on answers from the one before:
 

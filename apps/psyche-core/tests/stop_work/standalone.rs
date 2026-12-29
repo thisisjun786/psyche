@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 //! Only the two installed executables, a fresh home and a loopback model.
 use super::{rpc::Rpc, support, village::village};
-use psyche_mock_magpie::{Magpie, Reply};
+use psyche_mock_gateway::{MockGateway, Reply};
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -77,7 +77,7 @@ fn standalone_approval_memory_and_usage_survive_a_restart() {
     let fact = "The orchard is in Bristol";
     let memory = json!({"quote":fact});
     let write = json!({"path":"visit.txt","content":"Visit on Sunday."});
-    let gateway = Magpie::start_with_background(
+    let gateway = MockGateway::start_with_background(
         vec![
             proposal("remember", memory.clone()),
             answer("Remembered."),

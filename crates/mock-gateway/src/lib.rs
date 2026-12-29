@@ -1,4 +1,4 @@
-//! Local HTTP mock for Magpie chat completions, `/models`, `/embeddings`, `/magpie/quotas`, and `/magpie/accounts`.
+//! Local HTTP mock gateway for chat completions, `/models`, `/embeddings`, `/gateway/quotas`, and `/gateway/accounts`.
 //! [`lanes`] builds the answers of embedding, reranking, decision and image providers.
 
 #![cfg_attr(not(test), warn(clippy::allow_attributes_without_reason))]
@@ -113,12 +113,12 @@ struct Shared {
     held: Arc<Mutex<Vec<TcpStream>>>,
 }
 
-pub struct Magpie {
+pub struct MockGateway {
     address: SocketAddr,
     shared: Shared,
 }
 
-impl Magpie {
+impl MockGateway {
     pub fn start(replies: Vec<Reply>) -> Self {
         Self::start_with_background(replies, |_| None)
     }
@@ -233,14 +233,14 @@ impl Magpie {
     pub fn embedding_requests(&self) -> Vec<Request> {
         self.shared.embedding_requests.lock().unwrap().clone()
     }
-    /// What `/magpie/quotas` answers from now on. The core reads it on a timer, so it is never part of the script.
+    /// What `/gateway/quotas` answers from now on. The core reads it on a timer, so it is never part of the script.
     pub fn quotas(&self, body: Value) {
         *self.shared.quotas.lock().unwrap() = Some(body);
     }
     pub fn quota_requests(&self) -> Vec<Request> {
         self.shared.quota_requests.lock().unwrap().clone()
     }
-    /// What `/magpie/accounts` answers from now on. Every quota read of the core asks for it, so it is never part of the script.
+    /// What `/gateway/accounts` answers from now on. Every quota read of the core asks for it, so it is never part of the script.
     pub fn accounts(&self, body: Value) {
         *self.shared.accounts.lock().unwrap() = Some(body);
     }
@@ -274,7 +274,7 @@ fn handle_conn(
         let _ = write_reply(socket, embedded(&state.embedder, usage, &req));
         return;
     }
-    if req.path.contains("/magpie/quotas") {
+    if req.path.contains("/gateway/quotas") {
         state.quota_requests.lock().unwrap().push(req);
         let reply = match &*state.quotas.lock().unwrap() {
             Some(body) => Reply::Status(200, body.to_string()),
@@ -283,7 +283,7 @@ fn handle_conn(
         let _ = write_reply(socket, reply);
         return;
     }
-    if req.path.ends_with("/magpie/accounts") {
+    if req.path.ends_with("/gateway/accounts") {
         let reply = match &*state.accounts.lock().unwrap() {
             Some(body) => Reply::Status(200, body.to_string()),
             None => err_reply(404, "no accounts"),
@@ -387,7 +387,7 @@ fn answer_embed(
                 return Reply::Status(400, b.to_string());
             }
             Embed::Fail => return err_reply(500, "the embedder failed"),
-            Embed::Unknown => return err_reply(404, "magpie knows no model"),
+            Embed::Unknown => return err_reply(404, "the gateway knows no model"),
         }
     }
     let mut body = json!({"data": data});
@@ -555,7 +555,7 @@ fn write_reply(mut socket: TcpStream, reply: Reply) -> io::Result<Option<TcpStre
         Reply::Busy(s) | Reply::Limited(s) => {
             extra = format!("Retry-After: {s}\r\n");
             let (st, m) = if matches!(reply, Reply::Busy(_)) {
-                (503, "magpie is busy")
+                (503, "the gateway is busy")
             } else {
                 (429, "model gpt-x is out of quota (HTTP 429)")
             };
@@ -689,7 +689,7 @@ mod tests {
 
     #[test]
     fn concurrent_embedder_answers_second_request_while_first_is_held() {
-        let gateway = Magpie::concurrent(|_| panic!("unused"));
+        let gateway = MockGateway::concurrent(|_| panic!("unused"));
         let addr = gateway.address;
         let (entered_tx, entered_rx) = mpsc::channel();
         let (release_tx, release_rx) = mpsc::channel();

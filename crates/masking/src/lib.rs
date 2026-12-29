@@ -1471,6 +1471,11 @@ fn toml_path() -> String {
     format!(r"{part}(?:[ \t]*\.[ \t]*{part})*")
 }
 
+// Tags and anchors describe a YAML key. Only its name determines secrecy.
+fn yaml_key() -> String {
+    format!(r"(?:{YAML_MARK}[ \t]+){{0,2}}({})", container_key())
+}
+
 // YAML children and block scalars end at a dedent. A TOML header inside
 // a multiline string is data and must not end the enclosing secret.
 fn secret_sections(
@@ -1482,17 +1487,12 @@ fn secret_sections(
         Name(Indent),
         Colon(Indent),
     }
-    static EXPLICIT: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(&format!(
-            r"^(?:{YAML_MARK}\s+){{0,2}}({})(?:\s+#.*)?$",
-            container_key()
-        ))
-        .unwrap()
-    });
+    static EXPLICIT: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(&format!(r"^{}(?:\s+#.*)?$", yaml_key())).unwrap());
     static MAPPING: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(&format!(
-            r"^(?:({})\s*)?:(?:\s+{YAML_MARK}){{0,2}}(?:\s+([|>])[1-9+-]{{0,2}})?(?:\s+#.*)?$",
-            container_key()
+            r"^(?:{}\s*)?:(?:\s+{YAML_MARK}){{0,2}}(?:\s+([|>])[1-9+-]{{0,2}})?(?:\s+#.*)?$",
+            yaml_key()
         ))
         .unwrap()
     });
@@ -1682,8 +1682,8 @@ fn expression_end(
     // A complete sibling field also ends an unquoted path ending in '\'.
     static SIBLING: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(&format!(
-            r"\A\s*(?:-[ \t]+[\[{{-]|(?:-[ \t]+)?(?:{})[ \t]*(?::|=(?:[^=>]|$)))",
-            container_key()
+            r"\A\s*(?:-[ \t]+[\[{{-]|(?:-[ \t]+)?{}[ \t]*(?::|=(?:[^=>]|$)))",
+            yaml_key()
         ))
         .unwrap()
     });

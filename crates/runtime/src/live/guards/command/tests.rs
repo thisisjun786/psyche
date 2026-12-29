@@ -42,6 +42,14 @@ fn inspection_neither_checks_nor_changes_the_work() {
             "ls > /dev/null",
             "rm -rf /tmp/scratch",
             "echo x | tee /dev/null",
+            "case $x in a) ls;; b | c) pwd;; *) echo no;; esac",
+            "case $x in\n  start)\n    ls\n    ;;\n  *) pwd ;;\nesac",
+            "/usr/bin/env ls",
+            "sudo -u user ls",
+            "timeout -s KILL 5 ls",
+            "find . | xargs -I F cat F",
+            "time -p ls",
+            "ls >&2",
         ],
     );
 }
@@ -59,6 +67,8 @@ fn git_does_not_run_the_work() {
             "git checkout -b topic",
             "git restore --staged a.rs",
             "git apply --check a.patch",
+            "git --git-dir repo status",
+            "git stash list",
         ],
     );
     all(
@@ -68,6 +78,9 @@ fn git_does_not_run_the_work() {
             "git -C repo apply a.patch",
             "git reset --hard",
             "git stash pop",
+            "git stash",
+            "git stash push -m wip",
+            "git --work-tree app checkout -- a.rs",
         ],
     );
 }
@@ -100,6 +113,11 @@ fn builds_tests_scripts_and_unknown_programs_check_the_work() {
             "ls tests | xargs -I{} python3 {}",
             "cat input |\n  ./solve",
             "some-unknown-tool --check",
+            "case $x in a) ls;; b) cargo test;; esac",
+            "case $(./run) in a) ls;; esac",
+            "sudo -u user make",
+            "time -p cargo test",
+            "cargo test >&log",
             "sed -i s/a/b/ a.rs && cargo test",
             "cat > a.py <<'EOF'\nprint(1)\nEOF\npython3 a.py",
             // Unreadable commands keep the benefit of the doubt.
@@ -135,6 +153,10 @@ fn commands_that_write_files_leave_the_work_unchecked() {
             "chmod +x run.sh",
             "patch -p1 < fix.diff",
             "sudo cp a b",
+            "sudo -u user cp a b",
+            "/usr/bin/xargs sed -i s/a/b/ < files",
+            "echo x >&a.rs",
+            "case $x in a) rm b;; esac",
             "bash -c 'echo x > a'",
             "for f in *.rs; do sed -i s/a/b/ $f; done",
             "python3 -c 'open(\"made\", \"w\").write(\"x\")'",
@@ -151,4 +173,22 @@ fn deep_nesting_ends_early() {
     all(Run, &[&"$(".repeat(50_000), &"find -exec ".repeat(50_000)]);
     let nested = format!("{}ls{}", "$(".repeat(5_000), ")".repeat(5_000));
     all(Run, &[&nested]);
+}
+
+#[test]
+fn malformed_commands_never_panic() {
+    let pieces = [
+        "cat", "<<E", "|", ")", "(", "\n", ";", "&", ">", "<", "$(", "`", "\"", "'", "\\", "E",
+        "é", "case", "-c", "bash",
+    ];
+    for a in pieces {
+        for b in pieces {
+            for c in pieces {
+                for d in pieces {
+                    effect(&format!("cat {a} {b}{c} {d}\n"));
+                }
+            }
+        }
+    }
+    all(Look, &["cat <<E | b)\nx\nE\n"]);
 }

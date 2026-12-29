@@ -88,28 +88,21 @@ fn program(words: &[String], input: Option<&str>, depth: usize) -> Effect {
         let Some((first, rest)) = words.split_first() else {
             return Look;
         };
-        words = match first.as_str() {
-            "then" | "do" | "else" | "if" | "elif" | "while" | "until" | "!" | "{" | "time" => rest,
+        // `./test` is the work itself. `/bin/test` is not.
+        let name = ["/usr/bin/", "/bin/"]
+            .iter()
+            .find_map(|dir| first.strip_prefix(dir))
+            .unwrap_or(first);
+        words = match name {
+            "then" | "do" | "else" | "if" | "elif" | "while" | "until" | "!" | "{" => rest,
             word if assigns(word) => rest,
             "for" | "case" | "select" | "done" | "fi" | "esac" | "}" => return Look,
             "command" if rest.first().is_some_and(|w| w == "-v" || w == "-V") => return Look,
-            "env" | "sudo" | "nohup" | "nice" | "timeout" | "stdbuf" | "command" | "exec"
-            | "xargs" => {
-                let own = |word: &&String| {
-                    word.starts_with(|c: char| c == '-' || c.is_ascii_digit())
-                        || word.contains("{}")
-                        || assigns(word)
-                };
-                &rest[rest.iter().take_while(own).count()..]
-            }
+            "env" | "sudo" | "nohup" | "nice" | "time" | "timeout" | "stdbuf" | "command"
+            | "exec" | "xargs" => wrapped(name, rest),
             word => break (word, rest),
         };
     };
-    // `./test` is the work itself. `/bin/test` is not.
-    let name = ["/usr/bin/", "/bin/"]
-        .iter()
-        .find_map(|dir| name.strip_prefix(dir))
-        .unwrap_or(name);
     let has = |flag: &str| args.iter().any(|arg| arg == flag);
     if let [only] = args
         && !name.contains('/')
@@ -168,12 +161,47 @@ fn program(words: &[String], input: Option<&str>, depth: usize) -> Effect {
     }
 }
 
+/// The command that a wrapper such as `sudo` or `xargs` starts.
+fn wrapped<'a>(wrapper: &str, mut words: &'a [String]) -> &'a [String] {
+    // These options take the next word as their value.
+    let valued: &[&str] = match wrapper {
+        "env" => &["-u", "--unset", "-C", "--chdir"],
+        "sudo" => &[
+            "-u", "--user", "-g", "--group", "-h", "-p", "-D", "-C", "-T",
+        ],
+        "nice" => &["-n", "--adjustment"],
+        "time" => &["-f", "--format", "-o", "--output"],
+        "timeout" => &["-s", "--signal", "-k", "--kill-after"],
+        "stdbuf" => &["-i", "-o", "-e"],
+        "exec" => &["-a"],
+        "xargs" => &["-I", "-n", "-P", "-L", "-s", "-d", "-a", "-E"],
+        _ => &[],
+    };
+    while let Some((word, rest)) = words.split_first() {
+        words = if valued.contains(&word.as_str()) {
+            rest.get(1..).unwrap_or_default()
+        } else if word.starts_with(|c: char| c == '-' || c.is_ascii_digit()) || assigns(word) {
+            rest
+        } else {
+            break;
+        };
+    }
+    words
+}
+
 /// Git never runs the work. It only changes files by moving between versions.
 fn git(args: &[String]) -> Effect {
     let mut args = args;
     let (verb, args) = loop {
         match args {
-            [flag, _, rest @ ..] if flag == "-C" || flag == "-c" => args = rest,
+            [flag, _, rest @ ..]
+                if matches!(
+                    flag.as_str(),
+                    "-C" | "-c" | "--git-dir" | "--work-tree" | "--namespace" | "--config-env"
+                ) =>
+            {
+                args = rest;
+            }
             [flag, rest @ ..] if flag.starts_with('-') => args = rest,
             [verb, rest @ ..] => break (verb.as_str(), rest),
             [] => return Look,
@@ -188,7 +216,8 @@ fn git(args: &[String]) -> Effect {
         "checkout" | "switch" => !has(&["-b", "-B", "-c", "-C"]),
         "restore" => !has(&["--staged", "-S"]) || has(&["--worktree", "-W"]),
         "reset" => has(&["--hard"]),
-        "stash" => has(&["pop", "apply"]),
+        // Saving a stash takes the changes out of the files.
+        "stash" => !has(&["list", "show", "drop", "clear", "create", "store"]),
         // It runs the command that follows on each revision.
         "bisect" if has(&["run"]) => return Run,
         _ => false,
@@ -241,9 +270,13 @@ fn assigns(word: &str) -> bool {
 /// What the word after a redirect names.
 enum Target {
     Write,
+    /// `>&2` joins two streams, but `>&file` writes both to a file.
+    Join,
     Read,
     Text,
-    Document { tabs: bool },
+    Document {
+        tabs: bool,
+    },
 }
 
 struct Document {
@@ -303,6 +336,7 @@ impl<'a> Lexer<'a> {
     /// `None` when the text is not a complete command.
     fn split(mut self) -> Option<Vec<Part>> {
         let mut block = false;
+        let mut open = 0_usize;
         while let Some(c) = self.next() {
             match c {
                 '\\' if self.take("\n") => {}
@@ -332,8 +366,11 @@ impl<'a> Lexer<'a> {
                 ';' | '(' => {
                     self.end_part();
                     self.part.joined &= c == '(';
+                    open += usize::from(c == '(');
                 }
+                ')' if open == 0 => self.pattern(),
                 ')' => {
+                    open -= 1;
                     self.end_part();
                     self.part.joined = true;
                     block = true;
@@ -382,10 +419,10 @@ impl<'a> Lexer<'a> {
 
     fn write(&mut self) {
         self.end_word();
-        // `>>` appends and `>|` overwrites. `>&2` only joins two streams.
+        // `>>` appends and `>|` overwrites.
         let _ = self.take(">") || self.take("|");
         self.target = Some(if self.take("&") {
-            Target::Read
+            Target::Join
         } else {
             Target::Write
         });
@@ -449,7 +486,8 @@ impl<'a> Lexer<'a> {
         match self.target.take() {
             None => self.part.words.push(word),
             Some(Target::Read) => {}
-            Some(Target::Write) => self.part.writes |= !scratch(&word),
+            Some(Target::Join) if word.bytes().all(|b| b == b'-' || b.is_ascii_digit()) => {}
+            Some(Target::Write | Target::Join) => self.part.writes |= !scratch(&word),
             Some(Target::Text) => self.part.input = Some(word),
             Some(Target::Document { tabs }) => {
                 self.part.input = Some(String::new());
@@ -471,6 +509,18 @@ impl<'a> Lexer<'a> {
         }
     }
 
+    /// Drops the pattern of a `case` arm, as in `a | b) command`.
+    fn pattern(&mut self) {
+        self.end_word();
+        while self.part.joined {
+            self.part = self.parts.pop().unwrap_or_default();
+        }
+        // The header can still run something, as in `case $(command) in a)`.
+        self.part.words.clear();
+        self.end_part();
+        self.part.joined = false;
+    }
+
     /// Reads the here-documents announced on the line that just ended.
     fn bodies(&mut self) {
         for document in std::mem::take(&mut self.documents) {
@@ -487,7 +537,10 @@ impl<'a> Lexer<'a> {
                 (line == document.end).then_some(start)
             });
             let end = end.unwrap_or(at);
-            self.parts[document.part].input = Some(self.rest[..end].to_owned());
+            // A malformed `case` pattern can have dropped its command.
+            if let Some(part) = self.parts.get_mut(document.part) {
+                part.input = Some(self.rest[..end].to_owned());
+            }
             self.rest = &self.rest[at..];
         }
     }

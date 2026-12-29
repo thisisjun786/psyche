@@ -331,6 +331,8 @@ pub(super) fn topic(question: &str, now: Moment, offset: Option<i32>) -> Option<
         "things",
         "else",
         "please",
+        "can't",
+        "won't",
         "뭐",
         "뭘",
         "뭐를",
@@ -354,27 +356,29 @@ pub(super) fn topic(question: &str, now: Moment, offset: Option<i32>) -> Option<
         "있었나",
         "있었더라",
     ];
-    // "Can you tell me about yesterday?" opens with a request for a reply.
-    // "What did you tell me yesterday?" asks about the telling.
-    let request = |tokens: &[&str], at: usize| {
-        let opens = tokens[..at]
-            .iter()
-            .all(|word| matches!(*word, "can" | "could" | "would" | "will" | "you" | "please"));
-        opens
-            && match tokens[at] {
-                "tell" | "show" | "remind" | "give" => {
-                    matches!(tokens.get(at + 1), Some(&("me" | "us")))
-                }
-                "describe" | "list" | "recap" | "summarize" | "summarise" => true,
-                _ => false,
-            }
-    };
     let words = split(question);
-    let lower: Vec<_> = words.iter().map(|w| w.to_lowercase()).collect();
+    let lower: Vec<_> = words
+        .iter()
+        .map(|w| w.to_lowercase().replace('’', "'"))
+        .collect();
     let tokens: Vec<_> = lower.iter().map(String::as_str).collect();
     let (_, named) = time::parse(&tokens, &calendar::Date::at(now.local(offset)))?;
+    // "Tell me about yesterday" asks for a reply, wherever it stands. "What
+    // did you tell me yesterday?" asks about the telling. "The list" is a noun.
+    let request = |at: usize| match tokens[at] {
+        "tell" | "show" | "remind" | "give" => {
+            matches!(tokens.get(at + 1), Some(&("me" | "us")))
+                && !tokens[..at]
+                    .iter()
+                    .any(|word| matches!(*word, "did" | "didn't" | "what" | "who" | "which"))
+        }
+        "describe" | "list" | "recap" | "summarize" | "summarise" => at
+            .checked_sub(1)
+            .is_none_or(|p| named.contains(&p) || matches!(tokens[p], "you" | "please")),
+        _ => false,
+    };
     let kept: Vec<_> = (0..words.len())
-        .filter(|at| !named.contains(at) && !ANY.contains(&tokens[*at]) && !request(&tokens, *at))
+        .filter(|at| !named.contains(at) && !ANY.contains(&tokens[*at]) && !request(*at))
         .map(|at| words[at])
         .collect();
     let topic = kept.join(" ");

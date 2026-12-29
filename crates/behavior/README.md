@@ -26,7 +26,11 @@ Voice, duties and method require nonblank text. The combined limit is 128 KiB of
 
 List required tools in `needs` or use `&[]` when none are required. Pass the actual session inventory to `compile` or `Behavior::new`. A missing tool prevents opening the session. Backticks are ordinary text. A branch name like `main` has no effect on tool selection. For a method mentioning `send_mail(to, text)`, declare `needs: &["send_mail"]` if the tool is required. The list adds no instruction bytes.
 
-The [common rules](shared.md) always come first. Pass a trusted procedure or worker kit selected by the host to `Definition::compile_with_specialist(tools, specialist)` or `Behavior::with_specialist(owner, definition, tools, specialist)`. It follows the common rules, ahead of product rules and agent identity. The ordinary constructors omit this section. Each product chooses when to reply and how to corroborate outside claims.
+The [common rules](shared.md) always come first for an agent that works. A character or companion that only talks can use `Conduct::Conversation` with `Definition::compile_as` or `Behavior::with_conduct`. Its instructions open with a [short floor](conversation.md) about outside content, corrections, permissions and secrets, so its own voice leads. It may leave out its name, duties and method. Choose the conduct from what the product declares, never from a conversation.
+
+A `name` that describes somebody, such as `29-year-old baker`, is written as `Your character: …` or `Your role: …` instead of `You are …`.
+
+Pass a trusted procedure or worker kit selected by the host to `Definition::compile_with_specialist(tools, specialist)` or `Behavior::with_specialist(owner, definition, tools, specialist)`. It follows the common rules, ahead of product rules and agent identity. The ordinary constructors omit this section. Each product chooses when to reply and how to corroborate outside claims.
 
 A single legacy `{{shared}}` marker in product rules now separates two product sections. It cannot move or duplicate the common rules. Repeated markers are rejected.
 
@@ -70,6 +74,19 @@ For each case, including after resume, rebuild `adaptation::Core` from current d
 After a correction repeats, the host can call `Core::generalize`. It asks whether it holds for other cases and compares it with every other current correction visible to that audience. `Verdict::Supported` lets the host submit the rule for review. A recorded or judged conflict always gives `Verdict::Conflict`, and doubt gives `Verdict::Hold`. The verdict never changes `Core::evaluate`. On a judged conflict, ask the person and record `Status::Conflict` in the core to suspend the rule.
 
 Call `Phrasing::render` only after deciding the work. Pass the worker only the result of `worker_input` for that worker's grant. Keep the owner's voice, private material and mood outside the worker request.
+
+## Read a request for quiet or a lasting correction
+
+`speech::intent` recognizes a direct request in English or Korean to stop contact or not to disturb, without a model. It returns `Unclear` for quotations, questions, reported speech and requests about someone else. `Unclear` is neither a stop nor a welcome reply. `speech::correction` recognizes a lasting change the person asks for, as in "From now on, use commas". The host decides what follows and keeps the record.
+
+```rust
+use psyche_behavior::speech::{Intent, correction, intent};
+
+assert_eq!(intent("당분간 연락하지 말아줘"), Intent::Stop);
+assert_eq!(intent("Don't bother me"), Intent::Quiet);
+assert_eq!(intent("고객한테 연락하지 마"), Intent::Unclear);
+assert!(correction("앞으로 가격은 쉼표를 넣어서 써줘"));
+```
 
 ## Ask about one open decision
 

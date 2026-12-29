@@ -12,7 +12,7 @@ when the product reads the folder again. The host applies those changes.
 | File | Contents |
 | --- | --- |
 | `product.yaml` | `format` (`unstable-1`), `name`, `made_for` and optional `features` (`feelings`, `world`) and `schemas` |
-| `agents/<id>.yaml` | One `AgentEntry` with a `name` and optional `specialty`, `voice`, `model`, `effort`, `timezone`, `color` `domains` and the procedure fields below |
+| `agents/<id>.yaml` | One `AgentEntry` with optional `name`, `specialty`, `voice`, `model`, `effort`, `timezone`, `color` `domains` and the procedure fields below |
 | `world.yaml` | A `Setting` with `setting` and optional `places` |
 | [texts/every-agent.md](example/texts/every-agent.md) | Instructions for every agent of the product |
 | [texts/app-words.md](example/texts/app-words.md) | One line of names the product uses on screen |
@@ -28,6 +28,8 @@ It skips the example's leading MIT notice in each Markdown text file.
   names a core duty is also an error. A contract cannot switch off a duty.
 - Give each field a value or omit it if optional. Quote colors such as
   `"#1a6b8c"` because `#` starts a YAML comment.
+- Leave `name` out for a character without one. An agent that declares
+  `capabilities` or a procedure then goes by its ID. An empty `name` is an error.
 - Use lowercase ASCII letters, digits, `-` and `_` in agent IDs.
 - Each domain has an `area` and a `label`, with optional `keywords` and
   `default`. Several agents can share an area, but only one can be its

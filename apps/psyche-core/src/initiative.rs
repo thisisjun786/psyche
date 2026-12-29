@@ -26,65 +26,8 @@ pub enum Preference {
     Stopped,
 }
 
-/// What a message says about being contacted.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Intent {
-    Stop,
-    /// It mentions contact or stopping. Never count it as a welcome reply.
-    Unclear,
-    Reply,
-}
-
-/// Recognize only short, direct requests as a stop. Anything that merely
-/// sounds like one leaves the current spacing alone.
-pub fn intent(words: &str) -> Intent {
-    const STOP: [&str; 14] = [
-        "stop checking in",
-        "stop contacting me",
-        "stop messaging me",
-        "stop reaching out",
-        "don't check in",
-        "do not check in",
-        "don't contact me",
-        "do not contact me",
-        "don't message me",
-        "do not message me",
-        "연락하지 마",
-        "연락하지마",
-        "안부 보내지 마",
-        "먼저 말 걸지 마",
-    ];
-    const HINTS: [&str; 10] = [
-        "stop",
-        "contact",
-        "check in",
-        "check-in",
-        "reach out",
-        "leave me",
-        "연락",
-        "안부",
-        "그만",
-        "말 걸",
-    ];
-    let text = words.trim().to_lowercase().replace('\u{2019}', "'");
-    let politely = ["please ", "ok, ", "okay, ", "hey, "];
-    let plain = politely
-        .iter()
-        .fold(text.as_str(), |t, p| t.strip_prefix(p).unwrap_or(t));
-    // Korean puts the verb last, so the phrase can follow other words.
-    let asks = STOP
-        .iter()
-        .any(|s| plain.starts_with(s) || (!s.is_ascii() && plain.contains(s)));
-    let direct = plain.chars().count() <= 60
-        && !plain.contains(['?', '"', '\n', '>', '\u{201c}', '\u{300c}']);
-    if asks && direct {
-        Intent::Stop
-    } else if HINTS.iter().any(|hint| text.contains(hint)) {
-        Intent::Unclear
-    } else {
-        Intent::Reply
-    }
-}
+/// The engine reads the words. This room decides what follows from them.
+pub use psyche_behavior::speech::{Intent, intent};
 
 /// A one-use ticket. Closing a recipient's queue invalidates all copies
 /// of the old generation, even if the recipient later opts in again.

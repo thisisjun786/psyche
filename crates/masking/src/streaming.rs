@@ -165,7 +165,20 @@ pub fn continues_line(text: &str) -> bool {
         let marks = format!(r"(?:\s*{}){{0,2}}", super::YAML_MARK);
         Regex::new(&format!(r"(?i):{marks}(?:\s*\n\d+\|{marks})?\z")).unwrap()
     });
-    MARKS.is_match(tail)
+    if MARKS.is_match(tail) {
+        return true;
+    }
+    // Emitting a complete line must not discard its enclosing secret.
+    // A closed collection ends at its closing bracket, before the newline.
+    if text.contains(['[', ':', '=']) {
+        let mut examples = Vec::new();
+        let (_, open) = super::secret_sections(text, text, &mut examples);
+        return open
+            || super::secret_containers(text, &examples)
+                .last()
+                .is_some_and(|span| span.end == text.len());
+    }
+    false
 }
 
 /// Bytes a stream can forget after emitting unchanged, decided prose.

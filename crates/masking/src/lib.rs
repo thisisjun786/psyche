@@ -978,6 +978,25 @@ fn form_pair(text: &str, at: usize) -> Option<usize> {
 fn quoted_fields<'a>(text: &'a str, patterns: &[Quoted]) -> Cow<'a, str> {
     let mut found = Vec::new();
     let protected = protected_positions(text);
+    // The later JSON pass can no longer see an opening brace replaced by
+    // a colon mask. Check escaped names here while offsets still match.
+    if text.contains('\\') && text.contains('{') {
+        for caps in JSON_KEY.captures_iter(text) {
+            let start = caps.get(0).unwrap().end();
+            if !caps[1].contains('\\') || !text[start..].starts_with('"') || !protected(start) {
+                continue;
+            }
+            let mut strings =
+                serde_json::Deserializer::from_str(&text[start..]).into_iter::<String>();
+            if let Ok(name) = serde_json::from_str::<String>(&caps[1])
+                && let Some(Ok(value)) = strings.next()
+                && package_version(&name, &value)
+                && conceal(&name, &value, false)
+            {
+                found.push((start + 1, start + strings.byte_offset() - 1));
+            }
+        }
+    }
     let mut again = false;
     for (cut, inside) in [(false, false), (true, false), (false, true), (true, true)] {
         if inside && !again {
@@ -1383,7 +1402,7 @@ fn protected_positions(text: &str) -> impl Fn(usize) -> bool + '_ {
 fn protected_in<'a>(text: &'a str, source: &'a str) -> impl Fn(usize) -> bool + 'a {
     let groups = std::cell::LazyCell::new(|| {
         let mut examples = Vec::new();
-        let sections = secret_sections(text, source, &mut examples);
+        let (sections, _) = secret_sections(text, source, &mut examples);
         [sections, secret_containers(text, &examples)]
     });
     move |at| {
@@ -1452,7 +1471,7 @@ fn secret_sections(
     text: &str,
     source: &str,
     examples: &mut Vec<std::ops::Range<usize>>,
-) -> Vec<std::ops::Range<usize>> {
+) -> (Vec<std::ops::Range<usize>>, bool) {
     static MAPPING: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(&format!(
             r"^({})\s*:(?:\s+{YAML_MARK}){{0,2}}(?:\s+([|>])[1-9+-]{{0,2}})?(?:\s+#.*)?$",
@@ -1560,7 +1579,12 @@ fn secret_sections(
             }
         }
     }
-    spans
+    let open = table
+        || mapping.is_some()
+        || scalar.is_some()
+        || delimiter.is_some()
+        || public_string.is_some();
+    (spans, open)
 }
 
 fn multiline_end(line: &str, quote: &str) -> Option<usize> {
@@ -1588,6 +1612,7 @@ fn collection_end(text: &str, literal_quotes: bool) -> Option<usize> {
     });
     let mut stack = Vec::new();
     let bytes = text.as_bytes();
+    let mut previous = None;
     let mut i = 0;
     while let Some(&byte) = bytes.get(i) {
         match byte {
@@ -1607,6 +1632,7 @@ fn collection_end(text: &str, literal_quotes: bool) -> Option<usize> {
                 let quote = &text[i..i + 3];
                 i += 3;
                 i += multiline_end(&text[i..], quote)?;
+                previous = Some(byte);
                 continue;
             }
             b'"' | b'\'' | b'`' => loop {
@@ -1626,19 +1652,22 @@ fn collection_end(text: &str, literal_quotes: bool) -> Option<usize> {
             b'#' | b'/' if byte == b'#' || text[i..].starts_with("//") => {
                 i += text[i..].find('\n')?;
             }
-            b'/' => {
-                // Only skip a literal at the start of an expression. If the
-                // slash is ambiguous, keep the enclosing field protected.
-                if !text[..i]
-                    .trim_end()
-                    .ends_with([':', ',', '=', '(', '[', '?', '!', ';'])
-                {
-                    return None;
+            // Numbers, quoted strings and index expressions end an operand.
+            // A division operator in turn starts the next expression.
+            b'/' => match previous {
+                Some(b'0'..=b'9' | b'"' | b'\'' | b'`' | b']') => {}
+                Some(b':' | b',' | b'=' | b'(' | b'[' | b'?' | b'!' | b';' | b'/') => {
+                    i += JS_REGEX.find(&text[i..])?.end();
+                    previous = None;
+                    continue;
                 }
-                i += JS_REGEX.find(&text[i..])?.end();
-                continue;
-            }
+                // An ambiguous slash cannot establish a safe boundary.
+                _ => return None,
+            },
             _ => {}
+        }
+        if !byte.is_ascii_whitespace() {
+            previous = Some(byte);
         }
         i += 1;
     }
@@ -3274,8 +3303,12 @@ mod tests {
     }
 
     #[test]
-    fn regex_delimiters_do_not_end_secret_objects() {
-        for pattern in [r"/}/", r"/\//", r"/\/}/g", r"/[/}]/", r"/[}\](']/u", r"/a{1,3}/i"] {
+    fn regex_and_division_keep_secret_object_boundaries() {
+        for pattern in [
+            r"/}/", r"/\//", r"/\/}/g", r"/[/}]/", r"/[}\](']/u", r"/a{1,3}/i",
+            "12 / 3", "'12' / 2", r#""24"/3"#, "arr[0] / 2", "12 / 3 / 2",
+            "12 / /}/.test(value)", "12 /* count */ / 2", "/* comment */ /}/",
+        ] {
             let text = format!(
                 "const config = {{password: {{pattern: {pattern}, 'input-otp': '^1.2.4'}}, dependencies: {{'input-otp': '^2.3.4'}}}};"
             );

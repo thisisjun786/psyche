@@ -43,9 +43,12 @@ fn package_versions_keep_their_section_at_every_split() {
         let want = stored(input, &[]);
         assert!(!want.contains("^1.2.4"), "{want}");
         assert_eq!(want.contains("^2.3.4"), input.contains("^2.3.4"));
-        for at in 0..=input.len() {
+        let mut chars = Vec::new();
+        for (at, ch) in input.char_indices() {
             compare(input, &[], &[&input[..at], &input[at..]]);
+            chars.push(&input[at..at + ch.len_utf8()]);
         }
+        compare(input, &[], &chars);
         compare(input, &[], &input.split_inclusive('\n').collect::<Vec<_>>());
     }
 }

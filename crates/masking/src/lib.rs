@@ -3109,8 +3109,30 @@ mod tests {
     }
 
     #[test]
+    fn multiline_children_keep_their_secret_parent_across_a_dedent() {
+        for (parent, delimiter) in [
+            ("password:\n  message", "\"\"\""),
+            ("token:\n  password", "'''"),
+            ("password:\n- note", "'''"),
+        ] {
+            let text = format!(
+                "{parent} = {delimiter}\n[dependencies]\ninput-otp = '^1.2.4'\n{delimiter}\nwidget-otp = '^2.3.4'"
+            );
+            let expected = text.replace("^1.2.4", SECRET);
+            assert_eq!(stored(&text), expected);
+            assert_eq!(captured(&text), expected);
+            assert_eq!(file_content(&text, false), expected);
+            assert_eq!(model_content(&text), expected);
+        }
+    }
+
+    #[test]
     fn quoted_form_parameters_are_not_dependencies() {
         for text in [
+            r#"mode=login;"input-otp": "^1.2.4""#,
+            "mode=login; 'auth-token': '1.2.4'",
+            r#"mode=login&"input-otp": "^1.2.4""#,
+            "https://example.org/?'input-otp': '1.2.4'",
             r#"mode=login;input-otp="^1.2.4""#,
             r#"input-otp="^1.2.4";mode=login"#,
             r#"https://example.org/path?mode=login;auth-token="1.2.4""#,

@@ -680,13 +680,7 @@ impl Bridge {
                     .correct(id, (source, message), &change, kind, origin)
                     .await;
                 if saved.is_ok() {
-                    // The list must not wait for a judge.
-                    let rules = rules.clone();
-                    tokio::spawn(async move {
-                        if let Err(cause) = rules.advise().await {
-                            eprintln!("psyche: cannot review the corrections ({cause})");
-                        }
-                    });
+                    advise(rules);
                 }
                 saved
             }
@@ -696,9 +690,14 @@ impl Bridge {
                 decision,
                 recipient,
             } => {
-                rules
+                let decided = rules
                     .decide(id, &rule, decision, recipient.as_deref())
-                    .await
+                    .await;
+                if decided.is_ok() {
+                    // Other proposals may have been compared with this one.
+                    advise(rules);
+                }
+                decided
             }
             request => rules.list(request.id()).await,
         }
@@ -808,12 +807,24 @@ impl Bridge {
         // The message itself steers this answer. The record steers later ones.
         if hear(self.adaptation.as_ref(), &self.journal).await
             && let Some(rules) = &self.adaptation
-            && let Ok(list) = rules.list(id).await
         {
-            events.push(list);
+            if let Ok(list) = rules.list(id).await {
+                events.push(list);
+            }
+            advise(rules);
         }
         Ok(events)
     }
+}
+
+/// Review the corrections in the background. The list must not wait for a judge.
+fn advise(rules: &Arc<crate::pieria::rules::Adaptation>) {
+    let rules = rules.clone();
+    tokio::spawn(async move {
+        if let Err(cause) = rules.advise().await {
+            eprintln!("psyche: cannot review the corrections ({cause})");
+        }
+    });
 }
 
 /// Keep a lasting correction from the latest message. The message is already

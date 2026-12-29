@@ -85,8 +85,8 @@ struct SavedRule {
 #[derive(Serialize, Deserialize)]
 struct SavedAdvice {
     rule: String,
-    /// The number of cases it was asked about. More cases ask again.
-    cases: usize,
+    /// Names what it was asked about. See [`Book::basis`].
+    basis: String,
     advice: RuleAdvice,
 }
 
@@ -164,6 +164,8 @@ pub(crate) struct Adaptation {
     exclusions: Exclusions,
     repetitions: usize,
     judge: Arc<Judge>,
+    /// One review at a time, so that none pays for the same question twice.
+    advising: tokio::sync::Mutex<()>,
     /// Whether this conversation began as a copy of another.
     forked: AtomicBool,
 }
@@ -187,6 +189,7 @@ impl Adaptation {
             exclusions,
             repetitions,
             judge,
+            advising: Default::default(),
             forked: AtomicBool::new(false),
         }
     }
@@ -248,13 +251,18 @@ impl Adaptation {
             }
             stands
         });
-        advice.retain(|rule, (seq, _)| {
-            let stands = corrections.iter().any(|(_, c, _)| c.rule == *rule);
-            if !stands {
-                stale.push(*seq);
+        // Advice holds only for the corrections it compared.
+        let advice = std::mem::take(advice);
+        for (rule, (seq, saved)) in advice {
+            let current = book
+                .rule(&rule)
+                .is_some_and(|c| book.basis(&self.key, c) == saved.basis);
+            if current {
+                book.advice.insert(rule, (seq, saved));
+            } else {
+                book.stale.push(seq);
             }
-            stands
-        });
+        }
         Ok(book)
     }
 
@@ -469,14 +477,14 @@ impl Adaptation {
     /// with the others. The person sees the answer beside the proposal. Only
     /// they can approve it, so a missing answer changes nothing.
     pub async fn advise(&self) -> Result<(), &'static str> {
+        let _one = self.advising.lock().await;
         let book = self.load().await?;
         for rule in book.rules() {
             let found = book.evaluate(&self.key, self.repetitions, &rule.place, rule);
-            let cases = found.basis.len();
-            let known = book.advice.get(&rule.rule);
-            if !found.propose || known.is_some_and(|(_, saved)| saved.cases == cases) {
+            if !found.propose || book.advice.contains_key(&rule.rule) {
                 continue;
             }
+            let basis = book.basis(&self.key, rule);
             // The question quotes every correction it compares.
             let sources = book.corrections.iter().map(|(_, _, from)| from.clone());
             let (scope, outlet) = self
@@ -511,7 +519,7 @@ impl Adaptation {
             };
             let row = SavedAdvice {
                 rule: rule.rule.clone(),
-                cases,
+                basis,
                 advice: match verdict {
                     Verdict::Supported => RuleAdvice::Supported,
                     Verdict::Conflict => RuleAdvice::Conflict,
@@ -520,8 +528,12 @@ impl Adaptation {
             };
             for _ in 0..ATTEMPTS {
                 let latest = self.load().await?;
-                // Judging took time. The rule may be gone.
-                if latest.rule(&rule.rule).is_none()
+                // Judging took time. The rule, or what it was compared with,
+                // may have changed. Whoever changed it asks again.
+                let current = latest
+                    .rule(&rule.rule)
+                    .is_some_and(|c| latest.basis(&self.key, c) == row.basis);
+                if !current
                     || self
                         .log
                         .append(latest.latest, vec![Row::new(ADVICE, &row)])
@@ -654,9 +666,7 @@ impl Adaptation {
                     advice: book
                         .advice
                         .get(&c.rule)
-                        .filter(|(_, saved)| {
-                            state == RuleState::Proposed && saved.cases == home.basis.len()
-                        })
+                        .filter(|_| state == RuleState::Proposed)
                         .map(|(_, saved)| saved.advice),
                 }
             })
@@ -697,7 +707,14 @@ impl Adaptation {
         let mut notes = Vec::new();
         let mut said = BTreeSet::new();
         let mut left = NOTE_CHARS;
-        let rules: Vec<_> = book.rules().collect();
+        // Saying a correction again makes it the latest one.
+        let mut rules: Vec<_> = book.rules().collect();
+        rules.sort_by_key(|rule| {
+            let said = |(_, c, _): &(u64, SavedCorrection, SourceRef)| {
+                c.rule == rule.rule && c.origin == CorrectionOrigin::Direct
+            };
+            book.corrections.iter().rposition(said)
+        });
         let number = super::message_number(&self.db, &self.key)?;
         // The newest corrections matter most if they do not all fit.
         for rule in rules.into_iter().rev() {
@@ -783,6 +800,26 @@ impl Book {
 
     fn rule(&self, name: &str) -> Option<&SavedCorrection> {
         self.rules().find(|c| c.rule == name)
+    }
+
+    /// Everything a judge weighs about this rule: how many cases it has and
+    /// which other corrections it could conflict with.
+    fn basis(&self, key: &SessionKey, of: &SavedCorrection) -> String {
+        let corrections = self.records(key);
+        let decisions = self.decided(&self.standing, key);
+        let original_case = |target: Rule<'_>, source: &SourceRef| {
+            self.original_case(&self.standing, target, source)
+        };
+        let core = Core {
+            corrections: &corrections,
+            decisions: &decisions,
+            repetitions: 0,
+            original_case: &original_case,
+        };
+        let rule = rule_for(key, of, &of.place.recipient);
+        let cases = core.evaluate(case_of(key, &of.place), rule).basis.len();
+        let text = serde_json::json!([cases, core.peers(rule)]).to_string();
+        base16ct::lower::encode_string(&Sha256::digest(text))
     }
 
     fn evaluate(

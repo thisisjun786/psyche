@@ -579,7 +579,7 @@
       "proof": {
         "commit": "0484dbce43a776b1238448b39555b60f79acce82",
         "checked_at": "2026-12-29",
-        "evidence": "psyche-second-core (888 lines) passes multi-turn, exclusion, withdrawal and engine-failure tests without apps/. --test-mit: 2765 passed. Layer check: 0 errors. CI runs --test-second-core."
+        "evidence": "psyche-second-core (887 lines) passes multi-turn, exclusion, withdrawal and engine-failure tests without apps/. --test-mit: 2765 passed. Layer check: 0 errors. CI runs --test-second-core."
       }
     },
     {

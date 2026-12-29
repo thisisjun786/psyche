@@ -1182,7 +1182,7 @@ settings above. Core has no remote provider itself, and such a client sends
 memory text to its endpoint.
 
 The [PostgreSQL index](../../crates/recall-pg/README.md) needs the `vector`
-extension, which the managed server includes. Sessions folders that share a
+extension, which the managed server includes. Session folders that share a
 database have separate rows. The first session with another model of the same
 vector size embeds the folder again. A session builds its own index in memory,
 and says so on stderr, in these cases:

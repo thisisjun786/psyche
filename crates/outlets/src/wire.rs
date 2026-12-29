@@ -347,7 +347,7 @@ fn tool_output(text: &str) -> String {
         // A shortened result can end in the middle of a closing tag.
         let marker = if let Some(end) = part.trim_start().strip_prefix('/') {
             end.trim_start()
-                .split(|c: char| c.is_whitespace() || matches!(c, '>' | '/'))
+                .split(|c: char| !c.is_alphanumeric() && c != '_')
                 .next()
                 .unwrap()
                 .eq_ignore_ascii_case("tool_output")

@@ -3680,6 +3680,26 @@ mod tests {
     }
 
     #[test]
+    fn python_interpolations_keep_braces_inside_their_strings() {
+        for note in [
+            r#"f"{lookup["}"]}""#,
+            r"f'{lookup['}']}'",
+            r#"Rf"{{prefix}} {lookup["}"]}""#,
+            r#"f"{f"{lookup["}"]}"}""#,
+            r#"f"{data.get("}", {"}": 1})}""#,
+            r#"f"{value:{width["}"]}.2f}""#,
+            r#"f"{a // b} {lookup["}"]}""#,
+            r#"f"""{lookup["""}"""]}""""#,
+            r#"t"{lookup["}"]}""#,
+            "f\"{lookup[  # }\n  \"}\"]}\"",
+        ] {
+            check_secret_then_dependency(&format!(
+                "password = {{'note': {note}, 'input-otp': '^1.2.4'}}"
+            ));
+        }
+    }
+
+    #[test]
     fn python_string_prefixes_do_not_turn_opening_quotes_into_apostrophes() {
         for note in [
             "r'}'", "R'text }'", "b'}'", "u'}'", "Br'}'", "rB'}'",

@@ -65,6 +65,7 @@ fn package_versions_keep_their_section_at_every_split() {
         "config.pass\\u{77}ord['note']\n = {\n 'input-otp': '^1.2.4'\n};\n",
         "const config = {['password']:\n  {'input-otp': '^1.2.4'}\n};\n",
         "password = {'note': r'}',\n 'input-otp': '^1.2.4'}\ndependencies = {'input-otp': '^2.3.4'}\n",
+        "password = {'note': f\"{lookup[\"}\"]}\",\n 'input-otp': '^1.2.4'}\ndependencies = {'input-otp': '^2.3.4'}\n",
         "[password]\ninput-otp = '^1.2.4'\n",
         "[password]\nnote = 'ok'\ninput-otp = '^1.2.4'\n[dependencies]\ninput-otp = '^2.3.4'\n",
         "password:\n  note: ok\n  input-otp: '^1.2.4'\ndependencies:\n  input-otp: '^2.3.4'\n",

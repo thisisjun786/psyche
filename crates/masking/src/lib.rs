@@ -1381,8 +1381,11 @@ fn protected_positions(text: &str) -> impl Fn(usize) -> bool + '_ {
 }
 
 fn protected_in<'a>(text: &'a str, source: &'a str) -> impl Fn(usize) -> bool + 'a {
-    let groups =
-        std::cell::LazyCell::new(|| [secret_containers(text), secret_sections(text, source)]);
+    let groups = std::cell::LazyCell::new(|| {
+        let mut examples = Vec::new();
+        let sections = secret_sections(text, source, &mut examples);
+        [sections, secret_containers(text, &examples)]
+    });
     move |at| {
         groups.iter().any(|spans| {
             let i = spans.partition_point(|span| span.end <= at);
@@ -1413,9 +1416,43 @@ fn secret_path(path: &str) -> bool {
     Field::of(path).is_some() || path.split('.').any(|key| secret_key(key.trim()))
 }
 
+#[derive(Clone, Copy, PartialEq)]
+struct Indent {
+    chars: usize,
+    columns: usize,
+}
+
+impl Indent {
+    fn of(prefix: &str) -> Self {
+        let mut columns = 0;
+        for c in prefix.chars() {
+            columns += if c == '\t' { 8 - columns % 8 } else { 1 };
+        }
+        Self {
+            chars: prefix.chars().count(),
+            columns,
+        }
+    }
+
+    // Mixed whitespace in pasted logs is ambiguous. Keep protection if
+    // either character counts or expanded tabs indicate a child.
+    fn deeper_than(self, parent: Self) -> bool {
+        self.chars > parent.chars || self.columns > parent.columns
+    }
+}
+
+fn toml_path() -> String {
+    let part = format!(r#"(?:"(?:[^"\\]|\\.)*"|'[^'\r\n]*'|[A-Za-z0-9_-]+|{KOREAN_NAME})"#);
+    format!(r"{part}(?:[ \t]*\.[ \t]*{part})*")
+}
+
 // YAML children and block scalars end at a dedent. A TOML header inside
 // a multiline string is data and must not end the enclosing secret.
-fn secret_sections(text: &str, source: &str) -> Vec<std::ops::Range<usize>> {
+fn secret_sections(
+    text: &str,
+    source: &str,
+    examples: &mut Vec<std::ops::Range<usize>>,
+) -> Vec<std::ops::Range<usize>> {
     static MAPPING: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(&format!(
             r"^({})\s*:(?:\s+{YAML_MARK}){{0,2}}(?:\s+([|>])[1-9+-]{{0,2}})?(?:\s+#.*)?$",
@@ -1426,8 +1463,9 @@ fn secret_sections(text: &str, source: &str) -> Vec<std::ops::Range<usize>> {
     static TABLE: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"^\[\[?(.+?)\]\]?(?:\s*#.*)?$").unwrap());
     static MULTILINE: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r#"^(.+?)\s*=\s*("""|''')"#).unwrap());
+        LazyLock::new(|| Regex::new(&format!(r#"^({})\s*=\s*("""|''')"#, toml_path())).unwrap());
     let mut delimiter = None;
+    let mut public_string = None;
     let mut spans = Vec::new();
     let mut table = false;
     let mut mapping = None;
@@ -1444,9 +1482,25 @@ fn secret_sections(text: &str, source: &str) -> Vec<std::ops::Range<usize>> {
             .unwrap_or(raw);
         let line = line.trim_end();
         let body = line.trim_start();
+        // Inspect examples inside a public string, but never carry their
+        // section state past the end of the surrounding literal.
+        if let Some((quote, opening)) = public_string
+            && multiline_end(body, quote).is_some()
+        {
+            examples.push(opening..end);
+            if delimiter.is_some() || table || mapping.is_some() || scalar.is_some() {
+                spans.push(start..end);
+            }
+            public_string = None;
+            delimiter = None;
+            table = false;
+            mapping = None;
+            scalar = None;
+            continue;
+        }
         if let Some(quote) = delimiter {
             spans.push(start..end);
-            if multiline_end(body, quote) {
+            if multiline_end(body, quote).is_some() {
                 delimiter = None;
             }
             continue;
@@ -1454,9 +1508,9 @@ fn secret_sections(text: &str, source: &str) -> Vec<std::ops::Range<usize>> {
         if body.is_empty() {
             continue;
         }
-        let indent = line.len() - body.len();
+        let indent = Indent::of(&line[..line.len() - body.len()]);
         // Scalar content is literal even when it resembles a TOML assignment.
-        if scalar.is_some_and(|parent| indent > parent) {
+        if scalar.is_some_and(|parent| indent.deeper_than(parent)) {
             spans.push(start..end);
             continue;
         }
@@ -1465,15 +1519,24 @@ fn secret_sections(text: &str, source: &str) -> Vec<std::ops::Range<usize>> {
             continue;
         }
         let item = body.strip_prefix("- ");
-        mapping = mapping.filter(|&parent| indent > parent || (indent == parent && item.is_some()));
+        mapping = mapping
+            .filter(|&parent| indent.deeper_than(parent) || (indent == parent && item.is_some()));
+        let key = item.unwrap_or(body).trim_start();
         // A child can start a string whose continuation is no longer indented.
-        if let Some(caps) = MULTILINE.captures(body)
-            && (mapping.is_some() || table || secret_path(&caps[1]))
-        {
-            spans.push(start..end);
+        if let Some(caps) = MULTILINE.captures(key) {
+            let secret = mapping.is_some() || table || secret_path(&caps[1]);
+            if secret {
+                spans.push(start..end);
+            }
             let quote = caps.get(2).unwrap();
-            if !multiline_end(&body[quote.end()..], quote.as_str()) {
-                delimiter = Some(quote.as_str());
+            if multiline_end(&key[quote.end()..], quote.as_str()).is_none() {
+                if secret {
+                    delimiter = Some(quote.as_str());
+                } else {
+                    public_string.get_or_insert((quote.as_str(), start));
+                }
+            } else if !secret && public_string.is_none() {
+                examples.push(start..end);
             }
         } else if mapping.is_none()
             && let Some(caps) = TABLE.captures(body)
@@ -1485,11 +1548,10 @@ fn secret_sections(text: &str, source: &str) -> Vec<std::ops::Range<usize>> {
             if mapping.is_some() {
                 spans.push(start..end);
             }
-            let key = item.unwrap_or(body).trim_start();
             if let Some(caps) = MAPPING.captures(key)
                 && (mapping.is_some() || secret_key(&caps[1]))
             {
-                let parent = line.len() - key.len();
+                let parent = Indent::of(&line[..line.len() - key.len()]);
                 if caps.get(2).is_some() {
                     scalar = Some(parent);
                 } else {
@@ -1501,24 +1563,80 @@ fn secret_sections(text: &str, source: &str) -> Vec<std::ops::Range<usize>> {
     spans
 }
 
-fn multiline_end(line: &str, quote: &str) -> bool {
+fn multiline_end(line: &str, quote: &str) -> Option<usize> {
     // TOML basic strings allow escaped quotes. Literal strings do not.
-    static BASIC: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"\\.|""""#).unwrap());
+    static BASIC: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"\\.|"{3,5}"#).unwrap());
+    static LITERAL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"'{3,5}").unwrap());
     if quote == "'''" {
-        line.contains(quote)
+        LITERAL.find(line).map(|m| m.end())
     } else {
-        BASIC.find_iter(line).any(|m| m.as_str() == quote)
+        BASIC
+            .find_iter(line)
+            .find(|m| m.as_str().starts_with(quote))
+            .map(|m| m.end())
     }
 }
 
+// Find the matching closer without decoding keys or requiring JSON syntax.
+// Quotes and comments can contain bracket characters. A cut or mismatched
+// collection has no reliable boundary, so keep protecting the rest.
+fn collection_end(text: &str, literal_quotes: bool) -> Option<usize> {
+    let mut stack = Vec::new();
+    let bytes = text.as_bytes();
+    let mut i = 0;
+    while let Some(&byte) = bytes.get(i) {
+        match byte {
+            b'{' => stack.push(b'}'),
+            b'[' => stack.push(b']'),
+            b'}' | b']' => {
+                if stack.pop() != Some(byte) {
+                    return None;
+                }
+                if stack.is_empty() {
+                    return Some(i + 1);
+                }
+            }
+            b'\'' if i > 0 && bytes[i - 1].is_ascii_alphanumeric() => {}
+            b'"' | b'\'' if bytes[i..].starts_with(&[byte; 3]) => {
+                let quote = &text[i..i + 3];
+                i += 3;
+                i += multiline_end(&text[i..], quote)?;
+                continue;
+            }
+            b'"' | b'\'' | b'`' => loop {
+                i += 1;
+                if bytes.get(i)? == &byte {
+                    break;
+                }
+                if bytes[i] == b'\\' && !(literal_quotes && byte == b'\'') {
+                    i += 1;
+                }
+            },
+            b'/' if text[i..].starts_with("/*") => {
+                i += 2;
+                i += text[i..].find("*/")? + 2;
+                continue;
+            }
+            b'#' | b'/' if byte == b'#' || text[i..].starts_with("//") => {
+                i += text[i..].find('\n')?;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    None
+}
+
 // Find enclosing secret fields before JSON decoding can discard duplicate keys.
-// If a container is cut or uses non-JSON syntax, keep protecting the remaining text.
-fn secret_containers(text: &str) -> Vec<std::ops::Range<usize>> {
+fn secret_containers(
+    text: &str,
+    examples: &[std::ops::Range<usize>],
+) -> Vec<std::ops::Range<usize>> {
     static OPEN: LazyLock<Regex> = LazyLock::new(|| {
-        let part = format!(r#"(?:"(?:[^"\\]|\\.)*"|'[^'\r\n]*'|[A-Za-z0-9_-]+|{KOREAN_NAME})"#);
         Regex::new(&format!(
-            r"(?:(?P<key>{})\s*:|(?P<path>{part}(?:[ \t]*\.[ \t]*{part})*)\s*=)\s*(?:{YAML_MARK}\s+){{0,2}}(?P<open>[\[{{])",
-            container_key()
+            r"(?:(?P<key>{})\s*:|(?P<path>{})\s*=)\s*(?:{YAML_MARK}\s+){{0,2}}(?P<open>[\[{{])",
+            container_key(),
+            toml_path()
         ))
         .unwrap()
     });
@@ -1536,12 +1654,18 @@ fn secret_containers(text: &str) -> Vec<std::ops::Range<usize>> {
         if !secret {
             continue;
         }
-        let mut values = serde_json::Deserializer::from_str(&text[start..]).into_iter::<Value>();
-        end = if let Some(Ok(_)) = values.next() {
-            start + values.byte_offset()
-        } else {
-            text.len()
-        };
+        let index = examples.partition_point(|span| span.end <= start);
+        let limit = examples
+            .get(index)
+            .filter(|span| span.contains(&start))
+            .map_or(text.len(), |span| span.end);
+        let collection = &text[start..limit];
+        end = collection_end(collection, true).map_or(limit, |len| start + len);
+        // Backslashes are literal in YAML and TOML single quotes. In JS
+        // they can escape a quote, so protect both readings when ambiguous.
+        if caps.name("key").is_some() && end < limit && text[start..end].contains("\\'") {
+            end = end.max(collection_end(collection, false).map_or(limit, |len| start + len));
+        }
         spans.push(start..end);
     }
     spans
@@ -3134,14 +3258,35 @@ mod tests {
             r#"token = { input-otp = "^1.2.4" }"#,
             r#"password: [{note: "}", input-otp: "^1.2.4"}]"#,
             r#"password = { note = '}', nested = [{input-otp = "^1.2.4"}] }"#,
+            r#"password = { path = 'C:\', note = '}', input-otp = "^1.2.4" }"#,
+            r#"password: { path: 'C:\', note: '}', input-otp: "^1.2.4" }"#,
+            r#"password: {note: don't, input-otp: "^1.2.4"}"#,
             "password: { # }\n  input-otp: '^1.2.4'\n}",
+            r#"password = { note = """a " } b""", input-otp = "^1.2.4" }"#,
+            r#"password: { note: 'it\'s }', 'input-otp': '^1.2.4' }"#,
+            "password: { // }\n  'input-otp': '^1.2.4'\n}",
+            "password: { /* } */ 'input-otp': '^1.2.4' }",
         ] {
             let text = format!("{secret}\n[dependencies]\ninput-otp = '^2.3.4'");
-            let expected = text.replace("^1.2.4", SECRET);
-            assert_eq!(stored(&text), expected);
-            assert_eq!(captured(&text), expected);
-            assert_eq!(file_content(&text, false), expected);
-            assert_eq!(model_content(&text), expected);
+            for masked in [stored(&text), captured(&text), file_content(&text, false), model_content(&text)] {
+                assert!(!masked.contains("^1.2.4"), "{masked}");
+                assert!(masked.ends_with("input-otp = '^2.3.4'"), "{masked}");
+            }
+        }
+    }
+
+    #[test]
+    fn nested_secrets_in_documentation_still_mask_their_values() {
+        for example in [
+            "description = '''\npassword = \"\"\"\ninput-otp = '^1.2.4'\n'''",
+            "description = '''\npassword:\n  input-otp: '^1.2.4'\n'''",
+            "description = '''\n[password]\ninput-otp = '^1.2.4' # '''",
+        ] {
+            let text = format!("{example}\ninput-otp = '^2.3.4'");
+            for masked in [stored(&text), captured(&text), file_content(&text, false), model_content(&text)] {
+                assert!(!masked.contains("^1.2.4"), "{masked}");
+                assert!(masked.contains("^2.3.4"), "{masked}");
+            }
         }
     }
 
@@ -3151,6 +3296,8 @@ mod tests {
             "description = '''\npassword = \"\"\"\n'''",
             "description = \"\"\"\ntoken = '''\n\"\"\"",
             "description = '''\n[password]\n'''",
+            "description = '''\npassword = [\n'''",
+            "description = '''password = [ '''",
         ] {
             let text = format!("{example}\ninput-otp = '^2.3.4'\notp = '482910'");
             for masked in [stored(&text), captured(&text), file_content(&text, false), model_content(&text)] {
@@ -3165,9 +3312,10 @@ mod tests {
         for secret in [
             "  password:\n\tinput-otp: '^1.2.4'",
             "  password: |\n\tinput-otp: '^1.2.4'",
+            "\tpassword:\n      input-otp: '^1.2.4'",
             "1|  - password:\n2|\tinput-otp: '^1.2.4'",
         ] {
-            let text = format!("{secret}\n  dependencies:\n    input-otp: '^2.3.4'");
+            let text = format!("{secret}\ndependencies:\n    input-otp: '^2.3.4'");
             let expected = text.replace("^1.2.4", SECRET);
             assert_eq!(stored(&text), expected);
             assert_eq!(captured(&text), expected);

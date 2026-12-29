@@ -1,0 +1,6 @@
+# A sample owner config for the design map kit. The owner's own config is owner data in core storage.
+# Repositories whose design map a run may change, by the name the owner's install gives them.
+# Naming one grants no access.
+repositories: []
+# Where the host keeps the dialogue itself. It is never committed with the map.
+dialogue_storage: private

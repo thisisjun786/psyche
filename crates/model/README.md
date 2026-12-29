@@ -326,7 +326,8 @@ the third send was dropped, the next call reports the outage before sending.
 product without `PSYCHE_JUDGMENT_URL` then needs no second connection. It sends
 one request per batch with a strict JSON schema and accepts only values that fit
 it. Prose, a missing answer or an unknown option gets one more try and then
-counts as no answer. It cannot judge boxes.
+counts as no answer. The second try does not repeat the rejected answer, and
+each further send first checks that the sources still stand. It cannot judge boxes.
 
 A model takes seconds and costs a full request, so ask it only rare questions
 that nobody waits for. It allows 60 seconds per send. Meter the `Gateway` with

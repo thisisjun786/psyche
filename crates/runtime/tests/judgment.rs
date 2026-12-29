@@ -806,3 +806,48 @@ async fn a_withdrawal_is_checked_before_every_send_and_before_release() {
         assert_eq!(result.is_ok(), sends == 4);
     }
 }
+
+#[tokio::test]
+async fn a_provider_that_sends_again_sees_a_withdrawal_first() {
+    struct Again(Arc<Host>);
+    impl JudgmentProvider for Again {
+        fn model_path(&self) -> &str {
+            "clef"
+        }
+        fn batch_cap(&self) -> std::num::NonZeroUsize {
+            2.try_into().unwrap()
+        }
+        fn send<'a>(
+            &'a self,
+            _: &'a [JudgmentQuestion],
+            _: &'a Cancel,
+        ) -> BoxFuture<'a, JudgmentResponse> {
+            unreachable!("the runner has to pass its check")
+        }
+        fn send_while<'a>(
+            &'a self,
+            _: &'a [JudgmentQuestion],
+            standing: &'a SourceCheck<'a>,
+            _: &'a Cancel,
+        ) -> BoxFuture<'a, JudgmentResponse> {
+            Box::pin(async move {
+                self.0.sends.fetch_add(1, SeqCst);
+                while standing().await {
+                    self.0.sends.fetch_add(1, SeqCst);
+                }
+                JudgmentResponse {
+                    answers: Err(ProviderError::Transient),
+                    usage: None,
+                }
+            })
+        }
+    }
+    let host = Arc::<Host>::default();
+    let runner = JudgmentRunner::new(Some(Arc::new(Again(host.clone()))), host.clone());
+    let standing = || -> BoxFuture<'_, bool> { Box::pin(async { host.sends.load(SeqCst) < 3 }) };
+    let result = runner
+        .judge_while(batch(1), &standing, &Cancel::default())
+        .await;
+    assert_eq!(result, Err(JudgmentError::StaleRevision));
+    assert_eq!(host.sends.load(SeqCst), 3);
+}

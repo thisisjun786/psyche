@@ -87,6 +87,7 @@ impl ModelJudge {
     async fn ask(
         &self,
         questions: &[JudgmentQuestion],
+        standing: &SourceCheck<'_>,
         cancel: &Cancel,
         spent: &mut Option<Usage>,
     ) -> Result<Vec<(u64, Judgment)>, ProviderError> {
@@ -96,18 +97,16 @@ impl ModelJudge {
         let (mut retried, mut corrected) = (false, false);
         loop {
             match self.attempt(&request, cancel, spent).await {
-                Ok(blocks) => {
-                    if let Some(answers) = read_all(questions, &text(&blocks)) {
+                Ok(answer) => {
+                    if let Some(answers) = read_all(questions, &answer) {
                         return Ok(answers);
                     }
                     if std::mem::replace(&mut corrected, true) {
                         return Ok(vec![]);
                     }
-                    request.messages.push(Message {
-                        role: Role::Assistant,
-                        blocks,
-                    });
-                    request.messages.push(user(AGAIN.into()));
+                    // Nobody screened the answer for protected text, so ask
+                    // again without repeating it.
+                    request.messages[0].blocks.push(Block::Text(AGAIN.into()));
                 }
                 Err(ModelError::TooLong) => return Ok(vec![]),
                 Err(ModelError::BudgetDeferred(stop)) => {
@@ -124,16 +123,20 @@ impl ModelJudge {
                 }
                 Err(_) => return Err(ProviderError::Transient),
             }
+            // The caller checked before the first send. It reports a withdrawal.
+            if !standing().await {
+                return Err(ProviderError::Transient);
+            }
         }
     }
 
-    /// The finished blocks of one send. Its counts are kept even if it fails.
+    /// The finished text of one send. Its counts are kept even if it fails.
     async fn attempt(
         &self,
         request: &Request,
         cancel: &Cancel,
         spent: &mut Option<Usage>,
-    ) -> Result<Vec<Block>, ModelError> {
+    ) -> Result<String, ModelError> {
         let wire = self.model.wire(request)?;
         let mut stream = self.model.send(&wire, cancel).await?;
         let mut counts = Counts {
@@ -156,10 +159,12 @@ impl ModelJudge {
                 Piece::Usage(_) | Piece::End(_) => {}
             }
         }
-        if text(&blocks).is_empty() && !deltas.is_empty() {
-            blocks.push(Block::Text(deltas));
-        }
-        Ok(blocks)
+        let finished = text(&blocks);
+        Ok(if finished.is_empty() {
+            deltas
+        } else {
+            finished
+        })
     }
 }
 
@@ -296,6 +301,18 @@ impl JudgmentProvider for ModelJudge {
         cancel: &'a Cancel,
     ) -> BoxFuture<'a, JudgmentResponse> {
         Box::pin(async move {
+            self.send_while(questions, &|| Box::pin(async { true }), cancel)
+                .await
+        })
+    }
+
+    fn send_while<'a>(
+        &'a self,
+        questions: &'a [JudgmentQuestion],
+        standing: &'a SourceCheck<'a>,
+        cancel: &'a Cancel,
+    ) -> BoxFuture<'a, JudgmentResponse> {
+        Box::pin(async move {
             let own = Cancel::default();
             let mut spent = None;
             let answers = tokio::select! {
@@ -307,7 +324,7 @@ impl JudgmentProvider for ModelJudge {
                     sleep(ANSWER_WITHIN).await;
                     own.expire();
                 } => Err(ProviderError::Transient),
-                answers = self.ask(questions, &own, &mut spent) => answers,
+                answers = self.ask(questions, standing, &own, &mut spent) => answers,
             };
             JudgmentResponse {
                 answers,

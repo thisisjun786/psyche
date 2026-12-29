@@ -171,6 +171,11 @@ async fn prose_and_bad_values_get_one_more_try_and_then_no_answer() {
         assert_eq!(reply.usage.unwrap().tokens.input, Some(20));
         let again = script.requests.lock().unwrap()[1]["input"].to_string();
         assert!(again.contains(AGAIN));
+        // The unscreened answer never goes back out.
+        assert!(
+            !again.contains("Probably") && !again.contains("yes"),
+            "{again}"
+        );
 
         let (never, _) = judge(vec![says(bad), says(bad)]);
         let reply = never.send(&questions(), &Cancel::default()).await;
@@ -198,6 +203,21 @@ async fn failures_keep_their_reason_and_only_passing_ones_are_retried() {
         let reply = judge.send(&questions(), &Cancel::default()).await;
         assert_eq!(reply.answers.map(|a| a.len()), expected);
         assert_eq!(script.requests.lock().unwrap().len(), sends);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_withdrawal_stops_every_further_send() {
+    for first in [
+        Err(ModelError::Later { after_ms: Some(5) }),
+        says("Probably yes."),
+    ] {
+        let (judge, script) = judge(vec![first, says(GOOD)]);
+        let (questions, cancel) = (questions(), Cancel::default());
+        let gone = || -> BoxFuture<'_, bool> { Box::pin(async { false }) };
+        let reply = judge.send_while(&questions, &gone, &cancel).await;
+        assert_eq!(reply.answers, Err(ProviderError::Transient));
+        assert_eq!(script.requests.lock().unwrap().len(), 1);
     }
 }
 

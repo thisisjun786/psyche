@@ -30,6 +30,17 @@ pub trait JudgmentProvider: Send + Sync {
         questions: &'a [JudgmentQuestion],
         cancel: &'a Cancel,
     ) -> BoxFuture<'a, JudgmentResponse>;
+    /// What the runner calls, right after checking the sources. A provider that
+    /// sends the questions more than once must ask `standing` before each
+    /// further send and give up if it is false.
+    fn send_while<'a>(
+        &'a self,
+        questions: &'a [JudgmentQuestion],
+        _standing: &'a SourceCheck<'a>,
+        cancel: &'a Cancel,
+    ) -> BoxFuture<'a, JudgmentResponse> {
+        self.send(questions, cancel)
+    }
 }
 
 /// Whether every original behind a request may still be used. False on

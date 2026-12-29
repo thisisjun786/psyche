@@ -226,7 +226,9 @@ impl JudgmentRunner {
                 }
             };
             let mut attempt = Attempt::new(self.host.as_ref(), &scope, chunk, permit);
-            let result = self.send(provider, chunk, cancel, &mut attempt, now).await;
+            let result = self
+                .send(provider, chunk, standing, cancel, &mut attempt, now)
+                .await;
             attempt.receipt.outcomes = match &result {
                 Ok(answers) => Ok(answers
                     .iter()
@@ -265,17 +267,21 @@ impl JudgmentRunner {
         &self,
         provider: &dyn JudgmentProvider,
         chunk: &[JudgmentQuestion],
+        standing: Option<&SourceCheck<'_>>,
         cancel: &Cancel,
         attempt: &mut Attempt<'_>,
         now: At,
     ) -> Result<Vec<JudgmentOutcome>, JudgmentError> {
         let scope = attempt.scope;
         let limit = At(now.0.saturating_add(provider.time_limit_ms())).min(scope.deadline);
+        let current = || -> BoxFuture<'_, bool> {
+            Box::pin(async move { self.verify(scope, standing, cancel).await.is_ok() })
+        };
         let response = tokio::select! {
             biased;
             // Collect already available billing and gateway health first.
             // Cancellation and time are checked again before releasing advice.
-            response = provider.send(chunk, cancel) => response,
+            response = provider.send_while(chunk, &current, cancel) => response,
             _ = self.outage.cancelled() => {
                 cancel.cancel();
                 return Err(JudgmentError::GatewayOutage);

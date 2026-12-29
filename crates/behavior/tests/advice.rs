@@ -657,9 +657,9 @@ fn speaking_first_offers_only_sending_or_silence_and_needs_both_answers() {
 }
 
 /// The rule stands before the data, and names each reason to speak and each
-/// reason for silence.
+/// reason for silence. Work that goes well is one for silence.
 #[test]
-fn the_rule_for_speaking_first_weighs_concrete_help_against_quiet() {
+fn the_rule_for_speaking_first_needs_a_difficulty_and_not_just_useful_help() {
     let script = Script::new(|q: &JudgmentQuestion| favor(q, 0));
     block(speak_first(
         &script,
@@ -679,7 +679,8 @@ fn the_rule_for_speaking_first_weighs_concrete_help_against_quiet() {
         rule.to_owned()
     };
     let (send, welcome) = (rule(0), rule(1));
-    let (silence, speak) = send.split_once("Otherwise send it").unwrap();
+    let (silence, rest) = send.split_once("Otherwise send it").unwrap();
+    let (speak, usual) = rest.split_once("If none of these holds").unwrap();
     for part in [
         "asked for quiet",
         "meeting",
@@ -690,19 +691,31 @@ fn the_rule_for_speaking_first_weighs_concrete_help_against_quiet() {
         "small talk",
         "repeats",
         "unrelated",
+        "second-guesses",
     ] {
         assert!(silence.contains(part), "{part}: {silence}");
     }
     for part in [
         "asked for this message",
         "stuck",
-        "middle of a task",
-        "specific, practical help",
+        "unsolved error",
+        "looked up again",
+        "hesitation",
+        "about to make a mistake",
+        "still lacks",
         "need not have asked",
     ] {
         assert!(speak.contains(part), "{part}: {speak}");
     }
-    for part in ["asked for it", "specific help", "left alone"] {
+    for part in [
+        "remain silent, however relevant and useful",
+        "just started",
+        "finishing up",
+        "ordinary pace",
+    ] {
+        assert!(usual.contains(part), "{part}: {usual}");
+    }
+    for part in ["asked for it", "getting on well", "stuck", "left alone"] {
         assert!(welcome.contains(part), "{part}: {welcome}");
     }
 }

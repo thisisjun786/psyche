@@ -314,7 +314,9 @@ applies to the parent and its children. Resume through the parent.
 `session` set to the session ID and `engine` set to null. Without a session
 selector it lists all local conversations and their children followed by private attempts
 from the local person's engine receipt files. Engine rows have `engine`
-set to `moirai` or `cradle` and `session`, `seq` and `run` set to null.
+set to `moirai`, `cradle` or `pieria` and `session`, `seq` and `run` set to null.
+The `pieria` rows are judgments of the background model, such as whether a
+check-in fits. Each has its own `step`, and its `fence` is 0.
 Child rows have the child's `session`, its `parent` ID and a null `engine`.
 Selecting a parent includes its child rows and excludes engine attempts.
 `step` and `fence` identify the claim. `claim_attempt` numbers sends within

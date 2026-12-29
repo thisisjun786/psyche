@@ -476,7 +476,8 @@ counts as no answer. The second try does not repeat the rejected answer, and
 each further send first checks that the sources still stand. It cannot judge boxes.
 
 A model takes seconds and costs a full request, so ask it only rare questions
-that nobody waits for. It allows 60 seconds per send. Meter the `Gateway` with
+that nobody waits for. `ModelJudge::opening` asks for a model per batch, so a host
+can record receipts for each one. It allows 60 seconds per send. Meter the `Gateway` with
 the budget and leave `JudgmentRunner::with_budget` unset, or each send counts
 twice. A closed budget arrives as `ProviderError::BudgetDeferred`. It never
 reports `GatewayOutage`.

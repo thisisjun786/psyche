@@ -473,17 +473,98 @@ fn check_ins_return_as_soon_as_the_model_can_judge_again() {
         holding(desk.root.path(), r#""task":"Periodic""#),
         Vec::<std::path::PathBuf>::new()
     );
+    // Three sends for each lost check-in and one for the last.
+    let rows = receipts(&desk);
+    let sends: Vec<_> = rows
+        .iter()
+        .map(|row| (row["claim_attempt"].as_u64(), row["http_status"].as_u64()))
+        .collect();
+    let lost = [1, 2, 3].map(|send| (Some(send), Some(503)));
+    assert_eq!(sends, [&lost[..], &lost, &[(Some(1), None)]].concat());
+    // The same bytes again are another attempt at the same request.
+    assert!(rows.iter().all(|row| row["request"] == 1));
+}
+
+/// What the `cache` command lists for judgments.
+fn receipts(desk: &Desk) -> Vec<Value> {
+    let output = desk
+        .command("ada")
+        .args(["cache", "--jsonl"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    String::from_utf8(output.stdout)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .filter(|row| row["engine"] == "pieria")
+        .collect()
+}
+
+/// The ledger alone holds only a sum. Each judgment also leaves the receipt
+/// that any other call leaves, without the question or the answer.
+#[test]
+fn a_judgment_leaves_a_detailed_receipt_for_each_entry_in_the_ledger() {
+    let mut desk = Desk::new(9, 1);
+    desk.policy.as_object_mut().unwrap().remove("decision");
+    let writer = judging(|kind, _| match kind {
+        "yes" => json!({"yes":0.95}),
+        _ => json!({"choice":"send it now","confidence":0.95}),
+    });
+    let mut command = desk.command("ada");
+    command.env("ICARUS_BASE_URL", writer.base_url());
+    let mut rpc = Rpc::open(command, "ada");
+    let texts = ["The oven is hot now.", "The tram leaves in ten minutes."];
+    for text in texts {
+        check_in(&mut rpc, text);
+        assert_eq!(rpc.wait("check_in")["text"], text);
+    }
+    rpc.close();
+
+    let ledgers = holding(desk.root.path(), r#""task":"Judgment""#);
+    let [ledger] = ledgers.as_slice() else {
+        panic!("{ledgers:?}")
+    };
+    let entries: Vec<Value> = fs::read_to_string(ledger)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let charged: Vec<_> = entries
+        .iter()
+        .filter(|entry| entry["Receipt"]["task"] == "Judgment")
+        .map(|entry| entry["Receipt"]["charge"]["tokens"].as_u64().unwrap())
+        .collect();
+    let rows = receipts(&desk);
+    let counted: Vec<_> = rows
+        .iter()
+        .map(|row| {
+            ["plain", "read", "written", "output"]
+                .iter()
+                .filter_map(|name| row[name].as_u64())
+                .sum::<u64>()
+        })
+        .collect();
+    assert_eq!((charged, counted), (vec![34, 34], vec![34, 34]));
+    assert_ne!(rows[0]["step"], rows[1]["step"]);
+    for row in &rows {
+        assert_eq!((&row["request"], &row["attempt"]), (&json!(1), &json!(1)));
+        assert_eq!(row["rejected"], false);
+        assert!(row["sent_ms"].is_u64() && row["ended_ms"].is_u64());
+        assert!(row["model"].is_string() && row["front"].is_string());
+        assert!(!texts.iter().any(|text| row.to_string().contains(text)));
+    }
 }
 
 /// The person's situation reaches the judge below a rule that welcomes help
-/// with a task, so a host can rely on the difference.
+/// with a difficulty, so a host can rely on the difference.
 #[test]
-fn help_with_a_task_is_sent_and_an_interruption_is_not() {
+fn help_with_a_difficulty_is_sent_and_an_interruption_is_not() {
     let mut desk = Desk::new(9, 1);
     desk.policy.as_object_mut().unwrap().remove("decision");
     let writer = judging(|kind, input| {
-        let helps = input.contains("specific, practical help")
-            && input.contains("Editing a budget by hand")
+        let helps = input.contains("The person is asking for help or is stuck")
+            && input.contains("The total is wrong again")
             && !input.contains("Do Not Disturb until");
         match kind {
             "yes" => json!({"yes":if helps { 0.9 } else { 0.1 }}),
@@ -496,11 +577,12 @@ fn help_with_a_task_is_sent_and_an_interruption_is_not() {
     let mut rpc = Rpc::open(command, "ada");
     let text = "I can add the totals. Shall I?";
     for (activity, kind) in [
-        ("Editing a budget by hand.", "check_in"),
+        ("Editing a budget. The total is wrong again.", "check_in"),
         (
-            "Editing a budget by hand. Do Not Disturb until 16:00.",
+            "Editing a budget. The total is wrong again. Do Not Disturb until 16:00.",
             "check_in_dropped",
         ),
+        ("Editing a budget.", "check_in_dropped"),
         ("Watching a film.", "check_in_dropped"),
     ] {
         rpc.ask(json!({"type":"check_in","text":text,"activity":activity}));

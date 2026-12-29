@@ -7,9 +7,17 @@ use psyche_model::{
     judgment::ModelJudge,
 };
 use psyche_outlets::budget::Task;
-use psyche_runtime::{SummaryModel, drive::receipts::FileReceipts, host::private::PrivateHost};
-use psyche_types::CallProfile;
-use std::{ffi::OsString, num::NonZeroU64};
+use psyche_runtime::{
+    SummaryModel,
+    drive::receipts::{FileReceipts, Recorded, Source},
+    host::private::PrivateHost,
+};
+use psyche_types::{CallProfile, Owner};
+use std::{
+    ffi::OsString,
+    num::NonZeroU64,
+    sync::atomic::{AtomicU64, Ordering},
+};
 
 /// Kinds served by the memory engines' shared host.
 pub(super) const MEMORY: [CallKind; 4] = [
@@ -127,6 +135,13 @@ pub(crate) fn budget_name(key: &SessionKey) -> String {
     format!("budget-{name}.ledger")
 }
 
+/// A name no other judgment of this product has, in this process or another.
+fn question() -> String {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let next = NEXT.fetch_add(1, Ordering::Relaxed);
+    format!("judgment/{}-{}-{next}", Wall.now().0, std::process::id())
+}
+
 impl Tiers {
     pub fn open(
         dir: &Path,
@@ -199,14 +214,33 @@ impl Tiers {
     /// unless the background has one of its own. The same goes for the output
     /// limit, which has to hold any thinking before the short answer. They have
     /// the slot of judgments, so neither running memory work nor failures of an
-    /// earlier outage keep them from being asked.
-    pub fn judge(&self, model: &str, max_output: u32) -> Arc<ModelJudge> {
+    /// earlier outage keep them from being asked. Only Pieria asks them, so
+    /// their receipts stand under its name.
+    pub fn judge(&self, owner: &Owner, model: &str, max_output: u32) -> Arc<ModelJudge> {
         let mut route = self.plan.background.clone();
         if route.profile.model.is_empty() {
             route.profile.model = model.into();
         }
         let gateway = self.metered(Task::Judgment, &route);
-        Arc::new(ModelJudge::new(gateway, route.profile, max_output))
+        let (owner, receipts) = (owner.clone(), self.receipts.clone());
+        let open = move || {
+            let source = Source {
+                owner: owner.clone(),
+                engine: "pieria".into(),
+                step: question(),
+            };
+            let missing = |lost| {
+                crate::report()(&format!("missing {lost} usage receipts for a judgment"));
+            };
+            let model = Recorded::new(
+                gateway.as_ref(),
+                source,
+                receipts.clone(),
+                Arc::new(missing),
+            );
+            Arc::new(model) as _
+        };
+        Arc::new(ModelJudge::opening(open, route.profile, max_output))
     }
 
     pub fn memory(&self) -> Arc<PrivateHost> {

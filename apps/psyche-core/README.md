@@ -223,6 +223,10 @@ call you want to change:
 | `reaction` | Choosing a public phrase | `high` | 32768 |
 | `world` | Cradle simulation | `low` | 4096 |
 
+On the direct ChatGPT subscription, `gpt-6.2-sol` uses `low` for extraction
+when thinking is unset. Explicit `off` and `minimal` are rejected before
+sending. Choose `default` to leave the effort to the provider.
+
 An extra `background` entry applies to every kind except `chat`. Each empty
 field takes the value from `background`, then the default above. Without the
 setting, requests stay as they were. Typed judgments keep their own route.

@@ -2375,6 +2375,10 @@
           "line": "위장 프록시·TUI 조종 대신 공식 SDK·CLI를 쓰고 도구·압축은 Psyche가 소유한다. 한도 안내 팝업은 띄우지 않으며 extra usage 과금은 절대 금지한다."
         },
         {
+          "name": "ChatGPT stream reliability",
+          "line": "Retry a lost stream before counting a private answer. Reject unsupported Sol effort before sending and retain reported cache reads."
+        },
+        {
           "name": "ChatGPT direct HTTP",
           "line": "ChatGPT sends direct HTTP as Psyche with Codex OAuth or a read-only Codex sign-in, like OmO and OpenClaw. Claude keeps the resident official CLI."
         },

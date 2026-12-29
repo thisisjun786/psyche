@@ -271,7 +271,7 @@ impl PrivateHost {
         }
         match state.why {
             psyche_loop::Why::Limit | psyche_loop::Why::MalformedStream => PrivateEnd::Unreadable,
-            _ if control.received.load(Ordering::Relaxed) => PrivateEnd::Unreadable,
+            _ if control.terminal.load(Ordering::Relaxed) => PrivateEnd::Unreadable,
             _ => PrivateEnd::ModelFailed("model retries exhausted".into()),
         }
     }
@@ -291,8 +291,10 @@ struct Control<'a> {
     admission: Admission<'a>,
     started: Instant,
     limit: Duration,
-    // A later silent retry must not erase evidence of an unusable answer.
+    // A preview counts for a mid-answer deadline. Only a terminal
+    // answer can count against the source after transport retries.
     received: AtomicBool,
+    terminal: AtomicBool,
 }
 
 impl Control<'_> {
@@ -371,6 +373,7 @@ impl PrivateHost {
                 started,
                 limit: Duration::from_millis(run.limits.ms),
                 received: AtomicBool::new(false),
+                terminal: AtomicBool::new(false),
             };
             let end = tokio::select! {
                 biased;

@@ -1168,6 +1168,7 @@ impl Backend for App {
             let plan = calls
                 .plan(
                     opening.format,
+                    &opening.model,
                     &opening.effort,
                     opening.thinking.as_ref(),
                     opening.max_output,

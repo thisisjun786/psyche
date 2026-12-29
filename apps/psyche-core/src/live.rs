@@ -1649,6 +1649,10 @@ impl Backend for App {
                 .heard
                 .push(Box::new(assembly::RecoveredFolder(pending)));
         }
+        if active && map_note.is_some() {
+            let folder = std::sync::Mutex::new(Some(opening.grant.folder.clone().into()));
+            plugs.heard.push(Box::new(crate::map::Recovered(folder)));
+        }
         let guides = if resumed {
             Vec::new()
         } else {

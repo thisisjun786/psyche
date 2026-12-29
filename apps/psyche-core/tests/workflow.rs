@@ -399,6 +399,38 @@ fn a_design_map_guides_the_model_and_records_only_checked_decisions() {
 }
 
 #[test]
+fn a_map_status_waits_for_a_recovered_answer() {
+    let root = work();
+    let gateway = Gateway::new(vec![write("first"), answer(), answer(), answer()]);
+    let mut rpc = Rpc::open(root.path(), &gateway, Format::Responses);
+    prompt(&mut rpc, 1, "Change the files.");
+    rpc.until("permission");
+    // Dropping the client kills the program while the answer waits.
+    drop(rpc);
+    harbor(root.path());
+    let mut rpc = Rpc::open(root.path(), &gateway, Format::Responses);
+    rpc.until("status");
+    let asked = rpc.until("permission");
+    rpc.send(
+        json!({"type":"decision","id":2,"run":asked["run"],"act":asked["act"],
+        "revision":asked["revision"],"permission":asked["permission"],"allow":false}),
+    );
+    rpc.until("decision");
+    rpc.until("done");
+    for id in [3, 4] {
+        prompt(&mut rpc, id, "Next.");
+        rpc.until("done");
+    }
+    rpc.finish(0);
+    let requests = gateway.requests();
+    let told = |n: usize| {
+        let input = requests[n]["input"].to_string();
+        input.matches("This folder has a design map").count()
+    };
+    assert_eq!([told(0), told(1), told(2), told(3)], [0, 0, 1, 1]);
+}
+
+#[test]
 fn a_broken_map_is_reported_and_a_folder_without_one_stays_silent() {
     let root = work();
     let gateway = Gateway::new(vec![answer(), answer()]);

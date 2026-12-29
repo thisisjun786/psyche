@@ -4,10 +4,13 @@
 //! and tells the model what the map asks of it.
 use crate::protocol::MapAction;
 use psyche_method::design_map::{Checkout, Decision, DecisionKind, DesignMap, Format};
-use psyche_types::{Entry, Item};
+use psyche_outlets::BoxFuture;
+use psyche_outlets::outlets::{Cx, Heard, HeardIn, Plug, PlugError};
+use psyche_types::{Entry, Item, Note, Seen};
 use std::fs;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 const FOLDER: &str = ".design-map";
 const MAP: &str = ".design-map/map.json";
@@ -116,6 +119,33 @@ pub(crate) fn on_open(
         (current, _) => current.unwrap_or_else(|| GONE.into()),
     };
     (last != Some(stored(&current).as_str())).then_some(current)
+}
+
+/// Tells the model with the next message when a recovered answer had to finish
+/// first. It reads the map then, because the person may have changed it since.
+pub(crate) struct Recovered(pub Mutex<Option<PathBuf>>);
+
+impl Plug<Heard> for Recovered {
+    fn name(&self) -> &str {
+        NOTE
+    }
+
+    fn at<'a>(&'a self, _: &'a HeardIn, _: &'a Cx) -> BoxFuture<'a, Result<Vec<Note>, PlugError>> {
+        Box::pin(async {
+            let mut pending = self.0.lock().map_err(|_| PlugError(NOTE.into()))?;
+            let text = pending
+                .take()
+                .map(|folder| note(&folder).unwrap_or_else(|| GONE.into()));
+            Ok(text
+                .map(|text| Note {
+                    text,
+                    from: vec![],
+                    seen: Seen::ModelOnly,
+                })
+                .into_iter()
+                .collect())
+        })
+    }
 }
 
 /// The outcome of a `/map` command.

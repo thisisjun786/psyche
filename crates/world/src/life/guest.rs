@@ -160,15 +160,16 @@ pub(super) fn call(
     })
 }
 
-/// The arrival. It judges no attempt.
-pub(super) fn arrive(at: Ms, encounter: &Encounter) -> Body {
+/// An hour with nobody's attempt in it. A guest may arrive in it.
+pub(super) fn arrive(at: Ms, encounter: Option<&Encounter>) -> Body {
+    let sight = |e: &Encounter| Sight {
+        place: e.place.clone(),
+        agents: e.agents.to_vec(),
+    };
     Body::Tick(Tick {
         at,
         verdicts: vec![],
-        sights: vec![Sight {
-            place: encounter.place.clone(),
-            agents: encounter.agents.to_vec(),
-        }],
-        encounters: vec![encounter.clone()],
+        sights: encounter.map(sight).into_iter().collect(),
+        encounters: encounter.cloned().into_iter().collect(),
     })
 }

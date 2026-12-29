@@ -176,9 +176,12 @@ fn time_passes_without_a_conversation_up_to_the_given_hour() {
     // Nothing is due again at the same hour, and the world never goes back.
     let output = tick(home, &model, Some(BEGIN + 2 * DAY + 12 * HOUR));
     assert_eq!(lines(&output)[0]["steps"], 0);
-    let output = tick(home, &model, Some(BEGIN + DAY));
-    assert_eq!(output.status.code(), Some(2), "{output:?}");
-    assert!(output.stdout.is_empty());
+    // Not even to an hour before the last target in which nothing happened.
+    for earlier in [BEGIN + DAY, BEGIN + 2 * DAY + 10 * HOUR] {
+        let output = tick(home, &model, Some(earlier));
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        assert!(output.stdout.is_empty());
+    }
 }
 
 #[test]
@@ -269,7 +272,7 @@ fn another_program_meets_a_resident_turn_by_turn_and_can_come_back() {
     assert!(!turns[0].to_string().contains("burned the old ledger"));
 
     // The world waits in the meeting, however late it has become.
-    let mut visit = Visit::open(dir.path(), &model, noon + HOUR);
+    let mut visit = Visit::open(dir.path(), &model, noon + 30 * DAY);
     let opened = visit.hear();
     assert_eq!(
         (&opened["resumed"], &opened["at"]),

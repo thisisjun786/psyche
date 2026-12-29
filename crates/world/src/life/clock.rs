@@ -680,6 +680,7 @@ pub(super) fn instant(life: &Life, due: &Due) -> Ms {
         | Due::Rethink { at, .. }
         | Due::Tick { at }
         | Due::Visit { at, .. }
+        | Due::Reach { at }
         | Due::Chat { at, .. }
         | Due::Open { at, .. }
         | Due::Sleep { at, .. } => *at,

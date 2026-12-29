@@ -1797,7 +1797,8 @@ impl Backend for App {
             let host = tiers.world();
             match engine {
                 Engine::Planned(world) => {
-                    background.start(&rt, host, seat, owner, *world);
+                    let world = crate::cradle::Shifted(*world, shift);
+                    background.start(&rt, host, seat, owner, world);
                 }
                 Engine::Living(world) => {
                     let world = crate::cradle::Shifted(*world, shift);

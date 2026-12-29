@@ -193,9 +193,9 @@ impl Shift {
 }
 
 /// A world that runs under a shifted clock. Its claims stay in the computer's time.
-pub(crate) struct Shifted(pub Living, pub Shift);
+pub(crate) struct Shifted<W>(pub W, pub Shift);
 
-impl Worker for Shifted {
+impl<W: Worker> Worker for Shifted<W> {
     fn name(&self) -> &str {
         self.0.name()
     }
@@ -504,6 +504,36 @@ mod tests {
         let mut misspelt = village();
         misspelt["promisses"] = json!([]);
         assert_eq!(load(&misspelt).err(), Some("invalid cradle.json"));
+    }
+
+    #[tokio::test]
+    async fn a_shifted_clock_moves_a_plan_too() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = At(1_893_456_000_000);
+        let plan = json!([{"kind":"meet","at":at.0,"place":"here","topic":"tea",
+            "participants":[cast("a"),cast("b")]}]);
+        fs::write(dir.path().join("cradle.json"), plan.to_string()).unwrap();
+        let seat = Arc::new(FileSeat::open(dir.path().join("seat")).unwrap());
+        let home = crate::index::owner();
+        let shift = Shift::to(at, At(5000));
+        let loaded = worker(
+            true,
+            dir.path(),
+            &home,
+            seat.clone(),
+            &profile(),
+            None,
+            shift,
+        );
+        let (owner, world) = planned(loaded.unwrap().unwrap());
+        seat.start("world").await.unwrap();
+        let world = Shifted(world, shift);
+        assert!(world.next(&owner, At(4999)).await.unwrap().is_none());
+        assert_eq!(
+            world.wake_at(&owner, At(4000)).await.unwrap(),
+            Some(At(5000))
+        );
+        assert!(world.next(&owner, At(5000)).await.unwrap().is_some());
     }
 
     #[derive(Default)]

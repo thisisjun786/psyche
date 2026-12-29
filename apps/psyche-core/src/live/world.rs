@@ -98,7 +98,8 @@ impl Guest for Visitor {
 }
 
 /// The village at one moment of its own time, whatever the computer's clock says.
-struct Moment<'a>(&'a Living, At);
+/// With `true` it also records that moment once nothing is due.
+struct Moment<'a>(&'a Living, At, bool);
 
 impl Worker for Moment<'_> {
     fn name(&self) -> &str {
@@ -109,6 +110,9 @@ impl Worker for Moment<'_> {
         owner: &'a Owner,
         _: At,
     ) -> BoxFuture<'a, Result<Option<Todo>, WorkerError>> {
+        if self.2 {
+            return Box::pin(self.0.next_up_to(owner, self.1));
+        }
         self.0.next(owner, self.1)
     }
     fn read(&self, step: &Step, asked: &[Asked<'_>]) -> Result<Vec<Proposal>, WorkerError> {
@@ -166,6 +170,10 @@ impl Village {
 
     /// Takes the next step that is due at `clock`.
     async fn step(&mut self) -> Result<Moved, Failure> {
+        self.advance(false).await
+    }
+
+    async fn advance(&mut self, reach: bool) -> Result<Moved, Failure> {
         let mut failures = 0_u32;
         loop {
             let now = At(Wall.now().0.max(self.leased));
@@ -176,7 +184,7 @@ impl Village {
                 hold_ms: 30_000,
                 max_tries: 3,
             };
-            let moment = Moment(&self.living, At(self.clock));
+            let moment = Moment(&self.living, At(self.clock), reach);
             let work = driver.work(&moment, now, &self.cancel).await;
             if work.lost_receipts != 0 {
                 eprintln!(
@@ -187,7 +195,6 @@ impl Village {
             let counted = std::mem::take(&mut self.counted);
             let reason = match work.outcome {
                 Outcome::Committed(Committed::Written(seqs) | Committed::Already(seqs)) => {
-                    self.steps += 1;
                     return Ok(Moved::Step(seqs));
                 }
                 Outcome::Already => return Ok(Moved::Step(vec![])),
@@ -265,14 +272,17 @@ impl Village {
     async fn settle(&mut self, target: u64) -> Result<(), Failure> {
         loop {
             match self.step().await? {
-                Moved::Step(_) => {}
-                Moved::Quiet if self.clock >= target => return Ok(()),
+                Moved::Step(_) => self.steps += 1,
+                Moved::Quiet if self.clock >= target => break,
                 Moved::Quiet => {
                     let next = self.wake().await?.unwrap_or(target);
                     self.clock = next.clamp(self.clock + 1, target);
                 }
             }
         }
+        // Otherwise a later command could still name an hour before this one.
+        self.advance(true).await?;
+        Ok(())
     }
 
     async fn tick(&mut self, target: u64, out: &mut impl Write) -> Result<Exit, Failure> {
@@ -283,7 +293,7 @@ impl Village {
         let guest = self.living.awaits(&life).map(|(meeting, ..)| meeting);
         emit(
             out,
-            &json!({"event":"tick","from":from,"now":self.clock.max(life.now),
+            &json!({"event":"tick","from":from,"now":life.now,
                 "steps":self.steps - steps,"settled":ended.is_ok(),
                 "next":self.wake().await?,"waits_for_guest":guest}),
         )?;
@@ -305,7 +315,10 @@ impl Village {
         };
         let refused = |why: &str| Failure::new(Exit::Failed, format!("cannot call: {why}"));
         let mut life = self.life().await?;
-        if !ours(&life) {
+        if ours(&life) {
+            // The two are still in that hour, however long the visitor was away.
+            self.clock = life.now;
+        } else {
             self.settle(target).await?;
             life = self.life().await?;
         }

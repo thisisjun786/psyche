@@ -250,7 +250,15 @@ impl Living {
         })
     }
 
-    async fn choose(&self, now: At) -> Result<Option<Todo>, WorkerError> {
+    /// The next step like `Worker::next`, and once nothing is due any more a last one that
+    /// records `now` itself. A caller that moves time on its own needs it, or the world could
+    /// later be told an hour it has already passed. In a guest's open meeting time stands still.
+    pub async fn next_up_to(&self, owner: &Owner, now: At) -> Result<Option<Todo>, WorkerError> {
+        self.owned(owner)?;
+        self.choose(now, true).await
+    }
+
+    async fn choose(&self, now: At, reach: bool) -> Result<Option<Todo>, WorkerError> {
         let (life, seen, finished) = self.read_book().await?;
         let outside = self.outside(now, &finished).await?;
         let meeting = meet::due(&self.setting, &life);
@@ -269,7 +277,8 @@ impl Living {
                 encounter,
             })
         });
-        let Some(due) = due else {
+        let here = (reach && life.now < time).then_some(Due::Reach { at: time });
+        let Some(due) = due.or(here) else {
             return Ok(None);
         };
         let at = clock::instant(&life, &due);
@@ -291,7 +300,8 @@ impl Living {
         let mut made_from = vec![];
         let ready = match &due {
             Due::Tick { at } => Some(Body::Tick(super::judge::tick(&self.setting, &life, *at))),
-            Due::Visit { at, encounter } => Some(guest::arrive(*at, encounter)),
+            Due::Visit { at, encounter } => Some(guest::arrive(*at, Some(encounter))),
+            Due::Reach { at } => Some(guest::arrive(*at, None)),
             Due::Open { at, encounter } | Due::Chat { at, encounter } => {
                 let talking = self
                     .news
@@ -537,7 +547,7 @@ impl Worker for Living {
     ) -> BoxFuture<'a, Result<Option<Todo>, WorkerError>> {
         Box::pin(async move {
             self.owned(owner)?;
-            self.choose(now).await
+            self.choose(now, false).await
         })
     }
 

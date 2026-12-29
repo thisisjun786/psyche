@@ -795,6 +795,10 @@ pub enum Due {
         at: Ms,
         encounter: Encounter,
     },
+    /// Nothing more is due up to here.
+    Reach {
+        at: Ms,
+    },
     Outside(Outside),
     Gap {
         from: Ms,
@@ -819,6 +823,7 @@ impl Due {
                 format!("life/{agent}/{day}/again/{last}")
             }
             Self::Tick { at } => format!("tick/{at}"),
+            Self::Reach { at } => format!("reach/{at}"),
             Self::Visit { at, encounter } => {
                 format!("visit/{at}/{}", encounter.agents.join("+"))
             }

@@ -40,7 +40,7 @@ def card(sha, url, files, result):
 
 def main():
     pr = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())["pull_request"]
-    files = changed_files_from_git(pr["base"]["sha"], "HEAD")
+    files = changed_files_from_git("HEAD^1", "HEAD")
     if files is None:
         raise RuntimeError("Cannot identify changed files")
     result = subprocess.run(["cargo", "run", "--locked", "--quiet", "-p", "psyche-method",

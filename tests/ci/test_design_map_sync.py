@@ -8,6 +8,8 @@ from pathlib import Path
 import pytest
 from ruamel.yaml import YAML
 
+from tests.ci.test_revert_search import green_repo  # noqa: F401
+
 ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -123,3 +125,25 @@ def test_sticky_card_only_updates_its_own_comment(existing):
     request, payload = result.stdout.split("\n", 1)
     assert request == ("PATCH repos/o/r/issues/comments/4" if existing else "POST repos/o/r/issues/17/comments")
     assert json.loads(payload) == {"body": body}
+
+
+def test_card_excludes_base_changes_after_the_pr_event(green, tmp_path, monkeypatch):
+    from scripts.ci import verify_card
+    from tests.ci.test_revert_search import merge
+
+    merge(green, "new-main", ".github/workflows/other.yml")
+    _, head = merge(green, "feature", "contracts/change.json")
+    event = {"pull_request": {"base": {"sha": green}, "head": {"sha": head}}}
+    (tmp_path / "event").write_text(json.dumps(event))
+    cargo = tmp_path / "cargo"
+    cargo.write_text("#!/bin/sh\nexit 0\n")
+    cargo.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
+    for key, value in {"GITHUB_EVENT_PATH": "event", "GITHUB_SERVER_URL": "https://github.com",
+                       "GITHUB_REPOSITORY": "o/r", "GITHUB_RUN_ID": "1", "GITHUB_OUTPUT": "output",
+                       "GITHUB_STEP_SUMMARY": "summary"}.items():
+        monkeypatch.setenv(key, value)
+    assert verify_card.main() == 0
+    summary = (tmp_path / "summary").read_text()
+    assert "contracts/change.json" in summary
+    assert "other.yml" not in summary

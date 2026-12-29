@@ -3,21 +3,35 @@
 import json
 import os
 import subprocess
+from itertools import count
 from pathlib import Path
 
 from scripts.ci.nightly_issue import _gh, _paged
 from scripts.ci.psyche_lanes import changed_files_from_git, classify
 
 
+def previous_green(api, repo, run):
+    path = f"repos/{repo}/actions/workflows/{run['workflow_id']}/runs"
+    # Bound long-delayed retries by the original run time. Runs in the
+    # same second can still be newer, so compare run numbers as well.
+    query = f"event=push&branch=main&status=success&created=%3C%3D{run['created_at']}"
+    for page in count(1):
+        rows = api(f"{path}?{query}&per_page=100&page={page}")["workflow_runs"]
+        candidates = (r for r in rows if r["run_number"] < run["run_number"] and r.get("head_sha"))
+        latest = max(candidates, key=lambda r: r["run_number"], default=None)
+        if latest:
+            return latest["head_sha"]
+        if len(rows) < 100:
+            return None
+
+
 def commits(api, repo, run):
     failed = run["head_sha"]
-    history = api(f"repos/{repo}/actions/workflows/{run['workflow_id']}/runs?event=push&branch=main&status=success&per_page=20")
-    green = next((r["head_sha"] for r in history["workflow_runs"]
-                  if r["run_number"] < run["run_number"] and r.get("head_sha")), None)
+    green = previous_green(api, repo, run)
     if not green or subprocess.run(["git", "merge-base", "--is-ancestor", green, failed]).returncode:
         return [failed]
     return subprocess.check_output(
-        ["git", "rev-list", "--first-parent", "--max-count=50", f"{green}..{failed}"], text=True,
+        ["git", "rev-list", "--first-parent", f"{green}..{failed}"], text=True,
     ).splitlines()
 
 

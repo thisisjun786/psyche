@@ -23,6 +23,10 @@ pub mod chatgpt {
         Ok(())
     }
 }
+/// Provider keys kept by the operating system.
+pub mod keychain {
+    pub use crate::live::keychain::{Entry, KeychainError};
+}
 pub use live::{
     Clock, Connection, DevicePrompt, Gateway, GrokSession, Measurement, OAuthClient, Provider,
     RiyaReceipt, SETTLES_WITHIN, SignIn, Standing, Subscription, SubscriptionStop,

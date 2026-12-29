@@ -10,7 +10,7 @@ mod transport;
 use crate::usage::{self, Attempt};
 use psyche_types::{At, Format, Receipt, Reset, Usage, Wire};
 pub use responses::{recorded_diagnostic, responses_diagnostic};
-pub use riya::RiyaReceipt;
+pub use riya::{RiyaReceipt, keychain};
 use std::sync::Arc;
 pub use subscription::{
     AuthError, BrowserLogin, DeviceLogin, DevicePrompt, GrokSession, Login, OAuthClient, Provider,

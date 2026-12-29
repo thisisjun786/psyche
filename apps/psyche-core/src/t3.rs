@@ -329,6 +329,11 @@ pub(crate) fn serve(
     if settings.as_ref().is_some_and(short) || !calls.maskable() {
         return Err(config("bridge credentials must be at least eight bytes"));
     }
+    let mut hidden = settings
+        .map(crate::config::Gateway::into_hidden)
+        .unwrap_or_default();
+    hidden.extend(calls.hidden());
+    crate::config::mask_keychain(&mut hidden).map_err(|e| Failure::new(Exit::Config, e))?;
     let cwd = cwd.canonicalize()?;
     let home = crate::config::home().map_err(config)?;
     let scope = Scope::new(&cwd)?;
@@ -359,13 +364,7 @@ pub(crate) fn serve(
         tx: tx.clone(),
         sessions: HashMap::new(),
         initialized: false,
-        hidden: [
-            settings
-                .map(crate::config::Gateway::into_hidden)
-                .unwrap_or_default(),
-            calls.hidden(),
-        ]
-        .concat(),
+        hidden,
     };
     std::thread::spawn(move || {
         let _ = read(input, tx.clone());

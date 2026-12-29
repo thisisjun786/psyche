@@ -31,6 +31,9 @@ share, so that neither depends on the other. Engines do not need it.
 - [`capability`](src/capability.rs) names the options of a model in five lanes
   and judges them by real output. A `Gate` gives an implementation out only
   for verified options. `psyche_model::capability::Registry` stores the results.
+- [`adapter`](src/adapter.rs) reports accounts and models to a product and takes
+  its requests for a check or a new probe. `psyche_model::adapter::RiyaAdapter`
+  implements it.
 - [`image`](src/image.rs) describes pictures to make or edit, and the `Jobs`
   that keep an open request until its result is known. `Mask` states which side
   may change.

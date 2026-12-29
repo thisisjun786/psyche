@@ -3,11 +3,12 @@ use super::*;
 use crate::index::owner;
 use psyche_cognition::moirai::{Moirai, Remember};
 use psyche_outlets::{
-    commit::{Claimed, Committed, Proposal, RecordReader, Refusal, Step, StepKey},
+    BoxFuture,
+    commit::{Claimed, Commit, Committed, Proposal, RecordReader, Refusal, Step, StepKey},
     past::{By, Line, Past, Stretch, What},
     run::{Asked, Todo, Worker},
 };
-use psyche_types::{At, Json, Owner};
+use psyche_types::{At, Json, Owner, SourceRef};
 use serde_json::{Value, json};
 use std::sync::Arc;
 

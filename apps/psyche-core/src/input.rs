@@ -3,7 +3,8 @@
 
 use crate::cli::{Input, Options};
 use crate::guides::Snapshot;
-use psyche_types::{Instructions, Note, Seen};
+use psyche_kit::forget::{Files, Part};
+use psyche_types::Instructions;
 use std::fs::{self, File};
 use std::io::{self, Read};
 use std::path::Path;
@@ -110,17 +111,22 @@ pub fn instructions(options: &Options, default: &str, folder: &str) -> Instructi
     }
 }
 
-/// Folder guides have no revisioned source in the store. Keep their snapshot
-/// local and use the same visibility for opening text and later changes.
-pub fn guide_note(text: String) -> Note {
-    Note {
-        text,
-        from: Vec::new(),
-        seen: Seen::Everyone,
-    }
+pub use psyche_kit::assembly::guide_note;
+
+/// What a later request to forget a file can name.
+pub(crate) fn files(parts: &[Input]) -> Files {
+    let parts: Vec<_> = parts
+        .iter()
+        .map(|part| match part {
+            Input::Text(text) => Part::Typed(text),
+            Input::File(path) => Part::File(path),
+            Input::Stdin => Part::Unnamed,
+        })
+        .collect();
+    Files::new(&parts)
 }
 
-/// Supply `assembly::assemble` with one guide per note, outermost first.
+/// Supply `psyche_kit::assembly::assemble` with one guide per note, outermost first.
 /// Keep paths in the snapshot. On resume use `guides::change_note` instead.
 pub fn opening_notes(initial: &Snapshot) -> Vec<String> {
     initial.iter().map(|(_, text)| text.clone()).collect()
@@ -266,7 +272,7 @@ mod tests {
         let opening = opening_notes(&recorded);
         let changes = crate::guides::change_note(&recorded, &current).map(guide_note);
         let suffix = changes.unwrap();
-        assert_eq!(suffix.seen, Seen::Everyone);
+        assert_eq!(suffix.seen, psyche_types::Seen::Everyone);
         assert!(suffix.from.is_empty());
         assert!(suffix.text.ends_with("updated\n"));
         assert_eq!(opening[0], "original\r\n");

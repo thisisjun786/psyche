@@ -16,6 +16,8 @@ from pathlib import Path
 GRAPH_PATH = "contracts/module-graph.json"
 EXPECTED_MODULES = frozenset({
     "core",
+    "assembly-kit",
+    "second-core",
     "behavior-engine",
     "cognition-engine",
     "world-engine",

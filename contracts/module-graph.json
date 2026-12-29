@@ -52,6 +52,22 @@
         "contracts"
       ]
     },
+    "assembly-kit": {
+      "path": "crates/kit",
+      "allowed_dev_dependencies": ["world-engine"],
+      "allowed_dependencies": [
+        "contracts",
+        "icarus"
+      ]
+    },
+    "second-core": {
+      "path": "crates/second-core",
+      "allowed_dependencies": [
+        "contracts",
+        "icarus",
+        "assembly-kit"
+      ]
+    },
     "core": {
       "path": "apps/psyche-core",
       "allowed_dev_dependencies": ["mock-gateway"],
@@ -63,6 +79,7 @@
         "method-engine",
         "world-engine",
         "icarus",
+        "assembly-kit",
         "postgres-seat"
       ]
     },

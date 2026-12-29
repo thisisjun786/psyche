@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: MIT
+[package]
+name = "psyche-second-core"
+description = "A second product core with its own required memory and world, built only from MIT crates"
+version.workspace = true
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+psyche-kit = { path = "../kit" }
+psyche-outlets = { path = "../outlets", features = ["requests"] }
+psyche-record = { path = "../record" }
+psyche-runtime = { path = "../runtime" }
+psyche-types = { path = "../types" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "time"] }
+
+[dev-dependencies]
+tempfile = "3"

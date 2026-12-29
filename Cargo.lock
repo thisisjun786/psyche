@@ -2107,6 +2107,7 @@ dependencies = [
  "psyche-cognition",
  "psyche-contract",
  "psyche-embed",
+ "psyche-kit",
  "psyche-method",
  "psyche-mock-gateway",
  "psyche-model",
@@ -2147,6 +2148,25 @@ dependencies = [
  "thiserror",
  "tokenizers",
  "ureq",
+]
+
+[[package]]
+name = "psyche-kit"
+version = "0.1.0-alpha.2"
+dependencies = [
+ "base16ct",
+ "psyche-outlets",
+ "psyche-permission",
+ "psyche-record",
+ "psyche-runtime",
+ "psyche-tools",
+ "psyche-types",
+ "psyche-world",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "tempfile",
+ "tokio",
 ]
 
 [[package]]
@@ -2317,6 +2337,21 @@ dependencies = [
  "psyche-types",
  "tokio",
  "tokio-postgres",
+]
+
+[[package]]
+name = "psyche-second-core"
+version = "0.1.0-alpha.2"
+dependencies = [
+ "psyche-kit",
+ "psyche-outlets",
+ "psyche-record",
+ "psyche-runtime",
+ "psyche-types",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
 ]
 
 [[package]]

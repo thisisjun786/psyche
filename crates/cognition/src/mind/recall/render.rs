@@ -138,6 +138,15 @@ impl Evidence {
         groups.into_iter().map(|(_, g)| g).collect()
     }
 
+    /// Shorten a long original around what it was found for.
+    fn excerpt(&self, line: &Said, question: &str, cap: usize) -> Option<Vec<Range<usize>>> {
+        let link = self
+            .links
+            .iter()
+            .find(|link| matches!(&link.item, Item::Said(id) if *id == line.source));
+        excerpt(&line.text, question, link.map(|l| l.text.as_str()), cap)
+    }
+
     /// `kept` lists what is left of a long original.
     fn quoted(&self, line: &Said, kept: Option<&[Range<usize>]>) -> Value {
         let said = timestamp(line.at, line.utc_offset_min);
@@ -215,6 +224,27 @@ fn statement(row: &Kept, data: &Evidence, single: bool) -> Value {
 }
 
 impl Group {
+    fn holds(&self, item: &Item) -> bool {
+        match item {
+            Item::Claim(id) => self.claims.contains(id),
+            Item::Said(line) => self.claims.is_empty() && self.lines.contains(line),
+        }
+    }
+
+    /// The space of the shortest useful form.
+    fn preview(&self, data: &Evidence, query: &Query<'_>) -> usize {
+        let value = if self.claims.is_empty() {
+            let Some(line) = self.lines.first().and_then(|id| data.lines.get(id)) else {
+                return 0;
+            };
+            let kept = data.excerpt(line, query.question, query.limits.preview_chars);
+            data.quoted(line, kept.as_deref())
+        } else {
+            self.value(data)
+        };
+        value.to_string().chars().count() + 1
+    }
+
     /// A change stands where its latest state was said, a repeated statement
     /// where it was said first.
     fn place(&self, data: &Evidence) -> Place {
@@ -282,7 +312,7 @@ impl Group {
                 return Some(0);
             }
             let line = data.lines.get(id)?;
-            let kept = excerpt(&line.text, query.question, query.limits.full_chars);
+            let kept = data.excerpt(line, query.question, query.limits.full_chars);
             data.quoted(line, kept.as_deref())
         } else if self.claims.iter().all(|id| page.shown.contains(id)) {
             return Some(0);
@@ -413,6 +443,8 @@ struct Pack<'a> {
     left: usize,
     /// Part of `left` that the current step must not spend.
     held: usize,
+    /// What the next best matches need. Only a preview may use it.
+    ahead: usize,
     entries: Vec<Entry>,
     from: BTreeSet<SourceRef>,
     lines: BTreeSet<Ref>,
@@ -456,12 +488,17 @@ impl Pack<'_> {
             cap
         };
         // Without room for the full allowance, a preview may still fit.
-        self.fit(data, line, cap)
-            || self.limits.preview_chars < cap && self.fit(data, line, self.limits.preview_chars)
+        let held = self.held;
+        if line.text.chars().nth(self.limits.preview_chars).is_some() {
+            self.held += self.ahead;
+        }
+        let whole = self.fit(data, line, cap);
+        self.held = held;
+        whole || self.limits.preview_chars < cap && self.fit(data, line, self.limits.preview_chars)
     }
 
     fn fit(&mut self, data: &Evidence, line: &Said, cap: usize) -> bool {
-        let kept = excerpt(&line.text, self.question, cap);
+        let kept = data.excerpt(line, self.question, cap);
         if kept.as_ref().is_some_and(Vec::is_empty) {
             return false;
         }
@@ -494,7 +531,7 @@ impl Pack<'_> {
         cut.sort_unstable();
         for (at, id) in cut {
             let line = &data.lines[&id];
-            let kept = excerpt(&line.text, self.question, self.limits.full_chars);
+            let kept = data.excerpt(line, self.question, self.limits.full_chars);
             let text = data.quoted(line, kept.as_deref()).to_string();
             let old = self.entries[at].text.chars().count();
             let Some(more) = text.chars().count().checked_sub(old) else {
@@ -531,7 +568,10 @@ impl Pack<'_> {
         protected: &BTreeSet<&Ref>,
     ) {
         let share = self.limits.zoom_chars.min(self.chars / 8 * 3);
-        self.held = self.left.saturating_sub(share);
+        // Context must not use up what the next matches need, nor they its own.
+        let ahead = self.ahead.min(self.left / 2);
+        self.held = self.left.saturating_sub(share).max(ahead);
+        let ahead = std::mem::take(&mut self.ahead);
         let first = self.entries.len();
         // A change or a dispute is shown whole or not at all. The original of
         // one side must not get past it, whether or not it fits later.
@@ -569,17 +609,53 @@ impl Pack<'_> {
                     .is_none_or(|line| !sides.contains(&turn.of) && restated(line));
             let line = &data.lines[&turn.line];
             if explains && !restated(line) {
-                let cap = if turn.center {
-                    self.limits.person_chars.max(self.limits.preview_chars)
-                } else {
-                    self.limits.preview_chars
-                };
-                self.line(data, line, cap);
+                let preview = self.limits.preview_chars;
+                if turn.center {
+                    self.line(data, line, self.limits.person_chars.max(preview));
+                } else if !self.lines.contains(&line.source) {
+                    // Whoever said it, a few long turns must not keep the
+                    // turns beside the other matches out.
+                    self.fit(data, line, preview);
+                }
             }
         }
         self.around = (first..self.entries.len(), self.left - self.held);
         self.held = 0;
+        self.ahead = ahead;
     }
+}
+
+/// Matches that get at least a preview before any other gets more than that.
+const HEAD: usize = 12;
+
+/// The groups in the order they are offered space, and how many of them stand
+/// first because they lead to the answer together. Rank counts words shared
+/// with the question, and the fact at the end of such a line shares few. The
+/// line gets at most a third of the note and otherwise keeps its rank.
+fn arrange<'a>(
+    data: &Evidence,
+    query: &Query<'_>,
+    groups: &'a [Group],
+    left: usize,
+) -> (Vec<&'a Group>, usize) {
+    let mut first = Vec::new();
+    let mut space = left / 3;
+    for link in &data.links {
+        let Some(at) = groups.iter().position(|group| group.holds(&link.item)) else {
+            continue;
+        };
+        if data.superseded(&link.item) || first.contains(&at) {
+            continue;
+        }
+        let cost = groups[at].preview(data, query);
+        if cost <= space {
+            space -= cost;
+            first.push(at);
+        }
+    }
+    let rest = (0..groups.len()).filter(|at| !first.contains(at));
+    let order = first.iter().copied().chain(rest);
+    (order.map(|at| &groups[at]).collect(), first.len())
 }
 
 pub(super) fn select(
@@ -602,6 +678,7 @@ pub(super) fn select(
         limits: query.limits,
         long: 0,
         held: 0,
+        ahead: 0,
         cut: BTreeMap::new(),
         around: (0..0, 0),
         left: chars.checked_sub(OPEN.len() + close.len())?,
@@ -652,15 +729,32 @@ pub(super) fn select(
     let mut context = Vec::new();
     // The best answers go first, then the conversation around them. Everything
     // else shares what they leave.
-    let lead = query.limits.full_items.clamp(1, groups.len().max(1));
-    for (index, group) in groups.iter().enumerate() {
+    let (order, linked) = arrange(data, query, &groups, pack.left);
+    let lead = linked + query.limits.full_items.clamp(1, groups.len().max(1));
+    // A few long originals must not push the matches right behind them out.
+    let needs: Vec<_> = order
+        .iter()
+        .take(linked + HEAD)
+        .map(|group| group.preview(data, query))
+        .collect();
+    for (index, &group) in order.iter().enumerate() {
         if index == lead {
+            pack.ahead = needs.iter().skip(lead).sum();
             pack.zoom(data, turns, &groups, &shown, &protected);
+        }
+        if index >= lead {
+            pack.ahead = needs.iter().skip(index + 1).sum();
         }
         if group.claims.is_empty() {
             if !protected.contains(&group.lines[0])
                 && let Some(line) = data.lines.get(&group.lines[0])
-                && pack.hit(data, line)
+                && if index < linked {
+                    // A page may already show it.
+                    pack.lines.contains(&line.source)
+                        || pack.fit(data, line, query.limits.preview_chars)
+                } else {
+                    pack.hit(data, line)
+                }
             {
                 centers.push(line);
             }
@@ -734,6 +828,7 @@ pub(super) fn select(
             }
         }
     }
+    pack.ahead = 0;
     if groups.len() <= lead {
         pack.zoom(data, turns, &groups, &shown, &protected);
     }

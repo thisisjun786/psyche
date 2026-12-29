@@ -2,7 +2,7 @@
 //! Follow names and things from the strongest matches to evidence the question cannot
 //! name. "Who bought my bicycle?" finds the bicycle's name first, and only
 //! that name finds the sale.
-use super::{Path, Query, Ranked, Ranking, Status, hints, rank::Search, until, wording};
+use super::{Path, Query, Ranked, Ranking, Status, chain, hints, rank::Search, until, wording};
 use crate::mind::{
     claim::Ref,
     ports::{Hit, Item, View},
@@ -150,9 +150,9 @@ pub(super) async fn follow(
     q: &Query<'_>,
     ranking: &mut Ranking,
     deadline: Instant,
-) {
+) -> Vec<chain::Link> {
     if q.per_path == 0 || q.scope.edition.is_some() || ranking.hits.is_empty() {
-        return;
+        return vec![];
     }
     let mut known: HashSet<String> = words(q.question).map(str::to_lowercase).collect();
     for name in [q.owner.agent(), q.owner.person()] {
@@ -160,13 +160,29 @@ pub(super) async fn follow(
     }
     let mut votes = BTreeMap::<Item, u32>::new();
     let result = until(deadline, search(view, q, ranking, known, &mut votes)).await;
-    let status = match result {
+    let mut status = match result {
         None => Status::Late,
         Some(Err(error)) => Status::Failed(error.0),
         Some(Ok(())) => Status::Complete,
     };
+    let mut links = vec![];
+    if status == Status::Complete {
+        match until(deadline, chain::walk(view, q)).await {
+            None => status = Status::Late,
+            Some(Err(error)) => status = Status::Failed(error.0),
+            Some(Ok(found)) => links = found,
+        }
+    }
+    // Every link becomes a hit, so the final withdrawal check covers the facts
+    // that the walk passed through as well as the one it reached.
+    for (rank, link) in (1_u32..).zip(&links) {
+        votes
+            .entry(link.item.clone())
+            .and_modify(|old| *old = rank.min(*old))
+            .or_insert(rank);
+    }
     if status == Status::Complete && votes.is_empty() {
-        return;
+        return links;
     }
     ranking.paths.insert(Path::Names, status);
     for hit in &mut ranking.hits {
@@ -190,6 +206,7 @@ pub(super) async fn follow(
             .total_cmp(&a.score)
             .then_with(|| a.item.cmp(&b.item))
     });
+    links
 }
 
 async fn search(

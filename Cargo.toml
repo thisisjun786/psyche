@@ -22,6 +22,8 @@ members = [
     "crates/compact",
     "crates/world",
     "crates/tools",
+    "crates/kit",
+    "crates/second-core",
     "apps/psyche-core",
 ]
 resolver = "3"

@@ -180,6 +180,9 @@ jobs:
       - name: Test workspace doctests
         if: matrix.shard == 1
         run: cargo test --locked --workspace --doc
+      - name: Run a second core without Psyche Core on disk
+        if: matrix.shard == 1
+        run: python3 scripts/ci/check_ported_notices.py --test-second-core
 
   rust-kits-icarus:
     name: Rust kits (icarus)

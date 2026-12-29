@@ -19,25 +19,31 @@ The migration files retain their original bytes and checksums. The LCM-X attribu
 Keep the copyright and permission notice with copies or substantial portions of MIT material.
 
 The [Sustainable Use License 1.0](../apps/psyche-core/LICENSE) covers Psyche Core, the
-`apps/psyche-core/` showroom. The showroom includes the command line, controller, terminal app and
-assembly that connects the engines into one example agent (`apps/psyche-core/LICENSE`).
+`apps/psyche-core/` showroom. The showroom includes the command line, controller, terminal app, T3
+connection and the presets that turn the engines into one example agent (`apps/psyche-core/LICENSE`).
 Companies may use Psyche Core internally.
 Nobody may sell it or offer it as a paid service. Distribution must be free and non-commercial.
 
 The Icarus types, outlets, loop, permission, record, model, tools, compact, children and runtime
 are MIT licensed. This includes the permission checks and record mechanisms, even though
-each product's core decides what to allow and what counts as fact. An MIT crate must never
+each product's core decides what to allow and what counts as fact. The assembly kit in `crates/kit/`
+is MIT licensed too. It holds the privacy exclusions, background supervision, engine rights and
+other assembly code that any core needs. An MIT crate must never
 depend on Psyche Core, even for builds and tests.
 
 The Checks job loads the workspace in a temporary directory without Psyche Core.
 Cargo must report MIT for each remaining package, including `crates/tools/`.
 Run `python3 scripts/ci/check_ported_notices.py --test-mit` to also check all targets
 and run the workspace tests and doctests there. Only the temporary lockfile changes.
+One test is left out, because it checks the design map of the whole checkout.
+The Rust workspace job runs the same script with `--test-second-core`. It builds and tests
+`crates/second-core/`, a product with its own memory and world, where Psyche Core is not on disk.
 
 The documentation in `terminal/` describes the showroom and contains no app code.
 
-Only the code that joins the engines into the example agent and its terminal app belongs in
-`apps/psyche-core/`. Engine code belongs in an MIT crate under `crates/`.
+Only the commands, presets and terminal app of the example agent belong in `apps/psyche-core/`.
+Engine code and assembly code that a second product could use unchanged belong in an MIT crate
+under `crates/`.
 
 Versions published before this change keep the terms they were published with.
 Third-party code and data retain their own licences and notices. [Decision 0008](decisions/0008-licence-boundary.md) explains the boundary.

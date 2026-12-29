@@ -209,6 +209,40 @@ for it and the verdicts. An endpoint and the metadata appear only as SHA-256
 digests. Someone who guesses an address can confirm it by its digest. Keys and
 accounts are never stored, and a name that contains the key is refused.
 
+## Show accounts and models
+
+[`adapter::RiyaAdapter`](src/adapter.rs) answers a product's questions about its
+connections. The product decides which model does which job and what a person
+sees. One can pin its models and show nothing, and another can draw a settings
+screen from the same [`Adapter`](../outlets/src/adapter.rs).
+
+```rust,ignore
+let mut adapter = RiyaAdapter::new(Some(registry));
+adapter.add_key("example", "work", Some("RIYA_KEYCHAIN:work"))?;
+adapter.add_subscription(subscription)?;
+adapter.connect("example", registration, Arc::new(gateway))?;
+```
+
+| Call | Sends | Shows |
+| --- | --- | --- |
+| `accounts` | Nothing | Credential state, used allowance and reached limits |
+| `check_account` | Nothing, but may open the system keychain | The same for one account |
+| `models` | Nothing | Models of all lanes with proven options, withheld options and what went stale |
+| `check` | One small request, which may be billed | Whether the connection answers |
+| `reprobe` | One trial per option | The new result |
+
+- `State::NotChecked` means that nobody has asked yet. `State::Ready` means that
+  a key can be read or a sign-in has reported its allowance. The provider can
+  still refuse it.
+- `connect` does not probe. Call `Registry::register` as before. After a
+  `reprobe`, call it again to get the `Record` for `Gateway::verified`. That
+  sends nothing.
+- After a client update, call `connect` again with the new `route_key`. The entry
+  then shows the change as stale.
+- No value or error holds a key, token, folder or readable address. A name that
+  contains its own key is refused or shown as `[hidden 1]`. An account label is
+  shown as the host wrote it.
+
 ## Gateway security
 
 Use HTTPS for a gateway on another computer. External mode allows HTTP and sends

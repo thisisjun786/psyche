@@ -61,7 +61,7 @@ impl Lane {
 }
 
 /// How requests travel.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum RouteKind {
     /// HTTP with an API key.
@@ -418,9 +418,28 @@ impl Record {
         }
         Ok(())
     }
+
+    /// Whether a request with only this option would be sent now. Outside the
+    /// text lane, verdicts from another address or protocol do not count.
+    ///
+    /// # Errors
+    /// Says why it would not. The option's own result comes before that of the
+    /// lane's base.
+    pub fn offers(&self, option: &Capability) -> Result<(), Reason> {
+        let (probed, current) = (&self.probed.route, &self.current.route);
+        if current.lane != Lane::Text && !probed.same_place(current) {
+            return Err(Reason::Unverified);
+        }
+        if let Verdict::Failed(failure) = self.verdict(option) {
+            return Err(Reason::Failed(failure));
+        }
+        self.allow(std::slice::from_ref(option))
+            .map_err(|refusal| refusal.reason)
+    }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum Reason {
     /// This model was never registered in this lane.
     Unregistered,

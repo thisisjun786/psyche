@@ -35,3 +35,22 @@ pub trait Model: Send + Sync {
         cancel: &'a Cancel,
     ) -> BoxFuture<'a, Result<Box<dyn Answering + 'a>, ModelError>>;
 }
+/// One connection shared by several users. Every hook reaches the model itself.
+impl<M: Model + ?Sized> Model for std::sync::Arc<M> {
+    fn wire(&self, request: &Request) -> Result<Wire, ModelError> {
+        (**self).wire(request)
+    }
+    fn wire_after(&self, request: &Request, prior: Option<&Receipt>) -> Result<Wire, ModelError> {
+        (**self).wire_after(request, prior)
+    }
+    fn diagnostic(&self, error: &ModelError) -> Option<Diagnostic> {
+        (**self).diagnostic(error)
+    }
+    fn send<'a>(
+        &'a self,
+        wire: &'a Wire,
+        cancel: &'a Cancel,
+    ) -> BoxFuture<'a, Result<Box<dyn Answering + 'a>, ModelError>> {
+        (**self).send(wire, cancel)
+    }
+}

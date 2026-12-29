@@ -1,0 +1,38 @@
+# Second core
+
+`psyche-second-core` is a harbour log. It answers a keeper, remembers what they
+say about themselves and follows a harbour that changes whether or not anyone
+is talking. It exists to prove that a product can replace
+[Psyche Core](../../apps/psyche-core/README.md) and keep its safeguards.
+
+It uses the [assembly kit](../kit/README.md), the runtime and the contracts. Its
+memory ([`notebook`](src/notebook.rs)) and its world ([`tide`](src/tide.rs)) are its
+own engines, both required. It links none of the engines or the model
+gateway in this repository. The caller supplies a `Model`.
+
+| Part | Where |
+| --- | --- |
+| Assembly, one turn, withdrawal, closing | [`Core`](src/lib.rs) |
+| Rights of each engine | `engines` in [`lib.rs`](src/lib.rs) |
+| An engine with a worker and a Plug | [`notebook.rs`](src/notebook.rs) |
+| An engine that follows a schedule | [`tide.rs`](src/tide.rs) |
+
+## What the tests hold
+
+- Several turns and sessions use the external memory and world.
+- An excluded detail reaches one answer. The journal, the memory, the world and
+  later requests never hold it, also after a restart.
+- Withdrawing a message removes the memory made from it.
+- A required engine that fails stops the turn under its own name.
+- The source stays within 1,000 lines and names no part of Psyche Core.
+
+The tests script the model provider and read the exact bytes it would receive.
+They call no live model.
+
+```sh
+cargo test --locked -p psyche-second-core
+python3 scripts/ci/check_ported_notices.py --test-second-core
+```
+
+The second command copies only the MIT crates to a temporary folder and runs
+the same tests there. CI runs it whenever Rust code changes.

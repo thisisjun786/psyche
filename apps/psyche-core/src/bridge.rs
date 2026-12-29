@@ -4,13 +4,12 @@ use crate::guides::Snapshot;
 use crate::program::{Connection, Failure};
 use crate::protocol::{self, Event, Request, Role, VisibleMessage};
 use crate::session::Input;
+use psyche_kit::forget::user_source;
 use psyche_model::budget::{Budget, Totals};
 use psyche_outlets::budget::Task;
 use psyche_record::{Entries, Sessions};
 use psyche_runtime::{Decision, Error, EventKind, Live, Module, RunHealth, Status, Stopped};
-use psyche_types::{
-    At, Block, Delivery, Entry, Item, MessageId, QuestionId, RunId, SessionKey, SourceRef,
-};
+use psyche_types::{At, Block, Delivery, Entry, Item, MessageId, QuestionId, RunId, SessionKey};
 use std::collections::HashMap;
 use std::io;
 use std::sync::Arc;
@@ -32,18 +31,18 @@ fn module_cause(module: Module, health: &RunHealth) -> String {
 /// The recall index to erase from after the seat confirms a withdrawal.
 type Durable = (
     Arc<crate::recall::RecallIndex>,
-    Arc<dyn crate::seat::AppSeat>,
+    Arc<dyn psyche_kit::seat::CoreSeat>,
 );
 
 /// Owns the live writer and its event reader for one CLI invocation.
 pub struct Bridge {
     budget: Arc<Budget>,
-    forget: crate::forget::Requests,
+    forget: psyche_kit::forget::Requests,
     /// Withdrawals in progress, and the index if PostgreSQL holds engine records.
-    requested: Option<(crate::forget::Requested, Option<Durable>)>,
+    requested: Option<(psyche_kit::forget::Requested, Option<Durable>)>,
     pending_folder: Option<String>,
-    exclusions: crate::exclusions::Exclusions,
-    background: crate::background::Background,
+    exclusions: psyche_kit::exclusions::Exclusions,
+    background: psyche_kit::background::Background,
     interrupted: Option<psyche_types::Cancel>,
     live: Live,
     journal: Journal,
@@ -61,10 +60,10 @@ pub struct Bridge {
 pub(crate) struct Opened {
     pub resumed: bool,
     pub first: bool,
-    pub background: crate::background::Background,
+    pub background: psyche_kit::background::Background,
     pub pending_folder: Option<String>,
     pub budget: Arc<Budget>,
-    pub exclusions: crate::exclusions::Exclusions,
+    pub exclusions: psyche_kit::exclusions::Exclusions,
     /// The scope of an exclusion in the first message.
     pub notice: Option<String>,
     /// The state of a withdrawal that an earlier process began.
@@ -300,8 +299,8 @@ impl Bridge {
 
     pub(crate) fn with_files(
         mut self,
-        files: crate::forget::Files,
-        requested: crate::forget::Requested,
+        files: psyche_kit::forget::Files,
+        requested: psyche_kit::forget::Requested,
         index: Option<Durable>,
     ) -> Self {
         self.forget.files = files;
@@ -854,7 +853,7 @@ async fn hear(
     let Some((item, text)) = last else {
         return false;
     };
-    let source = crate::evidence::source(key, item, &entries.origins);
+    let source = psyche_kit::evidence::source(key, item, &entries.origins);
     match rules.hear(source, text).await {
         Ok(kept) => kept,
         Err(cause) => {
@@ -891,20 +890,6 @@ async fn ask(
     if let Err(cause) = result.await {
         eprintln!("psyche: cannot check the open decisions ({cause})");
     }
-}
-
-pub(crate) fn user_source(
-    key: &SessionKey,
-    entries: &Entries,
-    seq: u64,
-) -> Result<SourceRef, Error> {
-    let item = entries
-        .items
-        .iter()
-        .find(|item| item.seq == seq)
-        .filter(|item| matches!(item.event, Entry::Words(_)) && !entries.withdrawn.contains(&seq))
-        .ok_or(Error::Invalid("User message unavailable."))?;
-    Ok(crate::evidence::source(key, item, &entries.origins))
 }
 
 fn visible_history(
@@ -969,7 +954,7 @@ impl Connection for Bridge {
     }
 
     fn send(&mut self, request: Request) -> io::Result<Vec<Event>> {
-        use crate::forget::Resolution;
+        use psyche_kit::forget::Resolution;
         let id = request.id();
         let key = &self.journal.key;
         let resolution = match &request {
@@ -1245,7 +1230,7 @@ mod tests {
         let fork = key("fork");
         assert_eq!(
             user_source(&fork, &entries, 17).unwrap(),
-            crate::evidence::source(&key("parent"), &words, &[])
+            psyche_kit::evidence::source(&key("parent"), &words, &[])
         );
         assert!(visible(private).is_none());
         let mut out = Vec::new();

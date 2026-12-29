@@ -4,6 +4,7 @@
 use crate::{
     BoxFuture, Owner,
     commit::{Claim, Commit, Committed, Proposal, StepKey, Unsure},
+    outlets::SourceRef,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,4 +46,10 @@ pub trait DriverSeat: Commit {
 pub trait SessionSeat: Commit {
     /// Idempotent across restarts. This covers every revision of the ID.
     fn withdraw_source<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<(), Unsure>>;
+}
+
+/// A completed key can return `Already` before a claim checks its source
+/// revision. The host checks and registers the line even when it replays an act.
+pub trait SourceSeat: Commit {
+    fn register_source<'a>(&'a self, source: &'a SourceRef) -> BoxFuture<'a, Result<(), Unsure>>;
 }

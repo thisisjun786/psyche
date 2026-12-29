@@ -24,6 +24,7 @@ use std::{
     time::Duration,
 };
 pub use suite::standard;
+pub(crate) use suite::trial;
 
 /// A model that the host wants to use.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -104,7 +105,7 @@ impl Registration {
         }
     }
 
-    fn check(&self, subject: &dyn Subject) -> Result<(), RegistryError> {
+    pub(crate) fn check(&self, subject: &dyn Subject) -> Result<(), RegistryError> {
         self.route.check().map_err(RegistryError::Route)?;
         if !public_name(&self.name) {
             return Err(RegistryError::Route(InvalidRoute));
@@ -209,16 +210,9 @@ impl Registry {
     /// # Errors
     /// Fails if the folder or a record cannot be read.
     pub fn records(&self) -> Result<Vec<Record>, RegistryError> {
-        let entries = match std::fs::read_dir(&self.folder) {
-            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(vec![]),
-            entries => entries?,
-        };
         let mut records = Vec::new();
-        for entry in entries {
-            let path = entry?.path();
-            if path.extension().is_some_and(|kind| kind == "json") {
-                records.extend(load(&path)?);
-            }
+        for file in self.files()? {
+            records.extend(load(&file)?);
         }
         records.sort_by(|a, b| {
             let key = |r: &Record| {
@@ -228,6 +222,54 @@ impl Registry {
             key(a).cmp(&key(b))
         });
         Ok(records)
+    }
+
+    fn files(&self) -> Result<Vec<PathBuf>, RegistryError> {
+        let entries = match std::fs::read_dir(&self.folder) {
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(vec![]),
+            entries => entries?,
+        };
+        let mut files = Vec::new();
+        for entry in entries {
+            let path = entry?.path();
+            if path.extension().is_some_and(|kind| kind == "json") {
+                files.push(path);
+            }
+        }
+        Ok(files)
+    }
+
+    /// The record of one registration as it applies to the present route. This
+    /// writes nothing, sends nothing and warns nobody.
+    pub(crate) fn peek(
+        &self,
+        registration: &Registration,
+    ) -> Result<Option<Record>, RegistryError> {
+        let record = load(&self.folder.join(registration.file()))?;
+        Ok(record.map(|record| Record {
+            current: registration.seen(),
+            ..record
+        }))
+    }
+
+    /// The records of all other registrations, and how many are damaged.
+    pub(crate) fn others(
+        &self,
+        known: &[&Registration],
+    ) -> Result<(Vec<Record>, usize), RegistryError> {
+        let known: Vec<_> = known.iter().map(|r| self.folder.join(r.file())).collect();
+        let (mut records, mut damaged) = (Vec::new(), 0);
+        for file in self.files()? {
+            if known.contains(&file) {
+                continue;
+            }
+            match load(&file) {
+                Ok(record) => records.extend(record),
+                Err(RegistryError::Damaged) => damaged += 1,
+                Err(error) => return Err(error),
+            }
+        }
+        Ok((records, damaged))
     }
 
     /// Bind a model. The first call for it sends one trial per option. Every

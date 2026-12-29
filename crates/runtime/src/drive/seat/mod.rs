@@ -3,7 +3,7 @@
 mod finish;
 mod snapshot;
 
-use psyche_outlets::{At, BoxFuture, Owner, commit::*, outlets::SourceRef};
+use psyche_outlets::{At, BoxFuture, Owner, commit::*, outlets::SourceRef, seat::SourceSeat};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, path::Path};
 
@@ -389,6 +389,12 @@ impl FileSeat {
                 Ok(e.generation)
             })
             .await
+    }
+}
+
+impl SourceSeat for FileSeat {
+    fn register_source<'a>(&'a self, source: &'a SourceRef) -> BoxFuture<'a, Result<(), Unsure>> {
+        Box::pin(async move { self.put(source) })
     }
 }
 

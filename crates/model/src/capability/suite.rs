@@ -44,7 +44,7 @@ pub fn standard(lane: Lane) -> Vec<Capability> {
 
 /// `None` for an option that no trial can prove yet. It stays unverified and
 /// costs no request.
-pub(super) fn trial(option: &Capability, model: &str) -> Option<Trial> {
+pub(crate) fn trial(option: &Capability, model: &str) -> Option<Trial> {
     use Capability::*;
     let lines = |lines: &[&str]| lines.iter().map(ToString::to_string).collect::<Vec<_>>();
     Some(match option {

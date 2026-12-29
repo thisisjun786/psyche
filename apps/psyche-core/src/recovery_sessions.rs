@@ -2,7 +2,8 @@
 //! Capture journals and their validated companion files under one lock.
 //! Never walk the operator's entire home.
 use crate::live::budget_name;
-use crate::{cli::Exit, exclusions, program::Failure, seat};
+use crate::{cli::Exit, program::Failure, seat};
+use psyche_kit::exclusions;
 use psyche_model::budget::Snapshot as BudgetSnapshot;
 use psyche_record::JournalBackup;
 use psyche_seat_pg::Journal;

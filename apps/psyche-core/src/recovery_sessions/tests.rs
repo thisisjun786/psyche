@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 use super::*;
-use crate::{exclusions::Exclusions, hands, index, live::talks::opening};
+use crate::{hands, index, live::talks::opening};
+use psyche_kit::exclusions::Exclusions;
 use psyche_record::Session;
 use psyche_types::{Delivery, Entry, Message, MessageId, RunId, SessionKey};
 
@@ -132,7 +133,7 @@ fn capture_and_replay_keep_only_the_latest_rule_names() {
             .contains("9918")
     );
     let latest = root.path().join("latest");
-    let id = crate::exclusions::owner_id(&owner);
+    let id = psyche_kit::exclusions::owner_id(&owner);
     sessions
         .restore(
             Some(&bytes),
@@ -198,7 +199,7 @@ fn missing_rules_and_links_fail_closed() {
     let kinds = dir
         .join(format!(
             "exclusions-{}",
-            crate::exclusions::owner_id(&owner)
+            psyche_kit::exclusions::owner_id(&owner)
         ))
         .join("kinds.json");
     fs::remove_file(&kinds).unwrap();

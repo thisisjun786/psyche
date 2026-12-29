@@ -1,0 +1,479 @@
+// SPDX-License-Identifier: MIT
+//! Wake independent workers at startup, at planned times and after durable run ends.
+use crate::{Report, engines::Engines};
+#[cfg(test)]
+use psyche_outlets::commit::Commit;
+use psyche_outlets::run::Worker;
+#[cfg(test)]
+use psyche_runtime::drive::seat::FileSeat;
+use psyche_runtime::{
+    Live, Module,
+    drive::{Driver, DriverSeat, Outcome, Runner},
+    host::private::PrivateHost,
+};
+use psyche_types::{At, Cancel, Committed, Owner, Refusal};
+use std::{sync::Arc, time::Duration};
+use tokio::{
+    runtime::Runtime,
+    sync::watch,
+    task::JoinHandle,
+    time::{Instant, sleep_until},
+};
+
+#[cfg(test)]
+mod schedule;
+#[cfg(test)]
+mod tests;
+#[cfg(test)]
+mod world;
+
+/// The host's wall clock. A test can hold or move it.
+pub type Clock = dyn Fn() -> At + Send + Sync;
+
+pub(crate) fn wall() -> At {
+    let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    At(since.unwrap_or_default().as_millis() as u64)
+}
+
+// Independent of the seat's try limit: an unavailable model refunds its try.
+const MAX_FAILURES: u32 = Live::WORKER_FAILURE_LIMIT;
+
+const MODEL_REFUSED: &str = "model refused the request";
+
+async fn planned_wake(at: At, scanned_at: At, clock: &Clock, overdue_secs: &mut u64) {
+    if at <= scanned_at {
+        // A quiet worker can keep returning the same overdue time.
+        tokio::time::sleep(Duration::from_secs(*overdue_secs)).await;
+        *overdue_secs = (*overdue_secs * 2).min(60);
+        return;
+    }
+    *overdue_secs = 1;
+    // Limit the delay after suspend or a forward jump. A backwards jump
+    // must not run the step early just because the timer expired.
+    loop {
+        let remaining = at.0.saturating_sub(clock().0);
+        if remaining == 0 {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(remaining.min(60_000))).await;
+    }
+}
+
+fn pending(report: &Report, worker: &str, reason: &str, attempts: u32) {
+    report(&format!(
+        "{worker} could not finish its step ({reason}, attempts: {attempts}). Leaving work pending."
+    ));
+}
+
+struct WorkerRun {
+    live: Option<Live>,
+    cancel: Cancel,
+    module: Module,
+}
+
+impl WorkerRun {
+    fn stop(&self, cause: Module) {
+        if let Some(live) = &self.live {
+            live.health().stop(cause);
+        }
+        self.cancel.cancel();
+    }
+}
+
+impl Drop for WorkerRun {
+    fn drop(&mut self) {
+        // Tokio catches a panic long before the host joins the job at shutdown.
+        if std::thread::panicking() {
+            self.stop(self.module.clone());
+        }
+    }
+}
+
+/// Runs each engine's worker beside the conversation, retries it with growing
+/// delays and stops the run when a required engine cannot go on.
+pub struct Background {
+    pub wake: watch::Sender<()>,
+    pub cancel: Cancel,
+    pub wait: bool,
+    pub live: Option<Live>,
+    pub window_seconds: Option<std::num::NonZeroU64>,
+    engines: Engines,
+    report: Report,
+    jobs: Vec<JoinHandle<()>>,
+}
+
+impl Background {
+    pub fn new(wait: bool, engines: Engines, report: Report) -> Self {
+        Self {
+            wake: watch::channel(()).0,
+            cancel: Cancel::default(),
+            wait,
+            live: None,
+            window_seconds: None,
+            engines,
+            report,
+            jobs: Vec::new(),
+        }
+    }
+
+    pub fn start(
+        &mut self,
+        rt: &Runtime,
+        host: Arc<PrivateHost>,
+        seat: Arc<dyn DriverSeat>,
+        owner: Owner,
+        worker: impl Worker + 'static,
+    ) {
+        self.launch::<true>(rt.handle(), host, seat, owner, worker, Arc::new(wall));
+    }
+
+    #[cfg(test)]
+    fn start_with(
+        &mut self,
+        rt: &tokio::runtime::Handle,
+        host: Arc<PrivateHost>,
+        seat: Arc<dyn DriverSeat>,
+        owner: Owner,
+        worker: impl Worker + 'static,
+        clock: Arc<Clock>,
+    ) {
+        self.launch::<false>(rt, host, seat, owner, worker, clock);
+    }
+
+    fn launch<const PROCESS_START: bool>(
+        &mut self,
+        rt: &tokio::runtime::Handle,
+        host: Arc<PrivateHost>,
+        seat: Arc<dyn DriverSeat>,
+        owner: Owner,
+        worker: impl Worker + 'static,
+        clock: Arc<Clock>,
+    ) {
+        let mut wakes = self.wake.subscribe();
+        let report_wait = self.wait;
+        let window = self.window_seconds;
+        let (engines, report) = (self.engines.clone(), self.report.clone());
+        let mut run = WorkerRun {
+            live: self.live.clone(),
+            cancel: self.cancel.clone(),
+            module: Module::Icarus,
+        };
+        let job = async move {
+            run.module = engines.module(worker.name());
+            let module = run.module.clone();
+            let cancel = &run.cancel;
+            let live = run.live.as_ref();
+            let mut repair = live.is_some_and(|live| live.pending_repair(module.clone()));
+            if cancel.is_cancelled() {
+                return;
+            }
+            if seat.start(worker.name()).await.is_err() {
+                return run.stop(Module::Mnemosyne);
+            }
+            if PROCESS_START {
+                let name = worker.name();
+                match seat.halted(name, &owner).await {
+                    Ok(Some(_)) => {
+                        if seat.resume(name, &owner).await.is_err() {
+                            return run.stop(Module::Mnemosyne);
+                        }
+                    }
+                    Ok(None) => {}
+                    Err(_) => return run.stop(Module::Mnemosyne),
+                }
+            }
+            let driver = Driver {
+                seat,
+                host: Runner::Private(&host),
+                owner: &owner,
+                hold_ms: 30_000,
+                max_tries: 3,
+            };
+            let mut held: Option<(At, Instant)> = None;
+            let mut refused_until = None;
+            let mut overdue_secs = 1;
+            let mut failures = 0_u32;
+            let mut first = true;
+            'wake: loop {
+                while !cancel.is_cancelled() {
+                    let started = Instant::now();
+                    let mut now = clock();
+                    // A backwards wall jump cannot renew the same lease.
+                    if let Some((until, deadline)) = held
+                        && started >= deadline
+                    {
+                        now = now.max(until);
+                    }
+                    let result = driver.work(&worker, now, cancel).await;
+                    if result.lost_receipts != 0 {
+                        report(&format!(
+                            "missing {} usage receipts for {}",
+                            result.lost_receipts,
+                            worker.name()
+                        ));
+                    }
+                    let previous = held.take();
+                    let prior_refusal = refused_until.take();
+                    let cause = match result.outcome {
+                        Outcome::ModelFailed(_) => Module::Gateway,
+                        Outcome::Unsure(_) => Module::Mnemosyne,
+                        _ => module.clone(),
+                    };
+                    let (reason, stop_on_close) = match result.outcome {
+                        Outcome::Committed(Committed::Written(_) | Committed::Already(_))
+                        | Outcome::Already => {
+                            if (first || failures > 0)
+                                && let Some(live) = live
+                                && live.worker_progress(module.clone(), Ok(())).await.is_err()
+                            {
+                                return run.stop(Module::Mnemosyne);
+                            }
+                            repair = false;
+                            first = false;
+                            failures = 0;
+                            overdue_secs = 1;
+                            tokio::task::yield_now().await;
+                            continue;
+                        }
+                        Outcome::Quiet => {
+                            // A deadline can pass during selection. Ask from the time next saw.
+                            let schedule = tokio::select! {
+                                biased;
+                                _ = cancel.cancelled() => return,
+                                wake = wakes.changed() => match wake {
+                                    Ok(()) => {
+                                        overdue_secs = 1;
+                                        continue 'wake;
+                                    }
+                                    Err(_) => return,
+                                },
+                                result = worker.wake_at(&owner, now) => result,
+                            };
+                            if let Ok(at) = schedule {
+                                // An idle scan confirms progress only after the schedule
+                                // lookup succeeds. A wake by itself leaves the streak intact.
+                                if (first || failures > 0)
+                                    && let Some(live) = live
+                                    && live.worker_progress(module.clone(), Ok(())).await.is_err()
+                                {
+                                    return run.stop(Module::Mnemosyne);
+                                }
+                                repair = false;
+                                first = false;
+                                failures = 0;
+                                let Some(at) = at else { break };
+                                tokio::select! {
+                                    _ = cancel.cancelled() => return,
+                                    wake = wakes.changed() => {
+                                        if wake.is_err() { return; }
+                                        overdue_secs = 1;
+                                    }
+                                    _ = planned_wake(at, now, &*clock, &mut overdue_secs) => {}
+                                }
+                                continue 'wake;
+                            }
+                            ("worker could not schedule work", false)
+                        }
+                        Outcome::Yielded | Outcome::Cancelled
+                            if repair && !cancel.is_cancelled() =>
+                        {
+                            return run.stop(module);
+                        }
+                        Outcome::Yielded => break,
+                        Outcome::Held(until) => {
+                            // Another holder can take over during retry backoff.
+                            refused_until = prior_refusal.filter(|&expiry| expiry == until);
+                            let mut deadline = started + Duration::from_millis(until.0 - now.0);
+                            if let Some((prior, end)) = previous
+                                && prior == until
+                            {
+                                deadline = deadline.min(end);
+                            } else if report_wait {
+                                report(&format!(
+                                    "waiting for {} until {} (Unix milliseconds)",
+                                    worker.name(),
+                                    until.0
+                                ));
+                            }
+                            held = Some((until, deadline));
+                            // Drain ordinary leases even after the sender closes.
+                            // A refused request stays pending instead.
+                            tokio::select! {
+                                _ = cancel.cancelled() => return,
+                                wake = async {
+                                    let wake = wakes.changed().await;
+                                    if wake.is_err() && refused_until.is_none() {
+                                        std::future::pending().await
+                                    } else {
+                                        wake
+                                    }
+                                } => if wake.is_err() {
+                                    pending(&report, worker.name(), MODEL_REFUSED, failures);
+                                    return;
+                                } else {
+                                    overdue_secs = 1;
+                                },
+                                _ = sleep_until(deadline) => {},
+                            }
+                            continue;
+                        }
+                        Outcome::TimedOut => ("ran out of time before a model call", false),
+                        Outcome::Cancelled => return,
+                        Outcome::Halted(_) => {
+                            report(&format!(
+                                "{} stopped after three consecutive give-ups. Open the session again to retry with new work.",
+                                worker.name()
+                            ));
+                            return run.stop(module);
+                        }
+                        // The seat counts unreadable answers through to give-up.
+                        Outcome::Unreadable => ("unreadable answer", false),
+                        // Leave a refused request pending rather than holding up exit.
+                        Outcome::ModelRefused(_, until) => {
+                            refused_until = Some(until);
+                            (MODEL_REFUSED, true)
+                        }
+                        // A deferred probe cannot certify an exhausted worker as healthy.
+                        Outcome::BudgetDeferred(_) if repair => return run.stop(module),
+                        Outcome::BudgetDeferred(psyche_types::BudgetStop::Busy) => {
+                            ("background model busy", false)
+                        }
+                        Outcome::BudgetDeferred(reason) => {
+                            report(&format!(
+                                "{} deferred by background budget ({reason:?}). Leaving work pending.",
+                                worker.name()
+                            ));
+                            let Some(seconds) =
+                                window.filter(|_| reason != psyche_types::BudgetStop::Unconfirmed)
+                            else {
+                                return;
+                            };
+                            let width = seconds.get().saturating_mul(1000);
+                            let delay = width - clock().0 % width;
+                            tokio::select! {
+                                _ = cancel.cancelled() => return,
+                                _ = async { while wakes.changed().await.is_ok() {} } => return,
+                                _ = tokio::time::sleep(Duration::from_millis(delay)) => continue 'wake,
+                            }
+                        }
+                        Outcome::LocalPolicyBlock => {
+                            // Keep the foreground session available. Wait for new work
+                            // instead of scheduling a provider retry for this request.
+                            report(&format!(
+                                "{} stopped by local policy (local_policy_block). Leaving work pending.",
+                                worker.name()
+                            ));
+                            break;
+                        }
+                        Outcome::ModelFailed(_) => ("model unavailable", false),
+                        Outcome::Worker(_) => ("worker could not select work", false),
+                        Outcome::Unsure(_) => ("engine storage could not confirm the step", false),
+                        // Ask for fresh work, never replay a rejected or uncertain write.
+                        Outcome::Refused(reason)
+                        | Outcome::Committed(Committed::Refused(reason)) => match reason {
+                            Refusal::Stopped => return run.stop(module),
+                            Refusal::Changed
+                            | Refusal::NotHeld
+                            | Refusal::Withdrawn
+                            | Refusal::NotAllowed
+                            | Refusal::Invalid => ("step refused", false),
+                        },
+                    };
+                    // A failed probe leaves the exhausted streak intact, even for
+                    // failures that would normally count only against a seat claim.
+                    if repair {
+                        return run.stop(cause);
+                    }
+                    // Unreadable and refused answers retain a counted seat claim.
+                    // Connection and selection failures have no such receipt.
+                    // A withdrawn or superseded proposal also needs a fresh
+                    // selection. It says nothing about engine availability.
+                    if !matches!(
+                        result.outcome,
+                        Outcome::Unreadable
+                            | Outcome::ModelRefused(..)
+                            | Outcome::BudgetDeferred(_)
+                            | Outcome::Refused(
+                                Refusal::Changed | Refusal::NotHeld | Refusal::Withdrawn
+                            )
+                            | Outcome::Committed(Committed::Refused(
+                                Refusal::Changed | Refusal::NotHeld | Refusal::Withdrawn
+                            ))
+                    ) {
+                        let attempts = if let Some(live) = live {
+                            match live
+                                .worker_progress(module.clone(), Err(cause.clone()))
+                                .await
+                            {
+                                Ok(attempts) => attempts,
+                                Err(_) => return run.stop(Module::Mnemosyne),
+                            }
+                        } else {
+                            failures.saturating_add(1)
+                        };
+                        if attempts >= MAX_FAILURES {
+                            return run.stop(cause);
+                        }
+                        failures = attempts - 1;
+                    }
+                    if failures == 0 {
+                        report(&format!(
+                            "{} could not finish its step ({reason}). Will ask again.",
+                            worker.name()
+                        ));
+                    }
+                    let delay = Duration::from_secs((1 << failures.min(6)).min(60));
+                    failures = failures.saturating_add(1);
+                    // Wakes coalesce during backoff. Only shutdown may cut it short.
+                    tokio::select! {
+                        _ = cancel.cancelled() => return,
+                        _ = async { while wakes.changed().await.is_ok() { overdue_secs = 1; } },
+                            if report_wait && stop_on_close => {
+                            pending(&report, worker.name(), reason, failures);
+                            return;
+                        }
+                        _ = sleep_until(Instant::now() + delay) => {}
+                    }
+                }
+                // A wake during a step is retained, even if the sender has
+                // since closed. Several new runs need only one fresh scan.
+                tokio::select! {
+                    _ = cancel.cancelled() => return,
+                    wake = wakes.changed() => if wake.is_err() { return },
+                }
+                overdue_secs = 1;
+            }
+        };
+        let health = self.live.as_ref().map(Live::health);
+        let cancel = self.cancel.clone();
+        self.jobs.push(rt.spawn(async move {
+            let Some(health) = health else {
+                return job.await;
+            };
+            // Stop independently of the event reader. Let an in-flight driver
+            // release its claim and account for usage after signalling cancellation.
+            tokio::pin!(job);
+            tokio::select! {
+                biased;
+                _ = health.stopped() => cancel.cancel(),
+                () = &mut job => return,
+            }
+            job.await;
+        }));
+    }
+
+    /// Wait for the workers if asked to, otherwise stop them. Call this before
+    /// the runtime ends so that each one releases its claim.
+    pub async fn finish(self, interrupted: bool) {
+        if !self.wait || interrupted {
+            self.cancel.cancel();
+        }
+        let report = self.report;
+        drop(self.wake);
+        for job in self.jobs {
+            if job.await.is_err() {
+                report("background worker stopped unexpectedly");
+            }
+        }
+    }
+}

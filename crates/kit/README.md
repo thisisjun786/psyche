@@ -1,0 +1,68 @@
+# Assembly kit
+
+`psyche-kit` holds the parts of a core that every product would otherwise write
+again: privacy exclusions, supervision of background engines, memory actions,
+withdrawal, session tools and the order in which contributions reach a run.
+The [runtime](../runtime/README.md) runs one session. The kit joins engines
+to it. The product keeps its name, its commands, its presets and its choice of
+engines and model.
+
+The kit names no engine and depends on none, nor on a model gateway. The
+[layer check](../../scripts/ci/check_icarus_layers.py) refuses such a dependency.
+[`psyche-second-core`](../second-core/README.md) is a small core built this way.
+
+## Assemble a core
+
+1. List the engines in one [`Engines`](src/engines.rs) table. Each entry has the
+   worker's name, the `Module` that stops with it and the proposal kinds it may
+   commit. An engine that is not listed writes nothing. Pass `Engines::allows`
+   to the seat's kind policy.
+2. Open [`Exclusions`](src/exclusions.rs) before anything reads the journal, then
+   wrap the conversation's model with `wrap`. On resume, pass the recorded
+   entries to `recall`.
+3. Register the engines' Plugs and declare the required ones. Then call
+   [`assemble`](src/assembly.rs) to add the caller's instructions and folder guides.
+4. Open the session, set `Background::live` and start one worker per engine with
+   [`Background::start`](src/background.rs). Send on `wake` after each ended run.
+5. To close, call `Background::finish` first and `Live::close` second. A worker
+   may still have to record its last failure.
+
+## Leave a detail out
+
+A person can say "my locker number is 5528, don't keep it". Call `late` and then
+`input` with every message before it reaches `Live::say`, and record only the
+text that `input` returns. The wrapped model adds the value to one send and
+removes it from the answer, including an answer that spells it out. The rule
+survives a restart and covers the owner's other sessions.
+
+`late` handles a request that comes after the detail was said. If `can_conceal`
+is false, do not start an answer. Tell the person which messages hold the detail.
+
+Call `clear` if the runtime refuses the message. Engines read the journal, so
+they never see the value. Their requests do not pass through the wrapper.
+Supply a [`RuleLog`](src/exclusions.rs) if the rules must also survive a restored
+backup. A rule changes only after the log has recorded it.
+
+## Supervise the engines
+
+`Background` runs each worker beside the conversation, waits for its planned
+times and retries with growing delays. If a required engine or the storage
+cannot go on, it stops the run under the `Module` from the table. Lines
+for the person go through [`Report`](src/lib.rs) and hold no conversation text.
+
+## Other parts
+
+| Module | Use |
+| --- | --- |
+| [`actions`](src/actions.rs) | Add an engine's tools, such as saving a memory, to the session's tools. The adapter checks each call against the journal first |
+| [`forget`](src/forget.rs) | Find the message a person wants withdrawn and follow an interrupted withdrawal |
+| [`hands`](src/hands.rs), [`children`](src/children.rs) | Bind the session's and each child's tools to a trusted worker program |
+| [`judgments`](src/judgments.rs) | Ask a judge for advice without letting it stop a conversation |
+| [`seat`](src/seat.rs) | `CoreSeat`, the storage that all of the above share |
+| [`seat_test`](src/seat_test.rs) | Hide a seat's concrete type to test a core against the interface alone |
+
+## Test
+
+```sh
+cargo test --locked -p psyche-kit
+```

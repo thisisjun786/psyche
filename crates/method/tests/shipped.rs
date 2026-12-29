@@ -5,11 +5,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 
+use psyche_method::format::{Catalog, Manifest, Proof, Scenario};
 use serde_norway::Value;
 
 type Files = BTreeMap<String, String>;
-
-const LISTS: [&str; 4] = ["entry", "listed", "on_request", "never"];
 
 fn shipped() -> Files {
     fn walk(root: &Path, dir: &Path, files: &mut Files) {
@@ -42,11 +41,6 @@ fn yaml(files: &Files, path: &str) -> Value {
         .unwrap_or_default()
 }
 
-fn names(value: &Value) -> Vec<&str> {
-    let items = value.as_sequence().into_iter().flatten();
-    items.filter_map(Value::as_str).collect()
-}
-
 fn skills(files: &Files) -> BTreeSet<&str> {
     let pages = files.keys().filter_map(|path| {
         path.strip_prefix("skills/")?
@@ -56,74 +50,45 @@ fn skills(files: &Files) -> BTreeSet<&str> {
     pages.collect()
 }
 
-fn kits(files: &Files) -> BTreeMap<&str, Value> {
-    let folders = files
+fn kits(files: &Files, faults: &mut Vec<String>) -> Vec<Manifest> {
+    let folders: BTreeSet<_> = files
         .keys()
-        .filter_map(|path| Some(path.strip_prefix("kits/")?.split_once('/')?.0));
+        .filter_map(|path| Some(path.strip_prefix("kits/")?.split_once('/')?.0))
+        .collect();
     folders
-        .map(|kind| (kind, yaml(files, &format!("kits/{kind}/manifest.yaml"))))
+        .into_iter()
+        .filter_map(|kind| {
+            let Some(yaml) = files.get(&format!("kits/{kind}/manifest.yaml")) else {
+                faults.push(format!("{kind}: the manifest is missing"));
+                return None;
+            };
+            Manifest::parse(kind, yaml)
+                .map_err(|e| faults.push(format!("{kind}: {e}")))
+                .ok()
+        })
         .collect()
 }
 
-/// Whether some run of the kit can open the skill, a requested one included.
-fn gives(kind: &str, skill: &str, kits: &BTreeMap<&str, Value>) -> bool {
-    let holds = |kit: &Value, list: &str| names(&kit["skills"][list]).contains(&skill);
-    let kit = &kits[kind];
-    if holds(kit, "never") {
-        return false;
-    }
-    if ["entry", "on_request", "listed"]
-        .iter()
-        .any(|list| holds(kit, list))
-    {
-        return true;
-    }
-    kit["skills"]["listed"].as_str() == Some("all")
-        && !kits
-            .iter()
-            .any(|(other, kit)| *other != kind && holds(kit, "entry"))
-}
-
-fn kit_faults(files: &Files) -> Vec<String> {
-    let (skills, kits) = (skills(files), kits(files));
+fn kit_faults(files: &Files, kits: &[Manifest]) -> Vec<String> {
+    let skills = skills(files);
     let mut faults = Vec::new();
-    for (kind, kit) in &kits {
-        if kit["kind"].as_str() != Some(kind) {
-            faults.push(format!("{kind}: the manifest does not declare this kind"));
-        }
+    for kit in kits {
+        let kind = &kit.kind;
         if !yaml(files, &format!("kits/{kind}/config.sample.yaml")).is_mapping() {
             faults.push(format!("{kind}: the sample config is no mapping"));
         }
-        if names(&kit["skills"]["entry"]).is_empty() {
-            faults.push(format!("{kind}: no entry skill"));
-        }
-        let mut seen = BTreeSet::new();
-        for list in LISTS {
-            let value = &kit["skills"][list];
-            if !value.is_sequence() && !(list == "listed" && value.as_str() == Some("all")) {
-                faults.push(format!("{kind}: {list} is no list"));
+        for name in kit.skills.names() {
+            if !skills.contains(name.as_str()) {
+                faults.push(format!("{kind}: {name} is no skill"));
             }
-            if value
-                .as_sequence()
-                .is_some_and(|items| items.iter().any(|name| !name.is_string()))
+        }
+        for proof in &kit.checks.proof {
+            if let Proof::Rerun(script) = proof
+                && (!files.contains_key(&format!("skills/{script}"))
+                    || !kit
+                        .skills
+                        .can_supply(script.split('/').next().unwrap(), kits))
             {
-                faults.push(format!("{kind}: {list} holds something other than a name"));
-            }
-            for name in names(value) {
-                if !skills.contains(name) {
-                    faults.push(format!("{kind}: {name} is no skill"));
-                }
-                if !seen.insert(name) {
-                    faults.push(format!("{kind}: {name} is listed twice"));
-                }
-            }
-        }
-        for proof in kit["checks"]["proof"].as_sequence().into_iter().flatten() {
-            let Some(script) = proof["rerun"].as_str() else {
-                continue;
-            };
-            let skill = script.split('/').next().unwrap();
-            if !files.contains_key(&format!("skills/{script}")) || !gives(kind, skill, &kits) {
                 faults.push(format!("{kind}: a run cannot rerun {script}"));
             }
         }
@@ -131,8 +96,8 @@ fn kit_faults(files: &Files) -> Vec<String> {
     faults
 }
 
-fn link_faults(files: &Files) -> Vec<String> {
-    let (skills, kits) = (skills(files), kits(files));
+fn link_faults(files: &Files, kits: &[Manifest]) -> Vec<String> {
+    let skills = skills(files);
     let mut faults = Vec::new();
     for (page, text) in files {
         if !page.starts_with("skills/") || !page.ends_with(".md") {
@@ -165,8 +130,9 @@ fn link_faults(files: &Files) -> Vec<String> {
                 continue;
             };
             let to = to.split('/').next().unwrap();
-            for kind in kits.keys() {
-                if gives(kind, from, &kits) && !gives(kind, to, &kits) {
+            for kit in kits {
+                let kind = &kit.kind;
+                if kit.skills.can_supply(from, kits) && !kit.skills.can_supply(to, kits) {
                     faults.push(format!(
                         "{page} links to {to}, which no {kind} run is given"
                     ));
@@ -216,18 +182,24 @@ fn principle_faults(files: &Files) -> Vec<String> {
     faults
 }
 
-fn scenario_faults(files: &Files) -> Vec<String> {
+fn scenario_faults(files: &Files, kits: &[Manifest]) -> Vec<String> {
     let index = yaml(files, "workflows/index.yaml");
-    let part = |axis: &str, key: &Value| {
-        let entries = index[axis].as_sequence().into_iter().flatten();
-        entries.map(|entry| &entry["key"]).any(|known| known == key)
-            && key
-                .as_str()
-                .is_some_and(|key| files.contains_key(&format!("workflows/{axis}/{key}.md")))
+    let parts = |axis: &str| {
+        index[axis]
+            .as_sequence()
+            .unwrap()
+            .iter()
+            .filter_map(|entry| entry["key"].as_str())
+            .filter(|key| files.contains_key(&format!("workflows/{axis}/{key}.md")))
+            .collect::<Vec<_>>()
     };
-    let kits = kits(files);
-    let retired: Vec<&str> = files["scenarios/retired.txt"].lines().collect();
     let mut faults = Vec::new();
+    let catalog = Catalog {
+        kits,
+        how: &parts("how"),
+        what: &parts("what"),
+        retired: &files["scenarios/retired.txt"],
+    };
     for path in files.keys() {
         let Some(id) = path
             .strip_prefix("scenarios/")
@@ -235,36 +207,30 @@ fn scenario_faults(files: &Files) -> Vec<String> {
         else {
             continue;
         };
-        let scenario = yaml(files, path);
-        if scenario["id"].as_str() != Some(id) || retired.contains(&id) {
-            faults.push(format!("{id}: the ID is not the file name, or is retired"));
-        }
-        let (how, what) = (&scenario["playbook"]["how"], &scenario["playbook"]["what"]);
-        if !part("how", how) || !(what.is_null() || part("what", what)) {
-            faults.push(format!("{id}: the playbook does not exist"));
-        }
-        if !scenario["kits"].is_sequence()
-            || names(&scenario["kits"])
-                .iter()
-                .any(|kit| !kits.contains_key(kit))
-        {
-            faults.push(format!("{id}: a kit does not exist"));
+        if let Err(e) = Scenario::parse(id, &files[path], &catalog) {
+            faults.push(format!("{id}: {e}"));
         }
     }
     faults
 }
 
 fn faults(files: &Files) -> Vec<String> {
-    [kit_faults, link_faults, principle_faults, scenario_faults]
-        .iter()
-        .flat_map(|check| check(files))
-        .collect()
+    let mut faults = Vec::new();
+    let kits = kits(files, &mut faults);
+    faults.extend(kit_faults(files, &kits));
+    faults.extend(link_faults(files, &kits));
+    faults.extend(principle_faults(files));
+    faults.extend(scenario_faults(files, &kits));
+    faults
 }
 
 #[test]
 fn the_shipped_library_holds_together() {
     let files = shipped();
-    assert!(kits(&files).len() >= 7 && files.contains_key("scenarios/book-korail-train.yaml"));
+    assert!(
+        kits(&files, &mut Vec::new()).len() >= 7
+            && files.contains_key("scenarios/book-korail-train.yaml")
+    );
     assert_eq!(faults(&files), Vec::<String>::new());
 }
 
@@ -277,13 +243,13 @@ fn each_broken_rule_is_named() {
             "kits/timetable/manifest.yaml",
             "entry: [timetable-lookup]",
             "entry: []",
-            "no entry skill",
+            "empty entry skills",
         ),
         (
             "kits/image/manifest.yaml",
             "never: []",
             "never: [123]",
-            "other than a name",
+            "invalid string",
         ),
         (
             "skills/tdd/SKILL.md",
@@ -295,13 +261,13 @@ fn each_broken_rule_is_named() {
             "workflows/index.yaml",
             "key: review\n",
             "key: reviewed\n",
-            "playbook does not exist",
+            "playbook reference",
         ),
         (
             "kits/image/manifest.yaml",
             "kind: image",
             "kind: other",
-            "does not declare",
+            "kit folder",
         ),
         (
             "kits/image/manifest.yaml",
@@ -313,13 +279,13 @@ fn each_broken_rule_is_named() {
             "kits/image/manifest.yaml",
             "never: []",
             "never: [image-judge]",
-            "listed twice",
+            "duplicate list item",
         ),
         (
             "kits/image/manifest.yaml",
             "never: []",
             "never: none",
-            "never is no list",
+            "invalid list",
         ),
         (
             "kits/image/manifest.yaml",
@@ -331,7 +297,7 @@ fn each_broken_rule_is_named() {
             "kits/image/manifest.yaml",
             "image-judge/scripts/check.mjs",
             "timetable-lookup/scripts/check.mjs",
-            "cannot rerun",
+            "rerun skill",
         ),
         (
             "skills/tdd/SKILL.md",
@@ -367,25 +333,25 @@ fn each_broken_rule_is_named() {
             "scenarios/book-korail-train.yaml",
             "id: book-korail-train",
             "id: other",
-            "not the file name",
+            "file name or retired ID",
         ),
         (
             "scenarios/retired.txt",
             "",
             "\nbook-korail-train\n",
-            "is retired",
+            "retired ID",
         ),
         (
             "scenarios/compare-household-goods.yaml",
             "how: review",
             "how: no-such",
-            "playbook does not exist",
+            "playbook reference",
         ),
         (
             "scenarios/compare-household-goods.yaml",
             "kits: []",
             "kits: [no-such]",
-            "kit does not exist",
+            "kit reference",
         ),
     ];
     for (path, from, to, fault) in edits {
@@ -425,5 +391,5 @@ fn a_requested_skill_can_supply_a_check() {
         1,
     );
     assert!(kit.contains("on_request: [image-judge]"));
-    assert_eq!(kit_faults(&files), Vec::<String>::new());
+    assert_eq!(faults(&files), Vec::<String>::new());
 }

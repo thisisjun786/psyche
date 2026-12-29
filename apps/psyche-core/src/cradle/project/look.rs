@@ -30,9 +30,12 @@ pub(super) enum State {
     },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Entry {
     pub state: State,
+    /// Git's modes and object names. A staged version can change while the
+    /// file itself does not. Empty for a file Git does not track.
+    pub index: String,
     /// Time and size, or `None` once the file is gone.
     pub stamp: Option<(SystemTime, u64)>,
 }
@@ -215,12 +218,17 @@ fn status(checkout: &Checkout<'_>, until: Instant) -> Option<Status> {
     };
     let listed = expand(checkout, listed, until)?;
     let mut files = BTreeMap::new();
-    for (path, state) in listed {
+    for (path, state, index) in listed {
         if Instant::now() >= until || files.len() >= MAX_FILES {
             return None;
         }
         let stamp = stamp(&folder.join(&path));
-        files.insert(path, Entry { state, stamp });
+        let entry = Entry {
+            state,
+            index,
+            stamp,
+        };
+        files.insert(path, entry);
     }
     repository.underway = [
         ("MERGE_HEAD", "merge"),
@@ -241,7 +249,7 @@ fn status(checkout: &Checkout<'_>, until: Instant) -> Option<Status> {
 /// Git names a new directory alone, whose time says nothing about an edit to a
 /// file inside. List those files. Generated directories stay one name.
 fn expand(checkout: &Checkout<'_>, listed: Listed, until: Instant) -> Option<Listed> {
-    let (dirs, mut files): (Listed, Listed) = listed.into_iter().partition(|(path, state)| {
+    let (dirs, mut files): (Listed, Listed) = listed.into_iter().partition(|(path, state, _)| {
         let name = path.strip_suffix('/').map(|path| path.rsplit('/').next());
         *state == State::Untracked
             && name.is_some_and(|name| name.is_none_or(|name| !GENERATED.contains(&name)))
@@ -250,12 +258,18 @@ fn expand(checkout: &Checkout<'_>, listed: Listed, until: Instant) -> Option<Lis
         return Some(files);
     }
     let mut args = vec!["ls-files", "--others", "--exclude-standard", "-z", "--"];
-    args.extend(dirs.iter().map(|(path, _)| path.as_str()));
+    args.extend(dirs.iter().map(|(path, ..)| path.as_str()));
     let output = run(checkout, &args, until)?;
     let found = output
         .split(|byte| *byte == 0)
         .filter(|path| !path.is_empty());
-    files.extend(found.map(|path| (String::from_utf8_lossy(path).into(), State::Untracked)));
+    files.extend(found.map(|path| {
+        (
+            String::from_utf8_lossy(path).into(),
+            State::Untracked,
+            String::new(),
+        )
+    }));
     Some(files)
 }
 
@@ -285,7 +299,8 @@ fn output(mut command: Command, until: Instant) -> Option<Vec<u8>> {
     (ended && bytes.len() as u64 <= MAX_OUTPUT).then_some(bytes)
 }
 
-type Listed = Vec<(String, State)>;
+/// Path, state and what `Entry::index` keeps.
+type Listed = Vec<(String, State, String)>;
 
 /// Reads `git status --porcelain=v2 -z`, or gives `None` for any other format.
 /// Without a list, the folder itself is untracked.
@@ -329,12 +344,13 @@ fn parse(output: &[u8], folder: &Path) -> Option<(Repository, Option<Listed>)> {
             "?" => (rest, State::Untracked),
             _ => return None,
         };
+        let index = rest.strip_suffix(path)?;
         match Path::new(path).strip_prefix(folder) {
             Ok(inside) if !inside.as_os_str().is_empty() => {
                 let slash = if path.ends_with('/') { "/" } else { "" };
                 let path = format!("{}{slash}", inside.to_string_lossy());
                 if let Some(files) = &mut files {
-                    files.push((path, state));
+                    files.push((path, state, index.trim_end().into()));
                 }
             }
             // The folder itself, or one above it, is what is untracked.
@@ -382,7 +398,15 @@ fn plain(folder: &Path, until: Instant) -> Option<Work> {
             let state = State::Plain;
             let stamp = stamp(&path);
             let path = path.strip_prefix(folder).ok()?.to_string_lossy().into();
-            work.files.insert(path, Entry { state, stamp });
+            let index = String::new();
+            work.files.insert(
+                path,
+                Entry {
+                    state,
+                    index,
+                    stamp,
+                },
+            );
         }
     }
     Some(work)

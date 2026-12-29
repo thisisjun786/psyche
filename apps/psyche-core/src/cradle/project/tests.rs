@@ -34,6 +34,16 @@ fn commit(root: &Path) {
     git(root, &["commit", "-q", "-m", "work"]);
 }
 
+/// Stores the file `staged` and gives its object name.
+fn object(root: &Path) -> String {
+    let output = Command::new("git")
+        .args(["hash-object", "-w", "staged"])
+        .current_dir(root)
+        .output()
+        .unwrap();
+    String::from_utf8(output.stdout).unwrap().trim().into()
+}
+
 fn key() -> SessionKey {
     SessionKey {
         owner: Owner::new("psyche", "local", "core").unwrap(),
@@ -136,6 +146,25 @@ async fn only_what_changed_between_turns_is_told_and_nothing_is_written() {
     fs::write(root.join("b.rs"), "the person's second thought").unwrap();
     let text = turn(&project, "Go on", || {}).await.unwrap();
     assert!(text.contains("Changed since your last turn (1): \"b.rs\"\n"));
+
+    // So does another staged version behind the same file.
+    let staged = |content: &str| {
+        fs::write(root.join("staged"), content).unwrap();
+        git(
+            root,
+            &[
+                "update-index",
+                "--cacheinfo",
+                &format!("100644,{},a.rs", object(root)),
+            ],
+        );
+        fs::remove_file(root.join("staged")).unwrap();
+    };
+    staged("first");
+    turn(&project, "Go on", || {}).await.unwrap();
+    staged("second");
+    let text = turn(&project, "Go on", || {}).await.unwrap();
+    assert!(text.contains("Changed since your last turn (1): \"a.rs\"\n"));
 
     commit(root);
     let text = turn(&project, "Go on", || {}).await.unwrap();

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Read a `sh` command without running it. Anything this reader does not
 //! understand counts as crossing, never as safe.
 use super::{Crossing, Workspace, resolve};

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Which tool calls stay in the working folder and which ones cross its edge.
 //! A gate can let the first kind run and ask the person once for the second.
 //!

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 //! The default agent as installed: work in the folder runs at once, and a call
 //! that crosses its edge waits for one answer. Every reply is scripted.
 #[path = "stop_work/rpc.rs"]

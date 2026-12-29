@@ -684,7 +684,7 @@ other programs, so filters and hooks of the repository do not run. The check
 is skipped for root, where that restriction does not hold, in a home
 directory and in a plain folder with more than 5,000 entries.
 
-The bundled product checks the project by default. An engine selection
+The bundled products check the project by default. An engine selection
 without `cradle` leaves it out, and so does `PSYCHE_PROJECT_CHECK=off`. A product loaded
 through `PSYCHE_PRODUCT` gets it only with `PSYCHE_PROJECT_CHECK=on`. A
 session with an active world never has it.

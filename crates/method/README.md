@@ -31,7 +31,30 @@ its own kit. Store the selected text in the opening and reuse it on replay.
 Call `Library::on_request` only for a person's explicit request. It checks
 the [code manifest](kits/code/manifest.yaml) for the restricted playbooks
 `arena`, `interrogate` and `swarm`. They stay outside the default catalog.
+`design-dialogue`, from the [design map kit](kits/design-map/manifest.yaml),
+opens the same way.
 Append the requested revision to the turn history after the opening.
+
+## Design map
+
+[`design_map`](src/design_map/mod.rs) reads the `.design-map/` folder of any repository: cards with acceptance criteria, a decision feed and evidence. The host implements `Checkout` to choose which files it may read. `DesignMap::load` returns only a map that passes every check, and each edit returns a new checked map for the host to review and write.
+
+| Need | Call |
+| --- | --- |
+| Print a card for a person or an implementer | `brief` with `Format::Issue` or `Format::Agent` |
+| Render the committed summary | `summary` |
+| Record a settled point or an open gate in the feed and on its cards | `record`, then save in the order of `writes` |
+| Draft an issue, then note its number. An open gate refuses both | `issue`, `link_issue` |
+| Require a card's `done_when` lines from a work [kit](src/kit.rs), then mark it verified | `checks`, `verify` |
+
+The `psyche-design-map` program does the same for one checkout, except `verify`, which needs the evidence of a run. It needs no model, network or other program:
+
+```sh
+cargo run -p psyche-method --bin psyche-design-map -- check
+cargo run -p psyche-method --bin psyche-design-map -- brief <id> --agent
+```
+
+The format and output follow the [`design-map`](https://github.com/thisisjun786/design-map) toolkit at `2a935767973ed2a197b73e2ef9b2da1b78d09f30`. [`tests/design_map/`](tests/design_map/) holds a map from an unrelated product with that toolkit's recorded output and refusals. Two points are stricter: a `proof` is checked in full on every card that has one, and briefs and summaries come only from a map that passes. The web viewer, project hub and shared CI workflows remain in the toolkit, and CI still calls it ([#405](https://github.com/thisisjun786/psyche/issues/405)).
 
 ## Inherited host assets
 

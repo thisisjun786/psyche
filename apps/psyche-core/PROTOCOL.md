@@ -255,7 +255,7 @@ Tool outcomes are `done`, `failed`, `blocked`, `cut` and `unknown`.
 
 The [pi RPC types](https://github.com/earendil-works/pi/blob/99807607b652a36197568751315ed14405b5c9d4/packages/coding-agent/src/modes/rpc/rpc-types.ts)
 informed request correlation and the two midway choices. The inherited
-LINA frames informed stream boundaries,
+frames of the earlier runtime informed stream boundaries,
 usage and stop confirmation. Psyche Core adds explicit permission decisions.
 No code was copied.
 

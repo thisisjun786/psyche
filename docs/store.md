@@ -1,8 +1,8 @@
 # Core database
 
-> Storage engine: [Mnemosyne](../crates/storage/README.md). Schemas `talk`, `goals`, `channels`, and `capture` below are inherited from LINA's migration history.
+> Storage engine: [Mnemosyne](../crates/storage/README.md). Schemas `talk`, `goals`, `channels`, and `capture` below come from the published migration history of the original server. That history is immutable, so its SQL roles, settings and functions keep the names it gave them.
 
-All structured persistent state lives in PostgreSQL with `pgvector` under `crates/storage/postgres/` (Docker Compose project `lina-server`, service `db`, volume `lina-server-pgdata`, init script `crates/storage/postgres/initdb/10-lina-store.sh`). Applied migrations in `crates/storage/postgres/migrations/` are immutable.
+All structured persistent state lives in PostgreSQL with `pgvector` under `crates/storage/postgres/` (Docker Compose project `original-store`, service `db`, volume `original-store-pgdata`, init script `crates/storage/postgres/initdb/10-original-store.sh`). Applied migrations in `crates/storage/postgres/migrations/` are immutable.
 
 ## Schemas
 
@@ -20,15 +20,11 @@ One schema per domain, plus `public` for shared platform tables.
 | `permissions` | call grants, decisions, writes a run may make outside its task folder (`write_grants`), pairings, the owner's passkeys and their challenges (`passkeys`, `passkey_challenges`), secret store connections and uses |
 | `public` | shared core tables: `schema_migrations`, `events`, `model_calls`, `quota_samples`, `quota_reading_sights` (account windows and first sights of future-dated readings), `settings`, the intake candidates' evaluation results (`intake_model_results`), web push (`push_subscriptions`, `pushes`), the scheduler (`routines`, `fires`), the node registry (`nodes`, `node_asks`, `node_probes`, and `machine_roster`, whose revisions `lina_app` can add and never change) and the last backup and check results (`storage_results`); migration `0220` moved `routines`, `fires`, `nodes` and `node_asks` out of `goals` |
 
-The `report` tool saves inline Markdown images such as `![Sales](charts/sales.png)` with the version in `goals.report_images`. The file must pass the same working folder check as `@file:`. A report can have up to 16 PNG, JPEG, GIF or WebP pictures totaling 20 MiB. Each file must match its extension and decode within 8192 pixels per side and a 64 MiB allocation limit. The stored body uses `images/0`, `images/1` and so on. `GET /api/lina/reports/{id}/images/{position}?version=1` reads through `goals.report_items` with the same access as the report. Omit `version` for the latest version.
-
-The tool refuses a report that shows more than 8,000 characters. The count is the Markdown outside `lina:fold` blocks and the titles of folds and callouts, so detail moved into a fold does not count. Before an agent writes a report in Korean it calls `report_guide`, which answers LINA's rules for a report document and the pinned Korean Protocol they build on ([report-document](../crates/method/skills/report-document/SKILL.md)). No other text follows those rules. [Maintaining the report rules](../crates/method/skills/report-document/references/maintaining.md) covers the source, the trial and the rollback.
-
 - [`crates/storage/postgres/renames.tsv`](../crates/storage/postgres/renames.tsv) maps every renamed object, from before migration `0206` and later, to its current name (tables, views, sequences, functions, domain types, indexes). `scripts/ci/check_old_names.py` and the upgrade rehearsal read it.
 
 ## Goal digest sizes
 
-Each main `goal_turn` request stores a JSON object in `public.model_calls.digest`. Its `bytes` counts the rendered digest and `window_cut` counts extra bytes removed after the three section limits. Each of `decisions`, `tasks`, `results` and `earlier` records bytes sent (`bytes`), item counts (`whole`, `lined`, `left_out`) and bytes removed from the items (`cut`). `earlier` is the optional "Earlier in this goal" section, which only fills space the others leave: a `bytes` of 0 with a `left_out` above 0 means that none of it fitted, and `window_cut` never counts it. Rows written before lina#1931 have no `earlier`. Earlier rows, subagent requests and other purposes have SQL NULL. Gateway token counts stay in `usage`.
+Each main `goal_turn` request stores a JSON object in `public.model_calls.digest`. Its `bytes` counts the rendered digest and `window_cut` counts extra bytes removed after the three section limits. Each of `decisions`, `tasks`, `results` and `earlier` records bytes sent (`bytes`), item counts (`whole`, `lined`, `left_out`) and bytes removed from the items (`cut`). `earlier` is the optional "Earlier in this goal" section, which only fills space the others leave: a `bytes` of 0 with a `left_out` above 0 means that none of it fitted, and `window_cut` never counts it. Rows written before that section existed have no `earlier`. Earlier rows, subagent requests and other purposes have SQL NULL. Gateway token counts stay in `usage`.
 
 The digest itself is a row of `talk.messages`. Its `native.quoted`, which the note with the person's words to a running goal turn has too, lists each message the text quotes as `{"message", "from", "to"}`: the message id and where its text starts and ends, in characters from the end of `content`. A forget finds the rows through the index `talk.messages_quoted`, replaces those characters, removes the entry and sets `native.quote_withdrawn`, which tells the start of a waiting goal turn to render its digest again. Rows from before migration 0431 have no `quoted`.
 
@@ -38,7 +34,7 @@ A `turn`, `goal_turn` or `subagent` row also keeps `conversation_id`, since a le
 
 | Role | Used by | Access |
 | --- | --- | --- |
-| `lina` | migrations, backup and restore through the owner connection | cluster superuser |
+| the owner (`STORE_USER`) | migrations, backup and restore through the owner connection | cluster superuser |
 | `lina_app` | the running application | scoped to `lina.agent_id` via `lina_agent_rows` / `public.lina_apply_agent_rls`; shared reads on `scope = 'agents'` and `*` rows; restrictive person/group `holder` RLS (`public.lina_apply_holder_rls`, `public.lina_current_holders()`, `public.lina_current_person()`) on every `memory` table with `agent_id`, `talk.conversations`, and `talk.messages`, plus owner-only restrictive RLS on `goals.goals`, `goals.todos`, `goals.decisions`, and `goals.decision_feedback` (unnamed-person default `lina.holder_default_owner` stays `'on'` until multi-person chat opens); `talk.stored_files()` gives file cleanup and integrity checks the distinct large-file pointers (sha256, size) of every agent's messages and nothing else of a message, not the message or its agent; any agent's scope may call it |
 
 - An agent-scoped query sets `SET LOCAL lina.agent_id` in its transaction. Without it, RLS hides agent-private rows.

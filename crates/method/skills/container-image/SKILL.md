@@ -1,11 +1,11 @@
 ---
 name: container-image
-description: "Build and test on a LINA node in the right container image: stay in the run's base image when it has the tools, add a thin labelled task layer pinned to the base digest when packages are missing, and end blocked with the machine's needs when it lacks a GPU or memory. Use before writing a Dockerfile, running docker build or run, installing a system package, or using a GPU."
+description: "Build and test on a node in the right container image: stay in the run's base image when it has the tools, add a thin labelled task layer pinned to the base digest when packages are missing, and end blocked with the machine's needs when it lacks a GPU or memory. Use before writing a Dockerfile, running docker build or run, installing a system package, or using a GPU."
 session-note: "Pick or build the container image for a node run. (Dockerfile, 컨테이너 이미지 빌드)"
 ---
 # Container images on a node
 
-A run's machine is chosen before the run starts. Your run already holds a slot built from the node's base image. The contract every image keeps is [Container images for runs](https://github.com/lina-system/lina/blob/dev/docs/core/nodes.md#container-images-for-runs); `scripts/check.mjs` holds it, so run the check rather than reading rules.
+A run's machine is chosen before the run starts. Your run already holds a slot built from the node's base image. `scripts/check.mjs` holds the contract every image keeps, so run the check rather than reading rules.
 
 ## 1. Use what the run has
 
@@ -26,18 +26,18 @@ The lead plans the task again with those needs, and the core places it on a mach
 
 The slot has no root, so a missing system package goes into a task layer built on the base.
 
-A run inside a container slot has no container runtime: `command -v docker podman` prints nothing. Then install none and reach for no other machine. Write the layer's Dockerfile as in step 2, with the base digest as a build argument: `ARG BASE_DIGEST`, then `FROM <base>@${BASE_DIGEST}`, then `ARG BASE_DIGEST` again, since a stage does not see an `ARG` declared before its `FROM`, and `lina.base.digest=${BASE_DIGEST}`. Commit it and end the run `blocked` with the packages and the Dockerfile's path in `needs`. The layer is built ahead where a runtime exists and checked there with `--build-arg BASE_DIGEST=<digest>`.
+A run inside a container slot has no container runtime: `command -v docker podman` prints nothing. Then install none and reach for no other machine. Write the layer's Dockerfile as in step 2, with the base digest as a build argument: `ARG BASE_DIGEST`, then `FROM <base>@${BASE_DIGEST}`, then `ARG BASE_DIGEST` again, since a stage does not see an `ARG` declared before its `FROM`, and `psyche.base.digest=${BASE_DIGEST}`. Commit it and end the run `blocked` with the packages and the Dockerfile's path in `needs`. The layer is built ahead where a runtime exists and checked there with `--build-arg BASE_DIGEST=<digest>`.
 
-1. Find the base and its digest: `docker images --digests --filter label=lina.image.role=base`.
+1. Find the base and its digest: `docker images --digests --filter label=psyche.image.role=base`.
 2. Write the layer's Dockerfile:
 
    ```dockerfile
    FROM <base>@sha256:<digest>
-   LABEL lina.image.role=task \
-         lina.owner=<goal> \
-         lina.image.expires=<UTC date 7 days ahead, YYYY-MM-DD> \
-         lina.base.digest=sha256:<digest> \
-         lina.source=<path of this Dockerfile>@<commit>
+   LABEL psyche.image.role=task \
+         psyche.owner=<goal> \
+         psyche.image.expires=<UTC date 7 days ahead, YYYY-MM-DD> \
+         psyche.base.digest=sha256:<digest> \
+         psyche.source=<path of this Dockerfile>@<commit>
    USER root
    RUN apt-get update && apt-get install -y --no-install-recommends <packages> && rm -rf /var/lib/apt/lists/*
    ```
@@ -51,7 +51,7 @@ A run inside a container slot has no container runtime: `command -v docker podma
    ```
 
    Give the check every `--label` and `--build-arg` you give `docker build`.
-5. Build it with `docker build -t <name:tag> .` and run the tests with `docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:$PWD" -w "$PWD" <name:tag> <command>`. The node labels what the run builds with its own run labels (`lina.run`, `lina.goal`, `lina.expires`, `lina.node`) and refuses a command that sets them, so never set them. Start no detached container and create no named volume.
+5. Build it with `docker build -t <name:tag> .` and run the tests with `docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:$PWD" -w "$PWD" <name:tag> <command>`. The node labels what the run builds with its own run labels (`psyche.run`, `psyche.goal`, `psyche.expires`, `psyche.node`) and refuses a command that sets them, so never set them. Start no detached container and create no named volume.
 
 ## 4. Secrets stay out of images
 

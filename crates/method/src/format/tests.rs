@@ -50,7 +50,7 @@ fn manifest_requires_exact_keys_and_types() {
         ("approval: merge", "approval: owner"),
         (
             "approval: merge",
-            "source: lina, commit: lina, approval: merge",
+            "source: example, commit: example, approval: merge",
         ),
         ("approval: merge", "approval: merge, extra: true"),
     ] {
@@ -237,7 +237,7 @@ fn scenario_shape_and_display_rules() {
                 "status: runnable",
                 "status: runnable, reason: {ko: x, en: y}",
             ),
-            ("by: agent", "by: lina"),
+            ("by: agent", "by: host"),
             ("by: agent", "by: agent\n    command: x"),
             ("synthetic: true", "synthetic: false"),
             ("handoff:", "handoff:\n  token: value"),

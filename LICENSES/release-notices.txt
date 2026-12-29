@@ -1,20 +1,20 @@
 # The licence and notice files each release archive must carry (docs/licenses.md).
 # One line: a path in this repository, then the archives that hold a copy of it.
-# Archive: lina-server (Linux targets).
+# Archive: psyche-server (Linux targets).
 # scripts/ci/check_ported_notices.py checks this list.
-LICENSE lina-server
-apps/psyche-core/LICENSE lina-server
-LICENSES/Hermes-MIT.txt lina-server
-LICENSES/LCM-X-MIT.txt lina-server
-LICENSES/Apache-2.0.txt lina-server
-LICENSES/Pretendard-OFL-1.1.txt lina-server
-LICENSES/Lucide-ISC.txt lina-server
-crates/method/NOTICES.md lina-server
-LICENSES/Paperthin-MIT.txt lina-server
-LICENSES/pstack-MIT.txt lina-server
-LICENSES/Korean-Protocol-MIT.txt lina-server
-LICENSES/prompt-kit-MIT.txt lina-server
-LICENSES/ai-elements-NOTICE.txt lina-server
-LICENSES/use-stick-to-bottom-MIT.txt lina-server
-LICENSES/liquid-glass-shuding-MIT.txt lina-server
-LICENSES/liquid-glass-react-MIT.txt lina-server
+LICENSE psyche-server
+apps/psyche-core/LICENSE psyche-server
+LICENSES/Hermes-MIT.txt psyche-server
+LICENSES/LCM-X-MIT.txt psyche-server
+LICENSES/Apache-2.0.txt psyche-server
+LICENSES/Pretendard-OFL-1.1.txt psyche-server
+LICENSES/Lucide-ISC.txt psyche-server
+crates/method/NOTICES.md psyche-server
+LICENSES/Paperthin-MIT.txt psyche-server
+LICENSES/pstack-MIT.txt psyche-server
+LICENSES/Korean-Protocol-MIT.txt psyche-server
+LICENSES/prompt-kit-MIT.txt psyche-server
+LICENSES/ai-elements-NOTICE.txt psyche-server
+LICENSES/use-stick-to-bottom-MIT.txt psyche-server
+LICENSES/liquid-glass-shuding-MIT.txt psyche-server
+LICENSES/liquid-glass-react-MIT.txt psyche-server

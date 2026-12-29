@@ -1,6 +1,6 @@
 # Express bus (KOBUS): compare departures and fares
 
-**Status:** Disabled: `exceeds_lookup`. LINA has no kit for it. It needs a lookup that cannot reach the seat hold, and terms that allow it.
+**Status:** Disabled: `exceeds_lookup`. Psyche has no kit for it. It needs a lookup that cannot reach the seat hold, and terms that allow it.
 **Reviewed:** 2026-12-23, from the upstream files only. Nothing was sent to the service.
 
 This record shows a procedure whose lookup and seat hold share one script. A held seat is taken from other passengers, so it is a change on the service and no part of a comparison.
@@ -14,9 +14,9 @@ This record shows a procedure whose lookup and seat hold share one script. A hel
 | Dependencies and versions | Python's standard library. The guide starts it through `npx -y @nomadamas/k-skill@0`, which takes the newest 0.x release. |
 | Licence, and parts under another licence | MIT. It does not use the AGPL-3.0-only proxy. |
 | Change history | Not reviewed: the action stays off for the reasons below. |
-| What LINA reuses | Nothing. |
+| What Psyche reuses | Nothing. |
 | Official data source | `www.kobus.co.kr`, through the addresses its web pages call. No published API or file was found in the guide. |
-| Upstream's own limit on use | Its [disclaimer](https://github.com/NomaDamas/k-skill/blob/4e3bb066c8bce18d88e414d8606b8b24077e172d/express-bus-booking/references/DISCLAIMER.md) keeps automated reading to personal lookups with as few requests as possible, and rules out bulk crawling, a separate database, resale, redistribution and getting around access controls. LINA reuses no part of the skill, and this grants nothing for KOBUS's data. |
+| Upstream's own limit on use | Its [disclaimer](https://github.com/NomaDamas/k-skill/blob/4e3bb066c8bce18d88e414d8606b8b24077e172d/express-bus-booking/references/DISCLAIMER.md) keeps automated reading to personal lookups with as few requests as possible, and rules out bulk crawling, a separate database, resale, redistribution and getting around access controls. Psyche reuses no part of the skill, and this grants nothing for KOBUS's data. |
 | Terms of the data and permitted use | **Unconfirmed.** KOBUS's terms were not reviewed. |
 
 ## Data and control

@@ -8,7 +8,7 @@ import { after, test } from "node:test";
 
 const SCRIPT = new URL("./trial.mjs", import.meta.url).pathname;
 const SOURCE = "배포는 금요일까지 마칠 예정이다.";
-const BOX = "```lina:callout note 결론\n금요일까지 배포 예정\n```\n";
+const BOX = "```psyche:callout note 결론\n금요일까지 배포 예정\n```\n";
 
 const made = [];
 after(() => made.forEach((dir) => fs.rmSync(dir, { recursive: true, force: true })));

@@ -1,0 +1,103 @@
+{
+  "version": 1,
+  "entries": [
+    {
+      "id": "order-book",
+      "kind": "gate",
+      "date": "2026-02-01",
+      "title": "Who may skip the list",
+      "now": "Decide if a rescue boat goes first.",
+      "item_ids": [
+        "berths/waiting-list"
+      ]
+    },
+    {
+      "id": "whole-stay",
+      "kind": "changed",
+      "date": "2026-02-10",
+      "title": "Check the whole stay",
+      "was": "Depth was checked at arrival.",
+      "now": "Depth is checked at the lowest tide.",
+      "item_ids": [
+        "berths/assign-by-draft"
+      ]
+    },
+    {
+      "id": "minor-1",
+      "kind": "decided",
+      "date": "2026-01-01",
+      "title": "Minor choice 1",
+      "now": "Settled."
+    },
+    {
+      "id": "minor-2",
+      "kind": "decided",
+      "date": "2026-01-02",
+      "title": "Minor choice 2",
+      "now": "Settled."
+    },
+    {
+      "id": "minor-3",
+      "kind": "decided",
+      "date": "2026-01-03",
+      "title": "Minor choice 3",
+      "now": "Settled."
+    },
+    {
+      "id": "minor-4",
+      "kind": "decided",
+      "date": "2026-01-04",
+      "title": "Minor choice 4",
+      "now": "Settled."
+    },
+    {
+      "id": "minor-5",
+      "kind": "decided",
+      "date": "2026-01-05",
+      "title": "Minor choice 5",
+      "now": "Settled."
+    },
+    {
+      "id": "minor-6",
+      "kind": "decided",
+      "date": "2026-01-06",
+      "title": "Minor choice 6",
+      "now": "Settled."
+    },
+    {
+      "id": "minor-7",
+      "kind": "decided",
+      "date": "2026-01-07",
+      "title": "Minor choice 7",
+      "now": "Settled."
+    },
+    {
+      "id": "minor-8",
+      "kind": "decided",
+      "date": "2026-01-08",
+      "title": "Minor choice 8",
+      "now": "Settled."
+    },
+    {
+      "id": "minor-9",
+      "kind": "decided",
+      "date": "2026-01-09",
+      "title": "Minor choice 9",
+      "now": "Settled."
+    },
+    {
+      "id": "minor-10",
+      "kind": "decided",
+      "date": "2026-01-10",
+      "title": "Minor choice 10",
+      "now": "Settled."
+    },
+    {
+      "id": "minor-11",
+      "kind": "decided",
+      "date": "2026-01-11",
+      "title": "Minor choice 11",
+      "now": "Settled."
+    }
+  ]
+}

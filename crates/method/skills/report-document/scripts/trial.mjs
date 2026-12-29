@@ -20,9 +20,7 @@ const TOOLS = JSON.parse(read("references/tools.json"));
 const below = (page) => page.replace(/^---\n[\s\S]*?\n---\n/, "");
 /** What the `report_guide` tool answers. */
 export const GUIDE = `${below(read("SKILL.md")).trim()}\n${below(read("references/korean-protocol/protocol.md"))}`;
-const RULES = ["how-lina-works", "talking-to-the-person", "cards-and-questions"]
-  .map((name) => read(`../../../behavior/base/${name}.md`))
-  .join("\n\n");
+const RULES = read("../../../behavior/shared.md");
 const VARIANTS = { current: ["report"], kp: ["report", "report_guide"] };
 const STEPS = 8;
 
@@ -73,7 +71,7 @@ export async function trial({ gateway, key, writer, checker, sources, runs = 1, 
         const missing = TOOLS.report.parameters.required.filter((field) => !report[field]?.trim());
         const long = check(report.body ?? "").problems.find((problem) => problem.startsWith("shows"));
         if (!missing.length && !long) return { report, guided };
-        answer({ error: missing.length ? `a report needs ${missing.join(", ")}` : `the report ${long}: cut it or move detail into a block that opens with \`lina:fold <title>\`, then call report again` });
+        answer({ error: missing.length ? `a report needs ${missing.join(", ")}` : `the report ${long}: cut it or move detail into a block that opens with \`psyche:fold <title>\`, then call report again` });
       }
     }
     throw new Error(`the writer sent no report the tool takes in ${STEPS} steps`);

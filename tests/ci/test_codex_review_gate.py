@@ -36,7 +36,7 @@ _spec.loader.exec_module(gate)
 BOT = {"login": "chatgpt-codex-connector[bot]"}
 OLD = "bbdcc5d8324516b0b551d46dbb9d754b12c32030"
 HEAD = "0e96e7e854b120cec9926e79377afa2ad002e0ff"
-REPO = "lina-system/lina"
+REPO = "example-org/app"
 
 
 def _badge(priority: int, title: str) -> str:
@@ -54,7 +54,7 @@ def _review(commit: str, rid: int = 1) -> dict[str, Any]:
 def _finding(cid: int, commit: str, priority: int, title: str, review: int = 1) -> dict[str, Any]:
     return {"id": cid, "user": BOT, "commit_id": HEAD, "original_commit_id": commit,
             "pull_request_review_id": review,
-            "path": "plugins/memory/honcho/client.py", "line": 10, "body": _badge(priority, title)}
+            "path": "plugins/memory/peers/client.py", "line": 10, "body": _badge(priority, title)}
 
 
 def _no_major(commit: str, created: str = "2026-12-01T09:36:00Z") -> dict[str, Any]:
@@ -89,7 +89,7 @@ CASES = {
         [_summary(HEAD, findings=True)], "failure"),
     "P1 only in the body of the head's review": (
         [{**_review(HEAD), "body": "<!-- codex-code-review-finding:v1 -->\n### 💡 Codex Review\n\n"
-          "https://github.com/lina-system/lina/blob/0e96e7e/gone.py#L1-L2\n" + _badge(1, "Keep the deleted cases")}],
+          "https://github.com/example-org/app/blob/0e96e7e/gone.py#L1-L2\n" + _badge(1, "Keep the deleted cases")}],
         [], [_summary(HEAD, findings=True)], "failure"),
     "P2 only on the head": (
         [_review(HEAD)], [_finding(6, HEAD, 2, "Preserve driver resolution")],
@@ -129,7 +129,7 @@ def test_a_clean_comment_newer_than_the_head_does_not_pass_an_unreviewed_head(mo
     # with the head's commit date available, the time must not count as a review.
     pull = {"number": 101, "state": "open", "merged": False,
             "head": {"sha": HEAD, "ref": "ci/61-delivery-procedure"}, "labels": [],
-            "html_url": "https://github.com/lina-system/lina/pull/101"}
+            "html_url": "https://github.com/example-org/app/pull/101"}
     clean = {"id": 3, "user": BOT, "updated_at": "2026-11-02T02:00:00Z",
              "body": "Codex Review: Didn't find any major issues. Keep them coming!"}
     closing = {"data": {"repository": {"pullRequest": {"closingIssuesReferences": {"nodes": [
@@ -170,12 +170,12 @@ def _issue(number: int, state: str = "OPEN", repo: str = REPO) -> dict[str, Any]
 
 
 LINKED = {
-    "no Closes": ("feat/14-honcho-adapter", [], "failure"),
-    "closed issue": ("feat/14-honcho-adapter", [_issue(14, "CLOSED")], "failure"),
-    "issue of another repository": ("feat/14-honcho-adapter", [_issue(14, repo="lina-system/lina-app")],
+    "no Closes": ("feat/14-memory-adapter", [], "failure"),
+    "closed issue": ("feat/14-memory-adapter", [_issue(14, "CLOSED")], "failure"),
+    "issue of another repository": ("feat/14-memory-adapter", [_issue(14, repo="example-org/other")],
                                     "failure"),
-    "branch number not closed": ("feat/14-honcho-adapter", [_issue(15)], "failure"),
-    "linked": ("feat/14-honcho-adapter", [_issue(14)], "success"),
+    "branch number not closed": ("feat/14-memory-adapter", [_issue(15)], "failure"),
+    "linked": ("feat/14-memory-adapter", [_issue(14)], "success"),
     "several issues, branch names one": ("fix/14-x", [_issue(15), _issue(14)], "success"),
     "branch without a number": ("ci/merge-gates", [_issue(61)], "success"),
 }
@@ -392,8 +392,8 @@ def test_main_without_any_push_run_takes_the_passed_dev_push_at_its_exact_head(m
     {"former": [_former_push(conclusion="skipped")]},
     {"former": [_former_push(event="workflow_dispatch")]},
     {"former": [_former_push(path=".github/workflows/release.yml")]},
-    {"former": [_former_push(head_repository={"full_name": "someone/lina"})]},
-    {"former": [_former_push(repository={"full_name": "someone/lina"})]},
+    {"former": [_former_push(head_repository={"full_name": "someone/app"})]},
+    {"former": [_former_push(repository={"full_name": "someone/app"})]},
     {"former": [_former_push(), _former_push(id=10, run_number=6, conclusion="failure")]},
     {"former": [_former_push(), _former_push(id=10, run_number=6, head_sha="8" * 40)]},
     {"default": "dev"},
@@ -442,7 +442,7 @@ def _listed(number: int, sha: str, labels: tuple[str, ...] = ()) -> dict[str, An
     """A pull request as the open-list read gives it."""
     return {"number": number, "state": "open", "head": {"sha": sha, "ref": f"fix/{number}-ok"},
             "labels": [{"name": name} for name in labels],
-            "html_url": f"https://github.com/lina-system/lina/pull/{number}"}
+            "html_url": f"https://github.com/example-org/app/pull/{number}"}
 
 
 @pytest.mark.parametrize("conclusion,labels,reads", [
@@ -580,7 +580,7 @@ def test_an_older_green_reading_does_not_overwrite_a_newer_red_one(monkeypatch):
     posted: list[tuple[str, ...]] = []
     pull = {"number": 1677, "state": "open", "merged": False,
             "head": {"sha": HEAD, "ref": "fix/1677-gate-older-reading-wins"}, "labels": [],
-            "html_url": "https://github.com/lina-system/lina/pull/1677"}
+            "html_url": "https://github.com/example-org/app/pull/1677"}
 
     def latest(_repo: str, _trunk: str):
         return readings.pop(0) if len(readings) > 1 else readings[0]
@@ -622,7 +622,7 @@ def test_a_failed_final_dev_read_posts_nothing(monkeypatch, capsys):
     calls = {"n": 0}
     pull = {"number": 11, "state": "open", "merged": False,
             "head": {"sha": HEAD, "ref": "fix/11-ok"}, "labels": [],
-            "html_url": "https://github.com/lina-system/lina/pull/11"}
+            "html_url": "https://github.com/example-org/app/pull/11"}
 
     def latest(_repo: str, _trunk: str):
         calls["n"] += 1
@@ -734,7 +734,7 @@ def test_freeze_status(files, labels, needed):
 def test_the_pull_request_files_decide_the_freeze_end_to_end(monkeypatch):
     pull = {"number": 195, "state": "open", "merged": False,
             "head": {"sha": HEAD, "ref": "ci/195-manifesto-guard"}, "labels": [],
-            "html_url": "https://github.com/lina-system/lina/pull/195"}
+            "html_url": "https://github.com/example-org/app/pull/195"}
 
     def fake_gh(*args: str) -> str:
         path = next((a for a in args if a.startswith("repos/") or a == "graphql"), "")
@@ -792,7 +792,7 @@ def test_a_frozen_files_label_counts_only_when_the_owner_set_it_last(monkeypatch
     comments = [_record(760, other, 1, 21), _record(760, judged, len(events), 22)]
     pull = {"number": 760, "state": "open", "merged": False,
             "head": {"sha": HEAD, "ref": "docs/760-architecture"}, "labels": [{"name": judged}, {"name": other}],
-            "html_url": "https://github.com/lina-system/lina/pull/760"}
+            "html_url": "https://github.com/example-org/app/pull/760"}
 
     def fake_gh(*args: str) -> str:
         path = next((a for a in args if a.startswith("repos/") or a == "graphql"), "")
@@ -821,7 +821,7 @@ def test_a_frozen_files_label_counts_only_when_the_owner_set_it_last(monkeypatch
 
 def test_a_pull_request_that_leaves_the_frozen_files_alone_reads_no_label_events(monkeypatch):
     pull = {"number": 77, "state": "open", "merged": False, "head": {"sha": HEAD, "ref": "fix/77-x"},
-            "labels": [{"name": "architecture-approved"}], "html_url": "https://github.com/lina-system/lina/pull/77"}
+            "labels": [{"name": "architecture-approved"}], "html_url": "https://github.com/example-org/app/pull/77"}
 
     def fake_gh(*args: str) -> str:
         path = next((a for a in args if a.startswith("repos/") or a == "graphql"), "")
@@ -893,7 +893,7 @@ def test_three_502s_for_one_of_two_pull_requests(monkeypatch, capsys):
     hits = {"bad": 0}
     pull = {"number": 11, "state": "open", "merged": False,
             "head": {"sha": good, "ref": "fix/11-ok"}, "labels": [],
-            "html_url": "https://github.com/lina-system/lina/pull/11"}
+            "html_url": "https://github.com/example-org/app/pull/11"}
 
     def fake_run(cmd, **_kwargs):
         args = [str(part) for part in cmd]
@@ -945,7 +945,7 @@ def test_a_failed_write_on_the_first_pull_request_still_posts_the_second(monkeyp
     def pull(number: int, sha: str) -> dict[str, Any]:
         return {"number": number, "state": "open", "merged": False,
                 "head": {"sha": sha, "ref": f"fix/{number}-ok"}, "labels": [],
-                "html_url": f"https://github.com/lina-system/lina/pull/{number}"}
+                "html_url": f"https://github.com/example-org/app/pull/{number}"}
 
     def fake_run(cmd, **_kwargs):
         args = [str(part) for part in cmd]
@@ -994,12 +994,12 @@ def test_an_unchanged_status_is_not_posted_again(monkeypatch, missing):
     posted: list[tuple[str, ...]] = []
     pull = {"number": 83, "state": "open", "merged": False,
             "head": {"sha": HEAD, "ref": "fix/83-status"}, "labels": [],
-            "html_url": "https://github.com/lina-system/lina/pull/83"}
+            "html_url": "https://github.com/example-org/app/pull/83"}
     dev_description = f"dev push CI is green at {dev[:7]}"
     review_description = f"Waiting for automated review of {HEAD[:7]}"
     linked_description = "No 'Closes #n': link an issue, or add the 'no-issue' label"
     freeze_description = "Manifesto and architecture files unchanged"
-    other_url = "https://github.com/lina-system/lina/actions/runs/1"
+    other_url = "https://github.com/example-org/app/actions/runs/1"
     unchanged_dev = {"context": "dev green", "state": "success", "description": dev_description,
                      "target_url": other_url}
     unchanged_freeze = {"context": "Manifesto freeze", "state": "success",

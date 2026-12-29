@@ -207,7 +207,7 @@ KEEPS_DATA = [
     ),
     (
         "revoke truncate",
-        "REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON t FROM lina_app;\n",
+        "REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON t FROM store_app;\n",
     ),
     (
         "trigger on truncate",
@@ -297,9 +297,9 @@ def test_a_forge_candidate_is_judged_on_every_commit_it_brings(repo: Path, tmp_p
     tip = _commit(repo, {"target.txt": "moved on"})
     tree = _git(repo, "merge-tree", "--write-tree", tip, head)
     candidate = _git(repo, "commit-tree", tree, "-p", tip, "-p", head, "-m", "candidate")
-    _git(repo, "branch", "lina-checks-1", candidate)
+    _git(repo, "branch", "candidate-checks-1", candidate)
     checkout = tmp_path / "checkout"
-    _git(tmp_path, "clone", "-q", "--depth=2", "-b", "lina-checks-1", repo.as_uri(), str(checkout))
+    _git(tmp_path, "clone", "-q", "--depth=2", "-b", "candidate-checks-1", repo.as_uri(), str(checkout))
     proc = _run(checkout, "HEAD^1", "HEAD")
     assert proc.returncode == 1, proc.stdout + proc.stderr
     assert f"::error file={ADDED},line=1::" in proc.stdout

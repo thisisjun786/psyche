@@ -59,37 +59,37 @@ def _find_free_port() -> int:
     ("files", "expected_surfaces", "expected_ids", "forbidden_ids"),
     [
         (
-            ["apps/web/src/app.tsx"],
-            ["app", "talk"],
-            {"lint-ruff", "lint-agent-text", "lint-skill-homes", "app-test"},
-            {"core-fmt", "core-clippy", "ci-scripts-pytest"},
+            ["crates/method/kits/code/manifest.yaml"],
+            ["core", "library"],
+            {"lint-ruff", "lint-agent-text", "lint-skill-homes", "library-tests-check"},
+            {"ci-scripts-pytest"},
         ),
         (
             ["scripts/ci/classify_changes.py"],
             ["ci_scripts", "core"],
             {"lint-ruff", "ci-scripts-pytest", "core-fmt", "core-clippy"},
-            {"app-test", "helper-test"},
+            {"library-tests-check"},
         ),
         (
             ["docs/development/ci.md"],
             [],
             {"lint-ruff", "lint-agent-text", "lint-skill-homes"},
-            {"ci-scripts-pytest", "app-test", "core-fmt", "core-clippy", "helper-test", "library-tests-check"},
+            {"ci-scripts-pytest", "core-fmt", "core-clippy", "library-tests-check"},
         ),
         (
             ["crates/runtime/src/lib.rs"],
             ["core"],
             {"lint-ruff", "core-fmt", "core-clippy"},
-            {"app-test", "ci-scripts-pytest", "helper-test"},
+            {"library-tests-check", "ci-scripts-pytest"},
         ),
         (
             ["crates/storage/src/platform.rs"],
             ["arm64", "core", "macos"],
             {"core-fmt", "core-clippy"},
-            {"app-test", "helper-test"},
+            {"library-tests-check"},
         ),
     ],
-    ids=["app", "ci-scripts", "plain-doc", "crates", "platforms"],
+    ids=["library", "ci-scripts", "plain-doc", "crates", "platforms"],
 )
 def test_verify_plan_classifies_surfaces_and_checks(
     files: list[str],
@@ -111,8 +111,8 @@ def test_verify_plan_classifies_surfaces_and_checks(
 
 
 def test_verify_plan_json_output_is_order_independent():
-    first = _run_verify_cli("--files", "crates/runtime/src/lib.rs", "apps/web/src/app.tsx")
-    second = _run_verify_cli("--files", "apps/web/src/app.tsx", "crates/runtime/src/lib.rs")
+    first = _run_verify_cli("--files", "crates/runtime/src/lib.rs", "crates/method/kits/code/manifest.yaml")
+    second = _run_verify_cli("--files", "crates/method/kits/code/manifest.yaml", "crates/runtime/src/lib.rs")
     assert first.returncode == 0
     assert second.returncode == 0
     assert first.stdout == second.stdout
@@ -145,13 +145,13 @@ def test_default_comparison_follows_checkout_then_event(tmp_path, monkeypatch, b
 @pytest.mark.parametrize("committed", [False, True], ids=["staged", "committed"])
 def test_verify_plan_counts_both_paths_of_a_rename_across_surfaces(tmp_path: Path, committed: bool):
     repo = tmp_path / "repo"
-    (repo / "apps" / "web" / "src").mkdir(parents=True)
+    (repo / "crates" / "method" / "src").mkdir(parents=True)
     (repo / "crates" / "runtime" / "src").mkdir(parents=True)
-    (repo / "apps" / "web" / "src" / "moved.tsx").write_text("export const moved = 1;\n" * 20)
+    (repo / "crates" / "method" / "src" / "moved.rs").write_text("pub const MOVED: u8 = 1;\n" * 20)
     _git(repo, "init", "-q")
     _git(repo, "add", "-A")
     _git(repo, "commit", "-q", "-m", "base")
-    _git(repo, "mv", "apps/web/src/moved.tsx", "crates/runtime/src/moved.rs")
+    _git(repo, "mv", "crates/method/src/moved.rs", "crates/runtime/src/moved.rs")
     if committed:
         _git(repo, "commit", "-q", "-m", "move across surfaces")
         base = "HEAD~1"
@@ -161,10 +161,10 @@ def test_verify_plan_counts_both_paths_of_a_rename_across_surfaces(tmp_path: Pat
     changed = verify_plan.collect_git_changed_files(base, repo_root=repo)
     plan = verify_plan.build_plan(list(changed), base=base)
 
-    assert set(plan.changed_files) == {"apps/web/src/moved.tsx", "crates/runtime/src/moved.rs"}
-    assert {"app", "core"} <= set(plan.affected_surfaces)
+    assert set(plan.changed_files) == {"crates/method/src/moved.rs", "crates/runtime/src/moved.rs"}
+    assert {"library", "core"} <= set(plan.affected_surfaces)
     command_ids = {item["id"] for item in plan.runnable_commands}
-    assert {"app-test", "core-clippy"} <= command_ids
+    assert {"library-tests-check", "core-clippy"} <= command_ids
 
 
 def test_verify_plan_run_propagates_pass_and_fail(tmp_path: Path, monkeypatch, capsys):

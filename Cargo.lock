@@ -2112,6 +2112,7 @@ name = "psyche-method"
 version = "0.1.0-alpha.2"
 dependencies = [
  "chrono",
+ "regex",
  "serde",
  "serde_json",
  "serde_norway",

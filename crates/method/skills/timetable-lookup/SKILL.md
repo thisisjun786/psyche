@@ -3,7 +3,7 @@ name: timetable-lookup
 disable-model-invocation: true
 description: "The timetable kit's method: find planned KTX trains between two stations on a date in the operator's reviewed, published workbook, matched on this machine. It reads no live service, seat or fare and books nothing."
 ---
-Find the planned trains a task asks for in the one published workbook LINA has reviewed, and leave the result as a file the core checks again.
+Find the planned trains a task asks for in the one published workbook reviewed for this lookup, and leave the result as a file the core checks again.
 
 ## Workflow
 

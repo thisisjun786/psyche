@@ -6,7 +6,7 @@ use super::{
     hints::{HAPPENED, occurrence, timestamp},
     limits::{excerpt, original, shortened},
     pages::Excerpt,
-    record, sequence,
+    record, sequence, wording,
     zoom::Turn,
 };
 use crate::mind::{
@@ -515,6 +515,8 @@ struct Entry {
 
 struct Pack<'a> {
     question: &'a str,
+    /// Whose replies start short, if the answer is spread over conversations.
+    brief: Option<&'a str>,
     chars: usize,
     limits: Limits,
     /// Long originals shown beyond a preview so far.
@@ -545,9 +547,24 @@ impl Pack<'_> {
         true
     }
 
+    /// A reply that must leave room for what the person said elsewhere.
+    fn reply(&self, line: &Said) -> bool {
+        !line.person && self.brief.is_some_and(|agent| line.speaker == agent)
+    }
+
+    /// The first share of an original. [`Self::extend`] returns to those that
+    /// were shortened once every match had its turn.
+    fn preview(&self, line: &Said) -> usize {
+        let whole = self.limits.preview_chars;
+        if self.reply(line) { whole / 2 } else { whole }
+    }
+
     /// Show an original that ranked on its own. The first few long ones may
     /// use the full allowance.
     fn hit(&mut self, data: &Evidence, line: &Said) -> bool {
+        if self.reply(line) {
+            return self.line(data, line, self.preview(line));
+        }
         let long = line.text.chars().nth(self.limits.preview_chars).is_some();
         if !long || self.long >= self.limits.full_items || self.lines.contains(&line.source) {
             return self.line(data, line, self.limits.preview_chars);
@@ -719,9 +736,14 @@ impl Pack<'_> {
                     .is_none_or(|line| !sides.contains(&turn.of) && restated(line));
             let line = &data.lines[&turn.line];
             if explains && !restated(line) {
-                let preview = self.limits.preview_chars;
+                let preview = self.preview(line);
                 if turn.center {
-                    self.line(data, line, self.limits.person_chars.max(preview));
+                    let cap = if self.reply(line) {
+                        preview
+                    } else {
+                        self.limits.person_chars.max(preview)
+                    };
+                    self.line(data, line, cap);
                 } else if !self.lines.contains(&line.source) {
                     // Whoever said it, a few long turns must not keep the
                     // turns beside the other matches out.
@@ -782,8 +804,10 @@ pub(super) fn select(
         varied(claims.chain(data.lines.values().map(|l| l.at)))
     };
     let close = if guided { GUIDE } else { CLOSE };
+    let agent = query.owner.agent();
     let mut pack = Pack {
         question: query.question,
+        brief: wording::gathers(query.question, agent).then_some(agent),
         chars,
         limits: query.limits,
         long: 0,
@@ -948,12 +972,11 @@ pub(super) fn select(
     if groups.len() <= lead {
         pack.zoom(data, turns, &groups, &shown, &protected);
     }
-    let preview = query.limits.preview_chars;
     for source in context {
         if !protected.contains(source)
             && let Some(line) = data.lines.get(source)
         {
-            pack.line(data, line, preview);
+            pack.line(data, line, pack.preview(line));
         }
     }
     let mut ordered: Vec<_> = data.lines.values().collect();
@@ -965,7 +988,7 @@ pub(super) fn select(
                 .iter()
                 .any(|c| c.session == line.session && selected.contains(&c.source))
         {
-            pack.line(data, line, preview);
+            pack.line(data, line, pack.preview(line));
         }
     }
     // A fact can also get its space late. Nothing else waits for what is left.

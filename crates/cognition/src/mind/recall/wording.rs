@@ -191,6 +191,162 @@ fn unnamed(question: &str) -> String {
     kept
 }
 
+/// Verbs that make "the order" a purchase, as in "the order I placed".
+const TRADED: &[&str] = &[
+    "arrive",
+    "arrived",
+    "bought",
+    "cancel",
+    "cancelled",
+    "canceled",
+    "cost",
+    "delivered",
+    "paid",
+    "place",
+    "placed",
+    "receive",
+    "received",
+    "refunded",
+    "return",
+    "returned",
+    "ship",
+    "shipped",
+];
+
+/// The two ends of "from earliest to latest".
+const ENDS: &[&str] = &[
+    "earliest", "first", "last", "latest", "newest", "oldest", "recent",
+];
+
+/// Which words of one sentence only ask for a sequence. "In what order did I
+/// visit them?" is about the visits, but "What did I order?" is about an order.
+fn sequencing(words: &[&str]) -> Vec<bool> {
+    const ORDER: &[&str] = &["order", "sequence"];
+    const KINDS: &[&str] = &[
+        "ascending",
+        "chronologic",
+        "chronological",
+        "descending",
+        "reverse",
+        "temporal",
+    ];
+    // "I got the right order" is about a purchase, "in the right order" is not.
+    const LOOSE: &[&str] = &["correct", "date", "right", "same", "time"];
+    const ARRANGE: &[&str] = &[
+        "arrange", "give", "list", "name", "order", "put", "rank", "show", "sort", "tell",
+    ];
+    let is = |at: usize, list: &[&str]| words.get(at).is_some_and(|w| list.contains(w));
+    let mut glue = vec![false; words.len()];
+    // "from the earliest to the most recent", "oldest first"
+    for at in 0..words.len() {
+        if !is(at, ENDS) {
+            continue;
+        }
+        let mut to = at + 1;
+        if is(to, &["to", "through", "until"]) {
+            to += 1;
+            while is(to, &["the", "most"]) {
+                to += 1;
+            }
+            // "The first to last a year" is no range.
+            let framed = at > 0 && is(at - 1, &["from", "the", "most"]);
+            if is(to, ENDS) && words[to] != words[at] && (framed || to + 1 == words.len()) {
+                let most = at > 0 && words[at - 1] == "most";
+                glue[at - usize::from(most)..=to].fill(true);
+            }
+        } else if is(at, &["earliest", "latest", "newest", "oldest", "recent"])
+            && is(to, &["first", "last"])
+            && to + 1 == words.len()
+        {
+            glue[at..=to].fill(true);
+        }
+    }
+    let range = glue.contains(&true);
+    let traded = words.iter().any(|w| TRADED.contains(w));
+    // The request that opens the sentence, past "please" and "can you".
+    let opening = words
+        .iter()
+        .position(|w| !["can", "could", "please", "would", "you"].contains(w))
+        .unwrap_or(0);
+    let arranges = is(opening, ARRANGE);
+    for at in 0..words.len() {
+        if !is(at, ORDER) {
+            continue;
+        }
+        let kind = at > 0 && is(at - 1, KINDS);
+        let loose = at > 0 && is(at - 1, LOOSE);
+        let from = at - usize::from(kind || loose);
+        let before = |n: usize, list: &[&str]| from >= n && is(from - n, list);
+        let the = before(1, &["the"]);
+        let within = before(1, &["in"]) || the && before(2, &["in"]);
+        let asked = before(1, &["what", "which"]) && before(2, &["in"]);
+        // "What came in order 4471?" names one order, and "order form" a thing.
+        let numbered = words.get(at + 1).is_some_and(|w| {
+            w.starts_with(|c: char| c.is_ascii_digit())
+                || ["confirmation", "form", "id", "no", "number"].contains(w)
+        });
+        let bare = !loose && before(1, &["in"]) && !numbered;
+        // "What is the order of the trips?", but not "of flowers I placed".
+        let listed = the
+            && is(at + 1, &["of"])
+            && (range || !traded)
+            && (range || arranges || before(3, &["what"]) && before(2, &["is", "s", "was"]));
+        // "List them in the order I saw them", but not "Show me what was in the order".
+        let told = the
+            && before(2, &["in"])
+            && !before(3, &["came", "else", "included", "is", "was", "were"])
+            && arranges
+            && !traded;
+        let relative = the && is(at + 1, &["in"]) && is(at + 2, &["which"]);
+        if kind || loose && within || asked || bare || listed || told || relative {
+            glue[from..=at].fill(true);
+        }
+    }
+    for (at, word) in words.iter().enumerate() {
+        glue[at] |= *word == "chronologically";
+    }
+    // "Order these by date" and "List them, oldest first" name no subject.
+    if arranges
+        && (glue.contains(&true)
+            || words[opening] == "order" && is(opening + 1, &["the", "them", "these", "those"]))
+    {
+        glue[opening] = true;
+    }
+    glue
+}
+
+/// The question without the words that only ask for a sequence.
+fn unordered(question: &str) -> String {
+    let mut kept = String::with_capacity(question.len());
+    for sentence in question.split_inclusive(['?', '.', '!', '\n', '\u{ff1f}']) {
+        let lower = sentence.to_ascii_lowercase();
+        let mut places = Vec::new();
+        let mut start = None;
+        for (at, c) in lower.char_indices().chain([(lower.len(), ' ')]) {
+            match (c.is_alphanumeric(), start) {
+                (true, None) => start = Some(at),
+                (false, Some(from)) => {
+                    places.push(from..at);
+                    start = None;
+                }
+                _ => {}
+            }
+        }
+        let words: Vec<_> = places.iter().map(|at| &lower[at.clone()]).collect();
+        let mut from = 0;
+        for (place, _) in places
+            .iter()
+            .zip(sequencing(&words))
+            .filter(|(_, glue)| *glue)
+        {
+            kept.push_str(&sentence[from..place.start]);
+            from = place.end;
+        }
+        kept.push_str(&sentence[from..]);
+    }
+    kept
+}
+
 /// Lower-case words in order. Grammar and punctuation leave a gap.
 fn content(text: &str) -> Vec<Option<String>> {
     text.split_whitespace()
@@ -212,7 +368,7 @@ fn content(text: &str) -> Vec<Option<String>> {
 /// Each subject of the question with the regular forms it may take.
 pub(super) fn subjects(question: &str) -> Vec<BTreeSet<String>> {
     let mut seen = BTreeSet::new();
-    content(&unnamed(question))
+    content(&unnamed(&unordered(question)))
         .into_iter()
         .flatten()
         .filter(|word| seen.insert(word.clone()))
@@ -223,6 +379,123 @@ pub(super) fn subjects(question: &str) -> Vec<BTreeSet<String>> {
             forms
         })
         .collect()
+}
+
+/// Whether the answer is spread over several conversations: a sequence, a
+/// count or a list of what the person did. A question about the assistant's own
+/// words is not, however many of them it asks for.
+pub(super) fn gathers(question: &str, agent: &str) -> bool {
+    const KOREAN: &[&str] = &["순서", "시간순", "몇 ", "모두", "전부", "총 "];
+    let lower = question.to_lowercase();
+    let words: Vec<_> = lower
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    let has = |list: &[&str]| words.iter().any(|w| list.contains(w));
+    let plural = |word: &str| {
+        word.len() > 3
+            && word.ends_with('s')
+            && !word.ends_with("ss")
+            && !word.ends_with("us")
+            && !word.ends_with("is")
+            && !grammar(word)
+    };
+    let wide = unordered(question) != question && !lower.contains("in order to")
+        || has(&["all", "altogether", "both", "each", "every", "total"])
+        || words.windows(2).any(|w| match w[0] {
+            "how" => ["many", "often"].contains(&w[1]),
+            "what" | "which" => plural(w[1]),
+            _ => false,
+        })
+        || has(&["which", "who"]) && has(&["earlier", "first", "last", "later"])
+        || KOREAN.iter().any(|word| lower.contains(word));
+    wide && !replied(&lower, &words, agent)
+}
+
+/// Whether the question is about what the assistant said.
+fn replied(lower: &str, words: &[&str], agent: &str) -> bool {
+    const REQUESTS: &[&str] = &["can", "could", "please", "will", "would"];
+    const SAYING: &[&str] = &[
+        "advise",
+        "advised",
+        "answered",
+        "describe",
+        "described",
+        "explain",
+        "explained",
+        "gave",
+        "give",
+        "given",
+        "list",
+        "listed",
+        "mention",
+        "mentioned",
+        "offer",
+        "offered",
+        "propose",
+        "proposed",
+        "provide",
+        "provided",
+        "recommend",
+        "recommended",
+        "said",
+        "say",
+        "share",
+        "shared",
+        "suggest",
+        "suggested",
+        "tell",
+        "told",
+        "write",
+        "wrote",
+    ];
+    const SAID: &[&str] = &[
+        "advice",
+        "answer",
+        "answers",
+        "explanation",
+        "list",
+        "recommendation",
+        "recommendations",
+        "reply",
+        "replies",
+        "response",
+        "responses",
+        "suggestion",
+        "suggestions",
+        "tips",
+    ];
+    const KOREAN: &[&str] = &[
+        "네가",
+        "니가",
+        "너가",
+        "당신이",
+        "추천해 준",
+        "추천해준",
+        "알려준",
+        "알려 준",
+        "말해준",
+        "말해 준",
+    ];
+    let named = words.iter().any(|w| w.eq_ignore_ascii_case(agent));
+    named
+        || words.iter().enumerate().any(|(at, word)| {
+            let next = &words[at + 1..words.len().min(at + 4)];
+            match *word {
+                "you" => {
+                    !at.checked_sub(1)
+                        .is_some_and(|p| REQUESTS.contains(&words[p]))
+                        && next.iter().any(|w| SAYING.contains(w))
+                }
+                "your" => next.iter().any(|w| SAID.contains(w)),
+                "our" => next
+                    .iter()
+                    .any(|w| ["chat", "conversation", "discussion"].contains(w)),
+                "assistant" => true,
+                _ => false,
+            }
+        })
+        || KOREAN.iter().any(|word| lower.contains(word))
 }
 
 /// Every word, in lower case.
@@ -264,7 +537,7 @@ pub(super) fn pairs(text: &str) -> BTreeSet<[String; 2]> {
 /// Keep the wording of the question, drop its grammar and add the regular
 /// forms of what is left. A question made only of grammar stays as it is.
 pub(super) fn terms(question: &str) -> String {
-    let question = &unnamed(question);
+    let question = &unnamed(&unordered(question));
     let mut kept = Vec::new();
     let mut plain = BTreeSet::new();
     for (i, token) in question.split_whitespace().enumerate() {
@@ -297,6 +570,11 @@ mod tests {
 
     fn has(question: &str, word: &str) -> bool {
         terms(question).split(' ').any(|w| w == word)
+    }
+
+    /// Like [`has`], past the question mark a term can keep.
+    fn seeks(question: &str, word: &str) -> bool {
+        words(&terms(question)).contains(word)
     }
 
     #[test]
@@ -349,6 +627,106 @@ mod tests {
             "What a day! Who called?",
         ] {
             assert!(has(question, "call"), "{question}");
+        }
+    }
+
+    #[test]
+    fn asking_for_a_sequence_is_not_a_search_for_an_order() {
+        const GLUE: [&str; 9] = [
+            "order",
+            "ordered",
+            "earliest",
+            "latest",
+            "first",
+            "oldest",
+            "newest",
+            "chronological",
+            "list",
+        ];
+        for (question, subject) in [
+            ("In what order did I visit these cities?", "cities"),
+            ("In which order did I place the trophies?", "trophies"),
+            (
+                "What is the order of the six museums I visited from earliest to latest?",
+                "museums",
+            ),
+            (
+                "What is the order of airlines I flew with from earliest to latest before today?",
+                "airlines",
+            ),
+            ("What was the order in which I read the novels?", "novels"),
+            ("What's the chronological order of my trips?", "trips"),
+            (
+                "Order these trips from the oldest to the most recent.",
+                "trips",
+            ),
+            ("List the museums in the order I visited them.", "museums"),
+            ("List my jobs, oldest first.", "jobs"),
+            ("Can you list my jobs chronologically?", "jobs"),
+            ("Put the concerts in the right order.", "concerts"),
+            (
+                "I kept a diary. In what order did I visit these cities?",
+                "diary",
+            ),
+        ] {
+            assert!(seeks(question, subject), "{question}: {}", terms(question));
+            for word in GLUE {
+                assert!(!seeks(question, word), "{question}: {}", terms(question));
+                assert!(!subjects(question).iter().any(|forms| forms.contains(word)));
+            }
+        }
+        // Nothing is left to search for, so nothing about the ends is.
+        for question in ["List them from earliest to latest", "In what order?"] {
+            for word in GLUE {
+                assert!(!seeks(question, word), "{question}: {}", terms(question));
+            }
+        }
+    }
+
+    #[test]
+    fn an_order_that_was_placed_stays_a_subject() {
+        for question in [
+            "What did I order?",
+            "Where did I order my desk?",
+            "What was in my order?",
+            "What was in the order I placed last week?",
+            "Show me what was in the order.",
+            "What came in order 4471?",
+            "Did I get the right order?",
+            "What was the order of flowers I placed for Mom?",
+            "What did I order, from earliest to latest?",
+            "Which pizza did I order first?",
+        ] {
+            assert!(seeks(question, "order"), "{question}: {}", terms(question));
+        }
+        assert!(seeks("What is the latest phone I bought?", "latest"));
+        assert!(seeks("Which train is the earliest?", "earliest"));
+        assert!(seeks("Who was first to last a year?", "last"));
+    }
+
+    #[test]
+    fn a_question_gathers_unless_it_is_about_a_reply() {
+        for question in [
+            "In what order did I visit these cities?",
+            "How many bikes did I service?",
+            "Which museums did I visit?",
+            "Can you list all the trips I took?",
+            "Which trip came first, Oslo or Rome?",
+            "내가 간 도시를 순서대로 알려줘",
+        ] {
+            assert!(gathers(question, "vera"), "{question}");
+        }
+        for question in [
+            "What did you recommend for my kitchen?",
+            "How many books did you recommend?",
+            "Which hotels were in your last suggestion?",
+            "What were all the steps in our previous conversation?",
+            "How many books did Vera recommend?",
+            "네가 추천해 준 책은 모두 뭐였지?",
+            "Where did I meet Sophia?",
+            "What did I do in order to pass the exam?",
+        ] {
+            assert!(!gathers(question, "vera"), "{question}");
         }
     }
 

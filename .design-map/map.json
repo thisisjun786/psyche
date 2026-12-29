@@ -2916,7 +2916,7 @@
         "0034",
         "0038"
       ],
-      "status": "in_progress",
+      "status": "verified",
       "dialogue": "aligned",
       "scene": "A product embeds and reranks recall, asks a decision model and edits a masked image through one RIYA sign-in and one budget.",
       "must_keep": [
@@ -2932,7 +2932,7 @@
         "Shipping image generation alone and leaving edits, masks or references for later",
         "Bypassing shared keys, receipts, masking or budget, or tying an MIT engine to Psyche Core or a model crate"
       ],
-      "current_gap": "Embed and rerank run locally only. Decision uses the Judgment types and its own adapter. Image has no contract. Shared RIYA auth and probe are missing.",
+      "current_gap": "Core settings select only the decision lane. Products connect embed, rerank and image in code. No live provider was tried.",
       "evidence": [
         "review-riya-lane-protocols"
       ],
@@ -2981,7 +2981,12 @@
       ],
       "issues": [
         430
-      ]
+      ],
+      "proof": {
+        "commit": "b50aab48c4c4ae942fa8b9064f7875896ffa0078",
+        "checked_at": "2026-12-29",
+        "evidence": "apps/psyche-core/tests/lanes.rs covers contract suites, masks, job recovery, receipts, budget, masking and cancellation against the mock gateway."
+      }
     },
     {
       "id": "riya/product-neutral-ui-adapter",

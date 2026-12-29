@@ -49,29 +49,60 @@ pub(super) const CUT: &str = "[…]";
 /// Joins what is left of an original after its visible ranges are removed.
 pub(super) const GAP: &str = " … ";
 
-/// Keep the opening and the sentences closest to the question, in their
-/// original order. The ranges fall on character boundaries and, with their
+/// Keep the sentence in `focus`, the opening and the sentences closest to the
+/// question, in their original order. A word that few sentences share counts
+/// for more, and what is left goes to the sentences around the closest one. The ranges fall on character boundaries and, with their
 /// marks, stay within `cap`. `None` means that the text fits as it is.
-pub(super) fn excerpt(text: &str, question: &str, cap: usize) -> Option<Vec<Range<usize>>> {
+pub(super) fn excerpt(
+    text: &str,
+    question: &str,
+    focus: Option<&str>,
+    cap: usize,
+) -> Option<Vec<Range<usize>>> {
     text.chars().nth(cap)?;
     let mark = CUT.chars().count() + 1;
     // A sentence longer than this is divided, so that a match inside an
     // unbroken block can still be reached beside the opening.
     let pieces = pieces(text, (cap / 3).max(1));
     let asked = wording::subjects(question);
-    let score = |piece: &Range<usize>| {
-        let words = wording::words(&text[piece.clone()]);
-        asked.iter().filter(|forms| shares(forms, &words)).count()
-    };
-    let mut order: Vec<_> = pieces
+    let words: Vec<_> = pieces
         .iter()
-        .enumerate()
-        .map(|(i, piece)| (i != 0, std::cmp::Reverse(score(piece)), i))
+        .map(|piece| wording::words(&text[piece.clone()]))
         .collect();
-    order.sort_unstable();
+    let mut scores = vec![0.0_f64; pieces.len()];
+    for forms in &asked {
+        let found: Vec<_> = (0..words.len())
+            .filter(|&i| shares(forms, &words[i]))
+            .collect();
+        for &i in &found {
+            scores[i] += (1.0 + pieces.len() as f64 / found.len() as f64).ln();
+        }
+    }
+    let focus = focus
+        .and_then(|part| text.find(part).map(|at| at..at + part.len()))
+        .unwrap_or(0..0);
+    let focused = |i: usize| pieces[i].start < focus.end && focus.start < pieces[i].end;
+    // The first of equals. Without any match the opening is the best guess.
+    let closest = (0..pieces.len())
+        .rev()
+        .max_by(|&a, &b| {
+            let key = |i: usize| (focused(i), scores[i]);
+            let (a, b) = (key(a), key(b));
+            a.0.cmp(&b.0).then_with(|| a.1.total_cmp(&b.1))
+        })
+        .unwrap_or(0);
+    let mut order: Vec<_> = (0..pieces.len()).collect();
+    order.sort_by(|&a, &b| {
+        let class = |i: usize| (!focused(i), i != 0);
+        class(a)
+            .cmp(&class(b))
+            .then_with(|| scores[b].total_cmp(&scores[a]))
+            .then_with(|| a.abs_diff(closest).cmp(&b.abs_diff(closest)))
+            .then_with(|| a.cmp(&b))
+    });
     let mut kept = BTreeSet::new();
     let mut left = cap.saturating_sub(mark);
-    for (_, _, i) in order {
+    for i in order {
         let joined = kept.contains(&(i + 1)) || i > 0 && kept.contains(&(i - 1));
         let cost = text[pieces[i].clone()].chars().count() + if joined { 0 } else { mark };
         if cost <= left {
@@ -153,7 +184,7 @@ fn shares(forms: &BTreeSet<String>, words: &BTreeSet<String>) -> bool {
 }
 
 /// Consecutive ranges that cover the text, ending at lines and sentences.
-fn pieces(text: &str, longest: usize) -> Vec<Range<usize>> {
+pub(super) fn pieces(text: &str, longest: usize) -> Vec<Range<usize>> {
     let mut found = Vec::new();
     let (mut start, mut size) = (0, 0);
     let mut space = None;
@@ -189,15 +220,15 @@ mod tests {
 
     #[test]
     fn a_short_text_is_never_changed() {
-        assert_eq!(excerpt("한 문장.", "문장", 5), None);
-        assert!(excerpt("한 문장.", "문장", 4).is_some());
+        assert_eq!(excerpt("한 문장.", "문장", None, 5), None);
+        assert!(excerpt("한 문장.", "문장", None, 4).is_some());
     }
 
     #[test]
     fn an_excerpt_keeps_the_opening_and_the_answer_and_marks_the_rest() {
         let filler = "Many other things can be said about gardens. ".repeat(60);
         let text = format!("Here is a guide. {filler}Prune the quince in March. {filler}");
-        let ranges = excerpt(&text, "When should I prune the quince?", 300).unwrap();
+        let ranges = excerpt(&text, "When should I prune the quince?", None, 300).unwrap();
         let shown = shortened(&text, &ranges);
         assert!(shown.starts_with("Here is a guide."), "{shown}");
         assert!(shown.contains("Prune the quince in March."), "{shown}");
@@ -216,7 +247,7 @@ mod tests {
         ];
         for text in &texts {
             for cap in 0..420 {
-                let Some(ranges) = excerpt(text, "배가 있어?", cap) else {
+                let Some(ranges) = excerpt(text, "배가 있어?", None, cap) else {
                     assert!(text.chars().count() <= cap);
                     continue;
                 };
@@ -238,7 +269,7 @@ mod tests {
             "다른 이야기. ".repeat(50),
             "끝맺는 말. ".repeat(50)
         );
-        let ranges = excerpt(&text, "냉장고가 어디 있지?", 120).unwrap();
+        let ranges = excerpt(&text, "냉장고가 어디 있지?", None, 120).unwrap();
         assert!(shortened(&text, &ranges).contains("냉장고는 부엌"));
     }
 

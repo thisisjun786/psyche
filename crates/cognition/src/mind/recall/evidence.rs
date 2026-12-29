@@ -121,6 +121,8 @@ pub(super) struct Evidence {
     pub stale: BTreeSet<u64>,
     /// Originals cited by those predecessors alone.
     pub dropped: BTreeSet<Ref>,
+    /// Facts that lead to the answer together. The note keeps room for them.
+    pub links: Vec<super::chain::Link>,
     /// Only filled for a judge, before any visible range is cut out of a line.
     support: BTreeMap<u64, Support>,
 }

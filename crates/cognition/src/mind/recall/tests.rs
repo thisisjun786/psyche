@@ -13,6 +13,7 @@ use std::{
 };
 
 mod assembly;
+mod chains;
 mod deadlines;
 mod pages;
 mod present;

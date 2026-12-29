@@ -248,7 +248,7 @@ impl Privacy<'_> {
         self.exact(raw)?;
         // Walk strings in source order so duplicate keys cannot hide
         // escaped values or a misplaced carrier in either spelling.
-        if raw.contains('\\') || raw.contains(reasoning::PREFIX) {
+        if raw.contains('\\') || raw.contains(reasoning::MARKER) {
             self.strings(raw)?;
         }
         Ok(())
@@ -262,7 +262,7 @@ impl Privacy<'_> {
             let value = token.next().ok_or_else(blocked)?.map_err(|_| blocked())?;
             // A carrier outside its typed slot cannot bypass the envelope
             // check by escaping the prefix in the original JSON.
-            if value.starts_with(reasoning::PREFIX) {
+            if reasoning::envelope(&value).is_some() {
                 return Err(blocked());
             }
             self.exact(&value)?;

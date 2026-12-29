@@ -406,7 +406,9 @@ export PSYCHE_CONTACTS='{"cap":1,"window_ms":86400000,"first_gap_ms":3600000,
 - `decision` is `judge` unless set. Before each check-in or draft, Psyche asks
   whether it fits now and presents it only if the answer is to speak. The question
   holds the last twelve messages of the session, the local time and the time since
-  the person last wrote. The dedicated judgment route answers it or, without one,
+  the person last wrote, and what the host says they are doing. Being useful is not
+  enough. The person has to have asked for the message, ask for help or be visibly
+  stuck. While they browse, search or read on their own, the agent stays silent. The dedicated judgment route answers it or, without one,
   the background model within the background limits. If nobody answers, nothing is
   said. Use `host` only if your own scheduler has already decided. The person's
   preference, quiet hours and limits apply either way.
@@ -528,10 +530,10 @@ before finishing. After three failures of one tool in a row, Psyche suggests
 another approach. Both reminders follow the recorded conversation, so cached
 instructions stay valid, and neither extends the turn limit.
 
-## Known limit with Opus through Magpie
+## Known limit with Opus through an external gateway
 
 If a request is cut off while it is being sent, for example by a forced
-end, the gateway can show Opus the result of a finished tool as unknown
+end, a gateway that translates between API formats can show Opus the result of a finished tool as unknown
 when the session goes on. The session record and the request Psyche sends
 keep the real result. Astra did not show this in our checks.
 

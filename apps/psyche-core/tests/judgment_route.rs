@@ -8,7 +8,7 @@ use psyche_core::{
     live::{App, JudgmentObserver},
     program,
 };
-use psyche_mock_magpie::{Magpie, Reply, Request};
+use psyche_mock_gateway::{MockGateway, Reply, Request};
 use psyche_outlets::judgment::JudgmentScope;
 use psyche_record::Sessions;
 use psyche_runtime::{drive::seat::FileSeat, judgment::JudgmentReceipt};
@@ -213,7 +213,7 @@ fn told(root: &Path) {
 
 fn remember(root: &Path, session: &str, fact: &str) {
     let private = |request: &Request| request.body["text"]["format"]["type"] == "json_schema";
-    let writer = Magpie::answering(move |request| {
+    let writer = MockGateway::answering(move |request| {
         Reply::Raw(if private(request) {
             message(&json!({
                 "type":"message","role":"assistant",

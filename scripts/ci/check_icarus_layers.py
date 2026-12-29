@@ -36,7 +36,7 @@ ALLOWED = {
     "psyche-contract": set(),
     "psyche-method": set(),
     "psyche-storage": set(),
-    "psyche-mock-magpie": set(),
+    "psyche-mock-gateway": set(),
     "psyche-mind-cli": {"psyche-outlets", "psyche-model", "psyche-runtime", "psyche-cognition", "psyche-embed", "psyche-recall-pg"},
     "psyche-kit": {"psyche-types", "psyche-outlets", "psyche-permission", "psyche-record", "psyche-runtime", "psyche-tools"},
     "psyche-second-core": {"psyche-types", "psyche-outlets", "psyche-record", "psyche-runtime", "psyche-kit"},
@@ -49,7 +49,7 @@ SEPARATE = {"psyche-behavior", "psyche-cognition", "psyche-world", "psyche-model
 # proves it. Neither may bring one of these engines along.
 WITHOUT_ENGINES = {"psyche-kit", "psyche-second-core"}
 # Tests may use these. A normal or build dependency on them is still an error.
-DEV_ONLY = {"psyche-core": {"psyche-mock-magpie"}, "psyche-kit": {"psyche-world"}}
+DEV_ONLY = {"psyche-core": {"psyche-mock-gateway"}, "psyche-kit": {"psyche-world"}}
 
 
 def packages(root: Path) -> list[dict]:

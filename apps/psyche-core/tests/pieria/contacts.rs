@@ -333,8 +333,45 @@ fn a_follow_up_the_person_asked_for_is_sent() {
     );
     let input = asked[0]["input"][0]["content"].to_string();
     assert!(input.contains("one of ["), "{input}");
-    assert!(input.contains("the person asked for this"), "{input}");
+    assert!(
+        input.contains("the person asked for this message"),
+        "{input}"
+    );
     assert!(!input.contains("skill") && !input.contains("Nobody has asked"));
+}
+
+/// A host can put what it sees the person doing before the real gate, and read
+/// from the events whether the agent spoke and, if not, why.
+#[test]
+fn the_judge_reads_what_the_host_sees_the_person_doing() {
+    let activity = "Typing a search for headphones.";
+    let mut desk = Desk::new(9, 1);
+    desk.policy.as_object_mut().unwrap().remove("decision");
+    let writer = judging(|kind, input| match kind {
+        "yes" => json!({"yes":0.05}),
+        _ if input.contains("Typing a search") => {
+            json!({"choice":"remain silent","confidence":0.95})
+        }
+        _ => json!({"choice":"send it now","confidence":0.95}),
+    });
+    let mut command = desk.command("ada");
+    command.env("ICARUS_BASE_URL", writer.base_url());
+    let mut rpc = Rpc::open(command, "ada");
+    let text = "Want headphone tips?";
+    rpc.ask(json!({"type":"check_in","text":text,"activity":activity}));
+    let dropped = rpc.wait("check_in_dropped");
+    assert_eq!(dropped["reason"], "intentional", "{dropped}");
+    assert_eq!(dropped["text"], text);
+    let input = private(&writer)[0]["input"].to_string();
+    assert!(input.contains("What the person was doing 0 minutes ago"));
+    // A judge that would send it but doubts the welcome also stays silent.
+    check_in(&mut rpc, text);
+    assert_eq!(rpc.wait("check_in_dropped")["reason"], "abstained");
+    assert!(
+        !private(&writer)[1]["input"]
+            .to_string()
+            .contains("was doing")
+    );
 }
 
 #[test]

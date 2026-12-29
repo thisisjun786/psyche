@@ -715,7 +715,9 @@ impl Bridge {
                 due_ms,
                 text,
             } => room.promise(id, &promise, due_ms, &text).await,
-            Request::CheckIn { id, text } => room.check_in(id, &text).await,
+            Request::CheckIn { id, text, activity } => {
+                room.check_in(id, &text, activity.as_deref()).await
+            }
             Request::Offer {
                 id,
                 path,

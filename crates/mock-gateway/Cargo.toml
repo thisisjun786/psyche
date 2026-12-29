@@ -1,5 +1,5 @@
 [package]
-name = "psyche-mock-magpie"
+name = "psyche-mock-gateway"
 license = "MIT"
 version.workspace = true
 edition = "2024"

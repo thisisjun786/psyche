@@ -2109,7 +2109,7 @@ dependencies = [
  "psyche-embed",
  "psyche-kit",
  "psyche-method",
- "psyche-mock-magpie",
+ "psyche-mock-gateway",
  "psyche-model",
  "psyche-outlets",
  "psyche-permission",
@@ -2229,7 +2229,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "psyche-mock-magpie"
+name = "psyche-mock-gateway"
 version = "0.1.0-alpha.2"
 dependencies = [
  "base64 0.23.1",

@@ -80,7 +80,7 @@ Shared schemas and the module graph live in [`contracts/`](../../contracts/READM
 | `psyche-storage` | [`crates/storage/`](../../crates/storage/README.md) | Mnemosyne | MIT | Mnemosyne storage and recovery |
 | `psyche-seat-pg` | [`crates/seat-pg/`](../../crates/seat-pg/README.md) | Mnemosyne | MIT | PostgreSQL session storage and commit Outlets |
 | `psyche-method` | [`crates/method/`](../../crates/method/README.md) | Larnax | MIT | Larnax method selection, package review, kit checks and the design map |
-| `psyche-mock-magpie` | [`crates/mock-gateway/`](../../crates/mock-gateway/README.md) | RIYA | MIT | Local HTTP server for deterministic model tests |
+| `psyche-mock-gateway` | [`crates/mock-gateway/`](../../crates/mock-gateway/README.md) | RIYA | MIT | Local HTTP server for deterministic model tests |
 
 ## Record ownership
 

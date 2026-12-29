@@ -10,7 +10,7 @@ license = "MIT"
 
 [dev-dependencies]
 psyche-cognition = { path = "../../crates/cognition" }
-psyche-mock-magpie = { path = "../../crates/mock-gateway" }
+psyche-mock-gateway = { path = "../../crates/mock-gateway" }
 psyche-model = { path = "../../crates/model" }
 psyche-outlets = { path = "../../crates/outlets", features = ["requests"] }
 psyche-permission = { path = "../../crates/permission" }

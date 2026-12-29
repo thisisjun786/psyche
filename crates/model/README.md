@@ -153,9 +153,9 @@ Choice, limits and stops are the ones described above.
   named after one model closes only that model. If a full one names no model and
   credits could pay for it, the whole slot closes until it resets. No setting
   falls back to an API key, including one stored beside the Codex sign-in.
-- **History.** The endpoint accepts no output limit, so `max_output` is not sent.
-  Encrypted reasoning is recorded with a digest of its account and replayed only
-  there. Another account receives the conversation without it.
+- **Output limit.** Every request sends `max_output` as `max_output_tokens`.
+- **History.** Encrypted reasoning is recorded with a digest of its account and
+  replayed only there. Another account receives the conversation without it.
 
 Tests use local servers and contact no provider.
 

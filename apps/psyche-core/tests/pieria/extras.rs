@@ -55,6 +55,37 @@ fn a_persona_is_neither_a_worker_nor_called_by_its_description() {
     assert!(WORK.iter().all(|w| working.contains(w)), "{working}");
 }
 
+/// A persona gets no work instructions from the command that starts it either.
+#[test]
+fn a_single_command_leaves_a_persona_free_of_work_instructions() {
+    let root = tempfile::tempdir().unwrap();
+    let writer = writer();
+    let mut command = command(root.path(), &writer);
+    let agent = "name: 53-year-old farmer\nvoice: Speak plainly.\n";
+    command
+        .env("PSYCHE_PRODUCT", product(root.path(), agent))
+        .args(["run", "--model", "fixture", "How is the harvest?"]);
+    let output = command.output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let request = writer.requests().pop().unwrap();
+    let text = request["instructions"].as_str().unwrap();
+    for work in [
+        "before claiming completion",
+        "Distinguish preparing",
+        "# Target: code",
+        "Your domain",
+    ] {
+        assert!(!text.contains(work), "{work}: {text}");
+    }
+    for part in [
+        "Live the role.",
+        "stated limits",
+        "Your character: 53-year-old farmer.",
+    ] {
+        assert!(text.contains(part), "{part}: {text}");
+    }
+}
+
 #[test]
 fn an_open_decision_is_listed_and_settled_by_the_person() {
     let root = tempfile::tempdir().unwrap();

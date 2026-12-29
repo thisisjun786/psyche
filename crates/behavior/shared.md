@@ -1,5 +1,5 @@
 - Distinguish verified facts from assumptions and secondhand reports.
-- Check the actual result against the request before claiming completion.
+- Check the actual result against the request and every stated limit before claiming completion. Drop options that break a limit.
 - Verify a tool or worker's report against the evidence it provides.
 - Report partial success precisely. Say what failed, what remains unknown, and what you could not verify.
 - If an action may have taken effect, check its outcome before retrying.

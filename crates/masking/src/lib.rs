@@ -1581,6 +1581,11 @@ fn multiline_end(line: &str, quote: &str) -> Option<usize> {
 // Quotes and comments can contain bracket characters. A cut or mismatched
 // collection has no reliable boundary, so keep protecting the rest.
 fn collection_end(text: &str, literal_quotes: bool) -> Option<usize> {
+    // A slash inside a character class or following an escape is part of
+    // the pattern. Do not count any brackets until the closing slash.
+    static JS_REGEX: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"\A/(?:\\[^\r\n]|\[(?:\\[^\r\n]|[^\]\\\r\n])*\]|[^/\\\[\r\n])+/").unwrap()
+    });
     let mut stack = Vec::new();
     let bytes = text.as_bytes();
     let mut i = 0;
@@ -1620,6 +1625,18 @@ fn collection_end(text: &str, literal_quotes: bool) -> Option<usize> {
             }
             b'#' | b'/' if byte == b'#' || text[i..].starts_with("//") => {
                 i += text[i..].find('\n')?;
+            }
+            b'/' => {
+                // Only skip a literal at the start of an expression. If the
+                // slash is ambiguous, keep the enclosing field protected.
+                if !text[..i]
+                    .trim_end()
+                    .ends_with([':', ',', '=', '(', '[', '?', '!', ';'])
+                {
+                    return None;
+                }
+                i += JS_REGEX.find(&text[i..])?.end();
+                continue;
             }
             _ => {}
         }
@@ -3268,8 +3285,12 @@ mod tests {
             assert_eq!(file_content(&text, false), expected);
             assert_eq!(model_content(&text), expected);
         }
-        let cut = "password: {pattern: /}, 'input-otp': '^1.2.4'";
-        assert_eq!(model_content(cut), cut.replace("^1.2.4", SECRET));
+        for text in [
+            "password: {pattern: /}, 'input-otp': '^1.2.4'",
+            "password: {pattern: condition && /}/, 'input-otp': '^1.2.4'}",
+        ] {
+            assert_eq!(model_content(text), text.replace("^1.2.4", SECRET));
+        }
     }
 
     #[test]

@@ -324,6 +324,46 @@ fn an_event_keeps_its_id_when_the_run_is_read_again() {
     assert_eq!(read(), first);
 }
 
+#[test]
+fn late_handoffs_of_a_long_backlog_hide_no_use() {
+    const RUNS: u64 = 300;
+    let texts = BTreeMap::from([(record(1), "The boat is at berth 14 in Lisbon.".to_owned())]);
+    let diary = Diary::default();
+    for n in 1..=RUNS {
+        let lines = vec![noted(&[1]), agent("Berth 14, Lisbon.")];
+        diary.add(&n.to_string(), At(n), lines);
+        // Every child settles after the last run.
+        diary.settle(
+            &format!("run/{n}"),
+            At(RUNS + n),
+            "Go to berth 14 in Lisbon",
+        );
+    }
+    let mut row = psyche_cognition::mind::hygiene::Stored::new(Memory {
+        source: record(1),
+        text: String::new(),
+        created_at: Moment(0),
+        prune_at: Moment(1),
+        private: true,
+        retention: Retention::Standard,
+        opening: Opening::None,
+    });
+    let runs = diary.ended_runs();
+    // The second report comes from another session.
+    for _ in 0..2 {
+        for batch in batches(runs.iter().map(|run| reports(run, &texts))) {
+            let from: BTreeSet<_> = batch.iter().map(|r| r.event.split('#').next()).collect();
+            assert!(from.len() <= RECENT_RUNS);
+            for r in batch {
+                let _ = row.apply(&r.event, r.signal, r.at);
+            }
+        }
+    }
+    let usage = row.usage;
+    let counts = [usage.exposures, usage.confirmed, usage.handoffs];
+    assert_eq!(counts, [RUNS; 3]);
+}
+
 async fn claims(seat: &dyn AppSeat) -> Vec<Claim> {
     let rows = seat.read(engine::NAME, &owner(), 0, 100).await.unwrap();
     rows.into_iter()

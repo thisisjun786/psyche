@@ -61,7 +61,7 @@ pub struct Stored {
     pub usage: Usage,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ranked: Option<LastRank>,
-    /// IDs of the latest applied events, oldest first. Exposures are frequent
+    /// IDs of the latest events, as they were applied. Exposures are frequent
     /// and must not push out the ones that count.
     events: Vec<String>,
     exposures: Vec<String>,
@@ -180,13 +180,17 @@ impl Stored {
                 Signal::Exposed => (&mut self.exposures, &mut self.exposure_times),
                 _ => (&mut self.events, &mut self.event_times),
             };
-            if ids.len() == EVENTS_KEPT {
-                ids.remove(0);
-                let first = (!times.kept.is_empty()).then(|| times.kept.remove(0));
-                times.forgotten = times.forgotten.max(first);
-            }
             ids.push(event.into());
             times.kept.push(now);
+            if ids.len() > EVENTS_KEPT {
+                // The oldest one, which need not be the first to arrive. Those
+                // from before times were kept come first and have none.
+                let bare = ids.len() - times.kept.len();
+                let oldest = (0..times.kept.len()).min_by_key(|n| times.kept[*n]);
+                let n = oldest.filter(|_| bare == 0);
+                ids.remove(n.unwrap_or(0));
+                times.forgotten = times.forgotten.max(n.map(|n| times.kept.remove(n)));
+            }
         }
         changed
     }
@@ -307,6 +311,13 @@ mod tests {
         }
         let count = RUNS as u64;
         assert_eq!((row.usage.exposures, row.usage.confirmed), (count, count));
+        // A late event that was applied early does not hide the others.
+        let mut late = Stored::new(row.memory.clone());
+        assert!(late.apply("late", Signal::HandoffAttached, Moment(RUNS + 1)));
+        for n in 1..=RUNS {
+            assert!(late.apply(&n.to_string(), Signal::ConfirmedUse, Moment(n)));
+        }
+        assert!(!late.apply("late", Signal::HandoffAttached, Moment(RUNS + 1)));
         // It survives storage, and what comes next still counts.
         let text = serde_json::to_string(&row).unwrap();
         let mut row: Stored = serde_json::from_str(&text).unwrap();

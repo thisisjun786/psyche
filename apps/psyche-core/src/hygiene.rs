@@ -186,10 +186,7 @@ impl Hygiene {
             }
             texts.extend(pending.iter().map(|m| (m.source.clone(), m.text.clone())));
         }
-        let events: Vec<Vec<_>> = runs
-            .chunks(RECENT_RUNS)
-            .map(|batch| batch.iter().flat_map(|run| reports(run, &texts)).collect())
-            .collect();
+        let events = batches(runs.iter().map(|run| reports(run, &texts)));
         let stored: Vec<_> = ranks.iter().map(|(seq, r)| (record(*seq), *r)).collect();
         let settled = book.settle(now, &pending, &events, &stored).await?;
         let mut habits = Habits::default();
@@ -281,8 +278,9 @@ impl Hygiene {
         let (old, recent) = ended.split_at(stored.saturating_sub(RECENT_RUNS));
         let new: HashMap<_, _> = {
             let state = self.state();
+            let since = old.last().map(|(_, at)| *at);
             let old = old.iter().filter(|(run, _)| run.revision > 1);
-            old.map(|(run, _)| (run, until))
+            old.map(|(run, _)| (run, since))
                 .chain(recent.iter().map(|(run, _)| (run, None)))
                 .filter(|(run, _)| !state.reported.contains(run))
                 .map(|(run, since)| (run.clone(), since))
@@ -485,6 +483,27 @@ fn reports(ended: &Ended, texts: &BTreeMap<Ref, String>) -> Vec<Report> {
         .collect();
     found.extend(used.iter().map(|s| report(s, "used", Signal::ConfirmedUse)));
     found.extend(attached.iter().map(handoff));
+    found
+}
+
+/// Order all events by time, since a handoff can be later than the next runs,
+/// and split them so that each batch comes from at most [`RECENT_RUNS`] runs.
+fn batches(runs: impl Iterator<Item = Vec<Report>>) -> Vec<Vec<Report>> {
+    let mut events: Vec<_> = (0..)
+        .zip(runs)
+        .flat_map(|(run, events): (usize, _)| events.into_iter().map(move |e| (run, e)))
+        .collect();
+    events.sort_by_key(|(_, event)| event.at);
+    let mut found: Vec<Vec<_>> = vec![];
+    let mut from = HashSet::new();
+    for (run, event) in events {
+        if found.is_empty() || (from.len() == RECENT_RUNS && !from.contains(&run)) {
+            found.push(vec![]);
+            from.clear();
+        }
+        from.insert(run);
+        found.last_mut().expect("a batch").push(event);
+    }
     found
 }
 

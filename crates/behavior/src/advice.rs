@@ -53,6 +53,18 @@ pub async fn suggest(
     })
 }
 
+/// Judged on whether the person wants to hear it, not on whether it is useful.
+/// Help offered to somebody who is getting on well is an interruption.
+const SEND_FIRST: &str = "Should the agent send this message now or remain silent? \
+    Being relevant or helpful is not enough. Send it only if the evidence shows one of these: \
+    the person asked for this message or said they would like it, and that time has come. \
+    The person is asking for help. The person is visibly stuck, such as failing repeatedly at \
+    the same thing. An earlier request still counts while they work, travel or relax. \
+    Otherwise remain silent, above all while they are browsing, searching, reading, writing or \
+    working smoothly on their own.";
+const WELCOME: &str = "Does the person want to be interrupted with this message now, \
+    because they asked for it or need help, rather than merely finding it useful?";
+
 /// Whether to send a message nobody is waiting for, such as a check-in. It is
 /// already written, so the only options are to send it or stay silent. The
 /// choice and a separate question about its welcome must both clearly agree.
@@ -84,13 +96,10 @@ pub async fn speak_first(
     let answers = judge
         .ask(vec![
             (
-                format!("Should the agent send this message now or remain silent? {inputs}"),
+                format!("{SEND_FIRST} {inputs}"),
                 Primitive::Choice { options },
             ),
-            (
-                format!("Would the person welcome this message now? {inputs}"),
-                Primitive::Noul,
-            ),
+            (format!("{WELCOME} {inputs}"), Primitive::Noul),
         ])
         .await?;
     let [Some(Judgment::Choice { probabilities }), welcome] = answers.as_slice() else {

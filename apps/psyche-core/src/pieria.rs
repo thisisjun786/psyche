@@ -545,9 +545,25 @@ mod tests {
         assert!(!product.matches_legacy_additions(&saved, "Units"));
     }
 
+    /// Beside a Korean copula the name lost its last syllable, so it has to
+    /// stand alone in quotes.
+    #[tokio::test]
+    async fn the_bundled_agent_states_its_korean_name_on_its_own() {
+        let fixed = opening(&Options::default(), "/work").await.fixed;
+        assert!(fixed.contains("You are Moirai, a Psyche agent."));
+        assert!(fixed.contains("'모이라이'(Moirai)"), "{fixed}");
+        assert_eq!(fixed.matches("모이라").count(), 1, "{fixed}");
+    }
+
     #[test]
     fn additions_to_the_previous_product_still_match() {
-        let product = Product::load().unwrap();
+        let mut product = Product::load().unwrap();
+        // Those sessions saved the name inside the sentence.
+        product.agent.specialty = product
+            .agent
+            .specialty
+            .replace("한국어 이름은 '모이라이'(Moirai)다. ", "")
+            .replace("실행하는 동반자다.", "실행하는 동반자 모이라이다.");
         let previous = include_str!("../tests/fixtures/previous-opening.txt")
             .split_once("\n\n")
             .unwrap()

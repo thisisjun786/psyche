@@ -2364,6 +2364,7 @@ version = "0.1.0-alpha.2"
 name = "psyche-world"
 version = "0.1.0-alpha.2"
 dependencies = [
+ "jsonschema",
  "psyche-outlets",
  "serde",
  "serde_json",

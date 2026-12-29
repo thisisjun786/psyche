@@ -10,7 +10,11 @@ use std::{
     net::TcpListener,
     path::Path,
     process::{Child, ChildStdin, ChildStdout, Command, Output, Stdio},
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::{Duration, Instant},
 };
 
 const HOUR: u64 = 3_600_000;
@@ -54,6 +58,19 @@ fn fill(schema: &Value) -> Value {
 struct Model {
     url: String,
     private: Arc<Mutex<Vec<Value>>>,
+    /// While set, an engine's request arrives and gets no answer.
+    silent: Arc<AtomicBool>,
+}
+
+impl Model {
+    /// Waits for the engines' request number `count`.
+    fn asked(&self, count: usize) {
+        let end = Instant::now() + Duration::from_secs(60);
+        while self.private.lock().unwrap().len() < count {
+            assert!(Instant::now() < end, "no request arrived");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
 }
 
 fn model(engines_work: bool) -> Model {
@@ -61,7 +78,10 @@ fn model(engines_work: bool) -> Model {
     let url = format!("http://{}/v1", server.local_addr().unwrap());
     let private = Arc::new(Mutex::new(vec![]));
     let seen = private.clone();
+    let silent = Arc::new(AtomicBool::new(false));
+    let mute = silent.clone();
     std::thread::spawn(move || {
+        let mut unanswered = vec![];
         for stream in server.incoming() {
             let mut stream = stream.unwrap();
             let mut input = BufReader::new(&mut stream);
@@ -81,7 +101,12 @@ fn model(engines_work: bool) -> Model {
             let format = &request["text"]["format"];
             let private = format["type"] == "json_schema";
             let text = if private {
+                let quiet = mute.load(Ordering::SeqCst);
                 seen.lock().unwrap().push(request.clone());
+                if quiet {
+                    unanswered.push(stream);
+                    continue;
+                }
                 fill(&format["schema"]).to_string()
             } else {
                 "DONE".into()
@@ -103,7 +128,11 @@ fn model(engines_work: bool) -> Model {
             );
         }
     });
-    Model { url, private }
+    Model {
+        url,
+        private,
+        silent,
+    }
 }
 
 fn psyche(home: &Path, model: &Model) -> Command {
@@ -292,6 +321,114 @@ fn another_program_meets_a_resident_turn_by_turn_and_can_come_back() {
 
     let output = tick(dir.path(), &model, Some(BEGIN + 23 * HOUR));
     assert!(output.status.success(), "{output:?}");
+}
+
+/// Ends the claim that a killed process left behind, as its twelve minutes would.
+fn expire(home: &Path) {
+    let path = home.join("sessions/engines.json");
+    let mut seat: Value = serde_json::from_str(&records(home)).unwrap();
+    let pending = seat["pending"].as_array_mut().unwrap();
+    assert_eq!(pending.len(), 1, "{pending:?}");
+    assert!(pending[0]["until"].as_u64().unwrap() > 0);
+    pending[0]["until"] = json!(1);
+    fs::write(path, seat.to_string()).unwrap();
+}
+
+#[test]
+fn a_tick_killed_during_a_model_call_goes_on_after_its_claim_ends() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    let model = model(true);
+    harbour(home, BEGIN);
+    let noon = BEGIN + 12 * HOUR;
+    assert!(tick(home, &model, Some(noon)).status.success());
+    let before = model.private.lock().unwrap().len();
+    let lived: Value = serde_json::from_str(&records(home)).unwrap();
+
+    // Two kills in a row, so that what the first one left is settled before the second.
+    let later = noon + 2 * DAY;
+    model.silent.store(true, Ordering::SeqCst);
+    for kill in 1..=2 {
+        let mut child = psyche(home, &model)
+            .args(["world", "tick", "--at", &later.to_string()])
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        model.asked(before + kill);
+        child.kill().unwrap();
+        child.wait().unwrap();
+        expire(home);
+    }
+    model.silent.store(false, Ordering::SeqCst);
+
+    let output = tick(home, &model, Some(later));
+    assert!(output.status.success(), "{output:?}");
+    let [told] = lines(&output).try_into().unwrap();
+    assert_eq!(
+        (&told["now"], &told["settled"]),
+        (&later.into(), &json!(true))
+    );
+    let warned = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        warned.contains("was killed during a model call"),
+        "{warned}"
+    );
+    // Nothing recorded before the kill changed, and each hour was lived once.
+    let whole: Value = serde_json::from_str(&records(home)).unwrap();
+    let old = lived["records"].as_array().unwrap();
+    let new = whole["records"].as_array().unwrap();
+    assert_eq!(new[..old.len()], old[..]);
+    let mut keys: Vec<_> = new.iter().map(|r| r["work"].to_string()).collect();
+    keys.sort();
+    keys.dedup();
+    assert_eq!(keys.len(), new.len());
+    assert!(!records(home).contains("life_gap"));
+
+    // A command that ends by itself leaves nothing to settle.
+    let output = tick(home, &model, Some(later + DAY));
+    assert!(output.status.success(), "{output:?}");
+    assert!(!String::from_utf8(output.stderr).unwrap().contains("killed"));
+}
+
+#[test]
+fn a_meeting_killed_during_an_answer_goes_on_with_the_turns_so_far() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    let model = model(true);
+    harbour(home, BEGIN);
+    let noon = BEGIN + 12 * HOUR;
+    let mut visit = Visit::open(home, &model, noon);
+    assert_eq!(visit.hear()["event"], "opened");
+    assert_eq!(visit.hear()["event"], "your_turn");
+    let before = model.private.lock().unwrap().len();
+    model.silent.store(true, Ordering::SeqCst);
+    visit.say(r#"{"say":"Is the pier open?"}"#);
+    model.asked(before + 1);
+    visit.child.kill().unwrap();
+    visit.child.wait().unwrap();
+    expire(home);
+    model.silent.store(false, Ordering::SeqCst);
+
+    let mut visit = Visit::open(home, &model, noon + HOUR);
+    let opened = visit.hear();
+    assert_eq!(
+        (&opened["event"], &opened["resumed"]),
+        (&json!("opened"), &json!(true))
+    );
+    assert_eq!(visit.hear()["say"], "Is the pier open?");
+    let answer = visit.hear();
+    assert_eq!(
+        (&answer["n"], &answer["agent"]),
+        (&json!(2), &json!("reed"))
+    );
+    assert_eq!(answer["say"], "The tide is low.");
+    assert_eq!(visit.hear()["event"], "your_turn");
+    visit.say(r#"{"leaves":true}"#);
+    assert_eq!(visit.hear()["n"], 3);
+    assert_eq!(visit.hear()["n"], 4);
+    let closed = visit.hear();
+    assert_eq!(closed["event"], "closed", "{closed}");
+    assert_eq!(visit.end(), Some(0));
 }
 
 #[test]

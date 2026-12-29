@@ -383,6 +383,8 @@ struct Pack<'a> {
     lines: BTreeSet<Ref>,
     /// What a shortened original still shows, by its place in `entries`.
     cut: BTreeMap<Ref, (usize, Vec<Quote>)>,
+    /// The entries that `zoom` added, and what is left of their share.
+    around: (Range<usize>, usize),
 }
 
 impl Pack<'_> {
@@ -447,7 +449,7 @@ impl Pack<'_> {
     }
 
     /// Give unused space back to shortened originals, best match first, once
-    /// everything else had its turn.
+    /// everything else had its turn. Context still keeps to its own share.
     fn extend(&mut self, data: &Evidence) {
         let mut cut: Vec<_> = self
             .cut
@@ -463,10 +465,14 @@ impl Pack<'_> {
             let Some(more) = text.chars().count().checked_sub(old) else {
                 continue;
             };
-            if more == 0 || more > self.left {
+            let around = self.around.0.contains(&at);
+            if more == 0 || more > self.left || around && more > self.around.1 {
                 continue;
             }
             self.left -= more;
+            if around {
+                self.around.1 -= more;
+            }
             self.entries[at].text = text;
             match kept {
                 Some(kept) => {
@@ -491,6 +497,7 @@ impl Pack<'_> {
     ) {
         let share = self.limits.zoom_chars.min(self.chars / 8 * 3);
         self.held = self.left.saturating_sub(share);
+        let first = self.entries.len();
         // A change or a dispute is shown whole or not at all. The original of
         // one side must not get past it, whether or not it fits later.
         let sides: BTreeSet<_> = groups
@@ -535,6 +542,7 @@ impl Pack<'_> {
                 self.line(data, line, cap);
             }
         }
+        self.around = (first..self.entries.len(), self.left - self.held);
         self.held = 0;
     }
 }
@@ -560,6 +568,7 @@ pub(super) fn select(
         long: 0,
         held: 0,
         cut: BTreeMap::new(),
+        around: (0..0, 0),
         left: chars.checked_sub(OPEN.len() + close.len())?,
         entries: vec![],
         from: BTreeSet::new(),

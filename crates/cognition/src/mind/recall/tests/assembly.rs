@@ -382,3 +382,30 @@ fn context_stays_within_its_share_and_number_of_conversations() {
     };
     assert_eq!(far(&note(&view, &q)), 0);
 }
+
+#[test]
+fn unused_space_does_not_let_context_outgrow_its_share() {
+    let view = load(
+        vec![
+            line(1, "Which mooring did we choose?"),
+            line(2, &"Prices vary by season. ".repeat(150)),
+            line(3, "The harbor mooring by the crane."),
+        ],
+        vec![],
+    );
+    let o = owner("a");
+    let mut q = Query::new(&o, "harbor mooring crane", Moment(1_000));
+    let context = |q: &Query<'_>| -> usize {
+        entries(&note(&view, q))
+            .iter()
+            .filter(|e| e.to_string().contains("shortened"))
+            .map(|e| e.to_string().chars().count())
+            .sum()
+    };
+    q.limits.zoom_chars = 1_000;
+    let small = context(&q);
+    assert!((1..=1_000).contains(&small), "{small}");
+    q.limits.zoom_chars = 12_000;
+    let large = context(&q);
+    assert!(large > 1_000, "{large}");
+}

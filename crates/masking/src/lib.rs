@@ -3124,6 +3124,22 @@ mod tests {
     }
 
     #[test]
+    fn yaml_scalar_text_cannot_open_a_multiline_assignment() {
+        for secret in [
+            "password: |\n  message = \"\"\"\n  input-otp: '^1.2.4'\n",
+            "password: >-\n  password = '''\n  input-otp: '^1.2.4'\n",
+            "password:\n  note: |\n    message = '''\n    input-otp: '^1.2.4'\n  input-otp: '^1.2.4'\n",
+        ] {
+            let text = format!("{secret}dependencies:\n  input-otp: '^2.3.4'");
+            let expected = text.replace("^1.2.4", SECRET);
+            assert_eq!(stored(&text), expected);
+            assert_eq!(captured(&text), expected);
+            assert_eq!(file_content(&text, false), expected);
+            assert_eq!(model_content(&text), expected);
+        }
+    }
+
+    #[test]
     fn multiline_children_keep_their_secret_parent_across_a_dedent() {
         for (parent, delimiter) in [
             ("password:\n  message", "\"\"\""),

@@ -65,7 +65,7 @@ pub(super) fn judge(
     match dedicated {
         Some(route) => Judge::Dedicated(route),
         None => Judge::Model {
-            judge: tiers.judge(&opening.model, opening.max_output),
+            judge: tiers.judge(&owner, &opening.model, opening.max_output),
             hidden: tiers.hidden.clone(),
             seat,
             owner,

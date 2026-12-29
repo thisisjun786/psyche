@@ -257,6 +257,11 @@ across processes without syncing each line. On Unix the receipt directories
 use mode `0700` and files use `0600`. Opening an existing receipt path
 removes broader permissions without granting new access.
 
+For a question the host asks without a driver, such as a judgment, wrap the
+gateway in `drive::receipts::Recorded`. It appends the same lines under a
+`step` that the host chooses for that one question, with fence 0, and tells
+the host how many were lost.
+
 Check `Work::lost_receipts` on every wake. It counts failed writes and
 missing or unexpected measurements. The driver continues the step and
 returns its usual outcome and usage. Totals can be short when this count

@@ -27,7 +27,10 @@ use std::{
 use support::Gateway;
 
 fn message(item: &Value) -> String {
-    let event = json!({"type":"response.completed","response":{"output":[item]}});
+    let usage = json!({"input_tokens":30,"output_tokens":4,
+        "input_tokens_details":{"cached_tokens":10}});
+    let response = json!({"output":[item],"usage":usage});
+    let event = json!({"type":"response.completed","response":response});
     format!("data: {event}\n\n")
 }
 

@@ -2,6 +2,7 @@
 //! One measurement per engine send. No engine events enter a session.
 mod file;
 mod judgment;
+mod recorded;
 pub use file::{FileReceipts, Report};
 pub use judgment::JudgmentReceipt;
 use psyche_outlets::{
@@ -10,6 +11,7 @@ use psyche_outlets::{
     model::{Model, Receipt, Reset, Wire},
     usage::{MeasuredModel, Measurement},
 };
+pub use recorded::{Recorded, Source};
 use std::sync::{Arc, Mutex};
 
 /// Metadata only. The fence distinguishes a new claim of the same step.
@@ -78,21 +80,30 @@ impl ClaimLog {
         outlet: Arc<dyn Outlet>,
     ) -> Arc<dyn Model> {
         let step = claim.step();
-        let (owner, engine, key, fence) = (
-            step.owner.clone(),
-            step.engine.clone(),
-            step.key.0.clone(),
-            claim.fence(),
-        );
+        let source = Source {
+            owner: step.owner.clone(),
+            engine: step.engine.clone(),
+            step: step.key.0.clone(),
+        };
+        self.bind(source, claim.fence(), model, outlet)
+    }
+
+    fn bind(
+        &self,
+        source: Source,
+        fence: u64,
+        model: &dyn MeasuredModel,
+        outlet: Arc<dyn Outlet>,
+    ) -> Arc<dyn Model> {
         let observer = self.0.clone();
         model.observed(Arc::new(move |measurement| {
             let mut state = observer.lock().unwrap();
             let result = state.finish(measurement).and_then(|(attempt, receipt)| {
                 outlet.append(
-                    &owner,
+                    &source.owner,
                     &Attempt {
-                        engine: engine.clone(),
-                        step: key.clone(),
+                        engine: source.engine.clone(),
+                        step: source.step.clone(),
                         fence,
                         attempt,
                         receipt,

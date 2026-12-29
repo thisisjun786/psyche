@@ -281,7 +281,7 @@ Without a dedicated judge the background model answers them, within
 `background.max_output_tokens` or else the session's limit. They use the slot
 for judgments and up to half of each background allowance. They wait for
 another judgment to finish, and retry a passing failure twice, for at most a
-minute in total.
+minute in total. `cache --jsonl` lists each of their sends.
 
 ```sh
 export PSYCHE_KEY_FAST="..."
@@ -416,10 +416,11 @@ export PSYCHE_CONTACTS='{"cap":1,"window_ms":86400000,"first_gap_ms":3600000,
   whether it fits now and presents it only if the answer is to speak. The question
   holds the last twelve messages of the session, the local time and the time since
   the person last wrote, and what the host says they are doing. The person has
-  to have asked for the message, ask for help or be stuck, or the message has to offer
-  specific, practical help with the task they are doing now. If they asked for quiet,
-  are in a meeting, concentrating, asleep or passively browsing, or if the message is
-  small talk, repeated or unrelated, the agent stays silent. The dedicated judgment route answers it or, without one,
+  to have asked for the message, ask for help, be stuck, be about to make a mistake, or
+  keep looking for a part of their work that the message supplies. While they get on
+  well, the agent stays silent, even if its message is useful. The same goes if they
+  asked for quiet, are in a meeting, concentrating or asleep, or if the message is
+  small talk, repeated, unrelated or only comments on what they are doing. The dedicated judgment route answers it or, without one,
   the background model within the background limits. If nobody answers, nothing is
   said. Use `host` only if your own scheduler has already decided. The person's
   preference, quiet hours and limits apply either way.

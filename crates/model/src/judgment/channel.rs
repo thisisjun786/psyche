@@ -39,7 +39,7 @@ const BATCH: NonZeroUsize = NonZeroUsize::new(super::MAX_BATCH).unwrap();
 /// if the sends have to stay within a budget. Do not also give the runner the
 /// same budget, because each send would count twice.
 pub struct ModelJudge {
-    model: Arc<dyn Model>,
+    open: Box<dyn Fn() -> Arc<dyn Model> + Send + Sync>,
     profile: CallProfile,
     max_output: u32,
 }
@@ -47,8 +47,18 @@ pub struct ModelJudge {
 impl ModelJudge {
     /// `max_output` applies unless the profile sets its own.
     pub fn new(model: Arc<dyn Model>, profile: CallProfile, max_output: u32) -> Self {
+        Self::opening(move || model.clone(), profile, max_output)
+    }
+
+    /// `open` gives each batch its own model, for example one that records
+    /// receipts under a new name. The sends of one batch never overlap.
+    pub fn opening(
+        open: impl Fn() -> Arc<dyn Model> + Send + Sync + 'static,
+        profile: CallProfile,
+        max_output: u32,
+    ) -> Self {
         Self {
-            model,
+            open: Box::new(open),
             profile,
             max_output,
         }
@@ -106,9 +116,10 @@ impl ModelJudge {
         let Some(mut request) = self.request(questions) else {
             return Ok(vec![]);
         };
+        let model = (self.open)();
         let (mut retries, mut corrected) = (RETRIES.into_iter(), false);
         loop {
-            match self.attempt(&request, cancel, spent).await {
+            match Self::attempt(model.as_ref(), &request, cancel, spent).await {
                 Ok(answer) => {
                     if let Some(answers) = read_all(questions, &answer) {
                         return Ok(answers);
@@ -146,13 +157,13 @@ impl ModelJudge {
 
     /// The finished text of one send. Its counts are kept even if it fails.
     async fn attempt(
-        &self,
+        model: &dyn Model,
         request: &Request,
         cancel: &Cancel,
         spent: &mut Option<Usage>,
     ) -> Result<String, ModelError> {
-        let wire = self.model.wire(request)?;
-        let mut stream = self.model.send(&wire, cancel).await?;
+        let wire = model.wire(request)?;
+        let mut stream = model.send(&wire, cancel).await?;
         let mut counts = Counts {
             sent: Usage::default(),
             total: spent,

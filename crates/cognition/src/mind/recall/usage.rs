@@ -45,7 +45,9 @@ pub struct RankReason {
     /// Judge score plus speaker support for the scored prefix, fused path
     /// score otherwise. The best judge score comes first even if
     /// support lifts another hit above it. A typed judge's score stands
-    /// alone, so neither support nor usage can outweigh its axes.
+    /// alone, so neither support nor usage can outweigh its axes. A question
+    /// about a period also keeps a few entries from it near the top, so there
+    /// a lower value can come first.
     pub relevance: f64,
 }
 

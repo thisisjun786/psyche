@@ -206,15 +206,14 @@ pub(super) async fn follow(
             item,
             ranks: BTreeMap::from([(Path::Names, rank)]),
             score: Ranked::contribution(rank),
+            inside: None,
             judged: None,
             advice: None,
             audit: None,
         }));
-    ranking.hits.sort_by(|a, b| {
-        b.score
-            .total_cmp(&a.score)
-            .then_with(|| a.item.cmp(&b.item))
-    });
+    ranking
+        .hits
+        .sort_by(|a, b| a.order(b).then_with(|| a.item.cmp(&b.item)));
     links
 }
 

@@ -1,11 +1,16 @@
 // SPDX-License-Identifier: MIT
-use super::{Query, hints, parallel::until, wording};
+use super::{
+    Query, hints,
+    parallel::{both, until},
+    period, wording,
+};
 use crate::mind::{
     claim::{Kind, Moment},
     ports::{Hit, Item, View},
 };
 use psyche_outlets::{BoxFuture, Owner, commit::Unsure};
 use std::{
+    cmp::Ordering,
     collections::{BTreeMap, BTreeSet},
     future::poll_fn,
     task::Poll,
@@ -37,6 +42,9 @@ pub struct Ranked {
     /// One-based positions, at most one vote per path.
     pub ranks: BTreeMap<Path, u32>,
     pub score: f64,
+    /// Set for an entry that falls inside the period the question asks about:
+    /// its one-based place among those entries, the most relevant first.
+    pub inside: Option<u32>,
     /// The order within the judged window. A typed judge combines its axes here.
     pub judged: Option<f32>,
     pub advice: Option<super::RecallAdvice>,
@@ -48,6 +56,16 @@ impl Ranked {
     /// The contribution of a one-based path rank before reranking.
     pub fn contribution(rank: u32) -> f64 {
         1.0 / (60.0 + f64::from(rank))
+    }
+
+    /// Best fused score first. Every entry inside the asked period fits it
+    /// equally well, so relevance to the question decides between equals.
+    pub(super) fn order(&self, other: &Self) -> Ordering {
+        let place = |hit: &Self| hit.inside.unwrap_or(u32::MAX);
+        other
+            .score
+            .total_cmp(&self.score)
+            .then_with(|| place(self).cmp(&place(other)))
     }
 }
 
@@ -133,7 +151,13 @@ pub(super) async fn search(view: &dyn View, q: &Query<'_>, deadline: Instant) ->
         paths.push((Path::Meaning, view.by_meaning(o, q.vector, s, n)));
     }
     if let Some(span) = hint.time {
-        paths.push((Path::Time, view.by_time(o, span, s, n)));
+        let closest = view.by_time(o, span, s, n);
+        let relevant = period::relevant(view, q, span, &terms, n, deadline);
+        let search = async {
+            let (closest, relevant) = both(closest, relevant).await;
+            Ok(period::merge(relevant, closest?, n))
+        };
+        paths.push((Path::Time, Box::pin(search)));
     }
     let paths = paths
         .into_iter()
@@ -190,6 +214,7 @@ pub(super) async fn expand(
                 item: hit.item,
                 ranks: BTreeMap::from([(Path::Links, rank)]),
                 score: Ranked::contribution(rank),
+                inside: None,
                 judged: None,
                 advice: None,
                 audit: None,
@@ -200,6 +225,7 @@ pub(super) async fn expand(
 
 async fn fuse(mut paths: Vec<(Path, Search<'_>)>, deadline: Instant) -> Ranking {
     let mut votes = BTreeMap::<Item, BTreeMap<Path, u32>>::new();
+    let mut inside = BTreeMap::<Item, u32>::new();
     let mut ranking = Ranking::default();
     // Completed paths write directly into votes, so dropping the unfinished
     // futures at the shared deadline cannot discard a successful sibling.
@@ -226,6 +252,9 @@ async fn fuse(mut paths: Vec<(Path, Search<'_>)>, deadline: Instant) -> Ranking 
                         for group in hits.chunk_by(|a, b| a.score == b.score) {
                             let end = place + group.len() as u32;
                             for (next, hit) in (place + 1..).zip(group) {
+                                if *path == Path::Time && period::holds(hit) {
+                                    inside.entry(hit.item.clone()).or_insert(next);
+                                }
                                 // Storage order must not decide between equals.
                                 // Entries inside the asked period all fit it.
                                 // Links reach everything about a well connected
@@ -261,10 +290,12 @@ async fn fuse(mut paths: Vec<(Path, Search<'_>)>, deadline: Instant) -> Ranking 
     for (path, _) in paths {
         ranking.paths.insert(path, Status::Late);
     }
-    // Sum in path order, break ties in Item order, independent of wake order.
+    // Sum in path order and break ties inside the asked period by relevance,
+    // then in Item order, independent of wake order.
     ranking.hits = votes
         .into_iter()
         .map(|(item, ranks)| Ranked {
+            inside: inside.remove(&item),
             item,
             score: ranks.values().copied().map(Ranked::contribution).sum(),
             ranks,
@@ -273,7 +304,7 @@ async fn fuse(mut paths: Vec<(Path, Search<'_>)>, deadline: Instant) -> Ranking 
             audit: None,
         })
         .collect();
-    ranking.hits.sort_by(|a, b| b.score.total_cmp(&a.score));
+    ranking.hits.sort_by(Ranked::order);
     ranking
 }
 

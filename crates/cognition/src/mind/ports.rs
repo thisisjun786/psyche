@@ -409,7 +409,9 @@ pub trait View: Send + Sync {
         scope: Scope,
         limit: usize,
     ) -> BoxFuture<'a, Result<Vec<Hit>, Unsure>>;
-    /// Nearest in time to the span first.
+    /// Nearest in time to the span first. Entries inside it score 1 and only
+    /// they do. They all tie, so a small limit keeps an arbitrary few of them.
+    /// Search `Scope::within` the span to find the ones that matter.
     fn by_time<'a>(
         &'a self,
         owner: &'a Owner,

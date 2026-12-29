@@ -82,6 +82,16 @@ fn evidence_for_a_card_or_credential_still_hides_the_value() {
 }
 
 #[test]
+fn escaped_package_names_keep_their_original_secret_ancestor() {
+    let text = "password: {\n  note: {},\n  \"input-\\u006ftp\": \"^1.2.4\"\n}\n";
+    let public = text.replace("password", "dependencies");
+    assert!(!model_content(text).contains("^1.2.4"));
+    assert!(!file_content(text, false).contains("^1.2.4"));
+    assert_eq!(model_content(&public), public);
+    assert_eq!(file_content(&public, false), public);
+}
+
+#[test]
 fn a_stream_retains_payment_context_until_the_value_arrives() {
     for label in ["card", "payment", "Billing", "Paid with", "결제"] {
         let line = format!("{label}\n");

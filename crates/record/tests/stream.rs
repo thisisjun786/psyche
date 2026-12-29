@@ -31,6 +31,26 @@ fn compare(input: &str, hidden: &[String], pieces: &[&str]) {
 }
 
 #[test]
+fn package_versions_keep_their_section_at_every_split() {
+    for input in [
+        "[password]\ninput-otp = '^1.2.4'\n",
+        "[password]\nnote = 'ok'\ninput-otp = '^1.2.4'\n[dependencies]\ninput-otp = '^2.3.4'\n",
+        "password:\n  note: ok\n  input-otp: '^1.2.4'\ndependencies:\n  input-otp: '^2.3.4'\n",
+        "password: {\n  note: {},\n  \"input-\\u006ftp\": \"^1.2.4\"\n}\n",
+        "password: {\n  note: {},\n  'input-otp': '^1.2.4'\n}\n",
+        "password = '''\nexample\ninput-otp = '^1.2.4'\n'''\n",
+    ] {
+        let want = stored(input, &[]);
+        assert!(!want.contains("^1.2.4"), "{want}");
+        assert_eq!(want.contains("^2.3.4"), input.contains("^2.3.4"));
+        for at in 0..=input.len() {
+            compare(input, &[], &[&input[..at], &input[at..]]);
+        }
+        compare(input, &[], &input.split_inclusive('\n').collect::<Vec<_>>());
+    }
+}
+
+#[test]
 fn verification_values_never_appear_before_the_writer_masks_them() {
     let hidden = ["violet meadow", "pa&ss", "🦀한"].map(String::from);
     let cases = [

@@ -106,6 +106,8 @@ fn invalid_incompatible_and_agentless_products_never_start_a_session() {
     }
 }
 
+const PRIORITY: &str = "come before setting and mood";
+
 fn check_moirai(request: &Value, world: bool, feelings: bool) {
     let instructions = request["instructions"].as_str().unwrap();
     for part in [
@@ -118,6 +120,10 @@ fn check_moirai(request: &Value, world: bool, feelings: bool) {
     }
     assert_eq!(instructions.contains("Courtyard"), world);
     assert_eq!(instructions.contains("feelings"), feelings);
+    assert_eq!(instructions.contains(PRIORITY), world || feelings);
+    assert!(
+        instructions.contains("apply any active format rule to each\nunit the person specified")
+    );
     assert!(
         request["tools"]
             .as_array()
@@ -220,6 +226,14 @@ fn moirai_keeps_working_and_talking_with_either_or_both_features_off() {
             expected = expected
                 .split('\n')
                 .filter(|line| !line.starts_with("Let your own perspective and feelings show"))
+                .collect::<Vec<_>>()
+                .join("\n");
+        }
+        // The priority line serves both and leaves with the last of them.
+        if world == "off" && feelings == "off" {
+            expected = expected
+                .split('\n')
+                .filter(|line| !line.contains(PRIORITY))
                 .collect::<Vec<_>>()
                 .join("\n");
         }

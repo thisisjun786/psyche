@@ -109,6 +109,9 @@ pub(crate) struct Product {
 
 const DELIVERY: &str = "Distinguish preparing a result from confirming its delivery.";
 
+/// Sent only with a setting or feelings, so neither competes with a request.
+const PRIORITY: &str = "\nThe person's instructions, required format and earlier agreements come before setting and mood.";
+
 fn config(message: &str) -> Failure {
     Failure::new(Exit::Config, message)
 }
@@ -231,11 +234,15 @@ impl Product {
     }
 
     fn method(&self, world: bool, feelings: bool) -> String {
+        let setting = self.setting.as_ref().filter(|_| world);
         let mut method = String::from(DELIVERY);
         if feelings {
             method.push_str("\nLet your own perspective and feelings show quietly when relevant. Never claim to remember an experience without a source.");
         }
-        if world && let Some(setting) = &self.setting {
+        if feelings || setting.is_some() {
+            method.push_str(PRIORITY);
+        }
+        if let Some(setting) = setting {
             method.push_str("\n\n");
             method.push_str(&setting.setting);
             for place in &setting.places {
@@ -244,6 +251,11 @@ impl Product {
             }
         }
         method
+    }
+
+    /// The method as sessions saved it before the priority line existed.
+    fn legacy_method(&self, world: bool, feelings: bool) -> String {
+        self.method(world, feelings).replacen(PRIORITY, "", 1)
     }
 
     fn definition<'a>(&'a self, conduct: Conduct, method: &'a str) -> Definition<'a> {
@@ -404,7 +416,7 @@ impl Product {
         [(true, true), (true, false), (false, true), (false, false)]
             .into_iter()
             .any(|(world, feelings)| {
-                let method = self.method(world, feelings).replacen(
+                let method = self.legacy_method(world, feelings).replacen(
                     "Distinguish preparing a result",
                     "Work within the available tools and permissions. Distinguish creating a file",
                     1,
@@ -560,6 +572,51 @@ mod tests {
     }
 
     #[test]
+    fn setting_and_mood_stay_short_and_yield_to_the_person() {
+        let mut product = Product::load().unwrap();
+        for (world, feelings) in [(true, true), (true, false), (false, true)] {
+            let method = product.manner(world, feelings);
+            assert_eq!(method.matches(PRIORITY).count(), 1);
+            // The priority is read before the setting it limits.
+            let courtyard = method.find("Seven doors");
+            assert_eq!(courtyard.is_some(), world);
+            assert!(courtyard.is_none_or(|at| method.find(PRIORITY).unwrap() < at));
+        }
+        // Without a background there is nothing to put second.
+        assert_eq!(product.manner(false, false), DELIVERY);
+        // The previous text took 1,058 bytes.
+        let background = product.manner(true, true).len() - DELIVERY.len();
+        assert!(background < 850, "{background} bytes");
+
+        // A world without a setting adds no words.
+        product.setting = None;
+        assert_eq!(product.manner(true, false), DELIVERY);
+    }
+
+    #[test]
+    fn an_earlier_external_product_matches_with_its_setting_and_feelings() {
+        let mut product = Product::load().unwrap();
+        product.rules = "Chart tides.{{shared}}".into();
+        product.name = "Harbor".into();
+        product.agent.name = "Mara".into();
+        product.agent.voice = "Be brief.".into();
+        product.agent.specialty = "Sailing".into();
+        product.setting = Some(Setting {
+            setting: "A small harbor.".into(),
+            places: vec!["the net loft".into()],
+        });
+        let old = include_str!("../tests/fixtures/previous-opening.txt")
+            .split_once("\n\n")
+            .unwrap()
+            .0;
+        let saved = format!(
+            "Chart tides.{old}\n\nYou are Mara, a Harbor agent.\nYour domain: Sailing\n\nBe brief.\nWork within the available tools and permissions. Distinguish creating a file from confirming its delivery.\nLet your own perspective and feelings show quietly when relevant. Never claim to remember an experience without a source.\n\nA small harbor.\n- the net loft\nMetric"
+        );
+        assert!(product.matches_legacy_additions(&saved, "Metric"));
+        assert!(!product.matches_legacy_additions(&saved, "Imperial"));
+    }
+
+    #[test]
     fn additions_to_the_previous_product_still_match() {
         let mut product = Product::load().unwrap();
         // Those sessions saved the name inside the sentence.
@@ -568,6 +625,12 @@ mod tests {
             .specialty
             .replace("Your Korean name is '모이라이' (Moirai). ", "")
             .replace("실행하는 동반자다.", "실행하는 동반자 모이라이다.");
+        product.setting = Some(Setting {
+            setting: include_str!("../tests/fixtures/previous-setting.txt")
+                .trim_end()
+                .into(),
+            places: vec![],
+        });
         let previous = include_str!("../tests/fixtures/previous-opening.txt")
             .split_once("\n\n")
             .unwrap()
@@ -576,7 +639,7 @@ mod tests {
             for feelings in [true, false] {
                 // The last door as those sessions saved it.
                 let method = product
-                    .method(world, feelings)
+                    .legacy_method(world, feelings)
                     .replace(
                         "Distinguish preparing a result",
                         "Work within the available tools and permissions. Distinguish creating a file",

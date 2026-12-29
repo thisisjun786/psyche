@@ -350,10 +350,6 @@ impl Session {
                 }
                 self.log.notice(format!("Error: {cause}"));
             }
-            Event::Action {
-                target: Some(target),
-                ..
-            } => self.log.notice(format!("{target} could help here.")),
             Event::Contacts { preference, .. } => {
                 if preference != psyche_core::protocol::ContactPreference::Open {
                     self.log

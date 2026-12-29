@@ -148,7 +148,7 @@ impl<F> Context<F>
 where
     F: Fn(&HeardIn, &Cx) -> Result<Vec<Note>, PlugError> + Send + Sync,
 {
-    /// Supply a fast snapshot function for the current date, news or mood.
+    /// Supply a fast snapshot function for the current date or news.
     pub fn new(owner: Owner, notes: F) -> Self {
         Self { owner, notes }
     }

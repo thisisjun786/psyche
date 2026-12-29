@@ -466,7 +466,7 @@ impl App {
         self
     }
 
-    /// Observe recommendations and measurements from the dedicated route.
+    /// Observe measurements from the dedicated route.
     pub fn with_judgment_observer(mut self, observer: Arc<dyn JudgmentObserver>) -> Self {
         self.judgments = Some(observer);
         self
@@ -1192,12 +1192,6 @@ impl Backend for App {
                 switches.named().join(", ")
             );
         }
-        if switches.actions && dedicated.is_none() {
-            return Err(Failure::new(
-                Exit::Config,
-                "PSYCHE_ACTIONS requires PSYCHE_JUDGMENT_URL and PSYCHE_JUDGMENT_MODEL",
-            ));
-        }
         let moirai = engines.iter().any(|name| name == "moirai");
         // A bridge host grants its own fixed tools and never the whole account.
         let access = hands::access(folder.unconfined && self.bridge_scope.is_none());
@@ -1360,20 +1354,13 @@ impl Backend for App {
             .finalize();
         let affinity = base16ct::lower::encode_string(&affinity);
         let tiers = tiers::Tiers::open(dir, &key, routes, &affinity, &hidden)?;
-        // Without an observer nobody would receive the turn's advice.
-        let advise = pieria && (self.judgments.is_some() || switches.actions);
         let judgments = dedicated.map(|gateway| {
             Arc::new(judgments::Route::new(
                 gateway,
                 &key,
                 &tiers,
-                (
-                    self.judgments.clone(),
-                    switches.actions.then(|| events.clone()),
-                ),
+                self.judgments.clone(),
                 seat.clone(),
-                advise,
-                &opening,
             ))
         });
         let gateway = tiers.foreground(&opening.model);
@@ -1423,8 +1410,11 @@ impl Backend for App {
         parts.summary_model = Some(tiers.summary());
         parts.private_model = Some(tiers.periodic());
         parts.advisor = self.advisor.clone();
-        if advise && let Some(route) = &judgments {
-            parts.turn_observer = Some(route.clone());
+        if pieria {
+            parts.selector = Some(Arc::new(crate::pieria::evidence::Selection {
+                key: key.clone(),
+                window: context_window,
+            }));
         }
         parts.unfinished = self.unfinished.clone();
         parts.context_window = context_window;
@@ -1456,12 +1446,6 @@ impl Backend for App {
             seat.clone(),
             key.owner.clone(),
         ));
-        if let Some(mood) = switches.tone.filter(|_| pieria) {
-            let (db, key) = (db.clone(), key.clone());
-            plugs
-                .heard
-                .push(Box::new(crate::pieria::tone::Tone { db, key, mood }));
-        }
         let questions = if switches.decisions && pieria {
             let questions = Arc::new(crate::pieria::questions::Questions::new(
                 seat.clone(),
@@ -1508,6 +1492,9 @@ impl Backend for App {
                 ));
                 rt.block_on(crate::seat::announced(room.open()))
                     .map_err(pieria_error)?;
+                plugs
+                    .heard
+                    .push(Box::new(crate::pieria::contacts::Commitments(room.clone())));
                 Some(room)
             }
             _ => None,

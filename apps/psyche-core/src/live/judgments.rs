@@ -1,11 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 //! One product route and budget per session. A new runner binds each snapshot.
 use super::*;
-use crate::{protocol::Event, session::Input};
-use psyche_behavior::advice::{
-    Action, Advice, CANDIDATE_LIMIT, Candidate, Decision, Materials, Passage, Reason, Turn,
-    speak_first,
-};
+use psyche_behavior::advice::{Decision, speak_first};
 use psyche_cognition::mind::recall::TypedJudge;
 use psyche_model::{
     budget::Budget,
@@ -20,17 +16,15 @@ use psyche_outlets::{
 };
 use psyche_runtime::{
     RunHealth,
-    advice::{TurnEvidence, TurnObserver},
     judgment::{JudgmentHost, JudgmentReceipt, JudgmentRunner},
 };
 
 pub(crate) const CONFIDENCE: f32 = 0.7;
 
-/// Private host callbacks. Never append these to the conversation or treat
-/// a suggestion as approval. Return promptly without blocking the writer.
+/// Private host callback. Never append these to the conversation. Return
+/// promptly without blocking the writer.
 pub trait JudgmentObserver: Send + Sync {
     fn receipt(&self, scope: &JudgmentScope, receipt: &JudgmentReceipt);
-    fn recommendation(&self, scope: &JudgmentScope, advice: &Advice<'_>);
 }
 
 pub(crate) struct Route {
@@ -39,15 +33,10 @@ pub(crate) struct Route {
     budget: Arc<Budget>,
     hidden: Vec<String>,
     observer: Option<Arc<dyn JudgmentObserver>>,
-    /// Where the person's screen shows suggestions, if the product asks.
-    actions: Option<SyncSender<Input>>,
     seat: Arc<dyn Commit>,
     health: OnceLock<RunHealth>,
     /// Whether the person has been told about the current outage.
     alerted: Arc<AtomicBool>,
-    skills: Vec<psyche_method::Pinned>,
-    /// The registered delegation tool, if this session has one.
-    delegate: Option<psyche_types::Tool>,
 }
 
 struct Snapshot {
@@ -59,7 +48,7 @@ struct Snapshot {
     alerted: Arc<AtomicBool>,
 }
 
-/// Judgments only advise. A judge that is down may cost a suggestion, but it
+/// Judgments only advise. A judge that is down may cost a check-in, but it
 /// must not stop the conversation, so an outage ends here as missing answers.
 /// The runner cancels the token it was given. It gets one of its own.
 struct Detached(JudgmentRunner);
@@ -192,7 +181,7 @@ impl JudgmentHost for Snapshot {
         if !self.alerted.swap(true, Ordering::Relaxed) {
             eprintln!(
                 "psyche: The judgment server (PSYCHE_JUDGMENT_URL) failed three times in a row. \
-                 The conversation goes on without its suggestions, and nothing is said unprompted \
+                 The conversation goes on without it, and nothing is said unprompted \
                  until it answers again."
             );
         }
@@ -204,39 +193,20 @@ impl Route {
         gateway: JudgmentGateway,
         key: &SessionKey,
         tiers: &tiers::Tiers,
-        (observer, actions): (Option<Arc<dyn JudgmentObserver>>, Option<SyncSender<Input>>),
+        observer: Option<Arc<dyn JudgmentObserver>>,
         seat: Arc<dyn Commit>,
-        advise: bool,
-        opening: &Opening,
     ) -> Self {
-        // Workers may start before the first recall or turn snapshot.
+        // Workers may start before the first recall snapshot.
         tiers.budget.reserve_judgments();
-        let mut skills = vec![];
-        if advise {
-            let library = psyche_method::Library::default();
-            skills = library
-                .catalog("conversation")
-                .into_iter()
-                .filter_map(|s| library.select("conversation", &s.name).ok())
-                .take(CANDIDATE_LIMIT)
-                .collect();
-        }
         Self {
             key: key.clone(),
             gateway: Arc::new(gateway),
             budget: tiers.budget.clone(),
             hidden: tiers.hidden.clone(),
             observer,
-            actions,
             seat,
             health: OnceLock::new(),
             alerted: Arc::default(),
-            skills,
-            delegate: opening
-                .tools
-                .iter()
-                .find(|tool| tool.name == "delegate")
-                .cloned(),
         }
     }
 
@@ -274,31 +244,6 @@ impl Route {
         (scope, Detached(runner))
     }
 
-    /// Never wait for a slow screen. A lost suggestion costs nothing.
-    fn suggest(&self, run: psyche_types::RunId, decision: &Decision<'_>) {
-        let Some(events) = &self.actions else { return };
-        let (action, target) = match decision.action {
-            Action::Silence => return,
-            Action::Reply => ("reply", None),
-            Action::Clarify => ("clarify", None),
-            Action::ProposeVerifiedSkill(id) => ("propose_skill", Some(id)),
-            Action::ProposeRegisteredDelegation(id) => ("propose_delegation", Some(id)),
-        };
-        let reason = match decision.reason {
-            Reason::AnswerReady => "answer_ready",
-            Reason::MissingDetail => "missing_detail",
-            Reason::SkillFits => "skill_fits",
-            Reason::DelegateFits => "delegate_fits",
-            _ => return,
-        };
-        let _ = events.try_send(Input::live(Event::Action {
-            run: run.0.to_string(),
-            action: action.into(),
-            target: target.map(str::to_owned),
-            reason: reason.into(),
-        }));
-    }
-
     pub(super) fn attach(self: &Arc<Self>, engine: Mind) -> Mind {
         let route = self.clone();
         engine.with_live_judge(move |input, cx, mark, visibility| {
@@ -322,78 +267,6 @@ impl Route {
                 visibility,
                 CONFIDENCE,
             ))
-        })
-    }
-}
-
-impl TurnObserver for Route {
-    fn observe<'a>(&'a self, turn: TurnEvidence<'a>, cancel: &'a Cancel) -> BoxFuture<'a, ()> {
-        Box::pin(async move {
-            if turn.context.session != &self.key || cancel.is_cancelled() {
-                return;
-            }
-            let now = Wall.now();
-            let (scope, runner) = self.snapshot(
-                format!("turn/{}", self.key.name),
-                turn.context.through,
-                now,
-                At(now.0.saturating_add(1400)),
-                turn.sources,
-            );
-            let skills: Vec<_> = self
-                .skills
-                .iter()
-                .map(|skill| Candidate {
-                    id: &skill.summary().name,
-                    summary: &skill.summary().description,
-                    detail: skill.body(),
-                })
-                .collect();
-            let delegates: Vec<_> = self
-                .delegate
-                .iter()
-                .map(|tool| Candidate {
-                    id: &tool.name,
-                    summary: &tool.about,
-                    detail: &tool.schema.0,
-                })
-                .collect();
-            let ids: Vec<_> = (0..turn.notes.len()).map(|n| n.to_string()).collect();
-            let passages: Vec<_> = turn
-                .notes
-                .iter()
-                .zip(&ids)
-                .map(|(note, id)| Passage {
-                    id,
-                    text: &note.text,
-                })
-                .collect();
-            let input = Turn {
-                evidence: turn.words,
-                quiet: false,
-                skill: None,
-                delegate: None,
-                verified_skills: &skills.iter().map(|s| s.id).collect::<Vec<_>>(),
-                registered_delegates: &delegates.iter().map(|d| d.id).collect::<Vec<_>>(),
-                min_confidence: CONFIDENCE,
-            };
-            let materials = Materials {
-                passages: &passages,
-                skills: &skills,
-                delegates: &delegates,
-            };
-            if let Ok(advice) = input
-                .advise(&materials, &runner, scope.clone(), cancel)
-                .await
-                && !cancel.is_cancelled()
-                && turn.health.cause().is_none()
-                && Wall.now() < scope.deadline
-            {
-                if let Some(observer) = &self.observer {
-                    observer.recommendation(&scope, &advice);
-                }
-                self.suggest(turn.context.run, &advice.decision);
-            }
         })
     }
 }

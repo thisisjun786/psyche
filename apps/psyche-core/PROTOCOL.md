@@ -215,9 +215,6 @@ with its own permission. `held` explains why a request was not presented:
 `check_ins_off`, `contact_closed`, `quiet_hours`, `limit`, `not_allowed`, `no_draft` or
 the judge's reason, or `judgment_unavailable` if nobody answered. A file version is offered at most once.
 
-An `action` event suggests a next step for the message of `run`. It needs
-`PSYCHE_ACTIONS`, starts nothing and is never sent for silence.
-
 ## Events
 
 The following are examples of the `Event` variants, including alternative
@@ -283,7 +280,6 @@ and replay after withdrawal. See [withdrawal scope](README.md#what-withdrawal-co
 {"type":"done","seq":27,"run":"r1","answer":"Build steps follow."}
 {"type":"stopped","seq":27,"run":"r1"}
 {"type":"error","id":2,"run":null,"code":"invalid","cause":"No matching question."}
-{"type":"action","run":"r1","action":"propose_skill","target":"review","reason":"skill_fits"}
 {"type":"rules","id":18,"task":"invoices","case":"march","recipient":"sam","rules":[{"rule":"1f0c2a9b","task":"invoices","recipient":"sam","kind":"method","change":"Put commas in every total.","cases":2,"state":"approved","applies":true}]}
 {"type":"contacts","id":19,"preference":"notifications_off","waiting":0,"promised":1,"reports":[]}
 {"type":"rules","id":18,"task":"invoices","case":"april","recipient":"sam","rules":[{"rule":"1f0c2a9b","task":"invoices","recipient":"sam","kind":"method","change":"Put commas in every total.","cases":2,"state":"proposed","applies":false,"advice":"supported"}]}

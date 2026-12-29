@@ -7,6 +7,7 @@ mod commands;
 mod delegation;
 pub use delegation::{ChildCarry, ChildHands, delegate_tool};
 mod compact;
+pub use compact::estimate as estimate_tokens;
 mod driver;
 mod events;
 mod forget;
@@ -179,6 +180,10 @@ pub struct Parts {
     pub unfinished: Option<Arc<crate::advice::Outstanding>>,
     pub turn_observer: Option<Arc<dyn crate::advice::TurnObserver>>,
     pub advisor: Option<Arc<dyn crate::advice::Advisor>>,
+    /// Chooses which offered notes follow each message. None keeps them all.
+    /// History is shortened after placement, so a policy that finds it too
+    /// long still returns the notes that must stand. Refusing ends the run.
+    pub selector: Option<Arc<dyn psyche_outlets::outlets::SelectNotes + Send>>,
     pub model: Arc<dyn Model>,
     /// A core-selected, separately metered route for both kinds of summary.
     pub summary_model: Option<SummaryModel>,
@@ -227,6 +232,7 @@ impl Parts {
             unfinished: None,
             turn_observer: None,
             advisor: None,
+            selector: None,
             context_window: None,
             gate,
             hands: None,

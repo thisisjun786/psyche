@@ -322,38 +322,6 @@ pub struct Generalization<'a> {
     pub conflicts: Vec<&'a str>,
 }
 
-/// A transient delivery cue. Neither evaluation nor delegation takes a mood.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Mood {
-    Neutral,
-    Cheerful,
-    Subdued,
-}
-
-/// Render only when phrasing the owner's response after work is decided.
-pub struct Phrasing<'a> {
-    pub owner: &'a Owner,
-    pub voice: &'a str,
-    pub mood: Mood,
-}
-
-impl Phrasing<'_> {
-    pub fn render(&self, owner: &Owner) -> Option<String> {
-        if self.owner != owner {
-            return None;
-        }
-        let tone = match self.mood {
-            Mood::Neutral => "neutral",
-            Mood::Cheerful => "cheerful",
-            Mood::Subdued => "subdued",
-        };
-        Some(format!(
-            "{}\nUse a {tone} tone in the wording only.",
-            self.voice
-        ))
-    }
-}
-
 pub enum Content<'a> {
     RequiredTask(&'a str),
     OptionalTask(&'a str),

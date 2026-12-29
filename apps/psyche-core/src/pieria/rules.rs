@@ -33,7 +33,7 @@ const CORRECTION: &str = "pieria_correction";
 const RULE: &str = "pieria_rule";
 const CASE: &str = "pieria_case";
 const ADVICE: &str = "pieria_advice";
-const NOTE: &str = "pieria.corrections";
+pub(super) const NOTE: &str = "pieria.corrections";
 const APPLIES: &str = "A correction from the person. Follow it in this and every later answer until they change it. A later correction wins";
 const NOTE_CHARS: usize = 8_000;
 

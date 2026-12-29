@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
-//! Per-turn advice only. No plug, tool or delegation is dispatched here.
+//! Advice on whether to join a group chat or speak first. A direct question
+//! needs none. No plug, tool or delegation is dispatched here.
 use psyche_outlets::{Cancel, judgment::*};
 
 mod staged;
@@ -105,7 +106,7 @@ pub async fn speak_first(
     })
 }
 
-/// A recommendation for a direct turn. Targets come only from the host's
+/// A recommendation for a group-chat turn. Targets come only from the host's
 /// current inventory. Nothing here can dispatch work or transfer ownership.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action<'a> {
@@ -134,7 +135,7 @@ pub struct Decision<'a> {
     pub reason: Reason,
 }
 
-/// A direct turn with candidate IDs and the core's trusted inventory for
+/// A group-chat turn with candidate IDs and the core's trusted inventory for
 /// this scope. Recheck current membership when accepting a proposal.
 pub struct Turn<'a> {
     pub evidence: &'a str,

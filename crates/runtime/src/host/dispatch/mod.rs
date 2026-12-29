@@ -90,7 +90,7 @@ pub type Parts = Vec<(String, Instructions)>;
 type DeliveryRestore = dyn Fn(&psyche_types::SessionKey, &[(String, Note)]) + Send + Sync;
 
 pub struct Dispatcher {
-    pub(super) restore: Option<Box<DeliveryRestore>>,
+    pub(crate) restore: Option<Box<DeliveryRestore>>,
     clock: Arc<dyn Clock>,
     declared: HashMap<String, Declaration>,
     instructing: Vec<Slot<Instructing>>,

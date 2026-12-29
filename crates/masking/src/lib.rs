@@ -1730,17 +1730,46 @@ fn isolated_opener(text: &str, field: Match, enclosed: bool) -> bool {
         })
 }
 
+const JS_COMMENT: &str = r"/\*(?:[^*]|\*+[^*/])*\*+/|//[^\r\n]*[\r\n]";
+const JS_MEMBER: &str = r#""(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`(?:[^`\\]|\\.)*`|[A-Za-z0-9_$]+"#;
+
+// JS comments can separate a property, its brackets and its value.
+static JS_GAP: LazyLock<String> = LazyLock::new(|| format!(r"\s*(?:(?:{JS_COMMENT})\s*)*"));
+static JS_INDEXED: LazyLock<String> = LazyLock::new(|| {
+    let gap = &*JS_GAP;
+    let index = format!(r"\[{gap}(?:{JS_MEMBER}){gap}\]");
+    format!(r"(?:{FIELD_NAME}{gap})?{index}(?:{gap}(?:\.{gap}{FIELD_NAME}|{index}))*")
+});
+
+fn secret_indexed_path(path: &str) -> bool {
+    static PARTS: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(&format!(r"{JS_COMMENT}|({JS_MEMBER})")).unwrap());
+    // A secret can own any segment of a bracket assignment. Only
+    // decode known string literals and keep unknown escapes private.
+    PARTS
+        .captures_iter(path)
+        .filter_map(|c| c.get(1))
+        .any(|part| {
+            let key = part.as_str();
+            if key.starts_with(['\'', '`']) {
+                key.contains('\\') || secret_key(&key[1..key.len() - 1])
+            } else {
+                secret_key(key)
+            }
+        })
+}
+
 // Find enclosing secret fields before JSON decoding can discard duplicate keys.
 fn secret_containers(
     text: &str,
     examples: &[std::ops::Range<usize>],
 ) -> Vec<std::ops::Range<usize>> {
     static OPEN: LazyLock<Regex> = LazyLock::new(|| {
-        // JS comments can separate a property, its colon and its value.
-        let gap = r"\s*(?:(?:/\*(?:[^*]|\*+[^*/])*\*+/|//[^\r\n]*[\r\n])\s*)*";
+        let gap = &*JS_GAP;
+        let indexed = &*JS_INDEXED;
         let call = format!(r"(?:{FIELD_NAME}{gap})?\(");
         Regex::new(&format!(
-            r"(?:(?P<key>{}){gap}:|(?P<path>{}){gap}=){gap}(?:{YAML_MARK}\s+){{0,2}}(?:[\[{{]|{call})",
+            r"(?:(?P<key>{}){gap}:|(?P<path>{}){gap}=|(?P<indexed>{indexed}){gap}[:=]){gap}(?:{YAML_MARK}\s+){{0,2}}(?:[\[{{]|{call})",
             container_key(),
             toml_path()
         ))
@@ -1757,9 +1786,12 @@ fn secret_containers(
         if nested.contains(&start) {
             continue;
         }
-        let secret = match caps.name("path") {
-            Some(path) => secret_path(path.as_str()),
-            None => secret_key(&caps["key"]),
+        let secret = if let Some(path) = caps.name("indexed") {
+            secret_indexed_path(path.as_str())
+        } else if let Some(path) = caps.name("path") {
+            secret_path(path.as_str())
+        } else {
+            secret_key(&caps["key"])
         };
         if !secret {
             continue;

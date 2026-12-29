@@ -168,6 +168,18 @@ pub fn continues_line(text: &str) -> bool {
     if MARKS.is_match(tail) {
         return true;
     }
+    // A computed property or assignment may break before its separator.
+    static INDEXED: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(&format!(r"({}){}\z", *super::JS_INDEXED, *super::JS_GAP)).unwrap()
+    });
+    if tail.ends_with('[')
+        || (tail.contains('[')
+            && INDEXED
+                .captures(text)
+                .is_some_and(|caps| super::secret_indexed_path(&caps[1])))
+    {
+        return true;
+    }
     // Emitting a complete line must not discard its enclosing secret.
     // A closed collection ends at its closing bracket, before the newline.
     if text.contains(['[', ':', '=']) {

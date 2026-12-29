@@ -3313,9 +3313,9 @@
         474
       ],
       "proof": {
-        "commit": "48811a8d3af3bdc5fb8c94242c632ccdd3bd13fd",
+        "commit": "a505ab728fd304f3c6b51c4d7ba3e881b03bcfee",
         "checked_at": "2026-12-30",
-        "evidence": "120 masking and 190 record tests passed. Braces in prefixed Python strings preserve secret boundaries across streamed lines. Public siblings keep their versions."
+        "evidence": "122 masking and 190 record tests passed. Escaped JavaScript identifiers and short possessives preserve secret boundaries. Public siblings keep their versions."
       }
     },
     {

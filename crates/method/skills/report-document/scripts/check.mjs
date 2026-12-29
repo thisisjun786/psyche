@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Checks the body of a report document against LINA's rules (../SKILL.md) and measures its wording.
+// Checks the body of a report document against the rules (../SKILL.md) and measures its wording.
 //
 //   node check.mjs <body.md>
 //
@@ -8,14 +8,14 @@
 import * as fs from "node:fs";
 
 export const VISIBLE_MAX = 8000;
-// Words the app never shows for the state of work (BANNED_WORDS in apps/client/src/words.ts). In running
+// Words the app never shows for the state of work (rule 5 of ../SKILL.md lists the ones it does). In running
 // text one can be right ("the session at three"), so a hit is a measure and no problem.
 export const OUTSIDE_WORDS = [
   "세션", "일꾼", "회차", "판정", "장부", "준 기다림", "멈춤", "막힘", "끝남", "끝난", "샌 것", "심박",
   "분째", "시간째", "일째", "작업 마침", "소식이 끊김", "오래됨", "OCX",
 ];
 
-// The blocks of apps/web/src/markdown.tsx, which decide what a fold really hides.
+// The blocks of the report page, which decide what a fold really hides.
 const FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/, QUOTE = /^ {0,3}>\s?(.*)$/, RULE = /^ {0,3}([-*_])(?:\s*\1){2,}\s*$/;
 const HEADING = /^ {0,3}#{1,6}\s+(.*?)(?:\s+#+)?\s*$/, BULLET = /^\s*[-*+]\s+(.*)$/, NUMBER = /^\s*(\d{1,9})[.)]\s+(.*)$/;
 const TABLE_RULE = /^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$/;
@@ -26,14 +26,14 @@ const closes = (mark, line) => new RegExp(`^ {0,3}${mark[0]}{${mark.length},}\\s
 
 /** What the app does with a fence: hides its body, reads it as markdown of its own, or shows it as it is. */
 function kindOf(name, args, body) {
-  if (name === "lina:fold" && args.length) return "fold";
-  if (name !== "lina:callout") return "text";
+  if (name === "psyche:fold" && args.length) return "fold";
+  if (name !== "psyche:callout") return "text";
   const known = ["note", "decision", "warning"].includes(args[0]?.toLowerCase());
   if (args.length && !known && /^[a-z]+$/.test(args[0])) return "text";
   return body.join("").trim() || args.length > (known ? 1 : 0) ? "callout" : "text";
 }
 
-/** The title BlockView draws from the fence info: a fold's words after `lina:fold`, a callout's words after its kind. */
+/** The title BlockView draws from the fence info: a fold's words after `psyche:fold`, a callout's words after its kind. */
 function titleOf(kind, args) {
   if (kind === "fold") return args.join(" ");
   if (kind !== "callout") return "";
@@ -97,10 +97,10 @@ export function check(body) {
   const count = visible(body);
   if (count > VISIBLE_MAX) problems.push(`shows ${count} characters, over ${VISIBLE_MAX}`);
   const first = body.split(/\r?\n/).find((line) => line.trim()) ?? "";
-  if (!/^ {0,3}(`{3,}|~{3,})\s*lina:callout\b/.test(first)) problems.push("does not open with a conclusion box (lina:callout)");
-  if (lines.some(({ text, block }) => !block && /^#{1,6}\s+부록/.test(text))) problems.push("shows its appendix outside a lina:fold block");
+  if (!/^ {0,3}(`{3,}|~{3,})\s*psyche:callout\b/.test(first)) problems.push("does not open with a conclusion box (psyche:callout)");
+  if (lines.some(({ text, block }) => !block && /^#{1,6}\s+부록/.test(text))) problems.push("shows its appendix outside a psyche:fold block");
 
-  const prose = lines.filter(({ block }) => block === null || block === "lina:callout").map(({ text }) => text.replace(/`[^`]*`/g, ""));
+  const prose = lines.filter(({ block }) => block === null || block === "psyche:callout").map(({ text }) => text.replace(/`[^`]*`/g, ""));
   const sentences = prose.flatMap((text) => text.split(/(?<=[.!?])\s+/)).filter((s) => /[가-힣]/.test(s) && !/^\s*(#|\|)/.test(s));
   const plain = sentences.filter((s) => /다[.!?]?["'’”)]*\s*$/.test(s)).length;
   return {

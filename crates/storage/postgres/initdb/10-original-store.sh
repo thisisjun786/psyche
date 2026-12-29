@@ -1,10 +1,12 @@
 #!/bin/sh
+# Prelude of the published SQL history in ../migrations. Those files are immutable and name the lina_* roles,
+# functions and settings below, so these names stay as the history spells them.
 # First start of an empty cluster only (docker-entrypoint-initdb.d): the memory schemas, the app's
 # login role and row-level security on agent_id. A restored cluster already holds all of this.
 set -eu
 
 psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" \
-    -v app_password="$LINA_APP_PASSWORD" <<'SQL'
+    -v app_password="$STORE_APP_PASSWORD" <<'SQL'
 CREATE EXTENSION IF NOT EXISTS vector;
 CREATE EXTENSION IF NOT EXISTS pg_trgm;
 CREATE EXTENSION IF NOT EXISTS btree_gin;

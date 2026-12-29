@@ -12,16 +12,16 @@
 | Dependencies and versions | Python 3.11 or later, `openpyxl` 3.1.5 and `et-xmlfile` 2.0.0, pinned with hashes in the lock files. The guide starts them through `npx -y @nomadamas/k-skill@0`, which takes the newest 0.x release at runtime. |
 | Licence, and parts under another licence | The repository default is [MIT](https://github.com/NomaDamas/k-skill/blob/4e3bb066c8bce18d88e414d8606b8b24077e172d/LICENSE), "Copyright (c) 2026" with no name. The [proxy](https://github.com/NomaDamas/k-skill/blob/4e3bb066c8bce18d88e414d8606b8b24077e172d/packages/k-skill-proxy/LICENSE) (0.12.1) and the [dashboard](https://github.com/NomaDamas/k-skill/blob/4e3bb066c8bce18d88e414d8606b8b24077e172d/infra/k-skill-proxy-dashboard/LICENSE) are AGPL-3.0-only. The railway procedure uses neither of them. |
 | Change history | Two commits touch the skill up to the pin: `98b7ee80ba` (2026-09-05) reduced several operators to KORAIL's timetable, and `b1d9915a40` (2026-09-15) added the CLI's update command. The first also wrote the guide. |
-| What LINA reuses | Facts only: the public page, that the file is an `.xlsx`, and the headings `열차번호`, `편성` and `비고`. LINA's reader is its own code with no dependency. No upstream text or code is in this repository, so no notice is due. |
+| What Psyche reuses | Facts only: the public page, that the file is an `.xlsx`, and the headings `열차번호`, `편성` and `비고`. The host's reader is its own code with no dependency. No upstream text or code is in this repository, so no notice is due. |
 | Official data source | The board [열차운임/시간표](https://www.korail.com/ticket/reserve/train-timeTable) on `www.korail.com`, which KORAIL's site links from [열차시간표·노선도](https://info.korail.com/info/contents.do?key=857). On 2026-12-23 its newest KTX entry was "KTX 시간표(2026. 11. 1. 기준)", posted 2026-09-16, with an attachment stored under 2026-10-13: a file can be replaced under the same title. |
-| Upstream's own limit on use | Its [disclaimer](https://github.com/NomaDamas/k-skill/blob/4e3bb066c8bce18d88e414d8606b8b24077e172d/railway-timetable/references/DISCLAIMER.md) keeps the skill to personal, non-organisational lookups and rules out systematic or bulk collection, building a database, getting around access controls and disturbing the service. LINA reuses no part of the skill, so this limit is not the one that decides, and it grants nothing for KORAIL's data. Whether a product may make this lookup is the first open question. |
+| Upstream's own limit on use | Its [disclaimer](https://github.com/NomaDamas/k-skill/blob/4e3bb066c8bce18d88e414d8606b8b24077e172d/railway-timetable/references/DISCLAIMER.md) keeps the skill to personal, non-organisational lookups and rules out systematic or bulk collection, building a database, getting around access controls and disturbing the service. Psyche reuses no part of the skill, so this limit is not the one that decides, and it grants nothing for KORAIL's data. Whether a product may make this lookup is the first open question. |
 | Terms of the data and permitted use | **Unconfirmed.** See below. |
 
 ### What the official terms say
 
 | Page, read 2026-12-23 | What it says | Why it does not settle this use |
 | --- | --- | --- |
-| [저작권정책](https://info.korail.com/info/contents.do?key=924) and [열차시간표·노선도](https://info.korail.com/info/contents.do?key=857) | 본 저작물은 "공공누리 제4유형 : 출처표시 + 상업적 이용금지 + 변경금지" 조건에 따라 이용할 수 있습니다. | Type 4 allows use with attribution and forbids commercial use and changes. LINA is a product, and showing selected rows may count as a change. |
+| [저작권정책](https://info.korail.com/info/contents.do?key=924) and [열차시간표·노선도](https://info.korail.com/info/contents.do?key=857) | 본 저작물은 "공공누리 제4유형 : 출처표시 + 상업적 이용금지 + 변경금지" 조건에 따라 이용할 수 있습니다. | Type 4 allows use with attribution and forbids commercial use and changes. The host is a product, and showing selected rows may count as a change. |
 | The timetable board itself | No licence mark was found on the page or in its file list. | It does not say whether the notice on `info.korail.com` covers its files. |
 | [공공데이터란?](https://info.korail.com/info/contents.do?key=761) | 공공데이터는 누구나 이용가능하고, 영리 목적의 이용을 포함한 자유로운 활용이 보장됩니다. | It speaks of data KORAIL provides as public data. The same page also carries the type 4 notice. |
 | [열차운임 및 시간표(열차 및 전철)](https://www.data.go.kr/data/15052169/fileData.do) on data.go.kr | 이용허락범위 제한 없음 | The entry is "20210504", 1회성 데이터, and links to an address on KORAIL's former ticket site. It does not name the current workbook. |
@@ -33,7 +33,7 @@
 | Question | Finding |
 | --- | --- |
 | Recipients and the fields each receives | `www.korail.com` alone: one GET of the pinned file's address, with no query, cookie, sign-in or referrer. It learns the network address and that the file was read. Stations, date and times stay on the machine. |
-| Proxy | No service proxy. A run's traffic passes LINA's own [outbound gate](../../../docs/core/nodes.md#worker-outbound-gate). |
+| Proxy | No service proxy. A run's traffic passes the host's own outbound gate. |
 | Personal data, retention and masking | The request holds none. The stations and date are the person's travel plan: they stay in the run's `timetable.json` in core storage, and in no example or source record. |
 | Authentication | None. |
 | Cost | None. |
@@ -43,9 +43,9 @@
 
 ## Guide compared with the real procedure
 
-The guide's limits hold in the code: it reads KORAIL's board, downloads a workbook, and has no sign-in, booking or repeat call. LINA differs where the code goes further than the evidence.
+The guide's limits hold in the code: it reads KORAIL's board, downloads a workbook, and has no sign-in, booking or repeat call. The host's reader differs where the code goes further than the evidence.
 
-| Upstream code | LINA |
+| Upstream code | The host |
 | --- | --- |
 | Reads the board and takes the newest file whose title date is not after the requested day. The end of the period is unknown, so any later day counts as covered. | Reads one file pinned by address and SHA-256, with both ends of its period in the reviewed record. |
 | `월~금` becomes Monday and Friday only, since the range sign is dropped. | Reads it as a range. |
@@ -74,6 +74,6 @@ Each new KORAIL timetable then needs steps 2 and 3 again.
 
 ## Open questions
 
-1. May LINA, a product under the Sustainable Use License, download KORAIL's published KTX workbook and show its user rows selected from it, with attribution? Which terms cover files on the `www.korail.com` board?
+1. May a product built on Psyche download KORAIL's published KTX workbook and show its user rows selected from it, with attribution? Which terms cover files on the `www.korail.com` board?
 2. When does a published timetable stop applying? The title gives only its first day.
 3. Would KORAIL's API [열차운행정보](https://www.data.go.kr/data/15125762/openapi.do) serve better? Its page lists planned departures and arrivals under "이용허락범위 제한 없음". It needs an account and a key, and it was not reviewed: a call may carry the date or stations, which this lookup keeps on the machine.

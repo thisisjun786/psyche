@@ -109,9 +109,9 @@ Use prose for historical names and mark planned parts explicitly.
 The optional `--audit` also reports paths in the decision records,
 manifesto and architecture documents.
 
-## Nothing of LINA comes back
+## Psyche stands alone
 
-`check_psyche_alone.py` fails when a file names a path in one of LINA's folders that this repository does not have. What came along is in `.github/psyche-crossings.txt`. The list only shrinks: run the script with `--shrink` when a crossing is gone.
+`check_psyche_alone.py` reads the path and the text of every tracked file. It fails on the name LINA in any spelling, and on a path into a folder of the original product that this repository does not have. `EXEMPT` in the script lists each file or identifier that must keep the name and why: applied migrations, decision records, copyright notices and the fixed SQL names of the published history. `.github/psyche-crossings.txt` is empty and must stay empty.
 
 ## No secret and no personal data
 

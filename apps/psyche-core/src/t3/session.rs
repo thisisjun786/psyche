@@ -105,6 +105,7 @@ impl<C: Connection> Session<C> {
         id: &Value,
         name: &str,
         resume: bool,
+        progress: &Value,
     ) -> io::Result<Option<Self>> {
         if resume && wire.mode == Acp {
             let events = self.connection.send(Request::History { id: 1 });
@@ -130,7 +131,7 @@ impl<C: Connection> Session<C> {
         if self.state.active().is_some() {
             self.turn = Some(Turn {
                 id: id.clone(),
-                progress: Value::Null,
+                progress: progress.clone(),
                 index: 0,
                 notice: String::new(),
                 loading: true,
@@ -144,6 +145,10 @@ impl<C: Connection> Session<C> {
 
     pub fn pending(&self, id: &Value) -> bool {
         self.turn.as_ref().is_some_and(|t| &t.id == id)
+    }
+
+    pub fn streaming(&self, token: &Value) -> bool {
+        self.turn.as_ref().is_some_and(|t| &t.progress == token)
     }
 
     pub fn prompt(
@@ -387,7 +392,7 @@ mod tests {
             elicit: false,
         };
         let loaded = session(&closed)
-            .announce(&mut wire, &json!(5), "s", true)
+            .announce(&mut wire, &json!(5), "s", true, &Value::Null)
             .unwrap();
         assert!(loaded.is_none());
         assert!(closed.get());

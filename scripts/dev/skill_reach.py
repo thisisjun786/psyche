@@ -33,7 +33,7 @@ STOPWORDS = frozenset({
 })
 
 CURRENT_NOTE_HEADER = (
-    "[LINA skills]\n\n"
+    "[Psyche skills]\n\n"
     "Skills new to this conversation. Scan them before you reply, and load each one "
     "that fits the task, even partly, with skill_view(name): a skill holds the steps and conventions "
     "for its kind of work.\n"

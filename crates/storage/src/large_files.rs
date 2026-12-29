@@ -670,7 +670,7 @@ mod tests {
 
     type Vector = (&'static str, &'static [(&'static str, &'static str)], &'static str, &'static str);
 
-    /// Botocore 1.44.18 signing vectors (`vectors.py` of lina#1588).
+    /// Botocore 1.44.18 signing vectors.
     const VECTORS: &[Vector] = &[
         ("PUT", &[("content-type", "video/mp4"), ("x-amz-checksum-sha256", CHECKSUM)], "us-east-1",
          "http://127.0.0.1:9000/files/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential={id}%2F20261203%2Fus-east-1%2Fs3%2Faws4_request&X-Amz-Date=20261203T040506Z&X-Amz-Expires=3600&X-Amz-SignedHeaders=content-type%3Bhost%3Bx-amz-checksum-sha256&X-Amz-Signature=62f6dbd5388010718858be5ee877a5b5e4f67e5bbebc075e42a8f54c2458cc0b"),
@@ -782,7 +782,7 @@ mod tests {
 
     impl Kept {
         fn new(name: &str) -> Self {
-            let home = std::env::temp_dir().join(format!("lina-large-files-{}-{name}", std::process::id()));
+            let home = std::env::temp_dir().join(format!("psyche-large-files-{}-{name}", std::process::id()));
             let _ = std::fs::remove_dir_all(&home);
             std::fs::create_dir_all(&home).unwrap();
             let root = home.join("large-files");

@@ -25,7 +25,7 @@ from trunk import default_ref
 
 def _load_classify_changes():
     path = _REPO_ROOT / "scripts" / "ci" / "classify_changes.py"
-    spec = importlib.util.spec_from_file_location("lina_classify_changes", path)
+    spec = importlib.util.spec_from_file_location("psyche_classify_changes", path)
     if spec is None or spec.loader is None:
         raise ImportError(f"Unable to load {path}")
     module = importlib.util.module_from_spec(spec)
@@ -100,9 +100,6 @@ SURFACE_CHECKS: dict[str, tuple[CheckSpec, ...]] = {
             safe=True,
         ),
     ),
-    "app": (
-        CheckSpec(id="app-test", lane="app", command=("npm", "test"), cwd="apps", safe=True),
-    ),
     "core": (
         CheckSpec(id="core-fmt", lane="core", command=("python3", "scripts/ci/check_rust_fmt.py"), cwd=".", safe=True),
         CheckSpec(
@@ -112,9 +109,6 @@ SURFACE_CHECKS: dict[str, tuple[CheckSpec, ...]] = {
             cwd=".",
             safe=True,
         ),
-    ),
-    "helper": (
-        CheckSpec(id="helper-test", lane="helper", command=("make", "test"), cwd="services/helper/macos", safe=True),
     ),
     "library": (
         CheckSpec(
@@ -127,7 +121,7 @@ SURFACE_CHECKS: dict[str, tuple[CheckSpec, ...]] = {
     ),
 }
 
-_SURFACE_ORDER: tuple[str, ...] = ("ci_scripts", "app", "core", "helper", "library")
+_SURFACE_ORDER: tuple[str, ...] = ("ci_scripts", "core", "library")
 
 
 def _normalize_paths(paths: list[str]) -> tuple[str, ...]:

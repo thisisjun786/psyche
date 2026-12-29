@@ -12,8 +12,8 @@ export PGUSER=postgres PGDATABASE=previous
 # Wait for the final server, after the entrypoint has finished initialization.
 timeout 60 bash -c 'until pg_isready -q -h 127.0.0.1 -d postgres; do sleep 1; done'
 createdb previous
-POSTGRES_DB=previous POSTGRES_USER=postgres LINA_APP_PASSWORD="$(cat /proc/sys/kernel/random/uuid)" \
-    sh /store/initdb/10-lina-store.sh >/dev/null
+POSTGRES_DB=previous POSTGRES_USER=postgres STORE_APP_PASSWORD="$(cat /proc/sys/kernel/random/uuid)" \
+    sh /store/initdb/10-original-store.sh >/dev/null
 # Retired roles are referenced by early grants. Keep extension objects
 # outside the transient work schema selected by those migrations.
 psql -Xq -v ON_ERROR_STOP=1 -c 'CREATE ROLE honcho; CREATE ROLE lina_refiner; CREATE EXTENSION btree_gist;'

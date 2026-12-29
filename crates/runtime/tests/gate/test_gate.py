@@ -106,8 +106,6 @@ class GateTests(unittest.TestCase):
                 self.assertEqual(folder.parent, cwd.parent)
                 self.assertFalse(any(folder.iterdir()))
                 (folder / ".log").write_text("this run")
-            if "LINA_AGENT_RUNTIME_HOME" in env:
-                self.assertEqual(env["LINA_AGENT_RUNTIME_HOME"], env["XDG_STATE_HOME"])
             raise InterruptedError
 
         with patch.object(run.subprocess, "Popen", inspect):

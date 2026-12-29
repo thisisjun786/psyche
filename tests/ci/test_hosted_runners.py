@@ -11,9 +11,9 @@ WORKFLOWS = sorted((REPO / ".github" / "workflows").glob("*.yml"))
 HOSTED_RUNNERS = frozenset({"ubuntu-24.04", "ubuntu-24.04-arm", "macos-latest", "macos-15"})
 FORBIDDEN_TOKENS = (
     "self-hosted",
-    "lina-ci",
-    "LINA_CI_TRUSTED_ACTORS",
-    "LINA_CI_SELF_HOSTED_JOBS",
+    "private-ci",
+    "PRIVATE_CI_TRUSTED_ACTORS",
+    "PRIVATE_CI_SELF_HOSTED_JOBS",
     "runner.environment",
 )
 FORBIDDEN_CHECK_TOOLS = ("codex", "codeql", "cargo-deny", "blacksmith")

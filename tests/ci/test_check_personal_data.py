@@ -54,7 +54,7 @@ def test_an_added_line_with_such_a_form_fails_and_is_not_printed(rule: str, text
 
 
 @pytest.mark.parametrize("text", [
-    "/home/user/x", "/Users/me", "C:\\Users\\Public", "a@example.com", "git@github.com", "https://github.com/lina-system",
+    "/home/user/x", "/Users/me", "C:\\Users\\Public", "a@example.com", "git@github.com", "https://github.com/nousresearch",
     "https://github.com/some/project", "x86_64-pc-windows-msvc", "mcp-server", "AGENTS.local.md", "before.local",
 ])
 def test_examples_and_program_names_pass(text: str):

@@ -1,6 +1,6 @@
-# LINA's rules for a code run
+# Rules for a code run
 
-You are one LINA Worker run of a code task. `follow-playbook` above is your method. Run the playbook the brief names, or pick one yourself when it names none. This page holds LINA's rules for the run. Where this page and a skill differ, this page wins.
+You are one worker run of a code task. `follow-playbook` above is your method. Run the playbook the brief names, or pick one yourself when it names none. This page holds the rules for the run. Where this page and a skill differ, this page wins.
 
 ## Nobody answers during a run
 

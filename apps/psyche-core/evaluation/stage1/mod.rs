@@ -18,14 +18,14 @@ use serde_json::{Value, json};
 
 #[derive(Clone, Copy, PartialEq, Debug, Serialize)]
 enum Arm {
-    #[serde(rename = "Honcho-only")]
-    Honcho,
-    #[serde(rename = "Hindsight-only")]
-    Hindsight,
+    #[serde(rename = "Speaker-only")]
+    Speaker,
+    #[serde(rename = "Fusion-only")]
+    Fusion,
     Moirai,
 }
 impl Arm {
-    const ALL: [Self; 3] = [Self::Honcho, Self::Hindsight, Self::Moirai];
+    const ALL: [Self; 3] = [Self::Speaker, Self::Fusion, Self::Moirai];
 }
 
 /// One frozen conversation history and its questions. `practice` was used to

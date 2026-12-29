@@ -38,7 +38,7 @@ pub fn rank(arm: Arm, rows: &[Memory], question: &str) -> Vec<Memory> {
     let docs: Vec<_> = rows.iter().map(|m| terms(m.text)).collect();
     let lexical: Vec<_> = docs.iter().map(|d| overlap(&q, d)).collect();
     let mut order: Vec<_> = (0..rows.len()).collect();
-    if arm == Arm::Honcho {
+    if arm == Arm::Speaker {
         // Represent the speaker by session vocabularies and recurring interests.
         let mut sessions = BTreeMap::<u8, Set<String>>::new();
         for (m, d) in rows.iter().zip(&docs) {

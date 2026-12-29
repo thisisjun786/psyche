@@ -6,13 +6,12 @@ Cross-module schemas, data formats, and versions owned by the `contracts` produc
 
 ## Ownership and boundaries
 
-- Owns OpenAPI specifications (`openapi/`) and shared model effort constants (`models/efforts.json`).
+- Owns the host pipe, the Outlet contract and the shared model effort constants (`models/efforts.json`).
 - Allowed outbound module dependencies: none. Shared contracts never depend on another module's implementation.
 
 ## Physical entry points
 
 - [Host pipe v1](host/README.md) defines the common JSONL requests, events and tests for one local session.
-- [`openapi/`](openapi/) preserves the original product’s memory, permissions and world APIs. Their routes belong to that product.
 - `module-graph.json`: machine-readable DAG of product modules and their allowed dependencies (`python3 scripts/ci/check_module_graph.py`).
 - [`outlets.json`](outlets.json): every Outlet a Plug can stand in, with its fields, limits and fallback. It is written by [`psyche-outlets`](../crates/outlets/README.md#compare-contracts), so change the code and not the file.
 - `models/efforts.json` defines the shared reasoning-effort vocabulary.

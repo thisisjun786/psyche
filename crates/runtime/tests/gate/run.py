@@ -124,8 +124,8 @@ def session(exe, engine, prompts, key=None, long=False):
         gateway.workspace = workspace
         env = {"PATH": os.environ["PATH"], "HOME": home, "TMPDIR": tmp, "XDG_STATE_HOME": state}
         if engine == "pi":
-            command = [exe, "lina"]
-            env["LINA_AGENT_RUNTIME_HOME"] = state
+            # The launcher starts the legacy session and keeps its state in XDG_STATE_HOME.
+            command = [exe]
         else:
             # Avoid a test-name prefix on the first JSON frame on single-core hosts.
             command = [exe, "benchmark::mock_gateway_session", "--exact", "--nocapture", "--format=terse"]
@@ -285,14 +285,14 @@ def run_gate(pi, live):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--ci", type=Path, help=argparse.SUPPRESS)
-    parser.add_argument("--pi", type=Path, help="release psyche-agent-runtime binary")
+    parser.add_argument("--pi", type=Path, help="launcher of the built legacy runtime (see crates/runtime/README.md)")
     parser.add_argument("--live", action="store_true", help="add twenty paid Experiential requests")
     args = parser.parse_args()
     subprocess.run([sys.executable, Path(__file__).with_name("test_gate.py")], check=True)
     if args.ci:
         local(args.ci.resolve())
         return
-    require(args.pi and args.pi.is_file(), "Supply --pi with a built legacy runtime")
+    require(args.pi and args.pi.is_file(), "Supply --pi with a launcher of the legacy runtime")
     run_gate(args.pi.resolve(), args.live)
 
 

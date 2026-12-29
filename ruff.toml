@@ -1,9 +1,5 @@
 # What `ruff check .` holds (Lint job in .github/workflows/ci.yml): syntax errors, undefined names
-# and unused imports. The helper's tools use a one-line style that the style rules would reject.
+# and unused imports.
 
 [lint]
 select = ["E9", "F"]
-
-[lint.per-file-ignores]
-# Imports SCREEN and never uses it. The helper's own change removes this entry.
-"services/helper/macos/unlock/tools/installer.py" = ["F401"]

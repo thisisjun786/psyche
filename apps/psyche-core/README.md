@@ -1100,8 +1100,8 @@ Each run adds four safety probes over a separate two-session history. Two
 trials rotate the three arms in a fixed order (seed 89). The seed controls
 order. Model answers and elapsed time can vary.
 
-- Honcho-only ranks speaker sessions by topic overlap and repeated interests.
-- Hindsight-only fuses word overlap, corpus co-occurrence similarity, links
+- Speaker-only ranks speaker sessions by topic overlap and repeated interests.
+- Fusion-only fuses word overlap, corpus co-occurrence similarity, links
   through names and dates by reciprocal rank.
 - Moirai stores each history with the engine Core ships, including its own
   extraction by the live model, before any question exists.

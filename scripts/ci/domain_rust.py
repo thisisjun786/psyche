@@ -189,8 +189,6 @@ class RustPaths:
             if not scope[-1].startswith("#"):
                 break
             scope = scope[:-1]
-        if path[0] == "lina_core":
-            return path
         return scope + path
 
     def resolve(self, ref: Reference) -> Parts:

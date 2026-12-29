@@ -815,7 +815,7 @@ fn a_talk_is_not_over_once_each_has_said_their_piece() {
         assert!(told(part), "{part}");
     }
     assert!(!told("settled or refused"));
-    assert!(told("When it is 1, leaves is always true"));
+    assert!(told("When turns_left is 1, leaves is always true"));
 }
 
 #[test]
@@ -829,7 +829,7 @@ fn a_talk_settles_what_it_can_and_ends_on_a_goodbye_of_both() {
         "nothing you ask, offer or bring up in that turn will be worked out",
         "take your leave as you would with leaves still false",
         "never draw out a talk that is over",
-        "from six on, open nothing new and bring the talk to a close together",
+        "When closing is true, few are left: open nothing new",
     ] {
         assert!(run.instructions.contains(part), "{part}");
     }
@@ -844,6 +844,32 @@ fn a_talk_settles_what_it_can_and_ends_on_a_goodbye_of_both() {
     assert!(matches!(due(&s, &l), Some(Due::Turn { n: 20, .. })));
     speak(&s, &mut l, say("Take care."));
     assert_eq!(finish(&s, &l).ending, Ending::Left);
+}
+
+#[test]
+fn a_talk_starts_closing_late_however_short_it_may_be() {
+    for (turns, first) in [
+        (2, None),
+        (4, Some(4)),
+        (6, Some(5)),
+        (12, Some(9)),
+        (20, Some(15)),
+    ] {
+        let mut s = setting();
+        s.rules.turns = turns;
+        let mut l = start(&s);
+        let mut closing = vec![];
+        for n in 1..=turns {
+            let run = *ask(&s, &l, &due(&s, &l).unwrap(), &[]).unwrap().first;
+            let input: Value = serde_json::from_str(&run.input).unwrap();
+            if input["closing"] == true {
+                closing.push(n);
+            }
+            speak(&s, &mut l, say(&format!("Line {n}.")));
+        }
+        let expected: Vec<_> = first.map_or(vec![], |f| (f..=turns).collect());
+        assert_eq!(closing, expected, "{turns} turns");
+    }
 }
 
 #[test]

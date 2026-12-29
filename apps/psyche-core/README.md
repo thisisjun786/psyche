@@ -216,6 +216,8 @@ usage and call allowance without adding a provider failure.
 The private `budget-*.ledger` files in the sessions directory record admissions
 and receipts without prompts or answers. Keep them with the journals. An
 unsettled admission after a crash suspends background sends for that session.
+The next `psyche world` command settles such a call of its own once the
+process that sent it is gone. The call counts, and its use stays unknown.
 Chat, cancellation and safety alerts remain available. The host can inspect
 usage by task with `Bridge::usage` and bind a dedicated probability provider
 with `Bridge::judgments`. Release the runner before reopening the session.
@@ -673,6 +675,11 @@ starts with one gap. It prints one JSON line with the time reached, the
 number of steps and the time of the next one. If a step fails for good, the
 line says `"settled":false`, the exit code is nonzero and the next run goes
 on from there. World time never goes back. An earlier `--at` exits 2.
+
+After a kill during a model call, `tick` and `meet` keep every recorded step
+and wait until the claim on the open one ends, about 12 minutes by default.
+Then they ask for that step again. With `PSYCHE_BACKGROUND_COST_MICROS` set,
+the unknown cost of the lost call pauses the world until the next window.
 
 `meet` first does the same and then brings an `outside` character to a
 resident who is awake and free. Each output line is an event: `opened`,

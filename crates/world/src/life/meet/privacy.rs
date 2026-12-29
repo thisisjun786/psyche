@@ -538,6 +538,7 @@ fn an_account_that_stops_midway_is_asked_for_again_and_never_recorded() {
     };
     assert!(close("Kite waved Reed over and asked why Reed... ").is_err());
     assert!(close("Kite waved Reed over and").is_err());
+    assert!(close("S.").is_err());
     assert!(close("Kite asked, \"Is this yours?\"").is_ok());
     // After the last try the meeting stands without an account.
     assert_eq!(finish(&s, &l).what, None);
@@ -547,4 +548,5 @@ fn an_account_that_stops_midway_is_asked_for_again_and_never_recorded() {
         &[("tick".into(), AT, tick(vec![encounter(Meaning::Everyday)]))],
     );
     assert!(script(&s, &chat, &[json!({"what":"They waved and"})]).is_err());
+    assert!(script(&s, &chat, &[json!({"what":"K. \u{a0}"})]).is_err());
 }

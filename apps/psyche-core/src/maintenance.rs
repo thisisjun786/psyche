@@ -319,17 +319,23 @@ fn leave_folder(args: &[&str]) -> std::result::Result<(), Failure> {
     if env::current_dir()? == stays {
         return Ok(());
     }
+    // Without "..", because PostgreSQL limits the length of its folder's path.
+    // An absolute path stays as it is: it can be a link made to be short.
+    let resolve = |path: &Path| match path.canonicalize() {
+        Ok(found) if path.is_relative() => Ok(found),
+        _ => std::path::absolute(path),
+    };
     let mut command = Command::new(env::current_exe()?);
     command.current_dir(stays);
     for (position, arg) in args.iter().enumerate() {
         match (args[0], position) {
-            ("update", 1) => command.arg(std::path::absolute(arg)?),
+            ("update", 1) => command.arg(resolve(Path::new(arg))?),
             _ => command.arg(arg),
         };
     }
     for name in ["PSYCHE_HOME", "PSYCHE_RECOVERY", "PSYCHE_PRODUCT", PROGRAMS] {
         if let Some(path) = env::var_os(name).filter(|path| !path.is_empty()) {
-            command.env(name, std::path::absolute(path)?);
+            command.env(name, resolve(Path::new(&path))?);
         }
     }
     // Returns only when it fails.

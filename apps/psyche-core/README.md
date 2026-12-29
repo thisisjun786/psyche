@@ -367,7 +367,8 @@ export PSYCHE_CONTACTS='{"cap":1,"window_ms":86400000,"first_gap_ms":3600000,
 - `quiet` holds check-ins and drafts between two local times. Promised
   reports still arrive without a notification. Set `utc_offset_min` if the
   host cannot tell the local time. If neither is known, every hour is quiet.
-- `check_ins` is `false` unless set.
+- `check_ins` is `false` unless set. Turning it off also holds check-ins that
+  already wait.
 - `draft_bytes` limits what one draft may read and produce. Without it, no file
   is opened. The agent also needs the `read` tool.
 

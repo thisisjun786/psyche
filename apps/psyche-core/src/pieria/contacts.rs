@@ -614,7 +614,9 @@ impl Contacts {
             refusal = Some("excluded".into());
         }
         if refusal.is_none() {
-            if quiet {
+            // The host may have turned check-ins off since this one was queued.
+            // Leave it to a process that allows them, or let it expire.
+            if quiet || !self.policy.check_ins {
                 return Ok(sleep(None));
             }
             match room.book.next(&self.agent) {

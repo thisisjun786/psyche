@@ -250,3 +250,24 @@ fn a_report_leaves_out_what_the_person_excluded_later() {
     );
     assert_eq!(room["reports"][0]["promise"], "p1");
 }
+
+#[test]
+fn turning_check_ins_off_holds_the_queued_ones() {
+    let mut desk = Desk::new(1, 1);
+    let mut rpc = desk.open("ada");
+    check_in(&mut rpc, "First");
+    rpc.wait("check_in");
+    assert_eq!(check_in(&mut rpc, "Second")["waiting"], 1);
+    rpc.close();
+
+    desk.policy["cap"] = 9.into();
+    desk.policy["check_ins"] = false.into();
+    let mut rpc = desk.open("ada");
+    assert!(rpc.silent("check_in"));
+    assert_eq!(room(&mut rpc)["waiting"], 1);
+    rpc.close();
+
+    desk.policy["check_ins"] = true.into();
+    let mut rpc = desk.open("ada");
+    assert_eq!(rpc.wait("check_in")["text"], "Second");
+}

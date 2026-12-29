@@ -222,16 +222,20 @@ const ENDS: &[&str] = &[
 /// visit them?" is about the visits, but "What did I order?" is about an order.
 fn sequencing(words: &[&str]) -> Vec<bool> {
     const ORDER: &[&str] = &["order", "sequence"];
+    // "I got the right order" is about a purchase, "in the right order" is not.
     const KINDS: &[&str] = &[
         "ascending",
         "chronologic",
         "chronological",
+        "correct",
+        "date",
         "descending",
         "reverse",
+        "right",
+        "same",
         "temporal",
+        "time",
     ];
-    // "I got the right order" is about a purchase, "in the right order" is not.
-    const LOOSE: &[&str] = &["correct", "date", "right", "same", "time"];
     const ARRANGE: &[&str] = &[
         "arrange", "give", "list", "name", "order", "put", "rank", "show", "sort", "tell",
     ];
@@ -280,8 +284,7 @@ fn sequencing(words: &[&str]) -> Vec<bool> {
             continue;
         }
         let kind = at > 0 && is(at - 1, KINDS);
-        let loose = at > 0 && is(at - 1, LOOSE);
-        let from = at - usize::from(kind || loose);
+        let from = at - usize::from(kind);
         let before = |n: usize, list: &[&str]| from >= n && is(from - n, list);
         let the = before(1, &["the"]);
         let within = before(1, &["in"]) || the && before(2, &["in"]);
@@ -291,7 +294,7 @@ fn sequencing(words: &[&str]) -> Vec<bool> {
             w.starts_with(|c: char| c.is_ascii_digit())
                 || ["confirmation", "form", "id", "no", "number"].contains(w)
         });
-        let bare = !loose && before(1, &["in"]) && !numbered;
+        let bare = !kind && before(1, &["in"]) && !numbered;
         // "What is the order of the trips?", but not "of flowers I placed".
         let listed = the
             && is(at + 1, &["of"])
@@ -304,12 +307,16 @@ fn sequencing(words: &[&str]) -> Vec<bool> {
             && arranges
             && !traded;
         let relative = the && is(at + 1, &["in"]) && is(at + 2, &["which"]);
-        if kind || loose && within || asked || bare || listed || told || relative {
+        if kind && within || asked || bare || listed || told || relative {
             glue[from..=at].fill(true);
         }
     }
     for (at, word) in words.iter().enumerate() {
         glue[at] |= *word == "chronologically";
+    }
+    // "What did I learn about sorting in ascending order?" is about sequences.
+    if !arranges && let Some(about) = words.iter().position(|w| *w == "about") {
+        glue[about..].fill(false);
     }
     // "Order these by date" and "List them, oldest first" name no subject.
     // "Order the shoes again" does.
@@ -745,6 +752,7 @@ mod tests {
             ("List my jobs, oldest first.", "jobs"),
             ("List my jobs, most recent first.", "jobs"),
             ("Order my trips by date.", "trips"),
+            ("Tell me about my trips in chronological order.", "trips"),
             ("List my trips, the first to the last, with dates.", "trips"),
             ("Can you list my jobs chronologically?", "jobs"),
             ("Put the concerts in the right order.", "concerts"),
@@ -786,6 +794,14 @@ mod tests {
             assert!(seeks(question, "order"), "{question}: {}", terms(question));
         }
         assert!(seeks("What is the latest phone I bought?", "latest"));
+        for question in [
+            "What did I learn about ascending order?",
+            "What did we discuss about chronological order?",
+            "What did I read about sorting in descending order?",
+            "Which book explains reverse order?",
+        ] {
+            assert!(seeks(question, "order"), "{question}: {}", terms(question));
+        }
         assert!(seeks("Which train is the earliest?", "earliest"));
         assert!(seeks("Who was first to last a year?", "last"));
         assert!(seeks("Who was the first to last a year?", "last"));

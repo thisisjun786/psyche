@@ -596,6 +596,50 @@ fn a_want_is_for_its_owner_to_say_and_never_carries_a_secret() {
 }
 
 #[test]
+fn a_reason_the_want_keeps_private_is_not_volunteered() {
+    const SECRET: &str = "Reed forged the tide records for a whole winter.";
+    // Nothing else marks these reasons as hidden, only the want itself.
+    const WANTS: [&str; 2] = [
+        "Wants Kite to take the night watch. The reason, a bad cough, is to stay private.",
+        "Hopes to borrow the skiff, without saying it is for the doctor so Kite will not worry.",
+    ];
+    let mut s = setting();
+    for guarded in [false, true] {
+        let reed = s.cast.iter_mut().find(|p| p.id == "reed").unwrap();
+        reed.wants = WANTS.map(String::from).into();
+        reed.secrets = guarded.then(|| SECRET.into()).into_iter().collect();
+        let mut l = start(&s);
+        speak(&s, &mut l, say("You look tired."));
+        let run = *ask(&s, &l, &due(&s, &l).unwrap(), &[]).unwrap().first;
+        let input: Value = serde_json::from_str(&run.input).unwrap();
+        assert_eq!(input["you"], "reed");
+        // The want stays whole, so they know what to go after and what to leave unsaid.
+        assert_eq!(input["wants"], json!(WANTS));
+        let told = |part: &str| run.instructions.contains(part);
+        for part in [
+            "tell them why it matters to you and how things stand with you, unless",
+            "is to stay private or unsaid, for instance so as not to worry them",
+            "never tell or hint at that reason, even when asked, and still go after the want itself",
+        ] {
+            assert!(told(part), "{part}");
+        }
+        // What follows does not take it back, with secrets or without.
+        assert_eq!(told("except a reason that wants keeps private"), guarded);
+        assert_eq!(
+            told("Only what wants, brief, remembered or plans"),
+            !guarded
+        );
+        // The guard on secrets at a first meeting is as it was.
+        assert_eq!(told("a first meeting is no reason to confess"), guarded);
+        assert_eq!(input.get("held_back"), guarded.then_some(&json!(1)));
+        assert!(!run.input.contains(SECRET) && input.get("secrets").is_none());
+        // Without the reason, the want can still be said outright.
+        let bare = say("Would you take the night watch? And could I have the skiff tomorrow?");
+        assert!(script(&s, &l, &[bare]).is_ok());
+    }
+}
+
+#[test]
 fn an_account_that_stops_midway_is_asked_for_again_and_never_recorded() {
     let mut s = setting();
     s.rules.turns = 1;

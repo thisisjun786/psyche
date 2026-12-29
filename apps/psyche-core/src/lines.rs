@@ -567,6 +567,31 @@ mod tests {
     }
 
     #[test]
+    fn a_delegated_usage_names_its_child_and_other_fields_stay_refused() {
+        let own = serde_json::json!({
+            "type":"usage", "seq":8, "run":"1", "request":2, "attempt":3,
+            "rejected":false, "model":"example", "used":null,
+            "format":"openai-responses", "account":null, "sent_ms":1,
+            "first_ms":null, "ended_ms":2, "front_length":12, "front":"abcd",
+            "reset":null, "plain":4, "read":0, "written":0, "output":5, "miss":null
+        });
+        let mut delegated = own.clone();
+        delegated["session"] = "child".into();
+        delegated["parent"] = "main".into();
+        for (value, child) in [(own.clone(), None), (delegated, Some("child"))] {
+            let event: Event = serde_json::from_value(value.clone()).unwrap();
+            assert_eq!(serde_json::to_value(&event).unwrap(), value);
+            let Event::Usage { delegated, .. } = event else {
+                panic!("not a usage event")
+            };
+            assert_eq!(delegated.as_ref().map(|d| d.session.as_str()), child);
+        }
+        let mut unknown = own;
+        unknown["extra"] = 1.into();
+        assert!(serde_json::from_value::<Event>(unknown).is_err());
+    }
+
+    #[test]
     fn midway_delivery_is_explicit() {
         assert_eq!(
             command("  hello  \r\n", 1, None),

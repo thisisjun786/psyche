@@ -79,6 +79,7 @@ impl Driver {
             parent_filter: self.session.withdrawal_filter(),
             expires: at.0.saturating_add(start.grant.limits.ms),
             book: self.children_book(items)?,
+            feed: self.feed.child(self.session.run(), start.child.clone()),
         }))
     }
 

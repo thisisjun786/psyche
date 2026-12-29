@@ -176,7 +176,7 @@ pub(super) fn plan_summary(
     items: &[Item],
     request: Request,
 ) -> Result<(Request, Option<Summary>), Error> {
-    let Some(window) = app.parts.context_window.filter(|n| *n > 0) else {
+    let Some(window) = app.parts.window(&request.model) else {
         return Ok((request, None));
     };
     // A cut is durable before the next send. PowerOn, retries and the

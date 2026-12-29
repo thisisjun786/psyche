@@ -387,6 +387,14 @@ pub struct VisibleMessage {
     pub text: String,
 }
 
+/// The child session behind a delegated model call.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Delegated {
+    /// The child, whose journal the event's `seq` and `run` refer to.
+    pub session: String,
+    pub parent: String,
+}
+
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Event {
@@ -501,6 +509,9 @@ pub enum Event {
         id: u64,
     },
     Usage {
+        /// Absent for the calls of this session.
+        #[serde(flatten)]
+        delegated: Option<Box<Delegated>>,
         seq: u64,
         run: String,
         request: u64,
@@ -682,6 +693,7 @@ pub fn usage(item: &Item) -> Option<Event> {
         return None;
     };
     Some(Event::Usage {
+        delegated: None,
         seq: item.seq,
         run: item.run.0.to_string(),
         request: receipt.request,

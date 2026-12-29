@@ -246,6 +246,17 @@ impl State {
     }
 }
 
+/// The tool that `item` calls under this identifier.
+fn called<'a>(item: &'a Item, call: &str) -> Option<&'a str> {
+    let Entry::Answer { answer, .. } = &item.event else {
+        return None;
+    };
+    answer.blocks.iter().find_map(|block| match block {
+        Block::Call { id, tool, .. } if id == call => Some(tool.as_str()),
+        _ => None,
+    })
+}
+
 #[derive(Clone, Copy)]
 enum Append {
     Normal,
@@ -482,6 +493,9 @@ impl<S: Store> Session<S> {
             },
             other => other,
         };
+        let unbounded = matches!(&event,
+            Entry::ToolResult { view, .. } | Entry::LateTool { view, .. }
+            if *view == (0..usize::MAX));
         let base = self.lines.len() as u64 + 1;
         crate::text::prepare(&mut event, self, output_cut).ok_or(StoreError::Damaged {
             seq: base + batch.len() as u64,
@@ -492,6 +506,27 @@ impl<S: Store> Session<S> {
         }
         for filter in self.filters() {
             filter.scrub(&mut event);
+        }
+        // Bound the view last, when masking no longer moves any byte.
+        if unbounded
+            && let Entry::ToolResult {
+                id,
+                text,
+                how,
+                view,
+            }
+            | Entry::LateTool {
+                id,
+                text,
+                how,
+                view,
+            } = &mut event
+        {
+            let tool = [batch.as_slice(), self.items.as_slice()]
+                .into_iter()
+                .flat_map(|items| items.iter().rev())
+                .find_map(|item| called(item, id));
+            *view = psyche_types::output::view(tool, *how, text);
         }
         let lost = |from: &[SourceRef]| {
             from.iter()

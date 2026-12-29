@@ -77,7 +77,7 @@ impl<'a> Costs<'a> {
             Entry::Pending { .. } => tokens(PENDING_RESULT) + 8,
             Entry::ToolResult { text, view, .. } | Entry::LateTool { text, view, .. } => {
                 let range = self.views.get(&i.seq).copied().unwrap_or(view);
-                tokens(text.get(range.clone()).unwrap_or(text)) + 8
+                output::shown(text, view, range).map_or(tokens(text), |shown| tokens(&shown)) + 8
             }
             Entry::ChildSettled(c) => tokens(&c.result) + 8,
             _ => 0,

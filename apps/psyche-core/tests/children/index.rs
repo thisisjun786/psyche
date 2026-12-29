@@ -224,3 +224,52 @@ fn child_usage_is_separate_and_counted_once() {
         }
     }
 }
+
+#[test]
+fn a_run_streams_each_delegated_call_once_under_the_child() {
+    for format in [Format::Messages, Format::Responses] {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir(root.path().join("work")).unwrap();
+        let scene = Scene {
+            root,
+            gateway: support::Gateway::new(vec![
+                response(format, None, 10),
+                response(format, Some("reviewed"), 21),
+                response(format, Some("complete"), 30),
+            ]),
+            format,
+            child: String::new(),
+        };
+        let out = scene.run(&[
+            "run",
+            "--session",
+            "parent",
+            "--allow",
+            "all",
+            "--jsonl",
+            "go",
+        ]);
+        let rows: Vec<Value> = out
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .filter(|row: &Value| row["type"] == "usage")
+            .collect();
+        let outputs: Vec<_> = rows.iter().map(|row| row["output"].as_u64()).collect();
+        assert_eq!(outputs, [Some(10), Some(21), Some(30)], "{out}");
+        for own in [&rows[0], &rows[2]] {
+            assert!(own.get("session").is_none() && own.get("parent").is_none());
+        }
+        // The same call has the same position in the cache listing.
+        let cached = scene.run(&["cache", "--session", "parent", "--jsonl"]);
+        let child: Value = cached
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .find(|row: &Value| row["parent"] == "parent")
+            .unwrap();
+        for field in [
+            "session", "parent", "seq", "run", "request", "attempt", "output",
+        ] {
+            assert_eq!(rows[1][field], child[field], "{field}");
+        }
+    }
+}

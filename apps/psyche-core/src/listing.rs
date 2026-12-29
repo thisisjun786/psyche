@@ -433,6 +433,7 @@ mod tests {
 
     fn usage(attempt: u64, miss: Option<&str>) -> Event {
         Event::Usage {
+            delegated: None,
             rejected: false,
             seq: attempt,
             run: "r".into(),

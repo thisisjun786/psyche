@@ -222,6 +222,27 @@ impl Projection {
                 return Ok(None);
             }
             EventKind::Shortened { reason } => Event::Shortened { seq, reason },
+            EventKind::ChildUsed {
+                child,
+                run,
+                seq,
+                receipt,
+            } => {
+                let mut event = protocol::usage(&Item {
+                    seq,
+                    run,
+                    revision: 1,
+                    at: At(0),
+                    event: Entry::Used(receipt),
+                });
+                if let Some(Event::Usage { delegated, .. }) = &mut event {
+                    *delegated = Some(Box::new(protocol::Delegated {
+                        session: child.name,
+                        parent: self.journal.key.name.clone(),
+                    }));
+                }
+                return Ok(event);
+            }
             EventKind::Used(receipt) => {
                 return Ok(protocol::usage(&Item {
                     seq,

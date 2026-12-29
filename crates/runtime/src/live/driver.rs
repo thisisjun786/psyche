@@ -90,10 +90,26 @@ impl Driver {
         self.feed
             .transient(self.session.run(), EventKind::Failure(text))
     }
-    fn publish(&mut self) -> Result<(), Error> {
+    pub(super) fn publish(&mut self) -> Result<(), Error> {
         let items = self.session.items()?;
         let latest = self.session.read().len() as u64;
-        if latest > self.published {
+        if let Some(parent) = &self.feed.parent {
+            for item in items[items.partition_point(|i| i.seq <= self.published)..].iter() {
+                if let Entry::Used(receipt) = &item.event {
+                    parent.feed.transient(
+                        parent.run,
+                        EventKind::ChildUsed {
+                            child: parent.child.clone(),
+                            run: item.run,
+                            seq: item.seq,
+                            receipt: receipt.clone(),
+                        },
+                    );
+                }
+            }
+            // Stays at the maximum until opening is finished.
+            self.published = self.published.max(latest);
+        } else if latest > self.published {
             for event in self
                 .projector
                 .advance(items, self.session.read(), self.caller)

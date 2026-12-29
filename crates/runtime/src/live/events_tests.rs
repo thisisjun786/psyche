@@ -1279,15 +1279,18 @@ async fn reconnecting_after_pruning_repeats_and_skips_nothing() {
 }
 
 #[tokio::test]
-async fn a_child_sink_keeps_nothing() {
-    let feed = Feed::sink();
+async fn a_child_feed_keeps_nothing_and_tells_its_parent_nothing() {
+    let parent = Feed::new();
+    let feed = parent.child(RunId(1), key("child"));
     for n in 0..5000 {
         feed.push(text(1, n));
     }
     feed.push(ended(1, 1));
     feed.transient(RunId(1), EventKind::Failure("child".into()));
     assert_eq!(held_previews(&feed), 0);
-    assert_eq!(drain(&mut live_over(&feed, 0, 0).events()).await, []);
+    for feed in [&feed, &parent] {
+        assert_eq!(drain(&mut live_over(feed, 0, 0).events()).await, []);
+    }
 }
 
 #[tokio::test]

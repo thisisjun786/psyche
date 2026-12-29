@@ -163,6 +163,9 @@ pub struct SummaryModel {
     /// Set for a connection other than the chat's. Its receipts use this
     /// format, and provider-bound chat items stay with their own provider.
     pub separate: Option<Format>,
+    /// Total context tokens of this model on its connection. `None` leaves
+    /// its output limit alone. `Parts::context_window` still wins.
+    pub window: Option<u64>,
 }
 impl SummaryModel {
     /// Low effort and the session's output limit, on the chat's connection.
@@ -171,10 +174,12 @@ impl SummaryModel {
             profile: psyche_types::CallProfile::new(name, "low"),
             model,
             separate: None,
+            window: None,
         }
     }
 }
 
+type KnownWindow = dyn Fn(&str) -> Option<u64> + Send + Sync;
 type Sessions = dyn Fn(&SessionKey) -> Result<Journal, StoreError> + Send + Sync;
 pub struct Parts {
     pub unfinished: Option<Arc<crate::advice::Outstanding>>,
@@ -189,8 +194,11 @@ pub struct Parts {
     pub summary_model: Option<SummaryModel>,
     /// Direct private checks use the core's background route when provided.
     pub private_model: Option<Arc<dyn Model>>,
-    /// Total context tokens for the assembled model. None waits for a length refusal.
+    /// Total context tokens, whatever the model. None asks `known_window`.
     pub context_window: Option<u64>,
+    /// Total context tokens of a model by name, asked again after a change of
+    /// model. None waits for a length refusal. A `summary_model` has its own.
+    pub known_window: Option<Arc<KnownWindow>>,
     pub gate: Gate,
     pub hands: Option<Arc<dyn Tools>>,
     /// Create a fresh adapter bound to this child's key and restricted root.
@@ -234,6 +242,7 @@ impl Parts {
             advisor: None,
             selector: None,
             context_window: None,
+            known_window: None,
             gate,
             hands: None,
             child_hands: None,
@@ -251,6 +260,11 @@ impl Parts {
             external_tool: None,
             sessions: Box::new(move |key| sessions(key).map(Journal::new)),
         }
+    }
+    fn window(&self, model: &str) -> Option<u64> {
+        self.context_window
+            .or_else(|| self.known_window.as_ref()?(model))
+            .filter(|n| *n > 0)
     }
 }
 /// Output tokens for a direct private check without its own limit, thinking
@@ -441,25 +455,36 @@ impl Log {
 struct Feed {
     log: Arc<Mutex<Log>>,
     changed: watch::Sender<()>,
-    discard: bool,
+    parent: Option<Arc<Parent>>,
+}
+/// Where a child reports its model calls. The parent's readers see nothing else of it.
+struct Parent {
+    feed: Feed,
+    /// The parent's run that waits for this child.
+    run: RunId,
+    child: SessionKey,
 }
 impl Feed {
     fn new() -> Self {
         Self {
             log: Arc::default(),
             changed: watch::channel(()).0,
-            discard: false,
+            parent: None,
         }
     }
-    /// For a session whose events nobody can subscribe to.
-    fn sink() -> Self {
+    /// For a child session, whose own events nobody can subscribe to.
+    fn child(&self, run: RunId, child: SessionKey) -> Self {
         Self {
-            discard: true,
+            parent: Some(Arc::new(Parent {
+                feed: self.clone(),
+                run,
+                child,
+            })),
             ..Self::new()
         }
     }
     fn push(&self, e: Event) {
-        if self.discard {
+        if self.parent.is_some() {
             return;
         }
         self.log.lock().expect("event log").push(e);

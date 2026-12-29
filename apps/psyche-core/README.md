@@ -177,10 +177,14 @@ set `chatgpt-subscription`, or `codex-subscription` to go through the official
 `PSYCHE_HOME` defaults to `$HOME/.psyche`. Set `PSYCHE_MODEL` to
 the model name supplied by your gateway. `PSYCHE_FORMAT` selects
 `anthropic-messages` for Opus or `openai-responses` for Astra.
-Set `PSYCHE_CONTEXT_WINDOW` to the model's total context size in tokens
-to shorten long conversations before reaching the limit. Leave it unset
-to shorten only after the provider rejects a request for length.
-With this set, a long conversation also lowers the output limit when the
+Psyche shortens a long conversation before it reaches the model's context
+size. It knows the size for the exact names of current Claude, GPT-6, DeepSeek
+Flash and Grok models, with or without a gateway's provider prefix. GPT-6
+models count as 272,000 tokens, since longer requests cost more, and every model
+of a Claude subscription as 200,000. Set `PSYCHE_CONTEXT_WINDOW` to the total
+size in tokens for any other model or to replace a known size. Without either,
+Psyche shortens only after the provider rejects a request for length.
+With a known size, a long conversation also lowers the output limit when the
 remaining window cannot hold it. See [Output limit](#output-limit).
 
 Memory adds at most 32,000 characters to a message, about 8,000 tokens. Set
@@ -246,7 +250,7 @@ export PSYCHE_MAX_OUTPUT=16000
 provider refuses the default for your model. Psyche does not know each
 model's own ceiling. The direct ChatGPT subscription accepts no limit.
 
-With `PSYCHE_CONTEXT_WINDOW` set, Psyche halves the limit until it fits
+With a known context size, Psyche halves the limit until it fits
 beside the conversation, with 4096 tokens to spare. It keeps at least 4096
 tokens beyond a thinking budget. With less room than that it sends the
 original limit, and a length refusal shortens the conversation.

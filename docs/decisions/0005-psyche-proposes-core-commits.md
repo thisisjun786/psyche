@@ -1,6 +1,6 @@
-# 0034. Psyche proposes, the core commits, and foundation engines keep what lasts
+# 0005. Psyche proposes, the core commits, and foundation engines keep what lasts
 
-**Accepted, partly built** · [Decision index](README.md) · Extended by [0035](0035-lina-is-built-on-psyche.md)
+**Accepted, partly built** · [Decision index](README.md) · Extended by [0006](0006-lina-is-built-on-psyche.md)
 
 ## The choice
 
@@ -44,7 +44,7 @@ A World event is an original record. It is a fact inside World, nobody rewrites 
 
 After the [move from LINA](https://github.com/lina-system/lina/issues/3052), the old `storage` folder became `crates/storage/` and `toolbox` became `crates/method/`. The folder changes leave package names and stored data alone.
 
-Backup, restore and withdrawal live in `crates/storage/`, and method selection lives in `crates/method/`, following [0035](0035-lina-is-built-on-psyche.md). Checks of permission and completion stay in the core.
+Backup, restore and withdrawal live in `crates/storage/`, and method selection lives in `crates/method/`, following [0006](0006-lina-is-built-on-psyche.md). Checks of permission and completion stay in the core.
 
 Larnax does not yet test everything it hands out: a skill that an agent writes is [active at once](https://github.com/lina-system/lina/issues/2606). Official methods still change only through a reviewed release, whatever an agent learns.
 

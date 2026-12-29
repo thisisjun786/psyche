@@ -171,8 +171,8 @@ def test_an_exemption_covers_only_its_fixed_words(repo: Path, path: str, fixed: 
 
 
 def test_applied_migrations_and_decisions_keep_the_name(repo: Path):
-    write(repo, {"crates/storage/postgres/migrations/0082_lina_agent.sql": "-- LINA\n", "docs/decisions/0035-lina-is-built-on-psyche.md": "LINA\n",
-                 "README.md": "[why](docs/decisions/0035-lina-is-built-on-psyche.md)\n"})
+    write(repo, {"crates/storage/postgres/migrations/0082_lina_agent.sql": "-- LINA\n", "docs/decisions/0006-lina-is-built-on-psyche.md": "LINA\n",
+                 "README.md": "[why](docs/decisions/0006-lina-is-built-on-psyche.md)\n"})
     assert run(repo)[0] == 0
 
 

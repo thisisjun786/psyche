@@ -83,10 +83,10 @@ Psyche keeps a session going. Conversations, goals, workers, accounts, apps and 
 
 ## Why it is built this way
 
-- [What the core commits and how the engines divide work](docs/decisions/0034-psyche-proposes-core-commits.md)
-- [Where a product begins](docs/decisions/0035-lina-is-built-on-psyche.md)
-- [How contract versions are numbered](docs/decisions/0037-release-number-names-the-contract.md)
-- [Where the MIT licence stops](docs/decisions/0038-licence-boundary.md)
+- [What the core commits and how the engines divide work](docs/decisions/0005-psyche-proposes-core-commits.md)
+- [Where a product begins](docs/decisions/0006-lina-is-built-on-psyche.md)
+- [How contract versions are numbered](docs/decisions/0007-release-number-names-the-contract.md)
+- [Where the MIT licence stops](docs/decisions/0008-licence-boundary.md)
 
 *Psyche* is the Greek word for soul. It is also the word for butterfly.
 

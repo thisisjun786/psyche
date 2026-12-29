@@ -34,9 +34,9 @@ Korean is allowed only in human-facing maps and decision records under `.design-
 
 ## Live model baseline
 
-Whenever Psyche calls a live LLM in a test, benchmark, or evaluation, use `deepseek-flash-latest` with `high` reasoning effort via the `experiential` API (`https://api.experientiallabs.ai/v1`) as the official baseline.
-This includes Moirai memory benchmarks, `pi` vs. Icarus performance and quality comparisons, multi-day world simulations, and low-cost paired evaluations.
-Use each machine's existing `experiential` configuration or environment. Never write or print credentials.
+Route live model calls in Psyche tests, benchmarks, and evaluations directly through RIYA, Psyche's built-in provider layer. Choose a supported route for the run, such as ChatGPT Direct HTTP with `gpt-6.2-sol` for high-parallelism runs, `experiential/deepseek-flash-latest` for DeepSeek baselines, or an official provider CLI or API route. Use the exact same model and reasoning effort across all systems compared in a run.
+Keep live calls on RIYA routes and exclude external proxy gateways. Never commit or print credentials.
+Before a large multi-case benchmark, run a 3–5 case pilot with a hard budget cap and adaptive backoff for HTTP 429 responses. Keep the budget cap and backoff in place for the full run.
 Agents that write code or tests follow separate model selection rules.
 
 ## Run a focused check
@@ -69,7 +69,7 @@ The [workflow](.github/workflows/ci.yml) gives the full Checks and Toolbox comma
   cannot grant permission. Preserve the core's ability to stop work.
 - If a call ends without a receipt, establish what happened before retrying
   an external action. Cover the uncertain outcome in a test.
-- Keep MIT engine crates independent of `apps/psyche-core/` ([0038](docs/decisions/0038-licence-boundary.md)).
+- Keep MIT engine crates independent of `apps/psyche-core/` ([0008](docs/decisions/0008-licence-boundary.md)).
 
 Use the [module map](docs/development/modules.md) for ownership details and
 the [decision records](docs/decisions/README.md) for durable boundary rules.

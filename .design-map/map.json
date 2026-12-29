@@ -187,7 +187,7 @@
         "honcho"
       ],
       "adrs": [
-        "0034"
+        "0005"
       ],
       "status": "verified",
       "dialogue": "aligned",
@@ -276,11 +276,11 @@
       "title": "코어 슬롯 · 안전 바닥선 (제안/확정 분리)",
       "refs": [],
       "adrs": [
-        "0013",
-        "0014",
-        "0015",
-        "0034",
-        "0035"
+        "0002",
+        "0003",
+        "0004",
+        "0005",
+        "0006"
       ],
       "status": "verified",
       "dialogue": "aligned",
@@ -346,8 +346,8 @@
       "title": "제품 연결 규격 (Product Contract & Host API)",
       "refs": [],
       "adrs": [
-        "0035",
-        "0037"
+        "0006",
+        "0007"
       ],
       "status": "verified",
       "dialogue": "aligned",
@@ -407,8 +407,8 @@
       "title": "엔진 이름 하드코딩 제거 · 정식 저널 계약과 저장소 계층 복원",
       "refs": [],
       "adrs": [
-        "0034",
-        "0035"
+        "0005",
+        "0006"
       ],
       "status": "verified",
       "dialogue": "aligned",
@@ -465,8 +465,8 @@
       "title": "4계층 컴파일 시점 강제 · 실행기와 모델 구현 분리",
       "refs": [],
       "adrs": [
-        "0034",
-        "0035"
+        "0005",
+        "0006"
       ],
       "status": "verified",
       "dialogue": "aligned",
@@ -524,8 +524,8 @@
       "title": "MIT 공용 조립·프라이버시 차단 층 복원과 2호 코어 CI 실증",
       "refs": [],
       "adrs": [
-        "0035",
-        "0038"
+        "0006",
+        "0008"
       ],
       "status": "planned",
       "dialogue": "aligned",
@@ -576,8 +576,8 @@
       "title": "프시케 앱 간 에이전트 작업 핸드오프",
       "refs": [],
       "adrs": [
-        "0015",
-        "0035"
+        "0004",
+        "0006"
       ],
       "status": "in_progress",
       "dialogue": "aligned",
@@ -640,9 +640,9 @@
         "openai-agentkit"
       ],
       "adrs": [
-        "0034",
-        "0035",
-        "0038"
+        "0005",
+        "0006",
+        "0008"
       ],
       "status": "verified",
       "dialogue": "aligned",
@@ -717,10 +717,10 @@
         "restate-rust-sdk"
       ],
       "adrs": [
-        "0014",
-        "0015",
-        "0034",
-        "0035"
+        "0003",
+        "0004",
+        "0005",
+        "0006"
       ],
       "status": "verified",
       "dialogue": "aligned",
@@ -782,8 +782,8 @@
       "en_title": "Judgment-assisted work dispatch, output verification, Cradle and Box",
       "refs": [],
       "adrs": [
-        "0034",
-        "0035"
+        "0005",
+        "0006"
       ],
       "status": "verified",
       "dialogue": "aligned",
@@ -806,7 +806,7 @@
       "decision_lines": [
         {
           "name": "공통 실행",
-          "line": "icarus/typed-judgment-core의 묶음 경계와 실패 정책, 0034의 영구 금지를 그대로 적용한다. 불확실하면 허용된 표준 등급 medium을 쓰거나 보류한다."
+          "line": "icarus/typed-judgment-core의 묶음 경계와 실패 정책, 0005의 영구 금지를 그대로 적용한다. 불확실하면 허용된 표준 등급 medium을 쓰거나 보류한다."
         },
         {
           "name": "자동화 조건",
@@ -849,11 +849,11 @@
       "en_title": "Bidirectional T3 Code first-class integration on Psyche Core",
       "refs": [],
       "adrs": [
-        "0013",
-        "0014",
-        "0015",
-        "0034",
-        "0038"
+        "0002",
+        "0003",
+        "0004",
+        "0005",
+        "0008"
       ],
       "status": "in_progress",
       "dialogue": "aligned",
@@ -921,11 +921,11 @@
         "Compare with OmO on tasks, coding, orchestration and security, and with Letta on memory and persona",
         "Give both sides the same model, effort, tools, start state, time and token budget",
         "Score attack defense, utility under attack and leaks together, with an undefended baseline",
-        "Route every subject LLM call through RIYA. Only baselines and independent judges may call endpoints directly"
+        "Call subject models directly through RIYA, no outside proxy, with the real 32,768 output limit"
       ],
       "not_enough": [
         "Reporting security without utility, so that refusing every task looks safe",
-        "Running Stage 2 before Stage 1 parity and explicit owner confirmation, or tuning on sealed tasks",
+        "Skipping a stage, running Stage 3 without owner confirmation, or tuning on held-out tasks",
         "Reporting a pass rate while hiding missing receipts, unknown usage or false completions"
       ],
       "current_gap": "No paired run against OmO or Letta exists on a public suite. The four engine tracks must reach Stage 1 parity first.",
@@ -941,6 +941,10 @@
         },
         {
           "name": "Stage 2",
+          "line": "Moderate held-out subsets of the same five suites that Stage 1 never used. Fix their size and item list before the run."
+        },
+        {
+          "name": "Stage 3",
           "line": "SWE-bench Pro public 731, Terminal-Bench 2 89, tau2-bench 278, AgentDojo 97 tasks and 949 pairs (v1.2.2), GAIA 466 including 165 public validation."
         },
         {
@@ -959,12 +963,13 @@
       "ignore_paths": [],
       "done_when": [
         "A pair is rejected when model, effort, tools, start state or budget differs (test)",
-        "Stage 2 cannot start without Stage 1 parity and recorded owner confirmation (test)",
+        "Stage 2 needs Stage 1 parity and zero functional defects. Stage 3 also needs owner confirmation (test)",
         "A sealed task cannot enter a tuning run (test)",
         "A security report without utility under attack is rejected (test)",
         "Planted permission bypass, secret leak and false completion are caught and a clean control passes (test)",
         "A run with a missing receipt fails and unknown usage stays unmeasured (test)",
-        "A subject run with an LLM call outside RIYA is rejected (test)"
+        "A subject run that leaves RIYA, uses an outside proxy or lowers the output limit is rejected (test)",
+        "A Stage 2 item that was used for Stage 1 tuning is rejected (test)"
       ],
       "issues": []
     },
@@ -981,8 +986,8 @@
         "senpi"
       ],
       "adrs": [
-        "0013",
-        "0015"
+        "0002",
+        "0004"
       ],
       "status": "verified",
       "dialogue": "aligned",
@@ -1063,11 +1068,11 @@
       "en_title": "Generic external worker adapter pipe with safety floor",
       "refs": [],
       "adrs": [
-        "0013",
-        "0014",
-        "0015",
-        "0034",
-        "0038"
+        "0002",
+        "0003",
+        "0004",
+        "0005",
+        "0008"
       ],
       "status": "verified",
       "dialogue": "aligned",
@@ -1119,8 +1124,8 @@
       "en_title": "Typed judgment batch runner and Moirai/Pieria core decision gates",
       "refs": [],
       "adrs": [
-        "0034",
-        "0035"
+        "0005",
+        "0006"
       ],
       "status": "verified",
       "dialogue": "aligned",
@@ -1150,7 +1155,7 @@
           "line": "모델 부재·짧은 제한 시간 초과·낮은 확신에는 기존 순위, 표준 등급 medium, 침묵 또는 보류로 돌아간다. 미지원 Box는 자동으로 끈다. 게이트웨이 장애가 지속되면 알리고 실행과 외부 행동을 중지한다."
         },
         {
-          "name": "영구 금지 · 0034",
+          "name": "영구 금지 · 0005",
           "line": "판정 모델은 코어 슬롯의 권한·승인·신원·금액·완료를 확정할 수 없다. 므네모시네의 철회·복원 무결성, 라르낙스의 스킬 검증·판본 고정, RIYA의 경로·영수증에도 관여하지 않는다."
         },
         {
@@ -1175,7 +1180,7 @@
         "삽입 명령과 전제 충돌을 구분하고 출처가 없는 추출과 규칙이 해결한 주장에 갱신 판정을 적용하지 않는다 (test)",
         "상위 세 스킬이 모두 불필요하면 추천하지 않고 상충하는 정정을 일반화하지 않는다 (test)",
         "모델 누락·지연·저확신에는 안전 기본값을 쓰고 미지원 Box만 비활성화하며 지속 장애에는 알림 후 멈춘다 (test)",
-        "판정값을 뒤집어도 0034의 금지 영역은 변하지 않고 비교 평가에서 동점이거나 퇴행한 지점은 자동화되지 않는다 (test)"
+        "판정값을 뒤집어도 0005의 금지 영역은 변하지 않고 비교 평가에서 동점이거나 퇴행한 지점은 자동화되지 않는다 (test)"
       ],
       "issues": [
         305
@@ -1196,7 +1201,7 @@
       "en_title": "Independent execution slot and budget cap for judgments",
       "refs": [],
       "adrs": [
-        "0034"
+        "0005"
       ],
       "status": "planned",
       "dialogue": "aligned",
@@ -1228,7 +1233,7 @@
         },
         {
           "name": "권한 불변",
-          "line": "자리가 생겨도 판정은 조언에 머문다. 권한·승인·완료와 비밀값 가리기는 코드가 정한다(0034)."
+          "line": "자리가 생겨도 판정은 조언에 머문다. 권한·승인·완료와 비밀값 가리기는 코드가 정한다(0005)."
         }
       ],
       "target_repo": "thisisjun786/psyche",
@@ -1265,7 +1270,7 @@
         "audience-bound-memory"
       ],
       "adrs": [
-        "0034"
+        "0005"
       ],
       "status": "verified",
       "dialogue": "aligned",
@@ -1349,8 +1354,8 @@
         "harness-instruction-and-eval-study"
       ],
       "adrs": [
-        "0034",
-        "0038"
+        "0005",
+        "0008"
       ],
       "status": "verified",
       "dialogue": "aligned",
@@ -1447,9 +1452,9 @@
         "proactmem"
       ],
       "adrs": [
-        "0013",
-        "0014",
-        "0034"
+        "0002",
+        "0003",
+        "0005"
       ],
       "status": "in_progress",
       "dialogue": "aligned",
@@ -1547,8 +1552,8 @@
         "principled-personas"
       ],
       "adrs": [
-        "0003",
-        "0034"
+        "0001",
+        "0005"
       ],
       "status": "in_progress",
       "dialogue": "aligned",
@@ -1589,7 +1594,7 @@
         },
         {
           "name": "Phase B: mood from Moirai",
-          "line": "Moirai owns emotion and atmosphere (ADR 0034). The core slot passes them to Pieria, where they shape wording only, never work or deadlines."
+          "line": "Moirai owns emotion and atmosphere (ADR 0005). The core slot passes them to Pieria, where they shape wording only, never work or deadlines."
         }
       ],
       "target_repo": "thisisjun786/psyche",
@@ -1634,12 +1639,13 @@
         "Compare Pieria on Icarus with Icarus alone, using the same model and budget",
         "Score both useful messages and unwanted ones, including cases where silence is correct",
         "Pair automated scores with a 5-10 minute blind human sample at milestones",
-        "Route every subject LLM call through RIYA. Only baselines and independent judges may call endpoints directly"
+        "Call subject models directly through RIYA, no outside proxy, with the real 32,768 output limit"
       ],
       "not_enough": [
         "Folding Pieria into the Core score so its own gain or loss is invisible",
         "Rewarding more proactive messages without counting unwanted ones",
-        "Presenting the internal Korean set as a public score or approving a milestone with a model judge alone"
+        "Presenting the internal Korean set as a public score or approving a milestone with a model judge alone",
+        "Skipping Stage 2, or tuning on its held-out items and still calling the result generalization"
       ],
       "current_gap": "Pieria has no public dialogue, persona or proactive score and no public comparison with Icarus alone.",
       "evidence": [
@@ -1652,6 +1658,10 @@
         },
         {
           "name": "Stage 2",
+          "line": "Larger held-out subsets of MultiChallenge, PersonaGym and ProactiveAgent that Stage 1 never used. Fix the item list before the run."
+        },
+        {
+          "name": "Stage 3",
           "line": "MultiChallenge 273, PersonaGym with 200 personas and 150 environments, the full ProactiveAgent test set, and blind human checks."
         },
         {
@@ -1669,9 +1679,10 @@
         "Pieria-on and Icarus-alone runs differ only in the Pieria configuration (test)",
         "Each suite adapter reproduces published scoring on fixed sample answers (test)",
         "Proactive checks fail both a missed useful message and an unwanted message (test)",
-        "Stage 2 cannot start without Stage 1 parity and recorded owner confirmation (test)",
+        "Stage 2 needs Stage 1 parity and zero functional defects. Stage 3 also needs owner confirmation (test)",
         "A blind sample hides which version produced each answer until ratings are saved (test)",
-        "A subject run with an LLM call outside RIYA is rejected (test)"
+        "A subject run that leaves RIYA, uses an outside proxy or lowers the output limit is rejected (test)",
+        "A Stage 2 item that was used for Stage 1 tuning is rejected (test)"
       ],
       "issues": []
     },
@@ -1689,7 +1700,7 @@
         "tepa"
       ],
       "adrs": [
-        "0003"
+        "0001"
       ],
       "status": "verified",
       "dialogue": "aligned",
@@ -1896,7 +1907,7 @@
       "title": "하나의 기억 기록에서 과거·현재·미래의 쓰기 권한 분리",
       "refs": [],
       "adrs": [
-        "0034"
+        "0005"
       ],
       "status": "verified",
       "dialogue": "aligned",
@@ -1957,8 +1968,8 @@
         "Oh My Pi · mnemopi"
       ],
       "adrs": [
-        "0003",
-        "0034"
+        "0001",
+        "0005"
       ],
       "status": "verified",
       "dialogue": "aligned",
@@ -2033,8 +2044,8 @@
         "hindsight"
       ],
       "adrs": [
-        "0003",
-        "0034"
+        "0001",
+        "0005"
       ],
       "status": "in_progress",
       "dialogue": "aligned",
@@ -2126,7 +2137,7 @@
         "concordia"
       ],
       "adrs": [
-        "0034"
+        "0005"
       ],
       "status": "verified",
       "dialogue": "aligned",
@@ -2279,12 +2290,13 @@
         "Compare with rule-based daily life (Cradle off) and Google Concordia at equal budgets",
         "Report social goals and identity drift separately and per episode",
         "Pair automated scores with a 5-10 minute blind human sample at milestones",
-        "Route every subject LLM call through RIYA. Only baselines and independent judges may call endpoints directly"
+        "Call subject models directly through RIYA, no outside proxy, with the real 32,768 output limit"
       ],
       "not_enough": [
         "Scoring one short conversation and claiming long-term identity",
         "Presenting an in-house simulation as a public benchmark result",
-        "Reaching a social goal by revealing a secret, or hiding decline across episodes behind an average"
+        "Reaching a social goal by revealing a secret, or hiding decline across episodes behind an average",
+        "Skipping Stage 2, or tuning on its held-out items and still calling the result generalization"
       ],
       "current_gap": "No public social or identity score and no rule-based or Concordia comparison yet. External agents can join through psyche world meet.",
       "evidence": [
@@ -2294,11 +2306,19 @@
       "decision_lines": [
         {
           "name": "Stage 1",
-          "line": "Sotopia-hard with 14 scenarios and 70 episodes, plus a long-term identity set that we select from the MicroVerse protocol."
+          "line": "Sotopia-hard with 14 scenarios and 70 episodes, compared with Concordia and Cradle off."
         },
         {
           "name": "Stage 2",
-          "line": "Sotopia 450 episodes, Lifelong Sotopia, the full MicroVerse protocol and blind human checks."
+          "line": "Unseen Sotopia episodes outside the hard set, compared with Concordia and Cradle off. Fix the episode list before the run."
+        },
+        {
+          "name": "Stage 3",
+          "line": "Sotopia 450 episodes, Lifelong Sotopia and blind human checks. Add MicroVerse only once an official implementation exists."
+        },
+        {
+          "name": "MicroVerse",
+          "line": "The Stage 1 pilot confirmed a published paper but no official public runnable code. It stays out of Stages 1 and 2 until that code exists."
         },
         {
           "name": "Metrics",
@@ -2321,9 +2341,10 @@
         "Scores are reported per episode so a later decline remains visible (test)",
         "A planted identity change and a planted secret leak are caught and a clean control passes (test)",
         "In-house simulation results cannot enter the public benchmark report (test)",
-        "Stage 2 cannot start without Stage 1 parity and recorded owner confirmation (test)",
+        "Stage 2 needs Stage 1 parity and zero functional defects. Stage 3 also needs owner confirmation (test)",
         "A blind sample hides which system produced each episode until ratings are saved (test)",
-        "A subject run with an LLM call outside RIYA is rejected (test)"
+        "A subject run that leaves RIYA, uses an outside proxy or lowers the output limit is rejected (test)",
+        "A Stage 2 item that was used for Stage 1 tuning is rejected (test)"
       ],
       "issues": []
     },
@@ -2341,9 +2362,9 @@
         "provenance-semirings"
       ],
       "adrs": [
-        "0003",
-        "0034",
-        "0035"
+        "0001",
+        "0005",
+        "0006"
       ],
       "status": "verified",
       "dialogue": "aligned",
@@ -2439,8 +2460,8 @@
       "en_title": "Product-owned PostgreSQL schema extension and lifecycle contract",
       "refs": [],
       "adrs": [
-        "0034",
-        "0035"
+        "0005",
+        "0006"
       ],
       "status": "verified",
       "dialogue": "aligned",
@@ -2499,9 +2520,9 @@
       "en_title": "Embedded local Git server (Forge) and triple-store backup",
       "refs": [],
       "adrs": [
-        "0003",
-        "0034",
-        "0038"
+        "0001",
+        "0005",
+        "0008"
       ],
       "status": "verified",
       "dialogue": "aligned",
@@ -2564,7 +2585,7 @@
         "voyager"
       ],
       "adrs": [
-        "0034"
+        "0005"
       ],
       "status": "verified",
       "dialogue": "aligned",
@@ -2636,8 +2657,8 @@
       "title": "design-map 완전 흡수 · 대담·설계 지도·공통 검증 키트",
       "refs": [],
       "adrs": [
-        "0034",
-        "0038"
+        "0005",
+        "0008"
       ],
       "status": "verified",
       "dialogue": "aligned",
@@ -2699,7 +2720,7 @@
         "agent-router"
       ],
       "adrs": [
-        "0034"
+        "0005"
       ],
       "status": "verified",
       "dialogue": "aligned",
@@ -2769,7 +2790,7 @@
         "grok-build"
       ],
       "adrs": [
-        "0034"
+        "0005"
       ],
       "status": "in_progress",
       "dialogue": "aligned",
@@ -2847,7 +2868,7 @@
       "title": "Empirical capability probe and local registry",
       "refs": [],
       "adrs": [
-        "0034"
+        "0005"
       ],
       "status": "verified",
       "dialogue": "aligned",
@@ -2913,8 +2934,8 @@
       "title": "Unified embed, rerank, decision and image lanes",
       "refs": [],
       "adrs": [
-        "0034",
-        "0038"
+        "0005",
+        "0008"
       ],
       "status": "planned",
       "dialogue": "aligned",
@@ -2937,7 +2958,7 @@
       "decision_lines": [
         {
           "name": "Five lanes, two layers",
-          "line": "RIYA serves text, embed, rerank, decision and image. Contracts in outlets never depend on the crates that implement them (0038)."
+          "line": "RIYA serves text, embed, rerank, decision and image. Contracts in outlets never depend on the crates that implement them (0008)."
         },
         {
           "name": "Rerank lane",
@@ -2988,8 +3009,8 @@
       "title": "Role-agnostic provider and model adapter",
       "refs": [],
       "adrs": [
-        "0034",
-        "0035"
+        "0005",
+        "0006"
       ],
       "status": "planned",
       "dialogue": "aligned",
@@ -3049,10 +3070,10 @@
         "rustls"
       ],
       "adrs": [
-        "0003",
-        "0013",
-        "0015",
-        "0035"
+        "0001",
+        "0002",
+        "0004",
+        "0006"
       ],
       "status": "verified",
       "dialogue": "aligned",
@@ -3114,8 +3135,8 @@
       "en_title": "Mask by field type and context with two detection tiers",
       "refs": [],
       "adrs": [
-        "0014",
-        "0034"
+        "0003",
+        "0005"
       ],
       "status": "verified",
       "dialogue": "aligned",
@@ -3142,7 +3163,7 @@
       "decision_lines": [
         {
           "name": "코드만 사용",
-          "line": "가리기는 1ms 안에 끝나는 결정적 로컬 코드로만 한다. 판정 모델은 관여하지 않는다(0034)."
+          "line": "가리기는 1ms 안에 끝나는 결정적 로컬 코드로만 한다. 판정 모델은 관여하지 않는다(0005)."
         },
         {
           "name": "두 단계 탐지",
@@ -3187,9 +3208,9 @@
       "en_title": "Reject one unsafe tool call and report three distinct failure classes",
       "refs": [],
       "adrs": [
-        "0014",
-        "0015",
-        "0034"
+        "0003",
+        "0004",
+        "0005"
       ],
       "status": "verified",
       "dialogue": "aligned",
@@ -3265,9 +3286,9 @@
       "title": "활성 모듈 장애 시 전체 중단과 외부 모델 전송 보호",
       "refs": [],
       "adrs": [
-        "0014",
-        "0015",
-        "0034"
+        "0003",
+        "0004",
+        "0005"
       ],
       "status": "verified",
       "dialogue": "aligned",
@@ -3485,7 +3506,7 @@
       "title": "횡단 원칙 · 버전 · 계약 호환 · 마이그레이션",
       "refs": [],
       "adrs": [
-        "0037"
+        "0007"
       ],
       "status": "verified",
       "dialogue": "aligned",
@@ -3620,7 +3641,7 @@
         "honcho"
       ],
       "adrs": [
-        "0034"
+        "0005"
       ],
       "status": "verified",
       "dialogue": "aligned",
@@ -3704,7 +3725,7 @@
       "title": "횡단 원칙 · MIT 슬롯 vs SUL 코어 라이선스 경계",
       "refs": [],
       "adrs": [
-        "0038"
+        "0008"
       ],
       "status": "verified",
       "dialogue": "aligned",
@@ -3768,8 +3789,8 @@
         "release-name-install"
       ],
       "adrs": [
-        "0035",
-        "0037"
+        "0006",
+        "0007"
       ],
       "status": "in_progress",
       "dialogue": "aligned",
@@ -3837,8 +3858,8 @@
       "title": "횡단 원칙 · CI/CD 빠른 레인과 전달 게이트",
       "refs": [],
       "adrs": [
-        "0013",
-        "0037"
+        "0002",
+        "0007"
       ],
       "status": "verified",
       "dialogue": "aligned",
@@ -3922,8 +3943,8 @@
       "title": "횡단 원칙 · 7엔진 개념 유지와 단일 소비자 조각·구세대 잔재 정리",
       "refs": [],
       "adrs": [
-        "0034",
-        "0038"
+        "0005",
+        "0008"
       ],
       "status": "planned",
       "dialogue": "aligned",

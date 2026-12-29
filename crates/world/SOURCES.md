@@ -17,4 +17,4 @@ Source names are relative to cad96c58e, before the move to `crates/world`. `serv
 | `affection.rs`, `display_rule.rs`, `relationship_line.rs`, `tastes.rs`, `inner_*`, `self_refiner*` | None | Feelings, appraisals and extraction belong to cognition or product policy. `inner_deriver` calls inner judgment, not the meeting or day runner. |
 | `services/mcp.rs`, `sessions/prompt.rs` | None | Tools, other-agent lists and session prompts stay with the host. |
 
-The sources and adaptations are MIT licensed. See `docs/licenses.md` and decision 0038 in the repository.
+The sources and adaptations are MIT licensed. See `docs/licenses.md` and decision 0008 in the repository.

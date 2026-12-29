@@ -42,6 +42,13 @@ impl Endpoint {
         }
     }
 
+    fn check_effort(&self, model: &str, effort: &str) -> Result<(), &'static str> {
+        if matches!(self, Self::Subscription(s) if s.provider == Provider::ChatGpt) {
+            psyche_model::chatgpt::check_effort(model, effort)?;
+        }
+        Ok(())
+    }
+
     /// Opening sends nothing and starts no process.
     pub fn open(&self, affinity: &str) -> Result<Gateway, ModelError> {
         let clock = Arc::new(crate::live::Wall);
@@ -325,6 +332,14 @@ impl Calls {
                 .map_err(|why| refuse("chat", why))?;
         }
 
+        if let (Some(endpoint), Some(model), Some((effort, _))) =
+            (&chat, self.chat_model(), self.chat_thinking())
+        {
+            endpoint
+                .check_effort(model, &effort)
+                .map_err(|why| refuse("chat", why.into()))?;
+        }
+
         let resolve = |name: &str, entry: &Entry, (default, limit): (Thinking, u32)| {
             let shared = &self.background;
             let endpoint = entry
@@ -338,15 +353,25 @@ impl Calls {
             thinking
                 .check(speaks(&endpoint), max_output.unwrap_or(limit))
                 .map_err(|why| refuse(name, why))?;
-            let (effort, object) = thinking.settings();
+            let model = entry
+                .model
+                .as_ref()
+                .or(shared.model.as_ref())
+                .cloned()
+                .unwrap_or_default();
+            let (mut effort, object) = thinking.settings();
+            if let Some(endpoint) = &endpoint
+                && let Err(why) = endpoint.check_effort(&model, &effort)
+            {
+                if chosen.is_some() {
+                    return Err(refuse(name, why.into()));
+                }
+                // Only the built-in extraction default may change.
+                effort = "low".into();
+            }
             Ok::<_, String>(Route {
                 profile: CallProfile {
-                    model: entry
-                        .model
-                        .as_ref()
-                        .or(shared.model.as_ref())
-                        .cloned()
-                        .unwrap_or_default(),
+                    model,
                     effort,
                     thinking: object,
                     max_output,

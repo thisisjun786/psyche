@@ -93,6 +93,9 @@ async fn receive(
         let Some(piece) = stream.next().await.transpose()? else {
             return Err(ModelError::Later { after_ms: None });
         };
+        if matches!(piece, Piece::End(_)) {
+            control.terminal.store(true, Ordering::Relaxed);
+        }
         if !matches!(piece, Piece::Usage(_)) {
             control.received.store(true, Ordering::Relaxed);
         }

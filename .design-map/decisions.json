@@ -2,6 +2,16 @@
   "version": 1,
   "entries": [
     {
+      "id": "riya-chatgpt-stream-completion",
+      "kind": "decided",
+      "date": "2026-12-29",
+      "title": "Separate interrupted previews from terminal answers",
+      "now": "Private retries count only terminal answers. Missing usage stays unknown. ChatGPT Sol extraction defaults to low and rejects explicit off or minimal.",
+      "item_ids": [
+        "riya/official-subscription-lanes"
+      ]
+    },
+    {
       "id": "moirai-core-default",
       "kind": "decided",
       "date": "2026-12-28",

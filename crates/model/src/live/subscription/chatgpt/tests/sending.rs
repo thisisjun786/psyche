@@ -259,6 +259,7 @@ async fn history_keeps_its_prefix_and_reasoning_stays_with_its_account() {
     let second = setup.gateway.wire(&request).unwrap();
     assert!(first.is_continued_by(&second));
     let body: Value = serde_json::from_slice(&second.bytes).unwrap();
+    assert_eq!(body["prompt_cache_key"], key);
     let text = body.to_string();
     assert!(text.contains("mine") && text.contains("kept"));
     for gone in ["theirs", "api-key", "msg_1"] {
@@ -608,6 +609,7 @@ async fn cancelling_sends_nothing() {
 async fn chatgpt_requires_a_terminal_answer_before_releasing_calls() {
     let item = json!({"type":"response.output_item.done","item":{"type":"function_call","call_id":"c","name":"look","arguments":"{}"}});
     for (body, reason) in [
+        ("data: [DONE]\n\n".to_owned(), "before a terminal event"),
         (
             stream(&[
                 json!({"type":"response.output_text.delta","delta":"{"}),
@@ -633,7 +635,7 @@ async fn chatgpt_requires_a_terminal_answer_before_releasing_calls() {
         let mut reply = setup.gateway.send(&wire, &cancel).await.unwrap();
         loop {
             match reply.next().await {
-                Some(Ok(Piece::Text(_) | Piece::Usage(_))) => continue,
+                Some(Ok(Piece::Text(_) | Piece::Usage(_))) => {}
                 Some(Err(ModelError::Later { .. })) => break,
                 other => panic!("unexpected stream outcome: {other:?}"),
             }
@@ -665,4 +667,38 @@ async fn chatgpt_sol_rejects_unsupported_effort_before_sending() {
         );
     }
     assert_eq!(server.count("/codex/responses"), 0);
+}
+
+#[tokio::test]
+async fn chatgpt_preserves_terminal_outcomes_without_token_counts() {
+    let message =
+        json!({"type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]});
+    for (event, expected) in [
+        (
+            json!({"type":"response.completed","response":{"output":[message]}}),
+            Ok(Stop::Done),
+        ),
+        (
+            json!({"type":"response.incomplete","response":{"incomplete_details":{"reason":"max_output_tokens"}}}),
+            Ok(Stop::CutOff),
+        ),
+        (
+            json!({"type":"response.failed","response":{"error":{"code":"server_error"}}}),
+            Err(ModelError::Later { after_ms: None }),
+        ),
+    ] {
+        let server = Server::start(move |seen| match seen.path.as_str() {
+            "/wham/usage" => usage(10),
+            _ => ok(stream(std::slice::from_ref(&event))),
+        })
+        .await;
+        let setup = setup(&server, &["one"]);
+        let result = ask(&setup.gateway)
+            .await
+            .map(|pieces| pieces.last().unwrap().clone());
+        assert_eq!(result, expected.map(Piece::End));
+        let log = setup.log.lock().unwrap();
+        assert_eq!(log[0].usage.cache_read, None);
+        assert_eq!(log[0].usage.output, None);
+    }
 }

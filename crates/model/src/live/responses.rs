@@ -341,6 +341,7 @@ impl Responses {
         let mut refused = false;
         let mut call_count = 0;
         let mut empty_message = false;
+        let mut has_text = false;
         for raw in output {
             // Serde also accepts positional arrays for structs.
             if !raw.get().starts_with('{') {
@@ -371,8 +372,9 @@ impl Responses {
                 for part in message.content.as_array().ok_or_else(|| invalid(CONTENT))? {
                     match part["type"].as_str() {
                         None => return Err(invalid(CONTENT)),
-                        Some("output_text") if !part["text"].is_string() => {
-                            return Err(invalid(TEXT));
+                        Some("output_text") => {
+                            let text = part["text"].as_str().ok_or_else(|| invalid(TEXT))?;
+                            has_text |= !text.is_empty();
                         }
                         Some("refusal") => {
                             part["refusal"].as_str().ok_or_else(|| invalid(REFUSAL))?;
@@ -383,6 +385,9 @@ impl Responses {
                 }
             }
             items.push((raw, item.kind));
+        }
+        if self.subscription.is_some() && !refused && !has_text && call_count == 0 {
+            return Err(self.retry("ChatGPT completed without an answer."));
         }
         if empty_message && call_count == 0 {
             return Err(invalid(CONTENT));

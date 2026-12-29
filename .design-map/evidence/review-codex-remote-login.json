@@ -6,6 +6,6 @@
   "takeaway": "On headless or remote machines, default to device-code login or authentication on the host itself.",
   "avoid": "Do not copy browser OAuth tokens to other computers; it risks terms breaches and rotation conflicts.",
   "question": "When Psyche reaches a subscription model from a remote machine, should the default be official per-device login (device code) or host delegation (remote execution)?",
-  "limit": "Source comparison at a pinned commit. An OpenAI device-code login round trip on a real headless Linux machine was not run.",
+  "limit": "Pinned source comparison only. No headless device-code login was run. Local fixtures in crates/model/src/live/subscription/chatgpt/tests/sending.rs cover stream interruption, effort and cache accounting.",
   "url": "https://github.com/openai/codex/blob/8eb11e410dab255ba2cb9ab4545b73e4805a3e1a/codex-rs/login/src/device_code_auth.rs#L1-L90"
 }

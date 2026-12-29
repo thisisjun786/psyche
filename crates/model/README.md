@@ -137,6 +137,9 @@ Choice, limits and stops are the ones described above.
   `Login::device` returns a code to enter in a browser on any computer. The
   stored file is readable only by its owner. Never copy it to another computer,
   because renewing one copy ends the other.
+- **Completion.** A broken stream or a completion without an answer is
+  retryable. Only a terminal answer releases calls. Missing token counts
+  stay unknown and do not trigger another send of a valid answer.
 - **Refused tokens.** After a 401 the request is sent once more with a renewed
   sign-in. If that fails, the slot reports `AuthError`.
 - **Paid use.** Before a request without a reading from the last five minutes,

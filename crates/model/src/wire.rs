@@ -253,6 +253,8 @@ fn responses_header(
     }
     let shared = shared_key(r, tools);
     if let Dialect::ChatGpt(tag) = dialect {
+        crate::chatgpt::check_effort(&r.model, &r.effort)
+            .map_err(|reason| ModelError::Fatal(reason.into()))?;
         // This endpoint refuses a request that sets max_output_tokens.
         let key = account_cache_key(&shared, tag);
         write!(out, r#","prompt_cache_key":"{key}""#).unwrap();

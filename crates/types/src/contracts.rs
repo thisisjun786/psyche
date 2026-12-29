@@ -280,7 +280,7 @@ pub enum PrivateEnd {
     Refused(String),
     /// Local protection stopped this request. Do not retry through a provider.
     LocalPolicyBlock,
-    /// The model was unreachable or never began answering. Return the try.
+    /// The model failed or the stream broke before completion. Return the try.
     ModelFailed(String),
 }
 pub struct Finished {

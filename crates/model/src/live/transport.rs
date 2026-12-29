@@ -800,6 +800,13 @@ fn transport_error(error: reqwest::Error, reason: &mut Option<&'static str>) -> 
 }
 
 impl SendGuard<'_> {
+    fn premature_end(&mut self) -> ModelError {
+        if self.served.is_some() {
+            self.retry_reason = Some("ChatGPT stream ended before a terminal event.");
+        }
+        later()
+    }
+
     async fn dispatch(
         &mut self,
         cancel: &Cancel,
@@ -908,6 +915,9 @@ impl Answer<'_> {
     fn decode(&mut self, raw: &str) -> Result<(), ModelError> {
         let attempt = self.attempt.as_mut().ok_or_else(later)?;
         if raw == "[DONE]" {
+            if attempt.served.is_some() {
+                return Err(attempt.premature_end());
+            }
             let Decoder::Chat(chat, secret) = &mut self.decoder else {
                 return Err(malformed());
             };
@@ -1005,7 +1015,8 @@ impl Answer<'_> {
         let attempt = self.attempt.as_mut().ok_or_else(later)?;
         let chunk = interruptible(self.cancel, response.chunk(), &mut attempt.retry_reason).await?;
         match (&mut self.incoming, chunk) {
-            (Incoming::Events(frames), chunk) => frames.feed(&chunk.ok_or_else(later)?)?,
+            (Incoming::Events(frames), Some(chunk)) => frames.feed(&chunk)?,
+            (Incoming::Events(_), None) => return Err(attempt.premature_end()),
             (Incoming::Json(bytes), Some(chunk)) => {
                 if chunk.len() > MAX_EVENT - bytes.len() {
                     return Err(later());

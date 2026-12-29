@@ -742,6 +742,26 @@ async fn private_hosts_apply_product_hidden_values_before_encoding() {
 }
 
 #[tokio::test]
+async fn the_shared_private_host_leaves_room_for_thinking() {
+    let model = Arc::new(Capture::default());
+    let parts = Parts::new(model.clone(), Gate::new(Box::new(Deny)), |_| {
+        Err::<FileStore, _>(StoreError::Unsure("unused".into()))
+    });
+    let app = Icarus::new(parts);
+    let limits = [(None, 32_768), (Some(900), 900)];
+    for (own, _) in limits {
+        let mut run = private();
+        run.max_output = own;
+        app.private_host()
+            .private(run, None, &Cancel::default())
+            .await;
+    }
+    let requests = model.requests.lock().unwrap();
+    let sent: Vec<_> = requests.iter().map(|r| r.max_output).collect();
+    assert_eq!(sent, limits.map(|(_, sent)| sent));
+}
+
+#[tokio::test]
 async fn embedded_and_duplicate_fields_are_safe_in_previews_payloads_and_errors() {
     for raw in [
         r#"Request failed: {"account_number":"98237065432"}"#,

@@ -1564,10 +1564,17 @@ fn secret_sections(
             }
             continue;
         }
-        let item = body.strip_prefix("- ");
-        mapping = mapping
-            .filter(|&parent| indent.deeper_than(parent) || (indent == parent && item.is_some()));
-        let key = item.unwrap_or(body).trim_start();
+        // A sequence may start at its parent's indentation. Its dash can
+        // stand alone or precede another item, but "-name" is a key.
+        let mut key = body;
+        while let Some(rest) = key.strip_prefix('-')
+            && (rest.is_empty() || rest.starts_with([' ', '\t']))
+        {
+            key = rest.trim_start();
+        }
+        let item = key.len() < body.len();
+        mapping =
+            mapping.filter(|&parent| indent.deeper_than(parent) || (indent == parent && item));
         // An explicit YAML key and its value indicator occupy separate
         // lines at the same depth. Only blank lines and comments can intervene.
         let pending = explicit.take();

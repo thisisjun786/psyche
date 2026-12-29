@@ -791,7 +791,13 @@ mod korean {
     /// own device. Any other place, such as "거래처에", receives the contact.
     fn moment(word: &str) -> bool {
         const WHOLE: [&str; 9] = ["전", "후", "뒤", "주", "달", "밤", "낮", "폰", "일"];
-        const ENDS: [&str; 45] = [
+        const ENDS: [&str; 51] = [
+            "자정",
+            "정오",
+            "정각",
+            "무렵",
+            "쯤",
+            "시간대",
             "때",
             "중",
             "날",
@@ -838,13 +844,27 @@ mod korean {
             "핸드폰",
             "화면",
         ];
-        WHOLE.contains(&word)
-            || ENDS.iter().any(|end| word.ends_with(end))
-            || ["시", "분", "일", "월", "년"].iter().any(|unit| {
-                word.strip_suffix(unit)
-                    .and_then(|number| number.chars().next_back())
-                    .is_some_and(|c| c.is_ascii_digit() || "한두세네섯곱덟홉열".contains(c))
-            })
+        WHOLE.contains(&word) || ENDS.iter().any(|end| word.ends_with(end)) || clock(word)
+    }
+
+    /// "11시" or "두시". "대구시" is a city.
+    fn clock(word: &str) -> bool {
+        const HOURS: &str = "한두세네섯곱덟홉열";
+        const COUNTS: &str = "일이삼사오육칠팔구십";
+        let word = word.strip_suffix('반').unwrap_or(word);
+        [
+            ("시", HOURS),
+            ("분", COUNTS),
+            ("일", COUNTS),
+            ("월", COUNTS),
+            ("년", COUNTS),
+        ]
+        .iter()
+        .any(|(unit, numbers)| {
+            word.strip_suffix(unit)
+                .and_then(|number| number.chars().next_back())
+                .is_some_and(|c| c.is_ascii_digit() || numbers.contains(c))
+        })
     }
 
     /// Whether the contact goes to or comes from somebody else: "거래처에 연락하지
@@ -853,16 +873,23 @@ mod korean {
     fn elsewhere(words: &[&str]) -> bool {
         const YOU: [&str; 5] = ["네가", "니가", "너가", "당신이", "그쪽이"];
         const TO_ME: [&str; 6] = ["나한테", "저한테", "나에게", "저에게", "내게", "제게"];
-        let Some(word) = words
+        let Some(at) = words
             .iter()
-            .rfind(|w| !FILLERS.contains(w) && !TO_ME.contains(w))
+            .rposition(|w| !FILLERS.contains(w) && !TO_ME.contains(w))
         else {
             return false;
         };
+        let word = &words[at];
         let to = ["에다가는", "에다가", "에다", "에는", "에도", "에"]
             .iter()
             .find_map(|p| word.strip_suffix(p));
-        to.is_some_and(|place| !place.is_empty() && !moment(place))
+        // "두 시에" and "두 시 반에" are written apart.
+        let apart = |place: &str| {
+            let near = words[at.saturating_sub(2)..at].concat();
+            ["시", "분", "일", "월", "년", "반"].contains(&place)
+                && clock(&format!("{near}{place}"))
+        };
+        to.is_some_and(|place| !place.is_empty() && !moment(place) && !apart(place))
             || (["이", "가"].iter().any(|p| word.ends_with(p)) && !YOU.contains(word))
     }
 
@@ -1169,8 +1196,14 @@ mod korean {
             "평가",
             "추가",
         ];
-        let other = words.iter().any(|w| {
-            ["이", "가", "께서", "에서"].iter().any(|p| w.ends_with(p))
+        // "숫자가 아니라" and "링크가 있으면" describe the answer, not who acts.
+        const STATE: [&str; 9] = ["아니", "아닌", "있", "없", "많", "길", "짧", "필요", "되"];
+        let other = words.iter().enumerate().any(|(i, w)| {
+            let described = words
+                .get(i + 1)
+                .is_some_and(|next| STATE.iter().any(|state| next.starts_with(state)));
+            !described
+                && ["이", "가", "께서", "에서"].iter().any(|p| w.ends_with(p))
                 && !NO_SUBJECT.iter().any(|n| w.ends_with(n))
                 && !["네가", "니가", "너가", "당신이"].contains(w)
         });

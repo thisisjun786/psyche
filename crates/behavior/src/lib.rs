@@ -8,13 +8,27 @@ pub mod advice;
 mod assembly;
 pub mod decision;
 mod plugs;
+pub mod speech;
 pub use assembly::{Assembler, Evidence, Priority};
 pub use plugs::{Behavior, Context};
 
 const SHARED: &str = include_str!("../shared.md");
+const CONVERSATION: &str = include_str!("../conversation.md");
 const SLOT: &str = "{{shared}}";
 /// Combined input budget in UTF-8 bytes, including product rules and specialist text.
 pub const MAX_BYTES: usize = 128 * 1024;
+
+/// Which common rules open the instructions. The host picks it from what the
+/// product declares, never from the words of a conversation.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Conduct {
+    /// An agent that carries out tasks: verify, preserve and report.
+    #[default]
+    Work,
+    /// A character or companion that talks. Only a short floor precedes its
+    /// own voice, and it may have no name or no stated duties.
+    Conversation,
+}
 
 /// Trusted, stable product configuration. Use notes for changing facts.
 #[derive(Clone, Copy)]
@@ -23,7 +37,8 @@ pub struct Definition<'a> {
     pub product: &'a str,
     /// Optional rules shared by the product's agents.
     pub rules: &'a str,
-    /// Agent display name.
+    /// Agent display name. A description such as "29-year-old baker" also
+    /// works, and [`Conduct::Conversation`] allows an empty one.
     pub name: &'a str,
     /// How the agent addresses the person.
     pub voice: &'a str,
@@ -86,6 +101,22 @@ fn display_name(field: &'static str, value: &str) -> Result<(), Invalid> {
     Ok(())
 }
 
+/// "29-year-old baker", "a retired teacher" or "Muslim woman from Busan": a
+/// description of somebody, which does not read as a name.
+fn descriptive(name: &str) -> bool {
+    const LINKS: [&str; 14] = [
+        "of", "the", "de", "da", "di", "la", "le", "van", "von", "der", "den", "bin", "al", "and",
+    ];
+    let first = name.split(' ').next().unwrap_or_default();
+    let lower = |word: &str| word.starts_with(|c: char| c.is_lowercase());
+    name.starts_with(|c: char| c.is_ascii_digit()) && name.contains([' ', '-'])
+        || name.contains(' ')
+            && (matches!(first.to_lowercase().as_str(), "a" | "an")
+                || name
+                    .split(' ')
+                    .any(|word| lower(word) && !LINKS.contains(&word)))
+}
+
 impl Definition<'_> {
     /// Assemble the fixed instructions using the tools offered at session creation.
     ///
@@ -105,6 +136,20 @@ impl Definition<'_> {
         tools: &[&str],
         specialist: &str,
     ) -> Result<String, Invalid> {
+        self.compile_as(Conduct::Work, tools, specialist)
+    }
+
+    /// Choose the common rules that open the instructions.
+    ///
+    /// # Errors
+    /// Rejects invalid definitions, unavailable tools or an oversized combined input.
+    pub fn compile_as(
+        &self,
+        conduct: Conduct,
+        tools: &[&str],
+        specialist: &str,
+    ) -> Result<String, Invalid> {
+        let talks = conduct == Conduct::Conversation;
         let Self {
             product,
             rules,
@@ -128,12 +173,18 @@ impl Definition<'_> {
             remaining = remaining
                 .checked_sub(value.len())
                 .ok_or(Invalid::Oversize)?;
-            if field != "rules" && value.trim().is_empty() {
+            let optional =
+                field == "rules" || (talks && matches!(field, "name" | "duties" | "method"));
+            if !optional && value.trim().is_empty() {
                 return Err(Invalid::Missing(field));
             }
         }
         display_name("product", product)?;
-        display_name("name", name)?;
+        // Blank only where the conduct allows it.
+        let name = if name.trim().is_empty() { "" } else { name };
+        if !name.is_empty() {
+            display_name("name", name)?;
+        }
         for &tool in needs {
             remaining = remaining.checked_sub(tool.len()).ok_or(Invalid::Oversize)?;
             if tool.trim().is_empty() {
@@ -147,18 +198,36 @@ impl Definition<'_> {
         if after.contains(SLOT) {
             return Err(Invalid::RepeatedSlot);
         }
-        let mut base = SHARED.trim().to_owned();
+        let floor = if talks { CONVERSATION } else { SHARED };
+        let mut base = floor.trim().to_owned();
         for section in [specialist.trim(), before.trim(), after.trim()] {
             if !section.is_empty() {
                 base.push_str("\n\n");
                 base.push_str(section);
             }
         }
-        Ok(format!(
-            "{base}\n\nYou are {name}, a {product} agent.\nYour domain: {}\n\n{}\n{}",
-            duties.trim(),
-            voice.trim(),
-            method.trim()
-        ))
+        let mut identity = match (name, talks) {
+            ("", _) => String::new(),
+            (name, true) if descriptive(name) => format!("Your character: {name}."),
+            (name, false) if descriptive(name) => format!("Your role: {name}, for {product}."),
+            (name, _) => format!("You are {name}, a {product} agent."),
+        };
+        if !duties.trim().is_empty() {
+            if !identity.is_empty() {
+                identity.push('\n');
+            }
+            identity.push_str("Your domain: ");
+            identity.push_str(duties.trim());
+        }
+        let mut manner = voice.trim().to_owned();
+        if !method.trim().is_empty() {
+            manner.push('\n');
+            manner.push_str(method.trim());
+        }
+        Ok([base, identity, manner]
+            .into_iter()
+            .filter(|part| !part.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n\n"))
     }
 }

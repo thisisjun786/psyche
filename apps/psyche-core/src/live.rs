@@ -9,6 +9,7 @@ mod current;
 #[cfg(any(test, feature = "evaluation-clock"))]
 mod evaluation;
 pub(crate) mod judgments;
+mod model_judge;
 mod tiers;
 use crate::calls::Calls;
 pub use judgments::JudgmentObserver;
@@ -35,7 +36,11 @@ use psyche_types::{
 };
 use sha2::{Digest, Sha256};
 use std::path::Path;
-use std::sync::{Arc, OnceLock, mpsc::SyncSender};
+use std::sync::{
+    Arc, OnceLock,
+    atomic::{AtomicBool, Ordering},
+    mpsc::SyncSender,
+};
 use std::time::{SystemTime, UNIX_EPOCH};
 pub(crate) use tiers::budget_name;
 
@@ -1182,6 +1187,13 @@ impl Backend for App {
         }
         let pieria = engines.iter().any(|name| name == "pieria");
         let switches = crate::pieria::Switches::from_env()?;
+        let off = switches.off(pieria);
+        if !pieria && !switches.named().is_empty() {
+            eprintln!(
+                "psyche: {} has no effect without the pieria engine. Add pieria to --engines or PSYCHE_ENGINES",
+                switches.named().join(", ")
+            );
+        }
         if switches.actions && dedicated.is_none() {
             return Err(Failure::new(
                 Exit::Config,
@@ -1437,6 +1449,31 @@ impl Backend for App {
             moirai,
         ));
         let pieria_error = |cause: &str| Failure::new(Exit::Session, cause);
+        let judge = Arc::new(judgments::Judge::new(
+            judgments.clone(),
+            (&tiers, &opening.model),
+            seat.clone(),
+            key.owner.clone(),
+        ));
+        if let Some(mood) = switches.tone.filter(|_| pieria) {
+            let (db, key) = (db.clone(), key.clone());
+            plugs
+                .heard
+                .push(Box::new(crate::pieria::tone::Tone { db, key, mood }));
+        }
+        let questions = if switches.decisions && pieria {
+            let questions = Arc::new(crate::pieria::questions::Questions::new(
+                seat.clone(),
+                key.owner.clone(),
+                &opening.grant.folder,
+                exclusions.clone(),
+            ));
+            rt.block_on(crate::seat::announced(questions.open()))
+                .map_err(pieria_error)?;
+            Some(questions)
+        } else {
+            None
+        };
         let adaptation = match switches.adaptation {
             Some(repetitions) if pieria => {
                 let rules = Arc::new(crate::pieria::rules::Adaptation::new(
@@ -1445,6 +1482,7 @@ impl Backend for App {
                     key.clone(),
                     exclusions.clone(),
                     repetitions,
+                    judge.clone(),
                 ));
                 rt.block_on(crate::seat::announced(rules.open()))
                     .map_err(pieria_error)?;
@@ -1461,11 +1499,11 @@ impl Backend for App {
                 let may_read = opening.grant.tools.iter().any(|tool| tool == "read");
                 let room = Arc::new(crate::pieria::contacts::Contacts::new(
                     seat.clone(),
-                    key.owner.clone(),
+                    (db.clone(), key.clone()),
                     policy,
                     (folder, may_read),
                     exclusions.clone(),
-                    judgments.clone(),
+                    judge.clone(),
                 ));
                 rt.block_on(crate::seat::announced(room.open()))
                     .map_err(pieria_error)?;
@@ -1801,6 +1839,8 @@ impl Backend for App {
                 removal,
                 adaptation,
                 contacts,
+                questions,
+                off,
             },
             interrupted,
         )

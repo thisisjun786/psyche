@@ -36,7 +36,12 @@ pub(super) fn load_key(reference: &str) -> Result<String, ModelError> {
 
 fn load_file(path: &str) -> Result<String, ModelError> {
     use std::{fs, io::Read, path::Path};
-    let invalid = || ModelError::Fatal("Invalid RIYA key file".into());
+    let invalid = || {
+        ModelError::Fatal(
+            "Invalid RIYA key file. RIYA_FILE: takes the absolute path of a readable file that holds only the key"
+                .into(),
+        )
+    };
     let path = Path::new(path);
     if !path.is_absolute() || !path.is_file() {
         return Err(invalid());

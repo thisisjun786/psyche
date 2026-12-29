@@ -1,0 +1,339 @@
+// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+//! Decisions the person has left open. They mark one, and a later session asks
+//! about it once its review is due. Only their answer settles it.
+use super::log::{ATTEMPTS, BUSY, ENGINE, Log, Row, UNAVAILABLE, record};
+use crate::{
+    exclusions::Exclusions,
+    live::Wall,
+    protocol::{DecisionChoice, DecisionView, Event},
+    seat::AppSeat,
+};
+use psyche_behavior::decision::{Entry, Reader, question};
+use psyche_cognition::mind::{
+    claim::Moment,
+    decision::{Decision, Event as Change},
+};
+use psyche_model::Clock;
+use psyche_types::{Owner, SourceRef};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::sync::Arc;
+
+const DECISION: &str = "pieria_decision";
+const TEXT_CHARS: usize = 500;
+const UNKNOWN: &str = "No such open decision. See /undecided.";
+
+#[derive(Clone, Serialize, Deserialize)]
+struct Saved {
+    decision: String,
+    /// Names the folder it belongs to without storing its path.
+    project: String,
+    text: String,
+    state: Decision,
+}
+
+struct Kept {
+    seq: u64,
+    saved: Saved,
+    /// The message it came from. Forgetting that message erases it.
+    source: SourceRef,
+}
+
+pub(crate) struct Questions {
+    log: Log,
+    owner: Owner,
+    project: String,
+    exclusions: Exclusions,
+}
+
+fn now() -> Moment {
+    Moment(i64::try_from(Wall.now().0).unwrap_or(i64::MAX))
+}
+
+fn digest(text: &str) -> String {
+    base16ct::lower::encode_string(&Sha256::digest(text))
+}
+
+impl Questions {
+    pub fn new(seat: Arc<dyn AppSeat>, owner: Owner, folder: &str, exclusions: Exclusions) -> Self {
+        Self {
+            log: Log {
+                seat,
+                owner: owner.clone(),
+            },
+            owner,
+            project: digest(folder),
+            exclusions,
+        }
+    }
+
+    pub async fn open(&self) -> Result<(), &'static str> {
+        self.log.seat.start(ENGINE).await.map_err(|_| UNAVAILABLE)?;
+        self.load().await.map(drop)
+    }
+
+    async fn load(&self) -> Result<(u64, Vec<Kept>), &'static str> {
+        const DAMAGED: &str = "Decision records are damaged.";
+        let read = self.log.read().await?;
+        let mut kept: Vec<Kept> = vec![];
+        let mut stale = vec![];
+        for row in read.rows {
+            if row.proposal.kind != DECISION {
+                continue;
+            }
+            let saved: Saved = serde_json::from_str(&row.proposal.body.0).map_err(|_| DAMAGED)?;
+            let [source] = row.proposal.made_from.as_slice() else {
+                return Err(DAMAGED);
+            };
+            // A newer row replaces one whose removal was interrupted.
+            if let Some(at) = kept.iter().position(|k| k.saved.decision == saved.decision) {
+                stale.push(kept.remove(at).seq);
+            }
+            kept.push(Kept {
+                seq: row.seq,
+                saved,
+                source: source.clone(),
+            });
+        }
+        for seq in stale {
+            self.log.retire(seq).await?;
+        }
+        Ok((read.latest, kept))
+    }
+
+    fn here<'a>(&self, kept: &'a [Kept], now: Moment) -> impl Iterator<Item = &'a Kept> {
+        kept.iter()
+            .filter(move |k| k.saved.project == self.project && !k.saved.state.expired(now, false))
+    }
+
+    pub async fn list(&self, id: u64) -> Result<Event, &'static str> {
+        let (_, kept) = self.load().await?;
+        let decisions = self
+            .here(&kept, now())
+            .map(|k| DecisionView {
+                decision: k.saved.decision.clone(),
+                text: k.saved.text.clone(),
+                review_due_ms: u64::try_from(k.saved.state.review_due_at().0).unwrap_or(0),
+            })
+            .collect();
+        Ok(Event::Undecided { id, decisions })
+    }
+
+    pub async fn note(
+        &self,
+        id: u64,
+        source: SourceRef,
+        text: &str,
+    ) -> Result<Event, &'static str> {
+        let text = text.trim();
+        if text.chars().count() > TEXT_CHARS || text.chars().any(char::is_control) {
+            return Err("Use one short line.");
+        }
+        if self.exclusions.receipt(text.into()).as_deref() != Some(text) {
+            return Err("An exclusion covers this text. Nothing was saved.");
+        }
+        for _ in 0..ATTEMPTS {
+            let (latest, kept) = self.load().await?;
+            if self
+                .here(&kept, now())
+                .any(|k| k.source.id == source.id && k.saved.text == text)
+            {
+                return self.list(id).await;
+            }
+            let saved = Saved {
+                decision: digest(&format!("{}/{latest}", source.id))[..8].into(),
+                project: self.project.clone(),
+                text: text.into(),
+                state: Decision::unresolved(now()),
+            };
+            let row = Row::new(DECISION, &saved).from(source.clone());
+            if self.log.append(latest, vec![row]).await?.is_some() {
+                return self.list(id).await;
+            }
+        }
+        Err(BUSY)
+    }
+
+    /// Save the change, or erase a decision that is settled.
+    async fn change(&self, decision: &str, event: Change) -> Result<(), &'static str> {
+        for _ in 0..ATTEMPTS {
+            let (latest, kept) = self.load().await?;
+            let Some(old) = self
+                .here(&kept, now())
+                .find(|k| k.saved.decision == decision)
+            else {
+                return Err(UNKNOWN);
+            };
+            let mut saved = old.saved.clone();
+            if !saved.state.apply(event, now(), false) {
+                return Ok(());
+            }
+            if !matches!(event, Change::Confirm | Change::Discard) {
+                let row = Row::new(DECISION, &saved).from(old.source.clone());
+                if self.log.append(latest, vec![row]).await?.is_none() {
+                    continue;
+                }
+            }
+            return self.log.retire(old.seq).await;
+        }
+        Err(BUSY)
+    }
+
+    pub async fn decide(
+        &self,
+        id: u64,
+        decision: &str,
+        choice: DecisionChoice,
+    ) -> Result<Event, &'static str> {
+        let event = match choice {
+            DecisionChoice::Confirm => Change::Confirm,
+            DecisionChoice::KeepDeferred => Change::KeepDeferred,
+            DecisionChoice::Discard => Change::Discard,
+        };
+        self.change(decision, event).await?;
+        self.list(id).await
+    }
+
+    /// The one decision to ask about at this time, if any is due.
+    pub async fn due(&self) -> Result<Option<Event>, &'static str> {
+        self.due_at(now()).await
+    }
+
+    async fn due_at(&self, now: Moment) -> Result<Option<Event>, &'static str> {
+        let (_, kept) = self.load().await?;
+        let entries: Vec<_> = self
+            .here(&kept, now)
+            .filter(|k| k.saved.state.eligible(now, false))
+            .map(|k| Entry {
+                owner: &self.owner,
+                seat: self.owner.agent(),
+                project: &k.saved.project,
+                source: record(k.seq),
+                text: &k.saved.text,
+                review_due_at: k.saved.state.review_due_at().0,
+            })
+            .collect();
+        let reader = Reader {
+            owner: &self.owner,
+            seat: self.owner.agent(),
+            project: &self.project,
+        };
+        // The person may have excluded some of its words since.
+        let readable = |source: &SourceRef| {
+            kept.iter().any(|k| {
+                record(k.seq) == *source
+                    && self.exclusions.receipt(k.saved.text.clone()).as_ref() == Some(&k.saved.text)
+            })
+        };
+        let Some(asked) = question(reader, &entries, readable) else {
+            return Ok(None);
+        };
+        let found = kept.iter().find(|k| record(k.seq) == asked.source);
+        Ok(found.map(|k| Event::DecisionQuestion {
+            decision: k.saved.decision.clone(),
+            text: asked.text.into(),
+            options: asked.options.iter().map(|o| o.id().into()).collect(),
+        }))
+    }
+
+    /// Only a question that was handed to the screen starts the pause.
+    pub async fn delivered(&self, decision: &str) -> Result<(), &'static str> {
+        self.change(decision, Change::Delivered { at: now() }).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use psyche_cognition::mind::decision::{ASK_AGAIN_AFTER_MS, REVIEW_AFTER_MS};
+
+    fn source(id: &str) -> SourceRef {
+        SourceRef {
+            id: id.into(),
+            revision: 1,
+        }
+    }
+
+    fn views(event: Event) -> Vec<DecisionView> {
+        let Event::Undecided { decisions, .. } = event else {
+            panic!("{event:?}")
+        };
+        decisions
+    }
+
+    #[tokio::test]
+    async fn an_open_decision_is_asked_once_when_due_and_settled_by_the_person() {
+        let dir = tempfile::tempdir().unwrap();
+        let seat: Arc<dyn AppSeat> = Arc::new(crate::seat::open(dir.path().join("seat")).unwrap());
+        let owner = Owner::new("desk", "sam", "ada").unwrap();
+        let at = |folder: &str| {
+            Questions::new(
+                seat.clone(),
+                owner.clone(),
+                folder,
+                Exclusions::open(dir.path(), &owner, &[]).unwrap(),
+            )
+        };
+        let here = at("/work");
+        here.open().await.unwrap();
+        let noted = here.note(1, source("line/1"), "Which bank to use").await;
+        let [view] = views(noted.unwrap()).try_into().unwrap();
+        // The same words from the same message are one decision.
+        let again = here.note(2, source("line/1"), "Which bank to use").await;
+        assert_eq!(views(again.unwrap()).len(), 1);
+        assert_eq!(here.due().await.unwrap(), None);
+
+        let later = Moment(now().0 + REVIEW_AFTER_MS + 1_000);
+        let due = here.due_at(later).await.unwrap();
+        let Some(Event::DecisionQuestion {
+            decision,
+            text,
+            options,
+        }) = due
+        else {
+            panic!("{due:?}")
+        };
+        assert_eq!((&decision, &*text), (&view.decision, "Which bank to use"));
+        assert_eq!(options, ["confirm", "keep_deferred", "discard"]);
+        // Another folder never hears about it.
+        assert_eq!(at("/other").due_at(later).await.unwrap(), None);
+        assert!(views(at("/other").list(3).await.unwrap()).is_empty());
+
+        // A delivered question rests, and keeping it open does not end it.
+        here.change(&decision, Change::Delivered { at: now() })
+            .await
+            .unwrap();
+        let kept = here
+            .decide(4, &decision, DecisionChoice::KeepDeferred)
+            .await;
+        assert_eq!(views(kept.unwrap()).len(), 1);
+        let (_, kept) = here.load().await.unwrap();
+        let state = &kept[0].saved.state;
+        assert!(state.last_asked_at().is_some() && state.deferred_at().is_some());
+        let asked = state.last_asked_at().unwrap().0;
+        assert!(!state.eligible(Moment(asked + ASK_AGAIN_AFTER_MS - 1), false));
+
+        let left = here.decide(5, &decision, DecisionChoice::Confirm).await;
+        assert!(views(left.unwrap()).is_empty());
+        assert_eq!(here.due_at(later).await.unwrap(), None);
+        let gone = here.decide(6, &decision, DecisionChoice::Discard).await;
+        assert_eq!(gone, Err(UNKNOWN));
+        let stored = std::fs::read_dir(dir.path()).unwrap().count();
+        assert!(stored > 0);
+    }
+
+    #[tokio::test]
+    async fn forgetting_the_message_takes_the_decision_along() {
+        let dir = tempfile::tempdir().unwrap();
+        let seat: Arc<dyn AppSeat> = Arc::new(crate::seat::open(dir.path().join("seat")).unwrap());
+        let owner = Owner::new("desk", "sam", "ada").unwrap();
+        let rules = Exclusions::open(dir.path(), &owner, &[]).unwrap();
+        let here = Questions::new(seat.clone(), owner, "/work", rules);
+        here.open().await.unwrap();
+        here.note(1, source("line/1"), "Which bank to use")
+            .await
+            .unwrap();
+        seat.withdraw_source("line/1").await.unwrap();
+        assert!(views(here.list(2).await.unwrap()).is_empty());
+    }
+}

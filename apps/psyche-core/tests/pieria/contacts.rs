@@ -41,7 +41,7 @@ impl Desk {
             writer: writer(),
             policy: json!({
                 "cap":cap,"window_ms":HOUR,"first_gap_ms":first_gap_ms,
-                "utc_offset_min":0,"check_ins":true
+                "utc_offset_min":0,"check_ins":true,"decision":"host"
             }),
         }
     }
@@ -164,6 +164,133 @@ fn silence_backs_off_and_a_request_to_stop_cancels_what_waits() {
     rpc.ask(json!({"type":"contacts","preference":"open"}));
     rpc.say("Good morning.");
     assert!(rpc.silent("check_in"));
+}
+
+#[test]
+fn a_korean_request_for_quiet_closes_the_room_until_the_person_opens_it() {
+    let desk = Desk::new(9, 1);
+    for (words, preference) in [
+        ("지금 바빠, 방해하지 마", "quiet"),
+        ("당분간 연락하지 말아줘", "stopped"),
+        // Asking for quiet does not loosen that.
+        ("조용히 해줘", "stopped"),
+    ] {
+        let mut rpc = desk.open("ada");
+        rpc.say(words);
+        assert_eq!(room(&mut rpc)["preference"], preference, "{words}");
+        assert_eq!(
+            check_in(&mut rpc, "Lunch?")["reason"],
+            "contact_closed",
+            "{words}"
+        );
+        assert!(rpc.silent("check_in"));
+        rpc.close();
+    }
+}
+
+#[test]
+fn a_cancelled_check_in_is_reported() {
+    let desk = Desk::new(1, 1);
+    let mut rpc = desk.open("ada");
+    check_in(&mut rpc, "First");
+    rpc.wait("check_in");
+    assert_eq!(check_in(&mut rpc, "Second")["waiting"], 1);
+    rpc.say("방해하지 말아 주세요");
+    let dropped = rpc.wait("check_in_dropped");
+    assert_eq!(
+        (&dropped["reason"], &dropped["text"]),
+        (&"contact_closed".into(), &"Second".into())
+    );
+}
+
+/// One conversation, one check-in and what became of it.
+fn judged(yes: f64, action: &'static str, words: &str) -> (Value, Vec<Value>) {
+    let mut desk = Desk::new(9, 1);
+    desk.policy.as_object_mut().unwrap().remove("decision");
+    let writer = judging(move |kind, _| match kind {
+        "yes" => json!({ "yes": yes }),
+        "grade" => json!({"choice":1,"confidence":0.95}),
+        _ => json!({"choice":action,"confidence":0.95}),
+    });
+    let mut command = desk.command("ada");
+    command.env("ICARUS_BASE_URL", writer.base_url());
+    let mut rpc = Rpc::open(command, "ada");
+    rpc.say(words);
+    check_in(&mut rpc, "Shall we plan the trip?");
+    let event = rpc
+        .until(
+            |e| e["type"] == "check_in" || e["type"] == "check_in_dropped",
+            Duration::from_secs(20),
+        )
+        .expect("a check-in is sent or reported");
+    (event, private(&writer))
+}
+
+#[test]
+fn without_a_dedicated_judge_the_model_weighs_the_conversation_and_the_time() {
+    let words = "I have an exam in ten minutes.";
+    let (event, asked) = judged(0.95, "answer", words);
+    assert_eq!(event["type"], "check_in", "{event}");
+    assert_eq!(asked.len(), 1);
+    let input = asked[0]["input"].to_string();
+    for part in [
+        words,
+        "Shall we plan the trip?",
+        "Local time: ",
+        "in the person's time zone",
+        "0 minutes ago",
+    ] {
+        assert!(input.contains(part), "{part}: {input}");
+    }
+
+    for (yes, action) in [(0.05, "answer"), (0.95, "remain silent")] {
+        let (event, _) = judged(yes, action, words);
+        assert_eq!(event["type"], "check_in_dropped", "{event}");
+        assert_eq!(event["text"], "Shall we plan the trip?");
+    }
+}
+
+#[test]
+fn a_slow_judge_never_delays_a_promise_or_outlives_a_request_to_stop() {
+    let mut desk = Desk::new(9, 1);
+    desk.policy.as_object_mut().unwrap().remove("decision");
+    let writer = judging(|kind, _| {
+        if kind == "yes" {
+            std::thread::sleep(Duration::from_secs(4));
+        }
+        match kind {
+            "yes" => json!({"yes":0.95}),
+            "grade" => json!({"choice":1,"confidence":0.95}),
+            _ => json!({"choice":"answer","confidence":0.95}),
+        }
+    });
+    let mut command = desk.command("ada");
+    command.env("ICARUS_BASE_URL", writer.base_url());
+    let mut rpc = Rpc::open(command, "ada");
+    let due = now() + 1_000;
+    rpc.ask(json!({"type":"promise","promise":"p1","due_ms":due,"text":"Backup done"}));
+    check_in(&mut rpc, "Lunch?");
+    rpc.wait("report");
+    assert!(now() < due + 2_500, "the report waited for the judge");
+    rpc.ask(json!({"type":"contacts","preference":"stopped"}));
+    assert_eq!(rpc.wait("check_in_dropped")["reason"], "contact_closed");
+    let late = rpc.until(|e| e["type"] == "check_in", Duration::from_secs(5));
+    assert_eq!(late, None);
+}
+
+#[test]
+fn nothing_is_said_unprompted_if_nobody_can_judge_it() {
+    // This gateway refuses every private question.
+    let mut desk = Desk::new(9, 1);
+    desk.policy.as_object_mut().unwrap().remove("decision");
+    let mut rpc = desk.open("ada");
+    rpc.say("Good morning.");
+    check_in(&mut rpc, "Lunch?");
+    let dropped = rpc.wait("check_in_dropped");
+    assert_eq!(dropped["reason"], "judgment_unavailable", "{dropped}");
+    assert!(rpc.silent("check_in"));
+    // The conversation goes on.
+    rpc.say("Anything new?");
 }
 
 #[test]

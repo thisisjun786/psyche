@@ -133,6 +133,35 @@ pub fn command(line: &str, id: u64, run: Option<&str>) -> Result<Request, &'stat
                 recipient: recipient.map(str::to_owned),
             })
         }
+        "/undecided" if args.is_empty() => Ok(Request::Undecided {
+            id,
+            seq: None,
+            text: None,
+        }),
+        "/undecided" => {
+            const USAGE: &str = "expected /undecided, or /undecided SEQ TEXT (see /history)";
+            let (seq, text) = args.split_once(char::is_whitespace).ok_or(USAGE)?;
+            let seq = seq.parse::<std::num::NonZeroU64>().map_err(|_| USAGE)?;
+            Ok(Request::Undecided {
+                id,
+                seq: Some(seq.get()),
+                text: Some(text.trim().into()),
+            })
+        }
+        "/decide" => {
+            const USAGE: &str = "expected /decide DECISION confirm, keep_deferred or discard";
+            let mut fields = args.split_whitespace();
+            let (Some(decision), Some(choice), None) =
+                (fields.next(), fields.next(), fields.next())
+            else {
+                return Err(USAGE);
+            };
+            Ok(Request::Decide {
+                id,
+                decision: decision.into(),
+                choice: word(choice).ok_or(USAGE)?,
+            })
+        }
         "/contacts" => Ok(Request::Contacts {
             id,
             preference: match args {
@@ -400,6 +429,17 @@ pub fn display(event: &Event, out: &mut impl Write) -> io::Result<()> {
                         Safe(&r.recipient),
                         Safe(&r.rule)
                     )?;
+                    use crate::protocol::RuleAdvice;
+                    match r.advice {
+                        Some(RuleAdvice::Conflict) => writeln!(
+                            out,
+                            "It seems to contradict another correction. Withdraw or suspend one first."
+                        )?,
+                        Some(RuleAdvice::Hold) => {
+                            writeln!(out, "It may fit only the cases it came from.")?;
+                        }
+                        Some(RuleAdvice::Supported) | None => {}
+                    }
                 }
             }
         }
@@ -437,6 +477,39 @@ pub fn display(event: &Event, out: &mut impl Write) -> io::Result<()> {
                     Safe(&report.text)
                 )?;
             }
+        }
+        Event::Undecided { decisions, .. } => {
+            if decisions.is_empty() {
+                writeln!(out, "No open decisions.")?;
+            }
+            for d in decisions {
+                writeln!(out, "[{}] {}", Safe(&d.decision), Safe(&d.text))?;
+            }
+        }
+        Event::DecisionQuestion {
+            decision,
+            text,
+            options,
+        } => writeln!(
+            out,
+            "Still undecided: {}\n/decide {} {}",
+            Safe(text),
+            Safe(decision),
+            Safe(&options.join(" | "))
+        )?,
+        Event::CheckInDropped {
+            agent,
+            reason,
+            text,
+        } => {
+            let text = text.as_deref().unwrap_or("(text excluded)");
+            writeln!(
+                out,
+                "Not sent by {} ({}): {}",
+                Safe(agent),
+                Safe(reason),
+                Safe(text)
+            )?;
         }
         Event::CheckIn { agent, text } => writeln!(out, "{}: {}", Safe(agent), Safe(text))?,
         Event::Report { agent, text, .. } => {
@@ -599,6 +672,22 @@ mod tests {
             ),
             ("/rules", Request::Rules { id: 1 }),
             (
+                "/undecided 17 Which bank to use",
+                Request::Undecided {
+                    id: 1,
+                    seq: Some(17),
+                    text: Some("Which bank to use".into()),
+                },
+            ),
+            (
+                "/decide 1f0c keep_deferred",
+                Request::Decide {
+                    id: 1,
+                    decision: "1f0c".into(),
+                    choice: DecisionChoice::KeepDeferred,
+                },
+            ),
+            (
                 "/contacts notifications_off",
                 Request::Contacts {
                     id: 1,
@@ -616,6 +705,9 @@ mod tests {
             "/rule 1f0c",
             "/rule 1f0c allow",
             "/contacts never",
+            "/undecided bank",
+            "/undecided 17",
+            "/decide 1f0c maybe",
         ] {
             assert!(command(invalid, 1, None).is_err(), "{invalid}");
         }

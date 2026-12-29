@@ -328,8 +328,8 @@ setting stops the start. With the route set:
 - Judgment calls share the token, cost and call limits above, but not the
   retry limit. A deferred, late or uncertain answer leaves the turn
   unchanged, and a failed call skips the rest of its batch. Three failed
-  calls in a row within one process stop the session with a gateway error
-  before the next model or tool call.
+  calls in a row are reported once on stderr. The conversation continues
+  without suggestions, and they return when the server answers again.
 
 No option turns these suggestions into automatic actions.
 `advice::Site::eligible` requires a win on paired cases with the same writer
@@ -337,8 +337,10 @@ and budget, without a single regression.
 
 #### Corrections and contacts
 
-Both features need the `pieria` engine and are off by default. Their limits have
-no recommended values yet, because no live comparison has measured them.
+These features need the `pieria` engine and are off by default. Their limits have
+no recommended values yet, because no live comparison has measured them. If a
+switch is set and the engine is not selected, Psyche says so on stderr and in the
+answer to each request.
 
 `PSYCHE_ADAPTATION=N` lets the person keep corrections. Set `N` to the number
 of separate cases, at least 2, that must share a correction before Psyche
@@ -352,6 +354,18 @@ only the person can approve a rule. In chat:
 /rule 1f0c2a9b approve
 /rule 1f0c2a9b withdraw
 ```
+
+A lasting correction in the conversation itself, such as "From now on, put
+commas in every total" or "앞으로 존댓말로 답해줘", is kept without a command. It
+needs both a word that makes it last and a direct request. Questions, quotations
+and one-off requests are ignored. It stays in its own case like any other, and
+`/rules` lists it.
+
+Psyche repeats every correction that applies beside each new message, also after
+reopening, until it is changed or withdrawn. If two disagree, the later one wins.
+Once a correction is proposed as a rule, the judge described below also checks
+whether it fits other cases and agrees with the other corrections. `/rules` shows
+the result. It approves nothing.
 
 Take the number from `/history`. The kind is `method`, `greeting`, `personal`,
 `promise` or `ambiguous`. Only a method can reach another recipient, after a
@@ -376,12 +390,34 @@ export PSYCHE_CONTACTS='{"cap":1,"window_ms":86400000,"first_gap_ms":3600000,
   already wait.
 - `draft_bytes` limits what one draft may read and produce. Without it, no file
   is opened. The agent also needs the `read` tool.
+- `decision` is `judge` unless set. Before each check-in or draft, Psyche asks
+  whether it fits now and presents it only if the answer is to speak. The question
+  holds the last twelve messages of the session, the local time and the time since
+  the person last wrote. The dedicated judgment route answers it or, without one,
+  the background model within the background limits. If nobody answers, nothing is
+  said. Use `host` only if your own scheduler has already decided. The person's
+  preference, quiet hours and limits apply either way.
 
-With a judgment route, Psyche also asks it before each check-in or draft and
-presents it only if the answer is to speak. Contacts are delivered while a
-`chat` or `rpc` session is open. In chat, use `/contacts` to read the state and
-`/contacts stopped` to end check-ins. See the
+A request such as "Stop checking in" or "연락하지 말아줘" stops check-ins, and
+"Don't bother me" or "방해하지 마" asks for quiet. Fixed rules in English and Korean
+recognize both before the message goes anywhere, without a model. Both last until
+`/contacts open`. Every check-in that will not be sent is reported with its reason.
+
+Contacts are delivered while a `chat` or `rpc` session is open. In chat, use
+`/contacts` to read the state and `/contacts stopped` to end check-ins. See the
 [protocol](PROTOCOL.md#contacts) for host requests.
+
+#### Tone and open decisions
+
+`PSYCHE_TONE` is `neutral`, `cheerful` or `subdued`. It adds a cue beside each
+message that touches wording only. Workers never receive it.
+
+`PSYCHE_DECISIONS=on` keeps decisions the person has left open in this folder.
+`/undecided 17 Which bank to use` marks one from message 17 and `/undecided` lists
+them. After 90 days, opening a `chat` or `rpc` session asks about the one that has
+waited longest, and then not again for 14 days. Answer with `/decide ID confirm`,
+`keep_deferred` or `discard`. Forgetting the message erases its decision. A
+person who has asked for quiet is not asked.
 
 Start a named session.
 

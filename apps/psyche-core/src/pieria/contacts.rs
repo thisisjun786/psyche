@@ -6,15 +6,16 @@ use super::log::{ATTEMPTS, BUSY, ENGINE, Log, Row, UNAVAILABLE};
 use crate::{
     exclusions::Exclusions,
     initiative::{self, Intent, Limits, Pending, Preference},
-    live::{Wall, judgments::Route},
+    live::{Wall, judgments::Judge},
     protocol::{ContactPreference, Event, ReportView},
     seat::AppSeat,
     session::Input,
 };
 use psyche_behavior::advice::{Action, Change};
 use psyche_model::Clock;
+use psyche_record::Sessions;
 use psyche_runtime::host::preview::ReadGrant;
-use psyche_types::{At, Cancel, Owner, SourceRef};
+use psyche_types::{At, Block, Cancel, Entry, Item, Owner, SessionKey, SourceRef};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -22,7 +23,7 @@ use std::{
     num::{NonZeroU64, NonZeroUsize},
     path::PathBuf,
     sync::{
-        Arc,
+        Arc, Mutex, PoisonError,
         mpsc::{SyncSender, TrySendError},
     },
     time::Duration,
@@ -39,6 +40,24 @@ const REPORT: &str = "pieria_report";
 /// Another process can add work, so look again even without a local wake.
 const POLL_MS: u64 = 15_000;
 const TEXT_CHARS: usize = 4_000;
+/// Look again this soon while an answer is still being written.
+const BUSY_MS: u64 = 1_000;
+/// How much of the conversation the judge reads.
+const CONTEXT_LINES: usize = 12;
+const CONTEXT_CHARS: usize = 400;
+
+/// Who decides that a check-in fits this moment. Preferences, quiet hours and
+/// limits always apply first.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Deciding {
+    /// The dedicated judge or, without one, the background model. It sees the
+    /// recent conversation and the time. No answer means no.
+    #[default]
+    Judge,
+    /// The host has already decided when it asked for the check-in.
+    Host,
+}
 
 /// Product policy from the trusted launcher. There are no default limits:
 /// nobody has measured yet how often is too often.
@@ -56,6 +75,8 @@ pub(crate) struct Policy {
     utc_offset_min: Option<i32>,
     #[serde(default)]
     check_ins: bool,
+    #[serde(default)]
+    decision: Deciding,
     /// Bytes one draft may read and produce. Without it no file is opened.
     #[serde(default)]
     draft_bytes: usize,
@@ -83,6 +104,23 @@ impl Policy {
                 .utc_offset_min
                 .is_none_or(|n| (-1440..=1440).contains(&n)))
         .then_some(policy)
+    }
+
+    /// The person's local time, or UTC where nobody knows their zone.
+    fn clock(&self, now: At) -> String {
+        const DAYS: [&str; 7] = ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"];
+        let known = self
+            .utc_offset_min
+            .or_else(|| psyche_record::utc_offset_min(now));
+        let offset = known.unwrap_or(0);
+        let minutes = (now.0 / 60_000) as i64 + i64::from(offset);
+        let (day, minute) = (minutes.div_euclid(1440), minutes.rem_euclid(1440));
+        let weekday = DAYS[day.rem_euclid(7) as usize];
+        let zone = match known {
+            Some(_) => "in the person's time zone",
+            None => "UTC, their time zone is unknown",
+        };
+        format!("{weekday} {:02}:{:02} ({zone})", minute / 60, minute % 60)
     }
 
     fn quiet_at(&self, now: At) -> bool {
@@ -166,14 +204,29 @@ struct Room {
     posted: BTreeSet<String>,
 }
 
+/// What the judge sees of this conversation, and the sources it came from.
+struct Moment {
+    /// The last recorded line, to notice that the conversation went on.
+    through: u64,
+    answering: bool,
+    lines: Vec<String>,
+    sources: Vec<SourceRef>,
+    /// When the person last wrote.
+    spoke: Option<At>,
+}
+
 pub(crate) struct Contacts {
     log: Log,
     agent: Owner,
+    db: Sessions,
+    key: SessionKey,
     policy: Policy,
     folder: PathBuf,
     may_read: bool,
     exclusions: Exclusions,
-    judge: Option<Arc<Route>>,
+    judge: Arc<Judge>,
+    /// Refusals the person has yet to see.
+    dropped: Mutex<Vec<Event>>,
     wake: Notify,
 }
 
@@ -189,21 +242,25 @@ fn preference(value: ContactPreference) -> Preference {
 impl Contacts {
     pub fn new(
         seat: Arc<dyn AppSeat>,
-        agent: Owner,
+        (db, key): (Sessions, SessionKey),
         policy: Policy,
         (folder, may_read): (PathBuf, bool),
         exclusions: Exclusions,
-        judge: Option<Arc<Route>>,
+        judge: Arc<Judge>,
     ) -> Self {
+        let agent = key.owner.clone();
         let owner = Owner::new(agent.product(), agent.person(), "room").expect("fixed agent");
         Self {
             log: Log { seat, owner },
             agent,
+            db,
+            key,
             policy,
             folder,
             may_read,
             exclusions,
             judge,
+            dropped: Mutex::default(),
             wake: Notify::new(),
         }
     }
@@ -345,12 +402,29 @@ impl Contacts {
         })
     }
 
+    /// Whether anything may be said unprompted at this hour.
+    pub async fn welcomes(&self) -> Result<bool, &'static str> {
+        let open = self.load().await?.preference == ContactPreference::Open;
+        Ok(open && !self.policy.quiet_at(Wall.now()))
+    }
+
     pub async fn prefer(&self, value: ContactPreference) -> Result<(), &'static str> {
-        self.commit(|room| {
-            let row = Row::new(PREFERENCE, &SavedPreference { preference: value });
-            Ok(((room.preference != value).then_some(row), ()))
-        })
-        .await?;
+        let cancelled = self
+            .commit(|room| {
+                if room.preference == value {
+                    return Ok((None, vec![]));
+                }
+                let gone = match value {
+                    ContactPreference::Open => vec![],
+                    _ => std::mem::take(&mut room.waiting).into_values().collect(),
+                };
+                let row = Row::new(PREFERENCE, &SavedPreference { preference: value });
+                Ok((Some(row), gone))
+            })
+            .await?;
+        for waiting in cancelled {
+            self.refuse(waiting.agent, "contact_closed", &waiting.text);
+        }
         self.wake.notify_one();
         self.settled().await.map(drop)
     }
@@ -363,6 +437,14 @@ impl Contacts {
             Intent::Stop => {
                 self.prefer(ContactPreference::Stopped).await?;
                 Ok(true)
+            }
+            Intent::Quiet => {
+                // Asking for quiet never loosens an earlier request to stop.
+                let stopped = self.load().await?.preference == ContactPreference::Stopped;
+                if !stopped {
+                    self.prefer(ContactPreference::Quiet).await?;
+                }
+                Ok(!stopped)
             }
             Intent::Unclear => Ok(false),
             Intent::Reply => {
@@ -439,16 +521,100 @@ impl Contacts {
         self.view(id).await
     }
 
-    /// Ask the dedicated judge, if the product has one, whether speaking up
-    /// fits now. Silence, doubt and an outage all mean no.
-    async fn welcome(&self, evidence: &str) -> Result<(), String> {
-        let Some(judge) = &self.judge else {
-            return Ok(());
+    /// Record why something will not be said, for the log and the screen.
+    fn refuse(&self, agent: String, reason: &str, text: &str) {
+        eprintln!("psyche: a check-in from {agent} was dropped ({reason})");
+        let event = Event::CheckInDropped {
+            agent,
+            reason: reason.into(),
+            text: self.checked(text).ok(),
         };
-        match judge.contact(evidence).await {
+        let mut dropped = self.dropped.lock().unwrap_or_else(PoisonError::into_inner);
+        dropped.push(event);
+    }
+
+    /// Withdrawn lines are already gone here, and exclusions apply again.
+    fn moment(&self) -> Result<Moment, &'static str> {
+        const UNREADABLE: &str = "Cannot read this conversation.";
+        let items = self.db.history(&self.key).map_err(|_| UNREADABLE)?;
+        let entries = self.db.entries(&self.key).map_err(|_| UNREADABLE)?;
+        let words = |item: &&Item| matches!(item.event, Entry::Words(_));
+        let last = items.iter().rfind(words);
+        let answering = last.is_some_and(|last| {
+            !entries
+                .items
+                .iter()
+                .any(|i| i.run == last.run && matches!(i.event, Entry::Ended { .. }))
+        });
+        let mut lines = vec![];
+        let mut sources = vec![];
+        for item in items.iter().rev() {
+            let (who, text) = match &item.event {
+                Entry::Words(message) => ("person", message.text.clone()),
+                Entry::Answer { answer, .. } => {
+                    let text = answer.blocks.iter().filter_map(|block| match block {
+                        Block::Text(text) => Some(text.as_str()),
+                        _ => None,
+                    });
+                    ("agent", text.collect())
+                }
+                _ => continue,
+            };
+            let Some(text) = self
+                .exclusions
+                .receipt(text)
+                .filter(|t| !t.trim().is_empty())
+            else {
+                continue;
+            };
+            let short: String = text.chars().take(CONTEXT_CHARS).collect();
+            lines.push(format!("{who}: {short:?}"));
+            sources.push(crate::evidence::source(&self.key, item, &entries.origins));
+            if lines.len() == CONTEXT_LINES {
+                break;
+            }
+        }
+        lines.reverse();
+        Ok(Moment {
+            through: items.last().map_or(0, |item| item.seq),
+            answering,
+            lines,
+            sources,
+            spoke: last.map(|item| item.at),
+        })
+    }
+
+    /// Ask whether speaking up fits now, given the conversation and the time.
+    /// Silence, doubt and an outage all mean no.
+    async fn welcome(&self, wish: &str, moment: &Moment, cancel: &Cancel) -> Result<(), String> {
+        if self.policy.decision == Deciding::Host {
+            return Ok(());
+        }
+        let now = Wall.now();
+        let spoke = moment.spoke.map_or("never in this session".into(), |at| {
+            format!("{} minutes ago", now.0.saturating_sub(at.0) / 60_000)
+        });
+        let lines = if moment.lines.is_empty() {
+            "(none yet)".into()
+        } else {
+            moment.lines.join("\n")
+        };
+        let evidence = format!(
+            "Nobody has asked the agent anything. It would speak first, unprompted. \
+             To answer means to send this now. Remain silent if the person asked for quiet or \
+             distance, is busy, resting or upset by contact, if the hour is unsuitable, or if this \
+             adds nothing to the conversation.\n\
+             Local time: {}\nThe person last wrote: {spoke}\nRecent conversation:\n{lines}\n{wish}",
+            self.policy.clock(now)
+        );
+        let judged = self
+            .judge
+            .contact(&self.key.name, &evidence, moment.sources.clone(), cancel)
+            .await;
+        match judged {
             Some((Action::Reply, _)) => Ok(()),
             Some((_, reason)) => Err(format!("{reason:?}").to_lowercase()),
-            None => Err("unavailable".into()),
+            None => Err("judgment_unavailable".into()),
         }
     }
 
@@ -477,7 +643,8 @@ impl Contacts {
         }
         let evidence =
             format!("Offer a draft that changes {path:?} by replacing {before:?} with {after:?}.");
-        if let Err(reason) = self.welcome(&evidence).await {
+        let moment = self.moment()?;
+        if let Err(reason) = self.welcome(&evidence, &moment, &Cancel::default()).await {
             return Ok(held(id, &reason));
         }
         let invalid = || "Choose a text file in the session directory.";
@@ -554,8 +721,8 @@ impl Contacts {
     }
 
     /// Present at most one thing. `cleared` carries the judge's answer for a
-    /// check-in across a second look at the room.
-    async fn step(&self, cleared: &mut Option<u64>) -> Result<Next, &'static str> {
+    /// check-in across a second look at the room, for the same conversation.
+    async fn step(&self, cleared: &mut Option<(u64, u64)>) -> Result<Next, &'static str> {
         // An answer holds for this look only. A check-in postponed now is judged
         // again when it next fits.
         let approved = cleared.take();
@@ -623,14 +790,36 @@ impl Contacts {
                 Some(at) if at <= now => {}
                 at => return Ok(sleep(at.map(|at| at.0))),
             }
-            if approved != Some(seq) {
-                refusal = self
-                    .welcome(&format!("Check in with: {:?}", waiting.text))
-                    .await
-                    .err();
+            // Never speak over an answer. Its end may also change the verdict.
+            let moment = self.moment()?;
+            if moment.answering {
+                return Ok(Next::Sleep(BUSY_MS));
+            }
+            if approved != Some((seq, moment.through)) {
+                let wish = format!("Check in with: {:?}", waiting.text);
+                let cancel = Cancel::default();
+                let mut judging = Box::pin(self.welcome(&wish, &moment, &cancel));
+                let due = later.map_or(u64::MAX, |at| at.saturating_sub(now.0));
+                let judged = tokio::select! {
+                    biased;
+                    judged = &mut judging => Some(judged),
+                    // A promised report or a change to the room goes first.
+                    () = self.wake.notified() => None,
+                    () = tokio::time::sleep(Duration::from_millis(due)) => None,
+                };
+                let Some(judged) = judged else {
+                    cancel.cancel();
+                    let _ = judging.await;
+                    return Ok(Next::Again);
+                };
+                refusal = judged.err();
                 if refusal.is_none() {
                     // Judging took time. The person may have closed the room.
-                    *cleared = Some(seq);
+                    *cleared = Some((seq, moment.through));
+                    return Ok(Next::Again);
+                }
+                // What was judged is no longer the conversation they are in.
+                if self.moment()?.through != moment.through {
                     return Ok(Next::Again);
                 }
             }
@@ -640,10 +829,12 @@ impl Contacts {
                 DROPPED,
                 &Dropped {
                     check_in: seq,
-                    reason,
+                    reason: reason.clone(),
                 },
             );
-            self.log.append(room.latest, vec![row]).await?;
+            if self.log.append(room.latest, vec![row]).await?.is_some() {
+                self.refuse(waiting.agent, &reason, &waiting.text);
+            }
             return Ok(Next::Again);
         }
         let Some(sender) = room.book.check_in(waiting.ticket, now) else {
@@ -673,17 +864,21 @@ impl Contacts {
     pub async fn run(self: Arc<Self>, events: SyncSender<Input>, cancel: Cancel) {
         let mut cleared = None;
         while !cancel.is_cancelled() {
-            let wait = match self.step(&mut cleared).await {
+            let next = self.step(&mut cleared).await;
+            let dropped = {
+                let mut dropped = self.dropped.lock().unwrap_or_else(PoisonError::into_inner);
+                std::mem::take(&mut *dropped)
+            };
+            for event in dropped {
+                if !show(&events, Box::new(event)).await {
+                    return;
+                }
+            }
+            let wait = match next {
                 Ok(Next::Again) => continue,
                 Ok(Next::Show(event)) => {
-                    let mut input = Input::Live(event);
-                    loop {
-                        match events.try_send(input) {
-                            Ok(()) => break,
-                            Err(TrySendError::Disconnected(_)) => return,
-                            Err(TrySendError::Full(back)) => input = back,
-                        }
-                        tokio::time::sleep(Duration::from_millis(5)).await;
+                    if !show(&events, event).await {
+                        return;
                     }
                     continue;
                 }
@@ -698,6 +893,19 @@ impl Contacts {
                 () = tokio::time::sleep(Duration::from_millis(wait.max(10))) => {}
             }
         }
+    }
+}
+
+/// Returns false once nobody reads the events.
+pub(crate) async fn show(events: &SyncSender<Input>, event: Box<Event>) -> bool {
+    let mut input = Input::Live(event);
+    loop {
+        match events.try_send(input) {
+            Ok(()) => return true,
+            Err(TrySendError::Disconnected(_)) => return false,
+            Err(TrySendError::Full(back)) => input = back,
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
     }
 }
 
@@ -717,6 +925,25 @@ fn held(id: u64, reason: &str) -> Event {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_judge_reads_the_local_day_and_time() {
+        let policy = |zone: &str| {
+            Policy::parse(&format!(
+                r#"{{"cap":1,"window_ms":1,"first_gap_ms":1,"utc_offset_min":{zone}}}"#
+            ))
+            .unwrap()
+        };
+        // Tuesday 2026-12-29 at 17:18 UTC.
+        let now = At(1_798_564_680_000 + 60 * 60_000);
+        assert!(
+            policy("0").clock(now).starts_with("Tue 18:18"),
+            "{}",
+            policy("0").clock(now)
+        );
+        assert!(policy("540").clock(now).starts_with("Wed 03:18"));
+        assert!(policy("-60").clock(At(0)).starts_with("Wed 23:00"));
+    }
 
     #[test]
     fn quiet_hours_cross_midnight_and_a_bad_policy_never_starts() {

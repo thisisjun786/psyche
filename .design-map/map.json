@@ -1313,6 +1313,10 @@
           "line": "코딩·파일·셸 등 제품이 명시한 기능과 호환 도구가 모두 있을 때만 해당 지시를 넣는다. 워커는 code·browser·research·operations 등에서 하나만 받고 다른 키트의 도구와 대화 이력은 받지 않는다."
         },
         {
+          "name": "대화 전용 인격",
+          "line": "기능·절차를 하나도 선언하지 않은 에이전트에는 업무용 1층 대신 외부 지시 차단·정정 우선·권한·비밀 준수만 담은 crates/behavior/conversation.md를 맨 앞에 둔다. 설명형 이름이나 이름 없는 인격을 직함처럼 부르지 않는다."
+        },
+        {
           "name": "세션 고정 경계",
           "line": "1층·2층의 절차 또는 키트·4층과 이름순 도구 정의를 고정한다. crates/model/src/wire.rs의 키 입력인 경로(lane)·모델·고정 지시·도구 이름·설명·스키마를 유지한다."
         },
@@ -1389,7 +1393,7 @@
         "중지 요청을 답장으로 세어 대기 안부를 보내거나 근거 없이 같은 제안을 반복하는 구현",
         "준비 중 원본을 바꾸거나 외부로 발송하거나 미채택 초안을 이력·기억에 남기는 구현"
       ],
-      "current_gap": "Actions, a durable shared contact room and temporary drafts run in Psyche Core, off by default. Paired live tuning of contact frequency remains open.",
+      "current_gap": "Actions, a shared room, drafts and check-ins judged on conversation and time run in Psyche Core, off by default. Paired live tuning of frequency remains open.",
       "evidence": [
         "review-coala",
         "review-concordia",
@@ -1471,7 +1475,7 @@
         "철회·충돌한 원칙이 압축 요약이나 재개한 세션을 통해 다시 적용되는 구현",
         "기분에 따라 약속을 미루거나 워커마다 독립 인격을 만들고 담당의 사적 자료를 복제하는 구현"
       ],
-      "current_gap": "Corrections persist in Psyche Core, off by default, and workers have no persona. Live paired mood checks and repetition calibration remain open.",
+      "current_gap": "Typed and spoken corrections persist and accompany every message in Psyche Core, off by default. Live mood checks and repetition calibration remain open.",
       "evidence": [
         "atlas-honcho-perspective",
         "atlas-honcho-dream",

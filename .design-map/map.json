@@ -2536,7 +2536,7 @@
         "0034",
         "0038"
       ],
-      "status": "in_progress",
+      "status": "verified",
       "dialogue": "aligned",
       "scene": "사용자와 설계를 대담하면 라르낙스 공식 스킬이 결정을 설계 지도와 결정 피드에 남긴다. 지도 검사와 공통 CI도 외부 레포 없이 프시케 안에서 돈다.",
       "must_keep": [
@@ -2550,7 +2550,6 @@
         "대담 결과를 대화 기록으로만 남기고 결정 피드와 카드에 반영하지 않는 구현",
         "이관하면서 길이 상한·실제 경로·검증 증거 기준을 느슨하게 하거나 필수 체크가 비는 기간을 만드는 구현"
       ],
-      "current_gap": "지도 검사·브리프·문서 생성과 대담 스킬·키트는 psyche-method에 있고 고정 판본과 결과가 같다. CI와 공통 워크플로(리뷰 게이트·Scope Canary 등)는 아직 외부 design-map을 부른다.",
       "evidence": [],
       "decision_lines": [
         {
@@ -2558,8 +2557,8 @@
           "line": "피에리아가 일반 대화에서 근거를 조립하고 다음 행동을 제안한다. 설계 대담 절차는 라르낙스의 검증된 공식 스킬·워크플로로 제공한다."
         },
         {
-          "name": "재사용에서 완전 흡수로",
-          "line": "지금은 design-map 레포의 고정 판본을 재사용해 CI를 유지하고, 통합 단계에서 레포와 공통 CI 키트 전체를 프시케 안으로 옮긴다."
+          "name": "Run map checks and CI in Psyche",
+          "line": "Psyche runs the Rust checker and owns review, card verification, workflow lint and Scope Canary. Required check names and rollback rules stay the same."
         }
       ],
       "target_repo": "thisisjun786/psyche",
@@ -2578,7 +2577,12 @@
       ],
       "issues": [
         405
-      ]
+      ],
+      "proof": {
+        "commit": "a2bf81fbc7dc463f2b76a444452c169a6994a78f",
+        "checked_at": "2026-12-29",
+        "evidence": "Matched the pinned summary, list and 98 briefs. Both rejected 3 invalid maps. All 14 map and 118 CI tests passed, including review, rollback, card publication and Scope Canary."
+      }
     },
     {
       "id": "riya/core-routed-gateway",

@@ -722,6 +722,17 @@
       "item_ids": [
         "riya/official-subscription-lanes"
       ]
+    },
+    {
+      "id": "larnax-native-map-ci",
+      "kind": "changed",
+      "date": "2026-12-29",
+      "title": "Run map checks and CI in Psyche",
+      "was": "CI fetched a pinned external toolkit for the design map and shared workflows.",
+      "now": "Psyche runs the Rust checker and owns review, card verification, workflow lint and Scope Canary. Required check names and rollback rules stay the same.",
+      "item_ids": [
+        "larnax/design-map-integration"
+      ]
     }
   ]
 }

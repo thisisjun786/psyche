@@ -3482,6 +3482,55 @@ mod tests {
     }
 
     #[test]
+    fn chained_indexes_keep_secret_conditions() {
+        for condition in ["grid[0][1]", "read()[index]", "flags[0] /* index */ [1]", "find()\n[0]"] {
+            check_condition(condition);
+        }
+    }
+
+    #[test]
+    fn arithmetic_and_regex_conditions_keep_secret_branches() {
+        for condition in [
+            "a * b", "a / b", "a % b", "a & b", "a | b", "a ^ b", "a ** b",
+            r"/[},?]/.test(name)", r"/a\/b/.test(path)", "check() / 2",
+        ] {
+            check_condition(condition);
+        }
+    }
+
+    #[test]
+    fn condition_operators_can_cross_line_breaks() {
+        for condition in [
+            "mode\n === 'login'", "mode ===\n 'login'", "a\n * b", "a +\n b", "a\n / b",
+            "left /* test */\n !== right", "flags\n .enabled", "a\n &&\n b",
+        ] {
+            check_condition(condition);
+        }
+    }
+
+    fn check_condition(condition: &str) {
+        let text = format!(
+            "const config = {{password: {condition} ? {{'input-otp': '^1.2.4'}} : {{'auth-token': '1.2.3'}}, dependencies: {{'input-otp': '^2.3.4'}}}};"
+        );
+        for masked in [stored(&text), captured(&text), file_content(&text, false), model_content(&text)] {
+            assert!(!masked.contains("^1.2.4"), "{masked}");
+            assert!(!masked.contains("1.2.3"), "{masked}");
+            assert!(masked.contains("^2.3.4"), "{masked}");
+        }
+    }
+
+    #[test]
+    fn public_yaml_items_follow_closed_secret_values() {
+        for secret in ["{input-otp: '^1.2.4'}", "[{input-otp: '^1.2.4'}]"] {
+            let text = format!("- password: {secret}\n- input-otp: '^2.3.4'\n");
+            for masked in [stored(&text), captured(&text), file_content(&text, false), model_content(&text)] {
+                assert!(!masked.contains("^1.2.4"), "{masked}");
+                assert!(masked.contains("^2.3.4"), "{masked}");
+            }
+        }
+    }
+
+    #[test]
     fn secret_expressions_protect_both_branches_but_not_the_next_property() {
         for expression in [
             "enabled ? @ : {}",

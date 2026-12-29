@@ -31,6 +31,30 @@ fn compare(input: &str, hidden: &[String], pieces: &[&str]) {
 }
 
 #[test]
+fn a_condition_can_finish_on_the_line_before_its_branches() {
+    for condition in [
+        "{}",
+        "mode === 'on'",
+        "mode === \"on\"",
+        "`ready`",
+        "!\nready",
+        "flags[0][1]",
+        "mode\n === 'on'",
+        "a *\n b",
+        "/x/.test(value)",
+    ] {
+        let input =
+            format!("const password = {condition}\n ? {{'input-otp': '^1.2.4'}}\n : {{}};\n");
+        assert!(!stored(&input, &[]).contains("^1.2.4"), "{input}");
+        compare(
+            &input,
+            &[],
+            &input.split_inclusive('\n').collect::<Vec<_>>(),
+        );
+    }
+}
+
+#[test]
 fn package_versions_keep_their_section_at_every_split() {
     for input in [
         "const password = enabled\n ? {'input-otp': '^1.2.4'}\n : {};\n",

@@ -29,6 +29,21 @@ impl Files {
         scan(cwd).unwrap_or_default()
     }
 
+    /// Take a new scan without losing the chosen file or the place in its code.
+    pub fn refresh(&mut self, next: Self) {
+        let old = std::mem::replace(self, next);
+        let Some(chosen) = old.changes.get(old.selected) else {
+            return;
+        };
+        if let Some(at) = self.changes.iter().position(|c| c.path == chosen.path) {
+            self.selected = at;
+            if !old.code.is_empty() {
+                self.open();
+                self.scroll(old.offset as isize);
+            }
+        }
+    }
+
     pub fn summary(&self) -> String {
         if self.root.is_none() {
             return "Git unavailable".into();
@@ -414,5 +429,25 @@ mod tests {
         Files::scan(root);
         assert!(!root.join("ran").exists());
         assert_eq!(fs::read(root.join(".git/index")).unwrap(), index);
+    }
+
+    #[test]
+    fn a_new_scan_keeps_the_open_file_and_place() {
+        let dir = repo();
+        let root = dir.path();
+        fs::write(root.join("b"), "one\ntwo\nthree").unwrap();
+        let mut files = Files::scan(root);
+        files.open();
+        files.scroll(1);
+        fs::write(root.join("a"), "new").unwrap();
+        fs::write(root.join("b"), "one\nTWO\nthree").unwrap();
+        files.refresh(Files::scan(root));
+        let rows = panel(&files);
+        assert!(rows.contains("> ?? b") && rows.contains("TWO"));
+        assert!(!rows.contains("one"));
+        fs::remove_file(root.join("b")).unwrap();
+        files.refresh(Files::scan(root));
+        let rows = panel(&files);
+        assert!(rows.contains("> ?? a") && rows.contains("Enter to preview"));
     }
 }

@@ -120,16 +120,7 @@ fn open_terminal(program: &Path, root: &Path, gateway: &str) -> (File, File, Loc
         )
         .unwrap(),
     );
-    tcsetwinsize(
-        &slave,
-        Winsize {
-            ws_col: 160,
-            ws_row: 18,
-            ws_xpixel: 0,
-            ws_ypixel: 0,
-        },
-    )
-    .unwrap();
+    resize(&slave, 160);
     let before = tcgetattr(&slave).unwrap().local_modes;
     let child = Command::new(program)
         .env_clear()
@@ -146,6 +137,19 @@ fn open_terminal(program: &Path, root: &Path, gateway: &str) -> (File, File, Loc
         .spawn()
         .unwrap();
     (master, slave, before, child)
+}
+
+fn resize(terminal: &File, columns: u16) {
+    tcsetwinsize(
+        terminal,
+        Winsize {
+            ws_col: columns,
+            ws_row: 18,
+            ws_xpixel: 0,
+            ws_ypixel: 0,
+        },
+    )
+    .unwrap();
 }
 
 fn reader(mut input: File) -> impl FnMut(&str) {
@@ -359,4 +363,42 @@ fn typing_stays_quick_and_loses_nothing_while_a_long_answer_streams() {
     let sent = core.join().unwrap();
     assert_eq!(sent["text"], format!("{words}{burst}"));
     assert_eq!(sent["when"], "follow");
+}
+
+#[test]
+fn every_resize_repaints_the_whole_screen_and_keeps_unsent_text() {
+    let root = tempfile::tempdir().unwrap();
+    let gateway = support::Gateway::new(vec![answer("Only result")]);
+    let (mut master, slave, _, mut child) = launch(root.path(), &gateway);
+    let mut until = reader(master.try_clone().unwrap());
+    until("terminal-test");
+    master.write_all(b"Start\r").unwrap();
+    until("Only result");
+    until("terminal-test");
+    // Decomposed Hangul must come back as the same two syllables.
+    let draft = "\u{1112}\u{1161}\u{11ab}\u{ae00}";
+    master.write_all(draft.as_bytes()).unwrap();
+    until(&format!("[ {draft}"));
+    // 200 and 160 columns share one split, so only a full repaint clears old cells.
+    for columns in [200, 160, 159, 140, 121, 120, 80, 160] {
+        resize(&slave, columns);
+        rustix::process::kill_process(
+            rustix::process::Pid::from_child(&child),
+            rustix::process::Signal::WINCH,
+        )
+        .unwrap();
+        until("\x1b[2J");
+        if columns >= 160 {
+            until("|  Git unavailable"); // The side panel starts on the first row.
+        }
+        until("Only result");
+        until(&format!("[ {draft}"));
+        until("terminal-test");
+    }
+    // Two backspaces remove both syllables and leave an empty field.
+    master.write_all(b"\x7f\x7f").unwrap();
+    until("[    ");
+    master.write_all(b"\x04").unwrap();
+    until("\x1b[?1049l");
+    assert!(child.wait().unwrap().success());
 }

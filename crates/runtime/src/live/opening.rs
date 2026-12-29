@@ -36,9 +36,12 @@ fn settings(
     let actual = current(original, items);
     supplied.tools.sort_by(|a, b| a.name.cmp(&b.name));
     macro_rules! compare {($($f:ident),*)=>{$(if actual.$f!=supplied.$f{return Err(Error::Setting(stringify!($f)))} )*};}
-    compare!(
-        format, model, effort, thinking, max_output, tools, lane, shape, grant, parent
-    );
+    compare!(max_output, tools, lane, shape, grant, parent);
+    // A child keeps the model it opened with. The host may resolve the same
+    // hint differently after a restart.
+    if actual.parent.is_none() {
+        compare!(format, model, effort, thinking);
+    }
     // A legacy child may still have workers to reconcile. Its old instructions
     // are never replayed to a model (see Job::drive).
     if actual.parent.is_some() {

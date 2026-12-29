@@ -350,6 +350,20 @@ impl Session {
                 }
                 self.log.notice(format!("Error: {cause}"));
             }
+            Event::Action {
+                target: Some(target),
+                ..
+            } => self.log.notice(format!("{target} could help here.")),
+            Event::Contacts { preference, .. } => {
+                if preference != psyche_core::protocol::ContactPreference::Open {
+                    self.log
+                        .notice("Check-ins are off. Waiting ones are cancelled.");
+                }
+            }
+            Event::CheckIn { agent, text } => self.log.notice(format!("{agent}: {text}")),
+            Event::Report { agent, text, .. } => {
+                self.log.notice(format!("Report from {agent}: {text}"));
+            }
             Event::Closed { id } => {
                 if let Close::Pending { id: pending, next } = &mut self.close
                     && *pending == id

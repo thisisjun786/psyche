@@ -224,3 +224,44 @@ fn failed_later_preview_cannot_free_a_slot_after_clock_rollback() {
     let later = book.queue(&owner).unwrap();
     assert!(book.check_in(later, At(100)).is_some());
 }
+
+#[test]
+fn only_a_direct_request_stops_contact() {
+    for text in [
+        "Stop checking in on me.",
+        "please don\u{2019}t contact me",
+        "이제 먼저 연락하지 마",
+    ] {
+        assert_eq!(intent(text), Intent::Stop, "{text}");
+    }
+    for text in [
+        "Should I stop checking in?",
+        "She wrote \"stop contacting me\" to the bank.",
+        "Did the contact form stop working?",
+        "안부 전해 줘",
+    ] {
+        assert_eq!(intent(text), Intent::Unclear, "{text}");
+    }
+    assert_eq!(intent("Thanks, the invoice is paid."), Intent::Reply);
+}
+
+#[test]
+fn a_rebuilt_book_keeps_the_allowance_and_spacing() {
+    let a = who("one", "a");
+    let mut book = contacts(2);
+    assert_eq!(book.next(&a), Some(At(0)));
+    book.restore(&a, At(10), None);
+    assert!(book.backing_off(&a));
+    assert_eq!(book.next(&a), Some(At(15)));
+    let early = book.queue(&a).unwrap();
+    assert_eq!(book.check_in(early, At(14)), None);
+    book.replied(&a);
+    assert!(!book.backing_off(&a));
+    let ticket = book.queue(&a).unwrap();
+    assert_eq!(book.check_in(ticket, At(15)), Some(a.clone()));
+    book.replied(&a);
+    // The window decides once the cap is spent.
+    assert_eq!(book.next(&a), Some(At(110)));
+    book.preference(&a, Preference::Stopped);
+    assert_eq!(book.next(&a), None);
+}

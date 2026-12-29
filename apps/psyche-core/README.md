@@ -318,7 +318,8 @@ setting stops the start. With the route set:
   passage and reorders them. It removes nothing.
 - With `App::with_judgment_observer`, Pieria spends at most 1.5 seconds per
   recorded message on a suggested next step before the writing call. Only
-  the host sees it. Without an observer, as in the CLI, nothing is asked.
+  the host sees it. `PSYCHE_ACTIONS=on` shows it to the person as well, except
+  a suggestion to stay silent. Without either, nothing is asked.
 - Judgment calls share the token, cost and call limits above, but not the
   retry limit. A deferred, late or uncertain answer leaves the turn
   unchanged, and a failed call skips the rest of its batch. Three failed
@@ -328,6 +329,54 @@ setting stops the start. With the route set:
 No option turns these suggestions into automatic actions.
 `advice::Site::eligible` requires a win on paired cases with the same writer
 and budget, without a single regression.
+
+#### Corrections and contacts
+
+Both features need the `pieria` engine and are off by default. Their limits have
+no recommended values yet, because no live comparison has measured them.
+
+`PSYCHE_ADAPTATION=N` lets the person keep corrections. Set `N` to the number
+of separate cases, at least 2, that must share a correction before Psyche
+proposes it as a rule. A first correction applies only to its own case, and
+only the person can approve a rule. In chat:
+
+```text
+/case invoices march sam
+/correct 17 method Put commas in every total.
+/rules
+/rule 1f0c2a9b approve
+/rule 1f0c2a9b withdraw
+```
+
+Take the number from `/history`. The kind is `method`, `greeting`, `personal`,
+`promise` or `ambiguous`. Only a method can reach another recipient, after a
+separate approval. Delegated workers never receive corrections or the agent's
+name, voice and specialty.
+
+`PSYCHE_CONTACTS` lets the host send promised reports and check-ins and show
+temporary drafts. Pass a JSON object:
+
+```sh
+export PSYCHE_CONTACTS='{"cap":1,"window_ms":86400000,"first_gap_ms":3600000,
+  "quiet":["22:00","08:00"],"check_ins":true,"draft_bytes":20000}'
+```
+
+- `cap` limits check-ins and drafts from all agents within `window_ms`.
+- `first_gap_ms` is the first wait after a contact without a reply. It doubles
+  each time until the person replies.
+- `quiet` holds check-ins and drafts between two local times. Promised
+  reports still arrive without a notification. Set `utc_offset_min` if the
+  host cannot tell the local time. If neither is known, every hour is quiet.
+- `check_ins` is `false` unless set. Turning it off also holds check-ins that
+  already wait.
+- `draft_bytes` limits what one draft may read and produce. Without it, no file
+  is opened. The agent also needs the `read` tool.
+
+With a judgment route, Psyche also asks it before each check-in or draft and
+presents it only if the answer is to speak. Contacts are delivered while a
+`chat` or `rpc` session is open. In chat, use `/contacts` to read the state and
+`/contacts stopped` to end check-ins. See the
+[protocol](PROTOCOL.md#contacts) for host requests.
 
 Start a named session.
 

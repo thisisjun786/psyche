@@ -68,6 +68,14 @@ each request. The runtime supplies `run`, `message` and `permission` identifiers
 {"type":"change_model","id":12,"model":"example"}
 {"type":"forget","id":13,"seq":2}
 {"type":"decision","id":14,"run":"r3","act":1,"revision":1,"permission":"p3","allow":false,"refusal_reason":"Keep my draft."}
+{"type":"set_case","id":15,"task":"invoices","case":"march","recipient":"sam"}
+{"type":"correct","id":16,"seq":2,"kind":"method","change":"Put commas in every total."}
+{"type":"decide_rule","id":17,"rule":"1f0c2a9b","decision":"approve"}
+{"type":"rules","id":18}
+{"type":"contacts","id":19,"preference":"notifications_off"}
+{"type":"promise","id":20,"promise":"backup-1","due_ms":1700000000000,"text":"The backup finished."}
+{"type":"check_in","id":21,"text":"How did the review go?"}
+{"type":"offer","id":22,"path":"plan.txt","before":"Friday","after":"Monday"}
 ```
 
 `Prompt` starts work while idle. `TakeBack` retracts only unsent input.
@@ -145,6 +153,51 @@ retrying. A write may already have committed.
 and clears effort and thinking because those settings belong to the previous
 model. A fork retains account affinity.
 
+### Corrections
+
+These requests need `PSYCHE_ADAPTATION`. `Correct` saves a one-line `change`
+that the person made in the message `seq`. The client supplies its kind. It applies to the
+current case, which `SetCase` names by `task`, `case` and `recipient` while idle.
+The recipient defaults to the person. Without `SetCase` the session is its own
+case. Set `origin` to `copy`, `quote` or `relay` for words the person did not
+newly write. Core treats a change found only in `>` lines as a quote. These
+never count as another case.
+
+Every request answers with `rules`. A rule is `case_only` until original
+corrections stand in enough separate cases, then `proposed`. Only
+`DecideRule` with `approve` makes it apply to other cases of the same task and
+recipient. A `method` can be approved again for another `recipient`. No other
+kind can. `suspend` holds a conflicting rule and `resume` returns it to its
+undecided state. `withdraw` erases the rule and its corrections, or ends the
+approval of the named other recipient. Changes apply from the next message,
+also after shortening or reopening. Forgetting the message erases its
+corrections.
+
+### Contacts
+
+These requests need `PSYCHE_CONTACTS`. All agents of a product share one room
+per person. `Contacts` reads it or changes its preference: `open`,
+`notifications_off`, `quiet` or `stopped`. Every value except `open` cancels
+the waiting check-ins for good. A direct request to stop, such as "Stop
+checking in", does the same before the message is sent and adds a `contacts`
+event.
+
+`Promise` saves an obligation the host has already accepted. Reuse the same
+`promise` ID when retrying. From `due_ms` it produces one `report`, whatever
+the limits. Do not notify if `notify` is false. `reports` in `contacts`
+lists every report in the room, including one lost to a crash before display.
+
+`CheckIn` waits for a suitable moment and then produces one `check_in` with the
+sending agent's own words. It expires after one window. `Offer` shows a
+`draft` of one exact edit in a file of the session directory. Show it once and
+keep no copy. Nothing is written, and applying it needs an ordinary action
+with its own permission. `held` explains why a request was not presented:
+`check_ins_off`, `contact_closed`, `quiet_hours`, `limit`, `not_allowed`, `no_draft` or
+the judge's reason. A file version is offered at most once.
+
+An `action` event suggests a next step for the message of `run`. It needs
+`PSYCHE_ACTIONS`, starts nothing and is never sent for silence.
+
 ## Events
 
 The following are examples of the `Event` variants, including alternative
@@ -210,6 +263,13 @@ and replay after withdrawal. See [withdrawal scope](README.md#what-withdrawal-co
 {"type":"done","seq":27,"run":"r1","answer":"Build steps follow."}
 {"type":"stopped","seq":27,"run":"r1"}
 {"type":"error","id":2,"run":null,"code":"invalid","cause":"No matching question."}
+{"type":"action","run":"r1","action":"propose_skill","target":"review","reason":"skill_fits"}
+{"type":"rules","id":18,"task":"invoices","case":"march","recipient":"sam","rules":[{"rule":"1f0c2a9b","task":"invoices","recipient":"sam","kind":"method","change":"Put commas in every total.","cases":2,"state":"approved","applies":true}]}
+{"type":"contacts","id":19,"preference":"notifications_off","waiting":0,"promised":1,"reports":[]}
+{"type":"check_in","agent":"core","text":"How did the review go?"}
+{"type":"report","promise":"backup-1","agent":"core","due_ms":1700000000000,"text":"The backup finished.","notify":false}
+{"type":"offer","id":22,"agent":"core","path":"plan.txt","original":"Meet on Friday","draft":"Meet on Monday"}
+{"type":"held","id":22,"reason":"limit"}
 ```
 
 `done`, `stopped` or an error with a `run` ends that run exactly once.

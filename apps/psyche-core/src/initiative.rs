@@ -2,7 +2,7 @@
 //! Opt-in, single-writer room state. Share one book across all agents in a
 //! product. No method here executes an act or sends an external notification.
 use psyche_behavior::advice::{Action, Change};
-use psyche_outlets::{At, Owner};
+use psyche_outlets::{At, Owner, outlets::SourceRef};
 use psyche_runtime::host::preview::{Preview, ReadGrant};
 use std::{
     collections::{BTreeMap, VecDeque},
@@ -24,6 +24,66 @@ pub enum Preference {
     NotificationsOff,
     Quiet,
     Stopped,
+}
+
+/// What a message says about being contacted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Intent {
+    Stop,
+    /// It mentions contact or stopping. Never count it as a welcome reply.
+    Unclear,
+    Reply,
+}
+
+/// Recognize only short, direct requests as a stop. Anything that merely
+/// sounds like one leaves the current spacing alone.
+pub fn intent(words: &str) -> Intent {
+    const STOP: [&str; 14] = [
+        "stop checking in",
+        "stop contacting me",
+        "stop messaging me",
+        "stop reaching out",
+        "don't check in",
+        "do not check in",
+        "don't contact me",
+        "do not contact me",
+        "don't message me",
+        "do not message me",
+        "연락하지 마",
+        "연락하지마",
+        "안부 보내지 마",
+        "먼저 말 걸지 마",
+    ];
+    const HINTS: [&str; 10] = [
+        "stop",
+        "contact",
+        "check in",
+        "check-in",
+        "reach out",
+        "leave me",
+        "연락",
+        "안부",
+        "그만",
+        "말 걸",
+    ];
+    let text = words.trim().to_lowercase().replace('\u{2019}', "'");
+    let politely = ["please ", "ok, ", "okay, ", "hey, "];
+    let plain = politely
+        .iter()
+        .fold(text.as_str(), |t, p| t.strip_prefix(p).unwrap_or(t));
+    // Korean puts the verb last, so the phrase can follow other words.
+    let asks = STOP
+        .iter()
+        .any(|s| plain.starts_with(s) || (!s.is_ascii() && plain.contains(s)));
+    let direct = plain.chars().count() <= 60
+        && !plain.contains(['?', '"', '\n', '>', '\u{201c}', '\u{300c}']);
+    if asks && direct {
+        Intent::Stop
+    } else if HINTS.iter().any(|hint| text.contains(hint)) {
+        Intent::Unclear
+    } else {
+        Intent::Reply
+    }
 }
 
 /// A one-use ticket. Closing a recipient's queue invalidates all copies
@@ -114,6 +174,35 @@ impl Contacts {
             .front()
             .is_some_and(|t| now.0 - t.0 >= self.limits.window_ms.get());
         (room.recent.len() < self.limits.cap || expired).then_some(room)
+    }
+
+    /// Count a contact that the core has already committed. Replay committed
+    /// rows in order to rebuild a book after a restart.
+    pub fn restore(&mut self, owner: &Owner, at: At, source: Option<SourceRef>) {
+        let limits = self.limits;
+        let room = self.rooms.entry(key(owner)).or_default();
+        if let Some(source) = source {
+            let seen = room.revisions.entry(source.id).or_default();
+            *seen = (*seen).max(source.revision);
+        }
+        room.count(at, limits);
+    }
+
+    /// The earliest time another contact fits, or `None` if the room is closed.
+    pub fn next(&self, owner: &Owner) -> Option<At> {
+        let Some(room) = self.rooms.get(&key(owner)) else {
+            return Some(At(0));
+        };
+        let spaced = room.recent.back().map_or(0, |t| t.0 + room.gap);
+        let full = room.recent.len() >= self.limits.cap;
+        let freed = room.recent.front().filter(|_| full);
+        let freed = freed.map_or(0, |t| t.0 + self.limits.window_ms.get());
+        (room.preference == Preference::Open).then_some(At(spaced.max(freed)))
+    }
+
+    /// Whether an unanswered contact still holds back the next one.
+    pub fn backing_off(&self, owner: &Owner) -> bool {
+        self.rooms.get(&key(owner)).is_some_and(|r| r.gap > 0)
     }
 
     /// Admit the sender's own check-in, preserving its identity and voice.

@@ -1,0 +1,273 @@
+// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+use super::*;
+use std::{
+    fs,
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+const HOUR: u64 = 3_600_000;
+
+fn now() -> u64 {
+    let since = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+    since.as_millis() as u64
+}
+
+struct Desk {
+    root: tempfile::TempDir,
+    writer: Gateway,
+    policy: Value,
+}
+
+impl Desk {
+    fn new(cap: u64, first_gap_ms: u64) -> Self {
+        let root = tempfile::tempdir().unwrap();
+        let agents = root.path().join("product/agents");
+        fs::create_dir_all(&agents).unwrap();
+        let version = env!("CARGO_PKG_VERSION");
+        fs::write(
+            root.path().join("product/product.yaml"),
+            format!("format: unstable-1\nname: Desk\nmade_for: {version}\n"),
+        )
+        .unwrap();
+        for name in ["ada", "ben"] {
+            fs::write(
+                agents.join(format!("{name}.yaml")),
+                format!("name: {name}\n"),
+            )
+            .unwrap();
+        }
+        Self {
+            root,
+            writer: writer(),
+            policy: json!({
+                "cap":cap,"window_ms":HOUR,"first_gap_ms":first_gap_ms,
+                "utc_offset_min":0,"check_ins":true
+            }),
+        }
+    }
+
+    fn command(&self, agent: &str) -> Command {
+        let mut command = command(self.root.path(), &self.writer);
+        command
+            .env("PSYCHE_PRODUCT", self.root.path().join("product"))
+            .env("PSYCHE_AGENT", agent)
+            .env("PSYCHE_CONTACTS", self.policy.to_string());
+        command
+    }
+
+    fn open(&self, agent: &str) -> Rpc {
+        Rpc::open(self.command(agent), agent)
+    }
+}
+
+fn check_in(rpc: &mut Rpc, text: &str) -> Value {
+    rpc.ask(json!({"type":"check_in","text":text}))
+}
+
+fn room(rpc: &mut Rpc) -> Value {
+    rpc.ask(json!({"type":"contacts"}))
+}
+
+fn offer(rpc: &mut Rpc, path: &str) -> Value {
+    rpc.ask(json!({"type":"offer","path":path,"before":"Friday","after":"Monday"}))
+}
+
+/// Every file below a folder that contains the text.
+fn holding(folder: &Path, text: &str) -> Vec<std::path::PathBuf> {
+    let mut found = vec![];
+    for entry in fs::read_dir(folder).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            found.extend(holding(&path, text));
+        } else if String::from_utf8_lossy(&fs::read(&path).unwrap()).contains(text) {
+            found.push(path);
+        }
+    }
+    found
+}
+
+#[test]
+fn agents_share_one_allowance_and_a_promise_still_arrives_once() {
+    let desk = Desk::new(1, 1);
+    let (mut ada, mut ben) = (desk.open("ada"), desk.open("ben"));
+    assert_eq!(check_in(&mut ada, "Hello from ada")["type"], "contacts");
+    assert_eq!(check_in(&mut ben, "Hello from ben")["type"], "contacts");
+    // Either process may present it, but the agent keeps its own words.
+    let mut shown = vec![];
+    let end = Instant::now() + Duration::from_secs(20);
+    while shown.is_empty() && Instant::now() < end {
+        for rpc in [&mut ada, &mut ben] {
+            shown.extend(rpc.until(|e| e["type"] == "check_in", Duration::from_millis(100)));
+        }
+    }
+    assert!(ada.silent("check_in") && ben.silent("check_in"));
+    let [event] = shown.as_slice() else {
+        panic!("{shown:?}")
+    };
+    let agent = event["agent"].as_str().unwrap();
+    assert_eq!(event["text"], format!("Hello from {agent}"));
+    assert_eq!(room(&mut ada)["waiting"], 1);
+
+    ada.ask(json!({"type":"contacts","preference":"notifications_off"}));
+    let due = now() + 500;
+    let promise = json!({"type":"promise","promise":"p1","due_ms":due,"text":"Backup done"});
+    for _ in 0..2 {
+        assert_eq!(ada.ask(promise.clone())["type"], "contacts");
+    }
+    let mut other = promise.clone();
+    other["text"] = "Something else".into();
+    assert_eq!(ada.ask(other)["type"], "error");
+    ben.close();
+    let report = ada.wait("report");
+    assert!(now() >= due);
+    assert_eq!(
+        (&report["text"], &report["notify"]),
+        (&"Backup done".into(), &false.into())
+    );
+    assert!(ada.silent("report"));
+    ada.close();
+    let mut ben = desk.open("ben");
+    assert!(ben.silent("report"));
+    let room = room(&mut ben);
+    assert_eq!(room["reports"][0]["text"], "Backup done", "{room}");
+    assert_eq!(room["promised"], 0);
+}
+
+#[test]
+fn silence_backs_off_and_a_request_to_stop_cancels_what_waits() {
+    let desk = Desk::new(9, HOUR / 2);
+    let mut rpc = desk.open("ada");
+    check_in(&mut rpc, "First");
+    assert_eq!(rpc.wait("check_in")["text"], "First");
+    check_in(&mut rpc, "Second");
+    assert!(rpc.silent("check_in"));
+    // An unclear remark is no reply. An ordinary one is.
+    rpc.say("Did the contact form stop working?");
+    assert!(rpc.silent("check_in"));
+    rpc.say("Thanks, the invoice is paid.");
+    assert_eq!(check_in(&mut rpc, "Third")["type"], "contacts");
+    assert_eq!(rpc.wait("check_in")["text"], "Second");
+    assert_eq!(room(&mut rpc)["waiting"], 1);
+
+    rpc.say("Please stop checking in on me.");
+    let state = room(&mut rpc);
+    assert_eq!(
+        (&state["preference"], &state["waiting"]),
+        (&"stopped".into(), &0.into())
+    );
+    assert_eq!(check_in(&mut rpc, "Fourth")["reason"], "contact_closed");
+    rpc.say("Thanks, that is all.");
+    rpc.close();
+    assert!(holding(&desk.root.path().join("sessions"), "Third").is_empty());
+    let mut rpc = desk.open("ada");
+    assert_eq!(room(&mut rpc)["preference"], "stopped");
+    rpc.ask(json!({"type":"contacts","preference":"open"}));
+    rpc.say("Good morning.");
+    assert!(rpc.silent("check_in"));
+}
+
+#[test]
+fn quiet_hours_hold_everything_but_a_muted_report() {
+    let mut desk = Desk::new(9, 1);
+    let hour = now() / HOUR % 24;
+    let clock = |hour: u64| format!("{:02}:00", hour % 24);
+    desk.policy["quiet"] = json!([clock(hour + 23), clock(hour + 2)]);
+    desk.policy["draft_bytes"] = 1000.into();
+    let mut rpc = desk.open("ada");
+    assert_eq!(check_in(&mut rpc, "Hello")["waiting"], 1);
+    assert_eq!(offer(&mut rpc, "plan.txt")["reason"], "quiet_hours");
+    rpc.ask(json!({"type":"promise","promise":"p1","due_ms":now(),"text":"Backup done"}));
+    assert_eq!(rpc.wait("report")["notify"], false);
+    assert!(rpc.silent("check_in"));
+}
+
+#[test]
+fn a_draft_needs_an_allowance_and_leaves_no_trace() {
+    let mut desk = Desk::new(9, 1);
+    let file = desk.root.path().join("work/plan.txt");
+    let mut rpc = desk.open("ada");
+    // Without an allowance not even a missing file is noticed.
+    assert_eq!(offer(&mut rpc, "missing.txt")["reason"], "not_allowed");
+    rpc.close();
+
+    desk.policy["draft_bytes"] = 1000.into();
+    let mut rpc = desk.open("ada");
+    fs::write(&file, "Meet on Friday").unwrap();
+    fs::write(desk.root.path().join("outside.txt"), "Meet on Friday").unwrap();
+    for bad in ["missing.txt", "../outside.txt"] {
+        assert_eq!(offer(&mut rpc, bad)["type"], "error");
+    }
+    let shown = offer(&mut rpc, "plan.txt");
+    assert_eq!(shown["original"], "Meet on Friday", "{shown}");
+    assert_eq!(shown["draft"], "Meet on Monday");
+    assert_eq!(fs::read_to_string(&file).unwrap(), "Meet on Friday");
+    // The same version is offered once, also after the conversation goes on.
+    std::thread::sleep(Duration::from_millis(20));
+    assert_eq!(offer(&mut rpc, "plan.txt")["type"], "held");
+    rpc.say("Good morning.");
+    rpc.close();
+    let mut rpc = desk.open("ada");
+    rpc.say("Anything new?");
+    assert_eq!(offer(&mut rpc, "plan.txt")["type"], "held");
+    rpc.close();
+    assert_eq!(
+        holding(desk.root.path(), "Meet on Monday"),
+        Vec::<std::path::PathBuf>::new()
+    );
+    for request in desk.writer.requests() {
+        assert!(!request.to_string().contains("Monday"));
+    }
+}
+
+#[test]
+fn a_damaged_policy_never_opens_the_session() {
+    let mut desk = Desk::new(1, 1);
+    desk.policy["cap"] = 0.into();
+    let output = desk
+        .command("ada")
+        .args(["run", "--model", "fixture", "Hello"])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("PSYCHE_CONTACTS"));
+    assert!(desk.writer.requests().is_empty());
+}
+
+#[test]
+fn a_report_leaves_out_what_the_person_excluded_later() {
+    let desk = Desk::new(1, 1);
+    let mut rpc = desk.open("ada");
+    let text = "Your locker number is 4417. The backup is done.";
+    rpc.ask(json!({"type":"promise","promise":"p1","due_ms":now(),"text":text}));
+    assert_eq!(rpc.wait("report")["text"], text);
+    rpc.ask(json!({"type":"prompt","text":"Do not keep my locker number."}));
+    rpc.wait("done");
+    let room = room(&mut rpc);
+    let kept = room["reports"][0]["text"].as_str().unwrap();
+    assert!(
+        !kept.contains("4417") && kept.contains("backup is done"),
+        "{room}"
+    );
+    assert_eq!(room["reports"][0]["promise"], "p1");
+}
+
+#[test]
+fn turning_check_ins_off_holds_the_queued_ones() {
+    let mut desk = Desk::new(1, 1);
+    let mut rpc = desk.open("ada");
+    check_in(&mut rpc, "First");
+    rpc.wait("check_in");
+    assert_eq!(check_in(&mut rpc, "Second")["waiting"], 1);
+    rpc.close();
+
+    desk.policy["cap"] = 9.into();
+    desk.policy["check_ins"] = false.into();
+    let mut rpc = desk.open("ada");
+    assert!(rpc.silent("check_in"));
+    assert_eq!(room(&mut rpc)["waiting"], 1);
+    rpc.close();
+
+    desk.policy["check_ins"] = true.into();
+    let mut rpc = desk.open("ada");
+    assert_eq!(rpc.wait("check_in")["text"], "Second");
+}

@@ -80,6 +80,137 @@ pub enum Request {
     Close {
         id: u64,
     },
+    /// Which case the conversation works on. Corrections stay with it.
+    SetCase {
+        id: u64,
+        task: String,
+        case: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        recipient: Option<String>,
+    },
+    /// Save a correction made in an earlier message of this session.
+    Correct {
+        id: u64,
+        seq: u64,
+        kind: CorrectionKind,
+        change: String,
+        #[serde(default, skip_serializing_if = "CorrectionOrigin::is_direct")]
+        origin: CorrectionOrigin,
+    },
+    DecideRule {
+        id: u64,
+        rule: String,
+        decision: RuleDecision,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        recipient: Option<String>,
+    },
+    Rules {
+        id: u64,
+    },
+    /// Read the room, or change how it may be contacted.
+    Contacts {
+        id: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        preference: Option<ContactPreference>,
+    },
+    /// An obligation the host has accepted. It reaches the room when due.
+    Promise {
+        id: u64,
+        promise: String,
+        due_ms: u64,
+        text: String,
+    },
+    CheckIn {
+        id: u64,
+        text: String,
+    },
+    /// Show a temporary draft of one edit. Nothing is written or kept.
+    Offer {
+        id: u64,
+        path: String,
+        before: String,
+        after: String,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CorrectionKind {
+    /// How a kind of work is done. The only kind that can reach others.
+    Method,
+    Greeting,
+    Personal,
+    Promise,
+    Ambiguous,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CorrectionOrigin {
+    #[default]
+    Direct,
+    Copy,
+    Quote,
+    Relay,
+}
+
+impl CorrectionOrigin {
+    fn is_direct(&self) -> bool {
+        *self == Self::Direct
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RuleDecision {
+    Approve,
+    /// Hold a rule that conflicts with another until the person resolves it.
+    Suspend,
+    Resume,
+    Withdraw,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RuleState {
+    CaseOnly,
+    Proposed,
+    Approved,
+    Conflict,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RuleView {
+    pub rule: String,
+    pub task: String,
+    pub recipient: String,
+    pub kind: CorrectionKind,
+    pub change: String,
+    /// Separate cases with an original correction that still stands.
+    pub cases: u64,
+    pub state: RuleState,
+    /// Whether it applies to the current case.
+    pub applies: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ContactPreference {
+    #[default]
+    Open,
+    NotificationsOff,
+    Quiet,
+    Stopped,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReportView {
+    pub promise: String,
+    pub agent: String,
+    pub due_ms: u64,
+    pub text: String,
 }
 
 impl Request {
@@ -95,6 +226,14 @@ impl Request {
             | Self::Forget { id, .. }
             | Self::Shorten { id, .. }
             | Self::Close { id }
+            | Self::SetCase { id, .. }
+            | Self::Correct { id, .. }
+            | Self::DecideRule { id, .. }
+            | Self::Rules { id }
+            | Self::Contacts { id, .. }
+            | Self::Promise { id, .. }
+            | Self::CheckIn { id, .. }
+            | Self::Offer { id, .. }
             | Self::Replay { id, .. }
             | Self::ChangeModel { id, .. } => *id,
         }
@@ -124,7 +263,28 @@ impl Request {
                     ..
                 } => token(run) && token(permission) && (!allow || refusal_reason.is_none()),
                 Self::Stop { run, .. } => token(run),
-                Self::Status { .. }
+                Self::SetCase {
+                    task,
+                    case,
+                    recipient,
+                    ..
+                } => {
+                    !task.trim().is_empty()
+                        && !case.trim().is_empty()
+                        && recipient.as_ref().is_none_or(|r| !r.trim().is_empty())
+                }
+                Self::Correct { seq, change, .. } => *seq != 0 && !change.trim().is_empty(),
+                Self::DecideRule {
+                    rule, recipient, ..
+                } => token(rule) && recipient.as_ref().is_none_or(|r| !r.trim().is_empty()),
+                Self::Promise { promise, text, .. } => token(promise) && !text.trim().is_empty(),
+                Self::CheckIn { text, .. } => !text.trim().is_empty(),
+                Self::Offer { path, before, .. } => {
+                    !path.trim().is_empty() && !before.trim().is_empty()
+                }
+                Self::Rules { .. }
+                | Self::Contacts { .. }
+                | Self::Status { .. }
                 | Self::History { .. }
                 | Self::Shorten { .. }
                 | Self::Close { .. }
@@ -322,6 +482,57 @@ pub enum Event {
         run: Option<String>,
         code: String,
         cause: String,
+    },
+    /// The current case and every correction that still stands.
+    Rules {
+        id: u64,
+        task: String,
+        case: String,
+        recipient: String,
+        rules: Vec<RuleView>,
+    },
+    /// Pieria's suggested next step for a message. It starts nothing, and a
+    /// suggestion to stay silent is never sent.
+    Action {
+        run: String,
+        action: String,
+        target: Option<String>,
+        reason: String,
+    },
+    Contacts {
+        id: u64,
+        preference: ContactPreference,
+        /// Check-ins still waiting for a suitable moment.
+        waiting: u64,
+        /// Promises whose reports are not in the room yet.
+        promised: u64,
+        reports: Vec<ReportView>,
+    },
+    CheckIn {
+        agent: String,
+        text: String,
+    },
+    /// A promised report, already kept in the room.
+    Report {
+        promise: String,
+        agent: String,
+        due_ms: u64,
+        text: String,
+        /// False while the person has notifications off or quiet hours.
+        notify: bool,
+    },
+    /// Show it once and discard it. Core keeps no copy.
+    Offer {
+        id: u64,
+        agent: String,
+        path: String,
+        original: String,
+        draft: String,
+    },
+    /// A check-in or draft that was not presented, and why.
+    Held {
+        id: u64,
+        reason: String,
     },
 }
 

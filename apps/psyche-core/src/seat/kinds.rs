@@ -86,6 +86,8 @@ async fn kinds_belong_to_their_engine_and_legacy_names_are_exact() {
         ("moirai", "life_event"),
         ("moirai", "mindful"),
         ("moirai", "memory_extra"),
+        ("pieria", "memory"),
+        ("moirai", "pieria_rule"),
         ("other", "world_open"),
         ("other", "mind_event"),
         ("other", "draft"),
@@ -119,7 +121,12 @@ async fn each_engine_can_persist_its_own_kinds() {
         "replace",
         "mind_event",
     ];
-    for (engine, kinds) in [("world", world.as_slice()), ("moirai", moirai.as_slice())] {
+    let pieria = ["pieria_correction", "pieria_contact"];
+    for (engine, kinds) in [
+        ("world", world.as_slice()),
+        ("moirai", moirai.as_slice()),
+        ("pieria", pieria.as_slice()),
+    ] {
         assert!(matches!(
             propose(&seat, engine, kinds).await,
             Committed::Written(_)

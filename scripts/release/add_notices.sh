@@ -8,7 +8,9 @@ archive="$1"
 dir="$2"
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 
-mapfile -t paths < <(awk -v archive="$archive" '
+# macOS still has Bash 3.2, which has no mapfile.
+paths=()
+while IFS= read -r path; do paths+=("$path"); done < <(awk -v archive="$archive" '
     /^[[:space:]]*(#|$)/ { next }
     { for (i = 2; i <= NF; i++) if ($i == archive) print $1 }
 ' "$repo/LICENSES/release-notices.txt")

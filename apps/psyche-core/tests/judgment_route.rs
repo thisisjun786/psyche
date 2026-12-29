@@ -16,7 +16,7 @@ use psyche_runtime::{drive::seat::FileSeat, judgment::JudgmentReceipt};
 use psyche_types::{Entry, Owner, SessionKey};
 use serde_json::{Value, json};
 use std::{
-    io::Write,
+    io::{BufRead, Write},
     path::Path,
     process::{Command, Output, Stdio},
 };
@@ -264,6 +264,101 @@ fn without_an_observer_no_turn_advice_is_bought() {
         .unwrap();
     assert!(output.status.success(), "{}", errors(&output));
     assert!(judge.requests().is_empty());
+}
+
+#[test]
+fn the_person_sees_a_suggested_action_but_never_a_silence() {
+    for (action, name) in [(0, Some("reply")), (1, Some("clarify")), (4, None)] {
+        let dir = folder();
+        let (writer, judge) = (Gateway::new(vec![answer()]), healthy(action));
+        let mut command = support::binary();
+        settings(&mut command, dir.path(), &writer.base_url(), &judge);
+        let mut args = run("pieria", "shown", "Review the report").to_vec();
+        args.insert(1, "--jsonl");
+        let output = command
+            .env("PSYCHE_ACTIONS", "on")
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{}", errors(&output));
+        let events: Vec<Value> = String::from_utf8(output.stdout)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        let shown: Vec<_> = events.iter().filter(|e| e["type"] == "action").collect();
+        assert!(!judge.requests().is_empty());
+        assert_eq!(shown.len(), usize::from(name.is_some()), "{events:?}");
+        if let Some(name) = name {
+            assert_eq!(shown[0]["action"], name);
+            let done = events.iter().find(|e| e["type"] == "done").unwrap();
+            assert_eq!(shown[0]["run"], done["run"]);
+        }
+        assert_eq!(writer.requests().len(), 1);
+    }
+}
+
+#[test]
+fn suggestions_without_a_route_stop_the_start() {
+    let dir = folder();
+    let (writer, judge) = (Gateway::new(vec![answer()]), healthy(0));
+    let mut command = support::binary();
+    settings(&mut command, dir.path(), &writer.base_url(), &judge);
+    let output = command
+        .env("PSYCHE_ACTIONS", "on")
+        .env_remove("PSYCHE_JUDGMENT_URL")
+        .env_remove("PSYCHE_JUDGMENT_MODEL")
+        .args(run("pieria", "shown", "Review the report"))
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(errors(&output).contains("PSYCHE_ACTIONS requires"));
+    assert!(writer.requests().is_empty());
+}
+
+#[test]
+fn a_check_in_is_sent_only_if_the_judge_would_speak() {
+    for (judge, spoken) in [(healthy(0), true), (healthy(4), false), (dead(), false)] {
+        let dir = folder();
+        let writer = Gateway::new(vec![answer()]);
+        let mut command = support::binary();
+        settings(&mut command, dir.path(), &writer.base_url(), &judge);
+        let mut child = command
+            .env("PSYCHE_ENGINES", "pieria")
+            .env(
+                "PSYCHE_CONTACTS",
+                r#"{"cap":1,"window_ms":60000,"first_gap_ms":1,"check_ins":true}"#,
+            )
+            .args(["rpc", "--model", "fixture"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        writeln!(stdin, r#"{{"type":"check_in","id":1,"text":"Hello"}}"#).unwrap();
+        let lines = std::io::BufReader::new(child.stdout.take().unwrap()).lines();
+        let (mut sent, mut left, mut id) = (false, 1, 1);
+        // Ask until the check-in has been presented or dropped.
+        for line in lines {
+            let event: Value = serde_json::from_str(&line.unwrap()).unwrap();
+            sent |= event["type"] == "check_in";
+            if event["type"] != "contacts" {
+                continue;
+            }
+            left = event["waiting"].as_u64().unwrap();
+            id += 1;
+            if left == 0 && (sent || !spoken) || id > 200 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            writeln!(stdin, r#"{{"type":"contacts","id":{id}}}"#).unwrap();
+        }
+        drop(stdin);
+        child.wait().unwrap();
+        assert!(!judge.requests().is_empty());
+        assert_eq!((sent, left), (spoken, 0));
+        assert!(writer.requests().is_empty());
+    }
 }
 
 #[test]

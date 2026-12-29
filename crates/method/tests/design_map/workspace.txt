@@ -1,0 +1,9 @@
+[workspace]
+members = [
+  "crates/*", # every "crate" with a manifest
+  'apps/desk',
+]
+exclude = ["crates/old"]
+
+[workspace.package]
+members = ["ignored"]

@@ -15,16 +15,20 @@
 //!   a withdrawal, makes the restored data unusable. While a new restore runs
 //!   it is empty. It never disappears before the rollback is complete, because
 //!   without it nobody could tell why the live database is closed.
+//! - `restart` exists from before an archive is replaced until the managed
+//!   server runs the programs of the installed one. It says `start` once the
+//!   server that a person keeps running has been stopped for that.
 //!
 //! The databases beside the live one are named after the ledger, so they can
 //! only be this installation's. Two installations on one server can share the
 //! time in a set's name. A seat migration is one
 //! transaction. The live database therefore always has one whole schema.
 use crate::{
+    bundle::program,
     maintenance::{Held, Result, Settings, connect, offline},
     update::{self, at, copy, digest, reached, rename, sync},
 };
-use psyche_core::database::{Database, PROGRAMS, SETTING, programs};
+use psyche_core::database::{Database, MANAGED, PROGRAMS, SETTING, programs, server_of};
 use psyche_storage::{
     large_files::LargeFiles,
     recovery::{Databases, Error, Ledger},
@@ -44,8 +48,9 @@ const MISSED: &str = "the installation changed meanwhile; run psyche rollback ag
 
 #[derive(Serialize, Deserialize)]
 struct Record {
-    /// The executable to replace. The copy in the state folder can roll back
-    /// too, because the new version may not start.
+    /// What to replace: the folder of an unpacked archive or an executable.
+    /// The copy in the state folder can roll back too, because the new version
+    /// may not start.
     installed: PathBuf,
     database: String,
     set: String,
@@ -161,7 +166,7 @@ impl Release<'_> {
 
     async fn open(&self) -> Result<Session> {
         self.settings.check_release_layout()?;
-        let source = Database::open_for(&self.setting, &self.installed)
+        let source = Database::open_for(&self.setting, &program(&self.installed))
             .await
             .map_err(|e| e.1)?;
         let config = Database::config(source.address()).map_err(|e| e.1)?;
@@ -252,7 +257,7 @@ impl Release<'_> {
             if !stale && digest(&self.installed)? != record.to {
                 return Err(format!(
                     "the installed program is {name}; use that one. If it does not start, use {}",
-                    folder.join("psyche").display()
+                    program(&folder.join("psyche")).display()
                 )
                 .into());
             }
@@ -282,14 +287,37 @@ impl Release<'_> {
         connect(Database::config(&session.source.beside(name)).map_err(|e| e.1)?).await
     }
 
-    /// The program can be a copy that has no database programs next to it.
-    fn other(&self, program: &Path, args: &[&str]) -> Result<Command> {
-        let mut command = Command::new(program);
+    /// The product folder that belongs to `unit`, if the selected one is part of
+    /// the installed archive. Its contract fits only the version it came with.
+    fn product(&self, unit: &Path) -> Option<PathBuf> {
+        let selected = std::env::var_os("PSYCHE_PRODUCT")?;
+        let selected = Path::new(&selected);
+        let selected = selected
+            .canonicalize()
+            .or_else(|_| std::path::absolute(selected))
+            .ok()?;
+        let inside = selected.strip_prefix(&self.installed).ok()?;
+        Some(unit.join(inside))
+    }
+
+    /// The unit can be a copy that has no database programs next to it.
+    fn other(&self, unit: &Path, args: &[&str]) -> Result<Command> {
+        let mut command = Command::new(program(unit));
         command
             .args(args)
             .env("PSYCHE_RECOVERY", &self.recovery)
             .env(SETTING, &self.setting)
-            .env(PROGRAMS, programs(&self.installed).map_err(|e| e.1)?);
+            .env(
+                PROGRAMS,
+                programs(&program(&self.installed)).map_err(|e| e.1)?,
+            );
+        if let Some(product) = self.product(unit) {
+            if product.exists() {
+                command.env("PSYCHE_PRODUCT", product);
+            } else {
+                command.env_remove("PSYCHE_PRODUCT");
+            }
+        }
         Ok(command)
     }
 
@@ -305,13 +333,64 @@ impl Release<'_> {
         match result {
             Err(error) if error.is::<Changed>() => {
                 let kept = self.back(&mut session).await?;
+                self.restart(session)?;
                 Err(format!(
                     "update failed, the earlier version and its data are back: {error}. {kept}"
                 )
                 .into())
             }
+            Ok(reply) => {
+                self.restart(session)?;
+                Ok(reply)
+            }
             result => result,
         }
+    }
+
+    fn restart_mark(&self) -> PathBuf {
+        self.settings.state.join("restart")
+    }
+
+    /// Called before an archive is replaced, so that no interruption can hide
+    /// that the server still runs the replaced programs.
+    fn plan_restart(&self) -> Result<()> {
+        let mark = self.restart_mark();
+        if self.setting != MANAGED || !self.installed.is_dir() || mark.exists() {
+            return Ok(());
+        }
+        write(&mark, b"")
+    }
+
+    /// The managed server can still run the replaced archive's programs. One
+    /// that a person keeps running would do so until the next stop.
+    fn restart(&self, session: Session) -> Result<()> {
+        drop(session);
+        let mark = self.restart_mark();
+        let Some(stopped) = text(&mark)? else {
+            return Ok(());
+        };
+        if self.setting != MANAGED {
+            return Ok(());
+        }
+        let server = server_of(&program(&self.installed)).map_err(|e| e.1)?;
+        let restarted = (|| -> Result<()> {
+            if server.ready()? {
+                write(&mark, b"start")?;
+                server.stop()?;
+                server.start()?;
+            } else if stopped == "start" {
+                server.start()?;
+            }
+            fs::remove_file(&mark).map_err(at(&mark))?;
+            Ok(())
+        })();
+        restarted.map_err(|error| {
+            format!(
+                "the installation is complete, but the database does not run its programs yet; \
+                 run the same command again: {error}"
+            )
+            .into()
+        })
     }
 
     async fn advance(
@@ -398,6 +477,7 @@ impl Release<'_> {
                     to: to.into(),
                     schema,
                 })
+                .and_then(|()| self.plan_restart())
                 .and_then(|()| Ok(update::install(&self.installed, candidate, to)?))
                 .map_err(|cause| Error::Io(io::Error::other(cause.to_string())))
             })
@@ -515,7 +595,16 @@ impl Release<'_> {
                 result => drop(result?),
             }
         }
+        if record(&self.previous())?.is_none() && self.restart_mark().exists() {
+            self.restart(session)?;
+            return Ok(
+                "no update is left to take back; the database runs the installed \
+                       programs"
+                    .into(),
+            );
+        }
         let kept = self.back(&mut session).await?;
+        self.restart(session)?;
         Ok(format!(
             "the earlier version and its data are back in {}. {kept}",
             self.installed.display()
@@ -542,6 +631,7 @@ impl Release<'_> {
                 }
             }
             let _state = self.settings.lock()?;
+            self.plan_restart()?;
             self.switch(session, &record, &undone).await?;
         }
         session.databases.remove(&session.own("previous")).await?;
@@ -594,9 +684,9 @@ impl Release<'_> {
         {
             return Err("the data folder is a mount point and cannot be replaced".into());
         }
-        let program = self.previous().join("psyche");
-        if digest(&program)? != record.from {
-            return Err(at(&program)("does not match the recorded checksum").into());
+        let earlier = self.previous().join("psyche");
+        if digest(&earlier)? != record.from {
+            return Err(at(&earlier)("does not match the recorded checksum").into());
         }
         let mark = self.previous().join("switch");
         if mark.exists() {
@@ -616,14 +706,14 @@ impl Release<'_> {
         let head = session.log.last_change()?.to_string();
         let folder = dest.to_str().ok_or("data must be a UTF-8 path")?;
         let output = self
-            .other(&program, &["restore", &record.set, folder])?
+            .other(&earlier, &["restore", &record.set, folder])?
             // The previous version stages into a private copy. The live
             // database can already be closed by an interrupted switch.
             // switch() drains it and rechecks the ledger before activation.
             .env_remove(SETTING)
             .env("PSYCHE_TARGET_POSTGRES", session.source.beside(&restored))
             .output()
-            .map_err(at(&program))?;
+            .map_err(at(&earlier))?;
         reached();
         if !output.status.success() {
             return Err(format!(
@@ -763,14 +853,9 @@ async fn schema(db: &tokio_postgres::Client) -> Result<i32> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::update::tests::crash_at;
-    use psyche_storage::server::Server;
-    use std::{
-        env,
-        os::unix::fs::PermissionsExt,
-        sync::atomic::{AtomicUsize, Ordering},
-        thread,
-    };
+    use crate::update::tests::{crash_at, seal};
+    use psyche_storage::server::{Lease, Server};
+    use std::{env, os::unix::fs::PermissionsExt, thread};
 
     struct Fixture {
         folder: tempfile::TempDir,
@@ -785,16 +870,44 @@ mod tests {
         fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
     }
 
+    /// These tests end Psyche, not the computer, so PostgreSQL need not wait for
+    /// the disk. That wait would be most of the time they take.
+    fn running(folder: &Path) -> (Server, Lease) {
+        let programs = PathBuf::from(env::var_os("PSYCHE_POSTGRES_PROGRAMS").unwrap());
+        let server = Server::new(&programs, folder).unwrap();
+        let lease = server.lease().unwrap();
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let admin = connect(Database::config(&server.connection("postgres")).unwrap());
+            let admin = admin.await.unwrap();
+            for change in ["ALTER SYSTEM SET fsync=off", "SELECT pg_reload_conf()"] {
+                admin.batch_execute(change).await.unwrap();
+            }
+        });
+        (server, lease)
+    }
+
+    /// An unpacked archive in place of the program, with a helper beside it.
+    fn archive(folder: &Path, version: &str) {
+        fs::create_dir_all(folder.join("parts")).unwrap();
+        program(&folder.join("psyche"), version);
+        fs::write(folder.join("parts/mark"), version).unwrap();
+        seal(folder);
+    }
+
     impl Fixture {
         fn new(server: &Server, name: &str) -> Self {
+            Self::of(server, name, program)
+        }
+
+        fn of(server: &Server, name: &str, install: fn(&Path, &str)) -> Self {
             let folder = tempfile::tempdir().unwrap();
             let root = folder.path();
             for path in ["bin", "state", "ledger", "sets", "live/data"] {
                 fs::create_dir_all(root.join(path)).unwrap();
             }
             fs::write(root.join("live/data/version"), "live").unwrap();
-            program(&root.join("bin/psyche"), "PSYCHE_EARLIER");
-            program(&root.join("later"), "PSYCHE_LATER");
+            install(&root.join("bin/psyche"), "PSYCHE_EARLIER");
+            install(&root.join("later"), "PSYCHE_LATER");
             let text = serde_json::json!({
                 "backups":root.join("sets"),"ledger":root.join("ledger"),
                 "state":root.join("state"),"data":root.join("live/data"),
@@ -891,7 +1004,10 @@ mod tests {
 
         /// The state that a person would find now.
         fn found(&self) -> (bool, bool) {
-            let installed = fs::read_to_string(self.release().installed).unwrap();
+            // An archive that is only partly replaced has no checksum.
+            let installed = self.release().installed;
+            digest(&installed).unwrap();
+            let installed = fs::read_to_string(super::program(&installed)).unwrap();
             let migrated = self.block_on(async {
                 let row = self
                     .client()
@@ -1029,9 +1145,7 @@ mod tests {
     #[ignore = "run tests/update.sh, which builds the later version"]
     fn another_database_is_refused_and_access_rules_survive() {
         let folder = tempfile::tempdir().unwrap();
-        let programs = PathBuf::from(env::var_os("PSYCHE_POSTGRES_PROGRAMS").unwrap());
-        let server = Server::new(&programs, folder.path()).unwrap();
-        let _lease = server.lease().unwrap();
+        let (server, _lease) = running(folder.path());
         let mut f = Fixture::new(&server, "ruled");
         f.sql(
             "CREATE ROLE stranger LOGIN; CREATE ROLE friend LOGIN;
@@ -1088,9 +1202,7 @@ mod tests {
     #[ignore = "run tests/update.sh, which builds the later version"]
     fn a_withdrawal_right_after_the_restore_is_not_missed() {
         let folder = tempfile::tempdir().unwrap();
-        let programs = PathBuf::from(env::var_os("PSYCHE_POSTGRES_PROGRAMS").unwrap());
-        let server = Server::new(&programs, folder.path()).unwrap();
-        let _lease = server.lease().unwrap();
+        let (server, _lease) = running(folder.path());
         let f = Fixture::new(&server, "late");
         // This program restores, then waits before it reports success.
         let (pause, restored) = (folder.path().join("pause"), folder.path().join("restored"));
@@ -1127,9 +1239,7 @@ mod tests {
     #[ignore = "run tests/update.sh, which builds the later version"]
     fn a_rollback_recovers_from_an_event_and_a_crash_at_every_step() {
         let folder = tempfile::tempdir().unwrap();
-        let programs = PathBuf::from(env::var_os("PSYCHE_POSTGRES_PROGRAMS").unwrap());
-        let server = Server::new(&programs, folder.path()).unwrap();
-        let _lease = server.lease().unwrap();
+        let (server, _lease) = running(folder.path());
         let f = Fixture::new(&server, "unlucky");
         f.update().unwrap();
         let sets = f.folder.path().join("sets");
@@ -1166,9 +1276,7 @@ mod tests {
     #[ignore = "run tests/update.sh, which builds the later version"]
     fn another_copy_of_the_program_takes_the_installed_one_back() {
         let folder = tempfile::tempdir().unwrap();
-        let programs = PathBuf::from(env::var_os("PSYCHE_POSTGRES_PROGRAMS").unwrap());
-        let server = Server::new(&programs, folder.path()).unwrap();
-        let _lease = server.lease().unwrap();
+        let (server, _lease) = running(folder.path());
         let f = Fixture::new(&server, "copied");
         // A setting that means something only inside this database.
         f.sql(
@@ -1214,9 +1322,7 @@ mod tests {
     #[ignore = "run tests/update.sh, which builds the later version"]
     fn a_moved_installation_is_found_and_nobody_elses_is_touched() {
         let folder = tempfile::tempdir().unwrap();
-        let programs = PathBuf::from(env::var_os("PSYCHE_POSTGRES_PROGRAMS").unwrap());
-        let server = Server::new(&programs, folder.path()).unwrap();
-        let _lease = server.lease().unwrap();
+        let (server, _lease) = running(folder.path());
         // The live database can also be the one every server starts with.
         let f = Fixture::new(&server, "postgres");
         f.update().unwrap();
@@ -1261,9 +1367,7 @@ mod tests {
     #[ignore = "run tests/update.sh, which builds the later version"]
     fn a_rollback_given_up_or_disturbed_does_not_block_anything() {
         let folder = tempfile::tempdir().unwrap();
-        let programs = PathBuf::from(env::var_os("PSYCHE_POSTGRES_PROGRAMS").unwrap());
-        let server = Server::new(&programs, folder.path()).unwrap();
-        let _lease = server.lease().unwrap();
+        let (server, _lease) = running(folder.path());
         let mut f = Fixture::new(&server, "disturbed");
         let live = f.folder.path().join("live");
         let restored = || {
@@ -1318,31 +1422,10 @@ mod tests {
         assert!(!live.join("data/version").exists(), "the restored folder");
     }
 
-    /// Runs `check` for step 0, 1, ... until it reports that nothing was left
-    /// to interrupt.
     fn every_step(check: impl Fn(&Server, usize) -> bool + Sync) {
         let folder = tempfile::tempdir().unwrap();
-        let programs = PathBuf::from(env::var_os("PSYCHE_POSTGRES_PROGRAMS").unwrap());
-        let server = Server::new(&programs, folder.path()).unwrap();
-        let _lease = server.lease().unwrap();
-        let next = AtomicUsize::new(0);
-        let end = AtomicUsize::new(usize::MAX);
-        thread::scope(|scope| {
-            for _ in 0..8 {
-                scope.spawn(|| {
-                    loop {
-                        let step = next.fetch_add(1, Ordering::Relaxed);
-                        if step >= end.load(Ordering::Relaxed) {
-                            return;
-                        }
-                        if !check(&server, step) {
-                            end.fetch_min(step, Ordering::Relaxed);
-                        }
-                    }
-                });
-            }
-        });
-        let steps = end.load(Ordering::Relaxed);
+        let (server, _lease) = running(folder.path());
+        let steps = crate::update::tests::every_step(|step| check(&server, step));
         assert!(steps > 20, "only {steps} steps were interrupted");
     }
 
@@ -1351,9 +1434,41 @@ mod tests {
 
     #[test]
     #[ignore = "run tests/update.sh, which builds the later version"]
+    fn an_update_without_a_backup_changes_nothing() {
+        let folder = tempfile::tempdir().unwrap();
+        let (server, _lease) = running(folder.path());
+        for (name, install) in [("alone", program as fn(&Path, &str)), ("whole", archive)] {
+            let f = Fixture::of(&server, name, install);
+            let sets = f.folder.path().join("sets");
+            let allow = |mode| fs::set_permissions(&sets, fs::Permissions::from_mode(mode));
+            allow(0o500).unwrap();
+            let refused = f.update();
+            allow(0o700).unwrap();
+            assert!(refused.is_err(), "{refused:?}");
+            assert_eq!(f.found(), EARLIER);
+            assert_eq!(f.messages(), ["forgotten", "intact"]);
+            assert!(f.beside().is_empty(), "{:?}", f.beside());
+            assert!(f.leftovers().is_empty(), "{:?}", f.leftovers());
+            f.update().unwrap();
+            assert_eq!(f.found(), LATER);
+        }
+    }
+
+    #[test]
+    #[ignore = "run tests/update.sh, which builds the later version"]
     fn an_update_interrupted_at_any_step_is_finished_or_taken_back() {
+        interrupted_updates(program);
+    }
+
+    #[test]
+    #[ignore = "run tests/update.sh, which builds the later version"]
+    fn an_archive_update_interrupted_at_any_step_is_finished_or_taken_back() {
+        interrupted_updates(archive);
+    }
+
+    fn interrupted_updates(install: fn(&Path, &str)) {
         every_step(|server, step| {
-            let f = Fixture::new(server, &format!("update_{step}"));
+            let f = Fixture::of(server, &format!("update_{step}"), install);
             let interrupted = crash_at(step, || f.update().unwrap()).is_none();
             // The later program may meet the earlier schema, which it can
             // migrate. The reverse would lock a person out.
@@ -1378,8 +1493,18 @@ mod tests {
     #[test]
     #[ignore = "run tests/update.sh, which builds the later version"]
     fn a_rollback_interrupted_at_any_step_finishes_without_forgotten_words() {
+        interrupted_rollbacks(program);
+    }
+
+    #[test]
+    #[ignore = "run tests/update.sh, which builds the later version"]
+    fn an_archive_rollback_interrupted_at_any_step_finishes_without_forgotten_words() {
+        interrupted_rollbacks(archive);
+    }
+
+    fn interrupted_rollbacks(install: fn(&Path, &str)) {
         every_step(|server, step| {
-            let f = Fixture::new(server, &format!("rollback_{step}"));
+            let f = Fixture::of(server, &format!("rollback_{step}"), install);
             f.update().unwrap();
             f.sql("UPDATE lab.chat SET message='changed later' WHERE source='keep'");
             let interrupted = crash_at(step, || f.rollback().unwrap()).is_none();

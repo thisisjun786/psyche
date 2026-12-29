@@ -8,12 +8,13 @@ from scripts.ci.nightly_issue import Api
 from scripts.ci.revert_search import Unproved
 
 JOBS = ("Checks", "Rust", "PostgreSQL seat", "Toolbox")
-# ci.yml dispatches all four jobs with only=rust. Each reports through a required gate.
+# ci.yml dispatches all five jobs with only=rust. Each reports through a required gate.
 RUST_LANES = {
     "rust-workspace": ("Rust workspace", "Rust"),
     "rust-kits-icarus": ("Rust kits (icarus)", "Rust"),
     "rust-kits-storage": ("Rust kits (storage)", "Rust"),
     "postgres-seat-run": ("PostgreSQL seat run", "PostgreSQL seat"),
+    "postgres-update-run": ("PostgreSQL update run", "PostgreSQL seat"),
 }
 AUXILIARY_JOBS = frozenset({"Changes"} | {name for name, _ in RUST_LANES.values()})
 BOT = {"login": "github-actions[bot]", "id": 41898282}

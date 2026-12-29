@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 #![forbid(unsafe_code)]
 
+mod bundle;
 mod maintenance;
 mod release;
 mod service;

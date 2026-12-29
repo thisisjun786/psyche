@@ -1,8 +1,8 @@
 {
   "ref": "pieria",
   "kind": "Local integration tests",
-  "date": "2026-12-28",
-  "finding": "Psyche Core tests online_action and initiative cover typed abstention, recorded reassignment, one shared contact window, due reports and temporary text previews. Pieria tests adaptation against current originals, scoped approvals, conflicts, withdrawal and multiple worker audiences.",
+  "date": "2026-12-29",
+  "finding": "Tests online_action, initiative and adaptation cover the rules. Tests pieria and judgment_route run Psyche Core against a scripted gateway: corrections across sessions, shortening and withdrawal, plain workers, one contact allowance across two processes, a stop request, a muted report, untraced drafts and shown actions.",
   "takeaway": "Recheck sources at use and keep advisory output separate from permission and durable records.",
-  "limit": "The contact book is process-local. Tests use scripted judgments and trusted host snapshots. Live comparisons of tone, repetition thresholds and contact frequency are pending."
+  "limit": "The person or host starts each correction, promise, check-in and draft. Judgments are scripted and no live mood source exists. Live comparisons of tone, repetition thresholds and contact frequency are pending."
 }

@@ -46,11 +46,11 @@ Third-party code and data retain their own licences and notices. [Decision 0038]
 
 | Slice | Paths | Source | Licence | Notice files | Source offer | Ships in | Decision |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Terminal interface | `apps/psyche-core/terminal/` | [Localix CLI interface](https://github.com/localixai/localix-cli/tree/7abce387b7ea39979c56bc643b004237928887b6/apps/tui) and [flowdown and flowdown-widgets](https://github.com/localixai/flowdown/tree/52e2b792c16e50915c24a5edb9fca35cb4b3d7fb/crates) | MIT | `apps/psyche-core/terminal/Localix-MIT.txt`, `apps/psyche-core/terminal/Flowdown-MIT.txt` | None | repository only | Preserve both notices with the terminal. Psyche Core changes use Sustainable Use License 1.0. |
-| Storage server notices | `crates/storage/postgres/server/licenses/` | PostgreSQL, pgvector and Snowball, pinned by the [storage build](../crates/storage/postgres/server/README.md) | PostgreSQL and BSD-3-Clause | `crates/storage/postgres/server/licenses/PostgreSQL.txt`, `crates/storage/postgres/server/licenses/pgvector.txt`, `crates/storage/postgres/server/licenses/Snowball-BSD-3-Clause.txt` | None | repository only | The server archive does not embed the storage server. Its separate archive carries all three notices and the extracted PostgreSQL parts through `notices.sh`. |
+| Terminal interface | `apps/psyche-core/terminal/` | [Localix CLI interface](https://github.com/localixai/localix-cli/tree/7abce387b7ea39979c56bc643b004237928887b6/apps/tui) and [flowdown and flowdown-widgets](https://github.com/localixai/flowdown/tree/52e2b792c16e50915c24a5edb9fca35cb4b3d7fb/crates) | MIT | `apps/psyche-core/terminal/Localix-MIT.txt`, `apps/psyche-core/terminal/Flowdown-MIT.txt` | None | `psyche` | Preserve both notices with the terminal. Psyche Core changes use Sustainable Use License 1.0. |
+| Storage server notices | `crates/storage/postgres/server/licenses/` | PostgreSQL, pgvector and Snowball, pinned by the [storage build](../crates/storage/postgres/server/README.md) | PostgreSQL and BSD-3-Clause | `crates/storage/postgres/server/licenses/PostgreSQL.txt`, `crates/storage/postgres/server/licenses/pgvector.txt`, `crates/storage/postgres/server/licenses/Snowball-BSD-3-Clause.txt` | None | `psyche` | The Psyche archive holds the storage server. Both it and the separate server archive carry all three notices and the extracted PostgreSQL parts through `notices.sh`. |
 | Hermes Agent | `.github/actions/detect-changes/action.yml`, `scripts/ci/classify_changes.py` | [NousResearch/hermes-agent](https://github.com/NousResearch/hermes-agent). The project this tree came from began as a fork of it. The CI lanes follow its workflows. The command rules ported from its Python approval-detection module were removed with the original core. | MIT, Copyright (c) 2025 Nous Research | `LICENSES/Hermes-MIT.txt` | None | `psyche-server` | Keep the notice for the whole repository and in the server archive, not only for the paths named here. |
 | LCM-X table layout | `crates/storage/postgres/migrations/0007_ctx_lcm.sql`, `crates/storage/postgres/migrations/0008_ctx_lcm_vectors.sql`, `crates/storage/postgres/migrations/0011_ctx_lcm_fts_match.sql`, `crates/storage/postgres/migrations/0012_ctx_lcm_like_match.sql` | [electricsheephq/lcm-x](https://github.com/electricsheephq/lcm-x). The migrations keep its table, column and index names and the effect of its triggers; the SQL functions were written for the original server. A later migration drops the tables. | MIT, Copyright (c) 2026 Stephen Schoettler | `LICENSES/LCM-X-MIT.txt` | None | `psyche-server` | Keep the notice with the migrations in the server archive. |
-| Work-instruction skills | `crates/method/` | [LilMGenius/paperthin](https://github.com/LilMGenius/paperthin) (`1306ea4a`, v1.0.0) and [cursor/plugins](https://github.com/cursor/plugins/tree/main/pstack) (`eb55343a`, v0.15.50), adapted in `crates/method/skills/` and translated into conversation workflow parts in `crates/method/workflows/`. The writing rules in `crates/method/skills/report-document/references/korean-protocol/` come from [project820/korean-protocol](https://github.com/project820/korean-protocol) (`054f0aa2`, v0.10.1). | MIT for the three sources and the project's own text | `crates/method/NOTICES.md`, `LICENSES/Paperthin-MIT.txt`, `LICENSES/pstack-MIT.txt`, `LICENSES/Korean-Protocol-MIT.txt` | None | `psyche-server` | The server archive carries `crates/method/NOTICES.md` and the three MIT licence files. The credit for `mattpocock/skills` is not carried: none of the three files it covers is in `crates/method/`. |
+| Work-instruction skills | `crates/method/` | [LilMGenius/paperthin](https://github.com/LilMGenius/paperthin) (`1306ea4a`, v1.0.0) and [cursor/plugins](https://github.com/cursor/plugins/tree/main/pstack) (`eb55343a`, v0.15.50), adapted in `crates/method/skills/` and translated into conversation workflow parts in `crates/method/workflows/`. The writing rules in `crates/method/skills/report-document/references/korean-protocol/` come from [project820/korean-protocol](https://github.com/project820/korean-protocol) (`054f0aa2`, v0.10.1). | MIT for the three sources and the project's own text | `crates/method/NOTICES.md`, `LICENSES/Paperthin-MIT.txt`, `LICENSES/pstack-MIT.txt`, `LICENSES/Korean-Protocol-MIT.txt` | None | `psyche-server`, `psyche` | Both archives carry `crates/method/NOTICES.md` and the three MIT licence files. The credit for `mattpocock/skills` is not carried: none of the three files it covers is in `crates/method/`. |
 
 How to read the columns:
 
@@ -58,7 +58,7 @@ How to read the columns:
 - **Notice files** are the files that hold the licence text or the credit. Each must exist.
 - **Source offer** says whether the source's licence requires Psyche to offer source code to those who get a binary. No
   slice does. Psyche’s own licence requires no source offer either. The public repository holds the source.
-- **Ships in** records the inherited archive identifier used by the notice checker. A slice marked `repository only` has no entry in that archive.
+- **Ships in** names the archives whose notice files the checker requires. A slice marked `repository only` is in none.
 
 ## Psyche's own licence files
 
@@ -71,15 +71,21 @@ How to read the columns:
 | `docs/licenses.md` | This page. |
 | `scripts/ci/check_ported_notices.py`, `tests/ci/test_release_notices.py` | The check and its tests, which spell the words they look for. |
 
-## Inherited archive notices
+## Archive notices
 
 [`LICENSES/release-notices.txt`](../LICENSES/release-notices.txt) lists the files for each
-inherited archive name. [The copy script](../scripts/release/add_notices.sh) keeps their
+archive name. [The copy script](../scripts/release/add_notices.sh) keeps their
 repository paths under `licenses/` so files with the same name stay separate.
 
 The inherited server archive carries the root MIT licence, `apps/psyche-core/LICENSE`, the Hermes and LCM-X notices,
 the four files in the Work-instruction skills row and the additional dependency and
 interface notices listed for that archive.
+
+The Psyche archive carries the files marked `psyche`. [Its build](../scripts/release/README.md)
+adds `CRATE-NOTICES.txt` and the licence and third-party notices of ONNX Runtime,
+which `psyche` links from a binary, and runs the check below before it writes
+the archive. PostgreSQL keeps its own notices in `postgres/licenses/`.
+A product keeps the notices of its parts in its own folder.
 
 ### Check the finished archives
 

@@ -17,7 +17,8 @@ _DECLARED = YAML(typ="safe").load((_REPO / ".github/ci-stages.yml").read_text(en
 _INPUTS = _WORKFLOW["on"]["workflow_dispatch"]["inputs"]
 _REQUIRED = {"checks": "Checks", "rust": "Rust", "postgres-seat": "PostgreSQL seat", "toolbox": "Toolbox"}
 _RUST = {"rust-workspace", "rust-kits-icarus", "rust-kits-storage"}
-_HEAVY = _RUST | {"postgres-seat-run"}
+_POSTGRES = {"postgres-seat-run", "postgres-update-run"}
+_HEAVY = _RUST | _POSTGRES
 _FAST = {"changes", *_REQUIRED}
 _FULL = _FAST | _HEAVY
 _STAGES = ("pull_request", "push", "workflow_dispatch")
@@ -26,7 +27,7 @@ _SELECTIONS = {
     "checks": {"changes", "checks"},
     "rust": {
         "changes", "rust-workspace", "rust-kits-icarus", "rust-kits-storage",
-        "rust", "postgres-seat-run", "postgres-seat",
+        "rust", *_POSTGRES, "postgres-seat",
     },
     "toolbox": {"changes", "toolbox"},
 }
@@ -118,7 +119,7 @@ def test_checks_and_classification_start_together_then_each_lane_runs_independen
     for job in _HEAVY | {"toolbox"}:
         assert _JOBS[job]["needs"] == ["changes"], job
     assert set(_JOBS["rust"]["needs"]) == {"changes", *_RUST}
-    assert set(_JOBS["postgres-seat"]["needs"]) == {"changes", "postgres-seat-run"}
+    assert set(_JOBS["postgres-seat"]["needs"]) == {"changes", *_POSTGRES}
 
 
 @pytest.mark.parametrize(
@@ -129,7 +130,7 @@ def test_checks_and_classification_start_together_then_each_lane_runs_independen
         ("pull_request", ["crates/loop/src/lib.rs"], None, _FAST | {"rust-workspace"}, False),
         ("pull_request", ["tests/icarus-kit/Cargo.toml"], None, _FAST | {"rust-kits-icarus"}, False),
         ("pull_request", ["tests/ledger-kit/Cargo.toml"], None, _FAST | {"rust-kits-storage"}, False),
-        ("pull_request", ["tests/seat-kit/tests/postgres.rs"], None, _FAST | {"rust-kits-storage", "postgres-seat-run"}, False),
+        ("pull_request", ["tests/seat-kit/tests/postgres.rs"], None, _FAST | {"rust-kits-storage", *_POSTGRES}, False),
         ("pull_request", ["crates/method/skills/follow-playbook/scripts/watch-pr.ts"], None, _FAST, True),
         ("pull_request", [], None, _FULL, True),
         ("push", ["README.md"], None, _FULL, True),

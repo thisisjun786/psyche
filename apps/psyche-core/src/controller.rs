@@ -85,6 +85,7 @@ impl Controller {
             Request::Prompt { .. }
             | Request::Shorten { .. }
             | Request::ChangeModel { .. }
+            | Request::SetCase { .. }
             | Request::Close { .. }
                 if self.active.is_some() =>
             {

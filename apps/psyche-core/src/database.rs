@@ -47,7 +47,8 @@ pub fn server() -> Result<Server, Failure> {
     server_of(&env::current_exe()?)
 }
 
-fn server_of(installed: &Path) -> Result<Server, Failure> {
+/// The same for the installation of another executable than this one.
+pub fn server_of(installed: &Path) -> Result<Server, Failure> {
     let config = |cause: String| Failure::new(Exit::Config, cause);
     let programs = programs(installed)?;
     let home = config::home().map_err(|cause| config(cause.into()))?;

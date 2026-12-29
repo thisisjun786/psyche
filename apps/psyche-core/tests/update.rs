@@ -52,16 +52,40 @@ impl Drop for Installation {
 
 impl Installation {
     fn new() -> Self {
+        let programs = PathBuf::from(env::var_os("PSYCHE_POSTGRES_PROGRAMS").unwrap());
+        Self::with(&programs, |root| {
+            fs::create_dir(root.join("bin")).unwrap();
+            fs::copy(
+                env::var_os("PSYCHE_EARLIER").unwrap(),
+                root.join("bin/psyche"),
+            )
+            .unwrap();
+            // The default place, so nothing here names the folder.
+            std::os::unix::fs::symlink(&programs, root.join("bin/postgres")).unwrap();
+        })
+    }
+
+    /// An unpacked archive in the place of the folder `bin`.
+    fn unpacked() -> Self {
+        let archive = PathBuf::from(env::var_os("PSYCHE_EARLIER_ARCHIVE").unwrap());
+        Self::with(&archive.join("postgres"), |root| {
+            success(
+                Command::new("cp")
+                    .arg("-R")
+                    .args([&archive, &root.join("bin")])
+                    .output()
+                    .unwrap(),
+            );
+        })
+    }
+
+    fn with(programs: &Path, install: impl FnOnce(&Path)) -> Self {
         let folder = tempfile::tempdir().unwrap();
         let root = folder.path();
-        for path in ["bin", "state", "ledger", "sets", "live/data/files"] {
+        install(root);
+        for path in ["state", "ledger", "sets", "live/data/files"] {
             fs::create_dir_all(root.join(path)).unwrap();
         }
-        fs::copy(
-            env::var_os("PSYCHE_EARLIER").unwrap(),
-            root.join("bin/psyche"),
-        )
-        .unwrap();
         let settings = serde_json::json!({
             "backups":root.join("sets"),"ledger":root.join("ledger"),"state":root.join("state"),
             "data":root.join("live/data"),"sessions":root.join("live/data/sessions"),"interval_seconds":3600,"keep":2,
@@ -69,10 +93,7 @@ impl Installation {
                       ["lab.work","unfinished"],["lab.dates","schedule"],["lab.files","files"]]
         });
         fs::write(root.join("recovery.json"), settings.to_string()).unwrap();
-        let programs = PathBuf::from(env::var_os("PSYCHE_POSTGRES_PROGRAMS").unwrap());
-        // The default place, so nothing here names the folder.
-        std::os::unix::fs::symlink(&programs, root.join("bin/postgres")).unwrap();
-        let server = Server::new(&programs, &root.join("home/postgres")).unwrap();
+        let server = Server::new(programs, &root.join("home/postgres")).unwrap();
         Self { folder, server }
     }
 
@@ -85,20 +106,45 @@ impl Installation {
     }
 
     fn run(&self, program: &str, args: &[&str]) -> Output {
-        Command::new(self.root().join(program))
-            .env_clear()
+        self.command(program, args).output().unwrap()
+    }
+
+    fn command(&self, program: &str, args: &[&str]) -> Command {
+        let mut command = Command::new(self.root().join(program));
+        command.env_clear();
+        let contract = self.root().join("bin/shop/contract");
+        if contract.exists() {
+            command.env("PSYCHE_PRODUCT", contract);
+        }
+        command
             .env("PATH", env::var_os("PATH").unwrap())
             .env("PSYCHE_HOME", self.root().join("home"))
             .env("PSYCHE_SEAT_POSTGRES", "managed")
             .env("PSYCHE_RECOVERY", self.root().join("recovery.json"))
-            .args(args)
-            .output()
-            .unwrap()
+            .args(args);
+        command
     }
 
     fn update(&self, candidate: &Path) -> Output {
         let sum = hash(&fs::read(candidate).unwrap());
         self.psyche(&["update", candidate.to_str().unwrap(), &sum])
+    }
+
+    fn mark(&self, name: &str) -> String {
+        fs::read_to_string(self.root().join("bin").join(name))
+            .unwrap()
+            .trim()
+            .to_owned()
+    }
+
+    /// When the running database server started.
+    async fn started(&self) -> String {
+        self.db("psyche")
+            .await
+            .query_one("SELECT pg_postmaster_start_time()::text", &[])
+            .await
+            .unwrap()
+            .get(0)
     }
 
     async fn db(&self, name: &str) -> Client {
@@ -367,4 +413,89 @@ async fn a_failed_migration_never_leaves_a_mixture() {
     assert_eq!(f.message("keep").await.unwrap(), "intact");
     success(f.update(&later));
     assert_eq!(f.schema("psyche").await, before + 1);
+}
+
+/// Psyche's helper programs, the PostgreSQL programs and what a product added
+/// belong to one version, so none of them may stay behind.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "run tests/update.sh, which builds the later version"]
+async fn a_whole_archive_with_a_products_parts_moves_forward_and_back() {
+    const PARTS: [&str; 2] = ["postgres/share/mark", "shop/mark"];
+    let f = Installation::unpacked();
+    f.populate().await;
+    let later = PathBuf::from(env::var_os("PSYCHE_LATER_ARCHIVE").unwrap());
+    let list = "psyche-archive.json";
+    let sum = hash(&fs::read(later.join(list)).unwrap());
+    let earlier = fs::read(f.root().join("bin").join(list)).unwrap();
+    let worker = fs::read(f.root().join("bin/psyche-worker")).unwrap();
+    let version = success(f.psyche(&["--version"]));
+    let before = f.schema("psyche").await;
+    let started = f.started().await;
+    // From inside the folder that is replaced, with every path relative to it.
+    success(
+        Command::new("cp")
+            .arg("-R")
+            .args([&later, &f.root().join("candidate")])
+            .output()
+            .unwrap(),
+    );
+    let inside = |args: &[&str]| {
+        f.command("bin/psyche", args)
+            .current_dir(f.root().join("bin"))
+            .env("PSYCHE_HOME", "../home")
+            .env("PSYCHE_RECOVERY", "../recovery.json")
+            .env("PSYCHE_PRODUCT", "shop/contract")
+            .output()
+            .unwrap()
+    };
+    let update = || inside(&["update", "../candidate", &sum]);
+
+    let reply = success(update());
+    assert!(reply.starts_with("updated; recovery set "), "{reply}");
+    assert_eq!(success(f.psyche(&["--version"])), "psyche 99.0.0");
+    assert_eq!(f.schema("psyche").await, before + 1);
+    assert_eq!(PARTS.map(|part| f.mark(part)), ["later", "later"]);
+    assert_ne!(
+        fs::read(f.root().join("bin/psyche-worker")).unwrap(),
+        worker
+    );
+    // A person started the server, so it runs again, now with the new programs.
+    assert_eq!(success(f.psyche(&["status"])), "database ready");
+    let restarted = f.started().await;
+    assert_ne!(restarted, started);
+    assert_eq!(success(update()), "this version is already installed");
+    assert_eq!(f.started().await, restarted, "nothing changed");
+
+    let log = f.ledger();
+    log.withdraw(&log.id().to_string(), "lab", "regret")
+        .unwrap();
+    // The saved archive goes back alone, in case the later one does not start.
+    // Somebody using the server delays its restart, but does not lose it.
+    let lease = f.server.lease().unwrap();
+    failure(
+        f.run("state/previous/psyche/psyche", &["rollback"]),
+        "run the same command again",
+    );
+    assert_eq!(f.started().await, restarted);
+    drop(lease);
+    let reply = success(inside(&["rollback"]));
+    assert!(
+        reply.starts_with("no update is left to take back"),
+        "{reply}"
+    );
+    failure(f.psyche(&["rollback"]), "no update to take back");
+    assert_eq!(success(f.psyche(&["--version"])), version);
+    assert_eq!(f.schema("psyche").await, before);
+    assert_eq!(PARTS.map(|part| f.mark(part)), ["earlier", "earlier"]);
+    assert_eq!(fs::read(f.root().join("bin").join(list)).unwrap(), earlier);
+    assert_eq!(
+        fs::read(f.root().join("bin/psyche-worker")).unwrap(),
+        worker
+    );
+    assert_ne!(f.started().await, restarted);
+    assert_eq!(f.message("keep").await.unwrap(), "intact");
+    for withdrawn in ["gone", "regret"] {
+        assert_eq!(f.message(withdrawn).await, None, "{withdrawn}");
+    }
+    assert_eq!(success(f.psyche(&["stop"])), "database stopped");
 }

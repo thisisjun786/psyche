@@ -22,7 +22,7 @@ from pathlib import Path, PurePosixPath
 
 TABLE = "docs/licenses.md"
 RELEASE_LIST = "LICENSES/release-notices.txt"
-ARCHIVES = {"psyche-server"}
+ARCHIVES = {"psyche-server", "psyche"}
 COLUMNS = ["Slice", "Paths", "Source", "Licence", "Notice files", "Source offer", "Ships in", "Decision"]
 NOTICE_NAME = re.compile(r"^(LICEN[SC]E|NOTICE|COPYING|UNLICENSE|THIRD-PARTY|UPSTREAM|PATENTS)")
 MARKER = re.compile(r"\b(vendored|adapted|ported) from\b", re.IGNORECASE)
@@ -161,15 +161,15 @@ def check_mit_workspace(root: Path, tracked: list[str], run_tests: bool) -> list
 def check_archive(root: Path, file: Path, carried: dict[str, set[str]]) -> list[str]:
     """Read the finished tarball without extracting the release payload."""
     name = file.name.removesuffix(".tar.gz")
-    kind = next((a for a in ARCHIVES if name == a or name.startswith(a + "-")), None)
+    # "psyche-server-..." also starts with "psyche-", so the longest name counts.
+    kind = max((a for a in ARCHIVES if name == a or name.startswith(a + "-")), key=len, default=None)
     if not kind or name == file.name or file.is_symlink() or not file.is_file():
         return [f"{file}: expected a .tar.gz file named for one of {sorted(ARCHIVES)}"]
 
     licences = PurePosixPath(name, "licenses")
     expected: dict[PurePosixPath, Path | None] = {licences / path: root / path for path in carried[kind]}
-    if kind == "psyche-server":
-        # Generated from Cargo.lock at release time, with no repository copy.
-        expected[licences / "CRATE-NOTICES.txt"] = None
+    # Generated from Cargo.lock at release time, with no repository copy.
+    expected[licences / "CRATE-NOTICES.txt"] = None
 
     directories = {parent for notice in expected for parent in notice.parents}
     errors, seen = [], set()
@@ -256,7 +256,7 @@ def check(root: Path, *, test_mit: bool = False, release_dir: Path | None = None
             errors.append(f"Cannot check the MIT workspace: {error}")
     elif test_mit:
         errors.append("Cargo.toml is missing: cannot test the MIT workspace")
-    own = {"psyche-server": {CORE_LICENCE}}
+    own = {archive: {CORE_LICENCE} for archive in ARCHIVES}
 
     carried, all_carried, release = {}, set(), root / RELEASE_LIST
     if not release.is_file():

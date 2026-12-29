@@ -8,7 +8,7 @@ use crate::{assembly, bridge::Bridge, config, hands, index, input, listing, sess
 mod current;
 #[cfg(any(test, feature = "evaluation-clock"))]
 mod evaluation;
-mod judgments;
+pub(crate) mod judgments;
 mod tiers;
 use crate::calls::Calls;
 pub use judgments::JudgmentObserver;
@@ -1181,6 +1181,13 @@ impl Backend for App {
             ));
         }
         let pieria = engines.iter().any(|name| name == "pieria");
+        let switches = crate::pieria::Switches::from_env()?;
+        if switches.actions && dedicated.is_none() {
+            return Err(Failure::new(
+                Exit::Config,
+                "PSYCHE_ACTIONS requires PSYCHE_JUDGMENT_URL and PSYCHE_JUDGMENT_MODEL",
+            ));
+        }
         let moirai = engines.iter().any(|name| name == "moirai");
         // A bridge host grants its own fixed tools and never the whole account.
         let access = hands::access(folder.unconfined && self.bridge_scope.is_none());
@@ -1344,13 +1351,16 @@ impl Backend for App {
         let affinity = base16ct::lower::encode_string(&affinity);
         let tiers = tiers::Tiers::open(dir, &key, routes, &affinity, &hidden)?;
         // Without an observer nobody would receive the turn's advice.
-        let advise = pieria && self.judgments.is_some();
+        let advise = pieria && (self.judgments.is_some() || switches.actions);
         let judgments = dedicated.map(|gateway| {
             Arc::new(judgments::Route::new(
                 gateway,
                 &key,
                 &tiers,
-                self.judgments.clone(),
+                (
+                    self.judgments.clone(),
+                    switches.actions.then(|| events.clone()),
+                ),
                 seat.clone(),
                 advise,
                 &opening,
@@ -1426,6 +1436,43 @@ impl Backend for App {
             seat.clone(),
             moirai,
         ));
+        let pieria_error = |cause: &str| Failure::new(Exit::Session, cause);
+        let adaptation = match switches.adaptation {
+            Some(repetitions) if pieria => {
+                let rules = Arc::new(crate::pieria::rules::Adaptation::new(
+                    seat.clone(),
+                    db.clone(),
+                    key.clone(),
+                    exclusions.clone(),
+                    repetitions,
+                ));
+                rt.block_on(crate::seat::announced(rules.open()))
+                    .map_err(pieria_error)?;
+                plugs
+                    .heard
+                    .push(Box::new(crate::pieria::rules::Corrections(rules.clone())));
+                Some(rules)
+            }
+            _ => None,
+        };
+        let contacts = match switches.contacts {
+            Some(policy) if pieria => {
+                let folder = Path::new(&opening.grant.folder).canonicalize()?;
+                let may_read = opening.grant.tools.iter().any(|tool| tool == "read");
+                let room = Arc::new(crate::pieria::contacts::Contacts::new(
+                    seat.clone(),
+                    key.owner.clone(),
+                    policy,
+                    (folder, may_read),
+                    exclusions.clone(),
+                    judgments.clone(),
+                ));
+                rt.block_on(crate::seat::announced(room.open()))
+                    .map_err(pieria_error)?;
+                Some(room)
+            }
+            _ => None,
+        };
         let mut mind = None;
         let mut short_facts = None;
         let mut display = None;
@@ -1622,6 +1669,12 @@ impl Backend for App {
             (None, None)
         };
         let with_words = first.is_some();
+        // A request to stop must cancel waiting contacts before anything runs.
+        if let (Some(room), Some((text, _))) = (&contacts, &first)
+            && rt.block_on(room.heard(text)).map_err(pieria_error)?
+        {
+            eprintln!("psyche: waiting check-ins are cancelled. Use /contacts open to allow them");
+        }
         let interrupted = if self.signals {
             Some(crate::signals::listen(&rt, events.clone())?)
         } else {
@@ -1746,6 +1799,8 @@ impl Backend for App {
                 exclusions,
                 notice,
                 removal,
+                adaptation,
+                contacts,
             },
             interrupted,
         )

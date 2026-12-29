@@ -1,0 +1,20 @@
+# Sample for a disposable local service. The end-to-end tests run this file as written.
+service: {name: demo, check: http}
+# Services this change could break. Each must be healthy before anything changes and again afterwards.
+dependencies:
+  - {name: worker, check: http}
+# Logical names. The host maps each one to a file it owns and allows this run to write.
+writes: [demo.conf]
+# Names only. The host resolves a value inside its adapter and never returns it.
+secrets: []
+# Ceiling for every attempt in one run, in the host's smallest currency unit. A change keeps enough for its rollback.
+# Only a person can allow a repeated rollback step to pass it.
+spend_limit: 0
+thresholds: {recover_within_ms: 2000, poll_every_ms: 50, check_timeout_ms: 500}
+change:
+  - {id: write-config, action: write, target: demo.conf, cost: 0}
+  - {id: restart-service, action: restart, target: demo, cost: 0}
+# Must undo exactly the targets above, in the order that restores the service.
+rollback:
+  - {id: restore-config, action: write, target: demo.conf, cost: 0}
+  - {id: restart-restored, action: restart, target: demo, cost: 0}

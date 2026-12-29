@@ -1318,7 +1318,7 @@
         "중지 요청을 답장으로 세어 대기 안부를 보내거나 근거 없이 같은 제안을 반복하는 구현",
         "준비 중 원본을 바꾸거나 외부로 발송하거나 미채택 초안을 이력·기억에 남기는 구현"
       ],
-      "current_gap": "Opt-in decisions and in-memory contact limits are tested. Durable room scheduling and paired live tuning of contact frequency remain open.",
+      "current_gap": "Actions, a durable shared contact room and temporary drafts run in Psyche Core, off by default. Paired live tuning of contact frequency remains open.",
       "evidence": [
         "review-coala",
         "review-concordia",
@@ -1400,7 +1400,7 @@
         "철회·충돌한 원칙이 압축 요약이나 재개한 세션을 통해 다시 적용되는 구현",
         "기분에 따라 약속을 미루거나 워커마다 독립 인격을 만들고 담당의 사적 자료를 복제하는 구현"
       ],
-      "current_gap": "Scope, source and worker filters are tested against host snapshots. Live paired mood checks and calibration of independent repetition counts remain open.",
+      "current_gap": "Corrections persist in Psyche Core, off by default, and workers have no persona. Live paired mood checks and repetition calibration remain open.",
       "evidence": [
         "atlas-honcho-perspective",
         "atlas-honcho-dream",
@@ -2094,7 +2094,10 @@
         "crates/record/",
         "crates/model/",
         "Cargo.lock",
-        ".github/workflows/ci.yml"
+        ".github/workflows/ci.yml",
+        ".github/workflows/archive.yml",
+        ".github/workflows/postgres-minor.yml",
+        "scripts/release/"
       ],
       "ignore_paths": [],
       "done_when": [
@@ -2105,7 +2108,7 @@
         "다시 만든 결과에서 이유를 설명할 수 없는 차이가 한 건이라도 나오면 기존 결과를 교체하지 않는다 (test)",
         "복원으로 달라진 승인·일정을 사용자가 확인할 때까지 알림과 발송이 시작되지 않는다 (test)",
         "백업 시점 이후 발송한 건은 복원으로 되돌아가지 않는 별도 외부 발송 장부와 대조해 재발송하지 않는다 (test)",
-        "Retry interrupted restores with the latest exclusions, withdrawals and rebuilt indexes (test)"
+        "Retry interrupted restores, updates and rollbacks with the latest exclusions, withdrawals and indexes (test)"
       ],
       "issues": [
         28,
@@ -2115,9 +2118,9 @@
         272
       ],
       "proof": {
-        "commit": "25ce8f2c731359e54524591615c9f5ba64d876b2",
-        "checked_at": "2026-12-28",
-        "evidence": "PostgreSQL 18.7 passed 40 recovery, 7 erasure, 3 operator, 3 safety, 31 recall and 3 measurement tests, covering withdrawal, checkpoints with and without the right, and restore of an older set."
+        "commit": "802fe84a456c084503381b6b434330c9f00407fd",
+        "checked_at": "2026-12-29",
+        "evidence": "PostgreSQL 18.7: 40 recovery, 7 erasure and 31 recall tests passed earlier. Now 15 update tests moved single programs and archives forward and back, stopping at every step (macOS)."
       }
     },
     {
@@ -2330,7 +2333,7 @@
         "0034",
         "0038"
       ],
-      "status": "planned",
+      "status": "in_progress",
       "dialogue": "aligned",
       "scene": "사용자와 설계를 대담하면 라르낙스 공식 스킬이 결정을 설계 지도와 결정 피드에 남긴다. 지도 검사와 공통 CI도 외부 레포 없이 프시케 안에서 돈다.",
       "must_keep": [
@@ -2344,7 +2347,7 @@
         "대담 결과를 대화 기록으로만 남기고 결정 피드와 카드에 반영하지 않는 구현",
         "이관하면서 길이 상한·실제 경로·검증 증거 기준을 느슨하게 하거나 필수 체크가 비는 기간을 만드는 구현"
       ],
-      "current_gap": "대담표·지도 검사기·공통 CI 키트는 thisisjun786/design-map에 있고 프시케 CI가 고정 커밋으로 불러 쓴다. 라르낙스 안의 공식 대담 스킬과 검증 키트는 아직 없다.",
+      "current_gap": "지도 검사·브리프·문서 생성과 대담 스킬·키트는 psyche-method에 있고 고정 판본과 결과가 같다. CI와 공통 워크플로(리뷰 게이트·Scope Canary 등)는 아직 외부 design-map을 부른다.",
       "evidence": [],
       "decision_lines": [
         {
@@ -2370,7 +2373,9 @@
         "워크플로에 외부 design-map 참조가 없고 필수 체크 이름과 자동 롤백·Scope Canary 동작은 그대로다 (test)",
         "대담에서 확정한 결정이 결정 피드와 카드에 반영되고 게이트가 열린 항목은 구현 이슈를 열 수 없다 (test)"
       ],
-      "issues": []
+      "issues": [
+        405
+      ]
     },
     {
       "id": "riya/core-routed-gateway",

@@ -86,8 +86,77 @@ pub fn command(line: &str, id: u64, run: Option<&str>) -> Result<Request, &'stat
             words: args.into(),
         }),
         "/close" => Ok(Request::Close { id }),
+        "/case" => {
+            let mut fields = args.split_whitespace().map(str::to_owned);
+            let (Some(task), Some(case), recipient, None) =
+                (fields.next(), fields.next(), fields.next(), fields.next())
+            else {
+                return Err("expected /case TASK CASE [RECIPIENT]");
+            };
+            Ok(Request::SetCase {
+                id,
+                task,
+                case,
+                recipient,
+            })
+        }
+        "/correct" => {
+            const USAGE: &str = "expected /correct SEQ KIND CHANGE (see /history), where KIND is method, greeting, personal, promise or ambiguous";
+            let (seq, rest) = args.split_once(char::is_whitespace).ok_or(USAGE)?;
+            let (kind, change) = rest
+                .trim_start()
+                .split_once(char::is_whitespace)
+                .ok_or(USAGE)?;
+            let seq = seq.parse::<std::num::NonZeroU64>().map_err(|_| USAGE)?;
+            Ok(Request::Correct {
+                id,
+                seq: seq.get(),
+                kind: word(kind).ok_or(USAGE)?,
+                change: change.trim().into(),
+                origin: Default::default(),
+            })
+        }
+        "/rules" if args.is_empty() => Ok(Request::Rules { id }),
+        "/rule" => {
+            const USAGE: &str =
+                "expected /rule RULE approve, suspend, resume or withdraw, then an optional RECIPIENT";
+            let mut fields = args.split_whitespace();
+            let (Some(rule), Some(decision), recipient, None) =
+                (fields.next(), fields.next(), fields.next(), fields.next())
+            else {
+                return Err(USAGE);
+            };
+            Ok(Request::DecideRule {
+                id,
+                rule: rule.into(),
+                decision: word(decision).ok_or(USAGE)?,
+                recipient: recipient.map(str::to_owned),
+            })
+        }
+        "/contacts" => Ok(Request::Contacts {
+            id,
+            preference: match args {
+                "" => None,
+                _ => Some(word(args).ok_or(
+                    "expected /contacts, or /contacts with open, notifications_off, quiet or stopped",
+                )?),
+            },
+        }),
         _ => Err("unknown command"),
     }
+}
+
+/// Use the pipe's spelling for a fixed choice.
+fn word<T: serde::de::DeserializeOwned>(text: &str) -> Option<T> {
+    serde_json::from_value(text.into()).ok()
+}
+
+/// The pipe's spelling of a fixed choice, for display.
+fn spelled(value: &impl serde::Serialize) -> String {
+    serde_json::to_value(value)
+        .ok()
+        .and_then(|v| v.as_str().map(|s| s.replace('_', " ")))
+        .unwrap_or_default()
 }
 
 // Keep quotes and backslashes intact so the user can inspect the original JSON.
@@ -296,6 +365,103 @@ pub fn display(event: &Event, out: &mut impl Write) -> io::Result<()> {
         Event::Error { code, cause, .. } => {
             writeln!(out, "Error ({}): {}", Safe(code), Safe(cause))?
         }
+        Event::Rules {
+            task,
+            case,
+            recipient,
+            rules,
+            ..
+        } => {
+            writeln!(
+                out,
+                "Case {} for {} (task: {})",
+                Safe(case),
+                Safe(recipient),
+                Safe(task)
+            )?;
+            for r in rules {
+                let applies = if r.applies { ", applies here" } else { "" };
+                writeln!(
+                    out,
+                    "[{}] {} ({}, for {}, task: {}, cases: {}, {}{applies})",
+                    Safe(&r.rule),
+                    Safe(&r.change),
+                    spelled(&r.kind),
+                    Safe(&r.recipient),
+                    Safe(&r.task),
+                    r.cases,
+                    spelled(&r.state)
+                )?;
+                if r.state == crate::protocol::RuleState::Proposed {
+                    writeln!(
+                        out,
+                        "Use it for every {} for {}? /rule {} approve",
+                        Safe(&r.task),
+                        Safe(&r.recipient),
+                        Safe(&r.rule)
+                    )?;
+                }
+            }
+        }
+        // The reply itself shows an answer or a question.
+        Event::Action { target: None, .. } => {}
+        Event::Action {
+            action,
+            target: Some(target),
+            ..
+        } => {
+            let what = if action == "propose_skill" {
+                "the skill"
+            } else {
+                "delegating with"
+            };
+            writeln!(out, "Suggestion: {what} {} could help here.", Safe(target))?;
+        }
+        Event::Contacts {
+            preference,
+            waiting,
+            promised,
+            reports,
+            ..
+        } => {
+            writeln!(
+                out,
+                "Contacts: {}. Check-ins waiting: {waiting}. Reports promised: {promised}.",
+                spelled(preference)
+            )?;
+            for report in reports {
+                writeln!(
+                    out,
+                    "Report from {}: {}",
+                    Safe(&report.agent),
+                    Safe(&report.text)
+                )?;
+            }
+        }
+        Event::CheckIn { agent, text } => writeln!(out, "{}: {}", Safe(agent), Safe(text))?,
+        Event::Report { agent, text, .. } => {
+            writeln!(out, "Report from {}: {}", Safe(agent), Safe(text))?;
+        }
+        Event::Offer {
+            agent,
+            path,
+            original,
+            draft,
+            ..
+        } => {
+            writeln!(
+                out,
+                "Draft from {} for {}. Nothing is changed or kept.",
+                Safe(agent),
+                Safe(path)
+            )?;
+            for (name, text) in [("Now", original), ("Draft", draft)] {
+                writeln!(out, "{name}:")?;
+                write_answer(out, text)?;
+                writeln!(out)?;
+            }
+        }
+        Event::Held { reason, .. } => writeln!(out, "Not presented ({})", Safe(reason))?,
     }
     out.flush()
 }
@@ -397,6 +563,62 @@ mod tests {
             })
         );
         assert_eq!(command("/close", 7, None), Ok(Request::Close { id: 7 }));
+    }
+
+    #[test]
+    fn corrections_and_contacts_use_the_words_of_the_pipe() {
+        use crate::protocol::*;
+        for (line, request) in [
+            (
+                "/case invoices march sam",
+                Request::SetCase {
+                    id: 1,
+                    task: "invoices".into(),
+                    case: "march".into(),
+                    recipient: Some("sam".into()),
+                },
+            ),
+            (
+                "/correct 17 method Put commas in every total.",
+                Request::Correct {
+                    id: 1,
+                    seq: 17,
+                    kind: CorrectionKind::Method,
+                    change: "Put commas in every total.".into(),
+                    origin: CorrectionOrigin::Direct,
+                },
+            ),
+            (
+                "/rule 1f0c approve mina",
+                Request::DecideRule {
+                    id: 1,
+                    rule: "1f0c".into(),
+                    decision: RuleDecision::Approve,
+                    recipient: Some("mina".into()),
+                },
+            ),
+            ("/rules", Request::Rules { id: 1 }),
+            (
+                "/contacts notifications_off",
+                Request::Contacts {
+                    id: 1,
+                    preference: Some(ContactPreference::NotificationsOff),
+                },
+            ),
+        ] {
+            assert_eq!(command(line, 1, None), Ok(request));
+        }
+        for invalid in [
+            "/case invoices",
+            "/correct 0 method Shorter.",
+            "/correct 17 style Shorter.",
+            "/correct 17 method",
+            "/rule 1f0c",
+            "/rule 1f0c allow",
+            "/contacts never",
+        ] {
+            assert!(command(invalid, 1, None).is_err(), "{invalid}");
+        }
     }
 
     #[test]

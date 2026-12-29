@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 //! One product route and budget per session. A new runner binds each snapshot.
 use super::*;
-use psyche_behavior::advice::{Advice, CANDIDATE_LIMIT, Candidate, Materials, Passage, Turn};
+use crate::{protocol::Event, session::Input};
+use psyche_behavior::advice::{
+    Action, Advice, CANDIDATE_LIMIT, Candidate, Decision, Materials, Passage, Reason, Turn,
+};
 use psyche_cognition::mind::recall::TypedJudge;
 use psyche_model::{budget::Budget, judgment::JudgmentGateway};
 use psyche_outlets::{
@@ -23,12 +26,14 @@ pub trait JudgmentObserver: Send + Sync {
     fn recommendation(&self, scope: &JudgmentScope, advice: &Advice<'_>);
 }
 
-pub(super) struct Route {
+pub(crate) struct Route {
     key: SessionKey,
     gateway: Arc<JudgmentGateway>,
     budget: Arc<Budget>,
     hidden: Vec<String>,
     observer: Option<Arc<dyn JudgmentObserver>>,
+    /// Where the person's screen shows suggestions, if the product asks.
+    actions: Option<SyncSender<Input>>,
     seat: Arc<dyn Commit>,
     health: OnceLock<RunHealth>,
     skills: Vec<psyche_method::Pinned>,
@@ -74,7 +79,7 @@ impl Route {
         gateway: JudgmentGateway,
         key: &SessionKey,
         tiers: &tiers::Tiers,
-        observer: Option<Arc<dyn JudgmentObserver>>,
+        (observer, actions): (Option<Arc<dyn JudgmentObserver>>, Option<SyncSender<Input>>),
         seat: Arc<dyn Commit>,
         advise: bool,
         opening: &Opening,
@@ -97,6 +102,7 @@ impl Route {
             budget: tiers.budget.clone(),
             hidden: tiers.hidden.clone(),
             observer,
+            actions,
             seat,
             health: OnceLock::new(),
             skills,
@@ -139,6 +145,58 @@ impl Route {
             .with_budget(self.budget.clone())
             .with_hidden(self.hidden.clone());
         (scope, runner)
+    }
+
+    /// Choose among the same five actions for something the agent would say
+    /// unprompted. It has nothing to propose, so only a reply can speak.
+    pub(crate) async fn contact(&self, evidence: &str) -> Option<(Action<'static>, Reason)> {
+        let now = Wall.now();
+        let deadline = At(now.0.saturating_add(10_000));
+        let visibility = format!("contact/{}", self.key.name);
+        let (scope, runner) = self.snapshot(visibility, now.0, now, deadline, vec![]);
+        let turn = Turn {
+            evidence,
+            quiet: false,
+            skill: None,
+            delegate: None,
+            verified_skills: &[],
+            registered_delegates: &[],
+            min_confidence: CONFIDENCE,
+        };
+        // An outage cancels the token it was given. Keep it to this question.
+        let cancel = Cancel::default();
+        let Decision { action, reason } = turn.decide(&runner, scope, &cancel).await.ok()?;
+        let action = match action {
+            Action::Reply => Action::Reply,
+            Action::Clarify => Action::Clarify,
+            _ => Action::Silence,
+        };
+        Some((action, reason))
+    }
+
+    /// Never wait for a slow screen. A lost suggestion costs nothing.
+    fn suggest(&self, run: psyche_types::RunId, decision: &Decision<'_>) {
+        let Some(events) = &self.actions else { return };
+        let (action, target) = match decision.action {
+            Action::Silence => return,
+            Action::Reply => ("reply", None),
+            Action::Clarify => ("clarify", None),
+            Action::ProposeVerifiedSkill(id) => ("propose_skill", Some(id)),
+            Action::ProposeRegisteredDelegation(id) => ("propose_delegation", Some(id)),
+        };
+        let reason = match decision.reason {
+            Reason::AnswerReady => "answer_ready",
+            Reason::MissingDetail => "missing_detail",
+            Reason::SkillFits => "skill_fits",
+            Reason::DelegateFits => "delegate_fits",
+            _ => return,
+        };
+        let _ = events.try_send(Input::live(Event::Action {
+            run: run.0.to_string(),
+            action: action.into(),
+            target: target.map(str::to_owned),
+            reason: reason.into(),
+        }));
     }
 
     pub(super) fn attach(self: &Arc<Self>, engine: Mind) -> Mind {
@@ -227,12 +285,14 @@ impl TurnObserver for Route {
             if let Ok(advice) = input
                 .advise(&materials, &runner, scope.clone(), cancel)
                 .await
-                && let Some(observer) = &self.observer
                 && !cancel.is_cancelled()
                 && turn.health.cause().is_none()
                 && Wall.now() < scope.deadline
             {
-                observer.recommendation(&scope, &advice);
+                if let Some(observer) = &self.observer {
+                    observer.recommendation(&scope, &advice);
+                }
+                self.suggest(turn.context.run, &advice.decision);
             }
         })
     }

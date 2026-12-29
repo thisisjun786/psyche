@@ -13,6 +13,22 @@ pub fn timeline(
     predicate: &str,
     known_by: Option<Moment>,
 ) -> Vec<Kept> {
+    project(records, verdicts, known_by, |row| {
+        row.claim
+            .relation
+            .as_ref()
+            .is_some_and(|r| r.subject == subject && r.predicate == predicate)
+    })
+}
+
+/// Replay standing decisions within a reader's scope. Only records connected
+/// to a selected topic participate in the result.
+pub(in crate::mind) fn project(
+    records: &[Kept],
+    verdicts: &[Verdict],
+    known_by: Option<Moment>,
+    selected: impl Fn(&Kept) -> bool,
+) -> Vec<Kept> {
     let mut ids = BTreeMap::new();
     let mut rows = BTreeMap::new();
     let mut topics = BTreeSet::new();
@@ -20,11 +36,7 @@ pub fn timeline(
         if known_by.is_some_and(|t| k.claim.learned_at > t) {
             continue;
         }
-        if k.claim
-            .relation
-            .as_ref()
-            .is_some_and(|r| r.subject == subject && r.predicate == predicate)
-        {
+        if selected(k) {
             topics.insert(k.seq);
         }
         ids.insert(record(k.seq), k.seq);

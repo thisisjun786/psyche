@@ -99,6 +99,17 @@ INPUT for chat and run combines these parts in command-line order:
   [--] TEXT                    Include one quoted argument. Use -- before a
                                leading dash and put that argument last.
 
+  --world-at UNIX_MS           Start Cradle's clock at this time instead of now.
+                               It runs on from there. No other engine sees it
+
+Move the world without a conversation (needs people in cradle.json):
+  psyche world tick [--sessions DIR] [--at UNIX_MS]
+                               Live through the time since the last step, up to
+                               now or the given time. Prints one JSON line
+  psyche world meet VISITOR RESIDENT [--sessions DIR] [--at UNIX_MS]
+                               Speak for VISITOR, a character marked outside, one
+                               JSON line per turn over stdin and stdout
+
 Run only:
   --wait-engines               Wait for the selected engines before exiting
   --jsonl                      Stream events instead of printing the answer text
@@ -192,6 +203,8 @@ pub struct Options {
     pub max_output: Option<u32>,
     pub engines: Option<String>,
     pub wait_engines: bool,
+    /// Cradle's clock starts here instead of at the computer's time, in Unix milliseconds.
+    pub world_at: Option<u64>,
     pub sessions: Option<PathBuf>,
     /// Open or create this ID, or generate a new ID if absent.
     pub session: Option<String>,
@@ -352,6 +365,15 @@ fn option_value(value: Option<String>) -> Result<String, &'static str> {
     nonblank(value.filter(|s| !s.starts_with("--") && !s.contains(char::is_control)))
 }
 
+/// Unix milliseconds. Later than the year 9999 is a mistake in the unit.
+pub(crate) fn world_time(value: &str) -> Result<u64, &'static str> {
+    value
+        .parse()
+        .ok()
+        .filter(|at| *at < 253_402_300_800_000)
+        .ok_or("expected a world time in Unix milliseconds")
+}
+
 fn skill_instructions(name: &str) -> Result<String, &'static str> {
     let skill = psyche_method::Library::default()
         .on_request("conversation", name)
@@ -413,6 +435,9 @@ fn conversation(
             }
             "--wait-engines" if mode == Mode::Run && !options.wait_engines => {
                 options.wait_engines = true;
+            }
+            "--world-at" if mode != Mode::Rpc && options.world_at.is_none() => {
+                options.world_at = Some(world_time(&option_value(args.next())?)?);
             }
             "--sessions" if options.sessions.is_none() => {
                 options.sessions = Some(option_value(args.next())?.into());

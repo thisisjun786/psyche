@@ -108,7 +108,7 @@ pub(super) fn encode_receipt(x: &Receipt) -> Value {
         Reset::ModelChanged => "model_changed",
         Reset::Withdrawn => "withdrawn",
     });
-    json!({
+    let mut line = json!({
         "rejected": x.rejected,
         "request": x.request,
         "attempt": x.attempt,
@@ -127,7 +127,11 @@ pub(super) fn encode_receipt(x: &Receipt) -> Value {
         "front": x.front,
         "reset": reset,
         "miss_reason": x.miss_reason,
-    })
+    });
+    if let Some(cost) = &x.cost_usd {
+        line["cost_usd"] = json!(cost);
+    }
+    line
 }
 
 pub(super) fn decode_receipt(v: &Value) -> Result<Receipt, StoreError> {
@@ -165,6 +169,10 @@ pub(super) fn decode_receipt(v: &Value) -> Result<Receipt, StoreError> {
             Some(_) => return Err(DAMAGED),
         },
         miss_reason: field(v, "miss_reason")?,
+        cost_usd: match v.get("cost_usd") {
+            None => None,
+            Some(_) => field(v, "cost_usd")?,
+        },
     })
 }
 
@@ -265,17 +273,21 @@ mod tests {
             reset: None,
             rejected: false,
             miss_reason: Some("unknown".into()),
+            cost_usd: None,
         }
     }
 
     #[test]
     fn old_receipts_default_to_not_rejected() {
         let mut line = encode_receipt(&receipt());
+        // A receipt without a cost keeps the bytes it always had.
+        assert!(line.get("cost_usd").is_none());
         line.as_object_mut().unwrap().remove("rejected");
         let old = decode_receipt(&stored(line)).unwrap();
         assert!(!old.rejected);
         let mut rejected = old;
         rejected.rejected = true;
+        rejected.cost_usd = Some("0.000007000000000001".into());
         assert_eq!(
             decode_receipt(&stored(encode_receipt(&rejected))).unwrap(),
             rejected

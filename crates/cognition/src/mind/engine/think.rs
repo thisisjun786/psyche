@@ -255,6 +255,7 @@ impl Engine {
     ) -> Private {
         let label = format!("moirai_{name}");
         Private {
+            attempt_ms: None,
             owner: owner.clone(),
             lane: Lane(label.clone()),
             label: label.clone(),

@@ -184,4 +184,6 @@ pub(super) struct Stored {
     #[serde(with = "reset")]
     reset: Option<Reset>,
     miss_reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    cost_usd: Option<String>,
 }

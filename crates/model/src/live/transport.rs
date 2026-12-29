@@ -22,7 +22,7 @@ use serde_json::Value;
 
 use super::{
     anthropic::Anthropic,
-    failure::{classify, invalid_wire, later, malformed},
+    failure::{classify, invalid_wire, later, malformed, unexplained},
     responses::{Responses, responses_diagnostic},
     riya::request::grok_body,
     riya::{self, Chat, Riya, RiyaReceipt, request::chat_body},
@@ -975,6 +975,15 @@ impl Answer<'_> {
                         (Some(trouble), Some(direct)) => {
                             let account = attempt.usage.account.as_deref().unwrap_or_default();
                             Err(direct.interrupted(account, trouble, &attempt.model))
+                        }
+                        // The answer is whole. An error after it, such as one
+                        // from the gateway's own bookkeeping, takes nothing back.
+                        _ if chat.answered() => chat.finish(secret, attempt),
+                        // The request was accepted and an answer was on its way,
+                        // so whatever broke it off may not happen again.
+                        _ if error == unexplained(200) && chat.began() => {
+                            attempt.retry_reason = Some(GATEWAY);
+                            Err(later())
                         }
                         _ => Err(error),
                     }

@@ -603,7 +603,7 @@ fn resume_meeting(letter: &str) {
         .collect();
     let draft = living.read(&close, &asked).unwrap();
     let before = block(restart(&pages).life()).unwrap();
-    assert!(living.tell(&before, "kite", &[]).is_none());
+    assert!(living.tell(&before, At(before.now), "kite", &[]).is_none());
     assert!(before.plans.values().all(|p| p.aim != "Chart the bay."));
     pages.append(close, draft);
     assert!(
@@ -635,17 +635,21 @@ fn resume_meeting(letter: &str) {
         1
     );
     assert!(!serde_json::to_string(&after).unwrap().contains(letter));
-    assert!(living.tell(&after, "fern", &[]).is_none());
+    assert!(living.tell(&after, At(after.now), "fern", &[]).is_none());
     for agent in ["kite", "reed"] {
         let note = living
-            .tell(&after, agent, &[])
+            .tell(&after, At(after.now), agent, &[])
             .expect("a meeting matters without a change of heart");
         assert_eq!(note.seen, contracts::outlets::Seen::ModelOnly);
         assert_eq!(note.text.matches(scene).count(), 1);
         assert!(!note.text.contains("Private") && !note.text.contains(letter));
         assert!(note.text.contains("Fiction") && note.text.contains("permission"));
         assert_eq!(note.from, [super::source(event.seq)]);
-        assert!(living.tell(&after, agent, &note.from).is_none());
+        assert!(
+            living
+                .tell(&after, At(after.now), agent, &note.from)
+                .is_none()
+        );
     }
 }
 

@@ -45,8 +45,10 @@ fn setting() -> Setting {
                 voice: "Plain.".into(),
                 home: format!("{id}-home"),
                 knows: vec![format!("secret-{id}-key hangs behind the door.")],
+                secrets: vec![format!("secret-{id}-debt was never paid.")],
                 wakes: 480,
                 sleeps: 1320,
+                outside: false,
             })
             .into(),
         places,
@@ -704,7 +706,10 @@ async fn days_follow_each_other_in_one_sound_world() {
     let living = town.worker(town.seat());
     let mut told = 0;
     for id in VILLAGERS {
-        for note in [living.tell(&life, id, &[]), living.today(&life, id)] {
+        for note in [
+            living.tell(&life, At(life.now), id, &[]),
+            living.today(&life, At(life.now), id),
+        ] {
             let Some(note) = note else { continue };
             assert!(
                 !note.text.contains("between-") && !note.text.contains("secret-"),
@@ -892,7 +897,10 @@ async fn new_words_for_a_date_bring_the_other_nothing_but_the_day() {
         assert_eq!(bodies(&records).iter().any(worded), taken);
         let living = town.worker(town.seat());
         for id in VILLAGERS {
-            for note in [living.tell(&life, id, &[]), living.today(&life, id)] {
+            for note in [
+                living.tell(&life, At(life.now), id, &[]),
+                living.today(&life, At(life.now), id),
+            ] {
                 assert!(note.is_none_or(|n| !n.text.contains("-worded")));
             }
         }

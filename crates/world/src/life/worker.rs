@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 //! Joins the parts into one worker for the runtime driver.
-use super::{KIND, bond, book::Book, clock, day, known, ledger::*, meet, post, reach};
+use super::{
+    KIND, bond, book::Book, clock, day, guest, guest::Guest, known, ledger::*, meet, post, reach,
+};
 use crate::{Memories, draw::memory};
 use contracts::{
     At, BoxFuture, Json, Owner,
@@ -43,6 +45,7 @@ pub struct Living {
     seat: Arc<dyn Commit>,
     news: Option<Arc<dyn News>>,
     memories: Option<Arc<dyn Memories>>,
+    guest: Option<Arc<dyn Guest>>,
     // Taken out while reading. A cancelled read drops it, and the next one starts over.
     book: Mutex<Option<Book>>,
     chosen: Mutex<Option<Chosen>>,
@@ -62,6 +65,7 @@ impl Living {
             seat,
             news: None,
             memories: None,
+            guest: None,
             book: Mutex::new(None),
             chosen: Mutex::new(None),
         })
@@ -79,6 +83,48 @@ impl Living {
         self
     }
 
+    /// Lets characters marked `outside` call on others. Without it their open meeting waits
+    /// until the grace period is over, and then they count as gone.
+    #[must_use]
+    pub fn with_guest(mut self, guest: Arc<dyn Guest>) -> Self {
+        self.guest = Some(guest);
+        self
+    }
+
+    /// Whether `visitor` could call on `resident` at `now`, with everything due before it done.
+    ///
+    /// # Errors
+    /// Says in plain words why not.
+    pub fn receives(
+        &self,
+        life: &Life,
+        now: At,
+        visitor: &str,
+        resident: &str,
+    ) -> Result<(), &'static str> {
+        guest::call(
+            &self.setting,
+            life,
+            now.0.max(life.now),
+            (visitor, resident),
+        )
+        .map(|_| ())
+    }
+
+    /// What the world as recorded in `life` waits for in a guest's meeting: its id, the number
+    /// of the turn that is theirs, and how many turns are left with it.
+    pub fn awaits(&self, life: &Life) -> Option<(MeetingId, u32, u32)> {
+        match meet::due(&self.setting, life) {
+            Some(Due::Turn { meeting, n, agent })
+                if self.setting.person(&agent).is_some_and(|p| p.outside) =>
+            {
+                let left = self.setting.rules.turns.saturating_sub(n.saturating_sub(1));
+                Some((meeting, n, left))
+            }
+            _ => None,
+        }
+    }
+
     /// The world as its records have it. Only records added since the last read are read.
     pub async fn life(&self) -> Result<Life, WorkerError> {
         Ok(self.read_book().await?.0)
@@ -86,17 +132,24 @@ impl Living {
 
     /// What `agent` has to tell the person who comes back. `told` holds the
     /// sources of the notes already given in earlier conversations.
-    pub fn tell(&self, life: &Life, agent: &str, told: &[SourceRef]) -> Option<Note> {
+    /// `now` is the hour of the conversation, which the world may not have reached yet.
+    pub fn tell(&self, life: &Life, now: At, agent: &str, told: &[SourceRef]) -> Option<Note> {
         let told: BTreeSet<Seq> = told
             .iter()
             .filter_map(|s| s.id.strip_prefix("record:")?.parse().ok())
             .collect();
-        reach::tell(&self.setting, life, agent, &told)
+        reach::tell(&self.setting, life, now.0, agent, &told)
     }
 
     /// Where `agent` is and what they last did today, for a conversation that is about to start.
-    pub fn today(&self, life: &Life, agent: &str) -> Option<Note> {
-        reach::today(&self.setting, life, agent)
+    /// `now` is its hour, which the world may not have reached yet.
+    pub fn today(&self, life: &Life, now: At, agent: &str) -> Option<Note> {
+        reach::today(&self.setting, life, now.0, agent)
+    }
+
+    /// The hour, for a conversation that goes on after the hour in the notes `told` has passed.
+    pub fn later(&self, life: &Life, now: At, agent: &str, told: &[Note]) -> Option<Note> {
+        reach::later(&self.setting, life, now.0, agent, told)
     }
 
     /// Shared meetings and matters held by `from` concerning `toward`, oldest first.
@@ -201,7 +254,22 @@ impl Living {
         let (life, seen, finished) = self.read_book().await?;
         let outside = self.outside(now, &finished).await?;
         let meeting = meet::due(&self.setting, &life);
-        let Some(due) = clock::next(&self.setting, &life, meeting, &outside, now.0) else {
+        let time = now.0.max(life.now);
+        let guest = self.guest.as_deref();
+        let words = guest::turn(&self.setting, &life, meeting.as_ref(), guest, time);
+        if words == Some(None) {
+            return Ok(None);
+        }
+        let due = clock::next(&self.setting, &life, meeting, &outside, now.0).or_else(|| {
+            // A refused call is the host's to notice, with `receives`.
+            let (visitor, resident) = guest?.visits()?;
+            let encounter = guest::call(&self.setting, &life, time, (&visitor, &resident)).ok()?;
+            Some(Due::Visit {
+                at: time,
+                encounter,
+            })
+        });
+        let Some(due) = due else {
             return Ok(None);
         };
         let at = clock::instant(&life, &due);
@@ -223,6 +291,7 @@ impl Living {
         let mut made_from = vec![];
         let ready = match &due {
             Due::Tick { at } => Some(Body::Tick(super::judge::tick(&self.setting, &life, *at))),
+            Due::Visit { at, encounter } => Some(guest::arrive(*at, encounter)),
             Due::Open { at, encounter } | Due::Chat { at, encounter } => {
                 let talking = self
                     .news
@@ -274,6 +343,7 @@ impl Living {
             Due::Turn { .. } | Due::Close { .. } if again => {
                 Some(meet::give_up(&self.setting, &life, &due))
             }
+            Due::Turn { .. } => words.flatten(),
             _ => None,
         };
         if let Some(body) = ready {
@@ -282,7 +352,7 @@ impl Living {
             let proposal = self.proposal(&body, at, made_from)?;
             return Ok(Some(Todo::Ready(step, vec![proposal])));
         }
-        let minds = minds(&life, &due);
+        let minds = minds(&self.setting, &life, &due);
         step.basis = said(&life, &due);
         step.basis
             .extend(outside_words(&life, &due, &minds).into_keys().map(source));
@@ -331,7 +401,7 @@ impl Living {
         // A fallback has no new prose and must be able to finish the step.
         if asked.is_some() {
             let mut notes: Vec<_> = remembered.iter().map(|(_, text)| text.as_str()).collect();
-            notes.extend(outside_words(life, due, &minds(life, due)).into_values());
+            notes.extend(outside_words(life, due, &minds(&self.setting, life, due)).into_values());
             if !notes.is_empty() {
                 let mut written =
                     serde_json::to_value(&body).map_err(|e| WorkerError(e.to_string()))?;
@@ -389,7 +459,7 @@ fn omit_ledger_fields(value: &mut Value) {
 }
 
 /// The characters whose own mind a step asks.
-fn minds(life: &Life, due: &Due) -> Vec<AgentId> {
+fn minds(setting: &Setting, life: &Life, due: &Due) -> Vec<AgentId> {
     match due {
         Due::Wake { agent, .. }
         | Due::Rethink { agent, .. }
@@ -399,6 +469,7 @@ fn minds(life: &Life, due: &Due) -> Vec<AgentId> {
             .meeting
             .iter()
             .flat_map(|running| running.open.encounter.agents.clone())
+            .filter(|id| setting.person(id).is_some_and(|p| !p.outside))
             .collect(),
         _ => Vec::new(),
     }
@@ -480,6 +551,9 @@ impl Worker for Living {
             let (life, _, finished) = self.read_book().await?;
             let outside = self.outside(now, &finished).await?;
             let meeting = meet::due(&self.setting, &life);
+            if let Some(at) = guest::leaves_at(&self.setting, &life, meeting.as_ref()) {
+                return Ok(Some(At(at.max(now.0.saturating_add(1)))));
+            }
             Ok(clock::wake_at(&self.setting, &life, meeting.as_ref(), &outside, now.0).map(At))
         })
     }

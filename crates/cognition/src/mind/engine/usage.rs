@@ -192,6 +192,7 @@ mod tests {
             front: [0; 32],
             reset: None,
             miss_reason: None,
+            cost_usd: None,
         };
         tally.receipt("a", "think/v1/period/q", &receipt);
         receipt.rejected = false;

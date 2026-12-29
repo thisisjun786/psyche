@@ -190,6 +190,7 @@ mod tests {
                 first_piece: None,
                 ended: At(11),
                 usage: Default::default(),
+                cost_usd: None,
                 retry_reason: None,
             };
             let (_, receipt) = log.0.lock().unwrap().finish(sample).unwrap();

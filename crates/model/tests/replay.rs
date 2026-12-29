@@ -160,6 +160,7 @@ fn used() -> Entry {
         reset: None,
         rejected: false,
         miss_reason: None,
+        cost_usd: None,
     }))
 }
 fn shorten(cut: u64) -> Shortened {
@@ -981,6 +982,7 @@ fn changing_models_and_back_cannot_restore_private_items() {
 
 fn private_run(effort: &str) -> Private {
     Private {
+        attempt_ms: None,
         call: None,
         thinking: None,
         max_output: None,

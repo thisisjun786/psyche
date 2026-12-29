@@ -46,6 +46,15 @@ fn start() -> Result<Exit, Failure> {
     if args.first().is_some_and(|first| first == "models") {
         return psyche_core::models::execute(&args, &mut io::stdout().lock());
     }
+    if args.first().is_some_and(|first| first == "world") {
+        config::gateway().map_err(|message| Failure::new(Exit::Config, message))?;
+        config::check_calls().map_err(|message| Failure::new(Exit::Config, message))?;
+        return psyche_core::live::world::execute(
+            &args,
+            &mut io::BufReader::new(io::stdin()),
+            &mut io::stdout().lock(),
+        );
+    }
     let app = psyche_core::live::App::command();
     #[cfg(feature = "evaluation-clock")]
     let (app, args) = match args.as_slice() {

@@ -38,6 +38,8 @@ pub struct Measurement {
     pub first_piece: Option<At>,
     pub ended: At,
     pub usage: Usage,
+    /// The gateway's own decimal text, if it reported a cost.
+    pub cost_usd: Option<String>,
     /// Safe to show after the caller has exhausted its retry budget.
     pub retry_reason: Option<&'static str>,
 }
@@ -50,7 +52,8 @@ impl Measurement {
         reset: Option<Reset>,
         prior: Option<(&Wire, &Receipt)>,
     ) -> Receipt {
-        usage::receipt(
+        let cost_usd = self.cost_usd;
+        let receipt = usage::receipt(
             Attempt {
                 rejected: self.rejected,
                 request: number.0,
@@ -65,7 +68,11 @@ impl Measurement {
             wire,
             self.usage,
             prior,
-        )
+        );
+        Receipt {
+            cost_usd,
+            ..receipt
+        }
     }
 }
 
@@ -138,6 +145,7 @@ impl Drop for SendGuard<'_> {
             first_piece: self.first_piece,
             ended: self.recorder.clock.now(),
             usage: std::mem::take(&mut self.usage),
+            cost_usd: self.billing.as_ref().and_then(|b| b.cost.clone()),
             retry_reason: self.retry_reason,
         };
         if let Some(permit) = self.permit.take() {

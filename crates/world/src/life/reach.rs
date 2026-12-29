@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //! What a character has to tell the person who comes back.
-use super::{ask, judge, known, ledger::*};
+use super::{ask, clock, judge, known, ledger::*, meet};
 use contracts::outlets::{Note, Seen, SourceRef};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -18,9 +18,9 @@ fn frame(name: &str) -> String {
     )
 }
 
-fn note(setting: &Setting, life: &Life, text: &str, records: BTreeSet<Seq>) -> Note {
+fn note(setting: &Setting, now: Ms, text: &str, records: BTreeSet<Seq>) -> Note {
     Note {
-        text: ask::as_told(setting, text, life.now),
+        text: ask::as_told(setting, text, now),
         from: records
             .into_iter()
             .map(|seq| SourceRef {
@@ -30,6 +30,50 @@ fn note(setting: &Setting, life: &Life, text: &str, records: BTreeSet<Seq>) -> N
             .collect(),
         seen: Seen::ModelOnly,
     }
+}
+
+/// The world only moves when it settles a step, and a conversation can start hours later.
+/// So the hour is always the caller's, and never earlier than what is already recorded.
+fn hour(life: &Life, now: Ms) -> Ms {
+    now.max(life.now)
+}
+
+fn now_is(setting: &Setting, now: Ms) -> String {
+    format!("Now it is {}", setting.stamp(now))
+}
+
+/// The hour alone, once the one they were last told is no longer right. `told` holds the notes
+/// already given, which stay in the conversation as they were.
+pub(crate) fn later(
+    setting: &Setting,
+    life: &Life,
+    now: Ms,
+    agent: &str,
+    told: &[Note],
+) -> Option<Note> {
+    const CLOSE: Ms = 10;
+    let now = hour(life, now);
+    let recent = |note: &Note| {
+        (0..CLOSE).any(|m| {
+            let then = now_is(setting, now.saturating_sub(m * 60_000));
+            note.text.contains(&format!("{then} there"))
+        })
+    };
+    let person = setting.person(agent)?;
+    if told.is_empty() || told.iter().any(recent) {
+        return None;
+    }
+    let text = format!(
+        "{}\n{} there. An hour given earlier is over.",
+        frame(&person.name),
+        now_is(setting, now)
+    );
+    Some(note(setting, now, &text, BTreeSet::new()))
+}
+
+/// Whether something was due before `now` that no record settles yet.
+fn behind(setting: &Setting, life: &Life, now: Ms) -> bool {
+    clock::next(setting, life, meet::due(setting, life), &[], now).is_some()
 }
 
 struct News {
@@ -88,9 +132,11 @@ fn sources(plan: &Plan) -> impl Iterator<Item = Seq> {
 pub(crate) fn tell(
     setting: &Setting,
     life: &Life,
+    now: Ms,
     agent: &str,
     told: &BTreeSet<Seq>,
 ) -> Option<Note> {
+    let now = hour(life, now);
     let person = setting.person(agent)?;
     let mut news = vec![];
     // Only a participant's shared account can bring a meeting back. A sight,
@@ -139,7 +185,7 @@ pub(crate) fn tell(
         return None;
     }
     news.sort_by_key(|n| std::cmp::Reverse((setting.day(n.at), n.weight, n.at)));
-    let mut text = frame(&person.name);
+    let mut text = format!("{}\n{} there.", frame(&person.name), now_is(setting, now));
     let mut records = BTreeSet::new();
     let mut rest: Vec<_> = news.into_iter().enumerate().collect();
     // A record given here counts as told, so everything new it brought is given with it.
@@ -152,22 +198,27 @@ pub(crate) fn tell(
         text.push_str(&format!("\n{day} — {}", item.text));
         records.extend(item.records);
     }
-    Some(note(setting, life, &text, records))
+    Some(note(setting, now, &text, records))
 }
 
 /// Whether the hour of a dated step has passed. The date stays on the plan until bedtime.
-fn over_by_now(life: &Life, at: Ms) -> bool {
-    at < life.now || life.judged == Some(at)
+fn over_by_now(life: &Life, now: Ms, at: Ms) -> bool {
+    at < now || life.judged == Some(at)
 }
 
-/// The day they are in, what of it still lies ahead and nothing cut short.
-pub(crate) fn today(setting: &Setting, life: &Life, agent: &str) -> Option<Note> {
+/// The day they are in, what of it still lies ahead and nothing cut short. `now` is the hour of
+/// the conversation. Where no record has settled the time since the last one, the note says so.
+pub(crate) fn today(setting: &Setting, life: &Life, now: Ms, agent: &str) -> Option<Note> {
+    let now = hour(life, now);
+    let unsettled = behind(setting, life, now) && setting.stamp(now) != setting.stamp(life.now);
+    // Where they are is known for `now`, or else for the last hour that was settled.
+    let seen = if unsettled { life.now } else { now };
     let person = setting.person(agent)?;
     let stay = life.stays.get(agent)?;
     let place = &setting.place(&stay.place)?.name;
-    let way = judge::departed(setting, life, agent, life.now);
+    let way = judge::departed(setting, life, agent, seen);
     let place = match way.and_then(|w| setting.place(&w.to)) {
-        _ if stay.back_at > life.now => format!("on your way back to {place}"),
+        _ if stay.back_at > seen => format!("on your way back to {place}"),
         Some(to) => format!("on your way from {place} to {}", to.name),
         None => format!("at {place}"),
     };
@@ -259,9 +310,9 @@ pub(crate) fn today(setting: &Setting, life: &Life, agent: &str) -> Option<Note>
         if plan.state == PlanState::Held {
             open.push_str(" On hold since a gap.");
         }
-        match &plan.coming(setting, life.now) {
+        match &plan.coming(setting, now) {
             Some(next) => {
-                let (lead, end) = if over_by_now(life, next.at) {
+                let (lead, end) = if over_by_now(life, now, next.at) {
                     ("It was set for", " That hour is over.")
                 } else {
                     ("Next,", "")
@@ -280,11 +331,18 @@ pub(crate) fn today(setting: &Setting, life: &Life, agent: &str) -> Option<Note>
             None => open.push_str(" No time is set."),
         }
     }
+    let place = if unsettled {
+        format!(
+            "{} there. At {} you were {place}. You cannot say yet what came of the time since then.",
+            now_is(setting, now),
+            setting.stamp(life.now)
+        )
+    } else {
+        format!("{} there and you are {place}.", now_is(setting, now))
+    };
     let mut text = format!(
-        "{}\nNow it is {} there and you are {}.\nYour day, {}:{}",
+        "{}\n{place}\nYour day, {}:{}",
         frame(&person.name),
-        setting.stamp(life.now),
-        place,
         date(day),
         done.concat()
     );
@@ -310,5 +368,5 @@ pub(crate) fn today(setting: &Setting, life: &Life, agent: &str) -> Option<Note>
         let how = status(plan).map_or("", |(_, how)| how);
         text.push_str(&format!("\n- {how}: {}", ended(setting, plan)));
     }
-    Some(note(setting, life, &text, records))
+    Some(note(setting, now, &text, records))
 }

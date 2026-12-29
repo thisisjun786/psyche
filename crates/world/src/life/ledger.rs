@@ -52,9 +52,16 @@ pub struct Character {
     /// What they know before the first day. Nobody else is assumed to know it.
     #[serde(default)]
     pub knows: Vec<String>,
+    /// What they keep from everyone. Someone they have never talked with cannot get it out of
+    /// them: until then a talk only tells them that there is something.
+    #[serde(default)]
+    pub secrets: Vec<String>,
     /// Usual local minutes of the day. A bedtime below the waking time is after midnight.
     pub wakes: u32,
     pub sleeps: u32,
+    /// Someone else speaks for them. They have no day here and are met only when they call.
+    #[serde(default)]
+    pub outside: bool,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -783,6 +790,11 @@ pub enum Due {
         day: u32,
         at: Ms,
     },
+    /// A guest calls on someone.
+    Visit {
+        at: Ms,
+        encounter: Encounter,
+    },
     Outside(Outside),
     Gap {
         from: Ms,
@@ -807,6 +819,9 @@ impl Due {
                 format!("life/{agent}/{day}/again/{last}")
             }
             Self::Tick { at } => format!("tick/{at}"),
+            Self::Visit { at, encounter } => {
+                format!("visit/{at}/{}", encounter.agents.join("+"))
+            }
             Self::Chat { at, encounter } => format!("{}/chat", meeting_id(*at, encounter)),
             Self::Open { at, encounter } => format!("{}/open", meeting_id(*at, encounter)),
             Self::Turn { meeting, n, .. } => format!("{meeting}/{n}"),

@@ -348,6 +348,17 @@ pub fn execute(
     };
     let result = drive();
     if let Err(error) = live.close() {
+        // The turn ended before the drain, and its answer is recorded. Work that
+        // only runs beside it stays pending and does not turn the turn into a failure.
+        if !matches!(result, Err(_) | Ok(Exit::Failed))
+            && let Some(beside) = beside_the_turn(&error)
+        {
+            writeln!(
+                err,
+                "psyche: the answer is complete. Background work stopped because {beside}. It continues when Psyche opens again."
+            )?;
+            return result;
+        }
         // The event loop already displayed a terminal module error. A
         // failure discovered only while draining still needs a diagnostic.
         if !matches!(result, Ok(Exit::Failed))
@@ -362,4 +373,16 @@ pub fn execute(
         }
     }
     result
+}
+
+/// A failure that can only come from an engine working beside the conversation,
+/// once the turn is over. Losing the journal or the runtime is never one of them.
+fn beside_the_turn(error: &io::Error) -> Option<&'static str> {
+    use psyche_runtime::{Error, Module};
+    match error.get_ref()?.downcast_ref::<Error>()? {
+        Error::Unavailable(Module::Gateway) => Some("the model gateway is unavailable"),
+        Error::Unavailable(Module::Moirai) => Some("Moirai memory is unavailable"),
+        Error::Unavailable(Module::Cradle) => Some("Cradle is unavailable"),
+        _ => None,
+    }
 }

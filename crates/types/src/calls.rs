@@ -62,6 +62,10 @@ pub struct CallProfile {
     pub thinking: Option<Json>,
     /// Output tokens, thinking included. `None` takes the host's limit.
     pub max_output: Option<u32>,
+    /// The longest one send may take. `None` leaves it to the engine.
+    pub attempt_ms: Option<u64>,
+    /// The longest one request may take with all its retries. `None` leaves it to the engine.
+    pub total_ms: Option<u64>,
 }
 
 impl CallProfile {
@@ -72,10 +76,12 @@ impl CallProfile {
             effort: effort.into(),
             thinking: None,
             max_output: None,
+            attempt_ms: None,
+            total_ms: None,
         }
     }
 
-    /// The settings a request was actually made with.
+    /// The settings a request was actually made with. Its time limits were the engine's to choose.
     #[must_use]
     pub fn of(run: &Private) -> Self {
         Self {
@@ -83,6 +89,8 @@ impl CallProfile {
             effort: run.effort.clone(),
             thinking: run.thinking.clone(),
             max_output: run.max_output,
+            attempt_ms: None,
+            total_ms: None,
         }
     }
 }

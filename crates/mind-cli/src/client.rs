@@ -103,6 +103,7 @@ impl Client {
         now: &str,
     ) -> Result<String> {
         let mut run = Private {
+            attempt_ms: None,
             call: None,
             thinking: None,
             max_output: None,

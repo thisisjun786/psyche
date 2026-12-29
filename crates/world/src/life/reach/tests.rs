@@ -5,6 +5,15 @@ use serde_json::json;
 
 type Step = (String, Ms, Body);
 
+/// Most tests look at the very moment of the last record.
+fn today(setting: &Setting, life: &Life, agent: &str) -> Option<Note> {
+    super::today(setting, life, life.now, agent)
+}
+
+fn tell(setting: &Setting, life: &Life, agent: &str, told: &BTreeSet<Seq>) -> Option<Note> {
+    super::tell(setting, life, life.now, agent, told)
+}
+
 fn trip(day: u64, what: &str, result: Outcome) -> Step {
     let time = at(day, 0, 5);
     let verdict = Verdict {
@@ -285,6 +294,49 @@ fn each_thing_keeps_its_own_time_and_place() {
     let text = today(&s, &life, "reed").unwrap().text;
     assert!(text.contains("- 2026-03-02 Monday 00:05, pier: Two nets are whole again."));
     assert!(text.contains("you are at cafe.") && !text.contains("Set out to mend"));
+}
+
+#[test]
+fn the_hour_is_the_conversations_and_not_that_of_the_last_record() {
+    let mut s = setting();
+    s.promises = vec![Promise {
+        next: Next {
+            at: at(0, 12, 0),
+            ..promise("Chart").next
+        },
+        ..promise("Chart the bay.")
+    }];
+    let mut woke = wake(vec![]);
+    woke.1 = at(0, 7, 30);
+    if let Body::Wake(w) = &mut woke.2 {
+        (w.day, w.at, w.until) = (0, at(0, 7, 30), at(0, 23, 0));
+    }
+    s.cast.retain(|p| p.id == "reed");
+    s.ties.clear();
+    let life = fold(&s, &[woke]);
+    assert_eq!(life.now, at(0, 7, 30));
+    // Nothing was due since, so they are still where they were.
+    let quiet = super::today(&s, &life, at(0, 9, 5), "reed");
+    assert_eq!(quiet, None, "nothing has happened yet today");
+
+    let life = fold(&s, &[trip(0, "Read the gauge.", Outcome::Went)]);
+    let text = |now| super::today(&s, &life, now, "reed").unwrap().text;
+    assert!(
+        text(at(0, 0, 6)).contains("Now it is 2026-03-02 Monday 00:06 there and you are at pier.")
+    );
+    assert!(!text(at(0, 0, 6)).contains("That hour is over."));
+    // They were due to wake at half past seven, and no record says how that went.
+    let late = text(at(0, 13, 20));
+    assert!(late.contains("Now it is 2026-03-02 Monday 13:20 there. At 2026-03-02 Monday 00:05 you were at pier. You cannot say yet"));
+    // A clock behind the records does not take the world back.
+    assert!(text(0).contains("Now it is 2026-03-02 Monday 00:05 there"));
+
+    let life = fold(&s, &[chat(0, "kite", Some("Returned the book."))]);
+    let news = super::tell(&s, &life, at(0, 15, 50), "reed", &BTreeSet::new()).unwrap();
+    assert!(
+        news.text
+            .contains("Now it is 2026-03-02 Monday 15:50 there.")
+    );
 }
 
 #[test]

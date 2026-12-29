@@ -152,6 +152,7 @@ fn round_trip(format: Format) {
         reset,
         rejected: false,
         miss_reason: None,
+        cost_usd: None,
     };
     block(session.record(Entry::Used(Box::new(receipt)))).unwrap();
     let (raw, stop) = match format {

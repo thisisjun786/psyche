@@ -19,6 +19,7 @@ use tokio::time::Instant;
 
 fn run() -> Private {
     Private {
+        attempt_ms: None,
         call: None,
         thinking: None,
         max_output: None,
@@ -380,6 +381,58 @@ async fn model_errors_and_deadlines_keep_one_receipt_per_attempt() {
     assert_eq!(start.elapsed(), Duration::from_millis(run().limits.ms));
     assert_eq!(result.usage, [report()]);
     assert!(log.sends.lock().unwrap()[1].1.expired());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_slow_send_is_cut_so_that_its_retry_still_fits_the_total() {
+    let mut task = retry_run();
+    task.attempt_ms = Some(1_000);
+    // Silent, then stuck in the middle of an answer, then complete.
+    let (runtime, log) = host(vec![Script::Silent, Script::Hang, done("3")]);
+    let start = Instant::now();
+    let result = runtime
+        .private(task.clone(), None, &Cancel::default())
+        .await;
+    assert_eq!(result.end, PrivateEnd::Answer(Json("3".into())));
+    assert_eq!(
+        start.elapsed(),
+        Duration::from_millis(1_000 + 2_000 + 1_000 + 4_000)
+    );
+    assert_eq!(result.usage.len(), 3);
+    assert_eq!(log.requests.lock().unwrap().len(), 1);
+
+    // Answers that never end keep the counted try. Silence gives it back.
+    let (runtime, _) = host((0..3).map(|_| Script::Hang).collect());
+    let result = runtime
+        .private(task.clone(), None, &Cancel::default())
+        .await;
+    assert!(
+        matches!(result.end, PrivateEnd::Refused(_)),
+        "{:?}",
+        result.end
+    );
+    let (runtime, _) = host((0..3).map(|_| Script::Silent).collect());
+    let result = runtime
+        .private(task.clone(), None, &Cancel::default())
+        .await;
+    assert!(
+        matches!(result.end, PrivateEnd::ModelFailed(_)),
+        "{:?}",
+        result.end
+    );
+
+    // The total still stops everything.
+    task.limits.ms = 3_500;
+    let (runtime, log) = host(vec![Script::Hang, Script::Hang, done("3")]);
+    let start = Instant::now();
+    let result = runtime.private(task, None, &Cancel::default()).await;
+    assert!(
+        matches!(result.end, PrivateEnd::Refused(_)),
+        "{:?}",
+        result.end
+    );
+    assert_eq!(start.elapsed(), Duration::from_millis(3_500));
+    assert_eq!(log.sends.lock().unwrap().len(), 2);
 }
 
 #[tokio::test(start_paused = true)]

@@ -250,7 +250,7 @@ call you want to change:
 | `organize` | Comparing and reflecting on memories | `low` | 32768 |
 | `dreamer` | Observations about people | `high` | 32768 |
 | `reaction` | Choosing a public phrase | `high` | 32768 |
-| `world` | Cradle simulation | `low` | 4096 |
+| `world` | Cradle simulation | `low` | 32768 |
 
 On the direct ChatGPT subscription, `gpt-6.2-sol` uses `low` for extraction
 when thinking is unset. Explicit `off` and `minimal` are rejected before
@@ -285,6 +285,11 @@ export PSYCHE_CALL_KINDS='{
   support only some of the levels.
 - `max_output_tokens` includes thinking. For `chat` it overrides
   `PSYCHE_MAX_OUTPUT`, and `--max-output` overrides both.
+- `attempt_seconds` and `total_seconds` apply only to `world`, from 1 to 3600.
+  The first limits one send, the second a request with all its retries. Unset,
+  they are 150 and 360 with `off` or `low` thinking, and 360 and 600 otherwise.
+  A step that fails after an answer began waits for about the sum of its
+  requests before the next try, so long totals also slow recovery.
 - `endpoint` is inherited as a whole, so a key only goes to its own URL.
   `wire_format` is `anthropic-messages`, `openai-responses` or `openai-chat`.
   `api_key_env` names a variable that starts with `PSYCHE_KEY_`. Never put the
@@ -517,6 +522,8 @@ during a step, this option reports the lease deadline on stderr and waits
 to retry. Temporary lookup and worker failures get up to two retries with
 longer waits. Restarting preserves the recorded failure count. A required
 engine that cannot recover stops the run, including outward actions.
+If it fails after the answer is complete, the answer and exit code stand, a
+warning names the failure and the work continues when Psyche opens again.
 Psyche names the failing part in a system error. Repair it and resume the
 same session to continue from the last confirmed record. An uncertain
 outward action must be checked before it can run again.
@@ -574,8 +581,12 @@ from midnight, and `utc_offset_min` says how far local time is from UTC.
 }
 ```
 
-`travel_min`, `ties`, `seeds`, `promises` and a character's `knows` are
-optional. Keep the file unchanged once the first day has begun. A name or
+`travel_min`, `ties`, `seeds`, `promises`, `turns` and a character's `knows`,
+`secrets` and `outside` are optional. `turns` is the most turns one meeting
+takes, from 2 to 100 (default 12). Text in `secrets` stays out of the
+character's requests until they have talked with that person before, so a
+quarrel at a first meeting cannot draw it out. An `outside` character has no
+day of their own. Another program speaks for them, as described below. Keep the file unchanged once the first day has begun. A name or
 place that does not exist prevents startup with Cradle enabled.
 
 To connect the village to a conversation, include the agent you talk to
@@ -609,11 +620,44 @@ the agent witnessed. Only the shared account goes to Moirai for private
 interpretation. This still works with Cradle off. It never changes the
 meeting or grants permission to act.
 
+### Moving the world without a conversation
+
+`psyche world` needs the village object in `cradle.json` and the usual
+gateway settings. It uses the `world` settings of `PSYCHE_CALL_KINDS` and the
+background budget.
+
+```sh
+psyche world tick
+psyche world tick --at 1893488400000
+psyche world meet guest b --at 1893488400000
+```
+
+`tick` lives through everything since the last recorded step, each thing at
+its own hour, up to now or to `--at`. An absence longer than seven days
+starts with one gap. It prints one JSON line with the time reached, the
+number of steps and the time of the next one. If a step fails for good, the
+line says `"settled":false`, the exit code is nonzero and the next run goes
+on from there. World time never goes back. An earlier `--at` exits 2.
+
+`meet` first does the same and then brings an `outside` character to a
+resident who is awake and free. Each output line is an event: `opened`,
+`turn`, `your_turn`, `error`, `paused` or `closed`. Answer `your_turn` with
+one line such as `{"say":"Hello.","does":"Waves.","leaves":false}`. Every
+field is optional, and an empty object is a silence. When input ends the
+meeting pauses with exit code 5. Run the command again to continue it with
+the turns so far. A guest who stays away for two hours of world time counts
+as gone.
+
+`--world-at UNIX_MS` on `chat` and `run` starts Cradle's clock at that time.
+It runs on from there, and nothing else sees it. Pass it again when you
+reopen a simulated world.
+
 `psyche cache` separates conversation, child and engine usage. When there
 are child journals, the total includes all three. `psyche cache --session first`
 shows that conversation and its children. Add `--jsonl` to inspect each attempt. Rejected attempts
 keep their reported counts for inspection and are excluded from totals
-and misses. A question mark indicates a missing count.
+and misses. A question mark indicates a missing count. `cost_usd` holds the
+price the gateway reported for an engine call, or null without one.
 
 ## Continuing after a forced end
 

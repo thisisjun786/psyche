@@ -148,6 +148,7 @@ fn finish(
         front,
         reset: attempt.reset,
         miss_reason: None,
+        cost_usd: None,
     };
     if !current.rejected {
         current.miss_reason =

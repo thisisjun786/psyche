@@ -211,7 +211,7 @@ impl Privacy<'_> {
             .ok_or_else(blocked)
     }
 
-    fn text(&self, text: &str) -> Result<String, ModelError> {
+    pub(crate) fn text(&self, text: &str) -> Result<String, ModelError> {
         match self.journal_block(Block::Text(text.into()))? {
             Block::Text(text) => Ok(text),
             _ => Err(blocked()),

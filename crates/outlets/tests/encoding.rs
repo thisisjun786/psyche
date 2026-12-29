@@ -407,3 +407,38 @@ fn thinking_settings_use_each_direct_protocols_own_fields() {
         Err(ModelError::Fatal(reason)) if reason.contains("token budget")
     ));
 }
+
+#[test]
+fn new_gpt_models_get_the_shared_text_first_and_the_sessions_own_text_apart() {
+    let sent = |model: &str, fixed: &str, session: &str| {
+        let mut request = request();
+        request.model = model.into();
+        request.instructions = Instructions {
+            fixed: fixed.into(),
+            session: session.into(),
+        };
+        encode(&request, Format::Responses)
+    };
+    let one = sent("gpt-6.2-sol", "shared", "first");
+    let value = body(&one);
+    assert!(value.get("instructions").is_none());
+    let developer = |text: &str| json!({"type":"message","role":"developer","content":[{"type":"input_text","text":text}]});
+    assert_eq!(value["input"][0], developer("shared"));
+    assert_eq!(value["input"][1], developer("first"));
+    assert_eq!(value["input"][2]["role"], "user");
+    // Two sessions share every byte up to the end of the shared message.
+    let two = sent("gpt-6.2-sol", "shared", "second");
+    let shared = one.plain.iter().zip(&two.plain).take_while(|(a, b)| a == b);
+    let shared = String::from_utf8(one.plain[..shared.count()].to_vec()).unwrap();
+    assert!(shared.contains(r#""text":"shared""#), "{shared}");
+    for (fixed, session, count) in [("", "first", 1), ("shared", "", 1), ("", "", 0)] {
+        let input = body(&sent("openai/gpt-6.3-astra", fixed, session))["input"].clone();
+        let input = input.as_array().unwrap().clone();
+        let developers = input.iter().filter(|item| item["role"] == "developer");
+        assert_eq!(developers.count(), count);
+    }
+    // Older models still read the top-level field first.
+    let old = body(&sent("gpt-6-luna", "shared", "first"));
+    assert!(old["instructions"].as_str().unwrap().starts_with("shared"));
+    assert_eq!(old["input"][0]["role"], "user");
+}

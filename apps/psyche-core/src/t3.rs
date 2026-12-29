@@ -346,8 +346,8 @@ pub(crate) fn serve(
         .map(crate::config::Gateway::into_hidden)
         .unwrap_or_default();
     hidden.extend(calls.hidden());
-    crate::config::mask_keychain(&mut hidden).map_err(|e| Failure::new(Exit::Config, e))?;
     hidden.extend(judgment);
+    crate::config::mask_keychain(&mut hidden).map_err(|e| Failure::new(Exit::Config, e))?;
     if let Ok(address) = std::env::var(crate::database::SETTING)
         && address != crate::database::MANAGED
     {

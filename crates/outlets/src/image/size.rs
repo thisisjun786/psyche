@@ -13,7 +13,8 @@ fn le(bytes: &[u8], at: usize, count: usize) -> Option<u32> {
 }
 
 /// Width and height of a PNG, JPEG or WebP file.
-pub(super) fn size(bytes: &[u8]) -> Option<(u32, u32)> {
+#[must_use]
+pub fn size(bytes: &[u8]) -> Option<(u32, u32)> {
     let found = if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
         (bytes.get(12..16)? == b"IHDR").then_some(())?;
         let long = |at| Some(be16(bytes, at)? << 16 | be16(bytes, at + 2)?);

@@ -11,6 +11,7 @@ use psyche_outlets::{
         Answered, Capability, Change, Failure, Gate, Lane, Output, Reason, Record, RouteKey,
         RouteKind, Subject, Trial, Trouble, Verdict,
     },
+    image::{ImageRequest, Picture},
     judgment::{Judgment, Primitive},
     model::{Model, ModelError, Request},
     thinking::Protocol,
@@ -83,11 +84,18 @@ impl Able {
     }
 }
 
-fn png(width: u32, height: u32) -> Vec<u8> {
-    let mut file = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();
-    file.extend(width.to_be_bytes());
-    file.extend(height.to_be_bytes());
-    file
+/// Follows the request like a model would, reading colors from the inputs.
+fn painted(request: &ImageRequest) -> Vec<u8> {
+    let (red, blue, green) = ([255, 0, 0], [0, 0, 255], [0, 200, 0]);
+    let paint = |x, y| match (&request.mask, request.references.len()) {
+        (Some(mask), _) if mask.changes(x, y) => red,
+        (Some(_), _) => blue,
+        (None, 2) if x >= 512 => green,
+        (None, 0) if request.base.is_some() && x < 512 => blue,
+        _ => red,
+    };
+    let picture = Picture::paint(1024, 1024, paint).unwrap();
+    picture.bytes().to_vec()
 }
 
 fn able(trial: &Trial) -> Output {
@@ -138,13 +146,10 @@ fn able(trial: &Trial) -> Output {
                 confidence: 0.9,
             },
         }),
-        Trial::Image { option, .. } => Output::Images {
+        Trial::Image(request) => Output::Images {
             // It accepts a size and returns its usual one.
-            files: vec![png(1024, 1024)],
-            quality: match option {
-                Some(Capability::Quality(name)) => Some(name.clone()),
-                _ => None,
-            },
+            files: vec![painted(request)],
+            quality: request.quality.clone(),
         },
     }
 }
@@ -279,6 +284,8 @@ async fn an_accepted_option_that_the_output_ignores_has_failed() {
         Capability::Count(2),
         quality.clone(),
         Capability::Edit,
+        Capability::Mask,
+        Capability::References,
     ];
     let subject = Able::default();
     let record = registry
@@ -294,9 +301,10 @@ async fn an_accepted_option_that_the_output_ignores_has_failed() {
     assert_eq!(record.verdict(&size(512)), wrong);
     assert_eq!(record.verdict(&Capability::Count(2)), wrong);
     assert_eq!(record.verdict(&quality), Verdict::Verified);
-    // No trial can prove an edit yet, so none is sent.
-    assert_eq!(record.verdict(&Capability::Edit), Verdict::Unverified);
-    assert_eq!(subject.asked(), 5);
+    for option in [Capability::Edit, Capability::Mask, Capability::References] {
+        assert_eq!(record.verdict(&option), Verdict::Verified, "{option}");
+    }
+    assert_eq!(subject.asked(), 8);
 }
 
 #[tokio::test]
@@ -684,6 +692,39 @@ async fn a_capable_provider_passes_and_a_refused_option_fails() {
         Err(RegistryError::Secret)
     ));
     assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), before);
+}
+
+#[tokio::test]
+async fn a_documented_claude_refusal_is_local_until_a_probe_asks() {
+    let provider = Provider::start(|_| Err(400));
+    let connection = Connection {
+        protocol: Protocol::Messages,
+        url: provider.url.clone(),
+        key: KEY.into(),
+        account: "private-account".into(),
+    };
+    let gateway =
+        Gateway::open_connection(&connection, "same".into(), Arc::new(Still), |_| {}).unwrap();
+    let mut off = request("none");
+    off.model = "claude-opus-5-6".into();
+    let mut budget = off.clone();
+    budget.effort = String::new();
+    budget.thinking = Some(Json(
+        json!({"type":"enabled","budget_tokens":2048}).to_string(),
+    ));
+    for refused in [&off, &budget] {
+        let error = gateway.wire(refused).unwrap_err();
+        assert!(gateway.diagnostic(&error).is_some());
+    }
+    assert_eq!(provider.requests(), 0);
+
+    // Only a probe takes the question to the provider.
+    let trial = Trial::Text(Box::new(off));
+    let answer = gateway.ask(&trial, &Cancel::default()).await;
+    assert!(matches!(answer, Err(Trouble::Refused)));
+    let sent = provider.seen.lock().unwrap().clone();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0]["thinking"], json!({"type":"disabled"}));
 }
 
 #[tokio::test]

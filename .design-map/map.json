@@ -1143,7 +1143,7 @@
       "decision_lines": [
         {
           "name": "제품별 모델",
-          "line": "프시케는 제품이 지정한 Clef·Jev·Jev-Omni·Decider-4B 등 전용 모델을 받는다. LINA는 결정 14-1에 따라 Clef로 고정한다."
+          "line": "프시케는 제품이 지정한 Clef·Jev·Jev-Omni·pplx-decider-flash-v1.3 등 전용 모델을 받는다. LINA는 결정 14-1에 따라 Clef로 고정한다."
         },
         {
           "name": "실패 처리",
@@ -2912,7 +2912,7 @@
         "0034",
         "0038"
       ],
-      "status": "planned",
+      "status": "in_progress",
       "dialogue": "aligned",
       "scene": "A product embeds and reranks recall, asks a decision model and edits a masked image through one RIYA sign-in and one budget.",
       "must_keep": [
@@ -2929,7 +2929,9 @@
         "Bypassing shared keys, receipts, masking or budget, or tying an MIT engine to Psyche Core or a model crate"
       ],
       "current_gap": "Embed and rerank run locally only. Decision uses the Judgment types and its own adapter. Image has no contract. Shared RIYA auth and probe are missing.",
-      "evidence": [],
+      "evidence": [
+        "review-riya-lane-protocols"
+      ],
       "decision_lines": [
         {
           "name": "Five lanes, two layers",
@@ -2941,7 +2943,7 @@
         },
         {
           "name": "Decision lane",
-          "line": "Decision covers Jev, Clef and Decider-4B over /v1/decisions or /v1/systemone. The internal Judgment types can bridge or migrate to the public name."
+          "line": "Decision covers Jev, Clef and pplx-decider-flash-v1.3 over /v1/decisions or /v1/systemone. The internal Judgment types can bridge or migrate to the public name."
         },
         {
           "name": "Full image v1",
@@ -2973,7 +2975,9 @@
         "Cancelled and uncertain calls in every lane keep a receipt and never undercount the budget (test)",
         "Keys are masked in every lane, and the layer check rejects engine-to-implementation links (test)"
       ],
-      "issues": []
+      "issues": [
+        430
+      ]
     },
     {
       "id": "riya/product-neutral-ui-adapter",

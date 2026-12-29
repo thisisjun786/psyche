@@ -109,6 +109,66 @@ impl Thinking {
     }
 }
 
+/// The family and version in a Claude model name, such as `opus` and 5.6.
+fn claude(model: &str) -> Option<(&str, (u32, u32))> {
+    let (_, name) = model.rsplit_once("claude-")?;
+    let mut parts = name.split(['-', '.', '@', ':', '[']);
+    let family = parts.next()?;
+    // A longer number is a date.
+    let mut number = || parts.next().filter(|n| n.len() < 3)?.parse().ok();
+    let major = number()?;
+    Some((family, (major, number().unwrap_or(0))))
+}
+
+/// The version in a GPT model name, such as 6.2 in `gpt-6.2-sol`.
+fn gpt(model: &str) -> Option<(u32, u32)> {
+    let name = model.rsplit('/').next()?.strip_prefix("gpt-")?;
+    let version = name.split('-').next()?;
+    let (major, minor) = version.split_once('.').unwrap_or((version, "0"));
+    Some((major.parse().ok()?, minor.parse().ok()?))
+}
+
+/// Whether this model reads top-level instructions after the conversation,
+/// where no cache discount reaches them. OpenAI documents this from GPT-6.2 on.
+#[must_use]
+pub fn instructions_come_last(model: &str) -> bool {
+    gpt(model).is_some_and(|version| version >= (6, 2))
+}
+
+/// Settings that Anthropic documents as an error for a model. A probe on the
+/// route knows better than this list, and an unknown model passes.
+///
+/// # Errors
+/// Fails if the Messages API refuses the setting for this model.
+pub fn check_claude(
+    model: &str,
+    effort: &str,
+    thinking: Option<&Json>,
+) -> Result<(), &'static str> {
+    let Some((family, version)) = claude(model) else {
+        return Ok(());
+    };
+    let always = match family {
+        "fable" | "mythos" => true,
+        "opus" | "sonnet" => ((5, 5)..(6, 0)).contains(&version),
+        _ => false,
+    };
+    if effort == "none" {
+        return if always { Err(ALWAYS_THINKS) } else { Ok(()) };
+    }
+    if budget(thinking).is_some() && version >= (4, 7) {
+        return Err(NO_BUDGET);
+    }
+    Ok(())
+}
+
+/// Shown for a request that was not sent.
+pub const ALWAYS_THINKS: &str =
+    "This Claude model cannot turn thinking off. Use low or default instead.";
+/// Shown for a request that was not sent.
+pub const NO_BUDGET: &str =
+    "This Claude model does not accept a thinking token budget. Use an effort level instead.";
+
 /// An explicit token budget in a recorded thinking object.
 #[must_use]
 pub fn budget(thinking: Option<&Json>) -> Option<u32> {
@@ -149,6 +209,51 @@ mod tests {
                 let setting = Thinking::parse(name).unwrap();
                 assert_eq!(setting.check(protocol, 1), Ok(()));
             }
+        }
+    }
+
+    #[test]
+    fn claude_settings_follow_the_published_table() {
+        let object = Thinking::BudgetTokens(2048).settings().1;
+        // Model, whether thinking can be off, whether it takes a budget.
+        for (model, off, budget) in [
+            ("claude-fable-5-2", false, false),
+            ("claude-mythos-5", false, false),
+            ("claude-mythos-preview", true, true),
+            ("claude-opus-5-6", false, false),
+            ("us.anthropic.claude-sonnet-5-6", false, false),
+            ("anthropic/claude-opus-5.5", false, false),
+            ("claude-opus-5-6[1m]", false, false),
+            ("claude-haiku-5-5", true, false),
+            ("claude-opus-5", true, false),
+            ("claude-opus-5-20260601", true, false),
+            ("claude-opus-4-8", true, false),
+            ("claude-opus-4-7", true, false),
+            ("claude-opus-4-6", true, true),
+            ("claude-haiku-4-5-20251001", true, true),
+            ("deepseek-flash-latest", true, true),
+        ] {
+            assert_eq!(check_claude(model, "none", None).is_ok(), off, "{model}");
+            let refused = check_claude(model, "", object.as_ref());
+            assert_eq!(refused.is_ok(), budget, "{model}");
+            assert_eq!(check_claude(model, "low", None), Ok(()), "{model}");
+        }
+    }
+
+    #[test]
+    fn gpt_versions_are_compared_as_numbers() {
+        for model in ["gpt-6.2-sol", "openai/gpt-6.3-astra", "gpt-6.10", "gpt-7"] {
+            assert!(instructions_come_last(model), "{model}");
+        }
+        for model in [
+            "gpt-6-luna",
+            "gpt-6.1-sol",
+            "gpt-5.6",
+            "gpt-x",
+            "o3",
+            "my-gpt-7",
+        ] {
+            assert!(!instructions_come_last(model), "{model}");
         }
     }
 

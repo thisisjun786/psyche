@@ -4,10 +4,13 @@
 //! A [`Subject`] answers short trials. [`judge`] reads the real output and
 //! gives each option a [`Verdict`]. A [`Record`] keeps the verdicts, and only
 //! verified options may be asked for. Nothing here sends or stores anything.
-mod image;
 mod judge;
 
-use crate::{BoxFuture, Cancel, judgment::Judgment, judgment::Primitive};
+use crate::{
+    BoxFuture, Cancel,
+    image::{Frame, ImageRequest},
+    judgment::{Judgment, Primitive},
+};
 pub use judge::judge;
 use psyche_types::{Json, Request};
 use serde::{Deserialize, Serialize};
@@ -154,6 +157,34 @@ impl Capability {
             Primitive::Score { .. } => Self::Score,
             Primitive::Box { .. } => Self::Box,
         }
+    }
+
+    /// Every option that an image request uses.
+    #[must_use]
+    pub fn of_image(request: &ImageRequest) -> Vec<Self> {
+        let mut options = vec![];
+        if request.base.is_some() {
+            options.push(Self::Edit);
+        }
+        if request.mask.is_some() {
+            options.push(Self::Mask);
+        }
+        if !request.references.is_empty() {
+            options.push(Self::References);
+        }
+        match request.frame {
+            Frame::Auto => {}
+            Frame::Size { width, height } => options.push(Self::Size { width, height }),
+            Frame::Aspect { width, height } => options.push(Self::Aspect { width, height }),
+        }
+        options.extend(request.quality.clone().map(Self::Quality));
+        if request.count != 1 {
+            options.push(Self::Count(request.count));
+        }
+        if options.is_empty() {
+            options.push(Self::Generate);
+        }
+        options
     }
 }
 
@@ -456,6 +487,27 @@ impl<T: crate::Embed> crate::Embed for Gate<T> {
     }
 }
 
+impl<T: crate::Rerank> crate::Rerank for Gate<T> {
+    fn name(&self) -> &str {
+        self.inner.name()
+    }
+    fn cap(&self) -> usize {
+        self.inner.cap()
+    }
+    fn rerank<'a>(
+        &'a self,
+        query: &'a str,
+        documents: &'a [String],
+        top: Option<usize>,
+        cancel: &'a Cancel,
+    ) -> BoxFuture<'a, Result<Vec<crate::Ranked>, crate::PortError>> {
+        match self.admit(&[top.map_or(Capability::Rank, Capability::Top)]) {
+            Ok(inner) => inner.rerank(query, documents, top, cancel),
+            Err(refusal) => Box::pin(async move { Err(crate::PortError(refusal.to_string())) }),
+        }
+    }
+}
+
 /// One small request whose answer is known in advance.
 #[derive(Clone, Debug)]
 pub enum Trial {
@@ -474,11 +526,7 @@ pub enum Trial {
         prompt: String,
         primitive: Primitive,
     },
-    Image {
-        prompt: String,
-        /// The option to apply. `None` asks for an ordinary image.
-        option: Option<Capability>,
-    },
+    Image(Box<ImageRequest>),
 }
 
 /// What came back, before anyone decides what it proves.
@@ -530,5 +578,69 @@ pub trait Subject: Send + Sync {
     /// Whether a text about to be stored contains this connection's key.
     fn reveals(&self, _text: &str) -> bool {
         false
+    }
+}
+
+/// Lets a registry try an embedding model that runs in this process.
+pub struct EmbedSubject<'a>(pub &'a dyn crate::Embed);
+
+impl Subject for EmbedSubject<'_> {
+    fn ask<'a>(
+        &'a self,
+        trial: &'a Trial,
+        cancel: &'a Cancel,
+    ) -> BoxFuture<'a, Result<Output, Trouble>> {
+        Box::pin(async move {
+            let Trial::Embed {
+                texts,
+                purpose,
+                dimensions,
+            } = trial
+            else {
+                return Err(Trouble::Refused);
+            };
+            // Its size is fixed.
+            if dimensions.is_some_and(|wanted| wanted != self.0.dims()) {
+                return Err(Trouble::Refused);
+            }
+            let vectors = self.0.embed(texts, *purpose, cancel).await;
+            vectors
+                .map(Output::Vectors)
+                .map_err(|_| interrupted(cancel))
+        })
+    }
+}
+
+/// Lets a registry try a reranking model that runs in this process.
+pub struct RerankSubject<'a>(pub &'a dyn crate::Rerank);
+
+impl Subject for RerankSubject<'_> {
+    fn ask<'a>(
+        &'a self,
+        trial: &'a Trial,
+        cancel: &'a Cancel,
+    ) -> BoxFuture<'a, Result<Output, Trouble>> {
+        Box::pin(async move {
+            let Trial::Rerank {
+                question,
+                documents,
+                top,
+            } = trial
+            else {
+                return Err(Trouble::Refused);
+            };
+            let ranking = self.0.rerank(question, documents, *top, cancel).await;
+            let ranking = ranking.map_err(|_| interrupted(cancel))?;
+            let scores = ranking.into_iter().map(|place| (place.index, place.score));
+            Ok(Output::Ranking(scores.collect()))
+        })
+    }
+}
+
+fn interrupted(cancel: &Cancel) -> Trouble {
+    if cancel.is_cancelled() {
+        Trouble::Cancelled
+    } else {
+        Trouble::Inconclusive
     }
 }

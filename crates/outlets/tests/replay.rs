@@ -1218,3 +1218,128 @@ fn deferred_child_can_finish_during_a_new_tool_batch() {
         [text("read (child) Done\nfinished")]
     );
 }
+
+fn thought(name: &str) -> Block {
+    Block::Opaque {
+        model: "old".into(),
+        provider: Format::Messages.name().into(),
+        raw: Json(json!({"type":"thinking","thinking":name,"signature":"s"}).to_string()),
+    }
+}
+
+/// The names of the thinking blocks and the texts that a request still has.
+fn kept(items: &[Item]) -> (Vec<String>, Vec<String>) {
+    let (request, _) = projected(items);
+    let (mut thoughts, mut texts) = (vec![], vec![]);
+    for block in request.messages.into_iter().flat_map(|m| m.blocks) {
+        match block {
+            Block::Opaque { raw, .. } => {
+                let raw: Value = serde_json::from_str(&raw.0).unwrap();
+                thoughts.push(raw["thinking"].as_str().unwrap_or("data").to_owned());
+            }
+            Block::Text(text) => texts.push(text),
+            _ => {}
+        }
+    }
+    (thoughts, texts)
+}
+
+fn turn(items: &mut Vec<Item>, name: &str) {
+    words(items, &format!("ask {name}"));
+    push(
+        items,
+        answer(vec![thought(name), text(name)], Some(Stop::Done)),
+    );
+    push(items, used());
+}
+
+#[test]
+fn withdrawn_text_takes_only_the_signatures_that_covered_it() {
+    let mut items = journal();
+    turn(&mut items, "one");
+    push(&mut items, Entry::Note("fixture".into(), note("memory")));
+    turn(&mut items, "two");
+    turn(&mut items, "three");
+    assert_eq!(kept(&items).0, ["one", "two", "three"]);
+    // Nothing on the wire refers to this source.
+    push(&mut items, withdraw("unrelated"));
+    assert_eq!(kept(&items).0, ["one", "two", "three"]);
+    push(&mut items, withdraw("memory"));
+    let (thoughts, texts) = kept(&items);
+    assert_eq!(thoughts, ["one"]);
+    for said in ["one", "two", "three"] {
+        assert!(texts.contains(&said.to_owned()), "{said}");
+    }
+    assert!(!texts.contains(&"memory".to_owned()));
+    // Later thinking was signed over the shorter history and stays valid,
+    // also when the journal is read again.
+    turn(&mut items, "four");
+    assert_eq!(kept(&items).0, ["one", "four"]);
+    push(&mut items, withdraw("memory"));
+    assert_eq!(kept(&items).0, ["one", "four"]);
+}
+
+#[test]
+fn a_new_summary_or_the_loss_of_one_ends_every_earlier_signature() {
+    let mut items = journal();
+    push(&mut items, Entry::Note("fixture".into(), note("memory")));
+    turn(&mut items, "one");
+    turn(&mut items, "two");
+    push(&mut items, Entry::Shortened(shorten(6)));
+    assert_eq!(kept(&items).0, Vec::<String>::new());
+    turn(&mut items, "three");
+    assert_eq!(kept(&items).0, ["three"]);
+    push(&mut items, withdraw("memory"));
+    assert_eq!(kept(&items).0, Vec::<String>::new());
+    turn(&mut items, "four");
+    assert_eq!(kept(&items).0, ["four"]);
+}
+
+#[test]
+fn a_withdrawal_keeps_the_calls_of_an_answer_and_the_state_of_other_formats() {
+    let mut items = journal();
+    push(&mut items, Entry::Note("fixture".into(), note("memory")));
+    words(&mut items, "ask");
+    let reasoning = Block::Opaque {
+        model: "old".into(),
+        provider: Format::Responses.name().into(),
+        raw: Json(r#"{"type":"reasoning","encrypted_content":"e"}"#.into()),
+    };
+    let hidden = Block::Opaque {
+        model: "old".into(),
+        provider: Format::Messages.name().into(),
+        raw: Json(r#"{"type":"redacted_thinking","data":"d"}"#.into()),
+    };
+    let blocks = vec![thought("a"), hidden, reasoning.clone(), call("c")];
+    push(&mut items, answer(blocks, Some(Stop::Calls)));
+    push(&mut items, result("c"));
+    push(&mut items, withdraw("memory"));
+    let (request, _) = projected(&items);
+    let assistant = request
+        .messages
+        .iter()
+        .find(|message| message.role == Role::Assistant)
+        .unwrap();
+    assert_eq!(assistant.blocks, [reasoning, call("c")]);
+    // An answer of thinking alone leaves no empty message behind.
+    let mut items = journal();
+    push(&mut items, Entry::Note("fixture".into(), note("memory")));
+    words(&mut items, "ask");
+    push(&mut items, answer(vec![thought("a")], Some(Stop::Done)));
+    push(&mut items, withdraw("memory"));
+    let (request, _) = projected(&items);
+    assert!(request.messages.iter().all(|m| !m.blocks.is_empty()));
+}
+
+#[test]
+fn a_model_with_a_budget_gets_its_thinking_back() {
+    let mut items = journal();
+    let Entry::Opened(opening) = &mut items[0].event else {
+        unreachable!()
+    };
+    opening.thinking = Some(Json(r#"{"type":"enabled","budget_tokens":2048}"#.into()));
+    push(&mut items, Entry::Note("fixture".into(), note("memory")));
+    turn(&mut items, "one");
+    push(&mut items, withdraw("memory"));
+    assert_eq!(kept(&items).0, ["one"]);
+}

@@ -301,6 +301,22 @@ fn responses_header(
         }
         return Ok(());
     }
+    if matches!(dialect, Dialect::Direct) && crate::thinking::instructions_come_last(&r.model) {
+        // Stable text first, so that sessions share it. A provider caches up
+        // to the end of a message, so the session's own text is a second one.
+        out.push_str(r#"],"input":["#);
+        let parts = [&r.instructions.fixed, &r.instructions.session];
+        for (i, text) in parts.into_iter().filter(|s| !s.is_empty()).enumerate() {
+            if i > 0 {
+                out.push(',');
+            }
+            out.push_str(
+                &json!({"type":"message","role":"developer","content":[{"type":"input_text","text":text}]})
+                    .to_string(),
+            );
+        }
+        return Ok(());
+    }
     write!(
         out,
         r#"],"instructions":{},"input":["#,

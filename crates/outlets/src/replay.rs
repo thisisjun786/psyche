@@ -133,6 +133,31 @@ fn migrate(blocks: &[Block]) -> Result<Vec<Block>, ModelError> {
     Ok(visible)
 }
 
+/// Items that a later edit has changed. Everything answered after `at` and
+/// before `by` followed content that this request no longer repeats.
+#[derive(Clone, Copy)]
+struct Edit {
+    at: u64,
+    by: u64,
+}
+
+/// Claude signs its thinking together with everything before it and refuses the
+/// request if that changed. The words and calls of the answer remain valid.
+fn unsigned(blocks: &[Block]) -> Vec<Block> {
+    #[derive(serde::Deserialize)]
+    struct Kind {
+        r#type: String,
+    }
+    let thinking = |block: &&Block| {
+        matches!(block, Block::Opaque { provider, raw, .. }
+            if provider == Format::Messages.name()
+                && serde_json::from_str::<Kind>(&raw.0)
+                    .is_ok_and(|item| matches!(item.r#type.as_str(), "thinking" | "redacted_thinking")))
+    };
+    let kept = blocks.iter().filter(|block| !thinking(block));
+    kept.cloned().collect()
+}
+
 fn complete(answer: &Answer) -> bool {
     matches!(answer.end, Some(Stop::Done | Stop::Calls))
 }
@@ -238,6 +263,7 @@ fn conversation(
     summary: Option<(&Shortened, usize)>,
     fallen: &HashSet<&SourceRef>,
     changed: Option<u64>,
+    edits: &[Edit],
 ) -> Result<Vec<ConversationItem>, ModelError> {
     let mut c = Conversation::default();
     let mut pending = VecDeque::new();
@@ -308,6 +334,11 @@ fn conversation(
                     c.flush();
                     let blocks = if changed.is_some_and(|seq| item.seq < seq) {
                         migrate(&answer.blocks)?
+                    } else if edits
+                        .iter()
+                        .any(|edit| edit.at < item.seq && item.seq < edit.by)
+                    {
+                        unsigned(&answer.blocks)
                     } else {
                         answer.blocks.clone()
                     };
@@ -451,6 +482,7 @@ pub fn replay(
     let mut summary: Option<&Shortened> = None;
     let mut summary_index = 0;
     let mut fallen = HashSet::new();
+    let mut edits = Vec::new();
     let mut previous = items[0].seq;
     for (index, item) in rest.iter().enumerate() {
         if item.seq <= previous {
@@ -484,6 +516,10 @@ pub fn replay(
                 if !withdrawn(&s.from, &fallen) {
                     summary = Some(s);
                     summary_index = index;
+                    edits.push(Edit {
+                        at: 0,
+                        by: item.seq,
+                    });
                     // Replacing a withdrawn summary is part of the same reset
                     // until a receipt seals the rebuilt request.
                     if reset != Some(Reset::Withdrawn) {
@@ -495,22 +531,43 @@ pub fn replay(
                 let affected =
                     |refs: &[SourceRef]| !withdrawn(refs, &fallen) && refs.contains(source);
                 let invalidated = summary.is_some_and(|s| affected(&s.from));
-                let removed = summary.is_some_and(|s| s.notes.iter().any(|n| affected(&n.from)))
-                    || rest[..index].iter().any(|i| {
-                        summary.is_none_or(|s| i.seq > s.cut)
-                            && matches!(&i.event, Entry::Note(_, n) if affected(&n.from))
-                    });
+                let front = invalidated
+                    || summary.is_some_and(|s| s.notes.iter().any(|n| affected(&n.from)));
+                // The first place that reads differently from now on.
+                let at = if front {
+                    Some(0)
+                } else {
+                    rest[..index]
+                        .iter()
+                        .find(|i| {
+                            summary.is_none_or(|s| i.seq > s.cut)
+                                && matches!(&i.event, Entry::Note(_, n) if affected(&n.from))
+                        })
+                        .map(|i| i.seq)
+                };
                 if invalidated {
                     summary = None;
                 }
-                if removed || invalidated {
+                if let Some(at) = at {
                     reset = Some(Reset::Withdrawn);
+                    edits.push(Edit { at, by: item.seq });
                 }
                 fallen.insert(source);
             }
             _ => {}
         }
     }
-    request.messages = conversation(rest, summary.map(|s| (s, summary_index)), &fallen, changed)?;
+    // Models that take a budget do not check what came before. In the middle of
+    // their tool use they even insist on getting the thinking back.
+    if crate::thinking::budget(request.thinking.as_ref()).is_some() {
+        edits.clear();
+    }
+    request.messages = conversation(
+        rest,
+        summary.map(|s| (s, summary_index)),
+        &fallen,
+        changed,
+        &edits,
+    )?;
     Ok((format, request, reset))
 }

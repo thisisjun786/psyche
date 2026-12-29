@@ -194,12 +194,14 @@ the person asks. An option without a usable answer then keeps its last verdict.
 | Image | The number and size in the returned files. Quality needs the provider's report |
 
 `max_output` is a ceiling that every request carries, so it is not an option
-here. No trial proves image edits, masks or several references yet. They stay
-unverified. RIYA itself sends only text so far. For the other lanes implement
-[`Subject`](../outlets/src/capability.rs) and hold the implementation in a
-`Gate`, which gives it out only for verified options.
+here. Image trials read the returned pixels: an edit has to change the picture,
+a mask has to protect its side and every reference has to show. To add another
+implementation, provide [`Subject`](../outlets/src/capability.rs) and hold it in
+a `Gate`, which gives it out only for verified options.
 
-A `Gateway` without records checks nothing. Psyche Core does not bind any yet.
+A text `Gateway` or a `JudgmentGateway` without records checks nothing. Psyche
+Core does not bind any yet. The embed, rerank and image lanes below send nothing
+but trials until a record is bound.
 
 A record holds the lane, route kind, protocol, client version, model, your name
 for it and the verdicts. An endpoint and the metadata appear only as SHA-256
@@ -298,76 +300,123 @@ cached tokens in its input count, so plain input requires both counts.
 Missing counts stay unknown. Use `usage::receipt` with the attempt timings,
 wire and normalized usage even when the stream was interrupted.
 
+## Embed, rerank and image lanes
+
+[`lanes`](src/lanes/mod.rs) reaches auxiliary models through the contracts in
+[`psyche-outlets`](../outlets/README.md). Open a `Route` with `Settings` (URL,
+key, account label and model), then choose the provider's protocol.
+
+| Lane | Type | Protocols |
+| --- | --- | --- |
+| Embed | `RemoteEmbed` | OpenAI and compatible, Cohere v2, Voyage, Jina, Gemini |
+| Rerank | `RemoteRerank` | Cohere v2, Voyage |
+| Image | `ImageGateway` | OpenAI Images, Black Forest Labs FLUX, Gemini Interactions |
+
+Each lane follows the same rules.
+
+- The key is a value, a `RIYA_FILE:` or a `RIYA_KEYCHAIN:` reference, read once.
+  It is never forwarded to another host. Subscriptions serve text only.
+- `Route::verified` binds a capability record of this exact route. Without it
+  only a probe can send.
+- The host's `Screen` masks each text. A request that would still contain the
+  key ends here. A reranker or an embedding model sees the masked text.
+- `Route::metered` asks the budget before each send. An uncertain send stays
+  charged.
+- Each send leaves one `LaneReceipt`, also if it is cancelled or its future is
+  dropped. Unknown amounts stay unknown.
+- One call makes one attempt. Nothing here retries, follows a redirect or
+  selects another model.
+
+### Embed and rerank
+
+`Use::Stored` and `Use::Asked` become the provider's own words for documents and
+questions. OpenAI has no such setting. The name of a vector space includes the
+protocol and model, and `Embedding::similarity` refuses vectors of another name
+or size. An answer from another model or of another size is an error. Vectors
+arrive with length one. Texts the provider would cut silently are refused where
+it can be told to do so.
+
+A ranking has to name every requested document once. `RankJudge` in
+[`psyche-cognition`](../cognition/README.md) lets recall use any `Rerank`.
+
+### Images
+
+One `ImageRequest` covers generation, edits, a mask, several references, size,
+aspect, quality and count. An option the provider cannot express is an error
+before sending.
+
+`Mask` says which side may change. OpenAI edits transparent pixels and FLUX and
+Gemini edit white ones, so the lane converts it. The mask has to match the size
+of the first reference.
+
+| Not supported | Why |
+| --- | --- |
+| Masks on FLUX before 3.1 and Gemini before Nano Banana 3 | These models take none. FLUX's separate fill model has another request |
+| Exact size and quality on Gemini | It takes an aspect and a resolution class |
+
+A picture is expensive, so an open request is stored through `Jobs` before it
+is sent. FLUX's job name and address are stored before the first question about
+it. After a crash, cancellation or lost answer the request stays open. A second
+identical request returns `ImageError::Open` with its ticket. `Images::resume`
+fetches the result of a named job. If no job name arrived, the outcome is
+`Uncertain`, and only the host can decide to buy again.
+[`FileJobs`](src/lanes/jobs.rs) stores digests, job names and addresses in one
+private file. It stores no prompt, picture or key.
+
 ## Dedicated judgments
 
 [`judgment::JudgmentGateway`](src/judgment.rs) implements
-[`JudgmentProvider`](../outlets/src/judgment.rs). A product chooses an endpoint
-that serves the typed protocol below for its model, such as Clef, Jev,
-Jev-Omni or Decider-4B. No writing model, writer credentials or text parser
-participate. Pass one shared gateway to the runtime across sessions.
+[`JudgmentProvider`](../outlets/src/judgment.rs) for a decision model such as
+Clef, Jev, Jev-Omni or pplx-decider-flash-v1.3. No writing model, writer
+credentials or text parser participate. If the decision model fails, nothing
+else is asked. Pass one shared gateway to the runtime across sessions.
 
-Use `JudgmentGateway::new(endpoint, model, api_key, batch_cap, supports_box)`
-with a full URL, model path, optional bearer key, nonzero batch size and a
-boolean capability. Alternatively, `JudgmentGateway::from_env()` returns
-`Ok(None)` when all five settings are absent. A partial or invalid configuration
-returns an error without exposing the values.
+Use `JudgmentGateway::new(endpoint, protocol, model, api_key, batch_cap,
+supports_box)`. Alternatively, `JudgmentGateway::from_env()` returns `Ok(None)`
+when every setting is absent. A partial or invalid configuration returns an
+error without exposing the values.
 
 | Setting | Meaning |
 | --- | --- |
 | `PSYCHE_JUDGMENT_URL` | Required full POST URL. HTTPS or loopback HTTP, without credentials, query or fragment. |
-| `PSYCHE_JUDGMENT_MODEL` | Required model path matching the scope exactly. |
-| `PSYCHE_JUDGMENT_API_KEY` | Optional bearer key for this endpoint only. |
+| `PSYCHE_JUDGMENT_MODEL` | Required model name. It has to match the scope exactly. |
+| `PSYCHE_JUDGMENT_PROTOCOL` | `system-one` for `/v1/systemone` (default) or `openai-decisions` for `/v1/decisions`. |
+| `PSYCHE_JUDGMENT_API_KEY` | Optional bearer key for this endpoint only, or a `RIYA_FILE:` or `RIYA_KEYCHAIN:` reference. |
 | `PSYCHE_JUDGMENT_BATCH_CAP` | 1 to 128 questions per call, default 16. |
-| `PSYCHE_JUDGMENT_BOX` | `true` only when the route supports boxes. Default `false` lets the runtime omit just those questions. |
+| `PSYCHE_JUDGMENT_WAIT_MS` | 1 to 60000 milliseconds per call, default 400. |
+| `PSYCHE_JUDGMENT_BOX` | `true` only when the System One model finds boxes. Default `false` lets the runtime omit just those questions. |
 
 Each call sends one JSON POST with no redirects or retries. The host checks
 scope, masks inputs and groups independent questions. Owner, visibility,
 revision, reference time, deadline and confidence thresholds stay local.
 
-```json
-{"model":"Clef","questions":[{"id":1,"prompt":"Is the claim supported?","primitive":"noul"}]}
-```
+| Primitive | System One | OpenAI Decisions |
+| --- | --- | --- |
+| `Noul` | `noul` | `predicate` |
+| `Choice` | `choice` | `choice` |
+| `Score` | `score` | `score` |
+| `Box` | `box`, with pictures as assets | Not supported |
 
-A successful HTTP response echoes the model and returns one result per ID in
-any order. The outer usage object is the gateway receipt.
+Answers are matched by question name and option, never by position. The same
+model has to answer every question once with the requested type. Prose, a
+missing answer or an extra one invalidates the whole reply. A typed refusal
+affects only its own question.
 
-```json
-{
-  "model":"Clef",
-  "usage":{"input":14,"output":2,"cost_micros":3},
-  "results":[
-    {"id":1,"answer":{"noul":{"yes":0.82}},"usage":{"input":14,"output":2,"cost_micros":3}}
-  ]
-}
-```
+Providers round probabilities. Shares with two to five decimals may miss 1 by
+the rounding of each share, so three times 0.33 is valid. More exact shares
+have to sum to 1 within 0.00001. Expected values divide by the actual sum. The
+answer keeps the provider's numbers, and the runtime applies its thresholds.
 
-| Request primitive | Response answer |
-| --- | --- |
-| `"noul"` | `{"noul":{"yes":0.82}}` |
-| `{"choice":{"options":["A","B"]}}` | `{"choice":{"probabilities":[0.25,0.75]}}` |
-| `{"score":{"grades":[-1,0,1]}}` | `{"score":{"probabilities":[0.2,0.3,0.5]}}` |
-| `{"box":{"images":["ref"]}}` | `{"box":{"image_index":0,"bounds":[0.1,0.2,0.8,1.0],"confidence":0.77}}` |
+A reply without a known input and output count carries no usable counts. A known
+charge survives invalid answers and HTTP errors. Missing amounts stay unknown.
+`JudgmentGateway::reporting` adds a `LaneReceipt` for each send.
 
-Distributions follow the given option or grade order. Box coordinates are
-normalized left, top, right and bottom. Image references are opaque and
-indices start at zero. The runtime applies confidence thresholds. The
-probabilities of a choice or score must sum to 1 within 0.00001. A rounded
-distribution such as three times 0.3333 invalidates the whole response and
-counts as a failure.
-
-Usage counts are unsigned 64-bit integers. Each row and receipt must include
-`input` (uncached) and `output`. Each of `cache_read`, `cache_write` and
-`cost_micros` (millionths of a US dollar) must be known everywhere or unknown
-everywhere. Omitted or null values are unknown. Each column must sum exactly
-to the receipt without overflow. A bad ID, answer or total invalidates the
-whole response. Known receipt amounts survive invalid answers and HTTP errors.
-
-Each body is limited to 1 MiB. The earlier of the scope deadline and 400 ms
+Each body is limited to 1 MiB. The earlier of the scope deadline and the wait
 ends the attempt. Explicit cancellation stops the send without counting as
 an outage. A failed call returns `ProviderError::Transient`. The third
 consecutive failure and subsequent failures return `GatewayOutage` until a
 valid reply resets the count. A timeout counts only when the scope left at
-least the full 400 ms. The same applies to dropping an in-flight send. If
+least the full wait. The same applies to dropping an in-flight send. If
 the third send was dropped, the next call reports the outage before sending.
 
 ## Judgments without a dedicated judge

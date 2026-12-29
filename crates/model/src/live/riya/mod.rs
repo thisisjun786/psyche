@@ -13,7 +13,7 @@ pub(super) use chat::Chat;
 
 /// References say where RIYA finds a key. They are never external gateway
 /// credentials themselves.
-pub(super) fn is_reference(credential: &str) -> bool {
+pub(crate) fn is_reference(credential: &str) -> bool {
     key_path(credential).is_some() || keychain::Entry::from_reference(credential).is_some()
 }
 
@@ -25,7 +25,7 @@ fn key_path(reference: &str) -> Option<&str> {
 
 /// Resolve a reference once, before any attempt, so a retry cannot change
 /// accounts.
-pub(super) fn load_key(reference: &str) -> Result<String, ModelError> {
+pub(crate) fn load_key(reference: &str) -> Result<String, ModelError> {
     if let Some(entry) = keychain::Entry::from_reference(reference) {
         return entry
             .and_then(|entry| entry.key())
@@ -68,7 +68,7 @@ fn check_arguments(raw: &str, secret: &str) -> Result<(), ModelError> {
 
 /// Check serialized JSON and the strings that the recipient will decode.
 /// Tool arguments are JSON within a string and need their own pass.
-fn check_json(mut raw: &str, secret: &str) -> Result<(), ModelError> {
+pub(crate) fn check_json(mut raw: &str, secret: &str) -> Result<(), ModelError> {
     if raw.contains(secret) {
         return Err(ModelError::LocalPolicyBlock);
     }

@@ -153,6 +153,7 @@ fn round_trip(format: Format) {
         reset,
         rejected: false,
         miss_reason: None,
+        cost_usd: None,
     };
     block(session.record(Entry::Used(Box::new(receipt)))).unwrap();
     let (raw, stop) = match format {
@@ -796,6 +797,7 @@ fn seeded_whitespace_across_every_entry_kind() {
                     read: None,
                     written: None,
                     output: None,
+                    cost_usd: None,
                     account: Some(value.clone()),
                     front_len: 0,
                     front: [0; 32],

@@ -259,6 +259,10 @@ pub struct Private {
     pub thinking: Option<Json>,
     /// Output tokens, thinking included. `None` takes the host's limit.
     pub max_output: Option<u32>,
+    /// The longest one send may take. A slower one is cut and sent again while
+    /// `limits.ms`, which covers every send and wait together, has room.
+    /// `None` leaves only the total.
+    pub attempt_ms: Option<u64>,
     /// The same bytes for every run of this kind. What differs goes into `input`.
     pub instructions: String,
     pub input: String,
@@ -491,6 +495,8 @@ pub struct Receipt {
     pub front: [u8; 32],
     pub reset: Option<Reset>,
     pub miss_reason: Option<String>,
+    /// What the gateway said this send cost, in US dollars, digit for digit.
+    pub cost_usd: Option<String>,
 }
 
 /// HYPOTHESIS. A tool that only looks. It has no kind to set: the host runs it as a read and nothing else, so an outward

@@ -173,6 +173,11 @@ pub(crate) fn classify(status: u16, body: &Value, retry: Option<&str>) -> ModelE
     if status == 400 && matches!(kind, "invalid_request_error" | "invalid_request") {
         return ModelError::Refused("Invalid model input".into());
     }
+    unexplained(status)
+}
+
+/// A failure nobody can place. Repeating the request may not help.
+pub(super) fn unexplained(status: u16) -> ModelError {
     ModelError::Fatal(format!("Model unavailable (HTTP {status})"))
 }
 

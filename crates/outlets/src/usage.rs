@@ -86,6 +86,8 @@ pub struct Measurement {
     pub first_piece: Option<At>,
     pub ended: At,
     pub usage: Usage,
+    /// The gateway's own decimal text, if it reported a cost.
+    pub cost_usd: Option<String>,
     /// Safe to show after the caller has exhausted its retry budget.
     pub retry_reason: Option<&'static str>,
 }
@@ -98,7 +100,8 @@ impl Measurement {
         reset: Option<Reset>,
         prior: Option<(&Wire, &Receipt)>,
     ) -> Receipt {
-        receipt(
+        let cost_usd = self.cost_usd;
+        let receipt = receipt(
             Attempt {
                 rejected: self.rejected,
                 request: number.0,
@@ -113,7 +116,11 @@ impl Measurement {
             wire,
             self.usage,
             prior,
-        )
+        );
+        Receipt {
+            cost_usd,
+            ..receipt
+        }
     }
 }
 
@@ -196,6 +203,7 @@ fn finish(
         front,
         reset: attempt.reset,
         miss_reason: None,
+        cost_usd: None,
     };
     if !current.rejected {
         current.miss_reason =

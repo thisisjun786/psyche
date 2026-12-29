@@ -23,7 +23,14 @@ const MAX_OUTPUT: &str = "PSYCHE_MAX_OUTPUT";
 /// many statements at once does not fit in a short answer, and a cut answer
 /// holds up that work until its claim expires.
 pub(crate) const MEMORY: u32 = 32_768;
+/// Output tokens for a short typed judgment under a deadline.
 pub(crate) const SHORT: u32 = 4096;
+/// Output tokens for one step of World, thinking included. Even at low effort
+/// a model can think past a few thousand tokens and leave no room for the answer.
+pub(crate) const WORLD: u32 = 32_768;
+/// The longest a World request may be told to wait, in seconds. A failed step
+/// stays claimed at least this long.
+const MAX_WAIT: u32 = 3600;
 /// Output tokens for one chat answer, thinking included. A configured context
 /// window lowers it when the conversation leaves less room.
 const CHAT: u32 = 32_768;
@@ -79,6 +86,9 @@ struct Entry {
     endpoint: Option<Endpoint>,
     thinking: Option<Thinking>,
     max_output: Option<u32>,
+    /// Milliseconds for one send and for a request with its retries. Only `world`.
+    attempt_ms: Option<u64>,
+    total_ms: Option<u64>,
 }
 
 #[derive(Clone, Default)]
@@ -141,7 +151,7 @@ fn built_in(call: CallKind, chat: u32) -> (Thinking, u32) {
         CallKind::Extract => (Thinking::Off, MEMORY),
         CallKind::Organize => (effort("low"), MEMORY),
         CallKind::Dreamer | CallKind::Reaction => (effort("high"), MEMORY),
-        CallKind::World => (effort("low"), SHORT),
+        CallKind::World => (effort("low"), WORLD),
     }
 }
 
@@ -387,6 +397,8 @@ impl Calls {
                     effort,
                     thinking: object,
                     max_output,
+                    attempt_ms: entry.attempt_ms,
+                    total_ms: entry.total_ms,
                 },
                 endpoint,
                 chosen: chosen.is_some(),
@@ -448,6 +460,23 @@ impl Entry {
                     Some(limit) if limit > 0 => entry.max_output = Some(limit),
                     _ => return refuse(".max_output_tokens must be a positive integer".into()),
                 },
+                "attempt_seconds" | "total_seconds" if name == CallKind::World.name() => {
+                    let seconds = tokens(&value).filter(|s| (1..=MAX_WAIT).contains(s));
+                    let Some(seconds) = seconds else {
+                        return refuse(format!(
+                            ".{field} must be a whole number from 1 to {MAX_WAIT}"
+                        ));
+                    };
+                    let limit = if field == "total_seconds" {
+                        &mut entry.total_ms
+                    } else {
+                        &mut entry.attempt_ms
+                    };
+                    *limit = Some(u64::from(seconds) * 1000);
+                }
+                "attempt_seconds" | "total_seconds" => {
+                    return refuse(format!(".{field} applies only to world"));
+                }
                 _ => {
                     return refuse(
                         " has an unknown setting. Use model, endpoint, thinking or max_output_tokens"
@@ -455,6 +484,11 @@ impl Entry {
                     );
                 }
             }
+        }
+        if let (Some(attempt), Some(total)) = (entry.attempt_ms, entry.total_ms)
+            && attempt > total
+        {
+            return refuse(".attempt_seconds must not exceed total_seconds".into());
         }
         Ok(entry)
     }

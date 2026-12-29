@@ -122,6 +122,7 @@ impl Drop for SendGuard<'_> {
             first_piece: self.first_piece,
             ended: self.recorder.clock.now(),
             usage: std::mem::take(&mut self.usage),
+            cost_usd: self.billing.as_ref().and_then(|b| b.cost.clone()),
             retry_reason: self.retry_reason,
         };
         if let Some(permit) = self.permit.take() {

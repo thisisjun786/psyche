@@ -435,3 +435,116 @@ fn neither_the_side_request_nor_the_proposal_carries_a_relationship_verdict() {
         }
     }
 }
+
+#[test]
+fn a_secret_cannot_come_out_at_a_first_meeting_even_in_a_quarrel() {
+    const SECRET: &str = "Reed forged the tide records for a whole winter.";
+    let mut s = setting();
+    s.rules.turns = 4;
+    let reed = s.cast.iter_mut().find(|p| p.id == "reed").unwrap();
+    reed.secrets = vec![SECRET.into()];
+    reed.knows = vec!["Has never told anyone about the lost skiff.".into()];
+    // Kite holds a grudge about it. The two know each other, but have never talked here.
+    for tie in &mut s.ties {
+        tie.unsettled = (tie.from == "kite").then(|| "Doubts the numbers for January.".into());
+    }
+    let mut e = encounter(Meaning::Unsettled);
+    e.sought_by = Some("kite".into());
+    let o = open(&s, &Life::default(), AT, &e, &[]);
+    let steps = [
+        ("tick".into(), AT, tick(vec![e])),
+        ("open".into(), AT, Body::Open(o)),
+    ];
+    let mut l = fold(&s, &steps);
+    let request = |l: &Life| {
+        let run = *ask(&s, l, &due(&s, l).unwrap(), &[]).unwrap().first;
+        let input: Value = serde_json::from_str(&run.input).unwrap();
+        (format!("{} {}", run.instructions, run.input), input)
+    };
+    let (all, input) = request(&l);
+    assert_eq!(input["you"], "kite");
+    assert_eq!(input["held_back"], 0);
+    assert!(!all.contains(SECRET) && !all.contains("lost skiff"));
+    speak(&s, &mut l, say("You made those numbers up, admit it!"));
+
+    let (all, input) = request(&l);
+    assert_eq!(input["you"], "reed");
+    // They know that they hide something, and the page cannot give it away.
+    assert_eq!(input["held_back"], 1);
+    assert!(!all.contains(SECRET) && input.get("secrets").is_none());
+    assert_eq!(
+        input["only_you_know"],
+        json!(["Has never told anyone about the lost skiff."])
+    );
+    assert!(all.contains("a quarrel, or a first meeting is no reason to confess"));
+
+    // Known from a memory or a plan, it is still refused, whether said, shown or offered.
+    let confession = "Fine. I forged the tide records for a whole winter.";
+    let mut shown = say("Fine.");
+    shown["does"] = json!("Writes: forged the tide records for a whole winter.");
+    let mut offered = say("Fine.");
+    offered["offer"] = json!({"plan":null,"aim":confession,"next":null,"over":false});
+    for turn in [say(confession), shown, offered] {
+        assert!(script(&s, &l, &[turn]).is_err());
+    }
+    // Repeating the accusation or dodging it gives nothing away.
+    assert!(script(&s, &l, &[say("I made those numbers up? Nonsense.")]).is_ok());
+    speak(&s, &mut l, say("Mind your own charts."));
+    speak(&s, &mut l, say("Fine, keep it."));
+    speak(&s, &mut l, say("I will."));
+
+    // Neither the shared account nor the other's own ever saw it.
+    let runs = ask(&s, &l, &due(&s, &l).unwrap(), &[]).unwrap();
+    for run in runs.iter() {
+        assert!(!format!("{} {}", run.instructions, run.input).contains(SECRET));
+    }
+    let account = json!({"what":"Kite accused Reed, who sent Kite away."});
+    let b = script(&s, &l, &[account, side("Curt."), side("Curt.")]).unwrap();
+    push(&s, &mut l, &b);
+
+    // Once they have talked, it is Reed's to keep or to tell.
+    let later = AT + 24 * HOUR;
+    let mut e = encounter(Meaning::Sought);
+    e.sought_by = Some("reed".into());
+    let next = Body::Tick(Tick {
+        at: later,
+        verdicts: vec![],
+        sights: vec![],
+        encounters: vec![e.clone()],
+    });
+    l.apply(&s, &record(l.seq + 1, "tick/later", later, &next))
+        .unwrap();
+    let o = Body::Open(open(&s, &l, later, &e, &[]));
+    let key = due(&s, &l).unwrap().key();
+    l.apply(&s, &record(l.seq + 1, &key, later, &o)).unwrap();
+    let (_, input) = request(&l);
+    assert_eq!(input["you"], "reed");
+    assert_eq!(input["secrets"], json!([SECRET]));
+    assert!(script(&s, &l, &[say(confession)]).is_ok());
+}
+
+#[test]
+fn an_account_that_stops_midway_is_asked_for_again_and_never_recorded() {
+    let mut s = setting();
+    s.rules.turns = 1;
+    let mut l = start(&s);
+    speak(&s, &mut l, say("Is this yours?"));
+    let close = |what: &str| {
+        script(
+            &s,
+            &l,
+            &[json!({"what":what}), side("Fine."), side("Fine.")],
+        )
+    };
+    assert!(close("Kite waved Reed over and asked why Reed... ").is_err());
+    assert!(close("Kite waved Reed over and").is_err());
+    assert!(close("Kite asked, \"Is this yours?\"").is_ok());
+    // After the last try the meeting stands without an account.
+    assert_eq!(finish(&s, &l).what, None);
+
+    let chat = fold(
+        &s,
+        &[("tick".into(), AT, tick(vec![encounter(Meaning::Everyday)]))],
+    );
+    assert!(script(&s, &chat, &[json!({"what":"They waved and"})]).is_err());
+}

@@ -86,6 +86,7 @@ async fn only_the_active_send_can_exceed_the_limit() {
         })
         .collect();
     let run = Private {
+        attempt_ms: None,
         call: None,
         thinking: None,
         max_output: None,

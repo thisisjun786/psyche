@@ -387,6 +387,7 @@ async fn riya_accounts_for_completion_and_truncation() {
         assert_eq!(journal.actual_model.as_deref(), Some(MODEL));
         assert_eq!(journal.account.as_deref(), Some(ACCOUNT));
         assert_eq!(attempt.bill.prompt_tokens, Some(12));
+        assert_eq!(journal.cost_usd.as_deref(), Some("0.000007000000000001"));
         assert_eq!(
             attempt.bill.cost_usd.as_deref(),
             Some("0.000007000000000001")
@@ -770,6 +771,44 @@ async fn private_deadlines_exhaust_retries_even_if_the_host_drops_the_stream() {
     }
     assert_eq!(budget.totals(Task::World).tokens, 3);
     assert_eq!(budget.begin(Task::World).err(), Some(Deferred::Retries));
+}
+
+#[tokio::test]
+async fn an_error_after_a_whole_answer_does_not_take_it_back() {
+    let mut f = Fixture::new().await;
+    let error = json!({"error":{"type":"invalid_tool_call","message":SECRET}});
+    // Whether or not the gateway still closes the stream.
+    for trailer in ["", DONE] {
+        let attempt = f
+            .exchange(&format!("{}data: {error}\n\n{trailer}", chat()))
+            .await;
+        let pieces = attempt.result.unwrap();
+        assert!(pieces.contains(&Piece::Block(Block::Text("ok".into()))));
+        assert_eq!(pieces.last(), Some(&Piece::End(Stop::Done)));
+        assert_eq!(attempt.journal.output, Some(4));
+        assert!(!attempt.journal.rejected);
+    }
+}
+
+#[tokio::test]
+async fn an_unexplained_error_in_the_middle_of_an_answer_can_be_retried() {
+    let mut f = Fixture::new().await;
+    let part = json!({"choices":[{"index":0,"delta":{"content":"half"},"finish_reason":null}]});
+    let error = json!({"error":{"type":"invalid_tool_call","message":"no such tool"}});
+    let cut = f
+        .exchange(&format!("{HEAD}data: {part}\n\ndata: {error}\n\n{DONE}"))
+        .await;
+    assert_eq!(cut.result, Err(later()));
+    assert_eq!(cut.bill.measurement.retry_reason, Some(GATEWAY));
+    // Before any answer it says nothing about a second try.
+    let refused = f.exchange(&format!("{HEAD}data: {error}\n\n{DONE}")).await;
+    assert!(matches!(refused.result, Err(ModelError::Fatal(_))));
+    // A definite diagnosis still wins.
+    let account = json!({"error":{"code":"insufficient_quota"}});
+    let stopped = f
+        .exchange(&format!("{HEAD}data: {part}\n\ndata: {account}\n\n{DONE}"))
+        .await;
+    assert!(matches!(stopped.result, Err(ModelError::Fatal(_))));
 }
 
 #[tokio::test]

@@ -256,7 +256,8 @@ pub(super) fn run(
 ) -> Private {
     let mut input = input.clone();
     readable(setting, &mut input);
-    Private {
+    let run = Private {
+        attempt_ms: None,
         looks: vec![],
         owner: setting.owner.clone(),
         label: name.into(),
@@ -279,7 +280,8 @@ pub(super) fn run(
             retries: 2,
             deaths: 3,
             all_deaths: 3,
-            ms: 120_000,
+            ms: 0,
         },
-    }
+    };
+    crate::patience::wait(run, &setting.profile)
 }

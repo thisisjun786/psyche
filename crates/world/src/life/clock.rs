@@ -188,7 +188,7 @@ pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &E
         }
         Body::Gap(g) => {
             life.unweighed.clear();
-            for person in &setting.cast {
+            for person in setting.cast.iter().filter(|p| !p.outside) {
                 let day = resume(setting, before, person, g.to);
                 life.days.insert(person.id.clone(), day);
             }
@@ -579,7 +579,7 @@ fn pending(setting: &Setting, life: &Life, outside: &[Outside], now: Ms) -> Opti
         .iter()
         .any(|(id, d)| d.awake && life.stays.get(id).is_some_and(|s| s.talk_until > now));
     let stale = |end| !talking && now.saturating_sub(end) > setting.rules.grace_ms;
-    for person in &setting.cast {
+    for person in setting.cast.iter().filter(|p| !p.outside) {
         let agent = &person.id;
         let state = life.days.get(agent);
         // Nobody falls asleep in the middle of a talk.
@@ -679,6 +679,8 @@ pub(super) fn instant(life: &Life, due: &Due) -> Ms {
         Due::Wake { at, .. }
         | Due::Rethink { at, .. }
         | Due::Tick { at }
+        | Due::Visit { at, .. }
+        | Due::Reach { at }
         | Due::Chat { at, .. }
         | Due::Open { at, .. }
         | Due::Sleep { at, .. } => *at,

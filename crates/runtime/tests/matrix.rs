@@ -206,6 +206,7 @@ struct Trace {
 
 async fn run(host: &PrivateHost, script: &Script, label: &str, contribution: String) -> Trace {
     let task = Private {
+        attempt_ms: None,
         call: None,
         thinking: None,
         max_output: None,

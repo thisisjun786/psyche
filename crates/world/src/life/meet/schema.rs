@@ -20,7 +20,7 @@ fn list(item: Value) -> Value {
 }
 
 pub(super) fn what() -> Value {
-    object(json!({"what":{"type":"string"}}))
+    object(json!({"what":{"type":"string","pattern":crate::prose::FINISHED}}))
 }
 
 pub(super) fn turn() -> Value {

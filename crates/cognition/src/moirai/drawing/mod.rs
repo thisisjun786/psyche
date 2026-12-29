@@ -87,6 +87,7 @@ fn prepare(
         input["draft"] = draft;
     }
     let mut run = Private {
+        attempt_ms: None,
         owner: step.owner.clone(),
         label: format!("moirai.{stage}"),
         lane: Lane(format!("moirai/{stage}/{VERSION}")),

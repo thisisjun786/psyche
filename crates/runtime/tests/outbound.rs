@@ -106,6 +106,7 @@ impl Capture {
 
 fn private() -> Private {
     Private {
+        attempt_ms: None,
         call: None,
         thinking: None,
         max_output: None,

@@ -65,7 +65,7 @@ pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &E
             }
         }
         Body::Gap(gap) => {
-            for person in &setting.cast {
+            for person in setting.cast.iter().filter(|p| !p.outside) {
                 home(life, person, gap.to);
             }
         }

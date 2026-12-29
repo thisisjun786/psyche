@@ -123,6 +123,7 @@ impl Worker for Two {
             Ok(Some(Todo::Ask(
                 self.step(n),
                 Runs::one(Private {
+                    attempt_ms: None,
                     call: None,
                     thinking: None,
                     max_output: None,

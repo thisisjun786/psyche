@@ -595,7 +595,7 @@ async fn what_a_character_lived_reaches_the_talk_once_and_keeps_its_prefix() {
     let given = told.clone();
     let context = Context::new(clerk(), move |_, _| {
         let mut told = given.lock().unwrap();
-        let note = worker.tell(&life, "kite", &told);
+        let note = worker.tell(&life, At(life.now), "kite", &told);
         if let Some(note) = &note {
             told.extend(note.from.clone());
         }

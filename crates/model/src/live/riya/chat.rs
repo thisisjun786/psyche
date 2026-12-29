@@ -91,6 +91,17 @@ impl Chat {
         })
     }
 
+    /// Whether a complete answer without calls has arrived. Nothing the gateway
+    /// reports afterwards can change it.
+    pub(in crate::live) fn answered(&self) -> bool {
+        self.stop == Some(Stop::Done) && !self.text.is_empty()
+    }
+
+    /// Whether the model had begun to answer.
+    pub(in crate::live) fn began(&self) -> bool {
+        !self.text.is_empty() || !self.reasoning.is_empty() || !self.calls.is_empty()
+    }
+
     fn fragment(&mut self, part: &Value) -> Result<(), ModelError> {
         let index = part["index"].as_u64().ok_or_else(malformed)?;
         if index > self.calls.len() as u64 {

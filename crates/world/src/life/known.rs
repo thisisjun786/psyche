@@ -2,6 +2,7 @@
 //! What each character knows, how, and since when.
 use super::{Entry, ledger::*};
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 
 impl Known {
     fn direct(seq: Seq, at: Ms, what: &str) -> Self {
@@ -350,6 +351,21 @@ pub(super) fn knows_name(setting: &Setting, life: &Life, agent: &str, other: &st
         || history(life, agent).iter().any(|k| {
             matches!(&k.how, How::Heard { from, .. } | How::Read { author: from } if from == other)
         })
+}
+
+/// Whether the two have ever heard each other speak in a talk of their own.
+pub(super) fn have_talked(life: &Life, a: &str, b: &str) -> bool {
+    let heard = |x: &str, y: &str| life.met.contains(&(x.into(), y.into()));
+    heard(a, b) && heard(b, a)
+}
+
+/// What nobody else in the cast knows from before, secrets apart.
+pub(super) fn alone<'a>(setting: &'a Setting, who: &'a Character) -> Vec<&'a String> {
+    let others = setting.cast.iter().filter(|c| c.id != who.id);
+    let shared: BTreeSet<_> = others
+        .flat_map(|c| c.knows.iter().chain(&c.secrets))
+        .collect();
+    who.knows.iter().filter(|k| !shared.contains(k)).collect()
 }
 
 pub(super) fn knows(life: &Life, agent: &str, seq: Seq) -> bool {

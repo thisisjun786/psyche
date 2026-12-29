@@ -4,11 +4,11 @@
 //! keys. An object describes characters who choose their own days.
 use psyche_outlets::{
     At, BoxFuture, Owner,
-    commit::Commit,
+    commit::{Commit, Proposal, Step},
     outlets::{
         Cx, Heard, HeardIn, Note, Opening, OpeningIn, Plug, PlugError, Plugs, Required, SourceRef,
     },
-    run::{CallProfile, WorkerError},
+    run::{Asked, CallProfile, Private, Todo, Worker, WorkerError},
 };
 use psyche_world::{
     Activity, Day, Meeting, Participant, Schedule, World,
@@ -111,6 +111,8 @@ struct Village {
     seeds: Vec<Seed>,
     #[serde(default)]
     promises: Vec<Promise>,
+    /// The most turns one meeting takes.
+    turns: Option<u32>,
 }
 
 #[derive(Deserialize)]
@@ -140,6 +142,13 @@ impl Village {
         seat: Arc<dyn Commit>,
         profile: &CallProfile,
     ) -> Result<Living, &'static str> {
+        let mut rules = Rules::default();
+        if let Some(turns) = self.turns {
+            if !(2..=100).contains(&turns) {
+                return Err("cradle.json allows 2 to 100 turns");
+            }
+            rules.turns = turns;
+        }
         let setting = Setting {
             owner,
             profile: profile.clone(),
@@ -151,7 +160,7 @@ impl Village {
             ties: self.ties,
             seeds: self.seeds,
             promises: self.promises,
-            rules: Rules::default(),
+            rules,
         };
         Living::new(setting, seat).map_err(|_| "invalid Cradle village")
     }
@@ -164,6 +173,58 @@ pub(crate) enum Engine {
 
 pub(crate) fn owner(person: &Owner) -> Owner {
     Owner::new(person.product(), person.person(), "world").expect("valid owner with fixed agent")
+}
+
+/// How far the world's clock is ahead of the computer's, in milliseconds. It moves World alone.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Shift(i64);
+
+impl Shift {
+    /// Makes it `at` in the world at `now` on this computer.
+    pub(crate) fn to(at: At, now: At) -> Self {
+        Self(at.0.cast_signed().saturating_sub(now.0.cast_signed()))
+    }
+    pub(crate) fn there(self, here: At) -> At {
+        At(here.0.saturating_add_signed(self.0))
+    }
+    fn here(self, there: At) -> At {
+        At(there.0.saturating_add_signed(self.0.saturating_neg()))
+    }
+}
+
+/// A world that runs under a shifted clock. Its claims stay in the computer's time.
+pub(crate) struct Shifted<W>(pub W, pub Shift);
+
+impl<W: Worker> Worker for Shifted<W> {
+    fn name(&self) -> &str {
+        self.0.name()
+    }
+    fn next<'a>(
+        &'a self,
+        owner: &'a Owner,
+        now: At,
+    ) -> BoxFuture<'a, Result<Option<Todo>, WorkerError>> {
+        self.0.next(owner, self.1.there(now))
+    }
+    fn wake_at<'a>(
+        &'a self,
+        owner: &'a Owner,
+        now: At,
+    ) -> BoxFuture<'a, Result<Option<At>, WorkerError>> {
+        Box::pin(async move {
+            let at = self.0.wake_at(owner, self.1.there(now)).await?;
+            Ok(at.map(|at| self.1.here(at)))
+        })
+    }
+    fn read(&self, step: &Step, asked: &[Asked<'_>]) -> Result<Vec<Proposal>, WorkerError> {
+        self.0.read(step, asked)
+    }
+    fn shorter(&self, step: &Step, asked: &Private) -> Option<Private> {
+        self.0.shorter(step, asked)
+    }
+    fn give_up(&self, step: &Step) -> Vec<Proposal> {
+        self.0.give_up(step)
+    }
 }
 
 /// What the application's conversations tell World. The answers must be the
@@ -196,12 +257,16 @@ fn conversations(mut ended: Vec<(SourceRef, At)>, now: At) -> Vec<(SourceRef, At
 struct Outlook {
     agent: String,
     talks: Arc<dyn Talks>,
+    shift: Shift,
 }
 
 impl News for Outlook {
     fn items<'a>(&'a self, now: At) -> BoxFuture<'a, Result<Vec<Outside>, WorkerError>> {
         Box::pin(async move {
-            let ended = self.talks.ended().map_err(WorkerError)?;
+            let mut ended = self.talks.ended().map_err(WorkerError)?;
+            for (_, at) in &mut ended {
+                *at = self.shift.there(*at);
+            }
             Ok(conversations(ended, now)
                 .into_iter()
                 .map(|(source, until)| Outside::Talked {
@@ -240,6 +305,7 @@ pub(crate) struct Talk {
     living: Arc<Living>,
     agent: String,
     talks: Arc<dyn Talks>,
+    shift: Shift,
 }
 
 impl Talk {
@@ -263,7 +329,12 @@ impl Talk {
             living: Arc::new(living),
             agent,
             talks,
+            shift: Shift::default(),
         }))
+    }
+
+    pub(crate) fn shifted(self, shift: Shift) -> Self {
+        Self { shift, ..self }
     }
 }
 
@@ -274,11 +345,13 @@ impl Plug<Opening> for Talk {
     fn at<'a>(
         &'a self,
         _: &'a OpeningIn,
-        _: &'a Cx,
+        cx: &'a Cx,
     ) -> BoxFuture<'a, Result<Vec<Note>, PlugError>> {
         Box::pin(async {
             let life = self.living.life().await.map_err(|e| PlugError(e.0))?;
-            let note = self.living.today(&life, &self.agent);
+            let note = self
+                .living
+                .today(&life, self.shift.there(cx.now), &self.agent);
             Ok(note.map(note::background).into_iter().collect())
         })
     }
@@ -288,12 +361,16 @@ impl Plug<Heard> for Talk {
     fn name(&self) -> &str {
         HEARD
     }
-    fn at<'a>(&'a self, _: &'a HeardIn, _: &'a Cx) -> BoxFuture<'a, Result<Vec<Note>, PlugError>> {
+    fn at<'a>(&'a self, _: &'a HeardIn, cx: &'a Cx) -> BoxFuture<'a, Result<Vec<Note>, PlugError>> {
         Box::pin(async {
             let told = self.talks.told().map_err(PlugError)?;
-            let told: Vec<_> = told.into_iter().flat_map(|note| note.from).collect();
+            let sources: Vec<_> = told.iter().flat_map(|note| note.from.clone()).collect();
             let life = self.living.life().await.map_err(|e| PlugError(e.0))?;
-            let note = self.living.tell(&life, &self.agent, &told);
+            let now = self.shift.there(cx.now);
+            let note = self
+                .living
+                .tell(&life, now, &self.agent, &sources)
+                .or_else(|| self.living.later(&life, now, &self.agent, &told));
             Ok(note.map(note::background).into_iter().collect())
         })
     }
@@ -308,6 +385,7 @@ pub(crate) fn worker(
     seat: Arc<dyn Commit>,
     profile: &CallProfile,
     talks: Option<Arc<dyn Talks>>,
+    shift: Shift,
 ) -> Result<Option<(Owner, Engine)>, &'static str> {
     if !enabled {
         return Ok(None);
@@ -331,7 +409,11 @@ pub(crate) fn worker(
             let mut living = village.start(world.clone(), seat, profile)?;
             if let Some(talks) = talks {
                 let agent = owner.agent().to_owned();
-                living = living.with_news(Arc::new(Outlook { agent, talks }));
+                living = living.with_news(Arc::new(Outlook {
+                    agent,
+                    talks,
+                    shift,
+                }));
             }
             Engine::Living(Box::new(living))
         }
@@ -392,6 +474,7 @@ mod tests {
                 seat.clone(),
                 &profile(),
                 None,
+                Shift::default(),
             )
         };
         let Some((owner, Engine::Living(living))) = load(&village()).unwrap() else {
@@ -421,6 +504,36 @@ mod tests {
         let mut misspelt = village();
         misspelt["promisses"] = json!([]);
         assert_eq!(load(&misspelt).err(), Some("invalid cradle.json"));
+    }
+
+    #[tokio::test]
+    async fn a_shifted_clock_moves_a_plan_too() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = At(1_893_456_000_000);
+        let plan = json!([{"kind":"meet","at":at.0,"place":"here","topic":"tea",
+            "participants":[cast("a"),cast("b")]}]);
+        fs::write(dir.path().join("cradle.json"), plan.to_string()).unwrap();
+        let seat = Arc::new(FileSeat::open(dir.path().join("seat")).unwrap());
+        let home = crate::index::owner();
+        let shift = Shift::to(at, At(5000));
+        let loaded = worker(
+            true,
+            dir.path(),
+            &home,
+            seat.clone(),
+            &profile(),
+            None,
+            shift,
+        );
+        let (owner, world) = planned(loaded.unwrap().unwrap());
+        seat.start("world").await.unwrap();
+        let world = Shifted(world, shift);
+        assert!(world.next(&owner, At(4999)).await.unwrap().is_none());
+        assert_eq!(
+            world.wake_at(&owner, At(4000)).await.unwrap(),
+            Some(At(5000))
+        );
+        assert!(world.next(&owner, At(5000)).await.unwrap().is_some());
     }
 
     #[derive(Default)]
@@ -468,6 +581,7 @@ mod tests {
             seat.clone(),
             &profile(),
             Some(talks.clone()),
+            Shift::default(),
         );
         let Some((owner, Engine::Living(living))) = load.unwrap() else {
             panic!("expected a living village");
@@ -541,6 +655,29 @@ mod tests {
         talks.0.lock().unwrap().extend(news);
         let again = Plug::<Heard>::at(&talk("a").unwrap(), &heard, &cx).await;
         assert_eq!(again.unwrap(), [], "told twice");
+        // The conversation goes on much later, long before the world gets there.
+        let late = Cx {
+            now: At(480 * 60_000 + 5 * 3_600_000),
+            utc_offset_min: None,
+            deadline: At(u64::MAX),
+            cancel: Cancel::default(),
+        };
+        let hour = Plug::<Heard>::at(&a, &heard, &late).await.unwrap();
+        assert!(
+            hour[0]
+                .text
+                .contains("Now it is 1970-01-01 Thursday 13:00 there.")
+        );
+        let reopened = Plug::<Opening>::at(&a, &opening, &late).await.unwrap();
+        // Nothing was due since, so they are where they were.
+        assert!(
+            reopened[0]
+                .text
+                .contains("Now it is 1970-01-01 Thursday 13:00 there and you are at Here.")
+        );
+        talks.0.lock().unwrap().extend(hour);
+        let again = Plug::<Heard>::at(&a, &heard, &late).await;
+        assert_eq!(again.unwrap(), [], "the same hour twice");
         // Nobody else knows of a private aim.
         let b = Plug::<Heard>::at(&talk("b").unwrap(), &heard, &cx).await;
         assert_eq!(b.unwrap(), []);
@@ -582,6 +719,7 @@ mod tests {
                 seat.clone(),
                 &profile(),
                 None,
+                Shift::default(),
             )
         };
         assert!(load(true).unwrap().is_none());
@@ -605,9 +743,17 @@ mod tests {
         let caller = crate::index::owner();
         let load = || {
             planned(
-                worker(true, home, &caller, seat.clone(), &profile(), None)
-                    .unwrap()
-                    .unwrap(),
+                worker(
+                    true,
+                    home,
+                    &caller,
+                    seat.clone(),
+                    &profile(),
+                    None,
+                    Shift::default(),
+                )
+                .unwrap()
+                .unwrap(),
             )
         };
         let (owner, world) = load();
@@ -655,6 +801,7 @@ mod tests {
                 seat.clone(),
                 &profile(),
                 None,
+                Shift::default(),
             )
         };
         seat.start("world").await.unwrap();

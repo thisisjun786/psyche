@@ -82,6 +82,7 @@ fn receipt() -> Receipt {
         reset: None,
         rejected: false,
         miss_reason: Some("unknown".into()),
+        cost_usd: None,
     }
 }
 #[path = "support/entries.rs"]

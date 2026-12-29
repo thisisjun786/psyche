@@ -205,6 +205,7 @@ async fn record_talks(home: &std::path::Path, talks: JournalTalks) -> Vec<String
         seat.clone(),
         &psyche_types::CallProfile::new("model", "low"),
         Some(Arc::new(talks)),
+        crate::cradle::Shift::default(),
     )
     .unwrap() else {
         panic!("expected a village");

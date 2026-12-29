@@ -131,6 +131,7 @@ impl Worker for Script {
                 seen: Some(0),
             };
             let run = Private {
+                attempt_ms: None,
                 call: Some(psyche_types::CallKind::Extract),
                 thinking: None,
                 max_output: None,

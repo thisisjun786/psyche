@@ -318,9 +318,19 @@ pub(super) fn read(
             t.words = Some(answers::words(setting, life, r, &t.agent, one)?)
         }
         (Body::Close(_), [], Some(r)) if !spoken(r) => {}
-        (Body::Close(c), [witness, a, b], Some(r)) if spoken(r) => {
+        (Body::Close(c), [witness, sides @ ..], Some(r)) if spoken(r) => {
+            let own = |id: &AgentId| setting.person(id).is_some_and(|p| !p.outside);
+            let pair = r.open.encounter.agents.iter().enumerate();
+            let minds: Vec<_> = pair.filter(|(_, id)| own(id)).collect();
+            if minds.len() != sides.len() {
+                return Err(WorkerError("wrong answers for meeting".into()));
+            }
             c.what = Some(answers::what(witness)?);
-            c.sides = vec![answers::side(life, r, 0, a)?, answers::side(life, r, 1, b)?];
+            c.sides = minds
+                .into_iter()
+                .zip(sides)
+                .map(|((i, _), side)| answers::side(life, r, i, side))
+                .collect::<Result<_, _>>()?;
         }
         _ => return Err(WorkerError("wrong answers for meeting".into())),
     }

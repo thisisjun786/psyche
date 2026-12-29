@@ -16,6 +16,7 @@ mod bond;
 mod book;
 mod clock;
 mod day;
+mod guest;
 mod judge;
 mod known;
 mod meet;
@@ -28,6 +29,7 @@ mod support;
 mod tests;
 mod worker;
 
+pub use guest::{Guest, Said};
 pub use worker::{Living, News};
 
 use contracts::{commit::Record, run::WorkerError};

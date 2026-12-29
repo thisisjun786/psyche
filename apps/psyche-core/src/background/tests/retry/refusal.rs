@@ -43,7 +43,7 @@ async fn shutdown_drains_a_replacement_claimed_during_refusal_backoff() {
     assert_eq!(journal.calls(), 1);
 
     // Wall time passes the refused lease while the retry timer is still paused.
-    let now = At(START + 240_000);
+    let now = At(START + LEASE_MS);
     journal.wall.store(now.0, Ordering::SeqCst);
     let Some(Todo::Ask(step, _)) = journal.world(1).next(&journal.owner, now).await.unwrap() else {
         panic!("expected an unfinished journal entry")
@@ -98,7 +98,7 @@ async fn a_replacement_lease_still_drains_after_a_refusal() {
     settle().await;
 
     // Another holder takes the expired claim before our sleeping job wakes.
-    let now = At(START + 240_000);
+    let now = At(START + LEASE_MS);
     journal.wall.store(now.0, Ordering::SeqCst);
     let Some(Todo::Ask(step, _)) = journal.world(1).next(&journal.owner, now).await.unwrap() else {
         panic!("expected an unfinished journal entry")

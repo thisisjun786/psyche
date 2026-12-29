@@ -3128,6 +3128,55 @@ mod tests {
     }
 
     #[test]
+    fn closed_flow_collections_release_later_dependencies() {
+        for secret in [
+            r#"password: {input-otp: "^1.2.4"}"#,
+            r#"token = { input-otp = "^1.2.4" }"#,
+            r#"password: [{note: "}", input-otp: "^1.2.4"}]"#,
+            r#"password = { note = '}', nested = [{input-otp = "^1.2.4"}] }"#,
+            "password: { # }\n  input-otp: '^1.2.4'\n}",
+        ] {
+            let text = format!("{secret}\n[dependencies]\ninput-otp = '^2.3.4'");
+            let expected = text.replace("^1.2.4", SECRET);
+            assert_eq!(stored(&text), expected);
+            assert_eq!(captured(&text), expected);
+            assert_eq!(file_content(&text, false), expected);
+            assert_eq!(model_content(&text), expected);
+        }
+    }
+
+    #[test]
+    fn public_multiline_examples_do_not_change_later_fields() {
+        for example in [
+            "description = '''\npassword = \"\"\"\n'''",
+            "description = \"\"\"\ntoken = '''\n\"\"\"",
+            "description = '''\n[password]\n'''",
+        ] {
+            let text = format!("{example}\ninput-otp = '^2.3.4'\notp = '482910'");
+            for masked in [stored(&text), captured(&text), file_content(&text, false), model_content(&text)] {
+                assert!(masked.contains("^2.3.4"), "{masked}");
+                assert!(!masked.contains("482910"), "{masked}");
+            }
+        }
+    }
+
+    #[test]
+    fn mixed_indentation_keeps_secret_children_protected() {
+        for secret in [
+            "  password:\n\tinput-otp: '^1.2.4'",
+            "  password: |\n\tinput-otp: '^1.2.4'",
+            "1|  - password:\n2|\tinput-otp: '^1.2.4'",
+        ] {
+            let text = format!("{secret}\n  dependencies:\n    input-otp: '^2.3.4'");
+            let expected = text.replace("^1.2.4", SECRET);
+            assert_eq!(stored(&text), expected);
+            assert_eq!(captured(&text), expected);
+            assert_eq!(file_content(&text, false), expected);
+            assert_eq!(model_content(&text), expected);
+        }
+    }
+
+    #[test]
     fn multiline_secret_values_protect_package_fields() {
         for (start, end) in [
             ("password: |", ""),

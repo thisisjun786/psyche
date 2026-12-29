@@ -312,6 +312,48 @@ async fn writers_share_one_connection_with_the_authority_and_count_each_event_on
     drop_database(&name).await;
 }
 
+/// Another session reports a use while this one asks what still stands.
+struct Rival<'a>(MemoryBook<'a>, &'a Live, Report);
+impl Withdrawals for Rival<'_> {
+    fn fallen<'a>(
+        &'a self,
+        refs: &'a [SourceRef],
+    ) -> BoxFuture<'a, Result<Vec<SourceRef>, Unsure>> {
+        Box::pin(async move {
+            self.0.report(std::slice::from_ref(&self.2), &[]).await?;
+            self.1.fallen(refs).await
+        })
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires disposable PostgreSQL 18 and database creation"]
+async fn a_memory_used_during_the_sweep_stays_and_sets_the_next_one() {
+    let name = format!("rival_{}", std::process::id());
+    let db = setup(&name).await;
+    let guarded = limited(&db, &name).await;
+    let live = Live(db.clone());
+    let owner = Owner::new("p", "reader", "a").unwrap();
+    let book = MemoryBook::new(&guarded, &live, 1, &owner, "shop", true);
+    let root = [memory("root", 0)];
+    let stored = book.settle(day(0), &root, &[], &[]).await.unwrap();
+    assert_eq!(stored.next, Some(day(10)));
+    let used = Report {
+        source: reference("root"),
+        event: "run/1#used".into(),
+        signal: Signal::ConfirmedUse,
+        at: day(9),
+    };
+    let rival = Rival(book, &live, used);
+    let book = MemoryBook::new(&guarded, &rival, 1, &owner, "shop", true);
+    let swept = book.settle(day(10), &[], &[], &[]).await.unwrap();
+    assert_eq!((swept.archived, swept.next), (0, Some(day(19))));
+    let swept = book.settle(day(19), &[], &[], &[]).await.unwrap();
+    assert_eq!((swept.archived, swept.next), (1, None));
+    drop_database(&name).await;
+    drop_role(&name).await;
+}
+
 #[tokio::test]
 #[ignore = "requires disposable PostgreSQL 18 and database creation"]
 async fn settling_stores_everything_and_its_use_before_it_archives_anything() {

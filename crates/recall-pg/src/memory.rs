@@ -73,6 +73,15 @@ pub struct Settled {
     pub next: Option<Moment>,
 }
 
+impl Settled {
+    fn wait(&mut self, row: &Entry) {
+        let at = row.stored.prunable_at();
+        if at < Moment(i64::MAX) {
+            self.next = Some(self.next.map_or(at, |next| next.min(at)));
+        }
+    }
+}
+
 pub struct Search {
     pub selected: Vec<Memory>,
     pub audit: Vec<(Ref, RankAudit)>,
@@ -472,10 +481,8 @@ impl<'a> MemoryBook<'a> {
         for (row, _) in self.rows(&tx, None, true, None).await? {
             if row.stored.prunable(now) {
                 due.push(row.stored.memory.source);
-            } else if let at = row.stored.prunable_at()
-                && at < Moment(i64::MAX)
-            {
-                done.next = Some(done.next.map_or(at, |next| next.min(at)));
+            } else {
+                done.wait(&row);
             }
         }
         tx.commit().await.map_err(unavailable)?;
@@ -485,15 +492,14 @@ impl<'a> MemoryBook<'a> {
             let mut db = self.pool.get().await.map_err(unavailable)?;
             let tx = self.begin(&mut db, true).await?;
             // Look again under the lock. A use may have been reported since.
-            let mut rows: Vec<Entry> = self
-                .rows(&tx, Some(&standing), true, None)
-                .await?
-                .into_iter()
-                .map(|(row, _)| row)
-                .filter(|row| row.stored.prunable(now))
-                .collect();
-            for row in &mut rows {
-                row.working = false;
+            let mut rows = Vec::new();
+            for (mut row, _) in self.rows(&tx, Some(&standing), true, None).await? {
+                if row.stored.prunable(now) {
+                    row.working = false;
+                    rows.push(row);
+                } else {
+                    done.wait(&row);
+                }
             }
             self.save(&tx, &rows).await?;
             tx.commit().await.map_err(unavailable)?;

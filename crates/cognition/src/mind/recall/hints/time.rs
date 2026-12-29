@@ -327,11 +327,8 @@ pub(super) fn parse(words: &[&str], today: &Date) -> Option<Span> {
         // "About last week" names a topic, "about two weeks ago" an estimate.
         let topic = previous == "about"
             && matches!(word, "last" | "past" | "previous" | "this" | "yesterday");
-        if matches!(
-            previous,
-            "around" | "about" | "roughly" | "approximately" | "not"
-        ) && !topic
-            || matches!(lead, "between" | "or")
+        if matches!(previous, "around" | "about" | "roughly" | "approximately") && !topic
+            || matches!(lead, "between" | "or" | "not")
             || matches!(words.get(i + used), Some(&"or" | &"to"))
             || matches!(before, [.., "not" | "or", "before" | "after"])
         {

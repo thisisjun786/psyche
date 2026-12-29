@@ -258,9 +258,9 @@ pub(super) fn read(words: &[&str], i: usize, today: &Date) -> Reading {
     let matched = (1..=rest.len().min(4)).rev().find_map(|used| {
         let text = rest[..used].concat();
         // Punctuation is gone, so "2~3주" must not become 23 weeks.
-        if rest[1..used].iter().any(|w| {
-            w.starts_with(|c: char| c.is_ascii_digit())
-                && rest[0].ends_with(|c: char| c.is_ascii_digit())
+        if rest[..used].windows(2).any(|pair| {
+            pair[0].ends_with(|c: char| c.is_ascii_digit())
+                && pair[1].starts_with(|c: char| c.is_ascii_digit())
         }) {
             return None;
         }

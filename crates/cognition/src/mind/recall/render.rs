@@ -235,6 +235,41 @@ impl Group {
         )
     }
 
+    /// The originals that may be shown instead of a statement that is too
+    /// long. Nothing can stand in for a dispute or for both sides of a change.
+    /// Once only the current state is left, its own words can, if they say
+    /// nothing else.
+    fn stand_ins<'a>(&'a self, data: &'a Evidence) -> Vec<&'a Ref> {
+        if self.disputed || self.change && self.claims.len() > 1 {
+            return vec![];
+        }
+        self.claims
+            .iter()
+            .map(|id| &data.claims[id].claim)
+            .flat_map(|c| c.evidence.iter().map(move |q| (c, &q.line)))
+            .filter(|(c, id)| {
+                data.lines.get(id).is_some_and(|line| {
+                    !self.change || line.speaker == c.holder && covers(&c.text, line)
+                })
+            })
+            .map(|(_, id)| id)
+            .collect()
+    }
+
+    /// The answer rests on the decision even when only its result shows.
+    fn decisions(&self, data: &Evidence) -> Vec<SourceRef> {
+        let member = |id| self.claims.contains(&id) || self.retired.contains(&id);
+        data.verdicts
+            .iter()
+            .filter(|(_, v)| {
+                sequence(&v.earlier).is_some_and(member)
+                    && sequence(&v.later).is_some_and(member)
+                    && v.standing != Standing::Together
+            })
+            .map(|(&seq, _)| (&record(seq)).into())
+            .collect()
+    }
+
     fn branched(&self, data: &Evidence) -> bool {
         self.claims.iter().any(|&id| data.changes.branches(id))
     }
@@ -634,16 +669,26 @@ pub(super) fn select(
                 continue;
             }
             // Extraction keeps statements short. An imported one can still be
-            // long, and its shortened original then stands in for it. Nothing
-            // can stand in for a change or a dispute, so those only need to fit.
+            // long, and its shortened original then stands in for it.
             let value = group.value(data);
             let over = |text: &str| text.chars().nth(query.limits.full_chars).is_some();
-            let long = !(group.change || group.disputed)
-                && group.claims.iter().any(|id| {
-                    let c = &data.claims[id].claim;
-                    over(&c.text) && c.evidence.iter().any(|q| data.lines.contains_key(&q.line))
-                })
+            let stand_ins = group.stand_ins(data);
+            let long = !stand_ins.is_empty()
+                && group
+                    .claims
+                    .iter()
+                    .any(|id| over(&data.claims[id].claim.text))
                 && over(&value.to_string());
+            if long && group.change {
+                protected.extend(group.lines.iter().filter(|&l| !stand_ins.contains(&l)));
+                for line in stand_ins.iter().map(|&id| &data.lines[id]) {
+                    if !protected.contains(&line.source) && pack.hit(data, line) {
+                        pack.from.extend(group.decisions(data));
+                        centers.push(line);
+                    }
+                }
+                continue;
+            }
             if long || !pack.push(group.place(data), &value) {
                 if group.change || group.disputed {
                     protected.extend(&group.lines);
@@ -682,16 +727,7 @@ pub(super) fn select(
                     }
                 }
             }
-            // The answer rests on the decision even when only its result shows.
-            let member = |id| group.claims.contains(&id) || group.retired.contains(&id);
-            for (&seq, v) in &data.verdicts {
-                if sequence(&v.earlier).is_some_and(member)
-                    && sequence(&v.later).is_some_and(member)
-                    && v.standing != Standing::Together
-                {
-                    pack.from.insert((&record(seq)).into());
-                }
-            }
+            pack.from.extend(group.decisions(data));
             for line in group.lines.iter().filter_map(|r| data.lines.get(r)) {
                 centers.push(line);
                 context.push(&line.source);

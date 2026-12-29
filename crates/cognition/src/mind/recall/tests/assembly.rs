@@ -430,3 +430,28 @@ fn a_long_change_is_shown_whole_when_it_fits() {
     let cut = run(recall(&view, &q)).unwrap().note;
     assert!(cut.is_none_or(|note| !note.text.contains("plan is A")));
 }
+
+#[test]
+fn a_long_current_state_is_shortened_once_the_earlier_one_is_settled() {
+    let new = format!("The harbor plan is B. {}", "It has a detail. ".repeat(600));
+    let lines = vec![
+        line(1, "The harbor plan is A."),
+        line(2, &new),
+        line(3, "The harbor crane is red."),
+    ];
+    let claims = lines
+        .iter()
+        .enumerate()
+        .map(|(i, l)| (i as u64 + 1, claim(i as u64 + 1, &l.text)))
+        .collect();
+    let view = load(lines, claims);
+    decide(&view, 1, 2, Standing::Replaces(Why::Changed), None);
+    let o = owner("a");
+    let mut q = Query::new(&o, "What is the harbor plan now?", Moment(1_000));
+    q.chars = 12_000;
+    let note = note(&view, &q);
+    assert!(note.text.contains("plan is B") && note.text.contains("shortened"));
+    assert!(!note.text.contains("plan is A"), "{}", note.text);
+    assert!(note.text.contains("crane is red"));
+    assert!(note.text.chars().count() < 6_000);
+}

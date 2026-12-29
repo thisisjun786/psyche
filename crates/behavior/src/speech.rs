@@ -1114,7 +1114,42 @@ mod korean {
     /// "앞으로 남편이 도와줬으면 해". Another verb in between closes a clause that
     /// only describes: "회사에서 쓰는 용어로 답해줬으면 해".
     fn hopes_of_others(words: &[&str]) -> bool {
-        const CLAUSE: [&str; 9] = ["는", "던", "니까", "면", "서", "데", "지만", "듯이", "처럼"];
+        // Verb endings only. "편지는", "보고서" and "라면" are things.
+        const CLAUSE: [&str; 32] = [
+            "쓰는",
+            "읽는",
+            "하는",
+            "있는",
+            "없는",
+            "보내는",
+            "받는",
+            "부르는",
+            "듣는",
+            "만드는",
+            "모르는",
+            "던",
+            "니까",
+            "지만",
+            "듯이",
+            "어서",
+            "아서",
+            "해서",
+            "데서",
+            "면서",
+            "라서",
+            "워서",
+            "려서",
+            "는데",
+            "은데",
+            "인데",
+            "한데",
+            "으면",
+            "하면",
+            "되면",
+            "오면",
+            "보면",
+        ];
+        const SHORT_VERBS: [&str; 5] = ["보는", "아는", "사는", "오는", "가는"];
         let acts = |word: &str| {
             word.ends_with("께서")
                 || ["이", "가", "에서"]
@@ -1128,7 +1163,7 @@ mod korean {
         words.iter().rposition(|w| acts(w)).is_some_and(|at| {
             !words[at + 1..]
                 .iter()
-                .any(|w| CLAUSE.iter().any(|end| w.ends_with(end)))
+                .any(|w| SHORT_VERBS.contains(w) || CLAUSE.iter().any(|end| w.ends_with(end)))
         })
     }
 

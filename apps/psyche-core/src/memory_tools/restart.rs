@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 use super::wrap;
 use psyche_outlets::commit::Commit;
+use psyche_outlets::commit::RecordReader;
 use psyche_permission::{Answer as Approval, Decision};
 use psyche_record::{Refused, Session, Sessions, tools::Effect};
 use psyche_types::*;

@@ -8,7 +8,7 @@ if [[ ${1:-} == --joint ]]; then
     PSYCHE_JOINT_PROPOSALS="$dir/proposals" cargo test --locked -p psyche-cognition --lib \
         mind::engine::crash::joint::joint_proposals -- --exact
 fi
-cargo build --locked -p psyche-cognition -p psyche-seat-pg -p psyche-recall-pg --message-format=json > "$dir/build"
+cargo build --locked -p psyche-cognition -p psyche-runtime -p psyche-seat-pg -p psyche-recall-pg --message-format=json > "$dir/build"
 python3 - "$dir" "$(dirname "$0")/live.rs" <<'PY'
 import json, os, subprocess, sys
 out, test = sys.argv[1:]

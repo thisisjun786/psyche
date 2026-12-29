@@ -4,7 +4,7 @@ mod support;
 use psyche_cognition::mind::engine::{NAME, kind};
 use psyche_mock_magpie::{Magpie, Reply};
 use psyche_outlets::{
-    commit::Commit,
+    commit::RecordReader,
     past::{Past, What},
 };
 use psyche_record::Sessions;

@@ -37,6 +37,29 @@ Reject an oversized answer in full.
 `ActBefore` cannot approve or rewrite a call. The host still checks permission.
 On resume, use the recorded instructions and notes.
 
+## Declare what a run cannot do without
+
+`Opening` and `Heard` Plugs are optional until the assembly says otherwise.
+Register the Plug, then declare it by its registered name:
+
+```rust,ignore
+plugs.heard.push(Box::new(recall));
+plugs.require("acme.heard", Required::engine("Acme").order(1));
+```
+
+The host acts only on the declaration, never on a name it recognizes.
+
+* `engine` is recorded with the run and named when it stops. An unfinished
+  run cannot resume without it. Use ASCII letters, digits, `-`, `_` or `.`.
+* `retry_ms` holds the wait before each retry. An empty list means one attempt.
+* `order` ranks required Plugs. The host asks them one at a time, lowest
+  first, before the optional ones. Put a Plug that marks its notes as
+  delivered when it returns after the others.
+
+Set `Declaration::recalls` when the notes are recalled evidence that a turn
+observer should see. A declaration for an unregistered Plug, or for any other
+Outlet, refuses the assembly.
+
 `Stopped` comes after a stop. Its `confirmed` is false while a command or a
 child may still be at work, and a later stop tells when that is over.
 `Uncertain` comes when an outward action ended and nobody knows whether it
@@ -127,11 +150,19 @@ calls in the same session. `At` remains an instant for ordering and deadlines.
   Return `Ok(Some(at))` to check again at that wall-clock time, or leave
   the default `Ok(None)` to wait for a wake signal. An earlier signal
   interrupts the wait and starts a fresh scan.
-* [Commit](src/commit.rs) lets the core recheck the claim and source revisions
+  `Arrival` is what the host records beside accepted words: whether the run
+  needs its world and whether a resident took part.
+* [RecordReader](src/commit.rs) reads committed records, finished steps and
+  withdrawals. Give it to a Plug or worker that only reads. It cannot be
+  turned into a `Commit`.
+* [Commit](src/commit.rs) extends `RecordReader`. It lets the core recheck the claim and source revisions
   as it writes all proposals and marks the step complete. Use `done` to find
   finished steps even after withdrawal. Use `read` for content that remains
   available. [The conformance helper](src/seat_test.rs) reports which rules
   a `Commit` implementation breaks.
+* [DriverSeat and SessionSeat](src/seat.rs) add the give-up streak and
+  withdrawal. A storage adapter implements them without a runtime. Check a
+  `DriverSeat` with [driver_seat_test](src/driver_seat_test.rs) as well.
 
 ## Check a commit seat
 

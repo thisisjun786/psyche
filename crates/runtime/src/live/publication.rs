@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //! The worker gate controls both the first preview and durable replay.
-use super::{Error, EventKind, Publication, WORKERS, driver::Driver};
+use super::{Error, EventKind, Publication, driver::Driver};
 use psyche_loop::Why;
 use psyche_record::publication::{DISCARDED, PENDING, RELEASED};
 use psyche_types::Entry;
@@ -23,10 +23,7 @@ impl Driver {
     }
 
     fn guarded_answer(&self) -> bool {
-        !self.app.child
-            && WORKERS
-                .iter()
-                .any(|(part, _)| self.app.health.required().contains(part))
+        !self.app.child && self.app.health.engines().next().is_some()
     }
 
     pub(super) async fn hold_answer(&mut self) -> Result<(), Error> {

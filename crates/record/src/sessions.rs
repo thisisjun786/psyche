@@ -442,8 +442,10 @@ impl Sessions {
                         legacy_world = false;
                         let mut data: serde_json::Value =
                             serde_json::from_str(&line.0).map_err(|_| bad.clone())?;
-                        if data.get("world_required").is_none() {
-                            data["world_required"] = true.into();
+                        let mut arrival = crate::arrival::decode(&data).map_err(|_| bad.clone())?;
+                        if arrival.world_required.is_none() {
+                            arrival.world_required = Some(true);
+                            crate::arrival::encode(arrival, &mut data);
                             line = Json(data.to_string());
                         }
                     }

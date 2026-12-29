@@ -1,39 +1,63 @@
 // SPDX-License-Identifier: MIT
 //! Required parts of one live run, including its child sessions.
+use psyche_outlets::outlets::is_engine_name;
 use psyche_types::At;
+use std::borrow::Cow;
 use tokio::sync::watch;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Module {
     Icarus,
-    Moirai,
-    Cradle,
     Mnemosyne,
     Gateway,
+    /// An engine the assembly requires, by the name it declared.
+    Engine(Cow<'static, str>),
 }
 
 impl Module {
+    pub const MOIRAI: Self = Self::Engine(Cow::Borrowed("Moirai"));
+    pub const CRADLE: Self = Self::Engine(Cow::Borrowed("Cradle"));
+
     /// No plug diagnostic, provider body or connection string is public.
-    pub fn cause(self) -> &'static str {
+    pub fn cause(&self) -> Cow<'static, str> {
         match self {
-            Self::Icarus => "Run stopped. Icarus is unavailable.",
-            Self::Moirai => "Run stopped. Moirai memory is unavailable.",
-            Self::Cradle => "Run stopped. Cradle is unavailable.",
-            Self::Mnemosyne => "Run stopped. Mnemosyne engine storage is unavailable.",
-            Self::Gateway => "Run stopped. The model gateway is unavailable.",
+            Self::Icarus => "Run stopped. Icarus is unavailable.".into(),
+            Self::Mnemosyne => "Run stopped. Mnemosyne engine storage is unavailable.".into(),
+            Self::Gateway => "Run stopped. The model gateway is unavailable.".into(),
+            Self::Engine(name) => format!("Run stopped. {name} is unavailable.").into(),
         }
     }
 
-    pub(crate) fn contribution(name: &str) -> Option<Self> {
-        match name {
-            "moirai.opening" | "moirai.heard" => Some(Self::Moirai),
-            "cradle.today" | "cradle.heard" => Some(Self::Cradle),
+    /// The journal note that binds an unfinished run to this engine.
+    pub(crate) fn marker(&self) -> Option<String> {
+        match self {
+            Self::Engine(name) => Some(format!("{REQUIRES}{name}")),
+            _ => None,
+        }
+    }
+
+    /// The engine a note binds its run to, whether or not it is assembled now.
+    pub(crate) fn from_marker(note: &str) -> Option<Self> {
+        note.strip_prefix(REQUIRES)
+            .filter(|name| is_engine_name(name))
+            .map(|name| Self::Engine(name.to_owned().into()))
+    }
+
+    /// Prefix of the notes that count this engine's failures in a row.
+    /// Journals already hold the first two forms.
+    pub(crate) fn failures(&self) -> Option<String> {
+        match self {
+            Self::Engine(name) if name == "Moirai" => Some("memory failures ".into()),
+            Self::Engine(name) if name == "Cradle" => Some("world failures ".into()),
+            Self::Engine(name) => Some(format!("engine {name} failures ")),
             _ => None,
         }
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+pub(crate) const REQUIRES: &str = "requires ";
+
+#[derive(Clone, Debug)]
 struct Stop {
     cause: Module,
     exhausted: Option<Module>,
@@ -41,7 +65,7 @@ struct Stop {
     resumes: Option<At>,
 }
 
-/// Only the product enables memory and world. A graph index is never required.
+/// Only the product decides which engines a run requires. A graph index is never one.
 #[derive(Clone, Debug)]
 pub struct RunHealth {
     active: Vec<Module>,
@@ -49,10 +73,13 @@ pub struct RunHealth {
 }
 
 impl RunHealth {
-    pub fn new(memory: bool, world: bool) -> Self {
+    pub fn new(engines: impl IntoIterator<Item = Module>) -> Self {
         let mut active = vec![Module::Icarus, Module::Mnemosyne, Module::Gateway];
-        active.extend(memory.then_some(Module::Moirai));
-        active.extend(world.then_some(Module::Cradle));
+        for engine in engines {
+            if !active.contains(&engine) {
+                active.push(engine);
+            }
+        }
         Self {
             active,
             stopped: watch::channel(None).0,
@@ -68,6 +95,13 @@ impl RunHealth {
 
     pub fn required(&self) -> &[Module] {
         &self.active
+    }
+
+    /// The engines the assembly requires, in the order it declared them.
+    pub(crate) fn engines(&self) -> impl Iterator<Item = &Module> {
+        self.active
+            .iter()
+            .filter(|part| matches!(part, Module::Engine(_)))
     }
 
     /// The first cause wins. A new opening after repair gets a fresh signal.
@@ -107,23 +141,30 @@ impl RunHealth {
     }
 
     pub fn cause(&self) -> Option<Module> {
-        self.stopped.borrow().map(|stop| stop.cause)
+        self.stopped
+            .borrow()
+            .as_ref()
+            .map(|stop| stop.cause.clone())
     }
 
     /// Only a fixed, public diagnostic from the first terminal failure.
     pub fn gateway_diagnostic(&self) -> Option<&'static str> {
         self.stopped
             .borrow()
+            .as_ref()
             .and_then(|stop| stop.gateway_diagnostic)
     }
 
     /// When the gateway expects to answer again, if it said so.
     pub fn gateway_resumes(&self) -> Option<At> {
-        self.stopped.borrow().and_then(|stop| stop.resumes)
+        self.stopped.borrow().as_ref().and_then(|stop| stop.resumes)
     }
 
     pub(crate) fn exhausted(&self) -> Option<Module> {
-        self.stopped.borrow().and_then(|stop| stop.exhausted)
+        self.stopped
+            .borrow()
+            .as_ref()
+            .and_then(|stop| stop.exhausted.clone())
     }
 
     /// Serialize the last synchronous handoff with a concurrent stop. Never
@@ -139,8 +180,8 @@ impl RunHealth {
     pub async fn stopped(&self) -> Module {
         let mut rx = self.stopped.subscribe();
         loop {
-            if let Some(cause) = *rx.borrow_and_update() {
-                return cause.cause;
+            if let Some(stop) = &*rx.borrow_and_update() {
+                return stop.cause.clone();
             }
             rx.changed().await.expect("the run owns the sender");
         }

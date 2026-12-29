@@ -2,10 +2,10 @@
 
 use psyche_outlets::{
     BoxFuture, Owner,
-    commit::Commit,
+    commit::RecordReader,
     outlets::{
-        Cx, Ended, EndedIn, Heard, HeardIn, Look, Note, Opening, OpeningIn, Outlet, Plug,
-        PlugError, Seen, SourceRef,
+        Cx, Declaration, Ended, EndedIn, Heard, HeardIn, Look, Note, Opening, OpeningIn, Outlet,
+        Plug, PlugError, Plugs, Required, Seen, SourceRef,
     },
 };
 use serde_json::{Value, json};
@@ -88,17 +88,37 @@ struct Session {
     invalidated: HashSet<FactId>,
 }
 
+pub(crate) const OPENING: &str = "moirai.opening";
+pub(crate) const HEARD: &str = "moirai.heard";
+
+/// Declare the recall plugs already registered here: the run stops when one
+/// stays unavailable, and what it heard is recalled evidence. A lookup marks
+/// its facts as delivered when it returns, so it follows other required plugs.
+pub fn require(plugs: &mut Plugs) {
+    let required = Required::engine("Moirai").order(1);
+    if plugs.opening.iter().any(|plug| plug.name() == OPENING) {
+        plugs.require(OPENING, required.clone());
+    }
+    if plugs.heard.iter().any(|plug| plug.name() == HEARD) {
+        let declaration = Declaration {
+            required: Some(required),
+            recalls: true,
+        };
+        plugs.declare(HEARD, declaration);
+    }
+}
+
 type Sessions = HashMap<(Owner, String), Arc<Mutex<Session>>>;
 
 /// Clone for the separate outlet boxes so opening and heard share one index.
 #[derive(Clone)]
 pub struct Recall {
-    seat: Arc<dyn Commit>,
+    seat: Arc<dyn RecordReader>,
     sessions: Arc<Mutex<Sessions>>,
 }
 
 impl Recall {
-    pub fn new(seat: Arc<dyn Commit>) -> Self {
+    pub fn new(seat: Arc<dyn RecordReader>) -> Self {
         Self {
             seat,
             sessions: Arc::default(),
@@ -406,7 +426,7 @@ impl Delivery {
 
 impl Plug<Opening> for Recall {
     fn name(&self) -> &str {
-        "moirai.opening"
+        OPENING
     }
 
     fn at<'a>(
@@ -420,7 +440,7 @@ impl Plug<Opening> for Recall {
 
 impl Plug<Heard> for Recall {
     fn name(&self) -> &str {
-        "moirai.heard"
+        HEARD
     }
 
     fn at<'a>(

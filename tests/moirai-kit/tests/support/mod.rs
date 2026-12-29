@@ -5,6 +5,7 @@ use psyche_cognition::mind::{
     recall::MemoryView,
 };
 use psyche_model::{Clock, Gateway};
+use psyche_outlets::commit::RecordReader;
 use psyche_outlets::{
     commit::Commit,
     outlets::Plugs,
@@ -70,13 +71,14 @@ impl App {
                 .create(key)
                 .map_err(|e| StoreError::Unsure(e.to_string()))
         });
-        parts.plugs = Dispatcher::new(Plugs {
+        let mut plugs = Plugs {
             opening: vec![Box::new(engine.clone())],
             heard: vec![Box::new(engine.clone())],
             ended: vec![Box::new(engine.clone())],
             ..Plugs::default()
-        })
-        .unwrap();
+        };
+        psyche_cognition::moirai::require(&mut plugs);
+        parts.plugs = Dispatcher::new(plugs).unwrap();
         parts.seat = Some(seat.clone());
         Self {
             seat,

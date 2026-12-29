@@ -89,13 +89,15 @@ input and a `Cancel`. A slot keeps up to four idle threads for reuse. Concurrent
 calls can start additional threads and each uses its caller's Tokio runtime.
 `host::session::SessionOutlets` records failures before returning contributions.
 
-Icarus, Mnemosyne and the selected gateway are required. Registering
-Moirai or Cradle contributions activates those engines. Set `Parts::world`
-for a scheduled world without a resident. A failed lookup retries only its
-own slot after 50 and 100 ms. The journal retains the count across restarts.
-Session creation resolves instructions before requesting notes. Opening and
-placement read Cradle before Moirai because recall tracks a fact as delivered
-when it returns. Optional notes run together after the required lookups.
+Icarus, Mnemosyne and the selected gateway are required. An assembly requires
+an engine by [declaring its plugs](../outlets/README.md#declare-what-a-run-cannot-do-without),
+whatever their names. Set `Parts::world` for a scheduled world without a
+resident. A failed lookup retries only its own slot after the declared waits,
+50 and 100 ms by default. The journal retains the count across restarts.
+Session creation resolves instructions before requesting notes. Required
+lookups follow their declared order. Moirai declares itself last because
+recall tracks a fact as delivered when it returns. Optional notes run
+together after the required lookups.
 The journal and the model still receive notes in registration order.
 `Live::health` shares the first terminal cause with children and workers.
 An unfinished run cannot resume with a required engine removed.
@@ -111,8 +113,8 @@ Its answers are discarded and that slot stays unavailable.
 | Method | Input | Output | Missing answer | Deadline |
 | --- | --- | --- | --- | --- |
 | `instructing` | owner, session | fixed and session parts | refuse opening | 5 s |
-| `opening` | owner, session | notes | stop for required engines, otherwise omit | 3 s |
-| `heard` | owner, session, words | notes | stop for required engines, otherwise omit | 1.5 s |
+| `opening` | owner, session | notes | stop for required plugs, otherwise omit | 3 s |
+| `heard` | owner, session, words | notes | stop for required plugs, otherwise omit | 1.5 s |
 | `act_before` | owner, session, tool, arguments, outward flag | strictest objection | deny | 2 s |
 | `acts_after` | owner, session, settled acts | notes | omit | 1.5 s |
 | `shortening` | owner, session | notes beside summary | omit | 3 s |

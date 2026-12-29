@@ -4,7 +4,7 @@ mod common;
 
 use psyche_outlets::{
     BoxFuture, Store,
-    commit::{Claim, Claimed, Commit},
+    commit::{Claim, Claimed, Commit, RecordReader},
     model::{Answering, Model},
     past::{Past, What},
     store::{Opened, StoreError, Writer},

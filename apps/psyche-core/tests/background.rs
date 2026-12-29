@@ -3,7 +3,8 @@ mod support;
 
 use psyche_cognition::mind::{engine::kind, recall::MemoryView};
 use psyche_cognition::moirai::Moirai;
-use psyche_outlets::{commit::Commit, past::Past, run::Worker};
+use psyche_outlets::commit::RecordReader;
+use psyche_outlets::{past::Past, run::Worker};
 use psyche_record::Sessions;
 use psyche_runtime::drive::seat::FileSeat;
 use psyche_types::{At, Owner};
@@ -576,7 +577,7 @@ mod compacted {
         ports::{Item, Scope, View},
     };
     use psyche_outlets::{
-        commit::{Claimed, Commit, Committed},
+        commit::{Claimed, Commit, Committed, RecordReader},
         past::Past,
         run::{Asked, Todo, Worker},
     };

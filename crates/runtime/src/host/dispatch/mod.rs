@@ -10,7 +10,10 @@ use call::Slot;
 pub use call::{Clock, SystemClock};
 use psyche_outlets::{Cancel, model::Instructions, outlets::*};
 use serde::{Deserialize, Serialize};
-use std::{collections::HashSet, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AssemblyError {
@@ -29,6 +32,10 @@ pub enum AssemblyError {
         outlet: &'static str,
         reason: Reason,
     },
+    /// Names no opening or heard plug, repeats one, or gives an engine a name a journal cannot hold.
+    Declaration {
+        plug: String,
+    },
 }
 
 impl std::fmt::Display for AssemblyError {
@@ -43,6 +50,7 @@ impl std::fmt::Display for AssemblyError {
             Self::NameLookup { outlet, reason } => {
                 write!(f, "plug name lookup at {outlet} failed ({reason:?})")
             }
+            Self::Declaration { plug } => write!(f, "invalid declaration for plug {plug}"),
         }
     }
 }
@@ -84,6 +92,7 @@ type DeliveryRestore = dyn Fn(&psyche_types::SessionKey, &[(String, Note)]) + Se
 pub struct Dispatcher {
     pub(super) restore: Option<Box<DeliveryRestore>>,
     clock: Arc<dyn Clock>,
+    declared: HashMap<String, Declaration>,
     instructing: Vec<Slot<Instructing>>,
     opening: Vec<Slot<Opening>>,
     heard: Vec<Slot<Heard>>,
@@ -129,8 +138,19 @@ impl Dispatcher {
     pub fn with_clock(plugs: Plugs, clock: Arc<dyn Clock>) -> Result<Self, AssemblyError> {
         let mut names = HashSet::new();
         let trials = &plugs.trials;
-        Ok(Self {
+        let mut declared = HashMap::new();
+        for (plug, declaration) in plugs.declared {
+            let named = declaration
+                .required
+                .as_ref()
+                .is_none_or(|required| is_engine_name(&required.engine));
+            if !named || declared.insert(plug.clone(), declaration).is_some() {
+                return Err(AssemblyError::Declaration { plug });
+            }
+        }
+        let built = Self {
             clock,
+            declared,
             restore: None,
             instructing: slots(plugs.instructing, trials, &mut names)?,
             opening: slots(plugs.opening, trials, &mut names)?,
@@ -142,7 +162,40 @@ impl Dispatcher {
             child_ended: slots(plugs.child_ended, trials, &mut names)?,
             stopped: slots(plugs.stopped, trials, &mut names)?,
             uncertain: slots(plugs.uncertain, trials, &mut names)?,
-        })
+        };
+        // A mistyped name must not leave a required plug optional.
+        let known: HashSet<_> = built.note_slots().collect();
+        if let Some(plug) = built
+            .declared
+            .keys()
+            .filter(|plug| !known.contains(plug.as_str()))
+            .min()
+        {
+            return Err(AssemblyError::Declaration { plug: plug.clone() });
+        }
+        Ok(built)
+    }
+
+    fn note_slots(&self) -> impl Iterator<Item = &str> {
+        self.opening
+            .iter()
+            .map(|s| s.name.as_str())
+            .chain(self.heard.iter().map(|s| s.name.as_str()))
+    }
+
+    fn required(&self, plug: &str) -> Option<&Required> {
+        self.declared.get(plug)?.required.as_ref()
+    }
+
+    /// Engines a run cannot do without, in registration order.
+    pub(crate) fn engines(&self) -> impl Iterator<Item = crate::Module> {
+        self.note_slots()
+            .filter_map(|plug| self.required(plug))
+            .map(|required| crate::Module::Engine(required.engine.clone()))
+    }
+
+    pub(crate) fn recalls(&self, plug: &str) -> bool {
+        self.declared.get(plug).is_some_and(|d| d.recalls)
     }
 
     /// Replace a live collector's scratch index from retained journal notes.
@@ -158,10 +211,7 @@ impl Dispatcher {
     // These outlets share the same Entry::Note namespace. Shortening notes
     // are embedded in the summary and have no plug identifier on disk.
     pub(crate) fn note_names(&self) -> impl Iterator<Item = &str> {
-        self.opening
-            .iter()
-            .map(|s| s.name.as_str())
-            .chain(self.heard.iter().map(|s| s.name.as_str()))
+        self.note_slots()
             .chain(self.acts_after.iter().map(|s| s.name.as_str()))
     }
 

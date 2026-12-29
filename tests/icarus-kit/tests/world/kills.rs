@@ -79,15 +79,18 @@ macro_rules! delegate {
     };
 }
 
+impl RecordReader for Watch {
+    delegate!(fallen(s: &'a [SourceRef]) -> Vec<SourceRef>);
+    delegate!(fallen_since(n: u64, l: usize) -> Vec<(u64, SourceRef)>);
+    delegate!(read(e: &'a str, o: &'a Owner, n: u64, l: usize) -> Vec<Record>);
+    delegate!(done(e: &'a str, o: &'a Owner, n: u64, l: usize) -> Vec<(u64, StepKey)>);
+}
+
 impl Commit for Watch {
     delegate!(start(engine: &'a str) -> u64);
     delegate!(stop(engine: &'a str) -> u64);
     delegate!(release(c: Claim) -> ());
     delegate!(commit(c: Claim, p: Vec<Proposal>) -> Committed);
-    delegate!(fallen(s: &'a [SourceRef]) -> Vec<SourceRef>);
-    delegate!(fallen_since(n: u64, l: usize) -> Vec<(u64, SourceRef)>);
-    delegate!(read(e: &'a str, o: &'a Owner, n: u64, l: usize) -> Vec<Record>);
-    delegate!(done(e: &'a str, o: &'a Owner, n: u64, l: usize) -> Vec<(u64, StepKey)>);
 
     fn claim(
         &self,

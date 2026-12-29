@@ -196,8 +196,8 @@ and the surviving tail. A withdrawn
 source invalidates a summary that used it. The host rebuilds from surviving
 history before the next send.
 
-Give trusted callers a `SessionSeat` through `parts.seat`. Engines use its
-`Commit` interface. Call `live.forget(source).await` with the reference
+Give trusted callers a `SessionSeat` through `parts.seat`. Engines read
+through `RecordReader` and the driver commits what they propose. Call `live.forget(source).await` with the reference
 returned by `Past` or the seat. The writer withdraws the ID at the seat
 before recording the revision in the journal. If completion is uncertain,
 reopen with the same seat and repeat the call with the original reference.

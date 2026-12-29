@@ -3,7 +3,10 @@
 use super::{Moirai, Recall, seat::Seat};
 use psyche_outlets::{
     At, BoxFuture, Cancel, Json, Owner,
-    commit::{Claim, Claimed, Commit, Committed, Proposal, Refusal, Step, StepKey, Unsure},
+    commit::{
+        Claim, Claimed, Commit, Committed, Proposal, Record, RecordReader, Refusal, Step, StepKey,
+        Unsure,
+    },
     outlets::{Cx, Heard, HeardIn, Note, Opening, OpeningIn, Plug, Seen, SourceRef},
     past::{By, Line, Past, Stretch, What},
     run::{Asked, Private, Runs, Todo, Worker},
@@ -915,4 +918,46 @@ fn replayed_notes_identify_withdrawn_sources_after_a_restart() {
     assert_eq!(&block(db.seat.fallen(refs)).unwrap(), refs);
     assert!(block(worker.next(&owner, At(9))).unwrap().is_none());
     silent(&Recall::new(db.seat.clone()), &owner, &context());
+}
+
+/// Compiles only while recall needs nothing beyond reading. This type cannot
+/// claim, commit or stop anything.
+#[test]
+fn recall_runs_on_a_handle_that_cannot_write() {
+    struct ReadOnly;
+    impl RecordReader for ReadOnly {
+        fn read<'a>(
+            &'a self,
+            _: &'a str,
+            _: &'a Owner,
+            _: u64,
+            _: usize,
+        ) -> BoxFuture<'a, Result<Vec<Record>, Unsure>> {
+            Box::pin(async { Ok(vec![]) })
+        }
+        fn done<'a>(
+            &'a self,
+            _: &'a str,
+            _: &'a Owner,
+            _: u64,
+            _: usize,
+        ) -> BoxFuture<'a, Result<Vec<(u64, StepKey)>, Unsure>> {
+            Box::pin(async { Ok(vec![]) })
+        }
+        fn fallen<'a>(
+            &'a self,
+            _: &'a [SourceRef],
+        ) -> BoxFuture<'a, Result<Vec<SourceRef>, Unsure>> {
+            Box::pin(async { Ok(vec![]) })
+        }
+        fn fallen_since<'a>(
+            &'a self,
+            _: u64,
+            _: usize,
+        ) -> BoxFuture<'a, Result<Vec<(u64, SourceRef)>, Unsure>> {
+            Box::pin(async { Ok(vec![]) })
+        }
+    }
+    let owner = Owner::new("product", "person", "agent").unwrap();
+    silent(&Recall::new(Arc::new(ReadOnly)), &owner, &context());
 }

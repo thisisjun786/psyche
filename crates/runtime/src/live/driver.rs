@@ -505,7 +505,7 @@ impl Driver {
     pub(super) async fn run(&mut self, rx: mpsc::UnboundedReceiver<Queued>) -> Result<(), Error> {
         let result = self.drive(rx).await;
         let part = match &result {
-            Err(Error::Unavailable(part)) => *part,
+            Err(Error::Unavailable(part)) => part.clone(),
             Err(Error::Store(_)) => Module::Mnemosyne,
             _ => return result,
         };

@@ -6,6 +6,7 @@ use crate::mind::{
     period::Period,
     recall::{Query, recall},
 };
+use psyche_outlets::commit::RecordReader;
 use psyche_outlets::{Cancel, outlets::Note};
 
 const FIRST: &str = "Orchard logged the riverside walk of 3 km.";

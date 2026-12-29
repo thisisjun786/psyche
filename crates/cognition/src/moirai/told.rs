@@ -342,7 +342,7 @@ impl Remember {
 mod tests {
     use super::super::seat::Seat;
     use super::*;
-    use psyche_outlets::{outlets::SourceRef, seat_test::block};
+    use psyche_outlets::{commit::RecordReader, outlets::SourceRef, seat_test::block};
     use std::{fs, path::PathBuf};
 
     struct Scratch(PathBuf);

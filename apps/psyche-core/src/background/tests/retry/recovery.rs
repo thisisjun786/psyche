@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 use super::*;
+use psyche_outlets::commit::RecordReader;
 use psyche_outlets::store::StoreError;
 use psyche_record::{FileStore, Session};
 use psyche_runtime::{Error, EventKind, How, Icarus, Parts};
@@ -73,18 +74,18 @@ impl Journal {
         let live = self.open(How::Create, None).await;
         for count in 1..=failures {
             assert_eq!(
-                live.worker_progress(Module::Cradle, Err(Module::Cradle))
+                live.worker_progress(Module::CRADLE, Err(Module::CRADLE))
                     .await,
                 Ok(count)
             );
         }
         if failures >= Live::WORKER_FAILURE_LIMIT {
-            assert_eq!(live.close().await, Err(Error::Unavailable(Module::Cradle)));
+            assert_eq!(live.close().await, Err(Error::Unavailable(Module::CRADLE)));
         } else {
             live.close().await.unwrap();
         }
         let live = self.open(How::Resume, message).await;
-        assert_eq!(live.pending_repair(Module::Cradle), failures >= 3);
+        assert_eq!(live.pending_repair(Module::CRADLE), failures >= 3);
         live
     }
 
@@ -166,10 +167,10 @@ async fn panic_stops_the_run_before_background_shutdown() {
     let bg = journal.launch(&live, journal.world(1));
     assert_eq!(
         timeout(LIMIT, live.health().stopped()).await.unwrap(),
-        Module::Cradle
+        Module::CRADLE
     );
     bg.finish(false).await;
-    assert_eq!(live.close().await, Err(Error::Unavailable(Module::Cradle)));
+    assert_eq!(live.close().await, Err(Error::Unavailable(Module::CRADLE)));
 }
 
 #[tokio::test]
@@ -187,7 +188,7 @@ async fn a_quiet_scan_or_committed_repair_releases_the_first_message_on_resume()
         assert_eq!(journal.calls(), slots + 1);
         assert_eq!(journal.done().await as u64, slots);
         assert_eq!(
-            live.worker_progress(Module::Cradle, Err(Module::Cradle))
+            live.worker_progress(Module::CRADLE, Err(Module::CRADLE))
                 .await,
             Ok(1)
         );
@@ -240,11 +241,11 @@ async fn a_timeout_exhausts_the_remaining_attempt_after_reopen() {
     let bg = journal.launch(&live, FaultyWorld(journal.world(1)));
     assert_eq!(
         timeout(LIMIT, live.health().stopped()).await.unwrap(),
-        Module::Cradle
+        Module::CRADLE
     );
     assert_eq!(journal.calls(), 0);
     bg.finish(false).await;
-    assert_eq!(live.close().await, Err(Error::Unavailable(Module::Cradle)));
+    assert_eq!(live.close().await, Err(Error::Unavailable(Module::CRADLE)));
 }
 
 #[tokio::test]
@@ -255,11 +256,11 @@ async fn a_wake_cannot_clear_a_failed_schedule_probe() {
     bg.wake.send(()).unwrap();
     assert_eq!(
         timeout(LIMIT, live.health().stopped()).await.unwrap(),
-        Module::Cradle
+        Module::CRADLE
     );
     assert_eq!(journal.calls(), 0);
     bg.finish(false).await;
-    assert_eq!(live.close().await, Err(Error::Unavailable(Module::Cradle)));
+    assert_eq!(live.close().await, Err(Error::Unavailable(Module::CRADLE)));
 }
 
 #[tokio::test]
@@ -269,11 +270,11 @@ async fn even_a_counted_model_refusal_fails_the_only_repair_probe() {
     let bg = journal.launch(&live, journal.world(1));
     assert_eq!(
         timeout(LIMIT, live.health().stopped()).await.unwrap(),
-        Module::Cradle
+        Module::CRADLE
     );
     assert_eq!(journal.calls(), 1);
     bg.finish(false).await;
-    assert_eq!(live.close().await, Err(Error::Unavailable(Module::Cradle)));
+    assert_eq!(live.close().await, Err(Error::Unavailable(Module::CRADLE)));
 }
 
 #[tokio::test]
@@ -284,12 +285,12 @@ async fn a_deferred_repair_cannot_release_the_waiting_message() {
     let bg = journal.launch(&live, journal.world(1));
     assert_eq!(
         timeout(LIMIT, live.health().stopped()).await.unwrap(),
-        Module::Cradle
+        Module::CRADLE
     );
     assert_eq!(journal.calls(), 1);
     assert_eq!(journal.done().await, 0);
     bg.finish(false).await;
-    assert_eq!(live.close().await, Err(Error::Unavailable(Module::Cradle)));
+    assert_eq!(live.close().await, Err(Error::Unavailable(Module::CRADLE)));
 }
 
 #[tokio::test]
@@ -304,7 +305,7 @@ async fn a_clean_idle_scan_clears_a_partial_failure_streak_across_restarts() {
 
         let live = journal.open(How::Resume, None).await;
         assert_eq!(
-            live.worker_progress(Module::Cradle, Err(Module::Cradle))
+            live.worker_progress(Module::CRADLE, Err(Module::CRADLE))
                 .await,
             Ok(1)
         );
@@ -373,20 +374,20 @@ async fn a_failed_world_stops_the_turn_until_repair_and_commits_once() {
         timeout(Duration::from_secs(8), live.health().stopped())
             .await
             .unwrap(),
-        Module::Cradle
+        Module::CRADLE
     );
     assert!(live.say("later", Delivery::Immediate).await.is_err());
     let mut stopped = false;
     while let Some(event) = events.recv().await {
         match event.kind {
-            EventKind::Failure(cause) => stopped |= cause == Module::Cradle.cause(),
+            EventKind::Failure(cause) => stopped |= cause == Module::CRADLE.cause(),
             EventKind::Text(_) | EventKind::Ended { .. } => panic!("published while stopped"),
             _ => {}
         }
     }
     assert!(stopped);
     bg.finish(false).await;
-    assert_eq!(live.close().await, Err(Error::Unavailable(Module::Cradle)));
+    assert_eq!(live.close().await, Err(Error::Unavailable(Module::CRADLE)));
     assert_eq!(journal.done().await, 0);
     assert!(
         journal
@@ -414,7 +415,7 @@ async fn a_failed_world_stops_the_turn_until_repair_and_commits_once() {
 
     // The original message must wait for a successful probe of the repaired world.
     let live = journal.open(How::Resume, None).await;
-    assert!(live.pending_repair(Module::Cradle));
+    assert!(live.pending_repair(Module::CRADLE));
     let mut events = live.events();
     let bg = journal.launch(&live, journal.world(1));
     timeout(LIMIT, async {

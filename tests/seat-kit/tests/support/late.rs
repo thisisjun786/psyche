@@ -58,34 +58,7 @@ impl Bench for Client {
     }
 }
 
-impl Commit for Client {
-    fn claim(
-        &self,
-        step: Step,
-        now: At,
-        hold: u64,
-        tries: u8,
-    ) -> BoxFuture<'_, Result<Claimed, Unsure>> {
-        Box::pin(async move {
-            if self.request == Request::Batch {
-                self.release_request(None);
-            }
-            let result = self.seat.claim(step, now, hold, tries).await?;
-            if self.request == Request::IgnoreFence {
-                let Claimed::Yours(c) = &result else {
-                    panic!("expected takeover")
-                };
-                // Model a server that authorizes the old request with the new fence.
-                self.release_request(Some(Claim::issue(
-                    c.step().clone(),
-                    c.generation(),
-                    c.fence(),
-                )));
-            }
-            Ok(result)
-        })
-    }
-
+impl RecordReader for Client {
     fn fallen<'a>(
         &'a self,
         sources: &'a [SourceRef],
@@ -114,6 +87,42 @@ impl Commit for Client {
     ) -> BoxFuture<'a, Result<Vec<(u64, StepKey)>, Unsure>> {
         self.seat.done(engine, owner, after, limit)
     }
+    fn fallen_since(
+        &self,
+        after: u64,
+        limit: usize,
+    ) -> BoxFuture<'_, Result<Vec<(u64, SourceRef)>, Unsure>> {
+        self.seat.fallen_since(after, limit)
+    }
+}
+
+impl Commit for Client {
+    fn claim(
+        &self,
+        step: Step,
+        now: At,
+        hold: u64,
+        tries: u8,
+    ) -> BoxFuture<'_, Result<Claimed, Unsure>> {
+        Box::pin(async move {
+            if self.request == Request::Batch {
+                self.release_request(None);
+            }
+            let result = self.seat.claim(step, now, hold, tries).await?;
+            if self.request == Request::IgnoreFence {
+                let Claimed::Yours(c) = &result else {
+                    panic!("expected takeover")
+                };
+                // Model a server that authorizes the old request with the new fence.
+                self.release_request(Some(Claim::issue(
+                    c.step().clone(),
+                    c.generation(),
+                    c.fence(),
+                )));
+            }
+            Ok(result)
+        })
+    }
     fn commit(
         &self,
         c: Claim,
@@ -123,13 +132,6 @@ impl Commit for Client {
     }
     fn release(&self, c: Claim) -> BoxFuture<'_, Result<(), Unsure>> {
         self.seat.release(c)
-    }
-    fn fallen_since(
-        &self,
-        after: u64,
-        limit: usize,
-    ) -> BoxFuture<'_, Result<Vec<(u64, SourceRef)>, Unsure>> {
-        self.seat.fallen_since(after, limit)
     }
     fn start<'a>(&'a self, engine: &'a str) -> BoxFuture<'a, Result<u64, Unsure>> {
         self.seat.start(engine)

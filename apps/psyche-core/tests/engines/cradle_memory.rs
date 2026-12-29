@@ -3,7 +3,7 @@
 use super::*;
 use psyche_cognition::mind::engine::{kind, peer::PeerEntry};
 use psyche_mock_magpie::{Magpie, Reply, Request};
-use psyche_outlets::commit::{Claimed, Committed, Proposal, Step, StepKey};
+use psyche_outlets::commit::{Claimed, Committed, Proposal, RecordReader, Step, StepKey};
 use psyche_types::{At, Json};
 use psyche_world::life::ledger::VERSION;
 

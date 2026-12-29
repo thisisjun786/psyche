@@ -578,6 +578,9 @@ impl<S: Store> Session<S> {
             {
                 line["request_through"] = json!(through);
             }
+            if matches!(item.event, Entry::Words(_)) {
+                crate::arrival::encode(self.arrival, &mut line);
+            }
             if recovery_pending {
                 line["recovery_pending"] = json!(true);
             }

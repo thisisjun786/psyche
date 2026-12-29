@@ -57,30 +57,17 @@ pub enum Claimed {
     /// The engine is stopped, or a source was withdrawn or changed.
     No(Refusal),
 }
-/// Unseen outside sources stand. Claims and commits register their revisions
-/// atomically and advance them on a higher revision. Lower revisions are
-/// `Changed`. Withdrawal is permanent even before first sight. Only the
-/// seat creates `record:<seq>` sources, at revision 1.
-pub trait Commit: Send + Sync {
-    /// Counts the try before any model is called, so an input that kills the process ends after `max_tries`.
-    fn claim<'a>(
-        &'a self,
-        step: Step,
-        now: At,
-        hold_ms: u64,
-        max_tries: u8,
-    ) -> BoxFuture<'a, Result<Claimed, Unsure>>;
-    /// Gives the step back without counting the try: it yielded to something urgent or was cancelled.
-    fn release<'a>(&'a self, claim: Claim) -> BoxFuture<'a, Result<(), Unsure>>;
-    /// All of it or nothing, in one write with the mark that the step is done. Checks again, in that same write: the
-    /// generation, the fence, `seen`, the step's basis and every proposal's `made_from` at the stated revisions.
-    /// Records take consecutive seat numbers in proposal order. An empty batch takes one
-    /// number but returns `Written(vec![])`. A replay returns `Already` with the original numbers.
-    fn commit<'a>(
-        &'a self,
-        claim: Claim,
-        proposals: Vec<Proposal>,
-    ) -> BoxFuture<'a, Result<Committed, Unsure>>;
+/// What an engine or a plug may read from the seat. No method can claim,
+/// commit, release or administer an engine, and a `dyn RecordReader` cannot be
+/// turned back into a `dyn Commit`. A plug that only reads takes this.
+///
+/// ```compile_fail,E0599
+/// # use psyche_outlets::commit::{Commit, RecordReader};
+/// fn stop(reader: &dyn RecordReader) {
+///     let _ = reader.stop("moirai");
+/// }
+/// ```
+pub trait RecordReader: Send + Sync {
     /// Committed and still standing, in order. Never a withdrawn record or one made from a withdrawn source.
     fn read<'a>(
         &'a self,
@@ -116,6 +103,31 @@ pub trait Commit: Send + Sync {
         after: u64,
         limit: usize,
     ) -> BoxFuture<'a, Result<Vec<(u64, SourceRef)>, Unsure>>;
+}
+/// Unseen outside sources stand. Claims and commits register their revisions
+/// atomically and advance them on a higher revision. Lower revisions are
+/// `Changed`. Withdrawal is permanent even before first sight. Only the
+/// seat creates `record:<seq>` sources, at revision 1.
+pub trait Commit: RecordReader {
+    /// Counts the try before any model is called, so an input that kills the process ends after `max_tries`.
+    fn claim<'a>(
+        &'a self,
+        step: Step,
+        now: At,
+        hold_ms: u64,
+        max_tries: u8,
+    ) -> BoxFuture<'a, Result<Claimed, Unsure>>;
+    /// Gives the step back without counting the try: it yielded to something urgent or was cancelled.
+    fn release<'a>(&'a self, claim: Claim) -> BoxFuture<'a, Result<(), Unsure>>;
+    /// All of it or nothing, in one write with the mark that the step is done. Checks again, in that same write: the
+    /// generation, the fence, `seen`, the step's basis and every proposal's `made_from` at the stated revisions.
+    /// Records take consecutive seat numbers in proposal order. An empty batch takes one
+    /// number but returns `Written(vec![])`. A replay returns `Already` with the original numbers.
+    fn commit<'a>(
+        &'a self,
+        claim: Claim,
+        proposals: Vec<Proposal>,
+    ) -> BoxFuture<'a, Result<Committed, Unsure>>;
     /// Stops an engine and raises its generation, so whatever is still running can no longer commit.
     fn stop<'a>(&'a self, engine: &'a str) -> BoxFuture<'a, Result<u64, Unsure>>;
     fn start<'a>(&'a self, engine: &'a str) -> BoxFuture<'a, Result<u64, Unsure>>;

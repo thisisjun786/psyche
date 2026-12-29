@@ -523,8 +523,6 @@ impl Clock for Wall {
 struct Locked {
     file: Arc<FileStore>,
     files: crate::forget::Files,
-    world_required: bool,
-    resident: bool,
     // Stored on the opening envelope. Markdown within either part is arbitrary.
     addition_bytes: Option<usize>,
 }
@@ -534,8 +532,6 @@ impl Locked {
         Self {
             file: Arc::new(file),
             files,
-            world_required: false,
-            resident: false,
             addition_bytes: None,
         }
     }
@@ -566,7 +562,10 @@ struct JournalTalks {
 impl crate::cradle::Talks for JournalTalks {
     fn told(&self) -> Result<Vec<Note>, String> {
         self.db
-            .delivered_notes(&self.key.owner, &["cradle.today", "cradle.heard"])
+            .delivered_notes(
+                &self.key.owner,
+                &[crate::cradle::TODAY, crate::cradle::HEARD],
+            )
             .map_err(|e| format!("cannot read delivered notes: {e:?}"))
     }
 
@@ -667,7 +666,7 @@ fn load_cradle(
             .recv_timeout(std::time::Duration::from_millis(Opening::LIMIT_MS))
             .map_err(|_| "Cradle did not start in time")?
     });
-    result.map_err(|_| Failure::new(Exit::Session, Module::Cradle.cause()))
+    result.map_err(|_| Failure::new(Exit::Session, Module::CRADLE.cause()))
 }
 
 impl Store for Locked {
@@ -682,8 +681,6 @@ impl Store for Locked {
     ) -> BoxFuture<'a, Result<u64, StoreError>> {
         Box::pin(async move {
             let mut tagged = None;
-            // Dependency markers can survive a crash before words arrive and
-            // are dropped by forks. Bind participation to the arrival itself.
             for (i, raw) in lines.iter().enumerate() {
                 if !raw.0.contains(r#""words""#) {
                     continue;
@@ -695,10 +692,6 @@ impl Store for Locked {
                     continue;
                 }
                 self.files.attach(seq, &mut envelope);
-                envelope["world_required"] = self.world_required.into();
-                if self.resident {
-                    envelope["world_exchange"] = true.into();
-                }
                 tagged.get_or_insert_with(|| lines.to_vec())[i] = Json(envelope.to_string());
             }
             if after == 0
@@ -1388,8 +1381,6 @@ impl Backend for App {
         } else {
             Cradle::default()
         };
-        store.world_required = cradle.worker.is_some();
-        store.resident = cradle.talk.is_some();
         let mut parts = Parts::new(Arc::new(model), gate, move |requested| {
             if requested == &parent {
                 return Ok(store.clone());
@@ -1582,6 +1573,9 @@ impl Backend for App {
                 plugs.heard.push(Box::new(recall));
             }
         }
+        if moirai {
+            psyche_cognition::moirai::require(&mut plugs);
+        }
         if let Some(talk) = cradle.talk {
             if !resumed {
                 plugs.opening.push(Box::new(talk.clone()));
@@ -1590,6 +1584,7 @@ impl Backend for App {
                 key: key.clone(),
                 talk,
             }));
+            crate::cradle::require(&mut plugs);
         }
         parts.world = cradle.worker.is_some();
         parts.worker = worker_opening;

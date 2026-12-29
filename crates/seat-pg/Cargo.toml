@@ -9,7 +9,6 @@ publish = false
 [dependencies]
 psyche-types = { path = "../types" }
 psyche-outlets = { path = "../outlets" }
-psyche-runtime = { path = "../runtime" }
 psyche-storage = { path = "../storage" }
 tokio = { version = "1", features = ["rt", "sync", "time"] }
 tokio-postgres = "0.7.18"

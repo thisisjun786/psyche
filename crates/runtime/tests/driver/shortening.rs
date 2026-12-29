@@ -13,32 +13,7 @@ enum Delay {
     Yield,
 }
 
-impl Commit for Delayed {
-    fn claim(
-        &self,
-        s: Step,
-        now: At,
-        hold: u64,
-        max: u8,
-    ) -> BoxFuture<'_, Result<Claimed, Unsure>> {
-        Box::pin(async move {
-            let claim = self.0.claim(s, now, hold, max).await?;
-            if matches!(self.2, Delay::Claim) && matches!(claim, Claimed::Yours(_)) {
-                tokio::time::advance(Duration::from_millis(hold + 1)).await;
-            }
-            Ok(claim)
-        })
-    }
-    fn release(&self, c: Claim) -> BoxFuture<'_, Result<(), Unsure>> {
-        self.0.release(c)
-    }
-    fn commit(
-        &self,
-        c: Claim,
-        proposals: Vec<Proposal>,
-    ) -> BoxFuture<'_, Result<Committed, Unsure>> {
-        self.0.commit(c, proposals)
-    }
+impl RecordReader for Delayed {
     fn read<'a>(
         &'a self,
         e: &'a str,
@@ -77,6 +52,34 @@ impl Commit for Delayed {
         limit: usize,
     ) -> BoxFuture<'_, Result<Vec<(u64, SourceRef)>, Unsure>> {
         self.0.fallen_since(after, limit)
+    }
+}
+
+impl Commit for Delayed {
+    fn claim(
+        &self,
+        s: Step,
+        now: At,
+        hold: u64,
+        max: u8,
+    ) -> BoxFuture<'_, Result<Claimed, Unsure>> {
+        Box::pin(async move {
+            let claim = self.0.claim(s, now, hold, max).await?;
+            if matches!(self.2, Delay::Claim) && matches!(claim, Claimed::Yours(_)) {
+                tokio::time::advance(Duration::from_millis(hold + 1)).await;
+            }
+            Ok(claim)
+        })
+    }
+    fn release(&self, c: Claim) -> BoxFuture<'_, Result<(), Unsure>> {
+        self.0.release(c)
+    }
+    fn commit(
+        &self,
+        c: Claim,
+        proposals: Vec<Proposal>,
+    ) -> BoxFuture<'_, Result<Committed, Unsure>> {
+        self.0.commit(c, proposals)
     }
     fn stop<'a>(&'a self, e: &'a str) -> BoxFuture<'a, Result<u64, Unsure>> {
         self.0.stop(e)

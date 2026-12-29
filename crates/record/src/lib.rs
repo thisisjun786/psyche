@@ -2,6 +2,7 @@
 #![doc = include_str!("../README.md")]
 #![forbid(unsafe_code)]
 
+mod arrival;
 mod codec;
 mod entries;
 mod erase;
@@ -100,6 +101,7 @@ pub struct Session<S> {
     origins: Vec<(u64, String)>,
     request_through: Option<u64>,
     offset_at: fn(At) -> Option<i32>,
+    arrival: psyche_outlets::store::Arrival,
     torn: bool,
     doubtful_tail: Option<u64>,
     failed: Option<StoreError>,
@@ -195,6 +197,7 @@ impl<S: Store> Session<S> {
             origins,
             request_through: None,
             offset_at: utc_offset_min,
+            arrival: Default::default(),
             torn,
             failed: None,
             gate: gate.clone(),
@@ -293,7 +296,8 @@ fn validate(key: &SessionKey, lines: &[Json]) -> Result<Validated, StoreError> {
             checked.restore_owner(&mut item);
             if checked.check(key, &item, &items, &[], entry["recovery_pending"] == true) {
                 if matches!(item.event, psyche_types::Entry::Words(_)) {
-                    *world_runs.entry(item.run).or_insert(true) &= entry["world_exchange"] == true;
+                    let arrival = arrival::decode(&entry).map_err(|_| damaged())?;
+                    *world_runs.entry(item.run).or_insert(true) &= arrival.world_exchange;
                 }
                 items.push(item);
             } else if items.is_empty() || !checked.invalid_child_transition(&item) {

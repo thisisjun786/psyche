@@ -109,7 +109,8 @@ impl Driver {
             .map_err(|_| Error::Failure("Could not open session storage.".into()))??;
         let mut session = Session::open(key.clone(), RunId(1), &parts.gate, journal.clone())
             .await?
-            .with_hidden(parts.hidden.clone());
+            .with_hidden(parts.hidden.clone())
+            .with_arrival(app.arrival());
         crate::host::session::SessionOutlets {
             session: &mut session,
             plugs: &parts.plugs,
@@ -171,37 +172,31 @@ impl Driver {
                 // words when the host recorded their dependency atomically.
                 let mut started_without_world = false;
                 if !app.child
-                    && !app.health.required().contains(&Module::Cradle)
+                    && !app.health.required().contains(&Module::CRADLE)
                     && let Some(first) = items
                         .iter()
                         .find(|item| item.run == run_id && matches!(item.event, Entry::Words(_)))
                 {
-                    let raw: serde_json::Value =
-                        serde_json::from_str(&session.read()[first.seq as usize - 1].0)
-                            .map_err(|_| Error::Invalid("invalid journal metadata"))?;
-                    match raw.get("world_required") {
+                    match session.arrival(first)?.and_then(|a| a.world_required) {
                         None => {} // Older hosts recorded only the dependency note.
-                        Some(serde_json::Value::Bool(false)) => started_without_world = true,
-                        Some(_) => return Err(Error::Unavailable(Module::Cradle)),
+                        Some(false) => started_without_world = true,
+                        Some(true) => return Err(Error::Unavailable(Module::CRADLE)),
                     }
                 }
                 for line in session
                     .read()
                     .iter()
                     .rev()
-                    .filter(|line| line.0.contains("requires "))
+                    .filter(|line| line.0.contains(crate::failure::REQUIRES))
                 {
                     let raw: serde_json::Value = serde_json::from_str(&line.0)
                         .map_err(|_| Error::Invalid("invalid journal metadata"))?;
-                    if raw["run"] == run_id.0 {
-                        for (part, marker) in WORKERS {
-                            if part == Module::Cradle && started_without_world {
-                                continue;
-                            }
-                            if raw["note"] == marker && !app.health.required().contains(&part) {
-                                return Err(Error::Unavailable(part));
-                            }
-                        }
+                    if raw["run"] == run_id.0
+                        && let Some(part) = raw["note"].as_str().and_then(Module::from_marker)
+                        && !(part == Module::CRADLE && started_without_world)
+                        && !app.health.required().contains(&part)
+                    {
+                        return Err(Error::Unavailable(part));
                     }
                 }
             }

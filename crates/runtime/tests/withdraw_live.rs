@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 use psyche_outlets::{
     BoxFuture,
-    commit::{Claim, Claimed, Commit, Committed, Proposal, Record, Step, StepKey},
+    commit::{Claim, Claimed, Commit, Committed, Proposal, Record, RecordReader, Step, StepKey},
     model::{Answering, Model},
     store::StoreError,
 };
@@ -560,7 +560,7 @@ impl SessionSeat for StallingSeat {
     }
 }
 
-impl Commit for StallingSeat {
+impl RecordReader for StallingSeat {
     fn fallen<'a>(
         &'a self,
         sources: &'a [SourceRef],
@@ -580,6 +580,27 @@ impl Commit for StallingSeat {
         }
         self.seat.fallen_since(after, limit)
     }
+    fn read<'a>(
+        &'a self,
+        engine: &'a str,
+        owner: &'a Owner,
+        after: u64,
+        limit: usize,
+    ) -> BoxFuture<'a, Result<Vec<Record>, Unsure>> {
+        self.seat.read(engine, owner, after, limit)
+    }
+    fn done<'a>(
+        &'a self,
+        engine: &'a str,
+        owner: &'a Owner,
+        after: u64,
+        limit: usize,
+    ) -> BoxFuture<'a, Result<Vec<(u64, StepKey)>, Unsure>> {
+        self.seat.done(engine, owner, after, limit)
+    }
+}
+
+impl Commit for StallingSeat {
     fn claim<'a>(
         &'a self,
         step: Step,
@@ -598,24 +619,6 @@ impl Commit for StallingSeat {
         proposals: Vec<Proposal>,
     ) -> BoxFuture<'a, Result<Committed, Unsure>> {
         self.seat.commit(claim, proposals)
-    }
-    fn read<'a>(
-        &'a self,
-        engine: &'a str,
-        owner: &'a Owner,
-        after: u64,
-        limit: usize,
-    ) -> BoxFuture<'a, Result<Vec<Record>, Unsure>> {
-        self.seat.read(engine, owner, after, limit)
-    }
-    fn done<'a>(
-        &'a self,
-        engine: &'a str,
-        owner: &'a Owner,
-        after: u64,
-        limit: usize,
-    ) -> BoxFuture<'a, Result<Vec<(u64, StepKey)>, Unsure>> {
-        self.seat.done(engine, owner, after, limit)
     }
     fn stop<'a>(&'a self, engine: &'a str) -> BoxFuture<'a, Result<u64, Unsure>> {
         self.seat.stop(engine)

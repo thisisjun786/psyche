@@ -1,7 +1,17 @@
 // SPDX-License-Identifier: MIT
 use super::*;
-use psyche_outlets::outlets::{Cx, Heard, HeardIn, Outlet, Plug, PlugError, Plugs};
-use psyche_runtime::host::dispatch::Dispatcher;
+use psyche_outlets::outlets::{
+    Cx, Declaration, Heard, HeardIn, Outlet, Plug, PlugError, Plugs, Required,
+};
+use psyche_runtime::{Module, host::dispatch::Dispatcher};
+
+fn searched(search: impl Plug<Heard> + 'static, engine: &'static str) -> Dispatcher {
+    let mut plugs = Plugs::default();
+    let name = search.name().to_owned();
+    plugs.heard.push(Box::new(search));
+    plugs.require(&name, Required::engine(engine));
+    Dispatcher::new(plugs).unwrap()
+}
 
 struct Search(&'static str, Arc<AtomicUsize>, usize);
 impl Plug<Heard> for Search {
@@ -19,9 +29,9 @@ impl Plug<Heard> for Search {
     }
 }
 
-// Recall marks a fact as delivered as soon as it returns the note. Cradle
+// Recall marks a fact as delivered as soon as it returns the note. A world
 // reads delivery from the journal and can fail before the batch is written.
-struct Lookup(&'static str, AtomicUsize);
+struct Lookup(&'static str, AtomicUsize, bool);
 
 impl<O: Outlet<Out = Vec<Note>>> Plug<O> for Lookup {
     fn name(&self) -> &str {
@@ -30,7 +40,7 @@ impl<O: Outlet<Out = Vec<Note>>> Plug<O> for Lookup {
     fn at<'a>(&'a self, _: &'a O::In, _: &'a Cx) -> BoxFuture<'a, Result<Vec<Note>, PlugError>> {
         Box::pin(async move {
             let attempt = self.1.fetch_add(1, SeqCst);
-            let text = if self.0.starts_with("moirai.") {
+            let text = if self.2 {
                 if attempt > 0 {
                     return Ok(vec![]);
                 }
@@ -50,25 +60,30 @@ impl<O: Outlet<Out = Vec<Note>>> Plug<O> for Lookup {
     }
 }
 
-async fn recover_notes(at_open: bool) {
+async fn recover_notes(at_open: bool, [memory, world]: [(&'static str, &'static str); 2]) {
     use super::interruptions::scenarios::scenario;
-    use psyche_runtime::{Error, Module};
+    use psyche_runtime::Error;
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("chat");
     let (mut parts, _) = scenario(&path, &[], false);
-    let lookup = |name| Box::new(Lookup(name, 0.into()));
+    // The memory is registered first and still asked last.
+    let memory_plug = Box::new(Lookup(memory.0, 0.into(), true));
+    let world_plug = Box::new(Lookup(world.0, 0.into(), false));
     let mut plugs = Plugs::default();
     if at_open {
-        plugs.opening = vec![lookup("moirai.opening"), lookup("cradle.today")];
+        plugs.opening = vec![memory_plug, world_plug];
     } else {
-        plugs.heard = vec![lookup("moirai.heard"), lookup("cradle.heard")];
+        plugs.heard = vec![memory_plug, world_plug];
     }
+    plugs.require(memory.0, Required::engine(memory.1).order(1));
+    plugs.require(world.0, Required::engine(world.1));
+    let offline = Module::Engine(world.1.into());
     parts.plugs = Dispatcher::new(plugs).unwrap();
     let app = Icarus::new(parts);
     let first = || Some(("go".into(), Delivery::Immediate));
     let attempt = app.open(key(), opening("read"), How::Create, first()).await;
     let live = if at_open {
-        assert!(matches!(attempt, Err(Error::Unavailable(Module::Cradle))));
+        assert!(matches!(attempt, Err(Error::Unavailable(part)) if part == offline));
         assert!(!path.exists());
         app.open(key(), opening("read"), How::Create, first()).await
     } else {
@@ -78,7 +93,7 @@ async fn recover_notes(at_open: bool) {
             next_action(&mut events).await,
             EventKind::Failure(_)
         ));
-        assert_eq!(live.close().await, Err(Error::Unavailable(Module::Cradle)));
+        assert_eq!(live.close().await, Err(Error::Unavailable(offline)));
         assert!(
             !fs::read_to_string(&path)
                 .unwrap()
@@ -103,12 +118,22 @@ async fn recover_notes(at_open: bool) {
 
 #[tokio::test]
 async fn same_assembly_retries_opening_without_losing_undelivered_memory() {
-    recover_notes(true).await;
+    recover_notes(
+        true,
+        [("moirai.opening", "Moirai"), ("cradle.today", "Cradle")],
+    )
+    .await;
+    recover_notes(true, [("acme.opening", "Acme"), ("globe.today", "Globe")]).await;
 }
 
 #[tokio::test]
 async fn same_assembly_resumes_placement_without_losing_undelivered_memory() {
-    recover_notes(false).await;
+    recover_notes(
+        false,
+        [("moirai.heard", "Moirai"), ("cradle.heard", "Cradle")],
+    )
+    .await;
+    recover_notes(false, [("acme.heard", "Acme"), ("globe.heard", "Globe")]).await;
 }
 
 #[tokio::test]
@@ -138,7 +163,14 @@ async fn failed_instructions_leave_recall_available_for_a_new_open() {
     }
     let plugs = Dispatcher::new(Plugs {
         instructing: vec![Box::new(InstructionsOnce(0.into()))],
-        opening: vec![Box::new(Lookup("moirai.opening", 0.into()))],
+        opening: vec![Box::new(Lookup("acme.opening", 0.into(), true))],
+        declared: vec![(
+            "acme.opening".into(),
+            Declaration {
+                required: Some(Required::engine("Acme")),
+                recalls: false,
+            },
+        )],
         ..Default::default()
     })
     .unwrap();
@@ -152,18 +184,14 @@ async fn failed_instructions_leave_recall_available_for_a_new_open() {
 
 async fn conversation(
     path: &Path,
-    name: Option<&'static str>,
+    name: Option<(&'static str, &'static str)>,
     failures: usize,
     how: How,
 ) -> (Vec<EventKind>, usize, usize, usize) {
     let (mut parts, model, counts) = fixture(path, Script::new("send", How::Create), false);
     let attempts = Arc::new(AtomicUsize::new(0));
-    if let Some(name) = name {
-        parts.plugs = Dispatcher::new(Plugs {
-            heard: vec![Box::new(Search(name, attempts.clone(), failures))],
-            ..Default::default()
-        })
-        .unwrap();
+    if let Some((name, engine)) = name {
+        parts.plugs = searched(Search(name, attempts.clone(), failures), engine);
     }
     let first = (how == How::Create).then(|| ("go".into(), Delivery::Immediate));
     let live = Icarus::new(parts)
@@ -193,10 +221,16 @@ async fn conversation(
 
 #[tokio::test]
 async fn missing_memory_and_broken_active_world_block_text_and_outward_actions_until_repair() {
-    for (name, module) in [("moirai.heard", "Moirai"), ("cradle.heard", "Cradle")] {
+    // The last one is a product's own engine. The runtime has never heard of it.
+    for (name, module) in [
+        ("moirai.heard", "Moirai"),
+        ("cradle.heard", "Cradle"),
+        ("acme.heard", "Acme"),
+    ] {
+        let plug = Some((name, module));
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("chat");
-        let (seen, attempts, sends, acts) = conversation(&path, Some(name), 99, How::Create).await;
+        let (seen, attempts, sends, acts) = conversation(&path, plug, 99, How::Create).await;
         assert_eq!((sends, acts), (0, 0), "{seen:?}");
         assert_eq!(attempts, 3);
         assert!(
@@ -222,16 +256,20 @@ async fn missing_memory_and_broken_active_world_block_text_and_outward_actions_u
         assert!(error.to_string().contains(module));
         assert_eq!(model.sends.load(SeqCst), 0);
         assert_eq!(counts.releases.load(SeqCst), 0);
-        let (seen, attempts, sends, acts) = conversation(&path, Some(name), 99, How::Resume).await;
+        let (seen, attempts, sends, acts) = conversation(&path, plug, 99, How::Resume).await;
         assert_eq!((attempts, sends, acts), (1, 0, 0), "{seen:?}");
-        let (seen, attempts, sends, acts) = conversation(&path, Some(name), 0, How::Resume).await;
+        let (seen, attempts, sends, acts) = conversation(&path, plug, 0, How::Resume).await;
         assert_eq!((attempts, sends, acts), (1, 2, 1), "{seen:?}");
     }
 }
 
 #[tokio::test]
 async fn disabled_world_and_a_single_failed_search_do_not_stop_the_run() {
-    for name in [None, Some("moirai.heard")] {
+    for name in [
+        None,
+        Some(("moirai.heard", "Moirai")),
+        Some(("acme.heard", "Acme")),
+    ] {
         let dir = tempfile::tempdir().unwrap();
         let (seen, attempts, sends, acts) =
             conversation(&dir.path().join("chat"), name, 1, How::Create).await;
@@ -314,7 +352,6 @@ async fn storage_loss_during_a_stream_blocks_both_preview_and_outward_release() 
 
 #[tokio::test]
 async fn a_world_stop_cuts_an_outward_worker_and_recovery_checks_instead_of_repeating_it() {
-    use psyche_runtime::Module;
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("chat");
     let (mut parts, _, counts) = fixture(&path, Script::new("send_slow", How::Create), false);
@@ -332,11 +369,11 @@ async fn a_world_stop_cuts_an_outward_worker_and_recovery_checks_instead_of_repe
         .await
         .unwrap();
     let health = live.health();
-    assert!(health.required().contains(&Module::Cradle));
-    assert!(!health.required().contains(&Module::Moirai));
-    health.stop(Module::Moirai);
+    assert!(health.required().contains(&Module::CRADLE));
+    assert!(!health.required().contains(&Module::MOIRAI));
+    health.stop(Module::MOIRAI);
     assert_eq!(health.cause(), None);
-    health.stop(Module::Cradle);
+    health.stop(Module::CRADLE);
     let mut events = live.events();
     while let Some(e) = timeout(Duration::from_secs(3), events.recv())
         .await
@@ -352,7 +389,7 @@ async fn a_world_stop_cuts_an_outward_worker_and_recovery_checks_instead_of_repe
     }
     assert_eq!(
         live.close().await.unwrap_err().to_string(),
-        Module::Cradle.cause()
+        Module::CRADLE.cause()
     );
     assert_eq!(counts.releases.load(SeqCst), 1);
 
@@ -410,14 +447,15 @@ async fn one_late_memory_search_is_retried_without_repeating_healthy_contributio
     let (mut parts, _, counts) = fixture(&path, Script::new("send", How::Create), false);
     let memory = Arc::new(AtomicUsize::new(0));
     let other = Arc::new(AtomicUsize::new(0));
-    parts.plugs = Dispatcher::new(Plugs {
+    let mut plugs = Plugs {
         heard: vec![
             Box::new(Late(memory.clone())),
             Box::new(Search("folder", other.clone(), 0)),
         ],
         ..Default::default()
-    })
-    .unwrap();
+    };
+    plugs.require("moirai.heard", Required::engine("Moirai"));
+    parts.plugs = Dispatcher::new(plugs).unwrap();
     let live = Icarus::new(parts)
         .open(
             key(),
@@ -445,7 +483,7 @@ async fn one_late_memory_search_is_retried_without_repeating_healthy_contributio
 
 #[tokio::test]
 async fn a_world_failure_during_receipt_sync_prevents_release() {
-    use psyche_runtime::{Error, Module};
+    use psyche_runtime::Error;
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("chat");
     let (mut parts, _, counts) = fixture(&path, Script::new("send", How::Create), false);
@@ -463,9 +501,9 @@ async fn a_world_failure_during_receipt_sync_prevents_release() {
     timeout(Duration::from_secs(5), counts.first_started.notified())
         .await
         .unwrap();
-    live.health().stop(Module::Cradle);
+    live.health().stop(Module::CRADLE);
     counts.last_finished.notify_one();
-    assert_eq!(live.close().await, Err(Error::Unavailable(Module::Cradle)));
+    assert_eq!(live.close().await, Err(Error::Unavailable(Module::CRADLE)));
     assert_eq!(counts.launches.load(SeqCst), 1);
     assert_eq!(counts.releases.load(SeqCst), 0);
     let journal = FileStore::open(&path).unwrap().open(key()).await.unwrap();
@@ -483,21 +521,17 @@ async fn fail_during_answer_sync(
     path: &Path,
     marker: &'static str,
 ) -> (Icarus, Arc<Script>, Arc<Counts>) {
-    use psyche_runtime::{Error, Module};
+    use psyche_runtime::Error;
     let (mut parts, model, counts) = fixture(path, Script::new("send", How::Create), false);
     // This host performs memory lookup inline, without a reporting worker.
-    parts.plugs = Dispatcher::new(Plugs {
-        heard: vec![Box::new(Search("moirai.heard", Arc::default(), 0))],
-        ..Default::default()
-    })
-    .unwrap();
+    parts.plugs = searched(Search("moirai.heard", Arc::default(), 0), "Moirai");
     parts.world = true;
     let app = Icarus::new(parts);
     let live = app
         .open(key(), opening("send"), How::Create, None)
         .await
         .unwrap();
-    let failed = || live.worker_progress(Module::Cradle, Err(Module::Cradle));
+    let failed = || live.worker_progress(Module::CRADLE, Err(Module::CRADLE));
     assert_eq!(failed().await, Ok(1));
     assert_eq!(failed().await, Ok(2));
     *counts.pause_after.lock().unwrap() = Some(marker);
@@ -508,7 +542,7 @@ async fn fail_during_answer_sync(
         .unwrap();
     assert_eq!(failed().await, Ok(3));
     counts.last_finished.notify_one();
-    assert_eq!(live.close().await, Err(Error::Unavailable(Module::Cradle)));
+    assert_eq!(live.close().await, Err(Error::Unavailable(Module::CRADLE)));
     *counts.pause_after.lock().unwrap() = None;
     while let Some(event) = events.recv().await {
         assert!(
@@ -521,7 +555,7 @@ async fn fail_during_answer_sync(
 
 #[tokio::test]
 async fn a_durable_answer_waits_for_repair_even_when_the_reducer_has_ended() {
-    use psyche_runtime::{Error, Module};
+    use psyche_runtime::Error;
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("chat");
     let (app, model, counts) = fail_during_answer_sync(&path, r#""answered""#).await;
@@ -532,15 +566,15 @@ async fn a_durable_answer_waits_for_repair_even_when_the_reducer_has_ended() {
     ));
     let reopen = || app.open(key(), opening("send"), How::Resume, None);
     let live = reopen().await.unwrap();
-    assert!(live.pending_repair(Module::Cradle));
+    assert!(live.pending_repair(Module::CRADLE));
     let mut events = live.events();
-    live.worker_progress(Module::Cradle, Err(Module::Cradle))
+    live.worker_progress(Module::CRADLE, Err(Module::CRADLE))
         .await
         .unwrap();
-    assert_eq!(live.close().await, Err(Error::Unavailable(Module::Cradle)));
+    assert_eq!(live.close().await, Err(Error::Unavailable(Module::CRADLE)));
     assert_eq!(
         events.recv().await.unwrap().kind,
-        EventKind::Failure(Module::Cradle.cause().into())
+        EventKind::Failure(Module::CRADLE.cause().into())
     );
     assert_eq!(events.recv().await, None);
     let journal = FileStore::open(&path).unwrap().open(key()).await.unwrap();
@@ -558,7 +592,7 @@ async fn a_durable_answer_waits_for_repair_even_when_the_reducer_has_ended() {
         live.say("new prompt", Delivery::Immediate).await,
         Err(Error::Busy)
     );
-    assert_eq!(live.worker_progress(Module::Cradle, Ok(())).await, Ok(0));
+    assert_eq!(live.worker_progress(Module::CRADLE, Ok(())).await, Ok(0));
     let limit = Duration::from_secs(3);
     assert_eq!(
         timeout(limit, events.recv()).await.unwrap().unwrap().kind,
@@ -582,7 +616,7 @@ async fn an_end_saved_during_worker_failure_stays_private_until_repaired() {
 }
 
 async fn check_saved_end(marker: &'static str) {
-    use psyche_runtime::{Error, Module};
+    use psyche_runtime::Error;
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("chat");
     let (app, model, counts) = fail_during_answer_sync(&path, marker).await;
@@ -593,13 +627,13 @@ async fn check_saved_end(marker: &'static str) {
         Err(Error::Busy)
     ));
     let live = reopen().await.unwrap();
-    assert!(live.pending_repair(Module::Cradle));
-    assert!(!live.pending_repair(Module::Moirai));
+    assert!(live.pending_repair(Module::CRADLE));
+    assert!(!live.pending_repair(Module::MOIRAI));
     let mut replay = live.events_after(0);
-    live.worker_progress(Module::Cradle, Err(Module::Cradle))
+    live.worker_progress(Module::CRADLE, Err(Module::CRADLE))
         .await
         .unwrap();
-    assert_eq!(live.close().await, Err(Error::Unavailable(Module::Cradle)));
+    assert_eq!(live.close().await, Err(Error::Unavailable(Module::CRADLE)));
     while let Some(event) = replay.recv().await {
         assert!(
             !matches!(event.kind, EventKind::Ended { .. } | EventKind::Text(_)),
@@ -609,7 +643,7 @@ async fn check_saved_end(marker: &'static str) {
     let live = reopen().await.unwrap();
     let before = live.opened_at();
     let mut events = live.events();
-    assert_eq!(live.worker_progress(Module::Cradle, Ok(())).await, Ok(0));
+    assert_eq!(live.worker_progress(Module::CRADLE, Ok(())).await, Ok(0));
     let limit = Duration::from_secs(3);
     assert_eq!(
         timeout(limit, events.recv()).await.unwrap().unwrap().kind,
@@ -680,8 +714,8 @@ async fn a_stop_during_preparation_keeps_the_release_gate_closed() {
     for n in 1..=2 {
         assert_eq!(
             live.worker_progress(
-                psyche_runtime::Module::Cradle,
-                Err(psyche_runtime::Module::Cradle)
+                psyche_runtime::Module::CRADLE,
+                Err(psyche_runtime::Module::CRADLE)
             )
             .await,
             Ok(n)
@@ -704,7 +738,122 @@ async fn a_stop_during_preparation_keeps_the_release_gate_closed() {
     assert_eq!(
         live.close().await,
         Err(psyche_runtime::Error::Unavailable(
-            psyche_runtime::Module::Cradle
+            psyche_runtime::Module::CRADLE
         ))
     );
+}
+
+#[tokio::test]
+async fn only_the_declaration_makes_a_plug_required_and_sets_its_retries() {
+    for (declared, attempts, answered) in [
+        (None, 1, true),
+        (Some(&[][..]), 1, false),
+        (Some(&[1][..]), 2, false),
+        (Some(&[1, 1, 1][..]), 4, false),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("chat");
+        let (mut parts, model, _) = fixture(&path, Script::new("send", How::Create), false);
+        let asked = Arc::new(AtomicUsize::new(0));
+        // A built-in name alone earns nothing either.
+        let mut plugs = Plugs {
+            heard: vec![Box::new(Search("moirai.heard", asked.clone(), 99))],
+            ..Default::default()
+        };
+        if let Some(retry_ms) = declared {
+            plugs.require(
+                "moirai.heard",
+                Required {
+                    retry_ms: retry_ms.into(),
+                    ..Required::engine("Acme")
+                },
+            );
+        }
+        parts.plugs = Dispatcher::new(plugs).unwrap();
+        let live = Icarus::new(parts)
+            .open(
+                key(),
+                opening("send"),
+                How::Create,
+                Some(("go".into(), Delivery::Immediate)),
+            )
+            .await
+            .unwrap();
+        let mut events = live.events();
+        while let Some(event) = timeout(Duration::from_secs(5), events.recv())
+            .await
+            .unwrap()
+        {
+            if matches!(event.kind, EventKind::Ended { .. }) {
+                break;
+            }
+        }
+        assert_eq!(live.close().await.is_ok(), answered, "{declared:?}");
+        assert_eq!(model.sends.load(SeqCst) > 0, answered, "{declared:?}");
+        assert_eq!(asked.load(SeqCst), attempts, "{declared:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_third_party_worker_failure_streak_stops_the_run_and_survives_a_restart() {
+    use psyche_runtime::Error;
+    let acme = || Module::Engine("Acme".into());
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("chat");
+    let open = async |how| {
+        let (mut parts, _, _) = fixture(&path, Script::new("send", How::Create), false);
+        parts.plugs = searched(Search("acme.heard", Arc::default(), 0), "Acme");
+        Icarus::new(parts)
+            .open(key(), opening("send"), how, None)
+            .await
+            .unwrap()
+    };
+    let live = open(How::Create).await;
+    assert_eq!(live.worker_progress(acme(), Err(acme())).await, Ok(1));
+    assert_eq!(live.worker_progress(acme(), Err(acme())).await, Ok(2));
+    live.close().await.unwrap();
+    let live = open(How::Resume).await;
+    assert_eq!(live.worker_progress(acme(), Err(acme())).await, Ok(3));
+    assert_eq!(live.close().await, Err(Error::Unavailable(acme())));
+}
+
+#[tokio::test]
+async fn words_record_which_world_they_depend_on() {
+    use psyche_outlets::store::Arrival;
+    for (world, resident) in [(false, false), (true, false), (true, true)] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("chat");
+        let (mut parts, _, _) = fixture(&path, Script::new("send", How::Create), false);
+        parts.world = world;
+        if resident {
+            parts.plugs = searched(Search("village.heard", Arc::default(), 0), "Cradle");
+        }
+        let live = Icarus::new(parts)
+            .open(key(), opening("send"), How::Create, None)
+            .await
+            .unwrap();
+        live.say("go", Delivery::Immediate).await.unwrap();
+        let _ = live.close().await;
+        let session = psyche_record::Session::open(
+            key(),
+            RunId(1),
+            &Gate::new(Box::new(Policy { ask: false })),
+            FileStore::open(&path).unwrap(),
+        )
+        .await
+        .unwrap();
+        let items = session.items().unwrap();
+        let words = items
+            .iter()
+            .find(|item| matches!(item.event, Entry::Words(_)))
+            .unwrap();
+        assert_eq!(
+            session.arrival(words).unwrap(),
+            Some(Arrival {
+                world_required: Some(world),
+                world_exchange: resident,
+            })
+        );
+        assert_eq!(session.arrival(&items[0]).unwrap(), None);
+    }
 }

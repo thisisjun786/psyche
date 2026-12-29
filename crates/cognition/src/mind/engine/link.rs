@@ -5,7 +5,7 @@ use crate::mind::claim::{Ref, Standing, Verdict, Why};
 use crate::mind::ports::Kept;
 use psyche_outlets::{
     At, Json, Owner,
-    commit::{Commit, Proposal, Record},
+    commit::{Proposal, Record, RecordReader},
     run::WorkerError,
 };
 use serde::{Deserialize, Serialize};
@@ -219,7 +219,7 @@ impl Positions {
     }
 
     pub(in crate::mind) async fn for_edit(
-        seat: &dyn Commit,
+        seat: &dyn RecordReader,
         owner: &Owner,
         seq: u64,
     ) -> Result<Self, WorkerError> {

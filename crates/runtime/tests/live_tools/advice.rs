@@ -318,3 +318,68 @@ async fn a_hung_turn_observer_only_delays_the_writer_briefly() {
     .expect("the writer never ran");
     let _ = live.close().await;
 }
+
+#[tokio::test]
+async fn the_turn_observer_sees_the_notes_declared_as_recalled_under_any_name() {
+    use psyche_outlets::outlets::{Cx, Declaration, Heard, HeardIn, Plug, PlugError, Plugs};
+    struct Say(&'static str);
+    impl Plug<Heard> for Say {
+        fn name(&self) -> &str {
+            self.0
+        }
+        fn at<'a>(
+            &'a self,
+            _: &'a HeardIn,
+            _: &'a Cx,
+        ) -> BoxFuture<'a, Result<Vec<Note>, PlugError>> {
+            Box::pin(async {
+                Ok(vec![Note {
+                    text: self.0.into(),
+                    seen: Seen::ModelOnly,
+                    from: vec![],
+                }])
+            })
+        }
+    }
+    struct Notes(Mutex<Vec<String>>);
+    impl TurnObserver for Notes {
+        fn observe<'a>(&'a self, turn: TurnEvidence<'a>, _: &'a Cancel) -> BoxFuture<'a, ()> {
+            let notes = turn.notes.iter().map(|note| note.text.clone());
+            self.0.lock().unwrap().extend(notes);
+            Box::pin(async {})
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let (mut parts, _, _) = fixture(
+        &dir.path().join("chat"),
+        Script::new("send", How::Create),
+        false,
+    );
+    let mut plugs = Plugs {
+        heard: vec![Box::new(Say("acme.heard")), Box::new(Say("moirai.heard"))],
+        ..Default::default()
+    };
+    plugs.declare(
+        "acme.heard",
+        Declaration {
+            recalls: true,
+            ..Default::default()
+        },
+    );
+    parts.plugs = psyche_runtime::host::dispatch::Dispatcher::new(plugs).unwrap();
+    let seen = Arc::new(Notes(Mutex::default()));
+    parts.turn_observer = Some(seen.clone());
+    let live = Icarus::new(parts)
+        .open(
+            key(),
+            opening("send"),
+            How::Create,
+            Some(("go".into(), Delivery::Immediate)),
+        )
+        .await
+        .unwrap();
+    let mut events = live.events();
+    while !matches!(next_action(&mut events).await, EventKind::Ended { .. }) {}
+    live.close().await.unwrap();
+    assert_eq!(*seen.0.lock().unwrap(), ["acme.heard"]);
+}

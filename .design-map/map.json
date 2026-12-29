@@ -2201,7 +2201,7 @@
         },
         {
           "name": "Wants and secrets",
-          "line": "A character may state and explain a want. A secret stays hidden, and a want that repeats one is left out before the first talk. A talk ends once its matter is settled or refused."
+          "line": "A want may be said and explained. One that repeats a secret stays out before a first talk. A talk may end once its matter is settled or refused."
         }
       ],
       "target_repo": "thisisjun786/psyche",

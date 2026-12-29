@@ -1478,9 +1478,20 @@ fn secret_sections(
     source: &str,
     examples: &mut Vec<std::ops::Range<usize>>,
 ) -> (Vec<std::ops::Range<usize>>, bool) {
+    enum Awaiting {
+        Name(Indent),
+        Colon(Indent),
+    }
+    static EXPLICIT: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(&format!(
+            r"^(?:{YAML_MARK}\s+){{0,2}}({})(?:\s+#.*)?$",
+            container_key()
+        ))
+        .unwrap()
+    });
     static MAPPING: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(&format!(
-            r"^({})\s*:(?:\s+{YAML_MARK}){{0,2}}(?:\s+([|>])[1-9+-]{{0,2}})?(?:\s+#.*)?$",
+            r"^(?:({})\s*)?:(?:\s+{YAML_MARK}){{0,2}}(?:\s+([|>])[1-9+-]{{0,2}})?(?:\s+#.*)?$",
             container_key()
         ))
         .unwrap()
@@ -1494,6 +1505,7 @@ fn secret_sections(
     let mut spans = Vec::new();
     let mut table = false;
     let mut mapping = None;
+    let mut explicit = None;
     let mut scalar = None;
     let mut end = 0;
     // The colon pass can mask a folded scalar indicator but never changes
@@ -1524,6 +1536,7 @@ fn secret_sections(
             delimiter = None;
             table = false;
             mapping = None;
+            explicit = None;
             scalar = None;
             continue;
         }
@@ -1555,6 +1568,9 @@ fn secret_sections(
         mapping = mapping
             .filter(|&parent| indent.deeper_than(parent) || (indent == parent && item.is_some()));
         let key = item.unwrap_or(body).trim_start();
+        // An explicit YAML key and its value indicator occupy separate
+        // lines at the same depth. Only blank lines and comments can intervene.
+        let pending = explicit.take();
         // A child can start a string whose continuation is no longer indented.
         if let Some(caps) = MULTILINE.captures(key) {
             let secret = mapping.is_some() || table || secret_path(&caps[1]);
@@ -1585,10 +1601,27 @@ fn secret_sections(
             if mapping.is_some() {
                 spans.push(start..end);
             }
-            if let Some(caps) = MAPPING.captures(key)
-                && (mapping.is_some() || secret_key(&caps[1]))
+            let parent = Indent::of(&line[..line.len() - key.len()]);
+            let declaration = match pending {
+                Some(Awaiting::Name(depth)) if indent.deeper_than(depth) => Some((depth, key)),
+                _ => key
+                    .strip_prefix('?')
+                    .map(|rest| (parent, rest.trim_start())),
+            };
+            if let Some((depth, name)) = declaration {
+                if name.is_empty() || name.starts_with('#') {
+                    explicit = Some(Awaiting::Name(depth));
+                } else if let Some(caps) = EXPLICIT.captures(name)
+                    && (mapping.is_some() || secret_key(&caps[1]))
+                {
+                    explicit = Some(Awaiting::Colon(depth));
+                }
+            } else if let Some(caps) = MAPPING.captures(key)
+                && caps.get(1).map_or_else(
+                    || matches!(pending, Some(Awaiting::Colon(depth)) if depth == indent),
+                    |name| mapping.is_some() || secret_key(name.as_str()),
+                )
             {
-                let parent = Indent::of(&line[..line.len() - key.len()]);
                 if caps.get(2).is_some() {
                     scalar = Some(parent);
                 } else {
@@ -1598,6 +1631,7 @@ fn secret_sections(
         }
     }
     let open = table
+        || explicit.is_some()
         || mapping.is_some()
         || scalar.is_some()
         || delimiter.is_some()
@@ -1644,9 +1678,11 @@ fn expression_end(
         ))
         .unwrap()
     });
-    static ITEM: LazyLock<Regex> = LazyLock::new(|| {
+    // A field name can start with an operator word (e.g. "is-enabled").
+    // A complete sibling field also ends an unquoted path ending in '\'.
+    static SIBLING: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(&format!(
-            r"\A\s*-[ \t]+(?:[\[{{-]|(?:{})[ \t]*:)",
+            r"\A\s*(?:-[ \t]+[\[{{-]|(?:-[ \t]+)?(?:{})[ \t]*(?::|=(?:[^=>]|$)))",
             container_key()
         ))
         .unwrap()
@@ -1682,7 +1718,7 @@ fn expression_end(
                 b':' => questions = questions.saturating_sub(1),
                 b'\n' if questions == 0 => {
                     let unfinished = previous.is_some_and(|op| b"?:&|>!=<+*/%^.-\\".contains(&op));
-                    if ITEM.is_match(&text[i..]) || (!unfinished && !NEXT.is_match(&text[i..])) {
+                    if SIBLING.is_match(&text[i..]) || (!unfinished && !NEXT.is_match(&text[i..])) {
                         return Some(i);
                     }
                 }
@@ -1744,6 +1780,7 @@ fn expression_end(
             // A division operator in turn starts the next expression.
             b'/' => match previous {
                 Some(b'0'..=b'9' | b'"' | b'\'' | b'`' | b']') => {}
+                Some(b'.') if matches!(&text[start..i], "." | "..") => {}
                 None
                 | Some(
                     b':' | b',' | b'=' | b'(' | b'[' | b'?' | b'!' | b';' | b'/' | b'&' | b'|',
@@ -1810,11 +1847,12 @@ fn secret_containers(
 ) -> Vec<std::ops::Range<usize>> {
     static OPEN: LazyLock<Regex> = LazyLock::new(|| {
         let gap = &*JS_GAP;
+        let yaml_comments = r"\s+#[^\n]*\n\s*(?:#[^\n]*\n\s*)*";
         let indexed = &*JS_INDEXED;
         // Match the owner only. The expression scanner reads its whole
         // value, including any condition before the first group.
         Regex::new(&format!(
-            r"(?:(?P<key>{}){gap}:|(?P<path>{}){gap}=|(?P<indexed>{indexed}){gap}[:=]){gap}(?:{YAML_MARK}\s+){{0,2}}(?P<open>[\[{{(])?",
+            r"(?:(?P<key>{})(?:{gap}|{yaml_comments}):|(?P<path>{}){gap}=|(?P<indexed>{indexed}){gap}[:=]){gap}(?:{YAML_MARK}\s+){{0,2}}(?P<open>[\[{{(])?",
             container_key(),
             toml_path()
         ))
@@ -1836,7 +1874,19 @@ fn secret_containers(
         } else if let Some(path) = caps.name("path") {
             secret_path(path.as_str())
         } else {
-            secret_key(&caps["key"])
+            // A string in the true branch of a ternary is a value. Its
+            // colon introduces the other branch, not a child property.
+            let branch = caps["key"].starts_with(['\'', '"'])
+                && text[..field.start()]
+                    .trim_end()
+                    .strip_suffix('?')
+                    .is_some_and(|before| {
+                        before.trim_end_matches([' ', '\t']).ends_with(|c: char| {
+                            c.is_alphanumeric()
+                                || matches!(c, '_' | '$' | ')' | ']' | '\'' | '"' | '`')
+                        })
+                    });
+            !branch && secret_key(&caps["key"])
         };
         if !secret {
             continue;
@@ -3537,7 +3587,7 @@ mod tests {
             for field in ["is-enabled", "not-found", "if-match", "else-if", "dependencies"] {
                 let text = format!("{secret}\n{field}: {{input-otp: '^2.3.4', otp: '482910'}}");
                 for masked in [stored(&text), captured(&text), file_content(&text, false), model_content(&text)] {
-                    assert!(masked.contains("^2.3.4"), "{masked}");
+                    assert!(masked.contains("^2.3.4"), "{text} -> {masked}");
                     assert!(!masked.contains("482910"), "{masked}");
                 }
             }
@@ -3875,10 +3925,12 @@ mod tests {
     fn explicit_yaml_keys_protect_only_their_children() {
         for secret in [
             "? password\n:\n  input-otp: '^1.2.4'",
+            "?\n  password\n:\n  input-otp: '^1.2.4'",
             "? 'password' # private\n# note\n\n: &config\n  input-otp: '^1.2.4'",
             "? !!str \"pass\\u0077ord\"\n: |-\n  input-otp: '^1.2.4'",
             "- ? password\n  :\n    input-otp: '^1.2.4'",
             "? password # private\n: {input-otp: '^1.2.4'}",
+            "title: example\n? 'password' # private\n# note\n: {input-otp: '^1.2.4'}",
         ] {
             let text = format!("{secret}\n? dependencies\n:\n  input-otp: '^2.3.4'");
             for masked in [stored(&text), captured(&text), file_content(&text, false), model_content(&text)] {

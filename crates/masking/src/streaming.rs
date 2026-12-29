@@ -182,7 +182,7 @@ pub fn continues_line(text: &str) -> bool {
     }
     // Emitting a complete line must not discard its enclosing secret.
     // A closed group can still be the condition for a following branch.
-    if text.contains(['[', ':', '=']) {
+    if text.contains(['[', ':', '=', '?']) {
         let mut examples = Vec::new();
         let (_, open) = super::secret_sections(text, text, &mut examples);
         if open {

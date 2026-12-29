@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: MIT
 use psyche_loop::{Do, Limits as RunLimits, Run, State, Why};
-use psyche_model::{
-    collect,
+use psyche_model::collect;
+use psyche_outlets::{
+    BoxFuture,
+    model::Answering,
     replay::replay,
+    seat_test::block,
     usage::{Attempt, receipt},
     wire::{affinity, wire},
 };
-use psyche_outlets::{BoxFuture, model::Answering, seat_test::block};
 use psyche_permission::{Gate, Rules};
 use psyche_record::{FileStore, Session};
 use psyche_types::{

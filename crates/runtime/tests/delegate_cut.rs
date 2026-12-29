@@ -81,7 +81,7 @@ impl Model for Script {
     fn wire(&self, request: &Request) -> Result<Wire, ModelError> {
         match self.0 {
             Format::Messages => common::render(request),
-            Format::Responses => psyche_model::wire::wire(request, self.0, "runtime-tests"),
+            Format::Responses => psyche_outlets::wire::wire(request, self.0, "runtime-tests"),
         }
     }
 

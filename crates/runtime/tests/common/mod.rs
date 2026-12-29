@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-use psyche_model::wire::{affinity, wire};
 use psyche_outlets::model::{Format, ModelError, Request, Wire};
+use psyche_outlets::wire::{affinity, wire};
 
 pub fn render(request: &Request) -> Result<Wire, ModelError> {
     let account = affinity(request, b"runtime-tests");

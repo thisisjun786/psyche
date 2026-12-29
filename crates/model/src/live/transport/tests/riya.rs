@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 use super::*;
-use crate::budget::{Budget, Deferred, Limits, Task};
+use crate::budget::{Budget, Limits};
+use psyche_outlets::budget::Deferred;
 use psyche_types::{Block, Stop, Usage};
 use serde_json::json;
 use tokio::{net::TcpListener, sync::mpsc};
@@ -119,7 +120,7 @@ impl Fixture {
             let mut stream = self.gateway.send(&self.wire, &cancel).await?;
             crate::collect(&mut *stream, &cancel, |p| {
                 if let Piece::Usage(update) = p {
-                    crate::usage::merge(&mut counts, update.clone());
+                    psyche_outlets::usage::merge(&mut counts, update.clone());
                 }
                 observed.push(p.clone());
                 Ok(())

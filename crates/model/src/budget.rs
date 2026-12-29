@@ -1,10 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! One core-owned session ledger. Record admission before the send and
 //! reconcile on stream drop. No inputs, identities or answers enter the file.
-mod charge;
-pub use charge::Charge;
-pub use psyche_types::BudgetStop as Deferred;
-
+use psyche_outlets::budget::{Allowance, Charge, Completion, Deferred, Settle, Task};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
@@ -15,16 +12,6 @@ use std::{
     sync::{Arc, Mutex},
     time::{SystemTime, UNIX_EPOCH},
 };
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-pub enum Task {
-    Foreground,
-    Memory,
-    World,
-    Periodic,
-    Summary,
-    Judgment,
-}
 
 #[derive(Clone, Copy)]
 pub struct Limits {
@@ -94,13 +81,6 @@ impl Totals {
         self.incomplete |= charge.incomplete;
         self.unknown_cost |= charge.cost_micros.is_none();
     }
-}
-
-#[derive(Clone, Copy, Serialize, Deserialize)]
-pub enum Completion {
-    Completed,
-    Failed,
-    Interrupted,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -405,6 +385,22 @@ impl Permit {
         {
             ledger.uncertain = true;
         }
+    }
+}
+
+impl Allowance for Budget {
+    fn reserve_judgments(&self) {
+        self.reserve_judgments();
+    }
+
+    fn admit(self: Arc<Self>, task: Task) -> Result<Box<dyn Settle>, Deferred> {
+        Ok(Box::new(self.begin(task)?))
+    }
+}
+
+impl Settle for Permit {
+    fn settle(self: Box<Self>, charge: Charge, completion: Completion) {
+        self.finish(charge, completion);
     }
 }
 

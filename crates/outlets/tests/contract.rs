@@ -106,8 +106,8 @@ fn what_is_added_raises_the_second_part() {
         ("words.heard limit_ms went from 1500 to 1600", |c| {
             outlet(c, "words.heard").limit_ms = 1600
         }),
-        ("words.heard max_chars went from 16000 to 16001", |c| {
-            outlet(c, "words.heard").max_chars = 16001
+        ("words.heard max_chars went from 32000 to 32001", |c| {
+            outlet(c, "words.heard").max_chars = 32001
         }),
     ];
     for (what, edit) in cases {
@@ -145,8 +145,8 @@ fn what_is_removed_or_tightened_raises_the_first_part() {
         ("words.heard limit_ms went from 1500 to 1499", |c| {
             outlet(c, "words.heard").limit_ms = 1499
         }),
-        ("words.heard max_chars went from 16000 to 15999", |c| {
-            outlet(c, "words.heard").max_chars = 15999
+        ("words.heard max_chars went from 32000 to 31999", |c| {
+            outlet(c, "words.heard").max_chars = 31999
         }),
         ("act.before fallback went from Deny to GoOn", |c| {
             outlet(c, "act.before").without = "GoOn".into()

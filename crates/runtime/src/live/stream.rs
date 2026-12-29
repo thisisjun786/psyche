@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 //! One model send. Only a matching terminal piece makes its blocks replayable.
 use crate::host::outbound::Privacy;
-use psyche_model::usage;
-use psyche_outlets::model::Model;
+use psyche_outlets::model::{Diagnostic, Model};
+use psyche_outlets::usage;
 use psyche_types::{
     Answer, Block, Cancel, Format, ModelError, Piece, Receipt, Request, Reset, Stop, Usage,
 };
@@ -32,6 +32,8 @@ pub(super) struct Report {
     /// Masked text already delivered, or None if no text delta arrived.
     pub shown: Option<String>,
     pub error: Option<ModelError>,
+    /// The fixed text the model gave for this error, if it knows one.
+    pub diagnostic: Option<Diagnostic>,
 }
 
 pub(super) fn now_ms() -> u64 {
@@ -53,6 +55,7 @@ impl Attempt {
             text: String::new(),
             shown: None,
             error: None,
+            diagnostic: None,
         };
         if cancel.is_cancelled() || self.stop.is_cancelled() {
             report.error = Some(ModelError::Cancelled);

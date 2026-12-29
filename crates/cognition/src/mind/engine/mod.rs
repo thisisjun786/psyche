@@ -29,7 +29,7 @@ use super::{
 use psyche_outlets::{
     At, BoxFuture, Cancel, Owner,
     commit::{Proposal, RecordReader, Step, StepKey, WriteAuthority},
-    outlets::SourceRef,
+    outlets::{Heard, Outlet, SourceRef},
     past::Past,
     run::{Asked, CallKind, CallProfile, Private, Runs, Todo, Worker, WorkerError},
 };
@@ -144,6 +144,8 @@ pub struct Engine {
     sync: Arc<follow::SyncState>,
     sessions: Arc<notes::Sessions>,
     short_facts: Option<crate::moirai::Recall>,
+    recall_chars: usize,
+    recall_limits: super::recall::Limits,
     dreamer: Option<Arc<peer::Dreamer>>,
     thoughts: Vec<Arc<dyn Thought>>,
     profiles: Profiles,
@@ -175,6 +177,8 @@ impl Engine {
             sync: Arc::default(),
             sessions: Arc::default(),
             short_facts: None,
+            recall_chars: Heard::MAX_CHARS,
+            recall_limits: super::recall::Limits::default(),
             dreamer: None,
             thoughts: vec![],
             pending: Arc::default(),

@@ -7,8 +7,7 @@ use psyche_core::listing::{CacheReceipt, Row};
 use psyche_core::program::{Backend, Connection, Failure, Folder, Start};
 use psyche_core::protocol::{self, Event, Outcome, QuestionReason, Request};
 use psyche_core::session::Input;
-use psyche_model::{replay::replay, usage, wire};
-use psyche_outlets::store::StoreError;
+use psyche_outlets::{replay::replay, store::StoreError, usage, wire};
 use psyche_permission::{Gate, Rules};
 use psyche_record::{FileStore, Session};
 use psyche_types::{

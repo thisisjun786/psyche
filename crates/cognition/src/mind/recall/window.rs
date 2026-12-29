@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-use super::{Evidence, Quote, Ref};
+use super::{Evidence, Quote, Ref, limits::GAP};
 use psyche_outlets::commit::Unsure;
 use std::collections::BTreeMap;
 
@@ -41,7 +41,7 @@ impl Evidence {
                 cursor = cursor.max(b);
             }
             if visible.contains_key(id) {
-                let remainder = pieces.join(" … ");
+                let remainder = pieces.join(GAP);
                 for row in self.claims.values_mut() {
                     if row.claim.text == line.text
                         && row.claim.evidence.iter().any(|q| &q.line == id)

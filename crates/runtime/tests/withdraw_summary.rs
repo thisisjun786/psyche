@@ -47,7 +47,7 @@ struct Script {
 
 impl Model for Script {
     fn wire(&self, request: &Request) -> Result<Wire, ModelError> {
-        psyche_model::wire::wire(request, self.format, "stable")
+        psyche_outlets::wire::wire(request, self.format, "stable")
     }
 
     fn send<'a>(

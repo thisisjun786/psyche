@@ -23,6 +23,9 @@ const DISTRACTOR: &str = "Yesterday Omar polished some hallway mirrors.";
 const UNRELATED: &str = "The train to Leeds leaves at noon.";
 const NOTICE: &str = "psyche models fetch";
 
+/// Characters for one recalled line with its date and framing.
+const ONE_ENTRY: &str = "260";
+
 /// Places the distractor nearest the question and the memory just behind it.
 struct Scripted;
 
@@ -184,6 +187,11 @@ impl Home {
 
     /// Ask in a new conversation, through a host with the named models.
     fn ask(self, models: &str) -> (String, String) {
+        self.ask_within(models, "32000")
+    }
+
+    /// The same with this many characters for recalled memories.
+    fn ask_within(self, models: &str, chars: &str) -> (String, String) {
         let built = support::binary().get_program().to_owned();
         let bin = self.path().join("bin");
         std::fs::create_dir(&bin).unwrap();
@@ -196,6 +204,7 @@ impl Home {
         command
             .env_clear()
             .args(["--exact", "scripted_host", "--nocapture"])
+            .env("PSYCHE_RECALL_CHARS", chars)
             .env("PSYCHE_TEST_MODELS", models);
         self.finish(&mut command)
     }
@@ -222,11 +231,21 @@ fn vectors_find_and_the_judge_orders_what_shared_words_miss() {
 
     let (sent, log) = Home::new().ask("embed");
     assert!(log.contains("STORED VECTOR"), "{log}");
-    let place = |sent: &str, text| sent.find(text).unwrap_or_else(|| panic!("{text}: {sent}"));
-    assert!(place(&sent, DISTRACTOR) < place(&sent, MEMORY), "{sent}");
+    // With room for both, the note follows the order of the conversations.
+    let place = |text| sent.find(text).unwrap_or_else(|| panic!("{text}: {sent}"));
+    assert!(place(MEMORY) < place(DISTRACTOR), "{sent}");
 
-    let (sent, _) = Home::new().ask("embed,judge");
-    assert!(place(&sent, MEMORY) < place(&sent, DISTRACTOR), "{sent}");
+    // With room for one, the better match is the one that is sent.
+    let (sent, _) = Home::new().ask_within("embed", ONE_ENTRY);
+    assert!(
+        sent.contains(DISTRACTOR) && !sent.contains(MEMORY),
+        "{sent}"
+    );
+    let (sent, _) = Home::new().ask_within("embed,judge", ONE_ENTRY);
+    assert!(
+        sent.contains(MEMORY) && !sent.contains(DISTRACTOR),
+        "{sent}"
+    );
 }
 
 #[test]

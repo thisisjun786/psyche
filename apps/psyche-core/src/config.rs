@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 use crate::calls::Calls;
 use psyche_model::keychain::{Entry, KeychainError};
-use std::{env, ffi::OsString, path::PathBuf};
+use psyche_outlets::outlets::{Heard, Outlet};
+use std::{
+    env,
+    ffi::{OsStr, OsString},
+    path::PathBuf,
+};
 
 pub use psyche_types::Format;
 
@@ -160,6 +165,20 @@ fn engines_from(
     Ok(names.into_iter().flatten().map(String::from).collect())
 }
 
+/// The most that memory adds to one message, in characters. Unset keeps the
+/// default of the engine, which is also the largest value.
+pub(crate) fn recall_chars(value: Option<&OsStr>) -> Result<Option<usize>, &'static str> {
+    value
+        .map(|value| {
+            value
+                .to_str()
+                .and_then(|n| n.parse().ok())
+                .filter(|n| (1..=Heard::MAX_CHARS).contains(n))
+                .ok_or("PSYCHE_RECALL_CHARS must be a number from 1 to 32000")
+        })
+        .transpose()
+}
+
 const ENGINES: [&str; 3] = ["pieria", "moirai", "cradle"];
 
 pub(crate) fn engine_names(
@@ -223,6 +242,17 @@ fn model_from(lookup: impl Fn(&str) -> Option<String>) -> Result<ModelConfig, &'
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_host_can_lower_the_space_for_memory_but_not_raise_it() {
+        let read = |value: &str| recall_chars(Some(OsStr::new(value)));
+        assert_eq!(recall_chars(None), Ok(None));
+        assert_eq!(read("6000"), Ok(Some(6_000)));
+        assert_eq!(read("32000"), Ok(Some(Heard::MAX_CHARS)));
+        for value in ["", "0", "32001", "-1", "4k"] {
+            assert!(read(value).is_err(), "{value}");
+        }
+    }
 
     #[test]
     fn engines_prefer_cli_then_environment_then_defaults_in_canonical_order() {

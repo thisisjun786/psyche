@@ -6,6 +6,10 @@ use psyche_types::Owner;
 use serde_json::{Value, json};
 use std::{fs, path::Path, process::Command};
 
+#[path = "../../evaluation/experiential.rs"]
+mod experiential;
+use experiential::{Client, MAX_OUTPUT, any_key};
+
 fn pieria(root: &Path, gateway: &Gateway, session: &str) -> Command {
     let mut command = run(root, gateway, session);
     command.args(["--engines", "pieria"]);
@@ -626,8 +630,6 @@ fn different_products_register_independent_conversation_and_goal_procedures() {
 #[test]
 #[ignore = "requires the Experiential evaluation account"]
 fn live_non_coding_roles_stay_on_task() {
-    use std::io::Write;
-    use std::process::Stdio;
     for (name, role, question) in [
         (
             "Assistant",
@@ -660,26 +662,9 @@ fn live_non_coding_roles_stay_on_task() {
         assert_eq!(request["tools"], json!([]));
         let system = request["instructions"].as_str().unwrap();
         assert!(!system.contains("# Target: code") && !system.contains("# Working with code"));
-        let mut child = Command::new("python3")
-            .arg(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/evaluation/experiential.py"
-            ))
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .unwrap();
-        let input = json!({"system":system, "user":question});
-        child
-            .stdin
-            .take()
-            .unwrap()
-            .write_all(input.to_string().as_bytes())
-            .unwrap();
-        let output = child.wait_with_output().unwrap();
-        assert!(output.status.success(), "{name}");
-        let result: Value = serde_json::from_slice(&output.stdout).unwrap();
-        let text = result["content"].as_str().unwrap().to_lowercase();
+        let client = Client::open(any_key()).unwrap();
+        let result = client.complete(system, question, MAX_OUTPUT).expect(name);
+        let text = result.content.to_lowercase();
         assert!(!text.trim().is_empty());
         assert!(
             ![

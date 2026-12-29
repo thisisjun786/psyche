@@ -13,7 +13,7 @@ struct AfterCut(Format, &'static str);
 
 impl Model for AfterCut {
     fn wire(&self, request: &Request) -> Result<Wire, ModelError> {
-        psyche_model::wire::wire_after(request, self.0, "stable", None)
+        psyche_outlets::wire::wire_after(request, self.0, "stable", None)
     }
 
     fn send<'a>(
@@ -183,7 +183,7 @@ impl Model for Conversation {
     }
 
     fn wire_after(&self, request: &Request, prior: Option<&Receipt>) -> Result<Wire, ModelError> {
-        psyche_model::wire::wire_after(request, self.0, "stable", prior)
+        psyche_outlets::wire::wire_after(request, self.0, "stable", prior)
     }
 
     fn send<'a>(

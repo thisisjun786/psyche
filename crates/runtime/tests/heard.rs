@@ -179,7 +179,7 @@ async fn run_with_hidden(inputs: &[&str], hidden: &[&str]) -> Vec<String> {
                 }]
             ));
         }
-        let (_, r, _) = psyche_model::replay::replay(&key, items).unwrap();
+        let (_, r, _) = psyche_outlets::replay::replay(&key, items).unwrap();
         let mut blocks = vec![Block::Text(input.to_string())];
         for item in &items[before..] {
             if let Entry::Note(_, note) = &item.event {

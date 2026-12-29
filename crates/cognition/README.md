@@ -95,6 +95,29 @@ before sending them. On replay or when discarding a note, call `restore` with
 the retained notes. The host checks their sources before each request and resets
 the prefix on withdrawal. The worker cannot authorize an action.
 
+## What a recalled note shows
+
+`mind::recall` ranks memories first. Rank and space decide what a note holds,
+and the note then lists its entries from oldest to newest with their dates.
+
+- `Query::chars` bounds the whole note. It defaults to `Heard::MAX_CHARS`,
+  about 8,000 tokens. `Engine::with_recall_limits` lowers it for a live host.
+- `Limits` divides that space. The first three long originals may use 3,000
+  characters, lines confirmed as the person's own 1,500 and others 600. Space
+  that nothing else needs goes back to the shortened ones.
+- A shortened original keeps its opening and the sentences closest to the
+  question. `[…]` marks each cut and the entry has `"shortened": true`. Only
+  the shown byte ranges count as delivered, so a later note can bring the rest.
+- The best matches of up to five conversations also show two turns before and
+  after each match, within 12,000 characters and three eighths of the note.
+  Zero in any `zoom_*` field switches this off.
+
+Those turns come through the same `View` as every other line and are named in
+`Note.from`. A turn that was forgotten, restricted, superseded, already visible
+or outside the period in question is left out. If the seat reports a withdrawal
+that the view has not seen, no turn is added on its account and the final check
+still refuses a note that rests on it.
+
 ## License
 
 Moirai is [MIT licensed](../../LICENSE).

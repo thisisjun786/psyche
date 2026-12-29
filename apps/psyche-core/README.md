@@ -179,6 +179,9 @@ to shorten only after the provider rejects a request for length.
 With this set, a long conversation also lowers the output limit when the
 remaining window cannot hold it. See [Output limit](#output-limit).
 
+Memory adds at most 32,000 characters to a message, about 8,000 tokens. Set
+`PSYCHE_RECALL_CHARS` to a smaller number for a model with a small context.
+
 The core sends chat and delegated turns to the session model. Set
 `PSYCHE_BACKGROUND_MODEL` to a lightweight model on the same gateway and
 account for memory, world activity, periodic checks and summaries. The
@@ -1190,8 +1193,10 @@ cargo run --locked -p psyche-core --example memory-eval -- --live
 
 Live mode makes two calls per arm and question to Experiential
 (`deepseek-flash-latest`, high reasoning, 2,048 output tokens per call).
-It uses Python 3 with `EXPERIENTIAL_API_KEY`, or PyYAML and the matching
-Experiential provider in `~/.omp/agent/models.yml`. It retries a temporary
+The [evaluation client](evaluation/experiential.rs) sends them through
+[RIYA](../../model-gateway/README.md) with the key in `EXPERIENTIAL_API_KEY`, or
+that of the matching Experiential provider in `~/.omp/agent/models.yml`. Either
+value may be a `RIYA_FILE:` or `RIYA_KEYCHAIN:` reference. It retries a temporary
 failure once. Keep credentials out of commands and reports.
 
 The [four original cases](evaluation/cases.rs) cover Korean correction twins,
@@ -1231,8 +1236,8 @@ cargo run --locked -p psyche-core --example memory-eval -- --longmemeval --live 
 ```
 
 The first command checks isolation and prints contexts without calling a model.
-Live runs need Python 3, PyYAML and the Experiential entry in
-`~/.omp/agent/models.yml`. They ignore environment keys.
+Live runs need the Experiential entry in `~/.omp/agent/models.yml`.
+They ignore environment keys.
 
 | Suite | Questions | Purpose |
 | --- | --- | --- |

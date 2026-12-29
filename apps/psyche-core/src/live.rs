@@ -9,7 +9,6 @@ mod current;
 #[cfg(any(test, feature = "evaluation-clock"))]
 mod evaluation;
 pub(crate) mod judgments;
-mod model_judge;
 mod tiers;
 use crate::calls::Calls;
 pub use judgments::JudgmentObserver;
@@ -1104,6 +1103,8 @@ impl Backend for App {
                     })
             })
             .transpose()?;
+        let recall_chars = config::recall_chars(std::env::var_os("PSYCHE_RECALL_CHARS").as_deref())
+            .map_err(|e| Failure::new(Exit::Config, e))?;
         let rt = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .enable_all()
@@ -1543,6 +1544,9 @@ impl Backend for App {
                     view,
                     tiers.profile(CallKind::Extract).model,
                 );
+                if let Some(chars) = recall_chars {
+                    engine = engine.with_recall_limits(chars, Default::default());
+                }
                 for call in tiers::MEMORY {
                     engine = engine.with_profile(call, tiers.profile(call));
                 }

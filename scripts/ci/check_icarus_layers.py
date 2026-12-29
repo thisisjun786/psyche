@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Check Icarus layers and keep every engine independent of Psyche Core and of any core/ folder."""
+"""Check the dependencies of every workspace crate.
+
+Contracts sit at the bottom. Engines and the runtime use only them, so they
+meet nowhere but in an application. Every crate has to be listed in ALLOWED."""
 
 import argparse
 import json
@@ -11,7 +14,7 @@ from graphlib import CycleError, TopologicalSorter
 from pathlib import Path
 
 ALLOWED = {
-    "psyche-runtime": {"psyche-types", "psyche-outlets", "psyche-loop", "psyche-permission", "psyche-record", "psyche-model", "psyche-compact", "psyche-children"},
+    "psyche-runtime": {"psyche-types", "psyche-outlets", "psyche-loop", "psyche-permission", "psyche-record", "psyche-compact", "psyche-children"},
     "psyche-types": set(),
     "psyche-loop": {"psyche-types"},
     "psyche-outlets": {"psyche-types"},
@@ -27,9 +30,17 @@ ALLOWED = {
     "psyche-seat-pg": {"psyche-types", "psyche-outlets", "psyche-storage"},
     "psyche-recall-pg": {"psyche-outlets", "psyche-cognition", "psyche-storage"},
     "psyche-embed": {"psyche-outlets", "psyche-cognition"},
+    "psyche-masking": set(),
+    "psyche-contract": set(),
+    "psyche-method": set(),
+    "psyche-storage": set(),
+    "psyche-mock-magpie": set(),
+    "psyche-mind-cli": {"psyche-outlets", "psyche-model", "psyche-runtime", "psyche-cognition", "psyche-embed", "psyche-recall-pg"},
     "psyche-core": {"psyche-types", "psyche-outlets", "psyche-model", "psyche-record", "psyche-permission", "psyche-runtime", "psyche-seat-pg", "psyche-tools", "psyche-cognition", "psyche-behavior", "psyche-world", "psyche-contract", "psyche-method", "psyche-storage", "psyche-embed", "psyche-recall-pg"},
 }
-OPTIONAL = {"psyche-compact", "psyche-children", "psyche-behavior", "psyche-runtime", "psyche-cognition", "psyche-tools", "psyche-world", "psyche-seat-pg", "psyche-recall-pg", "psyche-embed", "psyche-core"}
+REQUIRED = {"psyche-types", "psyche-loop", "psyche-outlets", "psyche-permission", "psyche-model", "psyche-record"}
+# These never see one another. Adding such an edge to ALLOWED is an error too.
+SEPARATE = {"psyche-behavior", "psyche-cognition", "psyche-world", "psyche-model", "psyche-storage", "psyche-method", "psyche-runtime"}
 
 
 def packages(root: Path) -> list[dict]:
@@ -84,9 +95,14 @@ def check_repo(root: Path) -> list[str]:
     members = {pkg["name"]: pkg for pkg in workspace}
     paths = {name: Path(pkg["manifest_path"]).parent.resolve() for name, pkg in members.items()}
     errors = core_dependencies(root, workspace)
+    for name in sorted(SEPARATE):
+        for target in sorted(ALLOWED[name] & SEPARATE):
+            errors.append(f"{name} -> {target}: remove this edge from ALLOWED. Only an application may join the two.")
+    for name in sorted(members.keys() - ALLOWED.keys()):
+        errors.append(f"{name}: list this crate in ALLOWED with the workspace crates it may use.")
     for name, allowed in ALLOWED.items():
         if name not in members:
-            if name not in OPTIONAL:
+            if name in REQUIRED:
                 errors.append(f"Add {name} to the Cargo workspace members.")
             continue
         for dep in members[name]["dependencies"]:

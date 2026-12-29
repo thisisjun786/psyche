@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 use super::*;
-use psyche_model::wire::{affinity, wire};
+use psyche_outlets::wire::{affinity, wire};
 use psyche_runtime::Error;
 
 struct SafeCall {

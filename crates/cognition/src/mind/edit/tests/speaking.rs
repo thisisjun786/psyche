@@ -9,6 +9,9 @@ use psyche_outlets::judgment::*;
 use psyche_outlets::outlets::{Cx, Heard, HeardIn, Note, Outlet, Plug, PlugError};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+/// Room for one entry with its framing.
+const LEAD_CHARS: usize = 130;
+
 // The judge runs after the hits and their evidence have been hydrated.
 struct During {
     calls: AtomicUsize,
@@ -89,7 +92,6 @@ fn typed_judge_ranks_a_live_note_by_what_the_journal_still_cites() {
     let _clock = clock::freeze();
     let mut f = setup(Kind::Fact);
     f.journal = Journal::new("second", "orchid");
-    let (baseline, _) = timed(f.follow().0, |_| {});
     // The seat holds the claim about Oslo, but the journal has lost its line.
     let asked = Arc::new(Asked::default());
     let scope = JudgmentScope {
@@ -101,17 +103,19 @@ fn typed_judge_ranks_a_live_note_by_what_the_journal_still_cites() {
         deadline: At(2000),
     };
     let visible = Query::new(&owner(), "Oslo orchid", Moment(50)).scope;
-    let judge = TypedJudge::new(asked.clone(), scope, visible, 0.6);
-    let notes = heard(&f.follow().0.with_judge(Arc::new(judge))).unwrap();
-    let leading = |notes: &[Note]| {
-        let body: serde_json::Value = serde_json::from_str(&notes[0].text).unwrap();
-        body["memory_data"][0].to_string()
+    let judge = Arc::new(TypedJudge::new(asked.clone(), scope, visible, 0.6));
+    // A note with room for one entry shows which one leads.
+    let leading = |engine: Engine| {
+        let engine = engine.with_recall_limits(LEAD_CHARS, Default::default());
+        heard(&engine).unwrap()[0].text.clone()
     };
-    assert!(leading(&baseline.unwrap()).contains("Oslo"));
-    assert!(leading(&notes).contains("orchid"));
-    assert!(notes[0].text.contains("Oslo"));
+    assert!(leading(f.follow().0).contains("Oslo"));
+    let lead = leading(f.follow().0.with_judge(judge.clone()));
+    assert!(lead.contains("orchid") && !lead.contains("Oslo"), "{lead}");
+    let notes = heard(&f.follow().0.with_judge(judge)).unwrap();
+    assert!(notes[0].text.contains("orchid") && notes[0].text.contains("Oslo"));
     let asked = asked.0.lock().unwrap();
-    assert_eq!(asked.len(), 4);
+    assert_eq!(asked.len(), 8);
     assert!(asked.iter().all(|p| p.contains("Passage: \"Ada: orchid\"")));
 }
 

@@ -4,11 +4,11 @@ mod file;
 mod judgment;
 pub use file::{FileReceipts, Report};
 pub use judgment::JudgmentReceipt;
-use psyche_model::{Gateway, Measurement};
 use psyche_outlets::{
     Owner,
     commit::{Claim, Unsure},
     model::{Model, Receipt, Reset, Wire},
+    usage::{MeasuredModel, Measurement},
 };
 use std::sync::{Arc, Mutex};
 
@@ -26,18 +26,6 @@ pub struct Attempt {
 pub trait Outlet: Send + Sync {
     /// Finish writing before returning. Failures count toward `Work::lost_receipts`.
     fn append(&self, owner: &Owner, attempt: &Attempt) -> Result<(), Unsure>;
-}
-
-/// Bind a fresh observer to a shared transport. Emit exactly once at the
-/// end of each send, including on error or when a stream is dropped.
-pub trait MeasuredModel: Model {
-    fn observed(&self, emit: Arc<dyn Fn(Measurement) + Send + Sync>) -> Arc<dyn Model>;
-}
-
-impl MeasuredModel for Gateway {
-    fn observed(&self, emit: Arc<dyn Fn(Measurement) + Send + Sync>) -> Arc<dyn Model> {
-        Arc::new(self.with_observer(move |measurement| emit(measurement)))
-    }
 }
 
 #[derive(Default)]

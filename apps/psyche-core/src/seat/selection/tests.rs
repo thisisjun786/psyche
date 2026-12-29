@@ -131,7 +131,7 @@ async fn short_password_preserves_words_in_journal_and_request() {
     drop(session);
     let items = db.entries(&key).unwrap().items;
     assert!(matches!(&items[1].event, Entry::Words(m) if m.text == words));
-    let (_, request, _) = psyche_model::replay::replay(&key, &items).unwrap();
+    let (_, request, _) = psyche_outlets::replay::replay(&key, &items).unwrap();
     assert_eq!(request.messages[0].blocks, [Block::Text(words.into())]);
 }
 

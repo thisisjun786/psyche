@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
-//! Deterministic request bytes from the recorded conversation.
+//! Deterministic request bytes from the recorded conversation. Nothing here
+//! sends them. A gateway names the [`Dialect`] of the route it chose.
 use psyche_types::*;
 use serde_json::{Value, json, value::RawValue};
 use sha2::{Digest, Sha256};
@@ -77,11 +78,11 @@ fn raw(json: &Json) -> Result<&str, ModelError> {
 
 /// Who reads the encoded request.
 #[derive(Clone, Copy)]
-pub(crate) enum Dialect<'a> {
+pub enum Dialect<'a> {
     Direct,
     /// Translated to Chat Completions. Names the owner of opaque reasoning.
     Chat(&'a str),
-    /// A ChatGPT subscription. Holds [`crate::chatgpt`]'s account tag.
+    /// A ChatGPT subscription. Holds the account tag chosen by the gateway.
     ChatGpt(&'a str),
 }
 
@@ -111,7 +112,7 @@ fn kind(raw: &Json) -> Option<String> {
 }
 
 /// An item ID ties a message to reasoning that may since have been dropped.
-pub(crate) fn without_id(raw: &str) -> Result<String, ModelError> {
+pub fn without_id(raw: &str) -> Result<String, ModelError> {
     let mut item: Value = serde_json::from_str(raw)
         .map_err(|e| ModelError::Fatal(format!("invalid recorded JSON: {e}")))?;
     if let Some(fields) = item.as_object_mut() {
@@ -123,30 +124,6 @@ pub(crate) fn without_id(raw: &str) -> Result<String, ModelError> {
 // The provider accepts at most 64 characters.
 fn account_cache_key(shared: &str, tag: &str) -> String {
     format!("{}-{tag}", &shared[..40])
-}
-
-/// Readdress an encoded request after another account takes over. It returns
-/// None when the request already belongs to this account.
-pub(crate) fn readdress(bytes: &[u8], tag: &str) -> Result<Option<Vec<u8>>, ModelError> {
-    #[derive(serde::Deserialize)]
-    struct Key<'a> {
-        prompt_cache_key: &'a str,
-    }
-    let invalid = |_| ModelError::Fatal("Invalid model request".into());
-    let key: Key = serde_json::from_slice(bytes).map_err(invalid)?;
-    let (shared, owner) = key
-        .prompt_cache_key
-        .split_once('-')
-        .ok_or_else(|| ModelError::Fatal("Invalid model request".into()))?;
-    if owner == tag {
-        return Ok(None);
-    }
-    let mut body: Value = serde_json::from_slice(bytes).map_err(invalid)?;
-    body["prompt_cache_key"] = json!(format!("{shared}-{tag}"));
-    if let Some(input) = body["input"].as_array_mut() {
-        input.retain(|item| item["type"] != "reasoning");
-    }
-    serde_json::to_vec(&body).map(Some).map_err(invalid)
 }
 
 const MARK: &str = r#","cache_control":{"type":"ephemeral"}"#;
@@ -253,8 +230,6 @@ fn responses_header(
     }
     let shared = shared_key(r, tools);
     if let Dialect::ChatGpt(tag) = dialect {
-        crate::chatgpt::check_effort(&r.model, &r.effort)
-            .map_err(|reason| ModelError::Fatal(reason.into()))?;
         // This endpoint refuses a request that sets max_output_tokens.
         let key = account_cache_key(&shared, tag);
         write!(out, r#","prompt_cache_key":"{key}""#).unwrap();
@@ -342,7 +317,8 @@ fn role_name(role: Role) -> &'static str {
     }
 }
 
-pub(crate) fn messages_block(block: &Block) -> Result<String, ModelError> {
+/// One block in the Messages format.
+pub fn messages_block(block: &Block) -> Result<String, ModelError> {
     Ok(match block {
         Block::Text(text) => json!({"type":"text","text":text}).to_string(),
         Block::Image { mime, base64 } => {
@@ -363,7 +339,8 @@ pub(crate) fn messages_block(block: &Block) -> Result<String, ModelError> {
     })
 }
 
-pub(crate) fn responses_block(block: &Block) -> Result<String, ModelError> {
+/// One block in the Responses format.
+pub fn responses_block(block: &Block) -> Result<String, ModelError> {
     Ok(match block {
         Block::Text(text) => json!({"type":"input_text","text":text}).to_string(),
         Block::Image { mime, base64 } => {
@@ -401,8 +378,8 @@ fn flush_content(items: &mut Vec<String>, content: &mut Vec<String>, role: Role)
     }
 }
 
-// Only visible assistant text survives migration from a Responses output item.
-fn visible_text(item: &Json) -> Vec<Block> {
+/// Only visible assistant text survives migration from a Responses output item.
+pub fn visible_text(item: &Json) -> Vec<Block> {
     let Ok(value) = serde_json::from_str::<Value>(&item.0) else {
         return vec![];
     };
@@ -424,23 +401,6 @@ pub fn wire(request: &Request, format: Format, affinity: &str) -> Result<Wire, M
     wire_after(request, format, affinity, None)
 }
 
-/// Select the last distinct request in this run. Failed attempts at the
-/// current request must never become their own previous breakpoint.
-pub fn previous(items: &[Item], run: RunId, request: u64) -> Option<&Receipt> {
-    for item in items.iter().rev() {
-        if let Entry::Used(receipt) = &item.event {
-            if item.run == run && receipt.request == request {
-                if receipt.reset.is_some() {
-                    return None;
-                }
-                continue;
-            }
-            return Some(receipt);
-        }
-    }
-    None
-}
-
 /// Preserve the previous automatic tail beyond the provider's 20-position
 /// window. Pass no previous receipt on reset. Verify both boundary and bytes.
 pub fn wire_after(
@@ -452,7 +412,8 @@ pub fn wire_after(
     encode(request, format, affinity, prior, Dialect::Direct)
 }
 
-pub(crate) fn encode(
+/// Encode for the reader that a gateway selected.
+pub fn encode(
     request: &Request,
     format: Format,
     affinity: &str,

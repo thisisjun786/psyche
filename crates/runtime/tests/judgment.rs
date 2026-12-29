@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: MIT
-use psyche_model::budget::{Budget, Charge, Completion, Deferred, Limits, Task};
-use psyche_outlets::{At, BoxFuture, Cancel, Owner, judgment::*};
+use psyche_outlets::{
+    At, BoxFuture, Cancel, Owner,
+    budget::{Allowance, Charge, Completion, Deferred, Settle, Task},
+    judgment::*,
+};
 use psyche_runtime::judgment::*;
 use std::sync::{
     Arc, Mutex,
@@ -165,27 +168,90 @@ fn batch(n: u64) -> JudgmentBatchRequest {
     }
 }
 
-fn call_budget(dir: &tempfile::TempDir, calls: u64) -> Arc<Budget> {
-    Arc::new(
-        Budget::open(
-            &dir.path().join("budget"),
-            Limits {
-                window_seconds: None,
-                tokens: 100,
-                cost_micros: None,
-                calls,
-                retries: 1,
-            },
-        )
-        .unwrap(),
-    )
+/// The rules a host's ledger applies to one session, kept in memory. The
+/// durable ledger is tested where it is implemented.
+struct Ledger {
+    calls: u64,
+    state: Mutex<LedgerState>,
+}
+
+#[derive(Default)]
+struct LedgerState {
+    reserved: bool,
+    calls: u64,
+    pending: Vec<Task>,
+    settled: Vec<(Task, Charge, Completion)>,
+}
+
+#[derive(Default)]
+struct Totals {
+    calls: usize,
+    tokens: u64,
+    cost_micros: u64,
+    incomplete: bool,
+}
+
+impl Ledger {
+    fn totals(&self, task: Task) -> Totals {
+        let state = self.state.lock().unwrap();
+        let settled = state.settled.iter().filter(|row| row.0 == task);
+        settled.fold(Totals::default(), |sum, (_, charge, _)| Totals {
+            calls: sum.calls + 1,
+            tokens: sum.tokens + charge.tokens,
+            cost_micros: sum.cost_micros + charge.cost_micros.unwrap_or(0),
+            incomplete: sum.incomplete | charge.incomplete,
+        })
+    }
+
+    fn completions(&self) -> Vec<Completion> {
+        let state = self.state.lock().unwrap();
+        state.settled.iter().map(|row| row.2).collect()
+    }
+}
+
+impl Allowance for Ledger {
+    fn reserve_judgments(&self) {
+        self.state.lock().unwrap().reserved = true;
+    }
+
+    fn admit(self: Arc<Self>, task: Task) -> Result<Box<dyn Settle>, Deferred> {
+        let mut state = self.state.lock().unwrap();
+        // One judgment and one other send may be outstanding together.
+        let judged = |t: Task| t == Task::Judgment;
+        if state.pending.iter().any(|&t| judged(t) == judged(task)) {
+            return Err(Deferred::Busy);
+        }
+        if state.calls >= self.calls {
+            return Err(Deferred::Calls);
+        }
+        state.calls += 1;
+        state.pending.push(task);
+        drop(state);
+        Ok(Box::new(Permit(self, task)))
+    }
+}
+
+struct Permit(Arc<Ledger>, Task);
+
+impl Settle for Permit {
+    fn settle(self: Box<Self>, charge: Charge, completion: Completion) {
+        let mut state = self.0.state.lock().unwrap();
+        state.pending.retain(|&task| task != self.1);
+        state.settled.push((self.1, charge, completion));
+    }
+}
+
+fn call_budget(calls: u64) -> Arc<Ledger> {
+    Arc::new(Ledger {
+        calls,
+        state: Mutex::default(),
+    })
 }
 
 #[tokio::test]
 async fn cancelling_a_judgment_frees_only_its_slot_while_memory_is_running() {
-    let dir = tempfile::tempdir().unwrap();
-    let budget = call_budget(&dir, 3);
-    let memory = budget.begin(Task::Memory).unwrap();
+    let budget = call_budget(3);
+    let memory = budget.clone().admit(Task::Memory).unwrap();
     let (waiting, host) = runner("pending");
     let waiting = waiting.with_budget(budget.clone());
     let (ready, next_host) = runner("vision");
@@ -206,9 +272,17 @@ async fn cancelling_a_judgment_frees_only_its_slot_while_memory_is_running() {
     cancel.cancel();
     assert_eq!(call.await, Err(JudgmentError::Cancelled));
     assert_eq!(host.receipts.lock().unwrap().len(), 1);
-    assert_eq!(budget.begin(Task::World).err(), Some(Deferred::Busy));
+    assert_eq!(
+        budget.clone().admit(Task::World).err(),
+        Some(Deferred::Busy)
+    );
 
     let results = ready.judge(batch(3), &Cancel::default()).await.unwrap();
+    assert!(budget.state.lock().unwrap().reserved);
+    assert_eq!(
+        budget.completions(),
+        [Completion::Interrupted, Completion::Completed]
+    );
     assert!(results[0].is_ok() && results[1].is_ok());
     assert_eq!(
         results[2],
@@ -221,14 +295,16 @@ async fn cancelling_a_judgment_frees_only_its_slot_while_memory_is_running() {
         (totals.calls, totals.tokens, totals.incomplete),
         (2, 2, true)
     );
-    memory.finish(Charge::default(), Completion::Completed);
-    assert_eq!(budget.begin(Task::Summary).err(), Some(Deferred::Calls));
+    memory.settle(Charge::default(), Completion::Completed);
+    assert_eq!(
+        budget.clone().admit(Task::Summary).err(),
+        Some(Deferred::Calls)
+    );
 }
 
 #[tokio::test]
 async fn budget_defers_before_the_second_chunk_and_preserves_the_first_charge() {
-    let dir = tempfile::tempdir().unwrap();
-    let budget = call_budget(&dir, 1);
+    let budget = call_budget(1);
     let (runner, host) = runner("vision");
     let runner = runner.with_budget(budget.clone());
     let outcomes = runner.judge(batch(3), &Cancel::default()).await.unwrap();
@@ -259,8 +335,7 @@ async fn budget_defers_before_the_second_chunk_and_preserves_the_first_charge() 
 
 #[tokio::test]
 async fn transient_failure_charges_reported_usage_once() {
-    let dir = tempfile::tempdir().unwrap();
-    let budget = call_budget(&dir, 1);
+    let budget = call_budget(1);
     let (runner, _) = runner("billed");
     let runner = runner.with_budget(budget.clone());
     assert_eq!(
@@ -269,13 +344,60 @@ async fn transient_failure_charges_reported_usage_once() {
     );
     let totals = budget.totals(Task::Judgment);
     assert_eq!((totals.tokens, totals.cost_micros), (1, 10));
+    assert_eq!(budget.completions(), [Completion::Failed]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_slow_provider_gets_the_time_it_asks_for_and_its_own_budget_reason() {
+    struct Slow(Result<(), Deferred>);
+    impl JudgmentProvider for Slow {
+        fn model_path(&self) -> &str {
+            "clef"
+        }
+        fn batch_cap(&self) -> std::num::NonZeroUsize {
+            1.try_into().unwrap()
+        }
+        fn time_limit_ms(&self) -> u64 {
+            60_000
+        }
+        fn send<'a>(
+            &'a self,
+            questions: &'a [JudgmentQuestion],
+            _: &'a Cancel,
+        ) -> BoxFuture<'a, JudgmentResponse> {
+            Box::pin(async move {
+                tokio::time::sleep(std::time::Duration::from_secs(20)).await;
+                JudgmentResponse {
+                    answers: self
+                        .0
+                        .map(|()| vec![(questions[0].id, Judgment::Noul { yes: 0.9 })])
+                        .map_err(ProviderError::BudgetDeferred),
+                    usage: None,
+                }
+            })
+        }
+    }
+    for (reply, expected) in [
+        (Ok(()), Ok(Judgment::Noul { yes: 0.9 })),
+        (
+            Err(Deferred::Tokens),
+            Err(FallbackReason::BudgetDeferred(Deferred::Tokens)),
+        ),
+    ] {
+        let host = Arc::<Host>::default();
+        let runner = JudgmentRunner::new(Some(Arc::new(Slow(reply))), host.clone());
+        let outcomes = runner.judge(batch(2), &Cancel::default()).await.unwrap();
+        assert_eq!(outcomes, [expected.clone(), expected]);
+        // A closed budget is not asked again for the next chunk.
+        let sends = host.receipts.lock().unwrap().len();
+        assert_eq!(sends, if reply.is_ok() { 2 } else { 1 });
+    }
 }
 
 #[tokio::test]
 async fn judgment_prompts_are_masked_before_the_provider_sees_them() {
     let (runner, host) = runner("vision");
-    let dir = tempfile::tempdir().unwrap();
-    let budget = call_budget(&dir, 1);
+    let budget = call_budget(1);
     let runner = runner
         .with_hidden(vec!["restricted term".into()])
         .with_budget(budget.clone());
@@ -461,8 +583,7 @@ async fn stale_cancelled_or_outage_never_delivers_answers() {
 #[tokio::test]
 async fn outage_latches_even_with_a_fresh_token() {
     let (runner, host) = runner("down");
-    let dir = tempfile::tempdir().unwrap();
-    let runner = runner.with_budget(call_budget(&dir, 1));
+    let runner = runner.with_budget(call_budget(1));
     for _ in 0..2 {
         assert_eq!(
             runner.judge(batch(1), &Cancel::default()).await,
@@ -536,8 +657,7 @@ async fn simultaneous_cancellation_discards_advice_but_keeps_billing_and_health(
         ("racing-outage", JudgmentError::GatewayOutage),
     ] {
         let (runner, host) = runner(mode);
-        let dir = tempfile::tempdir().unwrap();
-        let budget = call_budget(&dir, 1);
+        let budget = call_budget(1);
         let runner = runner.with_budget(budget.clone());
         let token = Cancel::default();
         let mut call = runner.judge(batch(1), &token);
@@ -685,4 +805,49 @@ async fn a_withdrawal_is_checked_before_every_send_and_before_release() {
         assert_eq!(host.sends.load(SeqCst), sends.min(3));
         assert_eq!(result.is_ok(), sends == 4);
     }
+}
+
+#[tokio::test]
+async fn a_provider_that_sends_again_sees_a_withdrawal_first() {
+    struct Again(Arc<Host>);
+    impl JudgmentProvider for Again {
+        fn model_path(&self) -> &str {
+            "clef"
+        }
+        fn batch_cap(&self) -> std::num::NonZeroUsize {
+            2.try_into().unwrap()
+        }
+        fn send<'a>(
+            &'a self,
+            _: &'a [JudgmentQuestion],
+            _: &'a Cancel,
+        ) -> BoxFuture<'a, JudgmentResponse> {
+            unreachable!("the runner has to pass its check")
+        }
+        fn send_while<'a>(
+            &'a self,
+            _: &'a [JudgmentQuestion],
+            standing: &'a SourceCheck<'a>,
+            _: &'a Cancel,
+        ) -> BoxFuture<'a, JudgmentResponse> {
+            Box::pin(async move {
+                self.0.sends.fetch_add(1, SeqCst);
+                while standing().await {
+                    self.0.sends.fetch_add(1, SeqCst);
+                }
+                JudgmentResponse {
+                    answers: Err(ProviderError::Transient),
+                    usage: None,
+                }
+            })
+        }
+    }
+    let host = Arc::<Host>::default();
+    let runner = JudgmentRunner::new(Some(Arc::new(Again(host.clone()))), host.clone());
+    let standing = || -> BoxFuture<'_, bool> { Box::pin(async { host.sends.load(SeqCst) < 3 }) };
+    let result = runner
+        .judge_while(batch(1), &standing, &Cancel::default())
+        .await;
+    assert_eq!(result, Err(JudgmentError::StaleRevision));
+    assert_eq!(host.sends.load(SeqCst), 3);
 }

@@ -4,8 +4,11 @@
 pub use crate::drive::receipts::JudgmentReceipt;
 use crate::host::dispatch::{Clock, SystemClock};
 use crate::host::outbound::Privacy;
-use psyche_model::budget::{Budget, Charge, Completion, Permit, Task};
-use psyche_outlets::{At, BoxFuture, Cancel, judgment::*};
+use psyche_outlets::{
+    At, BoxFuture, Cancel,
+    budget::{Allowance, Charge, Completion, Settle, Task},
+    judgment::*,
+};
 use std::{
     collections::HashMap,
     sync::{Arc, Once},
@@ -34,7 +37,7 @@ pub struct JudgmentRunner {
     clock: SystemClock,
     outage: Cancel,
     alert: Once,
-    budget: Option<Arc<Budget>>,
+    budget: Option<Arc<dyn Allowance>>,
 }
 
 impl JudgmentRunner {
@@ -61,7 +64,7 @@ impl JudgmentRunner {
 
     /// Share the session's judgment slot and call allowance across runners.
     /// Each provider chunk also counts toward the overall background limits.
-    pub fn with_budget(mut self, budget: Arc<Budget>) -> Self {
+    pub fn with_budget(mut self, budget: Arc<dyn Allowance>) -> Self {
         if self.provider.is_some() {
             budget.reserve_judgments();
         }
@@ -211,7 +214,7 @@ impl JudgmentRunner {
             let permit = match self
                 .budget
                 .as_ref()
-                .map(|b| b.begin(Task::Judgment))
+                .map(|b| b.clone().admit(Task::Judgment))
                 .transpose()
             {
                 Ok(permit) => permit,
@@ -223,7 +226,9 @@ impl JudgmentRunner {
                 }
             };
             let mut attempt = Attempt::new(self.host.as_ref(), &scope, chunk, permit);
-            let result = self.send(provider, chunk, cancel, &mut attempt, now).await;
+            let result = self
+                .send(provider, chunk, standing, cancel, &mut attempt, now)
+                .await;
             attempt.receipt.outcomes = match &result {
                 Ok(answers) => Ok(answers
                     .iter()
@@ -234,9 +239,11 @@ impl JudgmentRunner {
             let answers = result?;
             // One brief fault must not use up the whole outage allowance.
             let failed = answers.iter().find_map(|answer| match answer {
-                Err(reason @ (FallbackReason::Transient | FallbackReason::TimedOut)) => {
-                    Some(*reason)
-                }
+                Err(
+                    reason @ (FallbackReason::Transient
+                    | FallbackReason::TimedOut
+                    | FallbackReason::BudgetDeferred(_)),
+                ) => Some(*reason),
                 _ => None,
             });
             for (&index, answer) in indices.iter().zip(answers) {
@@ -260,17 +267,21 @@ impl JudgmentRunner {
         &self,
         provider: &dyn JudgmentProvider,
         chunk: &[JudgmentQuestion],
+        standing: Option<&SourceCheck<'_>>,
         cancel: &Cancel,
         attempt: &mut Attempt<'_>,
         now: At,
     ) -> Result<Vec<JudgmentOutcome>, JudgmentError> {
         let scope = attempt.scope;
-        let limit = At(now.0.saturating_add(500)).min(scope.deadline);
+        let limit = At(now.0.saturating_add(provider.time_limit_ms())).min(scope.deadline);
+        let current = || -> BoxFuture<'_, bool> {
+            Box::pin(async move { self.verify(scope, standing, cancel).await.is_ok() })
+        };
         let response = tokio::select! {
             biased;
             // Collect already available billing and gateway health first.
             // Cancellation and time are checked again before releasing advice.
-            response = provider.send(chunk, cancel) => response,
+            response = provider.send_while(chunk, &current, cancel) => response,
             _ = self.outage.cancelled() => {
                 cancel.cancel();
                 return Err(JudgmentError::GatewayOutage);
@@ -285,6 +296,9 @@ impl JudgmentRunner {
                 cancel.cancel();
                 self.alert.call_once(|| self.host.alert_and_stop(scope));
                 return Err(JudgmentError::GatewayOutage);
+            }
+            Err(ProviderError::BudgetDeferred(stop)) => {
+                vec![Err(FallbackReason::BudgetDeferred(stop)); chunk.len()]
             }
             Err(ProviderError::Transient) => vec![Err(FallbackReason::Transient); chunk.len()],
             Ok(answers) => reconcile(chunk, answers),
@@ -350,7 +364,7 @@ struct Attempt<'a> {
     host: &'a dyn JudgmentHost,
     scope: &'a JudgmentScope,
     receipt: JudgmentReceipt,
-    permit: Option<Permit>,
+    permit: Option<Box<dyn Settle>>,
 }
 
 impl<'a> Attempt<'a> {
@@ -358,7 +372,7 @@ impl<'a> Attempt<'a> {
         host: &'a dyn JudgmentHost,
         scope: &'a JudgmentScope,
         questions: &[JudgmentQuestion],
-        permit: Option<Permit>,
+        permit: Option<Box<dyn Settle>>,
     ) -> Self {
         Self {
             host,
@@ -395,7 +409,7 @@ impl Drop for Attempt<'_> {
                 }
                 Ok(_) => Completion::Completed,
             };
-            permit.finish(Charge::judgment(self.receipt.usage.as_ref()), completion);
+            permit.settle(Charge::judgment(self.receipt.usage.as_ref()), completion);
         }
         self.host.record(self.scope, &self.receipt);
     }

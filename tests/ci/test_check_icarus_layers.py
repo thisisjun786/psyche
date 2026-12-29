@@ -147,18 +147,18 @@ def test_an_independent_workspace_cannot_import_the_core(workspace: Path) -> Non
 
 def test_the_showroom_can_assemble_engines_and_core_parts(workspace: Path) -> None:
     crate(workspace / "core", "original-core")
-    crate(workspace / "apps/psyche-core", "example-agent",
-          'original-core = { path = "../../core" }\npsyche-loop = { path = "../../crates/loop" }')
+    crate(workspace / "apps/psyche-core", "psyche-core",
+          'psyche-model = { path = "../../crates/model" }\npsyche-record = { path = "../../crates/record" }')
     assert check_icarus_layers.check_repo(workspace) == []
 
 
-@pytest.mark.parametrize("owner", ["model", "masking", "other"])
+@pytest.mark.parametrize("owner", ["model", "masking", "tools"])
 @pytest.mark.parametrize("section", ["dependencies", "dev-dependencies", "build-dependencies"])
 def test_no_workspace_member_can_import_the_application(
     workspace: Path, owner: str, section: str,
 ) -> None:
     crate(workspace / "apps/psyche-core", "psyche-core", 'psyche-types.workspace = true')
-    crate(workspace / "crates/other", "psyche-other")
+    crate(workspace / "crates/tools", "psyche-tools")
     assert check_icarus_layers.check_repo(workspace) == []
     header = "" if section == "dependencies" else f"[{section}]\n"
     add(workspace, owner, header + 'app = { package = "psyche-core", path = "../../apps/psyche-core" }')
@@ -235,3 +235,48 @@ def test_core_can_bind_a_recovery_ledger_without_an_engine_importing_the_app(wor
     add(workspace, "storage", '[dev-dependencies]\npsyche-core = { path = "../../apps/psyche-core" }')
     errors = check_icarus_layers.check_repo(workspace)
     assert any("psyche-storage -> psyche-core" in error for error in errors)
+
+
+def test_every_workspace_crate_is_listed_exactly_once() -> None:
+    root = Path(check_icarus_layers.__file__).resolve().parents[2]
+    members = {package["name"] for package in check_icarus_layers.packages(root)}
+    assert members == set(check_icarus_layers.ALLOWED)
+    assert check_icarus_layers.check_repo(root) == []
+
+
+def test_an_unlisted_crate_fails_even_without_dependencies(workspace: Path) -> None:
+    crate(workspace / "crates/newcomer", "psyche-newcomer")
+    errors = check_icarus_layers.check_repo(workspace)
+    assert len(errors) == 1
+    assert "psyche-newcomer: list this crate in ALLOWED" in errors[0]
+
+
+SEPARATE = ["behavior", "cognition", "world", "model", "storage", "method", "runtime"]
+
+
+@pytest.mark.parametrize("owner,peer", [(a, b) for a in SEPARATE for b in SEPARATE if a != b])
+def test_engines_and_the_runtime_never_depend_on_one_another(workspace: Path, owner: str, peer: str) -> None:
+    for name in {owner, peer} - {"model"}:
+        crate(workspace / "crates" / name, f"psyche-{name}")
+    assert check_icarus_layers.check_repo(workspace) == []
+    add(workspace, owner, f'[dev-dependencies]\nother = {{ package = "psyche-{peer}", path = "../{peer}" }}')
+    errors = check_icarus_layers.check_repo(workspace)
+    assert any(f"psyche-{owner} -> psyche-{peer} as other (dev)" in error for error in errors)
+
+
+def test_the_list_itself_cannot_join_two_engines(workspace: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    allowed = check_icarus_layers.ALLOWED
+    monkeypatch.setitem(allowed, "psyche-runtime", allowed["psyche-runtime"] | {"psyche-model"})
+    errors = check_icarus_layers.check_repo(workspace)
+    assert errors == ["psyche-runtime -> psyche-model: remove this edge from ALLOWED. "
+                      "Only an application may join the two."]
+
+
+@pytest.mark.parametrize("name", ["masking", "contract", "method", "storage", "mock-magpie"])
+def test_self_contained_crates_use_no_other_workspace_crate(workspace: Path, name: str) -> None:
+    if name != "masking":
+        crate(workspace / "crates" / name, f"psyche-{name}")
+    assert check_icarus_layers.check_repo(workspace) == []
+    add(workspace, name, "psyche-types.workspace = true")
+    errors = check_icarus_layers.check_repo(workspace)
+    assert any(f"psyche-{name} -> psyche-types" in error for error in errors)

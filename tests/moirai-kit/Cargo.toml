@@ -12,7 +12,7 @@ license = "MIT"
 psyche-cognition = { path = "../../crates/cognition" }
 psyche-mock-magpie = { path = "../../crates/mock-gateway" }
 psyche-model = { path = "../../crates/model" }
-psyche-outlets = { path = "../../crates/outlets" }
+psyche-outlets = { path = "../../crates/outlets", features = ["requests"] }
 psyche-permission = { path = "../../crates/permission" }
 psyche-record = { path = "../../crates/record" }
 psyche-runtime = { path = "../../crates/runtime" }

@@ -202,7 +202,7 @@ impl Driver {
                 _ => None,
             }),
             breakpoint: if reset.is_none() {
-                psyche_model::wire::previous(items, self.session.run(), number).cloned()
+                psyche_outlets::replay::previous(items, self.session.run(), number).cloned()
             } else {
                 None
             },
@@ -232,6 +232,7 @@ impl Driver {
             // A preview cannot be retracted if the seat or a required
             // engine fails while the model is still answering.
             let mut shown = None;
+            let model = send.model.clone();
             let mut report = send
                 .send(cancel, |piece| {
                     if defer_preview {
@@ -252,6 +253,7 @@ impl Driver {
                 })
                 .await;
             report.shown = shown;
+            report.diagnostic = report.error.as_ref().and_then(|e| model.diagnostic(e));
             report
         }));
         Ok(())
@@ -308,8 +310,8 @@ impl Driver {
                 Some(ModelError::Later { .. }) => {
                     health.gateway_stopped("The model retry limit was reached.", None);
                 }
-                Some(ModelError::Fatal(reason)) => {
-                    if let Some(stop) = psyche_model::subscription_diagnostic(reason) {
+                Some(ModelError::Fatal(_)) => {
+                    if let Some(stop) = report.diagnostic {
                         health.gateway_stopped(stop.text, stop.resumes);
                     }
                 }
@@ -328,12 +330,10 @@ impl Driver {
         if report.answer.end.is_none() && report.error.is_some() {
             // A failed stream is usage, never conversation history.
             report.answer.blocks.clear();
-            if let Some(reason) = report
-                .error
-                .as_ref()
-                .and_then(psyche_model::responses_diagnostic)
+            if matches!(report.error, Some(ModelError::MalformedStream(_)))
+                && let Some(reason) = report.diagnostic
             {
-                report.answer.native_stop = Some(reason.into());
+                report.answer.native_stop = Some(reason.text.into());
             }
         }
         let kinds: Vec<Kind> = report

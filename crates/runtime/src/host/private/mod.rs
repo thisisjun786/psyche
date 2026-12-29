@@ -5,7 +5,7 @@ mod looks;
 mod priority;
 mod stream;
 
-use crate::drive::receipts::{ClaimLog, MeasuredModel, Outlet};
+use crate::drive::receipts::{ClaimLog, Outlet};
 use std::{
     collections::BTreeMap,
     sync::{
@@ -23,6 +23,7 @@ use psyche_outlets::{
     model::*,
     outlets::SourceRef,
     run::*,
+    usage::MeasuredModel,
 };
 use tokio::time::{Instant, sleep};
 
@@ -154,7 +155,7 @@ impl PrivateHost {
             deaths: run.limits.deaths,
             all_deaths: run.limits.all_deaths,
         });
-        let mut request = psyche_model::replay::private_request(&run, self.max_output);
+        let mut request = psyche_outlets::replay::private_request(&run, self.max_output);
         let model = run
             .call
             .and_then(|call| self.routes.get(&call))

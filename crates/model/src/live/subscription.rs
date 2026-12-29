@@ -21,11 +21,15 @@ use super::{
     failure::later,
     transport::{MAX_ATTEMPT, SILENCE},
 };
-use crate::{budget::Completion, thinking::Protocol};
 pub use chatgpt::{AuthError, BrowserLogin, DeviceLogin, Login, codex_signed_in};
 pub(in crate::live) use chatgpt::{Direct, Serving};
 pub use grok::oauth::{DevicePrompt, GrokSession, OAuthClient};
-use psyche_outlets::{BoxFuture, Cancel, model::Answering};
+use psyche_outlets::{
+    BoxFuture, Cancel,
+    budget::Completion,
+    model::{Answering, Diagnostic},
+    thinking::Protocol,
+};
 use psyche_types::{At, ModelError, Piece, Stop, Usage};
 pub use slots::Standing;
 use slots::{Ask, Slots};
@@ -54,17 +58,9 @@ const CLIENT: &str =
 const PAID: &str = "Grok did not confirm that this request cannot be charged. It was not sent. Turn off pay-as-you-go and prepaid credits in the account.";
 const UNMANAGED: &str = "The official subscription client offered tools or billing that Psyche does not manage. The request was stopped.";
 
-/// Why every sign-in of a subscription stopped, safe to show.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct SubscriptionStop {
-    pub text: &'static str,
-    /// When the first reached limit resets.
-    pub resumes: Option<At>,
-}
-
 /// Recheck a model failure against the fixed texts before displaying it.
 #[must_use]
-pub fn subscription_diagnostic(reason: &str) -> Option<SubscriptionStop> {
+pub fn subscription_diagnostic(reason: &str) -> Option<Diagnostic> {
     let (text, resumes) = match reason.split_once(RESET) {
         Some((text, time)) => (text, Some(At(clock::parse(time)?))),
         None => (reason, None),
@@ -80,7 +76,7 @@ pub fn subscription_diagnostic(reason: &str) -> Option<SubscriptionStop> {
     ]
     .into_iter()
     .find(|known| *known == text)
-    .map(|text| SubscriptionStop { text, resumes })
+    .map(|text| Diagnostic { text, resumes })
 }
 
 /// Open a direct connection to the official service.

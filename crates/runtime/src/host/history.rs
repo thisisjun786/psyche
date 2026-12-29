@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! Source checks around the model crate's journal projection.
 use super::fallen;
-use psyche_model::replay::replay;
+use psyche_outlets::replay::replay;
 use psyche_outlets::{commit::Commit, store::StoreError};
 use psyche_record::{Session, Store};
 use psyche_types::*;

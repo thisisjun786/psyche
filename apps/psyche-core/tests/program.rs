@@ -5,7 +5,7 @@ mod script;
 use psyche_core::cli::{self, Exit};
 use psyche_core::program::{Failure, execute};
 use psyche_core::protocol::Event;
-use psyche_model::wire;
+use psyche_outlets::wire;
 use psyche_types::{Entry, Format, How, MessageId, RunId, Wire};
 use script::{Script, prompts};
 use serde_json::{Value, json};

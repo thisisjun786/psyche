@@ -682,7 +682,7 @@ impl Session {
         let pieces = Responses::new(self.model.clone()).body(&body.to_string())?;
         for piece in &pieces {
             if let Piece::Block(block) = piece {
-                let recorded = crate::wire::responses_block(block)?;
+                let recorded = psyche_outlets::wire::responses_block(block)?;
                 self.known.push(mark(recorded.as_bytes()));
             }
         }

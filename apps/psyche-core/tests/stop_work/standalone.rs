@@ -194,7 +194,17 @@ fn standalone_approval_memory_and_usage_survive_a_restart() {
             .contains("Larnax skill aim")
     );
     assert!(fresh["input"].to_string().contains(fact));
-    assert!(!fresh["input"].to_string().contains("Remembered."));
+    // The recalled fact may bring the turns around it as evidence. The other
+    // conversation itself is never replayed.
+    let replayed = |item: &Value| item["role"] == "assistant" || item["type"] == "function_call";
+    assert!(!fresh["input"].as_array().unwrap().iter().any(replayed));
+    assert!(
+        requests[2].body["input"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(replayed)
+    );
 
     let cache = local().args(["cache", "trip", "--jsonl"]).output().unwrap();
     assert!(cache.status.success());

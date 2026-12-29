@@ -10,8 +10,8 @@ use super::{
 use psyche_outlets::{
     BoxFuture,
     model::{
-        Affinity, Answering, Block, Format, Model, ModelError, Piece, Receipt, Request, Role, Stop,
-        Wire,
+        Affinity, Answering, Block, Diagnostic, Format, Model, ModelError, Piece, Receipt, Request,
+        Role, Stop, Wire,
     },
 };
 use psyche_record::Sessions;
@@ -106,6 +106,10 @@ impl<M: Model> Model for Parent<M> {
             self.inner.wire_after(&private, None)?,
         ));
         Ok(safe)
+    }
+
+    fn diagnostic(&self, error: &ModelError) -> Option<Diagnostic> {
+        self.inner.diagnostic(error)
     }
 
     fn send<'a>(

@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: MIT
-use psyche_model::{
+use psyche_outlets::{
     replay::replay,
+    seat_test::block,
+    store::StoreError,
     wire::{affinity, front, wire},
 };
-use psyche_outlets::{seat_test::block, store::StoreError};
 use psyche_permission::{Gate, Rules};
 use psyche_record::{FileStore, Session};
 use psyche_types::*;

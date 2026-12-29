@@ -7,14 +7,14 @@ mod riya;
 mod sse;
 mod subscription;
 mod transport;
-use crate::usage::{self, Attempt};
-use psyche_types::{At, Format, Receipt, Reset, Usage, Wire};
+use psyche_outlets::usage::Measurement;
+use psyche_types::{At, Format, Usage};
 pub use responses::{recorded_diagnostic, responses_diagnostic};
 pub use riya::{RiyaReceipt, keychain};
 use std::sync::Arc;
 pub use subscription::{
     AuthError, BrowserLogin, DeviceLogin, DevicePrompt, GrokSession, Login, OAuthClient, Provider,
-    SETTLES_WITHIN, SignIn, Standing, Subscription, SubscriptionStop, codex_signed_in, settle,
+    SETTLES_WITHIN, SignIn, Standing, Subscription, codex_signed_in, settle,
     subscription_diagnostic,
 };
 pub use transport::{Connection, Gateway};
@@ -28,54 +28,6 @@ pub trait Clock: Send + Sync {
     fn now(&self) -> At;
 }
 
-/// Per-send samples, including failed and cancelled sends.
-#[derive(Clone)]
-pub struct Measurement {
-    pub rejected: bool,
-    pub model: String,
-    pub format: Format,
-    pub sent: At,
-    pub first_piece: Option<At>,
-    pub ended: At,
-    pub usage: Usage,
-    /// The gateway's own decimal text, if it reported a cost.
-    pub cost_usd: Option<String>,
-    /// Safe to show after the caller has exhausted its retry budget.
-    pub retry_reason: Option<&'static str>,
-}
-
-impl Measurement {
-    pub fn receipt(
-        self,
-        number: (u64, u64),
-        wire: &Wire,
-        reset: Option<Reset>,
-        prior: Option<(&Wire, &Receipt)>,
-    ) -> Receipt {
-        let cost_usd = self.cost_usd;
-        let receipt = usage::receipt(
-            Attempt {
-                rejected: self.rejected,
-                request: number.0,
-                attempt: number.1,
-                model: &self.model,
-                format: self.format,
-                sent_ms: self.sent.0,
-                first_piece_ms: self.first_piece.map(|at| at.0),
-                ended_ms: self.ended.0,
-                reset,
-            },
-            wire,
-            self.usage,
-            prior,
-        );
-        Receipt {
-            cost_usd,
-            ..receipt
-        }
-    }
-}
-
 #[derive(Clone)]
 struct Recorder {
     clock: Arc<dyn Clock>,
@@ -85,7 +37,7 @@ struct Recorder {
 struct SendGuard<'a> {
     cancel: &'a psyche_types::Cancel,
     permit: Option<crate::budget::Permit>,
-    completion: crate::budget::Completion,
+    completion: psyche_outlets::budget::Completion,
     prompt: Option<u64>,
     rejected: bool,
     recorder: &'a Recorder,
@@ -111,7 +63,7 @@ impl Recorder {
         SendGuard {
             cancel,
             permit: None,
-            completion: crate::budget::Completion::Interrupted,
+            completion: psyche_outlets::budget::Completion::Interrupted,
             prompt: None,
             rejected: false,
             recorder: self,
@@ -150,7 +102,7 @@ impl Drop for SendGuard<'_> {
         };
         if let Some(permit) = self.permit.take() {
             let billing = self.billing.as_ref();
-            let mut charge = crate::budget::Charge::measured(
+            let mut charge = psyche_outlets::budget::Charge::measured(
                 &measurement.usage,
                 billing.and_then(|b| b.prompt).or(self.prompt),
                 billing.and_then(|b| b.cost.as_deref()),
@@ -161,9 +113,12 @@ impl Drop for SendGuard<'_> {
                 charge.incomplete = false;
             }
             if self.cancel.expired()
-                && matches!(self.completion, crate::budget::Completion::Interrupted)
+                && matches!(
+                    self.completion,
+                    psyche_outlets::budget::Completion::Interrupted
+                )
             {
-                self.completion = crate::budget::Completion::Failed;
+                self.completion = psyche_outlets::budget::Completion::Failed;
             }
             permit.finish(charge, self.completion);
         }

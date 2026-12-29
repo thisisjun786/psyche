@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
 //! Cumulative provider observations for one send, including interrupted sends.
-use crate::wire;
-use psyche_types::{Format, Receipt, Reset, Usage, Wire};
+use crate::{model::Model, wire};
+use psyche_types::{At, Format, Receipt, Reset, Usage, Wire};
 use serde_json::Value;
+use std::sync::Arc;
 
 /// Keep the native input count until normalization. Responses may report
 /// the inclusive input and cached counts in separate observations.
@@ -73,6 +74,60 @@ pub fn merge(total: &mut Usage, update: Usage) {
     total.output = update.output.or(total.output);
     total.model = update.model.or_else(|| total.model.take());
     total.account = update.account.or_else(|| total.account.take());
+}
+
+/// Per-send samples, including failed and cancelled sends.
+#[derive(Clone)]
+pub struct Measurement {
+    pub rejected: bool,
+    pub model: String,
+    pub format: Format,
+    pub sent: At,
+    pub first_piece: Option<At>,
+    pub ended: At,
+    pub usage: Usage,
+    /// The gateway's own decimal text, if it reported a cost.
+    pub cost_usd: Option<String>,
+    /// Safe to show after the caller has exhausted its retry budget.
+    pub retry_reason: Option<&'static str>,
+}
+
+impl Measurement {
+    pub fn receipt(
+        self,
+        number: (u64, u64),
+        wire: &Wire,
+        reset: Option<Reset>,
+        prior: Option<(&Wire, &Receipt)>,
+    ) -> Receipt {
+        let cost_usd = self.cost_usd;
+        let receipt = receipt(
+            Attempt {
+                rejected: self.rejected,
+                request: number.0,
+                attempt: number.1,
+                model: &self.model,
+                format: self.format,
+                sent_ms: self.sent.0,
+                first_piece_ms: self.first_piece.map(|at| at.0),
+                ended_ms: self.ended.0,
+                reset,
+            },
+            wire,
+            self.usage,
+            prior,
+        );
+        Receipt {
+            cost_usd,
+            ..receipt
+        }
+    }
+}
+
+/// Bind a fresh observer to a shared transport. Emit exactly once at the
+/// end of each send, including on error or when a stream is dropped.
+pub trait MeasuredModel: Model {
+    fn observed(&self, emit: Arc<dyn Fn(Measurement) + Send + Sync>) -> Arc<dyn Model>;
 }
 
 /// Supplied by the caller even when the stream never produced a piece.

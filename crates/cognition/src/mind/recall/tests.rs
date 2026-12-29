@@ -12,6 +12,7 @@ use std::{
     thread,
 };
 
+mod assembly;
 mod deadlines;
 mod pages;
 mod present;
@@ -297,11 +298,15 @@ fn judge_reorders_text_and_invalid_scores_leave_fusion_intact() {
     let mut q = Query::new(&o, "red", Moment(0));
     let judge = Score(vec![0., 1.]);
     q.judge = Some(&judge);
-    let note = run(recall(&view, &q)).unwrap().note.unwrap();
-    assert_eq!(
-        serde_json::from_str::<Value>(&note.text).unwrap()["memory_data"][0]["original"],
-        "red rose"
-    );
+    // Rank decides what fits. Time decides the order of what is shown.
+    let ranked = run(recall(&view, &q)).unwrap();
+    assert_eq!(ranked.ranking.hits[0].item, Item::Said(line(2, "").source));
+    let text = ranked.note.unwrap().text;
+    assert!(text.find("red bud") < text.find("red rose"));
+    q.chars = 110;
+    let tight = run(recall(&view, &q)).unwrap().note.unwrap().text;
+    assert!(tight.contains("red rose") && !tight.contains("red bud"));
+    q.chars = Heard::MAX_CHARS;
     let bad = Score(vec![f32::NAN]);
     q.judge = Some(&bad);
     let fallback = run(recall(&view, &q)).unwrap();

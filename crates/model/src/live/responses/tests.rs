@@ -111,7 +111,7 @@ fn encrypted_reasoning_messages_and_call_replay_once_in_order() {
             blocks,
         }],
     };
-    let wire = crate::wire::wire(&request, Format::Responses, "test").unwrap();
+    let wire = psyche_outlets::wire::wire(&request, Format::Responses, "test").unwrap();
     let body = String::from_utf8(wire.bytes).unwrap();
     assert!(body.contains(thinking));
     let parsed: Value = serde_json::from_str(&body).unwrap();

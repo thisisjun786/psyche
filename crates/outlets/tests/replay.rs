@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-use psyche_model::replay::{private_request, replay};
-use psyche_model::wire::{affinity, wire};
+use psyche_outlets::replay::{private_request, replay};
+use psyche_outlets::wire::{affinity, wire};
 use psyche_types::*;
 use serde_json::{Value, json};
 
@@ -217,8 +217,9 @@ fn harness_journal(format: Format, name: &str) -> Vec<Item> {
 }
 
 fn send_turn(items: &mut Vec<Item>, name: &str, number: u64) -> (Wire, String) {
-    use psyche_model::usage::{Attempt, receipt_after};
-    use psyche_model::wire::{cache_key, previous, wire_after};
+    use psyche_outlets::replay::previous;
+    use psyche_outlets::usage::{Attempt, receipt_after};
+    use psyche_outlets::wire::{cache_key, wire_after};
 
     let (format, request, reset) = replay(&key(name), items).unwrap();
     assert_eq!(reset, None);
@@ -510,8 +511,9 @@ fn checkpoints_failures_and_other_revisions_leave_the_request_unchanged() {
 
 #[test]
 fn fork_and_retry_recover_the_previous_mark_across_a_long_append() {
-    use psyche_model::usage::{Attempt, receipt};
-    use psyche_model::wire::{previous, wire_after};
+    use psyche_outlets::replay::previous;
+    use psyche_outlets::usage::{Attempt, receipt};
+    use psyche_outlets::wire::wire_after;
     let mut items = journal();
     let Entry::Opened(opening) = &mut items[0].event else {
         unreachable!()
@@ -1032,7 +1034,7 @@ fn private_none_effort_does_not_request_encrypted_reasoning_in_responses() {
         serde_json::from_slice::<Value>(&sent.bytes).unwrap(),
         json!({
             "model":"m", "stream":true, "store":false, "max_output_tokens":256,
-            "prompt_cache_key":psyche_model::wire::cache_key(&request),
+            "prompt_cache_key":psyche_outlets::wire::cache_key(&request),
             "reasoning":{"effort":"none"},
             "text":{"format":{"type":"json_schema","name":"reply","strict":true,"schema":{}}},
             "tools":[], "instructions":"task",
@@ -1072,8 +1074,8 @@ fn private_input_is_separate_from_both_lane_keys() {
     assert_eq!(second.messages[0].blocks, [text("second")]);
     assert_eq!(affinity(&first, b"salt"), affinity(&second, b"salt"));
     assert_eq!(
-        psyche_model::wire::cache_key(&first),
-        psyche_model::wire::cache_key(&second)
+        psyche_outlets::wire::cache_key(&first),
+        psyche_outlets::wire::cache_key(&second)
     );
     run.looks.push(Look {
         name: "ledger".into(),

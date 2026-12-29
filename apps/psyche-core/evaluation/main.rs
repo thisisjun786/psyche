@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 //! Paired memory evaluation. No live adapter or credentials on the default path.
 mod cases;
+mod experiential;
+#[cfg(test)]
+mod experiential_tests;
 mod grade;
 mod memory;
 mod records;
@@ -10,6 +13,7 @@ mod stage1;
 mod tests;
 
 use cases::{Case, cases};
+use experiential::Client;
 use grade::{Pair, Report, calibrate, decide, judge, summarize};
 use records::Saved;
 use runner::{Backend, Backend::Fixture, Call, Finding, Input};
@@ -107,6 +111,10 @@ async fn run(backend: &Backend, cases: &[Case]) -> Result<Report, String> {
     Ok(summarize(pairs, cases, calibrated))
 }
 
+fn riya() -> Backend {
+    Backend::Live(Box::new(Client::open(experiential::any_key())))
+}
+
 fn exit_status(report: &Report) -> ExitCode {
     if report.passed {
         ExitCode::SUCCESS
@@ -125,7 +133,7 @@ async fn main() -> ExitCode {
     let mut other = None;
     let (mode, backend) = match args.as_slice() {
         [] => ("fixture", Fixture),
-        [flag] if flag == "--live" => ("live", Backend::Live),
+        [flag] if flag == "--live" => ("live", riya()),
         [live, flag, path] if live == "--live" && flag == "--other-tier" => {
             let result = std::fs::read(path)
                 .map_err(|_| "cannot read tier results")
@@ -137,7 +145,7 @@ async fn main() -> ExitCode {
                     return ExitCode::from(2);
                 }
             }
-            ("live", Backend::Live)
+            ("live", riya())
         }
         [flag, pi, icarus] if flag == "--runtimes" => (
             "runtime-pair",
@@ -155,7 +163,7 @@ async fn main() -> ExitCode {
     };
     match run(&backend, &suite).await {
         Ok(mut report) => {
-            if matches!(backend, Backend::Live) {
+            if matches!(backend, Backend::Live(_)) {
                 report.decision = Some(decide(report.passed, &report.change, other.as_ref()));
             }
             let settings = (!matches!(backend, Fixture)).then(runner::settings);

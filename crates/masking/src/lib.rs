@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Redacts text before the model sees it: file content and exact secret values.
 //! Masks hold no secret characters so a model writing them back cannot leak partial keys.
 
@@ -634,6 +635,7 @@ fn json_fields(text: &str, tier: Tier) -> Cow<'_, str> {
     let mut result = String::new();
     let mut copied = 0;
     let decoded = tier.decoded();
+    let protected = protected_positions(text);
     for caps in JSON_KEY.captures_iter(text) {
         let start = caps.get(0).unwrap().end();
         let rest = &text[start..];
@@ -665,7 +667,8 @@ fn json_fields(text: &str, tier: Tier) -> Cow<'_, str> {
             _ => continue,
         };
         if numbers::named(&name, &value, tier)
-            || Field::of(&name).is_some_and(|field| field.hides(&value))
+            || (Field::of(&name).is_some_and(|field| field.hides(&value))
+                && (!package_version(&name, &value) || protected(start)))
             || (rest[..fields.byte_offset()].contains('\\') && decoded(&value) != value)
         {
             result.push_str(&text[copied..start]);
@@ -758,10 +761,10 @@ fn secret_fields(text: &str, tier: Tier) -> Cow<'_, str> {
     if let Cow::Owned(next) = form_fields(&out) {
         out = Cow::Owned(next);
     }
-    if let Cow::Owned(next) = mask_fields(&out, colon, tier) {
+    let fields = mask_fields(&out, colon, tier);
+    if let Cow::Owned(next) = korean_labels(&fields, tier, &out) {
         out = Cow::Owned(next);
-    }
-    if let Cow::Owned(next) = korean_labels(&out, tier) {
+    } else if let Cow::Owned(next) = fields {
         out = Cow::Owned(next);
     }
     if let Cow::Owned(next) = code_phrases(&out) {
@@ -816,7 +819,8 @@ static KOREAN_LABEL: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 /// Masks the value after a Korean password, PIN or key label; the English labels go through [`FIELD_PATTERNS`].
-fn korean_labels(text: &str, tier: Tier) -> Cow<'_, str> {
+fn korean_labels<'a>(text: &'a str, tier: Tier, source: &str) -> Cow<'a, str> {
+    let protected = protected_in(text, source);
     KOREAN_LABEL.replace_all(text, |caps: &Captures| {
         let whole = caps.get(0).unwrap();
         let value = caps.name("value").unwrap();
@@ -825,8 +829,17 @@ fn korean_labels(text: &str, tier: Tier) -> Cow<'_, str> {
         let Some(field) = Field::of(name) else {
             return whole.as_str().to_owned();
         };
-        // A space alone can introduce a parenthesis or a term like "개인 키 PEM 파일".
         let assigned = caps.name("sep").is_some();
+        if name == "otp"
+            && assigned
+            && let Some(quote) = caps.name("quote")
+            && matches!(quote.as_str(), "'" | "\"")
+            && text[value.end()..].starts_with(quote.as_str())
+            && quoted_package_version(text, caps.name("name").unwrap(), value, &protected)
+        {
+            return whole.as_str().to_owned();
+        }
+        // A space alone can introduce a parenthesis or a term like "개인 키 PEM 파일".
         let prose = !assigned
             && name.ends_with('키')
             && caps.name("quote").is_none()
@@ -965,6 +978,26 @@ fn form_pair(text: &str, at: usize) -> Option<usize> {
 /// finds is masked. The end quote of a value can be taken for an opening one too, so what stands after it is read again.
 fn quoted_fields<'a>(text: &'a str, patterns: &[Quoted]) -> Cow<'a, str> {
     let mut found = Vec::new();
+    let protected = protected_positions(text);
+    // The later JSON pass can no longer see an opening brace replaced by
+    // a colon mask. Check escaped names here while offsets still match.
+    if text.contains('\\') && text.contains('{') {
+        for caps in JSON_KEY.captures_iter(text) {
+            let start = caps.get(0).unwrap().end();
+            if !caps[1].contains('\\') || !text[start..].starts_with('"') || !protected(start) {
+                continue;
+            }
+            let mut strings =
+                serde_json::Deserializer::from_str(&text[start..]).into_iter::<String>();
+            if let Ok(name) = serde_json::from_str::<String>(&caps[1])
+                && let Some(Ok(value)) = strings.next()
+                && package_version(&name, &value)
+                && conceal(&name, &value, false)
+            {
+                found.push((start + 1, start + strings.byte_offset() - 1));
+            }
+        }
+    }
     let mut again = false;
     for (cut, inside) in [(false, false), (true, false), (false, true), (true, true)] {
         if inside && !again {
@@ -980,7 +1013,7 @@ fn quoted_fields<'a>(text: &'a str, patterns: &[Quoted]) -> Cow<'a, str> {
             if !read.contains(pattern.quote) {
                 continue;
             }
-            let values = quoted_values(&read, pattern, cut, inside, &mut again);
+            let values = quoted_values(&read, pattern, cut, inside, &mut again, &protected);
             if values.is_empty() {
                 continue;
             }
@@ -1019,6 +1052,7 @@ fn quoted_values(
     cut: bool,
     inside: bool,
     again: &mut bool,
+    protected: &impl Fn(usize) -> bool,
 ) -> Vec<(usize, usize)> {
     let (mut found, mut at) = (Vec::new(), 0);
     while let Some(caps) = pattern.closed.captures_at(text, at) {
@@ -1052,6 +1086,7 @@ fn quoted_values(
         }
         *again |= value.as_str().trim_end().ends_with('=');
         if conceal(name.as_str(), &text[value.start()..end], pattern.plain)
+            && !(end == value.end() && quoted_package_version(text, name, value, protected))
             && !(inside && between(value.as_str()))
             && (!pattern.plain || plain_value(text, name, value.start(), end))
         {
@@ -1360,6 +1395,742 @@ fn conceal(name: &str, value: &str, reject_clock: bool) -> bool {
     Field::of(name).is_some_and(|field| field.hides(value)) && !(reject_clock && clock(value))
 }
 
+// Both literal and escaped field names need the same ancestor check.
+fn protected_positions(text: &str) -> impl Fn(usize) -> bool + '_ {
+    protected_in(text, text)
+}
+
+fn protected_in<'a>(text: &'a str, source: &'a str) -> impl Fn(usize) -> bool + 'a {
+    let groups = std::cell::LazyCell::new(|| {
+        let mut examples = Vec::new();
+        let (sections, _) = secret_sections(text, source, &mut examples);
+        [sections, secret_containers(text, &examples)]
+    });
+    move |at| {
+        groups.iter().any(|spans| {
+            let i = spans.partition_point(|span| span.end <= at);
+            spans.get(i).is_some_and(|span| span.start <= at)
+        })
+    }
+}
+
+fn container_key() -> String {
+    format!(r#""(?:[^"\\]|\\.)*"|'(?:[^'\\\r\n]|\\.)*'|'?(?:{FIELD_NAME}|{KOREAN_NAME})'?"#)
+}
+
+fn secret_key(key: &str) -> bool {
+    if key.starts_with('"') {
+        // An unknown escape cannot establish that the section is safe.
+        return match serde_json::from_str::<String>(key) {
+            Ok(name) => Field::of(&name.replace('\0', "")).is_some(),
+            Err(_) => true,
+        };
+    }
+    // Single-quoted and template keys admit non-JSON escapes. Keep
+    // ambiguous owners private in both ordinary and indexed properties.
+    if key.starts_with(['\'', '`']) && key.contains('\\') {
+        return true;
+    }
+    Field::of(key.trim_matches(['\'', '`'])).is_some()
+}
+
+// A TOML path can introduce a secret at any level, including an inline
+// table or multiline string below a non-secret leaf name.
+fn secret_path(path: &str) -> bool {
+    // Keep compound code labels such as verification.code recognizable too.
+    Field::of(path).is_some() || path.split('.').any(|key| secret_key(key.trim()))
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct Indent {
+    chars: usize,
+    columns: usize,
+}
+
+impl Indent {
+    fn of(prefix: &str) -> Self {
+        let mut columns = 0;
+        for c in prefix.chars() {
+            columns += if c == '\t' { 8 - columns % 8 } else { 1 };
+        }
+        Self {
+            chars: prefix.chars().count(),
+            columns,
+        }
+    }
+
+    // Mixed whitespace in pasted logs is ambiguous. Keep protection if
+    // either character counts or expanded tabs indicate a child.
+    fn deeper_than(self, parent: Self) -> bool {
+        self.chars > parent.chars || self.columns > parent.columns
+    }
+}
+
+fn toml_path() -> String {
+    let part = format!(r#"(?:"(?:[^"\\]|\\.)*"|'[^'\r\n]*'|[A-Za-z0-9_-]+|{KOREAN_NAME})"#);
+    format!(r"{part}(?:[ \t]*\.[ \t]*{part})*")
+}
+
+// Tags and anchors describe a YAML key. Only its name determines secrecy.
+fn yaml_key() -> String {
+    format!(r"(?:{YAML_MARK}[ \t]+){{0,2}}({})", container_key())
+}
+
+// YAML children and block scalars end at a dedent. A TOML header inside
+// a multiline string is data and must not end the enclosing secret.
+fn secret_sections(
+    text: &str,
+    source: &str,
+    examples: &mut Vec<std::ops::Range<usize>>,
+) -> (Vec<std::ops::Range<usize>>, bool) {
+    enum Awaiting {
+        Name(Indent),
+        Colon(Indent),
+    }
+    static EXPLICIT: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(&format!(r"^{}(?:\s+#.*)?$", yaml_key())).unwrap());
+    static MAPPING: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(&format!(
+            r"^(?:{}\s*)?:(?:\s+{YAML_MARK}){{0,2}}(?:\s+([|>])[1-9+-]{{0,2}})?(?:\s+#.*)?$",
+            yaml_key()
+        ))
+        .unwrap()
+    });
+    static TABLE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^\[\[?(.+?)\]\]?(?:\s*#.*)?$").unwrap());
+    static MULTILINE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(&format!(r#"^({})\s*=\s*("""|''')"#, toml_path())).unwrap());
+    let mut delimiter = None;
+    let mut public_string = None;
+    let mut spans = Vec::new();
+    let mut table = false;
+    let mut mapping = None;
+    let mut explicit = None;
+    let mut scalar = None;
+    let mut end = 0;
+    // The colon pass can mask a folded scalar indicator but never changes
+    // line breaks. Parse the original lines and index the current spelling.
+    for (raw, current) in source.split_inclusive('\n').zip(text.split_inclusive('\n')) {
+        let start = end;
+        end += current.len();
+        let line = raw
+            .trim_start_matches(|c: char| c.is_ascii_digit())
+            .strip_prefix('|')
+            .unwrap_or(raw);
+        let line = line.trim_end();
+        let body = line.trim_start();
+        // Inspect examples inside a public string, but never carry their
+        // section state past the end of the surrounding literal.
+        if let Some((quote, opening)) = public_string
+            && multiline_end(body, quote).is_some()
+        {
+            // Only the literal is example text. Another field can start
+            // after the closing quotes on the same line.
+            if let Some(close) = multiline_end(current, quote) {
+                examples.push(opening..start + close);
+            }
+            if delimiter.is_some() || table || mapping.is_some() || scalar.is_some() {
+                spans.push(start..end);
+            }
+            public_string = None;
+            delimiter = None;
+            table = false;
+            mapping = None;
+            explicit = None;
+            scalar = None;
+            continue;
+        }
+        if let Some(quote) = delimiter {
+            spans.push(start..end);
+            if multiline_end(body, quote).is_some() {
+                delimiter = None;
+            }
+            continue;
+        }
+        if body.is_empty() {
+            continue;
+        }
+        let indent = Indent::of(&line[..line.len() - body.len()]);
+        // Scalar content is literal even when it resembles a TOML assignment.
+        if scalar.is_some_and(|parent| indent.deeper_than(parent)) {
+            spans.push(start..end);
+            continue;
+        }
+        scalar = None;
+        if body.starts_with('#') {
+            // A comment does not end the section or make its fields public.
+            if table || mapping.is_some() {
+                spans.push(start..end);
+            }
+            continue;
+        }
+        // A sequence may start at its parent's indentation. Its dash can
+        // stand alone or precede another item, but "-name" is a key.
+        let mut key = body;
+        while let Some(rest) = key.strip_prefix('-')
+            && (rest.is_empty() || rest.starts_with([' ', '\t']))
+        {
+            key = rest.trim_start();
+        }
+        let item = key.len() < body.len();
+        mapping =
+            mapping.filter(|&parent| indent.deeper_than(parent) || (indent == parent && item));
+        // An explicit YAML key and its value indicator occupy separate
+        // lines at the same depth. Only blank lines and comments can intervene.
+        let pending = explicit.take();
+        // A child can start a string whose continuation is no longer indented.
+        if let Some(caps) = MULTILINE.captures(key) {
+            let secret = mapping.is_some() || table || secret_path(&caps[1]);
+            if secret {
+                spans.push(start..end);
+            }
+            let quote = caps.get(2).unwrap();
+            if multiline_end(&key[quote.end()..], quote.as_str()).is_none() {
+                if secret {
+                    delimiter = Some(quote.as_str());
+                } else {
+                    public_string.get_or_insert((quote.as_str(), start));
+                }
+            } else if !secret
+                && public_string.is_none()
+                && let Some((_, rest)) = current.split_once(quote.as_str())
+                && let Some(close) = multiline_end(rest, quote.as_str())
+            {
+                examples.push(start..end - rest.len() + close);
+            }
+        } else if mapping.is_none()
+            && let Some(caps) = TABLE.captures(body)
+        {
+            table = secret_path(&caps[1]);
+        } else if table {
+            spans.push(start..end);
+        } else {
+            if mapping.is_some() {
+                spans.push(start..end);
+            }
+            let parent = Indent::of(&line[..line.len() - key.len()]);
+            let declaration = match pending {
+                Some(Awaiting::Name(depth)) if indent.deeper_than(depth) => Some((depth, key)),
+                _ => key
+                    .strip_prefix('?')
+                    .map(|rest| (parent, rest.trim_start())),
+            };
+            if let Some((depth, name)) = declaration {
+                if name.is_empty() || name.starts_with('#') {
+                    explicit = Some(Awaiting::Name(depth));
+                } else if let Some(caps) = EXPLICIT.captures(name)
+                    && (mapping.is_some() || secret_key(&caps[1]))
+                {
+                    explicit = Some(Awaiting::Colon(depth));
+                }
+            } else if let Some(caps) = MAPPING.captures(key)
+                && caps.get(1).map_or_else(
+                    || matches!(pending, Some(Awaiting::Colon(depth)) if depth == indent),
+                    |name| mapping.is_some() || secret_key(name.as_str()),
+                )
+            {
+                if caps.get(2).is_some() {
+                    scalar = Some(parent);
+                } else {
+                    mapping.get_or_insert(parent);
+                }
+            }
+        }
+    }
+    let open = table
+        || explicit.is_some()
+        || mapping.is_some()
+        || scalar.is_some()
+        || delimiter.is_some()
+        || public_string.is_some();
+    (spans, open)
+}
+
+fn multiline_end(line: &str, quote: &str) -> Option<usize> {
+    // TOML basic strings allow escaped quotes. Literal strings do not.
+    static BASIC: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"\\.|"{3,5}"#).unwrap());
+    static LITERAL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"'{3,5}").unwrap());
+    if quote == "'''" {
+        LITERAL.find(line).map(|m| m.end())
+    } else {
+        BASIC
+            .find_iter(line)
+            .find(|m| m.as_str().starts_with(quote))
+            .map(|m| m.end())
+    }
+}
+
+const POSSESSIVE: &str = r"'[sS]\b";
+
+// In the prose reading, the next quote may open a phrase containing
+// the apparent closing bracket. In r's/' it just ends the string.
+fn possible_possessive(text: &str) -> bool {
+    static PLAIN: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(&format!(r"\A{POSSESSIVE}[^',{{}}\[\]\r\n]*")).unwrap());
+    let Some(prefix) = PLAIN.find(text) else {
+        return false;
+    };
+    let rest = &text[prefix.end()..];
+    if let Some(quoted) = rest.strip_prefix('\'') {
+        // A comma can be part of the phrase. Do not pair the end of a
+        // closed literal with the opening quote of the next field name.
+        return quoted.split_once('\'').is_some_and(|(phrase, after)| {
+            phrase.contains(['}', ']'])
+                && !after
+                    .split_once('\'')
+                    .is_some_and(|(_, tail)| tail.trim_start().starts_with([':', '=']))
+        });
+    }
+    !rest.starts_with(['{', '['])
+}
+
+// A collection can be the condition or either branch of a larger value.
+// Only an outer separator ends that value. A cut or mismatched collection
+// has no reliable boundary, so keep protecting the rest.
+fn expression_end(
+    text: &str,
+    start: usize,
+    literal_quotes: bool,
+    nested: &mut std::collections::HashSet<usize>,
+) -> Option<usize> {
+    #[derive(Clone, Copy, PartialEq)]
+    enum Frame<'a> {
+        Close(u8),
+        JavaScript,
+        Python(&'a [u8]),
+        Replacement,
+        Format,
+    }
+    // A slash inside a character class or following an escape is part of
+    // the pattern. Do not count any brackets until the closing slash.
+    static JS_REGEX: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"\A/(?:\\[^\r\n]|\[(?:\\[^\r\n]|[^\]\\\r\n])*\]|[^/\\\[\r\n])+/").unwrap()
+    });
+    // A Python prefix belongs to the opening quote. Require a whole
+    // token so an apostrophe in a word like "user's" stays ordinary text.
+    static PREFIX: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?i)\b(?:[rub]|rb|br|(r?[ft]|[ft]r))\z").unwrap());
+    let mut stack = Vec::new();
+    let mut python_strings = 0;
+    let bytes = text.as_bytes();
+    // An operator may lead the next line. A YAML item starts a sibling,
+    // even though its dash also looks like a subtraction operator.
+    static NEXT: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(&format!(
+            r"\A{}(?:[?.!<>=+*/%&|^(\[-]|\\\r?\n|\b(?:if|else|or|and|is|not|in|instanceof)\b)",
+            *JS_GAP
+        ))
+        .unwrap()
+    });
+    // A field name can start with an operator word (e.g. "is-enabled").
+    // A complete sibling field also ends an unquoted path ending in '\'.
+    static SIBLING: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(&format!(
+            r"\A\s*(?:-[ \t]+[\[{{-]|(?:-[ \t]+)?{}[ \t]*(?::|=(?:[^=>]|$)))",
+            yaml_key()
+        ))
+        .unwrap()
+    });
+    let mut previous = None;
+    let mut questions = 0usize;
+    let mut i = start;
+    while let Some(&byte) = bytes.get(i) {
+        // Interpolations return to expression syntax until their matching
+        // brace. Nested templates use the same stack without recursion.
+        if stack.last() == Some(&Frame::JavaScript) {
+            match byte {
+                b'\\' => i += 1,
+                b'`' => {
+                    stack.pop();
+                    previous = Some(byte);
+                }
+                b'$' if bytes.get(i + 1) == Some(&b'{') => {
+                    stack.push(Frame::Close(b'}'));
+                    previous = Some(b'{');
+                    i += 1;
+                }
+                _ => {}
+            }
+            i += 1;
+            continue;
+        }
+        // Python allows the same quote inside a replacement field as in
+        // the surrounding string. Only literal text can close that string.
+        match stack.last().copied() {
+            Some(Frame::Python(quote)) => {
+                if bytes[i..].starts_with(quote) {
+                    stack.pop();
+                    python_strings -= 1;
+                    previous = Some(byte);
+                    i += quote.len();
+                } else if matches!(byte, b'{' | b'}') && bytes.get(i + 1) == Some(&byte) {
+                    i += 2;
+                } else if byte == b'{' {
+                    stack.push(Frame::Replacement);
+                    i += 1;
+                } else if byte == b'\\' && matches!(bytes.get(i + 1), Some(b'\\' | b'\'' | b'"')) {
+                    i += 2;
+                } else {
+                    i += 1;
+                }
+                continue;
+            }
+            Some(Frame::Replacement) if byte == b':' => {
+                *stack.last_mut().unwrap() = Frame::Format;
+                i += 1;
+                continue;
+            }
+            Some(Frame::Replacement | Frame::Format) if byte == b'}' => {
+                stack.pop();
+                i += 1;
+                continue;
+            }
+            Some(Frame::Format) => {
+                if byte == b'{' {
+                    stack.push(Frame::Replacement);
+                }
+                i += 1;
+                continue;
+            }
+            _ => {}
+        }
+        if stack.is_empty() {
+            match byte {
+                b',' | b';' | b')' | b'}' | b']' => return Some(i),
+                b'?' if bytes.get(i + 1) == Some(&b'?') => i += 1,
+                b'?' if bytes.get(i + 1) != Some(&b'.') => questions += 1,
+                b':' => questions = questions.saturating_sub(1),
+                b'\n' if questions == 0 => {
+                    let unfinished = previous.is_some_and(|op| b"?:&|>!=<+*/%^.-\\".contains(&op));
+                    if SIBLING.is_match(&text[i..]) || (!unfinished && !NEXT.is_match(&text[i..])) {
+                        return Some(i);
+                    }
+                }
+                _ => {}
+            }
+        }
+        if i != start && matches!(byte, b'{' | b'[' | b'(') {
+            nested.insert(i);
+        }
+        if matches!(byte, b'\'' | b'"') && i > 0 && bytes[i - 1].is_ascii_alphanumeric() {
+            let prefix = PREFIX.captures(&text[..i]);
+            if byte == b'\''
+                && (prefix.is_none() || (literal_quotes && possible_possessive(&text[i..])))
+            {
+                previous = Some(byte);
+                i += 1;
+                continue;
+            }
+            if prefix.is_some_and(|caps| caps.get(1).is_some()) {
+                let width = if bytes[i..].starts_with(&[byte; 3]) {
+                    3
+                } else {
+                    1
+                };
+                stack.push(Frame::Python(&bytes[i..i + width]));
+                python_strings += 1;
+                i += width;
+                continue;
+            }
+        }
+        match byte {
+            b'`' => stack.push(Frame::JavaScript),
+            b'{' => stack.push(Frame::Close(b'}')),
+            b'[' => stack.push(Frame::Close(b']')),
+            b'(' => stack.push(Frame::Close(b')')),
+            b'}' | b']' | b')' => {
+                if stack.pop() != Some(Frame::Close(byte)) {
+                    return None;
+                }
+                if stack.is_empty() && questions == 0 && !NEXT.is_match(&text[i + 1..]) {
+                    return Some(i + 1);
+                }
+            }
+            b'"' | b'\'' if bytes[i..].starts_with(&[byte; 3]) => {
+                let quote = &text[i..i + 3];
+                i += 3;
+                i += multiline_end(&text[i..], quote)?;
+                // A Python triple-quoted value can precede a conditional.
+                // An isolated TOML scalar still ends at its delimiter.
+                if stack.is_empty()
+                    && text[i..]
+                        .trim_start_matches([' ', '\t'])
+                        .starts_with(['\r', '\n', '#'])
+                {
+                    return Some(i);
+                }
+                previous = Some(byte);
+                continue;
+            }
+            b'"' | b'\'' => loop {
+                i += 1;
+                if bytes.get(i)? == &byte {
+                    break;
+                }
+                if bytes[i] == b'\\' && !(literal_quotes && byte == b'\'') {
+                    i += 1;
+                }
+            },
+            // Both / and // are arithmetic inside Python expressions.
+            b'/' if python_strings > 0 => {}
+            b'/' if text[i..].starts_with("/*") => {
+                i += 2;
+                i += text[i..].find("*/")? + 2;
+                continue;
+            }
+            b'#' | b'/' if byte == b'#' || text[i..].starts_with("//") => {
+                i += text[i..].find('\n')?;
+                continue;
+            }
+            // Numbers, quoted strings and index expressions end an operand.
+            // A division operator in turn starts the next expression.
+            b'/' => match previous {
+                Some(b'0'..=b'9' | b'"' | b'\'' | b'`' | b']') => {}
+                Some(b'.') if matches!(&text[start..i], "." | "..") => {}
+                None
+                | Some(
+                    b':' | b',' | b'=' | b'(' | b'[' | b'?' | b'!' | b';' | b'/' | b'&' | b'|',
+                ) => {
+                    i += JS_REGEX.find(&text[i..])?.end();
+                    previous = Some(b'"');
+                    continue;
+                }
+                Some(b'a'..=b'z' | b'A'..=b'Z' | b'_' | b'$' | b')') if stack.is_empty() => {}
+                // An ambiguous slash cannot establish a safe boundary.
+                _ => return None,
+            },
+            _ => {}
+        }
+        if !byte.is_ascii_whitespace() {
+            previous = Some(byte);
+        }
+        i += 1;
+    }
+    None
+}
+
+// A literal containing only an opener has no children. In a line comment
+// keep the next line protected unless the enclosing collection covers it.
+fn isolated_opener(text: &str, field: Match, enclosed: bool) -> bool {
+    let before = text[..field.start()].trim_end_matches([' ', '\t']);
+    let after = text[field.end()..].trim_start_matches([' ', '\t']);
+    (before.ends_with("/*") && after.starts_with("*/"))
+        || (enclosed && before.ends_with("//") && after.starts_with(['\r', '\n']))
+        || ['"', '\'', '`'].into_iter().any(|quote| {
+            before.ends_with(quote)
+                && after.strip_prefix(quote).is_some_and(|tail| {
+                    let tail = tail.trim_start_matches([' ', '\t']);
+                    tail.is_empty() || tail.starts_with([',', ';', '}', ']', ')', '\r', '\n'])
+                })
+        })
+}
+
+const JS_COMMENT: &str = r"/\*(?:[^*]|\*+[^*/])*\*+/|//[^\r\n]*[\r\n]";
+const JS_ESCAPE: &str = r"\\u(?:[[:xdigit:]]{4}|\{[[:xdigit:]]+\})";
+static JS_IDENTIFIER: LazyLock<String> =
+    LazyLock::new(|| format!(r"(?:[A-Za-z0-9_$]|{JS_ESCAPE})+"));
+static JS_MEMBER: LazyLock<String> = LazyLock::new(|| {
+    format!(
+        r#""(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`(?:[^`\\]|\\.)*`|{}"#,
+        *JS_IDENTIFIER
+    )
+});
+
+// JS comments can separate a property, its brackets and its value.
+static JS_GAP: LazyLock<String> = LazyLock::new(|| format!(r"\s*(?:(?:{JS_COMMENT})\s*)*"));
+static JS_PATH: LazyLock<String> = LazyLock::new(|| {
+    let gap = &*JS_GAP;
+    let name = &*JS_IDENTIFIER;
+    let index = format!(r"\[{gap}(?:{}){gap}\]", *JS_MEMBER);
+    format!(r"(?:{name}|{index})(?:{gap}(?:\.{gap}{name}|{index}))*")
+});
+
+fn secret_js_path(path: &str) -> bool {
+    static PARTS: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(&format!(r"{JS_COMMENT}|({})", *JS_MEMBER)).unwrap());
+    static ESCAPE: LazyLock<Regex> = LazyLock::new(|| Regex::new(JS_ESCAPE).unwrap());
+    // Decode only bare identifiers for classification. Keep the original
+    // spelling and byte offsets for the enclosing expression and its fields.
+    PARTS
+        .captures_iter(path)
+        .filter_map(|c| c.get(1))
+        .any(|part| {
+            let name = part.as_str();
+            if !name.contains('\\') || name.starts_with(['"', '\'', '`']) {
+                return secret_key(name);
+            }
+            let mut decoded = String::new();
+            let mut end = 0;
+            for escape in ESCAPE.find_iter(name) {
+                let digits = escape.as_str()[2..].trim_matches(['{', '}']);
+                let Some(ch) = u32::from_str_radix(digits, 16)
+                    .ok()
+                    .and_then(char::from_u32)
+                else {
+                    return true;
+                };
+                decoded.push_str(&name[end..escape.start()]);
+                decoded.push(ch);
+                end = escape.end();
+            }
+            decoded.push_str(&name[end..]);
+            secret_key(&decoded)
+        })
+}
+
+// Find enclosing secret fields before JSON decoding can discard duplicate keys.
+fn secret_containers(
+    text: &str,
+    examples: &[std::ops::Range<usize>],
+) -> Vec<std::ops::Range<usize>> {
+    static OPEN: LazyLock<Regex> = LazyLock::new(|| {
+        let gap = &*JS_GAP;
+        let yaml_comments = r"\s+#[^\n]*\n\s*(?:#[^\n]*\n\s*)*";
+        let js_path = &*JS_PATH;
+        // Match the owner only. The expression scanner reads its whole
+        // value, including any condition before the first group.
+        Regex::new(&format!(
+            r"(?:(?P<key>{})(?:{gap}|{yaml_comments}):|(?P<path>{}){gap}=|(?P<js_path>{js_path}){gap}[:=]){gap}(?:{YAML_MARK}\s+){{0,2}}(?P<open>[\[{{(])?",
+            container_key(),
+            toml_path()
+        ))
+        .unwrap()
+    });
+    let mut spans: Vec<std::ops::Range<usize>> = Vec::new();
+    let mut nested = std::collections::HashSet::new();
+    for caps in OPEN.captures_iter(text) {
+        let field = caps.get(0).unwrap();
+        let opener = caps.name("open");
+        let start = opener.map_or(field.end(), |m| m.start());
+        // Only skip brackets actually visited as nested collections.
+        // A match inside a quote or comment may have skipped a real opener.
+        if nested.contains(&start) {
+            continue;
+        }
+        let secret = if let Some(path) = caps.name("js_path") {
+            secret_js_path(path.as_str())
+        } else if let Some(path) = caps.name("path") {
+            secret_path(path.as_str())
+        } else {
+            // A string in the true branch of a ternary is a value. Its
+            // colon introduces the other branch, not a child property.
+            let branch = caps["key"].starts_with(['\'', '"'])
+                && text[..field.start()]
+                    .trim_end()
+                    .strip_suffix('?')
+                    .is_some_and(|before| {
+                        before.trim_end_matches([' ', '\t']).ends_with(|c: char| {
+                            c.is_alphanumeric()
+                                || matches!(c, '_' | '$' | ')' | ']' | '\'' | '"' | '`')
+                        })
+                    });
+            !branch && secret_key(&caps["key"])
+        };
+        if !secret {
+            continue;
+        }
+        let index = examples.partition_point(|span| span.end <= start);
+        let limit = examples
+            .get(index)
+            .filter(|span| span.contains(&start))
+            .map_or(text.len(), |span| span.end);
+        let enclosed = spans.last().is_some_and(|span| span.contains(&start));
+        if spans.last().is_some_and(|span| span.end >= limit)
+            || (opener.is_some() && isolated_opener(text, field, enclosed))
+        {
+            continue;
+        }
+        let mut end = expression_end(&text[..limit], start, false, &mut nested).unwrap_or(limit);
+        // YAML can contain a possessive like "R's" or a literal backslash
+        // before a quote. Protect both the data and code interpretations.
+        static AMBIGUOUS: LazyLock<Regex> =
+            LazyLock::new(|| Regex::new(&format!(r"\\'|{POSSESSIVE}")).unwrap());
+        if end < limit && AMBIGUOUS.is_match(&text[start..end]) {
+            end =
+                end.max(expression_end(&text[..limit], start, true, &mut nested).unwrap_or(limit));
+        }
+        // The field's own scalar is not its child. Protect only the
+        // groups in the expression, never a directly assigned version.
+        let Some(offset) = text[start..end].find(['[', '{', '(']) else {
+            continue;
+        };
+        let start = start + offset;
+        if let Some(last) = spans.last_mut()
+            && start < last.end
+        {
+            last.end = last.end.max(end);
+        } else {
+            spans.push(start..end);
+        }
+    }
+    spans
+}
+
+fn quoted_package_version(
+    text: &str,
+    name: Match,
+    value: Match,
+    protected: &impl Fn(usize) -> bool,
+) -> bool {
+    // KOREAN_CODE can match just the last word of input-otp = "1.2.3".
+    let key = text[..name.end()]
+        .rsplit(|c: char| !c.is_ascii_alphanumeric() && !matches!(c, '-' | '_' | '.'))
+        .next()
+        .unwrap();
+    let before = &text[..name.end() - key.len()];
+    // Check outside quotes for form separators and dotted key continuations.
+    let prefix = before.strip_suffix(['"', '\'']).unwrap_or(before);
+    if !key.contains('-')
+        || prefix
+            .trim_end_matches([' ', '\t'])
+            .ends_with(['&', '?', ';', '.'])
+        || text[value.end() + 1..]
+            .trim_start_matches([' ', '\t'])
+            .starts_with(['&', ';'])
+    {
+        return false;
+    }
+    // Inspect JSON escapes without rewriting the original spelling.
+    let version = if before.ends_with('"')
+        && text[name.end()..].starts_with('"')
+        && value.as_str().contains('\\')
+        && let Ok(decoded) = serde_json::from_str::<String>(&text[value.start() - 1..=value.end()])
+    {
+        package_version(key, &decoded)
+    } else {
+        package_version(key, value.as_str())
+    };
+    version && !protected(name.start())
+}
+
+// Only a complete string paired directly with a package-shaped key can
+// disambiguate a label. Never apply this to cut text, forms or ancestors.
+fn package_version(name: &str, value: &str) -> bool {
+    static PACKAGE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\A[a-z][a-z0-9]*(?:-[a-z0-9]+)+\z").unwrap());
+    static VERSION: LazyLock<Regex> = LazyLock::new(|| {
+        let number = r"(?:0|[1-9][0-9]{0,4})";
+        Regex::new(&format!(
+            r"\A(?:[~^v]|[<>]=?|=)?{number}\.{number}\.{number}(?:-(?:alpha|beta|rc)(?:\.{number})?)?\z"
+        )).unwrap()
+    });
+    if !name.contains('-') || !VERSION.is_match(value) || !PACKAGE.is_match(name) {
+        return false;
+    }
+    let words = name_words(name);
+    let last = words.last().unwrap();
+    match label(&words, false) {
+        Some(Label::Code) => has_part(CODE_NAMES, last),
+        Some(Label::Hint) => matches!(last.as_str(), "SECRET" | "AUTH"),
+        Some(Label::Secret) => {
+            last == "TOKEN"
+                && !name.starts_with("x-")
+                && !has_part("API ACCESS REFRESH ID", &words[words.len() - 2])
+        }
+        None => false,
+    }
+}
+
 /// A field whose name marks its values as secrets.
 #[derive(Clone, Copy)]
 struct Field {
@@ -1585,7 +2356,9 @@ fn json(content: &Value, mask: fn(&str) -> String, numbers: Option<Tier>) -> Val
                 for (name, value) in map {
                     let name = name.replace('\0', "");
                     let outer = above.len();
-                    above.extend(Field::of(&name));
+                    if !value.as_str().is_some_and(|s| package_version(&name, s)) {
+                        above.extend(Field::of(&name));
+                    }
                     let value = walk(value, &name, above, mask, numbers);
                     above.truncate(outer);
                     let mut name = mask(&name);
@@ -2811,6 +3584,757 @@ mod tests {
                 assert_eq!(file_content(input, sf), exp.replace("{S}", SECRET), "sf={sf} {input}");
             }
         }
+    }
+
+    #[test]
+    fn dependency_versions_keep_their_spelling_in_source_and_manifests() {
+        for text in [
+            "'input-otp': '^1.2.4'",
+            r#""input-otp": "^1.2.4""#,
+            r#""react-otp-input": "~3.1.0""#,
+            r#""otp-auth": "~2.0.1""#,
+            r#"{"next-auth":"5.0.0-beta.25","input-otp":"~3.1.x"}"#,
+            r#"{"@scope/input-otp":"~1.2.4","auth-token":"~2.0.1 || ~3.0.0"}"#,
+            r#""otp-lib": "1.2.4""#,
+            r#""auth-token": ">=2.3.1-beta.1""#,
+            r#""my-token-lib": ">=1.0.0""#,
+            r#""widget-secret": "1.2.4-alpha.1""#,
+            r#"{"input-otp":"\u005e1.2.4"}"#,
+            "[dependencies]\ninput-otp = \"1.2.4\"\nwidget-token = \"^2.0.1\"\n",
+            r#"{ "dependencies": { "input-otp": "^1.2.4", "auth-token": ">=2.3.1-beta.1" } }"#,
+            r#"{"devDependencies":{"widget-otp":"v1.2.4","ui-token":"~2.0.1"}}"#,
+        ] {
+            assert_eq!(model_content(text), text);
+            assert_eq!(file_content(text, false), text);
+            assert_eq!(captured(text), text);
+        }
+    }
+
+    #[test]
+    fn dependency_names_do_not_exempt_codes_or_credentials() {
+        for (text, expected) in [
+            ("otp: 482910", "otp: {S}"),
+            ("'otp': '482910'", "'otp': '{S}'"),
+            (r#""otp": "123456""#, r#""otp": "{S}""#),
+            (r#""input_otp": "482910""#, r#""input_otp": "{S}""#),
+            ("otp=839201", "otp={S}"),
+            ("otp=123456", "otp={S}"),
+            (r#"otp: "839201""#, r#"otp: "{S}""#),
+            ("totp: 192837", "totp: {S}"),
+            ("one_time_code: 904-128", "one_time_code: {S}"),
+            (r#"verification_code: "654321""#, r#"verification_code: "{S}""#),
+            (r#""api_token": "real-secret-value-12345""#, r#""api_token": "{S}""#),
+            (r#"{"input-otp":"482910","auth-token":"real-secret-value-12345"}"#,
+             r#"{"input-otp":"{S}","auth-token":"{S}"}"#),
+            (r#"{"otp":"1.2.4","api_token":"^1.2.4","password":"1.2.4"}"#,
+             r#"{"otp":"{S}","api_token":"{S}","password":"{S}"}"#),
+            (r#""input-otp": "^1.2.4 extra""#, r#""input-otp": "{S}""#),
+            (r#""input-otp": "^1.2.4"#, r#""input-otp": "{S}"#),
+            (r#""auth-token": "1.2.4-private-value-12345""#, r#""auth-token": "{S}""#),
+            (r#"{"api-token":"1.2.4","access-token":"v1.2.4","client-secret":"1.2.4-alpha.1"}"#,
+             r#"{"api-token":"{S}","access-token":"{S}","client-secret":"{S}"}"#),
+            (r#""widget-key": "1.2.4-alpha.1""#, r#""widget-key": "{S}""#),
+            (r#"{"password":{"input-otp":"^1.2.4"}}"#, r#"{"password":{"input-otp":"{S}"}}"#),
+            ("input-otp=1.2.4&mode=login", "input-otp={S}&mode=login"),
+            (r#"{"pin":"4829","passcode":"987654","client_secret":"private-value-12345"}"#,
+             r#"{"pin":"{S}","passcode":"{S}","client_secret":"{S}"}"#),
+        ] {
+            let expected = expected.replace("{S}", SECRET);
+            assert_eq!(model_content(text), expected, "{text}");
+            assert_eq!(file_content(text, false), expected, "{text}");
+            assert_eq!(captured(text), expected, "{text}");
+        }
+    }
+
+    #[test]
+    fn regex_and_division_keep_secret_object_boundaries() {
+        for pattern in [
+            r"/}/", r"/\//", r"/\/}/g", r"/[/}]/", r"/[}\](']/u", r"/a{1,3}/i",
+            "12 / 3", "'12' / 2", r#""24"/3"#, "arr[0] / 2", "12 / 3 / 2",
+            "12 / /}/.test(value)", "12 /* count */ / 2", "/* comment */ /}/",
+        ] {
+            let text = format!(
+                "const config = {{password: {{pattern: {pattern}, 'input-otp': '^1.2.4'}}, dependencies: {{'input-otp': '^2.3.4'}}}};"
+            );
+            let expected = text.replace("^1.2.4", SECRET);
+            assert_eq!(stored(&text), expected);
+            assert_eq!(captured(&text), expected);
+            assert_eq!(file_content(&text, false), expected);
+            assert_eq!(model_content(&text), expected);
+        }
+        for text in [
+            "password: {pattern: /}, 'input-otp': '^1.2.4'",
+            "password: {pattern: condition && /}/, 'input-otp': '^1.2.4'}",
+        ] {
+            assert_eq!(model_content(text), text.replace("^1.2.4", SECRET));
+        }
+    }
+
+    #[test]
+    fn computed_secret_properties_protect_only_their_own_values() {
+        for owner in [
+            r#"const config = {['password']:"#,
+            r#"const config = {[ /* owner */ "pass\u0077ord" ] /* value */ :"#,
+            r#"const config = {[`password`]:"#,
+            r#"config['password'] ="#,
+            r#"config[ "api_token" ] = "#,
+            r#"config['password'].note ="#,
+            r#"config.password['note'] ="#,
+            r#"config['password'][0]['note'] ="#,
+            r#"config['pass\u0077ord'] ="#,
+        ] {
+            let close = if owner.starts_with("const") { "}" } else { "" };
+            let text = format!(
+                "{owner} {{'input-otp': '^1.2.4'}}{close}; config['dependencies'] = {{'input-otp': '^2.3.4'}};"
+            );
+            let expected = text.replace("^1.2.4", SECRET);
+            for masked in [stored(&text), captured(&text), file_content(&text, false), model_content(&text)] {
+                assert_eq!(masked, expected, "{text}");
+            }
+        }
+        let public = "const config = {['dependencies']: {'input-otp': '^1.2.4', 'otp': '482910'}};";
+        assert_eq!(model_content(public), public.replace("482910", SECRET));
+    }
+
+    #[test]
+    fn escaped_javascript_identifiers_keep_their_ownership() {
+        for owner in [
+            r"const config = {pass\u0077ord:",
+            r"const config = {\u0070ass\u{77}ord:",
+            r"const config = {api\u005ftoken:",
+            r"const pass\u{0000077}ord =",
+            r"config.pass\u0077ord.note =",
+            r"config[pass\u0077ord] =",
+            r"config.pass\u{77}ord['note'] =",
+            r"config['account'].pass\u0077ord =",
+        ] {
+            let close = if owner.ends_with(':') { "}" } else { "" };
+            let text = format!(
+                "{owner} {{'input-otp': '^1.2.4'}}{close}; const d\\u0065pendencies = {{'input-otp': '^2.3.4', otp: '482910'}};"
+            );
+            let expected = text.replace("^1.2.4", SECRET).replace("482910", SECRET);
+            for masked in [stored(&text), captured(&text), file_content(&text, false), model_content(&text)] {
+                assert_eq!(masked, expected, "{text}");
+            }
+        }
+    }
+
+    #[test]
+    fn escaped_single_quoted_owners_keep_their_children_private() {
+        for owner in [r"'pass\x77ord'", r"'pass\u0077ord'", r"'api\x5ftoken'", r"'pass\u{77}ord'"] {
+            let text = format!(
+                "const config = {{{owner}: {{'input-otp': '^1.2.4'}}, 'dependencies': {{'input-otp': '^2.3.4'}}}};"
+            );
+            let expected = text.replace("^1.2.4", SECRET);
+            for masked in [stored(&text), captured(&text), file_content(&text, false), model_content(&text)] {
+                assert_eq!(masked, expected, "{text}");
+            }
+        }
+    }
+
+    #[test]
+    fn public_choices_do_not_turn_strings_into_secret_keys() {
+        for branch in [r"'it\'s ready'", r"'a\nb'", r"'c:\temp'", r"'pass\x77ord'"] {
+            let text = format!("const config = enabled ? {branch} : {{'input-otp': '^2.3.4', 'otp': '482910'}};");
+            let expected = text.replace("482910", SECRET);
+            for masked in [stored(&text), captured(&text), file_content(&text, false), model_content(&text)] {
+                assert_eq!(masked, expected, "{text}");
+            }
+            check_secret_then_dependency(&format!("const password = enabled ? {branch} : {{'input-otp': '^1.2.4'}};"));
+        }
+    }
+
+    #[test]
+    fn public_fields_end_secret_expressions() {
+        for secret in ["password: {}", "password: C:\\private\\", "password: ./private/"] {
+            for field in ["is-enabled", "not-found", "if-match", "else-if", "dependencies", "!!str dependencies", "&name dependencies"] {
+                let text = format!("{secret}\n{field}: {{input-otp: '^2.3.4', otp: '482910'}}");
+                for masked in [stored(&text), captured(&text), file_content(&text, false), model_content(&text)] {
+                    assert!(masked.contains("^2.3.4"), "{text} -> {masked}");
+                    assert!(!masked.contains("482910"), "{masked}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn mixed_text_and_short_possessives_keep_their_secret_context() {
+        for note in ["\u{00e9}r's", "\u{d55c}t's", "\u{1f600}x's", "t's", "R's", "rb's"] {
+            check_secret_then_dependency(&format!(
+                "password: {{note: {note} choice, mark: '}}', 'input-otp': '^1.2.4'}}"
+            ));
+        }
+    }
+
+    #[test]
+    fn a_quote_after_a_possessive_can_open_a_phrase_containing_braces() {
+        for note in [
+            "R's '}'", "t's note '} text'", "rb's 'text }'", "f's 'a } b'",
+            "R's '}', mark: 'ok'", "b's 'one, } two'", "R's '}, more'", "R's '}'s tail",
+        ] {
+            check_secret_then_dependency(&format!(
+                "password: {{note: {note}, 'input-otp': '^1.2.4'}}"
+            ));
+        }
+    }
+
+    #[test]
+    fn closed_python_strings_starting_with_s_release_public_versions() {
+        for note in ["r's'", "r'S'", "r's/'", "r's folder/path/'", "r's ['", "r's {data}'", "f's!'"] {
+            let text = format!(
+                "password = {{'note': {note}}}\ndependencies = {{'_flag': True, 'input-otp': '^2.3.4', 'otp': '482910'}}"
+            );
+            for masked in [stored(&text), captured(&text), file_content(&text, false), model_content(&text)] {
+                assert!(masked.contains("^2.3.4"), "{masked}");
+                assert!(!masked.contains("482910"), "{masked}");
+            }
+        }
+    }
+
+    #[test]
+    fn python_interpolations_keep_braces_inside_their_strings() {
+        for note in [
+            r#"f"{lookup["}"]}""#,
+            r"f'{lookup['}']}'",
+            r#"Rf"{{prefix}} {lookup["}"]}""#,
+            r#"f"{f"{lookup["}"]}"}""#,
+            r#"f"{data.get("}", {"}": 1})}""#,
+            r#"f"{value:{width["}"]}.2f}""#,
+            r#"f"{a // b} {lookup["}"]}""#,
+            r#"f"""{lookup["""}"""]}""""#,
+            r#"t"{lookup["}"]}""#,
+            "f\"{lookup[  # }\n  \"}\"]}\"",
+        ] {
+            check_secret_then_dependency(&format!(
+                "password = {{'note': {note}, 'input-otp': '^1.2.4'}}"
+            ));
+        }
+    }
+
+    #[test]
+    fn python_string_prefixes_do_not_turn_opening_quotes_into_apostrophes() {
+        for note in [
+            "r'}'", "R'text }'", "b'}'", "u'}'", "Br'}'", "rB'}'",
+            "f'}}'", "Fr'}}'", "rf'}}'", "t'}}'", "Tr'}}'", "rt'}}'",
+            "r'''line\n}'''", "r\"}\"", "r'folder/path/'",
+        ] {
+            check_secret_then_dependency(&format!(
+                "password = {{'note': {note}, 'input-otp': '^1.2.4'}}"
+            ));
+        }
+    }
+
+    #[test]
+    fn python_secret_choices_cover_every_branch() {
+        for expression in [
+            "{} if enabled else @",
+            "@ if enabled else {}",
+            "get_config() if flags[0] else @",
+            "{} if first else {} if second else @",
+            "{} or @",
+            "flags[0] and @",
+            "{} \\\n if enabled \\\n else @",
+            "'''fallback''' if enabled else @",
+            "{} if '''condition''' else @",
+        ] {
+            let value = expression.replace('@', "{'input-otp': '^1.2.4'}");
+            check_secret_then_dependency(&format!("password = {value}"));
+        }
+    }
+
+    #[test]
+    fn chained_indexes_keep_secret_conditions() {
+        for condition in ["grid[0][1]", "read()[index]", "flags[0] /* index */ [1]", "find()\n[0]"] {
+            check_condition(condition);
+        }
+    }
+
+    #[test]
+    fn arithmetic_and_regex_conditions_keep_secret_branches() {
+        for condition in [
+            "a * b", "a / b", "a % b", "a & b", "a | b", "a ^ b", "a ** b",
+            r"/[},?]/.test(name)", r"/a\/b/.test(path)", "check() / 2",
+        ] {
+            check_condition(condition);
+        }
+    }
+
+    #[test]
+    fn condition_operators_can_cross_line_breaks() {
+        for condition in [
+            "mode\n === 'login'", "mode ===\n 'login'", "a\n * b", "a +\n b", "a\n / b",
+            "left /* test */\n !== right", "flags\n .enabled", "a\n &&\n b",
+        ] {
+            check_condition(condition);
+        }
+    }
+
+    fn check_condition(condition: &str) {
+        let text = format!(
+            "const config = {{password: {condition} ? {{'input-otp': '^1.2.4'}} : {{'auth-token': '1.2.3'}}, dependencies: {{'input-otp': '^2.3.4'}}}};"
+        );
+        for masked in [stored(&text), captured(&text), file_content(&text, false), model_content(&text)] {
+            assert!(!masked.contains("^1.2.4"), "{masked}");
+            assert!(!masked.contains("1.2.3"), "{masked}");
+            assert!(masked.contains("^2.3.4"), "{masked}");
+        }
+    }
+
+    #[test]
+    fn public_yaml_items_follow_closed_secret_values() {
+        for secret in ["{input-otp: '^1.2.4'}", "[{input-otp: '^1.2.4'}]"] {
+            let text = format!("- password: {secret}\n- input-otp: '^2.3.4'\n");
+            for masked in [stored(&text), captured(&text), file_content(&text, false), model_content(&text)] {
+                assert!(!masked.contains("^1.2.4"), "{masked}");
+                assert!(masked.contains("^2.3.4"), "{masked}");
+            }
+        }
+    }
+
+    #[test]
+    fn secret_expressions_protect_both_branches_but_not_the_next_property() {
+        for expression in [
+            "enabled ? @ : {}",
+            "enabled ? {} : @",
+            "flags.enabled ? @ : @",
+            "ready(a, b) ? @ : {}",
+            "(a && b) ? {} : @",
+            "flags[0] ? @ : {}",
+            "flags[0] === true ? @ : {}",
+            "check() !== 'off' ? {} : @",
+            "enabled\n ? @\n : {}",
+            "enabled && check() ? {} : @",
+            "flags[0].ready && @",
+            "enabled && @",
+            "fallback ?? @",
+            "enabled /* , */ ? @ : null",
+            "enabled ? (ready ? @ : {}) : @",
+            "mode === 'login' ? @ : {}",
+            "enabled ?\n @\n :\n @",
+            "enabled ? 'a,b' : @",
+        ] {
+            let value = expression.replace('@', "{'input-otp': '^1.2.4'}");
+            let text = format!(
+                "const config = {{password: {value}, dependencies: {{'input-otp': '^2.3.4'}}}};"
+            );
+            for masked in [stored(&text), captured(&text), file_content(&text, false), model_content(&text)] {
+                assert!(!masked.contains("^1.2.4"), "{masked}");
+                assert!(masked.contains("^2.3.4"), "{masked}");
+            }
+        }
+    }
+
+    #[test]
+    fn secret_expressions_protect_parenthesized_packages_only_inside_their_value() {
+        for private in [
+            r#"password: ({'input-otp': '^1.2.4'})"#,
+            r#""password": ( ( [ { "input-otp": "^1.2.4" } ] ) )"#,
+            r#"password: /* private */ ({ note: ")", 'auth-token': '^1.2.4' })"#,
+            "password: // private\n  ({'input-otp': '^1.2.4'})",
+            r#"password: (ok ? {'input-otp': '^1.2.4'} : {'auth-token': '^1.2.4'})"#,
+            r#"password /* private */ : Object.freeze({'input-otp': '^1.2.4'})"#,
+        ] {
+            let text = format!("const config = {{{private}, dependencies: ({{'input-otp': '^2.3.4'}})}};");
+            let expected = text.replace("^1.2.4", SECRET);
+            assert_eq!(stored(&text), expected);
+            assert_eq!(captured(&text), expected);
+            assert_eq!(file_content(&text, false), expected);
+            assert_eq!(model_content(&text), expected);
+        }
+    }
+
+    fn check_secret_then_dependency(secret: &str) {
+        let text = format!("{secret}\n[dependencies]\ninput-otp = '^2.3.4'");
+        for masked in [stored(&text), captured(&text), file_content(&text, false), model_content(&text)] {
+            assert!(!masked.contains("^1.2.4"), "{masked}");
+            assert!(masked.ends_with("input-otp = '^2.3.4'"), "{masked}");
+        }
+    }
+
+    #[test]
+    fn a_secret_opener_in_text_cannot_hide_another_secret() {
+        for example in [r#"const help = "password: {";"#, "/* password: { */"] {
+            let text = format!("{example}\n[dependencies]\ninput-otp = '^2.3.4'");
+            assert_eq!(model_content(&text), text);
+        }
+        for secret in [
+            r#"const s = "password: {"; const password = {note: "}", 'input-otp': '^1.2.4'};"#,
+            "// password: { \"\nconst password = {note: \"}\", 'input-otp': '^1.2.4'};",
+            r#"const password = {note: "password: {", 'input-otp': '^1.2.4'};"#,
+            r#"const password = { /* password: { */ 'input-otp': '^1.2.4'};"#,
+            "const password = { // password: {\n 'input-otp': '^1.2.4'};",
+        ] {
+            check_secret_then_dependency(secret);
+        }
+    }
+
+    #[test]
+    fn secret_sections_include_commented_fields() {
+        for secret in [
+            "[password]\n# input-otp = '^1.2.4'",
+            "password:\n  # 'input-otp': '^1.2.4'",
+        ] {
+            check_secret_then_dependency(secret);
+        }
+    }
+
+    #[test]
+    fn a_collection_after_a_multiline_example_has_its_own_boundary() {
+        for description in ["description = '''\nnotes\n'''", "description = '''notes'''"] {
+            check_secret_then_dependency(&format!(
+                "{description}, password = [\n  {{ input-otp = '^1.2.4' }}\n]"
+            ));
+        }
+    }
+
+    #[test]
+    fn nested_templates_do_not_close_secret_collections() {
+        for template in [r"`outer ${`}`}`", r"`${`${`}`}`}`", r"`${{key: `}`}.key}`"] {
+            check_secret_then_dependency(&format!(
+                "const password = {{note: {template}, 'input-otp': '^1.2.4'}};"
+            ));
+        }
+    }
+
+    #[test]
+    fn closed_flow_collections_release_later_dependencies() {
+        for secret in [
+            r#"password: {input-otp: "^1.2.4"}"#,
+            r#"token = { input-otp = "^1.2.4" }"#,
+            r#"password: [{note: "}", input-otp: "^1.2.4"}]"#,
+            r#"password = { note = '}', nested = [{input-otp = "^1.2.4"}] }"#,
+            r#"password = { path = 'C:\', note = '}', input-otp = "^1.2.4" }"#,
+            r#"password: { path: 'C:\', note: '}', input-otp: "^1.2.4" }"#,
+            r#"password: {note: don't, input-otp: "^1.2.4"}"#,
+            r#"password: {note: user's choice, input-otp: "^1.2.4"}"#,
+            "password: { # }\n  input-otp: '^1.2.4'\n}",
+            r#"password = { note = """a " } b""", input-otp = "^1.2.4" }"#,
+            r#"password: { note: 'it\'s }', 'input-otp': '^1.2.4' }"#,
+            r#"const password = {note: 'it\'s }', 'input-otp': '^1.2.4'};"#,
+            r#"config.password = [{note: 'it\'s }]', 'input-otp': '^1.2.4'}];"#,
+            r#"password = ({note: 'it\'s })', 'input-otp': '^1.2.4'});"#,
+            "password: { // }\n  'input-otp': '^1.2.4'\n}",
+            "password: { /* } */ 'input-otp': '^1.2.4' }",
+        ] {
+            check_secret_then_dependency(secret);
+        }
+    }
+
+    #[test]
+    fn nested_secrets_in_documentation_still_mask_their_values() {
+        for example in [
+            "description = '''\npassword = \"\"\"\ninput-otp = '^1.2.4'\n'''",
+            "description = '''\npassword:\n  input-otp: '^1.2.4'\n'''",
+            "description = '''\n[password]\ninput-otp = '^1.2.4' # '''",
+        ] {
+            let text = format!("{example}\ninput-otp = '^2.3.4'");
+            for masked in [stored(&text), captured(&text), file_content(&text, false), model_content(&text)] {
+                assert!(!masked.contains("^1.2.4"), "{masked}");
+                assert!(masked.contains("^2.3.4"), "{masked}");
+            }
+        }
+    }
+
+    #[test]
+    fn public_multiline_examples_do_not_change_later_fields() {
+        for example in [
+            "description = '''\npassword = \"\"\"\n'''",
+            "description = \"\"\"\ntoken = '''\n\"\"\"",
+            "description = '''\n[password]\n'''",
+            "description = '''\npassword = [\n'''",
+            "description = '''password = [ '''",
+        ] {
+            let text = format!("{example}\ninput-otp = '^2.3.4'\notp = '482910'");
+            for masked in [stored(&text), captured(&text), file_content(&text, false), model_content(&text)] {
+                assert!(masked.contains("^2.3.4"), "{masked}");
+                assert!(!masked.contains("482910"), "{masked}");
+            }
+        }
+    }
+
+    #[test]
+    fn mixed_indentation_keeps_secret_children_protected() {
+        for secret in [
+            "  password:\n\tinput-otp: '^1.2.4'",
+            "  password: |\n\tinput-otp: '^1.2.4'",
+            "\tpassword:\n      input-otp: '^1.2.4'",
+            "1|  - password:\n2|\tinput-otp: '^1.2.4'",
+        ] {
+            let text = format!("{secret}\ndependencies:\n    input-otp: '^2.3.4'");
+            let expected = text.replace("^1.2.4", SECRET);
+            assert_eq!(stored(&text), expected);
+            assert_eq!(captured(&text), expected);
+            assert_eq!(file_content(&text, false), expected);
+            assert_eq!(model_content(&text), expected);
+        }
+    }
+
+    #[test]
+    fn multiline_secret_values_protect_package_fields() {
+        for (start, end) in [
+            ("password: |", ""),
+            ("token: !!str >- # folded", ""),
+            ("password: |2+", ""),
+            ("password = \"\"\"", "\"\"\"\n"),
+            ("password = \"\"\"prefix\n\\\"\"\"\n[dependencies]", "\"\"\"\n"),
+            ("'token' = '''", "'''\n"),
+            ("password.note = '''", "'''\n"),
+            ("account . \"password\" = \"\"\"", "\"\"\"\n"),
+            ("[password]\nmessage = '''\n[dependencies]", "'''\n[dependencies]\n"),
+        ] {
+            let text = format!("{start}\n  input-otp: \"^1.2.4\"\n{end}widget-otp: \"^2.3.4\"");
+            for masked in [stored(&text), captured(&text), file_content(&text, false), model_content(&text)] {
+                assert!(!masked.contains("1.2.4"), "{masked}");
+                assert!(masked.contains("2.3.4"), "{masked}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_outer_korean_password_label_does_not_consume_the_otp_label() {
+        let text = "\u{be44}\u{bc00}\u{bc88}\u{d638}: otp: 482910";
+        for masked in [stored(text), captured(text), file_content(text, false), model_content(text)] {
+            assert!(!masked.contains("482910"), "{masked}");
+        }
+    }
+
+    #[test]
+    fn yaml_scalar_text_cannot_open_a_multiline_assignment() {
+        for secret in [
+            "password: |\n  message = \"\"\"\n  input-otp: '^1.2.4'\n",
+            "password: >-\n  password = '''\n  input-otp: '^1.2.4'\n",
+            "password:\n  note: |\n    message = '''\n    input-otp: '^1.2.4'\n  input-otp: '^1.2.4'\n",
+        ] {
+            let text = format!("{secret}dependencies:\n  input-otp: '^2.3.4'");
+            let (_, body) = text.split_once('\n').unwrap();
+            let expected = body.replace("^1.2.4", SECRET);
+            for masked in [stored(&text), captured(&text), file_content(&text, false), model_content(&text)] {
+                assert!(masked.ends_with(&expected), "{masked}");
+            }
+        }
+    }
+
+    #[test]
+    fn multiline_children_keep_their_secret_parent_across_a_dedent() {
+        for (parent, delimiter) in [
+            ("password:\n  message", "\"\"\""),
+            ("token:\n  password", "'''"),
+            ("password:\n- note", "'''"),
+        ] {
+            let text = format!(
+                "{parent} = {delimiter}\n[dependencies]\ninput-otp = '^1.2.4'\n{delimiter}\nwidget-otp = '^2.3.4'"
+            );
+            let expected = text.replace("^1.2.4", SECRET);
+            assert_eq!(stored(&text), expected);
+            assert_eq!(captured(&text), expected);
+            assert_eq!(file_content(&text, false), expected);
+            assert_eq!(model_content(&text), expected);
+        }
+    }
+
+    #[test]
+    fn quoted_form_parameters_are_not_dependencies() {
+        for text in [
+            r#"mode=login;"input-otp": "^1.2.4""#,
+            "mode=login; 'auth-token': '1.2.4'",
+            r#"mode=login&"input-otp": "^1.2.4""#,
+            "https://example.org/?'input-otp': '1.2.4'",
+            r#"mode=login;input-otp="^1.2.4""#,
+            r#"input-otp="^1.2.4";mode=login"#,
+            r#"https://example.org/path?mode=login;auth-token="1.2.4""#,
+            "mode=login; input-otp='1.2.4'",
+            "input-otp='1.2.4' ; mode=login",
+            "mode=login&input-otp='1.2.4'",
+        ] {
+            for masked in [stored(text), captured(text), file_content(text, false), model_content(text)] {
+                assert!(!masked.contains("1.2.4"), "{masked}");
+            }
+        }
+    }
+
+    #[test]
+    fn yaml_sequence_indicators_keep_the_enclosing_secret() {
+        for secret in [
+            "password:\n-\n  input-otp: '^1.2.4'",
+            "password:\r\n-  \r\n  input-otp: '^1.2.4'",
+            "password:\n- note: first\n-\n  # second\n  input-otp: '^1.2.4'",
+            "password:\n-\tinput-otp: '^1.2.4'",
+            "config:\n  password:\n  -\n    input-otp: '^1.2.4'",
+            "- - password:\n    -\n      input-otp: '^1.2.4'",
+        ] {
+            let text = format!("{secret}\n-public:\n  input-otp: '^2.3.4'\n  otp: '482910'");
+            for masked in [stored(&text), captured(&text), file_content(&text, false), model_content(&text)] {
+                assert!(!masked.contains("^1.2.4"), "{masked}");
+                assert!(masked.contains("^2.3.4"), "{masked}");
+                assert!(!masked.contains("482910"), "{masked}");
+            }
+        }
+    }
+
+    #[test]
+    fn yaml_key_properties_do_not_change_which_children_are_private() {
+        for key in [
+            "!!str password:",
+            "&name 'password':",
+            "!!str &name \"pass\\u0077ord\": &config",
+            "&name !<tag:yaml.org,2002:str> password: |-",
+            "? &name !!str password\n:",
+        ] {
+            let text = format!(
+                "{key}\n  input-otp: '^1.2.4'\n!!str dependencies:\n  input-otp: '^2.3.4'\n  otp: '482910'"
+            );
+            for masked in [stored(&text), captured(&text), file_content(&text, false), model_content(&text)] {
+                assert!(!masked.contains("^1.2.4"), "{masked}");
+                assert!(masked.contains("^2.3.4"), "{masked}");
+                assert!(!masked.contains("482910"), "{masked}");
+            }
+        }
+    }
+
+    #[test]
+    fn explicit_yaml_keys_protect_only_their_children() {
+        for secret in [
+            "? password\n:\n  input-otp: '^1.2.4'",
+            "?\n  password\n:\n  input-otp: '^1.2.4'",
+            "? 'password' # private\n# note\n\n: &config\n  input-otp: '^1.2.4'",
+            "? !!str \"pass\\u0077ord\"\n: |-\n  input-otp: '^1.2.4'",
+            "- ? password\n  :\n    input-otp: '^1.2.4'",
+            "? password # private\n: {input-otp: '^1.2.4'}",
+            "title: example\n? 'password' # private\n# note\n: {input-otp: '^1.2.4'}",
+        ] {
+            let text = format!("{secret}\n? dependencies\n:\n  input-otp: '^2.3.4'");
+            for masked in [stored(&text), captured(&text), file_content(&text, false), model_content(&text)] {
+                assert!(!masked.contains("^1.2.4"), "{masked}");
+                assert!(masked.contains("^2.3.4"), "{masked}");
+            }
+        }
+    }
+
+    #[test]
+    fn secret_sections_protect_versions_until_the_next_sibling() {
+        for (protected, public) in [
+            ("password:\n  input-otp: \"^1.2.4\"\n", "dependencies:\n  input-otp: \"^1.2.4\""),
+            ("\"pass\\u0077ord\":\n  input-otp: \"^1.2.4\"\n", "\"depend\\u0065ncies\":\n  input-otp: \"^1.2.4\""),
+            ("[\"pass\\u0077ord\"]\ninput-otp = \"^1.2.4\"\n", "[\"depend\\u0065ncies\"]\ninput-otp = \"^1.2.4\""),
+            ("- password:\n    input-otp: \"^1.2.4\"\n", "  dependencies:\n    input-otp: \"^1.2.4\""),
+            ("1|password:\n2|- input-otp: '1.2.4'\n", "3|dependencies:\n4|  input-otp: '1.2.4'"),
+            ("'password': &credentials # private\n  # note\n  nested:\n    'auth-token': '1.2.4'\n",
+             "dependencies:\n  'auth-token': '1.2.4'"),
+            ("[password]\ninput-otp = \"^1.2.4\"\n", "[dependencies]\ninput-otp = \"^1.2.4\""),
+            ("[[account.password]] # private\nwidget-token = '1.2.4'\n",
+             "[dev-dependencies]\nwidget-token = '1.2.4'"),
+        ] {
+            let text = format!("{protected}{public}");
+            let masked = protected.replace("^1.2.4", SECRET).replace("1.2.4", SECRET);
+            let expected = format!("{masked}{public}");
+            assert_eq!(model_content(&text), expected);
+            assert_eq!(file_content(&text, false), expected);
+            assert_eq!(captured(&text), expected);
+        }
+    }
+
+    #[test]
+    fn a_code_label_in_prose_still_respects_enclosing_secrets() {
+        let text = r#"password: {input-otp: "^1.2.4" in use}"#;
+        let expected = text.replace("^1.2.4", SECRET);
+        assert_eq!(model_content(text), expected);
+        assert_eq!(file_content(text, false), expected);
+        assert_eq!(captured(text), expected);
+    }
+
+    #[test]
+    fn dotted_toml_keys_protect_inline_children() {
+        for text in [
+            r#"password.note = { input-otp = "^1.2.4" }"#,
+            r#"verification.code = { input-otp = "^1.2.4" }"#,
+            r#"user . password . note = [{ input-otp = "^1.2.4" }]"#,
+            r#"user."pass\u0077ord".'child name' = { auth-token = "^1.2.4" }"#,
+            r#"'password' . input-otp = "^1.2.4""#,
+        ] {
+            let expected = text.replace("^1.2.4", SECRET);
+            assert_eq!(stored(text), expected);
+            assert_eq!(captured(text), expected);
+            assert_eq!(file_content(text, false), expected);
+            assert_eq!(model_content(text), expected);
+        }
+        for public in [
+            r#"workspace.dependencies = { input-otp = "^1.2.4" }"#,
+            r#""workspace" . "dependencies" = { input-otp = "^1.2.4" }"#,
+        ] {
+            assert_eq!(model_content(public), public);
+        }
+    }
+
+    #[test]
+    fn yaml_properties_do_not_hide_the_owner_of_a_flow_collection() {
+        for (marks, collection) in [
+            ("&credentials", r#"{input-otp: "^1.2.4"}"#),
+            ("!!map", r#"{"input-otp": "^1.2.4"}"#),
+            ("&credentials !!seq", r#"[{'auth-token': '^1.2.4'}]"#),
+            ("!<tag:yaml.org,2002:map> &credentials", r#"{"input-otp": "^1.2.4"}"#),
+        ] {
+            for (key, expected) in [("password", SECRET), ("dependencies", "^1.2.4")] {
+                let text = format!("{key}: {marks} {collection}");
+                let expected = collection.replace("^1.2.4", expected);
+                for masked in [stored(&text), captured(&text), file_content(&text, false), model_content(&text)] {
+                    assert!(masked.ends_with(&expected), "{masked}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn secret_containers_protect_versions_before_decoding() {
+        for text in [
+            r#"{"password":{"input-otp":"^1.2.4","input-otp":null}}"#,
+            r#"{"password":{"input-otp":"^1.2.4""#,
+            r#"{'password': {'input-otp': '^1.2.4'}}"#,
+            r#"{"pass\u0077ord":[{"input-otp":"^1.2.4"}]}"#,
+            r#"{password: {input-otp: "^1.2.4"}}"#,
+        ] {
+            let expected = text.replace("^1.2.4", SECRET);
+            assert_eq!(stored(text), expected);
+            assert_eq!(captured(text), expected);
+            assert_eq!(file_content(text, false), expected);
+            assert_eq!(model_content(text), expected);
+            assert!(would_mask(text));
+        }
+        for text in [
+            r#"{"password":{"input\u002dotp":"^1.2.4","input-otp":null}}"#,
+            r#"{"password":{"auth\u002dtoken":"^1.2.4""#,
+        ] {
+            let expected = text.replace("^1.2.4", SECRET);
+            assert_eq!(model_content(text), expected);
+            assert_eq!(file_content(text, false), expected);
+            assert!(would_mask(text));
+        }
+        let mixed = r#"{"token":{"input-otp":"~1.2.4","label":"items-left","count":1234}}"#;
+        assert_eq!(stored(mixed), mixed);
+        let adjacent = r#"{"password":{},"dependencies":{"input-otp":"^1.2.4"}}"#;
+        assert_eq!(model_content(adjacent), adjacent);
+    }
+
+    #[test]
+    fn a_dependency_version_only_belongs_to_its_own_field() {
+        let counts = r#"{"token":{"count":1234,"label":"items-left"}}"#;
+        assert_eq!(stored(counts), counts);
+        let source = serde_json::json!({
+            "dependencies": {"input-otp": "^1.2.4", "auth-token": ">=2.3.1-beta.1"},
+            "otp": "482910",
+            "password": {"input-otp": "^1.2.4"},
+            "auth-token": ["1.2.4"],
+        });
+        let expected = serde_json::json!({
+            "dependencies": {"input-otp": "^1.2.4", "auth-token": ">=2.3.1-beta.1"},
+            "otp": SECRET,
+            "password": {"input-otp": SECRET},
+            "auth-token": [SECRET],
+        });
+        assert_eq!(captured_json(&source), expected);
+        assert_eq!(stored_json(&source), expected);
+        assert_eq!(model_content(&source.to_string()), expected.to_string());
+        assert_eq!(file_content(&source.to_string(), false), expected.to_string());
+        assert_eq!(card("'input-otp': '^1.2.4'", &["^1.2.4".into()]), format!("'input-otp': '{SECRET}'"));
     }
 
     #[test]

@@ -165,7 +165,37 @@ pub fn continues_line(text: &str) -> bool {
         let marks = format!(r"(?:\s*{}){{0,2}}", super::YAML_MARK);
         Regex::new(&format!(r"(?i):{marks}(?:\s*\n\d+\|{marks})?\z")).unwrap()
     });
-    MARKS.is_match(tail)
+    if MARKS.is_match(tail) {
+        return true;
+    }
+    // A computed or escaped property may break before its separator.
+    static JS_OWNER: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(&format!(r"({}){}\z", *super::JS_PATH, *super::JS_GAP)).unwrap()
+    });
+    if tail.ends_with('[')
+        || ((tail.contains('[') || tail.contains(r"\u"))
+            && JS_OWNER
+                .captures(text)
+                .is_some_and(|caps| super::secret_js_path(&caps[1])))
+    {
+        return true;
+    }
+    // Emitting a complete line must not discard its enclosing secret.
+    // A closed group can still be the condition for a following branch.
+    if text.contains(['[', ':', '=', '?']) {
+        let mut examples = Vec::new();
+        let (_, open) = super::secret_sections(text, text, &mut examples);
+        if open {
+            return true;
+        }
+        // A condition can end a line before the question mark arrives.
+        // Ask the same scanner whether that continuation would be private.
+        let candidate = format!("{text}? {{");
+        return super::secret_containers(&candidate, &examples)
+            .last()
+            .is_some_and(|span| span.end == candidate.len());
+    }
+    false
 }
 
 /// Bytes a stream can forget after emitting unchanged, decided prose.

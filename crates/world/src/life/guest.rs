@@ -2,7 +2,7 @@
 //! A character whose mind is outside World, such as another program's agent. World asks no
 //! model for them and gives them no day. They call on someone, and the host brings their words
 //! turn by turn. The other one is asked as in any meeting, with the same limits on what they show.
-use super::{judge, ledger::*};
+use super::{ask, judge, ledger::*};
 use contracts::run::WorkerError;
 
 #[cfg(test)]
@@ -32,11 +32,7 @@ impl Said {
     /// Refuses more than 2048 bytes. Nothing is ever cut.
     pub fn new(say: &str, does: Option<&str>, leaves: bool) -> Result<Self, WorkerError> {
         let line = |text: &str| {
-            let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
-            if line.len() > 2048 {
-                return Err(WorkerError("a turn holds at most 2048 bytes".into()));
-            }
-            Ok(line)
+            ask::line(text).ok_or_else(|| WorkerError("a turn holds at most 2048 bytes".into()))
         };
         Ok(Self {
             say: line(say)?,

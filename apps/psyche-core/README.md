@@ -651,10 +651,11 @@ quarrel at a first meeting cannot draw it out. `wants` lists what a character
 hopes to get out of a talk, such as `["A room for the night, since the inn is
 full"]`. They pursue it in meetings and may explain their reasons, so keep
 goals and ordinary circumstances there and only what must stay hidden in
-`secrets`. Text in `knows` that no other character shares is treated as
-private. An `outside` character has no
-day of their own. Another program speaks for them, as described below. Keep the file unchanged once the first day has begun. A name or
-place that does not exist prevents startup with Cradle enabled.
+`secrets`. Text in `knows` that no other character shares stays out of what
+others can see of their day, but a character with no `secrets` may mention it
+in a talk. An `outside` character has no day of their own. Another program
+speaks for them, as described below. Keep the file unchanged once the first
+day has begun. A name or place that does not exist prevents startup with Cradle enabled.
 
 To connect the village to a conversation, include the agent you talk to
 in `cast`. The built-in agent uses the ID `core`. For example, change Ari's

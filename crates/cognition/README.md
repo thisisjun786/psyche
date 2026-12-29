@@ -17,7 +17,7 @@ time. `Past::stretch` supplies original lines with message IDs and revisions,
 including actions, actual settlements and the notes that were supplied.
 Agent words and recalled notes can give context but cannot support a fact.
 Each proposal names the lines it quotes. Before building a request, the
-worker checks the stretch, lines and note sources together with `Commit::fallen`.
+worker checks the stretch, lines and note sources together with `RecordReader::fallen`.
 This also covers an original journal that still contains words forgotten in
 a damaged fork. Unknown external sources stand. An unavailable seat defers
 the request. If no lines survive, an empty result advances the stretch.
@@ -61,7 +61,8 @@ An earlier correction of the same range cannot prevent publication.
 If the draft is gone, only the replacement receipts are needed.
 
 Construct `moirai::Moirai::new(seat, model, effort).with_past(past)` using
-the host's `Commit` and `Past` implementations. Without a reader the worker
+a read-only `RecordReader` over the host's seat and its `Past`. The driver
+commits what the worker proposes. Without a `Past` reader the worker
 cannot select new conversations. Tests supply a scripted reader.
 
 The host drives the worker after a conversation or during idle time. It claims

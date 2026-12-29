@@ -14,7 +14,7 @@ use crate::mind::{
 };
 use psyche_outlets::{
     BoxFuture, Owner,
-    commit::{Commit, Unsure},
+    commit::{RecordReader, Unsure},
     outlets::{
         Answer, Cx, Ended, EndedIn, Heard, HeardIn, Look, Note, Opening, OpeningIn, Outlet, Plug,
         PlugError, Seen, SourceRef,
@@ -56,15 +56,15 @@ fn stopped(cx: &Cx) -> bool {
     cx.now >= cx.deadline || cx.cancel.is_cancelled()
 }
 
-// A dyn Commit cannot be directly coerced to an unrelated trait object.
-struct Seat<'a>(&'a dyn Commit);
+// A dyn RecordReader cannot be directly coerced to an unrelated trait object.
+struct Seat<'a>(&'a dyn RecordReader);
 
 impl Withdrawals for Seat<'_> {
     fn fallen<'a>(
         &'a self,
         refs: &'a [SourceRef],
     ) -> BoxFuture<'a, Result<Vec<SourceRef>, Unsure>> {
-        Commit::fallen(self.0, refs)
+        RecordReader::fallen(self.0, refs)
     }
 }
 
@@ -534,7 +534,7 @@ enum Request<'a> {
 
 impl Plug<Opening> for Engine {
     fn name(&self) -> &str {
-        "moirai.opening"
+        crate::moirai::OPENING
     }
 
     fn at<'a>(
@@ -548,7 +548,7 @@ impl Plug<Opening> for Engine {
 
 impl Plug<Heard> for Engine {
     fn name(&self) -> &str {
-        "moirai.heard"
+        crate::moirai::HEARD
     }
 
     fn at<'a>(

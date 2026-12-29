@@ -15,7 +15,7 @@ mod withdrawal;
 use super::{Engine, NAME, kind};
 use psyche_outlets::{
     At, Owner,
-    commit::{Claimed, Commit, Committed, Record, StepKey, Unsure},
+    commit::{Claimed, Commit, Committed, Record, RecordReader, StepKey, Unsure},
     run::{Asked, Todo, Worker},
     seat_test::block,
 };

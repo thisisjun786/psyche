@@ -124,6 +124,19 @@ pub enum Request {
         id: u64,
         text: String,
     },
+    /// Mark a message of this session as an open decision, or list them.
+    Undecided {
+        id: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        seq: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        text: Option<String>,
+    },
+    Decide {
+        id: u64,
+        decision: String,
+        choice: DecisionChoice,
+    },
     /// Show a temporary draft of one edit. Nothing is written or kept.
     Offer {
         id: u64,
@@ -192,6 +205,36 @@ pub struct RuleView {
     pub state: RuleState,
     /// Whether it applies to the current case.
     pub applies: bool,
+    /// What a judge made of a proposed rule. It approves nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub advice: Option<RuleAdvice>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RuleAdvice {
+    /// It seems to hold for other cases of the task too.
+    Supported,
+    /// It seems to contradict another correction. Ask which one applies.
+    Conflict,
+    /// It seems to fit only the cases it came from.
+    Hold,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DecisionChoice {
+    Confirm,
+    KeepDeferred,
+    Discard,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DecisionView {
+    pub decision: String,
+    pub text: String,
+    pub review_due_ms: u64,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -230,6 +273,8 @@ impl Request {
             | Self::Correct { id, .. }
             | Self::DecideRule { id, .. }
             | Self::Rules { id }
+            | Self::Undecided { id, .. }
+            | Self::Decide { id, .. }
             | Self::Contacts { id, .. }
             | Self::Promise { id, .. }
             | Self::CheckIn { id, .. }
@@ -282,6 +327,12 @@ impl Request {
                 Self::Offer { path, before, .. } => {
                     !path.trim().is_empty() && !before.trim().is_empty()
                 }
+                Self::Undecided { seq, text, .. } => match (seq, text) {
+                    (None, None) => true,
+                    (Some(seq), Some(text)) => *seq != 0 && !text.trim().is_empty(),
+                    _ => false,
+                },
+                Self::Decide { decision, .. } => token(decision),
                 Self::Rules { .. }
                 | Self::Contacts { .. }
                 | Self::Status { .. }
@@ -511,6 +562,24 @@ pub enum Event {
     CheckIn {
         agent: String,
         text: String,
+    },
+    /// Every open decision of this folder.
+    Undecided {
+        id: u64,
+        decisions: Vec<DecisionView>,
+    },
+    /// An open decision is due for review. Answer with `decide`.
+    DecisionQuestion {
+        decision: String,
+        text: String,
+        options: Vec<String>,
+    },
+    /// A waiting check-in that will never be sent, and why. The text is absent
+    /// if the person has excluded some of it since.
+    CheckInDropped {
+        agent: String,
+        reason: String,
+        text: Option<String>,
     },
     /// A promised report, already kept in the room.
     Report {

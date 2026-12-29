@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! Reconstruct pending comparisons for an already populated shared view.
 //! Work follows withdrawals and affected evidence, not the size of the journal.
-use super::{Commit, Lines, Link, Owner, Pairs, Record, WorkerError, error, kind};
+use super::{Lines, Link, Owner, Pairs, Record, RecordReader, WorkerError, error, kind};
 use crate::mind::{
     engine::{NAME, ledger::parts},
     ports::{Inspection, Mark, View},
@@ -13,7 +13,11 @@ fn unsure(e: Unsure) -> WorkerError {
     WorkerError(e.0)
 }
 
-async fn at(seat: &dyn Commit, owner: &Owner, seq: u64) -> Result<Option<Record>, WorkerError> {
+async fn at(
+    seat: &dyn RecordReader,
+    owner: &Owner,
+    seq: u64,
+) -> Result<Option<Record>, WorkerError> {
     let Some(after) = seq.checked_sub(1) else {
         return Ok(None);
     };
@@ -27,7 +31,7 @@ async fn at(seat: &dyn Commit, owner: &Owner, seq: u64) -> Result<Option<Record>
 
 impl Pairs {
     pub(in crate::mind) async fn load(
-        seat: &dyn Commit,
+        seat: &dyn RecordReader,
         owner: &Owner,
         mark: Mark,
         view: &dyn View,

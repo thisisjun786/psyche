@@ -30,7 +30,7 @@ pub(crate) use events::child_outcome;
 pub use events::{Event, EventKind, Reason};
 use psyche_outlets::{
     BoxFuture, Store,
-    commit::Commit,
+    commit::{Commit, RecordReader},
     model::Model,
     store::{Opened, StoreError, Writer},
 };
@@ -127,7 +127,7 @@ impl Error {
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Unavailable(part) => f.write_str(part.cause()),
+            Self::Unavailable(part) => f.write_str(&part.cause()),
             Self::Exists => f.write_str("The session already exists."),
             Self::Missing => f.write_str("The session does not exist."),
             Self::Setting(name) => write!(f, "The saved session has a different value for {name}."),
@@ -268,13 +268,9 @@ impl Icarus {
             )
             .with_hidden(parts.hidden.clone()),
         );
-        let has = |part| {
-            parts
-                .plugs
-                .note_names()
-                .any(|name| Module::contribution(name) == Some(part))
-        };
-        let health = RunHealth::new(has(Module::Moirai), parts.world || has(Module::Cradle));
+        let world = parts.world.then_some(Module::CRADLE);
+        let health = RunHealth::new(parts.plugs.engines().chain(world.clone()))
+            .with_workers(parts.plugs.workers().chain(world));
         Self {
             health,
             child: false,
@@ -282,6 +278,20 @@ impl Icarus {
             hands: parts.hands.clone(),
             parts: Arc::new(parts),
             private,
+        }
+    }
+    /// What to record beside the person's words. A child has neither a world
+    /// nor a resident of its own.
+    fn arrival(&self) -> psyche_outlets::store::Arrival {
+        let person = !self.child;
+        psyche_outlets::store::Arrival {
+            world_required: Some(person && self.health.required().contains(&Module::CRADLE)),
+            world_exchange: person
+                && self
+                    .parts
+                    .plugs
+                    .engines()
+                    .any(|part| part == Module::CRADLE),
         }
     }
     pub fn private_host(&self) -> &PrivateHost {
@@ -347,7 +357,7 @@ impl Icarus {
                         .app
                         .health
                         .cause()
-                        .map_or_else(|| err.to_string(), |part| part.cause().to_owned()),
+                        .map_or_else(|| err.to_string(), |part| part.cause().into_owned()),
                 );
             }
             drop(driver);
@@ -513,11 +523,6 @@ impl Drop for Events {
     }
 }
 
-const WORKERS: [(Module, &str); 2] = [
-    (Module::Moirai, "requires Moirai"),
-    (Module::Cradle, "requires Cradle"),
-];
-
 type Reply<T> = oneshot::Sender<Result<T, Error>>;
 // Keep normal requests bounded even if their callers drop the reply.
 // Stops share the same FIFO but never wait for a free request slot.
@@ -592,7 +597,7 @@ impl Live {
         self.health.clone()
     }
 
-    /// Each active engine has one reporting worker. On exhaustion close the
+    /// An engine declared with a worker has one that reports here. On exhaustion close the
     /// release gate immediately, even when the writer is preparing an action.
     /// The writer then records the terminal count before it parks.
     pub async fn worker_progress(
@@ -606,6 +611,7 @@ impl Live {
             .iter()
             .find(|(part, _)| *part == module)
             .ok_or(Error::Invalid("inactive background worker"))?;
+        let success = outcome.is_ok();
         if let Err(cause) = outcome
             && count.load(Ordering::Acquire) >= Self::WORKER_FAILURE_LIMIT - 1
         {
@@ -613,13 +619,13 @@ impl Live {
             let cause = if self.health.required().contains(&cause) {
                 cause
             } else {
-                module
+                module.clone()
             };
             self.health.halt(cause, Some(module));
             return Ok(Self::WORKER_FAILURE_LIMIT);
         }
         let n = self
-            .request(|reply| Command::Worker(module, outcome.is_ok(), reply))
+            .request(|reply| Command::Worker(module, success, reply))
             .await?;
         count.store(n, Ordering::Release);
         Ok(n)

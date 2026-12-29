@@ -23,9 +23,7 @@ fn unbind(messages: &mut [psyche_types::ConversationItem]) {
 
 impl Driver {
     pub(super) fn defer_preview(&self) -> bool {
-        self.app.parts.seat.is_some()
-            || self.app.health.required().contains(&Module::Moirai)
-            || self.app.health.required().contains(&Module::Cradle)
+        self.app.parts.seat.is_some() || self.app.health.engines().next().is_some()
     }
 
     async fn place(&mut self, id: MessageId) -> Result<(), Error> {
@@ -57,7 +55,8 @@ impl Driver {
             .iter()
             .filter_map(|i| match &i.event {
                 Entry::Note(name, note)
-                    if name == "moirai.heard" && note.from.iter().all(|s| !gone.contains(s)) =>
+                    if self.app.parts.plugs.recalls(name)
+                        && note.from.iter().all(|s| !gone.contains(s)) =>
                 {
                     Some(note)
                 }

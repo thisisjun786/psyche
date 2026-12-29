@@ -2251,7 +2251,6 @@ name = "psyche-seat-pg"
 version = "0.1.0-alpha.2"
 dependencies = [
  "psyche-outlets",
- "psyche-runtime",
  "psyche-storage",
  "psyche-types",
  "tokio",

@@ -377,12 +377,11 @@ pub fn execute(
 
 /// A failure that can only come from an engine working beside the conversation,
 /// once the turn is over. Losing the journal or the runtime is never one of them.
-fn beside_the_turn(error: &io::Error) -> Option<&'static str> {
+fn beside_the_turn(error: &io::Error) -> Option<String> {
     use psyche_runtime::{Error, Module};
     match error.get_ref()?.downcast_ref::<Error>()? {
-        Error::Unavailable(Module::Gateway) => Some("the model gateway is unavailable"),
-        Error::Unavailable(Module::Moirai) => Some("Moirai memory is unavailable"),
-        Error::Unavailable(Module::Cradle) => Some("Cradle is unavailable"),
+        Error::Unavailable(Module::Gateway) => Some("the model gateway is unavailable".into()),
+        Error::Unavailable(Module::Engine(name)) => Some(format!("{name} is unavailable")),
         _ => None,
     }
 }

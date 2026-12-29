@@ -9,7 +9,7 @@ use std::{
 
 use psyche_outlets::{
     At, Owner,
-    commit::{Commit, Record, Step, StepKey},
+    commit::{Record, RecordReader, Step, StepKey},
     outlets::SourceRef,
     past::{Line, Past, Stretch, What},
     run::{CallProfile, Urgency, WorkerError},
@@ -18,7 +18,8 @@ use psyche_outlets::{
 mod drawing;
 mod notes;
 mod told;
-pub use notes::Recall;
+pub(crate) use notes::{HEARD, OPENING};
+pub use notes::{Recall, require};
 pub(crate) use told::replaced;
 pub use told::{FactPlace, Remember};
 
@@ -26,7 +27,7 @@ const ENGINE: &str = "moirai";
 const VERSION: &str = "1";
 
 async fn history(
-    seat: &dyn Commit,
+    seat: &dyn RecordReader,
     engine: &str,
     owner: &Owner,
 ) -> Result<Vec<Record>, WorkerError> {
@@ -50,11 +51,11 @@ async fn history(
     }
 }
 
-async fn records(seat: &dyn Commit, owner: &Owner) -> Result<Vec<Record>, WorkerError> {
+async fn records(seat: &dyn RecordReader, owner: &Owner) -> Result<Vec<Record>, WorkerError> {
     history(seat, ENGINE, owner).await
 }
 
-async fn finished(seat: &dyn Commit, owner: &Owner) -> Result<HashSet<StepKey>, WorkerError> {
+async fn finished(seat: &dyn RecordReader, owner: &Owner) -> Result<HashSet<StepKey>, WorkerError> {
     let mut done = HashSet::new();
     let mut after = 0;
     loop {
@@ -133,7 +134,7 @@ struct Material {
 
 /// A restart reconstructs progress from the host's receipts.
 pub struct Moirai {
-    seat: Arc<dyn Commit>,
+    seat: Arc<dyn RecordReader>,
     past: Option<Arc<dyn Past>>,
     profile: CallProfile,
     urgency: Urgency,
@@ -219,7 +220,7 @@ fn pending(
 }
 
 impl Moirai {
-    pub fn new(seat: Arc<dyn Commit>, model: String, effort: String) -> Self {
+    pub fn new(seat: Arc<dyn RecordReader>, model: String, effort: String) -> Self {
         Self {
             past: None,
             seat,

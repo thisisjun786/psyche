@@ -1441,3 +1441,84 @@ async fn snapshot_fails_closed_on_rotated_credentials_damage_and_links() {
     fs::write(&path, &before[..before.len() - 1]).unwrap();
     assert!(db.backup_journals().is_err());
 }
+
+#[tokio::test]
+async fn what_a_run_depends_on_is_saved_beside_the_words_and_copied_by_a_fork() {
+    use psyche_outlets::store::Arrival;
+    let dir = Folder::new("arrival");
+    let db = Sessions::at(&dir.0);
+    let mut s = start(&db).await;
+    // The words already in the journal were saved without one.
+    let mut expected = vec![Arrival::default()];
+    for (id, world_required, world_exchange) in [
+        (2, None, false),
+        (3, Some(false), false),
+        (4, Some(true), false),
+        (5, Some(true), true),
+    ] {
+        let arrival = Arrival {
+            world_required,
+            world_exchange,
+        };
+        s = s.with_arrival(arrival);
+        say(&mut s, id, "a line").await;
+        expected.push(arrival);
+    }
+    let last = s.items().unwrap().last().unwrap().seq;
+    let read = |s: &Session<FileStore>| -> Vec<Arrival> {
+        let items = s.items().unwrap().iter();
+        items.filter_map(|item| s.arrival(item).unwrap()).collect()
+    };
+    let source = s.key().clone();
+    drop(s);
+    assert_eq!(read(&resume(&db, &source).await), expected);
+    let copy = db.fork(&source, last, "copy").await.unwrap();
+    assert_eq!(read(&resume(&db, &copy).await), expected);
+}
+
+#[tokio::test]
+async fn an_arrival_field_of_another_type_damages_its_line() {
+    struct Lines(Vec<Json>);
+    impl psyche_record::Store for Lines {
+        fn open(
+            &self,
+            key: SessionKey,
+        ) -> psyche_outlets::BoxFuture<'_, Result<psyche_outlets::store::Opened, StoreError>>
+        {
+            Box::pin(async {
+                Ok(psyche_outlets::store::Opened {
+                    writer: psyche_outlets::store::Writer::issue(key, 1),
+                    lines: self.0.clone(),
+                    torn: false,
+                })
+            })
+        }
+        fn append<'a>(
+            &'a self,
+            _: &'a mut psyche_outlets::store::Writer,
+            _: u64,
+            _: &'a [Json],
+        ) -> psyche_outlets::BoxFuture<'a, Result<u64, StoreError>> {
+            unreachable!("the journal is only read")
+        }
+    }
+    let dir = Folder::new("arrival-type");
+    let mut s = start(&Sessions::at(&dir.0)).await;
+    let seq = say(&mut s, 2, "a line").await - 1;
+    let gate = Gate::new(Box::new(Deny));
+    for field in ["world_required", "world_exchange"] {
+        for value in [
+            serde_json::json!("true"),
+            serde_json::json!(1),
+            serde_json::json!(null),
+        ] {
+            let mut lines = s.read().to_vec();
+            let line = &mut lines[seq as usize - 1];
+            let mut raw: serde_json::Value = serde_json::from_str(&line.0).unwrap();
+            raw[field] = value;
+            line.0 = raw.to_string();
+            let opened = Session::open(key(), s.run(), &gate, Lines(lines)).await;
+            assert_eq!(opened.err(), Some(StoreError::Damaged { seq }), "{field}");
+        }
+    }
+}

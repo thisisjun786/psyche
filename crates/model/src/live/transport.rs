@@ -371,10 +371,25 @@ impl Gateway {
                 let route = Self::chat_route(&base, account, &key)?;
                 (key, Some(route))
             }
-            _ => {
-                return Err(ModelError::Fatal(
-                    "Invalid gateway selection or format".into(),
-                ));
+            // Name the setting to change, and never repeat the credential.
+            (selected, reference) => {
+                let why = match (selected, reference) {
+                    (Some("RIYA" | "riya"), true) => {
+                        "PSYCHE_GATEWAY=RIYA needs PSYCHE_FORMAT=openai-responses"
+                    }
+                    (Some("RIYA" | "riya"), false) => {
+                        "ICARUS_API_KEY holds a key itself, but PSYCHE_GATEWAY=RIYA takes a \
+                         reference to one. Save the key in a file and set \
+                         ICARUS_API_KEY=RIYA_FILE:/absolute/path, or store it with \
+                         `psyche key set ACCOUNT`, set RIYA_ACCOUNT=ACCOUNT and unset ICARUS_API_KEY"
+                    }
+                    (Some("external"), true) => {
+                        "ICARUS_API_KEY is a RIYA key reference. Set PSYCHE_GATEWAY=RIYA to use \
+                         it, or give the external gateway its own key"
+                    }
+                    _ => "PSYCHE_GATEWAY must be external, RIYA or a supported subscription",
+                };
+                return Err(ModelError::Fatal(why.into()));
             }
         };
         Self::open(format, affinity, (&base, &key), recorder, riya)

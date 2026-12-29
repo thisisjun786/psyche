@@ -10,17 +10,7 @@ fn page(n: usize) -> i64 {
     i64::try_from(n).unwrap_or(i64::MAX)
 }
 
-impl Commit for PostgresSeat {
-    fn claim(&self, step: Step, now: At, hold: u64, tries: u8) -> BoxFuture<'_, Result<Claimed>> {
-        Box::pin(self.acquire(step, now, hold, tries))
-    }
-    fn release(&self, claim: Claim) -> BoxFuture<'_, Result<()>> {
-        Box::pin(self.yield_claim(claim))
-    }
-    fn commit(&self, claim: Claim, proposals: Vec<Proposal>) -> BoxFuture<'_, Result<Committed>> {
-        self.finish_step(claim, proposals, Disposition::Ready)
-    }
-
+impl RecordReader for PostgresSeat {
     fn read<'a>(
         &'a self,
         engine: &'a str,
@@ -157,6 +147,18 @@ impl Commit for PostgresSeat {
                 })
                 .collect())
         })
+    }
+}
+
+impl Commit for PostgresSeat {
+    fn claim(&self, step: Step, now: At, hold: u64, tries: u8) -> BoxFuture<'_, Result<Claimed>> {
+        Box::pin(self.acquire(step, now, hold, tries))
+    }
+    fn release(&self, claim: Claim) -> BoxFuture<'_, Result<()>> {
+        Box::pin(self.yield_claim(claim))
+    }
+    fn commit(&self, claim: Claim, proposals: Vec<Proposal>) -> BoxFuture<'_, Result<Committed>> {
+        self.finish_step(claim, proposals, Disposition::Ready)
     }
 
     fn start<'a>(&'a self, engine: &'a str) -> BoxFuture<'a, Result<u64>> {

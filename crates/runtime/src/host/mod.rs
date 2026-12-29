@@ -8,7 +8,7 @@ pub mod preview;
 pub mod private;
 pub mod session;
 use psyche_outlets::{
-    commit::{Commit, Unsure},
+    commit::{RecordReader, Unsure},
     outlets::SourceRef,
 };
 
@@ -39,7 +39,10 @@ impl outbound::Privacy<'_> {
 
 /// Check immediately before building a request. Uncertainty after the retry
 /// must stop preparation, even if the previous request succeeded.
-pub async fn fallen(seat: &dyn Commit, sources: &[SourceRef]) -> Result<Vec<SourceRef>, Unsure> {
+pub async fn fallen(
+    seat: &dyn RecordReader,
+    sources: &[SourceRef],
+) -> Result<Vec<SourceRef>, Unsure> {
     if sources.is_empty() {
         return Ok(Vec::new());
     }

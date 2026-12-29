@@ -28,7 +28,7 @@ use super::{
 };
 use psyche_outlets::{
     At, BoxFuture, Cancel, Owner,
-    commit::{Commit, Proposal, Step, StepKey, WriteAuthority},
+    commit::{Proposal, RecordReader, Step, StepKey, WriteAuthority},
     outlets::SourceRef,
     past::Past,
     run::{Asked, CallKind, CallProfile, Private, Runs, Todo, Worker, WorkerError},
@@ -135,7 +135,7 @@ type LiveJudge = dyn Fn(
 #[derive(Clone)]
 pub struct Engine {
     live_judge: Option<Arc<LiveJudge>>,
-    seat: Arc<dyn Commit>,
+    seat: Arc<dyn RecordReader>,
     past: Arc<dyn Past>,
     past_epoch: Moment,
     view: Arc<dyn View>,
@@ -157,7 +157,7 @@ pub struct Engine {
 
 impl Engine {
     pub fn new(
-        seat: Arc<dyn Commit>,
+        seat: Arc<dyn RecordReader>,
         past: Arc<dyn Past>,
         view: Arc<dyn View>,
         model: String,

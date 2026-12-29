@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 use super::*;
+use psyche_outlets::commit::RecordReader;
 use psyche_outlets::{
     BoxFuture,
     model::{Answering, Model},

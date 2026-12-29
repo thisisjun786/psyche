@@ -4,6 +4,7 @@ use crate::mind::{
     reading::Reading,
     thought::{Material, Offer, Question, Thought},
 };
+use psyche_outlets::commit::RecordReader;
 use std::{
     pin::pin,
     task::{Context, Waker},

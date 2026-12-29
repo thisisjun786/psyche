@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 use super::{PostgresSeat, client, config, name};
-use psyche_outlets::commit::{Claimed, Commit, Step, StepKey};
+use psyche_outlets::commit::{Claimed, Commit, RecordReader, Step, StepKey};
 use psyche_types::{At, Owner};
 use std::time::{Duration, Instant};
 use tokio_postgres::{Client, Config, NoTls, Transaction};

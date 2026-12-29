@@ -3,7 +3,7 @@
 use super::{FactPlace, Moirai, Recall, Remember, seat::Seat};
 use psyche_outlets::{
     At, BoxFuture, Cancel, Json, Owner,
-    commit::{Claimed, Commit, Committed, Unsure},
+    commit::{Claimed, Commit, Committed, RecordReader, Unsure},
     outlets::{Cx, Heard, HeardIn, How, Note, Plug, Seen, SourceRef},
     past::{By, Line, Past, Stretch, What},
     run::{Asked, Todo, Worker},

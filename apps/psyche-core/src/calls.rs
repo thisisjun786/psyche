@@ -25,6 +25,8 @@ const MAX_OUTPUT: &str = "PSYCHE_MAX_OUTPUT";
 /// many statements at once does not fit in a short answer, and a cut answer
 /// holds up that work until its claim expires.
 pub(crate) const MEMORY: u32 = 32_768;
+/// Output tokens for a short typed judgment under a deadline.
+pub(crate) const SHORT: u32 = 4096;
 /// Output tokens for one step of World, thinking included. Even at low effort
 /// a model can think past a few thousand tokens and leave no room for the answer.
 pub(crate) const WORLD: u32 = 32_768;

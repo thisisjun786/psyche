@@ -14,7 +14,7 @@ use psyche_cognition::mind::{
 };
 use psyche_outlets::{
     At,
-    commit::{Claim, Claimed, Commit, Committed, Proposal, Refusal, Step, Unsure},
+    commit::{Claim, Claimed, Commit, Committed, Proposal, RecordReader, Refusal, Step, Unsure},
     run::{Asked, Todo, Worker},
 };
 use serde_json::{Value, json};

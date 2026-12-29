@@ -566,7 +566,7 @@ async fn foreground_preempts_idle_across_guards_without_cancelling_the_caller() 
 #[derive(Default)]
 struct Checks(Mutex<VecDeque<Result<bool, Unsure>>>);
 
-impl Commit for Checks {
+impl RecordReader for Checks {
     fn fallen<'a>(
         &'a self,
         sources: &'a [SourceRef],
@@ -588,15 +588,6 @@ impl Commit for Checks {
     ) -> BoxFuture<'_, Result<Vec<(u64, SourceRef)>, Unsure>> {
         unreachable!()
     }
-    fn claim(&self, _: Step, _: At, _: u64, _: u8) -> BoxFuture<'_, Result<Claimed, Unsure>> {
-        unreachable!()
-    }
-    fn release(&self, _: Claim) -> BoxFuture<'_, Result<(), Unsure>> {
-        unreachable!()
-    }
-    fn commit(&self, _: Claim, _: Vec<Proposal>) -> BoxFuture<'_, Result<Committed, Unsure>> {
-        unreachable!()
-    }
     fn read<'a>(
         &'a self,
         _: &'a str,
@@ -613,6 +604,18 @@ impl Commit for Checks {
         _: u64,
         _: usize,
     ) -> BoxFuture<'a, Result<Vec<(u64, StepKey)>, Unsure>> {
+        unreachable!()
+    }
+}
+
+impl Commit for Checks {
+    fn claim(&self, _: Step, _: At, _: u64, _: u8) -> BoxFuture<'_, Result<Claimed, Unsure>> {
+        unreachable!()
+    }
+    fn release(&self, _: Claim) -> BoxFuture<'_, Result<(), Unsure>> {
+        unreachable!()
+    }
+    fn commit(&self, _: Claim, _: Vec<Proposal>) -> BoxFuture<'_, Result<Committed, Unsure>> {
         unreachable!()
     }
     fn stop<'a>(&'a self, _: &'a str) -> BoxFuture<'a, Result<u64, Unsure>> {

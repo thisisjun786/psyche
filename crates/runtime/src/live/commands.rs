@@ -60,7 +60,8 @@ impl Driver {
                 self.journal.clone(),
             )
             .await?
-            .with_hidden(self.app.parts.hidden.clone());
+            .with_hidden(self.app.parts.hidden.clone())
+            .with_arrival(self.app.arrival());
             self.run = Run::new(self.run.limits);
             self.active = false;
             self.answer = None;
@@ -70,13 +71,14 @@ impl Driver {
         if !self.active {
             // Attach dependencies before accepting words. A resume may change
             // future runs, but cannot drop an unfinished run's requirements.
-            for (part, marker) in WORKERS {
-                if self.app.health.required().contains(&part) {
-                    if self.session.stored_text(marker) != marker {
-                        return Err(Error::Unavailable(part));
-                    }
-                    self.session.note(marker).await?;
+            for part in self.app.health.engines() {
+                let Some(marker) = part.marker() else {
+                    continue;
+                };
+                if self.session.stored_text(&marker) != marker {
+                    return Err(Error::Unavailable(part.clone()));
                 }
+                self.session.note(&marker).await?;
             }
         }
         let id = MessageId(self.session.read().len() as u64 + 1);
@@ -186,12 +188,10 @@ impl Driver {
         }
         Ok(())
     }
-    fn streak(&self, part: Module) -> Result<(&'static str, u32), Error> {
-        let prefix = match part {
-            Module::Moirai => "memory failures ",
-            Module::Cradle => "world failures ",
-            _ => return Err(Error::Invalid("not a background worker")),
-        };
+    fn streak(&self, part: &Module) -> Result<(String, u32), Error> {
+        let prefix = part
+            .failures()
+            .ok_or(Error::Invalid("not a background worker"))?;
         // A worker can span several turns. Its streak ends at confirmed
         // progress, never at a new prompt, a wake or a process restart.
         let prior = self
@@ -200,13 +200,13 @@ impl Driver {
             .iter()
             .rev()
             .find_map(|line| {
-                if !line.0.contains(prefix) {
+                if !line.0.contains(&prefix) {
                     return None;
                 }
                 let raw = serde_json::from_str::<serde_json::Value>(&line.0).ok()?;
                 raw["note"]
                     .as_str()?
-                    .strip_prefix(prefix)?
+                    .strip_prefix(&prefix)?
                     .parse::<u32>()
                     .ok()
             })
@@ -215,21 +215,18 @@ impl Driver {
     }
 
     pub(super) fn worker_counts(&self) -> impl Iterator<Item = (Module, u32)> + '_ {
-        WORKERS
-            .into_iter()
-            .filter(|(part, _)| self.app.health.required().contains(part))
-            .map(|(part, _)| {
-                let count = if self
-                    .held
-                    .as_ref()
-                    .is_some_and(|workers| workers.contains(&part))
-                {
-                    Live::WORKER_FAILURE_LIMIT
-                } else {
-                    self.streak(part).expect("known worker").1
-                };
-                (part, count)
-            })
+        self.app.health.workers().map(|part| {
+            let count = if self
+                .held
+                .as_ref()
+                .is_some_and(|workers| workers.contains(part))
+            {
+                Live::WORKER_FAILURE_LIMIT
+            } else {
+                self.streak(part).expect("known worker").1
+            };
+            (part.clone(), count)
+        })
     }
 
     pub(super) fn needs_repair(&self) -> bool {
@@ -242,7 +239,7 @@ impl Driver {
         part: Module,
         success: bool,
     ) -> Result<u32, Error> {
-        let (prefix, prior) = self.streak(part)?;
+        let (prefix, prior) = self.streak(&part)?;
         let count = if success { 0 } else { prior.saturating_add(1) };
         if prior != count {
             let marker = format!("{prefix}{count}");
@@ -252,7 +249,7 @@ impl Driver {
             self.session.note(&marker).await?;
         }
         if success && let Some(workers) = &mut self.held {
-            workers.retain(|&worker| worker != part);
+            workers.retain(|worker| *worker != part);
         }
         Ok(count)
     }

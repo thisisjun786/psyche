@@ -9,6 +9,7 @@ mod current;
 #[cfg(any(test, feature = "evaluation-clock"))]
 mod evaluation;
 pub(crate) mod judgments;
+mod model_judge;
 mod tiers;
 use crate::calls::Calls;
 pub use judgments::JudgmentObserver;
@@ -35,7 +36,11 @@ use psyche_types::{
 };
 use sha2::{Digest, Sha256};
 use std::path::Path;
-use std::sync::{Arc, OnceLock, mpsc::SyncSender};
+use std::sync::{
+    Arc, OnceLock,
+    atomic::{AtomicBool, Ordering},
+    mpsc::SyncSender,
+};
 use std::time::{SystemTime, UNIX_EPOCH};
 pub(crate) use tiers::budget_name;
 
@@ -523,8 +528,6 @@ impl Clock for Wall {
 struct Locked {
     file: Arc<FileStore>,
     files: crate::forget::Files,
-    world_required: bool,
-    resident: bool,
     // Stored on the opening envelope. Markdown within either part is arbitrary.
     addition_bytes: Option<usize>,
 }
@@ -534,8 +537,6 @@ impl Locked {
         Self {
             file: Arc::new(file),
             files,
-            world_required: false,
-            resident: false,
             addition_bytes: None,
         }
     }
@@ -568,7 +569,10 @@ struct JournalTalks {
 impl crate::cradle::Talks for JournalTalks {
     fn told(&self) -> Result<Vec<Note>, String> {
         self.db
-            .delivered_notes(&self.key.owner, &["cradle.today", "cradle.heard"])
+            .delivered_notes(
+                &self.key.owner,
+                &[crate::cradle::TODAY, crate::cradle::HEARD],
+            )
             .map_err(|e| format!("cannot read delivered notes: {e:?}"))
     }
 
@@ -671,7 +675,7 @@ fn load_cradle(
             .recv_timeout(std::time::Duration::from_millis(Opening::LIMIT_MS))
             .map_err(|_| "Cradle did not start in time")?
     });
-    result.map_err(|_| Failure::new(Exit::Session, Module::Cradle.cause()))
+    result.map_err(|_| Failure::new(Exit::Session, Module::CRADLE.cause()))
 }
 
 impl Store for Locked {
@@ -686,8 +690,6 @@ impl Store for Locked {
     ) -> BoxFuture<'a, Result<u64, StoreError>> {
         Box::pin(async move {
             let mut tagged = None;
-            // Dependency markers can survive a crash before words arrive and
-            // are dropped by forks. Bind participation to the arrival itself.
             for (i, raw) in lines.iter().enumerate() {
                 if !raw.0.contains(r#""words""#) {
                     continue;
@@ -699,10 +701,6 @@ impl Store for Locked {
                     continue;
                 }
                 self.files.attach(seq, &mut envelope);
-                envelope["world_required"] = self.world_required.into();
-                if self.resident {
-                    envelope["world_exchange"] = true.into();
-                }
                 tagged.get_or_insert_with(|| lines.to_vec())[i] = Json(envelope.to_string());
             }
             if after == 0
@@ -1186,6 +1184,13 @@ impl Backend for App {
         }
         let pieria = engines.iter().any(|name| name == "pieria");
         let switches = crate::pieria::Switches::from_env()?;
+        let off = switches.off(pieria);
+        if !pieria && !switches.named().is_empty() {
+            eprintln!(
+                "psyche: {} has no effect without the pieria engine. Add pieria to --engines or PSYCHE_ENGINES",
+                switches.named().join(", ")
+            );
+        }
         if switches.actions && dedicated.is_none() {
             return Err(Failure::new(
                 Exit::Config,
@@ -1397,8 +1402,6 @@ impl Backend for App {
         } else {
             Cradle::default()
         };
-        store.world_required = cradle.worker.is_some();
-        store.resident = cradle.talk.is_some();
         let mut parts = Parts::new(Arc::new(model), gate, move |requested| {
             if requested == &parent {
                 return Ok(store.clone());
@@ -1446,6 +1449,31 @@ impl Backend for App {
             moirai,
         ));
         let pieria_error = |cause: &str| Failure::new(Exit::Session, cause);
+        let judge = Arc::new(judgments::Judge::new(
+            judgments.clone(),
+            (&tiers, &opening.model),
+            seat.clone(),
+            key.owner.clone(),
+        ));
+        if let Some(mood) = switches.tone.filter(|_| pieria) {
+            let (db, key) = (db.clone(), key.clone());
+            plugs
+                .heard
+                .push(Box::new(crate::pieria::tone::Tone { db, key, mood }));
+        }
+        let questions = if switches.decisions && pieria {
+            let questions = Arc::new(crate::pieria::questions::Questions::new(
+                seat.clone(),
+                key.owner.clone(),
+                &opening.grant.folder,
+                exclusions.clone(),
+            ));
+            rt.block_on(crate::seat::announced(questions.open()))
+                .map_err(pieria_error)?;
+            Some(questions)
+        } else {
+            None
+        };
         let adaptation = match switches.adaptation {
             Some(repetitions) if pieria => {
                 let rules = Arc::new(crate::pieria::rules::Adaptation::new(
@@ -1454,6 +1482,7 @@ impl Backend for App {
                     key.clone(),
                     exclusions.clone(),
                     repetitions,
+                    judge.clone(),
                 ));
                 rt.block_on(crate::seat::announced(rules.open()))
                     .map_err(pieria_error)?;
@@ -1470,11 +1499,11 @@ impl Backend for App {
                 let may_read = opening.grant.tools.iter().any(|tool| tool == "read");
                 let room = Arc::new(crate::pieria::contacts::Contacts::new(
                     seat.clone(),
-                    key.owner.clone(),
+                    (db.clone(), key.clone()),
                     policy,
                     (folder, may_read),
                     exclusions.clone(),
-                    judgments.clone(),
+                    judge.clone(),
                 ));
                 rt.block_on(crate::seat::announced(room.open()))
                     .map_err(pieria_error)?;
@@ -1591,6 +1620,9 @@ impl Backend for App {
                 plugs.heard.push(Box::new(recall));
             }
         }
+        if moirai {
+            psyche_cognition::moirai::require(&mut plugs);
+        }
         if let Some(talk) = cradle.talk {
             if !resumed {
                 plugs.opening.push(Box::new(talk.clone()));
@@ -1599,6 +1631,7 @@ impl Backend for App {
                 key: key.clone(),
                 talk,
             }));
+            crate::cradle::require(&mut plugs);
         }
         parts.world = cradle.worker.is_some();
         parts.worker = worker_opening;
@@ -1811,6 +1844,8 @@ impl Backend for App {
                 removal,
                 adaptation,
                 contacts,
+                questions,
+                off,
             },
             interrupted,
         )

@@ -49,6 +49,8 @@ pub struct Bridge {
     pump: JoinHandle<()>,
     adaptation: Option<Arc<crate::pieria::rules::Adaptation>>,
     contacts: Option<Arc<crate::pieria::contacts::Contacts>>,
+    questions: Option<Arc<crate::pieria::questions::Questions>>,
+    off: crate::pieria::Off,
     /// Presents due reports and check-ins while the conversation is open.
     presenter: Option<JoinHandle<()>>,
     rt: Runtime,
@@ -68,6 +70,8 @@ pub(crate) struct Opened {
     pub removal: Option<String>,
     pub adaptation: Option<Arc<crate::pieria::rules::Adaptation>>,
     pub contacts: Option<Arc<crate::pieria::contacts::Contacts>>,
+    pub questions: Option<Arc<crate::pieria::questions::Questions>>,
+    pub off: crate::pieria::Off,
 }
 
 #[derive(Clone)]
@@ -328,6 +332,8 @@ impl Bridge {
             removal,
             adaptation,
             contacts,
+            questions,
+            off,
         } = opened;
         let journal = Journal { db, key };
         let announce = |event| {
@@ -383,6 +389,9 @@ impl Bridge {
                 return Err(error.into());
             }
         };
+        if first {
+            rt.block_on(hear(adaptation.as_ref(), &journal));
+        }
         let mut projection = Projection {
             journal: journal.clone(),
             questions: HashMap::new(),
@@ -413,6 +422,10 @@ impl Bridge {
             .clone()
             .filter(|_| !first)
             .map(|room| rt.spawn(room.run(events.clone(), background.cancel.clone())));
+        if let Some(open) = questions.clone().filter(|_| !first) {
+            let (room, events) = (contacts.clone(), events.clone());
+            rt.spawn(async move { ask(&open, room.as_deref(), &events).await });
+        }
         let mut stream = live.events();
         let wake = background.wake.clone();
         let cancel = background.cancel.clone();
@@ -486,6 +499,8 @@ impl Bridge {
             pump,
             adaptation,
             contacts,
+            questions,
+            off,
             presenter,
         })
     }
@@ -629,13 +644,15 @@ impl Bridge {
             | Request::Promise { .. }
             | Request::CheckIn { .. }
             | Request::Offer { .. } => self.contact(request).await?,
+            Request::Undecided { .. } | Request::Decide { .. } => self.undecided(request).await?,
         }])
     }
 
     async fn adapt(&self, request: Request) -> Result<Event, Error> {
-        let rules = self.adaptation.as_ref().ok_or(Error::Invalid(
-            "Corrections are off. Set PSYCHE_ADAPTATION.",
-        ))?;
+        let rules = self
+            .adaptation
+            .as_ref()
+            .ok_or(Error::Invalid(self.off.corrections))?;
         match request {
             Request::SetCase {
                 id,
@@ -658,9 +675,13 @@ impl Bridge {
                     _ => None,
                 });
                 let message = message.unwrap_or_default();
-                rules
+                let saved = rules
                     .correct(id, (source, message), &change, kind, origin)
-                    .await
+                    .await;
+                if saved.is_ok() {
+                    advise(rules);
+                }
+                saved
             }
             Request::DecideRule {
                 id,
@@ -668,9 +689,14 @@ impl Bridge {
                 decision,
                 recipient,
             } => {
-                rules
+                let decided = rules
                     .decide(id, &rule, decision, recipient.as_deref())
-                    .await
+                    .await;
+                if decided.is_ok() {
+                    // Other proposals may have been compared with this one.
+                    advise(rules);
+                }
+                decided
             }
             request => rules.list(request.id()).await,
         }
@@ -681,7 +707,7 @@ impl Bridge {
         let room = self
             .contacts
             .as_ref()
-            .ok_or(Error::Invalid("Contacts are off. Set PSYCHE_CONTACTS."))?;
+            .ok_or(Error::Invalid(self.off.contacts))?;
         match request {
             Request::Promise {
                 id,
@@ -704,6 +730,31 @@ impl Bridge {
                 Err(cause) => Err(cause),
             },
             request => room.view(request.id()).await,
+        }
+        .map_err(Error::Invalid)
+    }
+
+    async fn undecided(&self, request: Request) -> Result<Event, Error> {
+        let open = self
+            .questions
+            .as_ref()
+            .ok_or(Error::Invalid(self.off.decisions))?;
+        match request {
+            Request::Undecided {
+                id,
+                seq: Some(seq),
+                text: Some(text),
+            } => {
+                let key = &self.journal.key;
+                let source = user_source(key, &self.journal.db.entries(key)?, seq)?;
+                open.note(id, source, &text).await
+            }
+            Request::Decide {
+                id,
+                decision,
+                choice,
+            } => open.decide(id, &decision, choice).await,
+            request => open.list(request.id()).await,
         }
         .map_err(Error::Invalid)
     }
@@ -752,7 +803,90 @@ impl Bridge {
             message: message.0.to_string(),
         });
         events.extend(closed);
+        // The message itself steers this answer. The record steers later ones.
+        if hear(self.adaptation.as_ref(), &self.journal).await
+            && let Some(rules) = &self.adaptation
+        {
+            if let Ok(list) = rules.list(id).await {
+                events.push(list);
+            }
+            advise(rules);
+        }
         Ok(events)
+    }
+}
+
+/// Review the corrections in the background. The list must not wait for a judge.
+fn advise(rules: &Arc<crate::pieria::rules::Adaptation>) {
+    let rules = rules.clone();
+    tokio::spawn(async move {
+        if let Err(cause) = rules.advise().await {
+            eprintln!("psyche: cannot review the corrections ({cause})");
+        }
+    });
+}
+
+/// Keep a lasting correction from the latest message. The message is already
+/// accepted, so a failure here is reported and costs only the record.
+async fn hear(
+    adaptation: Option<&Arc<crate::pieria::rules::Adaptation>>,
+    journal: &Journal,
+) -> bool {
+    let Some(rules) = adaptation else {
+        return false;
+    };
+    let key = &journal.key;
+    let Ok(entries) = journal.db.entries(key) else {
+        eprintln!("psyche: cannot check the message for a correction");
+        return false;
+    };
+    let last = entries
+        .items
+        .iter()
+        .rev()
+        .find_map(|item| match &item.event {
+            Entry::Words(message) => Some((item, message.text.as_str())),
+            _ => None,
+        });
+    let Some((item, text)) = last else {
+        return false;
+    };
+    let source = crate::evidence::source(key, item, &entries.origins);
+    match rules.hear(source, text).await {
+        Ok(kept) => kept,
+        Err(cause) => {
+            eprintln!("psyche: a correction in the message was not kept ({cause})");
+            false
+        }
+    }
+}
+
+/// Ask about one decision that is due, unless the person wants quiet.
+async fn ask(
+    open: &crate::pieria::questions::Questions,
+    room: Option<&crate::pieria::contacts::Contacts>,
+    events: &SyncSender<Input>,
+) {
+    let result = async {
+        if let Some(room) = room
+            && !room.welcomes().await?
+        {
+            return Ok(());
+        }
+        let Some(event) = open.due().await? else {
+            return Ok(());
+        };
+        let Event::DecisionQuestion { decision, .. } = &event else {
+            return Ok(());
+        };
+        let decision = decision.clone();
+        if crate::pieria::contacts::show(events, Box::new(event)).await {
+            open.delivered(&decision).await?;
+        }
+        Ok::<(), &str>(())
+    };
+    if let Err(cause) = result.await {
+        eprintln!("psyche: cannot check the open decisions ({cause})");
     }
 }
 

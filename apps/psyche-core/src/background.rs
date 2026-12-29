@@ -77,7 +77,7 @@ impl Drop for WorkerRun {
     fn drop(&mut self) {
         // Tokio catches a panic long before the host joins the job at shutdown.
         if std::thread::panicking() {
-            self.stop(self.module);
+            self.stop(self.module.clone());
         }
     }
 }
@@ -146,14 +146,14 @@ impl Background {
         };
         let job = async move {
             run.module = match worker.name() {
-                "moirai" => Module::Moirai,
-                "world" => Module::Cradle,
+                "moirai" => Module::MOIRAI,
+                "world" => Module::CRADLE,
                 _ => Module::Icarus,
             };
-            let module = run.module;
+            let module = run.module.clone();
             let cancel = &run.cancel;
             let live = run.live.as_ref();
-            let mut repair = live.is_some_and(|live| live.pending_repair(module));
+            let mut repair = live.is_some_and(|live| live.pending_repair(module.clone()));
             if cancel.is_cancelled() {
                 return;
             }
@@ -207,14 +207,14 @@ impl Background {
                     let cause = match result.outcome {
                         Outcome::ModelFailed(_) => Module::Gateway,
                         Outcome::Unsure(_) => Module::Mnemosyne,
-                        _ => module,
+                        _ => module.clone(),
                     };
                     let (reason, stop_on_close) = match result.outcome {
                         Outcome::Committed(Committed::Written(_) | Committed::Already(_))
                         | Outcome::Already => {
                             if (first || failures > 0)
                                 && let Some(live) = live
-                                && live.worker_progress(module, Ok(())).await.is_err()
+                                && live.worker_progress(module.clone(), Ok(())).await.is_err()
                             {
                                 return run.stop(Module::Mnemosyne);
                             }
@@ -244,7 +244,7 @@ impl Background {
                                 // lookup succeeds. A wake by itself leaves the streak intact.
                                 if (first || failures > 0)
                                     && let Some(live) = live
-                                    && live.worker_progress(module, Ok(())).await.is_err()
+                                    && live.worker_progress(module.clone(), Ok(())).await.is_err()
                                 {
                                     return run.stop(Module::Mnemosyne);
                                 }
@@ -391,7 +391,10 @@ impl Background {
                             ))
                     ) {
                         let attempts = if let Some(live) = live {
-                            match live.worker_progress(module, Err(cause)).await {
+                            match live
+                                .worker_progress(module.clone(), Err(cause.clone()))
+                                .await
+                            {
                                 Ok(attempts) => attempts,
                                 Err(_) => return run.stop(Module::Mnemosyne),
                             }

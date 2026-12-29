@@ -2,7 +2,7 @@
 use psyche_model::wire::{affinity, wire};
 use psyche_outlets::{
     At, BoxFuture, Cancel, Owner,
-    commit::{Commit, Committed, Record},
+    commit::{Commit, Committed, Record, RecordReader},
     model::*,
     run::Worker,
 };

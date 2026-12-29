@@ -3,7 +3,7 @@ use super::*;
 use crate::live::{Decision, Feed, How, Icarus, Live, Parts, SessionSeat, Status, Stopped};
 use psyche_outlets::{
     BoxFuture, Store,
-    commit::{Claim, Claimed, Commit},
+    commit::{Claim, Claimed, Commit, RecordReader},
     model::{Answering, Model},
     store::{Opened, StoreError, Writer},
 };
@@ -103,26 +103,7 @@ struct MemSeat {
     fallen: Mutex<HashSet<String>>,
 }
 
-impl Commit for MemSeat {
-    fn claim<'a>(
-        &'a self,
-        _: psyche_outlets::commit::Step,
-        _: psyche_types::At,
-        _: u64,
-        _: u8,
-    ) -> BoxFuture<'a, Result<Claimed, Unsure>> {
-        Box::pin(async { Err(Unsure("unused".into())) })
-    }
-    fn release<'a>(&'a self, _: Claim) -> BoxFuture<'a, Result<(), Unsure>> {
-        Box::pin(async { Ok(()) })
-    }
-    fn commit<'a>(
-        &'a self,
-        _: Claim,
-        _: Vec<psyche_outlets::commit::Proposal>,
-    ) -> BoxFuture<'a, Result<psyche_outlets::commit::Committed, Unsure>> {
-        Box::pin(async { Err(Unsure("unused".into())) })
-    }
+impl RecordReader for MemSeat {
     fn read<'a>(
         &'a self,
         _: &'a str,
@@ -159,6 +140,28 @@ impl Commit for MemSeat {
         _: usize,
     ) -> BoxFuture<'a, Result<Vec<(u64, SourceRef)>, Unsure>> {
         Box::pin(async { Ok(vec![]) })
+    }
+}
+
+impl Commit for MemSeat {
+    fn claim<'a>(
+        &'a self,
+        _: psyche_outlets::commit::Step,
+        _: psyche_types::At,
+        _: u64,
+        _: u8,
+    ) -> BoxFuture<'a, Result<Claimed, Unsure>> {
+        Box::pin(async { Err(Unsure("unused".into())) })
+    }
+    fn release<'a>(&'a self, _: Claim) -> BoxFuture<'a, Result<(), Unsure>> {
+        Box::pin(async { Ok(()) })
+    }
+    fn commit<'a>(
+        &'a self,
+        _: Claim,
+        _: Vec<psyche_outlets::commit::Proposal>,
+    ) -> BoxFuture<'a, Result<psyche_outlets::commit::Committed, Unsure>> {
+        Box::pin(async { Err(Unsure("unused".into())) })
     }
     fn stop<'a>(&'a self, _: &'a str) -> BoxFuture<'a, Result<u64, Unsure>> {
         Box::pin(async { Ok(1) })
@@ -1079,7 +1082,7 @@ fn held_previews(feed: &Feed) -> usize {
 
 fn live_over(feed: &Feed, opened: u64, start: usize) -> Live {
     Live {
-        health: crate::RunHealth::new(false, false),
+        health: crate::RunHealth::new([]),
         workers: Arc::default(),
         hidden: Default::default(),
         tx: tokio::sync::mpsc::unbounded_channel().0,

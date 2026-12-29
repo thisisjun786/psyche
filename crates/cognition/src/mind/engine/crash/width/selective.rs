@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 use super::*;
 use crate::mind::ports::{Item, Scope};
+use psyche_outlets::commit::RecordReader;
 use psyche_outlets::past::{GroupedStretch, LineGroup};
 
 fn talk(n: u64, lines: Vec<(By, String)>) -> Stretch {

@@ -210,6 +210,7 @@ pub fn live() -> Contract {
         stopped,
         uncertain,
         trials: _,
+        declared: _,
     } = Plugs::default();
     Contract {
         outlets: [

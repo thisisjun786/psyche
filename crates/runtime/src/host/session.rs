@@ -1062,6 +1062,13 @@ mod selection_tests {
             let memory = Memory::default();
             let dispatcher = Dispatcher::new(Plugs {
                 heard: vec![Box::new(Recall(memory.clone(), 0.into(), failures))],
+                declared: vec![(
+                    "moirai.heard".into(),
+                    Declaration {
+                        required: Some(Required::engine("Moirai").order(1)),
+                        recalls: true,
+                    },
+                )],
                 ..Default::default()
             })
             .unwrap();
@@ -1091,7 +1098,7 @@ mod selection_tests {
                     assert_eq!(*memory.0.lock().unwrap(), ["0..5"]);
                     break;
                 }
-                assert_eq!(result, Err(Error::Unavailable(crate::Module::Moirai)));
+                assert_eq!(result, Err(Error::Unavailable(crate::Module::MOIRAI)));
                 assert!(memory.0.lock().unwrap().is_empty());
                 assert!(
                     !items

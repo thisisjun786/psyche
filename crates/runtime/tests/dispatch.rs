@@ -119,6 +119,34 @@ fn invalid_names_are_rejected_without_rewriting_them() {
 }
 
 #[test]
+fn a_declaration_that_cannot_take_effect_refuses_the_assembly() {
+    use psyche_outlets::outlets::Required;
+    let build = |declared: &[(&str, &'static str)]| {
+        let mut plugs = Plugs {
+            heard: vec![Box::new(Fixed("acme.heard", vec![]))],
+            ended: vec![Box::new(Fixed("acme.ended", Look::Nothing))],
+            ..Plugs::default()
+        };
+        for (plug, engine) in declared {
+            plugs.require(plug, Required::engine(engine));
+        }
+        Dispatcher::new(plugs).err()
+    };
+    let refused = |plug: &str| Some(AssemblyError::Declaration { plug: plug.into() });
+    assert_eq!(build(&[("acme.heard", "Acme")]), None);
+    assert_eq!(build(&[("acme.herd", "Acme")]), refused("acme.herd"));
+    // This outlet has no answer the run could wait for.
+    assert_eq!(build(&[("acme.ended", "Acme")]), refused("acme.ended"));
+    assert_eq!(
+        build(&[("acme.heard", "Acme"), ("acme.heard", "Other")]),
+        refused("acme.heard")
+    );
+    for engine in ["", "two words", "line\nbreak", "기억"] {
+        assert_eq!(build(&[("acme.heard", engine)]), refused("acme.heard"));
+    }
+}
+
+#[test]
 fn name_lookup_is_isolated_and_rejects_panics_and_unstable_names() {
     use std::sync::atomic::{AtomicBool, Ordering};
     struct Identity {

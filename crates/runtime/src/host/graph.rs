@@ -4,7 +4,7 @@
 
 use psyche_outlets::{
     BoxFuture, Owner,
-    commit::Commit,
+    commit::RecordReader,
     outlets::{Cx, Heard, HeardIn, Note, Plug, PlugError, SourceRef},
 };
 use std::{
@@ -50,7 +50,7 @@ pub struct GraphRecall {
 }
 
 struct Index {
-    reader: Arc<dyn Commit>,
+    reader: Arc<dyn RecordReader>,
     engine: String,
     graph: Arc<dyn GraphIndex>,
     active: Mutex<HashSet<Owner>>,
@@ -61,7 +61,7 @@ impl GraphRecall {
     /// read handle to the same journal so a scan cannot tie up recall's connection.
     pub fn new(
         primary: Box<dyn Plug<Heard>>,
-        reader: Arc<dyn Commit>,
+        reader: Arc<dyn RecordReader>,
         engine: impl Into<String>,
         graph: Arc<dyn GraphIndex>,
     ) -> Self {

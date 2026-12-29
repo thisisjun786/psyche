@@ -649,7 +649,7 @@ async fn a_blocked_summary_route_stops_before_a_foreground_retry() {
     // Just the initial answer and the length refusal reached the provider.
     model.check(2);
     assert!(events.contains("LocalPolicyBlock"));
-    assert!(!events.contains(psyche_runtime::Module::Gateway.cause()));
+    assert!(!events.contains(&*psyche_runtime::Module::Gateway.cause()));
     assert!(!events.contains("violet meadow"));
 }
 

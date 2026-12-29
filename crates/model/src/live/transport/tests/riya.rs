@@ -278,6 +278,32 @@ fn selection_fails_closed_and_preserves_the_external_default() {
     }
 }
 
+#[test]
+fn a_refused_selection_names_the_setting_to_change_and_never_the_key() {
+    let root = "https://host.invalid";
+    let reference = "RIYA_FILE:/private";
+    for (invalid, named) in [
+        (
+            selected(root, Some("RIYA"), Some(ACCOUNT), SECRET),
+            ["RIYA_FILE:/absolute/path", "psyche key set"],
+        ),
+        (
+            selected(root, None, Some(ACCOUNT), reference),
+            ["PSYCHE_GATEWAY=RIYA", "reference"],
+        ),
+        (
+            selected(root, Some("typo"), Some(ACCOUNT), SECRET),
+            ["PSYCHE_GATEWAY", "external"],
+        ),
+    ] {
+        let Err(ModelError::Fatal(why)) = invalid else {
+            panic!("an invalid selection opened")
+        };
+        assert!(named.iter().all(|name| why.contains(name)), "{why}");
+        assert!(!why.contains(SECRET) && !why.contains("/private"), "{why}");
+    }
+}
+
 #[tokio::test]
 async fn escaped_credentials_in_history_fail_before_connecting() {
     use psyche_types::{ConversationItem, Json, Role};

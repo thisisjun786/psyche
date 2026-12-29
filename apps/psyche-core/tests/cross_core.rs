@@ -13,7 +13,7 @@ mod harbor;
 mod support;
 
 use harbor::Job;
-use psyche_outlets::commit::{Commit, Record};
+use psyche_outlets::commit::{Record, RecordReader};
 use psyche_record::Sessions;
 use psyche_runtime::drive::seat::FileSeat;
 use psyche_types::{Entry, How, Item, Owner, SessionKey};

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 use super::{JournalTalks, Locked};
 use crate::{cradle::Talks, hands, index};
-use psyche_outlets::past::Past;
+use psyche_outlets::commit::RecordReader;
+use psyche_outlets::{past::Past, store::Arrival};
 use psyche_record::{Session, Sessions};
 use psyche_types::*;
 use std::sync::Arc;
@@ -60,15 +61,18 @@ fn note(id: &str) -> Note {
     }
 }
 
+const RESIDENT: Arrival = Arrival {
+    world_required: Some(true),
+    world_exchange: true,
+};
+
 async fn open(db: &Sessions, key: SessionKey, run: u64) -> (Session<Locked>, JournalTalks) {
     let store = if run == 1 {
         db.create(&key).unwrap()
     } else {
         db.resume(&key).unwrap()
     };
-    let mut store = Locked::new(store, Default::default());
-    store.world_required = true;
-    store.resident = true;
+    let store = Locked::new(store, Default::default());
     let talks = JournalTalks {
         db: db.clone(),
         key: key.clone(),
@@ -76,7 +80,8 @@ async fn open(db: &Sessions, key: SessionKey, run: u64) -> (Session<Locked>, Jou
     };
     let mut session = Session::open(key.clone(), RunId(run), &hands::gate(), store)
         .await
-        .unwrap();
+        .unwrap()
+        .with_arrival(RESIDENT);
     if run == 1 {
         session.record(opening(&key)).await.unwrap();
     }
@@ -374,9 +379,7 @@ async fn resuming_off_words_does_not_make_a_resident_busy() {
         .await
         .unwrap();
     drop(off);
-    let mut store = Locked::new(db.resume(&key).unwrap(), Default::default());
-    store.world_required = true;
-    store.resident = true;
+    let store = Locked::new(db.resume(&key).unwrap(), Default::default());
     let talks = JournalTalks {
         db: db.clone(),
         key: key.clone(),
@@ -384,7 +387,8 @@ async fn resuming_off_words_does_not_make_a_resident_busy() {
     };
     let mut resumed = Session::open(key.clone(), RunId(1), &hands::gate(), store)
         .await
-        .unwrap();
+        .unwrap()
+        .with_arrival(RESIDENT);
     assert!(db.unfinished_exchange(&key).unwrap());
     assert!(!talks.talking().unwrap());
     resumed

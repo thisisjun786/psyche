@@ -392,6 +392,83 @@ impl FileSeat {
     }
 }
 
+impl RecordReader for FileSeat {
+    fn read<'a>(
+        &'a self,
+        engine: &'a str,
+        owner: &'a Owner,
+        after: u64,
+        limit: usize,
+    ) -> BoxFuture<'a, Result<Vec<Record>, Unsure>> {
+        Box::pin(async move {
+            let state = self.file.read().await?;
+            Ok(state
+                .records
+                .iter()
+                .filter(|r| r.seq > after && r.work.belongs_to(engine, owner))
+                .filter(|r| state.revision(&r.source()).is_ok())
+                .take(limit)
+                .map(|r| r.record(owner))
+                .collect())
+        })
+    }
+
+    fn done<'a>(
+        &'a self,
+        engine: &'a str,
+        owner: &'a Owner,
+        after: u64,
+        limit: usize,
+    ) -> BoxFuture<'a, Result<Vec<(u64, StepKey)>, Unsure>> {
+        Box::pin(async move {
+            Ok(self
+                .file
+                .read()
+                .await?
+                .completed
+                .into_iter()
+                .filter(|r| r.last > after && r.work.belongs_to(engine, owner))
+                .take(limit)
+                .map(|r| (r.last, StepKey(r.work.key)))
+                .collect())
+        })
+    }
+
+    fn fallen<'a>(
+        &'a self,
+        sources: &'a [SourceRef],
+    ) -> BoxFuture<'a, Result<Vec<SourceRef>, Unsure>> {
+        Box::pin(async move {
+            let state = self.file.read().await?;
+            Ok(sources
+                .iter()
+                .filter(|s| state.revision(&s.id).is_err())
+                .cloned()
+                .collect())
+        })
+    }
+
+    fn fallen_since<'a>(
+        &'a self,
+        after: u64,
+        limit: usize,
+    ) -> BoxFuture<'a, Result<Vec<(u64, SourceRef)>, Unsure>> {
+        Box::pin(async move {
+            Ok(self
+                .file
+                .read()
+                .await?
+                .withdrawals
+                .into_iter()
+                .enumerate()
+                .skip(usize::try_from(after).unwrap_or(usize::MAX))
+                .take(limit)
+                .map(|(index, (id, revision))| (index as u64 + 1, SourceRef { id, revision }))
+                .collect())
+        })
+    }
+}
+
 impl Commit for FileSeat {
     fn claim<'a>(
         &'a self,
@@ -481,81 +558,6 @@ impl Commit for FileSeat {
         proposals: Vec<Proposal>,
     ) -> BoxFuture<'a, Result<Committed, Unsure>> {
         self.finish_step(claim, proposals, Disposition::Ready)
-    }
-
-    fn read<'a>(
-        &'a self,
-        engine: &'a str,
-        owner: &'a Owner,
-        after: u64,
-        limit: usize,
-    ) -> BoxFuture<'a, Result<Vec<Record>, Unsure>> {
-        Box::pin(async move {
-            let state = self.file.read().await?;
-            Ok(state
-                .records
-                .iter()
-                .filter(|r| r.seq > after && r.work.belongs_to(engine, owner))
-                .filter(|r| state.revision(&r.source()).is_ok())
-                .take(limit)
-                .map(|r| r.record(owner))
-                .collect())
-        })
-    }
-
-    fn done<'a>(
-        &'a self,
-        engine: &'a str,
-        owner: &'a Owner,
-        after: u64,
-        limit: usize,
-    ) -> BoxFuture<'a, Result<Vec<(u64, StepKey)>, Unsure>> {
-        Box::pin(async move {
-            Ok(self
-                .file
-                .read()
-                .await?
-                .completed
-                .into_iter()
-                .filter(|r| r.last > after && r.work.belongs_to(engine, owner))
-                .take(limit)
-                .map(|r| (r.last, StepKey(r.work.key)))
-                .collect())
-        })
-    }
-
-    fn fallen<'a>(
-        &'a self,
-        sources: &'a [SourceRef],
-    ) -> BoxFuture<'a, Result<Vec<SourceRef>, Unsure>> {
-        Box::pin(async move {
-            let state = self.file.read().await?;
-            Ok(sources
-                .iter()
-                .filter(|s| state.revision(&s.id).is_err())
-                .cloned()
-                .collect())
-        })
-    }
-
-    fn fallen_since<'a>(
-        &'a self,
-        after: u64,
-        limit: usize,
-    ) -> BoxFuture<'a, Result<Vec<(u64, SourceRef)>, Unsure>> {
-        Box::pin(async move {
-            Ok(self
-                .file
-                .read()
-                .await?
-                .withdrawals
-                .into_iter()
-                .enumerate()
-                .skip(usize::try_from(after).unwrap_or(usize::MAX))
-                .take(limit)
-                .map(|(index, (id, revision))| (index as u64 + 1, SourceRef { id, revision }))
-                .collect())
-        })
     }
 
     fn stop<'a>(&'a self, engine: &'a str) -> BoxFuture<'a, Result<u64, Unsure>> {

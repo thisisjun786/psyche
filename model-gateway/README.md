@@ -254,7 +254,7 @@ attempt, including cancellation and drop. It pairs the measurement with
 inclusive prompt tokens and the provider's decimal USD charge from
 `usage.cost_usd` or `usage.cost`. The built-in journal stores the model, account,
 timings and normalized counts. Its current format has no monetary field.
-Only the [core](../docs/decisions/0034-psyche-proposes-core-commits.md) commits records.
+Only the [core](../docs/decisions/0005-psyche-proposes-core-commits.md) commits records.
 
 Run the gateway and [core integration tests](../apps/psyche-core/tests/background.rs)
 against local test providers from the workspace root.

@@ -1,4 +1,4 @@
-# 0013. Approval covers one exact act, and preparation needs none
+# 0002. Approval covers one exact act, and preparation needs none
 
 **Accepted** · [Decision index](README.md)
 

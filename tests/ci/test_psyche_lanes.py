@@ -32,7 +32,7 @@ from scripts.ci import psyche_lanes
         (["crates/record/README.md"], True, False, False, False, False, False),
         (["apps/psyche-core/README.md"], True, False, False, False, False, False),
         (["crates/storage/README.md"], True, False, True, True, False, False),
-        (["docs/decisions/0038-licence-boundary.md"], False, False, False, False, False, True),
+        (["docs/decisions/0008-licence-boundary.md"], False, False, False, False, False, True),
         (["scripts/ci/check_doc_paths.py", "tests/ci/test_psyche_lanes.py"], False, False, False, False, False, False),
         ([".github/ci-stages.yml", ".github/psyche-crossings.txt"], False, False, False, False, False, False),
         ([".github/workflows/verify-card.yml"], False, False, False, False, False, True),
@@ -123,7 +123,7 @@ def test_cli_writes_github_output_and_irreversible_summary(tmp_path, monkeypatch
     monkeypatch.setattr(
         psyche_lanes,
         "changed_files_from_git",
-        lambda base, head: ["docs/decisions/0038-licence-boundary.md", "README.md"],
+        lambda base, head: ["docs/decisions/0008-licence-boundary.md", "README.md"],
     )
 
     rc = psyche_lanes.main(["--event", "pull_request", "--base", "HEAD^1", "--head", "HEAD"])
@@ -147,7 +147,7 @@ def test_cli_writes_github_output_and_irreversible_summary(tmp_path, monkeypatch
     assert "| PostgreSQL seat | `skip` |" in summary
     assert "| Toolbox | `skip` |" in summary
     assert "Irreversible-surface paths changed (non-blocking notice)" in summary
-    assert "`docs/decisions/0038-licence-boundary.md`" in summary
+    assert "`docs/decisions/0008-licence-boundary.md`" in summary
 
 
 def test_cli_stdin_mode_matches_scope_canary_contract(monkeypatch, capsys) -> None:

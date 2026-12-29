@@ -110,7 +110,7 @@ limits above and differs in these ways:
 
 Delegating whole tasks to Grok's own agent is a separate job and not part of this
 lane. That agent runs its tools itself, while here the core authorizes every
-tool ([0034](../../docs/decisions/0034-psyche-proposes-core-commits.md)).
+tool ([0005](../../docs/decisions/0005-psyche-proposes-core-commits.md)).
 
 `Provider::GrokDirect` calls `https://api.x.ai/v1` without a client. The product
 supplies its own [`OAuthClient`](src/live/subscription/grok/oauth.rs) with a client

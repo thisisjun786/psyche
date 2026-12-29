@@ -1,4 +1,4 @@
-# 0003. Forgetting removes the original and its direct copies, and does not rewind what followed
+# 0001. Forgetting removes the original and its direct copies, and does not rewind what followed
 
 **Accepted** · [Decision index](README.md)
 

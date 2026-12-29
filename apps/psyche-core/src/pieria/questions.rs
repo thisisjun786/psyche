@@ -11,7 +11,7 @@ use crate::{
 use psyche_behavior::decision::{Entry, Reader, question};
 use psyche_cognition::mind::{
     claim::Moment,
-    decision::{Decision, Event as Change},
+    decision::{Decision, Event as Change, Status},
 };
 use psyche_model::Clock;
 use psyche_types::{Owner, SourceRef};
@@ -95,6 +95,17 @@ impl Questions {
                 source: source.clone(),
             });
         }
+        // A settled row goes last. Erased first, it would reopen the older one.
+        kept.retain(|k| {
+            let settled = matches!(
+                k.saved.state.status(),
+                Status::Confirmed | Status::Discarded
+            );
+            if settled {
+                stale.push(k.seq);
+            }
+            !settled
+        });
         for seq in stale {
             self.log.retire(seq).await?;
         }
@@ -154,7 +165,14 @@ impl Questions {
         Err(BUSY)
     }
 
-    /// Save the change, or erase a decision that is settled.
+    /// False if another session changed the records after `latest`.
+    async fn replace(&self, latest: u64, old: &Kept, new: &Saved) -> Result<bool, &'static str> {
+        let row = Row::new(DECISION, new).from(old.source.clone());
+        Ok(self.log.append(latest, vec![row]).await?.is_some())
+    }
+
+    /// Save the change. The next load erases what it replaced, and the whole
+    /// decision once it is settled.
     async fn change(&self, decision: &str, event: Change) -> Result<(), &'static str> {
         for _ in 0..ATTEMPTS {
             let (latest, kept) = self.load().await?;
@@ -168,13 +186,9 @@ impl Questions {
             if !saved.state.apply(event, now(), false) {
                 return Ok(());
             }
-            if !matches!(event, Change::Confirm | Change::Discard) {
-                let row = Row::new(DECISION, &saved).from(old.source.clone());
-                if self.log.append(latest, vec![row]).await?.is_none() {
-                    continue;
-                }
+            if self.replace(latest, old, &saved).await? {
+                return self.load().await.map(drop);
             }
-            return self.log.retire(old.seq).await;
         }
         Err(BUSY)
     }
@@ -320,6 +334,47 @@ mod tests {
         assert_eq!(gone, Err(UNKNOWN));
         let stored = std::fs::read_dir(dir.path()).unwrap().count();
         assert!(stored > 0);
+    }
+
+    #[tokio::test]
+    async fn a_settled_decision_stays_settled_beside_another_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let seat: Arc<dyn AppSeat> = Arc::new(crate::seat::open(dir.path().join("seat")).unwrap());
+        let owner = Owner::new("desk", "sam", "ada").unwrap();
+        let session = || {
+            let rules = Exclusions::open(dir.path(), &owner, &[]).unwrap();
+            Questions::new(seat.clone(), owner.clone(), "/work", rules)
+        };
+        let (here, other) = (session(), session());
+        here.open().await.unwrap();
+        for (line, event) in [("line/1", Change::Confirm), ("line/2", Change::Discard)] {
+            let noted = here.note(1, source(line), "Which bank to use").await;
+            let [view] = views(noted.unwrap()).try_into().unwrap();
+            let settle = |kept: &Kept| {
+                let mut saved = kept.saved.clone();
+                assert!(saved.state.apply(event, now(), false));
+                saved
+            };
+
+            // The other session writes between this one's read and its answer.
+            let (latest, kept) = here.load().await.unwrap();
+            other.delivered(&view.decision).await.unwrap();
+            let settled = settle(&kept[0]);
+            assert!(!here.replace(latest, &kept[0], &settled).await.unwrap());
+
+            // Settled first, the other session's late write is refused, also
+            // while the replaced row still waits to be erased.
+            let (latest, kept) = here.load().await.unwrap();
+            let settled = settle(&kept[0]);
+            assert!(here.replace(latest, &kept[0], &settled).await.unwrap());
+            let mut late = kept[0].saved.clone();
+            assert!(late.state.apply(Change::KeepDeferred, now(), false));
+            assert!(!other.replace(latest, &kept[0], &late).await.unwrap());
+
+            assert!(views(other.list(2).await.unwrap()).is_empty());
+            assert!(here.log.read().await.unwrap().rows.is_empty());
+            assert_eq!(other.delivered(&view.decision).await, Err(UNKNOWN));
+        }
     }
 
     #[tokio::test]

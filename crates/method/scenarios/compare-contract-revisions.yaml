@@ -1,5 +1,5 @@
 id: compare-contract-revisions
-version: 1
+version: 2
 category: work
 name: {ko: "계약 수정 전후 비교", en: "Compare contract revisions"}
 summary:
@@ -34,9 +34,9 @@ availability: {status: runnable}
 steps:
   - by: person
     text: {ko: "두 계약서를 텍스트 파일로 올리거나 붙여 넣습니다. 한 메시지에 쓰고 붙여 넣는 글은 모두 합쳐 4,000자까지이니, 더 길면 파일로 올립니다.", en: "Attach both contracts as text files, or paste them. One message holds at most 4,000 characters of typed and pasted text in all, so attach longer contracts."}
-  - by: lina
+  - by: agent
     text: {ko: "조항별로 달라진 내용과 두 문서에서의 위치를 정리합니다.", en: "List what changed clause by clause, with its place in both documents."}
-  - by: lina
+  - by: agent
     text: {ko: "읽지 못했거나 확인하지 못한 부분을 따로 알립니다.", en: "Say separately what could not be read or checked."}
 result:
   synthetic: true

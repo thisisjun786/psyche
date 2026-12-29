@@ -33,6 +33,7 @@ const TIMEOUT: Duration = Duration::from_secs(120);
 /// Trusted installation. The host must control these paths and their ancestors.
 pub struct T3Worker {
     project: String,
+    supervisor: PathBuf,
     program: PathBuf,
     state: PathBuf,
     hidden: Vec<String>,
@@ -42,25 +43,32 @@ pub struct T3Worker {
 impl T3Worker {
     pub fn new(
         project: &Path,
+        supervisor: &Path,
         program: &Path,
         state: &Path,
         hidden: Vec<String>,
     ) -> io::Result<Self> {
         let project = project.canonicalize()?;
+        let supervisor = supervisor.canonicalize()?;
         let program = program.canonicalize()?;
         let state = state.canonicalize()?;
-        let file = program.metadata()?;
+        for executable in [&supervisor, &program] {
+            let file = executable.metadata()?;
+            if !file.is_file()
+                || file.mode() & 0o111 == 0
+                || file.mode() & 0o022 != 0
+                || file.nlink() != 1
+                || executable.starts_with(&project)
+                || executable.starts_with(&state)
+            {
+                return Err(io::Error::other("unsafe T3 executable"));
+            }
+        }
         if !project.is_dir()
             || !state.is_dir()
             || state.metadata()?.mode() & 0o077 != 0
-            || !file.is_file()
-            || file.mode() & 0o111 == 0
-            || file.mode() & 0o022 != 0
-            || file.nlink() != 1
-            || program.starts_with(&project)
             || state.starts_with(&project)
             || project.starts_with(&state)
-            || program.starts_with(&state)
         {
             return Err(io::Error::other("unsafe T3 installation"));
         }
@@ -70,6 +78,7 @@ impl T3Worker {
             .map_err(|_| io::Error::other("invalid project path"))?;
         Ok(Self {
             project,
+            supervisor,
             program,
             state,
             hidden,
@@ -152,6 +161,7 @@ impl T3Worker {
         external::install(
             &mut parts,
             TOOL.into(),
+            self.supervisor.clone(),
             self.program.clone(),
             self.state.clone(),
             Protocol::JsonRpc,

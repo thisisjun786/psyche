@@ -22,7 +22,27 @@ impl Fixture {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         let program = root.join("t3");
-        fs::write(&program, include_str!("t3_worker/mock.py")).unwrap();
+        let supervisor = root.join("supervisor");
+        assert!(
+            std::process::Command::new("strip")
+                .args([
+                    "-o",
+                    supervisor.to_str().unwrap(),
+                    env!("CARGO_BIN_EXE_psyche")
+                ])
+                .status()
+                .unwrap()
+                .success()
+        );
+        fs::set_permissions(&supervisor, fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(
+            std::process::Command::new("rustc")
+                .args(["--edition=2024", "tests/t3_worker/mock.rs", "-o"])
+                .arg(&program)
+                .status()
+                .unwrap()
+                .success()
+        );
         fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
         fs::create_dir(root.join("project")).unwrap();
         fs::write(root.join("project/private"), "private memory").unwrap();
@@ -35,6 +55,7 @@ impl Fixture {
         let root = self.0.path();
         T3Worker::new(
             &root.join("project"),
+            &root.join("supervisor"),
             &root.join("t3"),
             &root.join("state"),
             vec!["hidden-credential".into(), "private memory".into()],
@@ -214,10 +235,19 @@ fn rejects_executable_or_state_inside_the_project_even_through_aliases() {
     let fixture = Fixture::new();
     let root = fixture.0.path();
     let project = root.join("project");
-    for name in ["t3", "state"] {
+    for name in ["supervisor", "t3", "state"] {
         fs::rename(root.join(name), project.join(name)).unwrap();
         std::os::unix::fs::symlink(project.join(name), root.join(name)).unwrap();
-        assert!(T3Worker::new(&project, &root.join("t3"), &root.join("state"), vec![]).is_err());
+        assert!(
+            T3Worker::new(
+                &project,
+                &root.join("supervisor"),
+                &root.join("t3"),
+                &root.join("state"),
+                vec![]
+            )
+            .is_err()
+        );
         fs::remove_file(root.join(name)).unwrap();
         fs::rename(project.join(name), root.join(name)).unwrap();
     }
@@ -291,6 +321,7 @@ async fn recovery_respects_newly_hidden_report_text() {
     let root = fixture.0.path();
     let worker = T3Worker::new(
         &root.join("project"),
+        &root.join("supervisor"),
         &root.join("t3"),
         &root.join("state"),
         vec!["empty branch".into()],

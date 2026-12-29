@@ -26,7 +26,8 @@ use std::{path::Path, sync::{Arc, atomic::{AtomicBool, Ordering}}};
 async fn review(key: SessionKey, approved: String, allowed: Arc<AtomicBool>,
                 hidden: Vec<String>) -> Result<Outcome, Box<dyn std::error::Error>> {
     let worker = T3Worker::new(
-        Path::new("/work/project"), Path::new("/opt/t3/review-worker"),
+        Path::new("/work/project"), Path::new("/opt/psyche/psyche"),
+        Path::new("/opt/t3/review-worker"),
         Path::new("/var/lib/psyche/t3"), hidden,
     )?;
     let task = approved.clone();
@@ -61,14 +62,14 @@ A second dispatch with the same key cannot overwrite the first.
 
 ## Worker contract and limits
 
-Supply a fixed executable and a separate existing mode-0700 state directory,
-both outside writable project trees. Keep their ancestors under host
+Supply the trusted Psyche executable (or the standalone `psyche-supervisor`),
+a fixed native worker and a separate existing mode-0700 state directory,
+all outside writable project trees. Keep their ancestors under host
 control for the installation's lifetime. The
 [Icarus transport](../../crates/runtime/LIVE.md#external-workers) requires
-x86-64 Linux, Landlock ABI 3 or newer, libseccomp and system Python 3.
+x86-64 Linux, Landlock ABI 3 or newer and seccomp filters.
 The process starts in an empty staging directory without project access,
-inherited environment or network. Use a compatible self-contained program
-or system Python script.
+inherited environment or network. Use a compatible self-contained executable.
 
 The worker reads a single JSON-RPC line on stdin. For example, using a
 shortened launch ID, it receives

@@ -2,6 +2,18 @@
   "version": 1,
   "entries": [
     {
+      "id": "native-external-supervisor",
+      "kind": "changed",
+      "date": "2026-12-29",
+      "title": "Icarus supervises native external workers in Rust",
+      "was": "The supervisor needed a Python interpreter and exposed its runtime to workers.",
+      "now": "Hosts select a trusted supervisor. MIT Icarus confines a native worker and reaps its tree on cancellation or host death before writing proof.",
+      "item_ids": [
+        "icarus/external-worker-adapter",
+        "psyche-core/t3-code-bridge"
+      ]
+    },
+    {
       "id": "module-benchmark-and-optimization-strategy",
       "kind": "changed",
       "date": "2026-12-29",

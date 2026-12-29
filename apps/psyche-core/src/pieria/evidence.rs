@@ -2,6 +2,7 @@
 //! Which offered notes follow each of the person's messages, and in what order:
 //! corrections, then open commitments, then everything the engines selected.
 //! Plug names decide the class. No engine is imported and no note is parsed.
+use crate::windows::Windows;
 use psyche_behavior::{Assembler, Evidence, Priority};
 use psyche_outlets::outlets::{HeardIn, NeedsCompaction, SelectNotes};
 use psyche_runtime::estimate_tokens;
@@ -10,7 +11,7 @@ use psyche_types::{Block, Note, Request, SessionKey, SourceRef};
 pub(crate) struct Selection {
     pub key: SessionKey,
     /// Total context tokens. Without them every current note is kept.
-    pub window: Option<u64>,
+    pub windows: Windows,
 }
 
 fn class(plug: &str) -> u8 {
@@ -53,7 +54,7 @@ impl SelectNotes for Selection {
         retained: &[(String, Note)],
         candidates: &[(String, Note)],
     ) -> Result<Vec<usize>, NeedsCompaction> {
-        let window = self.window.unwrap_or(u64::MAX);
+        let window = self.windows.of(&request.model).unwrap_or(u64::MAX);
         // The runtime lowers the reply limit of a small window the same way.
         let half = u32::try_from(window / 2).unwrap_or(u32::MAX);
         request.max_output = request.max_output.min(half);
@@ -170,9 +171,14 @@ mod tests {
             session: key().name,
             words: "What next?".into(),
         };
-        Selection { key: key(), window }
-            .select(&input, request(history), retained, &offers())
-            .unwrap()
+        let mut windows = Windows::default();
+        windows.setting = window;
+        Selection {
+            key: key(),
+            windows,
+        }
+        .select(&input, request(history), retained, &offers())
+        .unwrap()
     }
 
     #[test]

@@ -374,6 +374,7 @@ fn one_hundred_parallel_sessions_keep_prompts_events_and_receipts_separate() {
                             message: "m1".into(),
                         },
                         Event::Usage {
+                            delegated: None,
                             rejected: false,
                             seq: 4,
                             run: run.clone(),

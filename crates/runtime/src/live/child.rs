@@ -19,6 +19,7 @@ pub(super) struct Job {
     pub parent_filter: psyche_record::WithdrawalFilter,
     pub expires: u64,
     pub book: Children,
+    pub feed: Feed,
 }
 
 pub(super) struct Completion {
@@ -136,10 +137,13 @@ impl Job {
             self.opening.clone(),
             if withheld { How::Resume } else { How::Either },
             self.task.take().map(|task| (task, Delivery::Immediate)),
-            Feed::sink(),
+            self.feed.clone(),
             self.stop.clone(),
         )
         .await?;
+        // Calls recorded before this opening were reported when they were made.
+        driver.published = driver.opened;
+        driver.publish()?;
         driver.session.guard_child(self.parent_filter.clone());
         let items = driver.session.items()?.to_vec();
         // Opening has already checked the original launch. Do not run
@@ -205,6 +209,7 @@ impl Job {
             driver.input(Input::Stop).await?;
         } else if initial == Control::Park {
             driver.command(Command::Close).await?;
+            driver.publish()?;
             return Ok(Some(driver.session.items()?.to_vec()));
         }
         let (tx, rx) = mpsc::unbounded_channel();
@@ -233,8 +238,10 @@ impl Job {
         };
         if let Err(error) = result {
             driver.cut().await?;
+            driver.publish()?;
             return Err(error);
         }
+        driver.publish()?;
         Ok(Some(driver.session.items()?.to_vec()))
     }
 }

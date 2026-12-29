@@ -95,6 +95,14 @@ pub enum EventKind {
         reason: String,
     },
     Used(Box<Receipt>),
+    /// A model call of a delegated session. The event has no `seq` because
+    /// `seq` and `run` here are positions in the child's own journal.
+    ChildUsed {
+        child: psyche_types::SessionKey,
+        run: RunId,
+        seq: u64,
+        receipt: Box<Receipt>,
+    },
     Ended {
         why: String,
         answer: Option<String>,

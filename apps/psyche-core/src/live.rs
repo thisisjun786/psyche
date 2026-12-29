@@ -1059,20 +1059,8 @@ impl Backend for App {
         let credentials = config::gateway().map_err(|e| Failure::new(Exit::Config, e))?;
         let calls = Calls::from_env().map_err(|e| Failure::new(Exit::Config, e))?;
         calls.probe().map_err(|e| Failure::new(Exit::Config, e))?;
-        let context_window = std::env::var_os("PSYCHE_CONTEXT_WINDOW")
-            .map(|value| {
-                value
-                    .to_str()
-                    .and_then(|n| n.parse::<u64>().ok())
-                    .filter(|&n| n > 0)
-                    .ok_or_else(|| {
-                        Failure::new(
-                            Exit::Config,
-                            "PSYCHE_CONTEXT_WINDOW must be a positive token count",
-                        )
-                    })
-            })
-            .transpose()?;
+        let windows =
+            crate::windows::Windows::from_env().map_err(|e| Failure::new(Exit::Config, e))?;
         let recall_chars = config::recall_chars(std::env::var_os("PSYCHE_RECALL_CHARS").as_deref())
             .map_err(|e| Failure::new(Exit::Config, e))?;
         let rt = tokio::runtime::Builder::new_multi_thread()
@@ -1323,6 +1311,7 @@ impl Backend for App {
             .chain_update(opening.affinity.name.as_bytes())
             .finalize();
         let affinity = base16ct::lower::encode_string(&affinity);
+        let windows = windows.through(routes.chat.as_ref());
         let tiers = tiers::Tiers::open(dir, &key, routes, &affinity, &hidden)?;
         let judgments = dedicated.map(|gateway| {
             Arc::new(judgments::route(
@@ -1383,11 +1372,12 @@ impl Backend for App {
         if pieria {
             parts.selector = Some(Arc::new(crate::pieria::evidence::Selection {
                 key: key.clone(),
-                window: context_window,
+                windows,
             }));
         }
         parts.unfinished = self.unfinished.clone();
-        parts.context_window = context_window;
+        parts.context_window = windows.setting;
+        parts.known_window = Some(Arc::new(move |model: &str| windows.of(model)));
         parts.hidden = hidden.clone();
         let worker = hands::hands(key.clone(), &opening.grant.folder, dir, access)?;
         parts.child_hands = Some(hands::children(&opening.grant, dir, access)?);

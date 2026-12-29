@@ -327,6 +327,17 @@ impl Driver {
             .iter()
             .take_while(|e| e.seq.is_some_and(|n| n <= self.opened))
             .count();
+        // Stopping leftover children during opening can report their calls
+        // before this history. `start` counts only recorded events, so put
+        // those reports right after it, where new readers begin.
+        let early = std::mem::take(&mut self.feed.log.lock().expect("event log").kept);
+        let mut history = history.into_iter();
+        for e in history.by_ref().take(start) {
+            self.feed.push(e)
+        }
+        for (_, e) in early {
+            self.feed.push(e)
+        }
         for e in history {
             self.feed.push(e)
         }

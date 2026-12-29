@@ -230,7 +230,8 @@ Match concurrent tool starts and ends by `call`. Each `tool_ended` names
 the `tool` even when policy blocks it before `tool_started`.
 The stream never shows raw tool progress. The journal masks the entire
 final result before shortening it and stores the full masked text with
-the bounds of the view sent to the model. Paging reads the masked text.
+the bounds of the view sent to the model. The model gets at most 48 KiB of one
+result and a note of how many bytes were left out.
 
 Every `permission` question includes `reason`, `proposed` and `reversible`. The question's
 `seq` identifies its journal entry. `proposed` is the journal sequence of the
@@ -283,6 +284,7 @@ and replay after withdrawal. See [withdrawal scope](README.md#what-withdrawal-co
 {"type":"model_changed","id":12}
 {"type":"closed","id":10}
 {"type":"usage","seq":26,"run":"r1","request":1,"attempt":1,"rejected":false,"model":"example","used":null,"format":"openai-responses","account":null,"sent_ms":1700000000000,"first_ms":1700000000150,"ended_ms":1700000000400,"front_length":4100,"front":"abc","reset":null,"plain":64,"read":0,"written":1024,"output":8,"miss":"first"}
+{"type":"usage","session":"s1-child","parent":"s1","seq":5,"run":"1","request":1,"attempt":1,"rejected":false,"model":"example","used":null,"format":"openai-responses","account":null,"sent_ms":1700000000000,"first_ms":1700000000150,"ended_ms":1700000000400,"front_length":4100,"front":"abc","reset":null,"plain":64,"read":0,"written":1024,"output":8,"miss":"first"}
 {"type":"done","seq":27,"run":"r1","answer":"Build steps follow."}
 {"type":"stopped","seq":27,"run":"r1"}
 {"type":"error","id":2,"run":null,"code":"invalid","cause":"No matching question."}
@@ -301,6 +303,12 @@ and replay after withdrawal. See [withdrawal scope](README.md#what-withdrawal-co
 `done`, `stopped` or an error with a `run` ends that run exactly once.
 An error without a run rejects a request. `id` is null when unreadable.
 On EOF let accepted work finish. A pending question stays unanswered.
+
+A `usage` event with `session` and `parent` belongs to a call of the delegated
+session named by `session`. Its `seq` and `run` are positions in that session's
+journal, as in `cache --jsonl`, so do not use them as a `Replay` cursor. Events
+without these fields describe the session itself. Add both to count all model
+calls of a turn. `Replay` returns only this session's own events.
 
 `delegate` takes `name`, `task`, optional relative `folder` and optional
 `tools`. Omitting `tools` inherits the parent's file and shell catalog.

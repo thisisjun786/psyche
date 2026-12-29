@@ -170,10 +170,12 @@ every event except text previews in memory for its lifetime, so `events_after`
 can always replay. A preview is released once all current readers have passed
 it. At most 1,024 unread previews are held, and a reader further behind loses
 the oldest of them. With no reader, a run's end also releases the previews of
-earlier runs. Child sessions publish no events of their own.
+earlier runs. Child sessions publish no events of their own, but
+each of their model calls reaches the parent's readers as `ChildUsed`.
 
 Set `parts.context_window = Some(tokens)` before assembly to shorten long
-conversations before sending. The driver uses provider totals and estimates
+conversations before sending. Without it, `parts.known_window` can name the size
+of each model, including one selected later. The driver uses provider totals and estimates
 new text at four bytes per token plus framing. It reserves 16,384 tokens, or
 the requested output limit plus 4,096 if larger, up to half the window. A
 window of 16,384 tokens or less reserves half.
@@ -185,7 +187,7 @@ The [planner](src/compact/README.md) keeps up to 20,000 recent tokens or
 half the remaining budget, plus protected exchanges. A cut can fall between
 whole call batches during a single task.
 
-The default `None` waits for a length refusal. Recovery summarizes the last
+With neither, the driver waits for a length refusal. Recovery summarizes the last
 accepted input and retries with later exchanges intact. With no safe earlier
 input the run reports failure. Only a length refusal of the summary itself
 selects a local extract. Summary calls use the same model and tools but never

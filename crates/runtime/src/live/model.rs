@@ -201,6 +201,7 @@ impl Driver {
             })
             .unwrap_or(1);
         let used = compact::prompt_tokens(items, &request, self.summary.as_ref());
+        let window = self.app.parts.window(&request.model);
         let model = if self.summary.is_some()
             && let Some(route) = &self.app.parts.summary_model
         {
@@ -217,7 +218,7 @@ impl Driver {
         } else {
             self.app.parts.model.clone()
         };
-        compact::fit_output(self.app.parts.context_window, used, &mut request);
+        compact::fit_output(window, used, &mut request);
         let mut send = Attempt {
             health: self.app.health.clone(),
             model,

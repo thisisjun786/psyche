@@ -68,6 +68,89 @@ fn configured_window_shortens_before_the_next_turn_without_showing_the_summary()
 }
 
 #[test]
+fn a_large_tool_result_reaches_the_model_in_part() {
+    let root = tempfile::tempdir().unwrap();
+    let work = root.path().join("work");
+    std::fs::create_dir(&work).unwrap();
+    let line = format!("{}\n", "inventory ".repeat(20));
+    let text = format!("FIRST\n{}LAST\n", line.repeat(1000));
+    std::fs::write(work.join("big"), &text).unwrap();
+    let call = json!({"type":"response.completed","response":{"output":[{
+        "type":"function_call","id":"fc","call_id":"call","name":"read",
+        "arguments":json!({"path":"big"}).to_string()}]}});
+    let server = Gateway::new(vec![
+        format!("data: {call}\n\n"),
+        reply(Format::Responses, "done"),
+    ]);
+    let output = support::binary()
+        .current_dir(&work)
+        .env("PSYCHE_HOME", root.path().join("home"))
+        .env("PSYCHE_ENGINES", "none")
+        .env("PSYCHE_FORMAT", "openai-responses")
+        .env("ICARUS_BASE_URL", server.base_url())
+        .env("ICARUS_API_KEY", "local")
+        .args(["run", "--session", "big", "--model", "fixture", "Read it."])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let sent = server.requests();
+    let result = sent[1]["input"].as_array().unwrap().last().unwrap()["output"].to_string();
+    assert!(result.contains("FIRST") && !result.contains("LAST"));
+    assert!(result.contains("more bytes of output omitted"));
+    assert!(result.len() < 50 * 1024, "{}", result.len());
+    // The journal still holds the whole result.
+    let owner = psyche_types::Owner::new("psyche", "local", "core").unwrap();
+    let key = psyche_types::SessionKey {
+        owner,
+        name: "big".into(),
+    };
+    let items = psyche_record::Sessions::at(root.path().join("home/sessions"))
+        .entries(&key)
+        .unwrap()
+        .items;
+    assert!(items.iter().any(|item| matches!(&item.event,
+        psyche_types::Entry::ToolResult { text: whole, .. } if whole.contains(text.trim_end()))));
+}
+
+#[test]
+fn a_known_model_shortens_without_a_configured_window() {
+    for (model, shortened) in [("claude-haiku-4-5", true), ("fixture", false)] {
+        let root = tempfile::tempdir().unwrap();
+        let work = root.path().join("work");
+        std::fs::create_dir(&work).unwrap();
+        let mut replies = ["noted", "handoff", "final answer"]
+            .map(|s| reply(Format::Messages, s))
+            .to_vec();
+        // The provider counts far more than the estimate, close to 200,000.
+        replies[0] = replies[0].replace(
+            r#""message":{}"#,
+            r#""message":{"usage":{"input_tokens":190000,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}}"#,
+        );
+        let server = Gateway::new(replies);
+        std::fs::write(work.join("long"), "old inventory ".repeat(7_000)).unwrap();
+        for input in [&["--file", "long", "Read this."][..], &["current question"]] {
+            let output = support::binary()
+                .current_dir(&work)
+                .env("PSYCHE_HOME", root.path().join("home"))
+                .env("PSYCHE_ENGINES", "none")
+                .env("PSYCHE_FORMAT", "anthropic-messages")
+                .env("PSYCHE_BACKGROUND_MODEL", "small")
+                .env("ICARUS_BASE_URL", server.base_url())
+                .env("ICARUS_API_KEY", "local")
+                .args(["run", "--session", "long", "--model", model])
+                .args(input)
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{output:?}");
+        }
+        let sent = server.requests();
+        assert_eq!(sent.len(), if shortened { 3 } else { 2 }, "{model}");
+        let last = sent.last().unwrap();
+        assert_eq!(last.to_string().contains("old inventory"), !shortened);
+    }
+}
+
+#[test]
 fn exhausted_summary_budget_sends_only_the_original_foreground_request() {
     let root = tempfile::tempdir().unwrap();
     let work = root.path().join("work");

@@ -451,3 +451,27 @@ def test_green_retry_only_covers_its_own_later_alerts_on_the_same_commit(green, 
 
     run_resolution(monkeypatch, api, run)
     assert closed == ["repos/o/r/issues/101", "repos/o/r/issues/102"]
+
+
+def test_repeating_an_interrupted_close_does_not_repeat_the_comment():
+    run = Actions("", "b" * 40).run
+    comments = []
+    patches = []
+
+    def api(path, method="GET", body=None):
+        if method == "POST":
+            comments.append(dict(body, user={"login": "github-actions[bot]", "id": 41898282}))
+        elif method == "PATCH":
+            patches.append(body["state"])
+            if len(patches) == 1:
+                raise OSError("Interrupted before closing")
+        elif "/comments?" in path:
+            return comments
+        else:
+            return {"state": "open", "comments": len(comments)}
+
+    with pytest.raises(OSError):
+        device.close_issue(api, "repos/o/r/issues/9", run, retry=True)
+    device.close_issue(api, "repos/o/r/issues/9", run, retry=True)
+    assert patches == ["closed", "closed"]
+    assert len(comments) == 1

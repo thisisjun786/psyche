@@ -65,14 +65,23 @@ def identify(api, repo, run):
                   lambda sha: revert_probe.probe(repo, branch, sha, job), evidence)
 
 
+def by_actions(item):
+    author = item.get("user") or {}
+    return all(author.get(k) == v for k, v in revert_status.BOT.items())
+
+
 def close_issue(api, path, run, *, retry=False):
-    if api(path)["state"] != "open":
+    issue = api(path)
+    if issue["state"] != "open":
         return
     url = run["html_url"] + ("/attempts/2" if retry else "")
     text = f"[CI passed]({url}) at `{run['head_sha']}`."
     if retry:
         text += f" {RETRY_PASSED}"
-    api(f"{path}/comments", method="POST", body={"body": text})
+    # A previous attempt may have posted the comment but failed to close the issue.
+    comments = _paged(api, f"{path}/comments") if issue.get("comments") else []
+    if not any(by_actions(c) and c["body"] == text for c in comments):
+        api(f"{path}/comments", method="POST", body={"body": text})
     api(path, method="PATCH", body={"state": "closed"})
 
 
@@ -90,9 +99,7 @@ def resolve(api, repo, run):
     ancestors = set(git("rev-list", "--abbrev-commit", "--abbrev=12", tip).splitlines())
     title = re.compile(rf"CI: {re.escape(run['head_branch'])} failed at ([0-9a-f]{{12}})(?: and was not repaired)?")
     for issue in issues:
-        author = issue.get("user") or {}
-        if (issue["state"] != "open" or "pull_request" in issue
-                or any(author.get(k) != v for k, v in revert_status.BOT.items())):
+        if issue["state"] != "open" or "pull_request" in issue or not by_actions(issue):
             continue
         match = title.fullmatch(issue["title"])
         if not match or match[1] not in ancestors:

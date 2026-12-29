@@ -10,7 +10,7 @@ use super::{Engine, follow::NoteBudget, link::Pairs, moment, record};
 use crate::mind::{
     claim::{Claim, Kind, Moment, Quote, Ref},
     ports::{EmbeddingSpace, Mark, Use},
-    recall::{Path, Query, Status, Withdrawals, recall, until},
+    recall::{Limits, Path, Query, Status, Withdrawals, recall, until},
 };
 use psyche_outlets::{
     BoxFuture, Owner,
@@ -79,6 +79,19 @@ fn corrected(claim: &Claim, replaced: &[(String, usize, usize)]) -> bool {
 }
 
 impl Engine {
+    /// The most that an opening takes. It is sent before anyone asks, so it
+    /// stays smaller than an answer to a question.
+    pub const OPENING_CHARS: usize = 16_000;
+
+    /// Bound every note of this engine, in Unicode scalars, and divide the
+    /// space of a recall. A host with a small context can go below the default
+    /// of [`Heard::MAX_CHARS`] (about 8,000 tokens). Nothing can go above it.
+    pub fn with_recall_limits(mut self, chars: usize, limits: Limits) -> Self {
+        self.recall_chars = chars.min(Heard::MAX_CHARS);
+        self.recall_limits = limits;
+        self
+    }
+
     /// Select whole opening entries, always claims first. The character
     /// budget includes serialized provenance ranges and cannot raise the cap.
     pub async fn opening(
@@ -102,7 +115,7 @@ impl Engine {
         self.notes(
             Request::Opening(input, as_of),
             cx,
-            max_chars.min(Heard::MAX_CHARS),
+            max_chars.min(Self::OPENING_CHARS).min(self.recall_chars),
             vec![],
             &[],
         )
@@ -112,18 +125,25 @@ impl Engine {
     // The two note formats share one outlet, time limit and character budget.
     // Select editable facts first so a long search result cannot hide their IDs.
     async fn live_notes(&self, input: Request<'_>, cx: &Cx) -> Result<Vec<Note>, PlugError> {
+        let limit = match input {
+            Request::Opening(..) => self.recall_chars.min(Self::OPENING_CHARS),
+            Request::Heard(_) => self.recall_chars,
+        };
         let Some(facts) = &self.short_facts else {
-            return self.notes(input, cx, Heard::MAX_CHARS, vec![], &[]).await;
+            return self.notes(input, cx, limit, vec![], &[]).await;
         };
         let (owner, session, words) = match input {
             Request::Opening(i, _) => (&i.owner, &i.session, None),
             Request::Heard(i) => (&i.owner, &i.session, Some(i.words.as_str())),
         };
-        let Some(mut delivery) = facts.prepare(owner, session, words, cx, true).await? else {
+        let Some(mut delivery) = facts
+            .prepare(owner, session, words, cx, Some(limit))
+            .await?
+        else {
             return Ok(vec![]);
         };
         let used = delivery.notes.chars();
-        if used < Heard::MAX_CHARS {
+        if used < limit {
             let mut covered = Vec::new();
             for (source, start, end) in delivery.covered.drain(..) {
                 covered.push(Quote {
@@ -134,13 +154,7 @@ impl Engine {
                 });
             }
             let notes = self
-                .notes(
-                    input,
-                    cx,
-                    Heard::MAX_CHARS - used,
-                    covered,
-                    &delivery.replaced,
-                )
+                .notes(input, cx, limit - used, covered, &delivery.replaced)
                 .await?;
             delivery.notes.extend(notes);
         }
@@ -307,6 +321,7 @@ impl Engine {
                         query.vector = &vector;
                         query.given = visible;
                         query.chars = chars;
+                        query.limits = self.recall_limits;
                         query.cancel = cx.cancel.clone();
                         query.seat = Some(&seat);
                         let typed = self

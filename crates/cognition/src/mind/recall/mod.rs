@@ -10,6 +10,7 @@ mod cover;
 pub mod deadlines;
 mod evidence;
 mod hints;
+mod limits;
 mod memory;
 mod origins;
 mod pages;
@@ -23,6 +24,7 @@ mod typed;
 mod usage;
 mod window;
 mod wording;
+mod zoom;
 
 pub use cited::{Passage, Support};
 pub use typed::{ClaimAdvice, RecallAdvice, RecallScore, TypedJudge};
@@ -31,13 +33,14 @@ pub use usage::{RankAudit, RankReason, Selection, Usage};
 pub use conformance::assert_view;
 pub use evidence::{Trace, trace};
 pub use hints::{Hints, hints};
+pub use limits::Limits;
 pub use memory::MemoryView;
 pub use origins::{Roots, roots};
 pub use rank::{Path, Ranked, Ranking, Status};
 
 use super::{
     claim::{Moment, Quote, Ref},
-    ports::{Item, Judge, Scope, View},
+    ports::{Item, Judge, Said, Scope, View},
 };
 use evidence::Evidence;
 pub(super) use parallel::until;
@@ -96,7 +99,10 @@ pub struct Query<'a> {
     /// None is for self-contained snapshots such as MemoryView.
     pub seat: Option<&'a dyn Withdrawals>,
     pub per_path: usize,
+    /// The whole note, in Unicode scalars. The default is about 8,000 tokens.
     pub chars: usize,
+    /// How the note divides that space.
+    pub limits: Limits,
     pub timeout: Duration,
     pub cancel: Cancel,
 }
@@ -123,9 +129,18 @@ impl<'a> Query<'a> {
             seat: None,
             per_path: 100,
             chars: Heard::MAX_CHARS,
+            limits: Limits::default(),
             timeout: Duration::from_millis(Heard::LIMIT_MS),
             cancel: Cancel::default(),
         }
+    }
+
+    /// Whether the line was said within the period and cutoff in question.
+    fn covers(&self, line: &Said) -> bool {
+        self.scope.known_by.is_none_or(|cut| line.at <= cut)
+            && self.scope.within.is_none_or(|s| {
+                s.from.is_none_or(|t| t <= line.at) && s.to.is_none_or(|t| line.at < t)
+            })
     }
 
     async fn check(&self, refs: &[SourceRef]) -> Result<(), Unsure> {
@@ -256,7 +271,13 @@ pub async fn recall(view: &dyn View, query: &Query<'_>) -> Result<Recall, Unsure
         )
         .await
         .flatten();
-        let (note, delivered) = render::select(&mut ranking, &mut evidence, query.chars, page)
+        let turns = until(
+            deadline - budget / 20,
+            zoom::load(view, query, &ranking, &mut evidence),
+        )
+        .await
+        .unwrap_or_default();
+        let (note, delivered) = render::select(&mut ranking, &mut evidence, query, page, &turns)
             .map_or_else(|| (None, vec![]), |(note, ranges)| (Some(note), ranges));
         // The returned ranking also reports hits that did not fit the note.
         // Check them at delivery without adding them to the note's provenance.

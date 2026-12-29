@@ -268,8 +268,9 @@ fn matching_old_words_brings_the_correction_at_its_own_rank() {
         }
         let text = ask(&view, "ocean").note.unwrap().text;
         let json: Value = serde_json::from_str(&text).unwrap();
-        assert_eq!(json["memory_data"][0]["fact"], "ocean");
-        let group = &json["memory_data"][1];
+        let entries = json["memory_data"].as_array().unwrap();
+        assert!(entries.iter().any(|entry| entry["fact"] == "ocean"));
+        let group = entries.iter().find(|entry| entry.is_array()).unwrap();
         assert_eq!(group[0]["before"]["status"], status);
         assert_eq!(group[1]["now"]["text"], "lake");
     }

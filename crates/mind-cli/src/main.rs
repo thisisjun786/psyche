@@ -80,7 +80,7 @@ struct Query {
     #[arg(long, value_parser = DateTime::parse_from_rfc3339)]
     now: Option<DateTime<FixedOffset>>,
     /// Maximum tokens for the complete memory text, from 1 to 32768.
-    #[arg(long, default_value_t = 4096,value_parser=clap::value_parser!(u32).range(1..=32768))]
+    #[arg(long, default_value_t = 8192,value_parser=clap::value_parser!(u32).range(1..=32768))]
     tokens: u32,
     /// Deadline per recall pass, including reranking (default: live turn, 1500 ms).
     #[arg(long, value_parser = clap::value_parser!(u64).range(1..))]

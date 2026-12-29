@@ -14,7 +14,7 @@ use psyche_cognition::mind::{
 };
 use psyche_outlets::{
     At,
-    outlets::{Cx, Heard, Note, Opening, OpeningIn, Outlet},
+    outlets::{Cx, Note, Opening, OpeningIn, Outlet},
 };
 use serde_json::{Value, json};
 use std::{
@@ -48,11 +48,11 @@ async fn opening(
         cancel: Default::default(),
     };
     let mut best = (vec![], String::new(), vec![]);
-    let (mut low, mut high) = (1, Heard::MAX_CHARS);
+    let (mut low, mut high) = (1, Engine::OPENING_CHARS);
     let mut chars = high;
     // Try the unchanged opening first. Each retry halves the remaining
     // character interval, but only the serialized token count decides fit.
-    for _ in 0..(2 + Heard::MAX_CHARS.ilog2()) {
+    for _ in 0..(2 + Engine::OPENING_CHARS.ilog2()) {
         let notes = engine
             .opening_at(&input, &cx, chars, now)
             .await

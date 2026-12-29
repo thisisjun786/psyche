@@ -14,5 +14,6 @@ jobs:
   rust-kits-storage: {stages: [pull_request, push, workflow_dispatch], minutes: 20}
   rust: {stages: [pull_request, push, workflow_dispatch], minutes: 5}
   postgres-seat-run: {stages: [pull_request, push, workflow_dispatch], minutes: 20}
+  postgres-update-run: {stages: [pull_request, push, workflow_dispatch], minutes: 20}
   postgres-seat: {stages: [pull_request, push, workflow_dispatch], minutes: 5}
   toolbox: {stages: [pull_request, push, workflow_dispatch], minutes: 15}

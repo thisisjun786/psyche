@@ -1,16 +1,19 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
-//! Replaces one local executable and takes the change back unless the new one works.
+//! Replaces one installation and takes the change back unless the new one works.
 //!
+//! An installation is an unpacked archive (see [`bundle`]) or one executable.
 //! The caller holds a lock that serializes both entry points, and only trusted
 //! programs can write to the installation folder. `.NAME.update` beside the
-//! executable exists only while an update is unfinished:
+//! installation exists only while an update is unfinished:
 //!
 //! - `pending` holds the old and new checksums before anything else is staged.
 //! - `old` and `new` are the earlier executable and the private candidate copy.
+//!   A folder is exchanged with `new`, which then holds the earlier one.
 //! - `done` replaces `pending` once the installed executable passes its check.
 //!
 //! Each step is synced before the next one relies on it. State that does not
 //! match the recorded checksums is an error and stays in place for a person.
+use crate::bundle;
 use sha2::{Digest, Sha256};
 use std::{
     ffi::OsString,
@@ -82,6 +85,14 @@ impl Update {
 
     fn attempt(&self, candidate: &Path, sha256: &str) -> Result<(), String> {
         let earlier = digest(&self.installed)?;
+        let folder = self.installed.is_dir();
+        if candidate.is_dir() != folder {
+            return Err(at(candidate)(if folder {
+                "expected the folder of an unpacked archive"
+            } else {
+                "expected an executable, because no archive is installed here"
+            }));
+        }
         let mode = self.installed.metadata().map_err(at(&self.installed))?;
         fs::DirBuilder::new()
             .mode(0o700)
@@ -100,8 +111,10 @@ impl Update {
         sync(&self.stage)?;
 
         let old = self.stage.join("old");
-        fs::hard_link(&self.installed, &old).map_err(at(&old))?;
-        reached();
+        if !folder {
+            fs::hard_link(&self.installed, &old).map_err(at(&old))?;
+            reached();
+        }
         let new = self.stage.join("new");
         copy(candidate, &new, sha256, mode.permissions().mode() & 0o777)?;
         sync(&self.stage)?;
@@ -109,7 +122,11 @@ impl Update {
         // The next start may run the new executable to recover from an
         // interruption, so it must have answered once before it is installed.
         probe(&new, PROBE_LIMIT)?;
-        rename(&new, &self.installed)?;
+        if folder {
+            bundle::exchange(&new, &self.installed)?;
+        } else {
+            rename(&new, &self.installed)?;
+        }
         sync(&self.folder)?;
         sync(&self.stage)?;
         probe(&self.installed, PROBE_LIMIT)?;
@@ -121,12 +138,11 @@ impl Update {
 
     /// Returns whether a finished update was kept.
     fn resolve(&self) -> Result<bool, String> {
-        if !self
+        let kind = self
             .installed
             .symlink_metadata()
-            .map_err(at(&self.installed))?
-            .is_file()
-        {
+            .map_err(at(&self.installed))?;
+        if !kind.is_file() && !kind.is_dir() {
             return Err(at(&self.installed)("not a regular file"));
         }
         match self.stage.symlink_metadata() {
@@ -154,11 +170,15 @@ impl Update {
             (true, false) => {
                 let [earlier, new] = self.record("pending")?;
                 if current == new && current != earlier {
-                    let old = self.stage.join("old");
+                    let old = self.stage.join(if kind.is_dir() { "new" } else { "old" });
                     if digest(&old)? != earlier {
                         return Err(at(&old)("does not match the recorded checksum"));
                     }
-                    rename(&old, &self.installed)?;
+                    if kind.is_dir() {
+                        bundle::exchange(&old, &self.installed)?;
+                    } else {
+                        rename(&old, &self.installed)?;
+                    }
                 } else if current != earlier {
                     return Err(at(&self.installed)("matches neither recorded checksum"));
                 }
@@ -185,7 +205,12 @@ impl Update {
         for group in [&["draft", "new", "old"][..], &["pending", "done"]] {
             for name in group {
                 let path = self.stage.join(name);
-                match fs::remove_file(&path) {
+                let removed = if path.symlink_metadata().is_ok_and(|found| found.is_dir()) {
+                    fs::remove_dir_all(&path)
+                } else {
+                    fs::remove_file(&path)
+                };
+                match removed {
                     Err(error) if error.kind() != io::ErrorKind::NotFound => {
                         return Err(at(&path)(error));
                     }
@@ -224,7 +249,7 @@ pub(crate) fn rename(from: &Path, to: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn hash(mut from: impl Read, mut to: impl Write) -> io::Result<String> {
+pub(crate) fn hash(mut from: impl Read, mut to: impl Write) -> io::Result<String> {
     let mut hasher = Sha256::new();
     let mut buffer = vec![0; 64 * 1024];
     loop {
@@ -240,10 +265,14 @@ fn hash(mut from: impl Read, mut to: impl Write) -> io::Result<String> {
     }
 }
 
-/// The checksum of a regular file whose contents are durable. Links are refused
-/// because replacing one would leave its target behind.
+/// The checksum of an archive folder, or of a regular file whose contents are
+/// durable. Links are refused because replacing one would leave its target behind.
 pub(crate) fn digest(path: &Path) -> Result<String, String> {
-    if !path.symlink_metadata().map_err(at(path))?.is_file() {
+    let found = path.symlink_metadata().map_err(at(path))?;
+    if found.is_dir() {
+        return bundle::digest(path);
+    }
+    if !found.is_file() {
         return Err(at(path)("not a regular file"));
     }
     let file = File::open(path).map_err(at(path))?;
@@ -251,13 +280,26 @@ pub(crate) fn digest(path: &Path) -> Result<String, String> {
     hash(file, io::sink()).map_err(at(path))
 }
 
-/// The checksum covers the bytes written here, so later changes to the
-/// candidate cannot reach the installation.
+/// Copy an archive folder, or an executable with the given mode.
 pub(crate) fn copy(candidate: &Path, to: &Path, sha256: &str, mode: u32) -> Result<(), String> {
     let found = candidate.metadata().map_err(at(candidate))?;
+    if found.is_dir() {
+        return bundle::copy(candidate, to, sha256);
+    }
     if !found.is_file() || found.permissions().mode() & 0o111 == 0 {
         return Err(at(candidate)("not an executable file"));
     }
+    verified_copy(candidate, to, sha256, mode)
+}
+
+/// The checksum covers the bytes written here, so later changes to the
+/// candidate cannot reach the installation.
+pub(crate) fn verified_copy(
+    candidate: &Path,
+    to: &Path,
+    sha256: &str,
+    mode: u32,
+) -> Result<(), String> {
     let from = File::open(candidate).map_err(at(candidate))?;
     let file = File::options()
         .write(true)
@@ -279,7 +321,8 @@ pub(crate) fn copy(candidate: &Path, to: &Path, sha256: &str, mode: u32) -> Resu
 /// Run `--version` without settings, input or a project folder and require the
 /// exact answer. The pipe bounds the output, and the answer is read without
 /// waiting for descendants that may still hold it open.
-fn probe(program: &Path, limit: Duration) -> Result<(), String> {
+fn probe(unit: &Path, limit: Duration) -> Result<(), String> {
+    let program = &bundle::program(unit);
     let started = Instant::now();
     let mut child = loop {
         let spawned = Command::new(program)
@@ -332,12 +375,15 @@ fn probe(program: &Path, limit: Duration) -> Result<(), String> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use serde_json::{Value, json};
     use std::{
         cell::Cell,
         fs,
         os::unix::fs::{PermissionsExt, symlink},
         panic::{AssertUnwindSafe, catch_unwind, resume_unwind},
         path::PathBuf,
+        sync::atomic::{AtomicUsize, Ordering},
+        thread,
         time::{Duration, Instant},
     };
 
@@ -382,6 +428,239 @@ pub(crate) mod tests {
 
     fn sum(text: &str) -> String {
         hash(text.as_bytes(), std::io::sink()).unwrap()
+    }
+
+    /// Pack a folder the way the release script does.
+    pub(crate) fn seal(folder: &Path) -> String {
+        fn walk(folder: &Path, inside: &Path, files: &mut serde_json::Map<String, Value>) {
+            for entry in fs::read_dir(folder.join(inside)).unwrap() {
+                let entry = entry.unwrap();
+                let name = inside.join(entry.file_name());
+                let kind = entry.file_type().unwrap();
+                if kind.is_dir() {
+                    walk(folder, &name, files);
+                    continue;
+                }
+                let value = if kind.is_symlink() {
+                    json!({"link": fs::read_link(entry.path()).unwrap()})
+                } else {
+                    json!({
+                        "sha256": hash(File::open(entry.path()).unwrap(), io::sink()).unwrap(),
+                        "executable": entry.metadata().unwrap().permissions().mode() & 0o111 != 0,
+                    })
+                };
+                files.insert(name.to_str().unwrap().into(), value);
+            }
+        }
+        let _ = fs::remove_file(folder.join(bundle::LIST));
+        let mut files = serde_json::Map::new();
+        walk(folder, Path::new(""), &mut files);
+        let list = json!({"format": 1, "files": files}).to_string();
+        fs::write(folder.join(bundle::LIST), &list).unwrap();
+        sum(&list)
+    }
+
+    /// An archive with a program, its helper, a library with a second name and
+    /// a file that a product added.
+    fn archive(folder: &Path, text: &str, mark: &str) -> String {
+        fs::create_dir_all(folder.join("postgres/lib")).unwrap();
+        fs::create_dir_all(folder.join("product")).unwrap();
+        program(&folder.join("psyche"), text);
+        program(&folder.join("psyche-worker"), mark);
+        fs::write(folder.join("postgres/lib/library.5"), mark).unwrap();
+        symlink("library.5", folder.join("postgres/lib/library")).unwrap();
+        fs::write(folder.join("product/settings"), mark).unwrap();
+        seal(folder)
+    }
+
+    struct Archives {
+        root: tempfile::TempDir,
+        earlier: String,
+        later: String,
+    }
+
+    impl Archives {
+        fn new(candidate: &str) -> Self {
+            let root = tempfile::tempdir().unwrap();
+            fs::create_dir(root.path().join("place")).unwrap();
+            Self {
+                earlier: archive(&root.path().join("place/home"), OLD, "old"),
+                later: archive(&root.path().join("download"), candidate, "new"),
+                root,
+            }
+        }
+
+        fn installed(&self) -> PathBuf {
+            self.root.path().join("place/home")
+        }
+
+        fn candidate(&self) -> PathBuf {
+            self.root.path().join("download")
+        }
+
+        fn install(&self) -> Result<(), String> {
+            install(&self.installed(), &self.candidate(), &self.later)
+        }
+
+        /// All of one archive is in place, and nothing else beside it.
+        fn settled(&self, expected: &str) {
+            assert_eq!(digest(&self.installed()).unwrap(), expected);
+            assert_eq!(
+                fs::read_dir(self.root.path().join("place"))
+                    .unwrap()
+                    .count(),
+                1
+            );
+        }
+    }
+
+    #[test]
+    fn an_archive_is_replaced_as_a_whole() {
+        let f = Archives::new(NEW);
+        fs::write(f.candidate().join(".DS_Store"), "noise").unwrap();
+        fs::write(f.candidate().join("unlisted"), "noise").unwrap();
+        for _ in 0..2 {
+            f.install().unwrap();
+            f.settled(&f.later);
+        }
+        for file in ["psyche-worker", "postgres/lib/library", "product/settings"] {
+            assert_eq!(fs::read_to_string(f.installed().join(file)).unwrap(), "new");
+        }
+        assert!(!f.installed().join("unlisted").exists());
+        let unit = bundle::unit(&f.installed().join("psyche"));
+        assert_eq!(unit, f.installed().canonicalize().unwrap());
+        let link = f.root.path().join("link");
+        symlink(f.installed().join("psyche"), &link).unwrap();
+        assert_eq!(bundle::unit(&link), unit);
+        assert_eq!(bundle::program(&unit), unit.join("psyche"));
+
+        let f = Archives::new(FAILS_IN_PLACE);
+        // It passes only below a folder named `new`.
+        program(
+            &f.candidate().join("psyche"),
+            "#!/bin/sh\ncase \"$0\" in */new/*) echo 'psyche 2.0.0' ;; *) exit 1 ;; esac\n",
+        );
+        let later = seal(&f.candidate());
+        let error = install(&f.installed(), &f.candidate(), &later).unwrap_err();
+        assert!(error.contains("earlier executable is in place"), "{error}");
+        f.settled(&f.earlier);
+    }
+
+    /// Runs `check` for step 0, 1, ... in several threads until it reports that
+    /// nothing was left to interrupt. Returns the number of interrupted steps.
+    pub(crate) fn every_step(check: impl Fn(usize) -> bool + Sync) -> usize {
+        let next = AtomicUsize::new(0);
+        let end = AtomicUsize::new(usize::MAX);
+        thread::scope(|scope| {
+            for _ in 0..8 {
+                scope.spawn(|| {
+                    loop {
+                        let step = next.fetch_add(1, Ordering::Relaxed);
+                        if step >= end.load(Ordering::Relaxed) {
+                            return;
+                        }
+                        if !check(step) {
+                            end.fetch_min(step, Ordering::Relaxed);
+                        }
+                    }
+                });
+            }
+        });
+        end.into_inner()
+    }
+
+    #[test]
+    fn an_archive_interrupted_at_any_step_is_never_a_mixture() {
+        let (taken_back, finished) = (AtomicUsize::new(0), AtomicUsize::new(0));
+        every_step(|step| {
+            let f = Archives::new(NEW);
+            if let Some(result) = crash_at(step, || f.install()) {
+                result.unwrap();
+                return false;
+            }
+            // Even before recovery, one whole archive is in place.
+            let found = digest(&f.installed()).unwrap();
+            let pending = f.root.path().join("place/.home.update/pending").exists();
+            let expected = if found == f.later && !pending {
+                finished.fetch_add(1, Ordering::Relaxed);
+                &f.later
+            } else {
+                taken_back.fetch_add(1, Ordering::Relaxed);
+                &f.earlier
+            };
+            for step in 0.. {
+                if let Some(result) = crash_at(step, || recover(&f.installed())) {
+                    result.unwrap();
+                    break;
+                }
+                digest(&f.installed()).unwrap();
+            }
+            f.settled(expected);
+            f.install().unwrap();
+            f.settled(&f.later);
+            true
+        });
+        let (taken_back, finished) = (taken_back.into_inner(), finished.into_inner());
+        assert!(taken_back > 10 && finished > 1, "{taken_back} {finished}");
+    }
+
+    #[test]
+    fn a_damaged_or_foreign_archive_changes_nothing() {
+        type Damage = fn(&Path);
+        let cases: [Damage; 8] = [
+            |f| fs::write(f.join("psyche-worker"), "changed").unwrap(),
+            |f| fs::remove_file(f.join("product/settings")).unwrap(),
+            |f| fs::write(f.join(bundle::LIST), "{}").unwrap(),
+            |f| fs::remove_file(f.join(bundle::LIST)).unwrap(),
+            |f| {
+                let list = f.join(bundle::LIST);
+                let text = fs::read_to_string(&list).unwrap();
+                fs::write(&list, text.replace("\"format\":1", "\"format\":2")).unwrap();
+            },
+            |f| {
+                let list = f.join(bundle::LIST);
+                let text = fs::read_to_string(&list).unwrap();
+                fs::write(&list, text.replace("product/settings", "../../escaped")).unwrap();
+            },
+            |f| {
+                fs::set_permissions(f.join("psyche"), fs::Permissions::from_mode(0o644)).unwrap();
+                seal(f);
+            },
+            |f| {
+                fs::remove_file(f.join("postgres/lib/library")).unwrap();
+                symlink("/etc/hosts", f.join("postgres/lib/library")).unwrap();
+                seal(f);
+            },
+        ];
+        for (case, damage) in cases.into_iter().enumerate() {
+            let f = Archives::new(NEW);
+            damage(&f.candidate());
+            // Even a checksum of the damaged list does not help.
+            let list = fs::read_to_string(f.candidate().join(bundle::LIST));
+            let later = list.map_or(f.later.clone(), |text| sum(&text));
+            let result = install(&f.installed(), &f.candidate(), &later);
+            assert!(result.is_err(), "case {case}");
+            f.settled(&f.earlier);
+        }
+
+        // What a person put into the installed folder would vanish with it.
+        let f = Archives::new(NEW);
+        fs::write(f.installed().join("notes"), "mine").unwrap();
+        let error = f.install().unwrap_err();
+        assert!(error.contains("not part of the archive"), "{error}");
+        assert_eq!(
+            fs::read_to_string(f.installed().join("notes")).unwrap(),
+            "mine"
+        );
+
+        // Neither kind of installation can become the other.
+        let f = Archives::new(NEW);
+        let alone = f.candidate().join("psyche");
+        install(&f.installed(), &alone, &sum(NEW)).unwrap_err();
+        f.settled(&f.earlier);
+        let single = Fixture::new(NEW);
+        install(&single.installed, &f.candidate(), &f.later).unwrap_err();
+        single.settled(OLD);
     }
 
     impl Fixture {

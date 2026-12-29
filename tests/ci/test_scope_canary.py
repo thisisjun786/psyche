@@ -22,6 +22,7 @@ JOBS = YAML(typ="safe").load(WORKFLOWS / "scope-canary.yml")["jobs"]
     ("rust-kits-icarus", "failure", "rust_kits_icarus"),
     ("rust-kits-storage", "timed_out", "rust_kits_storage"),
     ("postgres-seat-run", "failure", "postgres"),
+    ("postgres-update-run", "failure", "postgres"),
     ("postgres-seat", "failure", "postgres"),
     ("rust", "failure", None),
     ("postgres-seat-run", "success", None),

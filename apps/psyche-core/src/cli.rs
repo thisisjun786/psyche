@@ -41,8 +41,8 @@ Usage:
   psyche restore SET NEW_FOLDER         Restore to PSYCHE_TARGET_POSTGRES
   psyche restore inspect                Compare current and restored permissions and dates
   psyche restore confirm TOKEN          Enable delivery after reviewing changes
-  psyche update CANDIDATE SHA256        Back up, rehearse recovery, replace this executable
-                                       and migrate the database
+  psyche update CANDIDATE SHA256        Back up, rehearse recovery, replace this executable or
+                                       unpacked archive and migrate the database
   psyche rollback                       Go back to the version and data before the update
   psyche -h, --help                     Show this help
   psyche -V, --version                  Show the version

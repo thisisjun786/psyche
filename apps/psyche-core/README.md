@@ -16,6 +16,9 @@ start the command interface. Put Cargo's install directory on your `PATH`.
 cargo install --locked --path crates/tools && cargo install --locked --path apps/psyche-core && psyche --help
 ```
 
+To pack everything in one folder, with PostgreSQL and the notices, see
+[Archives](../../scripts/release/README.md).
+
 Keep `psyche`, `psyche-worker` and [`psyche-terminal`](../../terminal/README.md)
 together. Once installed, the bundled product needs no checkout, Psyche
 account or database server. Start in an empty working folder. Keep the
@@ -907,19 +910,35 @@ and Git. The commands never copy the environment or the settings file.
 ### Update and go back
 
 Stop other clients. Get the candidate and its SHA-256 from a trusted publisher.
-Run `psyche update CANDIDATE SHA256` from the installation to replace. It works
-with the managed database and with an external one. An external role must own
+Run `psyche update CANDIDATE SHA256` from the installation to replace.
+
+| Installation | `CANDIDATE` | `SHA256` |
+| --- | --- | --- |
+| An unpacked [archive](../../scripts/release/README.md) | The folder of the later archive | Of its `psyche-archive.json` |
+| Programs installed one by one | The new `psyche` executable | Of that file |
+
+An archive is replaced as a whole: `psyche`, its helper programs, the PostgreSQL
+programs and the parts of a product. Every file is checked against the list in
+the archive. The folder that holds the installation must be writable and on a
+file system that can exchange two folders in one step, as APFS, ext4, XFS and
+Btrfs can. A file that you added to the installation or changed there stops the
+update, because it would disappear with the folder. A single executable is
+replaced alone, so update `psyche-worker` and `psyche-terminal` yourself.
+
+Both ways work with the managed database and with an external one. An external role must own
 the live database, be allowed to create databases and be able to connect to the
 database named `postgres`, or to `template1` if `postgres` is the live one.
 
 1. It creates and verifies a fresh backup set and rehearses the restore in a
    separate database. If any of this fails, nothing is updated. The next backup
    tick rotates these sets too.
-2. It replaces the executable. The private candidate and the installed program
+2. It replaces the installation. The private candidate and the installed program
    must both answer `--version` within ten seconds.
 3. The new executable runs `migrate`, which is one transaction. If it fails,
-   the earlier executable returns. If it fails after the database has changed,
+   the earlier installation returns. If it fails after the database has changed,
    the earlier data returns as well.
+4. If `psyche start` keeps the managed database running, it restarts with the
+   programs of the new archive.
 
 Run `psyche rollback` to go back to the version and data from before the last
 update. The earlier executable restores that backup set into a separate
@@ -930,7 +949,8 @@ that the role may not make, or that means something only inside the replaced
 database, is named in the reply for you to set again. The command refuses a
 database that does not belong to this withdrawal ledger. If the new version does
 not start, run `rollback` from another copy of the program, such as `psyche` in
-the `previous` folder inside the `state` folder. It replaces the installed one.
+the `previous` folder inside the `state` folder (`previous/psyche/psyche` for an
+archive). It replaces the installed one.
 If you moved the installation after the update, run `rollback` from the
 installed program instead.
 What was forgotten after the update stays forgotten. Other changes made after
@@ -943,8 +963,9 @@ After an interruption at any step, run the same command again. It finishes the
 change or takes it back.
 
 One step back is possible, for as long as its backup set is kept. The data
-folder must not be a mount point. The update replaces one executable. It does
-not run a product's own migrations or replace the PostgreSQL programs.
+folder must not be a mount point. The update does not run a product's own
+migrations. PostgreSQL moves only within its major version: an archive with
+another one cannot open the data, and the earlier archive returns.
 
 ## Confirm a file or delivery
 

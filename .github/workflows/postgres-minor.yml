@@ -1,0 +1,82 @@
+name: PostgreSQL security updates
+
+# A new minor version is built and tested on the day it appears, and then proposed.
+on:
+  schedule:
+    - cron: "23 5 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: postgres-minor
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: Look for a new minor version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.open.outputs.proposed != 'true' && steps.newest.outputs.version || '' }}
+      sha256: ${{ steps.newest.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a # v7.0.1
+        with:
+          persist-credentials: false
+      - id: newest
+        run: python3 scripts/ci/postgres_minor.py check
+      - id: open
+        name: Skip a version that has been proposed
+        if: steps.newest.outputs.version != ''
+        env:
+          BRANCH: automation/postgres-${{ steps.newest.outputs.version }}
+        run: |
+          found=$(git ls-remote --heads "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "refs/heads/$BRANCH")
+          if [[ -n $found ]]; then echo "proposed=true" >> "$GITHUB_OUTPUT"; fi
+
+  test:
+    name: Build and test
+    needs: [check]
+    if: needs.check.outputs.version != ''
+    permissions:
+      contents: read
+    uses: ./.github/workflows/archive.yml
+    with:
+      postgres_version: ${{ needs.check.outputs.version }}
+      postgres_sha256: ${{ needs.check.outputs.sha256 }}
+
+  propose:
+    name: Propose the update
+    needs: [check, test]
+    # A person has to hear about a security fix even when its build fails.
+    if: "!cancelled() && needs.check.result == 'success' && needs.check.outputs.version != ''"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a # v7.0.1
+        with:
+          persist-credentials: false
+      - env:
+          VERSION: ${{ needs.check.outputs.version }}
+          SHA256: ${{ needs.check.outputs.sha256 }}
+        run: python3 scripts/ci/postgres_minor.py apply "$VERSION" "$SHA256"
+      - uses: peter-evans/create-pull-request@197560e40247a4a511e4a792e6dbcfbcabd37b03 # v8.1.4
+        with:
+          token: ${{ github.token }}
+          base: main
+          branch: automation/postgres-${{ needs.check.outputs.version }}
+          add-paths: crates/storage/postgres/server
+          commit-message: 'build(storage): ship PostgreSQL ${{ needs.check.outputs.version }}'
+          title: 'build(storage): ship PostgreSQL ${{ needs.check.outputs.version }}'
+          body: |
+            PostgreSQL ${{ needs.check.outputs.version }} is out. Read its [release notes](https://www.postgresql.org/docs/release/${{ needs.check.outputs.version }}/) for security fixes and for steps to take after the update.
+
+            Archive builds, tests and updates between two versions on all platforms: **${{ needs.test.result }}** ([run](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})).
+
+            GitHub holds the checks of this pull request until a person approves them.

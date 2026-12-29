@@ -42,15 +42,10 @@ Psyche Core exposes this as
 
 ## What remains
 
-- Nothing downloads or unpacks the archive. The release does not include it
-  yet, so a person places it next to the program (#30, #40).
-- A new minor version of PostgreSQL does not start a build by itself (#30).
+- Nothing downloads an archive. [Psyche's archive](../../../../scripts/release/README.md)
+  includes this server, but no release publishes it yet (#30).
 - Moving the data to a new major version with `pg_upgrade`. A mismatch is
   refused.
-- The lifecycle has run on Linux x86-64 only. macOS has its own code to
-  recognise a running server, which has not run there yet.
-- CI does not run the lifecycle tests. See
-  [what does not run yet](../../../../docs/development/not-running-yet.md#mnemosyne).
 
 Linux needs glibc 2.28 or newer and the system's zlib (`libz.so.1`). The path
 of the unpacked files may hold spaces, but no `$`, backquote or double quote:
@@ -106,7 +101,14 @@ and `PostgreSQL-parts.txt` extracted from the verified PostgreSQL sources.
 
 ## Update
 
-Change the version and verified source SHA-256 together in `versions.env`.
+[A workflow](../../../../.github/workflows/postgres-minor.yml) looks for a new
+minor version every day. It builds and tests Psyche's archive with it on all
+platforms and opens a pull request with the result, also when a test fails.
+To make the same change yourself, run
+`python3 scripts/ci/postgres_minor.py apply <version> <sha256>` from the root.
+It stops if the licence changed in more than its years.
+
+For pgvector or a new major version, change the version and verified source SHA-256 together in `versions.env`.
 Use the PostgreSQL `.tar.bz2` release and the pgvector GitHub tag archive
 (`v<version>.tar.gz`). Keep pgvector aligned with `crates/storage/postgres/compose.yaml`.
 Review any changes to the two upstream licenses against `crates/storage/postgres/server/licenses/`.

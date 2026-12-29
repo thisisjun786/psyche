@@ -3571,6 +3571,29 @@ mod tests {
     }
 
     #[test]
+    fn escaped_javascript_identifiers_keep_their_ownership() {
+        for owner in [
+            r"const config = {pass\u0077ord:",
+            r"const config = {\u0070ass\u{77}ord:",
+            r"const config = {api\u005ftoken:",
+            r"const pass\u{0000077}ord =",
+            r"config.pass\u0077ord.note =",
+            r"config[pass\u0077ord] =",
+            r"config.pass\u{77}ord['note'] =",
+            r"config['account'].pass\u0077ord =",
+        ] {
+            let close = if owner.ends_with(':') { "}" } else { "" };
+            let text = format!(
+                "{owner} {{'input-otp': '^1.2.4'}}{close}; const d\\u0065pendencies = {{'input-otp': '^2.3.4', otp: '482910'}};"
+            );
+            let expected = text.replace("^1.2.4", SECRET).replace("482910", SECRET);
+            for masked in [stored(&text), captured(&text), file_content(&text, false), model_content(&text)] {
+                assert_eq!(masked, expected, "{text}");
+            }
+        }
+    }
+
+    #[test]
     fn escaped_single_quoted_owners_keep_their_children_private() {
         for owner in [r"'pass\x77ord'", r"'pass\u0077ord'", r"'api\x5ftoken'", r"'pass\u{77}ord'"] {
             let text = format!(

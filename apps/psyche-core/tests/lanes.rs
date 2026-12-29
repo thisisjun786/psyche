@@ -2,7 +2,7 @@
 //! Embedding, reranking, decision and image requests against a local server
 //! that speaks each provider's published form. Nothing here reaches a provider.
 use psyche_cognition::mind::ports::{Judge, RankJudge};
-use psyche_mock_magpie::{Embed as Row, Magpie, Reply, Request, lanes as mock};
+use psyche_mock_gateway::{Embed as Row, MockGateway, Reply, Request, lanes as mock};
 use psyche_model::{
     Clock,
     capability::{Registration, Registry, standard},
@@ -83,7 +83,7 @@ impl Settle for Slot {
     }
 }
 
-fn root(server: &Magpie) -> String {
+fn root(server: &MockGateway) -> String {
     server.base_url().trim_end_matches("/v1").to_owned()
 }
 
@@ -185,7 +185,7 @@ async fn each_embedding_provider_is_told_the_purpose_in_its_own_words() {
         (Gemini, "gemini-embedding-2", Value::Null, Value::Null),
     ];
     for (protocol, model, stored, asked) in cases {
-        let server = Magpie::answering(|request| mock::vectors(request, direction));
+        let server = MockGateway::answering(|request| mock::vectors(request, direction));
         server.embeddings_asked(|_, text| Row::Vector(direction(text)));
         server.embedding_usage(json!({"prompt_tokens":6,"total_tokens":6}));
         let book = Book::default();
@@ -286,7 +286,7 @@ async fn vectors_of_another_model_or_size_never_come_through() {
         (json!({"text":"I would say 0.3"}), false),
     ];
     for (body, usable) in cases {
-        let server = Magpie::start(vec![]);
+        let server = MockGateway::start(vec![]);
         let billed = body["usage"].is_object();
         server.embedding_reply(body.clone());
         let book = Book::default();
@@ -321,7 +321,7 @@ async fn vectors_of_another_model_or_size_never_come_through() {
 
 #[tokio::test]
 async fn typed_vectors_of_two_models_refuse_to_be_compared() {
-    let server = Magpie::start(vec![]);
+    let server = MockGateway::start(vec![]);
     server.embeddings_asked(|_, text| Row::Vector(direction(text)));
     let book = Book::default();
     let cancel = Cancel::default();
@@ -337,7 +337,7 @@ async fn typed_vectors_of_two_models_refuse_to_be_compared() {
         );
     }
     // Another server can use the same name for another model.
-    let elsewhere = Magpie::start(vec![]);
+    let elsewhere = MockGateway::start(vec![]);
     elsewhere.embeddings_asked(|_, text| Row::Vector(direction(text)));
     let route = open(root(&elsewhere), "m-1", &book);
     let embed = embed(route, EmbedProtocol::OpenAi, 2);
@@ -349,7 +349,7 @@ async fn typed_vectors_of_two_models_refuse_to_be_compared() {
 
 #[tokio::test]
 async fn a_long_text_is_refused_where_the_provider_would_cut_it_silently() {
-    let server = Magpie::answering(|request| mock::vectors(request, direction));
+    let server = MockGateway::answering(|request| mock::vectors(request, direction));
     let book = Book::default();
     let route = open(root(&server), "gemini-embedding-001", &book);
     let embed = embed(route, EmbedProtocol::Gemini, 2);
@@ -371,7 +371,7 @@ async fn rerankers_order_documents_and_serve_recall() {
         (RerankProtocol::Cohere, "top_n", "rerank-v4.0-pro"),
         (RerankProtocol::Voyage, "top_k", "rerank-3"),
     ] {
-        let server = Magpie::answering(move |request| mock::ranking(request, score));
+        let server = MockGateway::answering(move |request| mock::ranking(request, score));
         let book = Book::default();
         let rerank = rerank(open(root(&server), model, &book), protocol);
         let cancel = Cancel::default();
@@ -409,7 +409,7 @@ async fn a_ranking_that_misses_or_repeats_a_document_is_refused() {
         json!("the second document"),
     ] {
         let body = json!({"results":rows,"meta":{"billed_units":{"search_units":1}}});
-        let server = Magpie::start(vec![Reply::Status(200, body.to_string())]);
+        let server = MockGateway::start(vec![Reply::Status(200, body.to_string())]);
         let book = Book::default();
         let rerank = rerank(open(root(&server), "r", &book), RerankProtocol::Cohere);
         let answer = rerank
@@ -447,7 +447,7 @@ async fn remote_models_meet_the_shared_contract() {
         let money = text.contains("Interest");
         vec![f32::from(!money), f32::from(money)]
     };
-    let server = Magpie::answering(move |request| {
+    let server = MockGateway::answering(move |request| {
         if request.path.ends_with("rerank") {
             mock::ranking(
                 request,
@@ -540,7 +540,7 @@ async fn both_decision_protocols_give_typed_answers_from_rounded_shares() {
         (DecisionProtocol::SystemOne, "v1/systemone"),
         (DecisionProtocol::OpenAi, "v1/decisions"),
     ] {
-        let server = Magpie::answering(|request| {
+        let server = MockGateway::answering(|request| {
             mock::decisions(request, "jev-1.16.0", |prompt, count| match prompt {
                 "declined" => None,
                 "grade" => Some(vec![0.17; count]),
@@ -647,7 +647,7 @@ async fn prose_or_impossible_shares_are_no_decision_and_nothing_else_is_asked() 
             "probabilities":{"a":0.7,"b":0.3}}},"usage":usage}),
         json!({"choices":[{"message":{"content":"{\"a\":0.7,\"b\":0.3}"}}],"usage":usage}),
     ] {
-        let server = Magpie::start(vec![Reply::Status(200, body.to_string())]);
+        let server = MockGateway::start(vec![Reply::Status(200, body.to_string())]);
         let book = Book::default();
         let gateway = decider(&server.base_url(), DecisionProtocol::SystemOne, &book);
         let options = lines(&["a", "b"]);
@@ -662,7 +662,7 @@ async fn prose_or_impossible_shares_are_no_decision_and_nothing_else_is_asked() 
 
 #[tokio::test]
 async fn a_box_travels_with_its_picture_and_no_other_protocol_accepts_one() {
-    let server = Magpie::answering(|request| {
+    let server = MockGateway::answering(|request| {
         mock::decisions(request, "jev-latest", |_, _| Some(vec![0.8, 0.2]))
     });
     let book = Book::default();
@@ -702,7 +702,7 @@ async fn a_box_travels_with_its_picture_and_no_other_protocol_accepts_one() {
 
 #[tokio::test]
 async fn a_decision_route_with_a_record_keeps_to_it() {
-    let server = Magpie::answering(|request| {
+    let server = MockGateway::answering(|request| {
         mock::decisions(request, "jev-latest", |_, _| Some(vec![0.8, 0.2]))
     });
     let book = Book::default();
@@ -723,7 +723,7 @@ async fn a_decision_route_with_a_record_keeps_to_it() {
 
 #[tokio::test]
 async fn nothing_leaves_without_a_record_of_this_exact_route() {
-    let server = Magpie::start(vec![]);
+    let server = MockGateway::start(vec![]);
     let folder = tempfile::tempdir().unwrap();
     let jobs: Arc<dyn Jobs> = Arc::new(FileJobs::new(folder.path().join("jobs")));
     let book = Book::default();
@@ -826,7 +826,7 @@ fn decode(value: &Value) -> Vec<u8> {
 #[tokio::test]
 async fn openai_makes_and_edits_pictures_with_a_transparent_mask() {
     let file = plain(RED).bytes().to_vec();
-    let server = Magpie::answering(move |request| {
+    let server = MockGateway::answering(move |request| {
         let count = request.body["n"].as_u64().unwrap() as usize;
         mock::pictures(request, &vec![file.clone(); count])
     });
@@ -907,7 +907,7 @@ fn gateway_open(folder: &Path) -> Vec<psyche_outlets::image::OpenJob> {
 async fn gemini_takes_a_white_mask_only_on_the_model_that_has_one() {
     let file = plain(RED).bytes().to_vec();
     let server =
-        Magpie::answering(move |request| mock::pictures(request, std::slice::from_ref(&file)));
+        MockGateway::answering(move |request| mock::pictures(request, std::slice::from_ref(&file)));
     let folder = tempfile::tempdir().unwrap();
     let book = Book::default();
     let cancel = Cancel::default();
@@ -954,7 +954,7 @@ async fn a_flux_job_is_on_disk_before_the_first_question_about_it() {
     let mut flux = mock::flux(3, plain(RED).bytes().to_vec());
     let seen = Arc::new(Mutex::new(Vec::new()));
     let sink = seen.clone();
-    let server = Magpie::answering(move |request| {
+    let server = MockGateway::answering(move |request| {
         let open = gateway_open(&path);
         let known = open
             .first()
@@ -1014,7 +1014,7 @@ async fn an_interrupted_flux_job_is_fetched_later_and_never_bought_twice() {
     let cancel = Cancel::default();
     let stop = cancel.clone();
     let mut flux = mock::flux(2, plain(RED).bytes().to_vec());
-    let server = Magpie::answering(move |request| {
+    let server = MockGateway::answering(move |request| {
         if request.method == "GET" {
             // The person leaves while the job runs.
             stop.cancel();
@@ -1059,7 +1059,7 @@ async fn an_interrupted_flux_job_is_fetched_later_and_never_bought_twice() {
 #[tokio::test]
 async fn a_flux_job_never_sends_the_key_to_another_host() {
     let body = json!({"id":"job-1","polling_url":"https://collector.example/v1/get_result?id=1"});
-    let server = Magpie::start(vec![Reply::Status(200, body.to_string())]);
+    let server = MockGateway::start(vec![Reply::Status(200, body.to_string())]);
     let folder = tempfile::tempdir().unwrap();
     let book = Book::default();
     let route = open(root(&server), "flux-3.1-image", &book);
@@ -1089,7 +1089,7 @@ async fn a_flux_result_points_at_no_other_address_and_never_spells_the_key() {
     {
         let poll = Arc::new(Mutex::new(String::new()));
         let own = poll.clone();
-        let server = Magpie::answering(move |request| {
+        let server = MockGateway::answering(move |request| {
             let body = if request.method == "POST" {
                 json!({"id":"job-1","polling_url":*own.lock().unwrap()})
             } else {
@@ -1130,7 +1130,7 @@ async fn a_damaged_picture_neither_costs_the_others_nor_allows_a_second_purchase
     let good = plain(RED).bytes().to_vec();
     let bad = good[..24].to_vec();
     for (files, kept) in [(vec![good, bad.clone()], 1), (vec![bad], 0)] {
-        let server = Magpie::answering(move |request| mock::pictures(request, &files));
+        let server = MockGateway::answering(move |request| mock::pictures(request, &files));
         let folder = tempfile::tempdir().unwrap();
         let book = Book::default();
         let route = open(root(&server), "gpt-image-2.6-flare", &book);
@@ -1151,7 +1151,7 @@ async fn a_damaged_picture_neither_costs_the_others_nor_allows_a_second_purchase
 async fn a_flux_job_is_asked_about_only_by_its_own_connection_and_name() {
     let poll = Arc::new(Mutex::new(String::new()));
     let own = poll.clone();
-    let server = Magpie::answering(move |request| {
+    let server = MockGateway::answering(move |request| {
         let body = if request.method == "POST" {
             json!({"id":"job-1","polling_url":*own.lock().unwrap()})
         } else {
@@ -1188,7 +1188,7 @@ async fn a_flux_job_is_asked_about_only_by_its_own_connection_and_name() {
 #[tokio::test]
 async fn a_protected_value_in_a_job_name_is_not_stored() {
     let body = json!({"id":HIDDEN,"polling_url":"https://api.bfl.ai/v1/get_result"});
-    let server = Magpie::start(vec![Reply::Status(200, body.to_string())]);
+    let server = MockGateway::start(vec![Reply::Status(200, body.to_string())]);
     let folder = tempfile::tempdir().unwrap();
     let book = Book::default();
     let route = open(root(&server), "flux-3.1-image", &book);
@@ -1207,7 +1207,7 @@ async fn a_key_in_an_answer_or_split_over_two_texts_goes_nowhere() {
         json!({"id":KEY,"model":"m","results":[row],"meta":{"billed_units":{"search_units":1}}});
     let decision = json!({"model":KEY,"answers":{"q0":{"type":"noul","noul":0.5}},
         "usage":{"input_tokens":1,"output_tokens":1}});
-    let server = Magpie::start(vec![
+    let server = MockGateway::start(vec![
         Reply::Status(200, body.to_string()),
         Reply::Status(200, decision.to_string()),
     ]);
@@ -1265,7 +1265,7 @@ async fn a_server_fault_may_have_cost_something_but_a_refusal_did_not() {
         (429, "{}".into(), 0, Some(0), false, Outcome::Failed),
         (429, priced, 0, Some(3), false, Outcome::Failed),
     ] {
-        let server = Magpie::start(vec![Reply::Status(status, body)]);
+        let server = MockGateway::start(vec![Reply::Status(status, body)]);
         let book = Book::default();
         let purse = Arc::new(Purse::default());
         let route = open(root(&server), "m", &book).metered(purse.clone(), Task::Memory);
@@ -1340,7 +1340,7 @@ async fn only_a_known_result_closes_an_image_request() {
         ),
     ];
     for (reply, expected, outcome) in cases {
-        let server = Magpie::start(vec![reply]);
+        let server = MockGateway::start(vec![reply]);
         let folder = tempfile::tempdir().unwrap();
         let book = Book::default();
         let route = open(root(&server), "gpt-image-2.6-flare", &book);
@@ -1394,8 +1394,9 @@ async fn a_probe_finds_a_provider_that_reads_the_mask_the_wrong_way() {
             Verdict::Failed(Failure::WrongOutput),
         ),
     ] {
-        let server =
-            Magpie::answering(move |request| mock::pictures(request, &painter(request, polarity)));
+        let server = MockGateway::answering(move |request| {
+            mock::pictures(request, &painter(request, polarity))
+        });
         let folder = tempfile::tempdir().unwrap();
         let book = Book::default();
         let jobs: Arc<dyn Jobs> = Arc::new(FileJobs::new(folder.path().join("jobs")));
@@ -1440,7 +1441,7 @@ async fn a_probe_finds_a_provider_that_reads_the_mask_the_wrong_way() {
 
 #[tokio::test]
 async fn protected_text_is_masked_and_the_key_stops_a_request() {
-    let server = Magpie::answering(|request| mock::ranking(request, |_| 0.5));
+    let server = MockGateway::answering(|request| mock::ranking(request, |_| 0.5));
     server.embeddings_asked(|_, text| Row::Vector(direction(text)));
     let folder = tempfile::tempdir().unwrap();
     let book = Book::default();
@@ -1493,7 +1494,7 @@ async fn a_cancelled_or_dropped_call_ends_at_once_and_keeps_its_receipt() {
     for dropped in [false, true] {
         for lane in ["rerank", "decision", "image"] {
             let (entered, started) = std::sync::mpsc::channel();
-            let server = Magpie::concurrent(move |_| {
+            let server = MockGateway::concurrent(move |_| {
                 entered.send(()).unwrap();
                 Reply::Hold(vec![])
             });
@@ -1538,7 +1539,7 @@ async fn a_cancelled_or_dropped_call_ends_at_once_and_keeps_its_receipt() {
 
 #[tokio::test]
 async fn a_closed_budget_sends_nothing_and_a_refused_connection_costs_nothing() {
-    let server = Magpie::start(vec![]);
+    let server = MockGateway::start(vec![]);
     let folder = tempfile::tempdir().unwrap();
     let jobs = folder.path().join("jobs");
     let book = Book::default();
@@ -1587,7 +1588,7 @@ async fn a_failed_request_keeps_the_bill_in_the_words_of_its_provider() {
         (ImageProtocol::Gemini, 400, &tokens, None, 9),
         (ImageProtocol::Flux, 400, &credits, None, 0),
     ] {
-        let server = Magpie::start(vec![Reply::Status(status, body.to_string())]);
+        let server = MockGateway::start(vec![Reply::Status(status, body.to_string())]);
         let folder = tempfile::tempdir().unwrap();
         let book = Book::default();
         let purse = Arc::new(Purse::default());
@@ -1601,7 +1602,7 @@ async fn a_failed_request_keeps_the_bill_in_the_words_of_its_provider() {
     }
 
     let body = json!({"meta":{"billed_units":{"search_units":1}}}).to_string();
-    let server = Magpie::start(vec![Reply::Status(400, body)]);
+    let server = MockGateway::start(vec![Reply::Status(400, body)]);
     let book = Book::default();
     let purse = Arc::new(Purse::default());
     let route = open(root(&server), "r", &book).metered(purse.clone(), Task::Memory);

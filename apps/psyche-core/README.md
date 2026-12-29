@@ -526,10 +526,10 @@ before finishing. After three failures of one tool in a row, Psyche suggests
 another approach. Both reminders follow the recorded conversation, so cached
 instructions stay valid, and neither extends the turn limit.
 
-## Known limit with Opus through Magpie
+## Known limit with Opus through an external gateway
 
 If a request is cut off while it is being sent, for example by a forced
-end, the gateway can show Opus the result of a finished tool as unknown
+end, a gateway that translates between API formats can show Opus the result of a finished tool as unknown
 when the session goes on. The session record and the request Psyche sends
 keep the real result. Astra did not show this in our checks.
 

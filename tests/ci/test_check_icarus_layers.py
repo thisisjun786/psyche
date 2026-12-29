@@ -75,16 +75,16 @@ def test_core_can_read_a_contract_without_a_reverse_dependency(workspace: Path) 
 def test_only_core_tests_can_use_the_mock_gateway(workspace: Path) -> None:
     manifest = workspace / "Cargo.toml"
     manifest.write_text(manifest.read_text().replace('["crates/*"]', '["crates/*", "apps/*"]'))
-    crate(workspace / "crates/mock-gateway", "psyche-mock-magpie")
+    crate(workspace / "crates/mock-gateway", "psyche-mock-gateway")
     crate(workspace / "crates/method", "psyche-method")
-    dep = 'psyche-mock-magpie = { path = "../../crates/mock-gateway" }'
+    dep = 'psyche-mock-gateway = { path = "../../crates/mock-gateway" }'
     app = workspace / "apps/psyche-core"
     crate(app, "psyche-core",
           'psyche-method = { path = "../../crates/method" }\n[dev-dependencies]\n' + dep)
     assert check_icarus_layers.check_repo(workspace) == []
     path = app / "Cargo.toml"
     path.write_text(path.read_text().replace("[dev-dependencies]", ""))
-    assert any("psyche-core -> psyche-mock-magpie (normal)" in error
+    assert any("psyche-core -> psyche-mock-gateway (normal)" in error
                for error in check_icarus_layers.check_repo(workspace))
 
 
@@ -272,7 +272,7 @@ def test_the_list_itself_cannot_join_two_engines(workspace: Path, monkeypatch: p
                       "Only an application may join the two."]
 
 
-@pytest.mark.parametrize("name", ["masking", "contract", "method", "storage", "mock-magpie"])
+@pytest.mark.parametrize("name", ["masking", "contract", "method", "storage", "mock-gateway"])
 def test_self_contained_crates_use_no_other_workspace_crate(workspace: Path, name: str) -> None:
     if name != "masking":
         crate(workspace / "crates" / name, f"psyche-{name}")

@@ -2,7 +2,7 @@
 mod support;
 
 use psyche_cognition::mind::engine::{NAME, kind};
-use psyche_mock_magpie::{Magpie, Reply};
+use psyche_mock_gateway::{MockGateway, Reply};
 use psyche_outlets::{
     commit::RecordReader,
     past::{Past, What},
@@ -35,12 +35,12 @@ fn reply(text: &str) -> Reply {
     Reply::Raw(events.iter().map(|e| format!("data: {e}\n\n")).collect())
 }
 
-fn gateway() -> Magpie {
+fn gateway() -> MockGateway {
     let draw = json!({"claims":[
         {"line":2,"holder":"Ada","text":PARAPHRASE,"kind":"event"},
         {"line":1,"holder":"Rin","text":OTHER,"kind":"fact"}
     ]});
-    Magpie::start(vec![
+    MockGateway::start(vec![
         reply(ORIGINAL),
         reply(&draw.to_string()),
         reply("Noted."),
@@ -147,7 +147,7 @@ async fn after(root: &Path) {
     last.close().await.unwrap();
 }
 
-fn child(root: &Path, server: &Magpie, phase: &str) -> Command {
+fn child(root: &Path, server: &MockGateway, phase: &str) -> Command {
     let mut cmd = Command::new(env::current_exe().unwrap());
     cmd.args(["--exact", "memory_across_a_kill", "--nocapture"])
         .env(ROOT, root)

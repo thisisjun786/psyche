@@ -3324,7 +3324,7 @@
       ],
       "current_gap": "Verified with PostgreSQL and an injected graph outage. Hosts supply the optional graph adapter and a separate reader of the same journal.",
       "evidence": [
-        "magpie-signed-reasoning"
+        "gateway-signed-reasoning"
       ],
       "decision_lines": [
         {
@@ -3352,7 +3352,7 @@
         "Neo4j만 끊기면 연결 재구축을 기다리지 않고 PostgreSQL에서 같은 근거로 답한다 (test)",
         "인증 정보·카드·계좌·주민등록번호가 스트림 경계에서 나뉘어도 모델 문맥과 오류 로그에 원값이 남지 않는다 (test)",
         "마스킹 실패 시 외부 모델에 요청이 전송되지 않는다 (test)",
-        "Replay safe Magpie reasoning unchanged. Block unsafe items and expose only fixed error reasons (test)"
+        "Replay safe signed gateway reasoning unchanged. Block unsafe items and expose only fixed error reasons (test)"
       ],
       "issues": [
         11,

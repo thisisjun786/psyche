@@ -16,7 +16,7 @@ use super::{
     turn::{Role, Thinking, Turn},
 };
 use crate::live::{
-    MAX_CALLS,
+    MAX_CALLS, Thought,
     failure::{self, later, malformed},
     validate_arguments,
 };
@@ -430,6 +430,7 @@ struct Run {
     /// Whether the client reported that it has no tools.
     bare: bool,
     text: String,
+    thought: Thought,
 }
 
 impl Run {
@@ -461,6 +462,7 @@ impl Run {
             form: request.form,
             bare: false,
             text: String::new(),
+            thought: Thought::default(),
         })
     }
 
@@ -487,6 +489,10 @@ impl Run {
                 if matches!(self.form, Form::Text) && !text.is_empty() {
                     return Ok(vec![Piece::Text(text.into())]);
                 }
+            }
+            // Never shown or recorded, but a probe has to know about it.
+            "thought" => {
+                self.thought.seen |= event["data"].as_str().is_none_or(|text| !text.is_empty());
             }
             "error" => return Err(self.failure(event["message"].as_str().unwrap_or_default())),
             "end" => return self.finish(&event),
@@ -525,6 +531,7 @@ impl Run {
             return Err(fatal("RIYA received a different model").into());
         }
         let counts = &end["usage"];
+        self.thought.tokens = counts["reasoning_tokens"].as_u64();
         let usage = Piece::Usage(Usage {
             input: counts["input_tokens"].as_u64(),
             cache_read: counts["cache_read_input_tokens"].as_u64(),
@@ -639,6 +646,10 @@ impl Resident for Run {
 
     fn next(&mut self) -> BoxFuture<'_, Result<Vec<Piece>, Halt>> {
         Box::pin(self.step())
+    }
+
+    fn thought(&self) -> Thought {
+        self.thought
     }
 
     fn ready(&self) -> bool {

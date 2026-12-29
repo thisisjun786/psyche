@@ -10,6 +10,7 @@ fn fixture(root: &str) -> (Gateway, tokio::sync::mpsc::UnboundedReceiver<Measure
         "same".into(),
         (root, "fixture"),
         Recorder {
+            witness: None,
             clock: Arc::new(Ticks(AtomicU64::new(10))),
             emit: Arc::new(move |m| tx.send(m).unwrap()),
         },
@@ -163,6 +164,7 @@ fn invalid_address_is_permanent_and_does_not_start_an_attempt() {
         "same".into(),
         ("not an address", "fixture"),
         Recorder {
+            witness: None,
             clock: Arc::new(Ticks(AtomicU64::new(10))),
             emit: Arc::new(|_| panic!("invalid address was sent")),
         },

@@ -36,6 +36,7 @@ async fn measured(
         "same".into(),
         (&root, "fixture"),
         Recorder {
+            witness: None,
             clock: Arc::new(Ticks(AtomicU64::new(10))),
             emit: Arc::new(move |m| tx.send(m).unwrap()),
         },
@@ -439,6 +440,7 @@ fn a_gateway_explains_only_its_own_fixed_texts() {
         "same".into(),
         ("http://127.0.0.1:9", "fixture"),
         Recorder {
+            witness: None,
             clock: Arc::new(Ticks(AtomicU64::new(10))),
             emit: Arc::new(|_| {}),
         },

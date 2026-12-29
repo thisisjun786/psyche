@@ -63,6 +63,7 @@ async fn retry_sends_identical_bytes_and_each_attempt_has_its_own_clock_samples(
     let root = format!("http://{}", socket.local_addr().unwrap());
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
     let recorder = Recorder {
+        witness: None,
         clock: Arc::new(Ticks(AtomicU64::new(10))),
         emit: Arc::new(move |obs| tx.send(obs).unwrap()),
     };

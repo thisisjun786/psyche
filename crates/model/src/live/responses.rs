@@ -13,6 +13,7 @@ pub(crate) struct Responses {
     model: String,
     pub(super) usage: Usage,
     pub(super) prompt: Option<u64>,
+    pub(super) thinking_tokens: Option<u64>,
     pub(super) retry_reason: Option<&'static str>,
     subscription: Option<Subscription>,
 }
@@ -159,6 +160,7 @@ impl Responses {
             model,
             usage: Usage::default(),
             prompt: None,
+            thinking_tokens: None,
             retry_reason: None,
             subscription: None,
         }
@@ -257,6 +259,7 @@ impl Responses {
         let mut observations = Observations::new(Format::Responses);
         observations.observe(&response.usage);
         self.prompt = response.usage["input_tokens"].as_u64();
+        self.thinking_tokens = response.usage["output_tokens_details"]["reasoning_tokens"].as_u64();
         // A completed response can report usage even when its calls are invalid.
         let account = response
             .account

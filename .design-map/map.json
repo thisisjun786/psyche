@@ -2845,11 +2845,11 @@
       "adrs": [
         "0034"
       ],
-      "status": "planned",
+      "status": "verified",
       "dialogue": "aligned",
       "scene": "A user registers a model once. RIYA tries each option live, keeps what really worked and refuses the rest before sending.",
       "must_keep": [
-        "Key records by (route_kind, provider_or_endpoint, client_version_opt, model_id) and store no secrets",
+        "Key by (lane, route_kind, api_protocol, provider_or_endpoint, client_version_opt, model_id), with no secrets",
         "Give text, embed, rerank, decision and image their own probe suites. Vision input belongs to text",
         "Judge an option by its real output. Thinking off passes only with zero thinking tokens and blocks",
         "Reject unverified or failed options before dispatch. Never drop, ignore or replace them silently",
@@ -2860,7 +2860,7 @@
         "Re-probing on a timer, at startup or after a version change without an explicit request",
         "Dropping an unsupported option and sending the rest of the request as if it had been honored"
       ],
-      "current_gap": "Option support comes from code and settings. No probe, capability registry or stale state exists.",
+      "current_gap": "Psyche Core binds no records yet. Edit, mask and reference images have no trial and stay unverified. Only text has a live RIYA transport.",
       "evidence": [],
       "decision_lines": [
         {
@@ -2869,7 +2869,7 @@
         },
         {
           "name": "Manual re-probe",
-          "line": "A changed CLI version, endpoint or model metadata marks the record stale. Only the host or user starts another probe."
+          "line": "A changed CLI version, endpoint, protocol or metadata marks the record stale and warns. Calls continue until someone asks for a new probe."
         },
         {
           "name": "Prerequisite",
@@ -2891,7 +2891,14 @@
         "Registration probes once. Restart and elapsed time send none, and a manual request sends one (test)",
         "The stored registry contains no key, token or account secret (test)"
       ],
-      "issues": []
+      "issues": [
+        423
+      ],
+      "proof": {
+        "commit": "4b978cd6197d8fd061632f168fdbc76cbc9809ff",
+        "checked_at": "2026-12-29",
+        "evidence": "crates/model/tests/capability.rs proves fake-accepted thinking off, refusals in five lanes, stale warnings, one probe and no stored secret."
+      }
     },
     {
       "id": "riya/multimodal-auxiliary-lanes",

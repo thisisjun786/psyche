@@ -22,6 +22,7 @@ fn selected(
         Format::Responses,
         "same".into(),
         Recorder {
+            witness: None,
             clock: Arc::new(Ticks(AtomicU64::new(1))),
             emit: Arc::new(|_| {}),
         },

@@ -2,14 +2,12 @@
 
 import json
 import os
-import shlex
 import subprocess
 from pathlib import Path
 
 import pytest
 from ruamel.yaml import YAML
 
-from scripts.ci import psyche_lanes
 from tests.ci import _gha_expr as gha
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -59,21 +57,8 @@ def test_only_the_failed_lane_is_reclassified(job, conclusion, expected, tmp_pat
     inputs = call["with"]
     assert inputs["failed_lane"] == expected
     assert gha.render(inputs["failed_run_id"], needs) == "42"
-    assert call["uses"] == "thisisjun786/design-map/.github/workflows/reusable-scope-canary.yml@" + inputs["design_map_ref"]
-    for path, selected in [("crates/loop/src/lib.rs", "false"), ("Cargo.lock", "true")]:
-        result = subprocess.run(shlex.split(inputs["classifier_cmd"]), input=path + "\n",
-                                text=True, capture_output=True, check=True, cwd=ROOT)
-        assert dict(line.split("=", 1) for line in result.stdout.splitlines())[expected] == selected
-
-
-def test_canary_distinguishes_repeated_paths_from_ambiguous_merges(tmp_path, monkeypatch):
-    paths = ["docs/guide.md", "Cargo.lock"]
-    manifest = tmp_path / "merges.json"
-    first, second = "a" * 40, "b" * 40
-    manifest.write_text(json.dumps([{"sha": sha, "paths": paths} for sha in (first, second)]))
-    diffs = {first: paths[:1], second: paths[:1]}
-    monkeypatch.setattr(psyche_lanes, "changed_files_from_git", lambda base, head: diffs[head])
-    assert psyche_lanes.canary_paths(paths, manifest) == ("docs/guide.md",)
-    diffs[second] = paths
-    with pytest.raises(ValueError, match="Ambiguous"):
-        psyche_lanes.canary_paths(paths, manifest)
+    assert call["uses"] == "./.github/workflows/report-scope-canary.yml"
+    assert call["name"] == f"Scope Canary ({expected})"
+    assert call["permissions"] == {
+        "contents": "read", "actions": "read", "issues": "write", "pull-requests": "write",
+    }

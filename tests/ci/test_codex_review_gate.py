@@ -1104,23 +1104,15 @@ def test_review_runs_for_the_affected_pull_request_only(action):
     job = workflow["jobs"]["review"]
     event = {"action": action, "pull_request": {"number": 7, "draft": False, "base": {"ref": "main"}}}
     assert _gha_expr.condition(job.get("if"), {"github": {"event_name": "pull_request", "event": event}})
-    assert job["uses"] == (
-        "thisisjun786/design-map/.github/workflows/reusable-review-gate.yml@" + job["with"]["design_map_ref"]
-    )
+    assert job["name"] == "Review / Automated review"
 
 
-def test_review_gate_calls_the_pinned_design_map_workflow():
-    review_workflow = _review_workflow()
-    ref = "d3f623f5050fbd187c9dcfc6569576a75c6e8a15"
-    review = review_workflow["jobs"]["review"]
-    assert review["name"] == "Review"
-    assert review["uses"] == f"thisisjun786/design-map/.github/workflows/reusable-review-gate.yml@{ref}"
-    assert review["with"] == {
-        "design_map_ref": ref,
-        "skip_label": "skip-review-gate",
-        "timeout_seconds": 600,
-        "poll_interval_seconds": 15,
-    }
+def test_review_gate_runs_the_local_check():
+    review = _review_workflow()["jobs"]["review"]
+    step = review["steps"][-1]
+    assert step["run"] == "python3 -m scripts.ci.review_gate"
+    assert step["env"]["GH_TOKEN"] == "${{ github.token }}"
+    assert review["timeout-minutes"] == 15
     assert "if" not in review
     assert "secrets" not in review
 

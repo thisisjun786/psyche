@@ -248,20 +248,22 @@ scripted models, a gated tool adapter and real files.
 
 An editor can request a patch and a batch host can request a report.
 Call [external::install](src/external/mod.rs) with mutable `Parts`, one
-outward tool name, a fixed executable, a private persistent
+outward tool name, the trusted supervisor, a fixed worker executable, a private
 state directory, a protocol and a bounded queue for progress updates. It installs
-the child tool factory and restricts child grants to that tool. Keep the
-executable and state outside writable project trees. The core validates
+the child tool factory and restricts child grants to that tool. Keep both
+executables and state outside writable project trees. The core validates
 the exact call and decides what to do with the returned files. The worker
 cannot edit the project. Keep secrets in `parts.hidden` and pass only
 approved task material. Never pass account settings as task text.
 
-The Linux transport requires x86-64, Landlock ABI 3, libseccomp and system
-Python 3. It fails closed without confinement. A trusted supervisor waits
-for journal release before starting the executable in an empty directory
+Use `psyche-supervisor` from this crate or call `external::supervisor_entry`
+at the start of the host executable before creating threads. Pass its absolute
+path to the installer. The transport requires x86-64 Linux, Landlock ABI 3
+or newer and seccomp filters. It fails closed without confinement. The
+supervisor waits for journal release before starting the worker in an empty directory
 with only standard streams, no inherited environment and no network access.
-The sandbox permits the system Python runtime and a small set of shared
-libraries. Use a self-contained executable or a Python script.
+The sandbox permits the worker, the system loader and a fixed set of shared
+libraries. Use a self-contained native executable. Script interpreters are excluded.
 
 The tool takes `{"task":"review","outputs":["report.txt"]}`. Use unique
 file names without directories. The JSON Lines request adds a fresh `id`.

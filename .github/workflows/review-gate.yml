@@ -13,13 +13,17 @@ concurrency:
 
 jobs:
   review:
-    name: Review
+    name: Review / Automated review
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     permissions:
       contents: read
       pull-requests: read
-    uses: thisisjun786/design-map/.github/workflows/reusable-review-gate.yml@d3f623f5050fbd187c9dcfc6569576a75c6e8a15 # v0.1.0
-    with:
-      design_map_ref: d3f623f5050fbd187c9dcfc6569576a75c6e8a15
-      skip_label: skip-review-gate
-      timeout_seconds: 600
-      poll_interval_seconds: 15
+    steps:
+      - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Wait for automated review and thread resolution
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -m scripts.ci.review_gate

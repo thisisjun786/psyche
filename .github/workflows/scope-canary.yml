@@ -63,13 +63,10 @@ jobs:
       actions: read
       issues: write
       pull-requests: write
-    uses: thisisjun786/design-map/.github/workflows/reusable-scope-canary.yml@a5b4d6192d34bc99f97092aaf49ed9e5d6405fce # v0.1.0
+    uses: ./.github/workflows/report-scope-canary.yml
     with:
-      design_map_ref: a5b4d6192d34bc99f97092aaf49ed9e5d6405fce
       failed_run_id: ${{ needs.detect.outputs.run_id }}
       failed_lane: rust_kits_icarus
-      classifier_cmd: 'python3 scripts/ci/psyche_lanes.py --event pull_request --stdin'
-      base_branch: main
 
   canary-rust-kits-storage:
     name: Scope Canary (rust_kits_storage)
@@ -80,13 +77,10 @@ jobs:
       actions: read
       issues: write
       pull-requests: write
-    uses: thisisjun786/design-map/.github/workflows/reusable-scope-canary.yml@a5b4d6192d34bc99f97092aaf49ed9e5d6405fce # v0.1.0
+    uses: ./.github/workflows/report-scope-canary.yml
     with:
-      design_map_ref: a5b4d6192d34bc99f97092aaf49ed9e5d6405fce
       failed_run_id: ${{ needs.detect.outputs.run_id }}
       failed_lane: rust_kits_storage
-      classifier_cmd: 'python3 scripts/ci/psyche_lanes.py --event pull_request --stdin'
-      base_branch: main
 
   canary-postgres:
     name: Scope Canary (postgres)
@@ -97,10 +91,7 @@ jobs:
       actions: read
       issues: write
       pull-requests: write
-    uses: thisisjun786/design-map/.github/workflows/reusable-scope-canary.yml@a5b4d6192d34bc99f97092aaf49ed9e5d6405fce # v0.1.0
+    uses: ./.github/workflows/report-scope-canary.yml
     with:
-      design_map_ref: a5b4d6192d34bc99f97092aaf49ed9e5d6405fce
       failed_run_id: ${{ needs.detect.outputs.run_id }}
       failed_lane: postgres
-      classifier_cmd: 'python3 scripts/ci/psyche_lanes.py --event pull_request --stdin'
-      base_branch: main

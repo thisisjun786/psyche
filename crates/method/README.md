@@ -54,7 +54,7 @@ cargo run -p psyche-method --bin psyche-design-map -- check
 cargo run -p psyche-method --bin psyche-design-map -- brief <id> --agent
 ```
 
-The format and output follow the [`design-map`](https://github.com/thisisjun786/design-map) toolkit at `2a935767973ed2a197b73e2ef9b2da1b78d09f30`. [`tests/design_map/`](tests/design_map/) holds a map from an unrelated product with that toolkit's recorded output and refusals. Two points are stricter: a `proof` is checked in full on every card that has one, and briefs and summaries come only from a map that passes. The web viewer, project hub and shared CI workflows remain in the toolkit, and CI still calls it ([#405](https://github.com/thisisjun786/psyche/issues/405)).
+The format and output follow the [`design-map`](https://github.com/thisisjun786/design-map) toolkit at `2a935767973ed2a197b73e2ef9b2da1b78d09f30`. [`tests/design_map/`](tests/design_map/) holds a map from an unrelated product with that toolkit's recorded output and refusals. Two points are stricter: a `proof` is checked in full on every card that has one, and briefs and summaries come only from a map that passes. [CI](../../docs/development/ci.md#design-map) uses the native binary and local workflows. The web viewer and project hub remain optional toolkit features.
 
 ## Inherited host assets
 

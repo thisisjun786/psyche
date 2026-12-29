@@ -1,50 +1,42 @@
-"""Integration test with the pinned toolkit. Run explicitly so unit tests stay offline."""
-
-import json
-import os
-import re
-import subprocess
+"""Replay the full canary against a local merge graph and recorded API calls."""
 
 from ruamel.yaml import YAML
 
-from tests.ci.test_revert_search import git, green_repo, merge  # noqa: F401
-from tests.ci.test_scope_canary import JOBS, ROOT
+from scripts.ci import scope_canary
+from tests.ci.test_revert_search import green_repo, merge  # noqa: F401
+from tests.ci.test_scope_canary import JOBS, WORKFLOWS
 
 
-def test_scope_canary_reports_only_missed_merges(tmp_path, green):
-    calls = [job["with"] for job in JOBS.values() if "uses" in job]
-    ref, = {call["design_map_ref"] for call in calls}
-    assert re.fullmatch("[0-9a-f]{40}", ref)
-    # The PR branches before a lockfile change lands on main. The pinned
-    # collector's -m diff can include the lockfile from the second parent.
+def test_scope_canary_reports_only_missed_merges(green):
     covered, _ = merge(green, "dependencies", "Cargo.lock")
     path = "crates/loop/src/lib.rs"
     missed, _ = merge(green, "runtime", path)
     run = "https://github.com/o/r/actions/runs/42"
-    merges = tmp_path / "merges.json"
-    merges.write_text(json.dumps([
-        {"sha": sha, "pr": number, "paths": git("diff-tree", "--no-commit-id", "--name-only",
-                                                 "-r", "-m", "--first-parent", sha).splitlines()}
-        for sha, number in [(missed, 17), (covered, 18)]
-    ]))
-    kit = tmp_path / "kit"
-    subprocess.run(["git", "init", "-q", kit], check=True)
-    subprocess.run(["git", "-C", kit, "fetch", "--depth=1",
-                    "https://github.com/thisisjun786/design-map.git", ref], check=True)
-    subprocess.run(["git", "-C", kit, "checkout", "-q", "--detach", ref], check=True)
+    comments = []
 
-    workflow = YAML(typ="safe").load(kit / ".github/workflows/reusable-scope-canary.yml")
-    steps = workflow["jobs"]["scope-canary"]["steps"]
-    analysis, = [step for step in steps if step.get("id") == "canary"]
-    assert analysis["env"]["MERGES_JSON"] == "${{ steps.collect.outputs.merges_json }}"
-    for call in calls:
-        lane = call["failed_lane"]
-        result = subprocess.run([
-            "node", kit / "src/ci-kit.mjs", "scope-canary", "--failed-lane", lane,
-            "--merges-json", merges, "--classifier-cmd", call["classifier_cmd"], "--run-url", run,
-        ], cwd=ROOT, capture_output=True, text=True, check=True,
-            env={**os.environ, "MERGES_JSON": str(merges), "GIT_DIR": str(tmp_path / ".git")})
-        alert, = json.loads(result.stdout)["misses"]
-        assert alert["pr"] == 17 and alert["sha"] == missed and alert["lane"] == lane
-        for detail in (run, "PR #17", path, f"{lane}=false"):
-            assert detail in alert["comment"]
+    def api(endpoint, method="GET", body=None):
+        if "/workflows/" in endpoint:
+            assert "branch=main" in endpoint
+            return {"workflow_runs": [{"run_number": 11, "head_sha": missed}, {"run_number": 8, "head_sha": green}]}
+        if "/commits/" in endpoint:
+            return [{"number": 17 if missed in endpoint else 18}]
+        assert "/issues/17/comments" in endpoint
+        if method == "POST":
+            comments.append(body)
+        return comments
+
+    workflow = YAML(typ="safe").load(WORKFLOWS / "report-scope-canary.yml")
+    job = workflow["jobs"]["scope-canary"]
+    assert job["name"] == "Scope Canary"
+    assert job["steps"][-1]["run"] == "python3 -m scripts.ci.scope_canary"
+    event = {"workflow_id": 1, "head_sha": missed, "run_number": 10, "html_url": run}
+    for job in JOBS.values():
+        if "uses" not in job:
+            continue
+        lane = job["with"]["failed_lane"]
+        for _ in range(2):
+            report = scope_canary.report(api, "o/r", event, lane)
+            for detail in (run, "PR #17", path, f"{lane}=false", f"design-map-scope-canary:{missed}:{lane}"):
+                assert detail in report
+            assert "Cargo.lock" not in report
+    assert len(comments) == 3

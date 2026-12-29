@@ -115,9 +115,7 @@ jobs:
         run: python3 scripts/ci/check_icarus_layers.py
       - name: Data domains stay apart
         run: python3 scripts/ci/check_domain_boundaries.py
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: "24"
+      - run: rustup toolchain install
       - name: Validate the design map and a temporary render
         run: bash scripts/ci/check_design_map.sh
       - name: Tests of the scripts

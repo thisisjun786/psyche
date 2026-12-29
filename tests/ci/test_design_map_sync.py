@@ -1,5 +1,6 @@
 """Feature branches validate the map. Only the main publisher writes its summary."""
 
+import json
 import os
 import subprocess
 from pathlib import Path
@@ -15,14 +16,24 @@ def workflow(name):
 
 
 def test_card_and_checks_validate_the_same_map_without_requiring_a_committed_render():
-    card = workflow("verify-card")["jobs"]["verify-card"]
-    assert card["with"]["design_map_check"] is True
-    assert card["with"]["check_doc"] is False
+    jobs = workflow("verify-card")["jobs"]
+    assert jobs["verify-card"]["name"] == "Verify Card / Verify Card"
+    assert jobs["verify-card"]["permissions"] == {"contents": "read"}
+    assert jobs["comment"]["needs"] == "verify-card"
+    assert not any("uses" in step for step in jobs["comment"]["steps"])
     checks = workflow("ci")["jobs"]["checks"]["steps"]
     assert any(step.get("run") == "bash scripts/ci/check_design_map.sh" for step in checks)
-    script = (ROOT / "scripts/ci/check_design_map.sh").read_text()
-    assert card["with"]["design_map_ref"] == card["uses"].split("@")[1]
-    assert card["with"]["design_map_ref"] in script
+    assert not any("setup-node" in step.get("uses", "") for step in checks)
+
+
+def test_workflows_use_local_tools_and_preserve_lint_checks():
+    for path in (ROOT / ".github/workflows").glob("*.yml"):
+        assert "thisisjun786/design-map" not in path.read_text()
+    for name in ("verify-card", "review-gate", "sync-design-map-doc", "scope-canary", "report-scope-canary", "lint-workflows"):
+        assert "setup-node" not in (ROOT / ".github/workflows" / f"{name}.yml").read_text()
+    lint = workflow("lint-workflows")["jobs"]["lint-workflows"]
+    assert lint["name"] == "Lint Workflows / Lint GitHub Workflows (actionlint + zizmor)"
+    assert {step.get("id") for step in lint["steps"]} >= {"actionlint", "zizmor"}
 
 
 def test_only_main_can_publish_and_only_the_summary_can_be_committed():
@@ -48,7 +59,7 @@ def test_only_main_can_publish_and_only_the_summary_can_be_committed():
 @pytest.mark.parametrize("option", [None, "--root", "--repo"])
 @pytest.mark.parametrize("publish", [False, True])
 def test_the_renderer_and_verifier_use_the_same_checkout(tmp_path, option, publish):
-    # Record each CLI argument without fetching the toolkit during unit tests.
+    # Record each CLI argument without building the workspace during unit tests.
     script = ROOT / "scripts/ci/check_design_map.sh"
     root = str(tmp_path / "other checkout") if option else "."
     args = [option, root] if option else []
@@ -56,8 +67,11 @@ def test_the_renderer_and_verifier_use_the_same_checkout(tmp_path, option, publi
         args.insert(0, "--write-doc")
     result = subprocess.run(
         ["bash", "-c", r"""
-            git() { return 0; }
-            node() { shift; printf '%s\t' "$@"; echo; }
+            git() { exit 97; }
+            node() { exit 98; }
+            cargo() {
+                [[ "$*" == "run --locked --quiet -p psyche-method --bin psyche-design-map -- "* ]] || exit 99
+                shift 8; printf '%s\t' "$@"; echo; }
             source "$0"
         """, str(script), *args],
         env={**os.environ, "RUNNER_TEMP": str(tmp_path)},
@@ -65,8 +79,7 @@ def test_the_renderer_and_verifier_use_the_same_checkout(tmp_path, option, publi
     )
     check, build, verify = [line.rstrip().split("\t") for line in result.stdout.splitlines()]
     assert check == ["check", "--dir", root]
-    assert build[:3] == ["build", "--dir", root]
-    assert "--write-doc" in build
+    assert build[:3] == ["doc", "--dir", root]
     doc = build[build.index("--doc") + 1]
     if publish:
         assert doc == "docs/DESIGN-MAP.md"
@@ -78,8 +91,35 @@ def test_the_renderer_and_verifier_use_the_same_checkout(tmp_path, option, publi
 @pytest.mark.parametrize("args", [["--root"], ["--repo", "--write-doc"], ["--unknown"]])
 def test_bad_arguments_never_fall_back_to_the_current_checkout(args):
     result = subprocess.run(
-        ["bash", "-c", 'git() { exit 99; }; source "$0"', str(ROOT / "scripts/ci/check_design_map.sh"), *args],
+        ["bash", "-c", 'cargo() { exit 99; }; source "$0"', str(ROOT / "scripts/ci/check_design_map.sh"), *args],
         text=True, capture_output=True,
     )
     assert result.returncode == 2
     assert "Usage:" in result.stderr
+
+
+@pytest.mark.parametrize("existing", [False, True])
+def test_sticky_card_only_updates_its_own_comment(existing):
+    step, = workflow("verify-card")["jobs"]["comment"]["steps"]
+    marker = "<!-- design-map-verify-card -->"
+    comments = [{"user": {"login": "author"}, "body": marker, "id": 3}]
+    if existing:
+        comments.append({"user": {"login": "github-actions[bot]"}, "body": marker, "id": 4})
+    body = marker + "\n### Verify Card — FAIL\n\n    $HOME `sample`"
+    gh = r'''gh() {
+        if [[ "$2" == "--paginate" ]]; then
+            printf '%s\n' "$PAGES"
+        else
+            echo "$4 $5"
+            cat
+        fi
+    }
+    '''
+    result = subprocess.run(
+        ["bash", "-eo", "pipefail", "-c", gh + step["run"]], check=True, capture_output=True, text=True,
+        env={**os.environ, "PR": "17", "GITHUB_REPOSITORY": "o/r", "BODY_JSON": json.dumps(body),
+             "PAGES": json.dumps([[comment] for comment in comments])},
+    )
+    request, payload = result.stdout.split("\n", 1)
+    assert request == ("PATCH repos/o/r/issues/comments/4" if existing else "POST repos/o/r/issues/17/comments")
+    assert json.loads(payload) == {"body": body}

@@ -1506,7 +1506,11 @@ fn secret_sections(
         if let Some((quote, opening)) = public_string
             && multiline_end(body, quote).is_some()
         {
-            examples.push(opening..end);
+            // Only the literal is example text. Another field can start
+            // after the closing quotes on the same line.
+            if let Some(close) = multiline_end(current, quote) {
+                examples.push(opening..start + close);
+            }
             if delimiter.is_some() || table || mapping.is_some() || scalar.is_some() {
                 spans.push(start..end);
             }
@@ -1535,6 +1539,10 @@ fn secret_sections(
         }
         scalar = None;
         if body.starts_with('#') {
+            // A comment does not end the section or make its fields public.
+            if table || mapping.is_some() {
+                spans.push(start..end);
+            }
             continue;
         }
         let item = body.strip_prefix("- ");
@@ -1554,8 +1562,12 @@ fn secret_sections(
                 } else {
                     public_string.get_or_insert((quote.as_str(), start));
                 }
-            } else if !secret && public_string.is_none() {
-                examples.push(start..end);
+            } else if !secret
+                && public_string.is_none()
+                && let Some((_, rest)) = current.split_once(quote.as_str())
+                && let Some(close) = multiline_end(rest, quote.as_str())
+            {
+                examples.push(start..end - rest.len() + close);
             }
         } else if mapping.is_none()
             && let Some(caps) = TABLE.captures(body)
@@ -1604,7 +1616,12 @@ fn multiline_end(line: &str, quote: &str) -> Option<usize> {
 // Find the matching closer without decoding keys or requiring JSON syntax.
 // Quotes and comments can contain bracket characters. A cut or mismatched
 // collection has no reliable boundary, so keep protecting the rest.
-fn collection_end(text: &str, literal_quotes: bool) -> Option<usize> {
+fn collection_end(
+    text: &str,
+    start: usize,
+    literal_quotes: bool,
+    nested: &mut std::collections::HashSet<usize>,
+) -> Option<usize> {
     // A slash inside a character class or following an escape is part of
     // the pattern. Do not count any brackets until the closing slash.
     static JS_REGEX: LazyLock<Regex> = LazyLock::new(|| {
@@ -1613,9 +1630,32 @@ fn collection_end(text: &str, literal_quotes: bool) -> Option<usize> {
     let mut stack = Vec::new();
     let bytes = text.as_bytes();
     let mut previous = None;
-    let mut i = 0;
+    let mut i = start;
     while let Some(&byte) = bytes.get(i) {
+        // Interpolations return to expression syntax until their matching
+        // brace. Nested templates use the same stack without recursion.
+        if stack.last() == Some(&b'`') {
+            match byte {
+                b'\\' => i += 1,
+                b'`' => {
+                    stack.pop();
+                    previous = Some(byte);
+                }
+                b'$' if bytes.get(i + 1) == Some(&b'{') => {
+                    stack.push(b'}');
+                    previous = Some(b'{');
+                    i += 1;
+                }
+                _ => {}
+            }
+            i += 1;
+            continue;
+        }
+        if i != start && matches!(byte, b'{' | b'[' | b'(') {
+            nested.insert(i);
+        }
         match byte {
+            b'`' => stack.push(b'`'),
             b'{' => stack.push(b'}'),
             b'[' => stack.push(b']'),
             b'(' => stack.push(b')'),
@@ -1635,7 +1675,7 @@ fn collection_end(text: &str, literal_quotes: bool) -> Option<usize> {
                 previous = Some(byte);
                 continue;
             }
-            b'"' | b'\'' | b'`' => loop {
+            b'"' | b'\'' => loop {
                 i += 1;
                 if bytes.get(i)? == &byte {
                     break;
@@ -1674,6 +1714,22 @@ fn collection_end(text: &str, literal_quotes: bool) -> Option<usize> {
     None
 }
 
+// A literal containing only an opener has no children. In a line comment
+// keep the next line protected unless the enclosing collection covers it.
+fn isolated_opener(text: &str, field: Match, enclosed: bool) -> bool {
+    let before = text[..field.start()].trim_end_matches([' ', '\t']);
+    let after = text[field.end()..].trim_start_matches([' ', '\t']);
+    (before.ends_with("/*") && after.starts_with("*/"))
+        || (enclosed && before.ends_with("//") && after.starts_with(['\r', '\n']))
+        || ['"', '\'', '`'].into_iter().any(|quote| {
+            before.ends_with(quote)
+                && after.strip_prefix(quote).is_some_and(|tail| {
+                    let tail = tail.trim_start_matches([' ', '\t']);
+                    tail.is_empty() || tail.starts_with([',', ';', '}', ']', ')', '\r', '\n'])
+                })
+        })
+}
+
 // Find enclosing secret fields before JSON decoding can discard duplicate keys.
 fn secret_containers(
     text: &str,
@@ -1690,12 +1746,15 @@ fn secret_containers(
         ))
         .unwrap()
     });
-    let mut spans = Vec::new();
-    let mut end = 0;
+    let mut spans: Vec<std::ops::Range<usize>> = Vec::new();
+    let mut nested = std::collections::HashSet::new();
     for caps in OPEN.captures_iter(text) {
         // The final byte opens the collection, group or call.
-        let start = caps.get(0).unwrap().end() - 1;
-        if start < end {
+        let field = caps.get(0).unwrap();
+        let start = field.end() - 1;
+        // Only skip brackets actually visited as nested collections.
+        // A match inside a quote or comment may have skipped a real opener.
+        if nested.contains(&start) {
             continue;
         }
         let secret = match caps.name("path") {
@@ -1710,14 +1769,26 @@ fn secret_containers(
             .get(index)
             .filter(|span| span.contains(&start))
             .map_or(text.len(), |span| span.end);
-        let collection = &text[start..limit];
-        end = collection_end(collection, true).map_or(limit, |len| start + len);
+        let enclosed = spans.last().is_some_and(|span| span.contains(&start));
+        if spans.last().is_some_and(|span| span.end >= limit)
+            || isolated_opener(text, field, enclosed)
+        {
+            continue;
+        }
+        let mut end = collection_end(&text[..limit], start, true, &mut nested).unwrap_or(limit);
         // Backslashes are literal in YAML and TOML single quotes. In JS
         // they can escape a quote, so protect both readings when ambiguous.
         if end < limit && text[start..end].contains("\\'") {
-            end = end.max(collection_end(collection, false).map_or(limit, |len| start + len));
+            end =
+                end.max(collection_end(&text[..limit], start, false, &mut nested).unwrap_or(limit));
         }
-        spans.push(start..end);
+        if let Some(last) = spans.last_mut()
+            && start < last.end
+        {
+            last.end = last.end.max(end);
+        } else {
+            spans.push(start..end);
+        }
     }
     spans
 }
@@ -3345,7 +3416,6 @@ mod tests {
         }
     }
 
-
     fn check_secret_then_dependency(secret: &str) {
         let text = format!("{secret}\n[dependencies]\ninput-otp = '^2.3.4'");
         for masked in [stored(&text), captured(&text), file_content(&text, false), model_content(&text)] {
@@ -3356,9 +3426,16 @@ mod tests {
 
     #[test]
     fn a_secret_opener_in_text_cannot_hide_another_secret() {
+        for example in [r#"const help = "password: {";"#, "/* password: { */"] {
+            let text = format!("{example}\n[dependencies]\ninput-otp = '^2.3.4'");
+            assert_eq!(model_content(&text), text);
+        }
         for secret in [
             r#"const s = "password: {"; const password = {note: "}", 'input-otp': '^1.2.4'};"#,
             "// password: { \"\nconst password = {note: \"}\", 'input-otp': '^1.2.4'};",
+            r#"const password = {note: "password: {", 'input-otp': '^1.2.4'};"#,
+            r#"const password = { /* password: { */ 'input-otp': '^1.2.4'};"#,
+            "const password = { // password: {\n 'input-otp': '^1.2.4'};",
         ] {
             check_secret_then_dependency(secret);
         }

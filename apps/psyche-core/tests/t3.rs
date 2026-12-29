@@ -350,11 +350,17 @@ fn mcp_recovery_requires_a_new_decision_and_never_assumes_client_consent() {
 
     let mut c = Client::start(root.path(), &server, "mcp");
     let load = json!({"name":"psyche_open","arguments":{"sessionId":s}});
-    c.call(3, "tools/call", load.clone());
+    let mut streaming_load = load.clone();
+    streaming_load["_meta"] = json!({"progressToken":"resume"});
+    c.call(3, "tools/call", streaming_load);
     let current = c.question("recover");
     assert_ne!(current, old);
     c.decide(&old, true);
     c.decide(&current, false);
+    let update = c.next();
+    assert_eq!(update["method"], "notifications/progress", "{update}");
+    assert_eq!(update["params"]["progressToken"], "resume");
+    assert_eq!(update["params"]["message"], "recovered");
     let result = c.result(3);
     assert_eq!(result["structuredContent"]["sessionId"], s);
     assert_eq!(result["structuredContent"]["answer"], "recovered");
@@ -634,5 +640,77 @@ fn an_accepted_message_shows_what_core_left_out() {
         let s = c.open(3, root.path());
         c.prompt(4, &s, "The code is 4417. Don't save it.");
         c.finished(4, "Core left this detail out");
+    }
+}
+
+#[test]
+fn mcp_progress_belongs_to_one_pending_turn_and_can_be_reused_afterwards() {
+    let root = tempfile::tempdir().unwrap();
+    let server = Gateway::new(vec![
+        write("held"),
+        text("first answer"),
+        text("second answer"),
+    ]);
+    let mut c = Client::start(root.path(), &server, "mcp");
+    let a = c.open(3, root.path());
+    let b = c.open(4, root.path());
+    c.prompt(5, &a, "first session only");
+    let held = c.question("held");
+    let second = json!({"name":"psyche_prompt","arguments":{"sessionId":b,"text":"second session only"},
+                         "_meta":{"progressToken":5}});
+    c.call(6, "tools/call", second.clone());
+    let rejected = c.next();
+    assert_eq!(rejected["error"]["code"], -32602, "{rejected}");
+    assert_eq!(server.requests().len(), 1);
+    c.decide(&held, false);
+    c.finished(5, "first answer");
+    c.call(7, "tools/call", second);
+    c.finished(7, "second answer");
+    let requests = server.requests();
+    assert!(!requests[1].to_string().contains("second session only"));
+    assert!(!requests[2].to_string().contains("first session only"));
+}
+
+#[test]
+fn auxiliary_credentials_are_never_echoed_as_rpc_ids() {
+    for mode in ["acp", "mcp"] {
+        let root = tempfile::tempdir().unwrap();
+        let work = root.path().join("work");
+        fs::create_dir(&work).unwrap();
+        let mut child = support::binary()
+            .current_dir(work)
+            .env("PSYCHE_HOME", root.path().join("home"))
+            .env("ICARUS_BASE_URL", "http://127.0.0.1:1")
+            .env("ICARUS_API_KEY", KEY)
+            .env("PSYCHE_JUDGMENT_API_KEY", "judgment-fixture")
+            .env(
+                "PSYCHE_SEAT_POSTGRES",
+                "postgres://local:seat%2Dfixture@localhost/db",
+            )
+            .args(["t3", mode])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        for id in ["judgment-fixture", "seat-fixture", "seat%2Dfixture"] {
+            writeln!(
+                child.stdin.as_mut().unwrap(),
+                "{}",
+                json!({"jsonrpc":"2.0","method":"ping","id":id})
+            )
+            .unwrap();
+        }
+        let result = child.wait_with_output().unwrap();
+        assert!(result.status.success());
+        let replies: Vec<Value> = serde_json::Deserializer::from_slice(&result.stdout)
+            .into_iter()
+            .map(Result::unwrap)
+            .collect();
+        assert_eq!(replies.len(), 3);
+        assert!(
+            replies
+                .iter()
+                .all(|reply| reply["id"].is_null() && reply["error"]["code"] == -32600)
+        );
     }
 }

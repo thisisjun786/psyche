@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Decode one Messages answer. Only message_stop commits the ordered blocks.
 
 use psyche_outlets::usage::Observations;

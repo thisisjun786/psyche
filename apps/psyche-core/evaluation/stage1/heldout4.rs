@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Fourth held-out suite, written blind. Day numbers are observation dates in June 2025.
 use super::cases::{Case, Memory, case, line};
 

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use super::{Error, Plan, Result, Role, Sha256, digest, ledger::Seal};
 use crate::large_files::{Bucket, BuiltIn, LargeFiles, LargeFilesError};
 use futures_util::{Stream, stream};

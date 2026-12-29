@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Keeps Moirai's durable memories in order beside a PostgreSQL seat: what was
 //! really used, what leaves the working set, and when pages are drawn. The seat
 //! stays the only source. Everything here can be derived from it again, except

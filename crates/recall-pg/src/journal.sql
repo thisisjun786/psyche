@@ -1,4 +1,4 @@
--- SPDX-License-Identifier: MIT
+-- SPDX-License-Identifier: AGPL-3.0-only
 -- Keep a word-free revision even for empty stretches. The key is disjoint
 -- from every {id,revision} document. A fallen row has no live projections.
 -- The caller holds the owner lock and rolls back the whole delta on conflict.

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Linux x86-64 classic BPF. All argument checks terminate in allow or
 //! deny. On a syscall mismatch the accumulator still holds the number.
 use libc::*;

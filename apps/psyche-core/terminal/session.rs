@@ -1,8 +1,9 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 //! One RPC process serves one session. Only the core can accept messages or decisions.
 use crate::{approval::Question, transcript::Transcript};
 use crossterm::event::KeyCode;
-use psyche_core::protocol::{Event, Request, Role, When};
+use psyche_core::lines::{mode_line, skill_lines};
+use psyche_core::protocol::{Event, Request, Role, When, WorkMode};
 use std::{collections::VecDeque, io};
 
 struct Pending {
@@ -34,6 +35,8 @@ pub struct Session {
     pub stopping: Option<u64>,
     pub close: Close,
     pub refresh: bool,
+    /// Core holds the mode. This only shows it.
+    pub planning: bool,
     history: Option<u64>,
     sending: Option<(u64, String)>,
     next: u64,
@@ -85,6 +88,18 @@ impl Session {
         }
         q.sent = Some(id);
         Some(request)
+    }
+
+    /// `/plan`, `/skills` and `/skill`, read as in the line client. Core
+    /// refuses a change while a run is active.
+    pub fn workflow(&mut self, text: &str) -> Option<Request> {
+        if self.waiting() || self.stopping.is_some() {
+            return None;
+        }
+        let id = self.id();
+        psyche_core::lines::command(text, id, self.run.as_deref())
+            .map_err(|why| self.log.notice(format!("Error: {why}")))
+            .ok()
     }
 
     pub fn request_close(&mut self, next: Option<String>) -> Option<Request> {
@@ -350,6 +365,18 @@ impl Session {
                 }
                 self.log.notice(format!("Error: {cause}"));
             }
+            Event::Mode { mode, .. } => {
+                self.planning = mode == WorkMode::Plan;
+                self.log.notice(mode_line(mode));
+            }
+            Event::Skills {
+                skills, skipped, ..
+            } => {
+                for line in skill_lines(&skills, skipped) {
+                    self.log.notice(line);
+                }
+            }
+            Event::SkillAdded { skill, .. } => self.log.notice(format!("Skill added: {skill}")),
             Event::Contacts { preference, .. } => {
                 if preference != psyche_core::protocol::ContactPreference::Open {
                     self.log

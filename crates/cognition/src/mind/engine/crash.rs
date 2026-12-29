@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Replay the public Worker protocol against a fresh view after losing a driver.
 mod fixture;
 mod joint;

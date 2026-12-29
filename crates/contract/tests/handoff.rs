@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Two apps on one computer that share nothing but JSON frames.
 use psyche_contract::handoff::*;
 use serde::{Serialize, de::DeserializeOwned};

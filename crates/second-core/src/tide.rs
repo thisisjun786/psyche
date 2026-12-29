@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! This product's own world: a harbour that changes at set times, whether or
 //! not anyone is talking.
 use crate::step;

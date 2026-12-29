@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
 use psyche_outlets::outlets::{
     Cx, Declaration, Heard, HeardIn, Outlet, Plug, PlugError, Plugs, Required,

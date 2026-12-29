@@ -1,4 +1,4 @@
--- SPDX-License-Identifier: MIT
+-- SPDX-License-Identifier: AGPL-3.0-only
 WITH live AS NOT MATERIALIZED (
     SELECT seq,names,CASE WHEN subject IS NULL THEN names
         ELSE array_remove(ARRAY[nullif(subject,''),nullif(object,'')],NULL) END AS entities

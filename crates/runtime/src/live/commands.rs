@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use super::{driver::Driver, *};
 use psyche_loop::{Event as Input, Run, State, Why};
 use psyche_record::Session;
@@ -150,6 +150,10 @@ impl Driver {
                     self.tell_confirmed().await?;
                     Stopped::Stopped
                 }));
+            }
+            Command::StopChild(session, r) => {
+                let taken = self.children.stop_one(&session);
+                respond(r, Ok(if taken { Status::Taken } else { Status::Late }))?;
             }
             Command::Close => {
                 if !self.cut().await? {

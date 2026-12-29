@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Runs the shipped PostgreSQL programs. Set PSYCHE_POSTGRES_PROGRAMS to the
 //! unpacked archive and run as an ordinary user.
 #![cfg(unix)]

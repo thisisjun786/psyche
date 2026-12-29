@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 //! One durable room per person, shared by every agent and process of a
 //! product. The limits come from the host. Each contact is counted in the
 //! commit seat before anyone sees it.

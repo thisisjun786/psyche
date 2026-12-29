@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use psyche_behavior::{Assembler, Evidence, Priority};
 use psyche_outlets::{
     Json, Owner,

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! PostgreSQL writes every change to its write-ahead log (WAL) first, so text
 //! that a withdrawal removed stays there for a while. See "What forgetting
 //! leaves behind" in the README.

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 mod attempts;
 mod slots;
 pub(crate) use slots::slot_limit;

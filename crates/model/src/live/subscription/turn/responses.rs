@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! The same split for a recorded Responses request. Every input item counts as
 //! one message, because a call and its result are items of their own.
 use super::{Answered, Message, Role, Thinking, Tool, Turn, mark};

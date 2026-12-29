@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Keep the caller's view of pending work. The runtime remains authoritative.
 use crate::protocol::{Event, Request};
 use std::collections::BTreeSet;
@@ -85,6 +85,8 @@ impl Controller {
             Request::Prompt { .. }
             | Request::Shorten { .. }
             | Request::ChangeModel { .. }
+            | Request::SetMode { .. }
+            | Request::UseSkill { .. }
             | Request::SetCase { .. }
             | Request::Close { .. }
                 if self.active.is_some() =>

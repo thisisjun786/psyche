@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 //! `psyche world`: moves the village without a conversation, and lets another program speak
 //! for a character marked `outside`. Every step is committed on its own, so a stop at any
 //! moment loses at most the step that was out.

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! `bash live.sh --measure` stops at the pending pair. One process builds the
 //! shared projection, another reads it without ever running a follower.
 use super::*;

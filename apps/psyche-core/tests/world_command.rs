@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 //! `psyche world` against a local model that answers whatever the schema asks for.
 #[allow(dead_code)]
 mod support;

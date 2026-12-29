@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Rebuild disposable search indexes under the same locks as withdrawal replay.
 use super::{Error, Plan, Result, Review, postgres};
 use tokio_postgres::{Client, Transaction};

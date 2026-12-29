@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! The view is disposable. Vectors are local to a ledger and a named model.
 use crate::ledger::{Ledger, reference};
 use anyhow::{Result, anyhow, ensure};

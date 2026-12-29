@@ -1,0 +1,8 @@
+{
+  "ref": "psyche-core/coding-agent-v001 track 2",
+  "kind": "Worker, web, plan and skill tests",
+  "date": "2026-12-30",
+  "finding": "crates/kit/tests/workers.rs assembles read-only and edit workers from MIT crates, reads their receipts and stops one worker alone. crates/tools/tests/workers.rs searches a local service and fails cleanly offline. apps/psyche-core/tests/workflow.rs blocks writes and shell in plan mode across a restart, then allows an approved write after it ends.",
+  "takeaway": "Narrow a worker from its parent's grant, read receipts from journals and count web lookups as reads.",
+  "limit": "The public search page can refuse automated searches. A read tool can still send text the model has seen to a public address. Search quality and model use of the tools remain unmeasured."
+}

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Bind each child to a private worker. Recovery uses the original directory
 //! identity even after the process that accepted the grant has died.
 use crate::hands;
@@ -6,9 +6,14 @@ use psyche_outlets::BoxFuture;
 use psyche_outlets::model::{
     Affinity, Answering, Block, Diagnostic, Model, ModelError, Receipt, Request, Wire,
 };
-use psyche_record::Begun;
+use psyche_outlets::store::StoreError;
 use psyche_record::tools::{Effect, Gone, Identity, Pending, Reopened, Survivors, Tools};
+use psyche_record::{Begun, Sessions};
 use psyche_runtime::{ChildHands, Error};
+/// The worker contract any core shares: the request, its modes and the result.
+pub use psyche_runtime::{
+    ChildModel, WorkerAct, WorkerMode, WorkerModel, WorkerReceipt, WorkerSpec, WorkerUsage,
+};
 use psyche_tools::{Access, Hands};
 use psyche_types::{Cancel, ChildGrant, SessionKey};
 use std::fs::{self, File};
@@ -16,6 +21,30 @@ use std::io::{self, Write};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+
+/// Every worker this session started, in start order, with its summary, usage
+/// and tool results. Reading takes no writer, so it also works while they run.
+/// Pass `worker.name` to `Live::stop_child` to stop one of them.
+///
+/// # Errors
+///
+/// Fails if the parent's journal or a worker's existing journal is unreadable.
+pub fn receipts(db: &Sessions, parent: &SessionKey) -> Result<Vec<WorkerReceipt>, StoreError> {
+    let items = db.entries(parent)?.items;
+    let known: std::collections::HashSet<_> =
+        db.list(&parent.owner)?.into_iter().map(|i| i.key).collect();
+    WorkerReceipt::started(&items)
+        .map(|start| {
+            // A parent can stop before the worker's own session opens.
+            let worker = if known.contains(&start.child) {
+                db.entries(&start.child)?.items
+            } else {
+                Vec::new()
+            };
+            Ok(WorkerReceipt::read(&items, start, &worker))
+        })
+        .collect()
+}
 
 /// The runtime records a generic refusal. Explain the next step to the
 /// child on every replay, leaving the recorded outcome and parent intact.

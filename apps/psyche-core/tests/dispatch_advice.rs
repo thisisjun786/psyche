@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 use psyche_core::{
     completion::{Goal, Outcome, Status, Step, advice::*},
     live::App,
@@ -83,7 +83,7 @@ impl JudgmentHost for Host {
     }
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn stale_scope_cannot_fall_back_to_a_standard_worker() {
     let runner = JudgmentRunner::new(None, Arc::new(Host::default()));
     let stale = JudgmentScope {
@@ -214,7 +214,7 @@ async fn advise(goal: &Goal, budget: u64, mode: &'static str) -> Option<Advice<'
     result
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn one_batch_preserves_host_routes_edges_and_prices_without_file_or_delivery_data() {
     let mut goal = reviews();
     goal.steps[0] = Step::value("a", "secret file contents");
@@ -244,7 +244,7 @@ fn standard(advice: Advice<'_>) {
     assert_eq!(advice.cost, 2 * advice.steps.len() as u64);
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn malformed_uncertain_or_over_budget_advice_falls_back_as_a_unit_or_holds() {
     for mode in [
         "alien", "unsure", "nan", "missing", "unknown", "wrong", "solo",
@@ -304,7 +304,7 @@ async fn timeout_falls_back_and_pre_cancelled_work_never_sends() {
     assert_eq!(host.receipts.load(SeqCst), 0);
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn solo_and_sequential_plans_must_match_the_graph() {
     let solo = Goal {
         steps: vec![Step::value("a", "a")],
@@ -318,7 +318,7 @@ async fn solo_and_sequential_plans_must_match_the_graph() {
     standard(advise(&chain, 6, "parallel").await.unwrap());
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn total_cost_overflow_holds_even_the_fallback() {
     let pool = [Worker {
         cost: u64::MAX,
@@ -339,7 +339,7 @@ async fn total_cost_overflow_holds_even_the_fallback() {
     assert_eq!(host.receipts.load(SeqCst), 1);
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_recommended_report_waits_for_both_verified_reviews() {
     let dir = tempfile::tempdir().unwrap();
     let records = App::default()

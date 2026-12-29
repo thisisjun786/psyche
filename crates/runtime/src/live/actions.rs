@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use super::{driver::Driver, *};
 use psyche_loop::{Do, Event as Input, Mark, State};
 use psyche_outlets::outlets::Settled;
@@ -225,7 +225,7 @@ impl Driver {
         for (id, call) in self.calls()? {
             if self.run.acts[call.act.id as usize].1 == Mark::Handed
                 && call.tool == delegation::NAME
-                && let Some(task) = delegation::Task::parse(&call.args)
+                && let Some(task) = crate::children::WorkerSpec::parse(&call.args)
             {
                 // Quoted, a name cannot add a line. The task itself stays out:
                 // it may repeat words that the person withdraws later.

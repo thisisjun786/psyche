@@ -1,4 +1,4 @@
--- SPDX-License-Identifier: MIT
+-- SPDX-License-Identifier: AGPL-3.0-only
 WITH RECURSIVE family(seq) AS (
     SELECT seq FROM psyche_recall.docs
     WHERE owner=$1 AND seq=ANY($2::bigint[]) AND NOT fallen

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Modified from `wire/landlock.rs` of the original server, commit 148fd1b20 (Copyright (c) 2026 LINA).
 //! The shell requires signal scoping, a fixed runtime and a syscall allowlist
 //! in addition to the filesystem rules.

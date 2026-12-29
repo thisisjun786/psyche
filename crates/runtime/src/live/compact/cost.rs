@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Use the provider's input total up to the last accepted request. Only
 //! estimate unmetered additions and the distribution across indivisible groups.
 use psyche_types::*;

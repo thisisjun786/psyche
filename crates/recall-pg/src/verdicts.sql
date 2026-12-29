@@ -1,4 +1,4 @@
--- SPDX-License-Identifier: MIT
+-- SPDX-License-Identifier: AGPL-3.0-only
 WITH incident AS (
     SELECT earlier,later FROM psyche_recall.verdicts
     WHERE owner=$1 AND (earlier=ANY($2::jsonb[]) OR later=ANY($2) OR ref=ANY($2))

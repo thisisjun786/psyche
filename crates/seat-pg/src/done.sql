@@ -1,4 +1,4 @@
--- SPDX-License-Identifier: MIT
+-- SPDX-License-Identifier: AGPL-3.0-only
 SELECT cursor,key FROM psyche_seat.completions
 WHERE seat=$1 AND engine=$2 AND owner=$3 AND cursor>$4
   AND hashtext(engine)=hashtext($2)

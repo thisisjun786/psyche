@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use super::{joint::*, *};
 use deadpool_postgres::{Manager, Pool};
 use psyche_cognition::mind::{

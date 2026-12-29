@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Follow the two independent seat cursors. Past has no cursor, so remember
 //! which revisions were applied, never the words themselves.
 use super::{Engine, NAME, record};

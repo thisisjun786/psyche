@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Storing conversations asks only for extraction. Recall shows dated states
 //! side by side and has at most one pair compared, whose verdict is kept.
 use super::*;

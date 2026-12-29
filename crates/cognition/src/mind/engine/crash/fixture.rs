@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use super::{Engine, Seat};
 use crate::mind::{
     claim::{Moment, Ref},

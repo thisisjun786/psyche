@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use psyche_record::{StreamingMasker, mask_answer};
 use psyche_types::{Answer, Block, Stop};
 

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Script only the live handle and directory operations missing from the skeleton.
 use psyche_core::cli::{Exit, Options};
 use psyche_core::guides::Snapshot;

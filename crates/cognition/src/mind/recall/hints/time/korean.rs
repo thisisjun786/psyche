@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Korean date expressions. Particles attach to the last word and spacing is
 //! optional, so a phrase is read with its spaces removed.
 use super::{Date, Span};

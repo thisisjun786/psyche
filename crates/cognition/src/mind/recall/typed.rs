@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Optional dedicated judgments. The host owns the revision, model, deadline
 //! and visibility label for this snapshot, and handles outages and receipts.
 use super::{

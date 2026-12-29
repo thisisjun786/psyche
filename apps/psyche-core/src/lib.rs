@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 #![forbid(unsafe_code)]
 #![doc = include_str!("../README.md")]
 
@@ -38,6 +38,7 @@ mod t3;
 #[cfg(target_os = "linux")]
 pub mod t3_worker;
 mod windows;
+mod workflow;
 
 /// The kit's reports go to the person as this program's own diagnostics.
 pub(crate) fn report() -> psyche_kit::Report {

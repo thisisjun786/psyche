@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! RIYA's side of the [`Adapter`]: accounts and probed models as a host set
 //! them up. It chooses no model and knows nothing about what one is for.
 use crate::{

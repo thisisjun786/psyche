@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 use crate::calls::Calls;
 use psyche_model::keychain::{Entry, KeychainError};
 use psyche_outlets::outlets::{Heard, Outlet};

@@ -1,4 +1,4 @@
--- SPDX-License-Identifier: MIT
+-- SPDX-License-Identifier: AGPL-3.0-only
 , complete AS MATERIALIZED (
     SELECT seq,ref,1::real AS score FROM visible
     WHERE words @@ plainto_tsquery('simple',$8)

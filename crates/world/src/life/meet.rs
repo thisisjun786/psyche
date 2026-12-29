@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! An exchange between two characters, spoken turn by turn or told in one step.
 mod answers;
 mod requests;

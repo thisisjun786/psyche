@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 //! `PSYCHE_CALL_KINDS` end to end, with a separate local provider for each side.
 // Only the command builder is needed here.
 #[allow(dead_code)]

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use super::{Document, Hit, Index, Item, Scope, Span, time::Interval};
 
 pub(super) fn tokens(text: &str) -> Vec<String> {

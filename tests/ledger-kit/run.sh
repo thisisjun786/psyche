@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: AGPL-3.0-only
 # Run on an allocated Docker host with a fresh output directory.
 set -euo pipefail
 [[ $# == 2 || $# == 3 ]] || { echo 'usage: run.sh DATA OUTPUT [file|postgres]' >&2; exit 2; }

@@ -1,0 +1,42 @@
+name: CLA
+
+# Records who signed CLA.md. docs/development/ci.md explains the setup.
+on:
+  issue_comment:
+    types: [created]
+  # Runs the workflow of main with a write token, also for forks. Never check out or run the pull request's code here.
+  pull_request_target: # zizmor: ignore[dangerous-triggers]
+    branches: [main]
+    types: [opened, reopened, synchronize]
+
+permissions: {}
+
+jobs:
+  cla:
+    name: CLA / Contributor signatures
+    if: >-
+      github.event_name == 'pull_request_target' ||
+      (github.event.issue.pull_request &&
+        (startsWith(github.event.comment.body, 'recheck') ||
+         startsWith(github.event.comment.body, 'I have read the CLA Document and I hereby sign the CLA.')))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write # rerun the failed check once everyone has signed
+      contents: write # record signatures on the cla-signatures branch
+      pull-requests: write # ask for the signature
+    steps:
+      # The action is archived, so this commit is its last release and cannot change.
+      - name: Check or record signatures # zizmor: ignore[archived-uses]
+        uses: contributor-assistant/github-action@ca4a40a7d1004f18d9960b404b97e5f30a505a08 # v2.6.1
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        with:
+          path-to-signatures: signatures/version1/cla.json
+          path-to-document: https://github.com/${{ github.repository }}/blob/main/CLA.md
+          # main takes no direct pushes. The action cannot create this branch or its first file.
+          branch: cla-signatures
+          # Exact names only. A wildcard would match anywhere in a name.
+          allowlist: thisisjun786,dependabot[bot]
+          custom-pr-sign-comment: I have read the CLA Document and I hereby sign the CLA.
+          lock-pullrequest-aftermerge: false

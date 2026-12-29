@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Private interpretations live on the same receipt stream as corrections.
 //! The host binds a reason and an independent experience ID to a journal
 //! revision. Neither a model nor the absence of a copy link grants that status.

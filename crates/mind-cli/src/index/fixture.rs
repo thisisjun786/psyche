@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Offline provider for executable tests only.
 use psyche_outlets::{BoxFuture, Cancel, Embed, PortError, Use};
 use std::time::Duration;

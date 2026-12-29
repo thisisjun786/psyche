@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use super::Seat;
 use crate::ledger::Ledger;
 use psyche_cognition::mind::claim::Moment;

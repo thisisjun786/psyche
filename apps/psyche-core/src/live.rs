@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Assemble the installed command around one exclusive session writer.
 use crate::cli::{Exit, Options, WorkMode};
 use crate::models::RecallModels;
@@ -173,13 +173,17 @@ fn switch(name: &str) -> Result<bool, Failure> {
 }
 
 fn switch_or(name: &str, default: bool) -> Result<bool, Failure> {
+    Ok(switch_set(name)?.unwrap_or(default))
+}
+
+fn switch_set(name: &str) -> Result<Option<bool>, Failure> {
     match std::env::var_os(name)
         .as_deref()
         .map(std::ffi::OsStr::to_str)
     {
-        None => Ok(default),
-        Some(Some("off")) => Ok(false),
-        Some(Some("on")) => Ok(true),
+        None => Ok(None),
+        Some(Some("off")) => Ok(Some(false)),
+        Some(Some("on")) => Ok(Some(true)),
         _ => Err(Failure::new(
             Exit::Config,
             format!("{name} must be on or off"),
@@ -1056,6 +1060,13 @@ impl Backend for App {
         let product = self.product()?;
         let engines = config::engines(options.engines.as_deref())
             .map_err(|e| Failure::new(Exit::Config, e))?;
+        let selected = options.engines.is_some() || std::env::var_os("PSYCHE_ENGINES").is_some();
+        let checks = crate::cradle::project::wanted(
+            switch_set("PSYCHE_PROJECT_CHECK")?,
+            product.owner.product(),
+            &engines,
+            selected,
+        );
         let credentials = config::gateway().map_err(|e| Failure::new(Exit::Config, e))?;
         let calls = Calls::from_env().map_err(|e| Failure::new(Exit::Config, e))?;
         calls.probe().map_err(|e| Failure::new(Exit::Config, e))?;
@@ -1122,19 +1133,13 @@ impl Backend for App {
                 "sensitive session key: the session name or owner contains a hidden value",
             ));
         }
-        // A masked policy key would silently drop the selected mode on replay.
-        let mode_note = options.mode.map(|mode| match mode {
-            WorkMode::Plan => (
-                "mode-plan",
-                "Mode: plan. Inspect and propose a plan. Only reads are available.",
-            ),
-            WorkMode::Default => (
-                "mode-default",
-                "Mode: default. Resume work under the current permissions.",
-            ),
+        let selected = options.mode.map(|mode| match mode {
+            WorkMode::Plan => crate::protocol::WorkMode::Plan,
+            WorkMode::Default => crate::protocol::WorkMode::Default,
         });
-        if let Some((name, _)) = mode_note
-            && hidden.iter().any(|value| name.contains(value))
+        let mode_note = selected.map(crate::workflow::mode_note);
+        if let Some(mode) = selected
+            && !crate::workflow::can_record(mode, &hidden)
         {
             return Err(Failure::new(
                 Exit::Session,
@@ -1289,6 +1294,7 @@ impl Backend for App {
             })
         });
         let plan = mode == Some(WorkMode::Plan);
+        let planning = psyche_kit::hands::PlanMode::new(plan);
         let allowed = product.agent.tools.clone();
         let unattended_shell = !plan
             && matches!(start, Start::Run(_))
@@ -1301,7 +1307,7 @@ impl Backend for App {
             None => hands::live_gate(
                 key.clone(),
                 std::mem::take(&mut folder.child_allow),
-                plan,
+                planning.clone(),
                 allowed,
             ),
         };
@@ -1383,6 +1389,7 @@ impl Backend for App {
         parts.child_hands = Some(hands::children(&opening.grant, dir, access)?);
         parts.child_tools = hands::worker_tool;
         parts.classify = hands::classify;
+        parts.child_model = Some(tiers.worker_model());
         if self.bridge_scope.is_none() {
             parts.guards = Some(psyche_runtime::WorkGuards {
                 edits: |tool| matches!(tool, "write" | "edit"),
@@ -1610,6 +1617,22 @@ impl Backend for App {
             crate::cradle::require(&mut plugs);
         }
         parts.world = cradle.worker.is_some();
+        // Cradle has one surrounding at a time: a world, or else the project.
+        // The check may show no more than the agent could read for itself.
+        if checks
+            && cradle.worker.is_none()
+            && self.bridge_scope.is_none()
+            && opening.grant.tools.iter().any(|tool| tool == "read")
+        {
+            use crate::cradle::project::{HEARD, Project};
+            let told = items.iter().rev().find_map(|item| match &item.event {
+                Entry::Note(name, note) if name == HEARD => Some(note.text.clone()),
+                _ => None,
+            });
+            let project = Project::new(key.clone(), Path::new(&opening.grant.folder), told);
+            plugs.heard.push(Box::new(project.clone()));
+            plugs.ended.push(Box::new(project));
+        }
         parts.worker = worker_opening;
         if let Some(behavior) = behavior {
             crate::pieria::register(&mut plugs, behavior, &mut folder.instructions);
@@ -1702,6 +1725,7 @@ impl Backend for App {
             parts.opening_stop = stop.clone();
         }
         parts.opening_waits = Some(Arc::new(|| eprintln!("{}", crate::seat::WAITING)));
+        let work_folder = opening.grant.folder.clone();
         let app = Icarus::new(parts);
         let mut background = psyche_kit::background::Background::new(
             options.wait_engines,
@@ -1808,6 +1832,14 @@ impl Backend for App {
             Some(display) => display.connect(&rt, events)?,
             None => events,
         };
+        let workflow = self
+            .bridge_scope
+            .is_none()
+            .then(|| crate::workflow::Workflow {
+                plan: planning,
+                folder: work_folder.into(),
+                hidden: hidden.clone(),
+            });
         let erase = durable.map(|index| (index, erasing));
         Bridge::new(
             rt,
@@ -1828,6 +1860,7 @@ impl Backend for App {
                 contacts,
                 questions,
                 off,
+                workflow,
             },
             interrupted,
         )

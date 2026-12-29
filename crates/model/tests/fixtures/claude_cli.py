@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: AGPL-3.0-only
 """A scripted stand-in for the official `claude` client. It calls no model.
 
     python3 -I claude_cli.py FOLDER [CLIENT ARGUMENTS]

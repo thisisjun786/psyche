@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
 use std::{fs::File, io::Write, net::TcpListener, process::Command, time::Duration};
 #[path = "../../tests/gateway/mod.rs"]

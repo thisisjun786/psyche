@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
 use crate::live::{Decision, Feed, How, Icarus, Live, Parts, SessionSeat, Status, Stopped};
 use psyche_outlets::{
@@ -864,7 +864,7 @@ async fn publish_matches_project_child() {
     let live = app
         .open(
             k.clone(),
-            opening(&k, &folder, vec![crate::live::delegate_tool()]),
+            opening(&k, &folder, vec![crate::delegate_tool()]),
             How::Create,
             Some(("review".into(), Delivery::Immediate)),
         )

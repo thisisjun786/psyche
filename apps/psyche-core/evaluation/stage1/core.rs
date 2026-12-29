@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Stage 2 asks the installed `psyche` command. Icarus runs the session,
 //! Pieria instructs, Moirai learns in the background and recalls. The same
 //! questions go to the default memory and to the worker it replaced.

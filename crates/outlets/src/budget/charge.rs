@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! What one model send adds to a budget. Unknown amounts never read as free.
 use psyche_types::{Usage, judgment::JudgmentUsage};
 

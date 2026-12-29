@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Gregorian calendar arithmetic in UTC. Only convert to milliseconds at the edges.
 use super::{Moment, Span};
 

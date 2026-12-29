@@ -1,4 +1,4 @@
--- SPDX-License-Identifier: MIT
+-- SPDX-License-Identifier: AGPL-3.0-only
 -- The caller already holds the seat row. UNION visits a shared descendant
 -- once even when several of its parents are in the same withdrawal.
 WITH RECURSIVE affected(id, seq) AS (

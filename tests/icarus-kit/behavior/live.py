@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: AGPL-3.0-only
 """Opt-in Experiential measurements. Never persist credentials or hidden reasoning."""
 
 import json

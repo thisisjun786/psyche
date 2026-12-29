@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Names that only a match reveals, and versions a present question skips.
 use super::*;
 use std::collections::BTreeSet;

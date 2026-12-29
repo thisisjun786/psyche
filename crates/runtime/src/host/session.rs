@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Bind dispatch to the current session writer. The session owner retains
 //! the lock, the loop, policy decisions and the scheduling of notifications.
 use super::dispatch::{Dispatcher, Failure, Notes, Report};

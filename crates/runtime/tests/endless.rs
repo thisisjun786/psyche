@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! A step whose answer can never be used must be given up, so that the next one gets its turn.
 mod common;
 

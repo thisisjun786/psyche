@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 pub mod advice;
 pub mod children;
 pub mod compact;
@@ -11,10 +11,13 @@ pub mod host;
 pub mod judgment;
 
 mod live;
-pub use children::worker::Worker;
+pub use children::{
+    ChildModel, WorkerAct, WorkerMode, WorkerModel, WorkerReceipt, WorkerSpec, WorkerUsage,
+    delegate_tool, worker::Worker,
+};
 pub use live::{
     ChildCarry, ChildHands, Decision, Error, Event, EventKind, Events, How, Icarus, Live, Parts,
-    Reason, SessionSeat, Status, Stopped, SummaryModel, WorkGuards, delegate_tool, estimate_tokens,
+    Reason, SessionSeat, Status, Stopped, SummaryModel, WorkGuards, estimate_tokens,
     forget_message,
 };
 

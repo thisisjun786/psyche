@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use super::{Kept, Owner, PgView, Ref, Said, Unsure, number, unsure};
 use psyche_cognition::mind::claim::{Moment, Verdict};
 use psyche_outlets::past::Of;

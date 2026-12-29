@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use super::{Chunk, Model, calendar};
 use crate::mind::ports::Said;
 use psyche_types::{CallKind, Json, Lane, Limits, Private, Shape, Urgency};

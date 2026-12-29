@@ -1,4 +1,4 @@
--- SPDX-License-Identifier: MIT
+-- SPDX-License-Identifier: AGPL-3.0-only
 -- Compare readings across holders, excluding even indirect private bases.
 WITH RECURSIVE private(ref) AS (
     SELECT ref FROM psyche_recall.docs

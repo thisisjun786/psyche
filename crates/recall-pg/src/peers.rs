@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use super::{Owner, PeerEntry, PgView, Unsure, unsure, write};
 use deadpool_postgres::Transaction;
 use serde_json::json;

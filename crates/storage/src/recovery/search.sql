@@ -1,4 +1,4 @@
--- SPDX-License-Identifier: MIT
+-- SPDX-License-Identifier: AGPL-3.0-only
 -- The host supplies search indexes on its migrated tables. Reuse only
 -- destination definitions and quote their names, including mixed case.
 SELECT format('%I.%I',n.nspname,c.relname),

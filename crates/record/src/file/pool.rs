@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Share a few blocking workers across journals, independent of the host executor.
 use super::{Journal, StoreError, unsure};
 use std::future::poll_fn;

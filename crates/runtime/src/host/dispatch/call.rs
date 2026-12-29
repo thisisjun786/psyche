@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use super::{AssemblyError, Failure, Reason, Report};
 use psyche_outlets::{At, BoxFuture, Cancel, outlets::*};
 use std::{

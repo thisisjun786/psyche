@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Exercise the installed binary layout over a PTY using a scripted gateway or core.
 #![cfg(any(target_os = "linux", target_os = "macos"))]
 

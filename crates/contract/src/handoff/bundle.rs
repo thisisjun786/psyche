@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! What crosses between the apps, and what never does.
 use super::Refusal;
 use serde::{Deserialize, Serialize};

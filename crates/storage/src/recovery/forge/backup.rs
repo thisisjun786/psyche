@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use super::{Forge, Scratch, durable, git, history, init, invalid, path, publish, refs};
 use crate::recovery::{Error, Plan, Result, Sha256, Table, ledger::Locked};
 use std::{collections::BTreeMap, fs, path::Path};

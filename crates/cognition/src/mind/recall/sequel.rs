@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! "What happened next?" is answered beside an event, by words that share
 //! nothing with it. Find where the last observed event was told and keep room
 //! for the turns that follow it in the same conversation.

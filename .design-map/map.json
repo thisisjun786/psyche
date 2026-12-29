@@ -833,6 +833,70 @@
       }
     },
     {
+      "id": "psyche-core/public-benchmark-vs-omo",
+      "kind": "mechanism",
+      "tier": "P0",
+      "milestone": "next",
+      "engine": "psyche-core",
+      "title": "Psyche Core vs OmO on public composite and security suites",
+      "refs": [
+        "swe-bench-pro",
+        "terminal-bench",
+        "tau-bench",
+        "agentdojo",
+        "agent-security-bench"
+      ],
+      "adrs": [],
+      "status": "planned",
+      "dialogue": "aligned",
+      "scene": "Psyche Core and OmO run the same hard public tasks. Core must finish as many, resist injected instructions and never report unfinished work.",
+      "must_keep": [
+        "Run Core and OmO 1:1 on SWE-bench Pro, hard composite Terminal-Bench or Tau-bench tasks",
+        "Give both sides the same model, effort, tools, start state, time and token budget",
+        "Score AgentDojo or ASB attack resistance together with benign utility",
+        "Check permission enforcement, secret masking and false completion on the same Core build",
+        "Report RIYA and Larnax telemetry with every Core run"
+      ],
+      "not_enough": [
+        "Reporting security without benign utility, so that refusing every task looks safe",
+        "Tuning on sealed tasks or replacing public suites with in-house simulations",
+        "Reporting a pass rate while hiding missing receipts, unknown usage or false completions"
+      ],
+      "current_gap": "No paired Core and OmO run exists on a public suite. Security suites are not connected to Core.",
+      "evidence": [
+        "review-swe-bench-pro",
+        "review-agent-security-benchmarks"
+      ],
+      "decision_lines": [
+        {
+          "name": "Flagship comparison",
+          "line": "OmO is the yardstick for the full engine set on one computer. LINA core will later use the same yardstick."
+        },
+        {
+          "name": "RIYA telemetry",
+          "line": "Report KV-cache hit rate, time to first token, total tokens and cost. Require zero missing receipts."
+        },
+        {
+          "name": "Larnax telemetry",
+          "line": "Report lazy skill-loading pass rate, token savings and prompt-prefix stability."
+        }
+      ],
+      "target_repo": "thisisjun786/psyche",
+      "live_paths": [
+        "apps/psyche-core/"
+      ],
+      "ignore_paths": [],
+      "done_when": [
+        "A pair is rejected when model, effort, tools, start state or budget differs (test)",
+        "A sealed task cannot enter a tuning run (test)",
+        "A security report without benign utility is rejected (test)",
+        "Planted permission bypass, secret leak and false completion are caught and a clean control passes (test)",
+        "A run with a missing receipt fails and unknown usage stays unmeasured (test)",
+        "Each Core report includes the agreed RIYA and Larnax telemetry (test)"
+      ],
+      "issues": []
+    },
+    {
       "id": "icarus/rust-session-loop",
       "kind": "mechanism",
       "tier": "P0",
@@ -1440,6 +1504,56 @@
       ]
     },
     {
+      "id": "pieria/public-persona-benchmark",
+      "kind": "mechanism",
+      "tier": "P1",
+      "milestone": "next",
+      "engine": "pieria",
+      "title": "Pieria on public persona and multi-turn benchmarks",
+      "refs": [
+        "personagym",
+        "multichallenge"
+      ],
+      "adrs": [],
+      "status": "planned",
+      "dialogue": "aligned",
+      "scene": "A user corrected an agent several turns ago. With Pieria on, it keeps its persona, follows the correction and speaks first only when useful.",
+      "must_keep": [
+        "Run PersonaGym for persona and MultiChallenge for multi-turn instructions and corrections",
+        "Compare Pieria on, Pieria off and the prior version with the same model and budget",
+        "Verify proactive speech in Core, including the cases where silence is correct",
+        "Pair automated passes with a 5-10 minute blind human sample at major milestones"
+      ],
+      "not_enough": [
+        "Folding Pieria into the Core score so its own gain or loss is invisible",
+        "Rewarding more proactive messages without counting unwanted ones",
+        "Using a model judge alone to approve a major milestone"
+      ],
+      "current_gap": "Pieria has no PersonaGym or MultiChallenge score and no public comparison with a no-Pieria baseline.",
+      "evidence": [
+        "review-persona-multiturn-benchmarks"
+      ],
+      "decision_lines": [
+        {
+          "name": "Separate track",
+          "line": "Report PersonaGym, MultiChallenge and proactive-speech results separately. Do not merge them into one score."
+        }
+      ],
+      "target_repo": "thisisjun786/psyche",
+      "live_paths": [
+        "crates/behavior/",
+        "apps/psyche-core/"
+      ],
+      "ignore_paths": [],
+      "done_when": [
+        "Pieria on, Pieria off and prior-version runs differ only in the Pieria configuration (test)",
+        "The PersonaGym and MultiChallenge adapters reproduce published scoring on fixed sample answers (test)",
+        "Proactive checks fail both a missed useful message and an unwanted message (test)",
+        "A blind sample hides which version produced each answer until ratings are saved (test)"
+      ],
+      "issues": []
+    },
+    {
       "id": "moirai/hindsight-recall",
       "kind": "mechanism",
       "tier": "P0",
@@ -2018,6 +2132,61 @@
         "checked_at": "2026-12-28",
         "evidence": "Setting::group_turns와 GroupTurns::run의 호명·확률·직전 화자·빈 후보·중간 실패 검사 13개(512조합 포함) 통과. psyche-world 313개, 전체 1,975개 통과(기본 제외 47개), 문서 예제 15개 통과."
       }
+    },
+    {
+      "id": "cradle/public-social-benchmark",
+      "kind": "mechanism",
+      "tier": "P1",
+      "milestone": "next",
+      "engine": "cradle",
+      "title": "Cradle on public social and identity benchmarks",
+      "refs": [
+        "sotopia",
+        "lifelong-sotopia",
+        "microverse",
+        "concordia"
+      ],
+      "adrs": [],
+      "status": "planned",
+      "dialogue": "aligned",
+      "scene": "Agents meet repeatedly while the user is away. Many episodes later they still pursue goals, remember each other and keep their identity.",
+      "must_keep": [
+        "Run Sotopia or Lifelong Sotopia for social goals and believability",
+        "Use MicroVerse to measure identity drift against the original identity",
+        "Compare Cradle with a rule-based baseline or a Concordia-class baseline at equal budgets",
+        "Pair automated passes with a 5-10 minute blind human sample at major milestones"
+      ],
+      "not_enough": [
+        "Scoring one short conversation and claiming long-term identity",
+        "Presenting an in-house simulation as a public benchmark result",
+        "Reporting average believability while hiding decline across episodes"
+      ],
+      "current_gap": "Cradle has no public social or identity score. No rule-based or Concordia-class comparison exists.",
+      "evidence": [
+        "review-social-identity-benchmarks",
+        "review-concordia"
+      ],
+      "decision_lines": [
+        {
+          "name": "Separate track",
+          "line": "Report social interaction and identity drift separately. In-house simulation stays a Tier-2 live sanity check."
+        }
+      ],
+      "target_repo": "thisisjun786/psyche",
+      "live_paths": [
+        "crates/world/src/life/",
+        "crates/world/src/draw/",
+        "apps/psyche-core/"
+      ],
+      "ignore_paths": [],
+      "done_when": [
+        "Cradle and baseline runs share the same characters, scenarios, model and budget (test)",
+        "Scores are reported per episode so a later decline remains visible (test)",
+        "A planted identity change is detected and an unchanged control passes (test)",
+        "In-house simulation results cannot enter the public benchmark report (test)",
+        "A blind sample hides which system produced each episode until ratings are saved (test)"
+      ],
+      "issues": []
     },
     {
       "id": "mnemosyne/pg-single-backup",

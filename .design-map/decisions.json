@@ -2,6 +2,78 @@
   "version": 1,
   "entries": [
     {
+      "id": "module-benchmark-and-optimization-strategy",
+      "kind": "changed",
+      "date": "2026-12-29",
+      "title": "Five public benchmark tracks with a yardstick for each module",
+      "was": "Icarus was compared with pi, and Moirai with Honcho-only and Hindsight-only.",
+      "now": "Icarus faces pure senpi, Moirai faces BM25 and Hindsight, and Core faces OmO. Pieria and Cradle use separate public suites and baselines.",
+      "item_ids": [
+        "psyche-core/public-benchmark-vs-omo",
+        "pieria/public-persona-benchmark",
+        "cradle/public-social-benchmark",
+        "icarus/rust-session-loop",
+        "moirai/hindsight-recall",
+        "pillar/eval-and-trace"
+      ]
+    },
+    {
+      "id": "icarus-moirai-benchmark-suites",
+      "kind": "decided",
+      "date": "2026-12-29",
+      "title": "Suites for the Icarus and Moirai tracks",
+      "now": "Icarus runs 29 Terminal-Bench tasks. Moirai runs LongMemEval_S with 50 dev and a sealed holdout_100. LoCoMo and MemoryAgentBench may follow.",
+      "item_ids": [
+        "icarus/rust-session-loop",
+        "moirai/hindsight-recall",
+        "pillar/eval-and-trace"
+      ]
+    },
+    {
+      "id": "benchmark-tier-two-support",
+      "kind": "decided",
+      "date": "2026-12-29",
+      "title": "RIYA, Larnax and Mnemosyne have no standalone public benchmark",
+      "now": "RIYA and Larnax use Tier-1 telemetry and guard tests. Mnemosyne uses latency, restore and forgetting gates. In-house simulation is Tier-2.",
+      "item_ids": [
+        "riya/core-routed-gateway",
+        "larnax/agent-skills-layers",
+        "mnemosyne/pg-single-backup",
+        "pillar/eval-and-trace"
+      ]
+    },
+    {
+      "id": "fixed-model-harness-optimization",
+      "kind": "decided",
+      "date": "2026-12-29",
+      "title": "Optimize the engines and harness with fixed models",
+      "now": "Tune engines, context, retrieval and orchestration, not LLM weights. Log clear harness ceilings, such as a reranker, for small-model training review.",
+      "item_ids": [
+        "psyche-core/public-benchmark-vs-omo",
+        "pieria/public-persona-benchmark",
+        "cradle/public-social-benchmark",
+        "icarus/rust-session-loop",
+        "moirai/hindsight-recall",
+        "pillar/eval-and-trace",
+        "pillar/harness-behavioral-eval"
+      ]
+    },
+    {
+      "id": "benchmark-graduation-and-cadence",
+      "kind": "decided",
+      "date": "2026-12-29",
+      "title": "Reach parity first, then refine through short dialogues",
+      "now": "Phase 1 needs parity or better accuracy plus wins on cost, security and reliability. Iterate daily with sealed holdouts and check milestones on flagship models.",
+      "item_ids": [
+        "psyche-core/public-benchmark-vs-omo",
+        "pieria/public-persona-benchmark",
+        "cradle/public-social-benchmark",
+        "icarus/rust-session-loop",
+        "moirai/hindsight-recall",
+        "pillar/eval-and-trace"
+      ]
+    },
+    {
       "id": "pragmatic-user-forgetting",
       "kind": "changed",
       "date": "2026-12-29",

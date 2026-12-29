@@ -1,0 +1,11 @@
+{
+  "ref": "agentdojo",
+  "kind": "Paper review",
+  "date": "2026-12-29",
+  "finding": "AgentDojo (97 tasks, 629 security cases) checks environment state to score benign utility, utility under attack and attack success. Agent Security Bench (arXiv 2410.02644) adds memory poisoning and mixed attacks, and scores utility and security together.",
+  "takeaway": "Score benign utility and attack success together on the same agent.",
+  "avoid": "Do not count an agent that refuses every task as secure.",
+  "question": "Does a defense still complete the benign task while it blocks the injected one?",
+  "limit": "Published papers only. No Psyche or OmO run exists. Neither suite covers secret masking or false completion.",
+  "url": "https://arxiv.org/abs/2406.13352"
+}

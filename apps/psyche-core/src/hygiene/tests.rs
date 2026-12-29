@@ -41,7 +41,8 @@ impl Diary {
             .collect();
         let run = Stretch {
             source: source(&format!("run/{id}")),
-            session: id.into(),
+            // `talk/2` is the second exchange of `talk`.
+            session: id.split('/').next().unwrap().into(),
             lines,
         };
         self.0.lock().unwrap().push((run, at));
@@ -117,6 +118,8 @@ fn statement(line: &Value) -> Option<Value> {
     }
     let (kind, about) = if text.starts_with("Orchard") {
         ("event", json!(["Orchard"]))
+    } else if let Some((grove, _)) = text.split_once(" grove ") {
+        ("fact", json!([grove]))
     } else {
         ("fact", json!([]))
     };
@@ -272,6 +275,63 @@ impl UsageLedger for Seen {
     fn ranked(&self, _: &Owner, _: Moment, ranks: Vec<(u64, RankAudit)>) {
         self.0.lock().unwrap().extend(ranks);
     }
+}
+
+#[tokio::test]
+async fn an_offer_that_was_not_stored_does_not_use_up_the_pages_of_a_rest() {
+    let dir = tempfile::tempdir().unwrap();
+    let seat: Arc<dyn AppSeat> = Arc::new(crate::seat::open(dir.path().join("seat")).unwrap());
+    seat.start(engine::NAME).await.unwrap();
+    let diary = Arc::new(Diary::default());
+    let engine = crate::live::memory_engine(
+        seat.clone(),
+        diary.clone(),
+        Arc::new(MemoryView::default()),
+        "scripted".into(),
+    );
+    let worker = Tended::new(engine, diary.clone(), None, At(1_000));
+    let groves = ["Birch", "Cedar", "Maple", "Willow", "Aspen", "Alder"];
+    let said = |state: &str| {
+        let line = |name: &&str| person(&format!("{name} grove {state}."));
+        groves.iter().map(line).collect()
+    };
+    diary.add("talk/1", At(5_000), said("needs shade"));
+    diary.add("talk/2", At(9_000), said("faces north"));
+    work(&worker, seat.as_ref(), At(5_000)).await;
+    work(&worker, seat.as_ref(), At(9_000)).await;
+
+    let now = At(9_000 + REST_MS);
+    let mut stored = 0;
+    while let Some(todo) = worker.next(&owner(), now).await.unwrap() {
+        let (step, rows) = match todo {
+            // Pages that need no model do not count.
+            Todo::Ready(step, rows) => (step, rows),
+            Todo::Ask(offered, _) => {
+                // The first offer is lost, so the same page comes back.
+                let again = worker.next(&owner(), now).await.unwrap();
+                let Some(Todo::Ask(step, runs)) = again else {
+                    panic!("the page is still due")
+                };
+                assert_eq!(step.key, offered.key);
+                stored += 1;
+                let answer = Json(json!({"groups":[]}).to_string());
+                let asked = [Asked {
+                    run: &runs.first,
+                    answer: &answer,
+                }];
+                let rows = worker.read(&step, &asked).unwrap();
+                (step, rows)
+            }
+        };
+        let Claimed::Yours(claim) = seat.claim(step, now, 30_000, 3).await.unwrap() else {
+            panic!("the step is not free")
+        };
+        claim
+            .commit_with(seat.as_ref(), |seat, claim| seat.commit(claim, rows))
+            .await
+            .unwrap();
+    }
+    assert_eq!(stored, PAGES_PER_REST);
 }
 
 #[tokio::test]

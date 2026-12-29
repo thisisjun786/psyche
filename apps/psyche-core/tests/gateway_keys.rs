@@ -311,7 +311,7 @@ fn an_opening_refuses_to_go_on_before_the_last_memories_are_stored() {
     rename("memories_away", "memories");
     assert_eq!((output.status.code(), requests), (Some(4), 0));
     let cause = String::from_utf8(output.stderr).unwrap();
-    assert!(cause.contains("Nothing was removed"), "{cause}");
+    assert!(cause.contains("None was lost"), "{cause}");
     let (output, _) = say();
     assert!(output.status.success(), "{output:?}");
 

@@ -20,7 +20,7 @@ use psyche_outlets::{
     run::{Asked, Private, Todo, Worker, WorkerError},
 };
 use psyche_recall_pg::memory::{MemoryBook, Report, Settled};
-use psyche_types::{At, Owner, SourceRef, Unsure};
+use psyche_types::{At, Owner, SourceRef, StepKey, Unsure};
 use std::{
     collections::{BTreeMap, BTreeSet, HashSet},
     sync::{Arc, Mutex, PoisonError},
@@ -40,7 +40,7 @@ const RECENT_RUNS: usize = 32;
 /// The conversation has to rest this long before pages are drawn.
 const REST_MS: u64 = 10 * 60 * 1_000;
 /// Pages that may ask a model before the next conversation.
-const PAGES_PER_REST: u32 = 4;
+const PAGES_PER_REST: usize = 4;
 /// An absence must not keep a conversation from opening for longer.
 const OPEN_WITHIN: Duration = Duration::from_secs(30);
 const ATTEMPTS: u32 = 3;
@@ -421,7 +421,8 @@ fn repeated<'a>(
 struct Rest {
     /// The later of the last exchange and the start of this process.
     since: u64,
-    asked: u32,
+    /// Page steps handed out. A retry has the same key and counts once.
+    asked: HashSet<StepKey>,
     done: bool,
 }
 
@@ -477,11 +478,13 @@ impl Tended {
         let todo = self.pages.next(owner, now).await?;
         let mut rest = self.rest();
         match &todo {
-            Some(Todo::Ask(..)) if rest.asked == PAGES_PER_REST => {
-                rest.done = true;
-                return Ok(None);
+            Some(Todo::Ask(step, _)) => {
+                if !rest.asked.contains(&step.key) && rest.asked.len() == PAGES_PER_REST {
+                    rest.done = true;
+                    return Ok(None);
+                }
+                rest.asked.insert(step.key.clone());
             }
-            Some(Todo::Ask(..)) => rest.asked += 1,
             Some(_) => {}
             None => rest.done = true,
         }

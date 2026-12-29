@@ -1546,7 +1546,7 @@ impl Backend for App {
                     rt.block_on(crate::seat::announced(opened))
                         .map_err(|cause| {
                             let cause = format!(
-                                "cannot store what the last conversation left ({}). Nothing was removed. Try again",
+                                "cannot bring the memories up to date ({}). None was lost. Try again",
                                 cause.0
                             );
                             Failure(Exit::Session, cause)

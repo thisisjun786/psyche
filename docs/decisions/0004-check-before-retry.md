@@ -1,4 +1,4 @@
-# 0015. An unknown outcome is checked before it is repeated
+# 0004. An unknown outcome is checked before it is repeated
 
 **Accepted** · [Decision index](README.md)
 
@@ -20,7 +20,7 @@ The agent first checks whether the printer has the order. If it does, the work c
 
 The core needs a third state beside done and failed. It records an act before the act starts. If the run ends without a report, the act becomes `outcome_unknown`, and a later run of the same task cannot repeat it on its own. The cost is waiting, sometimes for a person, when a retry might have been harmless.
 
-The core cannot read any receiving service yet, so it cannot make the check itself. For acts that need approval, it asks the person whether the act was done or should be done again. Choosing to do it again is not an approval. The new attempt gets [its own card](0013-approve-the-exact-act.md), which warns about a duplicate.
+The core cannot read any receiving service yet, so it cannot make the check itself. For acts that need approval, it asks the person whether the act was done or should be done again. Choosing to do it again is not an approval. The new attempt gets [its own card](0002-approve-the-exact-act.md), which warns about a duplicate.
 
 When work moves to another machine, only the new run's result counts. A late result from the first machine should still be compared with it. Today the core rejects the late result without comparing them.
 

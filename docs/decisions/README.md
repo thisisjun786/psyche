@@ -6,14 +6,14 @@ This folder holds only constitutional boundary decisions (safety, withdrawal, co
 
 | Record | Decision | Status |
 | --- | --- | --- |
-| [0003](0003-forget-originals-keep-later-understanding.md) | Forgetting removes the original and its direct copies, and does not rewind what followed | Accepted |
-| [0013](0013-approve-the-exact-act.md) | Approval covers one exact act, and preparation needs none | Accepted |
-| [0014](0014-core-proves-completion.md) | A result is done when the core has checked its evidence | Accepted |
-| [0015](0015-check-before-retry.md) | An unknown outcome is checked before it is repeated | Accepted |
-| [0034](0034-psyche-proposes-core-commits.md) | Psyche proposes, the core commits, and foundation engines keep what lasts | Accepted, partly built |
-| [0035](0035-lina-is-built-on-psyche.md) | Psyche sets the rules of a core and brings one, and LINA is a product built on them | Accepted, partly built. Licence superseded by 0038 |
-| [0037](0037-release-number-names-the-contract.md) | A release number says which contract it keeps, and counts releases | Accepted, not built |
-| [0038](0038-licence-boundary.md) | The core slot is MIT and Psyche Core is source-available | Accepted |
+| [0001](0001-forget-originals-keep-later-understanding.md) | Forgetting removes the original and its direct copies, and does not rewind what followed | Accepted |
+| [0002](0002-approve-the-exact-act.md) | Approval covers one exact act, and preparation needs none | Accepted |
+| [0003](0003-core-proves-completion.md) | A result is done when the core has checked its evidence | Accepted |
+| [0004](0004-check-before-retry.md) | An unknown outcome is checked before it is repeated | Accepted |
+| [0005](0005-psyche-proposes-core-commits.md) | Psyche proposes, the core commits, and foundation engines keep what lasts | Accepted, partly built |
+| [0006](0006-lina-is-built-on-psyche.md) | Psyche sets the rules of a core and brings one, and LINA is a product built on them | Accepted, partly built. Licence superseded by 0008 |
+| [0007](0007-release-number-names-the-contract.md) | A release number says which contract it keeps, and counts releases | Accepted, not built |
+| [0008](0008-licence-boundary.md) | The core slot is MIT and Psyche Core is source-available | Accepted |
 
 ## Adding a record
 

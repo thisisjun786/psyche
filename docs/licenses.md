@@ -45,7 +45,7 @@ Engine code and assembly code that a second product could use unchanged belong i
 under `crates/`.
 
 Versions published before this change keep the terms they were published with.
-Third-party code and data retain their own licences and notices. [Decision 0038](decisions/0038-licence-boundary.md) explains the boundary.
+Third-party code and data retain their own licences and notices. [Decision 0008](decisions/0008-licence-boundary.md) explains the boundary.
 
 ## Slices
 

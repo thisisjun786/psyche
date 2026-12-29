@@ -114,4 +114,4 @@ substitutes two scripted calls under the same recovery scenarios.
 Agent identity and assignments stay with the core. The [source table](SOURCES.md)
 describes which inherited decisions were modified for this worker.
 
-[How the engines share responsibility](../../docs/decisions/0034-psyche-proposes-core-commits.md)
+[How the engines share responsibility](../../docs/decisions/0005-psyche-proposes-core-commits.md)

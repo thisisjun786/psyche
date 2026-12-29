@@ -71,7 +71,7 @@ The [workflow](.github/workflows/ci.yml) gives the full Checks and Toolbox comma
   cannot grant permission. Preserve the core's ability to stop work.
 - If a call ends without a receipt, establish what happened before retrying
   an external action. Cover the uncertain outcome in a test.
-- Keep MIT engine crates independent of `apps/psyche-core/` ([0038](docs/decisions/0038-licence-boundary.md)).
+- Keep MIT engine crates independent of `apps/psyche-core/` ([0008](docs/decisions/0008-licence-boundary.md)).
 
 Use the [module map](docs/development/modules.md) for ownership details and
 the [decision records](docs/decisions/README.md) for durable boundary rules.

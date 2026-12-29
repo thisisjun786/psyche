@@ -2,7 +2,7 @@
 
 [Psyche](../../README.md) · [Development](README.md)
 
-Psyche has seven engines. The [Rust workspace](../../Cargo.toml) contains libraries and tools under `crates/` and the built-in application under `apps/psyche-core/`. The package tables follow the current manifests and show which parts of Psyche share each package. See the [licence boundary](../decisions/0038-licence-boundary.md).
+Psyche has seven engines. The [Rust workspace](../../Cargo.toml) contains libraries and tools under `crates/` and the built-in application under `apps/psyche-core/`. The package tables follow the current manifests and show which parts of Psyche share each package. See the [licence boundary](../decisions/0008-licence-boundary.md).
 
 ## First public release
 
@@ -40,7 +40,7 @@ For the first public alpha, the [release plan](../DESIGN-MAP.md) calls for
 
 ## Core and product contract
 
-The **Core Slot** is the contract a product core implements to connect the engines. An **Outlet** names a point in a run, such as the arrival of a message. A **Plug** supplies behavior at that point. The core checks proposals and commits records. A Plug cannot grant permission or prevent a stop ([0034](../decisions/0034-psyche-proposes-core-commits.md)).
+The **Core Slot** is the contract a product core implements to connect the engines. An **Outlet** names a point in a run, such as the arrival of a message. A **Plug** supplies behavior at that point. The core checks proposals and commits records. A Plug cannot grant permission or prevent a stop ([0005](../decisions/0005-psyche-proposes-core-commits.md)).
 
 | Package | Folder | Owner | Licence | Purpose |
 | --- | --- | --- | --- | --- |
@@ -84,4 +84,4 @@ Shared schemas and the module graph live in [`contracts/`](../../contracts/READM
 
 ## Record ownership
 
-A shared event belongs to the world engine (Cradle). The cognition engine (Moirai) interprets an agent's permitted observations and owns what they mean to it, including affection, friendship and tastes ([0034](../decisions/0034-psyche-proposes-core-commits.md)). The core checks access and provenance, commits each record and passes events on. Storage (Mnemosyne) preserves the resulting data. Stopping simulation leaves identity and work available.
+A shared event belongs to the world engine (Cradle). The cognition engine (Moirai) interprets an agent's permitted observations and owns what they mean to it, including affection, friendship and tastes ([0005](../decisions/0005-psyche-proposes-core-commits.md)). The core checks access and provenance, commits each record and passes events on. Storage (Mnemosyne) preserves the resulting data. Stopping simulation leaves identity and work available.

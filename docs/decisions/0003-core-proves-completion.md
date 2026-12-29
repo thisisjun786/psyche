@@ -1,4 +1,4 @@
-# 0014. A result is done when the core has checked its evidence
+# 0003. A result is done when the core has checked its evidence
 
 **Accepted** · [Decision index](README.md)
 
@@ -26,4 +26,4 @@ Making a file and delivering it need separate evidence. A finished stage plan sa
 
 Today the core checks uploaded files and named proofs, and it refuses to accept a run whose proof is missing. Outward acts fall short of this choice. The core records a send as done on the worker's report, and it cannot yet read the receiving service or notice a bounce. How long to wait for a bounce is undecided. Nobody has yet run a full delivery with changed dates and compared the messages, files, bookings and forbidden actions one by one.
 
-A later change may add new kinds of evidence. It must keep the worker's own word from closing a goal. [Record 0015](0015-check-before-retry.md) covers a send whose result is unknown.
+A later change may add new kinds of evidence. It must keep the worker's own word from closing a goal. [Record 0004](0004-check-before-retry.md) covers a send whose result is unknown.

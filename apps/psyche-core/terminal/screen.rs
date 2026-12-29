@@ -143,21 +143,26 @@ impl Screen {
         } else if s.run.is_some() {
             "Working  Ctrl+C stop"
         } else {
-            &s.name
+            &clip(&s.name, cols / 2)
         };
         let usage = if s.usage.is_empty() {
             "model pending  -- tokens"
         } else {
             &s.usage
         };
-        let info = format!(
-            "{}   {}   {}",
-            clip(&self.files.summary(), cols / 3),
-            usage,
-            state
-        );
+        // The state and stop hint matter most. In a narrow window the path
+        // shrinks first, then Git and usage give way.
+        let mut info = state.to_owned();
+        for part in [usage, &clip(&self.files.summary(), cols / 3)] {
+            if width(part) + width(&info) + 3 <= cols {
+                info = format!("{part}   {info}");
+            }
+        }
         let path = clip(&self.folder, cols.saturating_sub(width(&info) + 3));
-        clip(&format!("{path}   {info}"), cols)
+        if !path.is_empty() {
+            info = format!("{path}   {info}");
+        }
+        clip(&info, cols)
     }
 
     pub fn frame(&mut self, cols: usize, height: usize) -> Frame {
@@ -566,5 +571,149 @@ mod tests {
                 "missing {line}"
             );
         }
+    }
+
+    const WIDTHS: [usize; 7] = [80, 120, 121, 140, 159, 160, 200];
+
+    /// The cells a terminal would show, so a misplaced wide character fails here.
+    fn painted(frame: &Frame, cols: usize) -> Vec<String> {
+        let row = |line: &Line| {
+            let left = format!("{}{}", " ".repeat(line.x), line.left);
+            assert!(width(&left) <= frame.split, "{cols}: {left}");
+            if line.right.is_empty() {
+                return left;
+            }
+            let gap = " ".repeat(frame.split - width(&left));
+            let row = format!("{left}{gap}{}", line.right);
+            assert!(width(&row) <= cols, "{cols}: {row}");
+            row.trim_end().to_owned()
+        };
+        frame.lines.iter().map(row).collect()
+    }
+
+    fn changed_files(root: &std::path::Path) {
+        let git = std::process::Command::new("git")
+            .env_clear()
+            .current_dir(root)
+            .args(["init", "-q", "-b", "main"])
+            .status();
+        assert!(git.unwrap().success());
+        std::fs::write(root.join("a.rs"), "fn a() {}\n").unwrap();
+        std::fs::write(root.join("\u{ae00}.rs"), "// \u{d55c}\u{ae00}\n").unwrap();
+    }
+
+    #[test]
+    fn every_supported_width_has_an_exact_layout() {
+        let dir = tempfile::tempdir().unwrap();
+        changed_files(dir.path());
+        for cols in WIDTHS {
+            let mut screen = Screen {
+                files: Files::scan(dir.path()),
+                folder: "/work".into(),
+                ..Screen::default()
+            };
+            screen.session.name = "job".into();
+            screen.session.usage = "model  42 tokens".into();
+            screen.session.log.notice("\u{d55c}\u{ae00} e\u{301} 👩🏽‍💻");
+            screen.editor.insert("\u{d55c}a");
+            let panel = cols >= 160;
+            let split = if panel { 108 } else { cols };
+            let pad = |text: &str| format!("{text}{}", " ".repeat(split - width(text)));
+            let field = " ".repeat(split - 7);
+            let mut expected = [
+                pad(" \u{d55c}\u{ae00} e\u{301} 👩🏽‍💻"),
+                pad(""),
+                pad(""),
+                pad(""),
+                format!("[ \u{d55c}a{field} ]"),
+                pad("/work   main  2 changed   model  42 tokens   job"),
+            ];
+            if panel {
+                let side = [
+                    ">  Changed files  Up/Down",
+                    "|    ?? a.rs",
+                    "|  > ?? \u{ae00}.rs",
+                    "|  -- \u{ae00}.rs --",
+                    "|  // \u{d55c}\u{ae00}",
+                    "|",
+                ];
+                for (row, side) in expected.iter_mut().zip(side) {
+                    row.push_str(side);
+                }
+                for key in [KeyCode::Down, KeyCode::Down, KeyCode::Enter] {
+                    assert!(screen.key(key.into(), cols, 6).is_none());
+                }
+            }
+            let frame = screen.frame(cols, 6);
+            assert_eq!(
+                painted(&frame, cols)
+                    .iter()
+                    .map(|row| row.trim_end())
+                    .collect::<Vec<_>>(),
+                expected
+                    .iter()
+                    .map(|row| row.trim_end())
+                    .collect::<Vec<_>>(),
+                "{cols}"
+            );
+            assert_eq!(frame.cursor, (!panel).then_some((5, 4)), "{cols}");
+        }
+    }
+
+    #[test]
+    fn long_mixed_text_stays_inside_the_conversation_at_every_width() {
+        let words = "\u{d55c}\u{ae00}e\u{301}👩🏽‍💻 plain ".repeat(40);
+        let answer = format!("{words}\n\n|\u{d55c}|B|\n|-|-|\n|{words}|x|\n\n```\n{words}\n```");
+        for cols in WIDTHS.into_iter().chain([10, 20, 38, 60]) {
+            for height in [3, 5, 14, 24, 60] {
+                let mut screen = Screen {
+                    folder: "/\u{d55c}\u{ae00}".repeat(60),
+                    ..Screen::default()
+                };
+                screen.session.name = "job".into();
+                painted(&screen.frame(cols, height), cols);
+                screen
+                    .session
+                    .log
+                    .message(psyche_core::protocol::Role::Assistant, answer.clone());
+                screen.editor.insert(&words);
+                let frame = screen.frame(cols, height);
+                let rows = painted(&frame, cols);
+                let text = rows.join("\n").to_lowercase();
+                assert!(!text.contains("localix"));
+                assert!(!text.replace('\n', "").contains(char::is_control));
+                assert_eq!(frame.split, if cols >= 160 { 108 } else { cols });
+                let (x, y) = frame.cursor.unwrap();
+                assert!(frame.lines[y].input && x < frame.split - 2);
+                for line in frame.lines.iter().filter(|line| line.input) {
+                    assert_eq!(width(&line.left), frame.split, "{cols}x{height}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_status_keeps_the_state_and_stop_hint_when_space_is_short() {
+        let mut screen = Screen {
+            folder: "/a/long/project/path".repeat(4),
+            ..Screen::default()
+        };
+        screen.session.name = "job".into();
+        screen.session.usage = "provider/a-long-model-name  1234567 tokens".into();
+        for cols in 20..=200 {
+            screen.session.run = Some("r".into());
+            let working = screen.status(cols);
+            assert!(
+                working.ends_with("Working  Ctrl+C stop"),
+                "{cols}: {working}"
+            );
+            screen.session.stopping = Some(1);
+            assert!(screen.status(cols).ends_with("Stopping..."), "{cols}");
+            screen.session.run = None;
+            screen.session.stopping = None;
+            assert!(screen.status(cols).ends_with("job"), "{cols}");
+        }
+        assert!(screen.status(80).contains("1234567 tokens"));
+        assert!(screen.status(120).contains("Git unavailable"));
     }
 }

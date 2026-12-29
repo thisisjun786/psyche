@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 use crate::calls::Calls;
+use psyche_model::keychain::{Entry, KeychainError};
 use std::{env, ffi::OsString, path::PathBuf};
 
 pub use psyche_types::Format;
@@ -37,6 +38,31 @@ impl Gateway {
     }
 }
 
+/// Add the key behind every keychain reference to the values to mask. Call this
+/// before opening a session. Later reads by RIYA reuse the same key.
+///
+/// # Errors
+/// Fails if the system keychain does not release a referenced key. Every key it
+/// did release is still added.
+pub(crate) fn mask_keychain(hidden: &mut Vec<String>) -> Result<(), String> {
+    let (mut keys, mut refused) = (Vec::new(), None);
+    for entry in hidden
+        .iter()
+        .filter_map(|value| Entry::from_reference(value))
+    {
+        match entry.and_then(|entry| entry.key()) {
+            Ok(key) => keys.push(key),
+            Err(why) => refused = Some(why),
+        }
+    }
+    hidden.extend(keys);
+    match refused {
+        None => Ok(()),
+        Some(why @ KeychainError::Missing) => Err(format!("{why}. Store it with psyche key set")),
+        Some(why) => Err(why.to_string()),
+    }
+}
+
 /// Keys `PSYCHE_CALL_KINDS` can name, for output that no session masks.
 pub fn call_keys() -> impl Iterator<Item = String> {
     env::vars_os().filter_map(|(name, value)| {
@@ -50,7 +76,10 @@ pub fn call_keys() -> impl Iterator<Item = String> {
 /// # Errors
 /// Names the wrong setting without repeating its value.
 pub fn check_calls() -> Result<(), String> {
-    Calls::from_env()?.probe()
+    let calls = Calls::from_env()?;
+    // Opening a connection cannot say why the keychain refused.
+    mask_keychain(&mut calls.hidden())?;
+    calls.probe()
 }
 
 /// A URL without trailing slashes or a final `/v1`.
@@ -79,7 +108,13 @@ fn gateway_from(lookup: impl Fn(&str) -> Option<String>) -> Result<Option<Gatewa
     if root.trim().is_empty() || url.contains(char::is_control) {
         return Err(INVALID_ROOT);
     }
+    let built_in = lookup("PSYCHE_GATEWAY").is_some_and(|v| v == "RIYA" || v == "riya");
     let api_key = lookup("ICARUS_API_KEY")
+        .or_else(|| {
+            // RIYA makes the same choice when it opens the connection.
+            let account = built_in.then(|| lookup("RIYA_ACCOUNT"))??;
+            Some(Entry::for_account(&account).ok()?.reference())
+        })
         .filter(|key| !key.trim().is_empty() && !key.contains(char::is_control))
         .ok_or("missing or invalid ICARUS_API_KEY")?;
     Ok(Some(Gateway {
@@ -314,6 +349,38 @@ mod tests {
             _ => synthetic(name),
         });
         assert!(config.unwrap().gateway.is_none());
+    }
+
+    #[test]
+    fn only_an_unset_riya_key_falls_back_to_the_account_in_the_keychain() {
+        let config = |gateway: &str, key: Option<&str>, account: Option<&str>| {
+            model_from(|name| match name {
+                "PSYCHE_GATEWAY" => Some(gateway.into()),
+                "ICARUS_API_KEY" => key.map(Into::into),
+                "RIYA_ACCOUNT" => account.map(Into::into),
+                _ => synthetic(name),
+            })
+            .map(|config| config.gateway.unwrap().api_key)
+        };
+        let research = Some("research");
+        for name in ["RIYA", "riya"] {
+            let key = config(name, None, research);
+            assert_eq!(key.unwrap(), "RIYA_KEYCHAIN:psyche/research");
+        }
+        let chosen = Some("RIYA_FILE:/private");
+        assert_eq!(
+            config("RIYA", chosen, research).unwrap(),
+            "RIYA_FILE:/private"
+        );
+        for (gateway, key, account) in [
+            ("external", None, research),
+            ("RIYA", Some(""), research),
+            ("RIYA", None, None),
+            ("RIYA", None, Some("-x")),
+        ] {
+            let error = config(gateway, key, account).unwrap_err();
+            assert!(error.contains("ICARUS_API_KEY"), "{error}");
+        }
     }
 
     #[test]

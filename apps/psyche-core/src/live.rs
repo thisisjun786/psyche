@@ -152,8 +152,10 @@ impl PeerPolicy {
     }
 }
 
-/// Core and the evaluation use the same Moirai configuration. Comparing
-/// statements lets a later one end or correct an earlier one.
+/// Core and the evaluation use the same Moirai configuration. Storing a
+/// conversation asks the model only to extract statements. Repeated ones are
+/// linked by code. A recall that shows two possible states of one thing has
+/// that pair compared once, by the background worker.
 pub fn memory_engine(
     seat: Arc<dyn Commit>,
     past: Arc<dyn psyche_outlets::past::Past>,
@@ -162,7 +164,7 @@ pub fn memory_engine(
 ) -> Mind {
     Mind::new(seat, past, view, model)
         .with_short_facts()
-        .with_thought(Arc::new(psyche_cognition::mind::period::Period))
+        .with_thought(Arc::new(psyche_cognition::mind::period::Duplicate))
 }
 
 fn switch(name: &str) -> Result<bool, Failure> {
@@ -854,6 +856,12 @@ fn settings(
                 "effort differs from the recorded session",
             ));
         }
+        if options.max_output.is_some_and(|v| v != saved.max_output) {
+            return Err(Failure::new(
+                code,
+                "output limit differs from the recorded session",
+            ));
+        }
         let matches = |fixed: &str| {
             if let Some(bytes) = addition_bytes {
                 return options.instructions.is_none()
@@ -892,7 +900,9 @@ fn settings(
         model: model.model,
         effort,
         thinking,
-        max_output: calls.chat_max_output(),
+        max_output: options
+            .max_output
+            .unwrap_or_else(|| calls.chat_max_output()),
         lane: Lane("chat".into()),
         fixed: String::new(),
         tail: String::new(),
@@ -974,6 +984,8 @@ impl Backend for App {
             .map(config::Gateway::into_hidden)
             .unwrap_or_default();
         hidden.extend(Calls::from_env().iter().flat_map(Calls::hidden));
+        // Removing a memory sends nothing, so it also works without the keychain.
+        let _ = config::mask_keychain(&mut hidden);
         let setting = std::env::var_os(crate::database::SETTING);
         let seat = rt
             .block_on(crate::seat::select(dir, setting.as_deref(), &mut hidden))
@@ -1088,6 +1100,7 @@ impl Backend for App {
             .map(config::Gateway::into_hidden)
             .unwrap_or_default();
         hidden.extend(calls.hidden());
+        config::mask_keychain(&mut hidden).map_err(|e| Failure::new(Exit::Config, e))?;
         let dedicated = psyche_model::judgment::JudgmentGateway::from_env()
             .map_err(|e| Failure::new(Exit::Config, e))?;
         if let Ok(key) = std::env::var("PSYCHE_JUDGMENT_API_KEY")

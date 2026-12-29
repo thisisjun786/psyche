@@ -215,6 +215,7 @@ impl Engine {
                 .await
                 .map_err(|e| PlugError(e.0))?;
             let mut omitted = 0;
+            let mut contested = None;
             let result = async {
                 let answer = match input {
                     Request::Opening(_, now) => {
@@ -321,7 +322,9 @@ impl Engine {
                         let view = self
                             .combined(pairs.clone(), invalid)
                             .map_err(|e| PlugError(e.0))?;
-                        self.sessions.recall(view.as_ref(), query, deadline).await?
+                        self.sessions
+                            .recall(view.as_ref(), query, deadline, &mut contested)
+                            .await?
                     }
                 };
                 let Some((note, delivered)) = answer else {
@@ -353,6 +356,9 @@ impl Engine {
                             .lock()
                             .unwrap_or_else(PoisonError::into_inner);
                         counts.opening_omitted = counts.opening_omitted.saturating_add(omitted);
+                    }
+                    if let Some(pair) = contested.filter(|_| !notes.is_empty()) {
+                        self.notice(owner, pair);
                     }
                     return Ok(notes);
                 }

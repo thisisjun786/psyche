@@ -317,15 +317,16 @@ impl Engine {
                 if ids.is_empty() {
                     continue;
                 }
-                let mut material = if name == "page" {
-                    self.page_material(owner, &ids, ledger, &numbers).await?
-                } else {
-                    self.material(owner, &ids, &numbers).await?
+                let mut material = match name {
+                    "page" => self.page_material(owner, &ids, ledger, &numbers).await?,
+                    "duplicate" => self.alike_material(owner, &ids).await?,
+                    _ => self.material(owner, &ids, &numbers).await?,
                 };
                 if material.fresh.len() != ids.len() {
                     return Err(error("fresh claims changed during follow"));
                 }
-                if !deferred.is_empty() {
+                // A repeat rests on nothing unsettled, so it can join any.
+                if !deferred.is_empty() && name != "duplicate" {
                     material.near.retain(|k| !deferred.contains(&k.seq));
                     let sources = super::material::evidence(&material);
                     material.said.retain(|s| sources.contains(&s.source));
@@ -373,9 +374,9 @@ impl Engine {
                 .collect::<Vec<_>>()
                 .join(",");
             let mut support = basis(&material);
-            // Period adjudicates existing records, including host corrections
+            // These two link existing records, including host corrections
             // whose originals may not be in the closed conversation journal.
-            if name != "period" {
+            if !matches!(name, "period" | "duplicate") {
                 support.extend(self.recheck(owner, ledger, &material).await?);
             }
             let positions = Arc::new(super::link::Positions::for_turn(

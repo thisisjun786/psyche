@@ -360,6 +360,8 @@ fn undecided_alternatives_survive_top_one_or_are_omitted_together() {
     decide(&view, 1, 2, Standing::Undecided, None);
     let mut q = Query::new(&o, "amber", Moment(0));
     q.per_path = 1;
+    // Too small for the note's reading guide, so only the pair counts.
+    q.chars = 900;
     let note = run(recall(&view, &q)).unwrap().note.unwrap();
     let json: Value = serde_json::from_str(&note.text).unwrap();
     let options = &json["memory_data"][0]["undecided"];
@@ -571,4 +573,32 @@ fn before_a_correction_only_the_original_judgment_is_cited() {
     let corrected = run(recall(&view, &q)).unwrap().note.unwrap();
     assert!(corrected.text.contains("mistaken belief") && corrected.text.contains("blue"));
     assert!(corrected.from.contains(&SourceRef::from(&record(103))));
+}
+
+#[test]
+fn the_guide_appears_only_with_states_from_different_times_and_never_overruns() {
+    let view = load(
+        vec![line(1, "amber lamp"), line(2, "amber door")],
+        vec![(1, claim(1, "amber lamp")), (2, claim(2, "amber door"))],
+    );
+    let o = owner("a");
+    let mut q = Query::new(&o, "amber", Moment(9));
+    let read = |q: &Query<'_>| {
+        let note = run(recall(&view, q)).unwrap().note.unwrap();
+        assert!(note.text.chars().count() <= q.chars);
+        serde_json::from_str::<Value>(&note.text).unwrap()
+    };
+    assert!(read(&q)["guide"].as_str().unwrap().contains("past"));
+    for chars in 900..1500 {
+        q.chars = chars;
+        assert_eq!(read(&q)["memory_data"].as_array().unwrap().len(), 2);
+    }
+    q.chars = 900;
+    assert!(read(&q).get("guide").is_none());
+    let alone = load(vec![line(1, "amber")], vec![(1, claim(1, "amber"))]);
+    let note = run(recall(&alone, &Query::new(&o, "amber", Moment(9))))
+        .unwrap()
+        .note
+        .unwrap();
+    assert!(!note.text.contains("guide"));
 }

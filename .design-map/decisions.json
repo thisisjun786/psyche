@@ -2,6 +2,36 @@
   "version": 1,
   "entries": [
     {
+      "id": "pragmatic-user-forgetting",
+      "kind": "changed",
+      "date": "2026-12-29",
+      "title": "잊어줘·지워줘는 평소 대화와 회상에 나오지 않는 수준으로 통일",
+      "was": "원문과 모든 파생 기록을 로그·작업 기록·장부·옛 백업까지 흔적 없이 지우는 것을 완료 조건으로 두었다.",
+      "now": "프시케와 리나 모두 모델과 표준 망각 도구가 관련 기억·기록을 찾아 지우면 충분하다. 흔적 완전 소거는 기능·기억 실험·0.0.1 출시의 조건이 아니며, 이미 동작하는 코드와 시험은 유지한다.",
+      "item_ids": [
+        "pillar/safety-isolation",
+        "moirai/hindsight-recall",
+        "moirai/open-decision-and-usage-hygiene",
+        "moirai/selective-single-pass-extraction",
+        "mnemosyne/pg-single-backup",
+        "mnemosyne/product-db-schema-extension",
+        "mnemosyne/local-git-forge"
+      ]
+    },
+    {
+      "id": "core-slot-thin-sul-and-mit-assembly",
+      "kind": "decided",
+      "date": "2026-12-29",
+      "title": "7엔진 유지 · MIT 공용 조립·차단 층 복원과 슬롯 배선 수리",
+      "now": "7개 엔진 청사진과 교체형 코어 슬롯을 유지한다. 이름 하드코딩·비공식 꼬리표·역의존을 수리하고, 프라이버시 차단과 공통 조립을 MIT 층으로 내려 SUL 코어를 얇은 쇼룸으로 복원한다.",
+      "item_ids": [
+        "core-slot/engine-agnostic-slot-wiring",
+        "core-slot/mit-shared-assembly-kit",
+        "pillar/workspace-crate-and-legacy-cleanup",
+        "pillar/licence-boundary"
+      ]
+    },
+    {
       "id": "riya-chatgpt-stream-completion",
       "kind": "decided",
       "date": "2026-12-29",

@@ -128,6 +128,9 @@ impl Numbers {
             self.claim(&mut row.claim);
         }
         m.fresh.sort_by_key(|r| r.seq);
+        for (a, b) in &mut m.alike {
+            (*a, *b) = (self.id(*a), self.id(*b));
+        }
         for (_, v) in &mut m.verdicts {
             self.verdict(v);
         }

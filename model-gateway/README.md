@@ -11,26 +11,52 @@ to try again or stop.
 ## Choose a route
 
 Set `PSYCHE_GATEWAY=RIYA` for an OpenAI-compatible Chat Completions provider.
-Keep the provider key alone on one line in a private file outside the agent's
-working folder and session store. Give the core a reference to that file.
-RIYA reads it once when opening the gateway. Use a nonsecret account label
-for receipts. The key determines which account is billed.
-
-Keep the file out of reach of tools. An unrestricted shell runs with the
-user's file access. Do not approve commands that can expose the key. The core
-can mask the file reference, but it does not have the key to redact arbitrary
-shell output.
-
-This example assumes the key is already in your private settings directory.
+Store the provider key in the system keychain under a nonsecret account label.
+The label also appears in receipts. The key determines which account is billed.
 
 ```sh
+psyche key set research             # type the key, or pipe it on standard input
 export PSYCHE_GATEWAY=RIYA
 export PSYCHE_FORMAT=openai-responses
 export ICARUS_BASE_URL=https://api.experientiallabs.ai/v1
-export ICARUS_API_KEY="RIYA_FILE:$HOME/.config/psyche/experiential.key"
 export RIYA_ACCOUNT=research
 psyche run --model deepseek-flash-latest --effort high "Say hello."
 ```
+
+RIYA uses the entry named by `RIYA_ACCOUNT` when `ICARUS_API_KEY` is unset.
+A set value always wins, and nothing replaces it if it fails.
+
+| `ICARUS_API_KEY` | Where RIYA finds the key |
+| --- | --- |
+| unset | The keychain entry `psyche/RIYA_ACCOUNT` |
+| `RIYA_KEYCHAIN:SERVICE/ACCOUNT` | That keychain entry. The service defaults to `psyche` |
+| `RIYA_FILE:/absolute/path` | A private file with the key alone on one line |
+
+### The system keychain
+
+`psyche key check NAME` tests an entry and `psyche key delete NAME` removes it.
+No command shows a key. A keychain key has 8 to 4096 visible ASCII characters,
+so the core can always mask it. Psyche reads it once at startup and masks it in
+the journal, model requests and output. It is never put in an environment
+variable, a command argument or a file.
+
+- **macOS** uses the login keychain. Only the program that stored a key may read
+  it without asking. After Psyche is rebuilt or updated, macOS asks for
+  permission in a terminal and refuses elsewhere. Run `psyche key set` again to
+  give the new program access.
+- **Linux** uses `secret-tool` (`libsecret-tools` on Debian) and a Secret Service
+  such as GNOME Keyring. Any program in your desktop session can read an
+  unlocked keyring, including a shell command you approve.
+- **Without a keychain**, as on most servers, Psyche stops with exit code 3
+  before it opens a session. It waits at most 10 seconds, or 60 in a terminal
+  where you may have to unlock the keyring. Use a `RIYA_FILE:` reference there.
+
+### A key file
+
+Keep the file outside the agent's working folder and session store, and out of
+reach of tools. An unrestricted shell runs with the user's file access. Do not
+approve commands that can expose the key. The core can mask the file reference,
+but it does not have the key to redact arbitrary shell output.
 
 Use HTTPS except for a loopback test server. The journal keeps the Responses
 format. For each attempt the [transport](../crates/model/src/live/transport.rs)

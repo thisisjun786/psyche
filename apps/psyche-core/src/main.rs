@@ -40,6 +40,9 @@ fn start() -> Result<Exit, Failure> {
     if args == ["accounts"] {
         return psyche_core::subscription::accounts(&mut io::stdout().lock());
     }
+    if args.first().is_some_and(|first| first == "key") {
+        return psyche_core::key::execute(&args, &mut io::stdout().lock());
+    }
     if args.first().is_some_and(|first| first == "models") {
         return psyche_core::models::execute(&args, &mut io::stdout().lock());
     }

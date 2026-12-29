@@ -156,11 +156,18 @@ fn check_slots(wire: &Wire, format: Format) {
             (ID[1], "delegate"),
             (
                 ID[0],
-                format!("<tool_output>\n{PENDING_RESULT}\n</tool_output>").as_str()
+                format!(
+                    "<<<TOOL_OUTPUT_DATA_ONLY>>>\n{PENDING_RESULT}\n<<<END_TOOL_OUTPUT_DATA_ONLY>>>"
+                )
+                .as_str()
             ),
             (
                 ID[1],
-                format!("<tool_output>\n{}\n</tool_output>", RESULT[1]).as_str()
+                format!(
+                    "<<<TOOL_OUTPUT_DATA_ONLY>>>\n{}\n<<<END_TOOL_OUTPUT_DATA_ONLY>>>",
+                    RESULT[1]
+                )
+                .as_str()
             ),
         ]
     );

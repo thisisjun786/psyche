@@ -1082,7 +1082,7 @@
       "decision_lines": [
         {
           "name": "Tool result boundary",
-          "line": "Messages, Responses and Chat frame each tool result block once. Embedded end tags stay inside the data. The journal keeps the original result."
+          "line": "Messages, Responses and Chat mark tool results as data only. Escape both literal markers on the wire and keep the journal unchanged."
         },
         {
           "name": "단일 실행 경로",
@@ -1123,7 +1123,8 @@
         251,
         252,
         253,
-        479
+        479,
+        487
       ],
       "proof": {
         "commit": "b4f3c4fcfdf309306da9959bb744ced8b1b53ce6",
@@ -1507,7 +1508,8 @@
       ],
       "issues": [
         338,
-        479
+        479,
+        487
       ],
       "proof": {
         "commit": "f2139a40799fa42fb4d554c03972a459862a78aa",

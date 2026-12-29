@@ -1,6 +1,6 @@
-# 0037. A release number says which contract it keeps
+# 0007. A release number says which contract it keeps
 
-**Accepted, not built** · [Decision index](README.md) · Extends [0035](0035-lina-is-built-on-psyche.md) · Rule: [Versioning](../development/versioning.md)
+**Accepted, not built** · [Decision index](README.md) · Extends [0006](0006-lina-is-built-on-psyche.md) · Rule: [Versioning](../development/versioning.md)
 
 ## The choice
 
@@ -16,7 +16,7 @@ A tool call hangs, and the fix is ready the same morning. Five products run on P
 
 When a part rises, the parts after it start again at `0`. A product that uses an outlet added in `1.4.0` asks for `1.4.0` or later within contract 1.
 
-The contract is everything a product touches: the [outlets and the rules of a core](0035-lina-is-built-on-psyche.md), the messages between them, and the settings a product gives. It is written down in files, so a comparison of these files with those of the last release shows which part rises.
+The contract is everything a product touches: the [outlets and the rules of a core](0006-lina-is-built-on-psyche.md), the messages between them, and the settings a product gives. It is written down in files, so a comparison of these files with those of the last release shows which part rises.
 
 1. **Contract 0 promises nothing yet.** Until the first contract is published, the middle part rises with every change to it, and such a change may break a product.
 2. **A new contract does not end the old one at once.** For a time Psyche speaks both. A product on contract 1 still gets repairs from release `2.0.5` while it moves over.

@@ -23,7 +23,7 @@ def repo(tmp_path: Path) -> Path:
         **{path: TERMS for path in check_old_names.GUIDES},
         MODULES: f"{TERMS}\n{HEADER}\n{ROW}",
         "docs/licenses.md": "| `LICENSE` | Its copyright line names LINA, the holder of the original work. |",
-        "docs/decisions/0035-example.md": "LINA",
+        "docs/decisions/0006-example.md": "LINA",
         check_psyche_alone.CROSSINGS: "",
     }.items():
         path = tmp_path / name
@@ -34,7 +34,7 @@ def repo(tmp_path: Path) -> Path:
 
 
 def test_history_and_product_boundary_link_are_allowed(repo):
-    (repo / "README.md").write_text(TERMS + "\n[Boundary](docs/decisions/0035-lina-is-built-on-psyche.md)")
+    (repo / "README.md").write_text(TERMS + "\n[Boundary](docs/decisions/0006-lina-is-built-on-psyche.md)")
     assert not check_old_names.check(repo)
     assert check_psyche_alone.check(repo, None, False) == 0
 

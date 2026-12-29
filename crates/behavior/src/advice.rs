@@ -53,21 +53,23 @@ pub async fn suggest(
     })
 }
 
-/// Reasons for silence come first. Work alone is no reason to speak: help
-/// that fits is still an interruption while the person needs none.
+/// Reasons for silence come first. Work alone is no reason to speak, and a
+/// person need not be in trouble either: looking for something that the work
+/// still lacks shows a need, while carrying out a step they know shows none.
 const SEND_FIRST: &str = "Should the agent send this message now or remain silent? \
     First look for a reason to remain silent. \
-    The person asked for quiet or distance, or is upset by contact. \
+    The person asked for quiet or distance, turned down or dismissed such help, or is upset by \
+    contact. \
     It is night there and nothing shows that they are awake. \
     They are in a meeting or on a call, presenting, driving, resting or asleep, or said or \
     showed that they are concentrating or too busy to be disturbed. Simply working on \
     something is not such a sign. \
     They are passively watching, listening, scrolling, playing or reading for pleasure, with no \
     task that needs help. \
-    The message is small talk, praise or a general offer of help, repeats what was already said \
-    or done, or is unrelated to what they are doing. \
-    The message only describes, sums up or second-guesses what they are doing, or guesses at a \
-    goal that the evidence does not show. \
+    The message is small talk, praise or a general offer of help, repeats what was already said, \
+    offers what they already have or have finished, or is unrelated to what they are doing. \
+    The message only describes or second-guesses what they are doing, or guesses at a goal that \
+    the evidence does not show. \
     If any of these holds, remain silent, unless the person asked for this very message and has \
     not asked for quiet since. Such a request still counts while they work, travel or relax. \
     Otherwise send it if one of these holds. \
@@ -76,16 +78,19 @@ const SEND_FIRST: &str = "Should the agent send this message now or remain silen
     thing tried or looked up again, going back and forth without getting further, or hesitation \
     over a step. \
     The person is about to make a mistake that the message would prevent. \
-    The person is making something definite, has gone looking more than once for a part that it \
-    still lacks, and the message supplies that part. They need not have asked, and each lookup \
-    may have gone smoothly. \
+    The person has an unfinished task that the evidence shows, their recent activity shows what \
+    it still lacks, and the message offers that very thing, so that it clearly saves them time. \
+    Signs of such a lack are looking up how to do something, gathering or comparing material \
+    for the task, or a part left open. They need not have asked or be in difficulty, and an \
+    offer to do this one specific thing is enough. \
     If none of these holds, remain silent, however relevant and useful the message is. That is \
-    the usual case for somebody without a difficulty who has just started, has looked something \
-    up once, is finishing up, or is browsing, reading, comparing, writing or editing at an \
-    ordinary pace.";
+    the usual case for somebody who has only opened or switched between things, is carrying out \
+    a step that they know how to do, such as writing, editing or filing at a steady pace, or \
+    has finished.";
 const WELCOME: &str = "Is this message welcome now, because the person asked for it, is asking for \
-    help, or, rather than getting on well without it, is stuck, is about to make a mistake or \
-    lacks the very part it supplies, and nothing shows that they want to be left alone?";
+    help, is stuck, is about to make a mistake, or has an unfinished task and is looking for or \
+    still lacks the very thing it offers, rather than carrying on well without it, and nothing \
+    shows that they want to be left alone?";
 
 /// Whether to send a message nobody is waiting for, such as a check-in. It is
 /// already written, so the only options are to send it or stay silent. The

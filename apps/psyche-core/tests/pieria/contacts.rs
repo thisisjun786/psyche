@@ -473,19 +473,47 @@ fn check_ins_return_as_soon_as_the_model_can_judge_again() {
         holding(desk.root.path(), r#""task":"Periodic""#),
         Vec::<std::path::PathBuf>::new()
     );
-    // Three sends for each lost check-in, then one per judgment. A change to
-    // the room, such as the queued check-in itself, can restart a judgment.
+    // Three sends for each lost check-in, then one for the judgment. A check-in
+    // that is already being judged does not restart it by announcing itself.
     let rows = receipts(&desk);
     let sends: Vec<_> = rows
         .iter()
         .map(|row| (row["claim_attempt"].as_u64(), row["http_status"].as_u64()))
         .collect();
     let lost = [1, 2, 3].map(|send| (Some(send), Some(503)));
-    assert_eq!(sends[..6], [lost, lost].concat());
-    assert!(sends.len() > 6, "{sends:?}");
-    assert!(sends[6..].iter().all(|send| *send == (Some(1), None)));
+    let judged = [(Some(1), None)];
+    assert_eq!(sends, [&lost[..], &lost, &judged].concat());
     // The same bytes again are another attempt at the same request.
     assert!(rows.iter().all(|row| row["request"] == 1));
+}
+
+/// A wake that changes nothing, here a preference that is already set, does
+/// not send a question that is still being answered again.
+#[test]
+fn a_wake_without_a_change_does_not_restart_a_judgment() {
+    let mut desk = Desk::new(9, 1);
+    desk.policy.as_object_mut().unwrap().remove("decision");
+    let writer = judging(|kind, _| {
+        if kind == "yes" {
+            std::thread::sleep(Duration::from_secs(2));
+            return json!({"yes":0.95});
+        }
+        json!({"choice":"send it now","confidence":0.95})
+    });
+    let mut command = desk.command("ada");
+    command.env("ICARUS_BASE_URL", writer.base_url());
+    let mut rpc = Rpc::open(command, "ada");
+    check_in(&mut rpc, "Lunch?");
+    let started = Instant::now();
+    while private(&writer).is_empty() {
+        assert!(started.elapsed() < Duration::from_secs(20), "never asked");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    rpc.ask(json!({"type":"contacts","preference":"open"}));
+    assert_eq!(rpc.wait("check_in")["text"], "Lunch?");
+    rpc.close();
+    assert_eq!(private(&writer).len(), 1);
+    assert_eq!(receipts(&desk).len(), 1);
 }
 
 /// What the `cache` command lists for judgments.

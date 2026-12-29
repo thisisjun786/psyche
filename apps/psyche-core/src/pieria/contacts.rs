@@ -388,6 +388,17 @@ impl Contacts {
         Ok(room)
     }
 
+    /// Wait until the room differs from the one read at `latest`. A change can
+    /// be read before its own wake arrives, and that wake brings nothing new.
+    async fn changed(&self, latest: u64) {
+        loop {
+            self.wake.notified().await;
+            if self.log.latest().await != Ok(latest) {
+                return;
+            }
+        }
+    }
+
     /// Decide against the current room and write, or read it again.
     async fn commit<T>(
         &self,
@@ -905,7 +916,7 @@ impl Contacts {
                     biased;
                     judged = &mut judging => Some(judged),
                     // A promised report or a change to the room goes first.
-                    () = self.wake.notified() => None,
+                    () = self.changed(room.latest) => None,
                     () = tokio::time::sleep(Duration::from_millis(due)) => None,
                 };
                 let Some(judged) = judged else {

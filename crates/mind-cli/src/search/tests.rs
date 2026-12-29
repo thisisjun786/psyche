@@ -91,6 +91,7 @@ async fn fixture(
             let claim = Claim {
                 confidence: None,
                 visibility: Default::default(),
+                layer: Default::default(),
                 revision_state: None,
                 kind: if standing { Kind::Fact } else { Kind::Reading },
                 holder: owner.agent().into(),

@@ -16,6 +16,7 @@ fn claim(seq: u64, value: &str, start: i64) -> Kept {
         claim: Claim {
             confidence: None,
             visibility: Default::default(),
+            layer: Default::default(),
             revision_state: None,
             kind: Kind::Fact,
             holder: "Nia".into(),

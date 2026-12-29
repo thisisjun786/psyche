@@ -2,6 +2,7 @@
 //! Immediate, person-directed memory. The host supplies the owner's recorded line.
 
 use super::{ENGINE, day, drawing::plain};
+use crate::mind::claim::Layer;
 use psyche_outlets::{
     At, Json, Owner,
     commit::{Claimed, Commit, Committed, Proposal, Step, StepKey},
@@ -13,6 +14,19 @@ use std::sync::Arc;
 
 pub struct Remember {
     seat: Arc<dyn Commit>,
+    layer: Layer,
+}
+
+struct Correcting {
+    seen: u64,
+    /// The layer of the corrected fact. Unknown when a replay finds the
+    /// correction already recorded.
+    layer: Option<Layer>,
+}
+
+/// Kept beside the facts, so each fact stays the same as before layers.
+pub(super) fn layer(body: &Value) -> Layer {
+    serde_json::from_value(body["layer"].clone()).unwrap_or_default()
 }
 
 /// One fact selected from a memory record, with a half-open byte range.
@@ -103,7 +117,17 @@ impl Remember {
     pub const KIND: psyche_types::Kind = psyche_types::Kind::Outward;
 
     pub fn new(seat: Arc<dyn Commit>) -> Self {
-        Self { seat }
+        Self {
+            seat,
+            layer: Layer::default(),
+        }
+    }
+
+    /// The layer of facts saved with `keep`. A replacement takes the layer
+    /// of the fact it corrects.
+    pub fn in_layer(mut self, layer: Layer) -> Self {
+        self.layer = layer;
+        self
     }
 
     /// Compute the key for `done` from the recorded evidence without a seat.
@@ -155,32 +179,44 @@ impl Remember {
         if prior.as_ref().is_some_and(|k| k != &key) {
             return Err(WorkerError("memory already replaced".into()));
         }
+        let mut kept = None;
         if prior.is_none() {
             let rows = self
                 .seat
                 .read(ENGINE, owner, old.record.saturating_sub(1), 1)
                 .await
                 .map_err(|_| WorkerError("memory read uncertain".into()))?;
-            if !rows.first().is_some_and(|r| {
-                r.seq == old.record
-                    && r.engine == ENGINE
-                    && r.owner == *owner
-                    && r.proposal.kind == "memory"
-                    && r.proposal.made_from.iter().any(|s| s.id == old.line)
-                    && serde_json::from_str::<Value>(&r.proposal.body.0)
-                        .ok()
-                        .is_some_and(|body| {
-                            body["facts"].as_array().is_some_and(|facts| {
-                                facts.iter().any(|fact| {
-                                    FactPlace::from_fact(r.seq, fact).as_ref() == Some(&old)
-                                })
-                            })
+            let body = rows
+                .first()
+                .filter(|r| {
+                    r.seq == old.record
+                        && r.engine == ENGINE
+                        && r.owner == *owner
+                        && r.proposal.kind == "memory"
+                        && r.proposal.made_from.iter().any(|s| s.id == old.line)
+                })
+                .and_then(|r| serde_json::from_str::<Value>(&r.proposal.body.0).ok())
+                .filter(|body| {
+                    body["facts"].as_array().is_some_and(|facts| {
+                        facts.iter().any(|fact| {
+                            FactPlace::from_fact(old.record, fact).as_ref() == Some(&old)
                         })
-            }) {
-                return Err(WorkerError("expected a visible memory".into()));
-            }
+                    })
+                })
+                .ok_or_else(|| WorkerError("expected a visible memory".into()))?;
+            kept = Some(layer(&body));
         }
-        self.write(owner, line, quote, now, key, Some(seen)).await
+        // A replay finds the correction recorded with its layer, and the
+        // corrected fact may be gone. Its words alone identify the replay.
+        self.write(
+            owner,
+            line,
+            quote,
+            now,
+            key,
+            Some(Correcting { seen, layer: kept }),
+        )
+        .await
     }
 
     /// A withdrawn memory still counts as completed. A visible `give_up` does not.
@@ -235,23 +271,29 @@ impl Remember {
         quote: &str,
         now: At,
         key: StepKey,
-        seen: Option<u64>,
+        correcting: Option<Correcting>,
     ) -> Result<StepKey, WorkerError> {
         let (start, end) = span(line, quote)?;
         let date = day(line.at);
         if date.len() != 10 {
             return Err(WorkerError("invalid memory date".into()));
         }
-        let body = json!({"facts":[{
+        let mut body = json!({"facts":[{
             "date":date, "message":line.source.id, "quote":quote, "text":quote, "standing":true,
             "start":start, "end":end
         }]});
+        let layer = correcting
+            .as_ref()
+            .map_or(Some(self.layer), |correcting| correcting.layer);
+        if layer == Some(Layer::Personal) {
+            body["layer"] = json!(Layer::Personal);
+        }
         let step = Step {
             engine: ENGINE.into(),
             owner: owner.clone(),
             key: key.clone(),
             basis: vec![line.source.clone()],
-            seen,
+            seen: correcting.map(|correcting| correcting.seen),
         };
         let proposal = Proposal {
             kind: "memory".into(),
@@ -324,10 +366,10 @@ impl Remember {
                 && r.engine == ENGINE
                 && r.proposal.kind == "memory"
                 && r.proposal.made_from.as_slice() == std::slice::from_ref(&line.source)
-                && serde_json::from_str::<serde_json::Value>(&r.proposal.body.0)
-                    .ok()
-                    .as_ref()
-                    == Some(&body)
+                && serde_json::from_str::<Value>(&r.proposal.body.0).is_ok_and(|saved| {
+                    saved["facts"] == body["facts"]
+                        && layer.is_none_or(|layer| self::layer(&saved) == layer)
+                })
         }) {
             Ok(key)
         } else {

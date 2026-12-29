@@ -16,6 +16,7 @@ pub mod ports;
 pub mod reading;
 pub mod recall;
 pub mod thought;
+pub mod workspace;
 
 #[cfg(test)]
 mod clock;

@@ -206,6 +206,7 @@ impl Draft<'_> {
         offer.claims.push(Claim {
             confidence: None,
             visibility: Default::default(),
+            layer: Default::default(),
             revision_state: None,
             kind: Kind::Page,
             holder: self.holder.into(),

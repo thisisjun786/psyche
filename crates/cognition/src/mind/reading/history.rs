@@ -89,6 +89,7 @@ mod tests {
             claim: Claim {
                 confidence: None,
                 visibility: Default::default(),
+                layer: Default::default(),
                 revision_state: None,
                 kind: Kind::Reading,
                 holder: "Ivo".into(),

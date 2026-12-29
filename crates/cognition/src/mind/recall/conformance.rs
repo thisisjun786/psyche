@@ -57,6 +57,7 @@ fn depot(line: &Said, city: &str, from: i64) -> Claim {
     Claim {
         confidence: None,
         visibility: Default::default(),
+        layer: Default::default(),
         revision_state: None,
         kind: Kind::Fact,
         holder: line.speaker.clone(),

@@ -186,6 +186,7 @@ impl Edits {
             let claim = Claim {
                 confidence: None,
                 visibility: old.visibility,
+                layer: old.layer,
                 revision_state: old.revision_state.map(|_| RevisionState::Edited),
                 kind: old.kind,
                 origin: None,

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 use super::{dream::Deduction, *};
 use crate::mind::{
-    claim::{Claim, Kind, Standing, Verdict},
+    claim::{Claim, Kind, Layer, Standing, Verdict},
     engine::ledger::Ledger,
     ports::Kept,
     recall::sequence,
@@ -76,7 +76,11 @@ impl Engine {
             if row.proposal.kind == kind::CLAIM && !ledger.hidden.contains(&row.seq) {
                 let c: Claim = serde_json::from_str(&row.proposal.body.0)
                     .map_err(|_| error("invalid claim"))?;
-                if c.rests_on() == row.proposal.made_from
+                // A card is read in every workspace, so only what the person
+                // told about themselves may shape one.
+                let shared = self.workspace.is_none() || c.layer == Layer::Personal;
+                if shared
+                    && c.rests_on() == row.proposal.made_from
                     && c.evidence
                         .iter()
                         .any(|q| policy.experiences.contains_key(&q.line))
@@ -88,7 +92,7 @@ impl Engine {
         if claims.is_empty() {
             return Ok(result);
         }
-        let view = self.recall_view(owner).await?;
+        let view = self.owner_view(owner).await?;
         let ids: Vec<_> = claims.keys().copied().collect();
         let rows = view
             .recallable_at(owner, &ids, None)

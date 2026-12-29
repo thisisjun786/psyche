@@ -6,6 +6,8 @@ mod product;
 mod support;
 #[path = "engines/talks.rs"]
 mod talks;
+#[path = "engines/workspaces.rs"]
+mod workspaces;
 
 use psyche_outlets::commit::Commit;
 use psyche_outlets::commit::RecordReader;
@@ -417,7 +419,7 @@ async fn seed(path: &Path, facts: &[(&str, &str, bool)]) {
         let memory = Proposal {
             kind: "memory".into(),
             at: At(1),
-            body: Json(json!({"facts":[fact]}).to_string()),
+            body: Json(json!({"facts":[fact],"layer":"personal"}).to_string()),
             made_from: vec![source],
         };
         assert!(matches!(

@@ -1,0 +1,274 @@
+// SPDX-License-Identifier: MIT
+use super::*;
+use crate::mind::{
+    claim::{Claim, Kind, Why},
+    recall::{MemoryView, Query, recall},
+};
+use psyche_outlets::seat_test::block;
+
+const ALPHA: &str = "project_alpha";
+const BETA: &str = "project_beta";
+
+/// Line identities start with the folder they were said in.
+struct Prefix;
+
+impl Workspaces for Prefix {
+    fn of<'a>(
+        &'a self,
+        _: &'a Owner,
+        lines: &'a [String],
+    ) -> BoxFuture<'a, Result<Vec<Option<Workspace>>, Unsure>> {
+        let of = |line: &String| Workspace::from_id(line.split_once('/')?.0);
+        Box::pin(async move { Ok(lines.iter().map(of).collect()) })
+    }
+}
+
+fn scope(here: &str) -> WorkspaceScope {
+    WorkspaceScope::new(Workspace::from_id(here).unwrap(), Arc::new(Prefix))
+}
+
+fn owner() -> Owner {
+    Owner::new("product", "Ada", "agent").unwrap()
+}
+
+fn reference(id: impl Into<String>) -> Ref {
+    Ref {
+        id: id.into(),
+        revision: 1,
+    }
+}
+
+fn record(seq: u64) -> Ref {
+    reference(format!("record:{seq}"))
+}
+
+fn said(folder: &str, place: u64, text: &str) -> Said {
+    Said {
+        source: reference(format!("{folder}/{place}")),
+        of: None,
+        session: format!("session-{folder}"),
+        place,
+        speaker: "Ada".into(),
+        person: true,
+        at: Moment(5),
+        utc_offset_min: None,
+        text: text.into(),
+    }
+}
+
+/// A verbatim statement cites its words, a paraphrase the whole line.
+fn claim(line: &Said, text: &str, layer: Layer) -> Claim {
+    let start = line.text.find(text);
+    let range = start.map_or(0..line.text.len(), |at| at..at + text.len());
+    Claim {
+        kind: Kind::Opinion,
+        confidence: None,
+        visibility: Default::default(),
+        layer,
+        revision_state: None,
+        holder: line.speaker.clone(),
+        origin: None,
+        text: text.into(),
+        relation: None,
+        about: vec![],
+        held: Span::default(),
+        said_at: Some(line.at),
+        utc_offset_min: None,
+        held_utc_offset_min: None,
+        learned_at: Moment(6),
+        fiction: false,
+        always: false,
+        evidence: vec![Quote {
+            line: line.source.clone(),
+            start: range.start as u32,
+            end: range.end as u32,
+        }],
+        derived_from: vec![],
+        replaces: None,
+    }
+}
+
+fn index(said: &[Said], claims: Vec<Claim>, verdicts: Vec<(u64, Verdict)>) -> Arc<MemoryView> {
+    let view = Arc::new(MemoryView::default());
+    let last = claims.len() as u64 + verdicts.len() as u64;
+    let batch = Batch {
+        said: said.iter().map(|line| (line.clone(), vec![])).collect(),
+        claims: (1..).zip(claims).map(|(n, c)| (n, c, vec![])).collect(),
+        verdicts,
+        upto: Mark {
+            record: last.max(1),
+            withdrawal: 0,
+        },
+        ..Batch::default()
+    };
+    block(view.apply(&owner(), &batch)).unwrap();
+    view
+}
+
+fn ask(view: &dyn View, question: &str) -> String {
+    let owner = owner();
+    let query = Query::new(&owner, question, Moment(10));
+    let note = block(recall(view, &query)).unwrap().note;
+    note.map(|note| note.text).unwrap_or_default()
+}
+
+#[test]
+fn a_habit_crosses_folders_and_the_rest_of_its_line_does_not() {
+    let mixed = said(
+        ALPHA,
+        1,
+        "I like terse replies. The ledger listens on port 4711.",
+    );
+    let near = said(ALPHA, 2, "The ledger retries replies nine times.");
+    let loose = said(ALPHA, 3, "tabs pls, unlike the vendored parser");
+    let view = index(
+        &[mixed.clone(), near.clone(), loose.clone()],
+        vec![
+            claim(&mixed, "I like terse replies.", Layer::Personal),
+            claim(&mixed, "The ledger listens on port 4711.", Layer::Workspace),
+            // A paraphrase cites the whole line, which must not come along.
+            claim(&loose, "Ada indents replies with tabs.", Layer::Personal),
+        ],
+        vec![],
+    );
+    let question = "How should replies look, and where does the ledger with tabs listen?";
+
+    let there = ask(&*scope(BETA).view(view.clone()), question);
+    assert!(there.contains("I like terse replies."), "{there}");
+    assert!(there.contains("Ada indents replies with tabs."), "{there}");
+    for secret in ["4711", "ledger", "nine", "vendored"] {
+        assert!(!there.contains(secret), "{secret} leaked: {there}");
+    }
+
+    let here = ask(&*scope(ALPHA).view(view.clone()), question);
+    for kept in ["I like terse replies.", "4711", "tabs"] {
+        assert!(here.contains(kept), "{kept} is missing: {here}");
+    }
+    // Where nothing is hidden, recall is what it is without a scope.
+    assert_eq!(here, ask(&*view, question));
+}
+
+#[test]
+fn lines_of_another_folder_do_not_use_up_a_search() {
+    let mut lines: Vec<_> = (1..=300)
+        .map(|n| said(ALPHA, n, "ledger ledger port"))
+        .collect();
+    lines.push(said(BETA, 1, "The long story of how a ledger was chosen."));
+    let view = scope(BETA).view(index(&lines, vec![], vec![]));
+    let words = block(view.by_words(&owner(), "ledger port", Scope::default(), 2)).unwrap();
+    let day = Span {
+        from: Some(Moment(4)),
+        to: Some(Moment(6)),
+    };
+    let time = block(view.by_time(&owner(), day, Scope::default(), 2)).unwrap();
+    for hits in [words, time] {
+        let items: Vec<_> = hits.into_iter().map(|hit| hit.item).collect();
+        assert_eq!(items, [Item::Said(lines[300].source.clone())]);
+    }
+}
+
+#[test]
+fn a_decision_in_another_folder_does_not_retire_what_holds_here() {
+    let old = said(ALPHA, 1, "The store is Postgres.");
+    let new = said(BETA, 1, "The store is SQLite.");
+    let habit = said(ALPHA, 2, "I read diffs before prose.");
+    let moved = said(BETA, 2, "I read prose before diffs.");
+    let replaced = |seq, earlier, later| {
+        let verdict = Verdict {
+            earlier: record(earlier),
+            later: record(later),
+            standing: Standing::Replaces(Why::Corrected),
+            boundary: None,
+            learned_at: Moment(7),
+        };
+        (seq, verdict)
+    };
+    let view = index(
+        &[old.clone(), new.clone(), habit.clone(), moved.clone()],
+        vec![
+            claim(&old, &old.text, Layer::Workspace),
+            claim(&new, &new.text, Layer::Workspace),
+            claim(&habit, &habit.text, Layer::Personal),
+            claim(&moved, &moved.text, Layer::Personal),
+        ],
+        vec![replaced(5, 1, 2), replaced(6, 3, 4)],
+    );
+    let read = |here| {
+        let view = scope(here).view(view.clone());
+        let rows = block(view.claims(&owner(), &[1, 2, 3, 4])).unwrap();
+        let verdicts = block(view.verdicts(&owner(), &[1, 2, 3, 4])).unwrap();
+        (
+            rows.iter()
+                .map(|r| (r.seq, r.replaced_by))
+                .collect::<Vec<_>>(),
+            verdicts.iter().map(|(seq, _)| *seq).collect::<Vec<_>>(),
+        )
+    };
+    assert_eq!(
+        read(ALPHA),
+        (vec![(1, None), (3, Some(4)), (4, None)], vec![6])
+    );
+    assert_eq!(
+        read(BETA),
+        (vec![(2, None), (3, Some(4)), (4, None)], vec![6])
+    );
+}
+
+#[test]
+fn a_conclusion_needs_every_basis_and_an_unknown_origin_stays_hidden() {
+    let habit = said(ALPHA, 1, "I like short names.");
+    let fact = said(ALPHA, 2, "The parser is vendored.");
+    let stray = said(BETA, 1, "Somebody said this somewhere.");
+    let stray = Said {
+        source: reference("unknown"),
+        ..stray
+    };
+    let made = |from: &[u64], evidence: &[&Said]| Claim {
+        kind: Kind::Page,
+        evidence: evidence
+            .iter()
+            .flat_map(|line| claim(line, &line.text, Layer::Workspace).evidence)
+            .collect(),
+        derived_from: from.iter().copied().map(record).collect(),
+        // A label cannot widen what a conclusion rests on.
+        ..claim(&habit, "A conclusion.", Layer::Personal)
+    };
+    let view = index(
+        &[habit.clone(), fact.clone(), stray.clone()],
+        vec![
+            claim(&habit, &habit.text, Layer::Personal),
+            claim(&fact, &fact.text, Layer::Workspace),
+            claim(&stray, &stray.text, Layer::Workspace),
+            made(&[1], &[&habit]),
+            made(&[1, 2], &[]),
+            made(&[1], &[&fact]),
+            made(&[4], &[]),
+        ],
+        vec![],
+    );
+    let read = |here| {
+        let view = scope(here).view(view.clone());
+        // Bases read before a conclusion must not change the answer.
+        let _ = block(view.claims(&owner(), &[1])).unwrap();
+        let rows = block(view.claims(&owner(), &[1, 2, 3, 4, 5, 6, 7])).unwrap();
+        rows.iter().map(|row| row.seq).collect::<Vec<_>>()
+    };
+    assert_eq!(read(BETA), [1, 4, 7]);
+    assert_eq!(read(ALPHA), [1, 2, 4, 5, 6, 7]);
+}
+
+#[test]
+fn a_folder_has_one_identity_and_a_subfolder_another() {
+    let root = std::env::temp_dir().canonicalize().unwrap();
+    let name = format!("moirai-workspace-{}", std::process::id());
+    let folder = root.join(name);
+    std::fs::create_dir_all(folder.join("inner")).unwrap();
+    let same = Workspace::folder(&folder.join("inner/..")).unwrap();
+    let inner = Workspace::folder(&folder.join("inner")).unwrap();
+    assert_eq!(same, Workspace::folder(&folder).unwrap());
+    assert_eq!(same.id(), folder.to_str().unwrap());
+    assert_ne!(same, inner);
+    std::fs::remove_dir_all(&folder).unwrap();
+    assert!(Workspace::folder(&folder).is_err());
+    assert_eq!(Workspace::from_id(" "), None);
+}

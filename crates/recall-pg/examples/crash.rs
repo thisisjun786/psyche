@@ -47,6 +47,7 @@ fn batch(n: u64) -> Result<Batch> {
         let claim = Claim {
             confidence: None,
             visibility: Default::default(),
+            layer: Default::default(),
             revision_state: None,
             kind: Kind::Fact,
             holder: line.speaker.clone(),

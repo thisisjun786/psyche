@@ -31,8 +31,8 @@ use std::{
 const DAY_MS: i64 = 24 * 60 * 60 * 1_000;
 /// How long a memory stays in the working set after it was learned or used.
 const WORKING_MS: i64 = 30 * DAY_MS;
-/// Moirai recalls across every folder of an owner, so its memories share one
-/// project. A product that separates projects binds its own.
+/// Upkeep covers the owner's whole memory, so it shares one project here.
+/// Recall separates the folders, see [`crate::memory::workspace`].
 const PROJECT: &str = "conversation";
 /// Runs reported at a time, and how far to look back for one that an earlier
 /// process left half reported. Each memory remembers the last

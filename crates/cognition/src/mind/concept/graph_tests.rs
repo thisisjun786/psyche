@@ -19,6 +19,7 @@ fn kept(seq: u64, holder: &str, relation: Relation) -> Kept {
         claim: Claim {
             confidence: None,
             visibility: Default::default(),
+            layer: Default::default(),
             revision_state: None,
             kind: Kind::Fact,
             holder: holder.into(),

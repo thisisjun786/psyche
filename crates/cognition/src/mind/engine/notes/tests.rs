@@ -233,6 +233,7 @@ fn opening_row(original: &Said, kind: Kind, learned_at: Moment) -> (Kept, Record
     let claim = Claim {
         confidence: None,
         visibility: Default::default(),
+        layer: Default::default(),
         revision_state: None,
         kind,
         holder: "Vexa".into(),
@@ -309,7 +310,7 @@ fn pre_epoch_replacement_is_new_only_after_the_last_conversation() {
         };
         let selection = opening::select(
             (owner().agent(), owner().person()),
-            &[talk],
+            (&[talk], Some(Moment(last))),
             std::slice::from_ref(&row),
             &ledger,
             &[],
@@ -331,7 +332,7 @@ fn opening_keeps_record_and_support_without_hiding_the_paraphrased_line() {
     let (row, source) = opening_row(&original, Kind::Reading, Moment(6));
     let (note, _) = opening::select(
         (owner().agent(), owner().person()),
-        &[],
+        (&[], None),
         &[row],
         &[source],
         &[],

@@ -239,11 +239,11 @@
       ]
     },
     {
-      "id": "riya-four-lanes",
+      "id": "riya-five-lanes",
       "kind": "decided",
       "date": "2026-12-29",
-      "title": "RIYA serves text, embed, judgment and image",
-      "now": "Contracts stay apart from implementations (0038). All lanes share keys, probe, receipts and budget. A writing model never silently replaces a dedicated judge.",
+      "title": "RIYA serves text, embed, rerank, decision and image",
+      "now": "Rerank scores documents. Decision answers typed probability questions, never silently by a writing model. All share keys, probe, receipts and budget (0038).",
       "item_ids": [
         "riya/multimodal-auxiliary-lanes",
         "riya/empirical-capability-probe"

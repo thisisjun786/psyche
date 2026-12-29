@@ -326,8 +326,26 @@ fn sequencing(words: &[&str]) -> Vec<bool> {
         glue[at] |= *word == "chronologically";
     }
     // "What did I learn about sorting in ascending order?" is about sequences.
+    // "What do I know about my trips, in chronological order?" is about trips.
     if !arranges && let Some(about) = words.iter().position(|w| *w == "about") {
-        glue[about..].fill(false);
+        const SORTING: &[&str] = &[
+            "arranging",
+            "counting",
+            "listing",
+            "ordering",
+            "putting",
+            "ranking",
+            "sorting",
+        ];
+        let rest = about + 1..words.len();
+        let first = rest.clone().find(|&at| glue[at]).unwrap_or(words.len());
+        let mut between = rest.start..first;
+        let direct = between
+            .clone()
+            .all(|at| is(at, &["a", "from", "in", "the"]));
+        if direct || between.any(|at| is(at, SORTING)) {
+            glue[rest].fill(false);
+        }
     }
     // "Order these by date" and "List them, oldest first" name no subject.
     // "Order the shoes again" does.
@@ -797,6 +815,14 @@ mod tests {
             ("List my jobs, most recent first.", "jobs"),
             ("Order my trips by date.", "trips"),
             ("Tell me about my trips in chronological order.", "trips"),
+            (
+                "What do you know about my trips, in chronological order?",
+                "trips",
+            ),
+            (
+                "What did I say about my jobs, from earliest to latest?",
+                "jobs",
+            ),
             ("List my trips, the first to the last, with dates.", "trips"),
             ("Can you list my jobs chronologically?", "jobs"),
             ("Put the concerts in the right order.", "concerts"),

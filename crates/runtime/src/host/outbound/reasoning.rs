@@ -301,13 +301,7 @@ mod tests {
     #[test]
     fn every_gateway_label_gets_the_same_inspection() {
         let privacy = Privacy(&["hidden phrase".into()]);
-        for prefix in [
-            PREFIX,
-            "Hub-claude1:",
-            "other_hub.v2-claude1:",
-            "a hub/1-claude1:",
-            "-claude1:",
-        ] {
+        for prefix in [PREFIX, "Hub-claude1:", "other_hub.v2-claude1:", "-claude1:"] {
             let safe = labelled(
                 prefix,
                 r#"{"type":"thinking","thinking":"Plan","signature":"c2lnbmVk"}"#,

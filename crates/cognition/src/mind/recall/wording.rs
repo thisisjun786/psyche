@@ -249,13 +249,17 @@ fn sequencing(words: &[&str]) -> Vec<bool> {
         let mut to = at + 1;
         if is(to, &["to", "through", "until"]) {
             to += 1;
+            let bare = to;
             while is(to, &["the", "most"]) {
                 to += 1;
             }
             // In "the first to last a year", "last" is a verb.
             let from = |n: usize| start >= n && is(start - n, &["from"]);
             let framed = from(1) || from(2) && is(start - 1, &["the"]);
-            let range = framed || to + 1 == words.len() || is(at, EXTREMES) && is(to, EXTREMES);
+            let range = framed
+                || to > bare
+                || to + 1 == words.len()
+                || is(at, EXTREMES) && is(to, EXTREMES);
             if is(to, ENDS) && words[to] != words[at] && range {
                 glue[start..=to].fill(true);
             }
@@ -412,6 +416,7 @@ const PERIODS: &[&str] = &[
     "summer",
     "sunday",
     "thursday",
+    "time",
     "tuesday",
     "wednesday",
     "week",
@@ -433,14 +438,21 @@ pub(super) fn gathers(question: &str, agent: &str) -> bool {
         .filter(|w| !w.is_empty())
         .collect();
     let has = |list: &[&str]| words.iter().any(|w| list.contains(w));
-    // "Which museums did I visit?", but not "What happens next?"
     let plural = |at: usize| {
-        const HELPERS: &[&str] = &[
-            "are", "can", "could", "did", "do", "had", "have", "i", "were", "will", "would",
-        ];
         words.get(at).is_some_and(|word| {
-            word.len() > 3 && word.ends_with('s') && !word.ends_with("ss") && !grammar(word)
-        }) && words.get(at + 1).is_some_and(|w| HELPERS.contains(w))
+            word.len() > 3
+                && word.ends_with('s')
+                && !["ss", "us", "is"].iter().any(|end| word.ends_with(end))
+                && !grammar(word)
+        })
+    };
+    // "What" also opens "What happens next?", so a noun needs a verb after it.
+    let helped = |at: usize| {
+        const HELPERS: &[&str] = &[
+            "are", "can", "could", "did", "do", "had", "have", "i", "may", "might", "must",
+            "should", "they", "we", "were", "will", "would",
+        ];
+        words.get(at).is_some_and(|w| HELPERS.contains(w))
     };
     // "Which came last?", but not "Which hotel did I book last year?"
     let ordinal = |at: usize| match words[at] {
@@ -456,7 +468,8 @@ pub(super) fn gathers(question: &str, agent: &str) -> bool {
             "how" => words
                 .get(at + 1)
                 .is_some_and(|w| ["many", "often"].contains(w)),
-            "what" | "which" => plural(at + 1),
+            "which" => plural(at + 1),
+            "what" => plural(at + 1) && helped(at + 2),
             _ => false,
         })
         || has(&["which", "who"]) && (0..words.len()).any(ordinal)
@@ -541,7 +554,8 @@ fn replied(lower: &str, words: &[&str], agent: &str) -> bool {
         && words.windows(name.len()).enumerate().any(|(at, found)| {
             let end = at + name.len();
             let next = &words[end..words.len().min(end + 3)];
-            let by = at > 1 && words[at - 1] == "by" && says(&words[at - 2..at - 1]);
+            // "the books recommended to me by Vera"
+            let by = at > 0 && words[at - 1] == "by" && says(&words[at.saturating_sub(5)..at]);
             found == name && (by || says(next) || next.first() == Some(&"s") && holds(next))
         });
     named
@@ -731,6 +745,7 @@ mod tests {
             ("List my jobs, oldest first.", "jobs"),
             ("List my jobs, most recent first.", "jobs"),
             ("Order my trips by date.", "trips"),
+            ("List my trips, the first to the last, with dates.", "trips"),
             ("Can you list my jobs chronologically?", "jobs"),
             ("Put the concerts in the right order.", "concerts"),
             (
@@ -785,6 +800,8 @@ mod tests {
             "Can you list all the trips I took?",
             "Which trip came first, Oslo or Rome?",
             "Which job did I leave last?",
+            "Which books belong to me?",
+            "What museums should I count as visited?",
             "How many trips did Vera and I take?",
             "내가 간 도시를 순서대로 알려줘",
         ] {
@@ -800,6 +817,9 @@ mod tests {
             "What were all of Vera's suggestions?",
             "What happens in the novel?",
             "What always calms me down?",
+            "Which campus did I visit?",
+            "Who came to dinner last time?",
+            "How many books recommended to me by Vera did I read?",
             "Which hotel did I book last year?",
             "Who visited me last March?",
             "네가 추천해 준 책은 모두 뭐였지?",

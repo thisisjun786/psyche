@@ -182,6 +182,15 @@ fn blurred(words: &[&str], i: usize) -> bool {
     }
 }
 
+/// Whether a length of time goes on, as in "two years and three months".
+fn continues(rest: &[&str]) -> bool {
+    match rest {
+        ["and", "a", "half", ..] => true,
+        ["and", tail @ ..] => quantity(tail).is_some(),
+        _ => quantity(rest).is_some(),
+    }
+}
+
 /// "It did last two weeks" is a verb, so a counted window needs words that
 /// introduce a noun.
 fn introduces(previous: &str) -> bool {
@@ -323,6 +332,10 @@ pub(super) fn parse(words: &[&str], today: &Date) -> Option<Span> {
         if matches!(word, "last" | "past" | "previous") && words.get(i + used) == Some(&"of") {
             i += used;
             continue;
+        }
+        // "The past month and a half" is longer than the part read so far.
+        if matches!(word, "last" | "past" | "previous") && continues(&words[i + used..]) {
+            return None;
         }
         // "About last week" names a topic, "about two weeks ago" an estimate.
         let topic = previous == "about"

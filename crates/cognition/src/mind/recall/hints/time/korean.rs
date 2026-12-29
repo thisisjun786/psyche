@@ -282,6 +282,21 @@ fn particle(word: &str) -> bool {
         || follows(ANYWHERE, None)
 }
 
+/// Whether a length of time goes on, as in "1년 3개월" or "한 달 반".
+fn continues(rest: &[&str]) -> bool {
+    let Some(first) = rest.first() else {
+        return false;
+    };
+    // "하루 평균" is a daily average.
+    if *first == "하루" {
+        return false;
+    }
+    first
+        .strip_prefix("반")
+        .is_some_and(|tail| ending(tail).is_some())
+        || (1..=rest.len().min(3)).any(|used| duration(&rest[..used].concat()).is_some())
+}
+
 pub(super) fn read(words: &[&str], i: usize, today: &Date) -> Reading {
     let rest = &words[i..];
     let matched = (1..=rest.len().min(4)).rev().find_map(|used| {
@@ -302,11 +317,17 @@ pub(super) fn read(words: &[&str], i: usize, today: &Date) -> Reading {
         if tail.len() >= rest[used - 1].len() {
             return None;
         }
-        Some((phrase, ending(tail)?, used))
+        Some((phrase, ending(tail)?, used, tail.is_empty()))
     });
-    let Some((phrase, mut ending_found, mut used)) = matched else {
+    let Some((phrase, mut ending_found, mut used, bare)) = matched else {
         return Reading::Absent;
     };
+    if bare
+        && matches!(phrase, Phrase::Recent(..) | Phrase::RecentOrDate(_))
+        && continues(&rest[used..])
+    {
+        return Reading::Unclear;
+    }
     if let Some(&next) = rest.get(used) {
         if matches!(next, "또는" | "혹은" | "아니면" | "말고") {
             return Reading::Unclear;

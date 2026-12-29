@@ -318,6 +318,52 @@ fn the_conversation_can_leave_the_shared_provider() {
 }
 
 #[test]
+fn the_chat_output_limit_follows_its_option_table_variable_and_window() {
+    let dir = tempfile::tempdir().unwrap();
+    let first = Provider::new(|_| responses("DONE"));
+    let limit = |session: &str, table: Value, setup: &dyn Fn(&mut Command)| {
+        succeeded(&run(dir.path(), &first, &table, |c| {
+            setup(c);
+            c.args(["--session", session, "--engines", "none", "Hello"]);
+        }));
+        let [call] = first.take().try_into().ok().unwrap();
+        call.body["max_output_tokens"].clone()
+    };
+    let table = || json!({"chat":{"max_output_tokens":3000}});
+    assert_eq!(limit("default", json!({}), &|_| ()), 32_768);
+    assert_eq!(limit("table", table(), &|_| ()), 3000);
+    let variable = |c: &mut Command| {
+        c.env("PSYCHE_MAX_OUTPUT", "64000");
+    };
+    assert_eq!(limit("variable", json!({}), &variable), 64_000);
+    assert_eq!(limit("both", table(), &variable), 3000);
+    let option = |c: &mut Command| {
+        variable(c);
+        c.args(["--max-output", "50000"]);
+    };
+    assert_eq!(limit("option", table(), &option), 50_000);
+    // The recorded limit stays with the session.
+    assert_eq!(limit("option", json!({}), &|_| ()), 50_000);
+    let output = run(dir.path(), &first, &json!({}), |c| {
+        c.args(["--session", "option", "--max-output", "9", "Hello"]);
+    });
+    assert_eq!(output.status.code(), Some(4), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("output limit differs"));
+
+    // A configured window lowers one request, never the recorded limit.
+    let window = |c: &mut Command| {
+        c.env("PSYCHE_CONTEXT_WINDOW", "32768");
+    };
+    assert_eq!(limit("window", json!({}), &window), 16_384);
+    assert_eq!(limit("window", json!({}), &|_| ()), 32_768);
+    let output = run(dir.path(), &first, &json!({}), |c| {
+        c.env("PSYCHE_MAX_OUTPUT", "none").args(["Hello"]);
+    });
+    assert_eq!(output.status.code(), Some(3), "{output:?}");
+    assert!(first.take().is_empty());
+}
+
+#[test]
 fn an_invalid_table_stops_the_start_before_a_session_or_request_exists() {
     let dir = tempfile::tempdir().unwrap();
     let first = Provider::new(|_| responses("unused"));

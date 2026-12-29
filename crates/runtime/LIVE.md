@@ -174,8 +174,13 @@ earlier runs. Child sessions publish no events of their own.
 
 Set `parts.context_window = Some(tokens)` before assembly to shorten long
 conversations before sending. The driver uses provider totals and estimates
-new text at four bytes per token plus framing. It reserves 16,384 tokens or
-the requested output limit if larger. A smaller window reserves half.
+new text at four bytes per token plus framing. It reserves 16,384 tokens, or
+the requested output limit plus 4,096 if larger, up to half the window. A
+window of 16,384 tokens or less reserves half.
+If the prompt still leaves too little room, the driver halves the output limit
+of that request until it fits with 4,096 tokens to spare. It keeps at least
+4,096 tokens beyond a thinking budget. With less room it sends the original
+limit and waits for a length refusal. The recorded limit never changes.
 The [planner](../compact/README.md) keeps up to 20,000 recent tokens or
 half the remaining budget, plus protected exchanges. A cut can fall between
 whole call batches during a single task.

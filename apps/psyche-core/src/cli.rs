@@ -72,6 +72,8 @@ PSYCHE_MODEL and PSYCHE_FORMAT select the model and request format at creation.
 OPTIONS for chat, run and rpc:
   --model M                    Select the model
   --effort E                   Select reasoning effort
+  --max-output N               Limit output tokens per answer, thinking included
+                               (default: PSYCHE_MAX_OUTPUT or 32768)
   --session ID                 Open or create this ID (default: new session)
   --name NAME                  Set the session name
   --instructions TEXT          Replace the default instructions
@@ -109,8 +111,9 @@ Run never prompts. It refuses acts that lack permission.
 
 After a forced end, use psyche run --session ID TEXT with the same ID.
 If another live process has the session open, run records nothing and exits 4.
-An unfinished run keeps its recorded tools, instructions, model and effort.
-A different --model or --effort exits 2 while that run is unfinished.
+An unfinished run keeps its recorded tools, instructions, model, effort and
+output limit. A different --model, --effort or --max-output exits 2 while that
+run is unfinished.
 Run records TEXT first, then resumes. It uses the launch receipt to stop any
 surviving shell and descendants before starting new work. It reads TEXT after
 pending work settles, before the next model request. The same invocation waits
@@ -183,6 +186,8 @@ pub enum Command {
 pub struct Options {
     pub model: Option<String>,
     pub effort: Option<String>,
+    /// Output tokens per answer, thinking included. Always positive.
+    pub max_output: Option<u32>,
     pub engines: Option<String>,
     pub wait_engines: bool,
     pub sessions: Option<PathBuf>,
@@ -394,6 +399,11 @@ fn conversation(
             "--effort" if options.effort.is_none() => {
                 options.effort = Some(option_value(args.next())?);
             }
+            "--max-output" if options.max_output.is_none() => {
+                let limit = crate::calls::output_limit(&option_value(args.next())?)
+                    .ok_or("expected a positive token count after --max-output")?;
+                options.max_output = Some(limit);
+            }
             "--engines" if mode != Mode::Rpc && options.engines.is_none() => {
                 let list = option_value(args.next())?;
                 crate::config::engine_names(&list)?;
@@ -598,6 +608,7 @@ mod tests {
         let options = || Options {
             model: Some("M".into()),
             effort: Some("high".into()),
+            max_output: Some(64_000),
             sessions: Some("my sessions".into()),
             ..Options::default()
         };
@@ -609,6 +620,8 @@ mod tests {
             "my sessions",
             "--effort",
             "high",
+            "--max-output",
+            "64000",
         ];
         assert_eq!(
             parse_words(&words),
@@ -901,6 +914,12 @@ mod tests {
             &["rpc", "--model", "M", "--model", "N"],
             &["chat", "--effort", " "],
             &["chat", "--effort", "E", "--effort", "F"],
+            &["chat", "--max-output"],
+            &["chat", "--max-output", "0"],
+            &["rpc", "--max-output", "private-input"],
+            &["run", "--max-output", "4294967296", "go"],
+            &["run", "--max-output", "1", "--max-output", "2", "go"],
+            &["resume", "--max-output", "1"],
             &["run", "--sessions", "--session", "s", "go"],
             &["run", "--sessions", "a", "--sessions", "b", "go"],
             &["sessions", "--sessions"],

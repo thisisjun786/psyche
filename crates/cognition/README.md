@@ -104,6 +104,10 @@ and the note then lists its entries from oldest to newest with their dates.
 - `Limits` divides that space. The first three long originals may use 3,000
   characters, lines confirmed as the person's own 1,500 and others 600. Space
   that nothing else needs goes back to the shortened ones.
+- When the question asks for a sequence, a count or a list, the agent's own
+  replies start at half a preview, so what the person said in other
+  conversations gets its turn first. A question about what the agent said
+  keeps the usual shares.
 - A shortened original keeps its opening and the sentences closest to the
   question. `[…]` marks each cut and the entry has `"shortened": true`. Only
   the shown byte ranges count as delivered, so a later note can bring the rest.

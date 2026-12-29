@@ -154,8 +154,14 @@ fn check_slots(wire: &Wire, format: Format) {
         [
             (ID[0], "delegate"),
             (ID[1], "delegate"),
-            (ID[0], PENDING_RESULT),
-            (ID[1], RESULT[1]),
+            (
+                ID[0],
+                format!("<tool_output>\n{PENDING_RESULT}\n</tool_output>").as_str()
+            ),
+            (
+                ID[1],
+                format!("<tool_output>\n{}\n</tool_output>", RESULT[1]).as_str()
+            ),
         ]
     );
 }

@@ -455,3 +455,99 @@ fn a_long_current_state_is_shortened_once_the_earlier_one_is_settled() {
     assert!(note.text.contains("crane is red"));
     assert!(note.text.chars().count() < 6_000);
 }
+
+/// Conversations in which the person briefly names a museum and the
+/// assistant answers at length about museums.
+fn museums() -> Vec<Said> {
+    let mut lines = Vec::new();
+    for talk in 0..16 {
+        let mut asked = turn(
+            &format!("t{talk}"),
+            talk * 10 + 1,
+            &format!("Today I visited museum number {talk}. It was quiet."),
+        );
+        asked.person = true;
+        lines.push(asked);
+        for n in 2..=4 {
+            let advice = "A museum you visited rewards a second visit. ".repeat(60);
+            let mut reply = turn(
+                &format!("t{talk}"),
+                talk * 10 + n,
+                &format!("Reply {talk}/{n} on the museum. {advice}Bring sketchbook {talk}-{n}."),
+            );
+            reply.speaker = "a".into();
+            lines.push(reply);
+        }
+    }
+    lines
+}
+
+/// Rank every reply before anything the person said.
+struct RepliesFirst;
+impl Judge for RepliesFirst {
+    fn score<'a>(
+        &'a self,
+        _: &'a str,
+        texts: &'a [String],
+        _: &'a Cancel,
+    ) -> BoxFuture<'a, Result<Vec<f32>, PortError>> {
+        let score = |text: &String| f32::from(u8::from(text.contains("Reply")));
+        Box::pin(async move { Ok(texts.iter().map(score).collect()) })
+    }
+}
+
+fn visits(note: &Note) -> usize {
+    (0..16)
+        .filter(|talk| {
+            note.text
+                .contains(&format!("Today I visited museum number {talk}."))
+        })
+        .count()
+}
+
+#[test]
+fn long_replies_leave_room_for_what_the_person_said_in_every_conversation() {
+    let view = load(museums(), vec![]);
+    let o = owner("a");
+    for question in [
+        "In what order did I visit each museum?",
+        "Which museums have I visited?",
+        "How many museums have I visited?",
+        "List the museums I visited from earliest to latest.",
+    ] {
+        let mut q = Query::new(&o, question, Moment(900));
+        q.judge = Some(&RepliesFirst);
+        q.chars = 24_000;
+        let shown = note(&view, &q);
+        assert_eq!(visits(&shown), 16, "{question}");
+        // What they leave still goes to the best replies.
+        let longest = entries(&shown)
+            .iter()
+            .filter(|row| row["who"] == "a")
+            .map(|row| row["original"].as_str().unwrap().chars().count())
+            .max();
+        assert!(longest > Some(q.limits.preview_chars), "{longest:?}");
+        assert!(shown.text.chars().count() <= q.chars);
+    }
+}
+
+#[test]
+fn a_question_about_a_reply_still_shows_it_at_length() {
+    let mut lines = museums();
+    let steps = "Then walk on to the next room. ".repeat(80);
+    lines[1].text = format!("For the museum I recommend the east gate. {steps}Leave by noon.");
+    let view = load(lines.clone(), vec![]);
+    let o = owner("a");
+    for question in [
+        "What did you recommend for the museum with the east gate?",
+        "How many rooms did you recommend at the museum with the east gate?",
+    ] {
+        let q = Query::new(&o, question, Moment(900));
+        let shown = note(&view, &q);
+        assert!(shown.text.contains(&lines[1].text), "{question}");
+    }
+    // With space to spare, no question costs a reply its words.
+    let view = load(lines[..2].to_vec(), vec![]);
+    let q = Query::new(&o, "How many museums have I visited?", Moment(900));
+    assert!(note(&view, &q).text.contains(&lines[1].text));
+}

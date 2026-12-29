@@ -107,7 +107,10 @@ fn work_with_world(root: &Path, session: &str, engines: &str, world: &str) -> Ve
         .rev()
         .find(|part| part["type"] == "function_call_output")
         .unwrap();
-    assert_eq!(result["output"], "pears\n[exit status: 0]");
+    assert_eq!(
+        result["output"],
+        "<tool_output>\npears\n[exit status: 0]\n</tool_output>"
+    );
     requests
 }
 

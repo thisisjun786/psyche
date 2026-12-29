@@ -607,7 +607,7 @@ fn content(text: &str, secret_file: bool, tier: Tier) -> String {
         text = url_credentials(&text);
     }
     let text = masked_last(inline_credentials(text, tier));
-    let text = json_fields(&text, Some(tier));
+    let text = json_fields(&text, tier);
     // Inspect decoded fields as well as the original spelling. Keep the
     // original bytes, including whitespace, whenever nothing changed.
     if text.trim_start().starts_with(['{', '['])
@@ -627,13 +627,13 @@ static JSON_KEY: LazyLock<Regex> =
 // Diagnostics often wrap a JSON object in prose. Inspect fields in
 // source order, before decoding a map could discard a duplicate key. Keep
 // unaffected whitespace and escapes verbatim, including in signed items.
-fn json_fields(text: &str, tier: Option<Tier>) -> Cow<'_, str> {
+fn json_fields(text: &str, tier: Tier) -> Cow<'_, str> {
     if !text.contains('{') || !text.contains(':') {
         return Cow::Borrowed(text);
     }
     let mut result = String::new();
     let mut copied = 0;
-    let decoded = tier.map(Tier::decoded).unwrap_or(stored);
+    let decoded = tier.decoded();
     for caps in JSON_KEY.captures_iter(text) {
         let start = caps.get(0).unwrap().end();
         let rest = &text[start..];
@@ -645,11 +645,6 @@ fn json_fields(text: &str, tier: Option<Tier>) -> Cow<'_, str> {
         let Ok(name) = serde_json::from_str::<String>(&caps[1]) else {
             continue;
         };
-        // Stored text needs only the ancestor check here. A nested
-        // package version cannot overrule an enclosing password field.
-        if tier.is_none() && (!rest.starts_with(['[', '{']) || Field::of(&name).is_none()) {
-            continue;
-        }
         let mut fields = serde_json::Deserializer::from_str(rest).into_iter::<Value>();
         let Some(Ok(value)) = fields.next() else {
             continue;
@@ -658,11 +653,8 @@ fn json_fields(text: &str, tier: Option<Tier>) -> Cow<'_, str> {
             Value::String(s) => s,
             Value::Number(n) => n.to_string(),
             Value::Array(_) | Value::Object(_) => {
-                if tier.is_none() && !contains_package_version(&value) {
-                    continue;
-                }
                 let wrapped = Value::Object([(name.clone(), value)].into_iter().collect());
-                let masked = json(&wrapped, decoded, tier);
+                let masked = tier.json(&wrapped);
                 if masked != wrapped {
                     result.push_str(&text[copied..start]);
                     result.push_str(&masked[&name].to_string());
@@ -672,7 +664,7 @@ fn json_fields(text: &str, tier: Option<Tier>) -> Cow<'_, str> {
             }
             _ => continue,
         };
-        if tier.is_some_and(|tier| numbers::named(&name, &value, tier))
+        if numbers::named(&name, &value, tier)
             || (Field::of(&name).is_some_and(|field| field.hides(&value))
                 && !package_version(&name, &value))
             || (rest[..fields.byte_offset()].contains('\\') && decoded(&value) != value)
@@ -983,6 +975,11 @@ fn form_pair(text: &str, at: usize) -> Option<usize> {
 /// finds is masked. The end quote of a value can be taken for an opening one too, so what stands after it is read again.
 fn quoted_fields<'a>(text: &'a str, patterns: &[Quoted]) -> Cow<'a, str> {
     let mut found = Vec::new();
+    let containers = std::cell::LazyCell::new(|| secret_containers(text));
+    let protected = |at| {
+        let i = containers.partition_point(|span| span.end <= at);
+        containers.get(i).is_some_and(|span| span.start <= at)
+    };
     let mut again = false;
     for (cut, inside) in [(false, false), (true, false), (false, true), (true, true)] {
         if inside && !again {
@@ -998,7 +995,7 @@ fn quoted_fields<'a>(text: &'a str, patterns: &[Quoted]) -> Cow<'a, str> {
             if !read.contains(pattern.quote) {
                 continue;
             }
-            let values = quoted_values(&read, pattern, cut, inside, &mut again);
+            let values = quoted_values(&read, pattern, cut, inside, &mut again, &protected);
             if values.is_empty() {
                 continue;
             }
@@ -1037,6 +1034,7 @@ fn quoted_values(
     cut: bool,
     inside: bool,
     again: &mut bool,
+    protected: &impl Fn(usize) -> bool,
 ) -> Vec<(usize, usize)> {
     let (mut found, mut at) = (Vec::new(), 0);
     while let Some(caps) = pattern.closed.captures_at(text, at) {
@@ -1070,7 +1068,9 @@ fn quoted_values(
         }
         *again |= value.as_str().trim_end().ends_with('=');
         if conceal(name.as_str(), &text[value.start()..end], pattern.plain)
-            && !(end == value.end() && quoted_package_version(text, name, value))
+            && !(end == value.end()
+                && quoted_package_version(text, name, value)
+                && !protected(name.start()))
             && !(inside && between(value.as_str()))
             && (!pattern.plain || plain_value(text, name, value.start(), end))
         {
@@ -1379,6 +1379,42 @@ fn conceal(name: &str, value: &str, reject_clock: bool) -> bool {
     Field::of(name).is_some_and(|field| field.hides(value)) && !(reject_clock && clock(value))
 }
 
+// Find enclosing secret fields before JSON decoding can discard duplicate keys.
+// If a container is cut or uses non-JSON syntax, keep protecting the remaining text.
+fn secret_containers(text: &str) -> Vec<std::ops::Range<usize>> {
+    static OPEN: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(&format!(
+            r#"(?:"(?P<json>(?:[^"\\]|\\.)*)"|'?(?P<name>{FIELD_NAME}|{KOREAN_NAME})'?)\s*[:=]\s*(?P<open>[\[{{])"#
+        )).unwrap()
+    });
+    let mut spans = Vec::new();
+    let mut end = 0;
+    for caps in OPEN.captures_iter(text) {
+        let start = caps.name("open").unwrap().start();
+        if start < end {
+            continue;
+        }
+        let field = if let Some(key) = caps.name("json") {
+            serde_json::from_str::<String>(&text[key.start() - 1..=key.end()])
+                .ok()
+                .and_then(|name| Field::of(&name.replace('\0', "")))
+        } else {
+            Field::of(&caps["name"])
+        };
+        if field.is_none() {
+            continue;
+        }
+        let mut values = serde_json::Deserializer::from_str(&text[start..]).into_iter::<Value>();
+        end = if let Some(Ok(_)) = values.next() {
+            start + values.byte_offset()
+        } else {
+            text.len()
+        };
+        spans.push(start..end);
+    }
+    spans
+}
+
 fn quoted_package_version(text: &str, name: Match, value: Match) -> bool {
     // KOREAN_CODE can match just the last word of input-otp = "1.2.3".
     let key = text[..name.end()]
@@ -1428,17 +1464,6 @@ fn package_version(name: &str, value: &str) -> bool {
                 && !has_part("API ACCESS REFRESH ID", &words[words.len() - 2])
         }
         None => false,
-    }
-}
-
-fn contains_package_version(value: &Value) -> bool {
-    match value {
-        Value::Object(map) => map.iter().any(|(key, value)| match value {
-            Value::String(s) => package_version(key, s),
-            _ => contains_package_version(value),
-        }),
-        Value::Array(items) => items.iter().any(contains_package_version),
-        _ => false,
     }
 }
 
@@ -1561,14 +1586,7 @@ pub fn stored(text: &str) -> String {
         true,
         Tier::Conservative,
     ));
-    let text = masked_last(inline_credentials(text, Tier::Conservative));
-    if !text.contains('-') {
-        return text;
-    }
-    match json_fields(&text, None) {
-        Cow::Owned(masked) => masked,
-        Cow::Borrowed(_) => text,
-    }
+    masked_last(inline_credentials(text, Tier::Conservative))
 }
 
 fn inline_credentials(text: String, tier: Tier) -> String {
@@ -2962,6 +2980,28 @@ mod tests {
             assert_eq!(file_content(text, false), expected, "{text}");
             assert_eq!(captured(text), expected, "{text}");
         }
+    }
+
+    #[test]
+    fn secret_containers_protect_versions_before_decoding() {
+        for text in [
+            r#"{"password":{"input-otp":"^1.2.4","input-otp":null}}"#,
+            r#"{"password":{"input-otp":"^1.2.4""#,
+            r#"{'password': {'input-otp': '^1.2.4'}}"#,
+            r#"{"pass\u0077ord":[{"input-otp":"^1.2.4"}]}"#,
+            r#"{password: {input-otp: "^1.2.4"}}"#,
+        ] {
+            let expected = text.replace("^1.2.4", SECRET);
+            assert_eq!(stored(text), expected);
+            assert_eq!(captured(text), expected);
+            assert_eq!(file_content(text, false), expected);
+            assert_eq!(model_content(text), expected);
+            assert!(would_mask(text));
+        }
+        let mixed = r#"{"token":{"input-otp":"~1.2.4","label":"items-left","count":1234}}"#;
+        assert_eq!(stored(mixed), mixed);
+        let adjacent = r#"{"password":{},"dependencies":{"input-otp":"^1.2.4"}}"#;
+        assert_eq!(model_content(adjacent), adjacent);
     }
 
     #[test]

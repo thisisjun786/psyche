@@ -3,7 +3,10 @@
 mod calendar;
 mod time;
 
-use super::super::claim::{Moment, Span};
+use super::{
+    super::claim::{Moment, Span},
+    wording,
+};
 use std::collections::HashSet;
 
 pub(super) use calendar::occurrence;
@@ -297,17 +300,99 @@ pub fn hints(question: &str, now: Moment) -> Hints {
     local_hints(question, now, None)
 }
 
-pub(super) fn local_hints(question: &str, now: Moment, offset: Option<i32>) -> Hints {
-    let question = question.trim();
-    let words: Vec<_> = question
+fn split(question: &str) -> Vec<&str> {
+    question
         .split(separator)
         .map(|w| w.trim_matches(['\'', '’', '-']))
         .filter(|w| !w.is_empty())
+        .collect()
+}
+
+/// What a question about a period asks for, without the words that name the
+/// period. `None` if it asks for the period as a whole, as in "What did I do
+/// yesterday?".
+pub(super) fn topic(question: &str, now: Moment, offset: Option<i32>) -> Option<String> {
+    /// Words that ask for anything at all.
+    const ANY: &[&str] = &[
+        "during",
+        "since",
+        "through",
+        "until",
+        "happen",
+        "happened",
+        "happening",
+        "happens",
+        "doing",
+        "done",
+        "anything",
+        "everything",
+        "something",
+        "thing",
+        "things",
+        "else",
+        "please",
+        "can't",
+        "won't",
+        "뭐",
+        "뭘",
+        "뭐를",
+        "무엇을",
+        "무슨",
+        "일",
+        "일이",
+        "나",
+        "난",
+        "나는",
+        "내가",
+        "우리",
+        "했지",
+        "했어",
+        "했니",
+        "했나",
+        "했더라",
+        "있었지",
+        "있었어",
+        "있었니",
+        "있었나",
+        "있었더라",
+    ];
+    let words = split(question);
+    let lower: Vec<_> = words
+        .iter()
+        .map(|w| w.to_lowercase().replace('’', "'"))
         .collect();
+    let tokens: Vec<_> = lower.iter().map(String::as_str).collect();
+    let (_, named) = time::parse(&tokens, &calendar::Date::at(now.local(offset)))?;
+    // "Tell me about yesterday" asks for a reply, wherever it stands. "What
+    // did you tell me yesterday?" asks about the telling. "The list" is a noun.
+    let request = |at: usize| {
+        let asked = |word: &&str| matches!(*word, "did" | "didn't" | "what" | "who" | "which");
+        let verb = match tokens[at] {
+            "tell" | "show" | "remind" | "give" => {
+                matches!(tokens.get(at + 1), Some(&("me" | "us")))
+            }
+            "describe" | "list" | "recap" | "summarize" | "summarise" => at
+                .checked_sub(1)
+                .is_none_or(|p| named.contains(&p) || matches!(tokens[p], "you" | "please")),
+            _ => false,
+        };
+        verb && !tokens[..at].iter().any(asked)
+    };
+    let kept: Vec<_> = (0..words.len())
+        .filter(|at| !named.contains(at) && !ANY.contains(&tokens[*at]) && !request(*at))
+        .map(|at| words[at])
+        .collect();
+    let topic = kept.join(" ");
+    (!wording::subjects(&topic).is_empty()).then_some(topic)
+}
+
+pub(super) fn local_hints(question: &str, now: Moment, offset: Option<i32>) -> Hints {
+    let question = question.trim();
+    let words = split(question);
     let lower: Vec<_> = words.iter().map(|w| w.to_lowercase()).collect();
     let tokens: Vec<_> = lower.iter().map(String::as_str).collect();
     let time = time::parse(&tokens, &calendar::Date::at(now.local(offset)))
-        .and_then(|span| span.into_utc(offset));
+        .and_then(|(span, _)| span.into_utc(offset));
     let mut names = Vec::new();
     let mut seen = HashSet::new();
     for (i, (&word, &token)) in words.iter().zip(&tokens).enumerate() {

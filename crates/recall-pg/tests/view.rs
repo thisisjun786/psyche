@@ -16,6 +16,8 @@ mod historical;
 mod peer_replay;
 #[path = "view/peers.rs"]
 mod peers;
+#[path = "view/period.rs"]
+mod period;
 #[path = "view/recovery.rs"]
 pub mod recovery;
 

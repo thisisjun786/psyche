@@ -14,6 +14,7 @@ use std::{
 
 mod assembly;
 mod chains;
+mod crowded;
 mod deadlines;
 mod late;
 mod pages;

@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: MIT
-use super::{Query, hints, parallel::until, wording};
+use super::{
+    Query, hints,
+    parallel::{both, until},
+    period, wording,
+};
 use crate::mind::{
     claim::{Kind, Moment},
     ports::{Hit, Item, View},
@@ -37,6 +41,8 @@ pub struct Ranked {
     /// One-based positions, at most one vote per path.
     pub ranks: BTreeMap<Path, u32>,
     pub score: f64,
+    /// Whether the search by time found it inside the period asked about.
+    pub inside: bool,
     /// The order within the judged window. A typed judge combines its axes here.
     pub judged: Option<f32>,
     pub advice: Option<super::RecallAdvice>,
@@ -133,7 +139,13 @@ pub(super) async fn search(view: &dyn View, q: &Query<'_>, deadline: Instant) ->
         paths.push((Path::Meaning, view.by_meaning(o, q.vector, s, n)));
     }
     if let Some(span) = hint.time {
-        paths.push((Path::Time, view.by_time(o, span, s, n)));
+        let closest = view.by_time(o, span, s, n);
+        let relevant = period::relevant(view, q, span, n, deadline);
+        let search = async {
+            let (closest, relevant) = both(closest, relevant).await;
+            Ok(period::merge(relevant, closest?, n))
+        };
+        paths.push((Path::Time, Box::pin(search)));
     }
     let paths = paths
         .into_iter()
@@ -190,6 +202,7 @@ pub(super) async fn expand(
                 item: hit.item,
                 ranks: BTreeMap::from([(Path::Links, rank)]),
                 score: Ranked::contribution(rank),
+                inside: false,
                 judged: None,
                 advice: None,
                 audit: None,
@@ -200,6 +213,7 @@ pub(super) async fn expand(
 
 async fn fuse(mut paths: Vec<(Path, Search<'_>)>, deadline: Instant) -> Ranking {
     let mut votes = BTreeMap::<Item, BTreeMap<Path, u32>>::new();
+    let mut inside = BTreeSet::<Item>::new();
     let mut ranking = Ranking::default();
     // Completed paths write directly into votes, so dropping the unfinished
     // futures at the shared deadline cannot discard a successful sibling.
@@ -226,12 +240,19 @@ async fn fuse(mut paths: Vec<(Path, Search<'_>)>, deadline: Instant) -> Ranking 
                         for group in hits.chunk_by(|a, b| a.score == b.score) {
                             let end = place + group.len() as u32;
                             for (next, hit) in (place + 1..).zip(group) {
+                                if *path == Path::Time && period::holds(hit) {
+                                    inside.insert(hit.item.clone());
+                                }
                                 // Storage order must not decide between equals.
-                                // Entries inside the asked period all fit it.
+                                // Entries inside the asked period all fit it,
+                                // so those that only have the date in common
+                                // with the question count as one large tie
+                                // behind the relevant ones.
                                 // Links reach everything about a well connected
                                 // name at once, and being one of sixty singles
                                 // nothing out.
                                 let rank = match path {
+                                    Path::Time if place > 0 && period::holds(hit) => end,
                                     Path::Time => place + 1,
                                     Path::Links => end,
                                     _ => next,
@@ -265,6 +286,7 @@ async fn fuse(mut paths: Vec<(Path, Search<'_>)>, deadline: Instant) -> Ranking 
     ranking.hits = votes
         .into_iter()
         .map(|(item, ranks)| Ranked {
+            inside: inside.contains(&item),
             item,
             score: ranks.values().copied().map(Ranked::contribution).sum(),
             ranks,

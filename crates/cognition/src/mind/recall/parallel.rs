@@ -48,6 +48,32 @@ pub(super) async fn compute<T: Send + 'static>(
     .await
 }
 
+/// Drive two futures at once and wait for the results of both.
+pub(super) async fn both<A: Future, B: Future>(a: A, b: B) -> (A::Output, B::Output) {
+    let (mut a, mut b) = (std::pin::pin!(a), std::pin::pin!(b));
+    let (mut first, mut second) = (None, None);
+    poll_fn(|cx| {
+        if first.is_none()
+            && let Poll::Ready(value) = a.as_mut().poll(cx)
+        {
+            first = Some(value);
+        }
+        if second.is_none()
+            && let Poll::Ready(value) = b.as_mut().poll(cx)
+        {
+            second = Some(value);
+        }
+        match (first.take(), second.take()) {
+            (Some(a), Some(b)) => Poll::Ready((a, b)),
+            rest => {
+                (first, second) = rest;
+                Poll::Pending
+            }
+        }
+    })
+    .await
+}
+
 /// Dropping the sender stops the timer on completion or cancellation.
 pub(in crate::mind) async fn until<F: Future>(deadline: Instant, future: F) -> Option<F::Output> {
     let mut future = std::pin::pin!(future);

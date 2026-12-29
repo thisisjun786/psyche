@@ -16,6 +16,7 @@ mod memory;
 mod origins;
 mod pages;
 mod parallel;
+mod period;
 mod rank;
 mod render;
 mod sequel;
@@ -373,6 +374,7 @@ async fn assemble(
                     });
                     let relevance = evidence.rank_support(scored);
                     evidence.break_ties(scored, query, relevance);
+                    period::keep(scored);
                     let rest = &mut ranking.hits[passages.len()..];
                     evidence.break_ties(rest, query, |hit| hit.score);
                     Status::Complete

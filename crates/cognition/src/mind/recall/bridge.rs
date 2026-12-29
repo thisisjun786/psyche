@@ -206,6 +206,7 @@ pub(super) async fn follow(
             item,
             ranks: BTreeMap::from([(Path::Names, rank)]),
             score: Ranked::contribution(rank),
+            inside: false,
             judged: None,
             advice: None,
             audit: None,

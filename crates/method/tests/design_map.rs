@@ -324,11 +324,48 @@ fn a_title_too_long_for_a_card_line_is_shortened_there_only() {
         let mut entry = settled();
         entry.title = title;
         let next = map.record(&harbor, &entry, true).unwrap();
-        assert_eq!(next.decisions()[0].title, entry.title);
+        assert_eq!(next.decisions().last().unwrap().title, entry.title);
         let lines = &next.item(LIST).unwrap().decision_lines;
         assert_eq!(lines.last().unwrap().name, name);
         let again = next.record(&harbor, &entry, true).unwrap();
         assert_eq!(again.map_json(), next.map_json());
+    }
+}
+
+#[test]
+fn repeating_an_overturned_decision_does_not_bring_its_line_back() {
+    const OTHER: &str = "access/desk-only-moves";
+    let harbor = Harbor::new();
+    let entry = |id: &str, was: Option<&str>, now: &str, cards: &[&str]| {
+        let mut entry = json!({
+            "id": id, "kind": "decided", "date": "2026-02-14", "title": id, "now": now, "item_ids": cards
+        });
+        if let Some(was) = was {
+            entry["kind"] = json!("changed");
+            entry["was"] = json!(was);
+        }
+        decision(entry)
+    };
+    let first = entry("first", None, "Half a metre.", &[DRAFT, OTHER]);
+    let second = entry("second", Some("Half a metre."), "One metre.", &[DRAFT]);
+    let third = entry("third", Some("One metre."), "Half a metre.", &[DRAFT]);
+    let lines = |map: &DesignMap, id: &str| -> Vec<String> {
+        let card = map.item(id).unwrap();
+        card.decision_lines.iter().map(|l| l.name.clone()).collect()
+    };
+    let record = |map: &DesignMap, entry| map.record(&harbor, entry, false).unwrap();
+
+    let map = record(&record(&harbor.load().unwrap(), &first), &second);
+    let again = record(&map, &first);
+    assert_eq!(again.map_json(), map.map_json());
+    assert_eq!(lines(&again, DRAFT), ["Whole stay", "second"]);
+    assert_eq!(lines(&again, OTHER), ["first"], "still in force there");
+
+    // Going back to the first wording is a new decision and can be repeated.
+    let map = record(&map, &third);
+    assert_eq!(lines(&map, DRAFT), ["Whole stay", "third"]);
+    for old in [&first, &second, &third] {
+        assert_eq!(record(&map, old).map_json(), map.map_json());
     }
 }
 

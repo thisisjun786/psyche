@@ -70,8 +70,11 @@ impl DesignMap {
     /// A gate marks its cards as needing dialogue. A decision with the ID of
     /// an open gate settles that gate and must cover all of its cards.
     /// `aligned` states that the owner finished the dialogue on these cards.
-    /// Recording the same decision again changes nothing. Write the result in
-    /// the order [`Self::writes`] gives.
+    /// The feed keeps recording order, so a settled gate moves to its end.
+    ///
+    /// Recording the same decision again only completes cards an interrupted
+    /// write left behind. It never restores a line that a later decision
+    /// overturned. Write the result in the order [`Self::writes`] gives.
     pub fn record(
         &self,
         checkout: &dyn Checkout,
@@ -90,16 +93,18 @@ impl DesignMap {
         let entries = feed["entries"]
             .as_array_mut()
             .ok_or(Error::Invalid("decision feed"))?;
+        let mut later: &[Decision] = &[];
         match self.decisions.iter().position(|d| d.id == entry.id) {
             None => entries.push(value),
-            Some(at) if self.decisions[at] == *entry => {}
+            Some(at) if self.decisions[at] == *entry => later = &self.decisions[at + 1..],
             Some(at) => {
                 let old = &self.decisions[at];
                 let covered = old.item_ids.iter().all(|id| entry.item_ids.contains(id));
                 if old.kind != DecisionKind::Gate || gate || !covered {
                     return Err(Error::Recorded(entry.id.clone()));
                 }
-                entries[at] = value;
+                entries.remove(at);
+                entries.push(value);
             }
         }
         for id in &entry.item_ids {
@@ -110,6 +115,12 @@ impl DesignMap {
             }
             if aligned {
                 card["dialogue"] = json!("aligned");
+            }
+            let overturned = later
+                .iter()
+                .any(|d| d.was.as_ref() == Some(&entry.now) && d.item_ids.contains(id));
+            if overturned {
+                continue;
             }
             if card["decision_lines"].is_null() {
                 card["decision_lines"] = json!([]);

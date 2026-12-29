@@ -596,6 +596,31 @@ Psyche names the failing part in a system error. Repair it and resume the
 same session to continue from the last confirmed record. An uncertain
 outward action must be checked before it can run again.
 
+### Checking the project between turns
+
+In a coding session Cradle adapts to the project instead of simulating a
+world. When a turn ends and again when your next words arrive, it takes one
+short look at the working folder. If something changed in between, the model
+gets a brief private note: the branch, an unfinished merge or rebase, conflicts,
+staged, unstaged and untracked files, and what changed since its last turn. A
+new conversation starts with such a note only if work is already pending.
+Without a change nothing is added, and you never see a message about it.
+
+The check makes no model call, writes nothing and gives up quietly after
+600 milliseconds. It reads the state from Git if the folder is in a
+repository, and file times and sizes otherwise. It lists names from the
+working folder only and never file contents. Git runs without permission to start
+other programs, so filters and hooks of the repository do not run. The check
+is skipped for root, where that restriction does not hold, in a home
+directory and in a plain folder with more than 5,000 entries.
+
+The bundled product checks the project by default. An engine selection
+without `cradle` leaves it out, and so does `PSYCHE_PROJECT_CHECK=off`. A product loaded
+through `PSYCHE_PRODUCT` gets it only with `PSYCHE_PROJECT_CHECK=on`. A
+session with an active world never has it.
+
+### Simulating a world
+
 The optional Cradle simulation is off by default. Select `--engines pieria,moirai,cradle` to
 include it. It stays idle without a plan. For a meeting, put a JSON
 array like this in `$PSYCHE_HOME/cradle.json`. The examples use dates in
@@ -674,7 +699,7 @@ been shared in this owner's conversations. Delegated tasks receive no
 village notes and their journals do not count as delivery. These private model notes are
 appended to the journal. Reopening preserves the recorded prefix and
 does not add another opening note. A new session without a plan leaves
-Cradle idle. If a run started with an active world, it needs that world
+the simulation idle. If a run started with an active world, it needs that world
 to resume. A failed or timed-out startup stops the run.
 
 Each arrival records whether the speaker was an active village resident.

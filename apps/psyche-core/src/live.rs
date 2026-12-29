@@ -173,13 +173,17 @@ fn switch(name: &str) -> Result<bool, Failure> {
 }
 
 fn switch_or(name: &str, default: bool) -> Result<bool, Failure> {
+    Ok(switch_set(name)?.unwrap_or(default))
+}
+
+fn switch_set(name: &str) -> Result<Option<bool>, Failure> {
     match std::env::var_os(name)
         .as_deref()
         .map(std::ffi::OsStr::to_str)
     {
-        None => Ok(default),
-        Some(Some("off")) => Ok(false),
-        Some(Some("on")) => Ok(true),
+        None => Ok(None),
+        Some(Some("off")) => Ok(Some(false)),
+        Some(Some("on")) => Ok(Some(true)),
         _ => Err(Failure::new(
             Exit::Config,
             format!("{name} must be on or off"),
@@ -1056,6 +1060,13 @@ impl Backend for App {
         let product = self.product()?;
         let engines = config::engines(options.engines.as_deref())
             .map_err(|e| Failure::new(Exit::Config, e))?;
+        let selected = options.engines.is_some() || std::env::var_os("PSYCHE_ENGINES").is_some();
+        let checks = crate::cradle::project::wanted(
+            switch_set("PSYCHE_PROJECT_CHECK")?,
+            product.owner.product(),
+            &engines,
+            selected,
+        );
         let credentials = config::gateway().map_err(|e| Failure::new(Exit::Config, e))?;
         let calls = Calls::from_env().map_err(|e| Failure::new(Exit::Config, e))?;
         calls.probe().map_err(|e| Failure::new(Exit::Config, e))?;
@@ -1610,6 +1621,18 @@ impl Backend for App {
             crate::cradle::require(&mut plugs);
         }
         parts.world = cradle.worker.is_some();
+        // Cradle has one surrounding at a time: a world, or else the project.
+        // The check may show no more than the agent could read for itself.
+        if checks
+            && cradle.worker.is_none()
+            && self.bridge_scope.is_none()
+            && opening.grant.tools.iter().any(|tool| tool == "read")
+        {
+            let project =
+                crate::cradle::project::Project::new(key.clone(), Path::new(&opening.grant.folder));
+            plugs.heard.push(Box::new(project.clone()));
+            plugs.ended.push(Box::new(project));
+        }
         parts.worker = worker_opening;
         if let Some(behavior) = behavior {
             crate::pieria::register(&mut plugs, behavior, &mut folder.instructions);

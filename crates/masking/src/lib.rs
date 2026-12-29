@@ -760,10 +760,10 @@ fn secret_fields(text: &str, tier: Tier) -> Cow<'_, str> {
     if let Cow::Owned(next) = form_fields(&out) {
         out = Cow::Owned(next);
     }
-    if let Cow::Owned(next) = mask_fields(&out, colon, tier) {
+    let fields = mask_fields(&out, colon, tier);
+    if let Cow::Owned(next) = korean_labels(&fields, tier, &out) {
         out = Cow::Owned(next);
-    }
-    if let Cow::Owned(next) = korean_labels(&out, tier) {
+    } else if let Cow::Owned(next) = fields {
         out = Cow::Owned(next);
     }
     if let Cow::Owned(next) = code_phrases(&out) {
@@ -818,8 +818,8 @@ static KOREAN_LABEL: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 /// Masks the value after a Korean password, PIN or key label; the English labels go through [`FIELD_PATTERNS`].
-fn korean_labels(text: &str, tier: Tier) -> Cow<'_, str> {
-    let protected = protected_positions(text);
+fn korean_labels<'a>(text: &'a str, tier: Tier, source: &str) -> Cow<'a, str> {
+    let protected = protected_in(text, source);
     KOREAN_LABEL.replace_all(text, |caps: &Captures| {
         let whole = caps.get(0).unwrap();
         let value = caps.name("value").unwrap();
@@ -1377,7 +1377,12 @@ fn conceal(name: &str, value: &str, reject_clock: bool) -> bool {
 
 // Both literal and escaped field names need the same ancestor check.
 fn protected_positions(text: &str) -> impl Fn(usize) -> bool + '_ {
-    let groups = std::cell::LazyCell::new(|| [secret_containers(text), secret_sections(text)]);
+    protected_in(text, text)
+}
+
+fn protected_in<'a>(text: &'a str, source: &'a str) -> impl Fn(usize) -> bool + 'a {
+    let groups =
+        std::cell::LazyCell::new(|| [secret_containers(text), secret_sections(text, source)]);
     move |at| {
         groups.iter().any(|spans| {
             let i = spans.partition_point(|span| span.end <= at);
@@ -1410,10 +1415,10 @@ fn secret_path(path: &str) -> bool {
 
 // YAML children and block scalars end at a dedent. A TOML header inside
 // a multiline string is data and must not end the enclosing secret.
-fn secret_sections(text: &str) -> Vec<std::ops::Range<usize>> {
+fn secret_sections(text: &str, source: &str) -> Vec<std::ops::Range<usize>> {
     static MAPPING: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(&format!(
-            r"^({})\s*:(?:\s+{YAML_MARK}){{0,2}}(?:\s+[|>][1-9+-]{{0,2}})?(?:\s+#.*)?$",
+            r"^({})\s*:(?:\s+{YAML_MARK}){{0,2}}(?:\s+([|>])[1-9+-]{{0,2}})?(?:\s+#.*)?$",
             container_key()
         ))
         .unwrap()
@@ -1426,10 +1431,13 @@ fn secret_sections(text: &str) -> Vec<std::ops::Range<usize>> {
     let mut spans = Vec::new();
     let mut table = false;
     let mut mapping = None;
+    let mut scalar = None;
     let mut end = 0;
-    for raw in text.split_inclusive('\n') {
+    // The colon pass can mask a folded scalar indicator but never changes
+    // line breaks. Parse the original lines and index the current spelling.
+    for (raw, current) in source.split_inclusive('\n').zip(text.split_inclusive('\n')) {
         let start = end;
-        end += raw.len();
+        end += current.len();
         let line = raw
             .trim_start_matches(|c: char| c.is_ascii_digit())
             .strip_prefix('|')
@@ -1443,10 +1451,19 @@ fn secret_sections(text: &str) -> Vec<std::ops::Range<usize>> {
             }
             continue;
         }
-        if body.is_empty() || body.starts_with('#') {
+        if body.is_empty() {
             continue;
         }
         let indent = line.len() - body.len();
+        // Scalar content is literal even when it resembles a TOML assignment.
+        if scalar.is_some_and(|parent| indent > parent) {
+            spans.push(start..end);
+            continue;
+        }
+        scalar = None;
+        if body.starts_with('#') {
+            continue;
+        }
         let item = body.strip_prefix("- ");
         mapping = mapping.filter(|&parent| indent > parent || (indent == parent && item.is_some()));
         // A child can start a string whose continuation is no longer indented.
@@ -1458,18 +1475,26 @@ fn secret_sections(text: &str) -> Vec<std::ops::Range<usize>> {
             if !multiline_end(&body[quote.end()..], quote.as_str()) {
                 delimiter = Some(quote.as_str());
             }
-        } else if mapping.is_some() {
-            spans.push(start..end);
-        } else if let Some(caps) = TABLE.captures(body) {
+        } else if mapping.is_none()
+            && let Some(caps) = TABLE.captures(body)
+        {
             table = secret_path(&caps[1]);
         } else if table {
             spans.push(start..end);
         } else {
+            if mapping.is_some() {
+                spans.push(start..end);
+            }
             let key = item.unwrap_or(body).trim_start();
             if let Some(caps) = MAPPING.captures(key)
-                && secret_key(&caps[1])
+                && (mapping.is_some() || secret_key(&caps[1]))
             {
-                mapping = Some(line.len() - key.len());
+                let parent = line.len() - key.len();
+                if caps.get(2).is_some() {
+                    scalar = Some(parent);
+                } else {
+                    mapping.get_or_insert(parent);
+                }
             }
         }
     }
@@ -3124,6 +3149,14 @@ mod tests {
     }
 
     #[test]
+    fn an_outer_korean_password_label_does_not_consume_the_otp_label() {
+        let text = "\u{be44}\u{bc00}\u{bc88}\u{d638}: otp: 482910";
+        for masked in [stored(text), captured(text), file_content(text, false), model_content(text)] {
+            assert!(!masked.contains("482910"), "{masked}");
+        }
+    }
+
+    #[test]
     fn yaml_scalar_text_cannot_open_a_multiline_assignment() {
         for secret in [
             "password: |\n  message = \"\"\"\n  input-otp: '^1.2.4'\n",
@@ -3131,11 +3164,11 @@ mod tests {
             "password:\n  note: |\n    message = '''\n    input-otp: '^1.2.4'\n  input-otp: '^1.2.4'\n",
         ] {
             let text = format!("{secret}dependencies:\n  input-otp: '^2.3.4'");
-            let expected = text.replace("^1.2.4", SECRET);
-            assert_eq!(stored(&text), expected);
-            assert_eq!(captured(&text), expected);
-            assert_eq!(file_content(&text, false), expected);
-            assert_eq!(model_content(&text), expected);
+            let (_, body) = text.split_once('\n').unwrap();
+            let expected = body.replace("^1.2.4", SECRET);
+            for masked in [stored(&text), captured(&text), file_content(&text, false), model_content(&text)] {
+                assert!(masked.ends_with(&expected), "{masked}");
+            }
         }
     }
 

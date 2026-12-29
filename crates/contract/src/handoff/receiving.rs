@@ -107,9 +107,9 @@ impl Inbox {
         let app = link.peer();
         let (id, status) = match message {
             Message::Offer(request) => (request.id.clone(), self.offer(link, *request)),
-            Message::Inquire { id } => {
+            Message::Inquire { id, attempt } => {
                 let job = self.jobs.get(app).and_then(|jobs| jobs.get(&id));
-                let status = job.map_or(Status::Unknown, Job::status);
+                let status = job.map_or(Status::Unknown { attempt }, Job::status);
                 (id, status)
             }
             Message::Stop { id } => {

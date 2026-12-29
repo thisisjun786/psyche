@@ -51,7 +51,8 @@ struct Sending {
     question: String,
     holder: String,
     state: State,
-    tried: bool,
+    /// How often it was sent. A late reply about an earlier send proves nothing.
+    attempts: u32,
     known: Known,
     /// Held until its holder takes it.
     answer: Option<(Box<Report>, bool)>,
@@ -114,7 +115,7 @@ impl Outbox {
             question: question.into(),
             holder: holder.into(),
             state: State::Ready,
-            tried: false,
+            attempts: 0,
             known: Known::Nothing,
             answer: None,
             request,
@@ -140,7 +141,7 @@ impl Outbox {
             _ => return Err(Refusal::State),
         }
         sending.state = State::Sent;
-        sending.tried = true;
+        sending.attempts += 1;
         Ok(Message::Offer(Box::new(sending.request.clone())))
     }
 
@@ -155,10 +156,13 @@ impl Outbox {
 
     pub fn inquire(&mut self, link: &Link, id: &str) -> Result<Message> {
         let sending = self.with(link, id)?;
-        if !sending.tried || sending.state.ended() {
+        if sending.attempts == 0 || sending.state.ended() {
             return Err(Refusal::State);
         }
-        Ok(Message::Inquire { id: id.into() })
+        Ok(Message::Inquire {
+            id: id.into(),
+            attempt: sending.attempts,
+        })
     }
 
     /// Ask for a stop, again if need be. None means that nothing is left to stop.
@@ -167,7 +171,7 @@ impl Outbox {
         if sending.state.ended() {
             return Ok(None);
         }
-        if !sending.tried {
+        if sending.attempts == 0 {
             sending.state = State::Stopped;
             return Ok(None);
         }
@@ -179,7 +183,7 @@ impl Outbox {
     /// backwards. An error leaves the state as it was.
     pub fn hear(&mut self, link: &Link, reply: Reply) -> Result<()> {
         let sending = self.with(link, &reply.id)?;
-        if !sending.tried {
+        if sending.attempts == 0 {
             return Err(Refusal::State);
         }
         if sending.state.ended() {
@@ -187,11 +191,11 @@ impl Outbox {
         }
         let stopping = sending.state == State::Stopping;
         let (known, state) = match reply.status {
-            Status::Unknown | Status::NeverReceived if sending.known > Known::Nothing => {
+            Status::Unknown { .. } | Status::NeverReceived if sending.known > Known::Nothing => {
                 return Err(Refusal::Forgotten);
             }
-            Status::Unknown => {
-                if sending.state == State::Unsure {
+            Status::Unknown { attempt } => {
+                if sending.state == State::Unsure && attempt == sending.attempts {
                     sending.state = State::Ready;
                 }
                 return Ok(());

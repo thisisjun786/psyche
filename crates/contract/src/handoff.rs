@@ -93,6 +93,8 @@ pub enum Message {
     /// Ask what became of a request without repeating it.
     Inquire {
         id: String,
+        /// The send this asks about. An `Unknown` reply repeats it.
+        attempt: u32,
     },
     Stop {
         id: String,
@@ -108,10 +110,12 @@ pub struct Reply {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum Status {
     /// No such request arrived. It would be taken if it came now.
-    Unknown,
+    Unknown {
+        attempt: u32,
+    },
     /// It was stopped before it arrived and will be ignored if it still comes.
     NeverReceived,
     /// Waiting for the person or the core of the receiving app.

@@ -504,13 +504,16 @@ fn an_app_is_who_the_host_recognized() {
     let games = Hello::new("Games", &["sums"]);
     let from_games = Link::open(&sheets, &games, "Games").unwrap();
     for message in [
-        Message::Inquire { id: "a".into() },
+        Message::Inquire {
+            id: "a".into(),
+            attempt: 1,
+        },
         Message::Stop { id: "a".into() },
     ] {
         let reply = apps.sheets.handle(&from_games, message);
         assert!(matches!(
             reply.status,
-            Status::Unknown | Status::NeverReceived
+            Status::Unknown { .. } | Status::NeverReceived
         ));
     }
     assert_eq!(apps.sheets.status(&key("a")), Some(Status::Running));
@@ -563,6 +566,28 @@ fn a_lost_send_is_looked_up_before_it_is_repeated() {
     apps.inquire("a").unwrap();
     assert_eq!((apps.side("a"), apps.runs), (Side::Theirs, 1));
     assert_eq!(apps.docs.send(&apps.to_sheets, "a"), Err(Refusal::State));
+}
+
+#[test]
+fn a_late_reply_about_an_earlier_send_does_not_allow_another() {
+    let mut apps = Apps::asked("a");
+    apps.docs.send(&apps.to_sheets, "a").unwrap();
+    apps.docs.lost("Sheets");
+    let [first, late] = [(); 2].map(|()| {
+        let message = apps.docs.inquire(&apps.to_sheets, "a").unwrap();
+        apps.deliver(message)
+    });
+    apps.hear(first).unwrap();
+    // The second send arrives, but its reply is lost.
+    let message = apps.docs.send(&apps.to_sheets, "a").unwrap();
+    apps.deliver(message);
+    apps.docs = copy(&apps.docs);
+    apps.hear(late).unwrap();
+    assert_eq!(apps.state("a"), &State::Unsure);
+    let again = apps.docs.send(&apps.to_sheets, "a");
+    assert_eq!(again, Err(Refusal::Unsure));
+    apps.inquire("a").unwrap();
+    assert_eq!(apps.state("a"), &State::Waiting);
 }
 
 #[test]

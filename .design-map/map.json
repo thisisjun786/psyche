@@ -3313,9 +3313,9 @@
         474
       ],
       "proof": {
-        "commit": "aa0eefa172097d2d9c410d1b5568505618f78cf0",
+        "commit": "c1a1ac9968fcb41b151f69b4845546df8d118a5d",
         "checked_at": "2026-12-30",
-        "evidence": "117 masking and 190 record tests passed. Explicit YAML secret keys protect streamed children. Adjacent public fields and conditional branches keep their versions."
+        "evidence": "118 masking and 190 record tests passed. Tagged and anchored YAML keys protect nested secrets across streamed lines. Public siblings keep their versions."
       }
     },
     {

@@ -12,6 +12,30 @@ fn words(text: &str) -> impl Iterator<Item = String> + '_ {
         .map(str::to_lowercase)
 }
 
+// Words that turn a statement around. "Don't" splits into "don" and "t".
+fn negates(word: &str) -> bool {
+    matches!(
+        word,
+        "no" | "not"
+            | "never"
+            | "none"
+            | "neither"
+            | "nor"
+            | "cannot"
+            | "without"
+            | "t"
+            | "longer"
+            | "stopped"
+            | "quit"
+            | "former"
+            | "formerly"
+            | "안"
+            | "못"
+    ) || ["않", "없", "아니", "그만"]
+        .iter()
+        .any(|s| word.contains(s))
+}
+
 struct Topic {
     holder: String,
     names: BTreeSet<String>,
@@ -19,6 +43,9 @@ struct Topic {
     labels: BTreeSet<String>,
     fragments: BTreeSet<[char; 3]>,
     slot: Option<(String, String)>,
+    object: Option<String>,
+    /// Capitalized inside the sentence, so probably a name.
+    proper: BTreeSet<String>,
 }
 
 impl Topic {
@@ -52,6 +79,15 @@ impl Topic {
                 )
             })
             .filter(|(s, p)| !s.is_empty() && !p.is_empty());
+        let object = c.relation.as_ref().map(|r| r.object.trim().to_lowercase());
+        let proper = c
+            .text
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|s| !s.is_empty())
+            .skip(1)
+            .filter(|s| s.chars().next().is_some_and(char::is_uppercase))
+            .map(str::to_lowercase)
+            .collect();
         // Whitespace need not delimit words. Retain short shared sequences
         // in non-ASCII text even when inflection changes both word endings.
         let mut fragments = BTreeSet::new();
@@ -69,7 +105,27 @@ impl Topic {
             labels,
             fragments,
             slot,
+            object,
+            proper,
         }
+    }
+
+    /// It names something the other statement does not mention at all.
+    fn names_more(&self, other: &Self, text: &str) -> bool {
+        let text = text.to_lowercase();
+        self.names
+            .iter()
+            .any(|n| !other.names.contains(n) && !text.contains(n.as_str()))
+            || self.proper.iter().any(|n| !text.contains(n.as_str()))
+    }
+
+    fn marks(&self) -> BTreeSet<&str> {
+        let marked = |w: &&String| w.contains(char::is_numeric) || negates(w);
+        self.terms
+            .iter()
+            .filter(marked)
+            .map(String::as_str)
+            .collect()
     }
 }
 
@@ -91,6 +147,36 @@ impl Topics {
             })
             .collect();
         Self { rows, frequency }
+    }
+
+    /// Visible in the words: another name, number, negation or value. Two
+    /// statements that differ so are not one, however close their vectors.
+    pub(super) fn differ(&self, pair: Pair<'_>) -> bool {
+        let a = &self.rows[&pair.old.seq];
+        let b = &self.rows[&pair.fresh.seq];
+        a.marks() != b.marks()
+            || a.object
+                .as_ref()
+                .zip(b.object.as_ref())
+                .is_some_and(|(x, y)| x != y)
+            || a.names_more(b, &pair.fresh.claim.text)
+            || b.names_more(a, &pair.old.claim.text)
+    }
+
+    /// How strongly two statements look like one slot with two values. A
+    /// shared relation outranks any number of shared words.
+    pub(super) fn clash(&self, pair: Pair<'_>) -> Option<(bool, usize)> {
+        let a = &self.rows[&pair.old.seq];
+        let b = &self.rows[&pair.fresh.seq];
+        let shared = a.terms.intersection(&b.terms).count();
+        let all = a.terms.union(&b.terms).count();
+        if a.slot.is_some() && a.slot == b.slot && a.object != b.object {
+            return Some((true, shared));
+        }
+        // Extra detail alone is no conflict, unless it is a negation.
+        let swapped = shared < a.terms.len() && shared < b.terms.len();
+        let turned = a.terms.symmetric_difference(&b.terms).any(|w| negates(w));
+        (shared >= 2 && shared * 3 >= all && (swapped || turned)).then_some((false, shared))
     }
 
     fn score(&self, pair: Pair<'_>) -> (bool, bool, usize, usize) {

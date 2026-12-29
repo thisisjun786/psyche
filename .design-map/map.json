@@ -1710,13 +1710,14 @@
         "인용문을 없애면서 원문 연결까지 끊어 철회한 말에서 나온 기억이 남는 구현",
         "호출 수만 줄이고 회상·정답률 하락이나 생각 토큰이 계속 나가는 것을 확인하지 않는 구현"
       ],
-      "current_gap": "Offline tests cover leaf batching and withdrawal across three views. Live token use and paired LongMemEval_S recall and answer accuracy remain open.",
+      "current_gap": "Offline tests cover batching, withdrawal, repeat links and read-time comparison. Live tokens and paired LongMemEval_S recall and accuracy remain open.",
       "evidence": [
         "moirai-ingestion-honcho",
         "moirai-ingestion-hindsight",
         "moirai-ingestion-baseline",
         "moirai-selective-offline",
-        "moirai-leaf-offline"
+        "moirai-leaf-offline",
+        "moirai-read-time-offline"
       ],
       "decision_lines": [
         {

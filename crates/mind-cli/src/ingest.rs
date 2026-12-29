@@ -18,6 +18,10 @@ pub struct Ingest {
     /// Stop after extraction, before deriving further memories.
     #[arg(long)]
     no_think: bool,
+    /// Also ask the model how new statements relate to earlier ones. By
+    /// default code links repeats and `answer` compares one pair if needed.
+    #[arg(long, conflicts_with = "no_think")]
+    compare: bool,
 }
 
 impl Ingest {
@@ -58,7 +62,11 @@ impl Ingest {
                         space: &space,
                         permits,
                         width: jobs,
-                        no_think: self.no_think,
+                        depth: match (self.no_think, self.compare) {
+                            (true, _) => Depth::Extract,
+                            (false, false) => Depth::Think,
+                            (false, true) => Depth::Compare,
+                        },
                     };
                     let outcome = work.process(home, &bytes).await;
                     let mut out = outcome.unwrap_or_else(|e| json!({"error":e.to_string()}));
@@ -80,11 +88,18 @@ impl Ingest {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Depth {
+    Extract,
+    Think,
+    Compare,
+}
+
 struct Work<'a> {
     space: &'a str,
     permits: Arc<Semaphore>,
     width: usize,
-    no_think: bool,
+    depth: Depth,
 }
 
 impl Work<'_> {
@@ -95,7 +110,7 @@ impl Work<'_> {
         let inserted = ledger.stage(bytes)?;
         let client = Client::memory(self.space, self.permits)?;
         let seat = Arc::new(crate::seat::Seat::new(ledger)?);
-        let mut result = crate::drive::run(&seat, &client, self.space, self.no_think, self.width)
+        let mut result = crate::drive::run(&seat, &client, self.space, self.depth, self.width)
             .await
             .unwrap_or_else(|e| json!({"error":e.to_string()}));
         result["calls"] = client.report();

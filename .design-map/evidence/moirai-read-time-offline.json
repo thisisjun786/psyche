@@ -1,0 +1,11 @@
+{
+  "ref": "moirai-read-time-offline",
+  "kind": "Offline integration test",
+  "date": "2026-12-29",
+  "finding": "With scripted replies, storing several sessions through the default engine sent extraction requests and no comparison. A repeated statement at cosine 0.95 or above got a code-made link with zero model calls. Asking about two dated homes showed both dates and queued one comparison. Its verdict cited both claims, was kept across restart and disappeared when either original was withdrawn.",
+  "takeaway": "Recall makes no model call and no write. It names one pair for a worker to compare once.",
+  "avoid": "Do not trust vector similarity alone. Different names, numbers, dates or negation block a link.",
+  "question": "Do call counts, token use, recall and answer accuracy hold on the same live LongMemEval_S questions?",
+  "limit": "Scripted replies and vectors exercise real journal, seat and view behavior. No external model ran, so quality and billing are unmeasured.",
+  "url": "https://github.com/thisisjun786/psyche/issues/362"
+}

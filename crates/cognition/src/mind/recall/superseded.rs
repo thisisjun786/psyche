@@ -2,16 +2,20 @@
 //! A question about the present gets the present. The earlier version stays
 //! in the index and the seat, and a question about the past still shows it.
 use super::{
-    Evidence, Query, View,
+    Evidence, Query, Ranking, View,
     changes::Change,
     hints::{Tense, tense},
-    wording,
+    record, wording,
 };
 use crate::mind::{
     claim::{Moment, Ref, Why},
+    period,
     ports::{Item, Kept},
 };
-use psyche_outlets::commit::Unsure;
+use psyche_outlets::{
+    commit::Unsure,
+    outlets::{Note, SourceRef},
+};
 use std::collections::{BTreeMap, BTreeSet};
 
 fn said(row: &Kept) -> Moment {
@@ -145,6 +149,32 @@ impl Evidence {
         self.lines.retain(|line, _| !lines.contains(line));
         self.dropped = lines;
         Ok(())
+    }
+
+    /// Look only at what the note shows as standing. A question about one
+    /// period or edition does not ask which statement holds now.
+    pub fn contested(&self, q: &Query<'_>, ranking: &Ranking, note: &Note) -> Option<(u64, u64)> {
+        const HEAD: usize = 32;
+        if q.scope.known_by.is_some() || q.scope.within.is_some() || q.scope.edition.is_some() {
+            return None;
+        }
+        let shown: BTreeSet<_> = note.from.iter().collect();
+        let rows: Vec<_> = ranking
+            .hits
+            .iter()
+            .filter_map(|hit| match hit.item {
+                Item::Claim(id) => self.claims.get(&id),
+                Item::Said(_) => None,
+            })
+            .filter(|row| {
+                row.replaced_by.is_none()
+                    && self.changes.outgoing(row.seq).is_empty()
+                    && !self.stale.contains(&row.seq)
+                    && shown.contains(&SourceRef::from(&record(row.seq)))
+            })
+            .take(HEAD)
+            .collect();
+        period::contested(&rows, &self.compared)
     }
 
     /// The successor alone answers, marked with the kind of change behind it.

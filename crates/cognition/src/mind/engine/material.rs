@@ -3,6 +3,7 @@
 use super::{order::Numbers, record};
 use crate::mind::{
     claim::Ref,
+    period::SAME,
     ports::{Hit, Item, Kept, Scope, Use},
     thought::Material,
 };
@@ -109,6 +110,100 @@ impl super::Engine {
             .filter(|row| seqs.contains(&row.seq) && visible(row, owner, &fallen))
             .map(|row| (row.seq, row))
             .collect())
+    }
+
+    /// Fresh claims with the standing claims that say almost the same. The
+    /// scores compare stored texts, so both sides use the stored embedding.
+    pub(super) async fn alike_material(
+        &self,
+        owner: &Owner,
+        fresh: &[u64],
+    ) -> Result<Material, WorkerError> {
+        let mut live = self.standing_claims(owner, fresh).await?;
+        let mut material = Material {
+            holder: owner.agent().to_owned(),
+            fresh: fresh.iter().filter_map(|id| live.remove(id)).collect(),
+            ..Material::default()
+        };
+        if material.fresh.is_empty() {
+            return Ok(material);
+        }
+        let texts: Vec<_> = material
+            .fresh
+            .iter()
+            .map(|k| k.claim.text.clone())
+            .collect();
+        let vectors = match &self.embed {
+            Some(embed) => embed
+                .embed(&texts, Use::Stored, &Cancel::default())
+                .await
+                .ok()
+                .filter(|v| v.len() == texts.len())
+                .unwrap_or_default(),
+            None => vec![],
+        };
+        let view = self.read_view(owner)?;
+        let mut near = BTreeSet::new();
+        for (index, seed) in material.fresh.iter().enumerate() {
+            // Identical wording needs no model.
+            let mut found = view
+                .by_words(owner, &seed.claim.text, Scope::default(), PATH_LIMIT)
+                .await
+                .map_err(unsure)?;
+            if let Some(vector) = vectors.get(index)
+                && self
+                    .embed
+                    .as_ref()
+                    .is_some_and(|e| e.dims() == vector.len())
+                && !vector.is_empty()
+                && vector.iter().all(|x| x.is_finite())
+            {
+                // Original lines also match. Look past them for the claims.
+                let hits = view
+                    .by_meaning(owner, vector, Scope::default(), PATH_LIMIT * 2)
+                    .await
+                    .map_err(unsure)?;
+                for hit in hits.into_iter().filter(|hit| hit.score >= SAME) {
+                    if let Item::Claim(seq) = hit.item
+                        && seq != seed.seq
+                    {
+                        material.alike.push((seed.seq, seq));
+                        near.insert(seq);
+                    }
+                }
+            }
+            found.retain(|hit| matches!(hit.item, Item::Claim(_)));
+            let ids: Vec<_> = found
+                .iter()
+                .filter_map(|hit| match hit.item {
+                    Item::Claim(seq) => Some(seq),
+                    Item::Said(_) => None,
+                })
+                .collect();
+            let rows = view
+                .recallable_at(owner, &ids, None)
+                .await
+                .map_err(unsure)?;
+            near.extend(
+                rows.iter()
+                    .filter(|k| k.claim.text.trim() == seed.claim.text.trim())
+                    .map(|k| k.seq),
+            );
+        }
+        let near: Vec<_> = near.into_iter().filter(|id| !fresh.contains(id)).collect();
+        material.near = self
+            .standing_claims(owner, &near)
+            .await?
+            .into_values()
+            .collect();
+        let ids: Vec<_> = material
+            .fresh
+            .iter()
+            .chain(&material.near)
+            .map(|k| k.seq)
+            .collect();
+        material.verdicts = self.view.verdicts(owner, &ids).await.map_err(unsure)?;
+        Ok(material)
     }
 
     pub(super) async fn material(

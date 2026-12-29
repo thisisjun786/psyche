@@ -115,6 +115,8 @@ pub(super) struct Evidence {
     pub ranges: BTreeMap<Ref, Vec<Quote>>,
     pub covered: BTreeSet<u64>,
     pub verdicts: BTreeMap<u64, Verdict>,
+    /// Pairs with a verdict of any kind, also when both statements hold.
+    pub compared: BTreeSet<(Ref, Ref)>,
     /// Settled predecessors left out of an answer about the present.
     pub stale: BTreeSet<u64>,
     /// Originals cited by those predecessors alone.
@@ -249,7 +251,11 @@ impl Evidence {
                 vec![]
             };
             for (seq, v) in verdicts {
-                if !known(v.learned_at) || v.standing == Standing::Together {
+                if !known(v.learned_at) {
+                    continue;
+                }
+                data.compared.insert((v.earlier.clone(), v.later.clone()));
+                if v.standing == Standing::Together {
                     continue;
                 }
                 for id in [&v.earlier, &v.later].into_iter().filter_map(sequence) {

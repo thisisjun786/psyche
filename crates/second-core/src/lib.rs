@@ -144,12 +144,7 @@ impl Core {
             settings.model.clone(),
         );
         let tide = Tide::new(seat.clone(), settings.turns, settings.model.clone());
-        let guarded = exclusions.wrap(
-            key.clone(),
-            sessions.clone(),
-            key.clone(),
-            Shared(model.clone()),
-        );
+        let guarded = exclusions.wrap(key.clone(), sessions.clone(), key.clone(), model.clone());
         let files = sessions.clone();
         let mut parts = Parts::new(Arc::new(guarded), hands::gate(), move |key| {
             match files.resume(key) {
@@ -253,12 +248,8 @@ impl Core {
         found.ok_or(Failure("The message was not recorded.".into()))
     }
 
-    /// Name the engine that stopped the run, if one did.
     fn stopped(&self, cause: impl std::fmt::Display) -> Failure {
-        match self.live.health().cause() {
-            Some(module) => failure(module.cause()),
-            None => failure(cause),
-        }
+        stopped(&self.live, cause)
     }
 
     fn entries(&self) -> Result<Entries, Failure> {
@@ -314,10 +305,17 @@ impl Core {
         drop(self.events);
         self.rt.block_on(self.background.finish(false));
         let closed = self.rt.block_on(self.live.close());
-        closed.map_err(|error| match self.live.health().cause() {
-            Some(module) => failure(module.cause()),
-            None => failure(error),
-        })
+        closed.map_err(|error| stopped(&self.live, error))
+    }
+}
+
+/// Name the part that stopped the run, with the model's own safe explanation.
+fn stopped(live: &Live, cause: impl std::fmt::Display) -> Failure {
+    let health = live.health();
+    match (health.cause(), health.gateway_diagnostic()) {
+        (Some(Module::Gateway), Some(why)) => Failure(format!("{} {why}", Module::Gateway.cause())),
+        (Some(module), _) => failure(module.cause()),
+        (None, _) => failure(cause),
     }
 }
 
@@ -362,28 +360,5 @@ fn opening(key: &SessionKey, dir: &Path, model: String) -> Opening {
             },
         },
         parent: None,
-    }
-}
-
-/// The conversation and the engines use one connection.
-struct Shared(Arc<dyn Model>);
-
-impl Model for Shared {
-    fn wire(
-        &self,
-        request: &psyche_types::Request,
-    ) -> Result<psyche_types::Wire, psyche_types::ModelError> {
-        self.0.wire(request)
-    }
-
-    fn send<'a>(
-        &'a self,
-        wire: &'a psyche_types::Wire,
-        cancel: &'a psyche_types::Cancel,
-    ) -> psyche_outlets::BoxFuture<
-        'a,
-        Result<Box<dyn psyche_outlets::model::Answering + 'a>, psyche_types::ModelError>,
-    > {
-        self.0.send(wire, cancel)
     }
 }

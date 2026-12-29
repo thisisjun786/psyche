@@ -3,13 +3,14 @@
 use psyche_outlets::{
     BoxFuture,
     commit::{Claimed, Commit},
-    model::{Answering, Format, Model},
+    model::{Answering, Diagnostic, Format, Model},
     wire::{affinity, wire},
 };
 use psyche_runtime::drive::seat::FileSeat;
 use psyche_second_core::{Core, Failure, Settings, notebook, tide};
 use psyche_types::{
-    At, Cancel, Json, ModelError, Owner, Piece, Proposal, Request, Step, StepKey, Stop, Wire,
+    At, Cancel, Json, ModelError, Owner, Piece, Proposal, Receipt, Request, Step, StepKey, Stop,
+    Wire,
 };
 use serde_json::{Value, json};
 use std::{
@@ -21,6 +22,8 @@ use std::{
 /// Reads the bytes a provider would get and answers from them alone.
 #[derive(Default)]
 struct Provider {
+    /// Conversation requests that could reuse the provider's cache.
+    continued: Mutex<usize>,
     chats: Mutex<Vec<String>>,
     engines: Mutex<Vec<String>>,
 }
@@ -72,6 +75,7 @@ impl Provider {
                 let input = engine_input(&body);
                 json!({"scene": format!("The {} ferry docked.", input["at"])}).to_string()
             }
+            None if sent.contains("Is the line down?") => String::new(),
             // An echo is the hardest answer for a rule about not keeping something.
             None if sent.contains("5528") => "Locker 5528 is on the left.".into(),
             None => "Noted.".into(),
@@ -92,6 +96,18 @@ impl Model for Provider {
         wire(request, Format::Messages, &affinity(request, b"test"))
     }
 
+    fn wire_after(&self, request: &Request, prior: Option<&Receipt>) -> Result<Wire, ModelError> {
+        *self.continued.lock().unwrap() += usize::from(prior.is_some());
+        self.wire(request)
+    }
+
+    fn diagnostic(&self, error: &ModelError) -> Option<Diagnostic> {
+        matches!(error, ModelError::Fatal(_)).then(|| Diagnostic {
+            text: OUTAGE,
+            resumes: None,
+        })
+    }
+
     fn send<'a>(
         &'a self,
         wire: &'a Wire,
@@ -99,11 +115,16 @@ impl Model for Provider {
     ) -> BoxFuture<'a, Result<Box<dyn Answering + 'a>, ModelError>> {
         Box::pin(async {
             let text = self.reply(std::str::from_utf8(&wire.bytes).unwrap());
+            if text.is_empty() {
+                return Err(ModelError::Fatal("private provider reply".into()));
+            }
             let pieces = vec![Piece::Text(text), Piece::End(Stop::Done)];
             Ok(Box::new(Pieces(pieces.into_iter())) as Box<dyn Answering>)
         })
     }
 }
+
+const OUTAGE: &str = "The harbour line is down.";
 
 /// A turn long past, so the world always has something to do on the first start.
 const DUE: u64 = 1_000;
@@ -281,4 +302,17 @@ fn a_required_engine_that_fails_stops_the_turn_under_its_own_name() {
         assert!(provider.chats().is_empty());
         assert!(core.close().is_err());
     }
+}
+
+#[test]
+fn the_conversation_keeps_every_hook_of_the_callers_model() {
+    let dir = tempfile::tempdir().unwrap();
+    let provider = Arc::new(Provider::default());
+    let mut core = open(dir.path(), "monday", &provider).unwrap();
+    core.say("Good morning.").unwrap();
+    core.say("Any news?").unwrap();
+    assert!(*provider.continued.lock().unwrap() > 0);
+    let Failure(cause) = core.say("Is the line down?").unwrap_err();
+    assert!(!cause.contains("private provider reply"), "{cause}");
+    assert!(cause.contains(OUTAGE), "{cause}");
 }

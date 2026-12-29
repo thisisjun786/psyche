@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
-//! A dedicated probability adapter, separate from the writing model and action plugs.
-//! A text model cannot be substituted for a judgment provider.
+//! A probability adapter, separate from the writing model and action plugs.
+//! A text model is not a judgment provider by itself. An adapter has to ask it
+//! for a fixed JSON schema and turn only valid answers into judgments.
 //!
 //! ```compile_fail
 //! use psyche_outlets::{judgment::JudgmentProvider, model::Model};
@@ -12,12 +13,17 @@ use std::num::NonZeroUsize;
 
 /// Product-bound path and limits. Dropping the future must stop the send.
 /// Count dropped sends when classifying persistent gateway failure.
-/// Never parse generated prose as a probability distribution.
+/// Never parse generated prose as a probability distribution. Values that a
+/// model filled into a requested schema are acceptable after validation.
 pub trait JudgmentProvider: Send + Sync {
     fn model_path(&self) -> &str;
     fn batch_cap(&self) -> NonZeroUsize;
     fn supports_box(&self) -> bool {
         false
+    }
+    /// The longest one send may take. The scope's deadline still applies.
+    fn time_limit_ms(&self) -> u64 {
+        500
     }
     fn send<'a>(
         &'a self,

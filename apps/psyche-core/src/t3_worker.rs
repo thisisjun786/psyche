@@ -255,7 +255,7 @@ struct Plan {
 
 impl Model for Plan {
     fn wire(&self, request: &Request) -> Result<Wire, ModelError> {
-        psyche_model::wire::wire(request, Format::Messages, "local")
+        psyche_outlets::wire::wire(request, Format::Messages, "local")
     }
 
     fn send<'a>(

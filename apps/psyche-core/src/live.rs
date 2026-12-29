@@ -9,7 +9,6 @@ mod current;
 #[cfg(any(test, feature = "evaluation-clock"))]
 mod evaluation;
 pub(crate) mod judgments;
-mod model_judge;
 mod tiers;
 use crate::calls::Calls;
 pub use judgments::JudgmentObserver;

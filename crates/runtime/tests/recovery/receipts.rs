@@ -1,14 +1,12 @@
 // SPDX-License-Identifier: MIT
 use super::*;
-use psyche_model::{
-    Measurement,
+use psyche_outlets::{
+    model::{Answering, Format, Model, ModelError, Piece, Request, Reset, Stop, Wire},
+    usage::{MeasuredModel, Measurement},
     wire::{front, wire},
 };
-use psyche_outlets::model::{
-    Answering, Format, Model, ModelError, Piece, Request, Reset, Stop, Wire,
-};
 use psyche_runtime::{
-    drive::receipts::{Attempt, FileReceipts, MeasuredModel, Outlet},
+    drive::receipts::{Attempt, FileReceipts, Outlet},
     host::private::PrivateHost,
 };
 use std::{fs, sync::Mutex};
@@ -231,7 +229,7 @@ async fn rejected_counts_survive_shortening_only_in_the_audit_log() {
     assert_eq!(rows[1].receipt.reset, Some(Reset::Shortened));
     let input: u64 = rows
         .iter()
-        .filter_map(|row| psyche_model::usage::total(&row.receipt))
+        .filter_map(|row| psyche_outlets::usage::total(&row.receipt))
         .sum();
     assert_eq!(input, 23);
     let mut legacy = serde_json::to_value(&rows[1]).unwrap();
@@ -455,7 +453,7 @@ async fn engine_work_does_not_change_the_session_or_its_request() {
         .await
         .unwrap();
         let items = session.items().unwrap();
-        let (format, request, _) = psyche_model::replay::replay(&key, items).unwrap();
+        let (format, request, _) = psyche_outlets::replay::replay(&key, items).unwrap();
         (
             fs::read(&journal).unwrap(),
             wire(&request, format, "test").unwrap().bytes,
@@ -551,7 +549,7 @@ async fn missing_counts_and_each_shortening_keep_the_transport_measurement() {
             run.input.pop();
         }
         let wire = wire(
-            &psyche_model::replay::private_request(&run, 64),
+            &psyche_outlets::replay::private_request(&run, 64),
             Format::Messages,
             "test",
         )

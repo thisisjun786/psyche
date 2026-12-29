@@ -8,7 +8,7 @@ publish = false
 
 [dependencies]
 psyche-types = { path = "../types" }
-psyche-outlets = { path = "../outlets" }
+psyche-outlets = { path = "../outlets", features = ["requests"] }
 sha2 = "0.11"
 base16ct = { version = "1", features = ["alloc"] }
 base64 = "0.23.1"

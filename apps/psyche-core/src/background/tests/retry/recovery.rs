@@ -330,7 +330,7 @@ impl Answering for Draft {
 struct Waiting(Arc<Notify>);
 impl Model for Waiting {
     fn wire(&self, request: &Request) -> Result<Wire, ModelError> {
-        use psyche_model::wire::{affinity, wire};
+        use psyche_outlets::wire::{affinity, wire};
         wire(
             request,
             psyche_outlets::model::Format::Messages,

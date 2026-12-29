@@ -28,7 +28,7 @@ unicode-segmentation = "1"
 unicode-width = "0.2"
 base16ct = { version = "1", features = ["alloc"] }
 psyche-types = { path = "../../crates/types" }
-psyche-outlets = { path = "../../crates/outlets" }
+psyche-outlets = { path = "../../crates/outlets", features = ["requests"] }
 psyche-record = { path = "../../crates/record" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

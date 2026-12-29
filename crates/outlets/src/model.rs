@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //! The model. Making the bytes and sending them are apart, so that the bytes can be tested without a model.
-use crate::{BoxFuture, Cancel};
+use crate::{At, BoxFuture, Cancel};
 pub use psyche_types::{
     Affinity, Answer, Block, ConversationItem as Message, Format, Instructions, ModelError, Piece,
     Receipt, Request, Reset, Role, Shortened, Stop, Tool, Usage, Wire,
@@ -9,12 +9,25 @@ pub trait Answering: Send {
     /// `None` before a `Piece::End` means the answer broke off: it is `Later`, and none of its calls run.
     fn next(&mut self) -> BoxFuture<'_, Option<Result<Piece, ModelError>>>;
 }
+/// A fixed text about a failure, safe to journal and to show.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Diagnostic {
+    pub text: &'static str,
+    /// When a reached limit resets.
+    pub resumes: Option<At>,
+}
 pub trait Model: Send + Sync {
     fn wire(&self, request: &Request) -> Result<Wire, ModelError>;
     /// The prior distinct request supplies the cache breakpoint for this send.
     /// Adapters without movable marks can use the ordinary encoder.
     fn wire_after(&self, request: &Request, _prior: Option<&Receipt>) -> Result<Wire, ModelError> {
         self.wire(request)
+    }
+    /// Explain an error of this model from its own list of fixed texts. Other
+    /// errors can carry provider text and must stay unexplained. A wrapper
+    /// passes this call through.
+    fn diagnostic(&self, _error: &ModelError) -> Option<Diagnostic> {
+        None
     }
     fn send<'a>(
         &'a self,

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 #![cfg(any(target_os = "linux", target_os = "macos"))]
 
-use psyche_model::replay::replay;
+use psyche_outlets::replay::replay;
 use psyche_outlets::seat_test::block;
 use psyche_permission::{Decision, Gate, Rules};
 use psyche_record::{

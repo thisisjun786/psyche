@@ -4,7 +4,8 @@ use crate::guides::Snapshot;
 use crate::program::{Connection, Failure};
 use crate::protocol::{self, Event, Request, Role, VisibleMessage};
 use crate::session::Input;
-use psyche_model::budget::{Budget, Task, Totals};
+use psyche_model::budget::{Budget, Totals};
+use psyche_outlets::budget::Task;
 use psyche_record::{Entries, Sessions};
 use psyche_runtime::{Decision, Error, EventKind, Live, Module, RunHealth, Status, Stopped};
 use psyche_types::{

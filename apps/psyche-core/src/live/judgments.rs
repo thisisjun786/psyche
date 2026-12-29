@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 //! One product route and budget per session. A new runner binds each snapshot.
-use super::{model_judge::ModelJudge, *};
+use super::*;
 use crate::{protocol::Event, session::Input};
 use psyche_behavior::advice::{
     Action, Advice, CANDIDATE_LIMIT, Candidate, Decision, Materials, Passage, Reason, Turn,
 };
 use psyche_cognition::mind::recall::TypedJudge;
-use psyche_model::{budget::Budget, judgment::JudgmentGateway};
+use psyche_model::{
+    budget::Budget,
+    judgment::{JudgmentGateway, ModelJudge},
+};
 use psyche_outlets::{
     Cancel,
     judgment::{
@@ -144,11 +147,21 @@ impl JudgmentOutlet for Watched<'_> {
     ) -> BoxFuture<'a, Result<Vec<JudgmentOutcome>, JudgmentError>> {
         Box::pin(async move {
             let answers = self.0.judge(request, cancel).await;
-            let whole = matches!(&answers, Ok(answers) if answers.iter().all(Result::is_ok));
+            let whole = answers.as_ref().is_ok_and(|answers| {
+                answers
+                    .iter()
+                    .all(|a| matches!(a, Ok(_) | Err(FallbackReason::LowConfidence)))
+            });
             self.1.fetch_and(whole, Ordering::Relaxed);
             answers
         })
     }
+}
+
+async fn standing(seat: &dyn Commit, sources: &[SourceRef]) -> bool {
+    psyche_runtime::host::fallen(seat, sources)
+        .await
+        .is_ok_and(|gone| gone.is_empty())
 }
 
 impl JudgmentHost for Snapshot {
@@ -157,11 +170,7 @@ impl JudgmentHost for Snapshot {
     }
 
     fn is_standing<'a>(&'a self, _: &'a JudgmentScope) -> BoxFuture<'a, bool> {
-        Box::pin(async {
-            psyche_runtime::host::fallen(self.seat.as_ref(), &self.sources)
-                .await
-                .is_ok_and(|gone| gone.is_empty())
-        })
+        Box::pin(standing(self.seat.as_ref(), &self.sources))
     }
 
     fn record(&self, scope: &JudgmentScope, receipt: &JudgmentReceipt) {
@@ -388,12 +397,35 @@ impl TurnObserver for Route {
     }
 }
 
+/// One question to the background model. Its metered gateway journals the
+/// charge and it never reports an outage, so there is nothing to record or stop.
+struct Occasion {
+    scope: JudgmentScope,
+    seat: Arc<dyn Commit>,
+    sources: Vec<SourceRef>,
+}
+
+impl JudgmentHost for Occasion {
+    fn is_current(&self, scope: &JudgmentScope) -> bool {
+        scope == &self.scope
+    }
+
+    fn is_standing<'a>(&'a self, _: &'a JudgmentScope) -> BoxFuture<'a, bool> {
+        Box::pin(standing(self.seat.as_ref(), &self.sources))
+    }
+
+    fn record(&self, _: &JudgmentScope, _: &JudgmentReceipt) {}
+
+    fn alert_and_stop(&self, _: &JudgmentScope) {}
+}
+
 /// Who answers questions that no turn waits for: the product's dedicated judge
 /// or, without one, the background model.
 pub(crate) enum Judge {
     Dedicated(Arc<Route>),
     Model {
-        judge: Box<ModelJudge>,
+        judge: Arc<ModelJudge>,
+        hidden: Vec<String>,
         seat: Arc<dyn Commit>,
         owner: psyche_types::Owner,
     },
@@ -409,9 +441,13 @@ impl Judge {
         match dedicated {
             Some(route) => Self::Dedicated(route),
             None => {
-                let (host, profile) = tiers.judge(model);
-                let judge = Box::new(ModelJudge { host, profile });
-                Self::Model { judge, seat, owner }
+                let (judge, hidden) = (tiers.judge(model), tiers.hidden.clone());
+                Self::Model {
+                    judge,
+                    hidden,
+                    seat,
+                    owner,
+                }
             }
         }
     }
@@ -430,20 +466,28 @@ impl Judge {
                     route.snapshot(visibility, now.0, now, after(10_000), sources);
                 (scope, Box::new(runner))
             }
-            Self::Model { judge, seat, owner } => {
+            Self::Model {
+                judge,
+                hidden,
+                seat,
+                owner,
+            } => {
                 let scope = JudgmentScope {
                     owner: owner.clone(),
                     visibility_scope: visibility,
                     reference_timestamp: now,
                     source_revision: now.0,
-                    model_path: model_judge::MODEL_PATH.into(),
-                    deadline: after(model_judge::DEADLINE_MS),
+                    model_path: judge.model_path().into(),
+                    deadline: after(judge.time_limit_ms()),
                 };
-                let judge = ModelJudge {
-                    host: judge.host.guarded(seat.clone(), sources),
-                    profile: judge.profile.clone(),
+                let host = Occasion {
+                    scope: scope.clone(),
+                    seat: seat.clone(),
+                    sources,
                 };
-                (scope, Box::new(judge))
+                let runner = JudgmentRunner::new(Some(judge.clone()), Arc::new(host))
+                    .with_hidden(hidden.clone());
+                (scope, Box::new(Detached(runner)))
             }
         }
     }

@@ -125,7 +125,7 @@ async fn too_long(format: Format, after_usage: AfterUsage) {
         let receipt = measurement.receipt((1, 1), &wire, None, None);
         assert!(receipt.rejected);
         assert_eq!(receipt.plain, Some(1920000));
-        assert_eq!(crate::usage::total(&receipt), None);
+        assert_eq!(psyche_outlets::usage::total(&receipt), None);
     }
 }
 

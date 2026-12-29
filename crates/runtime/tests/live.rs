@@ -73,13 +73,13 @@ impl Answering for Pieces {
 impl Model for Script {
     fn wire_after(&self, request: &Request, prior: Option<&Receipt>) -> Result<Wire, ModelError> {
         match self.format {
-            Some(format) => psyche_model::wire::wire_after(request, format, "stable", prior),
+            Some(format) => psyche_outlets::wire::wire_after(request, format, "stable", prior),
             None => self.wire(request),
         }
     }
     fn wire(&self, request: &Request) -> Result<Wire, ModelError> {
         if let Some(format) = self.format {
-            return psyche_model::wire::wire(request, format, "stable");
+            return psyche_outlets::wire::wire(request, format, "stable");
         }
         common::render(request)
     }
@@ -1591,7 +1591,7 @@ async fn a_sourced_note_without_a_seat_fails_before_sending() {
 
 #[tokio::test]
 async fn compaction_preserves_original_outcomes_and_sourced_notes_without_plugs() {
-    use psyche_model::replay::replay;
+    use psyche_outlets::replay::replay;
     use psyche_types::How;
     let dir = tempfile::tempdir().unwrap();
     let gate = Gate::new(Box::new(Deny));

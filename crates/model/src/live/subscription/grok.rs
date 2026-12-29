@@ -322,7 +322,7 @@ impl Prepared {
             return Err(fatal("The Grok client accepts only thinking effort levels").into());
         }
         if let Some(effort) = &turn.effort
-            && !crate::thinking::EFFORTS.contains(&effort.as_str())
+            && !psyche_outlets::thinking::EFFORTS.contains(&effort.as_str())
         {
             return Err(refused("Invalid model input"));
         }

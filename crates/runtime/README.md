@@ -17,7 +17,8 @@ Authorization and launch receipts must reach disk before releasing a worker.
 
 ## Performance and reliability gate
 
-Workspace tests run an offline loopback gateway with Python 3. A single
+The [Icarus kit](../../tests/icarus-kit/tests/gate.rs) joins the runtime to a real
+`Gateway` and runs an offline loopback server with Python 3. A single
 file-backed session executes 104 tools and checks 208 requests, streamed
 previews, final answers and recovery from a torn write. On Linux, peak RSS
 above the fourth turn must stay within 32 MiB over the next 100 turns.
@@ -235,7 +236,7 @@ The receipt numbers attempts within a request. Unknown counts stay null.
 When a provider declines a request before producing output, the line keeps
 its reported counts with `rejected: true`. Older lines default to false.
 Skip rejected rows in all totals and when selecting the previous request
-for cache comparisons. `psyche_model::usage::total` returns `None` for
+for cache comparisons. `psyche_outlets::usage::total` returns `None` for
 them. The private driver omits them from `Work::usage` even if recording
 is disabled or writing fails. Alternative hosts must exclude rejected
 counts from their returned usage.

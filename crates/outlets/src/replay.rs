@@ -38,6 +38,23 @@ pub fn private_request(run: &Private, max_output: u32) -> Request {
     }
 }
 
+/// Select the last distinct request in this run. Failed attempts at the
+/// current request must never become their own previous breakpoint.
+pub fn previous(items: &[Item], run: RunId, request: u64) -> Option<&Receipt> {
+    for item in items.iter().rev() {
+        if let Entry::Used(receipt) = &item.event {
+            if item.run == run && receipt.request == request {
+                if receipt.reset.is_some() {
+                    return None;
+                }
+                continue;
+            }
+            return Some(receipt);
+        }
+    }
+    None
+}
+
 fn withdrawn(sources: &[SourceRef], fallen: &HashSet<&SourceRef>) -> bool {
     sources.iter().any(|s| fallen.contains(s))
 }

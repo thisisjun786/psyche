@@ -12,8 +12,7 @@ psyche-children = { path = "../children" }
 psyche-compact = { path = "../compact" }
 psyche-types = { path = "../types" }
 psyche-record = { path = "../record" }
-psyche-model = { path = "../model" }
-psyche-outlets = { path = "../outlets" }
+psyche-outlets = { path = "../outlets", features = ["requests"] }
 psyche-loop = { path = "../loop" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

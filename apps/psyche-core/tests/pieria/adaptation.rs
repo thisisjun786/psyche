@@ -282,3 +282,37 @@ fn a_decision_made_elsewhere_never_hides_the_correction() {
     }
     writer.join().unwrap();
 }
+
+#[test]
+fn a_fork_limits_the_corrections_it_copied() {
+    for shorten in [false, true] {
+        let desk = Desk::new();
+        let mut rpc = desk.open("books");
+        case(&mut rpc, "invoices", "alpha", "sam");
+        let seq = rpc.say("The totals are hard to read.");
+        correct(&mut rpc, seq, "method", "direct");
+        assert!(desk.applies(&mut rpc));
+        if shorten {
+            rpc.shorten();
+        }
+        rpc.close();
+        let output = command(desk.root.path(), &desk.writer)
+            .args(["fork", "books", "branch"])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+
+        let mut rpc = desk.open("branch");
+        let rules = rpc.ask(json!({"type":"rules"}));
+        assert_eq!(rules["case"], "alpha", "{rules}");
+        let limit = |name: &str| format!("The current case is {name} for sam");
+        for (name, other) in [("beta", "alpha"), ("gamma", "beta")] {
+            let rules = case(&mut rpc, "invoices", name, "sam");
+            assert_eq!(rules["rules"][0]["applies"], false, "{rules}");
+            rpc.say("Go on.");
+            let request = desk.writer.requests().pop().unwrap().to_string();
+            assert!(request.contains(&limit(name)), "{shorten} {request}");
+            assert!(!request.contains(&limit(other)), "{shorten} {request}");
+        }
+    }
+}

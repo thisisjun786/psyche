@@ -18,7 +18,10 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 const CORRECTION: &str = "pieria_correction";
@@ -127,6 +130,8 @@ pub(crate) struct Adaptation {
     key: SessionKey,
     exclusions: Exclusions,
     repetitions: usize,
+    /// Whether this conversation began as a copy of another.
+    forked: AtomicBool,
 }
 
 impl Adaptation {
@@ -146,6 +151,7 @@ impl Adaptation {
             key,
             exclusions,
             repetitions,
+            forked: AtomicBool::new(false),
         }
     }
 
@@ -226,6 +232,7 @@ impl Adaptation {
             .entries(&self.key)
             .ok()
             .and_then(|e| e.origins.last().map(|(_, key)| key.name.clone()));
+        self.forked.store(parent.is_some(), Ordering::Relaxed);
         let inherited = match parent {
             Some(name) => self.place_of(&name).await?,
             None => None,
@@ -517,7 +524,6 @@ impl Adaptation {
             .map_err(|e| e.0)?;
         shown.retain(|(_, n)| n.from.iter().all(|source| !gone.contains(source)));
         let mut notes = Vec::new();
-        let mut current = BTreeSet::new();
         let mut left = NOTE_CHARS;
         for rule in book.rules() {
             let found = book.evaluate(&self.key, self.repetitions, place, rule);
@@ -528,7 +534,6 @@ impl Adaptation {
                 "{APPLIES} (task: {}, case: {}, recipient: {}): {}",
                 place.task, place.case, place.recipient, rule.change
             );
-            current.insert(text.clone());
             if shown.iter().any(|(_, n)| n.text == text) {
                 continue;
             }
@@ -550,22 +555,20 @@ impl Adaptation {
                 seen: Seen::ModelOnly,
             });
         }
-        // A fork's copied notes cite its parent's case, which stands on.
-        let limit = format!(
-            "The current case is {} for {} (task: {}). Corrections noted for any other case do not apply.",
-            place.case, place.recipient, place.task
-        );
-        let seen = |text: &str| shown.iter().any(|(_, n)| n.text == text);
-        if !seen(&limit)
-            && shown.iter().any(|(name, n)| {
-                name == NOTE && n.text.starts_with(APPLIES) && !current.contains(&n.text)
-            })
-        {
-            notes.push(Note {
-                text: limit,
-                from: vec![record(*case)],
-                seen: Seen::ModelOnly,
-            });
+        // A fork's copied notes and summary cite its parent's case, which
+        // stands on. Shortening can rename or reword them, so do not look for them.
+        if self.forked.load(Ordering::Relaxed) && !book.corrections.is_empty() {
+            let text = format!(
+                "The current case is {} for {} (task: {}). Corrections noted for any other case do not apply.",
+                place.case, place.recipient, place.task
+            );
+            if !shown.iter().any(|(_, n)| n.text == text) {
+                notes.push(Note {
+                    text,
+                    from: vec![record(*case)],
+                    seen: Seen::ModelOnly,
+                });
+            }
         }
         Ok(notes)
     }

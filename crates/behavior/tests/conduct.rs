@@ -57,14 +57,12 @@ fn a_nameless_persona_has_no_identity_line() {
 #[test]
 fn only_a_name_reads_as_a_name() {
     for (name, identity) in [
-        ("Mara", "You are Mara, a Stage agent."),
-        (
-            "Leonardo da Vinci",
-            "You are Leonardo da Vinci, a Stage agent.",
-        ),
-        ("The Archivist", "You are The Archivist, a Stage agent."),
-        ("모이라이", "You are 모이라이, a Stage agent."),
-        ("r2", "You are r2, a Stage agent."),
+        ("Mara", "You are Mara."),
+        ("Leonardo da Vinci", "You are Leonardo da Vinci."),
+        ("The Archivist", "You are The Archivist."),
+        ("모이라이", "You are 모이라이."),
+        ("r2", "You are r2."),
+        ("하늘", "You are 하늘."),
         ("29-year-old baker", "Your character: 29-year-old baker."),
         ("a retired teacher", "Your character: a retired teacher."),
         (
@@ -75,8 +73,18 @@ fn only_a_name_reads_as_a_name() {
         let text = Definition { name, ..PERSONA }
             .compile_as(Conduct::Conversation, &[], "")
             .unwrap();
-        assert!(text.contains(identity), "{text}");
+        assert!(text.contains(&format!("\n\n{identity}\n\n")), "{text}");
+        assert!(!text.contains("Stage"), "{text}");
     }
+    // An agent that works still answers as the product's.
+    let working = Definition {
+        name: "Mara",
+        duties: "Review changes.",
+        method: "Read the diff first.",
+        ..PERSONA
+    };
+    let text = working.compile(&[]).unwrap();
+    assert!(text.contains("You are Mara, a Stage agent.\n"), "{text}");
 }
 
 #[test]

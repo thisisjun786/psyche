@@ -4,6 +4,7 @@ use super::*;
 use crate::{protocol::Event, session::Input};
 use psyche_behavior::advice::{
     Action, Advice, CANDIDATE_LIMIT, Candidate, Decision, Materials, Passage, Reason, Turn,
+    speak_first,
 };
 use psyche_cognition::mind::recall::TypedJudge;
 use psyche_model::{
@@ -492,37 +493,20 @@ impl Judge {
         }
     }
 
-    /// Whether something the agent would say unprompted fits now. It has
-    /// nothing to propose, so only a reply can speak. `None` means that
-    /// nobody answered.
+    /// Whether something the agent would say unprompted fits now. Only a reply
+    /// speaks. `None` means that nobody answered.
     pub async fn contact(
         &self,
         session: &str,
         evidence: &str,
         sources: Vec<SourceRef>,
         cancel: &Cancel,
-    ) -> Option<(Action<'static>, Reason)> {
+    ) -> Option<Decision<'static>> {
         let (scope, outlet) = self.snapshot(format!("contact/{session}"), sources);
-        let turn = Turn {
-            evidence,
-            quiet: false,
-            skill: None,
-            delegate: None,
-            verified_skills: &[],
-            registered_delegates: &[],
-            min_confidence: CONFIDENCE,
-        };
         let watched = Watched::new(outlet.as_ref());
-        let decision = turn.decide(&watched, scope, cancel).await.ok()?;
-        if !watched.answered() {
-            return None;
-        }
-        let Decision { action, reason } = decision;
-        let action = match action {
-            Action::Reply => Action::Reply,
-            Action::Clarify => Action::Clarify,
-            _ => Action::Silence,
-        };
-        Some((action, reason))
+        let decision = speak_first(&watched, scope, evidence, CONFIDENCE, cancel)
+            .await
+            .ok()?;
+        watched.answered().then_some(decision)
     }
 }

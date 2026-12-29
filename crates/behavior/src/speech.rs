@@ -436,8 +436,46 @@ mod korean {
         }
     }
 
+    /// Whether one of the stems here ends in a wish: "-으면 좋겠어".
+    fn wishes(s: &Packed, at: usize, stems: &[&str]) -> bool {
+        follows(s, at, stems, "으면", &WISH)
+    }
+
+    /// Whether a stem, the link and one of the endings finish the request.
+    fn follows(s: &Packed, at: usize, stems: &[&str], link: &str, endings: &[&str]) -> bool {
+        stems.iter().any(|stem| {
+            s.text[at..]
+                .strip_prefix(stem)
+                .and_then(|rest| rest.strip_prefix(link))
+                .is_some_and(|rest| s.closes(s.text.len() - rest.len(), endings))
+        })
+    }
+
+    /// "안 했으면 좋겠어" and "안 해도 돼".
+    fn spares(s: &Packed, at: usize) -> bool {
+        s.text[at..].strip_prefix("안").is_some_and(|rest| {
+            let at = s.text.len() - rest.len();
+            wishes(s, at, &WISH_NONE) || follows(s, at, &MAY_SKIP, "", &FINE)
+        })
+    }
+
+    /// This place and those after any words that only fill the gap.
+    fn onward(s: &Packed, mut at: usize) -> Vec<usize> {
+        let mut places = vec![at];
+        while s.starts.contains(&at)
+            && let Some(word) = FILLERS
+                .iter()
+                .filter(|w| **w != "그만")
+                .find(|w| s.text[at..].starts_with(**w))
+        {
+            at += word.len();
+            places.push(at);
+        }
+        places
+    }
+
     /// Endings after "-지", as in "연락하지 말아 주세요".
-    const DO_NOT: [&str; 41] = [
+    const DO_NOT: [&str; 33] = [
         "마",
         "마요",
         "마라",
@@ -463,51 +501,170 @@ mod korean {
         "말아다오",
         "말도록",
         "말것",
-        "않았으면좋겠어",
-        "않았으면좋겠어요",
-        "않았으면좋겠습니다",
-        "않았으면해",
-        "않았으면해요",
-        "않았으면합니다",
-        "말았으면좋겠어",
-        "말았으면좋겠어요",
-        "말았으면해",
-        "말았으면해요",
         "않아도돼",
         "않아도돼요",
         "않아도됩니다",
         "않아도괜찮아",
         "않아도괜찮아요",
         "않으셔도돼요",
+        "않으셔도됩니다",
+        "않으셔도괜찮아요",
     ];
     /// These ask politely, with or without a question mark.
-    const WOULD_YOU: [&str; 5] = [
+    const WOULD_YOU: [&str; 9] = [
         "말아줄래",
         "말아줄래요",
         "말아주실래요",
         "말아주시겠어요",
         "말아주시겠습니까",
+        "말아줄수있어",
+        "말아줄수있어요",
+        "말아주실수있어요",
+        "말아주실수있나요",
     ];
-    const NO_NEED: [&str; 17] = [
+    /// What a soft request ends with: "…지 않았으면 좋겠어", "…지 말아줬으면 해".
+    const WISH: [&str; 18] = [
+        "좋겠어",
+        "좋겠어요",
+        "좋겠습니다",
+        "좋겠다",
+        "좋겠네",
+        "좋겠네요",
+        "좋겠는데",
+        "좋겠는데요",
+        "해",
+        "해요",
+        "합니다",
+        "싶어",
+        "싶어요",
+        "싶습니다",
+        "고맙겠어",
+        "고맙겠어요",
+        "고맙겠습니다",
+        "감사하겠습니다",
+    ];
+    /// After "-지", in front of "-으면".
+    const WISH_NOT: [&str; 6] = ["않았", "않으셨", "말았", "마셨", "말아줬", "말아주셨"];
+    /// After "안", in front of "-으면".
+    const WISH_NONE: [&str; 17] = [
+        "했",
+        "하셨",
+        "해줬",
+        "해주셨",
+        "줬",
+        "주셨",
+        "보냈",
+        "보내셨",
+        "보내줬",
+        "보내주셨",
+        "왔",
+        "물었",
+        "물어보셨",
+        "물어봤",
+        "울렸",
+        "울리셨",
+        "띄웠",
+    ];
+    /// After "안", in front of "돼": "안 물어봐도 돼".
+    const MAY_SKIP: [&str; 16] = [
+        "해도",
+        "하셔도",
+        "해줘도",
+        "해주셔도",
+        "줘도",
+        "주셔도",
+        "보내도",
+        "보내셔도",
+        "보내줘도",
+        "보내주셔도",
+        "와도",
+        "물어도",
+        "물으셔도",
+        "물어봐도",
+        "물어보셔도",
+        "울려도",
+    ];
+    const FINE: [&str; 6] = ["돼", "돼요", "됩니다", "괜찮아", "괜찮아요", "괜찮습니다"];
+    /// "알림 꺼줘".
+    const OFF: [&str; 13] = [
+        "꺼",
+        "꺼요",
+        "꺼줘",
+        "꺼줘요",
+        "꺼주세요",
+        "꺼주십시오",
+        "꺼주라",
+        "꺼라",
+        "꺼놔",
+        "꺼놔줘",
+        "꺼둬",
+        "끄세요",
+        "끄자",
+    ];
+    const WOULD_YOU_OFF: [&str; 7] = [
+        "꺼줄래",
+        "꺼줄래요",
+        "꺼주실래요",
+        "꺼주시겠어요",
+        "꺼줄수있어",
+        "꺼줄수있어요",
+        "꺼주실수있나요",
+    ];
+    /// Words that can stand between the object and its verb, as in "연락은
+    /// 이제 그만", or between a recipient and the object. Longer ones first.
+    const FILLERS: [&str; 38] = [
+        "이제는",
+        "이제",
+        "이젠",
+        "더이상은",
+        "더이상",
+        "더는",
+        "이상",
+        "더",
+        "다시는",
+        "다시",
+        "당분간은",
+        "당분간",
+        "한동안",
+        "앞으로는",
+        "앞으로",
+        "오늘은",
+        "오늘",
+        "지금은",
+        "지금",
+        "절대로",
+        "절대",
+        "먼저",
+        "자꾸",
+        "굳이",
+        "일일이",
+        "많이",
+        "자주",
+        "그만",
+        "그냥",
+        "일단",
+        "제발",
+        "직접",
+        "따로",
+        "함부로",
+        "전부",
+        "모두",
+        "좀",
+        "다",
+    ];
+    const NO_NEED: [&str; 10] = [
         "필요없어",
         "필요없어요",
         "필요없습니다",
         "필요없다",
-        "안해도돼",
-        "안해도돼요",
-        "안해도됩니다",
-        "안해줘도돼",
-        "안보내도돼",
-        "안보내도돼요",
-        "안했으면좋겠어",
-        "안했으면좋겠어요",
-        "안했으면해",
-        "안왔으면좋겠어",
-        "안왔으면좋겠어요",
+        "안받고싶어",
+        "안받고싶어요",
+        "받고싶지않아",
+        "받고싶지않아요",
         "사절",
         "금지",
     ];
-    const IMPERATIVE: [&str; 21] = [
+    const IMPERATIVE: [&str; 28] = [
         "해",
         "해요",
         "해줘",
@@ -529,6 +686,13 @@ mod korean {
         "주세요",
         "시켜",
         "시키세요",
+        "주십시오",
+        "해주십시오",
+        "보내주십시오",
+        "하셔도돼요",
+        "주셔도돼요",
+        "받고싶어",
+        "받고싶어요",
     ];
     const CUT: [&str; 6] = ["끊어", "끊어요", "끊어줘", "끊어주세요", "끊자", "끊어라"];
     const PARTICLES: [&str; 13] = [
@@ -589,7 +753,7 @@ mod korean {
     }
 
     fn denies(s: &Packed, at: usize, asks: bool) -> bool {
-        s.closes(at, &WOULD_YOU) || (!asks && s.closes(at, &DO_NOT))
+        s.closes(at, &WOULD_YOU) || (!asks && (s.closes(at, &DO_NOT) || wishes(s, at, &WISH_NOT)))
     }
 
     fn me(word: &str) -> bool {
@@ -621,6 +785,85 @@ mod korean {
             to.or(with)
                 .is_some_and(|who| !me(who) && who != "내" && !who.is_empty())
         })
+    }
+
+    /// Whether "…에" says when, as in "밤에 연락하지 마", or names the person's
+    /// own device. Any other place, such as "거래처에", receives the contact.
+    fn moment(word: &str) -> bool {
+        const WHOLE: [&str; 9] = ["전", "후", "뒤", "주", "달", "밤", "낮", "폰", "일"];
+        const ENDS: [&str; 45] = [
+            "때",
+            "중",
+            "날",
+            "동안",
+            "시간",
+            "시각",
+            "순간",
+            "기간",
+            "사이",
+            "이전",
+            "이후",
+            "직전",
+            "직후",
+            "오전",
+            "오후",
+            "아침",
+            "점심",
+            "저녁",
+            "새벽",
+            "한밤",
+            "요일",
+            "휴일",
+            "평일",
+            "생일",
+            "당일",
+            "주말",
+            "연말",
+            "월말",
+            "명절",
+            "연휴",
+            "방학",
+            "휴가",
+            "평소",
+            "나중",
+            "이번",
+            "다음",
+            "수업",
+            "회의",
+            "근무",
+            "업무",
+            "식사",
+            "시험",
+            "휴대폰",
+            "핸드폰",
+            "화면",
+        ];
+        WHOLE.contains(&word)
+            || ENDS.iter().any(|end| word.ends_with(end))
+            || ["시", "분", "일", "월", "년"].iter().any(|unit| {
+                word.strip_suffix(unit)
+                    .and_then(|number| number.chars().next_back())
+                    .is_some_and(|c| c.is_ascii_digit() || "한두세네섯곱덟홉열".contains(c))
+            })
+    }
+
+    /// Whether the contact goes to or comes from somebody else: "거래처에 연락하지
+    /// 마" or "친구가 연락 안 했으면 좋겠어". Read only the word next to the object,
+    /// because an earlier one can belong to another clause.
+    fn elsewhere(words: &[&str]) -> bool {
+        const YOU: [&str; 5] = ["네가", "니가", "너가", "당신이", "그쪽이"];
+        const TO_ME: [&str; 6] = ["나한테", "저한테", "나에게", "저에게", "내게", "제게"];
+        let Some(word) = words
+            .iter()
+            .rfind(|w| !FILLERS.contains(w) && !TO_ME.contains(w))
+        else {
+            return false;
+        };
+        let to = ["에다가는", "에다가", "에다", "에는", "에도", "에"]
+            .iter()
+            .find_map(|p| word.strip_suffix(p));
+        to.is_some_and(|place| !place.is_empty() && !moment(place))
+            || (["이", "가"].iter().any(|p| word.ends_with(p)) && !YOU.contains(word))
     }
 
     /// Only words that can stand in front of "신경 쓰지 마" without giving it
@@ -692,46 +935,71 @@ mod korean {
                     continue;
                 }
                 let words = s.before(at);
-                if !mine(&words) {
+                if !mine(&words) || elsewhere(&words) {
                     continue;
                 }
-                if verbs
-                    .iter()
-                    .flat_map(|verb| negated(s, end, verb))
-                    .any(|stem| denies(s, stem, asks))
+                if onward(s, end)
+                    .into_iter()
+                    .any(|end| ends_contact(s, object, verbs, end, asks))
                 {
                     return true;
                 }
                 if asks {
                     continue;
                 }
-                if object != "말"
-                    && (s.closes(end, &NO_NEED) || (object == "연락" && s.closes(end, &CUT)))
-                {
-                    return true;
-                }
-                // "연락 그만해" and "그만 좀 연락해".
-                if let Some(rest) = s.text[end..].strip_prefix("그만") {
-                    let stop = s.text.len() - rest.len();
-                    let stop = stop
-                        + if rest.starts_with('좀') {
-                            "좀".len()
-                        } else {
-                            0
-                        };
-                    if s.finished(stop) || s.closes(stop, &IMPERATIVE) {
-                        return true;
-                    }
-                }
                 let prefix = words.concat();
                 if (prefix.ends_with("그만") || prefix.ends_with("그만좀"))
-                    && s.closes(end, &IMPERATIVE)
+                    && (s.closes(end, &IMPERATIVE) || wishes(s, end, &WISH_NONE))
                 {
                     return true;
                 }
             }
         }
-        false
+        // "알림 좀 꺼줘". "카톡 알림 꺼줘" is about another program.
+        objects(s, "알림").any(|(at, end)| {
+            bare(&s.before(at))
+                && onward(s, end).into_iter().any(|end| {
+                    s.closes(end, &WOULD_YOU_OFF)
+                        || (!asks
+                            && (s.closes(end, &OFF) || wishes(s, end, &["껐", "꺼줬", "꺼주셨"])))
+                })
+        })
+    }
+
+    /// Whether what follows the object here asks for it to end.
+    fn ends_contact(s: &Packed, object: &str, verbs: &[&str], end: usize, asks: bool) -> bool {
+        if verbs
+            .iter()
+            .flat_map(|verb| negated(s, end, verb))
+            .any(|stem| denies(s, stem, asks))
+        {
+            return true;
+        }
+        if asks {
+            return false;
+        }
+        if object == "말" {
+            if s.text[end..].strip_prefix("안").is_some_and(|rest| {
+                wishes(
+                    s,
+                    s.text.len() - rest.len(),
+                    &["걸었", "거셨", "걸어줬", "걸어주셨", "시켰", "시키셨"],
+                )
+            }) {
+                return true;
+            }
+        } else if s.closes(end, &NO_NEED)
+            || spares(s, end)
+            || (object == "연락" && s.closes(end, &CUT))
+        {
+            return true;
+        }
+        // "연락 그만해" and "연락은 이제 그만 주세요".
+        s.text[end..].strip_prefix("그만").is_some_and(|rest| {
+            let rest = rest.strip_prefix('좀').unwrap_or(rest);
+            let stop = s.text.len() - rest.len();
+            s.finished(stop) || s.closes(stop, &IMPERATIVE) || wishes(s, stop, &WISH_NONE)
+        })
     }
 
     fn quiet(s: &Packed, asks: bool) -> bool {
@@ -815,17 +1083,139 @@ mod korean {
                 &["", "야", "예요", "입니다", "부탁", "부탁해", "부탁해요"],
                 false,
             )
-            || any(
-                "방해",
-                &[
-                    "안했으면좋겠어",
-                    "안했으면좋겠어요",
-                    "안했으면해",
-                    "그만해",
-                    "그만해줘",
-                ],
-                false,
-            )
+            || any("방해", &["그만해", "그만해줘"], false)
+            || objects(s, "방해").any(|(_, end)| spares(s, end))
+    }
+
+    /// What stands in front of "-면 좋겠어".
+    fn wished(packed: &str) -> Option<&str> {
+        WISH.iter()
+            .find_map(|wish| packed.strip_suffix(wish)?.strip_suffix('면'))
+    }
+
+    /// A wish about the agent's answers, as the plain request it stands for:
+    /// "이모지 안 썼으면 좋겠어" or "이모지는 빼줬으면 해". "앞으로 안 아팠으면 좋겠어"
+    /// is a hope about life and "남편이 도와줬으면 좋겠어" about somebody else.
+    fn softened(words: &[&str], rest: &str) -> Option<String> {
+        const WRITING: [&str; 26] = [
+            "썼",
+            "쓰셨",
+            "적었",
+            "적으셨",
+            "불렀",
+            "부르셨",
+            "넣었",
+            "넣으셨",
+            "뺐",
+            "빼셨",
+            "붙였",
+            "붙이셨",
+            "달았",
+            "섞었",
+            "섞으셨",
+            "줄였",
+            "줄이셨",
+            "바꿨",
+            "바꾸셨",
+            "말했",
+            "말하셨",
+            "말씀하셨",
+            "답했",
+            "답하셨",
+            "답변했",
+            "답변하셨",
+        ];
+        /// In front of "-지 않았으면" and "-지 말았으면".
+        const STEMS: [&str; 10] = [
+            "쓰", "적", "부르", "넣", "빼", "붙이", "달", "섞", "줄이", "바꾸",
+        ];
+        /// With "하다", what the agent does when it answers.
+        const TALK: [&str; 22] = [
+            "말로",
+            "말",
+            "답",
+            "답변",
+            "대답",
+            "사용",
+            "설명",
+            "요약",
+            "정리",
+            "반복",
+            "표시",
+            "번역",
+            "생략",
+            "추가",
+            "포함",
+            "인사",
+            "사과",
+            "질문",
+            "추천",
+            "농담",
+            "칭찬",
+            "이야기",
+        ];
+        /// "돈 안 썼으면" and "신경 안 썼으면" are not about writing.
+        const SPENT: [&str; 4] = ["돈", "신경", "힘", "마음"];
+        /// These end like a subject and are none.
+        const NO_SUBJECT: [&str; 10] = [
+            "없이",
+            "같이",
+            "많이",
+            "굳이",
+            "일일이",
+            "깊이",
+            "길이",
+            "차이",
+            "평가",
+            "추가",
+        ];
+        let other = words.iter().any(|w| {
+            ["이", "가", "께서", "에서"].iter().any(|p| w.ends_with(p))
+                && !NO_SUBJECT.iter().any(|n| w.ends_with(n))
+                && !["네가", "니가", "너가", "당신이"].contains(w)
+        });
+        if other {
+            return None;
+        }
+        // "빼줬으면 해", "말아주시면 좋겠어요": asked of the listener.
+        let asked = ["줬으", "주셨으", "주시", "주"]
+            .iter()
+            .find_map(|end| rest.strip_suffix(end));
+        if let Some(stem) = asked {
+            return Some(format!("{stem}줘"));
+        }
+        let done = rest.strip_suffix('으')?;
+        let talk = |text: &str| {
+            let text = text.strip_suffix('안').unwrap_or(text);
+            let text = ["은", "는", "을", "를", "도", "좀"]
+                .iter()
+                .find_map(|p| text.strip_suffix(p))
+                .unwrap_or(text);
+            TALK.iter().any(|noun| text.ends_with(noun))
+        };
+        let denied = ["않았", "않으셨", "말았", "마셨"]
+            .iter()
+            .find_map(|end| done.strip_suffix(end)?.strip_suffix('지'));
+        let fits = match denied {
+            Some(verb) => {
+                STEMS.iter().any(|stem| verb.ends_with(stem))
+                    || verb.strip_suffix('하').is_some_and(talk)
+            }
+            None => {
+                WRITING.iter().any(|verb| done.ends_with(verb))
+                    || ["했", "하셨"]
+                        .iter()
+                        .find_map(|end| done.strip_suffix(end))
+                        .is_some_and(talk)
+            }
+        };
+        let spent = words.iter().any(|w| {
+            SPENT.iter().any(|noun| {
+                w.strip_prefix(noun)
+                    .is_some_and(|p| ["", "은", "는", "을", "를", "도"].contains(&p))
+            })
+        });
+        (fits && !spent).then(|| format!("{done}줘"))
     }
 
     /// A word that makes a request last, and a verb that asks for it.
@@ -931,7 +1321,13 @@ mod korean {
         {
             return false;
         }
-        let packed: String = words.concat();
+        let mut packed: String = words.concat();
+        if let Some(wish) = wished(&packed) {
+            let Some(plain) = softened(&words, wish) else {
+                return false;
+            };
+            packed = plain;
+        }
         let asks = ASKS.iter().any(|e| packed.ends_with(e));
         let one_off = ONCE.iter().any(|verb| {
             packed

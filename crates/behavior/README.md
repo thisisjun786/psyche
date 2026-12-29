@@ -28,7 +28,7 @@ List required tools in `needs` or use `&[]` when none are required. Pass the act
 
 The [common rules](shared.md) always come first for an agent that works. A character or companion that only talks can use `Conduct::Conversation` with `Definition::compile_as` or `Behavior::with_conduct`. Its instructions open with a [short floor](conversation.md) about outside content, corrections, permissions and secrets, so its own voice leads. It may leave out its name, duties and method. Choose the conduct from what the product declares, never from a conversation.
 
-A `name` that describes somebody, such as `29-year-old baker`, is written as `Your character: …` or `Your role: …` instead of `You are …`.
+A `name` that describes somebody, such as `29-year-old baker`, is written as `Your character: …` or `Your role: …` instead of `You are …`. A named agent that works reads `You are Mara, a Harbor Desk agent.` One that only talks reads `You are Mara.`
 
 Pass a trusted procedure or worker kit selected by the host to `Definition::compile_with_specialist(tools, specialist)` or `Behavior::with_specialist(owner, definition, tools, specialist)`. It follows the common rules, ahead of product rules and agent identity. The ordinary constructors omit this section. Each product chooses when to reply and how to corroborate outside claims.
 
@@ -61,6 +61,8 @@ Send only after `Placement::Recorded` and the usual source checks in `history::p
 
 For a direct turn, give `advice::Turn::decide` the current visible evidence, the core's verified skills and registered delegates, and its quiet preference. A single judgment batch checks response type, willingness and evidence. Abstention produces silence. Cancellation, a stale scope or an outage stops the decision. A proposal carries no execution authority.
 
+For a message nobody is waiting for, such as a check-in, call `advice::speak_first`. The message is already written, so the judge only chooses between sending it and silence, and separately says whether the person would welcome it. Both must clearly agree. Apply the person's request for quiet before asking.
+
 To choose from several notes, skills or delegates, pass `advice::Materials` to `advice::Turn::advise`. It sends at most three batches, each depending on answers from the one before:
 
 1. Check whether a response is welcome. Score each passage for relevance, ask separately whether it supports the turn, and score skill and delegate summaries.
@@ -77,7 +79,7 @@ Call `Phrasing::render` only after deciding the work. Pass the worker only the r
 
 ## Read a request for quiet or a lasting correction
 
-`speech::intent` recognizes a direct request in English or Korean to stop contact or not to disturb, without a model. It returns `Unclear` for quotations, questions, reported speech and requests about someone else. `Unclear` is neither a stop nor a welcome reply. `speech::correction` recognizes a lasting change the person asks for, as in "From now on, use commas". The host decides what follows and keeps the record.
+`speech::intent` recognizes a direct request in English or Korean to stop contact or not to disturb, without a model. It returns `Unclear` for quotations, questions, reported speech and requests about someone else. `Unclear` is neither a stop nor a welcome reply. `speech::correction` recognizes a lasting change the person asks for, as in "From now on, use commas" or "앞으로 이모지는 빼줬으면 해". The host decides what follows and keeps the record.
 
 ```rust
 use psyche_behavior::speech::{Intent, correction, intent};

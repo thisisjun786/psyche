@@ -1,18 +1,20 @@
-"""Retry failed push jobs once, then propose only a separately confirmed inverse."""
+"""Track trunk failures through retries, verified repairs and passing CI."""
 
 from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
 from urllib.parse import urlencode
 
 from scripts.ci import revert_finish, revert_probe, revert_status
-from scripts.ci.nightly_issue import _gh
+from scripts.ci.auto_revert import RETRY_PASSED
+from scripts.ci.nightly_issue import _gh, _paged
 from scripts.ci.revert_publish import create
-from scripts.ci.revert_run import failures, retry_once, trunk_of
+from scripts.ci.revert_run import failures, git, retry_once, trunk_of
 from scripts.ci.revert_search import Unproved, search
 
 
@@ -63,6 +65,57 @@ def identify(api, repo, run):
                   lambda sha: revert_probe.probe(repo, branch, sha, job), evidence)
 
 
+def by_actions(item):
+    author = item.get("user") or {}
+    return all(author.get(k) == v for k, v in revert_status.BOT.items())
+
+
+def close_issue(api, path, run, *, retry=False):
+    issue = api(path)
+    if issue["state"] != "open":
+        return
+    url = run["html_url"] + ("/attempts/2" if retry else "")
+    text = f"[CI passed]({url}) at `{run['head_sha']}`."
+    if retry:
+        text += f" {RETRY_PASSED}"
+    # A retry and its workflow_run event can both finish an interrupted close.
+    marker = f"<!-- resolved-by-ci:{run['id']} -->"
+    comments = _paged(api, f"{path}/comments") if issue.get("comments") else []
+    if not any(by_actions(c) and marker in c["body"] for c in comments):
+        api(f"{path}/comments", method="POST", body={"body": f"{text}\n\n{marker}"})
+    api(path, method="PATCH", body={"state": "closed"})
+
+
+def resolve(api, repo, run):
+    root = f"repos/{repo}/issues"
+    query = urlencode({"state": "open", "creator": revert_status.BOT["login"]})
+    issues = _paged(api, f"{root}?{query}")
+    if not issues:
+        return
+    tip = run["head_sha"]
+    # Only trust commits on the checked-out default branch.
+    if not revert_status.SHA.fullmatch(tip) or git("merge-base", tip, "HEAD").strip() != tip:
+        return
+    # Git lengthens ambiguous abbreviations, so only unique 12-digit IDs match.
+    ancestors = set(git("rev-list", "--abbrev-commit", "--abbrev=12", tip).splitlines())
+    title = re.compile(rf"CI: {re.escape(run['head_branch'])} failed at ([0-9a-f]{{12}})(?: and was not repaired)?")
+    for issue in issues:
+        if issue["state"] != "open" or "pull_request" in issue or not by_actions(issue):
+            continue
+        match = title.fullmatch(issue["title"])
+        if not match or match[1] not in ancestors:
+            continue
+        # An older success can finish after a different run failed on the same commit.
+        if match[1] == tip[:12] and issue["created_at"] >= run["created_at"]:
+            body = issue.get("body") or ""
+            url = run["html_url"]
+            if run["run_attempt"] < 2 or not body.startswith((
+                f"[Initial failure]({url}/attempts/1).", f"CI failed at {tip} ({url}),"
+            )):
+                continue
+        close_issue(api, f"{root}/{issue['number']}", run)
+
+
 def handle(api, repo, run, phase):
     branch, tip = run["head_branch"], run["head_sha"]
     root = f"repos/{repo}/issues"
@@ -100,7 +153,11 @@ def handle(api, repo, run, phase):
                 api(f"{root}/{issue}", method="PATCH", body={"state": "closed"})
             return
         if reason := retry_once(api, repo, run):
-            comment(reason)
+            if reason == RETRY_PASSED:
+                # A token-triggered retry may not emit a workflow_run event.
+                close_issue(api, f"{root}/{issue}", run, retry=True)
+            else:
+                comment(reason)
             return
         culprit = identify(api, repo, run)
         comment(f"Failure confirmed on `{culprit}`. Preparing a draft. If publication fails, repair manually.")
@@ -116,9 +173,13 @@ def handle(api, repo, run, phase):
 def main():
     event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
     run = event["workflow_run"]
-    if (run["path"] == ".github/workflows/ci.yml" and run["head_branch"] == trunk_of(event)
-            and run["event"] in ("push", "schedule") and run["run_attempt"] == 1
-            and run["conclusion"] == "failure"):
+    if run["path"] != ".github/workflows/ci.yml" or run["head_branch"] != trunk_of(event):
+        return
+    if sys.argv[1:] == ["resolve"]:
+        full = (run["event"] == "workflow_dispatch" and run.get("display_title") == f"Full CI {run['head_sha']}")
+        if run["conclusion"] == "success" and (run["event"] in ("push", "schedule") or full):
+            resolve(_gh, os.environ["GITHUB_REPOSITORY"], run)
+    elif run["event"] in ("push", "schedule") and run["run_attempt"] == 1 and run["conclusion"] == "failure":
         handle(_gh, os.environ["GITHUB_REPOSITORY"], run, sys.argv[1])
 
 

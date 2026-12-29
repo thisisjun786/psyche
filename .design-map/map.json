@@ -3295,9 +3295,9 @@
         474
       ],
       "proof": {
-        "commit": "f3db7caf76f7dfa8a17f2f006c3d2e10e7e10573",
+        "commit": "d66c3b3a5256a293bd973275089245751880262c",
         "checked_at": "2026-12-30",
-        "evidence": "89 masking tests passed. Versions stay readable in dependencies. Codes, tokens, registered secrets, tagged YAML collections, multiline secrets and form credentials stay masked."
+        "evidence": "90 masking tests passed. Versions stay readable in dependencies. Codes, tokens, registered secrets, tagged YAML collections, nested multiline secrets and quoted form credentials stay masked."
       }
     },
     {

@@ -18,6 +18,7 @@ pub(crate) const SETTING: &str = "PSYCHE_CALL_KINDS";
 pub(crate) const KEY_PREFIX: &str = "PSYCHE_KEY_";
 const BACKGROUND: &str = "background";
 const MODEL: &str = "PSYCHE_BACKGROUND_MODEL";
+const MAX_OUTPUT: &str = "PSYCHE_MAX_OUTPUT";
 
 /// Output tokens for one background memory request, thinking included.
 /// A reasoning model spends this on thinking first. Comparing or extracting
@@ -25,7 +26,9 @@ const MODEL: &str = "PSYCHE_BACKGROUND_MODEL";
 /// holds up that work until its claim expires.
 pub(crate) const MEMORY: u32 = 32_768;
 pub(crate) const SHORT: u32 = 4096;
-const CHAT: u32 = 8192;
+/// Output tokens for one chat answer, thinking included. A configured context
+/// window lowers it when the conversation leaves less room.
+const CHAT: u32 = 32_768;
 
 /// Where one kind of call goes.
 #[derive(Clone, PartialEq, Eq)]
@@ -84,6 +87,8 @@ struct Entry {
 pub(crate) struct Calls {
     background: Entry,
     kinds: BTreeMap<CallKind, Entry>,
+    /// `PSYCHE_MAX_OUTPUT`, for a chat entry without its own limit.
+    max_output: Option<u32>,
 }
 
 /// The settings left after every fallback.
@@ -172,6 +177,11 @@ impl Calls {
                 }
             }
         }
+        if let Some(raw) = lookup(MAX_OUTPUT).map_err(|_| format!("invalid {MAX_OUTPUT}"))? {
+            let limit = output_limit(&raw)
+                .ok_or_else(|| format!("{MAX_OUTPUT} must be a positive integer"))?;
+            calls.max_output = Some(limit);
+        }
         // A selected subscription stands in for the shared address and key.
         let selected = subscription::selected(|name| lookup(name).ok().flatten())?;
         if let Some(provider) = selected {
@@ -212,7 +222,10 @@ impl Calls {
     }
 
     pub fn chat_max_output(&self) -> u32 {
-        self.chat().and_then(|c| c.max_output).unwrap_or(CHAT)
+        self.chat()
+            .and_then(|c| c.max_output)
+            .or(self.max_output)
+            .unwrap_or(CHAT)
     }
 
     fn endpoints(&self) -> impl Iterator<Item = (&'static str, &Endpoint)> {
@@ -447,6 +460,11 @@ impl Entry {
         }
         Ok(entry)
     }
+}
+
+/// Read an output limit given as text by an option or a variable.
+pub(crate) fn output_limit(text: &str) -> Option<u32> {
+    text.parse().ok().filter(|&limit| limit > 0)
 }
 
 fn tokens(value: &Value) -> Option<u32> {

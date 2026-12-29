@@ -856,6 +856,12 @@ fn settings(
                 "effort differs from the recorded session",
             ));
         }
+        if options.max_output.is_some_and(|v| v != saved.max_output) {
+            return Err(Failure::new(
+                code,
+                "output limit differs from the recorded session",
+            ));
+        }
         let matches = |fixed: &str| {
             if let Some(bytes) = addition_bytes {
                 return options.instructions.is_none()
@@ -894,7 +900,9 @@ fn settings(
         model: model.model,
         effort,
         thinking,
-        max_output: calls.chat_max_output(),
+        max_output: options
+            .max_output
+            .unwrap_or_else(|| calls.chat_max_output()),
         lane: Lane("chat".into()),
         fixed: String::new(),
         tail: String::new(),

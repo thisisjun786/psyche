@@ -218,8 +218,8 @@ impl Store {
     }
 
     /// Run the shipped engine's background worker on the untouched journal.
-    /// It extracts and compares with the live model as Core does, before any
-    /// question exists. What it fails to keep counts against Moirai.
+    /// It extracts with the live model as Core does, before any question
+    /// exists. What it fails to keep counts against Moirai.
     pub async fn learn(&self) -> Result<(Vec<Decision>, Vec<crate::runner::Call>), String> {
         let engine = psyche_core::live::memory_engine(
             self.seat.clone(),

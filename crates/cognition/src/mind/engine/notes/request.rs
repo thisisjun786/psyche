@@ -112,6 +112,7 @@ impl Sessions {
         view: &dyn View,
         mut query: Query<'_>,
         deadline: Instant,
+        contested: &mut Option<(u64, u64)>,
     ) -> Result<Option<(Note, Vec<Quote>)>, PlugError> {
         let limit = query.chars;
         loop {
@@ -124,6 +125,7 @@ impl Sessions {
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .observe(&result.ranking);
+            *contested = result.contested;
             let Some(note) = result.note else {
                 return Ok(None);
             };

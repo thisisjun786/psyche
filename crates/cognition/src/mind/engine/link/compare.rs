@@ -7,9 +7,14 @@ use crate::mind::{
     engine::{Engine, Work, kind, record},
     thought::Question,
 };
-use psyche_outlets::{At, Json, Owner, commit::Proposal, run::WorkerError};
+use psyche_outlets::{
+    At, Json, Owner,
+    commit::{Proposal, StepKey},
+    run::WorkerError,
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::{collections::HashSet, sync::PoisonError};
 
 fn describe(c: &Claim) -> Value {
     json!({
@@ -124,6 +129,46 @@ impl Pairs {
 }
 
 impl Engine {
+    /// The comparison a recall asked for, unless it is settled or either
+    /// statement has gone. A verdict of any kind ends the matter, and so does
+    /// a step the host gave up.
+    pub(in crate::mind::engine) fn contested_work(
+        &self,
+        owner: &Owner,
+        ledger: &Ledger,
+        blocked: &HashSet<StepKey>,
+    ) -> Result<Vec<Work>, WorkerError> {
+        let mut contested = self
+            .contested
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let Some((a, b)) = contested.get(owner).copied() else {
+            return Ok(vec![]);
+        };
+        let key = format!("{a}/{b}");
+        if blocked.contains(&StepKey(format!("compare/1/{key}"))) {
+            return Ok(vec![]);
+        }
+        let ends = [record(a), record(b)];
+        let standing = |id: &u64| {
+            !ledger.hidden.contains(id)
+                && ledger
+                    .rows
+                    .binary_search_by_key(id, |r| r.seq)
+                    .is_ok_and(|i| ledger.rows[i].proposal.kind == kind::CLAIM)
+        };
+        let settled = ledger.rows.iter().any(|r| {
+            r.proposal.kind == kind::VERDICT
+                && ends.iter().all(|end| r.proposal.made_from.contains(end))
+        });
+        if settled || ledger.finished("compare", &key) || ![a, b].iter().all(standing) {
+            contested.remove(owner);
+            return Ok(vec![]);
+        }
+        drop(contested);
+        self.recompare(owner, ledger, 1, &Pairs([(a, b)].into()))
+    }
+
     pub(in crate::mind::engine) fn recompare(
         &self,
         owner: &Owner,

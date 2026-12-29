@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 use crate::{
-    Ledger, Query,
+    Client, Ledger, Query,
     embedding::Measured,
     index::{self, Models},
     seat::Seat,
@@ -78,7 +78,22 @@ async fn opening(
     Ok(best)
 }
 
-pub async fn search(mut ledger: Ledger, q: &Query, models: Models) -> Result<(Value, Arc<Seat>)> {
+// Everything but the cancel handle is a plain copy.
+fn again<'a>(query: &recall::Query<'a>) -> recall::Query<'a> {
+    recall::Query {
+        cancel: query.cancel.clone(),
+        ..*query
+    }
+}
+
+/// With `compare`, the model may settle one pair of conflicting statements
+/// among the results. The search is then repeated with its verdict.
+pub async fn search(
+    mut ledger: Ledger,
+    q: &Query,
+    models: Models,
+    compare: Option<&Client>,
+) -> Result<(Value, Arc<Seat>)> {
     ensure!(!q.question.trim().is_empty(), "empty question");
     let start = Instant::now();
     let embed = models.embed()?;
@@ -109,7 +124,19 @@ pub async fn search(mut ledger: Ledger, q: &Query, models: Models) -> Result<(Va
     let embed_ms = search.elapsed().as_millis();
     let limit = usize::try_from(q.tokens)?;
     query.seat = Some(seat.as_ref());
-    let mut out = memories(&seat, view, query, limit).await?;
+    let mut out = memories(&seat, view.clone(), again(&query), limit).await?;
+    let pair = serde_json::from_value::<Option<(u64, u64)>>(out["contested"].clone())?;
+    if let (Some(client), Some(pair)) = (compare, pair) {
+        let engine = seat.engine(view.clone(), client.model().into());
+        // Any failure here leaves a complete answer to the question.
+        if matches!(
+            crate::drive::compare(&seat, &engine, client, pair).await,
+            Ok(true)
+        ) {
+            out = memories(&seat, view, query, limit).await?;
+        }
+        out["compare_calls"] = client.report();
+    }
     out["now"] = json!(now.to_rfc3339());
     out["load_ms"] = json!(load_ms);
     out["project_ms"] = json!(project_ms);
@@ -219,7 +246,7 @@ async fn memories(
     Ok(json!({"text":text,"items":items,"source_ids":sources,
         "opening":first,"opening_tokens":first_tokens,"heard":heard,"heard_tokens":encoder.count_ordinary(heard),
         "paths":paths,"judge":ranked.ranking.judge.as_ref().map(status),"delivered":given,
-        "memory_tokens":tokens,"recall_ms":recall_ms}))
+        "contested":ranked.contested,"memory_tokens":tokens,"recall_ms":recall_ms}))
 }
 
 fn join(first: &str, heard: &str) -> String {

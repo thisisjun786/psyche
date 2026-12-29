@@ -10,9 +10,71 @@ mod update;
 use psyche_core::cli::{self, Command, Exit};
 use psyche_core::config;
 use psyche_core::program::{self, Failure};
-use std::io::{self, Write};
+use std::io::{self, IsTerminal, Write};
+use std::os::unix::process::CommandExt;
 use std::process::ExitCode;
 use std::time::Duration;
+
+/// Check the settings that every command with a model needs.
+fn connected() -> Result<(), Failure> {
+    let wrong = |cause: String| Failure::new(Exit::Config, cause);
+    config::gateway().map_err(|cause| {
+        let unset = ["PSYCHE_GATEWAY", "ICARUS_BASE_URL"]
+            .iter()
+            .all(|name| std::env::var_os(name).is_none());
+        wrong(if unset {
+            format!(
+                "{cause}. Sign in with psyche login chatgpt or psyche login claude, then run psyche again"
+            )
+        } else {
+            cause.into()
+        })
+    })?;
+    config::check_calls().map_err(wrong)
+}
+
+/// Start this program again with the settings of a sign-in found on this
+/// computer. Every part reads its settings from the environment.
+fn with_sign_in(args: &[String]) -> Result<(), Failure> {
+    let first = args.first().map(String::as_str);
+    let offline = [
+        "sessions",
+        "fork",
+        "cache",
+        "-h",
+        "--help",
+        "-V",
+        "--version",
+    ];
+    let settings = psyche_core::subscription::defaults();
+    if settings.is_empty() || first.is_some_and(|first| offline.contains(&first)) {
+        return Ok(());
+    }
+    let failed = std::process::Command::new(std::env::current_exe()?)
+        .args(args)
+        .envs(settings)
+        .exec();
+    Err(failed.into())
+}
+
+/// `psyche` alone in a terminal opens the full screen on this folder's last
+/// conversation. Returns the arguments of a plain chat if the screen is not
+/// installed.
+fn open_folder(app: &psyche_core::live::App) -> Result<Vec<String>, Failure> {
+    let session: Vec<_> = app
+        .continues(&std::env::current_dir()?)?
+        .into_iter()
+        .flat_map(|id| ["--session".to_owned(), id])
+        .collect();
+    let screen = std::env::current_exe()?.with_file_name("psyche-terminal");
+    if screen.is_file() {
+        return Err(std::process::Command::new(screen)
+            .args(session)
+            .exec()
+            .into());
+    }
+    Ok(["chat".to_owned()].into_iter().chain(session).collect())
+}
 
 fn start() -> Result<Exit, Failure> {
     let args = std::env::args_os()
@@ -49,9 +111,9 @@ fn start() -> Result<Exit, Failure> {
     if args.first().is_some_and(|first| first == "doctor") {
         return psyche_core::doctor::execute(&args, &mut io::stdout().lock());
     }
+    with_sign_in(&args)?;
     if args.first().is_some_and(|first| first == "world") {
-        config::gateway().map_err(|message| Failure::new(Exit::Config, message))?;
-        config::check_calls().map_err(|message| Failure::new(Exit::Config, message))?;
+        connected()?;
         return psyche_core::live::world::execute(
             &args,
             &mut io::BufReader::new(io::stdin()),
@@ -72,14 +134,19 @@ fn start() -> Result<Exit, Failure> {
         }
         _ => (app, args),
     };
+    let args = if args.is_empty() && io::stdin().is_terminal() && io::stdout().is_terminal() {
+        connected()?;
+        open_folder(&app)?
+    } else {
+        args
+    };
     let command = cli::parse(args).map_err(|message| Failure::new(Exit::Usage, message))?;
     if matches!(
         command,
         Command::Chat { .. } | Command::Run { .. } | Command::Resume { .. } | Command::Rpc { .. }
     ) && !matches!(&command, Command::Run { input, .. } if program::local_forget(input).is_some())
     {
-        config::gateway().map_err(|message| Failure::new(Exit::Config, message))?;
-        config::check_calls().map_err(|message| Failure::new(Exit::Config, message))?;
+        connected()?;
     }
     program::execute(
         &app,

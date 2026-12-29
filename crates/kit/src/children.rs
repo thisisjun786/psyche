@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Bind each child to a private worker. Recovery uses the original directory
 //! identity even after the process that accepted the grant has died.
+use crate::boundary::Workspace;
 use crate::hands;
 use psyche_outlets::BoxFuture;
 use psyche_outlets::model::{
@@ -139,6 +140,10 @@ pub fn factory(
     let program = program.to_owned();
     let dir = dir.canonicalize()?;
     let parent = parent.clone();
+    let whole = match access {
+        Access::Session => Some(Workspace::at(Path::new(&parent.folder))?),
+        _ => None,
+    };
     Ok(Arc::new(move |key, grant| {
         let invalid = || Error::Invalid("unavailable child directory");
         let root = PathBuf::from(&grant.folder);
@@ -158,8 +163,21 @@ pub fn factory(
         };
         #[cfg(not(target_os = "linux"))]
         let cwd = root.clone();
+        let bind = |access| {
+            let hands = Hands::new(key.clone(), cwd.clone(), worker.clone());
+            hands::bound(hands, access)
+        };
+        let edge = match &whole {
+            Some(whole) => Some(Edge {
+                whole: whole.clone(),
+                own: Workspace::at(&root).map_err(|_| invalid())?,
+                linked: bind(Access::Full),
+            }),
+            None => None,
+        };
         Ok(Arc::new(Bound {
-            worker: hands::bound(Hands::new(key.clone(), cwd, worker.clone()), access),
+            worker: bind(access),
+            edge,
             executable: worker,
             handle,
             root,
@@ -169,8 +187,17 @@ pub fn factory(
     }))
 }
 
+/// The gate judged the call from the parent's folder. The child may work
+/// deeper, where the same words can name another place.
+struct Edge {
+    whole: Workspace,
+    own: Workspace,
+    linked: Hands,
+}
+
 struct Bound {
     worker: Hands,
+    edge: Option<Edge>,
     executable: PathBuf,
     handle: File,
     root: PathBuf,
@@ -191,6 +218,15 @@ impl Tools for Bound {
         Box::pin(async move {
             if !hands::worker_tool(&begun.call().tool) || !matches!(self.valid(), Ok(true)) {
                 return Err("child tool or directory unavailable".into());
+            }
+            if let Some(edge) = &self.edge {
+                let own = edge.own.crossing(begun.call());
+                if own.is_some() && edge.whole.crossing(begun.call()).is_none() {
+                    return Err("this call leaves the child's folder".into());
+                }
+                if own.is_none() && edge.own.needs_outside(begun.call()) {
+                    return edge.linked.launch(begun).await;
+                }
             }
             self.worker.launch(begun).await
         })

@@ -97,11 +97,39 @@ impl Switches {
     }
 }
 
+/// Which calls wait for the person. The launcher decides, never the product.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Approvals {
+    /// Every write, command and delegation.
+    Every,
+    /// Only calls that cross the edge of the working folder.
+    Workspace,
+}
+
+impl Approvals {
+    fn from_env(coding: bool) -> Result<Self, Failure> {
+        match env::var_os("PSYCHE_APPROVALS")
+            .as_deref()
+            .map(std::ffi::OsStr::to_str)
+        {
+            None if coding => Ok(Self::Workspace),
+            None | Some(Some("every")) => Ok(Self::Every),
+            Some(Some("workspace")) => Ok(Self::Workspace),
+            _ => Err(config("PSYCHE_APPROVALS must be workspace or every")),
+        }
+    }
+}
+
 pub(crate) struct Product {
     pub owner: Owner,
     pub agent: AgentEntry,
     pub world: bool,
     pub feelings: bool,
+    approvals: Approvals,
+    /// The launcher named the approvals.
+    chosen: bool,
+    /// The bundled coding agent.
+    coding: bool,
     name: String,
     rules: String,
     setting: Option<Setting>,
@@ -124,24 +152,64 @@ fn enabled(name: &str) -> Result<bool, Failure> {
     }
 }
 
+/// The products packaged in the binary. Neither gets anything that a folder
+/// named by `PSYCHE_PRODUCT` could not declare.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Preset {
+    /// An agent for the project in the working folder.
+    Coding,
+    /// Moirai in the Courtyard.
+    Companion,
+}
+
+impl Preset {
+    fn from_env() -> Result<Self, Failure> {
+        match env::var_os("PSYCHE_PRESET")
+            .as_deref()
+            .map(std::ffi::OsStr::to_str)
+        {
+            None | Some(Some("coding")) => Ok(Self::Coding),
+            Some(Some("companion")) => Ok(Self::Companion),
+            _ => Err(config("PSYCHE_PRESET must be coding or companion")),
+        }
+    }
+
+    fn files(self) -> &'static [(&'static str, &'static str)] {
+        match self {
+            Self::Coding => &[
+                ("product.yaml", include_str!("../coding/product.yaml")),
+                (
+                    "agents/core.yaml",
+                    include_str!("../coding/agents/core.yaml"),
+                ),
+                (
+                    "texts/every-agent.md",
+                    include_str!("../coding/texts/every-agent.md"),
+                ),
+            ],
+            Self::Companion => &[
+                ("product.yaml", include_str!("../preset/product.yaml")),
+                (
+                    "agents/core.yaml",
+                    include_str!("../preset/agents/core.yaml"),
+                ),
+                (
+                    "texts/every-agent.md",
+                    include_str!("../preset/texts/every-agent.md"),
+                ),
+                ("world.yaml", include_str!("../preset/world.yaml")),
+            ],
+        }
+    }
+}
+
 // A copied binary need not have the checkout beside it. Materialize its
 // packaged files privately, then let the public folder reader do all parsing.
-fn preset() -> std::io::Result<tempfile::TempDir> {
+fn unpack(preset: Preset) -> std::io::Result<tempfile::TempDir> {
     let dir = tempfile::tempdir()?;
     fs::create_dir(dir.path().join("agents"))?;
     fs::create_dir(dir.path().join("texts"))?;
-    for (name, text) in [
-        ("product.yaml", include_str!("../preset/product.yaml")),
-        (
-            "agents/core.yaml",
-            include_str!("../preset/agents/core.yaml"),
-        ),
-        (
-            "texts/every-agent.md",
-            include_str!("../preset/texts/every-agent.md"),
-        ),
-        ("world.yaml", include_str!("../preset/world.yaml")),
-    ] {
+    for (name, text) in preset.files() {
         fs::write(dir.path().join(name), text)?;
     }
     Ok(dir)
@@ -150,11 +218,24 @@ fn preset() -> std::io::Result<tempfile::TempDir> {
 impl Product {
     pub fn load() -> Result<Self, Failure> {
         let external = env::var_os("PSYCHE_PRODUCT");
+        // A product folder replaces both presets.
+        let preset = match &external {
+            Some(_) => Preset::Companion,
+            None => Preset::from_env()?,
+        };
+        Self::from(external, preset)
+    }
+
+    fn from(external: Option<std::ffi::OsString>, preset: Preset) -> Result<Self, Failure> {
+        let coding = external.is_none() && preset == Preset::Coding;
+        let approvals = Approvals::from_env(coding)?;
+        let chosen = env::var_os("PSYCHE_APPROVALS").is_some();
         let bundled;
         let folder = match &external {
             Some(path) => Path::new(path),
             None => {
-                bundled = preset().map_err(|_| config("cannot unpack the bundled product"))?;
+                bundled =
+                    unpack(preset).map_err(|_| config("cannot unpack the bundled product"))?;
                 bundled.path()
             }
         };
@@ -184,6 +265,9 @@ impl Product {
             agent,
             world,
             feelings,
+            approvals,
+            chosen,
+            coding,
             name: contract.name,
             rules: contract.texts.every_agent.unwrap_or_default(),
             setting: contract.world,
@@ -196,6 +280,32 @@ impl Product {
             .compile_as(product.conduct(), &names(&tools), "")
             .map_err(|error| product.invalid(&error))?;
         Ok(product)
+    }
+
+    /// Whether this product's agent opened the conversation. Both presets
+    /// share one owner. Without instructions only the tools tell them apart.
+    pub fn opened(&self, opening: &psyche_types::Opening) -> bool {
+        let agent = self.definition(self.conduct(), "");
+        let own = format!("You are {}, a {} agent.", agent.name, agent.product);
+        let workspace = crate::hands::Reach::Workspace.tools();
+        opening.fixed.contains(&own)
+            || (self.coding
+                && !opening.fixed.contains("You are ")
+                && opening
+                    .tools
+                    .iter()
+                    .any(|tool| tool.name == "shell" && workspace.contains(tool)))
+    }
+
+    /// The approvals for a conversation, new or saved. One that another agent
+    /// opened keeps asking unless the launcher chose otherwise.
+    pub fn approvals_for(&self, items: &[psyche_types::Item]) -> Approvals {
+        match items.first().map(|item| &item.event) {
+            Some(psyche_types::Entry::Opened(opening)) if !self.chosen && !self.opened(opening) => {
+                Approvals::Every
+            }
+            _ => self.approvals,
+        }
     }
 
     fn invalid(&self, error: &psyche_behavior::Invalid) -> Failure {
@@ -468,6 +578,10 @@ mod tests {
     use psyche_outlets::outlets::{Cx, OpeningIn};
     use psyche_types::{At, Cancel};
 
+    fn companion() -> Product {
+        Product::from(None, Preset::Companion).unwrap()
+    }
+
     async fn opening(options: &Options, folder: &str) -> Instructions {
         let mut caller = input::instructions(options, "", folder);
         let mut plugs = Plugs::default();
@@ -476,7 +590,7 @@ mod tests {
             session: "test".into(),
         };
         if options.instructions.is_none() {
-            let product = Product::load().unwrap();
+            let product = companion();
             let behavior = product
                 .behavior(&hands::tools(psyche_tools::Access::Confined), false)
                 .unwrap();
@@ -514,7 +628,7 @@ mod tests {
             append_instructions: vec!["one".into(), " two\n".into()],
             ..Options::default()
         };
-        let product = Product::load().unwrap();
+        let product = companion();
         let front = opening(&options, "/work").await;
         assert!(front.fixed.ends_with("\none\n two\n"));
         options.instructions = Some("custom".into());
@@ -526,7 +640,7 @@ mod tests {
 
     #[test]
     fn additions_to_an_earlier_default_are_recognized() {
-        let product = Product::load().unwrap();
+        let product = companion();
         // A session from before contract loading. No legacy definition is
         // available for opening a new conversation.
         let saved = include_str!("../tests/fixtures/previous-opening.txt")
@@ -539,7 +653,7 @@ mod tests {
 
     #[test]
     fn legacy_external_additions_must_match_in_full() {
-        let mut product = Product::load().unwrap();
+        let mut product = companion();
         product.rules = "Chart tides.{{shared}}Be precise.".into();
         product.name = "Harbor".into();
         product.agent.name = "Mara".into();
@@ -573,7 +687,7 @@ mod tests {
 
     #[test]
     fn setting_and_mood_stay_short_and_yield_to_the_person() {
-        let mut product = Product::load().unwrap();
+        let mut product = companion();
         for (world, feelings) in [(true, true), (true, false), (false, true)] {
             let method = product.manner(world, feelings);
             assert_eq!(method.matches(PRIORITY).count(), 1);
@@ -595,7 +709,7 @@ mod tests {
 
     #[test]
     fn an_earlier_external_product_matches_with_its_setting_and_feelings() {
-        let mut product = Product::load().unwrap();
+        let mut product = companion();
         product.rules = "Chart tides.{{shared}}".into();
         product.name = "Harbor".into();
         product.agent.name = "Mara".into();
@@ -618,7 +732,7 @@ mod tests {
 
     #[test]
     fn additions_to_the_previous_product_still_match() {
-        let mut product = Product::load().unwrap();
+        let mut product = companion();
         // Those sessions saved the name inside the sentence.
         product.agent.specialty = product
             .agent
@@ -665,6 +779,34 @@ mod tests {
                     assert!(product.matches_legacy_additions(&five, "Metric"));
                 }
             }
+        }
+    }
+
+    #[test]
+    fn the_default_preset_is_a_coding_agent_without_a_story() {
+        let product = Product::from(None, Preset::Coding).unwrap();
+        assert!(!product.world && !product.feelings);
+        assert_eq!(product.approvals, Approvals::Workspace);
+        // Both presets keep the journals and memories of earlier releases.
+        assert_eq!(product.owner, index::owner());
+        assert_eq!(companion().owner, index::owner());
+        assert_eq!(companion().approvals, Approvals::Every);
+        let tools = hands::tools(psyche_tools::Access::Confined);
+        for goal in [false, true] {
+            let work = product.specialist(&names(&tools), goal).unwrap();
+            assert!(work.contains("# Working with code"), "{work}");
+        }
+        let words = Preset::Coding.files().iter().map(|(_, text)| *text);
+        let words = words.collect::<String>() + &product.manner(product.world, product.feelings);
+        for story in [
+            "Moirai",
+            "모이라이",
+            "Courtyard",
+            "courtyard",
+            "feelings",
+            "Seven doors",
+        ] {
+            assert!(!words.contains(story), "{story}");
         }
     }
 }

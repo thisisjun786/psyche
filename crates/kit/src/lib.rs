@@ -5,6 +5,7 @@
 pub mod actions;
 pub mod assembly;
 pub mod background;
+pub mod boundary;
 pub mod children;
 pub mod engines;
 pub mod evidence;

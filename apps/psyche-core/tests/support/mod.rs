@@ -26,7 +26,9 @@ pub fn binary() -> Command {
         assert!(build.status().unwrap().success());
     });
     let mut command = Command::new(env!("CARGO_BIN_EXE_psyche"));
-    command.env_clear();
+    // Most suites follow the companion, whose calls all wait for an answer.
+    // tests/coding.rs covers the default.
+    command.env_clear().env("PSYCHE_PRESET", "companion");
     command
 }
 

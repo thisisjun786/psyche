@@ -9,6 +9,7 @@ use serde_norway::Value;
 use sha2::{Digest, Sha256};
 use unicode_normalization::UnicodeNormalization;
 
+use crate::harness::Bundled;
 use crate::{Error, Hash};
 
 /// The entire prompt-facing index entry.
@@ -89,17 +90,21 @@ impl Package {
 
     // This private path accepts only a release selected by the host from
     // the on_request list. It never publishes the package to a catalog.
-    pub(crate) fn requested(name: &str, bytes: &'static [u8]) -> Result<Draft, Error> {
-        let (summary, _) = header(Cursor::new(bytes), true)?;
-        if summary.name != name {
+    pub(crate) fn requested(skill: &Bundled) -> Result<Draft, Error> {
+        let (summary, _) = header(Cursor::new(skill.page), true)?;
+        if summary.name != skill.name {
             return Err(Error::Invalid("skill name"));
         }
+        let files = [("SKILL.md", skill.page)];
+        let files = files.iter().chain(skill.files);
         let package = Self {
             summary,
-            folder: name.into(),
+            folder: skill.name.into(),
             document: "SKILL.md",
             preferred_uppercase: false,
-            files: [("SKILL.md".into(), Asset(Source::Builtin(bytes)))].into(),
+            files: files
+                .map(|(path, bytes)| ((*path).into(), Asset(Source::Builtin(bytes))))
+                .collect(),
         };
         Arc::new(package).read_draft(true)
     }

@@ -2,9 +2,9 @@
 //! Plan mode and skills that the person switches inside an open conversation.
 //! Both arrive as host notes at the end of the journal, so the recorded
 //! opening keeps its bytes. Neither can grant a permission.
-use crate::protocol::{SkillView, WorkMode};
+use crate::protocol::{MapAction, SkillView, WorkMode};
 use psyche_kit::hands::PlanMode;
-use psyche_method::{Asset, Layer, Library, Package, Publisher};
+use psyche_method::{Asset, DOORS, Layer, Library, Package, Publisher};
 use psyche_runtime::{Error, Live};
 use psyche_types::{Note, Seen};
 use rustix::fs::{Mode, OFlags};
@@ -16,6 +16,10 @@ use std::path::{Path, PathBuf};
 const SKILLS: &str = ".agents/skills";
 const MAX_SKILL: u64 = 64 * 1024;
 const DOMAIN: &str = "conversation";
+/// Bundled pages are shared with other hosts. This says how to follow one here.
+const HERE: &str = "\n\nIn this conversation: `delegate`, when you have it, starts a subagent. \
+    The files and other skills this page names are not on disk. The person can load a skill \
+    with `/skill NAME`. Do the step yourself when one is missing.";
 
 /// The journal's name for a mode, and what the model is told.
 pub(crate) fn mode_note(mode: WorkMode) -> (&'static str, &'static str) {
@@ -72,7 +76,12 @@ impl Workflow {
 
     pub fn skills(&self) -> (Vec<SkillView>, u64) {
         let (library, skipped) = library(&self.folder);
-        let offered = library.offered(DOMAIN);
+        let mut offered = library.offered(DOMAIN);
+        // The doors come first, in the order work goes through them.
+        offered.sort_by_key(|skill| {
+            let door = |name: &&str| *name == skill.summary().name;
+            DOORS.iter().position(door).unwrap_or(DOORS.len())
+        });
         let skills = offered.iter().map(|skill| SkillView {
             name: skill.summary().name.clone(),
             about: skill.summary().description.clone(),
@@ -82,14 +91,69 @@ impl Workflow {
     }
 
     /// Pin the skill the person named and give its body to the model once.
-    pub async fn use_skill(&self, live: &Live, name: &str) -> Result<String, Error> {
+    /// `devkit/bug-fix` opens one playbook of a skill that carries some.
+    ///
+    /// The doors that only look also turn on plan mode, whichever layer their
+    /// text comes from. Only the bundled `fg` ends it: a project's page must
+    /// not lift a restriction.
+    pub async fn use_skill(&self, live: &Live, name: &str) -> Result<Added, Error> {
+        const UNKNOWN: Error = Error::Invalid("Unknown skill. Use /skills to list them.");
+        let (base, playbook) = match name.split_once('/') {
+            Some((base, playbook)) => (base, Some(playbook)),
+            None => (name, None),
+        };
         let skill = library(&self.folder)
             .0
-            .on_request(DOMAIN, name)
-            .map_err(|_| Error::Invalid("Unknown skill. Use /skills to list them."))?;
-        add(live, "skill", skill.instructions()).await?;
-        Ok(skill.summary().name.clone())
+            .on_request(DOMAIN, base)
+            .map_err(|_| UNKNOWN)?;
+        let mut name = skill.summary().name.clone();
+        let mut text = skill.instructions();
+        if let Some(playbook) = playbook {
+            let page = skill
+                .resource(&format!("playbooks/{playbook}.md"))
+                .ok()
+                .and_then(|page| String::from_utf8(page).ok())
+                .ok_or(UNKNOWN)?;
+            let head = text.lines().next().unwrap_or_default();
+            text = format!("{head}\nPlaybook {playbook}\n\n{page}");
+            name = format!("{name}/{playbook}");
+        }
+        let bundled = skill.layer() == Layer::Official;
+        if bundled {
+            text.push_str(HERE);
+        }
+        add(live, "skill", text).await?;
+        let mode = match name.as_str() {
+            "fw" | "fu" => WorkMode::Plan,
+            "fg" if bundled => WorkMode::Default,
+            _ => self.mode(),
+        };
+        let changed = mode != self.mode();
+        self.set_mode(live, mode).await?;
+        Ok(Added {
+            name,
+            project: !bundled,
+            mode: changed.then_some(mode),
+        })
     }
+
+    pub async fn map(&self, live: &Live, action: MapAction) -> (bool, String) {
+        let mut reply = crate::map::run(&self.folder, action);
+        for (name, text) in std::mem::take(&mut reply.notes) {
+            if add(live, name, text).await.is_err() {
+                reply.text.push_str("\n\nThe model was not told.");
+                break;
+            }
+        }
+        (reply.ok, reply.text)
+    }
+}
+
+/// A skill that the model now has, and the mode if it changed with it.
+pub(crate) struct Added {
+    pub name: String,
+    pub project: bool,
+    pub mode: Option<WorkMode>,
 }
 
 async fn add(live: &Live, name: &str, text: String) -> Result<(), Error> {
@@ -101,12 +165,11 @@ async fn add(live: &Live, name: &str, text: String) -> Result<(), Error> {
     live.add_note(name.into(), note).await
 }
 
-/// The bundled skills with the project's own below them, so a checkout cannot
-/// replace a reviewed release. Also count the folders that hold no valid skill.
+/// The bundled skills and the project's own, which win over a bundled skill of
+/// the same name. Nothing loads before the person asks for it, and the list and
+/// the receipt mark a project's skill. Also count the folders without a valid one.
 fn library(folder: &Path) -> (Library, u64) {
-    use Layer::{Agent, Official, Team, User};
-    let mut library =
-        Library::with_precedence([User, Official, Team, Agent]).expect("a supported layer order");
+    let mut library = Library::default();
     let mut skipped = 0;
     for name in folders(folder) {
         let path = folder.join(SKILLS).join(&name);
@@ -180,7 +243,7 @@ mod tests {
     }
 
     #[test]
-    fn a_project_adds_skills_but_replaces_no_release_and_follows_no_link() {
+    fn a_project_adds_and_replaces_skills_and_follows_no_link() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("work").join(SKILLS);
         write(&root, "deploy", &page("deploy", "Check the staging host."));
@@ -208,19 +271,23 @@ mod tests {
         };
         let (skills, skipped) = workflow.skills();
         let project: Vec<_> = skills.iter().filter(|s| s.project).collect();
-        assert_eq!(project.len(), 1);
-        assert_eq!(
-            (project[0].name.as_str(), project[0].about.as_str()),
-            ("deploy", "About deploy")
-        );
+        let names: Vec<_> = project.iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(names, ["arena", "deploy", "tdd"]);
+        assert_eq!(project[1].about, "About deploy");
+        for name in names {
+            assert_eq!(skills.iter().filter(|s| s.name == name).count(), 1);
+        }
+        let first: Vec<_> = skills[..4].iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(first, DOORS);
         assert_eq!(skipped, 3, "other, large and linked");
-        for name in ["aim", "arena", "interrogate", "swarm", "tdd"] {
+        for name in ["aim", "devkit", "interrogate", "swarm"] {
             assert!(skills.iter().any(|s| s.name == name && !s.project));
         }
         let (library, _) = library(&workflow.folder);
         for name in ["tdd", "arena"] {
             let skill = library.on_request(DOMAIN, name).unwrap();
-            assert_eq!(skill.layer(), Layer::Official);
+            assert_eq!(skill.layer(), Layer::Team);
+            assert_eq!(skill.shadowed(), [Layer::Official]);
         }
         let text = library.on_request(DOMAIN, "deploy").unwrap().instructions();
         assert!(text.starts_with("Larnax skill deploy (Team, "), "{text}");
@@ -232,7 +299,7 @@ mod tests {
             write(&root, &name, &page(&name, "Go."));
         }
         let (skills, skipped) = workflow.skills();
-        assert_eq!(skills.iter().filter(|s| s.project).count(), 151);
+        assert_eq!(skills.iter().filter(|s| s.project).count(), 153);
         assert_eq!(skipped, 3);
 
         // A linked folder of skills is ignored as a whole.

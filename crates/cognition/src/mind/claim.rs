@@ -150,6 +150,24 @@ impl Visibility {
     }
 }
 
+/// Which conversations may recall a statement. It only matters where the host
+/// separates workspaces. See [`super::workspace`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Layer {
+    /// Only the workspace where it was said. Also every unlabeled record.
+    #[default]
+    Workspace,
+    /// The person's own habits, tastes and style, in every workspace.
+    Personal,
+}
+
+impl Layer {
+    fn workspace(&self) -> bool {
+        *self == Self::Workspace
+    }
+}
+
 /// Recorded by the host. A new edit does not grant delivery approval.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -166,6 +184,8 @@ pub struct Claim {
     pub confidence: Option<Confidence>,
     #[serde(default, skip_serializing_if = "Visibility::shared")]
     pub visibility: Visibility,
+    #[serde(default, skip_serializing_if = "Layer::workspace")]
+    pub layer: Layer,
     /// Absent on ordinary statements and on legacy records.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub revision_state: Option<RevisionState>,

@@ -22,6 +22,7 @@ pub mod key;
 pub mod lines;
 pub mod listing;
 pub mod live;
+mod map;
 mod memory;
 pub mod models;
 mod pieria;

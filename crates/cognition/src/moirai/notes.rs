@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+use crate::mind::{claim::Layer, workspace::WorkspaceScope};
 use psyche_outlets::{
     BoxFuture, Owner,
     commit::RecordReader,
@@ -116,6 +117,7 @@ type Sessions = HashMap<(Owner, String), Arc<Mutex<Session>>>;
 pub struct Recall {
     seat: Arc<dyn RecordReader>,
     sessions: Arc<Mutex<Sessions>>,
+    workspace: Option<WorkspaceScope>,
 }
 
 impl Recall {
@@ -123,7 +125,14 @@ impl Recall {
         Self {
             seat,
             sessions: Arc::default(),
+            workspace: None,
         }
+    }
+
+    /// Recall only facts told in this workspace or saved as personal.
+    pub fn with_workspace(mut self, scope: WorkspaceScope) -> Self {
+        self.workspace = Some(scope);
+        self
     }
 
     fn session(&self, owner: &Owner, session: &str) -> Arc<Mutex<Session>> {
@@ -216,6 +225,18 @@ impl Recall {
             .filter_map(super::told::replaced)
             .collect();
         replaced.extend(super::drawing::approved_ranges(&records).map_err(|e| PlugError(e.0))?);
+        // Facts name the line they quote. Settle their origin before the lock.
+        let local = match &self.workspace {
+            None => None,
+            Some(scope) => {
+                let lines = records.iter().flat_map(|row| &row.proposal.made_from);
+                let local = scope
+                    .local(owner, lines.map(|source| source.id.clone()).collect())
+                    .await
+                    .map_err(|e| PlugError(e.0))?;
+                Some(local)
+            }
+        };
         let obsolete = |p: &super::FactPlace| {
             replaced
                 .iter()
@@ -280,6 +301,7 @@ impl Recall {
             let Some(facts) = body["facts"].as_array() else {
                 continue;
             };
+            let personal = super::told::layer(&body) == Layer::Personal;
             let mut cover = |place: &super::FactPlace| {
                 if combined
                     && let Some(source) = proposal.made_from.iter().find(|r| r.id == place.line)
@@ -304,6 +326,9 @@ impl Recall {
                 let Some(place) = super::FactPlace::from_fact(record.seq, fact) else {
                     continue;
                 };
+                if !personal && local.as_ref().is_some_and(|l| !l.contains(&place.line)) {
+                    continue;
+                }
                 // Never reintroduce a corrected quote or repeat a delivered
                 // fact through the other recall path, even when this note is full.
                 if state.said.contains_key(&id) || obsolete(&place) {

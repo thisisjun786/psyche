@@ -93,6 +93,14 @@ pub enum Request {
     UseSkill {
         id: u64,
         skill: String,
+        /// The message to send once the model has the skill.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        text: Option<String>,
+    },
+    /// Read the folder's design map, or record a decision in it.
+    Map {
+        id: u64,
+        action: MapAction,
     },
     /// Which case the conversation works on. Corrections stay with it.
     SetCase {
@@ -169,6 +177,33 @@ pub enum WorkMode {
     /// Only reads and lookups are available.
     Plan,
     Default,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum MapAction {
+    /// Card counts, open gates and unfinished cards.
+    Status,
+    Check,
+    /// Show one card and give it to the model.
+    Brief {
+        card: String,
+    },
+    /// Only for a decision the person made. `aligned` says they also finished
+    /// the dialogue on its cards.
+    Record {
+        /// The decision as JSON, or the path of a file in the folder.
+        entry: String,
+        #[serde(default)]
+        aligned: bool,
+    },
+}
+
+impl MapAction {
+    /// Whether it adds to the conversation.
+    pub fn adds(&self) -> bool {
+        matches!(self, Self::Brief { .. } | Self::Record { .. })
+    }
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -308,6 +343,7 @@ impl Request {
             | Self::SetMode { id, .. }
             | Self::Skills { id }
             | Self::UseSkill { id, .. }
+            | Self::Map { id, .. }
             | Self::SetCase { id, .. }
             | Self::Correct { id, .. }
             | Self::DecideRule { id, .. }
@@ -339,7 +375,14 @@ impl Request {
                 Self::TakeBack { message, .. } => token(message),
                 Self::Forget { seq, .. } => *seq != 0,
                 Self::ChangeModel { model, .. } => token(model),
-                Self::UseSkill { skill, .. } => token(skill),
+                Self::UseSkill { skill, text, .. } => {
+                    token(skill) && text.as_ref().is_none_or(|text| !text.trim().is_empty())
+                }
+                Self::Map { action, .. } => match action {
+                    MapAction::Status | MapAction::Check => true,
+                    MapAction::Brief { card } => token(card),
+                    MapAction::Record { entry, .. } => !entry.trim().is_empty(),
+                },
                 Self::Decision {
                     run,
                     permission,
@@ -605,6 +648,16 @@ pub enum Event {
     SkillAdded {
         id: u64,
         skill: String,
+        /// From the project folder. It may replace a bundled skill.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        project: bool,
+    },
+    /// The answer to `map`. `ok` is false when the folder has no valid map or
+    /// the request was refused. The text says why.
+    Map {
+        id: u64,
+        ok: bool,
+        text: String,
     },
     /// The current case and every correction that still stands.
     Rules {

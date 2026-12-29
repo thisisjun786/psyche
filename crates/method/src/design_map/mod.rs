@@ -9,6 +9,7 @@ mod edit;
 mod labels;
 mod render;
 mod schema;
+mod status;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;

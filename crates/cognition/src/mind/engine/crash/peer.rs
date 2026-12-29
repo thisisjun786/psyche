@@ -241,6 +241,43 @@ fn restart_resumes_induction_and_cards_never_cross_audience_or_owner() {
     );
 }
 
+/// Cards are read in every workspace, so project statements never shape them.
+#[test]
+fn with_workspaces_only_personal_statements_reach_a_card() {
+    use crate::mind::workspace::{Workspace, WorkspaceScope, Workspaces};
+    struct Alpha;
+    impl Workspaces for Alpha {
+        fn of<'a>(
+            &'a self,
+            _: &'a Owner,
+            lines: &'a [String],
+        ) -> BoxFuture<'a, Result<Vec<Option<Workspace>>, Unsure>> {
+            Box::pin(async move { Ok(vec![Workspace::from_id("alpha"); lines.len()]) })
+        }
+    }
+    for personal in [false, true] {
+        let case = Case::new(2);
+        let scope = WorkspaceScope::new(Workspace::from_id("alpha").unwrap(), Arc::new(Alpha));
+        let engine = case.open().with_workspace(scope);
+        for talk in &case.past.0 {
+            let What::Said { text, .. } = &talk.lines[0].what else {
+                panic!()
+            };
+            let claim =
+                json!({"line":1,"text":text,"holder":"Nia","kind":"fact","personal":personal});
+            case.settle(&engine, "form_draw", json!({"claims":[claim]}));
+        }
+        if personal {
+            for _ in 0..2 {
+                case.deduce(&engine, "taste");
+            }
+            case.induce(&engine, "Enjoys tea.");
+        }
+        assert!(block(engine.next(&owner(), NOW)).unwrap().is_none());
+        assert_eq!(case.entries(&engine).len(), usize::from(personal));
+    }
+}
+
 #[test]
 fn copies_relays_repeated_experiences_and_visits_cannot_create_a_pattern() {
     let mut case = Case::new(4);

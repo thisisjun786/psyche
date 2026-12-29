@@ -201,6 +201,7 @@ fn setup_with(kind: Kind, configure: impl FnOnce(&mut Claim)) -> Fixture {
     let mut original = Claim {
         confidence: None,
         visibility: Default::default(),
+        layer: Default::default(),
         revision_state: None,
         kind,
         holder: "Ada".into(),

@@ -9,7 +9,7 @@ mod tests;
 use super::{Engine, follow::NoteBudget, link::Pairs, moment, record};
 use crate::mind::{
     claim::{Claim, Kind, Moment, Quote, Ref},
-    ports::{EmbeddingSpace, Judge, Mark, Use},
+    ports::{EmbeddingSpace, Judge, Mark, Use, View},
     recall::{Limits, Path, Query, RankAudit, Status, Withdrawals, recall, until},
 };
 use psyche_outlets::{
@@ -258,6 +258,7 @@ impl Engine {
                             .into_iter()
                             .collect();
                         let talks = self.talks(owner).await.map_err(|e| PlugError(e.0))?;
+                        let last = self.last_talk(owner, &talks).await?;
                         // Work from the projected prefix. A later independent
                         // append need not invalidate this selection.
                         let prefix =
@@ -282,11 +283,21 @@ impl Engine {
                             .collect();
                         // Filter inherited restrictions before standing requests
                         // can participate in comparisons or consume the budget.
-                        let mut rows = self
-                            .view
+                        let scoped = self.workspace.as_ref().map(|s| s.view(self.view.clone()));
+                        let view = match &scoped {
+                            Some(view) => view.as_ref(),
+                            None => self.view.as_ref(),
+                        };
+                        let mut rows = view
                             .recallable_at(owner, &ids, None)
                             .await
                             .map_err(|e| PlugError(e.0))?;
+                        // A comparison waiting elsewhere is not a dispute here.
+                        let mut pairs = pairs.clone();
+                        if scoped.is_some() {
+                            let ids: HashSet<_> = rows.iter().map(|r| r.seq).collect();
+                            pairs.0.retain(|(a, b)| ids.contains(a) && ids.contains(b));
+                        }
                         // Both user edits and background comparisons can
                         // supersede an observation underlying an interpretation.
                         let replaced = rows
@@ -324,7 +335,7 @@ impl Engine {
                         }
                         let selection = opening::select(
                             (owner.agent(), self.person_label(owner)),
-                            &talks,
+                            (&talks, last),
                             &rows,
                             prefix,
                             visible,
@@ -359,6 +370,10 @@ impl Engine {
                         let view = self
                             .combined(pairs.clone(), invalid)
                             .map_err(|e| PlugError(e.0))?;
+                        let view: Arc<dyn View> = match &self.workspace {
+                            Some(scope) => scope.view(view),
+                            None => view,
+                        };
                         self.sessions
                             .recall(view.as_ref(), query, by, &mut contested, &mut ranks)
                             .await?
@@ -424,6 +439,27 @@ impl Engine {
             }
         }
         Ok(vec![])
+    }
+
+    /// When the last conversation here ended. What changed since is news.
+    async fn last_talk(
+        &self,
+        owner: &Owner,
+        talks: &[super::follow::Talk],
+    ) -> Result<Option<Moment>, PlugError> {
+        let Some(scope) = &self.workspace else {
+            return Ok(talks.iter().map(|talk| talk.at).max());
+        };
+        let lines = talks.iter().flat_map(|talk| &talk.lines);
+        let local = scope
+            .local(owner, lines.map(|line| line.source.id.clone()).collect())
+            .await
+            .map_err(|e| PlugError(e.0))?;
+        Ok(talks
+            .iter()
+            .filter(|talk| talk.lines.iter().any(|l| local.contains(&l.source.id)))
+            .map(|talk| talk.at)
+            .max())
     }
 
     // Search hits can be derived from claims that did not themselves rank.

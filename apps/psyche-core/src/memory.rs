@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Person-directed memory. A correction records the original location so that
 //! checking its outcome never depends on the old fact remaining visible.
-use psyche_cognition::moirai::{FactPlace, Remember};
+use psyche_cognition::{
+    mind::claim::Layer,
+    moirai::{FactPlace, Remember},
+};
 use psyche_kit::actions::Actions;
 use psyche_outlets::{BoxFuture, commit::Commit, past::Line, seat::SourceSeat};
 use psyche_record::tools::Effect;
@@ -10,6 +13,8 @@ use serde::Deserialize;
 use serde_json::json;
 use std::sync::Arc;
 
+pub(crate) mod workspace;
+
 pub(crate) fn tools() -> [Tool; 2] {
     let quote = json!({"type":"string","description":"Exact unique words from the person's message in this turn, without paraphrasing."});
     let old = json!({"type":"object","additionalProperties":false,
@@ -17,6 +22,8 @@ pub(crate) fn tools() -> [Tool; 2] {
         "properties":{"record":{"type":"integer"},"message":{"type":"string"},
                       "start":{"type":"integer"},"end":{"type":"integer"}},
         "required":["record","message","start","end"]});
+    let scope = json!({"type":"string","enum":["personal","project"],
+        "description":"personal: the person's own habits, tastes or style, recalled in every folder. project: anything about this folder's code, files or decisions, and when unsure."});
     [
         Tool {
             name: "correct".into(),
@@ -34,7 +41,7 @@ pub(crate) fn tools() -> [Tool; 2] {
                 .into(),
             schema: Json(
                 json!({"type":"object","additionalProperties":false,
-                "properties":{"quote":quote},"required":["quote"]})
+                "properties":{"quote":quote,"scope":scope},"required":["quote","scope"]})
                 .to_string(),
             ),
         },
@@ -55,17 +62,35 @@ struct Place {
 struct Arguments {
     quote: String,
     old: Option<Place>,
+    /// Absent in a session opened before memories had one.
+    scope: Option<Reach>,
 }
 
-fn parse(call: &Call) -> Result<(String, Option<FactPlace>), &'static str> {
-    let Arguments { quote, old } =
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Reach {
+    Personal,
+    Project,
+}
+
+enum Asked {
+    Keep(Layer),
+    /// Stays in the layer of the fact it corrects.
+    Replace(FactPlace),
+}
+
+fn parse(call: &Call) -> Result<(String, Asked), &'static str> {
+    let Arguments { quote, old, scope } =
         serde_json::from_str(&call.args).map_err(|_| "invalid memory arguments")?;
-    match (call.tool.as_str(), old) {
-        ("remember", None) => Ok((quote, None)),
-        ("correct", Some(p)) if p.record > 0 && !p.message.trim().is_empty() && p.start < p.end => {
+    match (call.tool.as_str(), old, scope) {
+        ("remember", None, Some(Reach::Personal)) => Ok((quote, Asked::Keep(Layer::Personal))),
+        ("remember", None, _) => Ok((quote, Asked::Keep(Layer::Workspace))),
+        ("correct", Some(p), None)
+            if p.record > 0 && !p.message.trim().is_empty() && p.start < p.end =>
+        {
             Ok((
                 quote,
-                Some(FactPlace {
+                Asked::Replace(FactPlace {
                     record: p.record,
                     line: p.message,
                     start: p.start,
@@ -83,7 +108,7 @@ async fn save(
     call: &Call,
     line: &Line,
 ) -> Result<(), String> {
-    let (quote, old) = parse(call)?;
+    let (quote, asked) = parse(call)?;
     seat.register_source(&line.source)
         .await
         .map_err(|_| "engine storage could not confirm the memory source")?;
@@ -92,21 +117,24 @@ async fn save(
         .duration_since(std::time::UNIX_EPOCH)
         .map_err(|_| "clock unavailable")?
         .as_millis() as u64);
-    match old {
-        Some(place) => memory.replace(owner, place, line, &quote, now).await,
-        None => memory.keep(owner, line, &quote, now).await,
+    match asked {
+        Asked::Replace(place) => memory.replace(owner, place, line, &quote, now).await,
+        Asked::Keep(layer) => {
+            let memory = memory.in_layer(layer);
+            memory.keep(owner, line, &quote, now).await
+        }
     }
     .map(|_| ())
     .map_err(|error| error.0)
 }
 
 async fn effect(seat: Arc<dyn Commit>, owner: &Owner, call: &Call, line: &Line) -> Effect {
-    let Ok((quote, old)) = parse(call) else {
+    let Ok((quote, asked)) = parse(call) else {
         return Effect::Unknown;
     };
-    let key = match old {
-        Some(place) => Remember::replace_key(&place, line, &quote),
-        None => Remember::keep_key(line, &quote),
+    let key = match asked {
+        Asked::Replace(place) => Remember::replace_key(&place, line, &quote),
+        Asked::Keep(_) => Remember::keep_key(line, &quote),
     };
     let Ok(key) = key else { return Effect::Unknown };
     match Remember::new(seat).done(owner, &key).await {

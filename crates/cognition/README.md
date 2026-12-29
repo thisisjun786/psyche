@@ -94,6 +94,30 @@ before sending them. On replay or when discarding a note, call `restore` with
 the retained notes. The host checks their sources before each request and resets
 the prefix on withdrawal. The worker cannot authorize an action.
 
+## Personal and workspace memory
+
+One owner has one ledger and two layers in it. `claim::Layer::Personal` holds
+what the person told about themselves and follows them everywhere. Everything
+else is `Layer::Workspace`, the default, and is recalled only where it was said.
+Pass `workspace::WorkspaceScope` to `Engine::with_workspace` (or to
+`moirai::Recall::with_workspace` without the engine) to turn this on. Without
+it requests, recall and ranking are unchanged.
+
+- `Workspace::folder` names a workspace by its canonical folder and
+  `Workspace::from_id` by any identity the host already made canonical.
+- The host implements `Workspaces::of`, which names the workspace of each
+  original line from its own records. The model never supplies it.
+- Extraction may mark a person's own statement as personal. Hearsay, fiction
+  and the agent's words cannot be. `Remember::in_layer` saves a layer chosen by
+  the host, and a correction keeps the layer of what it corrects.
+- An unlabeled statement or an unknown origin stays hidden elsewhere. A page or
+  reading needs every statement below it to be readable, so one that mixes
+  workspaces is withheld.
+- Elsewhere a personal statement brings only its own words, never the rest of
+  the line or the turns around it.
+- Peer cards are read in every workspace, so only personal statements shape them.
+- Nothing is copied between layers. Forgetting a line removes it everywhere.
+
 ## What a recalled note shows
 
 `mind::recall` ranks memories first. Rank and space decide what a note holds,

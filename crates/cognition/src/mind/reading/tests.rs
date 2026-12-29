@@ -15,6 +15,7 @@ fn row(seq: u64, kind: Kind, text: &str) -> Kept {
         claim: Claim {
             confidence: None,
             visibility: Default::default(),
+            layer: Default::default(),
             revision_state: None,
             kind,
             holder: "A".into(),

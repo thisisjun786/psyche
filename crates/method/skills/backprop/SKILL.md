@@ -27,7 +27,7 @@ A correction says the output was wrong; the fix belongs in what produced it. Bac
 - Keep the order. The lesson comes first because every later pass carries it; requirements are questioned before anything is consolidated, so nothing is moved that should have been deleted; `ssotize` precedes `re0` because `re0` repairs from the canonical source; `re0` precedes `debloat` because `debloat` tightens prose that is already current; `re0-order` follows both because they may cut or merge the items it moves; punctuation comes last because every rewrite regenerates dashes.
 - Run a pass only when its condition holds and state every skip. Running every member by default is a misuse.
 - Run each pass once. When a later pass finds duplication or drift it does not handle, report it with its location instead of looping back.
-- Use the members; never reimplement their procedures. Skip a member that is not installed and say so; without `re0-memo` there is no lesson to carry, so stop and say so.
+- Use the members; never reimplement their procedures. When a member is not installed, do its step yourself in the simplest form and say so: without `re0-memo`, write the lesson as the class of mistake, its evidence and the source that should have prevented it.
 - `dedash` and `dedot` are user-invoked, so this skill names them as handoffs and never runs them.
 - Stop at the artifact. Never stage, commit or push.
 

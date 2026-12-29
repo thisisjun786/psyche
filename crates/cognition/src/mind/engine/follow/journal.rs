@@ -327,6 +327,7 @@ mod tests {
             let model = Model {
                 owner: &owner,
                 profile: &psyche_types::CallProfile::new("local", "low"),
+                layers: false,
             };
             let chunk = &chunks(&rows, 0, false)[0];
             let run = chunk.request(&model);

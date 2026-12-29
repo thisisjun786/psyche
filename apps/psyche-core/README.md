@@ -86,11 +86,32 @@ In `chat` and the terminal, switch without leaving the conversation:
 /plan off      return to ordinary permissions
 /skills        list the skills you can ask for
 /skill tdd     give one to the model
+/map           show the folder's design map
 ```
 
+Four doors cover most work. Type one alone or with your message:
+
+| Door | Use it to | Changes files |
+|---|---|---|
+| `/fw why is startup slow?` | find out and explain | no, turns on plan mode |
+| `/fu add offline mode` | firm up a rough request | no, turns on plan mode |
+| `/fg` | finish the agreed work and check it | yes, ends plan mode |
+| `/fc the last change` | fact-check a result | told not to, keeps the current mode |
+
+`/fc` keeps the mode so it can run tests. Combine it with `/plan` to block
+every change. Behind the doors, `/skill devkit` holds an index of playbooks and
+`/skill devkit/bug-fix` opens one in full. All of them come with the program and
+need no other files.
+
+`psyche run` takes the skill names with `--skill`, such as `--skill fw`, and
+leaves the mode to `--mode`. It does not open a single playbook such as
+`devkit/bug-fix`. Use a conversation for that.
+
 A project can add its own skills to the working folder, each in a folder with
-the skill's name. They load only when you name them and cannot replace a
-bundled skill. Links are not followed, and a file over 64 KiB is skipped.
+the skill's name. They load only when you name them. One with the name of a
+bundled skill replaces it in that folder, and `/skills` and the reply mark it
+`(project)`. It can never end plan mode. Links are not followed, and a file
+over 64 KiB is skipped.
 
 ```text
 .agents/skills/deploy/SKILL.md
@@ -98,7 +119,7 @@ bundled skill. Links are not followed, and a file over 64 KiB is skipped.
 
 The host records the name, layer, revision hash and body of each requested
 skill after the fixed instructions and tools. Only an explicit request loads
-`arena`, `interrogate` or `swarm`. Finish an interrupted turn before adding a
+a skill. Finish an interrupted turn before adding a
 skill or changing mode. Planning persists across restarts and blocks writes
 and delegation even with `--allow all`. Returning to default restores ordinary
 permission checks. Skills grant no permissions.
@@ -106,6 +127,23 @@ permission checks. Skills grant no permissions.
 A new `run` selects the product's goal workflow. A new `chat` or `rpc`
 selects its conversation workflow. Reopening a session keeps its original
 choice and fixed additions, even when the product folder changes.
+
+## Work from a design map
+
+A folder with a [design map](../../crates/method/README.md#design-map) in
+`.design-map/` needs no other program:
+
+```text
+/map                          card counts, open gates and unfinished cards
+/map check                    run every check and list the faults
+/map brief berths/waiting     show one card and give it to the model
+/map record decision.json     record a decision, as a file or as JSON
+/map record --aligned {...}   also mark its cards as settled with their owner
+```
+
+`/map record` saves only when the changed map passes every check. When a session
+opens, the model learns how many cards there are and which ones still wait for a
+decision. In a folder without a map, nothing is added.
 
 ## Choose a product
 
@@ -643,6 +681,16 @@ notes when it hears a message. Its `remember` and `correct` tools ask
 for permission and save before reporting success. A session keeps the
 instructions and tools it opened with. Turning off Moirai prevents new
 memory actions even when those tools remain in the recorded list.
+
+Memory has two layers and needs no setup. Your habits, preferences and
+communication style follow you into every folder. Code, files, decisions and
+conversations stay in the folder where you started that session. `remember`
+takes a `scope` of `personal` or `project`, and `correct` keeps the scope of
+what it corrects. Psyche keeps a memory in its folder when it cannot tell, and
+that includes everything learned before this separation. A subfolder and a
+moved or renamed folder count as different folders. With `PSYCHE_MIND=off`
+only what you save with `scope` `personal` reaches other folders.
+
 To withdraw a message, say “Forget the message where I told you my locker
 number”, “Forget the file note.txt” or “Forget what I told you about the
 audition”. You can also use `/history` in chat and then `/forget 17`.

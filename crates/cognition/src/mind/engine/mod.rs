@@ -25,6 +25,7 @@ use super::{
     hypothesis::{self, Suggestion},
     ports::{Embed, Judge, View},
     thought::Thought,
+    workspace::WorkspaceScope,
 };
 use psyche_outlets::{
     At, BoxFuture, Cancel, Owner,
@@ -144,6 +145,7 @@ pub struct Engine {
     sync: Arc<follow::SyncState>,
     sessions: Arc<notes::Sessions>,
     short_facts: Option<crate::moirai::Recall>,
+    workspace: Option<WorkspaceScope>,
     recall_chars: usize,
     recall_limits: super::recall::Limits,
     usage: Option<Arc<dyn super::recall::UsageLedger>>,
@@ -178,6 +180,7 @@ impl Engine {
             sync: Arc::default(),
             sessions: Arc::default(),
             short_facts: None,
+            workspace: None,
             recall_chars: Heard::MAX_CHARS,
             recall_limits: super::recall::Limits::default(),
             usage: None,
@@ -228,7 +231,22 @@ impl Engine {
 
     /// Keep the editable locations used by hosts with remember and correct tools.
     pub fn with_short_facts(mut self) -> Self {
-        self.short_facts = Some(crate::moirai::Recall::new(self.seat.clone()));
+        let mut facts = crate::moirai::Recall::new(self.seat.clone());
+        if let Some(scope) = &self.workspace {
+            facts = facts.with_workspace(scope.clone());
+        }
+        self.short_facts = Some(facts);
+        self
+    }
+
+    /// Recall what was said in this workspace and what the person told about
+    /// themselves anywhere. New extractions are asked to tell the two apart.
+    /// Without it one owner has one memory, and no request changes.
+    pub fn with_workspace(mut self, scope: WorkspaceScope) -> Self {
+        self.short_facts = self
+            .short_facts
+            .map(|facts| facts.with_workspace(scope.clone()));
+        self.workspace = Some(scope);
         self
     }
 

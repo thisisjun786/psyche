@@ -642,3 +642,86 @@ fn portable_workflows_do_not_prescribe_unavailable_host_commands() {
         }
     }
 }
+
+#[test]
+fn the_harness_comes_with_the_release_and_only_a_person_opens_it() {
+    let library = Library::default();
+    let offered: Vec<_> = library
+        .offered("conversation")
+        .iter()
+        .map(|pin| pin.summary().name.clone())
+        .collect();
+    let harness = [
+        "backprop",
+        "blast-radius",
+        "clean-v0",
+        "cook",
+        "debloat",
+        "demock",
+        "devkit",
+        "evalcheck",
+        "interrogate",
+        "readback",
+        "redteam",
+        "teach",
+        "trim",
+        "verdict",
+        "why",
+    ];
+    for name in psyche_method::DOORS.into_iter().chain(harness) {
+        assert!(offered.iter().any(|n| n == name), "{name}");
+        assert!(library.select("conversation", name).is_err(), "{name}");
+        let pin = library.on_request("conversation", name).unwrap();
+        assert_eq!(pin.layer(), Layer::Official);
+        let same = Library::default().on_request("conversation", name).unwrap();
+        assert_eq!(pin.hash(), same.hash());
+    }
+    assert!(library.on_request(" ", "fw").is_err());
+    let catalog: Vec<_> = library.catalog("conversation");
+    assert_eq!(
+        catalog.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(),
+        ["aim", "tdd"]
+    );
+}
+
+#[test]
+fn every_playbook_the_index_names_opens_on_request() {
+    let devkit = Library::default().on_request("code", "devkit").unwrap();
+    let rows = devkit.body().lines().filter_map(|line| {
+        let mut cells = line.strip_prefix("| ")?.split(" | ");
+        cells.nth(1)?.strip_prefix('`')?.strip_suffix('`')
+    });
+    let names: Vec<_> = rows.collect();
+    assert_eq!(names.len(), 19);
+    for name in names {
+        let text = devkit.resource(&format!("playbooks/{name}.md")).unwrap();
+        assert!(text.starts_with(b"### "), "{name}");
+    }
+    assert!(devkit.resource("playbooks/none.md").is_err());
+}
+
+#[test]
+fn a_layer_above_the_release_replaces_a_requested_skill_and_one_below_does_not() {
+    use Layer::{Agent, Official, Team, User};
+    let mut library = Library::default();
+    library
+        .install(Publisher::Team, package("fg", "team"))
+        .unwrap();
+    let pin = library.on_request("desk", "fg").unwrap();
+    assert_eq!((pin.layer(), pin.body()), (Team, "team"));
+    assert_eq!(pin.shadowed(), &[Official]);
+    library
+        .install(Publisher::User, package("fg", "user"))
+        .unwrap();
+    let pin = library.on_request("desk", "fg").unwrap();
+    assert_eq!((pin.layer(), pin.body()), (User, "user"));
+    assert_eq!(pin.shadowed(), &[Team, Official]);
+
+    let mut library = Library::with_precedence([User, Official, Team, Agent]).unwrap();
+    library
+        .install(Publisher::Team, package("fg", "team"))
+        .unwrap();
+    let pin = library.on_request("desk", "fg").unwrap();
+    assert_eq!(pin.layer(), Official);
+    assert_eq!(pin.shadowed(), &[Team]);
+}

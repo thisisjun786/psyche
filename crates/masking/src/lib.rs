@@ -3664,6 +3664,15 @@ mod tests {
     }
 
     #[test]
+    fn mixed_text_and_short_possessives_keep_their_secret_context() {
+        for note in ["\u{00e9}r's", "\u{d55c}t's", "\u{1f600}x's", "t's", "R's", "rb's"] {
+            check_secret_then_dependency(&format!(
+                "password: {{note: {note} choice, mark: '}}', 'input-otp': '^1.2.4'}}"
+            ));
+        }
+    }
+
+    #[test]
     fn python_string_prefixes_do_not_turn_opening_quotes_into_apostrophes() {
         for note in [
             "r'}'", "R'text }'", "b'}'", "u'}'", "Br'}'", "rB'}'",

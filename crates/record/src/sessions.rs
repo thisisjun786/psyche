@@ -339,6 +339,13 @@ impl Sessions {
         fs::rename(&guard.0, path.with_extension("title"))?;
         sync_parent(&path)
     }
+    /// The folder this session opened with. Reads only its own journal.
+    pub fn folder(&self, key: &SessionKey) -> Result<Option<String>, StoreError> {
+        Ok(match self.items(key)?.into_iter().next().map(|i| i.event) {
+            Some(Entry::Opened(opening)) => Some(opening.grant.folder),
+            _ => None,
+        })
+    }
     pub fn receipts(&self, key: &SessionKey) -> Result<Vec<Receipt>, StoreError> {
         Ok(self
             .items(key)?

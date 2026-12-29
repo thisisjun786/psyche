@@ -171,6 +171,7 @@ impl<'a> Proposals<'a> {
         let claim = Claim {
             confidence: None,
             visibility: super::claim::Visibility::Private,
+            layer: Default::default(),
             revision_state: None,
             kind: Kind::Reading,
             holder: self.holder.into(),

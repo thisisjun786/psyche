@@ -76,14 +76,13 @@ pub(super) struct Selection {
 
 pub(super) fn select(
     (agent, person): (&str, &str),
-    talks: &[super::super::follow::Talk],
+    (talks, last): (&[super::super::follow::Talk], Option<Moment>),
     rows: &[Kept],
     ledger: &[Record],
     given: &[Quote],
     chars: usize,
     now: Moment,
 ) -> Result<Selection, PlugError> {
-    let last = talks.iter().map(|talk| talk.at).max();
     let lines: BTreeMap<_, _> = talks
         .iter()
         .flat_map(|talk| &talk.lines)

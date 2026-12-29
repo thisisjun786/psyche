@@ -1482,6 +1482,9 @@ impl Backend for App {
         if moirai {
             rt.block_on(crate::seat::announced(seat.start("moirai")))
                 .map_err(|_| Failure::new(Exit::Session, Module::Mnemosyne.cause()))?;
+            // The folder this session recorded, not the one it is resumed from.
+            let workspace = crate::memory::workspace::scope(&db, &opening.grant.folder)
+                .ok_or_else(|| Failure::new(Exit::Session, "session has no folder"))?;
             if switch_or("PSYCHE_MIND", true)? {
                 let models = match &self.models {
                     Some(models) => models.clone(),
@@ -1507,7 +1510,8 @@ impl Backend for App {
                     Arc::new(db.clone()),
                     view,
                     tiers.profile(CallKind::Extract).model,
-                );
+                )
+                .with_workspace(workspace);
                 if let Some(index) = &durable {
                     let upkeep = Arc::new(crate::hygiene::Hygiene::new(
                         index.memories(),
@@ -1603,7 +1607,8 @@ impl Backend for App {
                 plugs.ended.push(Box::new(engine.clone()));
                 mind = Some((engine, models));
             } else {
-                let recall = psyche_cognition::moirai::Recall::new(seat.clone());
+                let recall =
+                    psyche_cognition::moirai::Recall::new(seat.clone()).with_workspace(workspace);
                 short_facts = Some(recall.clone());
                 plugs.opening.push(Box::new(recall.clone()));
                 plugs.heard.push(Box::new(recall));

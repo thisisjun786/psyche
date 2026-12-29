@@ -91,7 +91,7 @@ async fn remember(path: &Path) {
     let memory = Proposal {
         kind: "memory".into(),
         at: At(1),
-        body: Json(json!({"facts":[fact]}).to_string()),
+        body: Json(json!({"facts":[fact],"layer":"personal"}).to_string()),
         made_from: vec![source],
     };
     let written = seat.commit(claim, vec![memory]).await.unwrap();

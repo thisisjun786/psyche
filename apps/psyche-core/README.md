@@ -638,6 +638,16 @@ notes when it hears a message. Its `remember` and `correct` tools ask
 for permission and save before reporting success. A session keeps the
 instructions and tools it opened with. Turning off Moirai prevents new
 memory actions even when those tools remain in the recorded list.
+
+Memory has two layers and needs no setup. Your habits, preferences and
+communication style follow you into every folder. Code, files, decisions and
+conversations stay in the folder where you started that session. `remember`
+takes a `scope` of `personal` or `project`, and `correct` keeps the scope of
+what it corrects. Psyche keeps a memory in its folder when it cannot tell, and
+that includes everything learned before this separation. A subfolder and a
+moved or renamed folder count as different folders. With `PSYCHE_MIND=off`
+only what you save with `scope` `personal` reaches other folders.
+
 To withdraw a message, say “Forget the message where I told you my locker
 number”, “Forget the file note.txt” or “Forget what I told you about the
 audition”. You can also use `/history` in chat and then `/forget 17`.

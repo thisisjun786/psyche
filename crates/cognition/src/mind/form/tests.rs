@@ -31,6 +31,7 @@ fn model(owner: &Owner) -> Model<'_> {
     Model {
         owner,
         profile: PROFILE.get_or_init(|| CallProfile::new("local", "low")),
+        layers: false,
     }
 }
 
@@ -426,4 +427,56 @@ fn the_cap_moves_a_question_with_its_answer_inside_one_leaf() {
         parts.iter().map(|c| c.new.clone()).collect::<Vec<_>>(),
         [0..2, 2..4]
     );
+}
+
+#[test]
+fn only_a_host_with_workspaces_asks_what_is_personal() {
+    use crate::mind::claim::Layer;
+    let owner = Owner::new("one", "two", "three").unwrap();
+    let plain = model(&owner);
+    let layered = Model {
+        layers: true,
+        ..model(&owner)
+    };
+    let mut rows = lines(&["I like tabs.", "I like tabs."]);
+    rows[1].person = false;
+    let layers = |rows: &[Said], model: &Model<'_>, kind: &str, fiction| {
+        let chunk = &chunks(rows, 0, fiction)[0];
+        let run = chunk.request(model);
+        let items: Vec<_> = [1, 2]
+            .map(|line| {
+                let mut raw = item(line, "I like tabs.");
+                raw["kind"] = json!(kind);
+                raw["personal"] = json!(true);
+                raw
+            })
+            .into();
+        let answer = Json(json!({ "claims": items }).to_string());
+        let asked = Asked {
+            run: &run,
+            answer: &answer,
+        };
+        let formed = chunk.read(model, &asked, Moment(42)).unwrap();
+        formed.claims.iter().map(|c| c.layer).collect::<Vec<_>>()
+    };
+    let read = |model: &Model<'_>, kind: &str, fiction| layers(&rows, model, kind, fiction);
+    let hidden = [Layer::Workspace; 2];
+    assert_eq!(
+        read(&layered, "opinion", false),
+        [Layer::Personal, Layer::Workspace]
+    );
+    assert_eq!(read(&layered, "hearsay", false), hidden);
+    assert_eq!(read(&layered, "opinion", true), hidden);
+    assert_eq!(read(&plain, "opinion", false), hidden);
+    // The host knows a relay even when the model calls it an opinion.
+    let mut relayed = rows.clone();
+    relayed[0].of = Some(psyche_outlets::past::Of::Relay((&rows[1].source).into()));
+    assert_eq!(layers(&relayed, &layered, "opinion", false), hidden);
+
+    let chunk = &chunks(&rows, 0, false)[0];
+    let (before, after) = (chunk.request(&plain), chunk.request(&layered));
+    assert!(!format!("{before:?}").contains("personal"));
+    assert!(after.instructions.starts_with(&before.instructions));
+    assert!(after.shape.schema.0.contains(r#""personal""#));
+    assert_eq!(after.input, before.input);
 }

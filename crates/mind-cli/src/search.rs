@@ -318,6 +318,7 @@ async fn search_shows_the_same_pending_pair_as_heard() -> Result<()> {
         let claim = Claim {
             confidence: None,
             visibility: Default::default(),
+            layer: Default::default(),
             revision_state: None,
             kind: Kind::Fact,
             holder: "Ada".into(),

@@ -180,6 +180,11 @@ pub struct Scope {
     /// Restrict all paths to a specific edition, including its own citations only.
     /// Overrides `replaced`. Untagged statements cannot establish a revision.
     pub edition: Option<Edition>,
+    /// Take each claim as stated. No verdict hides it or ends it early, and
+    /// `replaced` and `edition` do not apply. An undated claim that a verdict
+    /// ends could have held at any time before, so it counts as always held.
+    /// For a caller that decides which verdicts count, such as a workspace.
+    pub stated: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]

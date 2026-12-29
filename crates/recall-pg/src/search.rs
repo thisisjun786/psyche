@@ -44,6 +44,10 @@ impl PgView {
         path: Path,
         extra: &[Param<'_>],
     ) -> Result<Vec<Hit>, Unsure> {
+        let scope = Scope {
+            edition: scope.edition.filter(|_| !scope.stated),
+            ..scope
+        };
         let Some((start, last)) = bounds(scope.within.unwrap_or_default()) else {
             return Ok(vec![]);
         };
@@ -54,8 +58,11 @@ impl PgView {
         let owner = self.key(owner);
         let cutoff = scope.known_by.map(|t| t.0);
         let within = scope.within.is_some();
-        let historical =
-            matches!(path, Path::Meaning) && !scope.replaced && !within && scope.edition.is_none();
+        let historical = matches!(path, Path::Meaning)
+            && !scope.replaced
+            && !scope.stated
+            && !within
+            && scope.edition.is_none();
         let (live, general) = path.statements();
         let rows = if historical && let Some(at) = cutoff {
             let mut args: Vec<Param<'_>> = vec![&owner, &k, &at];
@@ -66,14 +73,23 @@ impl PgView {
             args.extend_from_slice(extra);
             self.rows(sql, &args).await?
         } else {
-            let history = scope.replaced && scope.edition.is_none();
-            let include_old = history || scope.edition == Some(Edition::Approved);
+            let history = scope.replaced && scope.edition.is_none() && !scope.stated;
+            let include_old = history || scope.stated || scope.edition == Some(Edition::Approved);
             let mut args: Vec<Param<'_>> =
                 vec![&owner, &cutoff, &include_old, &within, &start, &last, &k];
             args.extend_from_slice(extra);
             // Only a visible superseded claim can have a verdict-clipped interval.
             let source = if history {
                 include_str!("versions.sql")
+            } else if scope.stated {
+                // An ended claim without dates has an open start, not a point.
+                "WITH RECURSIVE effective AS NOT MATERIALIZED (
+                    SELECT d.*,CASE WHEN starts IS NULL AND ends IS NULL AND closed_at IS NOT NULL
+                        THEN 9223372036854775807 ELSE ends END AS stop
+                    FROM psyche_recall.docs d
+                    WHERE owner=$1 AND NOT fallen AND ($2::bigint IS NULL OR known<=$2)
+                      AND ($3::boolean OR replaced_at IS NULL OR replaced_at>$2)
+                 )"
             } else {
                 "WITH RECURSIVE effective AS NOT MATERIALIZED (
                     SELECT d.*,ends AS stop FROM psyche_recall.docs d

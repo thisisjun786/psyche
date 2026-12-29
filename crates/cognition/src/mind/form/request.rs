@@ -13,6 +13,10 @@ Use fact for circumstances and ongoing requests, event for occurrences, opinion 
 Resolve relative dates against the cited line's UTC date. Optional from and through are inclusive bounds of when it held in YYYY, YYYY-MM or YYYY-MM-DD precision. Use both for a dated event. Never invent dates. Give a change its start date.
 At most {limit} claims, 512 characters per sentence, 16 names and 128 characters per name or relation part. Return {"claims":[]} if nothing qualifies."#;
 
+/// Added only where the host separates workspaces.
+const LAYERS: &str = r#"
+Optional: personal:true only for the person's own habits, tastes, feelings, communication style, standing working preferences or personal circumstances that hold in any project. Leave it out for everything about this project: its code, files, architecture, tools, names, decisions, tasks and rules that apply only here. When one sentence mixes both, write separate claims. When unsure, leave it out."#;
+
 impl Model<'_> {
     fn line(&self, said: &Said, text: &str) -> Value {
         let date = calendar::date(said.at.local(said.utc_offset_min));
@@ -87,10 +91,8 @@ impl Chunk<'_> {
             .collect();
         let string = json!({"type":"string"});
         let list = json!({"type":"array","items":string});
-        model.run(
-            "form_draw",
-            &self.instructions(),
-            json!({
+        let mut instructions = self.instructions();
+        let mut schema = json!({
                 "type":"object","required":["claims"],"additionalProperties":false,
                 "properties":{"claims":{"type":"array","maxItems":self.claim_limit(),"items":{
                     "type":"object","additionalProperties":false,
@@ -99,7 +101,16 @@ impl Chunk<'_> {
                     "holder":string,"kind":string,"origin":string,"about":list,"relation":list,
                     "from":string,"through":string,"always":{"type":"boolean"}}
                 }}}
-            }),
+        });
+        if model.layers {
+            instructions.push_str(LAYERS);
+            schema["properties"]["claims"]["items"]["properties"]["personal"] =
+                json!({"type":"boolean"});
+        }
+        model.run(
+            "form_draw",
+            &instructions,
+            schema,
             json!({"fiction":self.fiction,"context_only":context,"new":new}),
         )
     }

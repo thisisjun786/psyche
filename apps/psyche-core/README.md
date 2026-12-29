@@ -5,6 +5,10 @@
 Psyche Core fills the **Core Slot**. The `psyche-core` crate dispatches commands,
 registers each **Plug** at its **Outlet** and provides the [JSONL protocol](PROTOCOL.md).
 
+The [assembly kit](../../crates/kit/README.md) supplies the privacy exclusions, engine
+supervision and withdrawal under the MIT licence, so another core can use them too.
+This directory holds the commands, the terminal, T3 and the presets.
+
 Icarus runs the session. The `--engines` option selects Pieria (instructions),
 Moirai (memory) and Cradle (daily life). The [module map](../../docs/development/modules.md)
 also covers Mnemosyne (storage), Larnax (methods) and RIYA (the model gateway).
@@ -1194,7 +1198,7 @@ assert_eq!(receive(&mut line).unwrap(), Some(Ok(Request::Status { id: 7 })));
 ```
 
 To register engine Plugs before the caller and folder contributions, pass
-the ordered collection to [`assemble`](src/assembly.rs). See the
+the ordered collection to [`assemble`](../../crates/kit/src/assembly.rs). See the
 [Plug examples](tests/assembly.rs) for both opening Outlets.
 
 ## Paired memory evaluation

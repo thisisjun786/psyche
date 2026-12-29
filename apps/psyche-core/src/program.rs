@@ -46,7 +46,7 @@ impl From<io::Error> for Failure {
 /// Only direct, standalone words can authorize offline withdrawal.
 pub fn local_forget(parts: &[cli::Input]) -> Option<&str> {
     match parts {
-        [cli::Input::Text(text)] if crate::forget::parse(text).is_some() => Some(text),
+        [cli::Input::Text(text)] if psyche_kit::forget::parse(text).is_some() => Some(text),
         _ => None,
     }
 }
@@ -69,7 +69,7 @@ pub struct Folder {
     pub child_allow: Vec<String>,
     /// Run tools as the host account, without confinement. Also per invocation.
     pub unconfined: bool,
-    pub(crate) files: crate::forget::Files,
+    pub(crate) files: psyche_kit::forget::Files,
 }
 
 impl Folder {
@@ -303,7 +303,7 @@ pub fn execute(
         Start::Either
     };
     let mut folder = Folder::at(cwd, guides.clone(), &options)?;
-    folder.files = crate::forget::Files::new(&parts);
+    folder.files = input::files(&parts);
     if let Mode::Run { allow, .. } = &mode {
         folder.child_allow.clone_from(allow);
         folder.unconfined |= allow.iter().any(|name| name == "all");

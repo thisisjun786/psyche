@@ -25,7 +25,9 @@
       "live_paths": [
         "crates/contract/",
         "crates/outlets/",
-        "crates/permission/"
+        "crates/permission/",
+        "crates/kit/",
+        "crates/second-core/"
       ],
       "ignore_paths": []
     },
@@ -527,7 +529,7 @@
         "0006",
         "0008"
       ],
-      "status": "planned",
+      "status": "verified",
       "dialogue": "aligned",
       "scene": "리나 코어나 외부 앱이 SUL 기본 앱을 복제하지 않고 MIT 공용 조립·차단 층만으로 7개 엔진을 수백 줄 안에 엮어 실행한다.",
       "must_keep": [
@@ -540,7 +542,6 @@
         "2호 코어가 Mind·Cradle·프라이버시 차단 없이 최소 대화만 흉내 내는 장난감 테스트",
         "프라이버시 차단과 다중 엔진 조립이 SUL 앱에만 남아 제2 제품이 수천 줄을 재구현해야 하는 상태"
       ],
-      "current_gap": "exclusions(6.3k줄)·배경 감독·다중 엔진 조립이 SUL apps/psyche-core에 몰려 있고 2호 코어 CI 실증이 없다.",
       "evidence": [],
       "decision_lines": [
         {
@@ -554,10 +555,17 @@
       ],
       "target_repo": "thisisjun786/psyche",
       "live_paths": [
+        "crates/kit/",
+        "crates/second-core/",
         "crates/outlets/",
         "crates/runtime/",
+        "crates/seat-pg/",
         "apps/psyche-core/",
-        "docs/licenses.md"
+        "contracts/module-graph.json",
+        "docs/licenses.md",
+        "scripts/ci/check_icarus_layers.py",
+        "scripts/ci/check_ported_notices.py",
+        ".github/workflows/ci.yml"
       ],
       "ignore_paths": [],
       "done_when": [
@@ -565,7 +573,14 @@
         "2호 코어가 psyche-core 코드나 moirai.*/cradle.* 이름 없이 1,000줄 이하로 조립된다 (test)",
         "check_ported_notices.py --test-mit와 check_icarus_layers.py가 이동 후 0오류로 통과한다 (test)"
       ],
-      "issues": []
+      "issues": [
+        434
+      ],
+      "proof": {
+        "commit": "bfd908bb700004e39b6cd4a1304a6c210934756e",
+        "checked_at": "2026-12-29",
+        "evidence": "psyche-second-core (862 lines) passes multi-turn, exclusion, withdrawal and engine-failure tests without apps/. --test-mit: 2765 passed. Layer check: 0 errors. CI runs --test-second-core."
+      }
     },
     {
       "id": "core-slot/inter-app-handoff",
@@ -3032,7 +3047,7 @@
         "0005",
         "0006"
       ],
-      "status": "planned",
+      "status": "verified",
       "dialogue": "aligned",
       "scene": "One product hides model settings and pins its models. Another shows them all. Both use the same RIYA adapter unchanged.",
       "must_keep": [
@@ -3046,7 +3061,7 @@
         "Requiring a settings screen, or assuming that every product shows one",
         "Showing options from provider metadata that the probe has not verified"
       ],
-      "current_gap": "Settings and login commands live in Psyche Core. RIYA has no shared view of accounts, verified models or stale results.",
+      "current_gap": "Settings and login commands stay in Psyche Core, which lists only accounts through the adapter and registers no models. No live provider was tried.",
       "evidence": [],
       "decision_lines": [
         {
@@ -3077,7 +3092,14 @@
         "Adapter output and errors contain no key, token or account secret (test)",
         "The public adapter types contain no product role names (test)"
       ],
-      "issues": []
+      "issues": [
+        443
+      ],
+      "proof": {
+        "commit": "0a707964e5e33cced8277b29d5a2bff15692760f",
+        "checked_at": "2026-12-29",
+        "evidence": "crates/model/tests/adapter.rs covers two hosts, five lanes, stale status, no implicit sends, one probe per request, secrets and role names."
+      }
     },
     {
       "id": "pillar/safety-isolation",

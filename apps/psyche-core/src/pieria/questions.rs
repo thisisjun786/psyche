@@ -3,16 +3,15 @@
 //! about it once its review is due. Only their answer settles it.
 use super::log::{ATTEMPTS, BUSY, ENGINE, Log, Row, UNAVAILABLE, record};
 use crate::{
-    exclusions::Exclusions,
     live::Wall,
     protocol::{DecisionChoice, DecisionView, Event},
-    seat::AppSeat,
 };
 use psyche_behavior::decision::{Entry, Reader, question};
 use psyche_cognition::mind::{
     claim::Moment,
     decision::{Decision, Event as Change, Status},
 };
+use psyche_kit::{exclusions::Exclusions, seat::CoreSeat};
 use psyche_model::Clock;
 use psyche_types::{Owner, SourceRef};
 use serde::{Deserialize, Serialize};
@@ -67,7 +66,12 @@ fn digest(text: &str) -> String {
 }
 
 impl Questions {
-    pub fn new(seat: Arc<dyn AppSeat>, owner: Owner, folder: &str, exclusions: Exclusions) -> Self {
+    pub fn new(
+        seat: Arc<dyn CoreSeat>,
+        owner: Owner,
+        folder: &str,
+        exclusions: Exclusions,
+    ) -> Self {
         Self {
             log: Log {
                 seat,
@@ -343,7 +347,7 @@ mod tests {
     #[tokio::test]
     async fn an_open_decision_is_asked_once_when_due_and_settled_by_the_person() {
         let dir = tempfile::tempdir().unwrap();
-        let seat: Arc<dyn AppSeat> = Arc::new(crate::seat::open(dir.path().join("seat")).unwrap());
+        let seat: Arc<dyn CoreSeat> = Arc::new(crate::seat::open(dir.path().join("seat")).unwrap());
         let owner = Owner::new("desk", "sam", "ada").unwrap();
         let at = |folder: &str| {
             Questions::new(
@@ -405,7 +409,7 @@ mod tests {
     async fn doctor_reports_long_open_decisions_without_changing_them() {
         const DAY: i64 = 24 * 60 * 60 * 1_000;
         let dir = tempfile::tempdir().unwrap();
-        let seat: Arc<dyn AppSeat> = Arc::new(crate::seat::open(dir.path().join("seat")).unwrap());
+        let seat: Arc<dyn CoreSeat> = Arc::new(crate::seat::open(dir.path().join("seat")).unwrap());
         let owner = Owner::new("desk", "sam", "ada").unwrap();
         let rules = || Exclusions::open(dir.path(), &owner, &[]).unwrap();
         let at = |folder: &str| Questions::new(seat.clone(), owner.clone(), folder, rules());
@@ -449,7 +453,7 @@ mod tests {
     #[tokio::test]
     async fn a_settled_decision_stays_settled_beside_another_session() {
         let dir = tempfile::tempdir().unwrap();
-        let seat: Arc<dyn AppSeat> = Arc::new(crate::seat::open(dir.path().join("seat")).unwrap());
+        let seat: Arc<dyn CoreSeat> = Arc::new(crate::seat::open(dir.path().join("seat")).unwrap());
         let owner = Owner::new("desk", "sam", "ada").unwrap();
         let session = || {
             let rules = Exclusions::open(dir.path(), &owner, &[]).unwrap();
@@ -490,7 +494,7 @@ mod tests {
     #[tokio::test]
     async fn forgetting_the_message_takes_the_decision_along() {
         let dir = tempfile::tempdir().unwrap();
-        let seat: Arc<dyn AppSeat> = Arc::new(crate::seat::open(dir.path().join("seat")).unwrap());
+        let seat: Arc<dyn CoreSeat> = Arc::new(crate::seat::open(dir.path().join("seat")).unwrap());
         let owner = Owner::new("desk", "sam", "ada").unwrap();
         let rules = Exclusions::open(dir.path(), &owner, &[]).unwrap();
         let here = Questions::new(seat.clone(), owner, "/work", rules);

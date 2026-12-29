@@ -2,11 +2,8 @@
 #![forbid(unsafe_code)]
 #![doc = include_str!("../README.md")]
 
-pub mod assembly;
-mod background;
 mod bridge;
 mod calls;
-mod children;
 pub mod cli;
 pub mod completion;
 pub mod config;
@@ -14,8 +11,6 @@ pub mod controller;
 mod cradle;
 pub mod database;
 pub mod doctor;
-mod evidence;
-mod exclusions;
 mod forget;
 pub mod guides;
 mod hands;
@@ -28,7 +23,6 @@ pub mod lines;
 pub mod listing;
 pub mod live;
 mod memory;
-mod memory_tools;
 pub mod models;
 mod pieria;
 pub mod product;
@@ -43,3 +37,8 @@ pub mod subscription;
 mod t3;
 #[cfg(target_os = "linux")]
 pub mod t3_worker;
+
+/// The kit's reports go to the person as this program's own diagnostics.
+pub(crate) fn report() -> psyche_kit::Report {
+    std::sync::Arc::new(|line| eprintln!("psyche: {line}"))
+}

@@ -451,7 +451,8 @@ pub(crate) fn register(plugs: &mut Plugs, behavior: Behavior, caller: &mut Instr
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{assembly, cli::Options, hands, index, input};
+    use crate::{cli::Options, hands, index, input};
+    use psyche_kit::assembly;
     use psyche_outlets::outlets::{Cx, OpeningIn};
     use psyche_types::{At, Cancel};
 

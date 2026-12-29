@@ -4,11 +4,11 @@
 use crate::{
     cli::Exit,
     config,
-    exclusions::Exclusions,
     pieria::{Product, questions::Questions},
     program::Failure,
     seat,
 };
+use psyche_kit::exclusions::Exclusions;
 use std::{io::Write, path::PathBuf, sync::Arc};
 
 const USAGE: &str = "expected psyche doctor, with --sessions DIR";

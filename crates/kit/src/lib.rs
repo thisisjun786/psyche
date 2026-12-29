@@ -1,0 +1,25 @@
+// SPDX-License-Identifier: MIT
+#![forbid(unsafe_code)]
+#![doc = include_str!("../README.md")]
+
+pub mod actions;
+pub mod assembly;
+pub mod background;
+pub mod children;
+pub mod engines;
+pub mod evidence;
+pub mod exclusions;
+pub mod forget;
+pub mod hands;
+pub mod judgments;
+pub mod seat;
+pub mod seat_test;
+
+use std::sync::Arc;
+
+/// Where the kit writes one line for the person who runs the product. A line
+/// never holds conversation text, a credential or a provider reply.
+pub type Report = Arc<dyn Fn(&str) + Send + Sync>;
+
+#[cfg(test)]
+mod fixture;

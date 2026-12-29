@@ -111,7 +111,7 @@ impl Past for Diary {
 
 /// Let the worker finish everything it has at this time, with statements
 /// extracted by a script.
-async fn work(worker: &Tended, seat: &dyn AppSeat, now: At) {
+async fn work(worker: &Tended, seat: &dyn CoreSeat, now: At) {
     while let Some(todo) = worker.next(&owner(), now).await.unwrap() {
         let (step, rows) = match todo {
             Todo::Ready(step, rows) => (step, rows),
@@ -364,7 +364,7 @@ fn late_handoffs_of_a_long_backlog_hide_no_use() {
     assert_eq!(counts, [RUNS; 3]);
 }
 
-async fn claims(seat: &dyn AppSeat) -> Vec<Claim> {
+async fn claims(seat: &dyn CoreSeat) -> Vec<Claim> {
     let rows = seat.read(engine::NAME, &owner(), 0, 100).await.unwrap();
     rows.into_iter()
         .filter(|row| row.proposal.kind == engine::kind::CLAIM)
@@ -388,7 +388,7 @@ impl UsageLedger for Seen {
 #[tokio::test]
 async fn an_offer_that_was_not_stored_does_not_use_up_the_pages_of_a_rest() {
     let dir = tempfile::tempdir().unwrap();
-    let seat: Arc<dyn AppSeat> = Arc::new(crate::seat::open(dir.path().join("seat")).unwrap());
+    let seat: Arc<dyn CoreSeat> = Arc::new(crate::seat::open(dir.path().join("seat")).unwrap());
     seat.start(engine::NAME).await.unwrap();
     let diary = Arc::new(Diary::default());
     let engine = crate::live::memory_engine(
@@ -446,7 +446,7 @@ async fn an_offer_that_was_not_stored_does_not_use_up_the_pages_of_a_rest() {
 async fn pages_wait_until_the_conversation_rests_and_then_stop() {
     use psyche_cognition::mind::{claim::Kind, recall::Selection};
     let dir = tempfile::tempdir().unwrap();
-    let seat: Arc<dyn AppSeat> = Arc::new(crate::seat::open(dir.path().join("seat")).unwrap());
+    let seat: Arc<dyn CoreSeat> = Arc::new(crate::seat::open(dir.path().join("seat")).unwrap());
     seat.start(engine::NAME).await.unwrap();
     let diary = Arc::new(Diary::default());
     let ledger = Arc::new(Seen::default());

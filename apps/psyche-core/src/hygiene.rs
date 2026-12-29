@@ -3,7 +3,7 @@
 //! really used, what leaves the working set, and when pages are drawn. The seat
 //! stays the only source. Everything here can be derived from it again, except
 //! the counts and the archive flag.
-use crate::{recall::MemoryStore, seat::AppSeat};
+use crate::recall::MemoryStore;
 use psyche_cognition::mind::{
     claim::{Claim, Moment, Ref},
     engine::{self, Engine},
@@ -12,6 +12,7 @@ use psyche_cognition::mind::{
     ports::Item,
     recall::{Habits, RankAudit, UsageLedger, Withdrawals},
 };
+use psyche_kit::seat::CoreSeat;
 use psyche_outlets::{
     BoxFuture,
     commit::{Proposal, RecordReader, Step},
@@ -61,7 +62,7 @@ fn sequence(source: &Ref) -> Option<u64> {
     source.id.strip_prefix("record:")?.parse().ok()
 }
 
-struct Authority<'a>(&'a dyn AppSeat);
+struct Authority<'a>(&'a dyn CoreSeat);
 
 impl Withdrawals for Authority<'_> {
     fn fallen<'a>(
@@ -92,7 +93,7 @@ struct State {
 
 pub(crate) struct Hygiene {
     store: MemoryStore,
-    seat: Arc<dyn AppSeat>,
+    seat: Arc<dyn CoreSeat>,
     past: Arc<dyn Past>,
     owner: Owner,
     state: Mutex<State>,
@@ -101,7 +102,7 @@ pub(crate) struct Hygiene {
 impl Hygiene {
     pub fn new(
         store: MemoryStore,
-        seat: Arc<dyn AppSeat>,
+        seat: Arc<dyn CoreSeat>,
         past: Arc<dyn Past>,
         owner: Owner,
     ) -> Self {

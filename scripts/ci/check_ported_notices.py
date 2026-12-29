@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Check project licence boundaries, inherited sources and notices in release archives.
 
-    python3 scripts/ci/check_ported_notices.py [--root <checkout>] [--test-mit] [--release-dir DIR]
+    python3 scripts/ci/check_ported_notices.py [--root <checkout>] [--test-mit | --test-second-core] [--release-dir DIR]
 """
 
 from __future__ import annotations
@@ -25,6 +25,9 @@ RELEASE_LIST = "LICENSES/release-notices.txt"
 ARCHIVES = {"psyche-server", "psyche"}
 COLUMNS = ["Slice", "Paths", "Source", "Licence", "Notice files", "Source offer", "Ships in", "Decision"]
 NOTICE_NAME = re.compile(r"^(LICEN[SC]E|NOTICE|COPYING|UNLICENSE|THIRD-PARTY|UPSTREAM|PATENTS)")
+SECOND_CORE = "psyche-second-core"
+# This test checks the design map of the whole checkout, including the application.
+WHOLE_CHECKOUT_TEST = "psyches_own_map_passes_without_the_external_toolkit"
 MARKER = re.compile(r"\b(vendored|adapted|ported) from\b", re.IGNORECASE)
 SPDX = re.compile(r"SPDX-Licen[cs]e-Identifier:\s*([^\n]*?)\s*(?:-->|\*/)?\s*$", re.IGNORECASE)
 CORE = "apps/psyche-core/"
@@ -115,8 +118,10 @@ def check_source(root: Path, path: str, in_row: bool) -> list[str]:
     return []
 
 
-def check_mit_workspace(root: Path, tracked: list[str], run_tests: bool) -> list[str]:
-    """Check the engines and slot without Psyche Core on disk."""
+def check_mit_workspace(root: Path, tracked: list[str], tests: list[str]) -> list[str]:
+    """Check the engines and slot without Psyche Core on disk.
+
+    `tests` selects the packages to build and test there, as Cargo arguments."""
     with tempfile.TemporaryDirectory(prefix="psyche-mit-") as directory:
         workspace = Path(directory).resolve()
         for path in tracked:
@@ -149,11 +154,14 @@ def check_mit_workspace(root: Path, tracked: list[str], run_tests: bool) -> list
             f"{Path(package['manifest_path']).relative_to(workspace)}: declare the MIT licence for {package['name']}"
             for package in packages if package["license"] != "MIT"
         ]
-        if run_tests and not errors:
+        if tests and not errors:
             # Removing the application lets Cargo prune its packages from the copy of Cargo.lock.
             # A shared target can reuse binaries with CARGO_MANIFEST_DIR pointing at a deleted copy.
             for command in (["check", "--all-targets"], ["test", "--locked"]):
-                if subprocess.run(["cargo", *command, "--workspace", "--target-dir", "target"], cwd=workspace).returncode:
+                run = ["cargo", *command, *tests, "--target-dir", "target"]
+                if command[0] == "test":
+                    run += ["--", "--skip", WHOLE_CHECKOUT_TEST]
+                if subprocess.run(run, cwd=workspace).returncode:
                     return [f"cargo {command[0]} failed without Psyche Core"]
         return errors
 
@@ -201,7 +209,9 @@ def check_archive(root: Path, file: Path, carried: dict[str, set[str]]) -> list[
     return errors
 
 
-def check(root: Path, *, test_mit: bool = False, release_dir: Path | None = None) -> list[str]:
+def check(root: Path, *, test_mit: bool = False, test_second_core: bool = False,
+          release_dir: Path | None = None) -> list[str]:
+    tests = ["--workspace"] if test_mit else ["-p", SECOND_CORE] if test_second_core else []
     table = root / TABLE
     if not table.is_file():
         return [f"{TABLE} is missing: it holds one row for each inherited source"]
@@ -251,10 +261,10 @@ def check(root: Path, *, test_mit: bool = False, release_dir: Path | None = None
     errors.extend(check_terms(root, set(tracked)))
     if "Cargo.toml" in tracked:
         try:
-            errors.extend(check_mit_workspace(root, tracked, test_mit))
+            errors.extend(check_mit_workspace(root, tracked, tests))
         except (OSError, tomllib.TOMLDecodeError) as error:
             errors.append(f"Cannot check the MIT workspace: {error}")
-    elif test_mit:
+    elif tests:
         errors.append("Cargo.toml is missing: cannot test the MIT workspace")
     own = {archive: {CORE_LICENCE} for archive in ARCHIVES}
 
@@ -304,10 +314,12 @@ def check(root: Path, *, test_mit: bool = False, release_dir: Path | None = None
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[2])
-    parser.add_argument("--test-mit", action="store_true", help="also build and test without Psyche Core")
+    scope = parser.add_mutually_exclusive_group()
+    scope.add_argument("--test-mit", action="store_true", help="also build and test without Psyche Core")
+    scope.add_argument("--test-second-core", action="store_true", help="only build and test the second core there")
     parser.add_argument("--release-dir", type=Path, help="also verify every .tar.gz in a directory of release archives")
     args = parser.parse_args()
-    errors = check(args.root, test_mit=args.test_mit, release_dir=args.release_dir)
+    errors = check(args.root, test_mit=args.test_mit, test_second_core=args.test_second_core, release_dir=args.release_dir)
     for error in errors:
         print(error, file=sys.stderr)
     if errors:

@@ -242,6 +242,12 @@ calls continue. It tries again only on request. See
 [Verified capabilities](../crates/model/README.md#verified-capabilities).
 The `psyche` command does not register models yet.
 
+A product reads its accounts and registered models through
+[one adapter](../crates/model/README.md#show-accounts-and-models). It also offers
+a connection check and a new probe. RIYA knows no jobs for models, so the product
+picks them and decides whether to show any settings. `psyche accounts` uses the
+same adapter.
+
 ## Check a receipt
 
 The [model Outlet](../crates/model/README.md) reports cumulative token counts.

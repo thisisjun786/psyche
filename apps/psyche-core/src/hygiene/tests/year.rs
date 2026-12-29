@@ -4,7 +4,6 @@
 //! decisions. Statements are extracted by a script, so no model is called.
 use super::*;
 use crate::{
-    exclusions::Exclusions,
     pieria::questions::Questions,
     protocol::{DecisionChoice, Event},
     seat::{Selected, select_for_chat},
@@ -15,6 +14,7 @@ use psyche_cognition::mind::{
     ports::View,
     recall::{Selection, trace},
 };
+use psyche_kit::exclusions::Exclusions;
 use psyche_outlets::outlets::{Heard, HeardIn, Opening as OpeningNote, OpeningIn, Outlet, Plug};
 use psyche_recall_pg::memory::Entry;
 use tokio_postgres::NoTls;
@@ -79,7 +79,7 @@ fn fact(day: u64) -> Vec<String> {
 
 struct Year {
     diary: Arc<Diary>,
-    seat: Arc<dyn AppSeat>,
+    seat: Arc<dyn CoreSeat>,
     view: Arc<MemoryView>,
     engine: Engine,
     hygiene: Arc<Hygiene>,

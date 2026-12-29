@@ -37,7 +37,7 @@ need no files on disk. `Library::offered` lists all of them for a person.
   agreed work and [fc](skills/fc/SKILL.md) fact-checks a result. A host can map
   each to a command and a permission mode.
 - [devkit](skills/devkit/SKILL.md) indexes the playbooks. `Pinned::resource`
-  opens one, such as `playbooks/bug-fix.md`.
+  opens one by name, such as [bug-fix](skills/follow-playbook/playbooks/bug-fix.md).
 - Shorter pages for one job each, such as `cook`, `verdict` and `redteam`.
 - `arena`, `interrogate` and `swarm`, checked against the
   [code manifest](kits/code/manifest.yaml), and `design-dialogue`, checked

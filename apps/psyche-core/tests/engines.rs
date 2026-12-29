@@ -3,6 +3,8 @@
 mod cradle_memory;
 #[path = "engines/product.rs"]
 mod product;
+#[path = "engines/project.rs"]
+mod project;
 mod support;
 #[path = "engines/talks.rs"]
 mod talks;

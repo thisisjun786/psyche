@@ -502,14 +502,20 @@ impl Driver {
         }
     }
 
-    pub(super) async fn run(&mut self, rx: mpsc::UnboundedReceiver<Queued>) -> Result<(), Error> {
-        let result = self.drive(rx).await;
+    pub(super) async fn run(
+        &mut self,
+        mut rx: mpsc::UnboundedReceiver<Queued>,
+    ) -> Result<(), Error> {
+        let result = self.drive(&mut rx).await;
         let part = match &result {
             Err(Error::Unavailable(part)) => part.clone(),
             Err(Error::Store(_)) => Module::Mnemosyne,
             _ => return result,
         };
+        // Name the cause before the commands close. A worker whose report is
+        // dropped names a cause of its own, and the first one wins.
         self.app.health.stop(part);
+        drop(rx);
         // An interrupted end is still private, even if its last write
         // succeeded and the store could not confirm the outcome.
         if !self.active || self.run.state != State::Ended {
@@ -538,7 +544,7 @@ impl Driver {
         result
     }
 
-    async fn drive(&mut self, mut rx: mpsc::UnboundedReceiver<Queued>) -> Result<(), Error> {
+    async fn drive(&mut self, rx: &mut mpsc::UnboundedReceiver<Queued>) -> Result<(), Error> {
         // On recovery, only a successful probe clears an exhausted streak.
         // Accept incoming words and stop requests, but hold all queued effects.
         while self.needs_repair() {

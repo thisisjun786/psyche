@@ -1013,3 +1013,59 @@ async fn words_record_which_world_they_depend_on() {
         assert_eq!(session.arrival(&items[0]).unwrap(), None);
     }
 }
+
+/// Holds the turn until the test has queued a report, then fails for good.
+struct Gated(Arc<Notify>, Arc<Notify>);
+impl Plug<Heard> for Gated {
+    fn name(&self) -> &str {
+        "acme.heard"
+    }
+    fn at<'a>(&'a self, _: &'a HeardIn, _: &'a Cx) -> BoxFuture<'a, Result<Vec<Note>, PlugError>> {
+        Box::pin(async move {
+            self.0.notify_one();
+            self.1.notified().await;
+            self.1.notify_one();
+            Err(PlugError("offline".into()))
+        })
+    }
+}
+
+/// Notes the recorded cause at the moment the waiting report is dropped.
+struct Dropped(
+    psyche_runtime::RunHealth,
+    std::sync::Mutex<Option<Option<Module>>>,
+);
+impl std::task::Wake for Dropped {
+    fn wake(self: Arc<Self>) {
+        self.1.lock().unwrap().get_or_insert(self.0.cause());
+    }
+}
+
+#[tokio::test]
+async fn the_failed_engine_is_named_before_a_waiting_worker_report_is_dropped() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("chat");
+    let (mut parts, _, _) = fixture(&path, Script::new("send", How::Create), false);
+    let (asked, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+    parts.plugs = declared(
+        Gated(asked.clone(), release.clone()),
+        Required::engine("Acme").with_worker(),
+    );
+    let first = Some(("go".into(), Delivery::Immediate));
+    let live = Icarus::new(parts)
+        .open(key(), opening("send"), How::Create, first)
+        .await
+        .unwrap();
+    asked.notified().await;
+
+    let acme = Module::Engine("Acme".into());
+    let dropped = Arc::new(Dropped(live.health().clone(), std::sync::Mutex::default()));
+    let waker = std::task::Waker::from(dropped.clone());
+    let mut report = Box::pin(live.worker_progress(acme.clone(), Ok(())));
+    let mut cx = std::task::Context::from_waker(&waker);
+    assert!(report.as_mut().poll(&mut cx).is_pending());
+    release.notify_one();
+    assert!(live.close().await.is_err());
+    assert_eq!(*dropped.1.lock().unwrap(), Some(Some(acme)));
+    assert!(report.await.is_err());
+}

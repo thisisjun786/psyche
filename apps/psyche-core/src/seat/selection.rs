@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
-use super::{AppSeat, FileSeat, PostgresSeat, allows};
+use super::{FileSeat, engines};
 use crate::{cli::Exit, database, program::Failure, recall::RecallIndex};
-use psyche_seat_pg::{Journal, local_config};
+use psyche_kit::{exclusions::RuleLog, seat::CoreSeat};
+use psyche_seat_pg::{Journal, PostgresSeat, local_config};
 use psyche_storage::recovery::{Checkpoint, Ledger};
 use std::{
     env,
@@ -129,21 +130,36 @@ pub(crate) async fn select(
     dir: &Path,
     value: Option<&OsStr>,
     hidden: &mut Vec<String>,
-) -> Result<Arc<dyn AppSeat>, Failure> {
+) -> Result<Arc<dyn CoreSeat>, Failure> {
     select_for_chat(dir, value, hidden)
         .await
         .map(|selected| selected.seat)
 }
 
 #[derive(Clone)]
-pub(crate) struct PolicyLog {
-    pub ledger: Ledger,
-    pub seat: String,
+/// Exclusion rules in the recovery ledger, which a database restore replays.
+struct PolicyLog {
+    ledger: Ledger,
+    seat: String,
+}
+
+impl RuleLog for PolicyLog {
+    fn rules(&self, owner: &str) -> io::Result<Option<String>> {
+        self.ledger
+            .exclusions_for(&self.seat, owner)
+            .map_err(io::Error::other)
+    }
+
+    fn record(&self, owner: &str, rules: &str) -> io::Result<()> {
+        self.ledger
+            .exclude(&self.seat, owner, rules)
+            .map_err(io::Error::other)
+    }
 }
 
 pub(crate) struct Selected {
-    pub seat: Arc<dyn AppSeat>,
-    pub policy: Option<PolicyLog>,
+    pub seat: Arc<dyn CoreSeat>,
+    pub policy: Option<Arc<dyn RuleLog>>,
     /// Only a folder bound to PostgreSQL has a durable recall index.
     pub index: Option<RecallIndex>,
 }
@@ -207,10 +223,11 @@ pub(crate) async fn select_for_chat(
             }
         })?;
         // Keep the shared lock until the last consumer drops the file seat.
+        let engines = engines();
         return Ok(Selected {
             seat: Arc::new(file.with_kind_policy(move |engine, owner, kind| {
                 let _guard = (&gate, &sessions);
-                allows(engine, owner, kind)
+                engines.allows(engine, owner, kind)
             })),
             policy: None,
             index: None,
@@ -254,9 +271,11 @@ pub(crate) async fn select_for_chat(
         )
     })?;
     let journal = seat.journal().ok_or_else(|| unavailable(()))?;
-    let policy = ledger.as_ref().map(|log| PolicyLog {
-        ledger: log.clone(),
-        seat: journal.id.clone(),
+    let policy = ledger.as_ref().map(|log| -> Arc<dyn RuleLog> {
+        Arc::new(PolicyLog {
+            ledger: log.clone(),
+            seat: journal.id.clone(),
+        })
     });
     if fresh {
         publish(dir, journal).map_err(unavailable)?;
@@ -271,10 +290,11 @@ pub(crate) async fn select_for_chat(
         Some(log) => seat.with_withdrawal_log(move |id, seat, root| log.withdraw(id, seat, root)),
         None => seat,
     };
+    let engines = engines();
     Ok(Selected {
         seat: Arc::new(seat.with_kind_policy(move |engine, owner, kind| {
             let _running = (&lease, &sessions);
-            allows(engine, owner, kind)
+            engines.allows(engine, owner, kind)
         })),
         policy,
         index: Some(index),

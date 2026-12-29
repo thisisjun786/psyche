@@ -3,16 +3,15 @@
 //! classifies and decides. No model text reaches these records.
 use super::log::{ATTEMPTS, BUSY, Log, Row, record};
 use crate::{
-    exclusions::Exclusions,
     live::judgments::{CONFIDENCE, Judge, Watched},
     protocol::{
         CorrectionKind, CorrectionOrigin, Event, RuleAdvice, RuleDecision, RuleState, RuleView,
     },
-    seat::AppSeat,
 };
 use psyche_behavior::adaptation::{
     Case, Core, Correction, Kind, Origin, Rule, Scope, Status, Verdict,
 };
+use psyche_kit::{exclusions::Exclusions, seat::CoreSeat};
 use psyche_outlets::{
     BoxFuture,
     outlets::{Cx, Heard, HeardIn, Plug, PlugError},
@@ -172,7 +171,7 @@ pub(crate) struct Adaptation {
 
 impl Adaptation {
     pub fn new(
-        seat: Arc<dyn AppSeat>,
+        seat: Arc<dyn CoreSeat>,
         db: Sessions,
         key: SessionKey,
         exclusions: Exclusions,

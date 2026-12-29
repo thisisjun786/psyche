@@ -272,6 +272,62 @@ def test_the_list_itself_cannot_join_two_engines(workspace: Path, monkeypatch: p
                       "Only an application may join the two."]
 
 
+ENGINES = [name for name in SEPARATE if name != "runtime"]
+
+
+@pytest.fixture
+def assembly(workspace: Path) -> Path:
+    crate(workspace / "crates/runtime", "psyche-runtime")
+    crate(workspace / "crates/kit", "psyche-kit", 'psyche-runtime = { path = "../runtime" }')
+    crate(workspace / "crates/second-core", "psyche-second-core",
+          'psyche-runtime = { path = "../runtime" }\npsyche-kit = { path = "../kit" }')
+    return workspace
+
+
+def test_a_second_core_joins_the_runtime_and_the_kit(assembly: Path) -> None:
+    assert check_icarus_layers.check_repo(assembly) == []
+
+
+@pytest.mark.parametrize("peer", ENGINES)
+@pytest.mark.parametrize("owner", ["kit", "second-core"])
+def test_the_kit_and_the_second_core_bring_no_engine(assembly: Path, owner: str, peer: str) -> None:
+    if peer != "model":
+        crate(assembly / "crates" / peer, f"psyche-{peer}")
+    add(assembly, owner, f'other = {{ package = "psyche-{peer}", path = "../{peer}" }}')
+    errors = check_icarus_layers.check_repo(assembly)
+    assert any(f"psyche-{owner} -> psyche-{peer} as other (normal)" in error for error in errors)
+
+
+def test_only_kit_tests_may_drive_a_real_world(assembly: Path) -> None:
+    crate(assembly / "crates/world", "psyche-world")
+    dep = '[dev-dependencies]\npsyche-world = { path = "../world" }'
+    add(assembly, "kit", dep)
+    assert check_icarus_layers.check_repo(assembly) == []
+    add(assembly, "second-core", dep)
+    errors = check_icarus_layers.check_repo(assembly)
+    assert len(errors) == 1 and "psyche-second-core -> psyche-world (dev)" in errors[0]
+
+
+@pytest.mark.parametrize("owner", ["model", "world", "runtime"])
+def test_no_engine_or_runtime_depends_on_the_kit(assembly: Path, owner: str) -> None:
+    if owner == "world":
+        crate(assembly / "crates/world", "psyche-world")
+    # Cargo itself refuses a normal cycle, so the runtime could only try this in tests.
+    add(assembly, owner, '[dev-dependencies]\npsyche-kit = { path = "../kit" }')
+    errors = check_icarus_layers.check_repo(assembly)
+    assert any(f"psyche-{owner} -> psyche-kit (dev)" in error for error in errors)
+
+
+@pytest.mark.parametrize("owner", ["psyche-kit", "psyche-second-core"])
+def test_the_list_itself_cannot_give_the_kit_an_engine(
+    workspace: Path, monkeypatch: pytest.MonkeyPatch, owner: str,
+) -> None:
+    allowed = check_icarus_layers.ALLOWED
+    monkeypatch.setitem(allowed, owner, allowed[owner] | {"psyche-world"})
+    assert check_icarus_layers.check_repo(workspace) == [
+        f"{owner} -> psyche-world: remove this edge from ALLOWED. A product brings its own engines."]
+
+
 @pytest.mark.parametrize("name", ["masking", "contract", "method", "storage", "mock-gateway"])
 def test_self_contained_crates_use_no_other_workspace_crate(workspace: Path, name: str) -> None:
     if name != "masking":

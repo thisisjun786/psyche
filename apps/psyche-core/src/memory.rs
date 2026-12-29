@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 //! Person-directed memory. A correction records the original location so that
 //! checking its outcome never depends on the old fact remaining visible.
-use crate::seat::MemorySeat;
 use psyche_cognition::moirai::{FactPlace, Remember};
-use psyche_outlets::{commit::Commit, past::Line};
+use psyche_kit::actions::Actions;
+use psyche_outlets::{BoxFuture, commit::Commit, past::Line, seat::SourceSeat};
 use psyche_record::tools::Effect;
 use psyche_types::{At, Call, Json, Owner, Tool};
 use serde::Deserialize;
@@ -77,8 +77,8 @@ fn parse(call: &Call) -> Result<(String, Option<FactPlace>), &'static str> {
     }
 }
 
-pub(crate) async fn save(
-    seat: Arc<dyn MemorySeat>,
+async fn save(
+    seat: Arc<dyn SourceSeat>,
     owner: &Owner,
     call: &Call,
     line: &Line,
@@ -100,12 +100,7 @@ pub(crate) async fn save(
     .map_err(|error| error.0)
 }
 
-pub(crate) async fn effect(
-    seat: Arc<dyn Commit>,
-    owner: &Owner,
-    call: &Call,
-    line: &Line,
-) -> Effect {
+async fn effect(seat: Arc<dyn Commit>, owner: &Owner, call: &Call, line: &Line) -> Effect {
     let Ok((quote, old)) = parse(call) else {
         return Effect::Unknown;
     };
@@ -121,6 +116,42 @@ pub(crate) async fn effect(
     }
 }
 
+/// Moirai's side of the durable launch gate.
+pub(crate) struct Memory {
+    pub seat: Arc<dyn SourceSeat>,
+    pub enabled: bool,
+}
+
+impl Actions for Memory {
+    fn owns(&self, tool: &str) -> bool {
+        matches!(tool, "remember" | "correct")
+    }
+
+    fn refusal(&self) -> Option<&'static str> {
+        (!self.enabled).then_some("memory is disabled")
+    }
+
+    fn save<'a>(
+        &'a self,
+        owner: &'a Owner,
+        call: &'a Call,
+        line: &'a Line,
+    ) -> BoxFuture<'a, Result<(), String>> {
+        Box::pin(save(self.seat.clone(), owner, call, line))
+    }
+
+    fn effect<'a>(
+        &'a self,
+        owner: &'a Owner,
+        call: &'a Call,
+        line: &'a Line,
+    ) -> BoxFuture<'a, Effect> {
+        Box::pin(effect(self.seat.clone(), owner, call, line))
+    }
+}
+
+#[cfg(test)]
+mod restart;
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -170,7 +201,7 @@ mod tests {
     #[tokio::test]
     async fn stale_replay_cannot_acknowledge_an_older_revision() {
         let dir = tempfile::tempdir().unwrap();
-        let seat = Arc::new(crate::seat::alternate::open(dir.path().join("seat")));
+        let seat = Arc::new(crate::seat::alternate(dir.path().join("seat")));
         seat.start("moirai").await.unwrap();
         let owner = crate::index::owner();
         let (call, line) = scene(false);

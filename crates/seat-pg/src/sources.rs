@@ -161,6 +161,12 @@ impl PostgresSeat {
     }
 }
 
+impl SourceSeat for PostgresSeat {
+    fn register_source<'a>(&'a self, source: &'a SourceRef) -> BoxFuture<'a, Result<()>> {
+        Box::pin(PostgresSeat::register_source(self, source))
+    }
+}
+
 impl SessionSeat for PostgresSeat {
     fn withdraw_source<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<()>> {
         Box::pin(self.withdraw(id))

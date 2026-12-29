@@ -151,7 +151,7 @@ impl Journal {
     fn opening(&mut self, options: &Options, format: Format, folder: &Folder) {
         use psyche_outlets::outlets::{Cx, OpeningIn, Plugs};
         use psyche_types::{At, Cancel};
-        let plugs = psyche_core::assembly::assemble(
+        let plugs = psyche_kit::assembly::assemble(
             Plugs::default(),
             folder.instructions.clone(),
             input::opening_notes(&folder.guides),

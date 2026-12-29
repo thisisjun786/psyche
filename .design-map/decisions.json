@@ -81,7 +81,7 @@
       "kind": "decided",
       "date": "2026-12-29",
       "title": "Benchmark calls use official routes and the real output limit",
-      "now": "Use ChatGPT Direct HTTP gpt-6.2-sol or experiential deepseek-flash-latest, with no Magpie proxy. Keep the 32,768 output limit and match model and effort.",
+      "now": "Baseline: experiential deepseek-flash-latest at high. Report ChatGPT Direct gpt-6.2-sol runs separately. No Magpie. Match model, effort and 32,768 output limit.",
       "item_ids": [
         "psyche-core/public-benchmark-vs-omo",
         "pieria/public-persona-benchmark",

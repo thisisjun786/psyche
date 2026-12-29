@@ -3345,6 +3345,53 @@ mod tests {
         }
     }
 
+
+    fn check_secret_then_dependency(secret: &str) {
+        let text = format!("{secret}\n[dependencies]\ninput-otp = '^2.3.4'");
+        for masked in [stored(&text), captured(&text), file_content(&text, false), model_content(&text)] {
+            assert!(!masked.contains("^1.2.4"), "{masked}");
+            assert!(masked.ends_with("input-otp = '^2.3.4'"), "{masked}");
+        }
+    }
+
+    #[test]
+    fn a_secret_opener_in_text_cannot_hide_another_secret() {
+        for secret in [
+            r#"const s = "password: {"; const password = {note: "}", 'input-otp': '^1.2.4'};"#,
+            "// password: { \"\nconst password = {note: \"}\", 'input-otp': '^1.2.4'};",
+        ] {
+            check_secret_then_dependency(secret);
+        }
+    }
+
+    #[test]
+    fn secret_sections_include_commented_fields() {
+        for secret in [
+            "[password]\n# input-otp = '^1.2.4'",
+            "password:\n  # 'input-otp': '^1.2.4'",
+        ] {
+            check_secret_then_dependency(secret);
+        }
+    }
+
+    #[test]
+    fn a_collection_after_a_multiline_example_has_its_own_boundary() {
+        for description in ["description = '''\nnotes\n'''", "description = '''notes'''"] {
+            check_secret_then_dependency(&format!(
+                "{description}, password = [\n  {{ input-otp = '^1.2.4' }}\n]"
+            ));
+        }
+    }
+
+    #[test]
+    fn nested_templates_do_not_close_secret_collections() {
+        for template in [r"`outer ${`}`}`", r"`${`${`}`}`}`", r"`${{key: `}`}.key}`"] {
+            check_secret_then_dependency(&format!(
+                "const password = {{note: {template}, 'input-otp': '^1.2.4'}};"
+            ));
+        }
+    }
+
     #[test]
     fn closed_flow_collections_release_later_dependencies() {
         for secret in [
@@ -3364,11 +3411,7 @@ mod tests {
             "password: { // }\n  'input-otp': '^1.2.4'\n}",
             "password: { /* } */ 'input-otp': '^1.2.4' }",
         ] {
-            let text = format!("{secret}\n[dependencies]\ninput-otp = '^2.3.4'");
-            for masked in [stored(&text), captured(&text), file_content(&text, false), model_content(&text)] {
-                assert!(!masked.contains("^1.2.4"), "{masked}");
-                assert!(masked.ends_with("input-otp = '^2.3.4'"), "{masked}");
-            }
+            check_secret_then_dependency(secret);
         }
     }
 

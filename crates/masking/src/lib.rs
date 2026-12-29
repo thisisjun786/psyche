@@ -1671,6 +1671,14 @@ fn expression_end(
     literal_quotes: bool,
     nested: &mut std::collections::HashSet<usize>,
 ) -> Option<usize> {
+    #[derive(Clone, Copy, PartialEq)]
+    enum Frame<'a> {
+        Close(u8),
+        JavaScript,
+        Python(&'a [u8]),
+        Replacement,
+        Format,
+    }
     // A slash inside a character class or following an escape is part of
     // the pattern. Do not count any brackets until the closing slash.
     static JS_REGEX: LazyLock<Regex> = LazyLock::new(|| {
@@ -1679,10 +1687,11 @@ fn expression_end(
     // A Python prefix belongs to the opening quote. Require a whole
     // token so an apostrophe in a word like "user's" stays ordinary text.
     static PREFIX: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"(?i)\b(?:[rubft]|r[bft]|[bft]r)\z").unwrap());
+        LazyLock::new(|| Regex::new(r"(?i)\b(?:[rub]|rb|br|(r?[ft]|[ft]r))\z").unwrap());
     static SUFFIX: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(&format!(r"\A{POSSESSIVE}")).unwrap());
     let mut stack = Vec::new();
+    let mut python_strings = 0;
     let bytes = text.as_bytes();
     // An operator may lead the next line. A YAML item starts a sibling,
     // even though its dash also looks like a subtraction operator.
@@ -1708,7 +1717,7 @@ fn expression_end(
     while let Some(&byte) = bytes.get(i) {
         // Interpolations return to expression syntax until their matching
         // brace. Nested templates use the same stack without recursion.
-        if stack.last() == Some(&b'`') {
+        if stack.last() == Some(&Frame::JavaScript) {
             match byte {
                 b'\\' => i += 1,
                 b'`' => {
@@ -1716,7 +1725,7 @@ fn expression_end(
                     previous = Some(byte);
                 }
                 b'$' if bytes.get(i + 1) == Some(&b'{') => {
-                    stack.push(b'}');
+                    stack.push(Frame::Close(b'}'));
                     previous = Some(b'{');
                     i += 1;
                 }
@@ -1724,6 +1733,46 @@ fn expression_end(
             }
             i += 1;
             continue;
+        }
+        // Python allows the same quote inside a replacement field as in
+        // the surrounding string. Only literal text can close that string.
+        match stack.last().copied() {
+            Some(Frame::Python(quote)) => {
+                if bytes[i..].starts_with(quote) {
+                    stack.pop();
+                    python_strings -= 1;
+                    previous = Some(byte);
+                    i += quote.len();
+                } else if matches!(byte, b'{' | b'}') && bytes.get(i + 1) == Some(&byte) {
+                    i += 2;
+                } else if byte == b'{' {
+                    stack.push(Frame::Replacement);
+                    i += 1;
+                } else if byte == b'\\' && matches!(bytes.get(i + 1), Some(b'\\' | b'\'' | b'"')) {
+                    i += 2;
+                } else {
+                    i += 1;
+                }
+                continue;
+            }
+            Some(Frame::Replacement) if byte == b':' => {
+                *stack.last_mut().unwrap() = Frame::Format;
+                i += 1;
+                continue;
+            }
+            Some(Frame::Replacement | Frame::Format) if byte == b'}' => {
+                stack.pop();
+                i += 1;
+                continue;
+            }
+            Some(Frame::Format) => {
+                if byte == b'{' {
+                    stack.push(Frame::Replacement);
+                }
+                i += 1;
+                continue;
+            }
+            _ => {}
         }
         if stack.is_empty() {
             match byte {
@@ -1743,24 +1792,40 @@ fn expression_end(
         if i != start && matches!(byte, b'{' | b'[' | b'(') {
             nested.insert(i);
         }
+        if matches!(byte, b'\'' | b'"') && i > 0 && bytes[i - 1].is_ascii_alphanumeric() {
+            let prefix = PREFIX.captures(&text[..i]);
+            if byte == b'\''
+                && (prefix.is_none() || (literal_quotes && SUFFIX.is_match(&text[i..])))
+            {
+                previous = Some(byte);
+                i += 1;
+                continue;
+            }
+            if prefix.is_some_and(|caps| caps.get(1).is_some()) {
+                let width = if bytes[i..].starts_with(&[byte; 3]) {
+                    3
+                } else {
+                    1
+                };
+                stack.push(Frame::Python(&bytes[i..i + width]));
+                python_strings += 1;
+                i += width;
+                continue;
+            }
+        }
         match byte {
-            b'`' => stack.push(b'`'),
-            b'{' => stack.push(b'}'),
-            b'[' => stack.push(b']'),
-            b'(' => stack.push(b')'),
+            b'`' => stack.push(Frame::JavaScript),
+            b'{' => stack.push(Frame::Close(b'}')),
+            b'[' => stack.push(Frame::Close(b']')),
+            b'(' => stack.push(Frame::Close(b')')),
             b'}' | b']' | b')' => {
-                if stack.pop() != Some(byte) {
+                if stack.pop() != Some(Frame::Close(byte)) {
                     return None;
                 }
                 if stack.is_empty() && questions == 0 && !NEXT.is_match(&text[i + 1..]) {
                     return Some(i + 1);
                 }
             }
-            b'\''
-                if i > 0
-                    && bytes[i - 1].is_ascii_alphanumeric()
-                    && (!PREFIX.is_match(&text[..i])
-                        || (literal_quotes && SUFFIX.is_match(&text[i..]))) => {}
             b'"' | b'\'' if bytes[i..].starts_with(&[byte; 3]) => {
                 let quote = &text[i..i + 3];
                 i += 3;
@@ -1786,6 +1851,8 @@ fn expression_end(
                     i += 1;
                 }
             },
+            // Both / and // are arithmetic inside Python expressions.
+            b'/' if python_strings > 0 => {}
             b'/' if text[i..].starts_with("/*") => {
                 i += 2;
                 i += text[i..].find("*/")? + 2;

@@ -1386,14 +1386,32 @@ fn protected_positions(text: &str) -> impl Fn(usize) -> bool + '_ {
     }
 }
 
+fn container_key() -> String {
+    format!(r#""(?:[^"\\]|\\.)*"|'?(?:{FIELD_NAME}|{KOREAN_NAME})'?"#)
+}
+
+fn secret_key(key: &str) -> bool {
+    if key.starts_with('"') {
+        // An unknown escape cannot establish that the section is safe.
+        return match serde_json::from_str::<String>(key) {
+            Ok(name) => Field::of(&name.replace('\0', "")).is_some(),
+            Err(_) => true,
+        };
+    }
+    Field::of(key.trim_matches('\'')).is_some()
+}
+
 // YAML children end at a dedent. TOML tables extend to the next header.
 fn secret_sections(text: &str) -> Vec<std::ops::Range<usize>> {
     static MAPPING: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(&format!(
-            r#"^["']?({FIELD_NAME}|{KOREAN_NAME})["']?\s*:(?:\s+{YAML_MARK}){{0,2}}$"#
+            r"^({})\s*:(?:\s+{YAML_MARK}){{0,2}}(?:\s+#.*)?$",
+            container_key()
         ))
         .unwrap()
     });
+    static TABLE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^\[\[?(.+?)\]\]?(?:\s*#.*)?$").unwrap());
     let mut spans = Vec::new();
     let mut table = false;
     let mut mapping = None;
@@ -1405,14 +1423,11 @@ fn secret_sections(text: &str) -> Vec<std::ops::Range<usize>> {
             .trim_start_matches(|c: char| c.is_ascii_digit())
             .strip_prefix('|')
             .unwrap_or(raw);
-        let line = line
-            .split_once('#')
-            .map_or(line, |(before, _)| before)
-            .trim_end();
-        if line.is_empty() {
+        let line = line.trim_end();
+        let body = line.trim_start();
+        if body.is_empty() || body.starts_with('#') {
             continue;
         }
-        let body = line.trim_start();
         let indent = line.len() - body.len();
         let item = body.strip_prefix("- ");
         if mapping.is_some_and(|parent| indent > parent || (indent == parent && item.is_some())) {
@@ -1420,17 +1435,14 @@ fn secret_sections(text: &str) -> Vec<std::ops::Range<usize>> {
             continue;
         }
         mapping = None;
-        if body.starts_with('[') && body.ends_with(']') {
-            table = body
-                .trim_matches(['[', ']'])
-                .split('.')
-                .any(|key| Field::of(key.trim().trim_matches(['"', '\''])).is_some());
+        if let Some(caps) = TABLE.captures(body) {
+            table = caps[1].split('.').any(|key| secret_key(key.trim()));
         } else if table {
             spans.push(start..end);
         } else {
             let key = item.unwrap_or(body).trim_start();
             if let Some(caps) = MAPPING.captures(key)
-                && Field::of(&caps[1]).is_some()
+                && secret_key(&caps[1])
             {
                 mapping = Some(line.len() - key.len());
             }
@@ -1444,24 +1456,16 @@ fn secret_sections(text: &str) -> Vec<std::ops::Range<usize>> {
 fn secret_containers(text: &str) -> Vec<std::ops::Range<usize>> {
     static OPEN: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(&format!(
-            r#"(?:"(?P<json>(?:[^"\\]|\\.)*)"|'?(?P<name>{FIELD_NAME}|{KOREAN_NAME})'?)\s*[:=]\s*(?P<open>[\[{{])"#
-        )).unwrap()
+            r"(?P<key>{})\s*[:=]\s*(?P<open>[\[{{])",
+            container_key()
+        ))
+        .unwrap()
     });
     let mut spans = Vec::new();
     let mut end = 0;
     for caps in OPEN.captures_iter(text) {
         let start = caps.name("open").unwrap().start();
-        if start < end {
-            continue;
-        }
-        let field = if let Some(key) = caps.name("json") {
-            serde_json::from_str::<String>(&text[key.start() - 1..=key.end()])
-                .ok()
-                .and_then(|name| Field::of(&name.replace('\0', "")))
-        } else {
-            Field::of(&caps["name"])
-        };
-        if field.is_none() {
+        if start < end || !secret_key(&caps["key"]) {
             continue;
         }
         let mut values = serde_json::Deserializer::from_str(&text[start..]).into_iter::<Value>();
@@ -3053,6 +3057,8 @@ mod tests {
     fn secret_sections_protect_versions_until_the_next_sibling() {
         for (protected, public) in [
             ("password:\n  input-otp: \"^1.2.4\"\n", "dependencies:\n  input-otp: \"^1.2.4\""),
+            ("\"pass\\u0077ord\":\n  input-otp: \"^1.2.4\"\n", "\"depend\\u0065ncies\":\n  input-otp: \"^1.2.4\""),
+            ("[\"pass\\u0077ord\"]\ninput-otp = \"^1.2.4\"\n", "[\"depend\\u0065ncies\"]\ninput-otp = \"^1.2.4\""),
             ("- password:\n    input-otp: \"^1.2.4\"\n", "  dependencies:\n    input-otp: \"^1.2.4\""),
             ("1|password:\n2|- input-otp: '1.2.4'\n", "3|dependencies:\n4|  input-otp: '1.2.4'"),
             ("'password': &credentials # private\n  # note\n  nested:\n    'auth-token': '1.2.4'\n",

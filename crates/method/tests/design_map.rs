@@ -313,6 +313,26 @@ fn a_decision_reaches_the_feed_and_the_card_together() {
 }
 
 #[test]
+fn a_title_too_long_for_a_card_line_is_shortened_there_only() {
+    let harbor = Harbor::new();
+    let map = harbor.load().unwrap();
+    for (title, name) in [
+        ("t".repeat(60), "t".repeat(60)),
+        ("t".repeat(80), format!("{}…", "t".repeat(59))),
+        ("🚢".repeat(40), format!("{}…", "🚢".repeat(29))),
+    ] {
+        let mut entry = settled();
+        entry.title = title;
+        let next = map.record(&harbor, &entry, true).unwrap();
+        assert_eq!(next.decisions()[0].title, entry.title);
+        let lines = &next.item(LIST).unwrap().decision_lines;
+        assert_eq!(lines.last().unwrap().name, name);
+        let again = next.record(&harbor, &entry, true).unwrap();
+        assert_eq!(again.map_json(), next.map_json());
+    }
+}
+
+#[test]
 fn a_record_stopped_between_its_two_writes_can_be_repeated() {
     const CARD: &str = "access/desk-only-moves";
     let mut harbor = Harbor::new();

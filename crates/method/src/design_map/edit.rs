@@ -9,6 +9,23 @@ fn pretty(value: &Value) -> String {
     format!("{value:#}\n")
 }
 
+/// A feed title may be longer than the name of a card's decision line.
+fn line_name(title: &str) -> String {
+    let max = super::check::MAX_LINE_NAME;
+    if title.encode_utf16().count() <= max {
+        return title.into();
+    }
+    let mut length = 1; // the ellipsis
+    let kept: String = title
+        .chars()
+        .take_while(|c| {
+            length += c.len_utf16();
+            length <= max
+        })
+        .collect();
+    format!("{}…", kept.trim_end())
+}
+
 fn card<'a>(map: &'a mut Value, id: &str) -> Result<&'a mut Value, Error> {
     map["items"]
         .as_array_mut()
@@ -100,7 +117,7 @@ impl DesignMap {
             let lines = card["decision_lines"]
                 .as_array_mut()
                 .ok_or(Error::Invalid("decision lines"))?;
-            let line = json!({"name": entry.title, "line": entry.now});
+            let line = json!({"name": line_name(&entry.title), "line": entry.now});
             if lines.contains(&line) {
                 continue;
             }

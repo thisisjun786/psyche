@@ -12,6 +12,7 @@ use super::{Checkout, Error};
 const MAX_SCENE: usize = 140;
 const MAX_BULLET: usize = 110;
 const MAX_GAP: usize = 160;
+pub(super) const MAX_LINE_NAME: usize = 60;
 
 macro_rules! pattern {
     ($name:ident, $re:expr) => {
@@ -675,7 +676,7 @@ impl Check<'_> {
                 continue;
             };
             self.keys(line, &["name", "line"], label);
-            self.text(line.get("name"), 60, &format!("{label}.name"));
+            self.text(line.get("name"), MAX_LINE_NAME, &format!("{label}.name"));
             self.text(line.get("line"), gap, &format!("{label}.line"));
         }
     }

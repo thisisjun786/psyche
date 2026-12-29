@@ -1574,6 +1574,45 @@ async fn a_closed_budget_sends_nothing_and_a_refused_connection_costs_nothing() 
     assert!(gateway_open(folder.path()).is_empty());
 }
 
+#[tokio::test]
+async fn a_failed_request_keeps_the_bill_in_the_words_of_its_provider() {
+    let paid = json!({"usage":{"input_tokens":4,"output_tokens":5,"cost":0.000003}});
+    let tokens = json!({"usage":{"total_input_tokens":4,"total_output_tokens":5}});
+    let credits = json!({"cost":6});
+    for (protocol, status, body, cost, count) in [
+        (ImageProtocol::OpenAi, 400, &paid, Some(3), 9),
+        (ImageProtocol::OpenAi, 500, &paid, Some(3), 9),
+        (ImageProtocol::OpenAi, 429, &json!({}), Some(0), 0),
+        // The provider worked, but nobody knows the price in dollars.
+        (ImageProtocol::Gemini, 400, &tokens, None, 9),
+        (ImageProtocol::Flux, 400, &credits, None, 0),
+    ] {
+        let server = Magpie::start(vec![Reply::Status(status, body.to_string())]);
+        let folder = tempfile::tempdir().unwrap();
+        let book = Book::default();
+        let purse = Arc::new(Purse::default());
+        let route = open(root(&server), "flux-3.1-image", &book);
+        let route = route.metered(purse.clone(), Task::World);
+        let gateway = images(route, protocol, &folder.path().join("jobs"));
+        let request = ImageRequest::new("A circle.");
+        assert!(gateway.create(&request, &Cancel::default()).await.is_err());
+        let (charge, _) = purse.settled.lock().unwrap()[0];
+        assert_eq!((charge.cost_micros, charge.tokens), (cost, count), "{body}");
+    }
+
+    let body = json!({"meta":{"billed_units":{"search_units":1}}}).to_string();
+    let server = Magpie::start(vec![Reply::Status(400, body)]);
+    let book = Book::default();
+    let purse = Arc::new(Purse::default());
+    let route = open(root(&server), "r", &book).metered(purse.clone(), Task::Memory);
+    let rerank = rerank(route, RerankProtocol::Cohere);
+    let texts = lines(&["one"]);
+    let answer = rerank.rerank("q", &texts, None, &Cancel::default()).await;
+    assert!(answer.is_err());
+    assert_eq!(book.last().units[0].name, "search_units");
+    assert_eq!(purse.settled.lock().unwrap()[0].0.cost_micros, None);
+}
+
 #[test]
 fn a_route_needs_a_safe_address_and_never_shows_its_key() {
     let folder = tempfile::tempdir().unwrap();

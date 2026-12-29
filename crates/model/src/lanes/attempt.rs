@@ -98,6 +98,11 @@ impl Attempt {
     }
 }
 
+/// Whether the provider reported work in this unit.
+fn sold(units: &Units) -> bool {
+    units.amount.parse::<f64>().is_ok_and(|amount| amount > 0.0)
+}
+
 impl Drop for Attempt {
     fn drop(&mut self) {
         self.receipt.ended_ms = self.clock.now().0;
@@ -120,7 +125,7 @@ impl Drop for Attempt {
                     cost_micros: Some(0),
                     ..Charge::default()
                 };
-            } else if self.rejected && charge.tokens == 0 {
+            } else if self.rejected && charge.tokens == 0 && !self.receipt.units.iter().any(sold) {
                 // An unknown cost would close a budget with a dollar limit.
                 charge.incomplete = false;
                 charge.cost_micros.get_or_insert(0);

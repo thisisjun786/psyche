@@ -241,10 +241,16 @@ impl ImageGateway {
             Err(Lost::Unknown) => return Err(ImageError::Uncertain(ticket)),
         };
         attempt.receipt.provider_request_id = reply.id.clone();
+        let body = reply.json();
+        // The bill counts even if the answer is a failure or unusable.
+        match self.protocol {
+            ImageProtocol::OpenAi => openai::bill(&mut attempt, &body),
+            ImageProtocol::Gemini => gemini::bill(&mut attempt, &body),
+            ImageProtocol::Flux => flux::count(&mut attempt, &body),
+        }
         if !(200..300).contains(&reply.status) {
             return Err(self.refused(&mut attempt, ticket, &reply));
         }
-        let body = reply.json();
         let made = match self.protocol {
             ImageProtocol::OpenAi => openai::read(&mut attempt, &body),
             ImageProtocol::Gemini => gemini::read(&mut attempt, &body),
@@ -356,7 +362,6 @@ impl ImageGateway {
 
     /// The job that a provider took on.
     fn accepted(&self, attempt: &mut Attempt, body: &Value) -> Option<Job> {
-        flux::count(attempt, body);
         let id = body["id"].as_str()?;
         let sound = (1..=200).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_graphic());
         if !sound || self.route.hides()(id) {

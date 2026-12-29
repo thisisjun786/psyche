@@ -62,10 +62,13 @@ pub(super) fn encode(model: &str, prompt: &str, request: &ImageRequest) -> Encod
     })
 }
 
-pub(super) fn read(attempt: &mut Attempt, body: &Value) -> Made {
+pub(super) fn bill(attempt: &mut Attempt, body: &Value) {
     let usage = &body["usage"];
     attempt.receipt.input_tokens = usage["total_input_tokens"].as_u64();
     attempt.receipt.output_tokens = usage["total_output_tokens"].as_u64();
+}
+
+pub(super) fn read(attempt: &mut Attempt, body: &Value) -> Made {
     if let Some(model) = body["model"].as_str().filter(|name| name.len() <= 200) {
         attempt.receipt.resolved_model = Some(model.into());
     }

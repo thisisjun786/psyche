@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //! Vectors from a provider.
-use super::{Attempt, Fault, Reply, Route, decimal};
+use super::{Attempt, Fault, Route, decimal};
 use psyche_outlets::{
     BoxFuture, Cancel, Embed, PortError, Use,
     capability::{
@@ -229,24 +229,23 @@ impl RemoteEmbed {
                 .header("content-type", "application/json")
                 .body(body);
             let mut attempt = self.route.begin(Lane::Embed)?;
-            let reply = self
+            let body = self
                 .route
-                .ask(&mut attempt, request, MAX_BODY, cancel)
+                .ask(
+                    &mut attempt,
+                    request,
+                    MAX_BODY,
+                    |attempt, body| self.bill(attempt, body),
+                    cancel,
+                )
                 .await?;
-            vectors.extend(self.read(&mut attempt, &reply, part.len())?);
+            vectors.extend(self.read(&mut attempt, &body, part.len())?);
             attempt.receipt.outcome = Outcome::Completed;
         }
         Ok(vectors)
     }
 
-    fn read(
-        &self,
-        attempt: &mut Attempt,
-        reply: &Reply,
-        count: usize,
-    ) -> Result<Vec<Vec<f32>>, Fault> {
-        let body = reply.json();
-        // Usage counts even if the rest of the answer is unusable.
+    fn bill(&self, attempt: &mut Attempt, body: &Value) {
         match self.protocol {
             EmbedProtocol::OpenAi | EmbedProtocol::Voyage | EmbedProtocol::Jina => {
                 let usage = &body["usage"];
@@ -259,6 +258,14 @@ impl RemoteEmbed {
             }
             EmbedProtocol::Gemini => attempt.read(&body["usageMetadata"]["promptTokenCount"]),
         }
+    }
+
+    fn read(
+        &self,
+        attempt: &mut Attempt,
+        body: &Value,
+        count: usize,
+    ) -> Result<Vec<Vec<f32>>, Fault> {
         if let Some(model) = body["model"].as_str() {
             // Vectors of another model are worse than none, so no alias passes.
             if model != self.route.model {

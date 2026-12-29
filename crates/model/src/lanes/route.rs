@@ -11,6 +11,7 @@ use psyche_outlets::{
     receipt::Receipts,
 };
 use reqwest::{Client, RequestBuilder, Url, header::HeaderValue};
+use serde_json::Value;
 use std::{sync::Arc, time::Duration};
 
 /// One provider account chosen by the host. It has no `Debug`, because it can
@@ -314,8 +315,9 @@ impl Route {
         attempt: &mut Attempt,
         request: RequestBuilder,
         limit: usize,
+        bill: impl FnOnce(&mut Attempt, &Value),
         cancel: &Cancel,
-    ) -> Result<super::Reply, Fault> {
+    ) -> Result<Value, Fault> {
         use psyche_outlets::receipt::Outcome;
         let reply = tokio::select! {
             biased;
@@ -335,11 +337,10 @@ impl Route {
             }
         };
         attempt.receipt.provider_request_id = reply.id.clone();
+        let body = reply.json();
+        // The bill counts even if the answer is a failure or unusable.
+        bill(attempt, &body);
         if !(200..300).contains(&reply.status) {
-            // A failure can still report what it cost.
-            let usage = &reply.json()["usage"];
-            attempt.read(&usage["total_tokens"]);
-            attempt.receipt.cost_usd = super::decimal(&usage["cost"]);
             let fault = super::fault(&reply);
             if super::refused_unbilled(reply.status) {
                 attempt.rejected();
@@ -351,6 +352,6 @@ impl Route {
             }
             return Err(fault);
         }
-        Ok(reply)
+        Ok(body)
     }
 }

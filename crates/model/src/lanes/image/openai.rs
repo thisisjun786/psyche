@@ -80,7 +80,7 @@ pub(super) fn encode(model: &str, prompt: &str, request: &ImageRequest) -> Encod
     })
 }
 
-pub(super) fn read(attempt: &mut Attempt, body: &Value) -> Made {
+pub(super) fn bill(attempt: &mut Attempt, body: &Value) {
     let usage = &body["usage"];
     let cached = usage["input_tokens_details"]["cached_tokens"].as_u64();
     attempt.prompt = usage["input_tokens"].as_u64();
@@ -90,6 +90,9 @@ pub(super) fn read(attempt: &mut Attempt, body: &Value) -> Made {
         .and_then(|input| input.checked_sub(cached.unwrap_or(0)));
     attempt.receipt.output_tokens = usage["output_tokens"].as_u64();
     attempt.receipt.cost_usd = super::super::decimal(&usage["cost"]);
+}
+
+pub(super) fn read(attempt: &mut Attempt, body: &Value) -> Made {
     if let Some(model) = body["model"].as_str().filter(|name| name.len() <= 200) {
         attempt.receipt.resolved_model = Some(model.into());
     }

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //! Document rankings from a provider.
-use super::{Fault, Route, decimal};
+use super::{Attempt, Fault, Route, decimal};
 use psyche_outlets::{
     BoxFuture, Cancel, PortError, Ranked, Rerank,
     capability::{Capability, InvalidRoute, Lane, Output, RouteKey, Subject, Trial, Trouble},
@@ -48,6 +48,18 @@ impl RemoteRerank {
     /// Fails if the route cannot be stored without revealing something.
     pub fn route_key(&self) -> Result<RouteKey, InvalidRoute> {
         self.route.route_key(Lane::Rerank, self.protocol.name())
+    }
+
+    fn bill(&self, attempt: &mut Attempt, body: &Value) {
+        match self.protocol {
+            RerankProtocol::Cohere => {
+                let units = &body["meta"]["billed_units"];
+                attempt.unit("search_units", &units["search_units"]);
+                attempt.read(&units["input_tokens"]);
+            }
+            RerankProtocol::Voyage => attempt.read(&body["usage"]["total_tokens"]),
+        }
+        attempt.receipt.cost_usd = decimal(&body["usage"]["cost"]);
     }
 
     async fn ranking(
@@ -98,27 +110,25 @@ impl RemoteRerank {
             .header("content-type", "application/json")
             .body(body);
         let mut attempt = self.route.begin(Lane::Rerank)?;
-        let reply = self
+        let body = self
             .route
-            .ask(&mut attempt, request, MAX_BODY, cancel)
+            .ask(
+                &mut attempt,
+                request,
+                MAX_BODY,
+                |attempt, body| self.bill(attempt, body),
+                cancel,
+            )
             .await?;
-        let body = reply.json();
         let rows = match self.protocol {
             RerankProtocol::Cohere => {
-                let units = &body["meta"]["billed_units"];
-                attempt.unit("search_units", &units["search_units"]);
-                attempt.read(&units["input_tokens"]);
                 if let Some(id) = body["id"].as_str().filter(|id| id.len() <= 200) {
                     attempt.receipt.provider_request_id = Some(id.into());
                 }
                 &body["results"]
             }
-            RerankProtocol::Voyage => {
-                attempt.read(&body["usage"]["total_tokens"]);
-                &body["data"]
-            }
+            RerankProtocol::Voyage => &body["data"],
         };
-        attempt.receipt.cost_usd = decimal(&body["usage"]["cost"]);
         if let Some(model) = body["model"].as_str() {
             if model != self.route.model {
                 return Err(Fault::WrongModel);

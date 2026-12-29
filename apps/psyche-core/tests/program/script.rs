@@ -247,6 +247,7 @@ impl Journal {
                 cache_read: Some((n - 1) * 1024),
                 cache_write: Some(1024),
                 output: Some(8),
+                failure: None,
             },
             previous.as_ref().map(|(wire, receipt)| (wire, *receipt)),
         );

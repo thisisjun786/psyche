@@ -6,7 +6,7 @@ use super::{
     limits::{Reading, spent},
 };
 use crate::live::{
-    failure::{classify, later},
+    failure::{classify, http_failure, later},
     subscription::{
         Subscription, fatal,
         slots::{Ask, Halt, Report, Slot, Slots},
@@ -14,7 +14,7 @@ use crate::live::{
     transport::{failed_body, http, interruptible},
 };
 use psyche_outlets::BoxFuture;
-use psyche_types::{Cancel, ModelError};
+use psyche_types::{Cancel, HttpFailure, ModelError, Usage};
 use reqwest::{
     Client, Response, StatusCode,
     header::{HeaderMap, RETRY_AFTER},
@@ -133,13 +133,14 @@ impl Direct {
             .unwrap_or_else(|| NOBODY.into())
     }
 
+    /// `usage` receives the account asked last and its HTTP error, if any.
     pub async fn send(
         &self,
         body: &[u8],
         model: &str,
         affinity: &str,
         cancel: &Cancel,
-        account: &mut Option<String>,
+        usage: &mut Usage,
         reason: &mut Option<&'static str>,
     ) -> Result<Served, ModelError> {
         let request = Sending {
@@ -149,17 +150,24 @@ impl Direct {
             affinity,
             cancel,
             reason: Mutex::default(),
+            failure: Mutex::default(),
         };
         self.identify();
         let served = tokio::select! {
             biased;
             () = cancel.cancelled() => Err(ModelError::Cancelled),
-            served = self.slots.serve(model, None, account, &request) => served,
+            served = self.slots.serve(model, None, &mut usage.account, &request) => served,
         };
         *reason = request
             .reason
             .into_inner()
             .unwrap_or_else(PoisonError::into_inner);
+        if served.is_err() {
+            usage.failure = request
+                .failure
+                .into_inner()
+                .unwrap_or_else(PoisonError::into_inner);
+        }
         served
     }
 }
@@ -171,6 +179,8 @@ struct Sending<'a> {
     affinity: &'a str,
     cancel: &'a Cancel,
     reason: Mutex<Option<&'static str>>,
+    /// The HTTP error of the account asked last.
+    failure: Mutex<Option<HttpFailure>>,
 }
 
 fn unavailable(slot: &Slot, error: AuthError) -> Halt {
@@ -188,6 +198,10 @@ enum Step<T> {
 }
 
 impl Sending<'_> {
+    fn failed(&self, failure: Option<HttpFailure>) {
+        *self.failure.lock().unwrap_or_else(PoisonError::into_inner) = failure;
+    }
+
     async fn read(slot: &Slot, account: &Account, by: &Credential) -> Result<Step<()>, Halt> {
         match account.usage(by).await {
             Ok(reading) => {
@@ -215,6 +229,7 @@ impl Sending<'_> {
             .header("x-client-request-id", self.affinity)
             .body(body);
         let mut reason = None;
+        self.failed(None);
         let sent = interruptible(self.cancel, request.send(), &mut reason).await;
         let mut response = match sent {
             Ok(response) => response,
@@ -235,16 +250,20 @@ impl Sending<'_> {
                 owner,
             }));
         }
+        let retry = response.headers().get(RETRY_AFTER).cloned();
+        let retry = retry.as_ref().and_then(|s| s.to_str().ok());
+        // Even if the body breaks off, the status already arrived.
+        self.failed(Some(http_failure(status.as_u16(), &Value::Null, retry)));
         if status == StatusCode::UNAUTHORIZED {
             return Ok(Step::Refused);
         }
         let body = failed_body(self.cancel, &mut response, &mut reason).await?;
+        self.failed(Some(http_failure(status.as_u16(), &body, retry)));
         if let Some(limit) = spent(&body, response.headers(), self.model) {
             slot.report_for(&owner, limit);
             return Err(Halt::Exhausted);
         }
-        let retry = response.headers().get(RETRY_AFTER);
-        let error = classify(status.as_u16(), &body, retry.and_then(|s| s.to_str().ok()));
+        let error = classify(status.as_u16(), &body, retry);
         // The workspace or the person lost access. Another account may work.
         let closed = matches!(status, StatusCode::PAYMENT_REQUIRED | StatusCode::FORBIDDEN);
         if closed && matches!(error, ModelError::Fatal(_)) {
@@ -254,6 +273,7 @@ impl Sending<'_> {
     }
 
     async fn reach(&self, slot: &Arc<Slot>) -> Result<Served, Halt> {
+        self.failed(None);
         let account = self.lane.account(slot)?;
         // A refused token was not used, so one renewed resend is safe.
         for _ in 0..2 {

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-use psyche_types::ModelError;
+use psyche_types::{HttpFailure, ModelError};
 use serde_json::Value;
 use std::time::SystemTime;
 
@@ -17,19 +17,50 @@ pub(super) fn malformed() -> ModelError {
 }
 
 // A gateway hint must not park the caller longer than one silence window.
-const MAX_RETRY_SECONDS: u64 = 300;
+const MAX_RETRY_MS: u64 = 300_000;
 
-fn retry_delay(value: &str) -> Option<u64> {
+/// What the server asked for, in milliseconds.
+fn retry_after(value: &str) -> Option<u64> {
     if !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit()) {
-        let seconds = value.parse::<u64>().unwrap_or(MAX_RETRY_SECONDS);
-        return Some(seconds.min(MAX_RETRY_SECONDS) * 1000);
+        let seconds = value.parse::<u64>().unwrap_or(u64::MAX);
+        return Some(seconds.saturating_mul(1000));
     }
     let until = httpdate::parse_http_date(value).ok()?;
     let wait = until.duration_since(SystemTime::now()).unwrap_or_default();
-    Some(
-        wait.min(std::time::Duration::from_secs(MAX_RETRY_SECONDS))
-            .as_millis() as u64,
-    )
+    Some(u64::try_from(wait.as_millis()).unwrap_or(u64::MAX))
+}
+
+fn retry_delay(value: &str) -> Option<u64> {
+    retry_after(value).map(|wait| wait.min(MAX_RETRY_MS))
+}
+
+/// Describe an HTTP error reply for its receipt. Pass a null body before it is read.
+/// Statuses such as 500, 503 and 504 can follow work that already began, so
+/// only an explicit throttle proves that nothing was generated.
+pub(super) fn http_failure(status: u16, body: &Value, retry: Option<&str>) -> HttpFailure {
+    let error = body
+        .pointer("/response/error")
+        .or_else(|| body.get("error"))
+        .unwrap_or(body);
+    let throttled = [&error["code"], &error["type"], &body["code"]]
+        .into_iter()
+        .filter_map(Value::as_str)
+        .any(|code| {
+            matches!(
+                code,
+                "rate_limit_exceeded"
+                    | "rate_limit_error"
+                    | "overloaded_error"
+                    | "server_is_overloaded"
+                    | "slow_down"
+                    | "no_available_accounts"
+            )
+        });
+    HttpFailure {
+        status,
+        retry_after_ms: retry.and_then(retry_after),
+        declined: matches!(status, 425 | 429 | 529) || throttled,
+    }
 }
 
 /// Never interpolate provider messages, credentials or request URLs into diagnostics.
@@ -185,6 +216,30 @@ pub(super) fn unexplained(status: u16) -> ModelError {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn only_an_explicit_throttle_proves_that_nothing_was_generated() {
+        for (status, body, declined) in [
+            (429, Value::Null, true),
+            (425, Value::Null, true),
+            (529, Value::Null, true),
+            (503, json!({"error":{"code":"server_is_overloaded"}}), true),
+            (500, json!({"error":{"type":"overloaded_error"}}), true),
+            (503, Value::Null, false),
+            (500, json!({"error":{"code":"server_error"}}), false),
+            (504, Value::Null, false),
+            (408, Value::Null, false),
+        ] {
+            let failure = http_failure(status, &body, Some("900"));
+            let expected = HttpFailure {
+                status,
+                // The receipt keeps the wait that the retry delay cuts short.
+                retry_after_ms: Some(900_000),
+                declined,
+            };
+            assert_eq!(failure, expected, "{body}");
+        }
+    }
 
     #[test]
     fn only_context_errors_ask_the_loop_to_shorten() {

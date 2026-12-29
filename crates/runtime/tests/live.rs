@@ -2118,3 +2118,71 @@ async fn a_session_cannot_open_or_replay_another_owners_record_without_plugs() {
     }
     assert!(model.sent.lock().unwrap().is_empty());
 }
+
+#[tokio::test(start_paused = true)]
+async fn only_a_declined_send_is_recorded_as_free() {
+    use psyche_types::HttpFailure;
+    let model = automatic(|turn| {
+        let failure = |status, declined| {
+            Some(HttpFailure {
+                status,
+                retry_after_ms: Some(7000),
+                declined,
+            })
+        };
+        let count = (turn == 1).then_some(0);
+        let usage = Usage {
+            input: count,
+            cache_read: count,
+            cache_write: count,
+            output: count,
+            account: Some("one".into()),
+            failure: match turn {
+                1 => failure(429, true),
+                2 => failure(503, false),
+                _ => None,
+            },
+            ..Usage::default()
+        };
+        let mut pieces = vec![Ok(Piece::Usage(usage))];
+        match turn {
+            1 | 2 => {}
+            // A stream that breaks off after its first text.
+            3 => pieces.push(Ok(Piece::Text("half".into()))),
+            _ => return reply(turn),
+        }
+        pieces.push(Err(ModelError::Later { after_ms: Some(1) }));
+        pieces
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let mut settings = opening();
+    settings.grant.limits.retries = 3;
+    let words = Some(("first".into(), Delivery::Immediate));
+    let live = paused_runtime(&dir, model)
+        .open(key(), settings, How::Create, words)
+        .await
+        .unwrap();
+    let seen = through_end(&mut live.events()).await;
+    live.close().await.unwrap();
+    let receipts: Vec<_> = seen
+        .into_iter()
+        .filter_map(|event| match event.kind {
+            EventKind::Used(receipt) => Some(receipt),
+            _ => None,
+        })
+        .take(3)
+        .collect();
+    let expected = [
+        (true, Some(429), Some(7000), Some(0)),
+        (false, Some(503), Some(7000), None),
+        (false, None, None, None),
+    ];
+    assert_eq!(receipts.len(), expected.len());
+    for (receipt, (rejected, status, wait, count)) in receipts.iter().zip(expected) {
+        assert_eq!(receipt.rejected, rejected);
+        assert_eq!(receipt.http_status, status);
+        assert_eq!(receipt.retry_after_ms, wait);
+        assert_eq!(receipt.account.as_deref(), Some("one"));
+        assert_eq!((receipt.plain, receipt.output), (count, count));
+    }
+}

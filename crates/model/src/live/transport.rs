@@ -23,7 +23,7 @@ use serde_json::Value;
 
 use super::{
     anthropic::Anthropic,
-    failure::{classify, invalid_wire, later, malformed, unexplained},
+    failure::{classify, http_failure, invalid_wire, later, malformed, unexplained},
     responses::{Responses, responses_diagnostic},
     riya::request::grok_body,
     riya::{self, Chat, Riya, RiyaReceipt, request::chat_body},
@@ -626,32 +626,25 @@ impl Gateway {
         if let Some(route) = &http.riya {
             attempt.bind_riya(route);
         }
-        let result = attempt.dispatch(cancel, request).await;
-        if let Err(error) = &result
-            && !matches!(error, ModelError::Cancelled)
-        {
-            attempt.completion = Completion::Failed;
-        }
-        // The core also journals through the streaming outlet. Deliver the
-        // route and any observed usage before surfacing a transport failure.
+        let response = match attempt.dispatch(cancel, request).await {
+            Ok(response) => response,
+            Err(error) => return unanswered(attempt, cancel, error),
+        };
+        // The core also journals through the streaming outlet. Name the route
+        // before anything in the answer can fail.
         let mut pieces = VecDeque::new();
         if attempt.usage != psyche_types::Usage::default() {
             pieces.push_back(Piece::Usage(attempt.usage.clone()));
         }
-        let (response, pending_error) = match result {
-            Ok(response) => (Some(response), None),
-            Err(error) if pieces.is_empty() || error == ModelError::Cancelled => return Err(error),
-            Err(error) => (None, Some(error)),
-        };
         Ok(Box::new(Answer {
             deadline,
-            incoming: Incoming::of(&decoder, response.as_ref()),
+            incoming: Incoming::of(&decoder, Some(&response)),
             attempt: Some(attempt),
-            response,
+            response: Some(response),
             cancel,
             decoder,
             pieces,
-            pending_error,
+            pending_error: None,
             grok: None,
         }))
     }
@@ -673,7 +666,7 @@ impl Gateway {
                 &model,
                 &self.affinity,
                 cancel,
-                &mut attempt.usage.account,
+                &mut attempt.usage,
                 &mut attempt.retry_reason,
             )
             .await;
@@ -684,17 +677,15 @@ impl Gateway {
                 match error {
                     ModelError::Cancelled => {}
                     ModelError::Later { .. } => {
-                        attempt.completion = Completion::Failed;
                         attempt.retry_reason.get_or_insert(GATEWAY);
                     }
                     _ => {
                         // Every sign-in refused, so none of them used anything.
-                        attempt.completion = Completion::Failed;
                         attempt.usage.input = Some(0);
                         attempt.usage.output = Some(0);
                     }
                 }
-                return Err(error);
+                return unanswered(attempt, cancel, error);
             }
         };
         let label = served.slot.account.clone();
@@ -746,11 +737,10 @@ impl Gateway {
             slots.serve(&model, None, &mut account, &opening).await
         };
         attempt.usage.account = account;
-        let (response, secret) = reached.inspect_err(|error| {
-            if *error != ModelError::Cancelled {
-                attempt.completion = Completion::Failed;
-            }
-        })?;
+        let (response, secret) = match reached {
+            Ok(reached) => reached,
+            Err(error) => return unanswered(attempt, cancel, error),
+        };
         Ok(Box::new(Answer {
             deadline,
             attempt: Some(attempt),
@@ -763,6 +753,45 @@ impl Gateway {
             grok: Some(direct),
         }))
     }
+}
+
+/// End a send that no answer followed. The core also journals through the
+/// streaming outlet, so deliver what was observed before the error.
+fn unanswered<'a>(
+    mut attempt: SendGuard<'a>,
+    cancel: &'a Cancel,
+    error: ModelError,
+) -> Result<Box<dyn Answering + 'a>, ModelError> {
+    if error == ModelError::Cancelled {
+        return Err(error);
+    }
+    attempt.completion = Completion::Failed;
+    let usage = &mut attempt.usage;
+    if usage.failure.is_some_and(|failure| failure.declined) {
+        attempt.rejected = true;
+        for count in [
+            &mut usage.input,
+            &mut usage.cache_read,
+            &mut usage.cache_write,
+            &mut usage.output,
+        ] {
+            count.get_or_insert(0);
+        }
+    }
+    if *usage == psyche_types::Usage::default() {
+        return Err(error);
+    }
+    Ok(Box::new(Answer {
+        deadline: tokio::time::Instant::now() + MAX_ATTEMPT,
+        pieces: VecDeque::from([Piece::Usage(usage.clone())]),
+        decoder: Decoder::Responses(Responses::new(attempt.model.clone())),
+        incoming: Incoming::Events(Frames::default()),
+        attempt: Some(attempt),
+        response: None,
+        cancel,
+        pending_error: Some(error),
+        grok: None,
+    }))
 }
 
 /// One request that any Grok account of this connection can answer.
@@ -781,6 +810,8 @@ impl Ask for Opening<'_, '_, '_> {
         Box::pin(async {
             let session = self.direct.session(slot)?;
             let mut attempt = self.attempt.lock().await;
+            // Another account's error says nothing about this one.
+            attempt.usage.failure = None;
             let mut stale: Option<String> = None;
             loop {
                 let secret = session
@@ -908,16 +939,19 @@ impl SendGuard<'_> {
         cancel: &Cancel,
         request: reqwest::RequestBuilder,
     ) -> Result<Response, ModelError> {
+        self.usage.failure = None;
         let mut response = interruptible(cancel, request.send(), &mut self.retry_reason).await?;
         if response.status().is_success() {
             return Ok(response);
         }
+        let status = response.status().as_u16();
+        let retry = response.headers().get(RETRY_AFTER).cloned();
+        let retry = retry.as_ref().and_then(|s| s.to_str().ok());
+        // Even if the body breaks off, the status already arrived.
+        self.usage.failure = Some(http_failure(status, &Value::Null, retry));
         let body = failed_body(cancel, &mut response, &mut self.retry_reason).await?;
-        let retry = response
-            .headers()
-            .get(RETRY_AFTER)
-            .and_then(|s| s.to_str().ok());
-        Err(self.provider_error(response.status().as_u16(), &body, retry))
+        self.usage.failure = Some(http_failure(status, &body, retry));
+        Err(self.provider_error(status, &body, retry))
     }
 
     fn provider_error(&mut self, status: u16, body: &Value, retry: Option<&str>) -> ModelError {

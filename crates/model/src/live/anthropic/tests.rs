@@ -41,6 +41,7 @@ fn preview_is_separate_from_final_text_and_usage_is_cumulative() {
             output: Some(4),
             model: Some("actual".into()),
             account: None,
+            failure: None,
         })]
     );
     assert_eq!(
@@ -171,6 +172,7 @@ fn usage_tracks_account_and_rejects_malformed_counts() {
             output: Some(1),
             model: Some("actual".into()),
             account: Some("acct".into()),
+            failure: None,
         })]
     );
     let invalid = r#"{"type":"message_delta","delta":{},"usage":{"output_tokens":-1}}"#;

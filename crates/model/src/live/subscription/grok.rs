@@ -539,6 +539,7 @@ impl Run {
             output: counts["output_tokens"].as_u64(),
             model: Some(self.model.clone()),
             account: None,
+            failure: None,
         });
         let stop = match end["stopReason"].as_str() {
             Some("end_turn") => Stop::Done,

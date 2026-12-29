@@ -141,10 +141,10 @@ impl Attempt {
             usage::Attempt {
                 rejected: first_piece_ms.is_none()
                     && !cancel.is_cancelled()
-                    && matches!(
-                        result,
-                        Err(ModelError::TooLong | ModelError::Refused(_)) | Ok(Stop::Refused)
-                    ),
+                    && match &result {
+                        Ok(stop) => *stop == Stop::Refused,
+                        Err(error) => usage::declined(error, &counts),
+                    },
                 request: self.number,
                 attempt: self.attempt,
                 model: &self.request.model,

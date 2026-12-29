@@ -131,6 +131,12 @@ pub(super) fn encode_receipt(x: &Receipt) -> Value {
     if let Some(cost) = &x.cost_usd {
         line["cost_usd"] = json!(cost);
     }
+    if let Some(status) = x.http_status {
+        line["http_status"] = json!(status);
+    }
+    if let Some(wait) = x.retry_after_ms {
+        line["retry_after_ms"] = json!(wait);
+    }
     line
 }
 
@@ -172,6 +178,14 @@ pub(super) fn decode_receipt(v: &Value) -> Result<Receipt, StoreError> {
         cost_usd: match v.get("cost_usd") {
             None => None,
             Some(_) => field(v, "cost_usd")?,
+        },
+        http_status: match v.get("http_status") {
+            None => None,
+            Some(_) => field(v, "http_status")?,
+        },
+        retry_after_ms: match v.get("retry_after_ms") {
+            None => None,
+            Some(_) => field(v, "retry_after_ms")?,
         },
     })
 }
@@ -274,6 +288,8 @@ mod tests {
             rejected: false,
             miss_reason: Some("unknown".into()),
             cost_usd: None,
+            http_status: None,
+            retry_after_ms: None,
         }
     }
 
@@ -288,6 +304,8 @@ mod tests {
         let mut rejected = old;
         rejected.rejected = true;
         rejected.cost_usd = Some("0.000007000000000001".into());
+        rejected.http_status = Some(429);
+        rejected.retry_after_ms = Some(u64::MAX);
         assert_eq!(
             decode_receipt(&stored(encode_receipt(&rejected))).unwrap(),
             rejected

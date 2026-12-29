@@ -68,6 +68,7 @@ fn counts() -> Usage {
         output: Some(2),
         cache_read: Some(5),
         cache_write: Some(1),
+        failure: None,
     }
 }
 

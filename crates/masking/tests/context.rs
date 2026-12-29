@@ -96,7 +96,7 @@ fn a_stream_can_release_closed_secret_sections() {
     for (open, close) in [
         ("[password]\nnote = 'ok'\n", "[dependencies]\n"),
         ("password:\n  note: ok\n", "public: 42\n"),
-        ("password: {\n  note: {},\n", "}\n"),
+        ("password: {\n  note: {},\n}\n", "public: 42\n"),
         ("password = \"\"\"\nexample\n", "\"\"\"\n"),
     ] {
         assert!(psyche_masking::continues_line(open), "{open}");

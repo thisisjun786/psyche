@@ -181,7 +181,7 @@ pub fn continues_line(text: &str) -> bool {
         return true;
     }
     // Emitting a complete line must not discard its enclosing secret.
-    // A closed collection ends at its closing bracket, before the newline.
+    // A closed group can still be the condition for a following branch.
     if text.contains(['[', ':', '=']) {
         let mut examples = Vec::new();
         let (_, open) = super::secret_sections(text, text, &mut examples);
@@ -190,15 +190,8 @@ pub fn continues_line(text: &str) -> bool {
         }
         // A condition can end a line before the question mark arrives.
         // Ask the same scanner whether that continuation would be private.
-        let probe;
-        let candidate =
-            if tail.ends_with(char::is_alphanumeric) || tail.ends_with([')', ']', '_', '$']) {
-                probe = format!("{text}?");
-                &probe
-            } else {
-                text
-            };
-        return super::secret_containers(candidate, &examples)
+        let candidate = format!("{text}? {{");
+        return super::secret_containers(&candidate, &examples)
             .last()
             .is_some_and(|span| span.end == candidate.len());
     }

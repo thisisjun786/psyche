@@ -1629,10 +1629,19 @@ fn expression_end(
     });
     let mut stack = Vec::new();
     let bytes = text.as_bytes();
-    static CONTINUES: LazyLock<Regex> = LazyLock::new(|| {
+    // An operator may lead the next line. A YAML item starts a sibling,
+    // even though its dash also looks like a subtraction operator.
+    static NEXT: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(&format!(
-            r"\A{}(?:[?.!<>=+*%&|^-]|\(|\bin(?:stanceof)?\b)",
+            r"\A{}(?:[?.!<>=+*/%&|^(\[-]|\bin(?:stanceof)?\b)",
             *JS_GAP
+        ))
+        .unwrap()
+    });
+    static ITEM: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(&format!(
+            r"\A\s*-[ \t]+(?:[\[{{-]|(?:{})[ \t]*:)",
+            container_key()
         ))
         .unwrap()
     });
@@ -1665,12 +1674,11 @@ fn expression_end(
                 b'?' if bytes.get(i + 1) == Some(&b'?') => i += 1,
                 b'?' if bytes.get(i + 1) != Some(&b'.') => questions += 1,
                 b':' => questions = questions.saturating_sub(1),
-                b'\n'
-                    if questions == 0
-                        && !matches!(previous, Some(b'?' | b':' | b'&' | b'|' | b'>'))
-                        && !CONTINUES.is_match(&text[i..]) =>
-                {
-                    return Some(i);
+                b'\n' if questions == 0 => {
+                    let unfinished = previous.is_some_and(|op| b"?:&|>!=<+*/%^.-".contains(&op));
+                    if ITEM.is_match(&text[i..]) || (!unfinished && !NEXT.is_match(&text[i..])) {
+                        return Some(i);
+                    }
                 }
                 _ => {}
             }
@@ -1687,7 +1695,7 @@ fn expression_end(
                 if stack.pop() != Some(byte) {
                     return None;
                 }
-                if stack.is_empty() && questions == 0 && !CONTINUES.is_match(&text[i + 1..]) {
+                if stack.is_empty() && questions == 0 && !NEXT.is_match(&text[i + 1..]) {
                     return Some(i + 1);
                 }
             }
@@ -1696,6 +1704,10 @@ fn expression_end(
                 let quote = &text[i..i + 3];
                 i += 3;
                 i += multiline_end(&text[i..], quote)?;
+                // A TOML multiline scalar cannot be a JS condition.
+                if stack.is_empty() {
+                    return Some(i);
+                }
                 previous = Some(byte);
                 continue;
             }
@@ -1715,16 +1727,21 @@ fn expression_end(
             }
             b'#' | b'/' if byte == b'#' || text[i..].starts_with("//") => {
                 i += text[i..].find('\n')?;
+                continue;
             }
             // Numbers, quoted strings and index expressions end an operand.
             // A division operator in turn starts the next expression.
             b'/' => match previous {
                 Some(b'0'..=b'9' | b'"' | b'\'' | b'`' | b']') => {}
-                Some(b':' | b',' | b'=' | b'(' | b'[' | b'?' | b'!' | b';' | b'/') => {
+                None
+                | Some(
+                    b':' | b',' | b'=' | b'(' | b'[' | b'?' | b'!' | b';' | b'/' | b'&' | b'|',
+                ) => {
                     i += JS_REGEX.find(&text[i..])?.end();
-                    previous = None;
+                    previous = Some(b'"');
                     continue;
                 }
+                Some(b'a'..=b'z' | b'A'..=b'Z' | b'_' | b'$' | b')') if stack.is_empty() => {}
                 // An ambiguous slash cannot establish a safe boundary.
                 _ => return None,
             },
@@ -1791,11 +1808,10 @@ fn secret_containers(
     static OPEN: LazyLock<Regex> = LazyLock::new(|| {
         let gap = &*JS_GAP;
         let indexed = &*JS_INDEXED;
-        // Stop at the first group or operator. The scanner handles all
-        // nesting from there, including commas in calls and quoted strings.
-        let prefix = format!(r"(?:{JS_MEMBER}|{JS_COMMENT}|[ \t.!+<>~-]|===?|!==?)*?");
+        // Match the owner only. The expression scanner reads its whole
+        // value, including any condition before the first group.
         Regex::new(&format!(
-            r"(?:(?P<key>{}){gap}:|(?P<path>{}){gap}=|(?P<indexed>{indexed}){gap}[:=]){gap}(?:{YAML_MARK}\s+){{0,2}}{prefix}(?:[\[{{(]|{gap}(?:\?|&&|\|\||=>))",
+            r"(?:(?P<key>{}){gap}:|(?P<path>{}){gap}=|(?P<indexed>{indexed}){gap}[:=]){gap}(?:{YAML_MARK}\s+){{0,2}}(?P<open>[\[{{(])?",
             container_key(),
             toml_path()
         ))
@@ -1804,9 +1820,9 @@ fn secret_containers(
     let mut spans: Vec<std::ops::Range<usize>> = Vec::new();
     let mut nested = std::collections::HashSet::new();
     for caps in OPEN.captures_iter(text) {
-        // The final byte starts the group or introduces an expression.
         let field = caps.get(0).unwrap();
-        let start = field.end() - 1;
+        let opener = caps.name("open");
+        let start = opener.map_or(field.end(), |m| m.start());
         // Only skip brackets actually visited as nested collections.
         // A match inside a quote or comment may have skipped a real opener.
         if nested.contains(&start) {
@@ -1829,7 +1845,7 @@ fn secret_containers(
             .map_or(text.len(), |span| span.end);
         let enclosed = spans.last().is_some_and(|span| span.contains(&start));
         if spans.last().is_some_and(|span| span.end >= limit)
-            || isolated_opener(text, field, enclosed)
+            || (opener.is_some() && isolated_opener(text, field, enclosed))
         {
             continue;
         }
@@ -1840,6 +1856,12 @@ fn secret_containers(
             end =
                 end.max(expression_end(&text[..limit], start, false, &mut nested).unwrap_or(limit));
         }
+        // The field's own scalar is not its child. Protect only the
+        // groups in the expression, never a directly assigned version.
+        let Some(offset) = text[start..end].find(['[', '{', '(']) else {
+            continue;
+        };
+        let start = start + offset;
         if let Some(last) = spans.last_mut()
             && start < last.end
         {

@@ -791,6 +791,7 @@ async fn a_meeting_can_be_interpreted_privately_while_world_is_off() {
         kind: Kind::Event,
         confidence: None,
         visibility: Visibility::Private,
+        layer: Default::default(),
         revision_state: None,
         text: event.what.clone(),
         about: event.with.clone(),

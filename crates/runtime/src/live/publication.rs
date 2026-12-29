@@ -23,7 +23,7 @@ impl Driver {
     }
 
     fn guarded_answer(&self) -> bool {
-        !self.app.child && self.app.health.engines().next().is_some()
+        !self.app.child && self.app.health.workers().next().is_some()
     }
 
     pub(super) async fn hold_answer(&mut self) -> Result<(), Error> {

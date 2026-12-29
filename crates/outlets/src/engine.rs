@@ -307,6 +307,9 @@ pub struct Required {
     /// Required plugs are asked one by one, lowest first, and before every optional one. A plug that counts a note
     /// as delivered once it returns belongs last. Equal numbers keep the registration order.
     pub order: u8,
+    /// A background worker of this engine reports its progress to the run. Only such an engine can hold back a saved
+    /// answer until it reports success again. Leave it false for a plug that does all its work when asked.
+    pub worker: bool,
 }
 impl Required {
     pub const RETRY_MS: &'static [u64] = &[50, 100];
@@ -315,10 +318,15 @@ impl Required {
             engine: Cow::Borrowed(name),
             retry_ms: Cow::Borrowed(Self::RETRY_MS),
             order: 0,
+            worker: false,
         }
     }
     pub const fn order(mut self, order: u8) -> Self {
         self.order = order;
+        self
+    }
+    pub const fn with_worker(mut self) -> Self {
+        self.worker = true;
         self
     }
 }

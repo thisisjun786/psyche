@@ -215,7 +215,7 @@ impl Driver {
     }
 
     pub(super) fn worker_counts(&self) -> impl Iterator<Item = (Module, u32)> + '_ {
-        self.app.health.engines().map(|part| {
+        self.app.health.workers().map(|part| {
             let count = if self
                 .held
                 .as_ref()

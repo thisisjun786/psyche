@@ -194,6 +194,14 @@ impl Dispatcher {
             .map(|required| crate::Module::Engine(required.engine.clone()))
     }
 
+    /// Those of `engines` whose background worker reports to the run.
+    pub(crate) fn workers(&self) -> impl Iterator<Item = crate::Module> {
+        self.note_slots()
+            .filter_map(|plug| self.required(plug))
+            .filter(|required| required.worker)
+            .map(|required| crate::Module::Engine(required.engine.clone()))
+    }
+
     pub(crate) fn recalls(&self, plug: &str) -> bool {
         self.declared.get(plug).is_some_and(|d| d.recalls)
     }

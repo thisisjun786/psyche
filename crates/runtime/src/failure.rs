@@ -69,6 +69,7 @@ struct Stop {
 #[derive(Clone, Debug)]
 pub struct RunHealth {
     active: Vec<Module>,
+    workers: Vec<Module>,
     stopped: watch::Sender<Option<Stop>>,
 }
 
@@ -82,13 +83,25 @@ impl RunHealth {
         }
         Self {
             active,
+            workers: Vec::new(),
             stopped: watch::channel(None).0,
         }
+    }
+
+    /// The required engines whose background worker reports its progress.
+    pub(crate) fn with_workers(mut self, workers: impl IntoIterator<Item = Module>) -> Self {
+        for worker in workers {
+            if self.active.contains(&worker) && !self.workers.contains(&worker) {
+                self.workers.push(worker);
+            }
+        }
+        self
     }
 
     pub(crate) fn fresh(&self) -> Self {
         Self {
             active: self.active.clone(),
+            workers: self.workers.clone(),
             stopped: watch::channel(None).0,
         }
     }
@@ -102,6 +115,11 @@ impl RunHealth {
         self.active
             .iter()
             .filter(|part| matches!(part, Module::Engine(_)))
+    }
+
+    /// Only these can owe a probe. An inline engine has nothing to send one.
+    pub(crate) fn workers(&self) -> impl Iterator<Item = &Module> {
+        self.workers.iter()
     }
 
     /// The first cause wins. A new opening after repair gets a fresh signal.

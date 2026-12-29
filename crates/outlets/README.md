@@ -55,6 +55,10 @@ The host acts only on the declaration, never on a name it recognizes.
 * `order` ranks required Plugs. The host asks them one at a time, lowest
   first, before the optional ones. Put a Plug that marks its notes as
   delivered when it returns after the others.
+* `with_worker()` says that a background worker of the engine reports through
+  `Live::worker_progress`. After a crash or repeated failures, a saved answer
+  stays private until that worker reports success. Do not set it for a Plug
+  that works only when asked, because nothing would ever report.
 
 Set `Declaration::recalls` when the notes are recalled evidence that a turn
 observer should see. A declaration for an unregistered Plug, or for any other

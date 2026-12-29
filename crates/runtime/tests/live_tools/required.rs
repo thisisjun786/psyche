@@ -6,10 +6,14 @@ use psyche_outlets::outlets::{
 use psyche_runtime::{Module, host::dispatch::Dispatcher};
 
 fn searched(search: impl Plug<Heard> + 'static, engine: &'static str) -> Dispatcher {
+    declared(search, Required::engine(engine))
+}
+
+fn declared(search: impl Plug<Heard> + 'static, required: Required) -> Dispatcher {
     let mut plugs = Plugs::default();
     let name = search.name().to_owned();
     plugs.heard.push(Box::new(search));
-    plugs.require(&name, Required::engine(engine));
+    plugs.require(&name, required);
     Dispatcher::new(plugs).unwrap()
 }
 
@@ -802,7 +806,10 @@ async fn a_third_party_worker_failure_streak_stops_the_run_and_survives_a_restar
     let path = dir.path().join("chat");
     let open = async |how| {
         let (mut parts, _, _) = fixture(&path, Script::new("send", How::Create), false);
-        parts.plugs = searched(Search("acme.heard", Arc::default(), 0), "Acme");
+        parts.plugs = declared(
+            Search("acme.heard", Arc::default(), 0),
+            Required::engine("Acme").with_worker(),
+        );
         Icarus::new(parts)
             .open(key(), opening("send"), how, None)
             .await
@@ -815,6 +822,81 @@ async fn a_third_party_worker_failure_streak_stops_the_run_and_survives_a_restar
     let live = open(How::Resume).await;
     assert_eq!(live.worker_progress(acme(), Err(acme())).await, Ok(3));
     assert_eq!(live.close().await, Err(Error::Unavailable(acme())));
+}
+
+/// The process exits after the end is saved and before its release is.
+#[tokio::test]
+async fn a_saved_answer_waits_only_for_engines_that_report() {
+    use psyche_runtime::Error;
+    let acme = || Module::Engine("Acme".into());
+    let inline = Required::engine("Acme");
+    for (world, before, after, waits) in [
+        (true, inline.clone(), inline.clone(), Some(Module::CRADLE)),
+        (false, inline.clone().with_worker(), inline.clone(), None),
+        (
+            false,
+            inline.clone().with_worker(),
+            inline.clone().with_worker(),
+            Some(acme()),
+        ),
+    ] {
+        let case = format!("{world} {after:?}");
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("chat");
+        let open = async |how, required| {
+            let (mut parts, _, _) = fixture(&path, Script::new("send", How::Create), false);
+            parts.world = world;
+            parts.plugs = declared(Search("acme.heard", Arc::default(), 0), required);
+            Icarus::new(parts)
+                .open(key(), opening("send"), how, None)
+                .await
+                .unwrap()
+        };
+        let ended = async |events: &mut psyche_runtime::Events| {
+            while let Some(event) = events.recv().await {
+                if let EventKind::Ended { answer, .. } = event.kind {
+                    return answer;
+                }
+            }
+            panic!("no end: {case}");
+        };
+        let limit = Duration::from_secs(5);
+
+        let live = open(How::Create, before).await;
+        let mut events = live.events();
+        live.say("go", Delivery::Immediate).await.unwrap();
+        let answer = timeout(limit, ended(&mut events)).await.unwrap();
+        assert!(answer.is_some(), "{case}");
+        live.close().await.unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        let released = text.find("answer released").unwrap();
+        let line = text[..released].rfind('\n').unwrap() + 1;
+        std::fs::write(&path, &text[..line]).unwrap();
+
+        let live = open(How::Resume, after.clone()).await;
+        assert_eq!(live.pending_repair(acme()), waits == Some(acme()), "{case}");
+        if !after.worker {
+            assert_eq!(
+                live.worker_progress(acme(), Ok(())).await,
+                Err(Error::Invalid("inactive background worker")),
+                "{case}"
+            );
+        }
+        let mut events = live.events();
+        if let Some(worker) = waits {
+            assert!(live.pending_repair(worker.clone()), "{case}");
+            assert!(
+                timeout(Duration::from_millis(100), events.recv())
+                    .await
+                    .is_err(),
+                "{case}"
+            );
+            assert_eq!(live.worker_progress(worker, Ok(())).await, Ok(0), "{case}");
+        }
+        let resumed = timeout(limit, ended(&mut events)).await.unwrap();
+        assert_eq!(resumed, answer, "{case}");
+        live.close().await.unwrap();
+    }
 }
 
 #[tokio::test]

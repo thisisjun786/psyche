@@ -293,9 +293,9 @@ impl Driver {
                 .unwrap_or_default(),
             purged: 0,
         };
-        // Only a worker that exhausted its retries owes a probe. Some
-        // required engines run inline and have no worker to report progress.
-        // If a crash left no failure count, recheck every possible worker.
+        // Only a worker that exhausted its retries owes a probe. If a crash
+        // left no failure count, recheck every declared worker. An inline
+        // engine is not among them, since nothing could report for it.
         if d.held.is_some() && !d.needs_repair() {
             d.held = Some(d.worker_counts().map(|(part, _)| part).collect());
         }

@@ -269,7 +269,8 @@ impl Icarus {
             .with_hidden(parts.hidden.clone()),
         );
         let world = parts.world.then_some(Module::CRADLE);
-        let health = RunHealth::new(parts.plugs.engines().chain(world));
+        let health = RunHealth::new(parts.plugs.engines().chain(world.clone()))
+            .with_workers(parts.plugs.workers().chain(world));
         Self {
             health,
             child: false,
@@ -596,7 +597,7 @@ impl Live {
         self.health.clone()
     }
 
-    /// Each active engine has one reporting worker. On exhaustion close the
+    /// An engine declared with a worker has one that reports here. On exhaustion close the
     /// release gate immediately, even when the writer is preparing an action.
     /// The writer then records the terminal count before it parks.
     pub async fn worker_progress(

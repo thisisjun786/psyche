@@ -100,7 +100,9 @@ recall tracks a fact as delivered when it returns. Optional notes run
 together after the required lookups.
 The journal and the model still receive notes in registration order.
 `Live::health` shares the first terminal cause with children and workers.
-An unfinished run cannot resume with a required engine removed.
+An unfinished run cannot resume with a required engine removed. Only an engine
+declared `with_worker()`, or a scheduled world, can hold back a saved answer
+until its worker reports. An engine that works only when asked never does.
 
 When a host supplies an optional graph index, wrap its primary recall Plug
 in `host::graph::GraphRecall`. Matching notes always come from primary

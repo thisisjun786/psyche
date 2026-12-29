@@ -225,7 +225,7 @@ pub(crate) const HEARD: &str = "cradle.heard";
 /// one stays unavailable. They read what was delivered from the journal, so
 /// they can be asked again and go first.
 pub(crate) fn require(plugs: &mut Plugs) {
-    let required = Required::engine("Cradle");
+    let required = Required::engine("Cradle").with_worker();
     if plugs.opening.iter().any(|plug| plug.name() == TODAY) {
         plugs.require(TODAY, required.clone());
     }

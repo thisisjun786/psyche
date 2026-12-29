@@ -94,8 +94,9 @@ pub(crate) const HEARD: &str = "moirai.heard";
 /// Declare the recall plugs already registered here: the run stops when one
 /// stays unavailable, and what it heard is recalled evidence. A lookup marks
 /// its facts as delivered when it returns, so it follows other required plugs.
+/// The host must run the Moirai worker and report its progress.
 pub fn require(plugs: &mut Plugs) {
-    let required = Required::engine("Moirai").order(1);
+    let required = Required::engine("Moirai").order(1).with_worker();
     if plugs.opening.iter().any(|plug| plug.name() == OPENING) {
         plugs.require(OPENING, required.clone());
     }

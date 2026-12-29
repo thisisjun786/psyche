@@ -126,6 +126,8 @@ pub(crate) struct Plan {
     pub chat: Option<Endpoint>,
     /// The format spoken at `ICARUS_BASE_URL`.
     pub format: Format,
+    /// The protocol spoken there.
+    shared: Protocol,
     kinds: BTreeMap<CallKind, Route>,
 }
 
@@ -139,6 +141,24 @@ impl Plan {
             .values()
             .chain([&self.background])
             .map(|route| route.profile.model.as_str())
+    }
+
+    /// Models configured on the same connection as the conversation.
+    pub fn chat_models(&self) -> impl Iterator<Item = &str> {
+        self.kinds
+            .values()
+            .chain([&self.background])
+            .filter(|route| route.endpoint == self.chat)
+            .map(|route| route.profile.model.as_str())
+            .filter(|model| !model.is_empty())
+    }
+
+    /// Whether the conversation's connection takes these settings.
+    pub fn checker(&self) -> impl Fn(&str, &str, Option<&Json>) -> bool + Send + Sync + use<> {
+        let (chat, shared) = (self.chat.clone(), self.shared);
+        move |model, effort, thinking| {
+            check_model(chat.as_ref(), shared, model, (effort, thinking)).is_ok()
+        }
     }
 }
 
@@ -433,6 +453,7 @@ impl Calls {
             background,
             chat,
             format,
+            shared,
             kinds,
         })
     }

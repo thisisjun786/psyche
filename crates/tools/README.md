@@ -3,7 +3,8 @@
 `psyche-tools` defines the fixed catalog for a session. `read`, `find`, `grep`
 and `ls` can run together. `write`, `edit` and `shell` take an exclusive lock
 on the session directory. A host can use the same catalog for a code editor
-or a document assistant.
+or a document assistant. `web_search` and `web_fetch` look up current public
+documentation.
 
 Build `psyche-worker` with `cargo build --locked -p psyche-tools`. Use
 `tools()` at session creation and `Hands::new` with the authenticated session
@@ -83,6 +84,31 @@ New parent directories can remain. A rename already in progress can finish.
 Checks run between chunks, directory entries and matching steps. A blocked
 system call or waiting for the session lock requires host cancellation.
 
+## Web lookups
+
+Both web tools count as reads, because they change nothing. A read-only
+child session and a host's plan mode can therefore use them without asking.
+Each call still sends its query or address off the computer, even when the
+shell is confined. To keep a session offline, leave both tools out of the
+list the host records at the opening and refuse them in its gate.
+
+`web_fetch` sends one GET over https without cookies or credentials. It
+follows at most five redirects and connects only to public addresses. HTML
+becomes plain text, other text types stay as they are and binary types are
+refused. One call returns at most 40 KiB of whole lines and names the next
+offset. A single longer line is cut.
+
+`web_search` returns up to eight titles, addresses and excerpts. By default
+it reads DuckDuckGo's page for browsers without scripts, which can refuse
+automated searches. Pass `Hands::with_search` the address of a service that
+answers like SearXNG's JSON API to use that instead. The Psyche assembly
+reads it from `PSYCHE_WEB_SEARCH_URL`. It may be on this computer and may
+hold a key. Only the worker of a web lookup receives it, and no result or
+error repeats it.
+
+A request ends after 25 seconds. Without a network, or after a refusal, the
+call fails with its reason and the session goes on.
+
 ## Shell execution
 
 Shell calls run with the caller's environment and working folder by default.
@@ -91,7 +117,7 @@ commands you trust. The host removes every variable that starts with
 `PSYCHE_`, `ICARUS_` or `RIYA_` before launching any worker, then adds the
 launch marker.
 File workers and explicitly confined shells start with an empty environment
-apart from the launch marker. The parent retains the request until the journal has synced the
+apart from the launch marker and, for a web lookup, the search address. The parent retains the request until the journal has synced the
 launch identity. Closing the gate before the last byte leaves the request
 inert. The worker protocol is private to the host. It provides no protection
 against a user who can already run arbitrary programs as the host account.

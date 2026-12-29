@@ -10,6 +10,9 @@ pub use hands::Hands;
 #[doc(hidden)]
 pub use tree::Background;
 
+/// Where the host names its own search service for the web tools' worker.
+pub const SEARCH_URL: &str = "PSYCHE_WEB_SEARCH_URL";
+
 /// Worker exit status reserved for a known tool failure.
 pub const TOOL_FAILED: u8 = 2;
 

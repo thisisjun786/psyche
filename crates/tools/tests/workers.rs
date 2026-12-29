@@ -12,7 +12,7 @@ mod tree;
 mod detached;
 
 use process::Process;
-use psyche_tools::{Access, CLEANUP_UNCONFIRMED, TOOL_FAILED, catalog, output};
+use psyche_tools::{Access, CLEANUP_UNCONFIRMED, SEARCH_URL, TOOL_FAILED, catalog, output};
 use serde_json::json;
 use std::fs;
 use std::io::Write;
@@ -43,6 +43,7 @@ impl Session {
             name,
             &args.to_string(),
             access,
+            None,
         )
         .unwrap()
     }
@@ -417,6 +418,7 @@ fn explicit_confinement_restricts_writes_or_refuses_to_launch() {
         "shell",
         &args.to_string(),
         Access::Confined,
+        None,
     )
     .unwrap();
     worker.release().unwrap();
@@ -476,6 +478,7 @@ fn confined_shell_and_children_stay_in_the_session() {
         "shell",
         &json!({"command": command}).to_string(),
         Access::Confined,
+        None,
     )
     .unwrap();
     worker.release().unwrap();
@@ -616,6 +619,7 @@ fn an_incompatible_worker_never_gets_the_request() {
         "shell",
         r#"{"command":"echo work"}"#,
         Access::Session,
+        None,
     );
     let error = result.err().expect("launched an incompatible worker");
     assert!(error.to_string().contains("version"), "{error}");
@@ -1013,4 +1017,99 @@ fn a_full_access_result_keeps_everything_written_before_the_exit() {
     assert!(daemon.alive() && !worker.failed());
     assert_eq!(text.matches('z').count(), 60_000);
     assert!(text.contains("zend\n[exit status: 0]"));
+}
+
+/// A search service on this computer. It answers one request with `body` and
+/// returns that request.
+fn service(body: &'static str) -> (String, std::thread::JoinHandle<String>) {
+    use std::io::Read;
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!(
+        "http://{}/search?key=host-key",
+        listener.local_addr().unwrap()
+    );
+    let served = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut request = Vec::new();
+        while !request.ends_with(b"\r\n\r\n") {
+            let mut byte = [0];
+            stream.read_exact(&mut byte).unwrap();
+            request.push(byte[0]);
+        }
+        let head = format!(
+            "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+            body.len()
+        );
+        stream.write_all((head + body).as_bytes()).unwrap();
+        String::from_utf8(request).unwrap()
+    });
+    (url, served)
+}
+
+fn look_up(session: &Session, name: &str, args: serde_json::Value, search: &str) -> (String, bool) {
+    let mut worker = Process::gated(
+        Path::new(env!("CARGO_BIN_EXE_psyche-worker")),
+        &session.0,
+        name,
+        &args.to_string(),
+        Access::Confined,
+        Some(search),
+    )
+    .unwrap();
+    worker.release().unwrap();
+    let text = finish(&mut worker);
+    (text, worker.failed())
+}
+
+#[test]
+fn a_search_reads_the_hosts_own_service() {
+    let session = Session::new();
+    let (url, served) = service(
+        r#"{"results":[{"title":"ureq","url":"https://docs.rs/ureq","content":"HTTP\nclient"},{"title":"no address"}]}"#,
+    );
+    let (text, failed) = look_up(
+        &session,
+        "web_search",
+        json!({"query":"rust http & tls"}),
+        &url,
+    );
+    assert!(!failed);
+    assert_eq!(text, "1. ureq\nhttps://docs.rs/ureq\nHTTP client\n\n");
+    let request = served.join().unwrap();
+    assert!(
+        request.starts_with("GET /search?key=host-key&q=rust%20http%20%26%20tls&format=json "),
+        "{request}"
+    );
+    assert!(!request.to_ascii_lowercase().contains("cookie"));
+
+    // A reply that is not a result list is a failure, not an empty list.
+    let (url, served) = service(r#"{"error":"quota"}"#);
+    let (text, failed) = look_up(&session, "web_search", json!({"query":"rust"}), &url);
+    served.join().unwrap();
+    assert!(failed && text.contains("unknown reply"), "{text}");
+    // Only a lookup learns the address, which can hold a key.
+    let (text, _) = look_up(&session, "shell", json!({"command":"env"}), &url);
+    assert!(!text.contains("host-key"), "{text}");
+}
+
+#[test]
+fn an_offline_lookup_fails_clearly_and_reaches_no_private_address() {
+    let session = Session::new();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    listener.set_nonblocking(true).unwrap();
+    let target = json!({"url": format!("https://127.0.0.1:{port}/")});
+    let (text, failed) = look_up(&session, "web_fetch", target, "");
+    assert!(
+        failed && text.contains("not on the public internet"),
+        "{text}"
+    );
+    assert!(listener.accept().is_err());
+    drop(listener);
+
+    let url = format!("http://127.0.0.1:{port}/?key=host-key");
+    let (text, failed) = look_up(&session, "web_search", json!({"query":"rust"}), &url);
+    assert!(failed, "{text}");
+    assert!(text.contains("cannot be reached") && text.contains("continue without the web"));
+    assert!(!text.contains("host-key"));
 }

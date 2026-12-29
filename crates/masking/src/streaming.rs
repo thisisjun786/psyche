@@ -185,10 +185,22 @@ pub fn continues_line(text: &str) -> bool {
     if text.contains(['[', ':', '=']) {
         let mut examples = Vec::new();
         let (_, open) = super::secret_sections(text, text, &mut examples);
-        return open
-            || super::secret_containers(text, &examples)
-                .last()
-                .is_some_and(|span| span.end == text.len());
+        if open {
+            return true;
+        }
+        // A condition can end a line before the question mark arrives.
+        // Ask the same scanner whether that continuation would be private.
+        let probe;
+        let candidate =
+            if tail.ends_with(char::is_alphanumeric) || tail.ends_with([')', ']', '_', '$']) {
+                probe = format!("{text}?");
+                &probe
+            } else {
+                text
+            };
+        return super::secret_containers(candidate, &examples)
+            .last()
+            .is_some_and(|span| span.end == candidate.len());
     }
     false
 }

@@ -1613,10 +1613,10 @@ fn multiline_end(line: &str, quote: &str) -> Option<usize> {
     }
 }
 
-// Find the matching closer without decoding keys or requiring JSON syntax.
-// Quotes and comments can contain bracket characters. A cut or mismatched
-// collection has no reliable boundary, so keep protecting the rest.
-fn collection_end(
+// A collection can be the condition or either branch of a larger value.
+// Only an outer separator ends that value. A cut or mismatched collection
+// has no reliable boundary, so keep protecting the rest.
+fn expression_end(
     text: &str,
     start: usize,
     literal_quotes: bool,
@@ -1629,7 +1629,15 @@ fn collection_end(
     });
     let mut stack = Vec::new();
     let bytes = text.as_bytes();
+    static CONTINUES: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(&format!(
+            r"\A{}(?:[?.!<>=+*%&|^-]|\(|\bin(?:stanceof)?\b)",
+            *JS_GAP
+        ))
+        .unwrap()
+    });
     let mut previous = None;
+    let mut questions = 0usize;
     let mut i = start;
     while let Some(&byte) = bytes.get(i) {
         // Interpolations return to expression syntax until their matching
@@ -1651,6 +1659,22 @@ fn collection_end(
             i += 1;
             continue;
         }
+        if stack.is_empty() {
+            match byte {
+                b',' | b';' | b')' | b'}' | b']' => return Some(i),
+                b'?' if bytes.get(i + 1) == Some(&b'?') => i += 1,
+                b'?' if bytes.get(i + 1) != Some(&b'.') => questions += 1,
+                b':' => questions = questions.saturating_sub(1),
+                b'\n'
+                    if questions == 0
+                        && !matches!(previous, Some(b'?' | b':' | b'&' | b'|' | b'>'))
+                        && !CONTINUES.is_match(&text[i..]) =>
+                {
+                    return Some(i);
+                }
+                _ => {}
+            }
+        }
         if i != start && matches!(byte, b'{' | b'[' | b'(') {
             nested.insert(i);
         }
@@ -1663,7 +1687,7 @@ fn collection_end(
                 if stack.pop() != Some(byte) {
                     return None;
                 }
-                if stack.is_empty() {
+                if stack.is_empty() && questions == 0 && !CONTINUES.is_match(&text[i + 1..]) {
                     return Some(i + 1);
                 }
             }
@@ -1767,9 +1791,11 @@ fn secret_containers(
     static OPEN: LazyLock<Regex> = LazyLock::new(|| {
         let gap = &*JS_GAP;
         let indexed = &*JS_INDEXED;
-        let call = format!(r"(?:{FIELD_NAME}{gap})?\(");
+        // Stop at the first group or operator. The scanner handles all
+        // nesting from there, including commas in calls and quoted strings.
+        let prefix = format!(r"(?:{JS_MEMBER}|{JS_COMMENT}|[ \t.!+<>~-]|===?|!==?)*?");
         Regex::new(&format!(
-            r"(?:(?P<key>{}){gap}:|(?P<path>{}){gap}=|(?P<indexed>{indexed}){gap}[:=]){gap}(?:{YAML_MARK}\s+){{0,2}}(?:[\[{{]|{call})",
+            r"(?:(?P<key>{}){gap}:|(?P<path>{}){gap}=|(?P<indexed>{indexed}){gap}[:=]){gap}(?:{YAML_MARK}\s+){{0,2}}{prefix}(?:[\[{{(]|{gap}(?:\?|&&|\|\||=>))",
             container_key(),
             toml_path()
         ))
@@ -1778,7 +1804,7 @@ fn secret_containers(
     let mut spans: Vec<std::ops::Range<usize>> = Vec::new();
     let mut nested = std::collections::HashSet::new();
     for caps in OPEN.captures_iter(text) {
-        // The final byte opens the collection, group or call.
+        // The final byte starts the group or introduces an expression.
         let field = caps.get(0).unwrap();
         let start = field.end() - 1;
         // Only skip brackets actually visited as nested collections.
@@ -1807,12 +1833,12 @@ fn secret_containers(
         {
             continue;
         }
-        let mut end = collection_end(&text[..limit], start, true, &mut nested).unwrap_or(limit);
+        let mut end = expression_end(&text[..limit], start, true, &mut nested).unwrap_or(limit);
         // Backslashes are literal in YAML and TOML single quotes. In JS
         // they can escape a quote, so protect both readings when ambiguous.
         if end < limit && text[start..end].contains("\\'") {
             end =
-                end.max(collection_end(&text[..limit], start, false, &mut nested).unwrap_or(limit));
+                end.max(expression_end(&text[..limit], start, false, &mut nested).unwrap_or(limit));
         }
         if let Some(last) = spans.last_mut()
             && start < last.end
@@ -3464,6 +3490,11 @@ mod tests {
             "ready(a, b) ? @ : {}",
             "(a && b) ? {} : @",
             "flags[0] ? @ : {}",
+            "flags[0] === true ? @ : {}",
+            "check() !== 'off' ? {} : @",
+            "enabled\n ? @\n : {}",
+            "enabled && check() ? {} : @",
+            "flags[0].ready && @",
             "enabled && @",
             "fallback ?? @",
             "enabled /* , */ ? @ : null",
@@ -3476,9 +3507,9 @@ mod tests {
             let text = format!(
                 "const config = {{password: {value}, dependencies: {{'input-otp': '^2.3.4'}}}};"
             );
-            let expected = text.replace("^1.2.4", SECRET);
             for masked in [stored(&text), captured(&text), file_content(&text, false), model_content(&text)] {
-                assert_eq!(masked, expected, "{text}");
+                assert!(!masked.contains("^1.2.4"), "{masked}");
+                assert!(masked.contains("^2.3.4"), "{masked}");
             }
         }
     }

@@ -8,7 +8,7 @@
 //! An unknown origin and an unlabeled statement stay hidden elsewhere.
 use super::{
     claim::{Layer, Moment, Quote, Ref, Span, Standing, Verdict},
-    ports::{Batch, Hit, Item, Kept, Mark, PeerRows, Said, Scope, View},
+    ports::{Batch, Edition, Hit, Item, Kept, Mark, PeerRows, Said, Scope, View},
     recall::sequence,
 };
 use psyche_outlets::{BoxFuture, Owner, commit::Unsure};
@@ -242,19 +242,69 @@ impl Scoped {
         Ok(hits)
     }
 
+    /// Whether a claim is current is decided here, by the successors and
+    /// disputes this workspace can read.
+    async fn current(
+        &self,
+        owner: &Owner,
+        mut hits: Vec<Hit>,
+        scope: Scope,
+    ) -> Result<Vec<Hit>, Unsure> {
+        let claims: Vec<_> = hits
+            .iter()
+            .filter_map(|hit| match hit.item {
+                Item::Claim(id) => Some(id),
+                Item::Said(_) => None,
+            })
+            .collect();
+        let latest = scope.edition == Some(Edition::Latest);
+        let rows = self.claims_at(owner, &claims, scope.known_by).await?;
+        let current: HashSet<_> = rows
+            .iter()
+            .filter(|row| {
+                row.replaced_by.is_none()
+                    && (!latest || row.claim.revision_state.is_some() && row.undecided.is_empty())
+            })
+            .map(|row| row.seq)
+            .collect();
+        hits.retain(|hit| match &hit.item {
+            Item::Claim(id) => current.contains(id),
+            Item::Said(_) => !latest,
+        });
+        Ok(hits)
+    }
+
     /// Hidden matches must not use up the limit, or a busy project elsewhere
-    /// would crowd out this one. Without any, this is the plain search.
+    /// would crowd out this one. The base also counts successors that are
+    /// hidden here, so it is asked for replaced claims too.
     async fn fill<'a>(
         &'a self,
         owner: &'a Owner,
+        scope: Scope,
         limit: usize,
-        search: impl Fn(usize) -> Reply<'a, Vec<Hit>>,
+        search: impl Fn(Scope, usize) -> Reply<'a, Vec<Hit>>,
     ) -> Result<Vec<Hit>, Unsure> {
+        let narrow = match scope.edition {
+            None => !scope.replaced,
+            Some(edition) => edition == Edition::Latest,
+        };
+        let wide = if narrow {
+            Scope {
+                replaced: true,
+                edition: None,
+                ..scope
+            }
+        } else {
+            scope
+        };
         let mut ask = limit;
         loop {
-            let found = search(ask).await?;
+            let found = search(wide, ask).await?;
             let last = found.len() < ask || ask == usize::MAX;
             let mut hits = self.hits(owner, found).await?;
+            if narrow {
+                hits = self.current(owner, hits, scope).await?;
+            }
             if last || hits.len() >= limit {
                 hits.truncate(limit);
                 return Ok(hits);
@@ -343,10 +393,10 @@ impl View for Scoped {
         s: Scope,
         l: usize,
     ) -> Reply<'a, Vec<Hit>> {
-        Box::pin(self.fill(o, l, move |l| self.base.by_meaning(o, q, s, l)))
+        Box::pin(self.fill(o, s, l, move |s, l| self.base.by_meaning(o, q, s, l)))
     }
     fn by_words<'a>(&'a self, o: &'a Owner, q: &'a str, s: Scope, l: usize) -> Reply<'a, Vec<Hit>> {
-        Box::pin(self.fill(o, l, move |l| self.base.by_words(o, q, s, l)))
+        Box::pin(self.fill(o, s, l, move |s, l| self.base.by_words(o, q, s, l)))
     }
     fn by_links<'a>(
         &'a self,
@@ -356,10 +406,10 @@ impl View for Scoped {
         s: Scope,
         l: usize,
     ) -> Reply<'a, Vec<Hit>> {
-        Box::pin(self.fill(o, l, move |l| self.base.by_links(o, q, n, s, l)))
+        Box::pin(self.fill(o, s, l, move |s, l| self.base.by_links(o, q, n, s, l)))
     }
     fn by_time<'a>(&'a self, o: &'a Owner, q: Span, s: Scope, l: usize) -> Reply<'a, Vec<Hit>> {
-        Box::pin(self.fill(o, l, move |l| self.base.by_time(o, q, s, l)))
+        Box::pin(self.fill(o, s, l, move |s, l| self.base.by_time(o, q, s, l)))
     }
     fn claims_at<'a>(
         &'a self,

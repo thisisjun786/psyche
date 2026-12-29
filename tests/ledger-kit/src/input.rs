@@ -212,6 +212,7 @@ impl Fixture {
         let claim = Claim {
             confidence: None,
             visibility: Default::default(),
+            layer: Default::default(),
             revision_state: None,
             kind: c.kind,
             holder: c.holder,
@@ -280,6 +281,7 @@ impl Fixture {
             let claim = Claim {
                 confidence: None,
                 visibility: Default::default(),
+                layer: Default::default(),
                 revision_state: None,
                 kind: if holder.is_empty() {
                     Kind::Fact

@@ -212,6 +212,28 @@ fn a_decision_in_another_folder_does_not_retire_what_holds_here() {
         read(BETA),
         (vec![(2, None), (3, Some(4)), (4, None)], vec![6])
     );
+
+    // A search for what is current settles that by the same decisions.
+    let current = |here, known_by| {
+        let view = scope(here).view(view.clone());
+        let when = Scope {
+            known_by,
+            ..Scope::default()
+        };
+        let hits = block(view.by_words(&owner(), "store diffs", when, 9)).unwrap();
+        let mut ids: Vec<_> = hits
+            .into_iter()
+            .filter_map(|hit| match hit.item {
+                Item::Claim(id) => Some(id),
+                Item::Said(_) => None,
+            })
+            .collect();
+        ids.sort_unstable();
+        ids
+    };
+    assert_eq!(current(ALPHA, None), [1, 4]);
+    assert_eq!(current(BETA, None), [2, 4]);
+    assert_eq!(current(ALPHA, Some(Moment(6))), [1, 3, 4]);
 }
 
 #[test]

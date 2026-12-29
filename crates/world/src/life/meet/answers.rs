@@ -23,7 +23,11 @@ fn items(v: &Value) -> impl Iterator<Item = &Value> {
 
 pub(super) fn what(one: &Asked<'_>) -> Result<String, WorkerError> {
     let value: Value = parse(&one.answer.0)?;
-    required(&value["what"])
+    let what = required(&value["what"])?;
+    if !crate::prose::finished(&what) {
+        return Err(WorkerError("meeting account stops midway".into()));
+    }
+    Ok(what)
 }
 
 fn offer(setting: &Setting, life: &Life, r: &Running, v: &Value) -> Option<Offer> {
@@ -125,14 +129,50 @@ pub(super) fn words(
         (None, Some(_)) if v["say"].as_str().is_some_and(|s| s.trim().is_empty()) => String::new(),
         _ => required(&v["say"])?,
     };
-    Ok(Words {
+    let words = Words {
         say,
         does,
         offer: offer(setting, life, r, &v["offer"]),
         answer,
         mentions,
         leaves: v["leaves"] == true,
-    })
+    };
+    if gives_away(setting, life, r, agent, &words) {
+        return Err(WorkerError("a secret was given away".into()));
+    }
+    Ok(words)
+}
+
+/// Whether the words repeat a secret of the speaker's to someone they have never talked with.
+/// The request leaves those out, but a memory or a plan of their own can still hold one.
+/// What the other already said, or what is open between them, gives nothing away.
+fn gives_away(setting: &Setting, life: &Life, r: &Running, agent: &str, words: &Words) -> bool {
+    let pair = &r.open.encounter.agents;
+    let other = &pair[usize::from(agent == pair[0])];
+    let Some(person) = setting.person(agent) else {
+        return false;
+    };
+    if person.secrets.is_empty() || known::have_talked(life, agent, other) {
+        return false;
+    }
+    let secrets: Vec<_> = person.secrets.iter().map(String::as_str).collect();
+    let mut open: Vec<_> = setting
+        .ties
+        .iter()
+        .filter(|t| pair.contains(&t.from) && pair.contains(&t.toward))
+        .filter_map(|t| t.unsettled.as_deref())
+        .collect();
+    let heard = r.turns.iter().filter(|t| t.agent == *other);
+    open.extend(heard.filter_map(|t| Some(t.words.as_ref()?.say.as_str())));
+    let offer = words.offer.as_ref();
+    let said = [
+        Some(words.say.as_str()),
+        words.does.as_deref(),
+        offer.map(|o| o.aim.as_str()),
+        offer.and_then(|o| Some(o.next.as_ref()?.what.as_str())),
+    ];
+    let said: Vec<_> = said.into_iter().flatten().collect();
+    memory::copied(&Value::from(said), &secrets, &open)
 }
 
 /// Whether a note repeats a line of the talk, which nothing keeps.

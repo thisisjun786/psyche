@@ -12,8 +12,8 @@ fn unreadable(_: u64) -> Result<Piece, ModelError> {
 async fn exhaust(journal: &Journal, attempts: u64) {
     for i in 1..=attempts {
         assert_eq!(journal.calls(), i);
-        journal.wall.fetch_add(241_000, Ordering::SeqCst);
-        tokio::time::advance(Duration::from_secs(241)).await;
+        journal.wall.fetch_add(LEASE_MS + 1000, Ordering::SeqCst);
+        tokio::time::advance(Duration::from_millis(LEASE_MS + 1000)).await;
         settle().await;
     }
 }

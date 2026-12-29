@@ -1125,7 +1125,11 @@ impl Connection for Bridge {
         // last failure or recovery. The event pump no longer holds a wake sender.
         self.rt.block_on(self.background.finish(interrupted));
         self.rt.block_on(self.live.close()).map_err(|error| {
-            io::Error::other(self.live.health().cause().map_or(error, Error::Unavailable))
+            // Losing the journal is worse than whatever stopped a module before it.
+            io::Error::other(match (error, self.live.health().cause()) {
+                (error @ Error::Store(_), _) | (error, None) => error,
+                (_, Some(part)) => Error::Unavailable(part),
+            })
         })
     }
 }

@@ -2138,7 +2138,7 @@
         "시간이 흐를 때 단순 랜덤 로그만 찍고 복귀 대화나 관계 해석과 연결되지 않는 구현",
         "감정·호감도 상태를 크래들 테이블에 직접 묶어 월드를 끄면 관계까지 사라지는 구현"
       ],
-      "current_gap": "Only confirmed meetings inform Moirai. World-off messages stay out of visits. A failed world stops the run until repair.",
+      "current_gap": "Only confirmed meetings inform Moirai. World-off messages stay out of visits. A failed world stops an unfinished run, never a finished answer.",
       "evidence": [
         "atlas-people-agency",
         "atlas-people-encouragement",
@@ -2282,7 +2282,7 @@
         "Presenting an in-house simulation as a public benchmark result",
         "Reaching a social goal by revealing a secret, or hiding decline across episodes behind an average"
       ],
-      "current_gap": "Cradle has no public social or identity score. No rule-based or Concordia comparison exists.",
+      "current_gap": "No public social or identity score and no rule-based or Concordia comparison yet. External agents can join through psyche world meet.",
       "evidence": [
         "review-social-identity-benchmarks",
         "review-concordia"

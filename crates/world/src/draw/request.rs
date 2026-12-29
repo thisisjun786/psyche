@@ -27,7 +27,7 @@ fn route(phase: Phase) -> Result<(&'static str, String, Shape), WorkerError> {
             "world_views",
             "Close the encounter using only the supplied events. Give one participant_views item per agent with the exact agent_id and an independent view. Give both directional peer_updates, one each way. The optional agreement is fictional. Use null if absent.",
             json!({
-                "summary":string,"agreement":nullable,"mood_shift":nullable,"tags":{"type":"array","items":string},
+                "summary":{"type":"string","pattern":crate::prose::FINISHED},"agreement":nullable,"mood_shift":nullable,"tags":{"type":"array","items":string},
                 "participant_views":{"type":"array","items":{"type":"object","additionalProperties":false,
                     "required":["agent_id","view"],"properties":{"agent_id":string,"view":string}}},
                 "peer_updates":{"type":"array","items":{"type":"object","additionalProperties":false,
@@ -179,6 +179,7 @@ pub(crate) fn ask(
 ) -> Result<Todo, WorkerError> {
     let (name, instructions, shape) = route(slot.phase)?;
     let run = Private {
+        attempt_ms: None,
         owner: step.owner.clone(),
         label: name.into(),
         lane: Lane(name.into()),
@@ -197,9 +198,10 @@ pub(crate) fn ask(
             retries: 2,
             deaths: 3,
             all_deaths: 3,
-            ms: 120_000,
+            ms: 0,
         },
     };
+    let run = crate::patience::wait(run, profile);
     Ok(Todo::Ask(step, Runs::one(run)))
 }
 

@@ -557,6 +557,8 @@ fn recorded_addition_bytes(lines: &[Json]) -> Result<Option<usize>, Failure> {
 #[cfg(test)]
 pub(crate) mod talks;
 
+pub mod world;
+
 struct JournalTalks {
     db: Sessions,
     key: SessionKey,
@@ -634,6 +636,7 @@ fn load_cradle(
     talks: JournalTalks,
     seat: Arc<dyn Commit>,
     profile: psyche_types::CallProfile,
+    shift: crate::cradle::Shift,
 ) -> Result<Cradle, Failure> {
     use crate::cradle::{Engine, Talk, worker};
     use psyche_outlets::outlets::{Opening, Outlet};
@@ -650,9 +653,10 @@ fn load_cradle(
             seat.clone(),
             &profile,
             Some(talks.clone()),
+            shift,
         )?;
         let talk = if matches!(engine, Some((_, Engine::Living(_)))) {
-            Talk::new(&home, &owner, seat, &profile, talks)?
+            Talk::new(&home, &owner, seat, &profile, talks)?.map(|talk| talk.shifted(shift))
         } else {
             None
         };
@@ -1381,6 +1385,10 @@ impl Backend for App {
             parent: opening.affinity.clone(),
         };
         let model = exclusions.wrap(opening.affinity.clone(), db.clone(), key.clone(), model);
+        let shift = options
+            .world_at
+            .map(|at| crate::cradle::Shift::to(At(at), Wall.now()))
+            .unwrap_or_default();
         let cradle = if product.world && engines.iter().any(|name| name == "cradle") {
             load_cradle(
                 JournalTalks {
@@ -1390,6 +1398,7 @@ impl Backend for App {
                 },
                 seat.clone(),
                 tiers.profile(CallKind::World),
+                shift,
             )?
         } else {
             Cradle::default()
@@ -1788,10 +1797,12 @@ impl Backend for App {
             let host = tiers.world();
             match engine {
                 Engine::Planned(world) => {
-                    background.start(&rt, host, seat, owner, *world);
+                    let world = crate::cradle::Shifted(*world, shift);
+                    background.start(&rt, host, seat, owner, world);
                 }
                 Engine::Living(world) => {
-                    background.start(&rt, host, seat, owner, *world);
+                    let world = crate::cradle::Shifted(*world, shift);
+                    background.start(&rt, host, seat, owner, world);
                 }
             }
         }

@@ -44,6 +44,20 @@ when its name is numeric. Cradle does not rewrite old keys. To avoid replaying
 work during an upgrade, finish any open day with the old worker and start
 the named schedule with the next waking period.
 
+## People from outside
+
+A `life::ledger::Character` with `outside` set has no day and never asks a
+model. `Living::with_guest` takes a `Guest`, which names whom they call on and
+returns their words for each turn. The resident answers as in any meeting.
+`Living::receives` tells why a call cannot be made, and `Living::awaits` which
+turn the world waits for. The wait survives a restart and ends after
+`rules.grace_ms`.
+
+`Character.secrets` never reach a request before the two have talked in an
+earlier meeting. Until then the character only learns how many they hold, and
+an answer that repeats one is refused. Text in `knows` is ordinary knowledge
+that the prompt alone protects.
+
 ## Events and memory
 
 Each optional timeline post belongs to its event and shares its commit. It has

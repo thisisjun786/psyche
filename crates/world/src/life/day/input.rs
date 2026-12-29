@@ -185,10 +185,9 @@ impl Day<'_> {
         let today: Vec<_> = agenda.today.iter().map(|a| json!(a)).collect();
         let mut input = json!({"now":self.setting.stamp(self.at),"bedtime":self.setting.stamp(self.until()),
             "here":here,"free_from":self.setting.stamp(free),"places":places,"people":people,"plans":plans,"today":today,"unanswered":agenda.unanswered});
-        let others = self.setting.cast.iter().filter(|c| c.id != *id);
-        let shared: BTreeSet<_> = others.flat_map(|c| &c.knows).collect();
-        let alone = self.who.knows.iter().filter(|k| !shared.contains(k));
-        input["only_you_know"] = alone.map(|k| json!(k)).collect();
+        let alone = known::alone(self.setting, self.who);
+        let alone: Vec<_> = alone.into_iter().chain(&self.who.secrets).collect();
+        input["only_you_know"] = json!(alone);
         if let Some(way) = self.way() {
             input["on_the_way"] = json!({"to":way.to,"there":self.setting.stamp(way.there)});
         }

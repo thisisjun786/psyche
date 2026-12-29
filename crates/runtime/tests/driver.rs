@@ -137,6 +137,7 @@ impl Worker for Scene {
                 return Ok(Some(Todo::Ready(step, vec![proposal("gap")])));
             }
             let run = |text: &str| Private {
+                attempt_ms: None,
                 call: None,
                 thinking: None,
                 max_output: None,

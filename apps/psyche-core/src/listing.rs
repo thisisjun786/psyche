@@ -172,6 +172,7 @@ fn usage_row(receipt: &Receipt) -> serde_json::Value {
         "front": base16ct::lower::encode_string(&receipt.front), "reset": reset,
         "plain": receipt.plain, "read": receipt.read, "written": receipt.written,
         "output": receipt.output, "miss": receipt.miss_reason,
+        "cost_usd": receipt.cost_usd,
     })
 }
 

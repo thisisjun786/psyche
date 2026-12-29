@@ -173,6 +173,9 @@ impl PrivateHost {
                 Do::Prepare { attempt } => Event::Ready { attempt },
                 Do::WakeLater { attempt } => {
                     if delay >= control.limit.saturating_sub(control.started.elapsed()) {
+                        if control.cut.load(Ordering::Relaxed) {
+                            return PrivateEnd::Refused(CUT.into());
+                        }
                         return PrivateEnd::ModelFailed(
                             "retry would exceed private time limit".into(),
                         );
@@ -273,10 +276,13 @@ impl PrivateHost {
         match state.why {
             psyche_loop::Why::Limit | psyche_loop::Why::MalformedStream => PrivateEnd::Unreadable,
             _ if control.terminal.load(Ordering::Relaxed) => PrivateEnd::Unreadable,
+            _ if control.cut.load(Ordering::Relaxed) => PrivateEnd::Refused(CUT.into()),
             _ => PrivateEnd::ModelFailed("model retries exhausted".into()),
         }
     }
 }
+
+const CUT: &str = "private time limit during answer";
 
 fn user(text: String) -> Message {
     Message {
@@ -292,10 +298,14 @@ struct Control<'a> {
     admission: Admission<'a>,
     started: Instant,
     limit: Duration,
+    attempt: Option<Duration>,
     // A preview counts for a mid-answer deadline. Only a terminal
     // answer can count against the source after transport retries.
     received: AtomicBool,
     terminal: AtomicBool,
+    // A send ran out of its own time after its answer had begun. If no retry
+    // finishes, the try counts, so an endless answer is not asked for forever.
+    cut: AtomicBool,
 }
 
 impl Control<'_> {
@@ -307,7 +317,7 @@ impl Control<'_> {
         } else if self.started.elapsed() >= self.limit {
             self.admission.cancel.expire();
             Some(if self.received.load(Ordering::Relaxed) {
-                PrivateEnd::Refused("private time limit during answer".into())
+                PrivateEnd::Refused(CUT.into())
             } else {
                 PrivateEnd::ModelFailed("private time limit".into())
             })
@@ -373,8 +383,10 @@ impl PrivateHost {
                 admission,
                 started,
                 limit: Duration::from_millis(run.limits.ms),
+                attempt: run.attempt_ms.map(Duration::from_millis),
                 received: AtomicBool::new(false),
                 terminal: AtomicBool::new(false),
+                cut: AtomicBool::new(false),
             };
             let end = tokio::select! {
                 biased;

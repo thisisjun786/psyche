@@ -27,6 +27,7 @@ impl Model<'_> {
 
     fn run(&self, name: &str, instructions: &str, schema: Value, input: Value) -> Private {
         Private {
+            attempt_ms: None,
             owner: self.owner.clone(),
             call: Some(CallKind::Extract),
             model: self.profile.model.clone(),

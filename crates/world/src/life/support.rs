@@ -28,8 +28,10 @@ pub fn setting() -> Setting {
         voice: voice.into(),
         home: format!("{id}-home"),
         knows: vec![format!("The spare key of {id}-home hangs behind the door.")],
+        secrets: vec![],
         wakes,
         sleeps,
+        outside: false,
     };
     let place = |id: &str, open: &[(u32, u32)]| Place {
         id: id.into(),

@@ -27,7 +27,7 @@ use tempfile::tempdir;
 
 const MORNING: At = At(START + 10 * HOUR);
 const END: At = At(START + DAY);
-const LEASE: u64 = 240_000;
+const LEASE: u64 = 720_000;
 
 fn boundary(name: &str, detail: impl std::fmt::Display) {
     if env::var("WORLD_BOUNDARY").unwrap() == name {

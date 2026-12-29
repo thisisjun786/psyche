@@ -219,7 +219,7 @@ fn measure(format: Format) {
                 "model":"M","used":"served","format":format.name(),"account":"test",
                 "sent_ms":1700000001000_u64,"first_ms":1700000001150_u64,"ended_ms":1700000001400_u64,
                 "front_length":len1,"front":hash1,"reset":null,
-                "plain":64,"read":0,"written":1024,"output":8,"miss":"first"
+                "plain":64,"read":0,"written":1024,"output":8,"miss":"first","cost_usd":null
             }),
             json!({
                 "type":"usage","engine":null,"session":"NAME",
@@ -227,7 +227,7 @@ fn measure(format: Format) {
                 "model":"M","used":"served","format":format.name(),"account":"test",
                 "sent_ms":1700000002000_u64,"first_ms":1700000002150_u64,"ended_ms":1700000002400_u64,
                 "front_length":len2,"front":hash2,"reset":null,
-                "plain":64,"read":1024,"written":1024,"output":8,"miss":null
+                "plain":64,"read":1024,"written":1024,"output":8,"miss":null,"cost_usd":null
             })
         ]
     );
@@ -409,6 +409,7 @@ fn one_hundred_parallel_sessions_keep_prompts_events_and_receipts_separate() {
                 );
                 let mut expected = serde_json::to_value(&events[2]).unwrap();
                 expected["engine"] = Value::Null;
+                expected["cost_usd"] = Value::Null;
                 expected["session"] = json!(session);
                 assert_eq!(serde_json::from_str::<Value>(&cache).unwrap(), expected);
             });

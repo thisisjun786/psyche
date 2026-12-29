@@ -75,7 +75,7 @@ fn each_field_falls_back_from_the_kind_to_the_background_to_the_default() {
             "endpoint":at("https://one.invalid", "openai-chat", "PSYCHE_KEY_ONE")},
         "extract": {"model":"tiny", "thinking":{"budget_tokens":1500}},
         "organize": {"thinking":"default"},
-        "world": {"max_output_tokens":2000,
+        "world": {"max_output_tokens":2000, "attempt_seconds":90, "total_seconds":240,
             "endpoint":at("https://two.invalid", "openai-responses", "PSYCHE_KEY_TWO")}
     }))
     .unwrap();
@@ -108,6 +108,8 @@ fn each_field_falls_back_from_the_kind_to_the_background_to_the_default() {
     let endpoint = world.endpoint.as_ref().unwrap().http().unwrap();
     assert_eq!(endpoint.url, "https://two.invalid");
     assert_eq!(endpoint.key, "second-key-marker");
+    assert_eq!(world.profile.attempt_ms, Some(90_000));
+    assert_eq!(world.profile.total_ms, Some(240_000));
     // Background settings never reach the conversation.
     assert!(plan.chat.is_none());
 }
@@ -231,10 +233,26 @@ fn unsupported_settings_are_refused_before_any_request() {
             json!({"extract":{"thinking":{"budget_tokens":4000}, "max_output_tokens":4000}}),
             "extract: budget_tokens (4000) must be less than max_output_tokens (4000)",
         ),
-        // The built-in world limit applies to an inherited budget too.
+        // A built-in limit applies to an inherited budget too.
         (
-            json!({"background":{"thinking":{"budget_tokens":4096}}}),
-            "world: budget_tokens (4096) must be less than max_output_tokens (4096)",
+            json!({"background":{"thinking":{"budget_tokens":32_768}}}),
+            "summary: budget_tokens (32768) must be less than max_output_tokens (32768)",
+        ),
+        (
+            json!({"world":{"thinking":{"budget_tokens":32_768}}}),
+            "world: budget_tokens (32768) must be less than max_output_tokens (32768)",
+        ),
+        (
+            json!({"world":{"attempt_seconds":0}}),
+            "world.attempt_seconds must be a whole number",
+        ),
+        (
+            json!({"world":{"attempt_seconds":60, "total_seconds":30}}),
+            "must not exceed total_seconds",
+        ),
+        (
+            json!({"extract":{"total_seconds":30}}),
+            "extract.total_seconds applies only to world",
         ),
         (
             json!({"chat":{"thinking":{"budget_tokens":32_768}}}),

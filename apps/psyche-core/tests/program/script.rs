@@ -354,6 +354,7 @@ fn offline_cache_reports_exact_positions_while_the_writer_is_open() {
     for (row, item) in rows.iter().zip([used, rejected]) {
         let mut expected = serde_json::to_value(protocol::usage(&item).unwrap()).unwrap();
         expected["engine"] = serde_json::Value::Null;
+        expected["cost_usd"] = serde_json::Value::Null;
         expected["session"] = "offline".into();
         assert_eq!(row, &expected);
     }

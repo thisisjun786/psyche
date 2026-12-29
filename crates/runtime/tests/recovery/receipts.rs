@@ -55,6 +55,7 @@ fn measurement(usage: Usage) -> Measurement {
         first_piece: usage.output.map(|_| At(11)),
         ended: At(12),
         usage,
+        cost_usd: None,
         retry_reason: None,
     }
 }

@@ -152,6 +152,9 @@ impl Exchange {
         if !text(&draft.summary) || draft.tags.iter().any(|v| !text(v)) {
             return Err(WorkerError("invalid meeting summary or tags".into()));
         }
+        if !crate::prose::finished(&draft.summary) {
+            return Err(WorkerError("meeting summary stops midway".into()));
+        }
         for field in [&mut draft.agreement, &mut draft.mood_shift] {
             *field = field
                 .take()

@@ -41,7 +41,21 @@ pub(super) async fn answer(
         started: false,
         declined: false,
     };
-    let result = receive(model, wire, control, &mut attempt).await;
+    let received = receive(model, wire, control, &mut attempt);
+    let result = match control.attempt {
+        Some(limit) => match tokio::time::timeout(limit, received).await {
+            Ok(result) => result,
+            // Dropping the stream stopped this send. The caller sends again while
+            // the total has room.
+            Err(_) => {
+                control
+                    .cut
+                    .store(control.received.load(Ordering::Relaxed), Ordering::Relaxed);
+                Err(ModelError::Later { after_ms: None })
+            }
+        },
+        None => received.await,
+    };
     if matches!(result, Err(ModelError::BudgetDeferred(_))) {
         if let Some(log) = &attempt.measurement {
             log.deferred();

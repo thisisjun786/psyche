@@ -13,6 +13,8 @@ pub enum Input {
     Command(Request),
     Line(String),
     Live(Box<Event>),
+    /// Tell the sender once this was written out to the person.
+    Shown(Box<Event>, tokio::sync::oneshot::Sender<()>),
     Rejected(Box<Event>),
     Eof,
     Disconnected,
@@ -135,6 +137,7 @@ pub(crate) fn drive_with_diagnostics<W: Write>(
     let mut unknown = HashSet::new();
     for input in events {
         let mut replay = false;
+        let mut shown = None;
         let responses = match input {
             Input::Signal(exit) => return Ok(exit),
             Input::Eof => {
@@ -143,6 +146,10 @@ pub(crate) fn drive_with_diagnostics<W: Write>(
             }
             Input::Disconnected => return Err(io::ErrorKind::BrokenPipe.into()),
             Input::Live(event) | Input::Rejected(event) => vec![*event],
+            Input::Shown(event, done) => {
+                shown = Some(done);
+                vec![*event]
+            }
             command => {
                 let request = match command {
                     Input::Command(request) => Ok(request),
@@ -177,6 +184,10 @@ pub(crate) fn drive_with_diagnostics<W: Write>(
         let mut queue = VecDeque::from(responses);
         while let Some(event) = queue.pop_front() {
             mode.emit(&event, out, err)?;
+            if let Some(done) = shown.take() {
+                // The sender may have ended meanwhile.
+                let _ = done.send(());
+            }
             if replay {
                 continue;
             }

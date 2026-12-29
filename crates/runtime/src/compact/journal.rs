@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //! Translate shared journal entries into safe cut points, never provider bytes.
-use crate::{Budget, Error, Group, Plan, Protect, Summary, Trigger, plan_groups};
+use super::{Budget, Error, Group, Plan, Protect, Summary, Trigger, plan_groups};
 use psyche_types::*;
 use std::collections::{BTreeSet, HashSet, VecDeque};
 
@@ -13,13 +13,13 @@ pub(crate) struct Batch {
 /// A prepared summary is only valid at this journal frontier.
 pub struct Reduction {
     pub through: u64,
-    pub(crate) candidates: Vec<crate::RetentionCandidate>,
+    pub(crate) candidates: Vec<super::RetentionCandidate>,
     plan: Plan<u64>,
     cut: u64,
     anchors: Anchors,
     from: Vec<SourceRef>,
     reason: String,
-    views: crate::overflow::Views,
+    views: super::overflow::Views,
 }
 
 impl Reduction {
@@ -46,7 +46,7 @@ impl Reduction {
     pub fn finish(self, answer: Option<String>, notes: Vec<Note>) -> Result<Shortened, Error> {
         let (_, _, mut summary) = self.plan.finish(answer)?;
         if !self.views.is_empty() {
-            summary.push_str(crate::overflow::NOTICE);
+            summary.push_str(super::overflow::NOTICE);
         }
         Ok(Shortened {
             cut: self.cut,
@@ -195,7 +195,7 @@ pub fn plan(
             _ => None,
         })
         .collect();
-    let prior = crate::replay::latest(items)?.map(|(_, s)| s);
+    let prior = super::replay::latest(items)?.map(|(_, s)| s);
     let mut from = BTreeSet::new();
     if let Some(s) = prior {
         if s.from.iter().any(|src| fallen.contains(src)) {
@@ -267,7 +267,7 @@ pub fn plan(
         Trigger::TooLong { .. } => "request too long",
     }
     .to_owned();
-    let views = crate::overflow::views(
+    let views = super::overflow::views(
         items,
         cut,
         &anchors,
@@ -278,7 +278,7 @@ pub fn plan(
         .zip(lines)
         .take_while(|(group, _)| group.id < plan.first_kept)
         .filter(|(group, _)| group.protect.is_none())
-        .map(|(group, lines)| crate::RetentionCandidate {
+        .map(|(group, lines)| super::RetentionCandidate {
             first: group.id,
             lines,
             tokens: group.tokens,

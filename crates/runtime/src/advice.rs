@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! Observations for a host evaluating judgments alongside its current rules.
 //! No result from the advisor goes into the reducer, permission gate or journal.
-pub use psyche_compact::{RetentionCandidate, RetentionScore, Unfinished};
+pub use crate::compact::{RetentionCandidate, RetentionScore, Unfinished};
 pub use psyche_loop::Why;
 use psyche_types::{Block, Call, Entry, How, Item, RunId, SessionKey, Stop};
 use std::collections::HashMap;

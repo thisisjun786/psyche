@@ -106,6 +106,44 @@ fn answer() -> [Input; 3] {
 }
 
 #[test]
+fn a_question_counts_as_shown_only_once_it_was_written() {
+    struct Broken;
+    impl Write for Broken {
+        fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+            Err(io::ErrorKind::BrokenPipe.into())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+    let run = |out: &mut dyn Write, read: bool| {
+        let (done, mut shown) = tokio::sync::oneshot::channel();
+        let question = Event::DecisionQuestion {
+            decision: "1f0c".into(),
+            text: "Which bank".into(),
+            options: vec![],
+        };
+        let (tx, rx) = channel();
+        tx.send(Input::Shown(Box::new(question), done)).unwrap();
+        tx.send(Input::Eof).unwrap();
+        drop(tx);
+        if read {
+            let mut out = out;
+            let _ = drive(Mode::Chat, 0, rx, |_| Ok(vec![]), &mut out, &mut io::sink());
+        } else {
+            // The session ends with the question still in its queue.
+            drop(rx);
+        }
+        shown.try_recv().is_ok()
+    };
+    let mut out = Vec::new();
+    assert!(run(&mut out, true));
+    assert!(String::from_utf8(out).unwrap().contains("Which bank"));
+    assert!(!run(&mut Broken, true));
+    assert!(!run(&mut Vec::new(), false));
+}
+
+#[test]
 fn rpc_flushes_ready_and_streams_accepted_work_past_eof() {
     let inputs = commands(PROMPT).chain(answer());
     let (out, err) = script(Mode::Rpc, inputs, accept, Exit::Success);

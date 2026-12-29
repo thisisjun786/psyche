@@ -1,4 +1,4 @@
-use psyche_compact::{
+use crate::compact::{
     Budget, Error, Group, Protect, Summary, Trigger, fork, plan_groups, retained,
 };
 

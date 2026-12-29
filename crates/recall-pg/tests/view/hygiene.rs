@@ -2,11 +2,11 @@
 use super::*;
 use psyche_cognition::mind::{
     decision::{Confirmer, Event},
-    hygiene::{Memory, Opening, Retention, Signal},
-    recall::{Selection, Withdrawals},
+    hygiene::{LastRank, Memory, Opening, Retention, Signal},
+    recall::{RankAudit, Selection, Usage, Withdrawals},
 };
 use psyche_outlets::{BoxFuture, commit::Unsure, outlets::SourceRef};
-use psyche_recall_pg::memory::MemoryBook;
+use psyche_recall_pg::memory::{MemoryBook, Report, Settled};
 
 fn day(n: i64) -> Moment {
     Moment(n * 86_400_000)
@@ -312,6 +312,183 @@ async fn writers_share_one_connection_with_the_authority_and_count_each_event_on
     drop_database(&name).await;
 }
 
+/// Another session reports a use while this one asks what still stands.
+struct Rival<'a>(MemoryBook<'a>, &'a Live, Report);
+impl Withdrawals for Rival<'_> {
+    fn fallen<'a>(
+        &'a self,
+        refs: &'a [SourceRef],
+    ) -> BoxFuture<'a, Result<Vec<SourceRef>, Unsure>> {
+        Box::pin(async move {
+            self.0.report(std::slice::from_ref(&self.2), &[]).await?;
+            self.1.fallen(refs).await
+        })
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires disposable PostgreSQL 18 and database creation"]
+async fn a_memory_used_during_the_sweep_stays_and_sets_the_next_one() {
+    let name = format!("rival_{}", std::process::id());
+    let db = setup(&name).await;
+    let guarded = limited(&db, &name).await;
+    let live = Live(db.clone());
+    let owner = Owner::new("p", "reader", "a").unwrap();
+    let book = MemoryBook::new(&guarded, &live, 1, &owner, "shop", true);
+    let root = [memory("root", 0)];
+    let stored = book.settle(day(0), &root, &[], &[]).await.unwrap();
+    assert_eq!(stored.next, Some(day(10)));
+    let used = Report {
+        source: reference("root"),
+        event: "run/1#used".into(),
+        signal: Signal::ConfirmedUse,
+        at: day(9),
+    };
+    let rival = Rival(book, &live, used);
+    let book = MemoryBook::new(&guarded, &rival, 1, &owner, "shop", true);
+    let swept = book.settle(day(10), &[], &[], &[]).await.unwrap();
+    assert_eq!((swept.archived, swept.next), (0, Some(day(19))));
+    let swept = book.settle(day(19), &[], &[], &[]).await.unwrap();
+    assert_eq!((swept.archived, swept.next), (1, None));
+    drop_database(&name).await;
+    drop_role(&name).await;
+}
+
+#[tokio::test]
+#[ignore = "requires disposable PostgreSQL 18 and database creation"]
+async fn settling_stores_everything_and_its_use_before_it_archives_anything() {
+    let name = format!("settle_{}", std::process::id());
+    let db = setup(&name).await;
+    let guarded = limited(&db, &name).await;
+    let live = Live(db.clone());
+    let owner = Owner::new("p", "reader", "a").unwrap();
+    let book = MemoryBook::new(&guarded, &live, 1, &owner, "shop", true);
+    let admin = db.get().await.unwrap();
+    admin
+        .batch_execute(
+            "INSERT INTO psyche_seat.sources
+                SELECT 1,'record:'||n,1,NULL FROM generate_series(2,700) n;
+             INSERT INTO psyche_seat.sources VALUES (1,'moved',2,NULL),(1,'gone',1,NULL);
+             UPDATE psyche_seat.sources SET fallen=99 WHERE id='gone';
+             CREATE FUNCTION fault() RETURNS trigger LANGUAGE plpgsql AS $$
+             BEGIN RAISE EXCEPTION 'interrupted'; END $$;
+             CREATE TRIGGER fault BEFORE INSERT ON psyche_seat.memories
+             FOR EACH ROW WHEN (NEW.source='record:600') EXECUTE FUNCTION fault()",
+        )
+        .await
+        .unwrap();
+    assert_eq!(book.through().await, Ok(0));
+    let old = memory("root", 0);
+    book.settle(day(0), std::slice::from_ref(&old), &[], &[])
+        .await
+        .unwrap();
+    // More than one transaction holds, and one item in the last is refused.
+    let backlog: Vec<_> = (2..=700)
+        .map(|n| memory(&format!("record:{n}"), 1))
+        .collect();
+    assert!(book.settle(day(50), &backlog, &[], &[]).await.is_err());
+    let rows = book.read(day(50)).await.unwrap();
+    assert!(rows.iter().all(|row| row.working), "archived before stored");
+    // What came through is a prefix, so the host can go on after it.
+    let through = book.through().await.unwrap();
+    assert_eq!(rows.len() as u64, through);
+    assert!((2..600).contains(&through), "{through}");
+
+    admin
+        .batch_execute("DROP TRIGGER fault ON psyche_seat.memories")
+        .await
+        .unwrap();
+    let mut pending = backlog[through as usize - 1..].to_vec();
+    pending.extend([memory("moved", 1), memory("gone", 1)]);
+    // Two were used shortly before the absence. That was not stored either.
+    let event = |id: &str, signal| Report {
+        source: reference(id),
+        event: format!("run/1#{id}"),
+        signal,
+        at: day(45),
+    };
+    let events = [vec![
+        event("root", Signal::ConfirmedUse),
+        event("record:700", Signal::HandoffAttached),
+        event("record:3", Signal::Exposed),
+        event("gone", Signal::ConfirmedUse),
+    ]];
+    let reason = Usage::default().reason(day(45), day(1), 0.1 + 0.2);
+    let selection = Selection::ExcludedByBudget;
+    let audit = RankAudit { reason, selection };
+    let ranks = [44, 45, 43].map(|at| (reference("record:3"), LastRank { at: day(at), audit }));
+    let settled = book.settle(day(50), &pending, &events, &ranks).await;
+    let left_out = vec![reference("moved"), reference("gone")];
+    let expected = Settled {
+        left_out: left_out.clone(),
+        counted: 3,
+        archived: 698,
+        next: Some(day(55)),
+    };
+    assert_eq!(settled, Ok(expected));
+    // The same call after a lost acknowledgement changes nothing.
+    let again = book.settle(day(50), &pending, &events, &ranks).await;
+    let expected = Settled {
+        left_out,
+        next: Some(day(55)),
+        ..Settled::default()
+    };
+    assert_eq!(again, Ok(expected));
+    let rows = book.read(day(50)).await.unwrap();
+    assert_eq!(rows.len(), 700);
+    let working: Vec<_> = rows.iter().filter(|row| row.working).collect();
+    let ids: Vec<_> = working
+        .iter()
+        .map(|row| row.stored.memory.source.id.as_str())
+        .collect();
+    assert_eq!(ids, ["record:700", "root"]);
+    let seen = book.find(day(50), &[reference("record:3")]).await.unwrap();
+    let last = LastRank { at: day(45), audit };
+    assert_eq!(seen[0].stored.ranked, Some(last));
+    assert_eq!(seen[0].stored.usage.exposures, 1);
+    assert_eq!(seen[0].stored.memory, backlog[1]);
+    let remembered = book.events().await.unwrap();
+    let ids = ["root", "record:700", "record:3"].map(|id| format!("run/1#{id}"));
+    assert_eq!(remembered, ids.into());
+    let habits = book.habits().await.unwrap();
+    assert_eq!(habits.len(), 700);
+    let used = habits.iter().filter(|(_, _, u)| u.last_used_at.is_some());
+    assert_eq!(used.count(), 2);
+
+    // A move that cannot be read back is undone, and the next call finishes.
+    admin
+        .batch_execute(
+            "CREATE FUNCTION garble() RETURNS trigger LANGUAGE plpgsql AS $$
+             BEGIN NEW.payload=jsonb_set(NEW.payload,'{memory,text}','\"x\"'); RETURN NEW; END $$;
+             CREATE TRIGGER garble BEFORE UPDATE ON psyche_seat.memories
+             FOR EACH ROW WHEN (NEW.source='root') EXECUTE FUNCTION garble()",
+        )
+        .await
+        .unwrap();
+    assert!(book.settle(day(55), &[], &[], &[]).await.is_err());
+    let kept = book.find(day(55), &[reference("root")]).await.unwrap();
+    assert!(kept[0].working && kept[0].stored.memory == old);
+    admin
+        .batch_execute("DROP TRIGGER garble ON psyche_seat.memories")
+        .await
+        .unwrap();
+    // Ten days after the use, as a new memory stays for ten.
+    let settled = book.settle(day(55), &[], &[], &[]).await.unwrap();
+    assert_eq!(settled.archived, 2);
+    drop_database(&name).await;
+    drop_role(&name).await;
+}
+
+async fn drop_role(name: &str) {
+    pool()
+        .get()
+        .await
+        .unwrap()
+        .batch_execute(&format!("DROP ROLE {name}"))
+        .await
+        .unwrap();
+}
+
 // The same database through a login that row-level security applies to.
 async fn limited(db: &Pool, name: &str) -> Pool {
     db.get()
@@ -561,11 +738,5 @@ async fn scoped_usage_decisions_and_withdrawal_across_an_old_dump() {
     survives(&restored, &live, &owner).await;
     drop_database(&old).await;
     drop_database(&name).await;
-    pool()
-        .get()
-        .await
-        .unwrap()
-        .batch_execute(&format!("DROP ROLE {name}"))
-        .await
-        .unwrap();
+    drop_role(&name).await;
 }

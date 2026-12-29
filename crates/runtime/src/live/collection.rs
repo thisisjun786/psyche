@@ -5,7 +5,7 @@ use super::{
     driver::Driver,
     *,
 };
-use psyche_children::Action;
+use crate::children::Action;
 use psyche_loop::Event as Input;
 use psyche_types::{ChildHow, ChildSettled, Entry, Item};
 use std::io;

@@ -157,7 +157,7 @@ impl ExternalWorker {
             let success = child.wait().is_ok_and(|s| s.success());
             let gone = confirmed(&root, &launch);
             let verified = if gone && success {
-                claims.and_then(|c| psyche_children::worker::verify(&work, &request.outputs, c))
+                claims.and_then(|c| crate::children::worker::verify(&work, &request.outputs, c))
             } else {
                 None
             };

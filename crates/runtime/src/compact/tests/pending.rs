@@ -1,4 +1,4 @@
-use psyche_compact::{Budget, Group, Protect, Summary, Trigger, plan_groups, retained};
+use crate::compact::{Budget, Group, Protect, Summary, Trigger, plan_groups, retained};
 
 #[test]
 fn pending_child_survives_a_model_handoff_and_receives_its_late_result() {

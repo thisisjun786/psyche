@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-use psyche_compact::fold::{Fold, FoldError, Step};
+use crate::compact::fold::{Fold, FoldError, Step};
 use psyche_types::*;
 use std::{
     env,
@@ -106,7 +106,7 @@ fn oversized_tool_group_after_checkpoint_restart() {
     assert_eq!(piece.items().collect::<Vec<_>>(), [3, 4]);
     assert_eq!(fold.groups().collect::<Vec<_>>(), [&[1][..], &[3, 4], &[5]]);
     assert_eq!(
-        psyche_compact::fold::surviving_groups(&log, 5, &[]).unwrap(),
+        crate::compact::fold::surviving_groups(&log, 5, &[]).unwrap(),
         [vec![1], vec![3, 4], vec![5]]
     );
     let [(seq, range)] = piece.views() else {
@@ -158,7 +158,7 @@ fn oversized_tool_group_after_checkpoint_restart() {
 }
 #[test]
 fn protected_batch_survives_overflow_then_withdrawal() {
-    use psyche_compact::{Budget, Error, Trigger, plan, recover};
+    use crate::compact::{Budget, Error, Trigger, plan, recover};
     let call = |id: &str| Block::Call {
         id: id.into(),
         item_id: None,
@@ -457,7 +457,7 @@ fn resume_after_process_death_at_every_piece() {
         let mut child = Command::new(env::current_exe().unwrap())
             .args([
                 "--exact",
-                "resume_after_process_death_at_every_piece",
+                "compact::tests::fold::resume_after_process_death_at_every_piece",
                 "--nocapture",
             ])
             .env("FOLD_TEST_CURSOR", &cursor)
@@ -491,7 +491,7 @@ fn resume_after_process_death_at_every_piece() {
 
 #[test]
 fn a_missing_summary_cursor_does_not_silently_skip_the_originals() {
-    use psyche_compact::{Budget, Error, Trigger, plan, recover};
+    use crate::compact::{Budget, Error, Trigger, plan, recover};
     let mut items = originals();
     items.retain(|i| i.seq != 24);
     items.pop(); // No withdrawal. Only the cut is invalid.

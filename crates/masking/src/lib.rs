@@ -634,6 +634,7 @@ fn json_fields(text: &str, tier: Tier) -> Cow<'_, str> {
     let mut result = String::new();
     let mut copied = 0;
     let decoded = tier.decoded();
+    let protected = protected_positions(text);
     for caps in JSON_KEY.captures_iter(text) {
         let start = caps.get(0).unwrap().end();
         let rest = &text[start..];
@@ -666,7 +667,7 @@ fn json_fields(text: &str, tier: Tier) -> Cow<'_, str> {
         };
         if numbers::named(&name, &value, tier)
             || (Field::of(&name).is_some_and(|field| field.hides(&value))
-                && !package_version(&name, &value))
+                && (!package_version(&name, &value) || protected(start)))
             || (rest[..fields.byte_offset()].contains('\\') && decoded(&value) != value)
         {
             result.push_str(&text[copied..start]);
@@ -975,11 +976,7 @@ fn form_pair(text: &str, at: usize) -> Option<usize> {
 /// finds is masked. The end quote of a value can be taken for an opening one too, so what stands after it is read again.
 fn quoted_fields<'a>(text: &'a str, patterns: &[Quoted]) -> Cow<'a, str> {
     let mut found = Vec::new();
-    let containers = std::cell::LazyCell::new(|| secret_containers(text));
-    let protected = |at| {
-        let i = containers.partition_point(|span| span.end <= at);
-        containers.get(i).is_some_and(|span| span.start <= at)
-    };
+    let protected = protected_positions(text);
     let mut again = false;
     for (cut, inside) in [(false, false), (true, false), (false, true), (true, true)] {
         if inside && !again {
@@ -1377,6 +1374,15 @@ fn masks(label: Option<Label>, value: &str, password: bool) -> bool {
 
 fn conceal(name: &str, value: &str, reject_clock: bool) -> bool {
     Field::of(name).is_some_and(|field| field.hides(value)) && !(reject_clock && clock(value))
+}
+
+// Both literal and escaped field names need the same ancestor check.
+fn protected_positions(text: &str) -> impl Fn(usize) -> bool + '_ {
+    let containers = std::cell::LazyCell::new(|| secret_containers(text));
+    move |at| {
+        let i = containers.partition_point(|span| span.end <= at);
+        containers.get(i).is_some_and(|span| span.start <= at)
+    }
 }
 
 // Find enclosing secret fields before JSON decoding can discard duplicate keys.
@@ -2996,6 +3002,15 @@ mod tests {
             assert_eq!(captured(text), expected);
             assert_eq!(file_content(text, false), expected);
             assert_eq!(model_content(text), expected);
+            assert!(would_mask(text));
+        }
+        for text in [
+            r#"{"password":{"input\u002dotp":"^1.2.4","input-otp":null}}"#,
+            r#"{"password":{"auth\u002dtoken":"^1.2.4""#,
+        ] {
+            let expected = text.replace("^1.2.4", SECRET);
+            assert_eq!(model_content(text), expected);
+            assert_eq!(file_content(text, false), expected);
             assert!(would_mask(text));
         }
         let mixed = r#"{"token":{"input-otp":"~1.2.4","label":"items-left","count":1234}}"#;

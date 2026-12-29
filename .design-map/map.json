@@ -3239,9 +3239,9 @@
         474
       ],
       "proof": {
-        "commit": "2d6c0832175213eb89b7fb1f020a6ecfa14a071e",
+        "commit": "bedf1d234af00f5839a4fa42675dc7a21c55e732",
         "checked_at": "2026-12-30",
-        "evidence": "86 masking tests passed. Package versions survive in source and JSON. Codes, tokens, registered secrets and enclosing secret fields in JSON, YAML and TOML retain protection."
+        "evidence": "86 masking tests passed. Package versions survive in source and JSON. Codes, tokens, registered secrets and escaped secret fields in JSON, YAML and TOML retain protection."
       }
     },
     {

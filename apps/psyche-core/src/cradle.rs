@@ -21,6 +21,7 @@ use serde::Deserialize;
 use std::{fs, io::ErrorKind, path::Path, sync::Arc};
 
 mod note;
+pub(crate) mod project;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

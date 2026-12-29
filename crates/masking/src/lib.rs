@@ -607,7 +607,7 @@ fn content(text: &str, secret_file: bool, tier: Tier) -> String {
         text = url_credentials(&text);
     }
     let text = masked_last(inline_credentials(text, tier));
-    let text = json_fields(&text, tier);
+    let text = json_fields(&text, Some(tier));
     // Inspect decoded fields as well as the original spelling. Keep the
     // original bytes, including whitespace, whenever nothing changed.
     if text.trim_start().starts_with(['{', '['])
@@ -627,13 +627,13 @@ static JSON_KEY: LazyLock<Regex> =
 // Diagnostics often wrap a JSON object in prose. Inspect fields in
 // source order, before decoding a map could discard a duplicate key. Keep
 // unaffected whitespace and escapes verbatim, including in signed items.
-fn json_fields(text: &str, tier: Tier) -> Cow<'_, str> {
+fn json_fields(text: &str, tier: Option<Tier>) -> Cow<'_, str> {
     if !text.contains('{') || !text.contains(':') {
         return Cow::Borrowed(text);
     }
     let mut result = String::new();
     let mut copied = 0;
-    let decoded = tier.decoded();
+    let decoded = tier.map(Tier::decoded).unwrap_or(stored);
     for caps in JSON_KEY.captures_iter(text) {
         let start = caps.get(0).unwrap().end();
         let rest = &text[start..];
@@ -645,6 +645,11 @@ fn json_fields(text: &str, tier: Tier) -> Cow<'_, str> {
         let Ok(name) = serde_json::from_str::<String>(&caps[1]) else {
             continue;
         };
+        // Stored text needs only the ancestor check here. A nested
+        // package version cannot overrule an enclosing password field.
+        if tier.is_none() && (!rest.starts_with(['[', '{']) || Field::of(&name).is_none()) {
+            continue;
+        }
         let mut fields = serde_json::Deserializer::from_str(rest).into_iter::<Value>();
         let Some(Ok(value)) = fields.next() else {
             continue;
@@ -653,8 +658,11 @@ fn json_fields(text: &str, tier: Tier) -> Cow<'_, str> {
             Value::String(s) => s,
             Value::Number(n) => n.to_string(),
             Value::Array(_) | Value::Object(_) => {
+                if tier.is_none() && !contains_package_version(&value) {
+                    continue;
+                }
                 let wrapped = Value::Object([(name.clone(), value)].into_iter().collect());
-                let masked = tier.json(&wrapped);
+                let masked = json(&wrapped, decoded, tier);
                 if masked != wrapped {
                     result.push_str(&text[copied..start]);
                     result.push_str(&masked[&name].to_string());
@@ -664,8 +672,9 @@ fn json_fields(text: &str, tier: Tier) -> Cow<'_, str> {
             }
             _ => continue,
         };
-        if numbers::named(&name, &value, tier)
-            || Field::of(&name).is_some_and(|field| field.hides(&value))
+        if tier.is_some_and(|tier| numbers::named(&name, &value, tier))
+            || (Field::of(&name).is_some_and(|field| field.hides(&value))
+                && !package_version(&name, &value))
             || (rest[..fields.byte_offset()].contains('\\') && decoded(&value) != value)
         {
             result.push_str(&text[copied..start]);
@@ -825,8 +834,17 @@ fn korean_labels(text: &str, tier: Tier) -> Cow<'_, str> {
         let Some(field) = Field::of(name) else {
             return whole.as_str().to_owned();
         };
-        // A space alone can introduce a parenthesis or a term like "개인 키 PEM 파일".
         let assigned = caps.name("sep").is_some();
+        if name == "otp"
+            && assigned
+            && let Some(quote) = caps.name("quote")
+            && matches!(quote.as_str(), "'" | "\"")
+            && text[value.end()..].starts_with(quote.as_str())
+            && quoted_package_version(text, caps.name("name").unwrap(), value)
+        {
+            return whole.as_str().to_owned();
+        }
+        // A space alone can introduce a parenthesis or a term like "개인 키 PEM 파일".
         let prose = !assigned
             && name.ends_with('키')
             && caps.name("quote").is_none()
@@ -1052,6 +1070,7 @@ fn quoted_values(
         }
         *again |= value.as_str().trim_end().ends_with('=');
         if conceal(name.as_str(), &text[value.start()..end], pattern.plain)
+            && !(end == value.end() && quoted_package_version(text, name, value))
             && !(inside && between(value.as_str()))
             && (!pattern.plain || plain_value(text, name, value.start(), end))
         {
@@ -1360,6 +1379,69 @@ fn conceal(name: &str, value: &str, reject_clock: bool) -> bool {
     Field::of(name).is_some_and(|field| field.hides(value)) && !(reject_clock && clock(value))
 }
 
+fn quoted_package_version(text: &str, name: Match, value: Match) -> bool {
+    // KOREAN_CODE can match just the last word of input-otp = "1.2.3".
+    let key = text[..name.end()]
+        .rsplit(|c: char| !c.is_ascii_alphanumeric() && !matches!(c, '-' | '_' | '.'))
+        .next()
+        .unwrap();
+    let before = &text[..name.end() - key.len()];
+    if !key.contains('-')
+        || before.ends_with(['&', '?'])
+        || text[value.end() + 1..].starts_with('&')
+    {
+        return false;
+    }
+    // Inspect JSON escapes without rewriting the original spelling.
+    if before.ends_with('"')
+        && text[name.end()..].starts_with('"')
+        && value.as_str().contains('\\')
+        && let Ok(decoded) = serde_json::from_str::<String>(&text[value.start() - 1..=value.end()])
+    {
+        return package_version(key, &decoded);
+    }
+    package_version(key, value.as_str())
+}
+
+// Only a complete string paired directly with a package-shaped key can
+// disambiguate a label. Never apply this to cut text, forms or ancestors.
+fn package_version(name: &str, value: &str) -> bool {
+    static PACKAGE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\A[a-z][a-z0-9]*(?:-[a-z0-9]+)+\z").unwrap());
+    static VERSION: LazyLock<Regex> = LazyLock::new(|| {
+        let number = r"(?:0|[1-9][0-9]{0,4})";
+        Regex::new(&format!(
+            r"\A(?:[~^v]|[<>]=?|=)?{number}\.{number}\.{number}(?:-(?:alpha|beta|rc)(?:\.{number})?)?\z"
+        )).unwrap()
+    });
+    if !name.contains('-') || !VERSION.is_match(value) || !PACKAGE.is_match(name) {
+        return false;
+    }
+    let words = name_words(name);
+    let last = words.last().unwrap();
+    match label(&words, false) {
+        Some(Label::Code) => has_part(CODE_NAMES, last),
+        Some(Label::Hint) => matches!(last.as_str(), "SECRET" | "AUTH"),
+        Some(Label::Secret) => {
+            last == "TOKEN"
+                && !name.starts_with("x-")
+                && !has_part("API ACCESS REFRESH ID", &words[words.len() - 2])
+        }
+        None => false,
+    }
+}
+
+fn contains_package_version(value: &Value) -> bool {
+    match value {
+        Value::Object(map) => map.iter().any(|(key, value)| match value {
+            Value::String(s) => package_version(key, s),
+            _ => contains_package_version(value),
+        }),
+        Value::Array(items) => items.iter().any(contains_package_version),
+        _ => false,
+    }
+}
+
 /// A field whose name marks its values as secrets.
 #[derive(Clone, Copy)]
 struct Field {
@@ -1479,7 +1561,14 @@ pub fn stored(text: &str) -> String {
         true,
         Tier::Conservative,
     ));
-    masked_last(inline_credentials(text, Tier::Conservative))
+    let text = masked_last(inline_credentials(text, Tier::Conservative));
+    if !text.contains('-') {
+        return text;
+    }
+    match json_fields(&text, None) {
+        Cow::Owned(masked) => masked,
+        Cow::Borrowed(_) => text,
+    }
 }
 
 fn inline_credentials(text: String, tier: Tier) -> String {
@@ -1585,7 +1674,9 @@ fn json(content: &Value, mask: fn(&str) -> String, numbers: Option<Tier>) -> Val
                 for (name, value) in map {
                     let name = name.replace('\0', "");
                     let outer = above.len();
-                    above.extend(Field::of(&name));
+                    if !value.as_str().is_some_and(|s| package_version(&name, s)) {
+                        above.extend(Field::of(&name));
+                    }
                     let value = walk(value, &name, above, mask, numbers);
                     above.truncate(outer);
                     let mut name = mask(&name);
@@ -2820,10 +2911,13 @@ mod tests {
             r#""input-otp": "^1.2.4""#,
             r#""react-otp-input": "~3.1.0""#,
             r#""otp-auth": "~2.0.1""#,
+            r#"{"next-auth":"5.0.0-beta.25","input-otp":"~3.1.x"}"#,
+            r#"{"@scope/input-otp":"~1.2.4","auth-token":"~2.0.1 || ~3.0.0"}"#,
             r#""otp-lib": "1.2.4""#,
             r#""auth-token": ">=2.3.1-beta.1""#,
             r#""my-token-lib": ">=1.0.0""#,
             r#""widget-secret": "1.2.4-alpha.1""#,
+            r#"{"input-otp":"\u005e1.2.4"}"#,
             "[dependencies]\ninput-otp = \"1.2.4\"\nwidget-token = \"^2.0.1\"\n",
             r#"{ "dependencies": { "input-otp": "^1.2.4", "auth-token": ">=2.3.1-beta.1" } }"#,
             r#"{"devDependencies":{"widget-otp":"v1.2.4","ui-token":"~2.0.1"}}"#,
@@ -2855,6 +2949,11 @@ mod tests {
             (r#""input-otp": "^1.2.4 extra""#, r#""input-otp": "{S}""#),
             (r#""input-otp": "^1.2.4"#, r#""input-otp": "{S}"#),
             (r#""auth-token": "1.2.4-private-value-12345""#, r#""auth-token": "{S}""#),
+            (r#"{"api-token":"1.2.4","access-token":"v1.2.4","client-secret":"1.2.4-alpha.1"}"#,
+             r#"{"api-token":"{S}","access-token":"{S}","client-secret":"{S}"}"#),
+            (r#""widget-key": "1.2.4-alpha.1""#, r#""widget-key": "{S}""#),
+            (r#"{"password":{"input-otp":"^1.2.4"}}"#, r#"{"password":{"input-otp":"{S}"}}"#),
+            ("input-otp=1.2.4&mode=login", "input-otp={S}&mode=login"),
             (r#"{"pin":"4829","passcode":"987654","client_secret":"private-value-12345"}"#,
              r#"{"pin":"{S}","passcode":"{S}","client_secret":"{S}"}"#),
         ] {
@@ -2867,6 +2966,8 @@ mod tests {
 
     #[test]
     fn a_dependency_version_only_belongs_to_its_own_field() {
+        let counts = r#"{"token":{"count":1234,"label":"items-left"}}"#;
+        assert_eq!(stored(counts), counts);
         let source = serde_json::json!({
             "dependencies": {"input-otp": "^1.2.4", "auth-token": ">=2.3.1-beta.1"},
             "otp": "482910",

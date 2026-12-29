@@ -297,4 +297,26 @@ mod tests {
         );
         assert_eq!(editor.text(), "\x1b\u{d55c}\n");
     }
+
+    #[test]
+    fn hangul_in_every_form_moves_and_deletes_by_whole_syllable() {
+        // Composed, decomposed as macOS file names are, and unfinished jamo.
+        for syllable in ["\u{d55c}", "\u{1112}\u{1161}\u{11ab}", "\u{314e}"] {
+            assert_eq!(width(syllable), 2, "{syllable:?}");
+            let mut editor = Editor::default();
+            editor.insert(&format!("a{syllable}{syllable}b"));
+            assert_eq!(editor.layout(80).2, 6);
+            assert_eq!(
+                editor.layout(4),
+                (vec![format!("a{syllable}"), format!("{syllable}b")], 1, 3)
+            );
+            editor.left();
+            assert_eq!(editor.layout(80).2, 5);
+            editor.left();
+            assert_eq!(editor.layout(80).2, 3);
+            editor.delete();
+            editor.backspace();
+            assert_eq!(editor.text(), "ab");
+        }
+    }
 }

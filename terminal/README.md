@@ -15,6 +15,11 @@ Use the same gateway settings and working folder rules as for `psyche chat`.
 | F1 / F2 / F3 | Open a recent session from the start screen. |
 | Tab or an arrow at 160 columns or wider | Focus changed files. Use Up and Down to select, Enter to read, and Esc or Tab to return. |
 
+The panel takes what is left beside a 108-column conversation. Narrower
+windows show only the conversation. A scrolled view stays in place while new
+text arrives. When space is short, the status line keeps the work state and
+drops the path, Git status and usage first.
+
 Use `/open ID` while idle to switch sessions. An unknown ID creates a session.
 Use `/interrupt TEXT` to interrupt work with new instructions. Wait for the
 core to confirm a stop before starting again.

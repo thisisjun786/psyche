@@ -227,7 +227,7 @@ fn drive(
             ));
         }
         if let Ok(files) = scans.try_recv() {
-            app.files = files;
+            app.files.refresh(files);
             scanning = false;
             dirty = true;
         }
@@ -281,6 +281,8 @@ fn drive(
             match event {
                 Input::Resize(w, h) => {
                     (cols, height) = (usize::from(w), usize::from(h));
+                    // The terminal may have cut or moved rows that look unchanged here.
+                    previous = Frame::default();
                     break;
                 }
                 Input::Key(key)

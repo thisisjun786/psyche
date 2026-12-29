@@ -979,6 +979,8 @@ dependencies = [
 name = "psyche-method"
 version = "0.1.0-alpha.2"
 dependencies = [
+ "serde",
+ "serde_json",
  "serde_norway",
  "sha2",
  "thiserror",

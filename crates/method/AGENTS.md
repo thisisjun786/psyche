@@ -8,6 +8,7 @@ Start with the [standalone library](README.md#standalone-library) for method sel
 | --- | --- |
 | Change standalone selection, package indexing or kit checks | [Library](src/lib.rs), [packages](src/package.rs), [kits](src/kit.rs) |
 | Change how a request is sorted | `crates/method/workflows/index.yaml`, then the part in `crates/method/workflows/how/` or `crates/method/workflows/what/` |
+| Change how a service change is verified or rolled back | [Engine](src/service_change.rs), [workflow and sample](workflows/service-change/README.md) |
 | Change what a kit needs or may do | `manifest.yaml` in the kit's folder ([format](kits/README.md)) |
 | Add or change a scenario | `crates/method/scenarios/` ([format](scenarios/README.md)) |
 | Record why an outside service is on or off | `crates/method/reviews/` ([format](reviews/README.md)) |

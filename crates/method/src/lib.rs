@@ -27,6 +27,7 @@ use std::sync::Arc;
 pub mod format;
 pub mod kit;
 mod package;
+pub mod service_change;
 pub mod start;
 use package::normalize;
 pub use package::{Asset, Draft, Package, Summary};

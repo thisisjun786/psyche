@@ -15,6 +15,8 @@ See the [Larnax guide](LIBRARY-GUIDE.md) ([한국어](LIBRARY-GUIDE.ko.md)) to d
 
 Use [`format`](src/format/mod.rs) to read a kit manifest or scenario supplied by the host. The readers check declarations without opening files, approving actions or executing scripts.
 
+Use [`service_change`](src/service_change.rs) to change a running service, verify its recovery and roll it back. The host supplies the actions and permissions through `Host`. See the [service-change workflow](workflows/service-change/README.md).
+
 Run `cargo nextest run --locked -p psyche-method` for the library tests. `tests/shipped.rs` checks the shipped skills, kits and scenarios below.
 
 ## Opening a session or worker

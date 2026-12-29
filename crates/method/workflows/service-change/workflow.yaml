@@ -1,0 +1,10 @@
+# The reviewed service-change workflow, read by crates/method/src/service_change.rs. A run keeps the exact text it
+# started with. An edit here needs a new review and reaches only later runs.
+name: service-change
+version: 1
+# The ceiling. A config cannot add a tool.
+tools: [health.check, service.write, service.restart]
+# Steps that also need a person's answer. Every other step still needs a current grant, checked right before it runs.
+# The answer to change.write covers the declared rollback, so a rollback never waits for a person.
+approvals: [change.write]
+evidence: [record.json, health-before.json, health-after.json]

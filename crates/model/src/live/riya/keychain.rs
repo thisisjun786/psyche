@@ -9,7 +9,7 @@ use secret_tool as store;
 use std::{
     collections::BTreeMap,
     fmt,
-    sync::{Mutex, PoisonError},
+    sync::{Mutex, PoisonError, TryLockError},
 };
 
 /// The service name for keys that Psyche stores itself.
@@ -124,6 +124,17 @@ impl Entry {
         let key = usable(&key)?;
         read.insert(self.clone(), key.into());
         Ok(key.into())
+    }
+
+    /// The key if this process has already read it. It never asks the keychain
+    /// or waits for another read.
+    pub(crate) fn known(&self) -> Option<String> {
+        let read = match READ.try_lock() {
+            Ok(read) => read,
+            Err(TryLockError::Poisoned(read)) => read.into_inner(),
+            Err(TryLockError::WouldBlock) => return None,
+        };
+        read.get(self).cloned()
     }
 
     /// Store a key, replacing an earlier one. One final newline is dropped.

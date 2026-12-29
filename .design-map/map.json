@@ -3305,9 +3305,9 @@
         474
       ],
       "proof": {
-        "commit": "9e08d82f6fa5ce9935ff64f62673ccecb8ec0a78",
+        "commit": "a67b5af22a4515de54c238c3d10a37397bf8f261",
         "checked_at": "2026-12-30",
-        "evidence": "106 masking and 189 record tests passed. Public versions stay readable. Codes and secrets stay masked across streamed lines, comments, quoted examples and nested templates."
+        "evidence": "107 masking and 189 record tests passed. Public versions stay readable. Codes and nested secrets stay masked in computed properties, indexed assignments and streamed text."
       }
     },
     {

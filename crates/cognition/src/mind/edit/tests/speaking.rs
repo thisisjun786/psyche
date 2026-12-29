@@ -133,7 +133,11 @@ fn deadline_during_refresh_cannot_deliver_the_stale_note() {
         clock::advance(std::time::Duration::from_millis(Heard::LIMIT_MS / 2 + 1));
     });
     assert_eq!(calls, 2);
-    assert!(matches!(result, Err(PlugError(reason)) if reason == "recall deadline"));
+    // The second search was late too. What it had found holds the correction.
+    let notes = result.unwrap();
+    assert!(notes[0].text.contains("서울"), "{}", notes[0].text);
+    assert_eq!(notes[0].text.matches("Oslo").count(), 1);
+    assert!(notes[0].text.contains("mistaken belief"));
 }
 
 #[test]

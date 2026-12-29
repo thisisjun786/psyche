@@ -189,8 +189,12 @@ impl Sessions {
             return Ok(Some(vec![]));
         };
         // Restoration replaces the Arc even if the shorter request is empty.
-        if !Arc::ptr_eq(current, &given) || stopped(cx) || crate::mind::now() >= deadline {
+        if !Arc::ptr_eq(current, &given) || stopped(cx) {
             return Ok(Some(vec![]));
+        }
+        // The host may no longer be waiting, so a late note stays eligible.
+        if crate::mind::now() >= deadline {
+            return Ok(Some(vec![note]));
         }
         let mut next = given.as_ref().clone();
         next.extend(delivered);

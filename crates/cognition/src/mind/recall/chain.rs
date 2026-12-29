@@ -45,6 +45,10 @@ struct Family {
     after: &'static [&'static str],
     /// "she wrote IT".
     before: &'static [&'static str],
+    /// Whether a new value always ends the one before it. A book can have two
+    /// authors and a person two citizenships, so there an earlier statement
+    /// is only older.
+    single: bool,
 }
 
 const FAMILIES: &[Family] = &[
@@ -52,21 +56,25 @@ const FAMILIES: &[Family] = &[
         noun: &["capital"],
         after: &[],
         before: &[],
+        single: true,
     },
     Family {
         noun: &["citizenship", "nationality"],
         after: &["citizen"],
         before: &[],
+        single: false,
     },
     Family {
         noun: &["spouse", "husband", "wife"],
         after: &["married", "wed"],
         before: &["married", "wed"],
+        single: true,
     },
     Family {
         noun: &["author", "writer"],
         after: &["written", "authored"],
         before: &["wrote", "authored"],
+        single: false,
     },
     Family {
         noun: &["origin"],
@@ -78,16 +86,19 @@ const FAMILIES: &[Family] = &[
             "originates",
         ],
         before: &[],
+        single: true,
     },
     Family {
         noun: &["birthplace"],
         after: &["born"],
         before: &[],
+        single: true,
     },
     Family {
         noun: &["headquarters"],
         after: &["headquartered"],
         before: &[],
+        single: true,
     },
 ];
 
@@ -97,6 +108,37 @@ const KINDS: &[&str] = &[
 ];
 /// Links that say nothing about what they link.
 const LINKS: &[&str] = &["affiliated", "associated", "called", "known", "named"];
+/// Relations that happened once. "Where did it originate?" asks for the fact
+/// as it stands, not for how things were at the time.
+const EVENTS: &[&str] = &[
+    "authored",
+    "born",
+    "created",
+    "invented",
+    "originate",
+    "originated",
+    "written",
+    "wrote",
+];
+/// With one of these a sentence is about another time than its own.
+const ELSEWHEN: &[&str] = &[
+    "become",
+    "becomes",
+    "could",
+    "former",
+    "formerly",
+    "had",
+    "may",
+    "might",
+    "once",
+    "previously",
+    "until",
+    "used",
+    "was",
+    "were",
+    "will",
+    "would",
+];
 /// A sentence with one of these does not state that something holds.
 const UNSURE: &[&str] = &[
     "cannot", "if", "longer", "maybe", "never", "no", "not", "perhaps", "whether",
@@ -108,6 +150,10 @@ impl Family {
             .into_iter()
             .flatten()
             .copied()
+    }
+
+    fn event(&self) -> bool {
+        self.words().any(|word| EVENTS.contains(&word))
     }
 }
 
@@ -334,6 +380,23 @@ struct Fact {
     next: Vec<Vec<String>>,
     /// Another statement gives another value for the same thing.
     contested: bool,
+    speaker: String,
+    session: Option<String>,
+    /// What the sentence says beyond its subject, relation and value. `None`
+    /// if it names several values or speaks of another time.
+    limits: Option<BTreeSet<String>>,
+}
+
+impl Fact {
+    /// Whether this value took the place of `old`: one speaker, the same
+    /// scope, one value each, and an order that is certain.
+    fn succeeds(&self, old: &Self) -> bool {
+        self.speaker == old.speaker
+            && self.limits.is_some()
+            && self.limits == old.limits
+            && (self.when.0 > old.when.0
+                || self.when > old.when && self.session.is_some() && self.session == old.session)
+    }
 }
 
 struct Reader<'a> {
@@ -350,6 +413,8 @@ struct Entry {
     item: Item,
     text: String,
     when: When,
+    speaker: String,
+    session: Option<String>,
 }
 
 impl Reader<'_> {
@@ -360,6 +425,7 @@ impl Reader<'_> {
         entity: &[String],
         left: &BTreeSet<usize>,
         first: bool,
+        earlier: &mut Vec<Earlier>,
     ) -> Vec<Fact> {
         let mut found = BTreeMap::<Vec<String>, (Fact, Option<usize>)>::new();
         for entry in entries {
@@ -392,6 +458,10 @@ impl Reader<'_> {
                         .is_some_and(|f| subject(f, &words, span))
                 });
                 let offset = u32::try_from(range.start).unwrap_or(u32::MAX);
+                fact.speaker.clone_from(&entry.speaker);
+                fact.session.clone_from(&entry.session);
+                fact.limits =
+                    slot.and_then(|i| limits_of(self.open[i].family?, &words, span, &fact.next));
                 fact.item = entry.item.clone();
                 fact.text = text.to_owned();
                 fact.when = (
@@ -418,26 +488,35 @@ impl Reader<'_> {
                 &b.item,
             ))
         });
-        let mut latest = BTreeMap::<usize, (When, Vec<Vec<String>>)>::new();
+        let mut latest = BTreeMap::<usize, Fact>::new();
         for (fact, slot) in &found {
             if let Some(slot) = slot {
-                let value = (fact.when, fact.next.clone());
                 latest
                     .entry(*slot)
                     .and_modify(|old| {
-                        if value.0 > old.0 {
-                            old.clone_from(&value);
+                        if fact.when > old.when {
+                            old.clone_from(fact);
                         }
                     })
-                    .or_insert(value);
+                    .or_insert_with(|| fact.clone());
             }
         }
         let mut other = BTreeSet::new();
         found.retain(|(fact, slot)| {
             let Some(slot) = slot else { return true };
-            let same = latest[slot].1 == fact.next;
+            let last = &latest[slot];
+            let same = last.next == fact.next;
             if !same {
                 other.insert(*slot);
+                if last.succeeds(fact) {
+                    earlier.push(Earlier {
+                        item: fact.item.clone(),
+                        text: fact.text.clone(),
+                        speaker: fact.speaker.clone(),
+                        at: fact.when.0,
+                        by: last.item.clone(),
+                    });
+                }
             }
             // Only the present has a single value. A question about then
             // may mean any of them, the latest first.
@@ -520,6 +599,9 @@ impl Reader<'_> {
             part,
             next,
             contested: false,
+            speaker: String::new(),
+            session: None,
+            limits: None,
         })
     }
 
@@ -641,6 +723,8 @@ impl Reader<'_> {
                     ),
                     item: Item::Claim(row.seq),
                     text: claim.text,
+                    speaker: claim.holder,
+                    session: line.map(|l| l.session.clone()),
                 }
             })
             .collect();
@@ -652,6 +736,8 @@ impl Reader<'_> {
                     when: (line.at, line.place, 0),
                     item: Item::Said(line.source),
                     text: line.text,
+                    speaker: line.speaker,
+                    session: Some(line.session),
                 }),
         );
         Ok(entries)
@@ -672,6 +758,86 @@ struct Walk {
 pub(super) struct Link {
     pub item: Item,
     pub text: String,
+}
+
+/// What the walk hands to the note.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct Links {
+    /// Every fact on the way, in the order it is offered space.
+    pub steps: Vec<Link>,
+    /// Facts that lead to an answer only together, the most recently stated
+    /// line first. Empty for a question about the past.
+    pub lines: Vec<Vec<Step>>,
+    /// Values that a later statement replaced, for the same kind of question.
+    pub earlier: Vec<Earlier>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Step {
+    pub item: Item,
+    pub text: String,
+    pub at: Moment,
+}
+
+/// A former value of a relation that has one value at a time.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Earlier {
+    pub item: Item,
+    pub text: String,
+    pub speaker: String,
+    pub at: Moment,
+    /// The statement with the value that holds now.
+    pub by: Item,
+}
+
+/// The words that narrow a statement, as in "the winter capital of Peru".
+fn limits_of(
+    family: &Family,
+    words: &[Word],
+    (start, end): Span,
+    next: &[Vec<String>],
+) -> Option<BTreeSet<String>> {
+    let [value] = next else { return None };
+    if !family.single {
+        return None;
+    }
+    let said = |list: &[&str]| words.iter().any(|w| list.contains(&w.lower.as_str()));
+    // "Was" belongs to "was born in" as much as "is" does to "is the capital".
+    let event = family.event() && said(EVENTS);
+    let plain = |w: &&Word| {
+        !wording::grammar(&w.lower)
+            && !family.words().any(|word| word == w.lower)
+            && !KINDS.contains(&w.lower.as_str())
+            && !LINKS.contains(&w.lower.as_str())
+            && !value.contains(&w.lower)
+    };
+    if words
+        .iter()
+        .any(|w| ELSEWHEN.contains(&w.lower.as_str()) && !(event && w.lower == "was"))
+    {
+        return None;
+    }
+    let around = words[..start].iter().chain(&words[end..]);
+    Some(around.filter(plain).map(|w| w.lower.clone()).collect())
+}
+
+/// Whether the answer is the state that holds now. "Where did it originate?"
+/// is past only because its verb is, unlike "What was its capital?".
+fn current(reader: &Reader<'_>) -> bool {
+    let q = reader.query;
+    let has = |list: &[&str]| {
+        let mut words = reader.question.iter();
+        words.any(|w| list.contains(&w.lower.as_str()))
+    };
+    let mut families = reader.open.iter().filter_map(|o| o.family);
+    let asked = match reader.tense {
+        Tense::Present => true,
+        Tense::Past => {
+            has(EVENTS) && (!has(&["was", "were", "had"]) || families.all(Family::event))
+        }
+        Tense::History => false,
+    };
+    asked && q.scope.known_by.is_none() && q.scope.within.is_none()
 }
 
 async fn together(mut pending: Vec<rank::Search<'_>>) -> Result<Vec<Vec<Hit>>, Unsure> {
@@ -698,7 +864,7 @@ async fn together(mut pending: Vec<rank::Search<'_>>) -> Result<Vec<Vec<Hit>>, U
 /// The facts that lead from a name in the question to its answer, in order.
 /// Empty unless they add something that ranking alone cannot tell: a fact that
 /// needs another one, or one of several values for the same thing.
-pub(super) async fn walk(view: &dyn View, q: &Query<'_>) -> Result<Vec<Link>, Unsure> {
+pub(super) async fn walk(view: &dyn View, q: &Query<'_>) -> Result<Links, Unsure> {
     let question = read(q.question);
     let mut starts: Vec<_> = names(&question)
         .into_iter()
@@ -707,15 +873,15 @@ pub(super) async fn walk(view: &dyn View, q: &Query<'_>) -> Result<Vec<Link>, Un
     starts.truncate(WIDTH);
     let open = relations(q.question);
     if starts.is_empty() || open.is_empty() {
-        return Ok(vec![]);
+        return Ok(Links::default());
     }
     let reader = Reader {
+        tense: tense(q.question, q.now, q.utc_offset_min),
         question,
         parties: [q.owner.agent(), q.owner.person()]
             .into_iter()
             .flat_map(wording::words)
             .collect(),
-        tense: tense(q.question, q.now, q.utc_offset_min),
         query: q,
         open,
     };
@@ -736,6 +902,7 @@ pub(super) async fn walk(view: &dyn View, q: &Query<'_>) -> Result<Vec<Link>, Un
         })
         .collect();
     let mut ends = Vec::<Walk>::new();
+    let mut earlier = Vec::new();
     for hop in 0..HOPS {
         let queries: Vec<_> = frontier
             .iter()
@@ -755,7 +922,7 @@ pub(super) async fn walk(view: &dyn View, q: &Query<'_>) -> Result<Vec<Link>, Un
         let mut reached = Vec::new();
         for (walk, hits) in frontier.iter().zip(together(pending).await?) {
             let entries = reader.load(view, hits).await?;
-            for fact in reader.facts(&entries, &walk.entity, &walk.left, hop == 0) {
+            for fact in reader.facts(&entries, &walk.entity, &walk.left, hop == 0, &mut earlier) {
                 let mut left = walk.left.clone();
                 left.retain(|i| !fact.met.contains(i) && !fact.part.contains(i));
                 let mut on = Walk {
@@ -786,8 +953,15 @@ pub(super) async fn walk(view: &dyn View, q: &Query<'_>) -> Result<Vec<Link>, Un
     }
     let order = |walk: &Walk| (Reverse(walk.met), walk.facts.len());
     let Some(best) = ends.iter().map(order).min() else {
-        return Ok(vec![]);
+        return Ok(Links::default());
     };
+    let now = current(&reader);
+    let replaced = |fact: &Fact| {
+        earlier
+            .iter()
+            .any(|old| old.item == fact.item && old.text == fact.text)
+    };
+    let mut lines = Vec::new();
     let mut links = Vec::<Link>::new();
     for walk in ends.iter().filter(|walk| order(walk) == best) {
         if walk.facts.len() < 2 && !walk.facts.iter().any(|fact| fact.contested) {
@@ -805,9 +979,27 @@ pub(super) async fn walk(view: &dyn View, q: &Query<'_>) -> Result<Vec<Link>, Un
         // Part of a line of facts explains nothing.
         if links.len() + fresh.len() <= HELD {
             links.extend(fresh);
+            if now && walk.facts.len() > 1 && !walk.facts.iter().any(replaced) {
+                let steps = walk.facts.iter().map(|fact| Step {
+                    item: fact.item.clone(),
+                    text: fact.text.clone(),
+                    at: fact.when.0,
+                });
+                let steps: Vec<_> = steps.collect();
+                if !lines.contains(&steps) {
+                    lines.push(steps);
+                }
+            }
         }
     }
-    Ok(links)
+    if !now {
+        earlier.clear();
+    }
+    Ok(Links {
+        steps: links,
+        lines,
+        earlier,
+    })
 }
 
 #[cfg(test)]

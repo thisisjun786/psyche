@@ -122,7 +122,7 @@ pub(super) struct Evidence {
     /// Originals cited by those predecessors alone.
     pub dropped: BTreeSet<Ref>,
     /// Facts that lead to the answer together. The note keeps room for them.
-    pub links: Vec<super::chain::Link>,
+    pub links: super::chain::Links,
     /// Only filled for a judge, before any visible range is cut out of a line.
     support: BTreeMap<u64, Support>,
 }
@@ -194,18 +194,25 @@ impl Evidence {
     pub fn ranked_sources(&self, ranking: &Ranking) -> Vec<SourceRef> {
         let mut refs = Vec::new();
         for hit in &ranking.hits {
-            match &hit.item {
-                Item::Said(line) => refs.push(line.into()),
-                Item::Claim(id) => {
-                    refs.push((&record(*id)).into());
-                    refs.extend(self.claims[id].claim.rests_on());
-                    if let Some(roots) = self.roots.get(id) {
-                        refs.extend(roots.iter().map(SourceRef::from));
-                    }
-                }
-            }
+            refs.extend(self.hit_sources(&hit.item));
         }
         refs
+    }
+
+    pub fn hit_sources(&self, item: &Item) -> Vec<SourceRef> {
+        match item {
+            Item::Said(line) => vec![line.into()],
+            Item::Claim(id) => {
+                let mut refs = vec![(&record(*id)).into()];
+                if let Some(row) = self.claims.get(id) {
+                    refs.extend(row.claim.rests_on());
+                }
+                if let Some(roots) = self.roots.get(id) {
+                    refs.extend(roots.iter().map(SourceRef::from));
+                }
+                refs
+            }
+        }
     }
 
     pub fn sources(&self) -> Vec<SourceRef> {

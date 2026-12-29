@@ -697,3 +697,65 @@ fn withdrawing_a_fact_erases_the_page_body_even_with_an_empty_model_edit() {
             .all(|r| !r.proposal.body.0.contains("2 kg"))
     );
 }
+
+/// A cold start that holds the thread until just after the limit.
+struct Cold;
+impl Embed for Cold {
+    fn name(&self) -> &str {
+        "cold"
+    }
+    fn dims(&self) -> usize {
+        2
+    }
+    fn embed<'a>(
+        &'a self,
+        texts: &'a [String],
+        _: Use,
+        _: &'a Cancel,
+    ) -> BoxFuture<'a, Result<Vec<Vec<f32>>, PortError>> {
+        crate::mind::clock::advance(Duration::from_millis(Heard::LIMIT_MS + 22));
+        Box::pin(async move { Ok(vec![vec![1., 0.]; texts.len()]) })
+    }
+}
+
+#[test]
+fn a_cold_start_past_the_limit_still_returns_what_the_words_find() {
+    let (_dir, seat) = setup();
+    let open = || {
+        let view = Arc::new(MemoryView::default());
+        Engine::new(seat.clone(), talks(2), view, "test".into()).with_embed(Arc::new(Cold))
+    };
+    let input = HeardIn {
+        owner: owner(),
+        session: "new".into(),
+        words: "collected".into(),
+    };
+    let cx = Cx {
+        now: At(50),
+        utc_offset_min: None,
+        deadline: At(5000),
+        cancel: Cancel::default(),
+    };
+    let ask = |worker: &Engine| {
+        let _clock = crate::mind::clock::freeze();
+        block(Plug::<Heard>::at(worker, &input, &cx)).unwrap()
+    };
+    let worker = open();
+    let notes = ask(&worker);
+    assert_eq!(notes.len(), 1);
+    assert!(notes[0].text.contains("Nia collected 1 kg"));
+    // Nobody may have received it, so it stays eligible.
+    assert_eq!(ask(&worker), notes);
+    // What was forgotten stays forgotten, however late it is.
+    seat.withdraw("line1");
+    for worker in [worker, open()] {
+        let notes = ask(&worker);
+        assert!(notes[0].text.contains("Nia collected 2 kg"));
+        assert!(!notes[0].text.contains("Nia collected 1 kg"));
+        assert!(notes[0].from.iter().all(|r| r.id != "line1"));
+    }
+    seat.withdraw("line2");
+    assert!(ask(&open()).is_empty());
+    cx.cancel.cancel();
+    assert!(ask(&open()).is_empty());
+}

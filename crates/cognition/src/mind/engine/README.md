@@ -290,6 +290,10 @@ remove it too.
   follow fills missing line and claim vectors in the durable view. Reopening
   resumes from missing rows. Notes never drain that backlog. The view binds
   each owner's vectors to a model name and dimension.
+- A note that runs past its time limit still returns the matches it already
+  found, after the same withdrawal, retirement and correction checks. It is
+  not marked as delivered, because the host may have stopped waiting. If the
+  view could not catch up with the journal, the note stays empty.
 - A missed deadline or unverified source can prevent delivery. Extraction
   and comparisons depend on model answers. A receipt does not certify
   that an answer is true.

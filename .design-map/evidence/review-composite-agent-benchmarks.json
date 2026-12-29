@@ -1,0 +1,11 @@
+{
+  "ref": "tau2-bench",
+  "kind": "Paper and code review",
+  "date": "2026-12-29",
+  "finding": "tau2-bench base splits hold 50 airline, 114 retail and 114 telecom tasks, 278 in total. Terminal-Bench 2 (arXiv 2601.11868) has 89 tasks. GAIA (arXiv 2311.12983) has 466 questions, with 165 in the public validation set used by HAL.",
+  "takeaway": "Pin each dataset revision and split before comparing scores.",
+  "avoid": "Do not mix a GAIA validation score with a hidden test-set score.",
+  "question": "Which split and revision produced each score?",
+  "limit": "The GAIA paper lists 166 developer questions, while HAL uses 165. GAIA test answers are hidden, so a full score needs the official submission path.",
+  "url": "https://github.com/sierra-research/tau2-bench/tree/9daa383b5fe51615248e320759c86a9e100ba5fa"
+}

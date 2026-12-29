@@ -1,0 +1,11 @@
+{
+  "ref": "lifelong-sotopia",
+  "kind": "Paper review",
+  "date": "2026-12-29",
+  "finding": "Sotopia has 450 tasks over 90 scenarios. Its hard subset has 14 scenarios and 70 tasks. Lifelong Sotopia chains 40 episodes per character pair. MicroVerse (arXiv 2608.15844) measures identity drift in a survival simulation.",
+  "takeaway": "Measure social goals across linked episodes and identity drift against the original identity.",
+  "avoid": "Do not present MicroVerse as a daily-life benchmark or its drift counts as a ranking.",
+  "question": "Does an agent keep its goals and identity after many episodes away from the user?",
+  "limit": "Published papers only. We found no released code for MicroVerse. It defines no official core or full set and calls its findings preliminary.",
+  "url": "https://arxiv.org/abs/2506.12666"
+}

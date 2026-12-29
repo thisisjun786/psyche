@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: AGPL-3.0-only
 [workspace]
 resolver = "3"
 
@@ -6,7 +6,7 @@ resolver = "3"
 name = "ledger-kit"
 version = "0.0.0"
 edition = "2024"
-license = "MIT"
+license = "AGPL-3.0-only"
 publish = false
 
 [features]

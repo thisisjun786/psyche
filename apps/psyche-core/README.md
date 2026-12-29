@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0 -->
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
 
 # Psyche Core
 
@@ -6,13 +6,13 @@ Psyche Core fills the **Core Slot**. The `psyche-core` crate dispatches commands
 registers each **Plug** at its **Outlet** and provides the [JSONL protocol](PROTOCOL.md).
 
 The [assembly kit](../../crates/kit/README.md) supplies the privacy exclusions, engine
-supervision and withdrawal under the MIT licence, so another core can use them too.
+supervision and withdrawal, so another core can use them too.
 This directory holds the commands, the terminal, T3 and the presets.
 
 Icarus runs the session. The `--engines` option selects Pieria (instructions),
 Moirai (memory) and Cradle (daily life). The [module map](../../docs/development/modules.md)
 also covers Mnemosyne (storage), Larnax (methods) and RIYA (the model gateway).
-See the [Psyche Core license](LICENSE).
+See the [licence](../../LICENSE).
 From the repository root, use the pinned Rust toolchain to install and
 start the command interface. Put Cargo's install directory on your `PATH`.
 

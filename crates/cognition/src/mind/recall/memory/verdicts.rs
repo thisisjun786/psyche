@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use super::{Claim, Index, Moment, Standing, Verdict, record, sequence};
 use crate::mind::{claim::Kind, period::Link};
 use std::collections::BTreeMap;

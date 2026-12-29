@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Forget the message of a turn that is still running, then kill the program.
 //! Look for the words in every stored byte, not only in what is shown.
 use crate::{

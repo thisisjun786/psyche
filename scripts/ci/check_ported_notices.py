@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Check project licence boundaries, inherited sources and notices in release archives.
+"""Check the project licence, inherited sources and notices in release archives.
 
-    python3 scripts/ci/check_ported_notices.py [--root <checkout>] [--test-mit | --test-second-core] [--release-dir DIR]
+    python3 scripts/ci/check_ported_notices.py [--root <checkout>] [--test-engines | --test-second-core] [--release-dir DIR]
 """
 
 from __future__ import annotations
@@ -30,14 +30,11 @@ SECOND_CORE = "psyche-second-core"
 WHOLE_CHECKOUT_TEST = "psyches_own_map_passes_without_the_external_toolkit"
 MARKER = re.compile(r"\b(vendored|adapted|ported) from\b", re.IGNORECASE)
 SPDX = re.compile(r"SPDX-Licen[cs]e-Identifier:\s*([^\n]*?)\s*(?:-->|\*/)?\s*$", re.IGNORECASE)
-CORE = "apps/psyche-core/"
-CORE_LICENCE = CORE + "LICENSE"
-SUL = "LicenseRef-Sustainable-Use-1.0"
-RETIRED = "LicenseRef-LINA-Module-1.1"
-MIT_SHA256 = "83fb719678bf5598f0d141fb5a9afca1d30825e25498760af1cf3cd0dd5aa726"
-TERMS = b"## Sustainable Use License\n"
-SCOPE_SHA256 = "496c98ea9d39a96d667e558b0d85c7e18ea2f94688b7905d7ccc7cee6e071ce3"
-TERMS_SHA256 = "919f3c042e934ce1f258c85c6f99f0aa57c34e20cccb023dd95b0c41ebed564e"
+PROJECT = "AGPL-3.0-only"
+# Project code used these before decision 0009. They cannot come back, even inside a slice.
+RETIRED = {"LicenseRef-LINA-Module-1.1", "LicenseRef-Sustainable-Use-1.0"}
+# https://www.gnu.org/licenses/agpl-3.0.txt
+LICENCE_SHA256 = "0d96a4ff68ad6d4b6f1f30f713b18d5184912ba8dd389f86aa7710db079abcb0"
 ORIGIN = re.compile(
     r"\b(derived|copied|translated) from (https?://|(?:www|github|gitlab|codeberg|bitbucket)\.|[\w.-]+/[\w.-]+(?![\w.-])(?= *(?:$|[(,;@]|v?\d|under\b)))"
     r"|\blicensed under\b(?! (?:the )?LINA\b)"
@@ -45,22 +42,12 @@ ORIGIN = re.compile(
 
 
 def check_terms(root: Path, tracked: set[str]) -> list[str]:
-    errors = []
     licence = root / "LICENSE"
     if "LICENSE" not in tracked or not licence.is_file() or licence.is_symlink():
-        errors.append("LICENSE is missing: commit the plain MIT licence at the repository root")
-    elif hashlib.sha256(licence.read_bytes()).hexdigest() != MIT_SHA256:
-        errors.append("LICENSE: expected plain MIT text. Restore it and keep scope notes in README.md and docs/licenses.md.")
-    file = root / CORE_LICENCE
-    if CORE_LICENCE not in tracked or not file.is_file() or file.is_symlink():
-        errors.append(f"{CORE_LICENCE} is missing: commit the approved core licence")
-        return errors
-    scope, heading, body = file.read_bytes().partition(TERMS)
-    if hashlib.sha256(heading + body).hexdigest() != TERMS_SHA256:
-        errors.append(f"{CORE_LICENCE}: differs from the text the owner approved. Restore the original terms.")
-    elif hashlib.sha256(scope).hexdigest() != SCOPE_SHA256:
-        errors.append(f"{CORE_LICENCE}: restore the approved scope note")
-    return errors
+        return ["LICENSE is missing: commit the AGPL-3.0 text at the repository root"]
+    if hashlib.sha256(licence.read_bytes()).hexdigest() != LICENCE_SHA256:
+        return ["LICENSE: expected the unchanged AGPL-3.0 text. Restore it and keep other terms in README.md and docs/licenses.md."]
+    return []
 
 
 def declarations(root: Path, path: str, text: str) -> list[tuple[int, str]]:
@@ -72,16 +59,10 @@ def declarations(root: Path, path: str, text: str) -> list[tuple[int, str]]:
             value = package.get("license")
             if isinstance(value, str):
                 result.append((1, value))
-            elif value == {"workspace": True} and path.startswith(CORE):
-                # The outer workspace's default grant is MIT.
-                result.append((1, "MIT"))
             license_file = package.get("license-file")
             if isinstance(license_file, str):
-                target = ((root / path).parent / license_file).resolve()
-                if target == (root / "LICENSE").resolve():
-                    result.append((1, "MIT"))
-                elif target == (root / CORE_LICENCE).resolve():
-                    result.append((1, SUL))
+                own = ((root / path).parent / license_file).resolve() == (root / "LICENSE").resolve()
+                result.append((1, PROJECT if own else license_file))
     elif Path(path).name == "package.json":
         value = json.loads(text).get("license")
         if isinstance(value, str):
@@ -90,8 +71,6 @@ def declarations(root: Path, path: str, text: str) -> list[tuple[int, str]]:
 
 
 def check_source(root: Path, path: str, in_row: bool) -> list[str]:
-    core = path.startswith(CORE)
-    expected = SUL if core else "MIT"
     try:
         text = (root / path).read_text(encoding="utf-8")
     except (UnicodeDecodeError, OSError):
@@ -104,25 +83,22 @@ def check_source(root: Path, path: str, in_row: bool) -> list[str]:
         return [f"{path}: cannot read licence metadata: {error}"]
     for number, name in names:
         ids = set(re.findall(r"[\w.-]+", name))
-        if RETIRED in ids or (not core and SUL in ids) or (core and "MIT" in ids):
-            return [f"{path}:{number}: {name} violates the licence boundary. Use {expected} for project code."]
-        if not in_row and name != expected:
+        if RETIRED & ids:
+            return [f"{path}:{number}: {name} is retired. Use {PROJECT} for project code."]
+        if not in_row and name != PROJECT:
             return [f"{path}:{number}: names another licence, and no row of {TABLE} holds the file"]
     if not in_row:
-        engine_source = path.startswith("crates/") and path.endswith(".rs")
         for number, line in enumerate(text.splitlines(), 1):
-            if engine_source and line.startswith("//") and "Sustainable Use License 1.0" in line:
-                return [f"{path}:{number}: keep the original credit but mark the engine copy as MIT"]
             if MARKER.search(line) or ORIGIN.search(line):
                 return [f"{path}:{number}: names another source or licence, and no row of {TABLE} holds the file"]
     return []
 
 
-def check_mit_workspace(root: Path, tracked: list[str], tests: list[str]) -> list[str]:
+def check_engine_workspace(root: Path, tracked: list[str], tests: list[str]) -> list[str]:
     """Check the engines and slot without Psyche Core on disk.
 
     `tests` selects the packages to build and test there, as Cargo arguments."""
-    with tempfile.TemporaryDirectory(prefix="psyche-mit-") as directory:
+    with tempfile.TemporaryDirectory(prefix="psyche-engines-") as directory:
         workspace = Path(directory).resolve()
         for path in tracked:
             if not path.startswith(("crates/", "contracts/")) and path not in {
@@ -149,10 +125,10 @@ def check_mit_workspace(root: Path, tracked: list[str], tests: list[str]) -> lis
             return [f"Cannot load the workspace without Psyche Core: {metadata.stderr.strip()}"]
         packages = json.loads(metadata.stdout)["packages"]
         if not packages:
-            return ["No MIT workspace members found without Psyche Core"]
+            return ["No workspace members found without Psyche Core"]
         errors = [
-            f"{Path(package['manifest_path']).relative_to(workspace)}: declare the MIT licence for {package['name']}"
-            for package in packages if package["license"] != "MIT"
+            f"{Path(package['manifest_path']).relative_to(workspace)}: declare {PROJECT} for {package['name']}"
+            for package in packages if package["license"] != PROJECT
         ]
         if tests and not errors:
             # Removing the application lets Cargo prune its packages from the copy of Cargo.lock.
@@ -209,9 +185,9 @@ def check_archive(root: Path, file: Path, carried: dict[str, set[str]]) -> list[
     return errors
 
 
-def check(root: Path, *, test_mit: bool = False, test_second_core: bool = False,
+def check(root: Path, *, test_engines: bool = False, test_second_core: bool = False,
           release_dir: Path | None = None) -> list[str]:
-    tests = ["--workspace"] if test_mit else ["-p", SECOND_CORE] if test_second_core else []
+    tests = ["--workspace"] if test_engines else ["-p", SECOND_CORE] if test_second_core else []
     table = root / TABLE
     if not table.is_file():
         return [f"{TABLE} is missing: it holds one row for each inherited source"]
@@ -261,12 +237,11 @@ def check(root: Path, *, test_mit: bool = False, test_second_core: bool = False,
     errors.extend(check_terms(root, set(tracked)))
     if "Cargo.toml" in tracked:
         try:
-            errors.extend(check_mit_workspace(root, tracked, tests))
+            errors.extend(check_engine_workspace(root, tracked, tests))
         except (OSError, tomllib.TOMLDecodeError) as error:
-            errors.append(f"Cannot check the MIT workspace: {error}")
+            errors.append(f"Cannot check the workspace without Psyche Core: {error}")
     elif tests:
-        errors.append("Cargo.toml is missing: cannot test the MIT workspace")
-    own = {archive: {CORE_LICENCE} for archive in ARCHIVES}
+        errors.append("Cargo.toml is missing: cannot test the workspace without Psyche Core")
 
     carried, all_carried, release = {}, set(), root / RELEASE_LIST
     if not release.is_file():
@@ -284,7 +259,7 @@ def check(root: Path, *, test_mit: bool = False, test_second_core: bool = False,
             for archive in archives:
                 carried.setdefault(archive, set()).add(path)
         for archive in sorted(ARCHIVES):
-            for path in sorted(({"LICENSE"} | own.get(archive, set()) | shipped.get(archive, set())) - carried.get(archive, set())):
+            for path in sorted(({"LICENSE"} | shipped.get(archive, set())) - carried.get(archive, set())):
                 errors.append(f"{RELEASE_LIST}: the archive {archive} must carry {path} ({TABLE})")
 
     for path in tracked:
@@ -292,8 +267,6 @@ def check(root: Path, *, test_mit: bool = False, test_second_core: bool = False,
         if path.startswith("LICENSES/"):
             if path != RELEASE_LIST and path not in named_notices and path not in all_carried:
                 errors.append(f"{path}: no row of {TABLE} names it as a notice file")
-            continue
-        if path == CORE_LICENCE:
             continue
         if not in_row and NOTICE_NAME.match(Path(path).name):
             errors.append(f"{path}: a licence, notice or source-record file outside every row of {TABLE}")
@@ -315,11 +288,11 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[2])
     scope = parser.add_mutually_exclusive_group()
-    scope.add_argument("--test-mit", action="store_true", help="also build and test without Psyche Core")
+    scope.add_argument("--test-engines", action="store_true", help="also build and test without Psyche Core")
     scope.add_argument("--test-second-core", action="store_true", help="only build and test the second core there")
     parser.add_argument("--release-dir", type=Path, help="also verify every .tar.gz in a directory of release archives")
     args = parser.parse_args()
-    errors = check(args.root, test_mit=args.test_mit, test_second_core=args.test_second_core, release_dir=args.release_dir)
+    errors = check(args.root, test_engines=args.test_engines, test_second_core=args.test_second_core, release_dir=args.release_dir)
     for error in errors:
         print(error, file=sys.stderr)
     if errors:

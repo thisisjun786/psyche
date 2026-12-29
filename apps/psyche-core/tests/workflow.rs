@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Plan mode and skills, switched inside an open conversation.
 #[path = "stop_work/rpc.rs"]
 #[allow(dead_code)]

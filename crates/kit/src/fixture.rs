@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use psyche_permission::{Gate, Rules};
 use psyche_types::{Call, Kind, Owner, SessionKey};
 

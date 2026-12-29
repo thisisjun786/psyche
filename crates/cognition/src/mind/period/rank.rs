@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Rank within the host's neighbourhood. It can include semantic hits, but
 //! Material carries neither per-seed scores nor vectors.
 use super::{Claim, Decision, Kept, Pair};

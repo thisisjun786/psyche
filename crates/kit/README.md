@@ -70,7 +70,7 @@ cargo test --locked -p psyche-kit
 ## Delegate to workers
 
 Any product can start local workers without Psyche Core. [One test](tests/workers.rs)
-assembles them from the MIT crates alone.
+assembles them from the crates under `crates/` alone.
 
 1. Add `children::delegate_tool()` to the parent's tools and `delegate` to its
    grant. Set `Parts::child_hands`, `child_tools` and `classify` from `hands`

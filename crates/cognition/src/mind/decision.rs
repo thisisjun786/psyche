@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! The lifecycle of one open decision: when to review it, when it lapses and
 //! what the user's answer did to it. Pure state. The host stores it beside the
 //! source, supplies the time and keeps withdrawn or unreadable sources away.

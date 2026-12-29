@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! A village that decides its own days, through the public `Living` worker.
 use super::support::{DAY, HOUR, Reply, START, VILLAGERS, input, owner, render};
 use psyche_outlets::{

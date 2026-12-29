@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Test-only Commit implementation. Each operation holds the same file lock across
 //! the read and atomic snapshot replacement, including when run by another process.
 use contracts::{At, BoxFuture, Json, Owner, commit::*, outlets::SourceRef, seat_test::Bench};

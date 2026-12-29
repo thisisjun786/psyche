@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! An ended stretch changes revision when evidence arrives or is withdrawn.
 //! A surviving line retains its original identity.
 use crate::Sessions;

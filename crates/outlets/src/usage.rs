@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Cumulative provider observations for one send, including interrupted sends.
 use crate::{model::Model, wire};
 use psyche_types::{At, Format, ModelError, Receipt, Reset, Usage, Wire};

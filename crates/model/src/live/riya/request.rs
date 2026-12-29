@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Rebuild one Chat Completions attempt from the unchanged Responses wire.
 use psyche_types::{ModelError, Wire};
 use serde::{Deserialize, Serialize};

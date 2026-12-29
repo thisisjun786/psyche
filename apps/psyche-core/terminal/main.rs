@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Full-screen client for the sibling Psyche Core executable.
 #![forbid(unsafe_code)]
 

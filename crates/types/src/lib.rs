@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Data shared across the run, permission and record boundaries.
 //! These values describe requests and results. None grants authority.
 

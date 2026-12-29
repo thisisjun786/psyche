@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Guess what a shell command did to unchecked work. This only decides
 //! whether a reminder is due. It is no sandbox and grants nothing.
 //!

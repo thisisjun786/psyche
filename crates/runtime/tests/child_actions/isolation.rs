@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Inspect the requests that reach the model, the questions a person sees,
 //! the child's durable journal and the actual release of the tool.
 use super::*;

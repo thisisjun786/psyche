@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use crate::{Client, embedding::Measured, index, ingest::Depth, report, seat::Seat};
 use anyhow::{Result, anyhow, ensure};
 use futures_util::{StreamExt, stream::FuturesUnordered};

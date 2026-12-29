@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Record `snapshot` at opening. On resume compare with the last recorded
 //! snapshot, append the note and new snapshot together, and keep the original
 //! instructions intact. Retries use the recorded text without reading again.

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use psyche_behavior::{Behavior, Context, Definition};
 use psyche_cognition::moirai::{Recall, Remember};
 use psyche_outlets::{

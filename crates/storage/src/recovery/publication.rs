@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! A sealed, closed directory can precede COMMIT. PostgreSQL's receipt
 //! distinguishes an aborted transaction from a lost commit acknowledgement.
 use super::{Error, Plan, Result, Review, Sha256, ledger::Locked};

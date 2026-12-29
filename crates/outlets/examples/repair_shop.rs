@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! A repair shop looks up its customer whenever a session opens. It needs one plug and nothing but `psyche_outlets`.
 //! Run `cargo run -p psyche-outlets --example repair_shop`.
 use psyche_outlets::{BoxFuture, Owner, outlets::*, plug_test};

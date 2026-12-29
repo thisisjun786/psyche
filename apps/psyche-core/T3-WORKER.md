@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0 -->
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
 
 # Request a T3 Code review or patch
 

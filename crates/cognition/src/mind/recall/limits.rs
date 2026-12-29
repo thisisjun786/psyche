@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! How one note divides its space, and how a long original is shortened.
 use super::wording;
 use crate::mind::claim::Quote;

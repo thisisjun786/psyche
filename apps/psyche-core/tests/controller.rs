@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 use psyche_core::controller::Controller;
 use psyche_core::protocol::{Event, QuestionReason, Request, When};
 

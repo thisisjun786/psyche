@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Final text policy shared by the typed and untyped writers.
 use crate::{Session, Store, StoreError};
 use psyche_types::*;

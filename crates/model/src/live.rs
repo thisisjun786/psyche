@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! A single transport attempt. The runtime owns the retry budget and journal.
 mod anthropic;
 mod failure;

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Plan mode and skills that the person switches inside an open conversation.
 //! Both arrive as host notes at the end of the journal, so the recorded
 //! opening keeps its bytes. Neither can grant a permission.

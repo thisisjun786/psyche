@@ -1,4 +1,4 @@
--- SPDX-License-Identifier: MIT
+-- SPDX-License-Identifier: AGPL-3.0-only
 SELECT r.seq,r.key,r.kind,r.at_ms,r.body,r.parents,r.revisions
 FROM psyche_seat.records r JOIN psyche_seat.sources s
   ON s.seat=r.seat AND s.id='record:'||r.seq

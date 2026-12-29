@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! The one way a part of a life asks a model: a private run with no tools.
 use super::ledger::{Character, Ms, Setting};
 use contracts::{Json, run::*};

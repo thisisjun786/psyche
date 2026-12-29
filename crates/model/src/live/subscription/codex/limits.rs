@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! The client's rate limit reports, in the terms every connection shares.
 use super::super::slots::{Report, Slot, Window};
 use serde_json::Value;

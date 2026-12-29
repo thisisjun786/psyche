@@ -1,4 +1,4 @@
--- SPDX-License-Identifier: MIT
+-- SPDX-License-Identifier: AGPL-3.0-only
 -- The two sets are disjoint. A row below rank k in either cannot win globally.
 SELECT seq,ref,(1-distance)::real
 FROM (

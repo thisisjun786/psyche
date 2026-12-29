@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: MIT -->
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # Host pipe v1 (unstable)
 
 Use one local process per authenticated session. Before opening it, have

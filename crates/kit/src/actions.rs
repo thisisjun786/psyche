@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Route an engine's actions through the same durable launch gate as worker tools.
 use crate::evidence;
 use psyche_outlets::{BoxFuture, past::Line};

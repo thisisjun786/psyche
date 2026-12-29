@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! The last typed boundary before a model adapter sees a request.
 use psyche_types::judgment::{JudgmentQuestion, Primitive};
 use psyche_types::{Affinity, Answer, Block, Json, ModelError, Request, Role, Wire};

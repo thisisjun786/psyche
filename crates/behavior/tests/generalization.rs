@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use psyche_behavior::adaptation::{
     Case, Core, Correction, Generalization, Kind, Origin, Rule, Scope, Status, Verdict,
 };

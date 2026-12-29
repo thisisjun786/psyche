@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 use crate::support::{self, Gateway};
 use psyche_record::Sessions;
 use psyche_types::{Entry, Format, How, Owner, SessionKey};

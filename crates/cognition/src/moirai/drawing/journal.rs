@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Preserve original observations. Only a person or a settled act can support a fact.
 use super::super::{FactPlace, day, told::replacement_key};
 use super::{proposal, rules};

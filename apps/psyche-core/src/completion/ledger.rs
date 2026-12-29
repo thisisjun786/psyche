@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 //! One immutable chain per owner and work ID, shared by ordered and concurrent work.
 use super::{Edition, Output, Report, Result, orchestration::Plan};
 use crate::live::Wall;

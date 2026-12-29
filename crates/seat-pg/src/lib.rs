@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! A PostgreSQL commit seat. A name identifies one independent journal.
 use psyche_outlets::{
     BoxFuture,

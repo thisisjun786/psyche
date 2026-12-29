@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Receive one browser redirect on loopback.
 use super::AuthError;
 use reqwest::Url;

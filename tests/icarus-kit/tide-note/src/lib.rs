@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! A product's own plugs. They know only psyche-outlets.
 use psyche_outlets::{BoxFuture, outlets::*};
 

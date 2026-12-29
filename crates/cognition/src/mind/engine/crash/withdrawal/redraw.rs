@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
 use crate::mind::{claim::Claim, engine::ledger::claim_record};
 use serde_json::Value;

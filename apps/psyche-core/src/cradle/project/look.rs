@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 //! One bounded look at a working folder. It writes nothing and starts nothing
 //! but Git. Anything slow, large or unreadable gives `None`.
 use sha2::{Digest, Sha256};

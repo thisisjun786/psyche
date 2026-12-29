@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Standalone native worker compiled by the tests, never installed.
 use std::{
     fs,

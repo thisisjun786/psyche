@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Only a complete model response can supply executable calls.
 #![forbid(unsafe_code)]
 pub mod adapter;

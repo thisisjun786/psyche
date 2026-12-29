@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! A recall that runs out of time answers with what it already found, and
 //! only with what the seat still allows.
 use super::*;

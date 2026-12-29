@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Local models for memory recall. Opening them never reaches the network.
 //! Without them Moirai still finds memories by words, links and time.
 use crate::{cli::Exit, config, program::Failure};

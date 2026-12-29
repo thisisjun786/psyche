@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Read the size of an image from its own bytes, never from what a provider
 //! says about it.
 

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! How one holder's understanding of a subject changed.
 use super::super::{claim::Why, ports::Kept};
 use super::{is_guess_by, record};

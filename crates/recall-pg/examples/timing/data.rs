@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Global offsets count pairs. Each owner has a contiguous, one-based record sequence.
 use std::time::Instant;
 

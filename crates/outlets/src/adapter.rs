@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! What a product can learn about its model connections, and what it can ask.
 //!
 //! An [`Adapter`] reports accounts and models. The product decides which model

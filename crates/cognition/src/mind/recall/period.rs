@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Entries inside the period a question asks about. All of them fit it, so
 //! relevance decides which ones a limit keeps, never the order of storage.
 use super::{

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: AGPL-3.0-only
 """Run from the workspace root. CI exercises the same gateway without pi or a model account."""
 import argparse
 import json

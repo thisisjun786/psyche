@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! How two people last spoke and which questions they left open.
 use super::{Entry, known, ledger::*};
 use serde_json::{Value, json};

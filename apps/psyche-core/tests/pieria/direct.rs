@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 //! A direct question goes straight to the writing model with everything that
 //! applies to it. The dedicated judge decides only about speaking first.
 use super::*;

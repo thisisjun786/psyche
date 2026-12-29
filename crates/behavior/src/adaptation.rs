@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Evaluate one candidate against a fresh core snapshot, including on resume.
 //! The core authenticates identities, classifies records and commits decisions.
 //! Never use a saved evaluation or model text as a decision or an original.

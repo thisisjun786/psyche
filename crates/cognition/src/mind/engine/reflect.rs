@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Check a thought's evidence against the host journal, including when
 //! resuming a frozen turn. A page or reading may cite only parent records.
 use super::{Engine, error, kind, ledger::Ledger};

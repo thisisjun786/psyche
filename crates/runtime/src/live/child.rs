@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! One dedicated session. Only the parent holds the task and observes its end.
 use super::{driver::Driver, *};
 use crate::children::{Action, Children};

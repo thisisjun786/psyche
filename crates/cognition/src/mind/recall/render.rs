@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Budget complete JSON values, including escaping, separators and framing.
 //! Entries are chosen by rank and then shown in the order they were said.
 use super::{

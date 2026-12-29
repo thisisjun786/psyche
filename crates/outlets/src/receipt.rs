@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! One record per send of an embedding, reranking, decision or image request.
 //! A text request has [`Receipt`](psyche_types::Receipt) instead.
 use crate::capability::Lane;

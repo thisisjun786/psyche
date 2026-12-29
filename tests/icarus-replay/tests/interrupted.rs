@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use psyche_loop::{Do, Limits as RunLimits, Run, State, Why};
 use psyche_model::collect;
 use psyche_outlets::{

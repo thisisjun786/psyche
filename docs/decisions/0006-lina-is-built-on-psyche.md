@@ -2,7 +2,7 @@
 
 **Accepted, not built** · [Decision index](README.md) · Extends [0005](0005-psyche-proposes-core-commits.md)
 
-Licence terms superseded by [0008](0008-licence-boundary.md).
+Licence terms superseded by [0009](0009-agpl-dual-license-and-cla.md).
 
 ## The choice
 

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 pub mod seat;
 use crate::*;
 use contracts::{At, Json, Owner, commit::*, run::*, seat_test::block};

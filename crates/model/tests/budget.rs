@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use psyche_model::budget::{Budget, Limits};
 use psyche_outlets::budget::{Charge, Completion, Deferred, Task};
 use std::{path::PathBuf, sync::Arc};

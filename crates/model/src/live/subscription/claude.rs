@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Claude through the official `claude` command line client.
 //!
 //! The client speaks newline-delimited JSON on its pipes. Psyche declares its

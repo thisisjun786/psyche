@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Reset times as text. Milliseconds since 1970, by Howard Hinnant's calendar
 //! algorithms.
 use std::time::{SystemTime, UNIX_EPOCH};

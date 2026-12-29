@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use super::{Kept, Kind, Link, Moment, Standing, Verdict, Why, comparable, record};
 use std::collections::{BTreeMap, BTreeSet};
 

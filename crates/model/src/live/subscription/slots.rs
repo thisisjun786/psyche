@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Which sign-in answers a request. Every subscription connection uses this,
 //! whether it drives a client or speaks HTTP. It knows no provider.
 //!

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use psyche_outlets::{At, BoxFuture, Cancel, Json, Owner, model::Instructions, outlets::*};
 use psyche_runtime::host::dispatch::{
     AssemblyError, Clock, Dispatcher, Failure, Reason, plug_test,

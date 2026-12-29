@@ -212,13 +212,20 @@ fn git(args: &[String]) -> Effect {
     let has = |flags: &[&str]| args.iter().any(|arg| flags.contains(&arg.as_str()));
     let changes = match verb {
         "diff" | "log" | "show" => long(args, "--output"),
-        "am" | "cherry-pick" | "clean" | "merge" | "mv" | "pull" | "rebase" | "revert" | "rm" => {
-            true
+        "am" | "cherry-pick" | "merge" | "mv" | "pull" | "rebase" | "revert" => true,
+        "clean" => !has(&["-n", "--dry-run"]),
+        "rm" => !has(&["--cached", "-n", "--dry-run"]),
+        "apply" => !has(&["--check", "--cached", "--stat", "--numstat", "--summary"]),
+        // A new branch keeps the files unless it starts at another revision.
+        "checkout" | "switch" if has(&["-b", "-B", "-c", "-C", "--create", "--force-create"]) => {
+            let mut names = args.iter().filter(|arg| !arg.starts_with('-'));
+            names
+                .nth(1)
+                .is_some_and(|start| start != "HEAD" && start != "@")
         }
-        "apply" => !has(&["--check", "--stat", "--numstat", "--summary"]),
-        "checkout" | "switch" => !has(&["-b", "-B", "-c", "-C"]),
+        "checkout" | "switch" => true,
         "restore" => !has(&["--staged", "-S"]) || has(&["--worktree", "-W"]),
-        "reset" => has(&["--hard"]),
+        "reset" => has(&["--hard", "--merge", "--keep"]),
         // Saving a stash takes the changes out of the files.
         "stash" => !has(&["list", "show", "drop", "clear", "create", "store"]),
         // It runs the command that follows on each revision.

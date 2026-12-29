@@ -2116,9 +2116,9 @@
         272
       ],
       "proof": {
-        "commit": "25ce8f2c731359e54524591615c9f5ba64d876b2",
-        "checked_at": "2026-12-28",
-        "evidence": "PostgreSQL 18.7 passed 40 recovery, 7 erasure, 3 operator, 3 safety, 31 recall and 3 measurement tests, covering withdrawal, checkpoints with and without the right, and restore of an older set."
+        "commit": "802fe84a456c084503381b6b434330c9f00407fd",
+        "checked_at": "2026-12-29",
+        "evidence": "PostgreSQL 18.7 passed 40 recovery, 7 erasure, 3 operator, 3 safety, 31 recall and 3 measurement tests, covering withdrawal, checkpoints with and without the right, and restore of an older set. Later, 15 update tests on macOS moved single programs and whole archives forward and back, stopping at every step."
       }
     },
     {

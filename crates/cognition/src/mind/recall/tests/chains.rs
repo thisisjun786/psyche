@@ -770,3 +770,25 @@ fn a_connection_never_repeats_a_sentence_that_is_already_visible() {
     assert!(!text.contains(visible), "{text}");
     assert!(connections(&entries(&text)).is_empty(), "{text}");
 }
+
+#[test]
+fn a_connection_is_shown_even_if_one_fact_got_its_space_late() {
+    let filler = "The bees were calm and the hives were full. ".repeat(10);
+    let facts = [
+        "Ben Stone is married to Cora Lane.",
+        "Cora Lane is a citizen of Portugal.",
+    ];
+    let lines = (1..)
+        .zip(facts)
+        .map(|(n, fact)| line(n * 10, &format!("{fact} {filler}")))
+        .collect();
+    let view = load(lines, vec![]);
+    let o = owner("a");
+    let question = "What is the citizenship of the spouse of Ben Stone?";
+    let mut q = Query::new(&o, question, Moment(1_000));
+    // A third of this note holds only one of them.
+    q.chars = 1_500;
+    let text = run(recall(&view, &q)).unwrap().note.unwrap().text;
+    assert!(text.chars().count() <= q.chars);
+    assert_eq!(connections(&entries(&text)), [facts], "{text}");
+}

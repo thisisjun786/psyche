@@ -111,8 +111,8 @@ fn observed(question: &str) -> Option<String> {
     None
 }
 
-/// The last item of the list of things that already happened. A second list
-/// usually offers possible answers.
+/// The last item of the list of things that already happened. Another list can
+/// offer possible answers, before it or after it.
 fn listed(question: &str) -> Option<String> {
     fn item(line: &str) -> Option<&str> {
         let line = line.trim();
@@ -125,15 +125,56 @@ fn listed(question: &str) -> Option<String> {
             .then(|| rest.trim())
             .filter(|text| !text.is_empty())
     }
-    let mut last = None;
+    // Each list with the line above it.
+    let mut lists = Vec::<(&str, &str)>::new();
+    let mut heading = Some("");
     for line in question.lines().filter(|line| !line.trim().is_empty()) {
-        match item(line) {
-            Some(text) => last = Some(text),
-            None if last.is_some() => break,
-            None => {}
+        match (item(line), heading.take()) {
+            (Some(text), Some(above)) => lists.push((above, text)),
+            (Some(text), None) => {
+                if let Some(list) = lists.last_mut() {
+                    list.1 = text;
+                }
+            }
+            (None, _) => heading = Some(line),
         }
     }
-    last.map(str::to_owned)
+    let rank = |heading: &str| {
+        let heading = heading.to_lowercase();
+        let words = wording::words(&heading);
+        let has = |list: &[&str]| list.iter().any(|w| words.contains(*w));
+        if has(&["already", "earlier", "previous", "previously"])
+            || ["so far", "지금까지", "이미"]
+                .iter()
+                .any(|w| heading.contains(w))
+        {
+            Some(0)
+        } else if has(&[
+            "answers",
+            "candidates",
+            "choice",
+            "choices",
+            "next",
+            "option",
+            "options",
+            "possible",
+            "subsequent",
+            "what",
+            "which",
+        ]) || ["다음", "보기", "선택지", "후보"]
+            .iter()
+            .any(|w| heading.contains(w))
+        {
+            None
+        } else {
+            Some(1)
+        }
+    };
+    lists
+        .into_iter()
+        .filter_map(|(heading, last)| Some((rank(heading)?, last)))
+        .min_by_key(|(rank, _)| *rank)
+        .map(|(_, last)| last.to_owned())
 }
 
 #[cfg(test)]
@@ -158,6 +199,14 @@ mod tests {
             (
                 "지금까지:\n- 배를 팔았다\n- 벤이 떠났다\n그 다음에 무슨 일이 있었어?",
                 Some("벤이 떠났다"),
+            ),
+            (
+                "Possible answers:\n- Ana moves\n- Ben returns\n\nSo far:\n1. Ana sold the boat.\n2. Ben left town.\nWhat happens next?",
+                Some("Ben left town."),
+            ),
+            (
+                "Which of these happened next?\n- Ana moves\n- Ben returns",
+                None,
             ),
             ("What did we eat after dinner?", None),
             ("What is on my list?\n- milk\n- tea", None),

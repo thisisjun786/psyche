@@ -497,6 +497,8 @@ const GUIDE: &str = "],\"guide\":\"Entries run from oldest to newest. For curren
 enum Place {
     Said(Moment, Option<(String, u64)>, Part),
     Overview,
+    /// Lines of facts, the most recently stated one last.
+    Connected(usize),
 }
 
 /// A statement follows the words it was drawn from.
@@ -638,9 +640,12 @@ impl Pack<'_> {
     /// Repeat each line of facts in one piece. Its entries stand apart in the
     /// timeline, among the values they replaced. Every sentence must already
     /// be in the note, so this adds neither a source nor new words.
-    fn connect(&mut self, data: &Evidence, shown: &BTreeSet<u64>) {
-        // The most recently stated line comes last, like every other entry.
-        for line in data.links.lines.iter().rev() {
+    fn connect(&mut self, data: &Evidence, shown: &BTreeSet<u64>, room: impl Fn(usize) -> usize) {
+        for (at, line) in data.links.lines.iter().enumerate() {
+            let place = Place::Connected(data.links.lines.len() - at);
+            if self.entries.iter().any(|entry| entry.place == place) {
+                continue;
+            }
             let present = line.iter().all(|step| {
                 let source = match &step.item {
                     Item::Claim(id) => shown.contains(id),
@@ -657,8 +662,8 @@ impl Pack<'_> {
                 .collect();
             let value = json!({"connected_facts":facts});
             // It must not take the place of what the matches themselves say.
-            if present && value.to_string().chars().count() <= self.left / 8 {
-                self.push(Place::Overview, &value);
+            if present && value.to_string().chars().count() < room(self.left) {
+                self.push(place, &value);
             }
         }
     }
@@ -847,7 +852,7 @@ pub(super) fn select(
         .collect();
     for (index, &group) in order.iter().enumerate() {
         if index == linked {
-            pack.connect(data, &shown);
+            pack.connect(data, &shown, |left| left / 8);
         }
         if index == lead {
             pack.ahead = needs.iter().skip(lead).sum();
@@ -940,9 +945,6 @@ pub(super) fn select(
         }
     }
     pack.ahead = 0;
-    if groups.len() <= linked {
-        pack.connect(data, &shown);
-    }
     if groups.len() <= lead {
         pack.zoom(data, turns, &groups, &shown, &protected);
     }
@@ -966,6 +968,8 @@ pub(super) fn select(
             pack.line(data, line, preview);
         }
     }
+    // A fact can also get its space late. Nothing else waits for what is left.
+    pack.connect(data, &shown, |left| left);
     pack.extend(data);
     // Note.from also includes dependencies whose text never reached the
     // model. Decide from the actual packed statements and verbatim lines.

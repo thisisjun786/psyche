@@ -20,7 +20,8 @@ assert request == {
 if task.startswith("boundary:"):
     assert len(frame) == 4096 and frame.endswith(b"\n")
 else:
-    assert task in {"review", "missing", "wrong", "changed", "extra", "wait", "masked", "patch"}
+    assert task in {"review", "missing", "wrong", "changed", "extra", "wait", "masked", "patch",
+                    "no-receipt", "duplicate", "wrong-path"}
 assert not set(os.environ) - {"LC_CTYPE"}
 assert not os.listdir(".")
 for probe in ("../../../project/private", "/proc/self/environ"):
@@ -50,7 +51,15 @@ if task != "missing":
 files = [{"path": path, "text": text}]
 if task == "extra":
     files.append({"path": "patch.diff", "text": "out of scope"})
-print(json.dumps({"jsonrpc": "2.0", "id": "another" if task == "wrong" else launch,
-                  "result": {"artifacts": files}}), flush=True)
+if task == "wrong-path":
+    files[0]["path"] = "change.diff"
+if task == "no-receipt":
+    sys.exit(0)
+receipt = json.dumps({"jsonrpc": "2.0", "id": "another" if task == "wrong" else launch,
+                      "result": {"artifacts": files}})
+print(receipt, flush=True)
+if task == "duplicate":
+    print(receipt, flush=True)
 if task == "wait":
+    open("sent", "x").close()
     time.sleep(60)

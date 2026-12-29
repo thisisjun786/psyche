@@ -1381,6 +1381,14 @@ async fn rotation_only_prunes_verified_sets_and_keeps_foreign_directories() {
             .batch_execute("DROP TABLE app.unregistered")
             .await
             .unwrap();
+        // A recall view is derived data and never part of a backup.
+        source
+            .batch_execute(
+                "CREATE SCHEMA psyche_recall;
+                 CREATE TABLE psyche_recall.live_vectors (owner text) PARTITION BY HASH (owner);",
+            )
+            .await
+            .unwrap();
         let first = backups
             .run(&mut source, &files, false)
             .await

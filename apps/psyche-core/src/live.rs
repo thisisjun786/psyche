@@ -18,6 +18,7 @@ use psyche_cognition::mind::{
         Engine as Mind,
         peer::{Dreamer, Experience, Target},
     },
+    ports::View,
     recall::MemoryView,
 };
 use psyche_model::{Clock, Gateway};
@@ -987,14 +988,19 @@ impl Backend for App {
         // Removing a memory sends nothing, so it also works without the keychain.
         let _ = config::mask_keychain(&mut hidden);
         let setting = std::env::var_os(crate::database::SETTING);
-        let seat = rt
-            .block_on(crate::seat::select(dir, setting.as_deref(), &mut hidden))
+        let selected = rt
+            .block_on(crate::seat::select_for_chat(
+                dir,
+                setting.as_deref(),
+                &mut hidden,
+            ))
             .map_err(|Failure(code, cause)| {
                 Failure(
                     code,
                     crate::forget::unreachable(cause, dir, Some(&key), true),
                 )
             })?;
+        let crate::seat::Selected { seat, index, .. } = selected;
         let requested = crate::forget::Requested::at(dir, &key);
         let connected = crate::seat::connected(dir);
         let db = Sessions::at(dir).with_hidden(hidden.clone());
@@ -1026,6 +1032,10 @@ impl Backend for App {
                 .map_err(|e| psyche_runtime::Error::Failure(e.to_string()))
                 .and_then(|()| {
                     rt.block_on(psyche_runtime::forget_message(session, seat.as_ref(), seq))
+                })
+                .and_then(|()| match &index {
+                    Some(index) => rt.block_on(index.erase(&key.owner, seat.clone(), db.clone())),
+                    None => Ok(()),
                 });
             if result.is_ok() && requested.verified(seq).is_err() {
                 eprintln!("psyche: The removal is complete, but its progress note remains.");
@@ -1113,7 +1123,11 @@ impl Backend for App {
             .session
             .as_deref()
             .map(|name| index::session(&product.owner, name));
-        let (seat, policy) = rt
+        let crate::seat::Selected {
+            seat,
+            policy,
+            index: durable,
+        } = rt
             .block_on(crate::seat::select_for_chat(
                 dir,
                 setting.as_deref(),
@@ -1125,6 +1139,7 @@ impl Backend for App {
                     crate::forget::unreachable(cause, dir, named.as_ref(), false),
                 )
             })?;
+        let durable = durable.map(Arc::new);
         let db = Sessions::at(dir).with_hidden(hidden.clone());
         let name = options
             .session
@@ -1465,10 +1480,29 @@ impl Backend for App {
             rt.block_on(crate::seat::announced(seat.start("moirai")))
                 .map_err(|_| Failure::new(Exit::Session, Module::Mnemosyne.cause()))?;
             if switch_or("PSYCHE_MIND", true)? {
+                let models = match &self.models {
+                    Some(models) => models.clone(),
+                    // A typed judge takes the place of the local one.
+                    None => RecallModels::local(judgments.is_none())?,
+                };
+                // Without PostgreSQL the index lives in this process.
+                let kept = durable.as_ref().and_then(|index| {
+                    match rt.block_on(index.attach(&key.owner, models.embed.as_deref())) {
+                        Ok(view) => Some((index, view)),
+                        Err(cause) => {
+                            eprintln!("psyche: {cause}. This session builds its own in memory");
+                            None
+                        }
+                    }
+                });
+                let view: Arc<dyn View> = match &kept {
+                    Some((_, view)) => view.clone(),
+                    None => Arc::new(MemoryView::default()),
+                };
                 let mut engine = memory_engine(
                     seat.clone(),
                     Arc::new(db.clone()),
-                    Arc::new(MemoryView::default()),
+                    view,
                     tiers.profile(CallKind::Extract).model,
                 );
                 for call in tiers::MEMORY {
@@ -1503,16 +1537,19 @@ impl Backend for App {
                         });
                     }
                 }
-                // The index lives in this process. Build it before the first
-                // lookup, whose time limit is for finding things. That lookup
-                // reports a journal this step could not read.
-                let _ = rt.block_on(engine.follow(&key.owner, &Default::default()));
+                // Build the index, or add what a durable one lacks, before the
+                // first lookup, whose time limit is for finding things. That
+                // lookup reports a journal this step could not read.
+                let _ = rt.block_on(async {
+                    match &kept {
+                        Some((index, view)) => index.follow(&engine, &db, &key.owner, view).await,
+                        None => {
+                            let cancel = Default::default();
+                            engine.follow(&key.owner, &cancel).await.map(|_| ())
+                        }
+                    }
+                });
                 // Words are searchable now. Add vectors within a time limit.
-                let models = match &self.models {
-                    Some(models) => models.clone(),
-                    // A typed judge takes the place of the local one.
-                    None => RecallModels::local(judgments.is_none())?,
-                };
                 engine = models.attach(engine);
                 if models.embed.is_some() {
                     let limit = if options.wait_engines {
@@ -1678,12 +1715,22 @@ impl Backend for App {
                 }),
             )
             .map_err(|e| runtime_failure(e, &hidden))?;
+        let erasing = seat.clone();
         background.live = Some(live.clone());
         // Revival has synchronized withdrawals with the store by this point.
         let requested = crate::forget::Requested::at(dir, &key);
         let removal = if resumed {
             let entries = db.entries(&key).map_err(storage)?;
-            requested.reconcile(&key, &entries).unwrap_or_else(|_| {
+            let pending = requested.list().is_ok_and(|pending| !pending.is_empty());
+            let erased = match &durable {
+                // The last process may have ended between the seat and the index.
+                Some(index) if pending => rt
+                    .block_on(index.erase(&key.owner, seat.clone(), db.clone()))
+                    .map_err(std::io::Error::other),
+                _ => Ok(()),
+            };
+            let report = erased.and_then(|()| requested.reconcile(&key, &entries));
+            report.unwrap_or_else(|_| {
                 Some("Cannot read whether earlier removals are complete. Check /history.".into())
             })
         } else {
@@ -1736,6 +1783,7 @@ impl Backend for App {
             Some(display) => display.connect(&rt, events)?,
             None => events,
         };
+        let erase = durable.map(|index| (index, erasing));
         Bridge::new(
             rt,
             live,
@@ -1756,7 +1804,7 @@ impl Backend for App {
             },
             interrupted,
         )
-        .map(|bridge| bridge.with_files(folder.files, requested, crate::seat::connected(dir)))
+        .map(|bridge| bridge.with_files(folder.files, requested, erase))
     }
 }
 

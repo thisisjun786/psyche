@@ -29,7 +29,7 @@ mod selection;
 #[cfg(test)]
 pub(crate) use selection::recovery;
 pub(crate) use selection::{
-    MARKER, PolicyLog, binding, connected, publish, select, select_for_chat,
+    MARKER, PolicyLog, Selected, binding, connected, publish, select, select_for_chat,
 };
 
 /// A completed key can return Already before claim checks its source revision.

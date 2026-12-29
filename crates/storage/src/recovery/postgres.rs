@@ -169,6 +169,7 @@ impl Plan {
             "psyche_product.history",
             "psyche_product.access",
         ]);
+        // Every open can rebuild the recall view from the seat and the journal.
         for row in db
             .query(
                 "SELECT n.nspname||'.'||c.relname,
@@ -181,7 +182,7 @@ impl Plan {
                  AND d.objid=c.oid AND d.refclassid='pg_class'::regclass
                  AND d.refobjsubid>0 AND d.deptype IN ('a','i'))))
              AND n.nspname !~ '^pg_'
-             AND n.nspname <> 'information_schema'",
+             AND n.nspname NOT IN ('information_schema', 'psyche_recall')",
                 &[],
             )
             .await?

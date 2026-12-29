@@ -112,6 +112,7 @@ ledger directory and the core's latest `Checkpoint` outside every restore set.
    Use Original for independent records such as world events. Register only
    canonical tables. Rebuild disposable recall projections from the restored
    records. Never reuse a projection from the previous database.
+   A backup ignores the `psyche_recall` schema, and clearing a copy drops it.
    Install the complete plan with `plan.protect_copies(&mut db).await?`
    after product migration and again after restoring a fresh target, before
    admitting writers. It checks existing copies and installs triggers to

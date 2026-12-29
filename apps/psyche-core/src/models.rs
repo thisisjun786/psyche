@@ -109,7 +109,7 @@ pub fn execute(args: &[String], out: &mut impl Write) -> Result<Exit, Failure> {
 }
 
 /// Models that a host attaches to Moirai. The default has none. Any provider
-/// and vector size works, because Core rebuilds its index on every open.
+/// works. A durable index of another vector size is left out of the session.
 #[derive(Clone, Default)]
 pub struct RecallModels {
     pub embed: Option<Arc<dyn Embed>>,

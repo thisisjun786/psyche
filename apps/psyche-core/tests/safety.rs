@@ -5,6 +5,8 @@ mod conversation;
 mod midturn;
 #[path = "safety/postgres.rs"]
 mod postgres;
+#[path = "safety/recall.rs"]
+mod recall;
 mod support;
 
 use conversation::Core;

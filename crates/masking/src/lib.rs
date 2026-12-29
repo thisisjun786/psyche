@@ -3584,7 +3584,7 @@ mod tests {
     #[test]
     fn public_fields_end_secret_expressions() {
         for secret in ["password: {}", "password: C:\\private\\", "password: ./private/"] {
-            for field in ["is-enabled", "not-found", "if-match", "else-if", "dependencies"] {
+            for field in ["is-enabled", "not-found", "if-match", "else-if", "dependencies", "!!str dependencies", "&name dependencies"] {
                 let text = format!("{secret}\n{field}: {{input-otp: '^2.3.4', otp: '482910'}}");
                 for masked in [stored(&text), captured(&text), file_content(&text, false), model_content(&text)] {
                     assert!(masked.contains("^2.3.4"), "{text} -> {masked}");
@@ -3917,6 +3917,26 @@ mod tests {
         ] {
             for masked in [stored(text), captured(text), file_content(text, false), model_content(text)] {
                 assert!(!masked.contains("1.2.4"), "{masked}");
+            }
+        }
+    }
+
+    #[test]
+    fn yaml_key_properties_do_not_change_which_children_are_private() {
+        for key in [
+            "!!str password:",
+            "&name 'password':",
+            "!!str &name \"pass\\u0077ord\": &config",
+            "&name !<tag:yaml.org,2002:str> password: |-",
+            "? &name !!str password\n:",
+        ] {
+            let text = format!(
+                "{key}\n  input-otp: '^1.2.4'\n!!str dependencies:\n  input-otp: '^2.3.4'\n  otp: '482910'"
+            );
+            for masked in [stored(&text), captured(&text), file_content(&text, false), model_content(&text)] {
+                assert!(!masked.contains("^1.2.4"), "{masked}");
+                assert!(masked.contains("^2.3.4"), "{masked}");
+                assert!(!masked.contains("482910"), "{masked}");
             }
         }
     }

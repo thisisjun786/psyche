@@ -8,6 +8,10 @@ use serde_json::{Value, json};
 
 type Key = (Owner, String);
 
+/// Time to select again after the deadline, and how often.
+const RESIZE: Duration = Duration::from_millis(100);
+const RESIZES: usize = 3;
+
 impl Engine {
     /// Replace the visible set with just the retained engine notes.
     pub fn restore(&self, owner: &Owner, session: &str, notes: &[Note]) {
@@ -119,9 +123,16 @@ impl Sessions {
         ranks: &mut Vec<(u64, RankAudit)>,
     ) -> Result<Option<(Note, Vec<Quote>)>, PlugError> {
         let limit = query.chars;
+        let mut late = 0;
         loop {
             query.timeout = deadline.saturating_duration_since(crate::mind::now());
-            if query.timeout.is_zero() || query.cancel.is_cancelled() {
+            if query.timeout.is_zero() {
+                // What was found only has to be cut to size.
+                late += 1;
+                query.timeout = RESIZE;
+                query.judge = None;
+            }
+            if late > RESIZES || query.cancel.is_cancelled() {
                 return Ok(None);
             }
             let result = recall(view, &query).await.map_err(|e| PlugError(e.0))?;
@@ -150,7 +161,12 @@ impl Sessions {
             }
             // Re-select whole entries with the measured framing cost. Never
             // truncate JSON or reuse provenance from a discarded selection.
-            query.chars = limit.saturating_sub(total.saturating_sub(original));
+            let room = limit.saturating_sub(total.saturating_sub(original));
+            query.chars = if late > 0 {
+                room.min(query.chars)
+            } else {
+                room
+            };
             if query.chars == 0 {
                 return Ok(None);
             }
@@ -189,8 +205,12 @@ impl Sessions {
             return Ok(Some(vec![]));
         };
         // Restoration replaces the Arc even if the shorter request is empty.
-        if !Arc::ptr_eq(current, &given) || stopped(cx) || crate::mind::now() >= deadline {
+        if !Arc::ptr_eq(current, &given) || stopped(cx) {
             return Ok(Some(vec![]));
+        }
+        // The host may no longer be waiting, so a late note stays eligible.
+        if crate::mind::now() >= deadline {
+            return Ok(Some(vec![note]));
         }
         let mut next = given.as_ref().clone();
         next.extend(delivered);

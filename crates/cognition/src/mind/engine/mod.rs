@@ -387,7 +387,8 @@ impl Engine {
             let ended = self.past.ended(owner).await.map_err(|e| error(&e.0))?;
             let followed = self
                 .follow_ended(owner, &Cancel::default(), &ended, None)
-                .await?;
+                .await?
+                .unwrap_or_default();
             // Editing a journal can retire records without advancing the seat.
             // Rebuild only when this follow discovered a different revision.
             if Arc::ptr_eq(&ledger.retired, &self.retired(owner)?) {

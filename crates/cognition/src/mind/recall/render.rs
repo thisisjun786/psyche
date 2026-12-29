@@ -142,6 +142,7 @@ impl Evidence {
     fn excerpt(&self, line: &Said, question: &str, cap: usize) -> Option<Vec<Range<usize>>> {
         let link = self
             .links
+            .steps
             .iter()
             .find(|link| matches!(&link.item, Item::Said(id) if *id == line.source));
         excerpt(&line.text, question, link.map(|l| l.text.as_str()), cap)
@@ -157,10 +158,74 @@ impl Evidence {
         }
         if self.fiction.contains(&line.source) {
             value["fiction"] = json!(true);
+        } else {
+            self.outdate(&mut value, "original", &line.speaker, line.at);
         }
         value
     }
 }
+
+impl Evidence {
+    /// Name the values in an entry that a later statement replaced. The words
+    /// stay, since they can be what a question about then asks for.
+    fn outdate(&self, value: &mut Value, field: &str, speaker: &str, at: Moment) {
+        let Some(text) = value[field].as_str() else {
+            return;
+        };
+        let found: BTreeSet<_> = self
+            .links
+            .earlier
+            .iter()
+            .filter(|old| old.speaker == speaker && at <= old.at && text.contains(&old.text))
+            .map(|old| old.text.as_str())
+            .collect();
+        if found.contains(text.trim()) {
+            value["status"] = json!(EARLIER);
+        } else if !found.is_empty() {
+            value["earlier_values"] = json!(found);
+        }
+    }
+
+    /// Keep only what the facts that get space in the note can prove, and
+    /// leave every pair that was compared to its verdict.
+    fn confirm(&mut self, linked: &[&Group]) {
+        let claims = |item: &Item| -> Vec<Ref> {
+            match item {
+                Item::Claim(id) => vec![record(*id)],
+                Item::Said(line) => self
+                    .claims
+                    .iter()
+                    .filter(|(_, row)| row.claim.evidence.iter().any(|q| &q.line == line))
+                    .map(|(&id, _)| record(id))
+                    .collect(),
+            }
+        };
+        let open = |a: &Ref, b: &Ref| {
+            let (Some(x), Some(y)) = (sequence(a), sequence(b)) else {
+                return false;
+            };
+            self.compared.contains(&(a.clone(), b.clone()))
+                || self.compared.contains(&(b.clone(), a.clone()))
+                || self
+                    .claims
+                    .get(&x)
+                    .is_some_and(|k| k.undecided.contains(&y))
+                || self
+                    .claims
+                    .get(&y)
+                    .is_some_and(|k| k.undecided.contains(&x))
+        };
+        let mut earlier = self.links.earlier.clone();
+        earlier.retain(|old| {
+            let (before, after) = (claims(&old.item), claims(&old.by));
+            linked.iter().any(|group| group.holds(&old.by))
+                && !before.iter().any(|a| after.iter().any(|b| open(a, b)))
+        });
+        self.links.earlier = earlier;
+    }
+}
+
+const EARLIER: &str = "earlier value";
 
 fn metadata(value: &mut Value, c: &Claim) {
     if let Some(confidence) = c.confidence {
@@ -171,14 +236,18 @@ fn metadata(value: &mut Value, c: &Claim) {
     }
 }
 
+fn kind_label(kind: &Value) -> &str {
+    kind.as_str().unwrap_or("text")
+}
+
 fn statement(row: &Kept, data: &Evidence, single: bool) -> Value {
     let c = &row.claim;
     let kind = json!(c.kind);
     let mut value = json!({"who":c.holder});
-    if single && let Some(label) = kind.as_str() {
-        value[label] = json!(c.text);
+    if single && kind.is_string() {
+        value[kind_label(&kind)] = json!(c.text);
     } else {
-        value["kind"] = kind;
+        value["kind"] = kind.clone();
         if data.covered.contains(&row.seq) {
             value["already_visible"] = json!(true);
         } else {
@@ -201,6 +270,14 @@ fn statement(row: &Kept, data: &Evidence, single: bool) -> Value {
             Why::Corrected => value["status"] = json!("mistaken belief"),
             Why::Reread => value["status"] = json!("earlier interpretation"),
         }
+    }
+    if outgoing.is_empty() && !c.fiction {
+        let field = if value["text"].is_string() {
+            "text"
+        } else {
+            kind_label(&kind)
+        };
+        data.outdate(&mut value, field, &c.holder, said(c));
     }
     if let Some(at) = c.said_at {
         value["said"] = json!(timestamp(at, c.utc_offset_min));
@@ -420,6 +497,8 @@ const GUIDE: &str = "],\"guide\":\"Entries run from oldest to newest. For curren
 enum Place {
     Said(Moment, Option<(String, u64)>, Part),
     Overview,
+    /// Lines of facts, the most recently stated one last.
+    Connected(usize),
 }
 
 /// A statement follows the words it was drawn from.
@@ -558,6 +637,37 @@ impl Pack<'_> {
         }
     }
 
+    /// Repeat each line of facts in one piece. Its entries stand apart in the
+    /// timeline, among the values they replaced. Every sentence must already
+    /// be in the note, so this adds neither a source nor new words.
+    fn connect(&mut self, data: &Evidence, shown: &BTreeSet<u64>, room: impl Fn(usize) -> usize) {
+        for (at, line) in data.links.lines.iter().enumerate() {
+            let place = Place::Connected(data.links.lines.len() - at);
+            if self.entries.iter().any(|entry| entry.place == place) {
+                continue;
+            }
+            let present = line.iter().all(|step| {
+                let source = match &step.item {
+                    Item::Claim(id) => shown.contains(id),
+                    Item::Said(id) => self.lines.contains(id),
+                };
+                // Visible or shortened words may be missing from the entry.
+                let quoted = json!(step.text).to_string();
+                let words = &quoted[1..quoted.len() - 1];
+                source && self.entries.iter().any(|entry| entry.text.contains(words))
+            });
+            let facts: Vec<_> = line
+                .iter()
+                .map(|step| json!({"fact":step.text,"said":timestamp(step.at, None)}))
+                .collect();
+            let value = json!({"connected_facts":facts});
+            // It must not take the place of what the matches themselves say.
+            if present && value.to_string().chars().count() < room(self.left) {
+                self.push(place, &value);
+            }
+        }
+    }
+
     /// The turns around the best matches, within their own share of the note.
     fn zoom(
         &mut self,
@@ -567,7 +677,7 @@ impl Pack<'_> {
         shown: &BTreeSet<u64>,
         protected: &BTreeSet<&Ref>,
     ) {
-        let share = self.limits.zoom_chars.min(self.chars / 8 * 3);
+        let share = self.limits.zoom_share(self.chars);
         // Context must not use up what the next matches need, nor they its own.
         let ahead = self.ahead.min(self.left / 2);
         self.held = self.left.saturating_sub(share).max(ahead);
@@ -640,7 +750,7 @@ fn arrange<'a>(
 ) -> (Vec<&'a Group>, usize) {
     let mut first = Vec::new();
     let mut space = left / 3;
-    for link in &data.links {
+    for link in &data.links.steps {
         let Some(at) = groups.iter().position(|group| group.holds(&link.item)) else {
             continue;
         };
@@ -687,7 +797,7 @@ pub(super) fn select(
         lines: BTreeSet::new(),
     };
     let mut shown = BTreeSet::<u64>::new();
-    let mut protected = BTreeSet::new();
+    let mut paged = Vec::new();
     // An excerpt can omit a branch. Render the complete group instead
     // if the page cites any of its claims.
     if let Some((page, groups)) = page.map(|p| (p, data.groups(ranking)))
@@ -716,7 +826,7 @@ pub(super) fn select(
                         && line.speaker == row.claim.holder
                         && covers(&row.claim.text, line)
                     {
-                        protected.insert(&line.source);
+                        paged.push(line.source.clone());
                     }
                 }
             }
@@ -730,6 +840,9 @@ pub(super) fn select(
     // The best answers go first, then the conversation around them. Everything
     // else shares what they leave.
     let (order, linked) = arrange(data, query, &groups, pack.left);
+    data.confirm(&order[..linked]);
+    let data = &*data;
+    let mut protected: BTreeSet<_> = paged.iter().collect();
     let lead = linked + query.limits.full_items.clamp(1, groups.len().max(1));
     // A few long originals must not push the matches right behind them out.
     let needs: Vec<_> = order
@@ -738,6 +851,9 @@ pub(super) fn select(
         .map(|group| group.preview(data, query))
         .collect();
     for (index, &group) in order.iter().enumerate() {
+        if index == linked {
+            pack.connect(data, &shown, |left| left / 8);
+        }
         if index == lead {
             pack.ahead = needs.iter().skip(lead).sum();
             pack.zoom(data, turns, &groups, &shown, &protected);
@@ -852,6 +968,8 @@ pub(super) fn select(
             pack.line(data, line, preview);
         }
     }
+    // A fact can also get its space late. Nothing else waits for what is left.
+    pack.connect(data, &shown, |left| left);
     pack.extend(data);
     // Note.from also includes dependencies whose text never reached the
     // model. Decide from the actual packed statements and verbatim lines.

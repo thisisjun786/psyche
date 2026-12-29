@@ -9,7 +9,7 @@ mod tests;
 use super::{Engine, follow::NoteBudget, link::Pairs, moment, record};
 use crate::mind::{
     claim::{Claim, Kind, Moment, Quote, Ref},
-    ports::{EmbeddingSpace, Mark, Use},
+    ports::{EmbeddingSpace, Judge, Mark, Use},
     recall::{Limits, Path, Query, RankAudit, Status, Withdrawals, recall, until},
 };
 use psyche_outlets::{
@@ -212,17 +212,27 @@ impl Engine {
         let seat = Seat(self.seat.as_ref());
         for attempt in 0..2 {
             let ended = self.past.ended(owner).await.map_err(|e| PlugError(e.0))?;
-            self.follow_ended(
-                owner,
-                &cx.cancel,
-                &ended,
-                Some(NoteBudget { deadline, embed_by }),
-            )
-            .await
-            .map_err(|e| PlugError(e.0))?;
-            if stopped(cx) || crate::mind::now() >= deadline {
+            let current = self
+                .follow_ended(
+                    owner,
+                    &cx.cancel,
+                    &ended,
+                    Some(NoteBudget { deadline, embed_by }),
+                )
+                .await
+                .map_err(|e| PlugError(e.0))?;
+            // A view that could not catch up may still hold words that were
+            // edited away. Nothing can be served from it.
+            if stopped(cx) || current.is_none() {
                 return Ok(vec![]);
             }
+            // A slow start must not cost the whole note. The view is current,
+            // so a short search without a judge still answers. The first cut
+            // leaves the host time to receive what was found.
+            let grace = limit / 10;
+            let aim = deadline.checked_sub(limit / 20).unwrap_or(deadline);
+            let hurried = crate::mind::now() + grace > aim;
+            let by = aim.max(crate::mind::now() + grace);
             let mark = self.view.mark(owner).await.map_err(|e| PlugError(e.0))?;
             let pairs = self
                 .pairs_at(owner, mark)
@@ -339,27 +349,31 @@ impl Engine {
                             .live_judge
                             .as_ref()
                             .and_then(|bind| bind(i, cx, mark, query.scope));
-                        query.judge = match &typed {
+                        let judge: Option<&dyn Judge> = match &typed {
                             Some(judge) => Some(judge),
                             None if self.live_judge.is_some() => None,
                             None => self.judge.as_deref(),
                         };
+                        query.judge = judge.filter(|_| !hurried);
                         let invalid = self.corrected_claims(owner, replaced).await?;
                         let view = self
                             .combined(pairs.clone(), invalid)
                             .map_err(|e| PlugError(e.0))?;
                         self.sessions
-                            .recall(view.as_ref(), query, deadline, &mut contested, &mut ranks)
+                            .recall(view.as_ref(), query, by, &mut contested, &mut ranks)
                             .await?
                     }
                 };
                 let Some((note, delivered)) = answer else {
                     return Ok(Some(vec![]));
                 };
-                if self.affected(owner, mark, &pairs, &note, deadline).await? {
+                let check_by = deadline.max(crate::mind::now() + grace);
+                if self.affected(owner, mark, &pairs, &note, check_by).await? {
                     return Ok(None);
                 }
-                if stopped(cx) || crate::mind::now() >= deadline {
+                // The final checks decide what a late note may show, not the
+                // clock. A host that stopped waiting drops the answer itself.
+                if stopped(cx) {
                     return Ok(Some(vec![]));
                 }
                 self.sessions

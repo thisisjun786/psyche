@@ -377,3 +377,41 @@ fn path_failures_and_lateness_accumulate_separately_from_judge() {
     assert_eq!(counts.failed_by_path, [(Path::Time, 2)].into());
     assert_eq!(counts.late_by_path, [(Path::Meaning, 2)].into());
 }
+
+#[test]
+fn a_late_note_that_needs_a_smaller_selection_is_still_returned() {
+    use crate::mind::{
+        clock,
+        ports::{Judge, PortError},
+    };
+    struct Cold;
+    impl Judge for Cold {
+        fn score<'a>(
+            &'a self,
+            _: &'a str,
+            texts: &'a [String],
+            _: &'a psyche_outlets::Cancel,
+        ) -> BoxFuture<'a, Result<Vec<f32>, PortError>> {
+            clock::advance(Duration::from_millis(1_522));
+            Box::pin(async move { Ok(vec![1.; texts.len()]) })
+        }
+    }
+    let _clock = clock::freeze();
+    let owner = owner();
+    let view = view((1..=80).map(|n| line(n, "orchid 水")).collect());
+    let mut query = Query::new(&owner, "orchid", Moment(6));
+    // The ranges added for provenance push the first selection over this.
+    query.chars = 1024;
+    query.judge = Some(&Cold);
+    let (note, delivered) = run(Sessions::default().recall(
+        &view,
+        query,
+        clock::now() + Duration::from_millis(1_500),
+        &mut None,
+        &mut vec![],
+    ))
+    .unwrap()
+    .unwrap();
+    assert!(note.text.chars().count() <= 1024);
+    assert_eq!(note.text.matches("orchid 水").count(), delivered.len());
+}

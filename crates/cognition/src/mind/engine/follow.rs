@@ -235,16 +235,21 @@ impl Engine {
     pub async fn follow(&self, owner: &Owner, cancel: &Cancel) -> Result<Followed, WorkerError> {
         running(cancel)?;
         let ended = self.past.ended(owner).await.map_err(unsure)?;
-        self.follow_ended(owner, cancel, &ended, None).await
+        // Only a note's budget can end this without a result.
+        Ok(self
+            .follow_ended(owner, cancel, &ended, None)
+            .await?
+            .unwrap_or_default())
     }
 
+    /// `None` means that a note ran out of time before the view was current.
     pub(super) async fn follow_ended(
         &self,
         owner: &Owner,
         cancel: &Cancel,
         ended: &[(SourceRef, At)],
         note: Option<NoteBudget>,
-    ) -> Result<Followed, WorkerError> {
+    ) -> Result<Option<Followed>, WorkerError> {
         // Notes checked the space before embedding the question.
         let incompatible = note.is_none()
             && self.embedding_space(owner).await.map_err(unsure)?
@@ -252,9 +257,6 @@ impl Engine {
         let recover = note.is_none() && !incompatible && self.embed.is_some();
         loop {
             running(cancel)?;
-            if note.is_some_and(|budget| crate::mind::now() >= budget.deadline) {
-                return Ok(Followed::default());
-            }
             if let Some(result) = self
                 .sync_once(owner, cancel, ended, note.and_then(|n| n.embed_by), recover)
                 .await?
@@ -265,9 +267,13 @@ impl Engine {
                             .into(),
                     ));
                 }
-                return Ok(result);
+                return Ok(Some(result));
             }
             // Another apply or a withdrawal raced the fill. Read both cursors anew.
+            // Checked only now, so a slow start still gets one try at a current view.
+            if note.is_some_and(|budget| crate::mind::now() >= budget.deadline) {
+                return Ok(None);
+            }
         }
     }
 

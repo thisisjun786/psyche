@@ -17,8 +17,8 @@ pub(super) struct Turn {
     pub center: bool,
 }
 
-/// Choose the turns, nearest to their match first and then by its rank, and add
-/// their originals to the evidence. They pass the same view, period, withdrawal and visible
+/// Choose the turns, the scenes of the leading matches first, and add their
+/// originals to the evidence. They pass the same view, period, withdrawal and visible
 /// range checks as every other line. The note then names each one it shows as
 /// a source, so the final seat check covers them again.
 pub(super) async fn load(
@@ -85,10 +85,18 @@ pub(super) async fn load(
             })
         })
         .collect();
-    // Every match gets the turns right beside it before any gets the next ones.
-    for (n, (center, turns, at)) in (1..=around).flat_map(|n| found.iter().map(move |f| (n, f))) {
-        let beside = [at.checked_sub(n), at.checked_add(n)];
+    // The leading matches keep their whole scene: a reply or a correction can
+    // come two turns later. Then every other match gets the turns right beside
+    // it before any gets the next ones.
+    let scenes = scenes(query).min(found.len());
+    let near = (1..=around).flat_map(|n| (scenes..found.len()).map(move |i| (i, n)));
+    let order = (0..scenes)
+        .flat_map(|i| (1..=around).map(move |n| (i, n)))
+        .chain(near);
+    for (i, n) in order {
+        let (center, turns, at) = &found[i];
         let itself = (n == 1).then_some(*at);
+        let beside = [at.checked_add(n), at.checked_sub(n)];
         for place in itself.into_iter().chain(beside.into_iter().flatten()) {
             if let Some(line) = turns.get(place)
                 && !gone.contains(&line.source)
@@ -119,6 +127,14 @@ pub(super) async fn load(
     evidence.ranges.append(&mut extra.ranges);
     chosen.retain(|turn| evidence.lines.contains_key(&turn.line));
     chosen
+}
+
+/// How many leading matches are shown with all their turns. Those scenes take
+/// about half of the space for context, and the best match always has its own.
+fn scenes(query: &Query<'_>) -> usize {
+    let limits = &query.limits;
+    let scene = limits.zoom_around.saturating_mul(2 * limits.preview_chars);
+    (limits.zoom_share(query.chars) / 2 / scene.max(1)).max(1)
 }
 
 impl Evidence {

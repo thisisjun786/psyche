@@ -42,6 +42,11 @@ impl Limits {
     pub(super) fn zooms(&self) -> bool {
         self.zoom_sessions > 0 && self.zoom_around > 0 && self.zoom_chars > 0
     }
+
+    /// The context's part of a note of this size.
+    pub(super) fn zoom_share(&self, chars: usize) -> usize {
+        self.zoom_chars.min(chars / 8 * 3)
+    }
 }
 
 /// Stands for words left out of an original.
@@ -49,10 +54,11 @@ pub(super) const CUT: &str = "[…]";
 /// Joins what is left of an original after its visible ranges are removed.
 pub(super) const GAP: &str = " … ";
 
-/// Keep the sentence in `focus`, the opening and the sentences closest to the
-/// question, in their original order. A word that few sentences share counts
-/// for more, and what is left goes to the sentences around the closest one. The ranges fall on character boundaries and, with their
-/// marks, stay within `cap`. `None` means that the text fits as it is.
+/// Keep the sentence in `focus`, the one closest to the question and the one
+/// after it, those that cover the rest of the question, and then the opening,
+/// in their original order. A word that few sentences share counts for more,
+/// and what is left widens the window around the closest sentence. The ranges
+/// fall on character boundaries and, with their marks, stay within `cap`. `None` means that the text fits as it is.
 pub(super) fn excerpt(
     text: &str,
     question: &str,
@@ -69,13 +75,19 @@ pub(super) fn excerpt(
         .iter()
         .map(|piece| wording::words(&text[piece.clone()]))
         .collect();
+    // The sentences that mention each part of the question.
+    let found: Vec<BTreeSet<_>> = asked
+        .iter()
+        .map(|forms| {
+            (0..words.len())
+                .filter(|&i| shares(forms, &words[i]))
+                .collect()
+        })
+        .collect();
     let mut scores = vec![0.0_f64; pieces.len()];
-    for forms in &asked {
-        let found: Vec<_> = (0..words.len())
-            .filter(|&i| shares(forms, &words[i]))
-            .collect();
-        for &i in &found {
-            scores[i] += (1.0 + pieces.len() as f64 / found.len() as f64).ln();
+    for places in &found {
+        for &i in places {
+            scores[i] += (1.0 + pieces.len() as f64 / places.len() as f64).ln();
         }
     }
     let focus = focus
@@ -91,18 +103,35 @@ pub(super) fn excerpt(
             a.0.cmp(&b.0).then_with(|| a.1.total_cmp(&b.1))
         })
         .unwrap_or(0);
-    let mut order: Vec<_> = (0..pieces.len()).collect();
-    order.sort_by(|&a, &b| {
-        let class = |i: usize| (!focused(i), i != 0);
-        class(a)
-            .cmp(&class(b))
-            .then_with(|| scores[b].total_cmp(&scores[a]))
-            .then_with(|| a.abs_diff(closest).cmp(&b.abs_diff(closest)))
-            .then_with(|| a.cmp(&b))
-    });
+    // What was found, then what follows it, since an answer or a correction
+    // often stands there. Then whatever covers another part of the question.
+    let mut order: Vec<_> = (0..pieces.len()).filter(|&i| focused(i)).collect();
+    order.extend([closest, closest + 1]);
+    let covers = |i: usize| -> Vec<usize> {
+        (0..found.len())
+            .filter(|&n| found[n].contains(&i))
+            .collect()
+    };
+    let mut covered: BTreeSet<_> = order.iter().flat_map(|&i| covers(i)).collect();
+    let mut rest: Vec<_> = (0..pieces.len()).collect();
+    rest.sort_by(|&a, &b| scores[b].total_cmp(&scores[a]).then_with(|| a.cmp(&b)));
+    for &i in &rest {
+        if covers(i).iter().any(|n| !covered.contains(n)) {
+            covered.extend(covers(i));
+            order.push(i);
+        }
+    }
+    // The opening says what the text is, and the rest widens the window.
+    order.push(0);
+    rest.sort_by_key(|&i| (i.abs_diff(closest), i < closest));
+    order.extend(rest);
+    order.retain(|&i| i < pieces.len());
     let mut kept = BTreeSet::new();
     let mut left = cap.saturating_sub(mark);
     for i in order {
+        if kept.contains(&i) {
+            continue;
+        }
         let joined = kept.contains(&(i + 1)) || i > 0 && kept.contains(&(i - 1));
         let cost = text[pieces[i].clone()].chars().count() + if joined { 0 } else { mark };
         if cost <= left {
@@ -234,6 +263,22 @@ mod tests {
         assert!(shown.contains("Prune the quince in March."), "{shown}");
         assert!(shown.contains(CUT) && shown.ends_with(CUT), "{shown}");
         assert!(shown.chars().count() <= 300);
+    }
+
+    #[test]
+    fn the_answer_and_what_follows_it_come_before_the_opening() {
+        let opening = "The household rose late and spoke of the weather at great length, \
+            as it did on most mornings of that grey and endless winter in the valley. ";
+        let filler = "Someone went to look at the garden and came back again. ".repeat(20);
+        let text = format!(
+            "{opening}{filler}The quince was pruned by Mr Hale. \
+             No, I am mistaken, it was his brother who did it. {filler}"
+        );
+        let ranges = excerpt(&text, "Who pruned the quince?", None, 150).unwrap();
+        let shown = shortened(&text, &ranges);
+        assert!(shown.contains("pruned by Mr Hale."), "{shown}");
+        assert!(shown.contains("it was his brother who did it."), "{shown}");
+        assert!(shown.chars().count() <= 150);
     }
 
     #[test]

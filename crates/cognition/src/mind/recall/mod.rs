@@ -18,6 +18,7 @@ mod pages;
 mod parallel;
 mod rank;
 mod render;
+mod sequel;
 mod superseded;
 #[cfg(test)]
 mod tests;
@@ -50,9 +51,10 @@ use psyche_outlets::{
     commit::{RecordReader, Unsure},
     outlets::{Heard, Note, Outlet, SourceRef},
 };
-#[cfg(test)]
-use std::time::Instant;
-use std::{collections::BTreeMap, time::Duration};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    time::{Duration, Instant},
+};
 
 fn record(seq: u64) -> Ref {
     Ref {
@@ -169,7 +171,8 @@ pub struct Recall {
     pub contested: Option<(u64, u64)>,
 }
 
-/// A late search or Judge loses only its own votes. Failure to verify
+/// A late search or Judge loses only its own votes. If the whole recall is late,
+/// the best matches found so far still make a smaller note. Failure to verify
 /// evidence aborts delivery. Hosts must also check Note.from on later reuse.
 pub async fn recall(view: &dyn View, query: &Query<'_>) -> Result<Recall, Unsure> {
     let start = super::now();
@@ -198,115 +201,206 @@ pub async fn recall(view: &dyn View, query: &Query<'_>) -> Result<Recall, Unsure
             contested: None,
         });
     }
+    // Enough to answer from if the rest of the work runs out of time.
+    let secured = Ranking {
+        paths: ranking.paths.clone(),
+        judge: None,
+        hits: (0..)
+            .zip(&ranking.hits)
+            .filter(|(rank, hit)| {
+                *rank < SECURED || links.steps.iter().any(|link| link.item == hit.item)
+            })
+            .map(|(_, hit)| hit.clone())
+            .collect(),
+    };
+    // Written from inside, so a checked result that is only a moment late
+    // survives the deadline.
+    let mut full = None;
     until(deadline, async {
-        let direct = ranking.hits.len();
-        if query.judge.is_some() {
-            rank::expand(view, query, &mut ranking, deadline - budget / 3).await;
-        }
-        let mut evidence = Evidence::load(view, query, &ranking).await?;
-        evidence.links = links;
-        evidence.retire(view, query).await?;
-        evidence.exclude(query.given)?;
-        let direct = ranking.hits[..direct]
-            .iter()
-            .filter(|r| evidence.text(&r.item).is_some())
-            .count();
-        ranking.hits.retain(|r| evidence.text(&r.item).is_some());
-        if let Some(judge) = query.judge
-            && !ranking.hits.is_empty()
-        {
-            let sources = evidence.sources();
-            query.check(&sources).await?;
-            let passages = ranking
-                .hits
-                .iter()
-                .take(judge.candidate_limit())
-                .map(|r| evidence.passage(&r.item))
-                .collect::<Vec<_>>();
-            let scoring = judge.score_recall(query, &passages, &sources);
-            let scores = until(deadline - budget / 10, scoring).await;
-            ranking.judge = Some(match scores {
-                None => Status::Late,
-                Some(Err(error)) => Status::Failed(error.0),
-                Some(Ok(scores))
-                    if !scores.is_empty()
-                        && scores.len() == passages.len()
-                        && scores.iter().all(|s| s.score.is_none_or(f32::is_finite)) =>
-                {
-                    let complete = scores.iter().all(|s| s.score.is_some());
-                    for (hit, score) in ranking.hits.iter_mut().zip(scores) {
-                        if complete {
-                            hit.judged = score.score;
-                        }
-                        hit.advice = score.advice;
-                    }
-                    if complete {
-                        ranking.hits.truncate(direct.max(passages.len()));
-                        let scored = &mut ranking.hits[..passages.len()];
-                        scored.sort_by(|a, b| {
-                            b.judged
-                                .partial_cmp(&a.judged)
-                                .unwrap_or(std::cmp::Ordering::Equal)
-                        });
-                        let relevance = evidence.rank_support(scored);
-                        evidence.break_ties(scored, query, relevance);
-                        let rest = &mut ranking.hits[passages.len()..];
-                        evidence.break_ties(rest, query, |hit| hit.score);
-                        Status::Complete
-                    } else {
-                        Status::Failed("incomplete relevance scores".into())
-                    }
-                }
-                Some(Ok(_)) => Status::Failed("invalid judge scores".into()),
-            });
-            if ranking.judge != Some(Status::Complete) {
-                ranking.hits.truncate(direct);
-            }
-        }
-        // Usage must not influence what the judge sees or its context.
-        if ranking.judge != Some(Status::Complete) {
-            evidence.break_ties(&mut ranking.hits, query, |hit| hit.score);
-        }
-        let page = until(
-            deadline - budget / 20,
-            pages::select(view, query, &ranking, &mut evidence),
-        )
-        .await
-        .flatten();
-        let turns = until(
-            deadline - budget / 20,
-            zoom::load(view, query, &ranking, &mut evidence),
-        )
-        .await
-        .unwrap_or_default();
-        let (note, delivered) = render::select(&mut ranking, &mut evidence, query, page, &turns)
-            .map_or_else(|| (None, vec![]), |(note, ranges)| (Some(note), ranges));
-        // The returned ranking also reports hits that did not fit the note.
-        // Check them at delivery without adding them to the note's provenance.
-        if query.seat.is_some() {
-            let mut refs = evidence.ranked_sources(&ranking);
-            if let Some(note) = &note {
-                refs.extend_from_slice(&note.from);
-            }
-            refs.sort_unstable();
-            refs.dedup();
-            if !refs.is_empty() {
-                query.check(&refs).await?;
-            }
-        }
-        if query.cancel.is_cancelled() {
-            return Err(Unsure("recall cancelled".into()));
-        }
-        let contested = note
-            .as_ref()
-            .and_then(|note| evidence.contested(query, &ranking, note));
-        Ok(Recall {
-            ranking,
-            note,
-            delivered,
-            contested,
-        })
+        full = Some(assemble(view, query, ranking, links.clone(), deadline).await);
     })
+    .await;
+    match full {
+        Some(Ok(found)) => return Ok(found),
+        Some(Err(error)) if super::now() < deadline => return Err(error),
+        _ if query.cancel.is_cancelled() => return Err(Unsure("recall cancelled".into())),
+        _ => {}
+    }
+    let by = deadline.max(super::now()) + REDUCED;
+    until(by, reduced(view, query, secured, links))
+        .await
+        .ok_or_else(|| Unsure("recall deadline".into()))?
+}
+
+/// Matches kept for a reduced note.
+const SECURED: usize = 12;
+/// What a reduced note may take beyond the deadline.
+const REDUCED: Duration = Duration::from_millis(100);
+
+/// A note from the matches in hand, without a judge, pages or neighbouring
+/// conversations. Matches that rest on something withdrawn are left out, and
+/// the final check still covers everything that is shown.
+async fn reduced(
+    view: &dyn View,
+    query: &Query<'_>,
+    mut ranking: Ranking,
+    mut links: chain::Links,
+) -> Result<Recall, Unsure> {
+    if query.judge.is_some() {
+        ranking.judge = Some(Status::Late);
+    }
+    let mut evidence = Evidence::load(view, query, &ranking).await?;
+    let mut gone = BTreeSet::new();
+    if let Some(seat) = query.seat {
+        let fallen = seat.fallen(&evidence.sources()).await?;
+        gone.extend(fallen);
+    }
+    if !gone.is_empty() {
+        ranking.hits.retain(|hit| {
+            evidence
+                .hit_sources(&hit.item)
+                .iter()
+                .all(|source| !gone.contains(source))
+        });
+        // A line of facts with a missing step proves nothing.
+        links = chain::Links::default();
+        evidence = Evidence::load(view, query, &ranking).await?;
+        evidence
+            .lines
+            .retain(|line, _| !gone.contains(&SourceRef::from(line)));
+    }
+    evidence.links = links;
+    evidence.retire(view, query).await?;
+    evidence.exclude(query.given)?;
+    ranking.hits.retain(|r| evidence.text(&r.item).is_some());
+    evidence.break_ties(&mut ranking.hits, query, |hit| hit.score);
+    finish(query, ranking, evidence, None, &[]).await
+}
+
+/// Render the note and check everything it rests on right before delivery.
+async fn finish(
+    query: &Query<'_>,
+    mut ranking: Ranking,
+    mut evidence: Evidence,
+    page: Option<pages::Excerpt>,
+    turns: &[zoom::Turn],
+) -> Result<Recall, Unsure> {
+    let (note, delivered) = render::select(&mut ranking, &mut evidence, query, page, turns)
+        .map_or_else(|| (None, vec![]), |(note, ranges)| (Some(note), ranges));
+    // The returned ranking also reports hits that did not fit the note.
+    // Check them at delivery without adding them to the note's provenance.
+    if query.seat.is_some() {
+        let mut refs = evidence.ranked_sources(&ranking);
+        if let Some(note) = &note {
+            refs.extend_from_slice(&note.from);
+        }
+        refs.sort_unstable();
+        refs.dedup();
+        if !refs.is_empty() {
+            query.check(&refs).await?;
+        }
+    }
+    if query.cancel.is_cancelled() {
+        return Err(Unsure("recall cancelled".into()));
+    }
+    let contested = note
+        .as_ref()
+        .and_then(|note| evidence.contested(query, &ranking, note));
+    Ok(Recall {
+        ranking,
+        note,
+        delivered,
+        contested,
+    })
+}
+
+async fn assemble(
+    view: &dyn View,
+    query: &Query<'_>,
+    mut ranking: Ranking,
+    links: chain::Links,
+    deadline: Instant,
+) -> Result<Recall, Unsure> {
+    let budget = query.timeout;
+    let direct = ranking.hits.len();
+    if query.judge.is_some() {
+        rank::expand(view, query, &mut ranking, deadline - budget / 3).await;
+    }
+    let mut evidence = Evidence::load(view, query, &ranking).await?;
+    evidence.links = links;
+    evidence.retire(view, query).await?;
+    evidence.exclude(query.given)?;
+    let direct = ranking.hits[..direct]
+        .iter()
+        .filter(|r| evidence.text(&r.item).is_some())
+        .count();
+    ranking.hits.retain(|r| evidence.text(&r.item).is_some());
+    if let Some(judge) = query.judge
+        && !ranking.hits.is_empty()
+    {
+        let sources = evidence.sources();
+        query.check(&sources).await?;
+        let passages = ranking
+            .hits
+            .iter()
+            .take(judge.candidate_limit())
+            .map(|r| evidence.passage(&r.item))
+            .collect::<Vec<_>>();
+        let scoring = judge.score_recall(query, &passages, &sources);
+        let scores = until(deadline - budget / 10, scoring).await;
+        ranking.judge = Some(match scores {
+            None => Status::Late,
+            Some(Err(error)) => Status::Failed(error.0),
+            Some(Ok(scores))
+                if !scores.is_empty()
+                    && scores.len() == passages.len()
+                    && scores.iter().all(|s| s.score.is_none_or(f32::is_finite)) =>
+            {
+                let complete = scores.iter().all(|s| s.score.is_some());
+                for (hit, score) in ranking.hits.iter_mut().zip(scores) {
+                    if complete {
+                        hit.judged = score.score;
+                    }
+                    hit.advice = score.advice;
+                }
+                if complete {
+                    ranking.hits.truncate(direct.max(passages.len()));
+                    let scored = &mut ranking.hits[..passages.len()];
+                    scored.sort_by(|a, b| {
+                        b.judged
+                            .partial_cmp(&a.judged)
+                            .unwrap_or(std::cmp::Ordering::Equal)
+                    });
+                    let relevance = evidence.rank_support(scored);
+                    evidence.break_ties(scored, query, relevance);
+                    let rest = &mut ranking.hits[passages.len()..];
+                    evidence.break_ties(rest, query, |hit| hit.score);
+                    Status::Complete
+                } else {
+                    Status::Failed("incomplete relevance scores".into())
+                }
+            }
+            Some(Ok(_)) => Status::Failed("invalid judge scores".into()),
+        });
+        if ranking.judge != Some(Status::Complete) {
+            ranking.hits.truncate(direct);
+        }
+    }
+    // Usage must not influence what the judge sees or its context.
+    if ranking.judge != Some(Status::Complete) {
+        evidence.break_ties(&mut ranking.hits, query, |hit| hit.score);
+    }
+    let page = until(
+        deadline - budget / 20,
+        pages::select(view, query, &ranking, &mut evidence),
+    )
     .await
-    .ok_or_else(|| Unsure("recall deadline".into()))?
+    .flatten();
+    let turns = until(
+        deadline - budget / 20,
+        zoom::load(view, query, &ranking, &mut evidence),
+    )
+    .await
+    .unwrap_or_default();
+    finish(query, ranking, evidence, page, &turns).await
 }

@@ -17,7 +17,7 @@ import re
 import subprocess
 from collections.abc import Callable, Iterable, Iterator
 
-ACCOUNTS = {"code-yeongyu", "lina-system", "nousresearch", "sponsors"}
+ACCOUNTS = {"code-yeongyu", "nousresearch", "sponsors"}
 PLACEHOLDERS = {"user", "users", "username", "me", "you", "u", "x", "example", "alice", "bob", "test", "tester", "runner", "public"}
 EXAMPLE_HOST = re.compile(r"(?:^|\.)(?:example\.(?:com|org|net)|example|test|invalid|localhost)$", re.IGNORECASE)
 
@@ -38,7 +38,7 @@ Rule = tuple[re.Pattern[str], Callable[[re.Match[str]], bool]]
 RULES: dict[str, Rule] = {
     "home-path": (re.compile(r"(?<![\w.-])/(?:home|Users)/([\w.-]+)"), _not_a_placeholder),
     "windows-home-path": (re.compile(r"\b[A-Z]:[\\/]+Users[\\/]+([\w.-]+)", re.IGNORECASE), _not_a_placeholder),
-    # "-server" and "-pc", which LINA's check has too, name programs and Rust targets in the runtime.
+    # "-server" and "-pc" name programs and Rust targets in the runtime.
     "machine-hostname": (re.compile(
         r"\b(?:[a-z0-9][a-z0-9-]*\.(?:lan|home\.arpa|[a-z0-9-]+\.ts\.net)|[a-z0-9]+-[a-z0-9-]*\.local"
         r"|[a-z0-9][a-z0-9-]*-(?:macbook|imac|mac-mini|mac-studio|thinkpad|laptop|workstation)|DESKTOP-[A-Z0-9]{7})\b", re.IGNORECASE),

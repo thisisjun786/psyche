@@ -18,4 +18,4 @@ checks:
   proof: [artifacts, {rerun: operations-health/scripts/check.mjs}]
   judged: []
 result: {artifacts: [change.md, health-before.json, health-after.json]}
-origin: {source: lina, commit: lina, approval: merge, sandbox: true}
+origin: {source: psyche, commit: psyche, approval: merge, sandbox: true}

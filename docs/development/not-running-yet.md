@@ -46,12 +46,3 @@ cargo test --locked -p psyche-core --test keychain -- --include-ignored
 | --- | --- |
 | `check_release_migrations.py` against a published release | No prior release tag exists. The script tests use a temporary tag with the current migration files and verify that changing a file fails. A release audit needs the actual previous tag in the checkout. |
 | `check_changelog.py` | There is no changelog or fragment directory yet. Only the fixture tests have changes to validate. |
-
-## Toolbox tests that are left out
-
-Only these two tests need files from the original product. The rest of both files run.
-
-| Test | It reads |
-| --- | --- |
-| `crates/method/skills/container-image/scripts/check.test.mjs`: "the base slot image recipe holds the base contract" | LINA's slot image recipe |
-| `crates/method/skills/report-document/scripts/check.test.mjs`: "the word list is the app's" | LINA's client word list |

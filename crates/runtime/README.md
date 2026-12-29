@@ -30,8 +30,12 @@ with a separately built copy of the
 The comparison is separate from CI so Rust tests need no legacy installation.
 
 ```sh
-python3 crates/runtime/tests/gate/run.py --pi /path/to/psyche-agent-runtime
+python3 crates/runtime/tests/gate/run.py --pi /path/to/launcher
 ```
+
+The launcher is an executable script that gets no arguments. It sets the state
+folder variable named in that README to `$XDG_STATE_HOME` and replaces itself
+with the runtime's headless JSON-line session (`exec`).
 
 - Five pairs alternate run order. Both engines warm up on the same two
   turns before repeating a tool turn and a masked text turn. Each Icarus

@@ -29,7 +29,7 @@ EXPECTED_MODULES = frozenset({
 })
 
 _SCRIPT_SCANS = (
-    ("apps", "apps/scripts", ("*.mjs", "*.ts")),
+    ("contracts", "contracts/host", ("*.mjs", "*.ts")),
 )
 _IMPORT_RE = re.compile(
     r"""(?:import|export)\s+(?:type\s+)?(?:[^"'();]*?\s+from\s+)?["'](\.[^"']+)["']"""
@@ -194,7 +194,7 @@ def check_repo(repo: Path) -> list[str]:
                     f"(via path '{dep_path.resolve().relative_to(repo.resolve())}')"
                 )
 
-    # Check relative cross-module imports in app scripts.
+    # Check relative cross-module imports in the contract tests.
     for owner, dir_rel, patterns in _SCRIPT_SCANS:
         scan_dir = repo / dir_rel
         if not scan_dir.is_dir():

@@ -157,7 +157,7 @@ def test_more_statements_on_a_listed_table_fail(tmp_path: Path) -> None:
 
 
 def test_a_removed_crossing_cannot_come_back(tmp_path: Path) -> None:
-    listed = f"# debt\n{GOALS} use crate::talk::Turn\n{GOALS} write talk.messages 2  # since lina#1\n"
+    listed = f"# debt\n{GOALS} use crate::talk::Turn\n{GOALS} write talk.messages 2  # since #1\n"
     repo = tree(tmp_path, {GOALS: 'use crate::talk::Turn;\nconst A: &str = "DELETE FROM talk.messages";\n'},
                 allowlist=listed)
     code, out = run(repo)
@@ -165,7 +165,7 @@ def test_a_removed_crossing_cannot_come_back(tmp_path: Path) -> None:
 
     assert run(repo, "--shrink")[0] == 0
     assert (repo / ".github/domain-boundary-allowlist.txt").read_text() == (
-        f"# debt\n{GOALS} use crate::talk::Turn\n{GOALS} write talk.messages  # since lina#1\n")
+        f"# debt\n{GOALS} use crate::talk::Turn\n{GOALS} write talk.messages  # since #1\n")
 
     (repo / GOALS).write_text("const A: &str = \"DELETE FROM talk.messages\";\n")
     run(repo, "--shrink")
@@ -217,8 +217,6 @@ def crossings(out: str) -> list[str]:
     ("crates/storage/src/adapters/serve/talk.rs", '"SELECT 1 FROM goals.goals"', "read goals.goals"),
     ("crates/storage/src/adapters/tools/open.rs", '"SELECT id FROM talk.messages"', "read talk.messages"),
     ("crates/storage/src/other/new.rs", '"SELECT id FROM channels.rooms"', "read channels.rooms"),
-    ("services/node/src/main.rs", "lina_core::goals::drive()", "use lina_core::goals::drive"),
-    ("services/node/src/job.rs", "use lina_core::goals::{contract, drive as d}", "use lina_core::goals::drive"),
 ])
 def test_crossings_outside_domain_folders_fail(tmp_path: Path, file: str, source: str, finding: str) -> None:
     sql = MIGRATION + "CREATE TABLE goals.goals (id int); CREATE TABLE channels.rooms (id int);"
@@ -226,61 +224,55 @@ def test_crossings_outside_domain_folders_fail(tmp_path: Path, file: str, source
     assert code == 1 and crossings(out) == [f"{file} {finding}"], out
 
 
-NODE_MAIN = "services/node/src/main.rs"
-
-
 @pytest.mark.parametrize(("source", "targets"), [
-    ("use lina_core as core; fn f() { core::goals::drive(); }", ["goals::drive"]),
-    ("use lina_core::goals as g; fn f() { g::drive(); }", ["goals", "goals::drive"]),
-    ("use lina_core::{self as core, goals::{self as g}}; fn f() { g::drive(); core::wire::send(); }",
-     ["goals", "goals::drive"]),
-    ("use core::goals as g; use lina_core as core; fn f() { g::drive(); }", ["goals", "goals::drive"]),
-    ("extern crate lina_core as y; fn f() { y::goals::drive(); }", ["goals::drive"]),
-    ("extern crate lina_core; fn f() { lina_core::goals::drive(); }", ["goals::drive"]),
-    ("use lina_core; fn f() { lina_core::goals::drive(); }", ["goals::drive"]),
-    ("use {lina_core::{goals::{drive as d, contract::Job}, wire}, std::fmt};", ["goals::drive"]),
-    ("use lina_core as a; use a::{goals::{drive as d}}; fn f() { d(); }", ["goals::drive"]),
-    ("use lina_core::goals::*; fn f() { drive(); }", ["goals::*"]),
-    ("pub use lina_core::goals::drive as run;", ["goals::drive"]),
-    ("pub use lina_core as api; pub use api::goals::drive;", ["goals::drive"]),
-    ("fn f() { ::lina_core::goals::drive(); }", ["goals::drive"]),
-    ("use other as lina_core; fn f() { return ::lina_core::goals::drive(); }", ["goals::drive"]),
-    ("use ::lina_core as api; fn f() { self::api::goals::drive(); }", ["goals::drive"]),
-    ("use lina_core as api; mod child { fn f() { super::api::goals::drive(); } }", ["goals::drive"]),
-    ("use lina_core as api; type Jobs = Vec<api::goals::Job>;", ["goals::Job"]),
-    ("use lina_core as api; impl api::goals::Driver for Local {}", ["goals::Driver"]),
-    ("use lina_core as api; fn f<T: api::goals::Driver>() {}", ["goals::Driver"]),
+    ("use crate as core; fn f() { core::talk::drive(); }", ["talk::drive"]),
+    ("use crate::talk as t; fn f() { t::drive(); }", ["talk", "talk::drive"]),
+    ("use crate::{self as core, talk::{self as t}}; fn f() { t::drive(); core::wire::send(); }", ["talk", "talk::drive"]),
+    ("use core::talk as t; use crate as core; fn f() { t::drive(); }", ["talk", "talk::drive"]),
+    ("fn f() { crate::talk::drive(); }", ["talk::drive"]),
+    ("use {crate::{talk::{drive as d, goals::Job}, wire}, std::fmt};", ["talk::drive"]),
+    ("use crate as a; use a::{talk::{drive as d}}; fn f() { d(); }", ["talk::drive"]),
+    ("use crate::talk::*; fn f() { drive(); }", ["talk::*"]),
+    ("pub use crate::talk::drive as run;", ["talk::drive"]),
+    ("pub use crate as api; pub use api::talk::drive;", ["talk::drive"]),
+    ("use crate as api; fn f() { self::api::talk::drive(); }", ["talk::drive"]),
+    ("use crate as api; mod child { fn f() { super::api::talk::drive(); } }", ["talk::drive"]),
+    ("use crate as api; type Jobs = Vec<api::talk::Job>;", ["talk::Job"]),
+    ("use crate as api; impl api::talk::Driver for Local {}", ["talk::Driver"]),
+    ("use crate as api; fn f<T: api::talk::Driver>() {}", ["talk::Driver"]),
+    # Another crate with a domain's name is not that domain.
+    ("extern crate other as talk; fn f() { talk::drive(); ::talk::drive(); crate::talk::run(); }", ["talk::run"]),
+    ("use ::other as talk; fn f() { return talk::drive(); }", []),
 ])
-def test_node_aliases_resolve_to_original_paths(tmp_path: Path, source: str, targets: list[str]) -> None:
-    code, out = run(tree(tmp_path, {NODE_MAIN: source}))
-    assert code == 1 and crossings(out) == [f"{NODE_MAIN} use lina_core::{target}" for target in targets], out
+def test_aliases_resolve_to_original_paths(tmp_path: Path, source: str, targets: list[str]) -> None:
+    code, out = run(tree(tmp_path, {GOALS: source}))
+    assert code == bool(targets) and crossings(out) == [f"{GOALS} use crate::{target}" for target in targets], out
 
 
-def test_node_macro_arguments_check_paths_and_sql_but_ignore_rust_in_strings(tmp_path: Path) -> None:
-    repo = tree(tmp_path, {NODE_MAIN: """
-        use lina_core as api;
+def test_macro_arguments_check_paths_and_sql_but_ignore_rust_in_strings(tmp_path: Path) -> None:
+    repo = tree(tmp_path, {GOALS: """
+        use crate as api;
         fn f() {
-            format!("api::memory::ignored {:?}", api::goals::drive());
-            matches!(state, api::goals::State::Done);
+            format!("api::channels::ignored {:?}", api::talk::drive());
+            matches!(state, api::talk::State::Done);
             sqlx::query!(r#"SELECT id FROM talk.messages"#);
         }
     """})
     code, out = run(repo)
     assert code == 1 and crossings(out) == [
-        f"{NODE_MAIN} read talk.messages", f"{NODE_MAIN} use lina_core::goals::State::Done",
-        f"{NODE_MAIN} use lina_core::goals::drive",
+        f"{GOALS} read talk.messages", f"{GOALS} use crate::talk::State::Done", f"{GOALS} use crate::talk::drive",
     ], out
 
 
-def test_node_relative_paths_follow_reexports_across_files(tmp_path: Path) -> None:
-    worker = "services/node/src/worker.rs"
+def test_relative_paths_follow_reexports_across_files(tmp_path: Path) -> None:
+    worker = "crates/storage/src/goals/worker.rs"
     repo = tree(tmp_path, {
-        NODE_MAIN: "pub use lina_core as api; mod worker;",
-        worker: "use super::api as root; fn f() { root::goals::drive(); crate::api::memory::read(); }",
+        GOALS: "pub use crate as api; mod worker;",
+        worker: "use super::api as root; fn f() { root::talk::drive(); crate::goals::api::channels::read(); }",
     })
     code, out = run(repo)
     assert code == 1 and crossings(out) == [
-        f"{worker} use lina_core::goals::drive", f"{worker} use lina_core::memory::read",
+        f"{worker} use crate::channels::read", f"{worker} use crate::talk::drive",
     ], out
 
 
@@ -312,16 +304,16 @@ def test_cognition_and_world_reach_neither_the_code_nor_the_tables_of_each_other
     ]
 
 
-def test_node_can_use_worker_contract_platform_and_retention_types(tmp_path: Path) -> None:
-    repo = tree(tmp_path, {"services/node/src/main.rs": """
-        use lina_core::{goals::contract::Job, nodes, wire, large_files, permissions::keep::remote::{Inventory, Retention}};
-        use lina_core as api;
-        use api::goals::contract as jobs;
+def test_allowed_domains_shadowed_names_and_tests_are_not_crossings(tmp_path: Path) -> None:
+    repo = tree(tmp_path, {GOALS: """
+        use crate::{talk::goals::Job, wire, memory, permissions::keep::{Inventory, Retention}};
+        use crate as api;
+        use api::talk::goals as jobs;
         fn allowed() { jobs::run(); api::wire::send(); }
-        fn local() { use other as api; api::goals::drive(); }
-        #[cfg(test)] use lina_core as testing;
-        fn unrelated() { testing::goals::drive(); }
-        #[cfg(test)] mod tests { use lina_core::goals::drive; }
+        fn local() { use other as api; api::talk::drive(); }
+        #[cfg(test)] use crate as testing;
+        fn unrelated() { testing::talk::drive(); }
+        #[cfg(test)] mod tests { use crate::talk::drive; }
     """})
     assert run(repo)[0] == 0
 

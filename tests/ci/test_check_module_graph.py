@@ -46,7 +46,7 @@ def test_undeclared_cross_module_cargo_and_import_edges_fail(tmp_path: Path) -> 
         '[dependencies]\nfoo = { path = "../../apps/psyche-core" }\n',
         encoding="utf-8",
     )
-    script = tmp_path / "apps" / "scripts" / "bad.ts"
+    script = tmp_path / "contracts" / "host" / "bad.ts"
     script.parent.mkdir()
     script.write_text(
         'import { x } from "../../crates/world/src/lib";\n',
@@ -54,7 +54,7 @@ def test_undeclared_cross_module_cargo_and_import_edges_fail(tmp_path: Path) -> 
     )
     errors = mod.check_repo(tmp_path)
     assert any("crates/storage/Cargo.toml" in err and "storage-engine -> core" in err for err in errors), errors
-    assert any(script.relative_to(tmp_path).as_posix() in err and "apps -> world-engine" in err for err in errors), errors
+    assert any(script.relative_to(tmp_path).as_posix() in err and "contracts -> world-engine" in err for err in errors), errors
 
 
 def test_crate_paths_keep_their_module_owners(tmp_path: Path) -> None:
@@ -65,11 +65,11 @@ def test_crate_paths_keep_their_module_owners(tmp_path: Path) -> None:
         (tmp_path / "crates" / owner / "Cargo.toml").write_text(
             f'[dependencies]\nother = {{ path = "../{target}" }}\n', encoding="utf-8"
         )
-    scripts = tmp_path / "apps" / "scripts"
+    scripts = tmp_path / "contracts" / "host"
     scripts.mkdir()
     (scripts / "imports.ts").write_text(
         'import "../../crates/method/skills/example";\n'
-        'import "../../crates/masking/src/lib";\n'
+        'import "../../crates/recall-pg/src/lib";\n'
         'import "../../crates/mock-gateway/src/lib";\n',
         encoding="utf-8",
     )
@@ -79,9 +79,9 @@ def test_crate_paths_keep_their_module_owners(tmp_path: Path) -> None:
         "contracts -> storage-engine",
         "storage-engine -> cognition-engine",
         "cognition-engine -> world-engine",
-        "apps -> method-engine",
-        "apps -> contracts",
-        "apps -> mock-gateway",
+        "contracts -> method-engine",
+        "contracts -> postgres-seat",
+        "contracts -> mock-gateway",
     ):
         assert any(edge in err for err in errors), errors
 

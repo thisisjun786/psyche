@@ -45,9 +45,9 @@ def _check(tmp_path: Path, files: dict[str, str]) -> subprocess.CompletedProcess
 
 def test_the_new_names_pass(tmp_path: Path):
     proc = _check(tmp_path, {
-        "src/a.rs": 'const Q: &str = "SELECT name FROM goals.nodes"; // lina-node polls /api/lina/node\n',
-        "docs/a.md": "A LINA worker is a run in one of a node's slots. A web search engine is not ours.\n",
-        "apps/a.ts": 'headers["X-Lina-Token"] = token; settings.devices?.nodes;\n',
+        "src/a.rs": 'const Q: &str = "SELECT name FROM goals.nodes"; // the node polls /api/node\n',
+        "docs/a.md": "A worker is a run in one of a node's slots. A web search engine is not ours.\n",
+        "apps/a.ts": 'headers["X-Host-Token"] = token; settings.devices?.nodes;\n',
         "docs/m.md": "The cognition engine (`cognition-engine`, Moirai) and the world engine (`world-engine`, Cradle) are "
                      "modules; Icarus is the agent runtime and Mnemosyne the storage.\n",
     })
@@ -57,10 +57,9 @@ def test_the_new_names_pass(tmp_path: Path):
 @pytest.mark.parametrize(("line", "kind"), [
     ('const Q: &str = "SELECT name FROM work.machines";', "store"),
     ("SELECT work.machine_has(m, 'gpu')", "store"),
-    ("Start lina-runner on the machine.", "program"),
-    ("LINA Worker (`lina-node`) polls the core.", "worker"),
+    ("The machine speaks the runner protocol.", "program"),
     ('headers["X-Hermes-Session-Token"] = token;', "header"),
-    ('fetch("/api/lina/work/items")', "route"),
+    ('fetch("/api/work/items")', "route"),
     ("if (run.no_machine) return;", "field"),
     ("See docs/api/work-client.yaml.", "file"),
     ("settings.devices?.workers ?? {}", "settings key"),
@@ -89,12 +88,11 @@ def test_an_index_name_of_the_map_is_not_an_old_store_name(tmp_path: Path):
 
 
 def test_what_already_ran_or_was_released_keeps_its_names(tmp_path: Path):
-    old = "ALTER TABLE work.machines RENAME TO nodes; -- lina-runner\n"
+    old = "ALTER TABLE work.machines RENAME TO nodes; -- runner protocol\n"
     proc = _check(tmp_path, {
         "crates/storage/postgres/migrations/0207_nodes.sql": old,
         "CHANGELOG.md": old,
         "changelog.d/627.md": old,
-        "docs/releases/v0.0.1.md": old,
         "ARCHITECTURE.md": old,
         "docs/ARCHITECTURE.md": old,
         "docs/MANIFESTO.ko.md": old,
@@ -111,25 +109,26 @@ def test_a_migration_written_after_the_move_is_checked(tmp_path: Path):
 def test_the_names_that_replaced_the_old_ones_pass(tmp_path: Path):
     proc = _check(tmp_path, {
         "src/a.rs": 'home.join("agents").join(agent); VALUES (\'goals\', $1, $2); Refusal::bad_request("invalid_tool", "x")\n',
-        "src/b.md": "Copy ${LINA_SKILL_DIR}/x. A proxy judgment, the approval floor. `$LINA_HOME/.env`. Tier 3 of the plan.\n",
+        "src/b.md": "Copy ${HOST_SKILL_DIR}/x. A proxy judgment, the approval floor. `$PSYCHE_HOME/.env`. Tier 3 of the plan.\n",
     })
     assert proc.returncode == 0, proc.stderr
 
 
 def test_a_listed_file_may_hold_only_the_kinds_it_is_listed_for(tmp_path: Path):
-    moved = 'home.join(".lina-runner")\n'
-    assert _check(tmp_path, {"services/node/src/main.rs": moved}).returncode == 0
+    listed = "crates/storage/postgres/migrations/0212_events_source_goals.sql"
+    moved = "UPDATE public.events SET source = 'goals' WHERE source = 'work';\n"
+    assert _check(tmp_path, {listed: moved}).returncode == 0
     (tmp_path / "b").mkdir()
-    proc = _check(tmp_path / "b", {"services/node/src/main.rs": moved + 'get("x-hermes-session-token")\n'})
+    proc = _check(tmp_path / "b", {listed: moved + "-- x-hermes-session-token\n"})
     assert proc.returncode == 1
-    assert "main.rs:2: old header name" in proc.stderr and "main.rs:1" not in proc.stderr
+    assert "goals.sql:2: old header name" in proc.stderr and "goals.sql:1" not in proc.stderr
 
 
 @pytest.mark.parametrize(("path", "text", "line", "words"), [
     ("docs/a.md", "# Push\n\nEvery notification channel obeys it.\n", 3, "notification channel"),
     ("docs/a.md", "Send it once through a permitted channel.\n", 1, "channel."),
-    ("contracts/openapi/a.yaml", "get:\n  description: Rows for channel bridges.\n", 2, "channel bridges"),
-    ("contracts/openapi/a.yaml", "get: {description: 'Rows for channel bridges.', x: 1}\n", 1, "channel bridges"),
+    ("contracts/a.yaml", "get:\n  description: Rows for channel bridges.\n", 2, "channel bridges"),
+    ("contracts/a.yaml", "get: {description: 'Rows for channel bridges.', x: 1}\n", 1, "channel bridges"),
     ("src/a.rs", "fn a() {}\n/// Kept until the release\n/// channel closes.\n", 3, "release channel"),
     ("src/a.ts", "const a = 1; /* the event channel */\n", 1, "event channel"),
     ("src/a.py", "a = 1  # the event channel\n", 1, "event channel"),
@@ -137,7 +136,7 @@ def test_a_listed_file_may_hold_only_the_kinds_it_is_listed_for(tmp_path: Path):
     # A backtick in a fence hides nothing after it, nor does an open one past its paragraph.
     ("docs/a.md", "```sh\necho `date`\n```\n\nThe event channel.\n\n```sh\nls\n```\n", 5, "event channel"),
     ("docs/a.md", "An open ` mark.\n\nThe event channel and `code`.\n", 3, "event channel"),
-    ("contracts/openapi/a.yaml", "- description: Events\n    of the channel\n  name: channel\n", 2, "channel"),
+    ("contracts/a.yaml", "- description: Events\n    of the channel\n  name: channel\n", 2, "channel"),
     # The domain's own files hold the bare word, not a known misuse.
     ("docs/core/channels.md", "The channel bridges read it.\n", 1, "channel bridges"),
 ])
@@ -153,7 +152,7 @@ def test_channel_for_an_outside_messenger_passes(tmp_path: Path):
         "docs/a.md": "A channel message from a Slack channel. The `channels` domain, `memory.channel_passes` and "
                      "[it](core/channels.md) or [there](ci.md#the-word-channel). Delivery to public channels asks first.\n",
         "docs/core/channels.md": "Each channel has rooms.\n",
-        "contracts/openapi/a.yaml": "  /channels/intake:\n    description: Intake of channel messages.\n    channel: {type: string}\n",
+        "contracts/a.yaml": "  /channels/intake:\n    description: Intake of channel messages.\n    channel: {type: string}\n",
         "src/a.rs": "// Runs one pass of each channel reader.\n",
     })
     assert proc.returncode == 0, proc.stderr
@@ -170,7 +169,7 @@ def test_channel_in_code_is_not_prose(tmp_path: Path):
 def test_channel_in_a_fence_or_an_api_schema_is_not_prose(tmp_path: Path):
     proc = _check(tmp_path, {
         "docs/a.md": "```rust\nlet channel = `x`;\n```\n\n- ~~~\n  the event channel\n  ~~~\n\n``a ` channel``\n",
-        "contracts/openapi/a.yaml": "a: {title: {type: string, enum: [channel, mail]}}\n"
+        "contracts/a.yaml": "a: {title: {type: string, enum: [channel, mail]}}\n"
                                     "title:\n  type: object\n  properties:\n    channel: {type: string}\n",
     })
     assert proc.returncode == 0, proc.stderr

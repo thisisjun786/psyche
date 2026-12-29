@@ -29,7 +29,7 @@ pull_request_changed_files = _mod.pull_request_changed_files
 pull_request_labels = _mod.pull_request_labels
 main = _mod.main
 
-LANES = ("helper", "macos", "arm64", "ci_scripts", "core", "app", "library", "browser", "talk", "glasses")
+LANES = ("macos", "arm64", "ci_scripts", "core", "library")
 
 
 def _lanes(*on: str) -> dict[str, bool]:
@@ -45,34 +45,25 @@ def _only(*on: str) -> dict[str, bool]:
 
 EVERY = _lanes(*LANES)
 # The targeted checks have their own inputs even on CI edits.
-GITHUB = ("helper", "macos", "arm64", "ci_scripts", "app", "library", "talk")
+GITHUB = ("macos", "arm64", "ci_scripts", "library")
 
 CASES = {
     "plain docs → no lane": (["README.md", "docs/guide.md", "AGENTS.md", ".agents/skills/delivery/SKILL.md", "changelog.d/1.md"], _only()),
     "module readmes → no lane": ([
-        "apps/README.md", "services/helper/macos/README.md",
+        "apps/psyche-core/README.md", "contracts/README.md",
         "crates/method/README.md", "crates/storage/README.md", "crates/cognition/README.md",
     ], _only()),
     "embedded kits readme → library + core": (["crates/method/kits/README.md"], _lanes("library")),
-    "engine wire doc → core": (["docs/core/engine.md"], _lanes()),
-    "embedded base prompt → core": (["crates/behavior/base/how-lina-works.md"], _lanes()),
+    "embedded shared rules → core": (["crates/behavior/shared.md"], _lanes()),
     "rust core → core": (["crates/runtime/src/lib.rs"], _lanes()),
     "storage manifest → check engine coverage": (["crates/storage/Cargo.toml"], _lanes("ci_scripts")),
     "cognition manifest → check engine coverage": (["crates/cognition/Cargo.toml"], _lanes("ci_scripts")),
-    "node manifest → check engine coverage": (["services/node/Cargo.toml"], _lanes("ci_scripts")),
-    "telegram manifest → check engine coverage": (["services/telegram/Cargo.toml"], _lanes("ci_scripts")),
     "workspace lock and toolchain": (["Cargo.lock", "rust-toolchain.toml"], _lanes()),
-    "lens build version": (["Cargo.toml"], _lanes("glasses")),
-    "lens source": (["apps/glasses/src/lens.ts"], _only("app", "talk", "glasses")),
-    "lens config": (["apps/glasses/vitest.glasses.config.ts"], _only("app", "talk", "glasses")),
-    "browser setup": (["scripts/ci/browser-apt.sh"], _lanes("ci_scripts", "browser", "glasses")),
-    "mock model → talk": (["crates/mock-gateway/src/lib.rs"], _lanes("talk")),
-    # The real-core browser test follows the app, the mock gateway and its start script.
-    "mock core → talk": (["scripts/mock-core.sh"], _lanes("talk")),
+    "workspace manifest → core": (["Cargo.toml"], _lanes()),
+    "mock model → core": (["crates/mock-gateway/src/lib.rs"], _lanes()),
     "store migration → nothing": (["crates/storage/postgres/migrations/0001_memory_messages.sql"], _lanes()),
     "storage crate → core": (["crates/storage/src/store.rs"], _lanes()),
-    "LINA Helper source → helper": (["services/helper/macos/app/Sources/HelperApp/main.swift"], _lanes("helper")),
-    "shared masking inputs → core + helper": (["crates/masking/inputs.json"], _lanes("helper")),
+    "shared masking inputs → core": (["crates/masking/inputs.json"], _lanes()),
     "CI script → ci_scripts": (["scripts/ci/classify_changes.py"], _lanes("ci_scripts")),
     "CI helper script → ci_scripts + core": (["scripts/ci/device.py"], _lanes("ci_scripts")),
     "CI lint check → ci_scripts alone": (["scripts/ci/check_arch_doc_links.py"], _only("ci_scripts")),
@@ -82,22 +73,14 @@ CASES = {
     "skill script → ci_scripts + library": (["crates/method/skills/dedash/scripts/find.mjs"], _lanes("ci_scripts", "library")),
     "skill reach script → ci_scripts": (["scripts/dev/skill_reach.py"], _lanes("ci_scripts")),
     "skill reach cases → ci_scripts": (["scripts/dev/skill_reach_cases.json"], _lanes("ci_scripts")),
-    "server installer → ci_scripts": (["deploy/server/install.sh"], _lanes("ci_scripts")),
     "CI test → ci_scripts alone": (["tests/ci/test_macos_lane.py"], _only("ci_scripts")),
     "review gate → ci_scripts alone": (["scripts/ci/codex_review_gate.py"], _only("ci_scripts")),
     "ci workflow → github lanes": ([".github/workflows/ci.yml"], _lanes(*GITHUB)),
     "composite action → github lanes": ([".github/actions/retry/action.yml"], _lanes(*GITHUB)),
     "other workflow → ci_scripts alone": ([".github/workflows/codex-review-gate.yml"], _only("ci_scripts")),
     "other .github data → ci_scripts alone": ([".github/blob-size-allowlist.txt"], _only("ci_scripts")),
-    # The app is its own: no core lane, whatever a path under it is called.
-    "app → app alone": (["apps/web/src/app.tsx", "apps/native/app/src/macos.rs"],
-                        _only("app", "talk")),
-    "API schema → app too": (["contracts/openapi/goals.yaml"], _lanes("app", "talk", "glasses")),
-    # The browser task suite is its own Node package: no Rust run.
-    "browser suite → browser alone": (["tests/browser/src/tasks/tabs.ts", "tests/browser/package-lock.json"],
-                                      _only("browser")),
-    "design evaluation → library alone": (["tests/design-eval/correction/judge.mjs", "tests/design-eval/README.md"],
-                                          _only("library")),
+    "Psyche Core → core": (["apps/psyche-core/src/cli.rs"], _lanes()),
+    "shared contract → core": (["contracts/outlets.json"], _lanes()),
     # Fail open: empty / blank diffs run everything.
     "empty diff → all": ([], EVERY),
     "blank lines → all": (["", "  "], EVERY),
@@ -139,36 +122,25 @@ def test_what_writes_and_reads_the_macos_archive_runs_rust_on_macos(monkeypatch,
     assert "macos=true" in _main_output(monkeypatch, capsys, [path])
 
 
-@pytest.mark.parametrize("paths,core,app", [
-    (["apps/web/src/screens/talk.tsx", "apps/native/app/src/macos.rs", "apps/package-lock.json"], "false", "true"),
+@pytest.mark.parametrize("paths,core,library", [
+    (["crates/method/README.md"], "false", "false"),
     (["crates/runtime/src/lib.rs"], "true", "false"),
     (["README.md"], "false", "false"),
-    (["docs/core/engine.md"], "true", "false"),
-    (["contracts/openapi/goals.yaml"], "true", "true"),
-    (["contracts/openapi/other.json"], "true", "false"),
     (["crates/storage/postgres/compose.yaml"], "true", "false"),
     (["crates/storage/postgres/migrations/0004_work.sql"], "true", "false"),
-    (["crates/runtime/src/lib.rs", "apps/client/src/api/goals.generated.ts"], "true", "true"),
+    (["crates/runtime/src/lib.rs", "crates/method/kits/code/manifest.yaml"], "true", "true"),
     ([], "true", "true"),
-], ids=["app-only", "core-only", "docs-only", "engine-doc", "api-schema", "other-api-file", "installed-postgres-image", "migration", "both", "empty-diff"])
-def test_main_splits_the_app_from_the_core(monkeypatch, capsys, paths, core, app):
+], ids=["module-readme", "core-only", "docs-only", "installed-postgres-image", "migration", "both", "empty-diff"])
+def test_main_splits_the_library_from_the_core(monkeypatch, capsys, paths, core, library):
     out = _main_output(monkeypatch, capsys, paths)
     assert f"core={core}" in out
-    assert f"app={app}" in out
+    assert f"library={library}" in out
 
 
-def test_a_browser_suite_path_named_for_macos_starts_no_macos_run(monkeypatch, capsys):
-    """tests/browser is its own Node package, whatever a file under it is called."""
-    out = _main_output(monkeypatch, capsys, ["tests/browser/src/desktop/macos.ts"])
-    assert "macos=false" in out
-    assert "browser=true" in out
-
-
-def test_an_app_change_starts_no_core_suite(monkeypatch, capsys):
-    """A path under apps/ is the app's alone, whatever its name: no Rust on Linux or macOS."""
-    out = _main_output(monkeypatch, capsys, ["apps/native/app/src/macos.rs", "apps/scripts/keychain.py"])
-    assert "core=false" in out
-    assert "macos=false" in out
+def test_a_document_named_for_macos_starts_no_macos_run(monkeypatch, capsys):
+    """A name counts only on a file that a build or a test can read."""
+    assert "macos=false" in _main_output(monkeypatch, capsys, ["docs/development/macos.md"])
+    assert "macos=true" in _main_output(monkeypatch, capsys, ["apps/psyche-core/src/macos.rs"])
 
 
 def test_every_lane_reaches_the_composite_action():
@@ -189,20 +161,20 @@ def _write_event(tmp_path, number: int | None = 88442) -> Path:
 
 def test_pull_request_changed_files_skips_non_pr_events(monkeypatch):
     monkeypatch.setenv("EVENT_NAME", "push")
-    monkeypatch.setenv("REPO", "lina-system/lina-next")
+    monkeypatch.setenv("REPO", "example-org/app")
     assert pull_request_changed_files() == []
 
 
 def test_pull_request_changed_files_skips_without_pr_number(tmp_path, monkeypatch):
     monkeypatch.setenv("EVENT_NAME", "pull_request")
-    monkeypatch.setenv("REPO", "lina-system/lina-next")
+    monkeypatch.setenv("REPO", "example-org/app")
     monkeypatch.setenv("GITHUB_EVENT_PATH", str(_write_event(tmp_path, number=None)))
     assert pull_request_changed_files() == []
 
 
 def test_pull_request_changed_files_parses_gh_output(tmp_path, monkeypatch):
     monkeypatch.setenv("EVENT_NAME", "pull_request")
-    monkeypatch.setenv("REPO", "lina-system/lina-next")
+    monkeypatch.setenv("REPO", "example-org/app")
     monkeypatch.setenv("GITHUB_EVENT_PATH", str(_write_event(tmp_path)))
 
     def fake_run(*args, **kwargs):
@@ -214,7 +186,7 @@ def test_pull_request_changed_files_parses_gh_output(tmp_path, monkeypatch):
 
 def test_pull_request_changed_files_returns_empty_when_gh_fails(tmp_path, monkeypatch):
     monkeypatch.setenv("EVENT_NAME", "pull_request")
-    monkeypatch.setenv("REPO", "lina-system/lina-next")
+    monkeypatch.setenv("REPO", "example-org/app")
     monkeypatch.setenv("GITHUB_EVENT_PATH", str(_write_event(tmp_path)))
 
     def fake_run(*args, **kwargs):
@@ -237,7 +209,7 @@ def test_main_recovers_pr_files_instead_of_fail_open(monkeypatch, capsys):
     assert main() == 0
     out = capsys.readouterr().out.splitlines()
     assert "core=true" in out
-    assert "helper=false" in out
+    assert "library=false" in out
     assert "ci_scripts=false" in out
 
 
@@ -284,7 +256,7 @@ def test_pull_request_labels_prefers_the_live_labels_over_the_replayed_event(tmp
     event = tmp_path / "event.json"
     event.write_text(json.dumps({"pull_request": {"number": 7, "labels": []}}), encoding="utf-8")
     monkeypatch.setenv("EVENT_NAME", "pull_request")
-    monkeypatch.setenv("REPO", "lina-system/lina-next")
+    monkeypatch.setenv("REPO", "example-org/app")
     monkeypatch.setenv("GITHUB_EVENT_PATH", str(event))
 
     live = subprocess.CompletedProcess([], 0, stdout="dev-red-fix\n", stderr="")

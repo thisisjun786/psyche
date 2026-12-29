@@ -37,7 +37,7 @@ checks:
   proof: [artifacts, {rerun: measure/scripts/sizes.sh}]
   judged: [vote]
 result: {artifacts: [images]}
-origin: {source: lina, commit: lina, approval: merge, sandbox: true}
+origin: {source: psyche, commit: psyche, approval: merge, sandbox: true}
 ```
 
 | Key | Meaning |

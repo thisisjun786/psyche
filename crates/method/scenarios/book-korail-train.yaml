@@ -1,6 +1,6 @@
-# The timetable lookup is not adopted (lina#873), so this entry is an example with the official link.
+# The timetable lookup is not adopted, so this entry is an example with the official link.
 id: book-korail-train
-version: 1
+version: 2
 category: travel
 name: {ko: "코레일 기차 예매", en: "Book a train on Korail"}
 summary:
@@ -38,9 +38,9 @@ availability:
   status: example_only
   reason:
     ko: "시간표 조회가 아직 없어 예시만 볼 수 있습니다. 열차 조회와 예매는 코레일에서 직접 하세요."
-    en: "Example only: LINA has no timetable lookup yet. Look up and book trains with Korail yourself."
+    en: "Example only: there is no timetable lookup yet. Look up and book trains with Korail yourself."
 steps:
-  - by: lina
+  - by: agent
     text: {ko: "역, 날짜, 시간대에 맞는 KTX 계획 시간표를 보여 줍니다.", en: "Show planned KTX trains for the stations, date and time window."}
   - by: person
     text: {ko: "코레일에서 운행 여부, 좌석, 운임을 확인하고 예매합니다.", en: "Check service, seats and fares with Korail, and book there."}

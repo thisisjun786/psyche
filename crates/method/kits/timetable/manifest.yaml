@@ -3,7 +3,7 @@ kind: timetable
 # Agrees with `permission` in the skill's references/source.json. The evidence is in crates/method/reviews/korail-timetable.md.
 unavailable:
   code: permission_unconfirmed
-  reason: KORAIL's official pages do not confirm that LINA may read the published KTX workbook and show rows from it.
+  reason: KORAIL's official pages do not confirm that the host may read the published KTX workbook and show rows from it.
 skills:
   entry: [timetable-lookup]
   listed: []
@@ -22,4 +22,4 @@ checks:
   proof: [artifacts, {rerun: timetable-lookup/scripts/check.mjs}]
   judged: []
 result: {artifacts: [timetable.json]}
-origin: {source: lina, commit: lina, approval: merge, sandbox: true}
+origin: {source: psyche, commit: psyche, approval: merge, sandbox: true}

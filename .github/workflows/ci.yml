@@ -448,11 +448,9 @@ jobs:
           bun-version: ${{ env.BUN_VERSION }}
       - name: Tests of the skills
         if: needs.changes.outputs.toolbox == 'true'
-        # The two tests named here cannot run yet. A new test file runs by itself.
+        # A new test file runs by itself.
         run: |
-          git ls-files -z 'crates/method/skills/*/scripts/*.test.mjs' | xargs -0 node --test --test-reporter=tap \
-            --test-skip-pattern='the base slot image recipe holds the base contract' \
-            --test-skip-pattern='the word list is the app'
+          git ls-files -z 'crates/method/skills/*/scripts/*.test.mjs' | xargs -0 node --test --test-reporter=tap
       - if: needs.changes.outputs.toolbox == 'true'
         run: bun test watch-pr
         working-directory: crates/method/skills/follow-playbook/scripts

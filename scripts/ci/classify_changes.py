@@ -7,77 +7,43 @@ import os
 import subprocess
 import sys
 
-_APP, _BROWSER = "apps/", "tests/browser/"
-_BROWSER_SETUP = "scripts/ci/browser-apt.sh"
-# Plain Node scripts that no Rust test reads. The library job runs their tests.
-_DESIGN_EVAL = "tests/design-eval/"
-# The lens reads shared talk text and models. Its simulator uses SyntheticSource and the app fixtures.
-_GLASSES_PATHS = ("apps/glasses/", "apps/client/src/api/", "apps/client/src/data/", "apps/client/src/model/", "apps/web/src/fixtures/", "apps/web/src/data/")
-_GLASSES_FILES = {
-    "apps/client/src/words.ts", "apps/web/src/screens/talk.tsx", "apps/web/src/push.ts", "apps/client/src/activity/lines.ts",
-    "apps/client/src/views/access-model.ts", "apps/client/src/views/view-model.ts",
-    "apps/glasses/vite.glasses.config.ts", "apps/glasses/vitest.glasses.config.ts", "apps/tsconfig.json",
-    "apps/scripts/generate-client.mjs", "apps/scripts/version.ts", "Cargo.toml",
-    "apps/package.json", "apps/package-lock.json", _BROWSER_SETUP,
-}
 _COMPARE_CAP, _PULL_FILES_CAP = 300, 3000
 _WIDE_PATHS = (".github/workflows/ci.yml", ".github/actions/")
 _CI_SCRIPT_PATHS = (
-    "tests/ci/", "scripts/ci/", ".github/", "deploy/server/install.sh",
+    "tests/ci/", "scripts/ci/", ".github/",
     "crates/method/skills/", "scripts/dev/skill_reach.py", "scripts/dev/skill_reach_cases.json",
-    "crates/storage/Cargo.toml", "crates/cognition/Cargo.toml", "services/node/Cargo.toml", "services/telegram/Cargo.toml",
+    "crates/storage/Cargo.toml", "crates/cognition/Cargo.toml",
 )
 # Standalone gate/maintenance scripts that core tests never run.
 _CI_ONLY_SCRIPTS = frozenset({
     "scripts/ci/auto_revert.py",
-    "scripts/ci/cancel_dequeued.py",
     "scripts/ci/codex_review_gate.py",
     "scripts/ci/flaky_checks.py",
     "scripts/ci/nightly_issue.py",
-    "scripts/ci/queue_tested.py",
-    "scripts/ci/queue_trend.py",
 })
 _MODULE_READMES = frozenset({
+    "apps/psyche-core/README.md",
     "crates/behavior/README.md",
-    "apps/README.md",
-    "apps/native/README.md",
     "crates/cognition/README.md",
     "contracts/README.md",
     "crates/method/README.md",
-    "services/README.md",
-    "services/helper/macos/README.md",
-    "services/helper/macos/unlock/README.md",
     "crates/storage/README.md",
     "crates/storage/postgres/migrations/README.md",
 })
-# What the real-core browser test starts the talk routes with (apps/web/tests/core-talk.spec.ts).
-_TALK_PATHS = ("crates/mock-gateway/", "scripts/mock-core.sh")
-# The helper's Swift tests read the shared masking inputs.
-_HELPER_PATHS = ("services/helper/", "crates/masking/")
-_LIBRARY_PATHS = ("crates/method/", _DESIGN_EVAL, "scripts/ci/check_library_tests.py", *_WIDE_PATHS)
-_CORE_DOCS = frozenset({"docs/core/engine.md"})
+_LIBRARY_PATHS = ("crates/method/", "scripts/ci/check_library_tests.py", *_WIDE_PATHS)
 RED_FIX_LABELS = frozenset({"dev-red-fix", "main-red-fix"})
 _PLATFORM_PREFIXES = (
-    *_WIDE_PATHS, "services/helper/", "rust-toolchain.toml", ".cargo/", "Cargo.toml", "Cargo.lock",
+    *_WIDE_PATHS, "rust-toolchain.toml", ".cargo/", "Cargo.toml", "Cargo.lock",
     "crates/storage/Cargo.toml", "crates/cognition/Cargo.toml",
-    "services/node/Cargo.toml", "services/telegram/Cargo.toml", "scripts/release/pack_server.sh",
     # Only the macOS jobs write and read a test archive.
     ".config/",
 )
 _MACOS_NAME_TOKENS = ("macos", "darwin", "launchd", "keychain")
 _RUST_PLATFORM_TOKENS = ("locale", "linux", "arm64", "aarch64", "platform")
-# The node, goals and placement code whose tests start real nodes and read the machine's own capacity, which differs on
-# macOS: #1843 passed on Linux and turned the trunk's macOS run red only after it merged (lina#1947).
-_PLATFORM_CORE_PATHS = (
-    "services/node/",
-    "services/telegram/",
-)
 
 
 def _is_plain_doc(path: str) -> bool:
     """Markdown or changelog text that Rust tests never read."""
-    if path in _CORE_DOCS or (path.startswith("contracts/openapi/") and path.endswith(".yaml")):
-        return False
     if path in _MODULE_READMES or path.startswith("changelog.d/"):
         return True
     if not path.endswith(".md"):
@@ -102,38 +68,25 @@ def classify(files: list[str]) -> dict[str, bool]:
     files = [f.strip() for f in files if f.strip()]
     every = not files
     wide = every or any(f.startswith(_WIDE_PATHS) for f in files)
-    schema = any(f.startswith("contracts/openapi/") and f.endswith(".yaml") for f in files)
-    app = every or schema or any(f.startswith((_APP, *_WIDE_PATHS)) and not _is_plain_doc(f) for f in files)
     return {
-        "helper": wide or any(f.startswith(_HELPER_PATHS) and not _is_plain_doc(f) for f in files),
         "macos": wide,
         "arm64": wide,
         "ci_scripts": every or any(f.startswith(_CI_SCRIPT_PATHS) for f in files),
         "core": every or any(
-            not f.startswith((_APP, _BROWSER, _DESIGN_EVAL))
-            and not _is_plain_doc(f)
-            and not _is_non_wide_github(f)
-            and not _is_ci_only(f)
+            not _is_plain_doc(f) and not _is_non_wide_github(f) and not _is_ci_only(f)
             for f in files
         ),
-        "app": app,
-        "glasses": every or schema or any((f.startswith(_GLASSES_PATHS) or f in _GLASSES_FILES) and not _is_plain_doc(f) for f in files),
-        "talk": app or any(f.startswith(_TALK_PATHS) for f in files),
         "library": every or any(f.startswith(_LIBRARY_PATHS) and not _is_plain_doc(f) for f in files),
-        # The browser task suite is a Node package of its own that no Rust test reads.
-        "browser": every or any(f.startswith(_BROWSER) or f == _BROWSER_SETUP for f in files),
     }
 
 def _platform_path(path: str) -> bool:
     if _is_plain_doc(path):
         return False
-    if path.startswith((*_PLATFORM_PREFIXES, *_PLATFORM_CORE_PATHS)):
+    if path.startswith(_PLATFORM_PREFIXES):
         return True
-    if path.startswith((_APP, _BROWSER, _DESIGN_EVAL)):
-        return False
     name = path.lower()
     return any(t in name for t in _MACOS_NAME_TOKENS) or (
-        path.startswith(("crates/storage/", "crates/cognition/", "services/")) and any(t in name for t in _RUST_PLATFORM_TOKENS)
+        path.startswith(("crates/storage/", "crates/cognition/")) and any(t in name for t in _RUST_PLATFORM_TOKENS)
     )
 
 

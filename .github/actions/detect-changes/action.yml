@@ -11,9 +11,6 @@ inputs:
     default: ${{ github.token }}
 
 outputs:
-  helper:
-    description: Run the LINA Helper macOS job (services/helper/ changes).
-    value: ${{ steps.classify.outputs.helper }}
   macos:
     description: Run the Rust tests on macOS.
     value: ${{ steps.classify.outputs.macos }}
@@ -27,23 +24,11 @@ outputs:
     description: Run CI's own script tests (tests/ci).
     value: ${{ steps.classify.outputs.ci_scripts }}
   core:
-    description: Run the Rust tests on Linux (a change outside apps/).
+    description: Run the Rust tests on Linux (any change that a Rust build or test can read).
     value: ${{ steps.classify.outputs.core }}
-  app:
-    description: Run the app's jobs (apps/ or contracts/openapi/ schema changes).
-    value: ${{ steps.classify.outputs.app }}
-  glasses:
-    description: Run the glasses simulator for lens and simulator input changes.
-    value: ${{ steps.classify.outputs.glasses }}
   library:
-    description: Run the library script tests (crates/method/ or tests/design-eval/ changes).
+    description: Run the library script tests (crates/method/ changes).
     value: ${{ steps.classify.outputs.library }}
-  browser:
-    description: Run the browser task suite for its package or browser setup.
-    value: ${{ steps.classify.outputs.browser }}
-  talk:
-    description: Run the app's browser test against a real core (app lane, or the core's talk routes).
-    value: ${{ steps.classify.outputs.talk }}
 
 runs:
   using: composite

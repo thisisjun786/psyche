@@ -24,7 +24,7 @@ for phone and account numbers, real names and street addresses.
 | `effects` | `reads` (`given_documents`, `public_web`), `changes_source`, `writes`, `delivers`, `charges`. The last three say exactly what the named kits declare. `changes_source` is `false` when no kit writes; when one does, the reviewer judges whether it changes what the person handed over. |
 | `modes` | One or more of `once`, `recurring`, `conditional`. |
 | `availability` | `status: runnable`, or `status: example_only` with a `reason`. |
-| `steps` | `by` (`lina` is the inherited agent identifier, `person` the human) and `text`, one line each. |
+| `steps` | `by` (`agent` or `person`) and `text`, one line each. |
 | `result` | An invented example: `synthetic: true` and `text`. |
 | `handoff` | Where the person takes over: `text`, and an official https `url` when there is one. |
 

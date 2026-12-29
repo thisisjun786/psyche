@@ -15,4 +15,4 @@ checks:
   proof: [artifacts]
   judged: []
 result: {artifacts: [transcript.txt]}
-origin: {source: lina, commit: lina, approval: merge, sandbox: true}
+origin: {source: psyche, commit: psyche, approval: merge, sandbox: true}

@@ -22,9 +22,8 @@ def repo(tmp_path: Path) -> Path:
         ".design-map/map.json": '{"engines":[{"id":"icarus","live_paths":["crates/runtime/"]}]}',
         **{path: TERMS for path in check_old_names.GUIDES},
         MODULES: f"{TERMS}\n{HEADER}\n{ROW}",
-        "docs/licenses.md": "| Hermes Agent | origin | LINA began as a fork |",
+        "docs/licenses.md": "| `LICENSE` | Its copyright line names LINA, the holder of the original work. |",
         "docs/decisions/0035-example.md": "LINA",
-        "core/README.md": "LINA",
         check_psyche_alone.CROSSINGS: "",
     }.items():
         path = tmp_path / name
@@ -47,10 +46,15 @@ def test_history_and_product_boundary_link_are_allowed(repo):
     ("crates/runtime/Cargo.toml", 'name = "lina-runtime"'),
     ("docs/licenses.md", "Run lina-core"),
     (MODULES, "X-Lina-Token"),
+    ("crates/runtime/src/host.rs", "let linaHome = 1;"),
+    ("tests/ci/fixture.yml", "lina_core"),
+    ("contracts/host/a.ts", "getLinaCore()"),
 ])
 def test_a_product_name_cannot_return_to_a_public_surface(repo, capsys, path, name):
+    (repo / path).parent.mkdir(parents=True, exist_ok=True)
     with (repo / path).open("a") as output:
         output.write(f"\n{name}\n")
+    subprocess.run(["git", "add", "."], cwd=repo, check=True)
     assert check_psyche_alone.check(repo, None, False) == 1
     assert path in capsys.readouterr().out
 

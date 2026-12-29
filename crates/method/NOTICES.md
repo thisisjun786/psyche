@@ -1,6 +1,6 @@
 # MIT notices of the inherited skill sources
 
-`crates/method/skills/` adapts work-instruction skills from [LilMGenius/paperthin](https://github.com/LilMGenius/paperthin) (`1306ea4a`, v1.0.0) and [cursor/plugins](https://github.com/cursor/plugins/tree/main/pstack) (`eb55343a`, v0.15.50), and `crates/method/workflows/` translates parts of them for conversation turns. `crates/method/skills/report-document/references/korean-protocol/` holds one file of [Korean Protocol](https://github.com/project820/korean-protocol) (`054f0aa2`, v0.10.1). Each inherited source keeps its MIT licence below. LINA's own additions and adaptations use the [MIT licence](../../LICENSE). See [licences and notices](../../docs/licenses.md).
+`crates/method/skills/` adapts work-instruction skills from [LilMGenius/paperthin](https://github.com/LilMGenius/paperthin) (`1306ea4a`, v1.0.0) and [cursor/plugins](https://github.com/cursor/plugins/tree/main/pstack) (`eb55343a`, v0.15.50), and `crates/method/workflows/` translates parts of them for conversation turns. `crates/method/skills/report-document/references/korean-protocol/` holds one file of [Korean Protocol](https://github.com/project820/korean-protocol) (`054f0aa2`, v0.10.1). Each inherited source keeps its MIT licence below. The project's own additions and adaptations use the [MIT licence](../../LICENSE). See [licences and notices](../../docs/licenses.md).
 
 ## paperthin (`1306ea4a`, v1.0.0)
 

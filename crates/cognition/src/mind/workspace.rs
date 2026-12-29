@@ -187,7 +187,12 @@ impl Scoped {
                 if open.is_empty() || rows.is_empty() {
                     break;
                 }
-                let claims: Vec<_> = rows.keys().copied().collect();
+                // Parents answered earlier are not among the rows.
+                let parents = rows.values().flat_map(|row| &row.claim.derived_from);
+                let claims: BTreeSet<_> = (rows.keys().copied())
+                    .chain(parents.filter_map(sequence))
+                    .collect();
+                let claims: Vec<_> = claims.into_iter().collect();
                 for (id, verdict) in self.base.verdicts(owner, &claims).await? {
                     if open.contains(&id)
                         && let (Some(old), Some(new)) =
@@ -217,6 +222,10 @@ impl Scoped {
                 let ends = ends.map(|end| seen.claims.get(&end).cloned().flatten());
                 let evidence = ends.into_iter().collect::<Option<Vec<_>>>();
                 seen.claims.insert(id, evidence.map(|all| all.concat()));
+                continue;
+            }
+            // What this lookup could not identify, another one may.
+            if !rows.contains_key(&id) {
                 continue;
             }
             let allowed = rows.get(&id).is_some_and(|row| {

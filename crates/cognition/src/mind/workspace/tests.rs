@@ -433,8 +433,23 @@ fn a_page_about_a_change_is_readable_where_both_sides_are() {
         };
         block(view.apply(&owner(), &batch)).unwrap();
         let read = |here| {
-            let rows = block(scope(here).view(view.clone()).claims(&owner(), &[4, 5]));
-            rows.unwrap().iter().map(|row| row.seq).collect::<Vec<_>>()
+            // What was read before must not change what can be read now.
+            let orders: [&[&[u64]]; 5] = [
+                &[&[4, 5]],
+                &[&[1], &[2], &[4, 5]],
+                &[&[3], &[4, 5]],
+                &[&[5], &[1], &[4, 5]],
+                &[&[1, 2, 3], &[5], &[4], &[4, 5]],
+            ];
+            let answers = orders.map(|order| {
+                let view = scope(here).view(view.clone());
+                let read = |ids: &&[u64]| block(view.claims(&owner(), ids)).unwrap();
+                let last = order.iter().map(read).last().unwrap();
+                last.iter().map(|row| row.seq).collect::<Vec<_>>()
+            });
+            let [first, rest @ ..] = answers;
+            assert!(rest.iter().all(|answer| *answer == first), "{rest:?}");
+            first
         };
         (read(ALPHA), read(BETA))
     };

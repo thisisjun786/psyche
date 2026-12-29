@@ -17,10 +17,11 @@ use psyche_outlets::{
 };
 use std::{
     fmt,
-    fs::File,
+    fs::{File, TryLockError},
     io::{ErrorKind, Write},
     path::{Path, PathBuf},
     sync::Arc,
+    time::Duration,
 };
 pub use suite::standard;
 
@@ -158,13 +159,39 @@ fn save(file: &Path, record: &Record) -> Result<(), RegistryError> {
 
 /// Hold other processes back while one changes the file.
 fn hold(file: &Path) -> std::io::Result<File> {
-    let lock = File::options()
+    let lock = side(file, "lock")?;
+    lock.lock()?;
+    Ok(lock)
+}
+
+fn side(file: &Path, kind: &str) -> std::io::Result<File> {
+    File::options()
         .create(true)
         .truncate(false)
         .write(true)
-        .open(file.with_extension("lock"))?;
-    lock.lock()?;
+        .open(file.with_extension(kind))
+}
+
+/// Show other processes that a probe runs, until this is dropped or the
+/// process ends. Call it, and [`probing`], only while holding the file.
+fn busy(file: &Path) -> std::io::Result<File> {
+    let lock = side(file, "probe")?;
+    lock.lock_shared()?;
     Ok(lock)
+}
+
+fn probing(file: &Path) -> std::io::Result<bool> {
+    match side(file, "probe")?.try_lock() {
+        Ok(()) => Ok(false),
+        Err(TryLockError::WouldBlock) => Ok(true),
+        Err(TryLockError::Error(error)) => Err(error),
+    }
+}
+
+enum First {
+    Known(Box<Record>),
+    /// Nothing is known. The caller probes while it keeps this lock.
+    Probe(File),
 }
 
 impl Registry {
@@ -207,9 +234,12 @@ impl Registry {
     /// later call sends nothing, also after a restart, a failed probe or a
     /// changed route. A changed route makes the record stale and warns.
     ///
+    /// While another caller's probe has no verdict to offer yet, this waits
+    /// for that probe.
+    ///
     /// # Errors
     /// Fails if the registration is invalid, a record cannot be read or
-    /// written, or the first probe is cancelled.
+    /// written, or the first probe or the wait for it is cancelled.
     pub async fn register(
         &self,
         registration: &Registration,
@@ -218,37 +248,61 @@ impl Registry {
     ) -> Result<Record, RegistryError> {
         registration.check(subject)?;
         let file = self.file(registration)?;
-        {
-            let _lock = hold(&file)?;
-            if let Some(mut record) = load(&file)? {
-                let current = registration.seen();
-                if record.current != current {
-                    record.current = current;
-                    save(&file, &record)?;
-                }
-                self.tell(&record);
-                return Ok(record);
+        let _busy = loop {
+            match self.first(&file, registration)? {
+                Some(First::Known(record)) => return Ok(*record),
+                Some(First::Probe(busy)) => break busy,
+                None => {}
             }
-            // Written before the first trial, so that a crash in between
-            // cannot make the next start probe again.
-            let seen = registration.seen();
-            let record = Record {
-                name: registration.name.clone(),
-                probed: seen.clone(),
-                current: seen,
-                runs: 1,
-                options: unverified(registration, &[]),
-            };
-            save(&file, &record)?;
-        }
+            tokio::select! {
+                biased;
+                () = cancel.cancelled() => return Err(RegistryError::Cancelled),
+                () = tokio::time::sleep(Duration::from_millis(50)) => {}
+            }
+        };
         self.run(&file, registration, 1, subject, cancel).await
+    }
+
+    /// What a registration finds. `None` asks it to wait and look again.
+    fn first(
+        &self,
+        file: &Path,
+        registration: &Registration,
+    ) -> Result<Option<First>, RegistryError> {
+        let _lock = hold(file)?;
+        if let Some(mut record) = load(file)? {
+            let blank = |tried: &Tried| tried.verdict == Verdict::Unverified;
+            if record.options.iter().all(blank) && probing(file)? {
+                return Ok(None);
+            }
+            let current = registration.seen();
+            if record.current != current {
+                record.current = current;
+                save(file, &record)?;
+            }
+            self.tell(&record);
+            return Ok(Some(First::Known(Box::new(record))));
+        }
+        let busy = busy(file)?;
+        // Written before the first trial, so that a crash in between
+        // cannot make the next start probe again.
+        let seen = registration.seen();
+        let record = Record {
+            name: registration.name.clone(),
+            probed: seen.clone(),
+            current: seen,
+            runs: 1,
+            options: unverified(registration, &[]),
+        };
+        save(file, &record)?;
+        Ok(Some(First::Probe(busy)))
     }
 
     /// Try every option again because the host or the person asked for it.
     /// Until it finishes, calls continue on the last verdicts.
     ///
     /// An option without a usable answer keeps its last verdict. If the route
-    /// has changed, the record then stays stale.
+    /// has changed, the record then stays stale, as it does if nothing answered.
     ///
     /// # Errors
     /// Fails if the model is not registered, a record cannot be written or the
@@ -261,8 +315,9 @@ impl Registry {
     ) -> Result<Record, RegistryError> {
         registration.check(subject)?;
         let file = self.file(registration)?;
-        let run = {
+        let (run, _busy) = {
             let _lock = hold(&file)?;
+            let busy = busy(&file)?;
             let seen = registration.seen();
             let mut record = match load(&file) {
                 Ok(Some(record)) => record,
@@ -281,7 +336,7 @@ impl Registry {
             record.runs += 1;
             record.options = unverified(registration, &record.options);
             save(&file, &record)?;
-            record.runs
+            (record.runs, busy)
         };
         self.run(&file, registration, run, subject, cancel).await
     }
@@ -319,6 +374,7 @@ impl Registry {
         // A newer request has started. Its answers count, not these.
         if record.runs == run {
             let mut kept = false;
+            let mut measured = false;
             for new in found {
                 let Some(old) = record.options.iter_mut().find(|o| o.option == new.option) else {
                     continue;
@@ -327,9 +383,10 @@ impl Registry {
                     kept |= old.verdict != Verdict::Unverified;
                 } else {
                     old.verdict = new.verdict;
+                    measured = true;
                 }
             }
-            if !kept {
+            if measured && !kept {
                 record.probed = registration.seen();
             }
             save(file, &record)?;

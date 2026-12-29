@@ -175,6 +175,7 @@ registered model on this computer.
    dropped or replaced.
 3. On every later start call `register` again. It sends nothing, even if the
    first probe failed or was interrupted.
+   If another process is still running that probe, it waits for the result.
 
 `register` compares the route with the one that was probed. If the client
 version, endpoint, protocol or metadata differs, it stores the difference, calls

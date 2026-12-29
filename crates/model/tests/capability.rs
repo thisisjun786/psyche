@@ -403,6 +403,81 @@ async fn a_failed_or_damaged_first_probe_is_not_repeated_by_itself() {
     assert_eq!(files().count(), 1);
 }
 
+/// Holds its answers back until the test lets them go.
+struct Slow {
+    able: Able,
+    started: tokio::sync::Notify,
+    release: tokio::sync::Semaphore,
+}
+
+impl Slow {
+    fn new() -> Self {
+        Self {
+            able: Able::default(),
+            started: tokio::sync::Notify::new(),
+            release: tokio::sync::Semaphore::new(0),
+        }
+    }
+}
+
+impl Subject for Slow {
+    fn ask<'a>(
+        &'a self,
+        trial: &'a Trial,
+        cancel: &'a Cancel,
+    ) -> BoxFuture<'a, Result<Output, Trouble>> {
+        Box::pin(async move {
+            self.started.notify_one();
+            let _permit = self.release.acquire().await.unwrap();
+            self.able.ask(trial, cancel).await
+        })
+    }
+}
+
+#[tokio::test]
+async fn a_registration_waits_for_the_first_probe_of_another() {
+    let folder = tempfile::tempdir().unwrap();
+    let model = registration(route(Lane::Text), standard(Lane::Text));
+    let (subject, idle) = (Slow::new(), Able::default());
+    let (first, _) = registry(folder.path());
+    let (second, _) = registry(folder.path());
+    let cancel = Cancel::default();
+    let others = async {
+        subject.started.notified().await;
+        let stop = Cancel::default();
+        let mut waiting = Box::pin(second.register(&model, &idle, &stop));
+        let short = std::time::Duration::from_millis(120);
+        assert!(tokio::time::timeout(short, &mut waiting).await.is_err());
+        stop.cancel();
+        assert!(matches!(waiting.await, Err(RegistryError::Cancelled)));
+        let waiting = second.register(&model, &idle, &cancel);
+        subject.release.add_permits(1);
+        waiting.await.unwrap()
+    };
+    let (probed, waited) = tokio::join!(first.register(&model, &subject, &cancel), others);
+    assert_eq!(probed.unwrap(), waited);
+    assert_eq!(waited.allow(&standard(Lane::Text)), Ok(()));
+    assert_eq!(idle.asked(), 0);
+}
+
+#[tokio::test]
+async fn a_probe_that_measured_nothing_leaves_a_changed_route_stale() {
+    let folder = tempfile::tempdir().unwrap();
+    let (registry, warnings) = registry(folder.path());
+    let (subject, cancel) = (Able::default(), Cancel::default());
+    subject.down.store(true, Ordering::Relaxed);
+    let mut model = registration(route(Lane::Text), standard(Lane::Text));
+    registry.register(&model, &subject, &cancel).await.unwrap();
+    model.route.provider_or_endpoint = "other".into();
+    let record = registry.reprobe(&model, &subject, &cancel).await.unwrap();
+    assert_eq!(record.stale(), [Change::Endpoint]);
+    registry.register(&model, &subject, &cancel).await.unwrap();
+    assert_eq!(warnings.lock().unwrap().len(), 2);
+    subject.down.store(false, Ordering::Relaxed);
+    let record = registry.reprobe(&model, &subject, &cancel).await.unwrap();
+    assert!(record.stale().is_empty());
+}
+
 /// A Chat Completions provider that answers from the request it reads.
 struct Provider {
     url: String,

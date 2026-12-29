@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-#![doc = include_str!("../README.md")]
+#![doc = include_str!("README.md")]
 #![forbid(unsafe_code)]
 
 mod calls;
@@ -415,3 +415,6 @@ impl Action {
         })
     }
 }
+
+#[cfg(test)]
+mod tests;

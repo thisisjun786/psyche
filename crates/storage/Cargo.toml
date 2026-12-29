@@ -4,6 +4,8 @@ license = "MIT"
 version.workspace = true
 edition = "2024"
 publish = false
+# The original store is history that CI replays. No Psyche program reads it.
+exclude = ["postgres/compose.yaml", "postgres/initdb/", "postgres/migrations/", "postgres/renames.tsv"]
 
 [features]
 postgres-tests = []

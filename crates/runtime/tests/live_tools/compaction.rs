@@ -611,8 +611,8 @@ async fn kill_during_or_after_summary_replays_one_cut() {
 
 #[tokio::test]
 async fn retention_advice_cannot_drop_the_hosts_outstanding_review() {
-    use psyche_compact::{RetentionCandidate, RetentionScore, Unfinished};
     use psyche_runtime::advice::{Advisor, Context, Warning};
+    use psyche_runtime::compact::{RetentionCandidate, RetentionScore, Unfinished};
     struct Rank(AtomicUsize);
     impl Advisor for Rank {
         fn retention(&self, _: Context<'_>, _: &RetentionCandidate) -> Option<u8> {

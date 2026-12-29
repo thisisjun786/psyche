@@ -73,7 +73,7 @@ Psyche keeps a session going. Conversations, goals, workers, accounts, apps and 
 | --- | --- |
 | **Icarus** | Runs as Rust crates. [`crates/runtime/`](crates/runtime/README.md) drives conversations and engine work, with the loop, the journal, permissions, model calls and tools in crates beside it. |
 | **Pieria** | [`crates/behavior/`](crates/behavior/README.md) compiles product definitions into instructions and supplies context through Icarus Outlets. |
-| **Moirai** | [`crates/cognition/`](crates/cognition/README.md) learns from ended conversations and recalls in later ones, as a Plug and a worker for Icarus. It also holds the trust ranking, the ontology rules and the packing of memories. |
+| **Moirai** | [`crates/cognition/`](crates/cognition/README.md) learns from ended conversations and recalls in later ones, as a Plug and a worker for Icarus. It also holds the ontology rules and the packing of memories. |
 | **Cradle** | [`crates/world/`](crates/world/README.md) moves meetings and days of characters forward, as a worker for Icarus. |
 | **Mnemosyne** | [`crates/storage/`](crates/storage/README.md) holds recovery code, the database schema, migrations, large file store and the [build for the bundled PostgreSQL server](crates/storage/postgres/server/README.md) |
 | **Larnax** | [`crates/method/`](crates/method/README.md) selects reviewed methods and pins the chosen version for a run. |

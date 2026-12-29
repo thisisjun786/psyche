@@ -1,4 +1,8 @@
 // SPDX-License-Identifier: MIT
+mod late;
+mod lifecycle;
+mod worker;
+
 use psyche_types::*;
 use std::{
     fs,

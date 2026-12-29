@@ -57,15 +57,15 @@ Shared schemas and the module graph live in [`contracts/`](../../contracts/READM
 
 | Package | Folder | Owner | Licence | Purpose |
 | --- | --- | --- | --- | --- |
-| `psyche-runtime` | [`crates/runtime/`](../../crates/runtime/README.md) | Icarus | MIT | Combines the loop, Outlets, journal, permissions and tools |
+| `psyche-runtime` | [`crates/runtime/`](../../crates/runtime/README.md) | Icarus | MIT | Combines the loop, Outlets, journal, permissions and tools. It holds [child sessions](../../crates/runtime/src/children/README.md) and [compaction](../../crates/runtime/src/compact/README.md) |
 | `psyche-types` | [`crates/types/`](../../crates/types/README.md) | Icarus | MIT | Shared identities, calls, journal entries, child recovery and model data |
 | `psyche-loop` | [`crates/loop/`](../../crates/loop/README.md) | Icarus | MIT | State transitions for run events and host effects |
 | `psyche-record` | [`crates/record/`](../../crates/record/README.md) | Icarus | MIT | File-backed session journals, crash recovery and durable approval records |
 | `psyche-model` | [`crates/model/`](../../crates/model/README.md) | Icarus, RIYA | MIT | RIYA transport, subscriptions, stream collection, the budget ledger and judgments |
-| `psyche-children` | [`crates/children/`](../../crates/children/README.md) | Icarus | MIT | Child session lifecycle and recovery |
-| `psyche-compact` | [`crates/compact/`](../../crates/compact/README.md) | Icarus | MIT | Context compaction and continuation summaries |
 | `psyche-tools` | [`crates/tools/`](../../crates/tools/README.md) | Icarus | MIT | Tool runner and `psyche-worker` helper |
 | `psyche-masking` | [`crates/masking/`](../../crates/masking/README.md) | Icarus | MIT | Secret and personal data masking |
+
+Code that only the runtime uses is a module of `psyche-runtime`. Two small packages stay separate for a reason. `psyche-loop` builds with `no_std` and takes no external library, which a module could not enforce. `psyche-masking` uses no other Psyche package, so any program can mask text with it.
 
 ## Other engines and adapters
 
@@ -81,6 +81,16 @@ Shared schemas and the module graph live in [`contracts/`](../../contracts/READM
 | `psyche-seat-pg` | [`crates/seat-pg/`](../../crates/seat-pg/README.md) | Mnemosyne | MIT | PostgreSQL session storage and commit Outlets |
 | `psyche-method` | [`crates/method/`](../../crates/method/README.md) | Larnax | MIT | Larnax method selection, package review, kit checks and the design map |
 | `psyche-mock-gateway` | [`crates/mock-gateway/`](../../crates/mock-gateway/README.md) | RIYA | MIT | Local HTTP server for deterministic model tests |
+
+## Older parts that stay
+
+These parts predate the current engines. Each still reads stored data or serves a documented setting. Remove one only after its condition holds.
+
+| Part | Who still uses it | Remove it when |
+| --- | --- | --- |
+| [Migrations of the original store](../store.md#migrations) in `crates/storage/postgres/migrations/` | Stores created before Psyche Core, `crates/storage/tests/upgrade.sh`, and the restore test for dependency tables. No Psyche program contains them, and `tests/ci/test_original_store.py` keeps it so | No such store is left to upgrade or restore. Then move the files to an archive repository together with that rehearsal and the migration checks |
+| Short-fact worker, `Moirai` and `Recall` in `crates/cognition/src/moirai/` | `PSYCHE_MIND=off`, the [evaluation baseline](../../apps/psyche-core/README.md#memory-worker) and cores that use memory without Mind | A release has dropped the setting. Keep `Remember` and the readers of saved facts, because Mind uses them |
+| Planned simulation, `World` in `crates/world/src/draw/` and `crates/world/src/schedule.rs` | A `cradle.json` that holds an array, and the assembly kit's tests | A release converts such plans to a village. Keep the answer parser and memory checks in that folder, because `Living` uses them |
 
 ## Record ownership
 

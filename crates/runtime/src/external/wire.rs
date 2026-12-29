@@ -14,7 +14,7 @@ pub(super) struct Request {
 
 impl Request {
     pub fn encode(&self, protocol: Protocol, id: &str) -> Option<Vec<u8>> {
-        if self.task.trim().is_empty() || !psyche_children::worker::valid_outputs(&self.outputs) {
+        if self.task.trim().is_empty() || !crate::children::worker::valid_outputs(&self.outputs) {
             return None;
         }
         let mut params = json!({"task":self.task,"outputs":self.outputs});

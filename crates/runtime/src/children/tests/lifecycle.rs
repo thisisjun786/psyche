@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
-mod common;
-use common::*;
-use psyche_children::{Action, Children};
+use super::*;
+use crate::children::{Action, Children};
 use psyche_types::{events::Event, *};
 use std::{fs, io, path::Path};
 

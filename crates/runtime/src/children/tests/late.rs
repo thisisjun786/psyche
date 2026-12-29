@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
-mod common;
-use common::*;
-use psyche_children::Children;
+use super::*;
+use crate::children::Children;
 use psyche_types::{events::Event, *};
 
 fn push(items: &mut Vec<Item>, event: Entry) {

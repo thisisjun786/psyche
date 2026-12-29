@@ -1,4 +1,4 @@
-# psyche-compact
+# Compaction
 
 Choose what stays in a long conversation without editing the journal. An
 interactive assistant and a batch investigator can use the same policy. The
@@ -6,7 +6,7 @@ runtime owns the session lock, the model, cancellation and durable appends.
 
 1. Call `plan` on the session's typed items, the budget and trigger, and
    a token cost function. Charge a `Placed` event for the actual message it
-   places. `prepare` is an alias for `plan`. The lower-level `plan_groups`
+   places. The lower-level `plan_groups`
    selects the boundary from visible groups in journal order.
    A group includes the entire assistant call batch and all its results. Charge
    the cost of opaque reasoning too. Flag unresolved groups with `Protect`.
@@ -153,7 +153,7 @@ after sync continues at the next whole group. The host never includes the
 entry in model history, user history, exports or forks. Only its validated
 summary text can be input to another rebuild piece.
 
-Run `cargo test --locked -p psyche-compact`. The tests cover repeated cuts,
+Run `cargo test --locked -p psyche-runtime --lib compact::`. The tests cover repeated cuts,
 protected groups, damaged frontiers, focused shortening, overflow and withdrawal.
 
 Design references include the pi compaction guide, senpi's compaction and

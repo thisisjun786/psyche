@@ -33,8 +33,31 @@ pub(super) fn record(seq: u64) -> SourceRef {
 
 impl Log {
     pub async fn read(&self) -> Result<Rows, &'static str> {
-        // Take the frontier first. A row that lands in between makes the next
-        // write fail its comparison and read again.
+        for _ in 0..ATTEMPTS {
+            let latest = self.latest().await?;
+            let mut rows: Vec<Record> = Vec::new();
+            loop {
+                let after = rows.last().map_or(0, |row| row.seq);
+                let page = self
+                    .seat
+                    .read(ENGINE, &self.owner, after, PAGE)
+                    .await
+                    .map_err(|_| UNAVAILABLE)?;
+                if page.is_empty() {
+                    break;
+                }
+                rows.extend(page);
+            }
+            // A later row may replace one that was erased during this read.
+            // Dropping either would make standing rows look abandoned.
+            if rows.last().is_none_or(|row| row.seq <= latest) {
+                return Ok(Rows { latest, rows });
+            }
+        }
+        Err(BUSY)
+    }
+
+    async fn latest(&self) -> Result<u64, &'static str> {
         let mut latest = 0;
         loop {
             let page = self
@@ -42,24 +65,11 @@ impl Log {
                 .done(ENGINE, &self.owner, latest, PAGE)
                 .await
                 .map_err(|_| UNAVAILABLE)?;
-            let Some((seq, _)) = page.last() else { break };
+            let Some((seq, _)) = page.last() else {
+                return Ok(latest);
+            };
             latest = *seq;
         }
-        let mut rows: Vec<Record> = Vec::new();
-        loop {
-            let after = rows.last().map_or(0, |row| row.seq);
-            let page = self
-                .seat
-                .read(ENGINE, &self.owner, after, PAGE)
-                .await
-                .map_err(|_| UNAVAILABLE)?;
-            if page.is_empty() {
-                break;
-            }
-            rows.extend(page);
-        }
-        rows.retain(|row| row.seq <= latest);
-        Ok(Rows { latest, rows })
     }
 
     /// Returns `None` if another writer came first. Read again and decide anew.

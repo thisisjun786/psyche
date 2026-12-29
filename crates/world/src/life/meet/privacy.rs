@@ -556,14 +556,19 @@ fn a_want_is_for_its_owner_to_say_and_never_carries_a_secret() {
     assert!(script(&s, &l, &[say(open)]).is_ok());
     assert!(script(&s, &l, &[say("Reed forged the tide records.")]).is_err());
 
-    // A secret of a single word is found too, and an empty one takes nothing away.
+    // A secret of a single word is found too, here also in Korean ("is pregnant"),
+    // and an empty one takes nothing away.
     let mut short = s.clone();
     let reed = short.cast.iter_mut().find(|p| p.id == "reed").unwrap();
-    reed.secrets = vec!["임신했다".into(), "Bankrupt.".into(), String::new()];
+    reed.secrets = vec![
+        "\u{c784}\u{c2e0}\u{d588}\u{b2e4}".into(),
+        "Bankrupt.".into(),
+        String::new(),
+    ];
     let kept = "Hopes for work at the bank.";
     reed.wants = [
-        "임신했다",
-        "임신했다고 말하기",
+        "\u{c784}\u{c2e0}\u{d588}\u{b2e4}",
+        "\u{c784}\u{c2e0}\u{d588}\u{b2e4}\u{ace0} \u{b9d0}\u{d558}\u{ae30}",
         "A loan, being BANKRUPT",
         kept,
     ]

@@ -333,30 +333,32 @@ pub(crate) fn serve(
     let calls = crate::calls::Calls::from_env().map_err(|e| Failure::new(Exit::Config, e))?;
     // Identifiers can be echoed before any session opens. Include the
     // auxiliary credentials that Core masks when it opens the journal.
-    let mut auxiliary = Vec::new();
-    if let Ok(key) = std::env::var("PSYCHE_JUDGMENT_API_KEY") {
-        auxiliary.push(key);
-    }
-    if let Ok(address) = std::env::var(crate::database::SETTING)
-        && address != crate::database::MANAGED
-    {
-        let (_, secrets) =
-            psyche_seat_pg::local_config(&address).map_err(|_| config(crate::database::INVALID))?;
-        auxiliary.extend(secrets);
-    }
-    let short = |s: &crate::config::Gateway| !crate::config::mask_credential(&s.api_key);
-    if settings.as_ref().is_some_and(short)
+    const SHORT: &str = "bridge credentials must be at least eight bytes";
+    let judgment = std::env::var("PSYCHE_JUDGMENT_API_KEY").ok();
+    let short = |s: &str| !crate::config::mask_credential(s);
+    if settings.as_ref().is_some_and(|g| short(&g.api_key))
         || !calls.maskable()
-        || auxiliary.iter().any(|s| !crate::config::mask_credential(s))
+        || judgment.as_deref().is_some_and(short)
     {
-        return Err(config("bridge credentials must be at least eight bytes"));
+        return Err(config(SHORT));
     }
     let mut hidden = settings
         .map(crate::config::Gateway::into_hidden)
         .unwrap_or_default();
     hidden.extend(calls.hidden());
     crate::config::mask_keychain(&mut hidden).map_err(|e| Failure::new(Exit::Config, e))?;
-    hidden.extend(auxiliary);
+    hidden.extend(judgment);
+    if let Ok(address) = std::env::var(crate::database::SETTING)
+        && address != crate::database::MANAGED
+    {
+        let (_, secrets) =
+            psyche_seat_pg::local_config(&address).map_err(|_| config(crate::database::INVALID))?;
+        // The whole address needs masking even for a passwordless socket.
+        if secrets.iter().any(|s| s != &address && short(s)) {
+            return Err(config(SHORT));
+        }
+        hidden.extend(secrets);
+    }
     let cwd = cwd.canonicalize()?;
     let home = crate::config::home().map_err(config)?;
     let scope = Scope::new(&cwd)?;

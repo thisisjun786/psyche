@@ -677,38 +677,44 @@ fn mcp_progress_belongs_to_one_pending_turn_and_can_be_reused_afterwards() {
     assert!(!requests[2].to_string().contains("first session only"));
 }
 
+fn probe_ids(mode: &str, address: &str, ids: &[&str]) -> std::process::Output {
+    let root = tempfile::tempdir().unwrap();
+    let work = root.path().join("work");
+    fs::create_dir(&work).unwrap();
+    let mut child = support::binary()
+        .current_dir(work)
+        .env("PSYCHE_HOME", root.path().join("home"))
+        .env("ICARUS_BASE_URL", "http://127.0.0.1:1")
+        .env("ICARUS_API_KEY", KEY)
+        .env("PSYCHE_JUDGMENT_URL", "http://127.0.0.1:1")
+        .env("PSYCHE_JUDGMENT_MODEL", "fixture")
+        .env("PSYCHE_JUDGMENT_API_KEY", "judgment-fixture")
+        .env("PSYCHE_SEAT_POSTGRES", address)
+        .stderr(Stdio::piped())
+        .args(["t3", mode])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    for id in ids {
+        writeln!(
+            child.stdin.as_mut().unwrap(),
+            "{}",
+            json!({"jsonrpc":"2.0","method":"ping","id":id})
+        )
+        .unwrap();
+    }
+    child.wait_with_output().unwrap()
+}
+
 #[test]
 fn auxiliary_credentials_are_never_echoed_as_rpc_ids() {
     for mode in ["acp", "mcp"] {
-        let root = tempfile::tempdir().unwrap();
-        let work = root.path().join("work");
-        fs::create_dir(&work).unwrap();
-        let mut child = support::binary()
-            .current_dir(work)
-            .env("PSYCHE_HOME", root.path().join("home"))
-            .env("ICARUS_BASE_URL", "http://127.0.0.1:1")
-            .env("ICARUS_API_KEY", KEY)
-            .env("PSYCHE_JUDGMENT_URL", "http://127.0.0.1:1")
-            .env("PSYCHE_JUDGMENT_MODEL", "fixture")
-            .env("PSYCHE_JUDGMENT_API_KEY", "judgment-fixture")
-            .env(
-                "PSYCHE_SEAT_POSTGRES",
-                "postgres://local:seat%2Dfixture@localhost/db",
-            )
-            .args(["t3", mode])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .unwrap();
-        for id in ["judgment-fixture", "seat-fixture", "seat%2Dfixture"] {
-            writeln!(
-                child.stdin.as_mut().unwrap(),
-                "{}",
-                json!({"jsonrpc":"2.0","method":"ping","id":id})
-            )
-            .unwrap();
-        }
-        let result = child.wait_with_output().unwrap();
+        let result = probe_ids(
+            mode,
+            "postgres://local:seat%2Dfixture@localhost/db",
+            &["judgment-fixture", "seat-fixture", "seat%2Dfixture"],
+        );
         assert!(result.status.success());
         let replies: Vec<Value> = serde_json::Deserializer::from_slice(&result.stdout)
             .into_iter()
@@ -720,5 +726,21 @@ fn auxiliary_credentials_are_never_echoed_as_rpc_ids() {
                 .iter()
                 .all(|reply| reply["id"].is_null() && reply["error"]["code"] == -32600)
         );
+    }
+}
+
+#[test]
+fn a_short_socket_address_is_masked_but_only_passwords_need_eight_bytes() {
+    for mode in ["acp", "mcp"] {
+        let address = "host=/a";
+        let result = probe_ids(mode, address, &[address]);
+        assert!(result.status.success());
+        let reply: Value = serde_json::from_slice(&result.stdout).unwrap();
+        assert!(reply["id"].is_null());
+        assert_eq!(reply["error"]["code"], -32600);
+
+        let refused = probe_ids(mode, "host=/a password=tiny", &[]);
+        assert_eq!(refused.status.code(), Some(3));
+        assert!(String::from_utf8_lossy(&refused.stderr).contains("eight bytes"));
     }
 }

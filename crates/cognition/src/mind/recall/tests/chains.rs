@@ -281,6 +281,36 @@ fn the_latest_line_of_facts_comes_first_when_every_step_has_two_values() {
 }
 
 #[test]
+fn a_change_announced_for_later_leaves_todays_chain_in_place() {
+    let texts = [
+        "Ben Stone is married to Amy Reed.",
+        "Amy Reed is a citizen of Iceland.",
+        "Ben Stone is married to Cora Lane.",
+        "Cora Lane is a citizen of Portugal.",
+    ];
+    let lines = || (1..).zip(texts).map(|(n, text)| line(n, text)).collect();
+    let o = owner("a");
+    let links = |view: &MemoryView, now| -> Vec<_> {
+        let question = "What is the citizenship of the spouse of Ben Stone?";
+        let q = Query::new(&o, question, Moment(now));
+        let links = run(super::super::chain::walk(view, &q)).unwrap();
+        links.into_iter().map(|l| l.text).collect()
+    };
+    // The date is in the decision, or only in the new statement.
+    for decided in [true, false] {
+        let mut later = plain(3, texts[2]);
+        if !decided {
+            later.held.from = Some(Moment(5_000));
+        }
+        let view = load(lines(), vec![(1, plain(1, texts[0])), (3, later)]);
+        let boundary = decided.then_some(Moment(5_000));
+        decide(&view, 1, 3, Standing::Replaces(Why::Changed), boundary);
+        assert_eq!(links(&view, 4_999), texts[..2]);
+        assert_eq!(links(&view, 5_000), texts[2..]);
+    }
+}
+
+#[test]
 fn a_denial_is_not_a_value_and_a_title_still_states_one() {
     let o = owner("a");
     let q = Query::new(&o, "What is the capital of Italy?", Moment(1_000));

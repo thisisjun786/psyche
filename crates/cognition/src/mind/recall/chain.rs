@@ -11,7 +11,7 @@ use super::{
 };
 use crate::mind::{
     claim::{Moment, Ref, Standing, Why},
-    ports::{Hit, Item, View},
+    ports::{Hit, Item, Kept, View},
 };
 use psyche_outlets::commit::Unsure;
 use std::{
@@ -523,6 +523,72 @@ impl Reader<'_> {
         })
     }
 
+    /// Claims that the question's tense rules out, by the same rules as
+    /// `Evidence::retire`. A change announced for later has not happened yet,
+    /// so until then its new value is ruled out instead of the old one.
+    async fn settled(&self, view: &dyn View, rows: &[Kept]) -> Result<BTreeSet<u64>, Unsure> {
+        let q = self.query;
+        let mut out = BTreeSet::new();
+        if self.tense == Tense::History || rows.is_empty() {
+            return Ok(out);
+        }
+        let present = self.tense == Tense::Present;
+        let future = |at: Option<Moment>| at.is_some_and(|at| at > q.now);
+        let ids: Vec<_> = rows.iter().map(|row| row.seq).collect();
+        let changes: Vec<_> = view
+            .verdicts(q.owner, &ids)
+            .await?
+            .into_iter()
+            .filter(|(_, v)| q.scope.known_by.is_none_or(|cut| v.learned_at <= cut))
+            .filter_map(|(_, v)| match v.standing {
+                Standing::Replaces(why) => {
+                    Some((sequence(&v.earlier)?, sequence(&v.later)?, why, v.boundary))
+                }
+                _ => None,
+            })
+            .collect();
+        // The new value may not mention what was looked up, and it can hold
+        // the only date.
+        let missing: Vec<_> = changes
+            .iter()
+            .filter(|(_, new, _, boundary)| boundary.is_none() && !ids.contains(new))
+            .map(|(_, new, ..)| *new)
+            .collect();
+        let others = if present && !missing.is_empty() {
+            view.recallable_at(q.owner, &missing, q.scope.known_by)
+                .await?
+        } else {
+            vec![]
+        };
+        let begins = |id: u64| {
+            let row = rows.iter().chain(&others).find(|row| row.seq == id)?;
+            row.claim.held.from
+        };
+        if present {
+            let ahead = rows.iter().filter(|row| future(row.claim.held.from));
+            out.extend(ahead.map(|row| row.seq));
+            // Without a verdict the replacement is part of the new record.
+            let inline = rows.iter().filter(|row| {
+                row.replaced_by.is_some_and(|new| !future(begins(new)))
+                    && !changes.iter().any(|(old, ..)| *old == row.seq)
+            });
+            out.extend(inline.map(|row| row.seq));
+        }
+        for (old, new, why, boundary) in changes {
+            match why {
+                Why::Corrected => {
+                    out.insert(old);
+                }
+                Why::Changed | Why::Reread if present => {
+                    let ahead = future(boundary.or_else(|| begins(new)));
+                    out.insert(if ahead { new } else { old });
+                }
+                Why::Changed | Why::Reread | Why::Ended => {}
+            }
+        }
+        Ok(out)
+    }
+
     /// Load entries. Invented ones and settled predecessors lead nowhere, and
     /// neither do the originals that only they cite. A question about the past
     /// still follows what was true once, but never a corrected mistake.
@@ -542,28 +608,11 @@ impl Reader<'_> {
         } else {
             view.recallable_at(q.owner, &ids, q.scope.known_by).await?
         };
-        let replaced: Vec<_> = rows
-            .iter()
-            .filter(|row| row.replaced_by.is_some())
-            .map(|row| row.seq)
-            .collect();
-        let settled: BTreeSet<_> = match self.tense {
-            Tense::Present => replaced.into_iter().collect(),
-            Tense::Past if !replaced.is_empty() => {
-                let verdicts = view.verdicts(q.owner, &replaced).await?;
-                verdicts
-                    .iter()
-                    .filter(|(_, v)| v.standing == Standing::Replaces(Why::Corrected))
-                    .filter(|(_, v)| q.scope.known_by.is_none_or(|cut| v.learned_at <= cut))
-                    .filter_map(|(_, v)| sequence(&v.earlier))
-                    .collect()
-            }
-            Tense::Past | Tense::History => BTreeSet::new(),
-        };
+        let settled = self.settled(view, &rows).await?;
         let (gone, live): (Vec<_>, Vec<_>) = rows
             .into_iter()
             .partition(|row| row.claim.fiction || settled.contains(&row.seq));
-        let cited = |row: &crate::mind::ports::Kept| -> Vec<Ref> {
+        let cited = |row: &Kept| -> Vec<Ref> {
             row.claim.evidence.iter().map(|q| q.line.clone()).collect()
         };
         let standing: BTreeSet<_> = live.iter().flat_map(cited).collect();

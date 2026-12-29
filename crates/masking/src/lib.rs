@@ -3157,6 +3157,24 @@ mod tests {
     }
 
     #[test]
+    fn yaml_properties_do_not_hide_the_owner_of_a_flow_collection() {
+        for (marks, collection) in [
+            ("&credentials", r#"{input-otp: "^1.2.4"}"#),
+            ("!!map", r#"{"input-otp": "^1.2.4"}"#),
+            ("&credentials !!seq", r#"[{'auth-token': '^1.2.4'}]"#),
+            ("!<tag:yaml.org,2002:map> &credentials", r#"{"input-otp": "^1.2.4"}"#),
+        ] {
+            let private = format!("password: {marks} {collection}");
+            let public = format!("dependencies: {marks} {collection}");
+            for text in [&private, &public] {
+                for masked in [stored(text), captured(text), file_content(text, false), model_content(text)] {
+                    assert_eq!(masked.contains("^1.2.4"), text == &public, "{masked}");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn secret_containers_protect_versions_before_decoding() {
         for text in [
             r#"{"password":{"input-otp":"^1.2.4","input-otp":null}}"#,

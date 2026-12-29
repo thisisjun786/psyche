@@ -13,7 +13,7 @@ use psyche_outlets::{
     usage::merge,
     wire::visible_text,
 };
-use psyche_types::{CallProfile, Json, Lane, Shape};
+use psyche_types::{BudgetStop, CallProfile, Json, Lane, Shape};
 use serde_json::{Map, Value, json};
 use std::{num::NonZeroUsize, sync::Arc, time::Duration};
 use tokio::time::sleep;
@@ -28,7 +28,11 @@ const AGAIN: &str = "Return only a JSON value matching the requested schema.";
 const LIMIT_MS: u64 = 60_000;
 /// End a send here, before the caller drops it, so that it counts as a failure.
 const ANSWER_WITHIN: Duration = Duration::from_millis(LIMIT_MS - 1000);
-const RETRY: Duration = Duration::from_secs(2);
+/// Waits after a passing failure if the provider names none. One quick retry
+/// often meets the same rate limit again.
+const RETRIES: [Duration; 2] = [Duration::from_secs(2), Duration::from_secs(6)];
+/// Look again this soon while another call holds the only slot.
+const BUSY: Duration = Duration::from_millis(500);
 const BATCH: NonZeroUsize = NonZeroUsize::new(super::MAX_BATCH).unwrap();
 
 /// Asks any [`Model`], such as a [`Gateway`](crate::Gateway). Meter that model
@@ -90,7 +94,8 @@ impl ModelJudge {
         })
     }
 
-    /// One retry after a passing failure and one more try at the shape.
+    /// Two retries after passing failures and one more try at the shape. A
+    /// send that has to wait for another call was never made, so it is not one.
     async fn ask(
         &self,
         questions: &[JudgmentQuestion],
@@ -101,7 +106,7 @@ impl ModelJudge {
         let Some(mut request) = self.request(questions) else {
             return Ok(vec![]);
         };
-        let (mut retried, mut corrected) = (false, false);
+        let (mut retries, mut corrected) = (RETRIES.into_iter(), false);
         loop {
             match self.attempt(&request, cancel, spent).await {
                 Ok(answer) => {
@@ -116,15 +121,17 @@ impl ModelJudge {
                     request.messages[0].blocks.push(Block::Text(AGAIN.into()));
                 }
                 Err(ModelError::TooLong) => return Ok(vec![]),
+                Err(ModelError::BudgetDeferred(BudgetStop::Busy)) => sleep(BUSY).await,
                 Err(ModelError::BudgetDeferred(stop)) => {
                     return Err(ProviderError::BudgetDeferred(stop));
                 }
-                Err(error @ (ModelError::Later { .. } | ModelError::MalformedStream(_)))
-                    if !std::mem::replace(&mut retried, true) =>
-                {
+                Err(error @ (ModelError::Later { .. } | ModelError::MalformedStream(_))) => {
+                    let Some(wait) = retries.next() else {
+                        return Err(ProviderError::Transient);
+                    };
                     sleep(match error {
                         ModelError::Later { after_ms: Some(ms) } => Duration::from_millis(ms),
-                        _ => RETRY,
+                        _ => wait,
                     })
                     .await;
                 }
@@ -264,8 +271,31 @@ fn spread(count: usize, chosen: usize, confidence: f64) -> Vec<f32> {
     (0..count).map(|i| share(i) as f32).collect()
 }
 
+/// The one complete answer in the text. Not every provider enforces the
+/// schema, so it may stand in a code fence or beside a sentence. Two answers
+/// that disagree are none.
 fn read_all(questions: &[JudgmentQuestion], text: &str) -> Option<Vec<(u64, Judgment)>> {
-    let answers: Value = serde_json::from_str(text).ok()?;
+    let mut found = None;
+    let mut rest = text;
+    while let Some(start) = rest.find('{') {
+        rest = &rest[start..];
+        let mut values = serde_json::Deserializer::from_str(rest).into_iter::<Value>();
+        let Some(Ok(value)) = values.next() else {
+            rest = &rest[1..];
+            continue;
+        };
+        rest = &rest[values.byte_offset()..];
+        if let Some(answers) = read_object(questions, &value) {
+            if found.as_ref().is_some_and(|other| *other != answers) {
+                return None;
+            }
+            found = Some(answers);
+        }
+    }
+    found
+}
+
+fn read_object(questions: &[JudgmentQuestion], answers: &Value) -> Option<Vec<(u64, Judgment)>> {
     questions
         .iter()
         .enumerate()

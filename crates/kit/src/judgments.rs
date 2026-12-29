@@ -120,15 +120,27 @@ impl JudgmentOutlet for Detached {
 
 /// Notices whether every question was answered. Doubt is an answer. A judge
 /// that is down, late or out of budget gives none.
-pub struct Watched<'a>(&'a dyn JudgmentOutlet, AtomicBool);
+pub struct Watched<'a>(&'a dyn JudgmentOutlet, OnceLock<Missing>);
+
+/// Why a question has no answer. Holds no text of the question.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Missing {
+    Answer(FallbackReason),
+    Batch(JudgmentError),
+}
 
 impl<'a> Watched<'a> {
     pub fn new(outlet: &'a dyn JudgmentOutlet) -> Self {
-        Self(outlet, AtomicBool::new(true))
+        Self(outlet, OnceLock::new())
     }
 
     pub fn answered(&self) -> bool {
-        self.1.load(Ordering::Relaxed)
+        self.missing().is_none()
+    }
+
+    /// The first cause, for the host's own log.
+    pub fn missing(&self) -> Option<Missing> {
+        self.1.get().copied()
     }
 }
 
@@ -144,12 +156,16 @@ impl JudgmentOutlet for Watched<'_> {
     ) -> BoxFuture<'a, Result<Vec<JudgmentOutcome>, JudgmentError>> {
         Box::pin(async move {
             let answers = self.0.judge(request, cancel).await;
-            let whole = answers.as_ref().is_ok_and(|answers| {
-                answers
-                    .iter()
-                    .all(|a| matches!(a, Ok(_) | Err(FallbackReason::LowConfidence)))
-            });
-            self.1.fetch_and(whole, Ordering::Relaxed);
+            let missing = match &answers {
+                Err(error) => Some(Missing::Batch(*error)),
+                Ok(answers) => answers.iter().find_map(|answer| match answer {
+                    Ok(_) | Err(FallbackReason::LowConfidence) => None,
+                    Err(reason) => Some(Missing::Answer(*reason)),
+                }),
+            };
+            if let Some(missing) = missing {
+                let _ = self.1.set(missing);
+            }
             answers
         })
     }

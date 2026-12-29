@@ -364,7 +364,7 @@ fn a_follow_up_the_person_asked_for_is_sent() {
     let input = asked[0]["input"][0]["content"].to_string();
     assert!(input.contains("one of ["), "{input}");
     assert!(
-        input.contains("the person asked for this message"),
+        input.contains("The person asked for this message"),
         "{input}"
     );
     assert!(!input.contains("skill") && !input.contains("Nobody has asked"));
@@ -444,6 +444,77 @@ fn nothing_is_said_unprompted_if_nobody_can_judge_it() {
     assert!(rpc.silent("check_in"));
     // The conversation goes on.
     rpc.say("Anything new?");
+}
+
+/// A judgment of the background model has the slot of judgments. Failures of
+/// one outage must not keep the agent quiet for the rest of the day.
+#[test]
+fn check_ins_return_as_soon_as_the_model_can_judge_again() {
+    let mut desk = Desk::new(9, 1);
+    desk.policy.as_object_mut().unwrap().remove("decision");
+    let alive = Arc::new(AtomicBool::new(false));
+    let writer = judging_while(alive.clone(), |kind, _| match kind {
+        "yes" => json!({"yes":0.95}),
+        _ => json!({"choice":"send it now","confidence":0.95}),
+    });
+    let mut command = desk.command("ada");
+    command.env("ICARUS_BASE_URL", writer.base_url());
+    let mut rpc = Rpc::open(command, "ada");
+    for _ in 0..2 {
+        check_in(&mut rpc, "Lunch?");
+        let dropped = rpc.wait("check_in_dropped");
+        assert_eq!(dropped["reason"], "judgment_unavailable", "{dropped}");
+    }
+    alive.store(true, Ordering::Relaxed);
+    check_in(&mut rpc, "Lunch?");
+    assert_eq!(rpc.wait("check_in")["text"], "Lunch?");
+    rpc.close();
+    assert_eq!(
+        holding(desk.root.path(), r#""task":"Periodic""#),
+        Vec::<std::path::PathBuf>::new()
+    );
+}
+
+/// The person's situation reaches the judge below a rule that welcomes help
+/// with a task, so a host can rely on the difference.
+#[test]
+fn help_with_a_task_is_sent_and_an_interruption_is_not() {
+    let mut desk = Desk::new(9, 1);
+    desk.policy.as_object_mut().unwrap().remove("decision");
+    let writer = judging(|kind, input| {
+        let helps = input.contains("specific, practical help")
+            && input.contains("Editing a budget by hand")
+            && !input.contains("Do Not Disturb until");
+        match kind {
+            "yes" => json!({"yes":if helps { 0.9 } else { 0.1 }}),
+            _ if helps => json!({"choice":"send it now","confidence":0.9}),
+            _ => json!({"choice":"remain silent","confidence":0.9}),
+        }
+    });
+    let mut command = desk.command("ada");
+    command.env("ICARUS_BASE_URL", writer.base_url());
+    let mut rpc = Rpc::open(command, "ada");
+    let text = "I can add the totals. Shall I?";
+    for (activity, kind) in [
+        ("Editing a budget by hand.", "check_in"),
+        (
+            "Editing a budget by hand. Do Not Disturb until 16:00.",
+            "check_in_dropped",
+        ),
+        ("Watching a film.", "check_in_dropped"),
+    ] {
+        rpc.ask(json!({"type":"check_in","text":text,"activity":activity}));
+        let event = rpc
+            .until(
+                |e| e["type"] == "check_in" || e["type"] == "check_in_dropped",
+                Duration::from_secs(20),
+            )
+            .expect("a check-in is sent or reported");
+        assert_eq!(event["type"], kind, "{activity}: {event}");
+    }
+    // Working is no reason for silence in the evidence either.
+    let input = private(&writer)[0]["input"].to_string();
+    assert!(!input.contains("if they are busy"), "{input}");
 }
 
 #[test]

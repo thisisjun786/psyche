@@ -53,17 +53,31 @@ pub async fn suggest(
     })
 }
 
-/// Judged on whether the person wants to hear it, not on whether it is useful.
-/// Help offered to somebody who is getting on well is an interruption.
+/// Reasons for silence come first and outweigh useful help. Somebody at work
+/// has a use for help with that work, and somebody at leisure has none.
 const SEND_FIRST: &str = "Should the agent send this message now or remain silent? \
-    Being relevant or helpful is not enough. Send it only if the evidence shows one of these: \
-    the person asked for this message or said they would like it, and that time has come. \
-    The person is asking for help. The person is visibly stuck, such as failing repeatedly at \
-    the same thing. An earlier request still counts while they work, travel or relax. \
-    Otherwise remain silent, above all while they are browsing, searching, reading, writing or \
-    working smoothly on their own.";
-const WELCOME: &str = "Does the person want to be interrupted with this message now, \
-    because they asked for it or need help, rather than merely finding it useful?";
+    First look for a reason to remain silent. \
+    The person asked for quiet or distance, or is upset by contact. \
+    It is night there and nothing shows that they are awake. \
+    They are in a meeting or on a call, presenting, driving, resting or asleep, or said or \
+    showed that they are concentrating or too busy to be disturbed. Simply working on \
+    something is not such a sign. \
+    They are passively watching, listening, scrolling, playing or reading for pleasure, with no \
+    task that needs help. \
+    The message is small talk, praise or a general offer of help, repeats what was already said \
+    or done, or is unrelated to what they are doing. \
+    If any of these holds, remain silent, unless the person asked for this very message and has \
+    not asked for quiet since. Such a request still counts while they work, travel or relax. \
+    Otherwise send it if one of these holds. \
+    The person asked for this message or said they would like it, and that time has come. \
+    The person is asking for help or is stuck, such as failing repeatedly at the same thing. \
+    The person is in the middle of a task, such as writing, coding, researching or planning, and \
+    the message offers specific, practical help that they can use on that task right now. They \
+    need not have asked, and may be getting on well. \
+    If none of these holds, remain silent.";
+const WELCOME: &str = "Is this message welcome now, because the person asked for it, needs help \
+    or can use its specific help on the task they are doing, and nothing shows that they want to \
+    be left alone?";
 
 /// Whether to send a message nobody is waiting for, such as a check-in. It is
 /// already written, so the only options are to send it or stay silent. The

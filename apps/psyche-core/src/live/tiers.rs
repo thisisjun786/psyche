@@ -197,13 +197,15 @@ impl Tiers {
 
     /// Rare questions of the app itself. The session's model answers them
     /// unless the background has one of its own. The same goes for the output
-    /// limit, which has to hold any thinking before the short answer.
+    /// limit, which has to hold any thinking before the short answer. They have
+    /// the slot of judgments, so neither running memory work nor failures of an
+    /// earlier outage keep them from being asked.
     pub fn judge(&self, model: &str, max_output: u32) -> Arc<ModelJudge> {
         let mut route = self.plan.background.clone();
         if route.profile.model.is_empty() {
             route.profile.model = model.into();
         }
-        let gateway = self.metered(Task::Periodic, &route);
+        let gateway = self.metered(Task::Judgment, &route);
         Arc::new(ModelJudge::new(gateway, route.profile, max_output))
     }
 

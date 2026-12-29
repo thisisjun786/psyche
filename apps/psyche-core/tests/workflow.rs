@@ -369,6 +369,13 @@ fn a_design_map_guides_the_model_and_records_only_checked_decisions() {
     )
     .unwrap();
     let action = json!({"record":{"entry":"decision.json","aligned":true}});
+    // Another conversation is saving in the same folder.
+    let turn = fs::File::open(&folder).unwrap();
+    turn.lock().unwrap();
+    let (ok, text) = map(&mut rpc, 19, action.clone());
+    assert!(!ok && text.contains("Another conversation"), "{text}");
+    assert_eq!(read(), before);
+    drop(turn);
     let (ok, text) = map(&mut rpc, 10, action);
     assert!(ok && text.contains("order-book"), "{text}");
     assert!(read()[0].contains("Rescue boats go first."));

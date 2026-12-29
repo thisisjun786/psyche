@@ -93,8 +93,11 @@ Four doors cover most work. Type one alone or with your message:
 `/fc` keeps the mode so it can run tests. Combine it with `/plan` to block
 every change. Behind the doors, `/skill devkit` holds an index of playbooks and
 `/skill devkit/bug-fix` opens one in full. All of them come with the program and
-need no other files. `psyche run` takes the same names with `--skill` and leaves
-the mode to `--mode`.
+need no other files.
+
+`psyche run` takes the skill names with `--skill`, such as `--skill fw`, and
+leaves the mode to `--mode`. It does not open a single playbook such as
+`devkit/bug-fix`. Use a conversation for that.
 
 A project can add its own skills to the working folder, each in a folder with
 the skill's name. They load only when you name them. One with the name of a

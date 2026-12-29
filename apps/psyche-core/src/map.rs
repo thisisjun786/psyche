@@ -166,6 +166,21 @@ fn act(folder: &Path, action: MapAction) -> Result<Done, String> {
     }
 }
 
+/// One conversation records at a time. The lock is on the folder itself, so it
+/// leaves no file behind and ends with the process that holds it.
+fn turn(folder: &Path) -> Result<fs::File, String> {
+    let dir = fs::File::open(folder.join(FOLDER))
+        .map_err(|e| format!("Cannot open {FOLDER}: {e}. Nothing was saved."))?;
+    dir.try_lock().map_err(|e| match e {
+        fs::TryLockError::WouldBlock => {
+            "Another conversation is recording in this design map. Nothing was saved. Try again."
+                .to_owned()
+        }
+        fs::TryLockError::Error(e) => format!("Cannot lock {FOLDER}: {e}. Nothing was saved."),
+    })?;
+    Ok(dir)
+}
+
 fn record(folder: &Path, entry: &str, aligned: bool) -> Result<Done, String> {
     let files = Files(folder);
     let entry = entry.trim();
@@ -178,6 +193,7 @@ fn record(folder: &Path, entry: &str, aligned: bool) -> Result<Done, String> {
             .ok_or_else(|| format!("There is no file {entry} in this folder."))?
     };
     let decision = Decision::parse(&text).map_err(|e| e.to_string())?;
+    let _turn = turn(folder)?;
     let before = note(folder);
     let map = DesignMap::load(&files).map_err(|e| e.to_string())?;
     let next = map

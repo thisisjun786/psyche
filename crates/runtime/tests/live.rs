@@ -16,7 +16,7 @@ mod stop;
 use psyche_outlets::commit::RecordReader;
 use psyche_outlets::{
     BoxFuture,
-    model::{Answering, Model},
+    model::{Answering, Diagnostic, Model},
     store::StoreError,
 };
 use psyche_permission::{Gate, Rules};
@@ -47,6 +47,8 @@ struct Script {
     wait_for_end: bool,
     sent: Mutex<Vec<Wire>>,
     responses: Option<Responses>,
+    /// The fixed text this model knows for its errors.
+    known: Option<Diagnostic>,
 }
 
 struct Pieces {
@@ -82,6 +84,10 @@ impl Model for Script {
             return psyche_outlets::wire::wire(request, format, "stable");
         }
         common::render(request)
+    }
+
+    fn diagnostic(&self, _: &ModelError) -> Option<Diagnostic> {
+        self.known
     }
 
     fn send<'a>(
@@ -1864,6 +1870,57 @@ async fn repeated_clean_parks_do_not_exhaust_the_crash_budget() {
         }
     ));
     live.close().await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn only_the_models_own_fixed_text_explains_a_failure() {
+    let text = "The sample account is full.";
+    let known = Diagnostic {
+        text,
+        resumes: Some(At(7)),
+    };
+    for known in [Some(known), None] {
+        // A fatal error ends the run and a broken stream is journaled.
+        let fatal: Responses = |_| vec![Err(ModelError::Fatal("raw provider text".into()))];
+        let broken: Responses = |turn| match turn {
+            1 => vec![Err(ModelError::MalformedStream("raw provider text"))],
+            _ => reply(turn),
+        };
+        for (responses, stops) in [(fatal, true), (broken, false)] {
+            let dir = tempfile::tempdir().unwrap();
+            let model = Arc::new(Script {
+                responses: Some(responses),
+                known,
+                ..Script::default()
+            });
+            let first = Some(("go".into(), Delivery::Immediate));
+            let live = runtime(&dir, model)
+                .open(key(), opening(), How::Create, first)
+                .await
+                .unwrap();
+            let mut events = live.events();
+            let mut seen = String::new();
+            while let Some(event) = events.recv().await {
+                seen.push_str(&format!("{:?}", event.kind));
+                if matches!(event.kind, EventKind::Ended { .. }) {
+                    break;
+                }
+            }
+            let health = live.health();
+            let _ = live.close().await;
+            let journal: String = std::fs::read_dir(dir.path())
+                .unwrap()
+                .map(|file| std::fs::read_to_string(file.unwrap().path()).unwrap())
+                .collect();
+            if stops {
+                assert_eq!(health.gateway_diagnostic(), known.map(|k| k.text));
+                assert_eq!(health.gateway_resumes(), known.and_then(|k| k.resumes));
+            } else {
+                assert_eq!(journal.contains(text), known.is_some(), "{journal}");
+            }
+            assert!(!seen.contains("raw provider") && !journal.contains("raw provider"));
+        }
+    }
 }
 
 #[tokio::test]

@@ -431,3 +431,40 @@ async fn specific_failures_override_the_generic_invalid_request_type() {
         );
     }
 }
+
+#[test]
+fn a_gateway_explains_only_its_own_fixed_texts() {
+    let gateway = Gateway::connect(
+        Format::Responses,
+        "same".into(),
+        ("http://127.0.0.1:9", "fixture"),
+        Recorder {
+            clock: Arc::new(Ticks(AtomicU64::new(10))),
+            emit: Arc::new(|_| {}),
+        },
+    )
+    .unwrap();
+    let full =
+        "Every configured subscription sign-in has reached its limit. Extra usage stays off.";
+    let known = gateway
+        .diagnostic(&ModelError::Fatal(format!(
+            "{full} First reset: 2027-01-15T08:00:00Z"
+        )))
+        .unwrap();
+    assert_eq!(known.text, full);
+    assert_eq!(known.resumes, Some(At(1_800_000_000_000)));
+
+    let known = "Responses event is malformed.";
+    let broken = gateway
+        .diagnostic(&ModelError::MalformedStream(known))
+        .unwrap();
+    assert_eq!((broken.text, broken.resumes), (known, None));
+
+    for unknown in [
+        ModelError::Fatal("raw provider text".into()),
+        ModelError::MalformedStream("raw provider text"),
+        ModelError::Cancelled,
+    ] {
+        assert_eq!(gateway.diagnostic(&unknown), None);
+    }
+}

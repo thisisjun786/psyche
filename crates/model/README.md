@@ -1,15 +1,16 @@
 <!-- SPDX-License-Identifier: MIT -->
 # psyche-model
 
-This crate rebuilds model requests from a session journal, encodes them for
-Anthropic Messages or OpenAI Responses, collects streamed replies and accounts
-for usage. `Gateway` implements the [model Outlet](../outlets/src/model.rs).
+This crate sends model requests, collects streamed replies, meters them against
+a durable budget and answers judgments. [psyche-outlets](../outlets/README.md)
+holds the parts that need no provider: journal replay, encoding and usage.
+Icarus uses only those and never this crate. `Gateway` implements the [model Outlet](../outlets/src/model.rs).
 Set `PSYCHE_GATEWAY=RIYA` to send Responses requests through
 [RIYA](../../model-gateway/README.md) to a Chat Completions provider.
 The default `external` mode sends Messages or Responses to a separate gateway.
 
 A host can also choose a connection itself with `Gateway::open_connection`.
-It reads no environment settings. [`thinking`](src/thinking.rs) describes the
+It reads no environment settings. [`thinking`](../outlets/src/thinking.rs) describes the
 thinking setting and which protocol can carry it. Call `Thinking::check` at
 startup. The encoder still refuses a token budget for direct Responses.
 
@@ -167,12 +168,15 @@ Loopback addresses and `localhost` bypass proxies. Other hosts follow system pro
 
 ## Prepare a request
 
+`replay`, `wire`, `usage` and `thinking` below are modules of `psyche-outlets`
+behind its `requests` feature.
+
 1. Pass the session key and ordered journal items to
-   [`replay::replay`](src/replay.rs). It returns the format, request and most
+   [`replay::replay`](../outlets/src/replay.rs). It returns the format, request and most
    recent reset since the last receipt. Replay uses recorded instructions and
    notes without invoking Plugs. It removes notes from withdrawn sources and
    discards a summary if a source it summarizes was withdrawn.
-2. Supply the installation's stable salt to [`wire::affinity`](src/wire.rs)
+2. Supply the installation's stable salt to [`wire::affinity`](../outlets/src/wire.rs)
    to derive account affinity. Pass the resulting value to `Gateway::from_env`
    along with the format, an injected `Clock` and a measurement callback.
    Set `ICARUS_BASE_URL` (with or without a final `/v1`) and `ICARUS_API_KEY`.
@@ -180,7 +184,7 @@ Loopback addresses and `localhost` bypass proxies. Other hosts follow system pro
    For Responses the transport carries affinity in headers.
    For RIYA, set `RIYA_ACCOUNT` to the public label for the selected key.
    RIYA keeps affinity local and authenticates with the provider key.
-3. Use `wire::previous(items, run, request_number).cloned()` with
+3. Use `replay::previous(items, run, request_number).cloned()` with
    `Gateway::with_previous` before `Model::wire`. Pass `None` on reset.
    The Messages encoder verifies the prior receipt against the unmarked
    prefix and retains its last eligible block beyond the 20-block lookup
@@ -219,6 +223,8 @@ Keep this receipt even when the attempt failed. A provider refusal before any
 output sets `rejected`. Its reported counts remain available for diagnosis.
 Count rejected attempts separately and omit them from token totals and cache
 comparisons. For miss accounting, use the most recent non-rejected receipt.
+`Model::diagnostic` turns an error into one of the fixed texts of this crate, or
+`None`. A wrapper around a `Gateway` has to pass that call through.
 A cancellation or broken stream alone does not mark an attempt rejected.
 The caller schedules retries
 on `Later` using the same wire and account, respecting `after_ms`. The HTTP
@@ -235,7 +241,7 @@ receipt. When the retry budget runs out, show the last attempt's reason.
 These fixed messages distinguish name lookup, connection, gateway and answer
 failures without exposing request data, credentials or the gateway address.
 
-The Messages and Responses decoders use [`usage::Observations`](src/usage.rs) for each attempt.
+The Messages and Responses decoders use [`usage::Observations`](../outlets/src/usage.rs) for each attempt.
 Later counts replace earlier readings. Responses includes
 cached tokens in its input count, so plain input requires both counts.
 Missing counts stay unknown. Use `usage::receipt` with the attempt timings,
@@ -312,3 +318,18 @@ consecutive failure and subsequent failures return `GatewayOutage` until a
 valid reply resets the count. A timeout counts only when the scope left at
 least the full 400 ms. The same applies to dropping an in-flight send. If
 the third send was dropped, the next call reports the outage before sending.
+
+## Judgments without a dedicated judge
+
+[`judgment::ModelJudge`](src/judgment/channel.rs) implements the same
+`JudgmentProvider` over any `Model`, such as the `Gateway` that also writes. A
+product without `PSYCHE_JUDGMENT_URL` then needs no second connection. It sends
+one request per batch with a strict JSON schema and accepts only values that fit
+it. Prose, a missing answer or an unknown option gets one more try and then
+counts as no answer. It cannot judge boxes.
+
+A model takes seconds and costs a full request, so ask it only rare questions
+that nobody waits for. It allows 60 seconds per send. Meter the `Gateway` with
+the budget and leave `JudgmentRunner::with_budget` unset, or each send counts
+twice. A closed budget arrives as `ProviderError::BudgetDeferred`. It never
+reports `GatewayOutage`.

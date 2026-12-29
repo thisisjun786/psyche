@@ -162,7 +162,10 @@ async fn mock_gateway_session() {
     }
     // Use a fresh process for RSS and gateway settings, even under cargo test.
     let status = Command::new("python3")
-        .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/../../crates/runtime/tests/gate/run.py"))
+        .arg(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../crates/runtime/tests/gate/run.py"
+        ))
         .arg("--ci")
         .arg(env::current_exe().unwrap())
         .status()
@@ -196,10 +199,14 @@ async fn gateway_driver() {
     .unwrap();
     let counts = Arc::new(Counts::default());
     let (journal, synced) = (path.clone(), counts.clone());
-    let mut parts = Parts::new(Arc::new(gateway), Gate::new(Box::new(ReadOnly)), move |_| {
-        let file = FileStore::open(&journal).map_err(|e| StoreError::Unsure(e.to_string()))?;
-        Ok(Counted(file, synced.clone()))
-    });
+    let mut parts = Parts::new(
+        Arc::new(gateway),
+        Gate::new(Box::new(ReadOnly)),
+        move |_| {
+            let file = FileStore::open(&journal).map_err(|e| StoreError::Unsure(e.to_string()))?;
+            Ok(Counted(file, synced.clone()))
+        },
+    );
     parts.hands = Some(Arc::new(Hands(counts.clone())));
     parts.hidden.push("orchid 794".into());
     parts.classify = |name| {

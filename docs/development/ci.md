@@ -99,24 +99,33 @@ For a future review gate, require the same repository, PR author `github-actions
 
 `Cargo.toml` names the crates that build alone.
 
-Run `python3 scripts/ci/check_icarus_layers.py` from the root to check Icarus
-dependencies. The workspace must contain the six required packages below.
-The check also covers `psyche-compact` and `psyche-children` independently
-as each joins the workspace. `Checks` uses `cargo metadata --format-version 1 --no-deps --offline`
+Run `python3 scripts/ci/check_icarus_layers.py` from the root to check the
+dependencies of every workspace package. `ALLOWED` in the script is the full
+list. A package that is not in it fails the check, even without dependencies,
+so add a new one together with the packages it may use. `Checks` uses
+`cargo metadata --format-version 1 --no-deps --offline`
 to read declarations without fetching or building dependencies.
 
 The same check reads independent Cargo workspaces, including replay.
 No engine may depend on `apps/psyche-core/`, including through build, development or
 target-specific dependencies. The showroom can depend on the engines it assembles.
 
-| Package | Allowed direct workspace dependencies | External libraries |
-| --- | --- | --- |
-| `psyche-types` | None | No |
-| `psyche-loop` | `psyche-types` | No |
-| `psyche-outlets` | `psyche-types` | Yes |
-| `psyche-permission`, `psyche-model` | `psyche-types`, `psyche-outlets` | Yes |
-| `psyche-compact`, `psyche-children` (optional) | `psyche-types`, `psyche-outlets` | Yes |
-| `psyche-record` | `psyche-types`, `psyche-outlets`, `psyche-permission`, `psyche-masking` | Yes |
+| Package | Allowed direct workspace dependencies |
+| --- | --- |
+| `psyche-types`, `psyche-masking`, `psyche-contract`, `psyche-method`, `psyche-storage`, `psyche-mock-magpie` | None |
+| `psyche-loop`, `psyche-outlets` | `psyche-types` |
+| `psyche-permission`, `psyche-model`, `psyche-behavior`, `psyche-cognition`, `psyche-world`, `psyche-compact`, `psyche-children` | `psyche-types`, `psyche-outlets` |
+| `psyche-record` | Also `psyche-permission`, `psyche-masking` |
+| `psyche-runtime` | The contracts, `psyche-loop`, `psyche-permission`, `psyche-record`, `psyche-compact`, `psyche-children` |
+| `psyche-tools` | The contracts and `psyche-record` |
+| `psyche-seat-pg` | The contracts and `psyche-storage` |
+| `psyche-recall-pg`, `psyche-embed` | `psyche-outlets`, `psyche-cognition`. `psyche-recall-pg` also uses `psyche-storage` |
+| `psyche-core`, `psyche-mind-cli` | The packages they assemble |
+
+`psyche-behavior`, `psyche-cognition`, `psyche-world`, `psyche-model`,
+`psyche-storage`, `psyche-method` and `psyche-runtime` never depend on one
+another. The check also refuses an entry in `ALLOWED` that would join two of
+them. `psyche-types` and `psyche-loop` take no external libraries.
 
 These rules include optional, target-specific, build and dev dependencies.
 Local paths must lead to the listed workspace packages, even under an alias.

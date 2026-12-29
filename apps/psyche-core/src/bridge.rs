@@ -41,6 +41,10 @@ pub struct Bridge {
     live: Live,
     journal: Journal,
     pump: JoinHandle<()>,
+    adaptation: Option<Arc<crate::pieria::rules::Adaptation>>,
+    contacts: Option<Arc<crate::pieria::contacts::Contacts>>,
+    /// Presents due reports and check-ins while the conversation is open.
+    presenter: Option<JoinHandle<()>>,
     rt: Runtime,
 }
 
@@ -56,6 +60,8 @@ pub(crate) struct Opened {
     pub notice: Option<String>,
     /// The state of a withdrawal that an earlier process began.
     pub removal: Option<String>,
+    pub adaptation: Option<Arc<crate::pieria::rules::Adaptation>>,
+    pub contacts: Option<Arc<crate::pieria::contacts::Contacts>>,
 }
 
 #[derive(Clone)]
@@ -314,6 +320,8 @@ impl Bridge {
             exclusions,
             notice,
             removal,
+            adaptation,
+            contacts,
         } = opened;
         let journal = Journal { db, key };
         let announce = |event| {
@@ -394,6 +402,11 @@ impl Bridge {
                 }
             }
         }
+        // One command has no screen to present anything on afterwards.
+        let presenter = contacts
+            .clone()
+            .filter(|_| !first)
+            .map(|room| rt.spawn(room.run(events.clone(), background.cancel.clone())));
         let mut stream = live.events();
         let wake = background.wake.clone();
         let cancel = background.cancel.clone();
@@ -465,6 +478,9 @@ impl Bridge {
             live,
             journal,
             pump,
+            adaptation,
+            contacts,
+            presenter,
         })
     }
 
@@ -591,7 +607,91 @@ impl Bridge {
                 Event::ModelChanged { id }
             }
             Request::Close { .. } => Event::Closed { id },
+            Request::SetCase { .. }
+            | Request::Correct { .. }
+            | Request::DecideRule { .. }
+            | Request::Rules { .. } => self.adapt(request).await?,
+            Request::Contacts { .. }
+            | Request::Promise { .. }
+            | Request::CheckIn { .. }
+            | Request::Offer { .. } => self.contact(request).await?,
         }])
+    }
+
+    async fn adapt(&self, request: Request) -> Result<Event, Error> {
+        let rules = self.adaptation.as_ref().ok_or(Error::Invalid(
+            "Corrections are off. Set PSYCHE_ADAPTATION.",
+        ))?;
+        match request {
+            Request::SetCase {
+                id,
+                task,
+                case,
+                recipient,
+            } => rules.set_case(id, &task, &case, recipient.as_deref()).await,
+            Request::Correct {
+                id,
+                seq,
+                kind,
+                change,
+                origin,
+            } => {
+                let key = &self.journal.key;
+                let entries = self.journal.db.entries(key)?;
+                let source = user_source(key, &entries, seq)?;
+                let message = entries.items.iter().find_map(|item| match &item.event {
+                    Entry::Words(m) if item.seq == seq => Some(m.text.as_str()),
+                    _ => None,
+                });
+                let message = message.unwrap_or_default();
+                rules
+                    .correct(id, (source, message), &change, kind, origin)
+                    .await
+            }
+            Request::DecideRule {
+                id,
+                rule,
+                decision,
+                recipient,
+            } => {
+                rules
+                    .decide(id, &rule, decision, recipient.as_deref())
+                    .await
+            }
+            request => rules.list(request.id()).await,
+        }
+        .map_err(Error::Invalid)
+    }
+
+    async fn contact(&self, request: Request) -> Result<Event, Error> {
+        let room = self
+            .contacts
+            .as_ref()
+            .ok_or(Error::Invalid("Contacts are off. Set PSYCHE_CONTACTS."))?;
+        match request {
+            Request::Promise {
+                id,
+                promise,
+                due_ms,
+                text,
+            } => room.promise(id, &promise, due_ms, &text).await,
+            Request::CheckIn { id, text } => room.check_in(id, &text).await,
+            Request::Offer {
+                id,
+                path,
+                before,
+                after,
+            } => room.offer(id, &path, &before, &after).await,
+            Request::Contacts {
+                id,
+                preference: Some(preference),
+            } => match room.prefer(preference).await {
+                Ok(()) => room.view(id).await,
+                Err(cause) => Err(cause),
+            },
+            request => room.view(request.id()).await,
+        }
+        .map_err(Error::Invalid)
     }
 
     async fn say(&self, id: u64, text: String, delivery: Delivery) -> Result<Vec<Event>, Error> {
@@ -603,6 +703,18 @@ impl Bridge {
                 self.journal.active(&self.live, u64::MAX)?.is_some(),
             )
             .map_err(Error::Invalid)?;
+        // Cancel waiting check-ins before the message goes anywhere.
+        let mut closed = None;
+        if let Some(room) = &self.contacts {
+            let result = match room.heard(&text).await {
+                Ok(true) => room.view(id).await.map(Some),
+                Ok(false) => Ok(None),
+                Err(cause) => Err(cause),
+            };
+            closed = result
+                .inspect_err(|_| self.exclusions.clear())
+                .map_err(Error::Invalid)?;
+        }
         let message = self
             .live
             .say(text, delivery)
@@ -625,6 +737,7 @@ impl Bridge {
             run: run.0.to_string(),
             message: message.0.to_string(),
         });
+        events.extend(closed);
         Ok(events)
     }
 }
@@ -845,6 +958,9 @@ impl Connection for Bridge {
 
     fn close(self) -> io::Result<()> {
         self.pump.abort();
+        if let Some(presenter) = &self.presenter {
+            presenter.abort();
+        }
         let interrupted = self.interrupted.is_some_and(|stop| stop.is_cancelled());
         if interrupted {
             self.background.cancel.cancel();

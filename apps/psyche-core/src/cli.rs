@@ -128,6 +128,8 @@ Use --jsonl with cache for one JSON object per attempt. A session filter
 shows just that conversation. Omit it to include private engine calls.
 Ask 'Forget my locker number' or 'Forget the file note.txt' in this session.
 Use /history in chat to choose an exact user message, then /forget SEQ.
+With PSYCHE_ADAPTATION set, chat accepts /case, /correct, /rules and /rule.
+With PSYCHE_CONTACTS set, /contacts shows or changes how agents may reach you.
 RPC reserves stdin for protocol requests.
 SESSION is an existing ID, name or list number.
 New and forked IDs use 1 to 111 ASCII letters, digits, hyphens or underscores.

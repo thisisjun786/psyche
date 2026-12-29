@@ -9,6 +9,50 @@ use psyche_types::{Instructions, Owner, Tool};
 use sha2::{Digest, Sha256};
 use std::{env, fs, path::Path};
 
+pub(crate) mod contacts;
+mod log;
+pub(crate) mod rules;
+
+/// Switches of the trusted launcher. Everything here is off without them.
+pub(crate) struct Switches {
+    /// Show the suggested next step for each message.
+    pub actions: bool,
+    /// Separate cases before a correction can be proposed as a rule.
+    pub adaptation: Option<usize>,
+    pub contacts: Option<contacts::Policy>,
+}
+
+impl Switches {
+    pub fn from_env() -> Result<Self, Failure> {
+        let text = |name: &str| match env::var(name) {
+            Ok(value) if value == "off" => Ok(None),
+            Ok(value) => Ok(Some(value)),
+            Err(env::VarError::NotPresent) => Ok(None),
+            Err(_) => Err(config(&format!("invalid {name}"))),
+        };
+        let actions = match text("PSYCHE_ACTIONS")?.as_deref() {
+            None => false,
+            Some("on") => true,
+            Some(_) => return Err(config("PSYCHE_ACTIONS must be on or off")),
+        };
+        let adaptation = text("PSYCHE_ADAPTATION")?
+            .map(|n| n.parse().ok().filter(|n| *n >= 2))
+            .map(|n| n.ok_or_else(|| config("PSYCHE_ADAPTATION must be off or at least 2")))
+            .transpose()?;
+        let contacts = text("PSYCHE_CONTACTS")?
+            .map(|raw| {
+                contacts::Policy::parse(&raw)
+                    .ok_or_else(|| config("invalid PSYCHE_CONTACTS policy"))
+            })
+            .transpose()?;
+        Ok(Self {
+            actions,
+            adaptation,
+            contacts,
+        })
+    }
+}
+
 pub(crate) struct Product {
     pub owner: Owner,
     pub agent: AgentEntry,
@@ -208,10 +252,16 @@ impl Product {
         } else {
             (String::new(), None)
         };
-        let fixed = self
-            .definition("Report the checked result of the delegated task to the parent.")
-            .compile_with_specialist(&available, &body)
-            .map_err(|_| config("invalid worker instructions"))?;
+        // A worker is a pair of hands. The agent's name, character and domain
+        // stay with the agent, which answers for the result.
+        let fixed = Definition {
+            name: "Worker",
+            voice: "Report plainly.",
+            duties: "Complete only the delegated task.",
+            ..self.definition("Report the checked result of the delegated task to the parent.")
+        }
+        .compile_with_specialist(&available, &body)
+        .map_err(|_| config("invalid worker instructions"))?;
         Ok(psyche_runtime::Worker { fixed, kit_tools })
     }
 

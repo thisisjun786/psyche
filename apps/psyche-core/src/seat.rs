@@ -59,6 +59,7 @@ fn allows(engine: &str, _: &Owner, kind: &str) -> bool {
             kind,
             "edition" | "completed" | "plan" | "artifact" | "give_up"
         ),
+        "pieria" => kind.starts_with("pieria_"),
         "world" => kind.starts_with("world_") || kind.starts_with("life_"),
         "moirai" => {
             // Keep the current journal and correction records until Moirai is replaced.

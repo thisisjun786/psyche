@@ -1214,7 +1214,7 @@
         "중지 요청을 답장으로 세어 대기 안부를 보내거나 근거 없이 같은 제안을 반복하는 구현",
         "준비 중 원본을 바꾸거나 외부로 발송하거나 미채택 초안을 이력·기억에 남기는 구현"
       ],
-      "current_gap": "Opt-in decisions and in-memory contact limits are tested. Durable room scheduling and paired live tuning of contact frequency remain open.",
+      "current_gap": "Actions, a durable shared contact room and temporary drafts run in Psyche Core, off by default. Paired live tuning of contact frequency remains open.",
       "evidence": [
         "review-coala",
         "review-concordia",
@@ -1296,7 +1296,7 @@
         "철회·충돌한 원칙이 압축 요약이나 재개한 세션을 통해 다시 적용되는 구현",
         "기분에 따라 약속을 미루거나 워커마다 독립 인격을 만들고 담당의 사적 자료를 복제하는 구현"
       ],
-      "current_gap": "Scope, source and worker filters are tested against host snapshots. Live paired mood checks and calibration of independent repetition counts remain open.",
+      "current_gap": "Corrections persist in Psyche Core, off by default, and workers have no persona. Live paired mood checks and repetition calibration remain open.",
       "evidence": [
         "atlas-honcho-perspective",
         "atlas-honcho-dream",

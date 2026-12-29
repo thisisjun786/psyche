@@ -2,7 +2,7 @@
 //! The live driver owns the writer. Only its public feed and visible history reach the pipe.
 use crate::guides::Snapshot;
 use crate::program::{Connection, Failure};
-use crate::protocol::{self, Event, Request, Role, VisibleMessage};
+use crate::protocol::{self, Event, Request, Role, VisibleMessage, WorkMode};
 use crate::session::Input;
 use psyche_kit::forget::user_source;
 use psyche_model::budget::{Budget, Totals};
@@ -51,6 +51,8 @@ pub struct Bridge {
     contacts: Option<Arc<crate::pieria::contacts::Contacts>>,
     questions: Option<Arc<crate::pieria::questions::Questions>>,
     off: crate::pieria::Off,
+    /// Absent where a client fixes the mode and tools itself.
+    workflow: Option<crate::workflow::Workflow>,
     /// Presents due reports and check-ins while the conversation is open.
     presenter: Option<JoinHandle<()>>,
     rt: Runtime,
@@ -72,6 +74,7 @@ pub(crate) struct Opened {
     pub contacts: Option<Arc<crate::pieria::contacts::Contacts>>,
     pub questions: Option<Arc<crate::pieria::questions::Questions>>,
     pub off: crate::pieria::Off,
+    pub workflow: Option<crate::workflow::Workflow>,
 }
 
 #[derive(Clone)]
@@ -355,6 +358,7 @@ impl Bridge {
             contacts,
             questions,
             off,
+            workflow,
         } = opened;
         let journal = Journal { db, key };
         let announce = |event| {
@@ -391,7 +395,13 @@ impl Bridge {
                     message: message.0.to_string(),
                 })?;
                 return Ok(Some(run));
-            } else if resumed
+            }
+            if let Some(mode) = workflow.as_ref().map(|w| w.mode())
+                && mode == WorkMode::Plan
+            {
+                announce(Event::Mode { id: 0, mode })?;
+            }
+            if resumed
                 && let Some(run) = journal
                     .active(&live, live.opened_at())
                     .map_err(io::Error::other)?
@@ -522,6 +532,7 @@ impl Bridge {
             contacts,
             questions,
             off,
+            workflow,
             presenter,
         })
     }
@@ -656,6 +667,22 @@ impl Bridge {
                     .await?;
                 Event::ModelChanged { id }
             }
+            Request::SetMode { mode, .. } => {
+                self.workflow()?.set_mode(&self.live, mode).await?;
+                Event::Mode { id, mode }
+            }
+            Request::Skills { .. } => {
+                let (skills, skipped) = self.workflow()?.skills();
+                Event::Skills {
+                    id,
+                    skills,
+                    skipped,
+                }
+            }
+            Request::UseSkill { skill, .. } => {
+                let skill = self.workflow()?.use_skill(&self.live, &skill).await?;
+                Event::SkillAdded { id, skill }
+            }
             Request::Close { .. } => Event::Closed { id },
             Request::SetCase { .. }
             | Request::Correct { .. }
@@ -667,6 +694,12 @@ impl Bridge {
             | Request::Offer { .. } => self.contact(request).await?,
             Request::Undecided { .. } | Request::Decide { .. } => self.undecided(request).await?,
         }])
+    }
+
+    fn workflow(&self) -> Result<&crate::workflow::Workflow, Error> {
+        self.workflow
+            .as_ref()
+            .ok_or(Error::Invalid("This client sets the mode and skills."))
     }
 
     async fn adapt(&self, request: Request) -> Result<Event, Error> {

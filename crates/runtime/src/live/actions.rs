@@ -225,7 +225,7 @@ impl Driver {
         for (id, call) in self.calls()? {
             if self.run.acts[call.act.id as usize].1 == Mark::Handed
                 && call.tool == delegation::NAME
-                && let Some(task) = delegation::Task::parse(&call.args)
+                && let Some(task) = crate::children::WorkerSpec::parse(&call.args)
             {
                 // Quoted, a name cannot add a line. The task itself stays out:
                 // it may repeat words that the person withdraws later.

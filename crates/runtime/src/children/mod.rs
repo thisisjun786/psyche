@@ -4,11 +4,15 @@
 
 mod calls;
 mod grant;
+mod receipt;
+pub(crate) mod spec;
 pub mod worker;
 use calls::Calls;
 use psyche_outlets::outlets::{ChildEnded, ChildIn, Outlet};
 use psyche_types::events::Event;
 use psyche_types::*;
+pub use receipt::{WorkerAct, WorkerReceipt, WorkerUsage};
+pub use spec::{ChildModel, WorkerMode, WorkerModel, WorkerSpec, delegate_tool};
 use std::collections::HashSet;
 use std::io;
 

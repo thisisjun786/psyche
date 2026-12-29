@@ -151,6 +151,10 @@ impl Driver {
                     Stopped::Stopped
                 }));
             }
+            Command::StopChild(session, r) => {
+                let taken = self.children.stop_one(&session);
+                respond(r, Ok(if taken { Status::Taken } else { Status::Late }))?;
+            }
             Command::Close => {
                 if !self.cut().await? {
                     return Err(Error::Failure("worker termination unconfirmed".into()));

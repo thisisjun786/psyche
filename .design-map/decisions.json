@@ -14,6 +14,18 @@
       ]
     },
     {
+      "id": "tool-output-data-only",
+      "kind": "changed",
+      "date": "2026-12-30",
+      "title": "Label tool results as data only",
+      "was": "A neutral XML tag identified tool results and required special handling for similar markup.",
+      "now": "The shared rule names both data-only markers. Escape exact copies of either in model requests and preserve ordinary markup.",
+      "item_ids": [
+        "icarus/rust-session-loop",
+        "pieria/harness-instruction-layers"
+      ]
+    },
+    {
       "id": "tool-output-boundary",
       "kind": "changed",
       "date": "2026-12-30",

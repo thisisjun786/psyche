@@ -864,7 +864,7 @@ async fn publish_matches_project_child() {
     let live = app
         .open(
             k.clone(),
-            opening(&k, &folder, vec![crate::live::delegate_tool()]),
+            opening(&k, &folder, vec![crate::delegate_tool()]),
             How::Create,
             Some(("review".into(), Delivery::Immediate)),
         )

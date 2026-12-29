@@ -749,11 +749,17 @@
         "웹 검색이나 프로젝트별 기억 분리 없이 단순 채팅·로컬 파일 수정만 되며 OMP 실전 개발에 못 미치는 상태"
       ],
       "current_gap": "The bundled product still opens as the Moirai companion in the Courtyard. The coding default described by this card has not been built or verified.",
-      "evidence": [],
+      "evidence": [
+        "coding-tools-and-workers"
+      ],
       "decision_lines": [
         {
           "name": "LINA 0.0.1 병행",
           "line": "리나 0.0.1과 공통 규격(계약·기억·로컬 워커)을 유지하며 원격 노드·외부 도구 브리지는 0.1.0에 둔다. 프시케 코어가 앞서고 두 제품의 어긋남은 수시로 맞춘다"
+        },
+        {
+          "name": "웹 조회는 읽기",
+          "line": "웹 검색·문서 읽기는 바꾸는 것이 없어 계획 모드와 읽기 전용 워커에서도 묻지 않고 쓴다. 제품은 도구 목록에서 빼서 막을 수 있다"
         }
       ],
       "target_repo": "thisisjun786/psyche",
@@ -762,7 +768,9 @@
         "crates/cognition/",
         "crates/world/",
         "crates/tools/",
-        "crates/method/"
+        "crates/method/",
+        "crates/kit/",
+        "crates/runtime/"
       ],
       "ignore_paths": [],
       "done_when": [
@@ -1082,7 +1090,7 @@
       "decision_lines": [
         {
           "name": "Tool result boundary",
-          "line": "Messages, Responses and Chat frame each tool result block once. Embedded end tags stay inside the data. The journal keeps the original result."
+          "line": "Messages, Responses and Chat mark tool results as data only. Escape both literal markers on the wire and keep the journal unchanged."
         },
         {
           "name": "단일 실행 경로",
@@ -1123,7 +1131,8 @@
         251,
         252,
         253,
-        479
+        479,
+        487
       ],
       "proof": {
         "commit": "b4f3c4fcfdf309306da9959bb744ced8b1b53ce6",
@@ -1507,7 +1516,8 @@
       ],
       "issues": [
         338,
-        479
+        479,
+        487
       ],
       "proof": {
         "commit": "f2139a40799fa42fb4d554c03972a459862a78aa",

@@ -199,11 +199,11 @@ impl Model for Script {
                 }
                 assert_eq!(
                     slots[0]["content"],
-                    "<tool_output>\nslow data\n</tool_output>"
+                    "<<<TOOL_OUTPUT_DATA_ONLY>>>\nslow data\n<<<END_TOOL_OUTPUT_DATA_ONLY>>>"
                 );
                 assert_eq!(
                     slots[2]["content"],
-                    "<tool_output>\nfast data\n</tool_output>"
+                    "<<<TOOL_OUTPUT_DATA_ONLY>>>\nfast data\n<<<END_TOOL_OUTPUT_DATA_ONLY>>>"
                 );
                 [Piece::Text("batch finished".into()), Piece::End(Stop::Done)]
             } else {
@@ -225,7 +225,7 @@ impl Model for Script {
                 } else {
                     assert_eq!(
                         result["content"],
-                        "<tool_output>\nsample data\n</tool_output>"
+                        "<<<TOOL_OUTPUT_DATA_ONLY>>>\nsample data\n<<<END_TOOL_OUTPUT_DATA_ONLY>>>"
                     );
                     assert_eq!(result["is_error"], false);
                 }

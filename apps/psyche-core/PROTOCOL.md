@@ -79,6 +79,9 @@ each request. The runtime supplies `run`, `message` and `permission` identifiers
 {"type":"undecided","id":23,"seq":2,"text":"Which bank to use"}
 {"type":"decide","id":24,"decision":"5b1e09c4","choice":"keep_deferred"}
 {"type":"check_in","id":25,"text":"Want a hand with that build error?","activity":"Ran the same failing build five times."}
+{"type":"set_mode","id":24,"mode":"plan"}
+{"type":"skills","id":25}
+{"type":"use_skill","id":26,"skill":"tdd"}
 ```
 
 `Prompt` starts work while idle. `TakeBack` retracts only unsent input.
@@ -283,6 +286,9 @@ and replay after withdrawal. See [withdrawal scope](README.md#what-withdrawal-co
 {"type":"replayed","id":11}
 {"type":"model_changed","id":12}
 {"type":"closed","id":10}
+{"type":"mode","id":24,"mode":"plan"}
+{"type":"skills","id":25,"skills":[{"name":"tdd","about":"Drive a change with a failing test.","project":false}],"skipped":0}
+{"type":"skill_added","id":26,"skill":"tdd"}
 {"type":"usage","seq":26,"run":"r1","request":1,"attempt":1,"rejected":false,"model":"example","used":null,"format":"openai-responses","account":null,"sent_ms":1700000000000,"first_ms":1700000000150,"ended_ms":1700000000400,"front_length":4100,"front":"abc","reset":null,"plain":64,"read":0,"written":1024,"output":8,"miss":"first"}
 {"type":"usage","session":"s1-child","parent":"s1","seq":5,"run":"1","request":1,"attempt":1,"rejected":false,"model":"example","used":null,"format":"openai-responses","account":null,"sent_ms":1700000000000,"first_ms":1700000000150,"ended_ms":1700000000400,"front_length":4100,"front":"abc","reset":null,"plain":64,"read":0,"written":1024,"output":8,"miss":"first"}
 {"type":"done","seq":27,"run":"r1","answer":"Build steps follow."}
@@ -310,9 +316,20 @@ journal, as in `cache --jsonl`, so do not use them as a `Replay` cursor. Events
 without these fields describe the session itself. Add both to count all model
 calls of a turn. `Replay` returns only this session's own events.
 
+`set_mode` and `use_skill` need an idle session. A session that plans sends
+`mode` with `id` 0 right after `ready`. In plan mode Core blocks every tool
+that is not a read or a web lookup, without a `permission` question. `skills`
+lists what the person can ask for. `project` marks a skill from the working
+folder and `skipped` counts folders there without a valid one. Send
+`use_skill` only for a name the person chose. T3 sessions refuse all three.
+
 `delegate` takes `name`, `task`, optional relative `folder` and optional
-`tools`. Omitting `tools` inherits the parent's file and shell catalog.
-An empty array grants no tools. A child cannot delegate, use memory tools
+`tools`. Omitting `tools` inherits the parent's file, web and shell catalog.
+An empty array grants no tools. `mode` narrows the worker to reads with
+`read_only` or requires a tool that changes something with `edit`. `role`
+describes its part. `model` and `effort` are hints. Core follows a model that
+the session or `PSYCHE_CALL_KINDS` already uses on the same connection, and
+otherwise keeps the parent's settings. A child cannot delegate, use memory tools
 or ask for permission. In `chat` and `rpc`, a child can read and answer.
 Writing or running commands requires `run` with `--allow` for both
 `delegate` and the requested tool. Immediate words leave the child running. Stop

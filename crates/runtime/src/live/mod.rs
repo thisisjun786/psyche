@@ -5,7 +5,7 @@ mod child;
 mod collection;
 mod commands;
 mod delegation;
-pub use delegation::{ChildCarry, ChildHands, delegate_tool};
+pub use delegation::{ChildCarry, ChildHands};
 mod compact;
 pub use compact::estimate as estimate_tokens;
 mod driver;
@@ -206,6 +206,8 @@ pub struct Parts {
     /// Tools a child may be given at all. The runtime still removes delegate
     /// and narrows by the parent's grant and the call.
     pub child_tools: fn(&str) -> bool,
+    /// Resolves the model and effort a delegation hints at. None ignores hints.
+    pub child_model: Option<Arc<crate::children::ChildModel>>,
     /// A separately assembled worker opening, never the parent's transcript.
     pub worker: Option<crate::children::worker::Worker>,
     /// Asked once a delegation is approved. The answer is recorded with the child and comes back unread in
@@ -247,6 +249,7 @@ impl Parts {
             hands: None,
             child_hands: None,
             child_tools: |_| true,
+            child_model: None,
             worker: None,
             child_carry: None,
             plugs: Dispatcher::new(Default::default()).expect("empty assembly"),
@@ -598,6 +601,7 @@ enum Command {
     Say(String, Delivery, Reply<MessageId>),
     Answer(QuestionId, Decision, Reply<Status>),
     Stop(Arc<StopSignal>, Reply<Stopped>),
+    StopChild(String, Reply<Status>),
     Close,
     TakeBack(MessageId, Reply<Status>),
     Forget(psyche_types::SourceRef, Reply<()>),
@@ -767,6 +771,13 @@ impl Live {
         recv.await
             .map_err(|_| Error::Closed)?
             .map_err(|e| e.masked(&self.hidden))
+    }
+    /// Stop one worker by its session name and leave the parent running. The
+    /// parent receives the worker's end as cut once its processes are gone.
+    /// `Late` means no such worker is running.
+    pub async fn stop_child(&self, session: impl Into<String>) -> Result<Status, Error> {
+        self.request(|reply| Command::StopChild(session.into(), reply))
+            .await
     }
     pub async fn add_note(&self, plug: String, note: Note) -> Result<(), Error> {
         self.request(|reply| Command::Note(plug, note, reply)).await

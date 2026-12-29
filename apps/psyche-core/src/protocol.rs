@@ -80,6 +80,20 @@ pub enum Request {
     Close {
         id: u64,
     },
+    /// Plan first, or return to ordinary permissions. Only between runs.
+    SetMode {
+        id: u64,
+        mode: WorkMode,
+    },
+    /// List the skills the person can ask for.
+    Skills {
+        id: u64,
+    },
+    /// Give the model one reviewed skill by name. It grants nothing.
+    UseSkill {
+        id: u64,
+        skill: String,
+    },
     /// Which case the conversation works on. Corrections stay with it.
     SetCase {
         id: u64,
@@ -147,6 +161,23 @@ pub enum Request {
         before: String,
         after: String,
     },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkMode {
+    /// Only reads and lookups are available.
+    Plan,
+    Default,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SkillView {
+    pub name: String,
+    pub about: String,
+    /// From the project folder, not from this release.
+    pub project: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -274,6 +305,9 @@ impl Request {
             | Self::Forget { id, .. }
             | Self::Shorten { id, .. }
             | Self::Close { id }
+            | Self::SetMode { id, .. }
+            | Self::Skills { id }
+            | Self::UseSkill { id, .. }
             | Self::SetCase { id, .. }
             | Self::Correct { id, .. }
             | Self::DecideRule { id, .. }
@@ -305,6 +339,7 @@ impl Request {
                 Self::TakeBack { message, .. } => token(message),
                 Self::Forget { seq, .. } => *seq != 0,
                 Self::ChangeModel { model, .. } => token(model),
+                Self::UseSkill { skill, .. } => token(skill),
                 Self::Decision {
                     run,
                     permission,
@@ -342,6 +377,8 @@ impl Request {
                 },
                 Self::Decide { decision, .. } => token(decision),
                 Self::Rules { .. }
+                | Self::SetMode { .. }
+                | Self::Skills { .. }
                 | Self::Contacts { .. }
                 | Self::Status { .. }
                 | Self::History { .. }
@@ -552,6 +589,22 @@ pub enum Event {
         run: Option<String>,
         code: String,
         cause: String,
+    },
+    /// The mode after a change, or at the opening of a session that plans.
+    Mode {
+        id: u64,
+        mode: WorkMode,
+    },
+    Skills {
+        id: u64,
+        skills: Vec<SkillView>,
+        /// Project folders that hold no valid skill.
+        skipped: u64,
+    },
+    /// The model has the skill from its next answer on.
+    SkillAdded {
+        id: u64,
+        skill: String,
     },
     /// The current case and every correction that still stands.
     Rules {

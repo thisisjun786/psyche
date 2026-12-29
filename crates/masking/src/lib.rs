@@ -1714,7 +1714,7 @@ fn secret_containers(
         end = collection_end(collection, true).map_or(limit, |len| start + len);
         // Backslashes are literal in YAML and TOML single quotes. In JS
         // they can escape a quote, so protect both readings when ambiguous.
-        if caps.name("key").is_some() && end < limit && text[start..end].contains("\\'") {
+        if end < limit && text[start..end].contains("\\'") {
             end = end.max(collection_end(collection, false).map_or(limit, |len| start + len));
         }
         spans.push(start..end);

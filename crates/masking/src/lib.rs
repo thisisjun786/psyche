@@ -1674,6 +1674,10 @@ fn expression_end(
     static JS_REGEX: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"\A/(?:\\[^\r\n]|\[(?:\\[^\r\n]|[^\]\\\r\n])*\]|[^/\\\[\r\n])+/").unwrap()
     });
+    // A Python prefix belongs to the opening quote. Require a whole
+    // token so an apostrophe in a word like "user's" stays ordinary text.
+    static PYTHON_PREFIX: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?i)\b(?:[rubft]|r[bft]|[bft]r)\z").unwrap());
     let mut stack = Vec::new();
     let bytes = text.as_bytes();
     // An operator may lead the next line. A YAML item starts a sibling,
@@ -1748,7 +1752,10 @@ fn expression_end(
                     return Some(i + 1);
                 }
             }
-            b'\'' if i > 0 && bytes[i - 1].is_ascii_alphanumeric() => {}
+            b'\''
+                if i > 0
+                    && bytes[i - 1].is_ascii_alphanumeric()
+                    && !PYTHON_PREFIX.is_match_at(&text[..i], i.saturating_sub(2)) => {}
             b'"' | b'\'' if bytes[i..].starts_with(&[byte; 3]) => {
                 let quote = &text[i..i + 3];
                 i += 3;

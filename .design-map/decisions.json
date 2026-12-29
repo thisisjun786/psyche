@@ -2,6 +2,17 @@
   "version": 1,
   "entries": [
     {
+      "id": "masking-dependency-versions",
+      "kind": "changed",
+      "date": "2026-12-30",
+      "title": "Keep dependency versions readable under package names that resemble credentials",
+      "was": "A package name ending in otp could hide its version and block a tool call.",
+      "now": "Recognize complete versions on direct package entries. Keep masking codes, tokens and registered secrets.",
+      "item_ids": [
+        "pillar/masking-precision"
+      ]
+    },
+    {
       "id": "native-external-supervisor",
       "kind": "changed",
       "date": "2026-12-29",

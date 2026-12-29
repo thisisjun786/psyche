@@ -8,6 +8,7 @@ writes: [demo.conf]
 # Names only. The host resolves a value inside its adapter and never returns it.
 secrets: []
 # Ceiling for every attempt in one run, in the host's smallest currency unit. A change keeps enough for its rollback.
+# Only a person can allow a repeated rollback step to pass it.
 spend_limit: 0
 thresholds: {recover_within_ms: 2000, poll_every_ms: 50, check_timeout_ms: 500}
 change:

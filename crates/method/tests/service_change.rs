@@ -12,8 +12,8 @@ use std::time::{Duration, Instant};
 
 use chrono::{SecondsFormat, Utc};
 use psyche_method::service_change::{
-    Action, Authorization, Config, Error, Host, Observed, Outcome, Phase, Plan, Probe, Record,
-    Request, Run, Service, State, Task, WORKFLOW, revision,
+    Action, Authorization, Config, Error, Host, Needs, Observed, Outcome, Phase, Plan, Probe,
+    Record, Request, Run, Service, State, Task, WORKFLOW, revision,
 };
 
 const CONFIG: &str = include_str!("../workflows/service-change/config.sample.yaml");
@@ -152,6 +152,7 @@ struct Machine {
     /// Runs after each applied step, before the host answers.
     after_apply: Hook,
     lose_receipts: bool,
+    may_overspend: bool,
     saves_left: usize,
     _root: tempfile::TempDir,
 }
@@ -172,6 +173,7 @@ impl Machine {
             applied: Vec::new(),
             after_apply: Box::new(|_| {}),
             lose_receipts: false,
+            may_overspend: false,
             saves_left: usize::MAX,
             _root: root,
         }
@@ -252,14 +254,19 @@ impl Host for Machine {
         }
     }
 
-    fn authorize(&mut self, task: &Task<'_>, needs_approval: bool) -> Authorization {
+    fn authorize(&mut self, task: &Task<'_>, needs: Needs) -> Authorization {
         let point = (task.phase, task.step.action);
-        if needs_approval {
+        if needs.approval {
             self.approvals.push(point);
         }
         if self.denied.contains(&point) {
             return Authorization::Denied {
                 reason: "the grant was withdrawn".into(),
+            };
+        }
+        if needs.over_budget && !self.may_overspend {
+            return Authorization::Denied {
+                reason: "more spending needs an answer".into(),
             };
         }
         Authorization::Granted { by: "owner".into() }
@@ -575,6 +582,61 @@ fn spending_counts_every_attempt_and_keeps_enough_for_the_rollback() {
     assert!(cause.contains("spending limit"), "{cause}");
     assert_eq!(machine.applied, [CHANGE[0], ROLLBACK[0]]);
     assert!(run.record().spent <= 8);
+}
+
+#[test]
+fn an_interrupted_rollback_passes_the_spending_limit_only_with_an_answer() {
+    let priced = CONFIG
+        .replace("cost: 0", "cost: 2")
+        .replace("spend_limit: 0", "spend_limit: 8");
+    let mut machine = Machine::new("hang");
+    // Stop after the first rollback action, then lose its effect.
+    machine.saves_left = 7;
+    assert!(start(&priced).execute(&mut machine).is_err());
+    assert_eq!(machine.applied.last(), Some(&ROLLBACK[0]));
+    machine.saves_left = usize::MAX;
+    fs::write(machine.demo.dir.join("demo.conf"), "hang").unwrap();
+
+    let mut run = Run::resume(&machine.saved()).unwrap();
+    let outcome = machine.execute(&mut run);
+    let Outcome::RollbackBlocked { reason, .. } = outcome else {
+        panic!("{outcome:?}");
+    };
+    assert!(
+        reason.ends_with("more spending needs an answer"),
+        "{reason}"
+    );
+    assert_eq!(run.record().spent, 8);
+
+    machine.may_overspend = true;
+    let mut run = Run::resume(&machine.saved()).unwrap();
+    let outcome = machine.execute(&mut run);
+    assert!(matches!(outcome, Outcome::RolledBack { .. }), "{outcome:?}");
+    assert_eq!(run.record().spent, 10);
+}
+
+#[test]
+fn a_refusal_after_an_interruption_is_not_a_rollback() {
+    let mut machine = Machine::new("slow");
+    // The process dies after the grant was read and before the action.
+    machine.saves_left = 1;
+    assert!(start(CONFIG).execute(&mut machine).is_err());
+    machine.saves_left = usize::MAX;
+    machine.denied = vec![CHANGE[0]];
+    let mut run = Run::resume(&machine.saved()).unwrap();
+    let outcome = machine.execute(&mut run);
+    assert!(matches!(outcome, Outcome::Blocked { .. }), "{outcome:?}");
+    assert_eq!(machine.applied, []);
+    assert!(run.record().rollback_cause.is_none());
+}
+
+#[test]
+fn a_recovery_after_the_last_full_interval_still_counts() {
+    let config = CONFIG
+        .replace("recover_within_ms: 2000", "recover_within_ms: 450")
+        .replace("poll_every_ms: 50", "poll_every_ms: 250");
+    let mut machine = Machine::new("slow");
+    assert_eq!(machine.execute(&mut start(&config)), Outcome::Changed);
 }
 
 #[test]

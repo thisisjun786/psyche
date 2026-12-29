@@ -317,6 +317,16 @@ pub enum Authorization {
     Denied { reason: String },
 }
 
+/// What a person must have agreed to, beyond the current grant.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Needs {
+    /// The workflow names this step as an approval point.
+    pub approval: bool,
+    /// A repeated rollback step would pass the spending limit. Only a person
+    /// can allow it. A change never gets this far.
+    pub over_budget: bool,
+}
+
 pub struct Probe {
     pub healthy: bool,
     pub detail: String,
@@ -340,9 +350,9 @@ pub trait Host {
     fn check(&mut self, service: &Service, timeout: Duration) -> Probe;
     /// Read the target itself. Never answer from what `apply` returned.
     fn observe(&mut self, task: &Task<'_>) -> Observed;
-    /// Read the permissions in force now. `needs_approval` marks a step that
-    /// also requires a person's answer.
-    fn authorize(&mut self, task: &Task<'_>, needs_approval: bool) -> Authorization;
+    /// Read the permissions in force now, right before the action is saved
+    /// and run.
+    fn authorize(&mut self, task: &Task<'_>, needs: Needs) -> Authorization;
     /// Bring the target to the phase's state. A repeat must be harmless.
     fn apply(&mut self, task: &Task<'_>) -> Result<(), String>;
     /// Store the record durably before returning.
@@ -595,8 +605,7 @@ impl Run {
     }
 
     fn prepare(&mut self, host: &mut impl Host) -> Result<(), String> {
-        let limit = Duration::from_millis(self.plan.config.thresholds.check_timeout_ms);
-        let before = self.sample(host, None, limit);
+        let before = self.sample(host);
         // The service itself may be down: the change may be its repair. A
         // broken dependency would make any recovery impossible to prove.
         let broken = before.checks[1..].iter().find(|c| !c.healthy);
@@ -619,8 +628,7 @@ impl Run {
         let (health, recovered) = if stop.is_none() {
             self.recover(host)
         } else {
-            let limit = Duration::from_millis(self.plan.config.thresholds.check_timeout_ms);
-            (self.sample(host, None, limit), false)
+            (self.sample(host), false)
         };
         let unhealthy = health.unhealthy();
         self.record.after_rollback = Some(health);
@@ -677,6 +685,7 @@ impl Run {
             state: State::Started,
             detail: None,
         };
+        let affordable = self.affordable(phase, step);
         // Establish the real state first. After an interruption this decides
         // whether the action already ran, instead of running it twice.
         let refused = match host.observe(&task) {
@@ -687,27 +696,32 @@ impl Run {
                 return Ok(None);
             }
             Observed::Unknown => Some("its current state cannot be read".to_owned()),
-            Observed::NotInPlace if !self.affordable(phase, step) => {
+            Observed::NotInPlace if phase == Phase::Change && !affordable => {
                 Some("the spending limit is reached".to_owned())
             }
-            Observed::NotInPlace => None,
+            Observed::NotInPlace => {
+                let needs = Needs {
+                    approval: self.plan.needs_approval(phase, step.action),
+                    over_budget: !affordable,
+                };
+                match host.authorize(&task, needs) {
+                    Authorization::Granted { by } => {
+                        attempt.authorized_by = Some(by);
+                        None
+                    }
+                    Authorization::Denied { reason } => Some(reason),
+                }
+            }
         };
         if let Some(why) = refused {
             return self.refuse(host, attempt, why).map(Some);
         }
 
-        self.record.spent += step.cost;
+        // Only a permitted action is saved as started, so a refusal after an
+        // interruption is never mistaken for an action that may have run.
+        self.record.spent = self.record.spent.saturating_add(step.cost);
         self.record.attempts.push(attempt.clone());
         self.save(host)?;
-        // Last thing before the action, so a grant withdrawn earlier counts.
-        match host.authorize(&task, self.plan.needs_approval(phase, step.action)) {
-            Authorization::Granted { by } => attempt.authorized_by = Some(by),
-            Authorization::Denied { reason } => {
-                self.record.attempts.pop();
-                self.record.spent -= step.cost;
-                return self.refuse(host, attempt, reason).map(Some);
-            }
-        }
         let answer = host.apply(&task);
         // The target decides, not the answer: a lost receipt can hide a
         // success and an accepted request can still have changed nothing.
@@ -760,44 +774,28 @@ impl Run {
         let limit = Duration::from_millis(t.recover_within_ms);
         let started = Instant::now();
         loop {
-            let health = self.sample(
-                host,
-                Some((started, limit)),
-                Duration::from_millis(t.check_timeout_ms),
-            );
-            if health.healthy() {
-                return (health, true);
+            // The last round starts when the limit is reached.
+            let left = limit.saturating_sub(started.elapsed());
+            let health = self.sample(host);
+            if health.healthy() || left.is_zero() {
+                let recovered = health.healthy();
+                return (health, recovered);
             }
             let left = limit.saturating_sub(started.elapsed());
             thread::sleep(left.min(Duration::from_millis(t.poll_every_ms)));
-            if started.elapsed() >= limit {
-                return (health, false);
-            }
         }
     }
 
-    /// Every declared check once. An answer after the window never counts.
-    fn sample(
-        &self,
-        host: &mut impl Host,
-        window: Option<(Instant, Duration)>,
-        timeout: Duration,
-    ) -> Health {
-        let left = || window.map(|(start, limit)| limit.saturating_sub(start.elapsed()));
+    /// Every declared check once. An answer after its time limit never counts.
+    fn sample(&self, host: &mut impl Host) -> Health {
+        let timeout = Duration::from_millis(self.plan.config.thresholds.check_timeout_ms);
         let taken_at = host.now();
         let checks = self.plan.services().map(|service| {
-            let timeout = left().map_or(timeout, |left| left.min(timeout));
-            let mut probe = Probe {
-                healthy: false,
-                detail: "not checked before the recovery limit".into(),
-            };
-            if !timeout.is_zero() {
-                let asked = Instant::now();
-                probe = host.check(service, timeout);
-                if probe.healthy && asked.elapsed() > timeout {
-                    probe.healthy = false;
-                    probe.detail = format!("answered after the time limit: {}", probe.detail);
-                }
+            let asked = Instant::now();
+            let mut probe = host.check(service, timeout);
+            if probe.healthy && asked.elapsed() > timeout {
+                probe.healthy = false;
+                probe.detail = format!("answered after the time limit: {}", probe.detail);
             }
             Checked {
                 service: service.name.clone(),

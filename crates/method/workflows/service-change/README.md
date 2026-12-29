@@ -36,4 +36,5 @@ The last two leave the service in need of attention. Once the cause is fixed, `e
 
 - The host enforces permissions, isolation and spending again in its adapters. A declaration grants nothing.
 - Redact secrets from every text the host returns, because the record keeps it.
-- The recovery limit covers one `execute` call. A resumed run waits again from the start.
+- The last round of checks starts when the recovery limit is reached, and each check keeps its own timeout. A resumed run waits again from the start.
+- An interrupted action counts as spent, because it may have run. A repeated rollback step that would pass the spending limit reaches `authorize` with `over_budget` set, so a person decides.

@@ -772,7 +772,7 @@ fn secret_fields(text: &str, tier: Tier) -> Cow<'_, str> {
 
 /// A sign-in code's name of words apart (`verification code`), which a field name cannot hold, then `:`, `=` or `is`.
 /// Its word bounds are ASCII ones: a Unicode `\b` makes a text with any letter beyond ASCII search tens of times
-/// slower (lina#1164), and the name and value are ASCII anyway.
+/// slower, and the name and value are ASCII anyway.
 static CODE_PHRASE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
         r#"(?i)(?-u:\b)(?P<name>(?:[A-Za-z0-9]+[ \t-]){1,3}code)(?:\s*[:=：]\s*|\s+is\s+)["'“‘]?(?P<value>[A-Za-z0-9-]+)(?-u:\b)"#,
@@ -1776,7 +1776,7 @@ fn assigned(name: &str, value: &str) -> String {
     format!("{quote}{SECRET}{rest}")
 }
 
-/// The lines of a file's private key blocks (lina#297): a range between the markers, or a search that matches one
+/// The lines of a file's private key blocks: a range between the markers, or a search that matches one
 /// line of a block, is plain base64 to [`file_content`], so a result is masked by what the whole file it came from
 /// holds.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -1875,10 +1875,10 @@ mod tests {
         for text in [
             "Plan the week, then book the dentist for Tuesday.",
             "한국어 문장도 그대로 남아야 합니다. 비밀번호를 바꾸는 방법을 알려 주세요.",
-            concat!("let x = 1;\nlet total = x + 2;\nPATH=/usr/bin\nHOME=/home/", "lina\nexport EDITOR=vim"),
+            "let x = 1;\nlet total = x + 2;\nPATH=/usr/bin\nHOME=/home/user\nexport EDITOR=vim",
             "See https://example.com/docs/page?lang=en#top for the details.",
             "The call is at 12:30, and the next one at 9:05:30.",
-            "git clone https://github.com/lina-system/lina.git && cd lina",
+            "git clone https://github.com/example-org/app.git && cd app",
         ] {
             assert_eq!(stored(text), text);
         }
@@ -2438,7 +2438,7 @@ mod tests {
         }
         for text in [
             "{\"API 키\": \"/run/keys/api\"}",
-            "{\"패스코드\": \"/etc/lina/code\"}",
+            "{\"패스코드\": \"/etc/harbor/code\"}",
             "{\"PIN 번호\": \"~/pin\"}",
             "{'핀 코드': '/run/pin'}",
             "{\"api_key\": \"/run/keys/api\"}",
@@ -2684,7 +2684,7 @@ mod tests {
             "PIN 번호: \"~/pin\"",
             "API 키: \"두 단어\"",
             "pin: \"two words\"",
-            "패스코드: \"/etc/lina/code\"",
+            "패스코드: \"/etc/harbor/code\"",
         ] {
             assert_eq!(file_content(text, false), text);
         }
@@ -2851,7 +2851,7 @@ mod tests {
         assert_eq!(file_content("OTP_CODE=482913\n", true), format!("OTP_CODE={SECRET}\n"));
     }
 
-    /// The engine waits a bounded time for a long output's mask and keeps nothing when it does not come (lina#1164), so
+    /// The engine waits a bounded time for a long output's mask and keeps nothing when it does not come, so
     /// one letter beyond ASCII must not move the masking of the whole text off its fast path.
     #[test]
     fn a_long_text_masks_as_fast_with_a_letter_beyond_ascii() {

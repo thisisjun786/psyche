@@ -6,14 +6,14 @@ import { test } from "node:test";
 import { check, OUTSIDE_WORDS, visible } from "./check.mjs";
 
 const read = (rel) => fs.readFileSync(new URL(rel, import.meta.url), "utf8");
-const BOX = "```lina:callout note 결론\n배포 완료\n```\n";
+const BOX = "```psyche:callout note 결론\n배포 완료\n```\n";
 
 test("the script counts what a person sees as the core does", () => {
   for (const { name, body, visible: expected } of JSON.parse(read("./length-cases.json"))) assert.equal(visible(body), expected, name);
 });
 
 test("a report in the frame passes, and each broken rule is named", () => {
-  const good = `${BOX}\n## 근거\n\n금요일까지 회신 필요\n\n\`\`\`lina:fold 부록\n${"가".repeat(9000)}\n\`\`\``;
+  const good = `${BOX}\n## 근거\n\n금요일까지 회신 필요\n\n\`\`\`psyche:fold 부록\n${"가".repeat(9000)}\n\`\`\``;
   assert.deepEqual(check(good).problems, []);
   assert.match(check(`${BOX}${"가".repeat(8001)}`).problems.join(), /^shows 8008 characters, over 8000$/);
   assert.match(check("## 근거\n\n배포 완료").problems.join(), /conclusion box/);
@@ -27,9 +27,11 @@ test("endings and words are measured in the prose only", () => {
   assert.deepEqual(check(`${BOX}\n작업 멈춤`).outside_words, ["멈춤"]);
 });
 
-test("the word list is the app's", () => {
-  const list = /BANNED_WORDS = (\[[^\]]*\])/.exec(read("../../../../../apps/client/src/words.ts"))[1];
-  assert.deepEqual(OUTSIDE_WORDS, JSON.parse(list));
+test("no status word the guide allows counts as an outside word", () => {
+  const list = /use only these: ([^\n]+)\.\n/.exec(read("../SKILL.md"))[1].split(", ");
+  assert.ok(list.length > 10);
+  assert.deepEqual(check(`${BOX}\n${list.join("\n")}`).outside_words, []);
+  assert.equal(new Set(OUTSIDE_WORDS).size, OUTSIDE_WORDS.length);
 });
 
 test("the Korean Protocol copy is the one its source record names", () => {

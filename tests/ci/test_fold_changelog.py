@@ -41,7 +41,7 @@ def test_fragments_join_their_block_and_a_missing_block_takes_its_place_in_order
     assert out.startswith("# Changelog\n\n## [Unreleased]\n") and out.endswith("## Before 0.0.1\n\nEarlier.\n")
 
 
-@pytest.mark.parametrize("fragment", ["- A change with no heading (lina#4)\n", "### Upgrading\n\n- Run a migration (lina#4)\n", "### Fixed\n\nNo bullet (lina#4)\n"])
+@pytest.mark.parametrize("fragment", ["- A change with no heading (app#4)\n", "### Upgrading\n\n- Run a migration (app#4)\n", "### Fixed\n\nNo bullet (app#4)\n"])
 def test_a_fragment_outside_the_four_headings_fails_instead_of_being_dropped(fragment: str) -> None:
     with pytest.raises(ValueError):
         fold(CHANGELOG, "0.0.1-alpha.1", [fragment])
@@ -53,22 +53,22 @@ def test_command_folds_by_issue_into_unreleased_once(tmp_path: Path) -> None:
     directory = tmp_path / "changelog.d"
     directory.mkdir()
     (directory / "README.md").write_text("Instructions\n")
-    (directory / "10.md").write_text("### Fixed\n\n- Later fix (lina#10)\n")
-    (directory / "3-b.md").write_text("### Fixed\n\n- Second part (lina#3)\n")
-    (directory / "2.md").write_text("### Fixed\n\n- First fix (lina#2)\n")
-    (directory / "3.md").write_text("### Added\n\n- New item (lina#3)\n")
+    (directory / "10.md").write_text("### Fixed\n\n- Later fix (app#10)\n")
+    (directory / "3-b.md").write_text("### Fixed\n\n- Second part (app#3)\n")
+    (directory / "2.md").write_text("### Fixed\n\n- First fix (app#2)\n")
+    (directory / "3.md").write_text("### Added\n\n- New item (app#3)\n")
 
     expected = CHANGELOG.replace("## [Unreleased]\n\n", """## [Unreleased]
 
 ### Added
 
-- New item (lina#3)
+- New item (app#3)
 
 ### Fixed
 
-- First fix (lina#2)
-- Second part (lina#3)
-- Later fix (lina#10)
+- First fix (app#2)
+- Second part (app#3)
+- Later fix (app#10)
 
 """)
     for _ in range(2):
@@ -83,7 +83,7 @@ def test_a_fragment_not_named_after_its_issue_is_named_and_nothing_is_folded(tmp
     directory = tmp_path / "changelog.d"
     directory.mkdir()
     for name in ("2.md", "task-paths.md", "0.md"):
-        (directory / name).write_text("### Fixed\n\n- A fix (lina#2)\n")
+        (directory / name).write_text("### Fixed\n\n- A fix (app#2)\n")
 
     result = subprocess.run([sys.executable, SCRIPT], cwd=tmp_path, capture_output=True, text=True, check=False)
     assert result.returncode == 1

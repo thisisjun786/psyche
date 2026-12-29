@@ -155,14 +155,14 @@ opencode.json
 config/mcporter.json
 
 docs/superpowers/*
-# Working directory for LINA's local state (~/.lina/ at runtime;
+# Working directory for Psyche's local state (~/.psyche/ at runtime;
 # also created in-repo when running against a local checkout).
-.lina/
+.psyche/
 
-# Flat-install runtime state (checkout root == $LINA_HOME): root-level runtime
+# Flat-install runtime state (checkout root == $PSYCHE_HOME): root-level runtime
 # files, caches, credentials, and profile roots are runtime state, never code
-# changes. Nested installs keep all of this under $LINA_HOME outside the
-# checkout, where the `.lina/` rule above already applies.
+# changes. Nested installs keep all of this under $PSYCHE_HOME outside the
+# checkout, where the `.psyche/` rule above already applies.
 /*.db
 /*.db-wal
 /*.db-shm

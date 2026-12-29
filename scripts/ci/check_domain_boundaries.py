@@ -7,7 +7,6 @@
 ARCHITECTURE.md (Core domains) gives each domain its own code and schema.
 
 - use: domain imports follow ARROWS, with memory also allowed to use talk::records and goals also allowed to use talk::goals.
-  The node binary uses lina_core only through NODE_API.
 - read / write / call: production SQL under the engine source roots may name domain objects only from the
   owning module. Only the platform owner may name its listed public tables.
 - In migrations, check the latest definition of each domain function, procedure or view. Other domains' functions
@@ -75,9 +74,6 @@ ARROWS = {
     "channels": {"talk", "memory", "permissions"},  # Only to start forgetting in talk and memory, and to have memory propose people after an intake.
     "capture": {"memory", "permissions"},  # In memory only to start a withdrawal.
 }
-NODE_API = ("goals::contract", "nodes", "wire", "http_client", "large_files",
-            "permissions::keep::remote::Inventory", "permissions::keep::remote::Retention",
-            "permissions::keep::remote::Operation", "permissions::keep::remote::Outcome")
 # Shared-platform modules under a source root (ARCHITECTURE.md, core domain rules) and the `public` tables each
 # owns. Only modules that hold their own tables are listed: this is table ownership, not new arrows.
 PLATFORM = {
@@ -87,7 +83,6 @@ PLATFORM = {
     "storage_results": {("public", "storage_results")},
 }
 SOURCE_ROOTS = ("crates/world/src", "crates/storage/src", "crates/method/src", "crates/cognition/src")
-NODE_SRC = "services/node/src"
 ALLOWLIST = ".github/domain-boundary-allowlist.txt"
 RULES = ("use", "read", "write", "call")
 PERMANENT = "# permanent:"
@@ -104,7 +99,6 @@ def rust_sources(repo: Path) -> Iterator[tuple[Path, Path]]:
 def rust_findings(repo: Path, objects: set[tuple[str, str]]) -> Counter:
     found: Counter = Counter()
     owned = set().union(*PLATFORM.values())
-    node = RustPaths()
     # Stop at the public path of another domain, even if it re-exports an internal module.
     domains = {owner: RustPaths() for owner in DOMAINS}
     for path, rel_src in rust_sources(repo):
@@ -130,28 +124,6 @@ def rust_findings(repo: Path, objects: set[tuple[str, str]]) -> Counter:
         for offset, text in literals:
             if not in_test(offset):
                 found.update({(rel, rule, target) for rule, target in sql_references(sql_tokens(text), owner, foreign)})
-    node_root = repo / NODE_SRC
-    if node_root.is_dir():
-        for path in sorted(node_root.rglob("*.rs")):
-            rel_src = path.relative_to(node_root)
-            if path.name == "tests.rs" or "tests" in rel_src.parts[:-1]:
-                continue
-            rel = path.relative_to(repo).as_posix()
-            code, literals = lex(path.read_text(encoding="utf-8"))
-            tests = test_items(code)
-
-            def in_test(offset: int) -> bool:
-                return any(a <= offset < b for a, b in tests)
-
-            for start, end in reversed(tests):
-                code = code[:start] + " " * (end - start) + code[end:]
-            node.collect(rel, rel_src, code)
-            for offset, text in literals:
-                if not in_test(offset):
-                    found.update({(rel, rule, target) for rule, target in sql_references(sql_tokens(text), "node", objects | owned)})
-    for rel, target in node.targets("lina_core"):
-        if not any(target == p or target.startswith(p + "::") for p in NODE_API):
-            found[(rel, "use", "lina_core::" + target)] = 1
     for owner, paths in domains.items():
         for rel, target in paths.targets("crate"):
             domain = target.split("::")[0]

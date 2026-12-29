@@ -96,14 +96,14 @@ class WorktreeLease:
 def resolve_registry_dir(explicit: str | Path | None = None) -> Path:
     if explicit:
         return Path(os.path.realpath(str(explicit)))
-    env_dir = os.environ.get("LINA_DEV_REGISTRY_DIR")
+    env_dir = os.environ.get("PSYCHE_DEV_REGISTRY_DIR")
     if env_dir:
         return Path(os.path.realpath(env_dir))
     if sys.platform == "darwin":
-        return Path.home() / "Library" / "Caches" / "lina-dev-registry"
+        return Path.home() / "Library" / "Caches" / "psyche-dev-registry"
     xdg = os.environ.get("XDG_CACHE_HOME")
     base = Path(xdg) if xdg else (Path.home() / ".cache")
-    return base / "lina-dev-registry"
+    return base / "psyche-dev-registry"
 
 
 def canonical_worktree(path: str | Path) -> tuple[str, str]:
@@ -490,7 +490,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--registry-dir",
         default=None,
-        help="Override registry directory (defaults to LINA_DEV_REGISTRY_DIR or user cache dir).",
+        help="Override registry directory (defaults to PSYCHE_DEV_REGISTRY_DIR or user cache dir).",
     )
     sub = parser.add_subparsers(dest="command", required=True)
 

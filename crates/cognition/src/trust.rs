@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-//! Trust ranking for contested memory lines (lina#152).
-//! Default fallback order for the fast judge (lina#176):
+//! Trust ranking for contested memory lines.
+//! Default fallback order for the fast judge:
 //! 1. grade (owner > agent > external),
 //! 2. kind of source (official > first_hand > secondary > anonymous > unclassified),
 //! 3. recency (line date, then source publication date),

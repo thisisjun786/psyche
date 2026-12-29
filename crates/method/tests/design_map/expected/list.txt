@@ -1,0 +1,4 @@
+[Harbor] 총 3건 (모듈 2 · 횡단 원칙 1) · 대담 필요 1 · 겉핥기 1 · 구현 중 0 · 구현 전 1 · 검증됨 1
+P0 | aligned | shallow     | mechanism | berths/assign-by-draft           | Assign a berth by draft | depth
+P1 | needed  | planned     | mechanism | berths/waiting-list              | Keep a fair waiting list
+P2 | aligned | verified    | pillar    | access/desk-only-moves           | Only the desk moves a boat

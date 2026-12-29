@@ -2,7 +2,7 @@
 # One crossing per line: <path> <use|read|write|call> <target> [<count>], as the script's docstring defines.
 # The list only shrinks: when code stops crossing, run the script with --shrink, so the crossing cannot come back.
 # An added line accepts a new crossing; the pull request says why the owning domain's code cannot serve it.
-# Existing crossings found when coverage expanded to SQL definitions (lina#1874).
+# Existing crossings found when coverage expanded to SQL definitions.
 crates/storage/postgres/migrations/0206_domain_schemas.sql:memory.taste_check_evidence read talk.messages
 crates/storage/postgres/migrations/0269_extraction_outbox.sql:memory.expand_turns read talk.messages
 crates/storage/postgres/migrations/0269_extraction_outbox.sql:memory.kept_for_source read talk.messages

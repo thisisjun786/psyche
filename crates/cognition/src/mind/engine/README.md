@@ -59,6 +59,22 @@ is not offered again. The noticed pair lives in memory. After a restart
 the next recall finds it again. Until then the note shows both statements
 with their dates.
 
+## Read a revision deadline
+
+Use `recall::deadlines::Deadlines` with a synchronized view and the complete
+set of dated claim IDs for one subject and deadline. The host supplies the
+due date, revision selector and meaning of any missing span endpoints.
+Keep the original claim IDs across corrections. Call `resolve` with the
+revision, the instant in question and an optional knowledge cutoff.
+A matching exception applies from its start up to, but excluding, its end.
+Use `known()` for the date and `origins()` to explain the evidence.
+
+Keep a `PendingReminder` per binding. Retry `release` with the current
+inventory and impact after a correction, withdrawal or change in validity.
+The host checks the exact action, reader and view mark inside its scheduling
+transaction. Only a fresh, authorized, known date consumes the pending
+reminder. The host owns durable scheduling and delivery.
+
 ## Revise part of a conversation
 
 Advance the stretch revision and the revision of each changed line. Keep

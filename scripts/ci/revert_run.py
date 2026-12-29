@@ -107,7 +107,7 @@ def publish(api: Api, repo: str, run: Run) -> None:
     subject = f"Revert #{pull} after repeated CI failure on {trunk}"
     commit = api(f"{root}/git/commits", method="POST", body={
         "parents": [sha], "tree": tree,
-        "author": {"name": "lina-system[bot]", "email": "370864333+lina-system[bot]@users.noreply.github.com"},
+        "author": {"name": "github-actions[bot]", "email": "41898282+github-actions[bot]@users.noreply.github.com"},
         "message": f"{subject}\n\nThis reverts {sha}.\n\n"
                    "Co-authored-by: thisisjun786 <259586770+thisisjun786@users.noreply.github.com>",
     })

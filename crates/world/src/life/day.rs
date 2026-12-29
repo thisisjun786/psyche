@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! One private decision at waking, on new information, or at bedtime.
 mod bedtime;
 #[cfg(test)]

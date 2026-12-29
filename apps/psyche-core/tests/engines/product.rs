@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 use super::{Gateway, answer, finish, response, run};
 use psyche_contract::Contract;
 use psyche_record::Sessions;

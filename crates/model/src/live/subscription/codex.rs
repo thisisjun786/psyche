@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! ChatGPT through the official `codex app-server`.
 //!
 //! The client speaks JSON-RPC on its pipes, one message per line. Psyche

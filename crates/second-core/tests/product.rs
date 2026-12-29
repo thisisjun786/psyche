@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! The product as a person meets it. Only the model provider is scripted.
 use psyche_outlets::{
     BoxFuture,

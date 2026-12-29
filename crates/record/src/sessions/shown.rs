@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! What the next request of a session still shows verbatim.
 use super::*;
 use crate::past::{line_source, visible};

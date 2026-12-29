@@ -1,4 +1,4 @@
--- SPDX-License-Identifier: MIT
+-- SPDX-License-Identifier: AGPL-3.0-only
 -- Keep metadata on the immutable claim. Missing keys are legacy, untagged
 -- statements. A reading still belongs to its holder even without visibility.
 ALTER TABLE psyche_recall.docs ADD CONSTRAINT lineage_metadata CHECK (

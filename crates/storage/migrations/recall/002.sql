@@ -1,4 +1,4 @@
--- SPDX-License-Identifier: MIT
+-- SPDX-License-Identifier: AGPL-3.0-only
 CREATE TABLE psyche_recall.verdicts (
     owner text REFERENCES psyche_recall.marks ON DELETE CASCADE,
     ref jsonb,

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Private journal data. Derive paths from verified session identities on
 //! both sides. No archive-supplied path is ever opened.
 use super::*;

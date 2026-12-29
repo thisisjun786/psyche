@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: AGPL-3.0-only
 """One loopback Messages endpoint for both engines. Only the parent can opt into live traffic."""
 import json
 from contextlib import closing, contextmanager

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use psyche_outlets::wire::{wire, wire_after};
 use psyche_outlets::{
     BoxFuture,

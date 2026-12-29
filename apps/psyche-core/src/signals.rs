@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Keep the signal reader independent of the runtime's worker shutdown.
 use crate::{cli::Exit, session::Input};
 use psyche_runtime::{Error, Stopped};

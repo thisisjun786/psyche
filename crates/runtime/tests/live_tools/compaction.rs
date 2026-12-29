@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
 use psyche_runtime::Live;
 use std::{collections::VecDeque, sync::Mutex};

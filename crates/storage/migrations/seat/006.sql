@@ -1,4 +1,4 @@
--- SPDX-License-Identifier: MIT
+-- SPDX-License-Identifier: AGPL-3.0-only
 -- Installation metadata. Restore targets install the same migrations from
 -- the products and get fresh local grants from the host.
 CREATE SCHEMA psyche_product;

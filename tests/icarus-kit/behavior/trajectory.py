@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: AGPL-3.0-only
 """Finite action protocol. Only the host writes files and supplies user replies."""
 
 import ast

@@ -1,8 +1,8 @@
-<!-- SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0 -->
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
 
 # Psyche Core JSONL v1
 
-See the [Psyche Core license](LICENSE).
+See the [licence](../../LICENSE).
 
 Follow the [installation guide](README.md).
 Launch `psyche rpc` for a new session or `psyche rpc --session SESSION` to

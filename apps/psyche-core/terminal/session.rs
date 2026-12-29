@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 //! One RPC process serves one session. Only the core can accept messages or decisions.
 use crate::{approval::Question, transcript::Transcript};
 use crossterm::event::KeyCode;

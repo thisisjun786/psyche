@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! One shape for everything the mind keeps: who holds it, on what evidence, about when, and known since when.
 use psyche_outlets::outlets::SourceRef;
 use serde::{Deserialize, Serialize};

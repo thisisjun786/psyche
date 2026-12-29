@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! One sequence per session. A sequence number belongs to the durable item,
 //! never to a transient stream fragment.
 use crate::{

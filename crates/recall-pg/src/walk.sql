@@ -1,4 +1,4 @@
--- SPDX-License-Identifier: MIT
+-- SPDX-License-Identifier: AGPL-3.0-only
 WITH RECURSIVE active AS NOT MATERIALIZED (
     SELECT subj,obj,kind FROM psyche_recall.relations
     WHERE owner=$1 AND ref NOT IN (SELECT psyche_recall.restricted($1,true)) AND fiction=$8 AND known<=$2 AND (replaced_at IS NULL OR replaced_at>$2)

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use super::{driver::Driver, workers::Workers, *};
 use crate::host::session::opening_batch;
 use psyche_record::Session;

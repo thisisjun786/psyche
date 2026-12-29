@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! ChatGPT subscription access over direct HTTP.
 //!
 //! Sign-in follows the public flow of the official Codex client. Requests name

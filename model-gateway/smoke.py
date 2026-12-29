@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: AGPL-3.0-only
 """Exercise the installed core, RIYA and mock provider without live credentials."""
 
 import json

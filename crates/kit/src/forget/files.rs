@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Bind attachment names to the same durable arrival, including in forks.
 //! A path is never sent to the model or opened to resolve a withdrawal.
 use psyche_outlets::store::StoreError;

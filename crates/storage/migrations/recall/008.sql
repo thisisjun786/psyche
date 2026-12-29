@@ -1,4 +1,4 @@
--- SPDX-License-Identifier: MIT
+-- SPDX-License-Identifier: AGPL-3.0-only
 -- Read the current document so later propagation also moves existing relations.
 CREATE OR REPLACE VIEW psyche_recall.relations AS
 SELECT owner,ref,seq,known,starts,ends,replaced_at,

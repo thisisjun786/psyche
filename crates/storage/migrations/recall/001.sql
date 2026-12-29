@@ -1,4 +1,4 @@
--- SPDX-License-Identifier: MIT
+-- SPDX-License-Identifier: AGPL-3.0-only
 CREATE SCHEMA psyche_recall;
 
 CREATE TABLE psyche_recall.config (

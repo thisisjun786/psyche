@@ -1,4 +1,4 @@
--- SPDX-License-Identifier: MIT
+-- SPDX-License-Identifier: AGPL-3.0-only
 INSERT INTO psyche_recall.docs
     (owner,ref,seq,body,known,starts,ends,uttered,names,evidence,parents,replaces,
      subject,object,words,embedding)

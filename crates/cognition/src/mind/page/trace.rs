@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use super::{Claim, Kept, Kind, Material, record};
 use crate::mind::ports::Said;
 use std::collections::{BTreeMap, BTreeSet};

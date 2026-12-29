@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Only these two local effects exist. The inference process never supplies a path
 //! or a receipt, and a request to send outside the sandbox is recorded and denied.
 use serde::{Deserialize, Serialize};

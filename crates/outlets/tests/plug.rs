@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! One sound plug, and one broken plug for each rule. The public test must catch every broken one.
 use psyche_outlets::{BoxFuture, Owner, outlets::*, plug_test::*};
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};

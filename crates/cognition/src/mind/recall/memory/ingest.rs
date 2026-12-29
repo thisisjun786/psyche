@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use super::search::{norm, tokens};
 use super::{Batch, Body, Claim, Document, Index, Item, Ref, record, sequence};
 

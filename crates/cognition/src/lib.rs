@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 #![cfg_attr(not(test), warn(clippy::allow_attributes_without_reason))]
 
 pub mod mind;

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Check an extraction against its originals as they read now.
 use crate::mind::{
     claim::{Claim, Kind, Ref},

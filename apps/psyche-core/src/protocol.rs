@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Public pipe format. No outlet, execution or journal types cross this boundary.
 pub use psyche_runtime::Reason as QuestionReason;
 use psyche_types::{Delivery, Entry, Item, Reset};

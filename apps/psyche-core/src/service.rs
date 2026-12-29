@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Starts and stops the database and says when it and the core are ready.
 use psyche_core::{
     cli::Exit,

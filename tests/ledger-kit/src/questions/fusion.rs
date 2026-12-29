@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use std::{cmp::Reverse, collections::BTreeMap};
 
 /// Both interpretations use the same reciprocal ranks and fixture ID tie breaks.

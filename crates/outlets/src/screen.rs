@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Protect text that leaves this process. The host supplies the rules, because
 //! only the host knows what is protected.
 

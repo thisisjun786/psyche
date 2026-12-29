@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: AGPL-3.0-only
 """A scripted stand-in for the official `grok` client. It contacts nobody.
 
 The first argument is the test's folder. `script.json` there maps an account,

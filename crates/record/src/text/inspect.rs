@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Inspect JSON without reserializing signed bytes or collapsing duplicate keys.
 use serde_json::{Value, value::RawValue};
 

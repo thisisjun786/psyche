@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Optional local world in cradle.json. An array plans activities at fixed Unix
 //! millisecond times. Append to it so that a restart reconstructs the same step
 //! keys. An object describes characters who choose their own days.

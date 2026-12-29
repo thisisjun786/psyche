@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! The ChatGPT subscription through a scripted `codex` client. Nothing here
 //! signs in, reads a credential or reaches a provider.
 #![cfg(unix)]

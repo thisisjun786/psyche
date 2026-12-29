@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use psyche_loop::{Event, Limits, Mark, Run, State};
 use psyche_types::{Block, Entry, How, Item, Kind, MessageId, RunId, Stop};
 use std::collections::{HashMap, HashSet};

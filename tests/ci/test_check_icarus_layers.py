@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: AGPL-3.0-only
 """Exercise the layer check against Cargo's own description of small workspaces."""
 
 import subprocess

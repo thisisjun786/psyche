@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! What a parent is told, and what a product gets back, while its children work.
 use super::*;
 use psyche_outlets::outlets::{ChildEnded, ChildIn, Cx, Plug, PlugError, Plugs};

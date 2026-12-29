@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Bind one session to explicit foreground and background model routes.
 use super::*;
 use crate::calls::{self, Endpoint, Plan, Route};

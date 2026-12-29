@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 //! `PSYCHE_CALL_KINDS`: model, connection, thinking and output limit for each
 //! kind of model call. Errors name the setting and never repeat its value.
 use crate::{

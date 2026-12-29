@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: MIT -->
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # Live conversations
 
 Construct `Parts::new(model, gate, sessions)` with a shared model, a

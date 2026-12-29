@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! A process holds the space lock for its entire run. SQLite fences individual
 //! claims within that lease, including after a crash and a new process lease.
 mod past;

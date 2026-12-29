@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Stable tags for reducer inputs within a versioned journal item.
 use crate::codec::{BAD, get};
 use psyche_outlets::store::StoreError;

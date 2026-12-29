@@ -1,4 +1,4 @@
--- SPDX-License-Identifier: MIT
+-- SPDX-License-Identifier: AGPL-3.0-only
 -- Run only on the small disposable cluster. Each main fork fits in one file.
 -- Pass removed and control as psql variables. A byte match is not a live row.
 VACUUM;

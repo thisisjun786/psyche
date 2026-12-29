@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Local filesystem Forge. The core owns the private directories and authorizes
 //! each operation. Only mediated worktrees can publish to the catalog.
 pub(super) mod backup;

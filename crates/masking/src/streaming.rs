@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use super::{FIELD_PATTERNS, Field, KOREAN_LABEL, PREFIX, token_char};
 use regex::Regex;
 use std::sync::LazyLock;

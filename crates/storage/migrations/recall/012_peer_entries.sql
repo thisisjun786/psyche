@@ -1,4 +1,4 @@
--- SPDX-License-Identifier: MIT
+-- SPDX-License-Identifier: AGPL-3.0-only
 -- A conservative hint under the mark lock. Owners without peer records
 -- need no extra statements when processing withdrawals or journal edits.
 ALTER TABLE psyche_recall.marks ADD COLUMN has_peers boolean NOT NULL DEFAULT false;

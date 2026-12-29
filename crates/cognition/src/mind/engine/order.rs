@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Seats allocate numbers in completion order. Thoughts use them for chronology.
 //! Permute only the slots of independent extractions, never a derived record
 //! across its parents. Translate offers back before validating their support.

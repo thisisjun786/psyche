@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Bind each child to a private worker. Recovery uses the original directory
 //! identity even after the process that accepted the grant has died.
 use crate::hands;

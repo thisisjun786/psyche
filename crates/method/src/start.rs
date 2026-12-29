@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! A host registers one procedure per opening. Selection only narrows the
 //! host's inventory. Bodies returned here belong to the opening journal.
 use crate::Error;

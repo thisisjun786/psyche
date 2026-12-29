@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use psyche_loop::{Do, Event, Found, Limits, Mark, ModelError, Run, State, Why};
 use psyche_types::{Delivery, Kind, MessageId};
 use std::sync::{Barrier, mpsc};

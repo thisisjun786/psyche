@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: AGPL-3.0-only
 [workspace]
 
 [package]
@@ -6,7 +6,7 @@ name = "icarus-replay"
 version = "0.0.0"
 edition = "2024"
 publish = false
-license = "MIT"
+license = "AGPL-3.0-only"
 
 # Build the production worker alongside the cross-crate Hands tests.
 [[bin]]

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! What a message says about being contacted, and whether it sets a standing
 //! correction. Fixed rules in English and Korean, so that a request for quiet
 //! never waits for a model. Doubt is never a stop and never a correction.

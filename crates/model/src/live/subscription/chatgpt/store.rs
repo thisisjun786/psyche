@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! One private file per Psyche slot, and a read-only view of a Codex folder.
 use super::{
     AuthError,

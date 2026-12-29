@@ -1,4 +1,4 @@
--- SPDX-License-Identifier: MIT
+-- SPDX-License-Identifier: AGPL-3.0-only
 CREATE INDEX dependencies_by_child ON psyche_recall.dependencies(owner,child);
 CREATE INDEX withdrawn_ids ON psyche_recall.falls(owner,(ref->>'id'));
 CREATE INDEX original_ids ON psyche_recall.docs(owner,(ref->>'id')) WHERE seq IS NULL;

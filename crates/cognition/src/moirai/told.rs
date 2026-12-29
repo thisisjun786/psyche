@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Immediate, person-directed memory. The host supplies the owner's recorded line.
 
 use super::{ENGINE, day, drawing::plain};

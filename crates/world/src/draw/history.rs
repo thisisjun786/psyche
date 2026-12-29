@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use super::{draft::parse, request::WINDOW};
 use contracts::{At, commit::Record, outlets::SourceRef, run::WorkerError};
 use serde_json::{Value, json};

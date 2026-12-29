@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Modified from world/runner.rs and world/encounters.rs. Only fictional outcomes cross this boundary.
 
 use contracts::run::WorkerError;

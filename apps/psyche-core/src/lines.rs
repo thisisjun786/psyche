@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Interactive line input and terminal output for the public protocol.
 use crate::protocol::{Event, Outcome, QuestionReason, Request, Role, When};
 use std::fmt;

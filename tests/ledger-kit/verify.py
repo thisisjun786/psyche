@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: AGPL-3.0-only
 """Independent h expectations and comparison of the two public-read runs."""
 import hashlib
 import json

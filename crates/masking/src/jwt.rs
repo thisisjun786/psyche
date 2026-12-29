@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Recognize compact JWTs by syntax alone. This is not signature verification.
 use std::{borrow::Cow, sync::LazyLock};
 

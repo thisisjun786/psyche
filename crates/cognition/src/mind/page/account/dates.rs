@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use super::super::{Claim, Kind, Moment};
 
 const DAY: i64 = 86_400_000;

@@ -1,4 +1,4 @@
--- SPDX-License-Identifier: MIT
+-- SPDX-License-Identifier: AGPL-3.0-only
 ALTER TABLE psyche_recall.live_vectors ADD COLUMN known bigint;
 UPDATE psyche_recall.live_vectors v SET known=d.known
 FROM psyche_recall.docs d WHERE d.owner=v.owner AND d.ref=v.ref;

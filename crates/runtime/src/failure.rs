@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Required parts of one live run, including its child sessions.
 use psyche_record::arrival::{REQUIRES, required_engine};
 use psyche_types::At;

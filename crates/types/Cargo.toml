@@ -1,9 +1,9 @@
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: AGPL-3.0-only
 [package]
 name = "psyche-types"
 version.workspace = true
 edition = "2024"
-license = "MIT"
+license.workspace = true
 publish = false
 
 [features]

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 //! A product can leave Psyche Core for a core of its own and come back.
 //! Each step is a separate process on the same stored conversation.
 //! Both cores run real shell effects, which require native x86-64 Linux confinement.

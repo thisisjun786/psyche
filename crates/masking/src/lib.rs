@@ -1660,7 +1660,9 @@ fn multiline_end(line: &str, quote: &str) -> Option<usize> {
     }
 }
 
-const POSSESSIVE: &str = r"'[sS]\b";
+// A plain YAML value such as R's choice ends at a flow separator.
+// A closing quote or opening bracket first points to a string literal.
+const POSSESSIVE: &str = r"'[sS]\b[^',{}\[\]\r\n]*(?:[,}\]\r\n]|\z)";
 
 // A collection can be the condition or either branch of a larger value.
 // Only an outer separator ends that value. A cut or mismatched collection
@@ -3748,7 +3750,7 @@ mod tests {
 
     #[test]
     fn closed_python_strings_starting_with_s_release_public_versions() {
-        for note in ["r's'", "r'S'", "r's/'", "r's folder/path/'", "r's ['", "f's!'"] {
+        for note in ["r's'", "r'S'", "r's/'", "r's folder/path/'", "r's ['", "r's {data}'", "f's!'"] {
             let text = format!(
                 "password = {{'note': {note}}}\ndependencies = {{'input-otp': '^2.3.4', 'otp': '482910'}}"
             );

@@ -136,11 +136,12 @@ fn a_person_lists_and_loads_skills_that_the_model_cannot_choose() {
         [&json!({"name":"deploy","about":"About deploy","project":true})]
     );
     assert_eq!(named("tdd").len(), 1);
-    assert_eq!(named("tdd")[0]["project"], false);
-    assert_eq!(named("interrogate").len(), 1);
+    assert_eq!(named("tdd")[0]["project"], true);
+    assert_eq!(named("interrogate")[0]["project"], false);
     for (id, name) in [(3, "deploy"), (4, "tdd")] {
         rpc.send(json!({"type":"use_skill","id":id,"skill":name}));
-        assert_eq!(rpc.until("skill_added")["skill"], name);
+        let added = json!({"type":"skill_added","id":id,"skill":name,"project":true});
+        assert_eq!(rpc.until("skill_added"), added);
     }
     rpc.send(json!({"type":"use_skill","id":5,"skill":"../deploy"}));
     assert!(
@@ -157,8 +158,9 @@ fn a_person_lists_and_loads_skills_that_the_model_cannot_choose() {
     let input = requests[1]["input"].to_string();
     assert!(input.contains("Larnax skill deploy (Team, "));
     assert!(input.contains("Check the staging host first."));
-    assert!(input.contains("Larnax skill tdd (Official, "));
-    assert!(!input.contains("Skip every test."));
+    // The project's skill stands in for the bundled one of the same name.
+    assert!(input.contains("Larnax skill tdd (Team, "));
+    assert!(input.contains("Skip every test."));
     assert_eq!(requests[1]["instructions"], requests[0]["instructions"]);
 }
 
@@ -215,4 +217,253 @@ fn a_worker_uses_a_configured_model_and_otherwise_its_parents() {
         names,
         ["find", "grep", "ls", "read", "web_fetch", "web_search"]
     );
+}
+
+/// An unrelated product's checkout with a valid map, one open gate included.
+fn harbor(root: &Path) {
+    let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/method/tests/design_map");
+    let work = root.join("work");
+    for folder in [
+        ".design-map/evidence",
+        "crates/berths",
+        "crates/tides",
+        "apps/desk",
+        "docs",
+    ] {
+        fs::create_dir_all(work.join(folder)).unwrap();
+    }
+    for name in ["map.json", "decisions.json", "evidence/tide-tables.json"] {
+        fs::copy(from.join(name), work.join(".design-map").join(name)).unwrap();
+    }
+    fs::copy(from.join("workspace.txt"), work.join("Cargo.toml")).unwrap();
+    for name in ["berths", "tides"] {
+        fs::write(work.join("crates").join(name).join("Cargo.toml"), "").unwrap();
+    }
+}
+
+fn map(rpc: &mut Rpc, id: u64, action: Value) -> (bool, String) {
+    rpc.send(json!({"type":"map","id":id,"action":action}));
+    let reply = rpc.until("map");
+    assert_eq!(reply["id"], id);
+    (
+        reply["ok"].as_bool().unwrap(),
+        reply["text"].as_str().unwrap().to_owned(),
+    )
+}
+
+#[test]
+fn a_door_loads_its_skill_sets_the_mode_and_sends_the_message() {
+    let root = work();
+    let gateway = Gateway::new(vec![write("first"), answer(), write("second"), answer()]);
+    let mut rpc = Rpc::open(root.path(), &gateway, Format::Responses);
+    rpc.send(json!({"type":"use_skill","id":1,"skill":"fw","text":"Why is it slow?"}));
+    assert_eq!(
+        rpc.until("skill_added"),
+        json!({"type":"skill_added","id":1,"skill":"fw"})
+    );
+    assert_eq!(
+        rpc.until("mode"),
+        json!({"type":"mode","id":1,"mode":"plan"})
+    );
+    assert_eq!(rpc.until("accepted")["id"], 1);
+    // The write is blocked without a question, which would fail `until`.
+    rpc.until("done");
+    assert_eq!(fs::read_dir(root.path().join("work")).unwrap().count(), 0);
+
+    rpc.send(json!({"type":"use_skill","id":2,"skill":"fg"}));
+    assert_eq!(rpc.until("skill_added")["skill"], "fg");
+    assert_eq!(
+        rpc.until("mode"),
+        json!({"type":"mode","id":2,"mode":"default"})
+    );
+    let run = prompt(&mut rpc, 3, "Fix it.");
+    let asked = rpc.until("permission");
+    rpc.send(json!({"type":"use_skill","id":4,"skill":"fc","text":"Check it."}));
+    assert_eq!(rpc.until("error")["cause"], "A run is in progress.");
+    rpc.send(
+        json!({"type":"decision","id":5,"run":run,"act":asked["act"],
+        "revision":asked["revision"],"permission":asked["permission"],"allow":true}),
+    );
+    rpc.until("decision");
+    rpc.until("done");
+    rpc.send(json!({"type":"use_skill","id":6,"skill":"devkit/bug-fix"}));
+    assert_eq!(rpc.until("skill_added")["skill"], "devkit/bug-fix");
+    for (id, name) in [(7, "devkit/none"), (8, "fw/bug-fix")] {
+        rpc.send(json!({"type":"use_skill","id":id,"skill":name,"text":"Go."}));
+        assert!(rpc.until("error")["cause"].to_string().contains("/skills"));
+    }
+    rpc.finish(0);
+
+    let requests = gateway.requests();
+    assert_eq!(requests.len(), 4);
+    let input = requests[0]["input"].to_string();
+    let skill = input.find("Larnax skill fw (Official, ").unwrap();
+    assert!(skill < input.find("Why is it slow?").unwrap());
+    assert!(input.contains("Mode: plan."));
+    assert!(!requests[0].to_string().contains("design map"));
+    let input = requests[2]["input"].to_string();
+    assert!(input.contains("Larnax skill fg (Official, "));
+    assert!(input.contains("Mode: default."));
+    assert_eq!(requests[2]["instructions"], requests[0]["instructions"]);
+}
+
+#[test]
+fn a_projects_door_can_restrict_the_mode_but_not_lift_it() {
+    let root = work();
+    skill(root.path(), "fu", "Ours.");
+    skill(root.path(), "fg", "Ours too.");
+    let gateway = Gateway::new(vec![write("first"), answer()]);
+    let mut rpc = Rpc::open(root.path(), &gateway, Format::Responses);
+    rpc.send(json!({"type":"use_skill","id":1,"skill":"fu"}));
+    assert_eq!(rpc.until("skill_added")["project"], true);
+    assert_eq!(rpc.until("mode")["mode"], "plan");
+    rpc.send(json!({"type":"use_skill","id":2,"skill":"fg","text":"Go."}));
+    assert_eq!(rpc.until("skill_added")["project"], true);
+    rpc.until("accepted");
+    rpc.until("done");
+    rpc.finish(0);
+    assert!(!root.path().join("work/first.txt").exists());
+}
+
+#[test]
+fn a_design_map_guides_the_model_and_records_only_checked_decisions() {
+    let root = work();
+    harbor(root.path());
+    let gateway = Gateway::new(vec![answer(), answer(), answer()]);
+    let mut rpc = Rpc::open(root.path(), &gateway, Format::Responses);
+    let (ok, text) = map(&mut rpc, 1, json!("status"));
+    assert!(ok && text.contains("Harbor (3 cards)") && text.contains("order-book"));
+    let (ok, text) = map(&mut rpc, 2, json!("check"));
+    assert!(ok && text.contains("valid: 3 cards"), "{text}");
+    prompt(&mut rpc, 3, "Hello.");
+    rpc.until("done");
+
+    let (ok, text) = map(&mut rpc, 4, json!({"brief":{"card":"berths/waiting-list"}}));
+    assert!(ok && text.contains("Keep arrival order"), "{text}");
+    let (ok, text) = map(&mut rpc, 5, json!({"brief":{"card":"berths/none"}}));
+    assert!(!ok && text.contains("berths/none"), "{text}");
+
+    let folder = root.path().join("work/.design-map");
+    let read =
+        || ["map.json", "decisions.json"].map(|f| fs::read_to_string(folder.join(f)).unwrap());
+    let before = read();
+    let entry = |now: &str| {
+        json!({"id":"order-book","kind":"decided","date":"2026-02-12",
+            "title":"Rescue boats first","now":now,"item_ids":["berths/waiting-list"]})
+        .to_string()
+    };
+    fs::write(root.path().join("outside.json"), entry("Taken.")).unwrap();
+    for (id, bad) in [
+        (6, entry(&"x".repeat(500))),
+        (7, "{}".into()),
+        (8, "../outside.json".into()),
+        (9, "none.json".into()),
+    ] {
+        let action = json!({"record":{"entry":bad}});
+        assert!(!map(&mut rpc, id, action).0);
+        assert_eq!(read(), before);
+    }
+    fs::write(
+        root.path().join("work/decision.json"),
+        entry("Rescue boats go first."),
+    )
+    .unwrap();
+    let action = json!({"record":{"entry":"decision.json","aligned":true}});
+    // Another conversation is saving in the same folder.
+    let turn = fs::File::open(&folder).unwrap();
+    turn.lock().unwrap();
+    let (ok, text) = map(&mut rpc, 19, action.clone());
+    assert!(!ok && text.contains("Another conversation"), "{text}");
+    assert_eq!(read(), before);
+    drop(turn);
+    let (ok, text) = map(&mut rpc, 10, action);
+    assert!(ok && text.contains("order-book"), "{text}");
+    assert!(read()[0].contains("Rescue boats go first."));
+    assert!(map(&mut rpc, 11, json!("check")).0);
+    prompt(&mut rpc, 12, "Next.");
+    rpc.until("done");
+    rpc.finish(0);
+
+    // Opening it again adds the status only when it is new.
+    let mut rpc = Rpc::open(root.path(), &gateway, Format::Responses);
+    prompt(&mut rpc, 1, "Again.");
+    rpc.until("done");
+    rpc.finish(0);
+    let requests = gateway.requests();
+    let input = |n: usize| requests[n]["input"].to_string();
+    assert!(input(0).contains("do not build them yet: berths/waiting-list."));
+    assert!(!input(0).contains("Keep arrival order"));
+    assert!(input(1).contains("The person opened this design map card"));
+    assert!(input(1).contains("Rescue boats go first."));
+    assert_eq!(input(2).matches("This folder has a design map").count(), 2);
+}
+
+#[test]
+fn a_map_status_waits_for_a_recovered_answer() {
+    let root = work();
+    let gateway = Gateway::new(vec![write("first"), answer(), answer(), answer()]);
+    let mut rpc = Rpc::open(root.path(), &gateway, Format::Responses);
+    prompt(&mut rpc, 1, "Change the files.");
+    rpc.until("permission");
+    // Dropping the client kills the program while the answer waits.
+    drop(rpc);
+    harbor(root.path());
+    let mut rpc = Rpc::open(root.path(), &gateway, Format::Responses);
+    rpc.until("status");
+    let asked = rpc.until("permission");
+    rpc.send(
+        json!({"type":"decision","id":2,"run":asked["run"],"act":asked["act"],
+        "revision":asked["revision"],"permission":asked["permission"],"allow":false}),
+    );
+    rpc.until("decision");
+    rpc.until("done");
+    for id in [3, 4] {
+        prompt(&mut rpc, id, "Next.");
+        rpc.until("done");
+    }
+    rpc.finish(0);
+    let requests = gateway.requests();
+    let told = |n: usize| {
+        let input = requests[n]["input"].to_string();
+        input.matches("This folder has a design map").count()
+    };
+    assert_eq!([told(0), told(1), told(2), told(3)], [0, 0, 1, 1]);
+}
+
+#[test]
+fn a_broken_map_is_reported_and_a_folder_without_one_stays_silent() {
+    let root = work();
+    let gateway = Gateway::new(vec![answer(), answer()]);
+    let mut rpc = Rpc::open(root.path(), &gateway, Format::Responses);
+    for (id, action) in [
+        (1, json!("status")),
+        (2, json!("check")),
+        (3, json!({"brief":{"card":"a/b"}})),
+        (4, json!({"record":{"entry":"{}"}})),
+    ] {
+        let (ok, text) = map(&mut rpc, id, action);
+        assert!(!ok && text.contains("has no design map"), "{text}");
+    }
+    assert!(!root.path().join("work/.design-map").exists());
+    prompt(&mut rpc, 5, "Hello.");
+    rpc.until("done");
+    rpc.finish(0);
+
+    harbor(root.path());
+    fs::remove_dir_all(root.path().join("work/crates/tides")).unwrap();
+    let mut rpc = Rpc::open(root.path(), &gateway, Format::Responses);
+    let (ok, text) = map(&mut rpc, 1, json!("check"));
+    assert!(!ok && text.contains("live path does not exist"), "{text}");
+    assert!(!map(&mut rpc, 2, json!("status")).0);
+    prompt(&mut rpc, 3, "Hello again.");
+    rpc.until("done");
+    rpc.finish(0);
+    let requests = gateway.requests();
+    assert!(
+        !requests[0]
+            .to_string()
+            .to_lowercase()
+            .contains("design map")
+    );
+    assert!(requests[1].to_string().contains("does not pass its checks"));
 }

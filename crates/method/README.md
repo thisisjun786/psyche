@@ -28,11 +28,22 @@ A worker uses one kit instead. The code, operations, research and browser
 kits provide portable instructions in `working.md`. A host can also supply
 its own kit. Store the selected text in the opening and reuse it on replay.
 
-Call `Library::on_request` only for a person's explicit request. It checks
-the [code manifest](kits/code/manifest.yaml) for the restricted playbooks
-`arena`, `interrogate` and `swarm`. They stay outside the default catalog.
-`design-dialogue`, from the [design map kit](kits/design-map/manifest.yaml),
-opens the same way.
+Call `Library::on_request` only for a person's explicit request. It also opens
+the [bundled skills](src/harness.rs), which stay outside the default catalog and
+need no files on disk. `Library::offered` lists all of them for a person.
+
+- The doors in `DOORS`: [fw](skills/fw/SKILL.md) finds out,
+  [fu](skills/fu/SKILL.md) firms up a request, [fg](skills/fg/SKILL.md) finishes
+  agreed work and [fc](skills/fc/SKILL.md) fact-checks a result. A host can map
+  each to a command and a permission mode.
+- [devkit](skills/devkit/SKILL.md) indexes the playbooks. `Pinned::resource`
+  opens one by name, such as [bug-fix](skills/follow-playbook/playbooks/bug-fix.md).
+- Shorter pages for one job each, such as `cook`, `verdict` and `redteam`.
+- `arena`, `interrogate` and `swarm`, checked against the
+  [code manifest](kits/code/manifest.yaml), and `design-dialogue`, checked
+  against the [design map kit](kits/design-map/manifest.yaml).
+
+A layer the host ranks above the release replaces a bundled skill of its name.
 Append the requested revision to the turn history after the opening.
 
 ## Design map
@@ -43,11 +54,12 @@ Append the requested revision to the turn history after the opening.
 | --- | --- |
 | Print a card for a person or an implementer | `brief` with `Format::Issue` or `Format::Agent` |
 | Render the committed summary | `summary` |
+| Show the state in a terminal, or tell an agent what the map asks of it | `overview`, `guide` |
 | Record a settled point or an open gate in the feed and on its cards | `record`, then save in the order of `writes` |
 | Draft an issue, then note its number. An open gate refuses both | `issue`, `link_issue` |
 | Require a card's `done_when` lines from a work [kit](src/kit.rs), then mark it verified | `checks`, `verify` |
 
-The `psyche-design-map` program does the same for one checkout, except `verify`, which needs the evidence of a run. It needs no model, network or other program:
+[Psyche Core](../../apps/psyche-core/README.md#work-from-a-design-map) offers these as `/map` commands. The `psyche-design-map` program does the same for one checkout, except `verify`, which needs the evidence of a run. It needs no model, network or other program:
 
 ```sh
 cargo run -p psys-method --bin psyche-design-map -- check

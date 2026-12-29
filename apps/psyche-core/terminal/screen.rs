@@ -341,8 +341,9 @@ impl Screen {
                     self.session.stop_or_close()
                 } else if matches!(
                     text.split_whitespace().next(),
-                    Some("/plan" | "/skills" | "/skill")
-                ) {
+                    Some("/plan" | "/skills" | "/skill" | "/map")
+                ) || psys::lines::door(text, 1).is_some()
+                {
                     let text = text.to_owned();
                     self.session.workflow(&text)
                 } else if let Some(words) = text.strip_prefix("/interrupt ") {
@@ -430,6 +431,25 @@ mod tests {
             Some(Request::UseSkill { skill, .. }) if skill == "tdd"
         ));
         assert!(enter(&mut screen, "/skill two names").is_none());
+        assert!(matches!(
+            enter(&mut screen, "/map record {\n\"id\": 1}"),
+            Some(Request::Map { .. })
+        ));
+        let ask = enter(&mut screen, "/fw Why is\nit slow?").unwrap();
+        assert!(matches!(
+            &ask,
+            Request::UseSkill { skill, text: Some(text), .. }
+                if skill == "fw" && text == "Why is\nit slow?"
+        ));
+        // The message is on its way, so nothing else goes out before it lands.
+        assert!(enter(&mut screen, "/skills").is_none());
+        let accepted = Event::Accepted {
+            id: ask.id(),
+            run: "r".into(),
+            message: "m".into(),
+        };
+        screen.session.receive(accepted).unwrap();
+        assert_eq!(screen.session.run.take().as_deref(), Some("r"));
         // Only the exact words are commands.
         assert!(matches!(
             enter(&mut screen, "/planning is hard"),

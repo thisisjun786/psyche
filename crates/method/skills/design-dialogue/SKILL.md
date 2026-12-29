@@ -5,6 +5,8 @@ description: "The design-map kit's method: settle a design with its owner one qu
 ---
 Turn a conversation about a design into checked decisions that the next implementer can act on. The map holds results only. Keep the conversation itself, and any note about the people in it, outside the repository.
 
+In Psyche Core the person has the same commands: `/map check`, `/map`, `/map brief <id>` and `/map record`. Ask them to type one where a step below names `psyche-design-map` and the program is not available.
+
 ## Before asking
 
 1. Run `psyche-design-map check`. Stop and report the faults if it fails: a broken map cannot take a new decision.
@@ -20,7 +22,7 @@ Turn a conversation about a design into checked decisions that the next implemen
 
 ## Record each answer
 
-Write one JSON file per decision outside the repository and run `psyche-design-map record <file>`:
+Write one JSON file per decision outside the repository and run `psyche-design-map record <file>`. In Psyche Core give the person the JSON on one line to paste after `/map record`:
 
 ```json
 {"id": "whole-stay", "kind": "decided", "date": "2026-02-10", "title": "Check the whole stay",

@@ -533,3 +533,33 @@ fn the_dialogue_method_opens_on_request_only() {
     assert_eq!(pin.layer(), Layer::Official);
     assert!(pin.body().contains("psyche-design-map record"));
 }
+
+#[test]
+fn the_short_views_name_open_work_and_stay_short_on_a_long_map() {
+    let map = Harbor::new().load().unwrap();
+    let text = map.overview();
+    assert!(text.starts_with("Design map: Harbor (3 cards)\n"), "{text}");
+    assert!(text.contains("verified 1, planned 1, in progress 0, shallow 1"));
+    assert!(text.contains("order-book: Who may skip the list (berths/waiting-list)"));
+    assert!(text.contains("berths/waiting-list (planned, needs dialogue)"));
+    assert!(!text.contains("access/desk-only-moves"));
+    let guide = map.guide();
+    assert!(guide.contains("3 cards, 1 of them verified"), "{guide}");
+    assert!(guide.ends_with("do not build them yet: berths/waiting-list."));
+
+    let mut harbor = Harbor::new();
+    let mut raw: Value = serde_json::from_str(&fixture("map.json")).unwrap();
+    let card = raw["items"][1].clone();
+    for n in 0..40 {
+        let mut card = card.clone();
+        card["id"] = format!("berths/list-{n}").into();
+        raw["items"].as_array_mut().unwrap().push(card);
+    }
+    harbor
+        .0
+        .insert(".design-map/map.json".into(), raw.to_string());
+    let map = harbor.load().unwrap();
+    assert!(map.guide().ends_with("and 29 more."), "{}", map.guide());
+    assert!(map.guide().len() < 1024);
+    assert!(map.overview().lines().count() < 40);
+}

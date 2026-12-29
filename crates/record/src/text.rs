@@ -294,11 +294,23 @@ pub fn copies_private_context(items: &[Item], caller: [usize; 2], id: &str, call
                     !gone.iter().any(|id| id.ends_with(&own)) && shows(&message.text, text)
                 }
                 Entry::ToolResult {
-                    text: result, how, ..
+                    text: result,
+                    how,
+                    view,
+                    ..
                 }
                 | Entry::LateTool {
-                    text: result, how, ..
-                } => *how == How::Done && shows(result, text),
+                    text: result,
+                    how,
+                    view,
+                    ..
+                } => {
+                    // The model never saw what its view leaves out.
+                    *how == How::Done
+                        && result
+                            .get(view.clone())
+                            .is_some_and(|result| shows(result, text))
+                }
                 _ => false,
             })
     });

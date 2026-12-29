@@ -14,6 +14,7 @@ mod contracts;
 pub mod events;
 mod journal;
 pub mod judgment;
+pub mod output;
 pub use journal::*;
 mod history;
 pub use calls::*;

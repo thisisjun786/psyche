@@ -1345,3 +1345,50 @@ fn a_model_with_a_budget_gets_its_thinking_back() {
     push(&mut items, withdraw("memory"));
     assert_eq!(kept(&items).0, ["one"]);
 }
+
+#[test]
+fn a_large_result_recorded_in_part_names_what_was_left_out() {
+    let text = "0123456789".repeat(psyche_types::output::VIEW / 10 + 1);
+    let left = |shown| text.len() - shown;
+    let mut items = journal();
+    words(&mut items, "go");
+    push(
+        &mut items,
+        answer(vec![call("a"), call("b")], Some(Stop::Calls)),
+    );
+    push(&mut items, Entry::Pending { id: "a".into() });
+    push(
+        &mut items,
+        Entry::ToolResult {
+            id: "b".into(),
+            text: text.clone(),
+            how: How::Done,
+            view: 0..4,
+        },
+    );
+    let late = items.len() as u64 + 1;
+    push(
+        &mut items,
+        Entry::LateTool {
+            id: "a".into(),
+            text: text.clone(),
+            how: How::Done,
+            view: 6..10,
+        },
+    );
+    let seen = |items: &[Item]| format!("{:?}", projected(items).0.messages);
+    let request = seen(&items);
+    assert!(request.contains(&format!("0123\\n[{} more bytes", left(4))));
+    assert!(request.contains("[6 earlier bytes of output omitted.]\\n6789"));
+    // A handoff narrows the same result and still counts from its start.
+    let mut summary = shorten(late - 1);
+    summary.views = vec![(late, 6..8)];
+    summary.anchors.open_calls.push("a".into());
+    push(&mut items, Entry::Shortened(summary));
+    let request = seen(&items);
+    assert!(
+        request.contains("[6 earlier bytes of output omitted.]\\n67\\n[")
+            && !request.contains("6789")
+    );
+    assert!(request.contains(&format!("[{} more bytes", left(8))));
+}

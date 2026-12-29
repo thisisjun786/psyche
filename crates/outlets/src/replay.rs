@@ -359,8 +359,8 @@ fn conversation(
                         Entry::LateTool {
                             text, how, view, ..
                         } => {
-                            let shown = text
-                                .get(views.get(&item.seq).copied().unwrap_or(view).clone())
+                            let range = views.get(&item.seq).copied().unwrap_or(view);
+                            let shown = output::shown(text, view, range)
                                 .ok_or_else(|| invalid("invalid tool view"))?;
                             format!("{tool} ({id}) {how:?}\n{shown}")
                         }
@@ -389,22 +389,26 @@ fn conversation(
                 }
                 if include {
                     let (text, error) = match &item.event {
-                        Entry::Pending { .. } => (PENDING_RESULT, false),
+                        Entry::Pending { .. } => (PENDING_RESULT.into(), false),
                         Entry::ToolResult {
                             text, how, view, ..
                         } => (
-                            text.get(views.get(&item.seq).copied().unwrap_or(view).clone())
-                                .ok_or_else(|| invalid("invalid tool view"))?,
+                            output::shown(
+                                text,
+                                view,
+                                views.get(&item.seq).copied().unwrap_or(view),
+                            )
+                            .ok_or_else(|| invalid("invalid tool view"))?,
                             *how != How::Done,
                         ),
                         Entry::ChildSettled(child) => {
-                            (child.result.as_str(), child.how != ChildHow::Done)
+                            (child.result.as_str().into(), child.how != ChildHow::Done)
                         }
                         _ => unreachable!(),
                     };
                     c.user.push(Block::Result {
                         id: id.clone(),
-                        text: text.to_owned(),
+                        text: text.into_owned(),
                         error,
                     });
                 }

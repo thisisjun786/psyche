@@ -80,7 +80,8 @@ pub enum Entry {
         id: String,
         text: String,
         how: How,
-        /// Half-open UTF-8 byte range within the full masked text.
+        /// Half-open UTF-8 byte range within the full masked text. The writer
+        /// replaces `0..usize::MAX` with [`crate::output::view`].
         view: core::ops::Range<usize>,
     },
     Question {

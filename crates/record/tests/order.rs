@@ -868,3 +868,62 @@ async fn partial_output_is_masked_even_for_a_surviving_worker() {
         );
     }
 }
+
+#[tokio::test]
+async fn an_oversized_result_is_stored_whole_and_shown_in_part() {
+    use psyche_types::output::VIEW;
+    const SECRET: &str = "violet meadow";
+    // The secret straddles the edge of an unmasked view from either side.
+    let edge = "a".repeat(VIEW - 5);
+    let raw = format!("{edge}{SECRET}{}{SECRET}{edge}", "🍊".repeat(VIEW));
+    let mut s = session().await.with_hidden(vec![SECRET.into()]);
+    let call = |id: &str, tool: &str| Block::Call {
+        id: id.into(),
+        item_id: None,
+        tool: tool.into(),
+        args: Json("{}".into()),
+    };
+    s.record(Entry::Answer {
+        request: 1,
+        attempt: 1,
+        answer: Answer {
+            blocks: vec![call("a", "shell"), call("b", "read"), call("c", "read")],
+            end: Some(Stop::Calls),
+            native_stop: None,
+        },
+    })
+    .await
+    .unwrap();
+    for (id, how, tail) in [
+        ("a", How::Done, true),
+        ("b", How::Done, false),
+        ("c", How::Cut, true),
+    ] {
+        let item = s
+            .record(Entry::ToolResult {
+                id: id.into(),
+                text: raw.clone(),
+                how,
+                view: 0..usize::MAX,
+            })
+            .await
+            .unwrap();
+        let Entry::ToolResult { text, view, .. } = item.event else {
+            unreachable!()
+        };
+        assert!(text.len() > VIEW * 4 && !text.contains(SECRET));
+        assert!(view.len() <= VIEW && view.len() > VIEW - 4);
+        assert_eq!((view.start == 0, view.end == text.len()), (!tail, tail));
+        let shown = &text[view];
+        assert!(!shown.contains("violet") && !shown.contains("meadow"));
+    }
+    // A view chosen by the caller stays as it is.
+    s.record(calls(&["d"])).await.unwrap();
+    let whole = Entry::ToolResult {
+        id: "d".into(),
+        text: "b".repeat(VIEW * 2),
+        how: How::Done,
+        view: 0..VIEW * 2,
+    };
+    assert_eq!(s.record(whole.clone()).await.unwrap().event, whole);
+}

@@ -3,6 +3,7 @@ use super::*;
 
 pub(super) async fn check(view: &dyn View, owner: &Owner) {
     known_by(view, owner).await;
+    undated(view, owner).await;
     for standing in [
         Standing::Replaces(Why::Changed),
         Standing::Undecided,
@@ -185,6 +186,40 @@ pub(super) async fn check(view: &dyn View, owner: &Owner) {
         assert_eq!(visible(view, owner, Scope::default()).await, [37]);
         view.clear(owner).await.unwrap();
     }
+}
+
+/// The end of an undated claim opens the time before it.
+async fn undated(view: &dyn View, owner: &Owner) {
+    let first = line(1, 10, "The depot is in Rome.");
+    let second = line(2, 30, "The depot is in Lima.");
+    let mut old = depot(&first, "Rome", 5);
+    old.held = Span::default();
+    let mut new = depot(&second, "Lima", 30);
+    new.held = Span::default();
+    let batch = Batch {
+        said: vec![(first, vec![1., 0.]), (second, vec![0., 1.])],
+        claims: vec![(11, old, vec![1., 0.]), (37, new, vec![0., 1.])],
+        verdicts: vec![(83, replacement([11, 37], Why::Changed, (20, 50)))],
+        upto: Mark {
+            record: 83,
+            withdrawal: 0,
+        },
+        ..Batch::default()
+    };
+    view.apply(owner, &batch).await.unwrap();
+    for stated in [false, true] {
+        let gap = Scope {
+            within: Some(Span {
+                from: Some(Moment(14)),
+                to: Some(Moment(16)),
+            }),
+            replaced: true,
+            stated,
+            ..Scope::default()
+        };
+        assert_eq!(visible(view, owner, gap).await, [11], "stated: {stated}");
+    }
+    view.clear(owner).await.unwrap();
 }
 
 async fn known_by(view: &dyn View, owner: &Owner) {

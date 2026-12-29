@@ -134,14 +134,19 @@ impl Index {
                 if self.hidden.contains(seq) {
                     return None;
                 }
-                let mut state = if scope.stated {
-                    State {
-                        held: claim.held,
-                        successor: None,
-                    }
-                } else {
-                    self.state(*seq, claim, scope.known_by)
-                };
+                let mut state = self.state(*seq, claim, scope.known_by);
+                if scope.stated {
+                    state.successor = None;
+                    let ended = state.held != claim.held;
+                    state.held = if ended && claim.held == Span::default() {
+                        Span {
+                            from: None,
+                            to: Some(Moment(i64::MAX)),
+                        }
+                    } else {
+                        claim.held
+                    };
+                }
                 match scope.edition.filter(|_| !scope.stated) {
                     Some(Edition::Approved) => {
                         if claim.revision_state != Some(RevisionState::Approved)

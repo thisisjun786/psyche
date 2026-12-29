@@ -440,8 +440,8 @@ fn only_a_host_with_workspaces_asks_what_is_personal() {
     };
     let mut rows = lines(&["I like tabs.", "I like tabs."]);
     rows[1].person = false;
-    let read = |model: &Model<'_>, kind: &str, fiction| {
-        let chunk = &chunks(&rows, 0, fiction)[0];
+    let layers = |rows: &[Said], model: &Model<'_>, kind: &str, fiction| {
+        let chunk = &chunks(rows, 0, fiction)[0];
         let run = chunk.request(model);
         let items: Vec<_> = [1, 2]
             .map(|line| {
@@ -459,6 +459,7 @@ fn only_a_host_with_workspaces_asks_what_is_personal() {
         let formed = chunk.read(model, &asked, Moment(42)).unwrap();
         formed.claims.iter().map(|c| c.layer).collect::<Vec<_>>()
     };
+    let read = |model: &Model<'_>, kind: &str, fiction| layers(&rows, model, kind, fiction);
     let hidden = [Layer::Workspace; 2];
     assert_eq!(
         read(&layered, "opinion", false),
@@ -467,6 +468,10 @@ fn only_a_host_with_workspaces_asks_what_is_personal() {
     assert_eq!(read(&layered, "hearsay", false), hidden);
     assert_eq!(read(&layered, "opinion", true), hidden);
     assert_eq!(read(&plain, "opinion", false), hidden);
+    // The host knows a relay even when the model calls it an opinion.
+    let mut relayed = rows.clone();
+    relayed[0].of = Some(psyche_outlets::past::Of::Relay((&rows[1].source).into()));
+    assert_eq!(layers(&relayed, &layered, "opinion", false), hidden);
 
     let chunk = &chunks(&rows, 0, false)[0];
     let (before, after) = (chunk.request(&plain), chunk.request(&layered));

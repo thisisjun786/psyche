@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 use super::{Chunk, Reason, calendar};
 use crate::mind::claim::{Claim, Kind, Layer, Moment, Quote, Relation};
+use psyche_outlets::past::Of;
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -113,6 +114,7 @@ impl Chunk<'_> {
             layer: if layers
                 && item.personal
                 && line.person
+                && !matches!(line.of, Some(Of::Relay(_)))
                 && !self.fiction
                 && kind != Kind::Hearsay
             {

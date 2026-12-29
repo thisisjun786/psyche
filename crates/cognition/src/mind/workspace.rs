@@ -408,8 +408,8 @@ impl Scoped {
         loop {
             let found = search(wide, ask).await?;
             let last = found.len() < ask || ask == usize::MAX;
-            // A decision can only shorten a period. Nothing further down can
-            // come closer than the last one offered.
+            // The base offers the widest period a claim can have. Nothing
+            // further down can come closer than the last one offered.
             let bound = found.last().map(|hit| hit.score).filter(|_| near.is_some());
             let mut hits = self.hits(owner, found).await?;
             if settle {

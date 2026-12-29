@@ -320,7 +320,7 @@ fn a_change_in_another_folder_does_not_end_a_period_here() {
         boundary: Some(Moment(20)),
         learned_at: Moment(7),
     };
-    let view = index(&lines, claims, vec![(4, ended)]);
+    let view = index(&lines, claims, vec![(4, ended.clone())]);
     let later = Span {
         from: Some(Moment(30)),
         to: Some(Moment(40)),
@@ -360,6 +360,30 @@ fn a_change_in_another_folder_does_not_end_a_period_here() {
         let plain = block(view.by_time(&owner(), later, history, limit)).unwrap();
         assert_eq!(ranked, plain);
     }
+
+    // Without dates it was a point, and its end opens the time before.
+    let undated: Vec<_> = lines[..2]
+        .iter()
+        .map(|line| claim(line, &line.text, Layer::Workspace))
+        .collect();
+    let view = index(&lines[..2], undated, vec![(4, ended)]);
+    let before = Scope {
+        within: Some(Span {
+            from: Some(Moment(12)),
+            to: Some(Moment(15)),
+        }),
+        ..history
+    };
+    let search = |view: &dyn View| {
+        let words = block(view.by_words(&owner(), "ledger", before, 9)).unwrap();
+        let time = block(view.by_time(&owner(), before.within.unwrap(), history, 1)).unwrap();
+        (ids(words), ids(time))
+    };
+    let scoped = everywhere.view(view.clone());
+    assert_eq!(search(&*scoped), search(&*view));
+    assert_eq!(search(&*scoped), (vec![1], vec![1]));
+    // The end is not known in the first folder, so it stays a point there.
+    assert!(search(&*scope(ALPHA).view(view)).0.is_empty());
 }
 
 struct One;

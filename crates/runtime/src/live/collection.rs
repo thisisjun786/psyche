@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: MIT
 use super::{
     child::{Completion, Job},
-    delegation::{NAME, Task, settings},
+    delegation::{NAME, settings},
     driver::Driver,
     *,
 };
-use crate::children::Action;
+use crate::children::{Action, WorkerSpec};
 use psyche_loop::Event as Input;
 use psyche_types::{ChildHow, ChildSettled, Entry, Item};
 use std::io;
@@ -30,7 +30,8 @@ impl Driver {
             }
         }
         let (start, at, seq) = start.ok_or(Error::Invalid("missing child start"))?;
-        let task = Task::parse(&call.args).ok_or(Error::Invalid("invalid child arguments"))?;
+        let task =
+            WorkerSpec::parse(&call.args).ok_or(Error::Invalid("invalid child arguments"))?;
         // Recompute on revival as well. A child can outlive withdrawal of
         // a line copied into its task. Only pass source IDs across sessions.
         let context = &items[..items.partition_point(|i| i.seq < proposal)];
@@ -64,6 +65,15 @@ impl Driver {
             .tools
             .retain(|t| opening.grant.tools.contains(&t.name) && t.name != NAME);
         opening.shape = None;
+        if (task.model.is_some() || task.effort.is_some())
+            && let Some(choose) = &self.app.parts.child_model
+            && let Some(chosen) = choose(&opening, &task)
+        {
+            opening.format = chosen.format;
+            opening.model = chosen.model;
+            opening.effort = chosen.effort;
+            opening.thinking = chosen.thinking;
+        }
         Ok(Some(Job {
             stop: self.stop.child(),
             reopening: seq <= self.opened && !start.grant.tools.is_empty(),
@@ -74,7 +84,7 @@ impl Driver {
             // An old start may already be durable. Reconcile the original
             // child, but never create or rerun it with a private task.
             task: (!psyche_record::copies_private_context(context, self.caller, &id, &call))
-                .then_some(task.task),
+                .then(|| task.prompt()),
             sources,
             parent_filter: self.session.withdrawal_filter(),
             expires: at.0.saturating_add(start.grant.limits.ms),

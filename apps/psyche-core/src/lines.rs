@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 //! Interactive line input and terminal output for the public protocol.
-use crate::protocol::{Event, Outcome, QuestionReason, Request, Role, When};
+use crate::protocol::{Event, Outcome, QuestionReason, Request, Role, SkillView, When, WorkMode};
 use std::fmt;
 use std::io::{self, Write};
 
@@ -86,6 +86,24 @@ pub fn command(line: &str, id: u64, run: Option<&str>) -> Result<Request, &'stat
             words: args.into(),
         }),
         "/close" => Ok(Request::Close { id }),
+        "/plan" => {
+            let mode = match args {
+                "" => WorkMode::Plan,
+                "off" => WorkMode::Default,
+                _ => return Err("expected /plan or /plan off"),
+            };
+            Ok(Request::SetMode { id, mode })
+        }
+        "/skills" if args.is_empty() => Ok(Request::Skills { id }),
+        "/skill" => {
+            if args.is_empty() || args.contains(char::is_whitespace) {
+                return Err("expected /skill NAME (see /skills)");
+            }
+            Ok(Request::UseSkill {
+                id,
+                skill: args.into(),
+            })
+        }
         "/case" => {
             let mut fields = args.split_whitespace().map(str::to_owned);
             let (Some(task), Some(case), recipient, None) =
@@ -186,6 +204,30 @@ fn spelled(value: &impl serde::Serialize) -> String {
         .ok()
         .and_then(|v| v.as_str().map(|s| s.replace('_', " ")))
         .unwrap_or_default()
+}
+
+pub fn mode_line(mode: WorkMode) -> &'static str {
+    match mode {
+        WorkMode::Plan => "Plan mode. Only reads and lookups run. Use /plan off to start work.",
+        WorkMode::Default => "Plan mode is off. Changes ask for permission again.",
+    }
+}
+
+/// One line for each skill. The caller escapes the project's own text.
+pub fn skill_lines(skills: &[SkillView], skipped: u64) -> Vec<String> {
+    let mut lines: Vec<_> = skills
+        .iter()
+        .map(|skill| {
+            let from = if skill.project { " (project)" } else { "" };
+            format!("/skill {}{from}  {}", skill.name, skill.about)
+        })
+        .collect();
+    if skipped > 0 {
+        lines.push(format!(
+            "Skipped {skipped} project folders without a valid SKILL.md."
+        ));
+    }
+    lines
 }
 
 // Keep quotes and backslashes intact so the user can inspect the original JSON.
@@ -394,6 +436,15 @@ pub fn display(event: &Event, out: &mut impl Write) -> io::Result<()> {
         Event::Error { code, cause, .. } => {
             writeln!(out, "Error ({}): {}", Safe(code), Safe(cause))?
         }
+        Event::Mode { mode, .. } => writeln!(out, "{}", mode_line(*mode))?,
+        Event::Skills {
+            skills, skipped, ..
+        } => {
+            for line in skill_lines(skills, *skipped) {
+                writeln!(out, "{}", Safe(&line))?;
+            }
+        }
+        Event::SkillAdded { skill, .. } => writeln!(out, "Skill added: {}", Safe(skill))?,
         Event::Rules {
             task,
             case,
@@ -528,6 +579,41 @@ pub fn display(event: &Event, out: &mut impl Write) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn plan_and_skill_commands_accept_only_their_own_words() {
+        let set = |mode| Request::SetMode { id: 2, mode };
+        assert_eq!(command("/plan", 2, None).unwrap(), set(WorkMode::Plan));
+        assert_eq!(
+            command("/plan off", 2, None).unwrap(),
+            set(WorkMode::Default)
+        );
+        let list = Request::Skills { id: 2 };
+        assert_eq!(command("/skills", 2, None).unwrap(), list);
+        let skill = "tdd".into();
+        assert_eq!(
+            command("/skill tdd", 2, None).unwrap(),
+            Request::UseSkill { id: 2, skill }
+        );
+        for line in ["/plan on", "/skills all", "/skill", "/skill a b"] {
+            assert!(command(line, 2, None).is_err(), "{line}");
+        }
+        let skills = [SkillView {
+            name: "deploy".into(),
+            about: "Ship\u{1b}[2J".into(),
+            project: true,
+        }];
+        let mut out = Vec::new();
+        let event = Event::Skills {
+            id: 2,
+            skills: skills.into(),
+            skipped: 1,
+        };
+        display(&event, &mut out).unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert!(text.starts_with("/skill deploy (project)  Ship"), "{text}");
+        assert!(!text.contains('\u{1b}') && text.contains("Skipped 1"));
+    }
 
     #[test]
     fn forget_accepts_only_a_positive_sequence_in_chat_and_rpc() {

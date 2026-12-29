@@ -8,7 +8,7 @@ mod tree;
 
 use process::Process;
 use psyche_record::tools::{Identity, Survivors, Tools};
-use psyche_tools::{CLEANUP_UNCONFIRMED, TOOL_FAILED, catalog, output};
+use psyche_tools::{CLEANUP_UNCONFIRMED, SEARCH_URL, TOOL_FAILED, catalog, output};
 use psyche_types::{Owner, SessionKey};
 use serde_json::json;
 use std::fs;
@@ -82,6 +82,7 @@ while time.monotonic() < end:
         tool,
         &args.to_string(),
         psyche_tools::Access::Session,
+        None,
     )
     .unwrap();
     let identity = (worker.pid(), worker.start, &worker.nonce);

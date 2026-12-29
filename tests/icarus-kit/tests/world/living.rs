@@ -46,6 +46,7 @@ fn setting() -> Setting {
                 home: format!("{id}-home"),
                 knows: vec![format!("secret-{id}-key hangs behind the door.")],
                 secrets: vec![format!("secret-{id}-debt was never paid.")],
+                wants: vec![],
                 wakes: 480,
                 sleeps: 1320,
                 outside: false,

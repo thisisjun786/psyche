@@ -3520,6 +3520,31 @@ mod tests {
     }
 
     #[test]
+    fn public_choices_do_not_turn_strings_into_secret_keys() {
+        for branch in [r"'it\'s ready'", r"'a\nb'", r"'c:\temp'", r"'pass\x77ord'"] {
+            let text = format!("const config = enabled ? {branch} : {{'input-otp': '^2.3.4', 'otp': '482910'}};");
+            let expected = text.replace("482910", SECRET);
+            for masked in [stored(&text), captured(&text), file_content(&text, false), model_content(&text)] {
+                assert_eq!(masked, expected, "{text}");
+            }
+            check_secret_then_dependency(&format!("const password = enabled ? {branch} : {{'input-otp': '^1.2.4'}};"));
+        }
+    }
+
+    #[test]
+    fn public_fields_end_secret_expressions() {
+        for secret in ["password: {}", "password: C:\\private\\", "password: ./private/"] {
+            for field in ["is-enabled", "not-found", "if-match", "else-if", "dependencies"] {
+                let text = format!("{secret}\n{field}: {{input-otp: '^2.3.4', otp: '482910'}}");
+                for masked in [stored(&text), captured(&text), file_content(&text, false), model_content(&text)] {
+                    assert!(masked.contains("^2.3.4"), "{masked}");
+                    assert!(!masked.contains("482910"), "{masked}");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn python_secret_choices_cover_every_branch() {
         for expression in [
             "{} if enabled else @",
@@ -3842,6 +3867,23 @@ mod tests {
         ] {
             for masked in [stored(text), captured(text), file_content(text, false), model_content(text)] {
                 assert!(!masked.contains("1.2.4"), "{masked}");
+            }
+        }
+    }
+
+    #[test]
+    fn explicit_yaml_keys_protect_only_their_children() {
+        for secret in [
+            "? password\n:\n  input-otp: '^1.2.4'",
+            "? 'password' # private\n# note\n\n: &config\n  input-otp: '^1.2.4'",
+            "? !!str \"pass\\u0077ord\"\n: |-\n  input-otp: '^1.2.4'",
+            "- ? password\n  :\n    input-otp: '^1.2.4'",
+            "? password # private\n: {input-otp: '^1.2.4'}",
+        ] {
+            let text = format!("{secret}\n? dependencies\n:\n  input-otp: '^2.3.4'");
+            for masked in [stored(&text), captured(&text), file_content(&text, false), model_content(&text)] {
+                assert!(!masked.contains("^1.2.4"), "{masked}");
+                assert!(masked.contains("^2.3.4"), "{masked}");
             }
         }
     }

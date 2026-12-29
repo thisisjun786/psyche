@@ -178,6 +178,7 @@ pub fn hands(
 
 /// Confine unless this invocation was explicitly given full access.
 pub fn bound(hands: Hands, access: Access) -> Hands {
+    let hands = hands.with_search(std::env::var(psyche_tools::SEARCH_URL).ok());
     if access == Access::Full {
         hands.with_full_access()
     } else {

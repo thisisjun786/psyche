@@ -1,0 +1,541 @@
+// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+//! Keeps Moirai's durable memories in order beside a PostgreSQL seat: what was
+//! really used, what leaves the working set, and when pages are drawn. The seat
+//! stays the only source. Everything here can be derived from it again, except
+//! the counts and the archive flag.
+use crate::{recall::MemoryStore, seat::AppSeat};
+use psyche_cognition::mind::{
+    claim::{Claim, Moment, Ref},
+    engine::{self, Engine},
+    hygiene::{LastRank, Memory, Opening, Retention, Signal},
+    page::Page,
+    ports::Item,
+    recall::{Habits, RankAudit, UsageLedger, Withdrawals},
+};
+use psyche_outlets::{
+    BoxFuture,
+    commit::{Proposal, RecordReader, Step},
+    outlets::How,
+    past::{By, Past, Stretch, What},
+    run::{Asked, Private, Todo, Worker, WorkerError},
+};
+use psyche_recall_pg::memory::{MemoryBook, Report, Settled};
+use psyche_types::{At, Owner, SourceRef, Unsure};
+use std::{
+    collections::{BTreeMap, BTreeSet, HashSet},
+    sync::{Arc, Mutex, PoisonError},
+    time::Duration,
+};
+
+const DAY_MS: i64 = 24 * 60 * 60 * 1_000;
+/// How long a memory stays in the working set after it was learned or used.
+const WORKING_MS: i64 = 30 * DAY_MS;
+/// Moirai recalls across every folder of an owner, so its memories share one
+/// project. A product that separates projects binds its own.
+const PROJECT: &str = "conversation";
+/// Runs whose use may still be unreported, because an earlier process ended
+/// first. Below [`psyche_cognition::mind::hygiene::EVENTS_KEPT`], so a run seen
+/// twice counts once.
+const RECENT_RUNS: usize = 32;
+/// The conversation has to rest this long before pages are drawn.
+const REST_MS: u64 = 10 * 60 * 1_000;
+/// Pages that may ask a model before the next conversation.
+const PAGES_PER_REST: u32 = 4;
+/// An absence must not keep a conversation from opening for longer.
+const OPEN_WITHIN: Duration = Duration::from_secs(30);
+const ATTEMPTS: u32 = 3;
+
+fn moment(at: At) -> Moment {
+    Moment(i64::try_from(at.0).unwrap_or(i64::MAX))
+}
+
+fn record(seq: u64) -> Ref {
+    Ref {
+        id: format!("record:{seq}"),
+        revision: 1,
+    }
+}
+
+fn sequence(source: &Ref) -> Option<u64> {
+    source.id.strip_prefix("record:")?.parse().ok()
+}
+
+struct Authority<'a>(&'a dyn AppSeat);
+
+impl Withdrawals for Authority<'_> {
+    fn fallen<'a>(
+        &'a self,
+        refs: &'a [SourceRef],
+    ) -> BoxFuture<'a, Result<Vec<SourceRef>, Unsure>> {
+        RecordReader::fallen(self.0, refs)
+    }
+}
+
+#[derive(Default)]
+struct State {
+    habits: Arc<Habits>,
+    /// The latest ranking of each memory, until it is stored with the memory.
+    ranks: BTreeMap<u64, LastRank>,
+    /// Ended runs whose use is stored. A late result raises the revision, and
+    /// the run is read again.
+    reported: HashSet<SourceRef>,
+    /// Seat records looked at for new memories.
+    through: Option<u64>,
+}
+
+pub(crate) struct Hygiene {
+    store: MemoryStore,
+    seat: Arc<dyn AppSeat>,
+    past: Arc<dyn Past>,
+    owner: Owner,
+    state: Mutex<State>,
+}
+
+impl Hygiene {
+    pub fn new(
+        store: MemoryStore,
+        seat: Arc<dyn AppSeat>,
+        past: Arc<dyn Past>,
+        owner: Owner,
+    ) -> Self {
+        Self {
+            store,
+            seat,
+            past,
+            owner,
+            state: Mutex::default(),
+        }
+    }
+
+    fn state(&self) -> std::sync::MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn book<'a>(&'a self, live: &'a Authority<'a>) -> MemoryBook<'a> {
+        MemoryBook::new(
+            &self.store.pool,
+            live,
+            self.store.seat,
+            &self.owner,
+            PROJECT,
+            true,
+        )
+    }
+
+    /// Before a conversation goes on: store what it said last time and how it
+    /// was used, and only then thin out the working set. The conversation must
+    /// not go on after a failure. Nothing is lost by one, since the seat still
+    /// holds the records and the next call continues where this one stopped.
+    pub async fn open(&self, now: At) -> Result<Settled, Unsure> {
+        let work = async {
+            for _ in 1..ATTEMPTS {
+                // Another session can hold the seat for a moment.
+                if let Ok(settled) = self.tend(now).await {
+                    return Ok(settled);
+                }
+                tokio::time::sleep(Duration::from_secs(1)).await;
+            }
+            self.tend(now).await
+        };
+        tokio::time::timeout(OPEN_WITHIN, work)
+            .await
+            .unwrap_or_else(|_| Err(Unsure("memory storage timed out".into())))
+    }
+
+    /// Do the same after each exchange. Cheap when there is nothing new.
+    pub async fn tend(&self, now: At) -> Result<Settled, Unsure> {
+        let now = moment(now);
+        let live = Authority(self.seat.as_ref());
+        let book = self.book(&live);
+        let (first, through) = {
+            let state = self.state();
+            (state.through.is_none(), state.through)
+        };
+        let after = match through {
+            Some(seq) => seq,
+            None => book.through().await?,
+        };
+        let (pending, last) = self.learned(after).await?;
+        let runs = self.unreported().await?;
+        let ranks = self.state().ranks.clone();
+        if !first && pending.is_empty() && runs.is_empty() && ranks.is_empty() {
+            self.state().through = Some(last);
+            return Ok(Settled::default());
+        }
+        let mut texts = BTreeMap::new();
+        if !runs.is_empty() {
+            let given: BTreeSet<Ref> = runs.iter().flat_map(|(run, _)| given(run)).collect();
+            let given: Vec<Ref> = given.into_iter().collect();
+            for row in book.find(now, &given).await? {
+                let memory = row.stored.memory;
+                texts.insert(memory.source, memory.text);
+            }
+            texts.extend(pending.iter().map(|m| (m.source.clone(), m.text.clone())));
+        }
+        let events: Vec<_> = runs
+            .iter()
+            .flat_map(|(run, at)| reports(run, moment(*at), &texts))
+            .collect();
+        let stored: Vec<_> = ranks.iter().map(|(seq, r)| (record(*seq), *r)).collect();
+        let settled = book.settle(now, &pending, &events, &stored).await?;
+        let mut habits = Habits::default();
+        for (source, working, usage) in book.habits().await? {
+            let Some(seq) = sequence(&source) else {
+                continue;
+            };
+            if usage.last_used_at.is_some() {
+                habits.usage.insert(Item::Claim(seq), usage);
+            }
+            if !working {
+                habits.archived.insert(seq);
+            }
+        }
+        let mut state = self.state();
+        state.habits = Arc::new(habits);
+        state.through = Some(last);
+        state.ranks.retain(|seq, rank| ranks.get(seq) != Some(rank));
+        state
+            .reported
+            .extend(runs.into_iter().map(|(run, _)| run.source));
+        Ok(settled)
+    }
+
+    /// Memories that the seat holds and the store does not know yet.
+    async fn learned(&self, mut after: u64) -> Result<(Vec<Memory>, u64), Unsure> {
+        let mut found = Vec::new();
+        loop {
+            let page = self
+                .seat
+                .read(engine::NAME, &self.owner, after, 256)
+                .await?;
+            let Some(last) = page.last() else {
+                return Ok((found, after));
+            };
+            after = last.seq;
+            for row in page {
+                if row.proposal.kind != engine::kind::CLAIM {
+                    continue;
+                }
+                let claim: Claim = serde_json::from_str(&row.proposal.body.0)
+                    .map_err(|_| Unsure("a memory record is damaged".into()))?;
+                if claim.text.trim().is_empty() || claim.text.contains('\0') {
+                    continue;
+                }
+                let (retention, prune_at) = if claim.always {
+                    (Retention::Permanent, i64::MAX)
+                } else {
+                    let end = claim.learned_at.0.saturating_add(WORKING_MS);
+                    (Retention::Standard, end)
+                };
+                found.push(Memory {
+                    source: record(row.seq),
+                    text: claim.text,
+                    created_at: claim.learned_at,
+                    prune_at: Moment(prune_at),
+                    private: true,
+                    retention,
+                    opening: Opening::None,
+                });
+            }
+        }
+    }
+
+    async fn unreported(&self) -> Result<Vec<(Stretch, At)>, Unsure> {
+        let ended = self.past.ended(&self.owner).await?;
+        let recent = &ended[ended.len().saturating_sub(RECENT_RUNS)..];
+        let new: BTreeMap<_, _> = {
+            let state = self.state();
+            recent
+                .iter()
+                .filter(|(run, _)| !state.reported.contains(run))
+                .cloned()
+                .collect()
+        };
+        if new.is_empty() {
+            return Ok(vec![]);
+        }
+        let sources: Vec<_> = new.keys().cloned().collect();
+        let mut runs: Vec<_> = self
+            .past
+            .stretches(&self.owner, &sources)
+            .await?
+            .into_iter()
+            .filter_map(|run| new.get(&run.source).map(|at| (run, *at)))
+            .collect();
+        runs.sort_by_key(|(_, at)| *at);
+        Ok(runs)
+    }
+}
+
+impl UsageLedger for Hygiene {
+    fn habits(&self, owner: &Owner) -> Arc<Habits> {
+        if *owner == self.owner {
+            self.state().habits.clone()
+        } else {
+            Arc::default()
+        }
+    }
+
+    fn ranked(&self, owner: &Owner, now: Moment, ranks: Vec<(u64, RankAudit)>) {
+        if *owner == self.owner {
+            let ranks = ranks
+                .into_iter()
+                .map(|(seq, audit)| (seq, LastRank { at: now, audit }));
+            self.state().ranks.extend(ranks);
+        }
+    }
+}
+
+/// The records behind the memories that one run was given.
+fn given(run: &Stretch) -> BTreeSet<Ref> {
+    run.lines
+        .iter()
+        .filter_map(|line| match &line.what {
+            What::Noted { plug, from, .. } if plug.starts_with("moirai.") => Some(from),
+            _ => None,
+        })
+        .flatten()
+        .map(Ref::from)
+        .filter(|source| sequence(source).is_some())
+        .collect()
+}
+
+/// What one ended run did with the memories it was given. Showing a memory is
+/// an exposure and never counts as use. It was used if the answer repeats what
+/// only the memory said, and handed off if the task of a started child does.
+fn reports(run: &Stretch, at: Moment, texts: &BTreeMap<Ref, String>) -> Vec<Report> {
+    let (mut asked, mut answer, mut task) = (String::new(), String::new(), String::new());
+    let add = |to: &mut String, text: &str| {
+        to.push('\n');
+        to.push_str(text);
+    };
+    for line in &run.lines {
+        match &line.what {
+            What::Said {
+                by: By::Person,
+                text,
+            } => add(&mut asked, text),
+            What::Said {
+                by: By::Agent,
+                text,
+            } => add(&mut answer, text),
+            What::Did {
+                tool,
+                args,
+                how: How::Done | How::Failed | How::Cut,
+                ..
+            } if tool == "delegate" => {
+                let args: serde_json::Value = serde_json::from_str(&args.0).unwrap_or_default();
+                add(&mut task, args["task"].as_str().unwrap_or_default());
+            }
+            _ => {}
+        }
+    }
+    let sources = given(run);
+    let given: Vec<_> = sources
+        .iter()
+        .filter_map(|source| Some((source, texts.get(source)?.as_str())))
+        .collect();
+    let asked = words(&asked);
+    let used = repeated(&given, &asked, &words(&answer));
+    let attached = repeated(&given, &asked, &words(&task));
+    let report = |source: &Ref, what: &str, signal| Report {
+        source: source.clone(),
+        event: format!("{}#{what}", run.source.id),
+        signal,
+        at,
+    };
+    let mut found: Vec<_> = given
+        .iter()
+        .map(|(source, _)| report(source, "shown", Signal::Exposed))
+        .collect();
+    found.extend(used.iter().map(|s| report(s, "used", Signal::ConfirmedUse)));
+    found.extend(
+        attached
+            .iter()
+            .map(|s| report(s, "handoff", Signal::HandoffAttached)),
+    );
+    found
+}
+
+/// Words that carry content. Short ASCII words are mostly grammar.
+fn words(text: &str) -> BTreeSet<String> {
+    const GRAMMAR: &[&str] = &[
+        "about", "after", "also", "and", "are", "because", "been", "before", "but", "can", "did",
+        "does", "for", "from", "had", "has", "have", "her", "his", "into", "its", "not", "now",
+        "our", "she", "that", "the", "their", "them", "then", "there", "they", "this", "was",
+        "were", "what", "when", "where", "which", "who", "will", "with", "would", "you", "your",
+    ];
+    text.split(|c: char| !c.is_alphanumeric())
+        .map(str::to_lowercase)
+        .filter(|w| !w.is_ascii() || w.len() > 2 || w.bytes().any(|b| b.is_ascii_digit()))
+        .filter(|w| !w.is_empty() && !GRAMMAR.contains(&w.as_str()))
+        .collect()
+}
+
+/// Korean attaches particles to a word, so compare how such words begin.
+fn same(a: &str, b: &str) -> bool {
+    if a == b || a.is_ascii() || b.is_ascii() {
+        return a == b;
+    }
+    let shared = a.chars().zip(b.chars()).take_while(|(a, b)| a == b).count();
+    shared >= 2 && shared * 2 >= a.chars().count().max(b.chars().count())
+}
+
+/// The given memories whose own words come back in `text`: at least half of
+/// what the person had not said already. Of two that share words, such as an
+/// old and a new value, only the one that explains more of the text counts.
+fn repeated<'a>(
+    given: &[(&'a Ref, &str)],
+    asked: &BTreeSet<String>,
+    text: &BTreeSet<String>,
+) -> Vec<&'a Ref> {
+    let hits: Vec<_> = given
+        .iter()
+        .map(|(source, memory)| {
+            let own: BTreeSet<_> = words(memory)
+                .into_iter()
+                .filter(|w| !asked.iter().any(|a| same(a, w)))
+                .collect();
+            let hits: BTreeSet<_> = own
+                .iter()
+                .filter(|w| text.iter().any(|t| same(t, w)))
+                .cloned()
+                .collect();
+            (*source, hits.len() * 2 >= own.len(), hits)
+        })
+        .collect();
+    hits.iter()
+        .filter(|(_, enough, own)| {
+            *enough
+                && !own.is_empty()
+                && !hits
+                    .iter()
+                    .any(|(.., other)| own.len() < other.len() && own.is_subset(other))
+        })
+        .map(|(source, ..)| *source)
+        .collect()
+}
+
+#[derive(Default)]
+struct Rest {
+    /// The later of the last exchange and the start of this process.
+    since: u64,
+    asked: u32,
+    done: bool,
+}
+
+/// The memory worker with its upkeep. New statements always come first. Pages
+/// are drawn once the conversation rests, so writing a memory costs no more
+/// than before and a page never delays an answer.
+pub(crate) struct Tended {
+    engine: Engine,
+    pages: Engine,
+    past: Arc<dyn Past>,
+    hygiene: Option<Arc<Hygiene>>,
+    rest: Mutex<Rest>,
+}
+
+impl Tended {
+    pub fn new(
+        engine: Engine,
+        past: Arc<dyn Past>,
+        hygiene: Option<Arc<Hygiene>>,
+        started: At,
+    ) -> Self {
+        Self {
+            pages: engine.clone().with_thought(Arc::new(Page)),
+            engine,
+            past,
+            hygiene,
+            rest: Mutex::new(Rest {
+                since: started.0,
+                ..Rest::default()
+            }),
+        }
+    }
+
+    fn rest(&self) -> std::sync::MutexGuard<'_, Rest> {
+        self.rest.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    async fn page(&self, owner: &Owner, now: At) -> Result<Option<Todo>, WorkerError> {
+        let ended = self.past.ended(owner).await.map_err(|e| WorkerError(e.0))?;
+        let last = ended.last().map_or(0, |(_, at)| at.0);
+        {
+            let mut rest = self.rest();
+            if last > rest.since {
+                *rest = Rest {
+                    since: last,
+                    ..Rest::default()
+                };
+            }
+            if rest.done || now.0 < rest.since.saturating_add(REST_MS) {
+                return Ok(None);
+            }
+        }
+        let todo = self.pages.next(owner, now).await?;
+        let mut rest = self.rest();
+        match &todo {
+            Some(Todo::Ask(..)) if rest.asked == PAGES_PER_REST => {
+                rest.done = true;
+                return Ok(None);
+            }
+            Some(Todo::Ask(..)) => rest.asked += 1,
+            Some(_) => {}
+            None => rest.done = true,
+        }
+        Ok(todo)
+    }
+}
+
+impl Worker for Tended {
+    fn name(&self) -> &str {
+        self.engine.name()
+    }
+
+    fn next<'a>(
+        &'a self,
+        owner: &'a Owner,
+        now: At,
+    ) -> BoxFuture<'a, Result<Option<Todo>, WorkerError>> {
+        Box::pin(async move {
+            if let Some(todo) = self.engine.next(owner, now).await? {
+                return Ok(Some(todo));
+            }
+            if let Some(hygiene) = &self.hygiene
+                && let Err(cause) = hygiene.tend(now).await
+            {
+                // The records are safe in the seat. The next exchange retries.
+                eprintln!("psyche: memory upkeep is waiting ({})", cause.0);
+            }
+            self.page(owner, now).await
+        })
+    }
+
+    fn wake_at<'a>(
+        &'a self,
+        _: &'a Owner,
+        _: At,
+    ) -> BoxFuture<'a, Result<Option<At>, WorkerError>> {
+        Box::pin(async move {
+            let rest = self.rest();
+            Ok((!rest.done).then(|| At(rest.since.saturating_add(REST_MS))))
+        })
+    }
+
+    fn read(&self, step: &Step, asked: &[Asked<'_>]) -> Result<Vec<Proposal>, WorkerError> {
+        self.engine.read(step, asked)
+    }
+
+    fn shorter(&self, step: &Step, run: &Private) -> Option<Private> {
+        self.engine.shorter(step, run)
+    }
+
+    fn give_up(&self, step: &Step) -> Vec<Proposal> {
+        self.engine.give_up(step)
+    }
+}
+
+#[cfg(test)]
+mod tests;

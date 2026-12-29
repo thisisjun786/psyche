@@ -227,6 +227,8 @@ pub enum DecisionChoice {
     Confirm,
     KeepDeferred,
     Discard,
+    /// Keep it open past the year after which an open decision lapses.
+    Pin,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]

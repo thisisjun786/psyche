@@ -63,7 +63,7 @@ impl Log {
         Err(BUSY)
     }
 
-    async fn latest(&self) -> Result<u64, &'static str> {
+    pub(super) async fn latest(&self) -> Result<u64, &'static str> {
         let mut latest = 0;
         loop {
             let page = self

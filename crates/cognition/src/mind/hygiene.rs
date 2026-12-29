@@ -4,7 +4,7 @@
 use super::{
     claim::{Moment, Ref},
     decision::{Decision, Event},
-    recall::Usage,
+    recall::{RankAudit, Usage},
 };
 use serde::{Deserialize, Serialize};
 
@@ -47,11 +47,20 @@ pub struct Memory {
     pub opening: Opening,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+/// Why the latest recall that considered this memory gave it or left it out.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LastRank {
+    pub at: Moment,
+    pub audit: RankAudit,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Stored {
     pub memory: Memory,
     pub decision: Option<Decision>,
     pub usage: Usage,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ranked: Option<LastRank>,
     /// IDs of the latest applied events, oldest first. Exposures are frequent
     /// and must not push out the ones that count.
     events: Vec<String>,
@@ -80,9 +89,30 @@ impl Stored {
             memory,
             decision,
             usage: Usage::default(),
+            ranked: None,
             events: Vec::new(),
             exposures: Vec::new(),
         }
+    }
+
+    /// Whether an idle sweep may take it out of the working set. A confirmed
+    /// use or handoff keeps it for as long again as a new memory gets.
+    pub fn prunable(&self, now: Moment) -> bool {
+        let m = &self.memory;
+        let window = m.prune_at.0.saturating_sub(m.created_at.0);
+        let used = |at: Moment| now.0 < at.0.saturating_add(window);
+        !m.retention.permits(now)
+            || (now >= m.prune_at && !self.usage.last_used_at.is_some_and(used))
+    }
+
+    /// Keep the newest ranking only. False if this one is not newer.
+    #[must_use]
+    pub fn rank(&mut self, rank: LastRank) -> bool {
+        let newer = self.ranked.is_none_or(|old| old.at < rank.at);
+        if newer {
+            self.ranked = Some(rank);
+        }
+        newer
     }
 
     /// Only eligible rows should be offered to Pieria. A prune deadline
@@ -156,6 +186,35 @@ impl Stored {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_use_keeps_a_memory_in_the_working_set_past_its_window() {
+        let mut row = Stored::new(Memory {
+            source: Ref {
+                id: "a".into(),
+                revision: 1,
+            },
+            text: "a".into(),
+            created_at: Moment(100),
+            prune_at: Moment(130),
+            private: false,
+            retention: Retention::Standard,
+            opening: Opening::None,
+        });
+        assert!(!row.prunable(Moment(129)));
+        assert!(row.prunable(Moment(130)));
+        assert!(row.apply("shown", Signal::Exposed, Moment(128)));
+        assert!(row.prunable(Moment(130)));
+        assert!(row.apply("used", Signal::ConfirmedUse, Moment(120)));
+        assert!(!row.prunable(Moment(149)));
+        assert!(row.prunable(Moment(150)));
+        // A lapsed retention outweighs any use.
+        row.memory.retention = Retention::Until(Moment(125));
+        assert!(row.prunable(Moment(125)));
+        row.memory.retention = Retention::Permanent;
+        row.memory.prune_at = Moment(i64::MAX);
+        assert!(!row.prunable(Moment(i64::MAX - 1)));
+    }
 
     #[test]
     fn exposures_do_not_push_a_confirmed_use_out_of_the_retry_window() {

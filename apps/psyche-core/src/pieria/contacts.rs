@@ -991,7 +991,10 @@ impl Plug<Heard> for Commitments {
 
 /// Returns false once nobody reads the events.
 pub(crate) async fn show(events: &SyncSender<Input>, event: Box<Event>) -> bool {
-    let mut input = Input::Live(event);
+    hand(events, Input::Live(event)).await
+}
+
+pub(crate) async fn hand(events: &SyncSender<Input>, mut input: Input) -> bool {
     loop {
         match events.try_send(input) {
             Ok(()) => return true,

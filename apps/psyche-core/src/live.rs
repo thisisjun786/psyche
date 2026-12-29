@@ -1500,6 +1500,8 @@ impl Backend for App {
             _ => None,
         };
         let mut mind = None;
+        let past: Arc<dyn psyche_outlets::past::Past> = Arc::new(db.clone());
+        let mut hygiene = None;
         let mut short_facts = None;
         let mut display = None;
         if moirai {
@@ -1531,6 +1533,27 @@ impl Backend for App {
                     view,
                     tiers.profile(CallKind::Extract).model,
                 );
+                if let Some(index) = &durable {
+                    let upkeep = Arc::new(crate::hygiene::Hygiene::new(
+                        index.memories(),
+                        seat.clone(),
+                        past.clone(),
+                        key.owner.clone(),
+                    ));
+                    // Store what the last conversation left before anything
+                    // is archived or this one writes.
+                    let opened = upkeep.open(Wall.now());
+                    rt.block_on(crate::seat::announced(opened))
+                        .map_err(|cause| {
+                            let cause = format!(
+                                "cannot store what the last conversation left ({}). Nothing was removed. Try again",
+                                cause.0
+                            );
+                            Failure(Exit::Session, cause)
+                        })?;
+                    engine = engine.with_usage(upkeep.clone());
+                    hygiene = Some(upkeep);
+                }
                 if let Some(chars) = recall_chars {
                     engine = engine.with_recall_limits(chars, Default::default());
                 }
@@ -1771,6 +1794,7 @@ impl Backend for App {
         };
         if let Some((engine, models)) = mind {
             let engine = models.stopping(engine, background.cancel.clone());
+            let engine = crate::hygiene::Tended::new(engine, past, hygiene, Wall.now());
             background.start(&rt, tiers.memory(), seat.clone(), key.owner.clone(), engine);
         } else if moirai {
             let memory =

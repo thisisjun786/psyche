@@ -259,6 +259,70 @@ fn engine_setting_is_hidden_on_creation_and_reopen() {
 }
 
 #[test]
+#[ignore = "requires an isolated local PostgreSQL test database"]
+fn an_opening_refuses_to_go_on_before_the_last_memories_are_stored() {
+    let root = tempfile::tempdir().unwrap();
+    let setting = ["host", "user", "dbname", "port"]
+        .into_iter()
+        .zip(["PGHOST", "PGUSER", "PGDATABASE", "PGPORT"])
+        .map(|(key, var)| format!("{key}={}", std::env::var(var).expect(var)))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let rename = |from: &str, to: &str| {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        runtime.block_on(async {
+            let connected = tokio_postgres::connect(&setting, tokio_postgres::NoTls).await;
+            let (db, driver) = connected.unwrap();
+            tokio::spawn(driver);
+            db.batch_execute(&format!("ALTER TABLE psyche_seat.{from} RENAME TO {to}"))
+                .await
+                .unwrap();
+        });
+    };
+    let work = root.path().join("work");
+    fs::create_dir(&work).unwrap();
+    let command = || {
+        let mut command = support::binary();
+        command
+            .current_dir(&work)
+            .env("PSYCHE_HOME", root.path().join("home"))
+            .env("PSYCHE_ENGINES", "moirai")
+            .env("PSYCHE_SEAT_POSTGRES", &setting);
+        command
+    };
+    let say = || {
+        let server = Gateway::new(vec![responses(json!({
+            "type":"message","role":"assistant",
+            "content":[{"type":"output_text","text":"HELLO"}]
+        }))]);
+        let output = command()
+            .env("PSYCHE_FORMAT", Format::Responses.name())
+            .env("ICARUS_BASE_URL", server.base_url())
+            .env("ICARUS_API_KEY", "local")
+            .args(["run", "--session", "talk", "--model", "fixture", "Hello."])
+            .output()
+            .unwrap();
+        (output, server.requests().len())
+    };
+    let (output, _) = say();
+    assert!(output.status.success(), "{output:?}");
+    rename("memories", "memories_away");
+    let (output, requests) = say();
+    rename("memories_away", "memories");
+    assert_eq!((output.status.code(), requests), (Some(4), 0));
+    let cause = String::from_utf8(output.stderr).unwrap();
+    assert!(cause.contains("Nothing was removed"), "{cause}");
+    let (output, _) = say();
+    assert!(output.status.success(), "{output:?}");
+
+    // The health check opens the same storage and finds nothing.
+    let output = command().arg("doctor").output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let found = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(found, "No decision has been open for too long.\n");
+}
+
+#[test]
 #[ignore = "requires PSYCHE_POSTGRES_PROGRAMS, the unpacked PostgreSQL archive"]
 fn a_conversation_brings_its_own_database_and_takes_it_down_again() {
     let root = tempfile::tempdir().unwrap();

@@ -70,13 +70,20 @@ project, and pass the live withdrawal authority, also for a restored database.
   It returns the items left out because their source was withdrawn or replaced.
   An error that names an item means that it conflicts with the seat, the scope
   or its stored copy, or that its text cannot be stored. Fix or remove it.
+- `settle` does the same for a long absence in short transactions, and also stores
+  the reported uses before it archives. A failure leaves a stored prefix and
+  archives nothing. Continue after `through`.
+- A row is due from its `prune_at` on, unless a confirmed use or handoff is younger
+  than the time from `created_at` to `prune_at`.
 - `demote` removes one exact record from the working set. It stays readable
   under the same scope.
 - `record` applies one event confirmed by the host: an exposure, a use, a
   handoff or a decision event. Give each event a stable ID and retry an
   uncertain result with it. A record remembers its last 64
   IDs, and separately those of its last 64 exposures.
-- `read` and `search` include archived rows. Pass rows with `Stored::due` to
+- `report` applies many events, and the latest ranking of each memory. `habits`
+  returns the counts and archive flags without any text.
+- `read`, `find` and `search` include archived rows. Pass rows with `Stored::due` to
   Pieria. `Stored::doctor` is a warning and must not fail a health check.
 
 Each write asks the withdrawal authority before it locks the seat, so the

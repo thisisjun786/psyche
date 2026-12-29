@@ -118,6 +118,11 @@ impl Decision {
         self.registration
     }
 
+    /// When it was registered, or noted if it is still a candidate.
+    pub fn opened_at(&self) -> Moment {
+        self.opened_at
+    }
+
     /// Order eligible decisions by this, earliest first. A candidate's date is
     /// provisional, since registration sets it again.
     pub fn review_due_at(&self) -> Moment {

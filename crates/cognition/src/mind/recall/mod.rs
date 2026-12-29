@@ -28,7 +28,7 @@ mod zoom;
 
 pub use cited::{Passage, Support};
 pub use typed::{ClaimAdvice, RecallAdvice, RecallScore, TypedJudge};
-pub use usage::{RankAudit, RankReason, Selection, Usage};
+pub use usage::{Habits, RankAudit, RankReason, Selection, Usage, UsageLedger};
 
 pub use conformance::assert_view;
 pub use evidence::{Trace, trace};

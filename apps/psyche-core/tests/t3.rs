@@ -357,11 +357,17 @@ fn mcp_recovery_requires_a_new_decision_and_never_assumes_client_consent() {
     assert_ne!(current, old);
     c.decide(&old, true);
     c.decide(&current, false);
-    let update = c.next();
-    assert_eq!(update["method"], "notifications/progress", "{update}");
-    assert_eq!(update["params"]["progressToken"], "resume");
-    assert_eq!(update["params"]["message"], "recovered");
-    let result = c.result(3);
+    let mut streamed = String::new();
+    let result = loop {
+        let packet = c.next();
+        if packet["id"] == 3 {
+            break packet["result"].clone();
+        }
+        assert_eq!(packet["method"], "notifications/progress", "{packet}");
+        assert_eq!(packet["params"]["progressToken"], "resume");
+        streamed.push_str(packet["params"]["message"].as_str().unwrap());
+    };
+    assert_eq!(streamed, "recovered");
     assert_eq!(result["structuredContent"]["sessionId"], s);
     assert_eq!(result["structuredContent"]["answer"], "recovered");
     assert!(!root.path().join("work/recover").exists());
@@ -682,6 +688,8 @@ fn auxiliary_credentials_are_never_echoed_as_rpc_ids() {
             .env("PSYCHE_HOME", root.path().join("home"))
             .env("ICARUS_BASE_URL", "http://127.0.0.1:1")
             .env("ICARUS_API_KEY", KEY)
+            .env("PSYCHE_JUDGMENT_URL", "http://127.0.0.1:1")
+            .env("PSYCHE_JUDGMENT_MODEL", "fixture")
             .env("PSYCHE_JUDGMENT_API_KEY", "judgment-fixture")
             .env(
                 "PSYCHE_SEAT_POSTGRES",

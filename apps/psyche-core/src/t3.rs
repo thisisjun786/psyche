@@ -248,12 +248,18 @@ impl Server<'_> {
             }
             _ => return self.wire.error(id, -32601, "Method not found"),
         };
+        // MCP routes updates solely by token, including when open resumes a turn.
+        let progress = match mode {
+            Mcp => &params["_meta"]["progressToken"],
+            Acp => &Value::Null,
+        };
+        if !progress.is_null()
+            && (!self.token(progress) || self.sessions.values().any(|s| s.streaming(progress)))
+        {
+            return invalid(&mut self.wire);
+        }
         let name = field(args, "sessionId");
         if let Some(text) = text {
-            let progress = &params["_meta"]["progressToken"];
-            if !progress.is_null() && !self.token(progress) {
-                return invalid(&mut self.wire);
-            }
             let Some(name) = name else {
                 return invalid(&mut self.wire);
             };
@@ -278,7 +284,7 @@ impl Server<'_> {
         let Some((session, events)) = Session::open(&self.scope, self.dir, &name, load) else {
             return self.wire.error(id, -32000, "Session unavailable");
         };
-        let Some(session) = session.announce(&mut self.wire, id, &name, load)? else {
+        let Some(session) = session.announce(&mut self.wire, id, &name, load, progress)? else {
             return Ok(());
         };
         // A failed load must never forward events into a later retry with the same ID.
@@ -325,8 +331,24 @@ pub(crate) fn serve(
     let config = |e| Failure::new(Exit::Config, e);
     let settings = crate::config::gateway().map_err(config)?;
     let calls = crate::calls::Calls::from_env().map_err(|e| Failure::new(Exit::Config, e))?;
+    // Identifiers can be echoed before any session opens. Include the
+    // auxiliary credentials that Core masks when it opens the journal.
+    let mut auxiliary = Vec::new();
+    if let Ok(key) = std::env::var("PSYCHE_JUDGMENT_API_KEY") {
+        auxiliary.push(key);
+    }
+    if let Ok(address) = std::env::var(crate::database::SETTING)
+        && address != crate::database::MANAGED
+    {
+        let (_, secrets) =
+            psyche_seat_pg::local_config(&address).map_err(|_| config(crate::database::INVALID))?;
+        auxiliary.extend(secrets);
+    }
     let short = |s: &crate::config::Gateway| !crate::config::mask_credential(&s.api_key);
-    if settings.as_ref().is_some_and(short) || !calls.maskable() {
+    if settings.as_ref().is_some_and(short)
+        || !calls.maskable()
+        || auxiliary.iter().any(|s| !crate::config::mask_credential(s))
+    {
         return Err(config("bridge credentials must be at least eight bytes"));
     }
     let mut hidden = settings
@@ -334,6 +356,7 @@ pub(crate) fn serve(
         .unwrap_or_default();
     hidden.extend(calls.hidden());
     crate::config::mask_keychain(&mut hidden).map_err(|e| Failure::new(Exit::Config, e))?;
+    hidden.extend(auxiliary);
     let cwd = cwd.canonicalize()?;
     let home = crate::config::home().map_err(config)?;
     let scope = Scope::new(&cwd)?;

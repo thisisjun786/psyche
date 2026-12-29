@@ -208,6 +208,10 @@ fn a_check_in_is_sent_only_if_the_judge_would_speak() {
 
 /// Say `FACT` in a session of its own and wait until Moirai has read it.
 fn told(root: &Path) {
+    remember(root, "first", FACT);
+}
+
+fn remember(root: &Path, session: &str, fact: &str) {
     let private = |request: &Request| request.body["text"]["format"]["type"] == "json_schema";
     let writer = Magpie::answering(move |request| {
         Reply::Raw(if private(request) {
@@ -226,7 +230,7 @@ fn told(root: &Path) {
         .env("PSYCHE_MIND", "on")
         .arg("run")
         .arg("--wait-engines")
-        .args(&run("moirai", "first", FACT)[1..])
+        .args(&run("moirai", session, fact)[1..])
         .output()
         .unwrap();
     assert!(output.status.success(), "{}", errors(&output));
@@ -309,4 +313,36 @@ fn a_split_recall_stops_sending_once_its_source_is_withdrawn() {
         assert_eq!(quoting, if withdraw { 1 } else { 4 });
         assert_eq!(written[0].to_string().contains(FACT), !withdraw);
     }
+}
+
+#[test]
+fn exhausted_judgments_preserve_recall_order_and_the_writer_still_answers() {
+    const OTHER: &str = "Lengths in centimetres are rounded up";
+    let recall = |configured| {
+        let dir = folder();
+        told(dir.path());
+        remember(dir.path(), "other", OTHER);
+        let (writer, judge) = (Gateway::new(vec![answer()]), healthy(0));
+        let mut command = support::binary();
+        settings(&mut command, dir.path(), &writer.base_url(), &judge);
+        if configured {
+            command.env("PSYCHE_BACKGROUND_CALLS", "0");
+        } else {
+            command
+                .env_remove("PSYCHE_JUDGMENT_URL")
+                .env_remove("PSYCHE_JUDGMENT_MODEL");
+        }
+        let output = command
+            .env("PSYCHE_MIND", "on")
+            .args(run("moirai", "query", "Which centimetres lengths?"))
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{}", errors(&output));
+        assert!(judge.requests().is_empty());
+        let prompt = writer.requests()[0].to_string();
+        let mut order = [FACT, OTHER];
+        order.sort_by_key(|fact| prompt.find(fact).expect("missing recalled passage"));
+        order
+    };
+    assert_eq!(recall(true), recall(false));
 }

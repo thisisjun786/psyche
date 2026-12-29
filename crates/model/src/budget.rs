@@ -131,6 +131,8 @@ impl Snapshot {
 struct Slot {
     /// The task and its admission window survive a rollover until settlement.
     pending: Option<(Task, u64)>,
+    /// A start without a receipt at the end of replay has no live permit.
+    recovered: bool,
     used: Totals,
 }
 
@@ -192,6 +194,7 @@ impl Ledger {
                         return Err(io::ErrorKind::InvalidData.into());
                     }
                     slot.pending = None;
+                    slot.recovered = false;
                     if window == self.window {
                         self.slot(task).used.add_usage(charge);
                         self.total.add_usage(charge);
@@ -229,7 +232,13 @@ impl Ledger {
     }
 
     fn admit(&mut self, task: Task, at: u64, limits: Limits) -> Result<(), Deferred> {
-        if self.uncertain {
+        // With a shared allowance or a monetary ceiling an unconfirmed charge
+        // can affect both slots. Otherwise only its own share is unavailable.
+        if self.uncertain
+            || self.slot(task).recovered
+            || ((!self.reserved || limits.cost_micros.is_some())
+                && (self.worker.recovered || self.judgment.recovered))
+        {
             return Err(Deferred::Unconfirmed);
         }
         if self.slot(task).pending.is_some() {
@@ -263,8 +272,8 @@ pub struct Budget {
 
 impl Budget {
     /// The host supplies an owner- and session-specific file in a private directory.
-    /// A crash between admission and settlement requires reconciliation before
-    /// any more background work. Foreground and stop handling remain independent.
+    /// A crash between admission and settlement holds the affected slot until
+    /// reconciliation. A shared or cost-capped allowance holds both slots.
     pub fn open(path: &Path, limits: Limits) -> io::Result<Self> {
         let mut options = File::options();
         #[cfg(unix)]
@@ -311,11 +320,37 @@ impl Budget {
             }
             line.clear();
         }
-        ledger.uncertain |= ledger.worker.pending.is_some() || ledger.judgment.pending.is_some();
+        ledger.worker.recovered = ledger.worker.pending.is_some();
+        ledger.judgment.recovered = ledger.judgment.pending.is_some();
         Ok(Self {
             limits,
             ledger: Mutex::new(ledger),
         })
+    }
+
+    /// Apply a confirmed outcome to a send left open by a previous process.
+    /// The host must establish the outcome before calling this. A missing,
+    /// mismatched or still-live send never receives a receipt.
+    pub fn reconcile(
+        &self,
+        task: Task,
+        charge: Charge,
+        completion: Completion,
+    ) -> io::Result<bool> {
+        let mut ledger = self.ledger.lock().unwrap();
+        if ledger.uncertain {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        let slot = ledger.slot(task);
+        if !slot.recovered || slot.pending.is_none_or(|(started, _)| started != task) {
+            return Ok(false);
+        }
+        ledger.append(Record::Receipt {
+            task,
+            charge,
+            completion,
+        })?;
+        Ok(true)
     }
 
     /// Bind the judgment route before starting workers. Reserve half of each

@@ -80,6 +80,9 @@ impl JudgmentProvider for Script {
     fn batch_cap(&self) -> std::num::NonZeroUsize {
         2.try_into().unwrap()
     }
+    fn time_limit_ms(&self) -> u64 {
+        if self.0 == "expired" { 0 } else { 500 }
+    }
     fn supports_box(&self) -> bool {
         self.0 == "vision"
     }
@@ -854,4 +857,23 @@ async fn a_provider_that_sends_again_sees_a_withdrawal_first() {
         .await;
     assert_eq!(result, Err(JudgmentError::StaleRevision));
     assert_eq!(host.sends.load(SeqCst), 3);
+}
+
+#[tokio::test]
+async fn admission_without_time_to_send_does_not_contact_the_provider() {
+    let budget = call_budget(2);
+    let memory = budget.clone().admit(Task::Memory).unwrap();
+    let (runner, host) = runner("expired");
+    let runner = runner.with_budget(budget.clone());
+    let result = runner.judge(batch(1), &Cancel::default()).await.unwrap();
+    assert_eq!(result, [Err(FallbackReason::TimedOut)]);
+    assert_eq!(host.sends.load(SeqCst), 0);
+    assert_eq!(budget.completions(), [Completion::Interrupted]);
+    let totals = budget.totals(Task::Judgment);
+    assert_eq!(
+        (totals.calls, totals.tokens, totals.incomplete),
+        (1, 0, false)
+    );
+    assert_eq!(host.receipts.lock().unwrap().len(), 1);
+    memory.settle(Charge::default(), Completion::Completed);
 }

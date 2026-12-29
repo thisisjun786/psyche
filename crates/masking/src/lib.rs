@@ -819,6 +819,7 @@ static KOREAN_LABEL: LazyLock<Regex> = LazyLock::new(|| {
 
 /// Masks the value after a Korean password, PIN or key label; the English labels go through [`FIELD_PATTERNS`].
 fn korean_labels(text: &str, tier: Tier) -> Cow<'_, str> {
+    let protected = protected_positions(text);
     KOREAN_LABEL.replace_all(text, |caps: &Captures| {
         let whole = caps.get(0).unwrap();
         let value = caps.name("value").unwrap();
@@ -833,7 +834,7 @@ fn korean_labels(text: &str, tier: Tier) -> Cow<'_, str> {
             && let Some(quote) = caps.name("quote")
             && matches!(quote.as_str(), "'" | "\"")
             && text[value.end()..].starts_with(quote.as_str())
-            && quoted_package_version(text, caps.name("name").unwrap(), value)
+            && quoted_package_version(text, caps.name("name").unwrap(), value, &protected)
         {
             return whole.as_str().to_owned();
         }
@@ -1065,9 +1066,7 @@ fn quoted_values(
         }
         *again |= value.as_str().trim_end().ends_with('=');
         if conceal(name.as_str(), &text[value.start()..end], pattern.plain)
-            && !(end == value.end()
-                && quoted_package_version(text, name, value)
-                && !protected(name.start()))
+            && !(end == value.end() && quoted_package_version(text, name, value, protected))
             && !(inside && between(value.as_str()))
             && (!pattern.plain || plain_value(text, name, value.start(), end))
         {
@@ -1378,11 +1377,66 @@ fn conceal(name: &str, value: &str, reject_clock: bool) -> bool {
 
 // Both literal and escaped field names need the same ancestor check.
 fn protected_positions(text: &str) -> impl Fn(usize) -> bool + '_ {
-    let containers = std::cell::LazyCell::new(|| secret_containers(text));
+    let groups = std::cell::LazyCell::new(|| [secret_containers(text), secret_sections(text)]);
     move |at| {
-        let i = containers.partition_point(|span| span.end <= at);
-        containers.get(i).is_some_and(|span| span.start <= at)
+        groups.iter().any(|spans| {
+            let i = spans.partition_point(|span| span.end <= at);
+            spans.get(i).is_some_and(|span| span.start <= at)
+        })
     }
+}
+
+// YAML children end at a dedent. TOML tables extend to the next header.
+fn secret_sections(text: &str) -> Vec<std::ops::Range<usize>> {
+    static MAPPING: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(&format!(
+            r#"^["']?({FIELD_NAME}|{KOREAN_NAME})["']?\s*:(?:\s+{YAML_MARK}){{0,2}}$"#
+        ))
+        .unwrap()
+    });
+    let mut spans = Vec::new();
+    let mut table = false;
+    let mut mapping = None;
+    let mut end = 0;
+    for raw in text.split_inclusive('\n') {
+        let start = end;
+        end += raw.len();
+        let line = raw
+            .trim_start_matches(|c: char| c.is_ascii_digit())
+            .strip_prefix('|')
+            .unwrap_or(raw);
+        let line = line
+            .split_once('#')
+            .map_or(line, |(before, _)| before)
+            .trim_end();
+        if line.is_empty() {
+            continue;
+        }
+        let body = line.trim_start();
+        let indent = line.len() - body.len();
+        let item = body.strip_prefix("- ");
+        if mapping.is_some_and(|parent| indent > parent || (indent == parent && item.is_some())) {
+            spans.push(start..end);
+            continue;
+        }
+        mapping = None;
+        if body.starts_with('[') && body.ends_with(']') {
+            table = body
+                .trim_matches(['[', ']'])
+                .split('.')
+                .any(|key| Field::of(key.trim().trim_matches(['"', '\''])).is_some());
+        } else if table {
+            spans.push(start..end);
+        } else {
+            let key = item.unwrap_or(body).trim_start();
+            if let Some(caps) = MAPPING.captures(key)
+                && Field::of(&caps[1]).is_some()
+            {
+                mapping = Some(line.len() - key.len());
+            }
+        }
+    }
+    spans
 }
 
 // Find enclosing secret fields before JSON decoding can discard duplicate keys.
@@ -1421,7 +1475,12 @@ fn secret_containers(text: &str) -> Vec<std::ops::Range<usize>> {
     spans
 }
 
-fn quoted_package_version(text: &str, name: Match, value: Match) -> bool {
+fn quoted_package_version(
+    text: &str,
+    name: Match,
+    value: Match,
+    protected: &impl Fn(usize) -> bool,
+) -> bool {
     // KOREAN_CODE can match just the last word of input-otp = "1.2.3".
     let key = text[..name.end()]
         .rsplit(|c: char| !c.is_ascii_alphanumeric() && !matches!(c, '-' | '_' | '.'))
@@ -1435,14 +1494,16 @@ fn quoted_package_version(text: &str, name: Match, value: Match) -> bool {
         return false;
     }
     // Inspect JSON escapes without rewriting the original spelling.
-    if before.ends_with('"')
+    let version = if before.ends_with('"')
         && text[name.end()..].starts_with('"')
         && value.as_str().contains('\\')
         && let Ok(decoded) = serde_json::from_str::<String>(&text[value.start() - 1..=value.end()])
     {
-        return package_version(key, &decoded);
-    }
-    package_version(key, value.as_str())
+        package_version(key, &decoded)
+    } else {
+        package_version(key, value.as_str())
+    };
+    version && !protected(name.start())
 }
 
 // Only a complete string paired directly with a package-shaped key can
@@ -2986,6 +3047,36 @@ mod tests {
             assert_eq!(file_content(text, false), expected, "{text}");
             assert_eq!(captured(text), expected, "{text}");
         }
+    }
+
+    #[test]
+    fn secret_sections_protect_versions_until_the_next_sibling() {
+        for (protected, public) in [
+            ("password:\n  input-otp: \"^1.2.4\"\n", "dependencies:\n  input-otp: \"^1.2.4\""),
+            ("- password:\n    input-otp: \"^1.2.4\"\n", "  dependencies:\n    input-otp: \"^1.2.4\""),
+            ("1|password:\n2|- input-otp: '1.2.4'\n", "3|dependencies:\n4|  input-otp: '1.2.4'"),
+            ("'password': &credentials # private\n  # note\n  nested:\n    'auth-token': '1.2.4'\n",
+             "dependencies:\n  'auth-token': '1.2.4'"),
+            ("[password]\ninput-otp = \"^1.2.4\"\n", "[dependencies]\ninput-otp = \"^1.2.4\""),
+            ("[[account.password]] # private\nwidget-token = '1.2.4'\n",
+             "[dev-dependencies]\nwidget-token = '1.2.4'"),
+        ] {
+            let text = format!("{protected}{public}");
+            let masked = protected.replace("^1.2.4", SECRET).replace("1.2.4", SECRET);
+            let expected = format!("{masked}{public}");
+            assert_eq!(model_content(&text), expected);
+            assert_eq!(file_content(&text, false), expected);
+            assert_eq!(captured(&text), expected);
+        }
+    }
+
+    #[test]
+    fn a_code_label_in_prose_still_respects_enclosing_secrets() {
+        let text = r#"password: {input-otp: "^1.2.4" in use}"#;
+        let expected = text.replace("^1.2.4", SECRET);
+        assert_eq!(model_content(text), expected);
+        assert_eq!(file_content(text, false), expected);
+        assert_eq!(captured(text), expected);
     }
 
     #[test]

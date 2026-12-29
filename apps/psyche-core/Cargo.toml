@@ -20,8 +20,7 @@ evaluation-clock = []
 
 [dependencies]
 crossterm = { version = "0.29", default-features = false, features = ["bracketed-paste", "events"] }
-flowdown = { git = "https://github.com/localixai/flowdown", rev = "52e2b792c16e50915c24a5edb9fca35cb4b3d7fb" }
-flowdown-widgets = { git = "https://github.com/localixai/flowdown", rev = "52e2b792c16e50915c24a5edb9fca35cb4b3d7fb" }
+pulldown-cmark = { version = "0.13.6", default-features = false }
 rustix = { version = "1", features = ["event", "fs"] }
 signal-hook = "0.3"
 unicode-segmentation = "1"

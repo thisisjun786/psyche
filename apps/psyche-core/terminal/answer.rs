@@ -3,23 +3,15 @@
 //! Read-only answer layout adapted from Localix CLI's Markdown and table renderers.
 
 use crate::editor::{printable, width, wrap};
-use flowdown::{Align, Dialect, Kind, Node, Task};
-use flowdown_widgets::{Catalog, Section, Sections};
+use crate::markdown::{self, Kind, Node};
+use pulldown_cmark::Alignment;
 
 pub(crate) fn render(text: &str, columns: usize) -> Vec<String> {
     let columns = columns.max(1);
-    // Only flatten color spans. Keep logic and reply forms (including tab labels)
-    // in ordinary Markdown, without expanding branches or interpreting widgets.
-    let doc = if text.contains("{#") || text.contains("[!") {
-        flowdown::parse_as(text, Dialect::Github)
-    } else {
-        let colors = Catalog::new(Sections::of(&[Section::Colors]));
-        flowdown::parse_widgets(text, &colors.widgets())
-    };
-    if doc.root().first().is_none() || too_deep(doc.root(), 48) || surplus_cells(text) {
-        return wrap(&printable(text), columns);
+    match markdown::parse(text) {
+        Some(doc) if !doc.children.is_empty() && !surplus_cells(text) => block(&doc, columns),
+        _ => wrap(&printable(text), columns),
     }
-    block(doc.root(), columns)
 }
 
 // Markdown discards cells past the header. Show the source if that could lose text.
@@ -45,45 +37,43 @@ fn surplus_cells(text: &str) -> bool {
     false
 }
 
-fn too_deep(node: Node<'_>, remaining: usize) -> bool {
-    remaining == 0 || node.children().any(|child| too_deep(child, remaining - 1))
-}
-
-fn block(node: Node<'_>, columns: usize) -> Vec<String> {
-    match node.kind() {
-        Kind::Paragraph | Kind::Heading(_) => wrap(&inline(node), columns),
+fn block(node: &Node, columns: usize) -> Vec<String> {
+    match &node.kind {
+        Kind::Paragraph => wrap(&inline(node), columns),
         Kind::Rule => vec!["-".repeat(columns.min(40))],
-        Kind::Table => table(node, columns),
-        Kind::CodeBlock => {
-            let code = format!("```{}\n{}```", node.info(), node.text());
+        Kind::Table(aligns) => table(node, aligns, columns),
+        Kind::Code { info, text } => {
+            let code = format!("```{info}\n{text}```");
             wrap(&printable(&code), columns)
         }
-        Kind::HtmlBlock | Kind::MathBlock => {
-            let text = node.text().strip_suffix('\n').unwrap_or(node.text());
+        Kind::Literal(text) => {
+            let text = text.strip_suffix('\n').unwrap_or(text);
             wrap(&printable(text), columns)
         }
         _ => blocks(node, columns),
     }
 }
 
-fn blocks(parent: Node<'_>, columns: usize) -> Vec<String> {
+fn blocks(parent: &Node, columns: usize) -> Vec<String> {
     let mut out = Vec::new();
-    let kind = parent.kind();
-    let quote = kind == Kind::Quote;
+    let kind = &parent.kind;
+    let quote = *kind == Kind::Quote;
     let tight = matches!(kind, Kind::List { tight: true, .. } | Kind::Item(_));
-    for (index, child) in parent.children().enumerate() {
+    for (index, child) in parent.children.iter().enumerate() {
         if index > 0 && !tight {
             out.push(if quote { ">".into() } else { String::new() });
         }
         let mut marker = match kind {
             Kind::Quote => "> ".into(),
-            Kind::Footnotes => format!("[{}] ", child.start()),
-            Kind::List { ordered: true, .. } => format!("{}. ", parent.start() as usize + index),
+            Kind::Footnotes => format!("[{}] ", index + 1),
+            Kind::List {
+                start: Some(start), ..
+            } => format!("{}. ", start + index as u64),
             _ => String::new(),
         };
-        match child.kind() {
-            Kind::Item(Task::Done) => marker.push_str("[x] "),
-            Kind::Item(Task::Todo) => marker.push_str("[ ] "),
+        match child.kind {
+            Kind::Item(Some(true)) => marker.push_str("[x] "),
+            Kind::Item(Some(false)) => marker.push_str("[ ] "),
             Kind::Item(_) if marker.is_empty() => marker.push_str("- "),
             _ => {}
         }
@@ -108,28 +98,30 @@ fn blocks(parent: Node<'_>, columns: usize) -> Vec<String> {
     out
 }
 
-fn inline(node: Node<'_>) -> String {
-    fn append(node: Node<'_>, text: &mut String) {
+fn inline(node: &Node) -> String {
+    fn append(node: &Node, text: &mut String) {
         let start = text.len();
-        match node.kind() {
-            Kind::SoftBreak => text.push(' '),
-            Kind::HardBreak => text.push('\n'),
-            Kind::FootnoteRef => text.push_str(&format!("[{}]", node.start())),
+        match &node.kind {
             Kind::Strike => text.push_str("~~"),
-            _ => text.push_str(node.text()),
+            Kind::Text(own) => text.push_str(own),
+            _ => {}
         }
-        for child in node.children() {
+        for child in &node.children {
             append(child, text);
         }
-        if node.kind() == Kind::Strike {
-            text.push_str("~~");
-        }
-        for extra in [node.dest(), node.title()] {
-            let label = &text[start..];
-            let bare = label.starts_with("www.") && extra.strip_prefix("http://") == Some(label);
-            if !extra.is_empty() && label != extra && !bare {
-                text.push_str(&format!(" ({extra})"));
+        match &node.kind {
+            Kind::Strike => text.push_str("~~"),
+            Kind::Link { dest, title } => {
+                for extra in [dest, title] {
+                    let label = &text[start..];
+                    let bare =
+                        label.starts_with("www.") && extra.strip_prefix("http://") == Some(label);
+                    if !extra.is_empty() && label != extra && !bare {
+                        text.push_str(&format!(" ({extra})"));
+                    }
+                }
             }
+            _ => {}
         }
     }
     let mut text = String::new();
@@ -138,12 +130,11 @@ fn inline(node: Node<'_>) -> String {
     printable(&text)
 }
 
-fn table(node: Node<'_>, columns: usize) -> Vec<String> {
-    let align = node.aligns();
+fn table(node: &Node, align: &[Alignment], columns: usize) -> Vec<String> {
     let count = align.len();
-    let cell = |node: Node<'_>| inline(node).replace('\n', " ");
-    let row = |r: Node<'_>| r.children().map(cell).collect::<Vec<_>>();
-    let rows: Vec<_> = node.children().map(row).collect();
+    let cell = |node: &Node| inline(node).replace('\n', " ");
+    let row = |r: &Node| r.children.iter().map(cell).collect::<Vec<_>>();
+    let rows: Vec<_> = node.children.iter().map(row).collect();
     let mut out = Vec::new();
     // Two display cells per column leave room for a Hangul syllable.
     if count == 0 || columns < count * 5 + 1 || rows.iter().any(|r| r.len() != count) {
@@ -170,8 +161,8 @@ fn table(node: Node<'_>, columns: usize) -> Vec<String> {
                 let text = cell.get(line).map_or("", String::as_str);
                 let pad = size.saturating_sub(width(text));
                 let left = match align {
-                    Align::Right => pad,
-                    Align::Center => pad / 2,
+                    Alignment::Right => pad,
+                    Alignment::Center => pad / 2,
                     _ => 0,
                 };
                 rendered.push_str(&" ".repeat(left + 1));
@@ -330,6 +321,159 @@ mod tests {
                 "> break"
             ]
         );
+    }
+
+    #[track_caller]
+    fn shows(text: &str, rows: &[&str]) {
+        assert_eq!(render(text, 80), rows, "{text}");
+    }
+
+    #[test]
+    fn lays_out_every_block() {
+        shows(
+            "Setext\n===\n\nTwo\nlines\\\nbroken\n\n***\n\n<b>raw</b>\n\n<div>\n  x\n</div>",
+            &[
+                "Setext",
+                "",
+                "Two lines",
+                "broken",
+                "",
+                &"-".repeat(40),
+                "",
+                "<b>raw</b>",
+                "",
+                "<div>",
+                "  x",
+                "</div>",
+            ],
+        );
+        shows("~~~rs x\na\n~~~", &["```rs x", "a", "```"]);
+        shows("    a\n\n      b", &["```", "a", "", "  b", "```"]);
+        shows("```\ncut off", &["```", "cut off", "```"]);
+        shows("> a\n>\n> > b", &["> a", ">", "> > b"]);
+    }
+
+    #[test]
+    fn spaces_tight_and_loose_lists_apart() {
+        shows(
+            "3. a\n   - b\n   - c\n4. d",
+            &["3. a", "   - b", "   - c", "4. d"],
+        );
+        shows("- a\n\n- b", &["- a", "", "- b"]);
+        shows(
+            "- a\n  - b\n\n  - c\n- d",
+            &["- a", "  - b", "", "  - c", "- d"],
+        );
+        shows("> - a\n>\n> - b", &["> - a", ">", "> - b"]);
+        shows("- a\n  > b\n  >\n- c", &["- a", "  > b", "- c"]);
+        shows(
+            "- ```\n  a\n  ```\n\n-\n- [X] b",
+            &["- ```", "  a", "  ```", "", "-", "", "[x] b"],
+        );
+    }
+
+    #[test]
+    fn numbers_footnotes_in_reading_order() {
+        shows(
+            "x[^b] y[^A][^b] z[^none]\n[^a]: first\n\n    more\n[^b]: see[^c]\n[^c]: last\n[^d]: unused",
+            &[
+                "x[1] y[2][1] z[^none]",
+                "",
+                "[1] see[3]",
+                "",
+                "[2] first",
+                "",
+                "    more",
+                "",
+                "[3] last",
+            ],
+        );
+        // A bracket right after a reference does not hide the footnote.
+        shows(
+            "a[^1][b] c[^1](d)\n\n[^1]: e",
+            &["a[1][b] c[1](d)", "", "[1] e"],
+        );
+    }
+
+    #[test]
+    fn keeps_inline_text_and_drops_its_marks() {
+        shows(
+            "*a* **b** ~~c~~ `d  *e*` &amp; \\*f\\*",
+            &["a b ~~c~~ d  *e* & *f*"],
+        );
+        shows("- `a\n  b`", &["- a b"]);
+        shows(
+            "<me@example.com> [t](u \"v\")",
+            &["me@example.com (mailto:me@example.com) t (u) (v)"],
+        );
+        let links = "https://x.org/*/a/*/b www.x.org/_c_/d (https://x.org/~~e~~/f)";
+        shows(links, &[links]);
+        shows("**https://x.org**", &["https://x.org"]);
+    }
+
+    #[test]
+    fn aligns_tables_with_inline_marks_and_missing_cells() {
+        shows(
+            "|a|b|c|\n|:-:|--:|---|\n|*wide*|[ok]{.green}|`x\\|y`|\n|z|",
+            &[
+                "|  a   |  b | c   |",
+                "+------+----+-----+",
+                "| wide | ok | x|y |",
+                "|  z   |    |     |",
+            ],
+        );
+    }
+
+    #[test]
+    fn strips_only_color_markers() {
+        shows(
+            "[**a** [b]{.red}]{.blue .mark} [c]{color=\"teal\"} [d]{gray}",
+            &["a b c d"],
+        );
+        shows("> [two\n> lines]{.pink}", &["> two lines"]);
+        shows("[- x]{.red}", &["- x"]);
+        for text in [
+            "[a]{.other}",
+            "[a]{color=plum}",
+            "[a]{.red onclick=go()",
+            "[a]{}",
+        ] {
+            shows(text, &[text]);
+        }
+        shows("`[a]{.red}` \\[b]{.red}", &["[a]{.red} [b]{.red}"]);
+        // Logic and reply forms turn every extension off.
+        shows("[a]{.red} $b$ {#if x}", &["[a]{.red} $b$ {#if x}"]);
+        shows("> [!NOTE]\n> [a]{.red}", &["> [!NOTE] [a]{.red}"]);
+    }
+
+    #[test]
+    fn tells_formulas_from_prices_and_variables() {
+        shows(
+            "$x_1$ and $$y$$ and $2 + 2 = 4$",
+            &["x_1 and y and 2 + 2 = 4"],
+        );
+        for text in [
+            "from $5 to $10, or $5-$10",
+            "$HOME/bin:$PATH and US$5 or US$6",
+            "$5]{.red}$5]{.red}",
+        ] {
+            shows(text, &[text]);
+        }
+        shows(
+            "See\n$$\na\n+ b\n= c\n$$\nend",
+            &["See", "", "a", "+ b", "= c", "", "end"],
+        );
+        shows("1. $$\n   x\n   $$\n2. y", &["1. x", "2. y"]);
+        shows("```math\nx *y*\n```", &["x *y*"]);
+        shows("```sh\n$$\n```", &["```sh", "$$", "```"]);
+    }
+
+    #[test]
+    fn shows_the_source_of_nesting_past_the_limit() {
+        // A paragraph and its text sit inside the quotes.
+        let nested = |depth: usize| format!("{}*x*", "> ".repeat(depth));
+        assert!(render(&nested(44), 200)[0].ends_with("> x"));
+        assert_eq!(render(&nested(45), 200), [nested(45)]);
     }
 
     #[test]

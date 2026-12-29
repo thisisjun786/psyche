@@ -594,7 +594,7 @@
         "0004",
         "0006"
       ],
-      "status": "planned",
+      "status": "in_progress",
       "dialogue": "aligned",
       "scene": "한 컴퓨터에서 문서 앱이 표 계산을 다른 앱에 맡긴다. 필요한 표와 작업 목표만 건네고 받는 앱의 사용자가 승인해 코어가 수락하면 결과와 근거를 돌려받는다.",
       "must_keep": [
@@ -608,7 +608,7 @@
         "상대 앱의 기억 DB나 지시문을 직접 공유해 격리를 깨뜨리는 구현",
         "중복 전송 멱등성이나 원격 중단 확인 없이 단방향 호출만 던지는 구현"
       ],
-      "current_gap": "한 컴퓨터 안의 인계 규칙은 확정했다. 표준 계약 구현과 두 앱 사이의 검증은 두 번째 앱이 등장할 때 시작한다(#136).",
+      "current_gap": "계약과 장부는 psyche_contract::handoff에 있고 모의 앱 둘로 완료 기준 8개를 시험했다. 프시케 코어 연결과 실제 두 번째 앱 사이의 검증이 남았다(#136).",
       "evidence": [],
       "decision_lines": [
         {
@@ -1163,7 +1163,7 @@
       "decision_lines": [
         {
           "name": "제품별 모델",
-          "line": "프시케는 제품이 지정한 Clef·Jev·Jev-Omni·Decider-4B 등 전용 모델을 받는다. LINA는 결정 14-1에 따라 Clef로 고정한다."
+          "line": "프시케는 제품이 지정한 Clef·Jev·Jev-Omni·pplx-decider-flash-v1.3 등 전용 모델을 받는다. LINA는 결정 14-1에 따라 Clef로 고정한다."
         },
         {
           "name": "실패 처리",
@@ -2952,7 +2952,7 @@
         "0005",
         "0008"
       ],
-      "status": "planned",
+      "status": "verified",
       "dialogue": "aligned",
       "scene": "A product embeds and reranks recall, asks a decision model and edits a masked image through one RIYA sign-in and one budget.",
       "must_keep": [
@@ -2968,8 +2968,10 @@
         "Shipping image generation alone and leaving edits, masks or references for later",
         "Bypassing shared keys, receipts, masking or budget, or tying an MIT engine to Psyche Core or a model crate"
       ],
-      "current_gap": "Embed and rerank run locally only. Decision uses the Judgment types and its own adapter. Image has no contract. Shared RIYA auth and probe are missing.",
-      "evidence": [],
+      "current_gap": "Core settings select only the decision lane. Products connect embed, rerank and image in code. No live provider was tried.",
+      "evidence": [
+        "review-riya-lane-protocols"
+      ],
       "decision_lines": [
         {
           "name": "Five lanes, two layers",
@@ -2981,7 +2983,7 @@
         },
         {
           "name": "Decision lane",
-          "line": "Decision covers Jev, Clef and Decider-4B over /v1/decisions or /v1/systemone. The internal Judgment types can bridge or migrate to the public name."
+          "line": "Decision covers Jev, Clef and pplx-decider-flash-v1.3 over /v1/decisions or /v1/systemone. The internal Judgment types can bridge or migrate to the public name."
         },
         {
           "name": "Full image v1",
@@ -3013,7 +3015,14 @@
         "Cancelled and uncertain calls in every lane keep a receipt and never undercount the budget (test)",
         "Keys are masked in every lane, and the layer check rejects engine-to-implementation links (test)"
       ],
-      "issues": []
+      "issues": [
+        430
+      ],
+      "proof": {
+        "commit": "b50aab48c4c4ae942fa8b9064f7875896ffa0078",
+        "checked_at": "2026-12-29",
+        "evidence": "apps/psyche-core/tests/lanes.rs covers contract suites, masks, job recovery, receipts, budget, masking and cancellation against the mock gateway."
+      }
     },
     {
       "id": "riya/product-neutral-ui-adapter",

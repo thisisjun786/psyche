@@ -80,6 +80,9 @@ fn raw(json: &Json) -> Result<&str, ModelError> {
 #[derive(Clone, Copy)]
 pub enum Dialect<'a> {
     Direct,
+    /// A provider's official client. It takes the instructions from their own
+    /// field and arranges its request itself.
+    Client,
     /// Translated to Chat Completions. Names the owner of opaque reasoning.
     Chat(&'a str),
     /// A ChatGPT subscription. Holds the account tag chosen by the gateway.
@@ -90,7 +93,7 @@ impl Dialect<'_> {
     /// Whether an opaque block still means something to this reader.
     fn accepts(self, provider: &str, format: Format, raw: &Json) -> bool {
         match self {
-            Self::Direct => provider == format.name(),
+            Self::Direct | Self::Client => provider == format.name(),
             Self::Chat(route) => provider == format.name() || provider == route,
             // Only the account that produced encrypted reasoning can read it.
             Self::ChatGpt(tag) => {
@@ -296,6 +299,22 @@ fn responses_header(
         if !instructions.is_empty() {
             out.push_str(
                 &json!({"type":"message","role":"developer","content":[{"type":"input_text","text":instructions}]})
+                    .to_string(),
+            );
+        }
+        return Ok(());
+    }
+    if matches!(dialect, Dialect::Direct) && crate::thinking::instructions_come_last(&r.model) {
+        // Stable text first, so that sessions share it. A provider caches up
+        // to the end of a message, so the session's own text is a second one.
+        out.push_str(r#"],"input":["#);
+        let parts = [&r.instructions.fixed, &r.instructions.session];
+        for (i, text) in parts.into_iter().filter(|s| !s.is_empty()).enumerate() {
+            if i > 0 {
+                out.push(',');
+            }
+            out.push_str(
+                &json!({"type":"message","role":"developer","content":[{"type":"input_text","text":text}]})
                     .to_string(),
             );
         }

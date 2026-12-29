@@ -1,4 +1,5 @@
 //! Local HTTP mock for Magpie chat completions, `/models`, `/embeddings`, `/magpie/quotas`, and `/magpie/accounts`.
+//! [`lanes`] builds the answers of embedding, reranking, decision and image providers.
 
 #![cfg_attr(not(test), warn(clippy::allow_attributes_without_reason))]
 
@@ -13,6 +14,8 @@ use std::sync::{
 use std::time::Duration;
 
 use serde_json::{Value, json};
+
+pub mod lanes;
 
 pub enum Reply {
     Status(u16, String),
@@ -42,6 +45,8 @@ pub enum Reply {
     Raw(String),
     /// [`Reply::Raw`] in two parts, the second once the gate opens.
     GatedRaw(String, Receiver<()>, String),
+    /// A file of this content type.
+    File(String, Vec<u8>),
     /// The connection closes with no answer at all.
     Gone,
 }
@@ -96,6 +101,8 @@ struct Shared {
     embedder: Arc<Mutex<Option<Embedder>>>,
     /// The `usage` object every vector reply carries; none when unset.
     embedding_usage: Arc<Mutex<Option<Value>>>,
+    /// A whole `/embeddings` answer, instead of one from the embedder.
+    embedding_reply: Arc<Mutex<Option<Value>>>,
     embedding_requests: Arc<Mutex<Vec<Request>>>,
     quotas: Arc<Mutex<Option<Value>>>,
     quota_requests: Arc<Mutex<Vec<Request>>>,
@@ -218,6 +225,10 @@ impl Magpie {
     pub fn embedding_usage(&self, usage: Value) {
         *self.shared.embedding_usage.lock().unwrap() = Some(usage);
     }
+    /// Answer every `/embeddings` request with exactly this body.
+    pub fn embedding_reply(&self, body: Value) {
+        *self.shared.embedding_reply.lock().unwrap() = Some(body);
+    }
     /// Every `/embeddings` request, answered or failed, in the order it came.
     pub fn embedding_requests(&self) -> Vec<Request> {
         self.shared.embedding_requests.lock().unwrap().clone()
@@ -255,6 +266,10 @@ fn handle_conn(
     };
     if req.path.ends_with("/embeddings") {
         state.embedding_requests.lock().unwrap().push(req.clone());
+        if let Some(body) = &*state.embedding_reply.lock().unwrap() {
+            let _ = write_reply(socket, Reply::Status(200, body.to_string()));
+            return;
+        }
         let usage = state.embedding_usage.lock().unwrap().clone();
         let _ = write_reply(socket, embedded(&state.embedder, usage, &req));
         return;
@@ -477,6 +492,15 @@ fn write_reply(mut socket: TcpStream, reply: Reply) -> io::Result<Option<TcpStre
             return Ok(Some(socket));
         }
         Reply::Gone => return Ok(None),
+        Reply::File(kind, bytes) => {
+            let len = bytes.len();
+            let head = format!(
+                "HTTP/1.1 200 Mock\r\nContent-Type: {kind}\r\nContent-Length: {len}\r\nConnection: close\r\n\r\n"
+            );
+            socket.write_all(head.as_bytes())?;
+            socket.write_all(&bytes)?;
+            return Ok(None);
+        }
         Reply::Gated(chunks, gate) => return send_streamed(&mut socket, &chunks, None, Some(gate)),
         Reply::BetweenDeltas(first, gate, last) => {
             socket.write_all(SSE_HDR)?;

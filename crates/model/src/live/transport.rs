@@ -10,7 +10,7 @@ use psyche_outlets::{
     budget::{Completion, Task},
     capability::Record,
     model::{Answering, Diagnostic, Model, ModelError, Piece, Wire},
-    thinking::Protocol,
+    thinking::{self, Protocol},
     usage::{MeasuredModel, Measurement},
     wire::{self, Dialect},
 };
@@ -149,6 +149,8 @@ pub struct Gateway {
     budget: Option<(Arc<Budget>, Task, String)>,
     /// The records of the models this route may use. `None` checks nothing.
     pub(super) verified: Option<Arc<Vec<Arc<Record>>>>,
+    /// A probe asks the provider even for what its documents rule out.
+    pub(super) trial: bool,
     pub(crate) previous: Option<Receipt>,
     pub(super) recorder: Recorder,
     pub(super) carrier: Carrier,
@@ -184,7 +186,8 @@ impl Model for Gateway {
                 },
                 _,
             ) => Dialect::Chat(&route.provider),
-            Carrier::Http(_) | Carrier::Grok(..) | Carrier::Subscription(_) => Dialect::Direct,
+            Carrier::Http(_) => Dialect::Direct,
+            Carrier::Grok(..) | Carrier::Subscription(_) => Dialect::Client,
             Carrier::Direct(lane) => {
                 crate::chatgpt::check_effort(&request.model, &request.effort)
                     .map_err(|reason| ModelError::Fatal(reason.into()))?;
@@ -192,6 +195,7 @@ impl Model for Gateway {
                 Dialect::ChatGpt(&tag)
             }
         };
+        self.known(&request.model, &request.effort, request.thinking.as_ref())?;
         let wire = wire::encode(request, self.format, &self.affinity, prior, dialect)?;
         self.admits(&wire)?;
         Ok(wire)
@@ -264,6 +268,7 @@ impl Gateway {
         Ok(Self {
             budget: None,
             verified: None,
+            trial: false,
             previous: None,
             carrier,
             format: settings.provider.protocol().format(),
@@ -285,6 +290,7 @@ impl Gateway {
         Self {
             budget: None,
             verified: None,
+            trial: false,
             previous: None,
             carrier: Carrier::Direct(Arc::new(lane)),
             format: Format::Responses,
@@ -480,6 +486,7 @@ impl Gateway {
         Ok(Self {
             budget: None,
             verified: None,
+            trial: false,
             previous: None,
             carrier: Carrier::Http(Http {
                 client,
@@ -491,6 +498,24 @@ impl Gateway {
             affinity,
             recorder,
         })
+    }
+
+    /// Without a record, the provider's documents are the best knowledge.
+    fn known(
+        &self,
+        model: &str,
+        effort: &str,
+        object: Option<&psyche_types::Json>,
+    ) -> Result<(), ModelError> {
+        if matches!(self.carrier, Carrier::Http(_))
+            && self.format == Format::Messages
+            && self.verified.is_none()
+            && !self.trial
+        {
+            thinking::check_claude(model, effort, object)
+                .map_err(|reason| ModelError::Fatal(reason.into()))?;
+        }
+        Ok(())
     }
 
     fn admit(&self, cancel: &Cancel) -> Result<Option<Permit>, ModelError> {
@@ -515,10 +540,20 @@ impl Gateway {
         // from another encoder.
         self.admits(wire)?;
         #[derive(serde::Deserialize)]
-        struct Header {
+        struct Header<'a> {
             model: String,
+            #[serde(borrow, default)]
+            thinking: Option<&'a serde_json::value::RawValue>,
         }
-        let Header { model } = serde_json::from_slice(&wire.bytes).map_err(|_| invalid_wire())?;
+        let Header { model, thinking } =
+            serde_json::from_slice(&wire.bytes).map_err(|_| invalid_wire())?;
+        self.known(
+            &model,
+            "",
+            thinking
+                .map(|raw| psyche_types::Json(raw.get().into()))
+                .as_ref(),
+        )?;
         if wire.ends.last().is_some_and(|&end| end > wire.plain.len()) {
             return Err(invalid_wire());
         }

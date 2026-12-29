@@ -1,0 +1,256 @@
+//! Answers for embedding, reranking, decision and image requests. Each one
+//! follows the provider's published form, chosen by the request itself.
+
+use base64::{Engine, prelude::BASE64_STANDARD};
+use serde_json::{Map, Value, json};
+
+use crate::{Reply, Request, err_reply};
+
+fn ok(body: &Value) -> Reply {
+    Reply::Headed(
+        200,
+        vec![("x-request-id".into(), "req-mock".into())],
+        body.to_string(),
+    )
+}
+
+fn texts(value: &Value) -> Vec<&str> {
+    value
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect()
+}
+
+/// Vectors for Cohere (`/v2/embed`) and Gemini (`:batchEmbedContents`). The
+/// `/embeddings` path of the other providers belongs to
+/// [`Magpie::embeddings_asked`](crate::Magpie::embeddings_asked).
+pub fn vectors(request: &Request, vector: impl Fn(&str) -> Vec<f32>) -> Reply {
+    if request.path.ends_with("/v2/embed") {
+        let rows: Vec<_> = texts(&request.body["texts"])
+            .into_iter()
+            .map(vector)
+            .collect();
+        let tokens = rows.len() * 3;
+        return ok(&json!({
+            "id":"embed-mock","embeddings":{"float":rows},
+            "meta":{"billed_units":{"input_tokens":tokens}},
+        }));
+    }
+    let rows: Vec<_> = request.body["requests"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|row| {
+            let text = &row["content"]["parts"][0]["text"];
+            json!({ "values": vector(text.as_str().unwrap_or_default()) })
+        })
+        .collect();
+    ok(&json!({ "embeddings": rows }))
+}
+
+/// A ranking for Cohere (`/v2/rerank`) and Voyage (`/v1/rerank`), best first.
+pub fn ranking(request: &Request, score: impl Fn(&str) -> f64) -> Reply {
+    let mut rows: Vec<_> = texts(&request.body["documents"])
+        .into_iter()
+        .enumerate()
+        .map(|(at, text)| (at, score(text)))
+        .collect();
+    rows.sort_by(|a, b| b.1.total_cmp(&a.1));
+    let cohere = request.path.ends_with("/v2/rerank");
+    let top = &request.body[if cohere { "top_n" } else { "top_k" }];
+    rows.truncate(top.as_u64().map_or(usize::MAX, |top| top as usize));
+    let rows: Vec<_> = rows
+        .into_iter()
+        .map(|(at, score)| json!({"index":at,"relevance_score":score}))
+        .collect();
+    ok(&if cohere {
+        json!({"id":"rerank-mock","results":rows,"meta":{"billed_units":{"search_units":1}}})
+    } else {
+        json!({
+            "object":"list","data":rows,"model":request.body["model"],
+            "usage":{"total_tokens":26},
+        })
+    })
+}
+
+/// Decisions in the form of the request, System One or OpenAI. `shares` gets a
+/// question's instructions and its number of outcomes, two for yes or no with
+/// yes first. No shares means that the provider declines the question.
+pub fn decisions(
+    request: &Request,
+    model: &str,
+    shares: impl Fn(&str, usize) -> Option<Vec<f64>>,
+) -> Reply {
+    let questions = &request.body["questions"];
+    if let Some(questions) = questions.as_array() {
+        let answers: Vec<_> = questions
+            .iter()
+            .map(|question| openai(question, &shares))
+            .collect();
+        let tokens = json!({
+            "input_tokens":40,"input_tokens_details":{"cached_tokens":10,"cache_write_tokens":0},
+            "output_tokens":answers.len(),
+        });
+        return ok(&json!({"model":model,"answers":answers,"usage":tokens}));
+    }
+    let Some(questions) = questions.as_object() else {
+        return err_reply(400, "questions are missing");
+    };
+    let answers: Map<_, _> = questions
+        .iter()
+        .map(|(name, question)| (name.clone(), system_one(question, &shares)))
+        .collect();
+    let usage = json!({"input_tokens":40,"output_tokens":answers.len(),"cost":0.000_021});
+    ok(&json!({"model":model,"answers":answers,"usage":usage}))
+}
+
+fn instructions(question: &Value) -> &str {
+    question["instructions"].as_str().unwrap_or_default()
+}
+
+fn best(shares: &[f64]) -> usize {
+    let places = shares.iter().enumerate();
+    places.max_by(|a, b| a.1.total_cmp(b.1)).map_or(0, |b| b.0)
+}
+
+fn mean(shares: &[f64]) -> f64 {
+    let places = shares.iter().enumerate();
+    places.map(|(at, share)| at as f64 * share).sum()
+}
+
+fn openai(question: &Value, shares: &impl Fn(&str, usize) -> Option<Vec<f64>>) -> Value {
+    let (name, kind) = (&question["name"], question["type"].as_str());
+    let rows = match kind {
+        Some("choice") => &question["choices"],
+        _ => &question["levels"],
+    };
+    let rows = rows.as_array().map(Vec::as_slice).unwrap_or_default();
+    let Some(p) = shares(instructions(question), rows.len().max(2)) else {
+        return json!({"type":"refusal","name":name});
+    };
+    match kind {
+        Some("predicate") => json!({"type":"predicate","name":name,"probability":p[0]}),
+        Some("choice") => {
+            let each: Vec<_> = rows
+                .iter()
+                .zip(&p)
+                .map(|(row, p)| json!({"value":row["value"],"probability":p}))
+                .collect();
+            json!({
+                "type":"choice","name":name,"choice":rows[best(&p)]["value"],
+                "probabilities":each,"confidence":0.5,
+            })
+        }
+        _ => {
+            let each: Vec<_> = rows
+                .iter()
+                .zip(&p)
+                .enumerate()
+                .map(|(at, (row, p))| json!({"value":at,"label":row["label"],"probability":p}))
+                .collect();
+            json!({
+                "type":"score","name":name,"score":mean(&p),"probabilities":each,
+                "confidence":0.5,
+            })
+        }
+    }
+}
+
+fn system_one(question: &Value, shares: &impl Fn(&str, usize) -> Option<Vec<f64>>) -> Value {
+    let criteria = &question["criteria"];
+    let count = match criteria {
+        Value::Object(options) => options.len(),
+        Value::Array(levels) => levels.len(),
+        _ => 2,
+    };
+    let Some(p) = shares(instructions(question), count) else {
+        return json!({"type":"refusal"});
+    };
+    match criteria {
+        Value::Object(options) => {
+            let names: Vec<_> = options.keys().collect();
+            let each: Map<_, _> = names
+                .iter()
+                .zip(&p)
+                .map(|(name, p)| ((*name).clone(), json!(p)))
+                .collect();
+            json!({"type":"choice","choice":names[best(&p)],"confidence":0.5,"probabilities":each})
+        }
+        Value::Array(levels) => {
+            let at = |at: usize| at.to_string();
+            let each: Map<_, _> = p
+                .iter()
+                .enumerate()
+                .map(|(n, p)| (at(n), json!(p)))
+                .collect();
+            let legend: Map<_, _> = levels
+                .iter()
+                .enumerate()
+                .map(|(n, level)| (at(n), level.clone()))
+                .collect();
+            json!({
+                "type":"score","score":mean(&p),"confidence":0.5,"legend":legend,
+                "probabilities":each,
+            })
+        }
+        _ if question["type"] == "box" => json!({
+            "type":"box","box":{"top":0.0,"bottom":1.0,"left":0.0,"right":0.5},
+            "confidence":p[0],
+        }),
+        _ => json!({"type":"noul","noul":p[0]}),
+    }
+}
+
+/// Finished pictures for OpenAI (`/images/…`) and Gemini (`/interactions`).
+pub fn pictures(request: &Request, files: &[Vec<u8>]) -> Reply {
+    let files = files.iter().map(|file| BASE64_STANDARD.encode(file));
+    if request.path.ends_with("/interactions") {
+        let parts: Vec<_> = files
+            .map(|data| json!({"type":"image","mime_type":"image/png","data":data}))
+            .collect();
+        return ok(&json!({
+            "id":"interaction-mock","model":request.body["model"],
+            "steps":[
+                {"type":"thought","content":[{"type":"text","text":"Planning."}]},
+                {"type":"model_output","content":parts},
+            ],
+            "usage":{"total_input_tokens":30,"total_output_tokens":1290},
+        }));
+    }
+    let data: Vec<_> = files.map(|data| json!({ "b64_json": data })).collect();
+    ok(&json!({
+        "created":1,"data":data,"quality":request.body["quality"],
+        "usage":{
+            "input_tokens":50,"input_tokens_details":{"cached_tokens":0},
+            "output_tokens":4160,"total_tokens":4210,
+        },
+    }))
+}
+
+/// A FLUX server for one job. It finishes after `questions` questions.
+pub fn flux(questions: usize, file: Vec<u8>) -> impl FnMut(&Request) -> Reply + Send + 'static {
+    let mut asked = 0;
+    move |request| {
+        let host = request.headers.get("host").cloned().unwrap_or_default();
+        if request.method == "POST" {
+            return ok(&json!({
+                "id":"job-mock","polling_url":format!("http://{host}/v1/get_result?id=job-mock"),
+                "cost":4,"input_mp":0,"output_mp":1.05,
+            }));
+        }
+        if request.path.starts_with("/v1/get_result") {
+            asked += 1;
+            return ok(&if asked < questions {
+                json!({"id":"job-mock","status":"Pending","result":null})
+            } else {
+                json!({
+                    "id":"job-mock","status":"Ready","cost":4.5,
+                    "result":{"sample":format!("http://{host}/delivery/picture.png")},
+                })
+            });
+        }
+        Reply::File("image/png".into(), file.clone())
+    }
+}

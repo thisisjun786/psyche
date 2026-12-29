@@ -10,12 +10,13 @@ publish = false
 host = ["dep:serde", "dep:serde_json"]
 # Replay a journal, encode its requests and account for their usage.
 requests = [
-    "dep:base16ct", "dep:serde", "dep:serde_json", "dep:sha2",
+    "dep:base16ct", "dep:png", "dep:serde", "dep:serde_json", "dep:sha2",
     "serde/derive", "serde_json/arbitrary_precision", "serde_json/raw_value",
 ]
 
 [dependencies]
 base16ct = { version = "1", features = ["alloc"], optional = true }
+png = { version = "0.18", optional = true }
 sha2 = { version = "0.11", optional = true }
 serde = { version = "1", optional = true }
 serde_json = { version = "1", optional = true }

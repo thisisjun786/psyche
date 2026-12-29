@@ -8,6 +8,7 @@ use semver::Version;
 use serde::Deserialize;
 
 pub mod compatibility;
+pub mod handoff;
 mod read;
 
 pub use read::{Fault, StartupError, Unreadable};

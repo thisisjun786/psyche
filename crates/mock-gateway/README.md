@@ -8,6 +8,10 @@ In a Rust test, pass a list of `Reply` values to `Magpie::start` and point
 the client at `server.base_url()`. After the client runs, inspect
 `server.requests()` to check what it sent.
 
+[`lanes`](src/lanes.rs) has answers for the auxiliary lanes: vectors, rankings,
+typed decisions, pictures and FLUX jobs. [The lane tests](../../apps/psyche-core/tests/lanes.rs)
+use them with `Magpie::answering`.
+
 For a process test, [tests/script.rs](tests/script.rs) starts the executable
 with [script.example.json](script.example.json). It checks that dropping a
 slow reply still consumes that step and the next request gets the scripted

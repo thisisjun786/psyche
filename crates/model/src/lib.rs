@@ -4,6 +4,7 @@
 pub mod budget;
 pub mod capability;
 pub mod judgment;
+pub mod lanes;
 mod live;
 /// Sign in to a ChatGPT subscription.
 pub mod chatgpt {

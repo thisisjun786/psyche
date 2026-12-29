@@ -417,3 +417,32 @@ fn chatgpt_checks_the_resolved_session_instead_of_the_table_defaults() {
             .contains("low")
     );
 }
+
+#[test]
+fn claude_models_that_always_think_extract_at_low_and_refuse_an_explicit_off() {
+    let plan = |table: serde_json::Value, format| {
+        let calls = Calls::read(|name| Ok((name == SETTING).then(|| table.to_string())))?;
+        plan_on(&calls, format, false)
+    };
+    let effort = |table, format| {
+        plan(table, format).map(|plan| plan.route(CallKind::Extract).profile.effort.clone())
+    };
+    let (messages, responses) = (Format::Messages, Format::Responses);
+    let table = |model: &str| json!({"background":{"model":model}});
+    assert_eq!(effort(table("claude-sonnet-5-6"), messages).unwrap(), "low");
+    assert_eq!(effort(table("claude-haiku-5-5"), messages).unwrap(), "none");
+    // Another protocol has another rule.
+    assert_eq!(
+        effort(table("claude-sonnet-5-6"), responses).unwrap(),
+        "none"
+    );
+    for chosen in [json!("off"), json!({"budget_tokens":2048})] {
+        let mut table = table("claude-sonnet-5-6");
+        table["extract"] = json!({ "thinking": chosen });
+        let error = effort(table, messages).unwrap_err();
+        assert!(
+            error.contains("extract") && error.contains("Claude"),
+            "{error}"
+        );
+    }
+}

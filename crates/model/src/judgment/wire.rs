@@ -1,63 +1,69 @@
 // SPDX-License-Identifier: MIT
-//! The gateway receives only the authorized prompt and typed alternatives.
-//! Scope, filtering thresholds and local deadlines stay with the caller.
+//! The two published forms of a decision request. A provider receives only the
+//! authorized prompts and typed alternatives. Scope, filtering thresholds and
+//! local deadlines stay with the caller.
+mod openai;
+mod system_one;
+
 use psyche_outlets::judgment::*;
 use psyche_types::Usage;
-use serde::{Deserialize, Serialize};
-use std::{collections::HashMap, io::Write};
+use serde_json::Value;
+use std::io::Write;
 
 pub(super) const MAX_BYTES: usize = 1 << 20;
+/// A request with a picture may be larger. Its answer may not.
+const MAX_PICTURE_BYTES: usize = 24 << 20;
 
-#[derive(Serialize)]
-struct Request<'a> {
-    model: &'a str,
-    questions: Vec<Question<'a>>,
+/// The published form that an endpoint speaks.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum DecisionProtocol {
+    /// Used by TypeSafe, Perplexity, OpenRouter and Clef.
+    #[default]
+    SystemOne,
+    /// OpenAI's `/v1/decisions`. It has no boxes.
+    OpenAi,
 }
 
-#[derive(Serialize)]
-struct Question<'a> {
-    id: u64,
-    prompt: &'a str,
-    #[serde(with = "WirePrimitive")]
-    primitive: &'a Primitive,
+impl DecisionProtocol {
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::SystemOne => "system-one",
+            Self::OpenAi => "openai-decisions",
+        }
+    }
+
+    pub(super) fn from_name(name: &str) -> Option<Self> {
+        [Self::SystemOne, Self::OpenAi]
+            .into_iter()
+            .find(|protocol| protocol.name() == name)
+    }
 }
 
-#[derive(Serialize)]
-#[serde(remote = "Primitive", rename_all = "snake_case")]
-enum WirePrimitive {
-    Choice { options: Vec<String> },
-    Noul,
-    Score { grades: Vec<i32> },
-    Box { images: Vec<String> },
+/// Both forms want a text to judge apart from the questions. Every prompt
+/// already carries its own inputs.
+const STATE: &str = "Each question contains everything needed to answer it.";
+
+pub(super) struct Body {
+    pub bytes: Vec<u8>,
+    limit: usize,
 }
 
-#[derive(Deserialize)]
-#[serde(remote = "Judgment", rename_all = "snake_case", deny_unknown_fields)]
-enum WireJudgment {
-    Choice {
-        probabilities: Vec<f32>,
-    },
-    Noul {
-        yes: f32,
-    },
-    Score {
-        probabilities: Vec<f32>,
-    },
-    Box {
-        image_index: usize,
-        bounds: [f32; 4],
-        confidence: f32,
-    },
+impl Body {
+    pub fn new(limit: usize) -> Self {
+        Self {
+            bytes: Vec::new(),
+            limit,
+        }
+    }
 }
-
-pub(super) struct Body(pub Vec<u8>);
 
 impl Write for Body {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        if bytes.len() > MAX_BYTES - self.0.len() {
+        if bytes.len() > self.limit - self.bytes.len() {
             return Err(std::io::ErrorKind::InvalidData.into());
         }
-        self.0.extend_from_slice(bytes);
+        self.bytes.extend_from_slice(bytes);
         Ok(bytes.len())
     }
 
@@ -66,145 +72,180 @@ impl Write for Body {
     }
 }
 
-pub(super) fn encode(model: &str, questions: &[JudgmentQuestion]) -> Option<Vec<u8>> {
-    let request = Request {
-        model,
-        questions: questions
-            .iter()
-            .map(|q| Question {
-                id: q.id,
-                prompt: &q.prompt,
-                primitive: &q.primitive,
-            })
-            .collect(),
-    };
-    let mut body = Body(Vec::new());
-    serde_json::to_writer(&mut body, &request).ok()?;
-    // Bound the serialized inputs before cloning them for the shared validator.
+pub(super) struct Encoded {
+    pub body: String,
+    /// The picture needs a header of its own.
+    pub picture: bool,
+}
+
+pub(super) enum Unsent {
+    /// The questions contradict themselves or are too large.
+    Invalid,
+    /// This protocol cannot express one of them.
+    Unsupported,
+}
+
+/// Names in a request, so that the caller's own numbers stay here.
+fn name(index: usize) -> String {
+    format!("q{index}")
+}
+
+pub(super) fn encode(
+    protocol: DecisionProtocol,
+    model: &str,
+    questions: &[JudgmentQuestion],
+) -> Result<Encoded, Unsent> {
+    // Bound the inputs before cloning them for the shared validator.
+    let size: usize = questions
+        .iter()
+        .map(|q| {
+            q.prompt.len()
+                + match &q.primitive {
+                    Primitive::Choice { options } => options.iter().map(String::len).sum(),
+                    Primitive::Box { images } => images.iter().map(String::len).sum(),
+                    Primitive::Noul | Primitive::Score { .. } => 0,
+                }
+        })
+        .sum();
+    if size > MAX_PICTURE_BYTES {
+        return Err(Unsent::Invalid);
+    }
     JudgmentBatchRequest {
         questions: questions.to_vec(),
     }
     .validate()
-    .ok()?;
-    Some(body.0)
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Row {
-    id: u64,
-    #[serde(with = "WireJudgment")]
-    answer: Judgment,
-    usage: Counts,
-}
-
-#[derive(Deserialize)]
-struct Counts<T = u64> {
-    input: Option<T>,
-    cache_read: Option<T>,
-    cache_write: Option<T>,
-    output: Option<T>,
-    cost_micros: Option<T>,
-}
-
-impl Counts {
-    fn reconciles(&self, rows: &[Row]) -> bool {
-        let matches = |field: fn(&Counts) -> Option<u64>| {
-            let mut values = rows.iter().map(|row| field(&row.usage));
-            match field(self) {
-                None => values.all(|v| v.is_none()),
-                Some(total) => {
-                    values.try_fold(0u64, |sum, value| sum.checked_add(value?)) == Some(total)
-                }
-            }
+    .map_err(|_| Unsent::Invalid)?;
+    for question in questions {
+        let fits = match &question.primitive {
+            Primitive::Choice { options } => options.len() <= 255,
+            Primitive::Score { grades } => grades.len() <= 10,
+            Primitive::Noul | Primitive::Box { .. } => true,
         };
-        self.input.is_some()
-            && self.output.is_some()
-            && matches(|c| c.input)
-            && matches(|c| c.cache_read)
-            && matches(|c| c.cache_write)
-            && matches(|c| c.output)
-            && matches(|c| c.cost_micros)
-    }
-
-    fn receipt(self, model: Option<String>) -> JudgmentUsage {
-        JudgmentUsage {
-            tokens: Usage {
-                input: self.input,
-                output: self.output,
-                cache_read: self.cache_read,
-                cache_write: self.cache_write,
-                model,
-                account: None,
-            },
-            cost_micros: self.cost_micros,
+        if !fits {
+            return Err(Unsent::Unsupported);
         }
     }
-}
-
-#[derive(Deserialize)]
-struct Envelope<'a> {
-    model: Option<String>,
-    usage: Counts,
-    #[serde(borrow)]
-    results: Option<&'a serde_json::value::RawValue>,
-}
-
-fn reconcile(
-    questions: &[JudgmentQuestion],
-    envelope: &Envelope<'_>,
-) -> Option<Vec<(u64, Judgment)>> {
-    let rows: Vec<Row> = serde_json::from_str(envelope.results?.get()).ok()?;
-    if rows.len() != questions.len() || !envelope.usage.reconciles(&rows) {
-        return None;
+    let mut body = Body::new(MAX_PICTURE_BYTES);
+    let picture = match protocol {
+        DecisionProtocol::SystemOne => system_one::encode(model, questions, &mut body)?,
+        DecisionProtocol::OpenAi => {
+            openai::encode(model, questions, &mut body)?;
+            false
+        }
+    };
+    if !picture && body.bytes.len() > MAX_BYTES {
+        return Err(Unsent::Invalid);
     }
-    let mut by_id: HashMap<_, _> = rows.into_iter().map(|row| (row.id, row.answer)).collect();
-    questions
-        .iter()
-        .map(|q| {
-            let answer = by_id.remove(&q.id)?;
-            answer.confidence(&q.primitive)?;
-            Some((q.id, answer))
-        })
-        .collect()
+    Ok(Encoded {
+        body: String::from_utf8(body.bytes).map_err(|_| Unsent::Invalid)?,
+        picture,
+    })
 }
 
+/// Whether `actual` can be the answer to a request for `requested`. A provider
+/// may resolve a name to one of its versions, never to another model.
+pub(super) fn same_model(requested: &str, actual: &str) -> bool {
+    let family = requested.strip_suffix("-latest").unwrap_or(requested);
+    let Some(rest) = actual.strip_prefix(family) else {
+        return false;
+    };
+    let version = |text: &str| {
+        let digits = text.strip_prefix('v').unwrap_or(text);
+        digits.starts_with(|c: char| c.is_ascii_digit())
+            && digits
+                .chars()
+                .all(|c| c.is_ascii_digit() || matches!(c, '.' | '-'))
+    };
+    actual == requested || rest.strip_prefix('-').is_some_and(version)
+}
+
+pub(super) struct Decoded {
+    pub response: JudgmentResponse,
+    pub model: Option<String>,
+    pub cost_usd: Option<String>,
+}
+
+/// Prose is never an answer. Every number comes from the provider's own typed
+/// distribution. The bill counts even if an answer is unusable.
 pub(super) fn decode(
+    protocol: DecisionProtocol,
     bytes: &[u8],
-    success: bool,
+    accepted: bool,
     model: &str,
     questions: &[JudgmentQuestion],
-) -> Option<JudgmentResponse> {
-    // Decode the receipt before the answers, including on billed HTTP errors.
-    let Ok(envelope) = serde_json::from_slice::<Envelope<'_>>(bytes) else {
-        // A malformed counter invalidates advice, but the other counters
-        // remain billable. Never recover answers from a malformed envelope.
-        #[derive(Deserialize)]
-        struct Bill {
-            usage: Counts<serde_json::Value>,
-        }
-        let bill: Bill = serde_json::from_slice(bytes).ok()?;
-        let known = |v: serde_json::Value| v.as_u64();
-        let usage = Counts {
-            input: bill.usage.input.and_then(known),
-            cache_read: bill.usage.cache_read.and_then(known),
-            cache_write: bill.usage.cache_write.and_then(known),
-            output: bill.usage.output.and_then(known),
-            cost_micros: bill.usage.cost_micros.and_then(known),
-        };
-        return Some(JudgmentResponse {
-            answers: Err(ProviderError::Transient),
-            usage: Some(usage.receipt(None)),
-        });
+) -> Option<Decoded> {
+    let mut body: Value = serde_json::from_slice(bytes).ok()?;
+    // Some hosts wrap every answer of their API.
+    if body["result"]["answers"].is_object() {
+        body = body["result"].take();
+    }
+    let actual = body["model"].as_str().map(str::to_owned);
+    let usage = &body["usage"];
+    let mut tokens = match protocol {
+        DecisionProtocol::SystemOne => Usage {
+            input: usage["input_tokens"].as_u64(),
+            ..Usage::default()
+        },
+        DecisionProtocol::OpenAi => openai::input(usage),
     };
-    let matched = envelope.model.as_deref() == Some(model);
-    let answers = if success && matched {
-        reconcile(questions, &envelope)
-    } else {
-        None
-    };
-    Some(JudgmentResponse {
-        answers: answers.ok_or(ProviderError::Transient),
-        usage: Some(envelope.usage.receipt(envelope.model.filter(|_| matched))),
+    tokens.output = usage["output_tokens"].as_u64();
+    let cost_usd = crate::lanes::decimal(&usage["cost"]);
+    let cost =
+        psyche_outlets::budget::Charge::measured(&Usage::default(), None, cost_usd.as_deref());
+    let counted = tokens.input.is_some() && tokens.output.is_some();
+    let same = actual.as_ref().is_some_and(|name| same_model(model, name));
+    let answers = (accepted && counted && same)
+        .then(|| match protocol {
+            DecisionProtocol::SystemOne => system_one::answers(&body["answers"], questions),
+            DecisionProtocol::OpenAi => openai::answers(&body["answers"], questions),
+        })
+        .flatten();
+    let known = usage.is_object();
+    tokens.model = actual.clone();
+    Some(Decoded {
+        response: JudgmentResponse {
+            answers: answers.ok_or(ProviderError::Transient),
+            usage: known.then_some(JudgmentUsage {
+                tokens,
+                cost_micros: cost.cost_micros,
+            }),
+        },
+        model: actual,
+        cost_usd,
     })
+}
+
+fn share(value: &Value) -> Option<f32> {
+    // Rounding to `f32` could hide a number that is slightly out of range.
+    let share = value.as_f64().filter(|share| (0.0..=1.0).contains(share));
+    share.map(|share| share as f32)
+}
+
+/// An answer that does not fit its question makes the whole batch unusable.
+fn fitting(question: &JudgmentQuestion, answer: Judgment) -> Option<(u64, Judgment)> {
+    let fits = answer == Judgment::Refused || answer.confidence(&question.primitive).is_some();
+    fits.then_some((question.id, answer))
+}
+
+#[cfg(test)]
+#[test]
+fn only_a_version_of_the_same_model_may_answer() {
+    for (requested, actual) in [
+        ("Clef", "Clef"),
+        ("jev-latest", "jev-1.16.0"),
+        ("gpt-6-luna", "gpt-6-luna-2026-11-02"),
+        ("pplx-decider-flash", "pplx-decider-flash-v1.3"),
+    ] {
+        assert!(same_model(requested, actual), "{requested} {actual}");
+    }
+    for (requested, actual) in [
+        ("pplx-decider", "pplx-decider-flash-v1.3"),
+        ("jev-latest", "jev"),
+        ("jev-latest", "jevelin-1.0"),
+        ("gpt-6-luna", "gpt-6"),
+        ("Clef", "clef"),
+        ("jev-1.16.0", "jev-1.17.0"),
+    ] {
+        assert!(!same_model(requested, actual), "{requested} {actual}");
+    }
 }

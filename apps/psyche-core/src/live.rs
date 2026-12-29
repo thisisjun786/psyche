@@ -1086,10 +1086,10 @@ impl Backend for App {
         config::mask_keychain(&mut hidden).map_err(|e| Failure::new(Exit::Config, e))?;
         let dedicated = psyche_model::judgment::JudgmentGateway::from_env()
             .map_err(|e| Failure::new(Exit::Config, e))?;
-        if let Ok(key) = std::env::var("PSYCHE_JUDGMENT_API_KEY")
-            && config::mask_credential(&key)
+        if let Some(key) = dedicated.as_ref().and_then(|gateway| gateway.hidden())
+            && config::mask_credential(key)
         {
-            hidden.push(key);
+            hidden.push(key.to_owned());
         }
         let setting = std::env::var_os(crate::database::SETTING);
         let named = options

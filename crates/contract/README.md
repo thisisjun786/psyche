@@ -109,3 +109,41 @@ builds. Call `assign` before giving a helper new work. Serialize each
 a restart, restore it only from trusted host storage. When a helper
 reconnects, check its authenticated identity, original versions and job
 with `accepts_report`. The host still controls permission and commits.
+
+## Hand work to another app
+
+[`handoff`](src/handoff.rs) is the contract between two apps on the same
+computer. Connecting several computers stays with the host product. The
+module sends nothing, runs nothing and grants no permission. The host moves
+the frames and saves the ledgers.
+
+```text
+Docs (Outbox)                         Sheets (Inbox)
+Hello            <- both ->           Hello, then Link::open
+add, send        -- offer ->          handle: waiting
+                                      approve (its person), accept (its core)
+inquire          <- running --        Sheets is now responsible
+stop             -- stop ->           handle: stopping, then end to_stop
+inquire          <- stopped --        after main_ended and every child_ended
+hear, answer     <- finished --       finish
+```
+
+- `Link::open` refuses another contract version and names both versions.
+  Pass it the app that the host authenticated, not the name a peer claims.
+- `Request::pack` and `Report::pack` attach only the files you name. State the
+  true origin of each `Item`. Memory, records, instructions and permissions
+  are refused. The `Screen` gets every outgoing text, so have it look for
+  private words that were quoted. It cannot recognize a paraphrase.
+- A pending approval names an act that still needs a decision. The receiving
+  app asks its own person and keeps its own permission checks.
+- Save the ledger before acting on what a call returned. After a crash, an
+  `Outbox` has to inquire before it sends again, and an `Inbox` lists open work
+  in `to_check`. Neither starts anything twice. Never delete an `Inbox`
+  entry, since a repeated request would then run again.
+- Report `main_ended` and `child_ended` when the work has exited, not when
+  you told it to. Until then the other app sees `stopping`.
+- `Outbox::answer` gives the report once, to the current holder only, beside
+  the original question and the goal that was handed over. The question itself
+  is never sent.
+- `Check::reuse` returns the earlier result only for the same target, version
+  and environment.

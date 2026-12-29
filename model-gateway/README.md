@@ -8,6 +8,12 @@ to that endpoint with the selected account's key. It never follows redirects,
 selects an alternative or retries on its own. Only the core decides whether
 to try again or stop.
 
+Beside text it serves four auxiliary lanes: embed, rerank, decision and image.
+A product connects them in code through
+[the lane types](../crates/model/README.md#embed-rerank-and-image-lanes). Psyche
+Core has a setting only for the
+[decision lane](../crates/model/README.md#dedicated-judgments).
+
 ## Choose a route
 
 Set `PSYCHE_GATEWAY=RIYA` for an OpenAI-compatible Chat Completions provider.

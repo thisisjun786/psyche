@@ -72,7 +72,6 @@ fn destinations_are_public_hosts_only() {
         "a.LOCAL",
         "a.internal",
         "home.arpa",
-        "box.home.arpa",
         "127.0.0.1",
         "x.0123",
         "x.0x7f",
@@ -93,6 +92,9 @@ fn destinations_are_public_hosts_only() {
         &format!("{}.example", "x".repeat(64)),
     ] {
         assert!(host(s).is_err(), "{s}");
+    }
+    for zone in ["local", "internal", "home.arpa", "localhost"] {
+        assert!(host(&format!("example.{zone}")).is_err());
     }
     assert!(host(&vec!["x".repeat(63); 4].join(".")).is_err());
     let kit = Manifest::parse(
@@ -294,7 +296,7 @@ fn input_constraints_belong_to_one_type() {
             ("type: time_window", "type: time_window\n    accepts: []"),
             ("https://www.korail.com", "http://www.korail.com"),
             ("www.korail.com", "localhost"),
-            ("www.korail.com", "user@www.korail.com"),
+            ("www.korail.com", "user@booking.example"),
         ],
     );
 }

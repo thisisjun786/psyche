@@ -3922,6 +3922,25 @@ mod tests {
     }
 
     #[test]
+    fn yaml_sequence_indicators_keep_the_enclosing_secret() {
+        for secret in [
+            "password:\n-\n  input-otp: '^1.2.4'",
+            "password:\r\n-  \r\n  input-otp: '^1.2.4'",
+            "password:\n- note: first\n-\n  # second\n  input-otp: '^1.2.4'",
+            "password:\n-\tinput-otp: '^1.2.4'",
+            "config:\n  password:\n  -\n    input-otp: '^1.2.4'",
+            "- - password:\n    -\n      input-otp: '^1.2.4'",
+        ] {
+            let text = format!("{secret}\n-public:\n  input-otp: '^2.3.4'\n  otp: '482910'");
+            for masked in [stored(&text), captured(&text), file_content(&text, false), model_content(&text)] {
+                assert!(!masked.contains("^1.2.4"), "{masked}");
+                assert!(masked.contains("^2.3.4"), "{masked}");
+                assert!(!masked.contains("482910"), "{masked}");
+            }
+        }
+    }
+
+    #[test]
     fn yaml_key_properties_do_not_change_which_children_are_private() {
         for key in [
             "!!str password:",

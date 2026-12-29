@@ -64,6 +64,7 @@ impl Index {
         let names_scope = Scope {
             replaced: false,
             edition: None,
+            stated: false,
             ..scope
         };
         let aliases = self

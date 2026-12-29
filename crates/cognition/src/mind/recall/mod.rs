@@ -13,6 +13,7 @@ mod evidence;
 mod hints;
 mod limits;
 mod memory;
+pub(in crate::mind) use memory::Interval;
 mod origins;
 mod pages;
 mod parallel;

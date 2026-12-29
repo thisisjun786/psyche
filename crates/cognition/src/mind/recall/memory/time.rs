@@ -5,7 +5,7 @@ use crate::mind::{claim::RevisionState, ports::Edition};
 
 // Inclusive millisecond endpoints let a point at i64::MAX participate too.
 #[derive(Clone, Copy)]
-pub(super) struct Interval {
+pub(in crate::mind) struct Interval {
     pub start: i64,
     pub last: i64,
 }
@@ -20,11 +20,15 @@ impl Interval {
         (start <= last).then_some(Self { start, last })
     }
 
-    fn point(t: Moment) -> Self {
+    pub fn point(t: Moment) -> Self {
         Self {
             start: t.0,
             last: t.0,
         }
+    }
+
+    pub fn closeness(self, other: Self) -> f32 {
+        (1.0 / (1.0 + self.distance(other) as f64)) as f32
     }
 
     pub fn distance(self, other: Self) -> u64 {
@@ -112,7 +116,7 @@ impl Index {
     pub(super) fn visible(&self, doc: &Document, scope: Scope) -> Option<Interval> {
         let interval = match &doc.body {
             Body::Line(line) => {
-                if scope.edition.is_some()
+                if scope.edition.is_some() && !scope.stated
                     || self.hidden_line(&line.source)
                     || scope.known_by.is_some_and(|at| line.at > at)
                 {
@@ -130,8 +134,15 @@ impl Index {
                 if self.hidden.contains(seq) {
                     return None;
                 }
-                let mut state = self.state(*seq, claim, scope.known_by);
-                match scope.edition {
+                let mut state = if scope.stated {
+                    State {
+                        held: claim.held,
+                        successor: None,
+                    }
+                } else {
+                    self.state(*seq, claim, scope.known_by)
+                };
+                match scope.edition.filter(|_| !scope.stated) {
                     Some(Edition::Approved) => {
                         if claim.revision_state != Some(RevisionState::Approved)
                             || !self.approved(*seq, scope.known_by)

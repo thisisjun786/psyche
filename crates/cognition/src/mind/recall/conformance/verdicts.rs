@@ -93,6 +93,22 @@ pub(super) async fn check(view: &dyn View, owner: &Owner) {
             if left.replaced_by.is_some() {
                 assert!(visible(view, owner, gap).await.is_empty());
             }
+            // As stated, neither the replacement nor its end applies.
+            for replaced in [false, true] {
+                let stated = |scope| Scope {
+                    replaced,
+                    stated: true,
+                    ..scope
+                };
+                assert_eq!(visible(view, owner, stated(gap)).await, [11]);
+                let all = stated(Scope::default());
+                assert_eq!(visible(view, owner, all).await, [11, 37]);
+                let edition = Scope {
+                    edition: Some(crate::mind::ports::Edition::Latest),
+                    ..all
+                };
+                assert_eq!(visible(view, owner, edition).await, [11, 37]);
+            }
             let removal = Batch {
                 fallen: vec![record(withdrawn)],
                 upto: Mark {

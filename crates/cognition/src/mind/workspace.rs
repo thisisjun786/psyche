@@ -7,9 +7,9 @@
 //! second store exists, so withdrawing a line removes it from both layers.
 //! An unknown origin and an unlabeled statement stay hidden elsewhere.
 use super::{
-    claim::{Layer, Moment, Quote, Ref, Span, Standing, Verdict},
+    claim::{Layer, Moment, Quote, Ref, RevisionState, Span, Standing, Verdict, Why},
     ports::{Batch, Edition, Hit, Item, Kept, Mark, PeerRows, Said, Scope, View},
-    recall::sequence,
+    recall::{Interval, sequence},
 };
 use psyche_outlets::{BoxFuture, Owner, commit::Unsure};
 use std::{
@@ -242,70 +242,182 @@ impl Scoped {
         Ok(hits)
     }
 
-    /// Whether a claim is current is decided here, by the successors and
-    /// disputes this workspace can read.
-    async fn current(
+    /// Whether the last approval is `id`, by the approvals readable here. The
+    /// chain may run through edits that are not.
+    async fn approved(
         &self,
         owner: &Owner,
-        mut hits: Vec<Hit>,
+        id: u64,
+        known_by: Option<Moment>,
+    ) -> Result<bool, Unsure> {
+        let mut seen = HashSet::from([id]);
+        let mut pending = vec![id];
+        while !pending.is_empty() {
+            let mut next = BTreeSet::new();
+            // A page can name its predecessor itself, without a verdict.
+            for row in self.base.claims_at(owner, &pending, known_by).await? {
+                next.extend(row.replaced_by.filter(|new| seen.insert(*new)));
+            }
+            for (_, verdict) in self.base.verdicts(owner, &pending).await? {
+                let Standing::Replaces(why) = verdict.standing else {
+                    continue;
+                };
+                let (Some(old), Some(new)) = (sequence(&verdict.earlier), sequence(&verdict.later))
+                else {
+                    continue;
+                };
+                if known_by.is_some_and(|cut| verdict.learned_at > cut) || !pending.contains(&old) {
+                    continue;
+                }
+                if old == id
+                    && new != id
+                    && matches!(why, Why::Corrected | Why::Ended)
+                    && self.admit(owner, [new]).await?.contains(&new)
+                {
+                    return Ok(false);
+                }
+                if seen.insert(new) {
+                    next.insert(new);
+                }
+            }
+            pending = next.into_iter().collect();
+            let rows = self.claims_at(owner, &pending, known_by).await?;
+            let retracts = |row: &Kept| {
+                row.claim.replaces.as_ref().is_some_and(|old| {
+                    sequence(&old.claim) == Some(id)
+                        && matches!(old.why, Why::Corrected | Why::Ended)
+                })
+            };
+            if rows.iter().any(|row| {
+                row.claim.revision_state == Some(RevisionState::Approved) || retracts(row)
+            }) {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    /// Apply `scope` to claims taken as stated, using only the decisions this
+    /// workspace can read. With `near`, also rank by the resulting period.
+    async fn settle(
+        &self,
+        owner: &Owner,
+        hits: Vec<Hit>,
         scope: Scope,
+        near: Option<Span>,
     ) -> Result<Vec<Hit>, Unsure> {
-        let claims: Vec<_> = hits
+        let ids: Vec<_> = hits
             .iter()
             .filter_map(|hit| match hit.item {
                 Item::Claim(id) => Some(id),
                 Item::Said(_) => None,
             })
             .collect();
-        let latest = scope.edition == Some(Edition::Latest);
-        let rows = self.claims_at(owner, &claims, scope.known_by).await?;
-        let current: HashSet<_> = rows
-            .iter()
-            .filter(|row| {
-                row.replaced_by.is_none()
-                    && (!latest || row.claim.revision_state.is_some() && row.undecided.is_empty())
+        let rows = self.claims_at(owner, &ids, scope.known_by).await?;
+        let mut ends = HashMap::<u64, Moment>::new();
+        for (_, verdict) in self.verdicts(owner, &ids).await? {
+            if matches!(
+                verdict.standing,
+                Standing::Replaces(Why::Changed | Why::Ended)
+            ) && scope.known_by.is_none_or(|cut| verdict.learned_at <= cut)
+                && let (Some(old), Some(end)) = (sequence(&verdict.earlier), verdict.boundary)
+            {
+                let first = ends.entry(old).or_insert(end);
+                *first = end.min(*first);
+            }
+        }
+        let mut periods = HashMap::new();
+        for row in rows {
+            let claim = &row.claim;
+            let mut held = claim.held;
+            let fits = match scope.edition {
+                None => scope.replaced || row.replaced_by.is_none(),
+                Some(Edition::Latest) => {
+                    claim.revision_state.is_some()
+                        && row.replaced_by.is_none()
+                        && row.undecided.is_empty()
+                }
+                Some(Edition::Approved) => {
+                    claim.revision_state == Some(RevisionState::Approved)
+                        && self.approved(owner, row.seq, scope.known_by).await?
+                }
+            };
+            // An approved document keeps its own period.
+            if scope.edition != Some(Edition::Approved)
+                && let Some(&end) = ends.get(&row.seq)
+            {
+                held.to = Some(held.to.map_or(end, |old| old.min(end)));
+            }
+            let period = if held == Span::default() {
+                Some(Interval::point(claim.said_at.unwrap_or(claim.learned_at)))
+            } else {
+                Interval::span(held)
+            };
+            let window = scope.within.map(Interval::span);
+            if fits
+                && let Some(period) = period
+                && window.is_none_or(|w| w.is_some_and(|w| period.distance(w) == 0))
+            {
+                periods.insert(row.seq, period);
+            }
+        }
+        let near = near.and_then(Interval::span);
+        let mut settled: Vec<_> = hits
+            .into_iter()
+            .filter_map(|mut hit| {
+                match &hit.item {
+                    Item::Said(_) if scope.edition.is_some() => return None,
+                    Item::Said(_) => {}
+                    Item::Claim(id) => {
+                        let period = periods.get(id)?;
+                        if let Some(near) = near {
+                            hit.score = period.closeness(near);
+                        }
+                    }
+                }
+                Some(hit)
             })
-            .map(|row| row.seq)
             .collect();
-        hits.retain(|hit| match &hit.item {
-            Item::Claim(id) => current.contains(id),
-            Item::Said(_) => !latest,
-        });
-        Ok(hits)
+        if near.is_some() {
+            settled.sort_by(|a, b| (b.score.total_cmp(&a.score)).then_with(|| a.item.cmp(&b.item)));
+        }
+        Ok(settled)
     }
 
     /// Hidden matches must not use up the limit, or a busy project elsewhere
-    /// would crowd out this one. The base also counts successors that are
-    /// hidden here, so it is asked for replaced claims too.
+    /// would crowd out this one. Nor may a decision made there hide a claim
+    /// or end it early, so the base offers claims as stated.
     async fn fill<'a>(
         &'a self,
         owner: &'a Owner,
         scope: Scope,
         limit: usize,
+        near: Option<Span>,
         search: impl Fn(Scope, usize) -> Reply<'a, Vec<Hit>>,
     ) -> Result<Vec<Hit>, Unsure> {
-        let narrow = match scope.edition {
-            None => !scope.replaced,
-            Some(edition) => edition == Edition::Latest,
-        };
-        let wide = if narrow {
-            Scope {
-                replaced: true,
-                edition: None,
-                ..scope
-            }
-        } else {
-            scope
+        let settle = !scope.stated
+            && (!scope.replaced
+                || scope.edition.is_some()
+                || scope.within.is_some()
+                || near.is_some());
+        let wide = Scope {
+            stated: scope.stated || settle,
+            ..scope
         };
         let mut ask = limit;
         loop {
             let found = search(wide, ask).await?;
             let last = found.len() < ask || ask == usize::MAX;
+            // A decision can only shorten a period. Nothing further down can
+            // come closer than the last one offered.
+            let bound = found.last().map(|hit| hit.score).filter(|_| near.is_some());
             let mut hits = self.hits(owner, found).await?;
-            if narrow {
-                hits = self.current(owner, hits, scope).await?;
+            if settle {
+                hits = self.settle(owner, hits, scope, near).await?;
             }
-            if last || hits.len() >= limit {
+            let enough = hits.len() >= limit
+                && bound.is_none_or(|b| limit == 0 || hits[limit - 1].score >= b);
+            if last || enough {
                 hits.truncate(limit);
                 return Ok(hits);
             }
@@ -393,10 +505,10 @@ impl View for Scoped {
         s: Scope,
         l: usize,
     ) -> Reply<'a, Vec<Hit>> {
-        Box::pin(self.fill(o, s, l, move |s, l| self.base.by_meaning(o, q, s, l)))
+        Box::pin(self.fill(o, s, l, None, move |s, l| self.base.by_meaning(o, q, s, l)))
     }
     fn by_words<'a>(&'a self, o: &'a Owner, q: &'a str, s: Scope, l: usize) -> Reply<'a, Vec<Hit>> {
-        Box::pin(self.fill(o, s, l, move |s, l| self.base.by_words(o, q, s, l)))
+        Box::pin(self.fill(o, s, l, None, move |s, l| self.base.by_words(o, q, s, l)))
     }
     fn by_links<'a>(
         &'a self,
@@ -406,10 +518,10 @@ impl View for Scoped {
         s: Scope,
         l: usize,
     ) -> Reply<'a, Vec<Hit>> {
-        Box::pin(self.fill(o, s, l, move |s, l| self.base.by_links(o, q, n, s, l)))
+        Box::pin(self.fill(o, s, l, None, move |s, l| self.base.by_links(o, q, n, s, l)))
     }
     fn by_time<'a>(&'a self, o: &'a Owner, q: Span, s: Scope, l: usize) -> Reply<'a, Vec<Hit>> {
-        Box::pin(self.fill(o, s, l, move |s, l| self.base.by_time(o, q, s, l)))
+        Box::pin(self.fill(o, s, l, Some(q), move |s, l| self.base.by_time(o, q, s, l)))
     }
     fn claims_at<'a>(
         &'a self,

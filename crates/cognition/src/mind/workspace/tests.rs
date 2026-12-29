@@ -294,3 +294,131 @@ fn a_folder_has_one_identity_and_a_subfolder_another() {
     assert!(Workspace::folder(&folder).is_err());
     assert_eq!(Workspace::from_id(" "), None);
 }
+
+#[test]
+fn a_change_in_another_folder_does_not_end_a_period_here() {
+    let lines = [
+        said(ALPHA, 1, "The ledger runs on Postgres."),
+        said(BETA, 1, "The ledger runs on SQLite."),
+        said(ALPHA, 2, "The ledger runs on two nodes."),
+    ];
+    let mut claims: Vec<_> = lines
+        .iter()
+        .map(|line| claim(line, &line.text, Layer::Workspace))
+        .collect();
+    claims[0].held.from = Some(Moment(10));
+    claims[1].held.from = Some(Moment(20));
+    // Stated to end between the foreign boundary and the time asked about.
+    claims[2].held = Span {
+        from: Some(Moment(10)),
+        to: Some(Moment(25)),
+    };
+    let ended = Verdict {
+        earlier: record(1),
+        later: record(2),
+        standing: Standing::Replaces(Why::Changed),
+        boundary: Some(Moment(20)),
+        learned_at: Moment(7),
+    };
+    let view = index(&lines, claims, vec![(4, ended)]);
+    let later = Span {
+        from: Some(Moment(30)),
+        to: Some(Moment(40)),
+    };
+    let ids = |hits: Vec<Hit>| -> Vec<_> {
+        hits.into_iter()
+            .filter_map(|hit| match hit.item {
+                Item::Claim(id) => Some(id),
+                Item::Said(_) => None,
+            })
+            .collect()
+    };
+    let history = Scope {
+        replaced: true,
+        ..Scope::default()
+    };
+    for (scoped, held) in [
+        (scope(ALPHA).view(view.clone()), 1),
+        (scope(BETA).view(view.clone()), 2),
+    ] {
+        let window = Scope {
+            within: Some(later),
+            ..history
+        };
+        let found = block(scoped.by_words(&owner(), "ledger", window, 9)).unwrap();
+        assert_eq!(ids(found), [held]);
+        let nearest = block(scoped.by_time(&owner(), later, history, 1)).unwrap();
+        assert_eq!(nearest[0].score, 1.0);
+        assert_eq!(ids(nearest), [held]);
+    }
+
+    // The same change made here does end it, and the order follows.
+    let everywhere = WorkspaceScope::new(Workspace::from_id("one").unwrap(), Arc::new(One));
+    let scoped = everywhere.view(view.clone());
+    for limit in [1, 2, 3, 9] {
+        let ranked = block(scoped.by_time(&owner(), later, history, limit)).unwrap();
+        let plain = block(view.by_time(&owner(), later, history, limit)).unwrap();
+        assert_eq!(ranked, plain);
+    }
+}
+
+struct One;
+
+impl Workspaces for One {
+    fn of<'a>(
+        &'a self,
+        _: &'a Owner,
+        lines: &'a [String],
+    ) -> BoxFuture<'a, Result<Vec<Option<Workspace>>, Unsure>> {
+        Box::pin(async move { Ok(vec![Workspace::from_id("one"); lines.len()]) })
+    }
+}
+
+#[test]
+fn an_approval_stands_until_one_readable_here_replaces_it() {
+    let lines = [
+        said(ALPHA, 1, "The policy allows two reviewers."),
+        said(BETA, 1, "The policy allows three reviewers."),
+        said(ALPHA, 2, "The policy allows four reviewers."),
+    ];
+    let approved = |count: usize| {
+        let mut claims: Vec<_> = lines[..count]
+            .iter()
+            .map(|line| claim(line, &line.text, Layer::Workspace))
+            .collect();
+        for claim in &mut claims {
+            claim.revision_state = Some(RevisionState::Approved);
+        }
+        let verdicts = (1..count as u64)
+            .map(|n| {
+                let verdict = Verdict {
+                    earlier: record(n),
+                    later: record(n + 1),
+                    standing: Standing::Replaces(Why::Corrected),
+                    boundary: None,
+                    learned_at: Moment(7),
+                };
+                (count as u64 + n, verdict)
+            })
+            .collect();
+        index(&lines[..count], claims, verdicts)
+    };
+    let found = |view: &Arc<MemoryView>, here, edition| -> Vec<_> {
+        let edition = Scope {
+            edition: Some(edition),
+            ..Scope::default()
+        };
+        let view = scope(here).view(view.clone());
+        let hits = block(view.by_words(&owner(), "policy", edition, 9)).unwrap();
+        hits.into_iter().map(|hit| hit.item).collect()
+    };
+    for edition in [Edition::Approved, Edition::Latest] {
+        let two = approved(2);
+        assert_eq!(found(&two, ALPHA, edition), [Item::Claim(1)]);
+        assert_eq!(found(&two, BETA, edition), [Item::Claim(2)]);
+    }
+    // A later approval here retires the first through the edit elsewhere.
+    let three = approved(3);
+    assert_eq!(found(&three, ALPHA, Edition::Approved), [Item::Claim(3)]);
+    assert_eq!(found(&three, BETA, Edition::Approved), [Item::Claim(2)]);
+}

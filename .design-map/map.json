@@ -3313,9 +3313,9 @@
         474
       ],
       "proof": {
-        "commit": "5d13e09a138998ea9e61b4b02298b8fdea8ffc5c",
+        "commit": "ffbe79cbb9ce6931eb3c367b1c94ded2b492af2b",
         "checked_at": "2026-12-30",
-        "evidence": "108 masking and 189 record tests passed. Public versions stay readable. Codes and nested secrets stay masked across conditional branches, indexed assignments and streamed text."
+        "evidence": "112 masking and 190 record tests passed. Nested secrets stay masked in multiline conditions, chained indexes and streams. Following public YAML items keep their versions."
       }
     },
     {

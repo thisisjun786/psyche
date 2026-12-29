@@ -75,7 +75,7 @@
     "words.heard": {
       "input": "HeardIn",
       "limit_ms": 1500,
-      "max_chars": 16000,
+      "max_chars": 32000,
       "output": "Vec<Note>",
       "trial": false,
       "without": "GoOn"

@@ -405,11 +405,7 @@ impl Evidence {
             }
         }
         for line in lines {
-            if known(line.at)
-                && q.scope.within.is_none_or(|s| {
-                    s.from.is_none_or(|t| t <= line.at) && s.to.is_none_or(|t| line.at < t)
-                })
-            {
+            if q.covers(&line) {
                 data.lines.insert(line.source.clone(), line);
             }
         }

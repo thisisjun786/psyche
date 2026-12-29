@@ -158,6 +158,13 @@ This can take many more requests.
 
 ## Reading the output
 
+Rank decides which memories fit. The text then shows them from oldest to
+newest, each with its date. A long original can be shortened to its opening
+and the sentences closest to the question. `[…]` marks what is missing and
+the entry has `"shortened":true`. `delivered` lists only the ranges shown.
+Up to five conversations with the best matches also show the two turns
+before and after each match. A withdrawn turn is never among them.
+
 `search` returns `text` exactly as used by `answer`. It joins `opening`
 and `heard` with a newline if both exist. `source_ids` traces the selected
 text and `delivered` identifies verbatim source ranges. `items` includes
@@ -168,7 +175,8 @@ order in place.
 The CLI and live conversation use the same engine opening, ranking,
 evidence checks and rendering. The CLI starts a fresh session, fits whole
 opening entries into a quarter of `--tokens` and uses the remaining tokens
-for recall. The default is 4096 tokens with `o200k_base`. It reports
+for recall. The default is 8192 tokens with `o200k_base`. Lower `--tokens` for a
+model with a small context. It reports
 heard ranges separately. Live sessions retain visible ranges across turns
 and encode ranges in the note. The CLI uses the instant in `--now` or
 the current time without supplying a local calendar offset to recall.

@@ -179,6 +179,9 @@ to shorten only after the provider rejects a request for length.
 With this set, a long conversation also lowers the output limit when the
 remaining window cannot hold it. See [Output limit](#output-limit).
 
+Memory adds at most 32,000 characters to a message, about 8,000 tokens. Set
+`PSYCHE_RECALL_CHARS` to a smaller number for a model with a small context.
+
 The core sends chat and delegated turns to the session model. Set
 `PSYCHE_BACKGROUND_MODEL` to a lightweight model on the same gateway and
 account for memory, world activity, periodic checks and summaries. The

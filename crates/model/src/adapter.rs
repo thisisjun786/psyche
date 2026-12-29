@@ -268,37 +268,35 @@ impl Connected {
         &self,
         found: Result<Option<Record>, RegistryError>,
     ) -> Result<ModelEntry, AdapterError> {
-        let probe = match found {
-            Ok(Some(record)) => {
-                return Ok(ModelEntry {
-                    provider: Some(self.provider.clone()),
-                    connected: true,
-                    ..recorded(&record)
-                });
-            }
-            Ok(None) => Probe::Never,
-            Err(RegistryError::Damaged) => Probe::Damaged,
+        let blank = |probe| ModelEntry {
+            id: self.id(),
+            provider: None,
+            route: self.registration.route.clone(),
+            connected: true,
+            probe,
+            options: vec![],
+            withheld: vec![],
+        };
+        let mut entry = match found {
+            Ok(Some(record)) => recorded(&record),
+            Ok(None) => blank(Probe::Never),
+            Err(RegistryError::Damaged) => blank(Probe::Damaged),
             Err(error) => return Err(failed(error)),
         };
-        let route = &self.registration.route;
-        let mut withheld: Vec<Withheld> = Vec::new();
-        for option in route.lane.base().iter().chain(&self.registration.options) {
-            if withheld.iter().all(|known| known.option != *option) {
-                withheld.push(Withheld {
+        entry.provider = Some(self.provider.clone());
+        entry.connected = true;
+        // The host may ask for options that no probe has tried yet.
+        let base = self.registration.route.lane.base();
+        for option in base.iter().chain(&self.registration.options) {
+            let withheld = entry.withheld.iter().map(|known| &known.option);
+            if !entry.options.iter().chain(withheld).any(|o| o == option) {
+                entry.withheld.push(Withheld {
                     option: option.clone(),
                     reason: Reason::Unverified,
                 });
             }
         }
-        Ok(ModelEntry {
-            id: self.id(),
-            provider: Some(self.provider.clone()),
-            route: route.clone(),
-            connected: true,
-            probe,
-            options: vec![],
-            withheld,
-        })
+        Ok(entry)
     }
 
     /// What to ask in a health check. A proven option comes first, because a

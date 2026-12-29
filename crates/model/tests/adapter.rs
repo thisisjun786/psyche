@@ -198,6 +198,25 @@ async fn options_proven_at_another_address_are_not_offered() {
 }
 
 #[tokio::test]
+async fn an_option_added_after_the_probe_is_withheld_until_it_is_tried() {
+    let folder = tempfile::tempdir().unwrap();
+    let (mut adapter, subject) = five(folder.path()).await;
+    let mut more = model(Lane::Embed);
+    let added = Capability::Dimensions(1024);
+    more.options.push(added.clone());
+    adapter.connect("example", more, subject.clone()).unwrap();
+    let entry = entry(&adapter, Lane::Embed);
+    assert_eq!(entry.options, standard(Lane::Embed));
+    let untried = Withheld {
+        option: added.clone(),
+        reason: Reason::Unverified,
+    };
+    assert_eq!((entry.withheld, subject.asked()), (vec![untried], 0));
+    let entry = adapter.reprobe(&entry.id, &Cancel::default()).await;
+    assert!(entry.unwrap().options.contains(&added));
+}
+
+#[tokio::test]
 async fn looking_sends_nothing_and_a_request_probes_once() {
     let folder = tempfile::tempdir().unwrap();
     let (adapter, subject) = five(folder.path()).await;

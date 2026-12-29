@@ -280,11 +280,11 @@ async fn one_client_serves_tool_calls_and_later_messages_without_running_a_tool(
     };
     assert_eq!(
         output("b"),
-        "<tool_output>\ndenied by policy\n</tool_output>"
+        "<<<TOOL_OUTPUT_DATA_ONLY>>>\ndenied by policy\n<<<END_TOOL_OUTPUT_DATA_ONLY>>>"
     );
     assert_eq!(
         output("a"),
-        format!("<tool_output>\n{long}\n</tool_output>")
+        format!("<<<TOOL_OUTPUT_DATA_ONLY>>>\n{long}\n<<<END_TOOL_OUTPUT_DATA_ONLY>>>")
     );
     let last = sent[2]["history"].as_array().unwrap().last().unwrap();
     assert_eq!(last["content"][0]["text"], "Second");

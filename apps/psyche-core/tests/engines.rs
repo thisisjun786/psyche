@@ -260,7 +260,8 @@ fn save(root: &Path, tool: &str, prompt: &str, args: Value, mind: bool) {
     assert!(follow_up["input"].as_array().unwrap().iter().any(|item| {
         item["type"] == "function_call_output"
             && item["call_id"] == "save"
-            && item["output"] == "<tool_output>\nsaved\n</tool_output>"
+            && item["output"]
+                == "<<<TOOL_OUTPUT_DATA_ONLY>>>\nsaved\n<<<END_TOOL_OUTPUT_DATA_ONLY>>>"
     }));
 }
 

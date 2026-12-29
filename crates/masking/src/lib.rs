@@ -3398,6 +3398,32 @@ mod tests {
     }
 
     #[test]
+    fn computed_secret_properties_protect_only_their_own_values() {
+        for owner in [
+            r#"const config = {['password']:"#,
+            r#"const config = {[ /* owner */ "pass\u0077ord" ] /* value */ :"#,
+            r#"const config = {[`password`]:"#,
+            r#"config['password'] ="#,
+            r#"config[ "api_token" ] = "#,
+            r#"config['password'].note ="#,
+            r#"config.password['note'] ="#,
+            r#"config['password'][0]['note'] ="#,
+            r#"config['pass\u0077ord'] ="#,
+        ] {
+            let close = if owner.starts_with("const") { "}" } else { "" };
+            let text = format!(
+                "{owner} {{'input-otp': '^1.2.4'}}{close}; config['dependencies'] = {{'input-otp': '^2.3.4'}};"
+            );
+            let expected = text.replace("^1.2.4", SECRET);
+            for masked in [stored(&text), captured(&text), file_content(&text, false), model_content(&text)] {
+                assert_eq!(masked, expected, "{text}");
+            }
+        }
+        let public = "const config = {['dependencies']: {'input-otp': '^1.2.4', 'otp': '482910'}};";
+        assert_eq!(model_content(public), public.replace("482910", SECRET));
+    }
+
+    #[test]
     fn secret_expressions_protect_parenthesized_packages_only_inside_their_value() {
         for private in [
             r#"password: ({'input-otp': '^1.2.4'})"#,

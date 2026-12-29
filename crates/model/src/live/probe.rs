@@ -14,7 +14,7 @@ use psyche_outlets::{
         RouteKind, Subject, Trial, Trouble,
     },
     model::{Block, Diagnostic, Format, Model, ModelError, Piece, Request, Stop, Wire},
-    thinking::Protocol,
+    thinking::{ALWAYS_THINKS, NO_BUDGET, Protocol},
     usage::merge,
     wire::visible_text,
 };
@@ -25,8 +25,11 @@ use std::sync::{Arc, Mutex, PoisonError};
 const UNPROVEN: &str = "The model was not asked, because no probe has verified an option of this request. Choose another setting or probe the model again.";
 
 pub(super) fn diagnostic(reason: &str) -> Option<Diagnostic> {
-    reason.starts_with(UNPROVEN).then_some(Diagnostic {
-        text: UNPROVEN,
+    let text = [UNPROVEN, ALWAYS_THINKS, NO_BUDGET]
+        .into_iter()
+        .find(|text| reason.starts_with(text))?;
+    Some(Diagnostic {
+        text,
         resumes: None,
     })
 }
@@ -154,6 +157,7 @@ impl Gateway {
         // A trial asks for what is not verified yet. Its budget and
         // measurements stay in force.
         route.verified = None;
+        route.trial = true;
         route.previous = None;
         route.recorder.witness = Some(witness.clone());
         // The route cannot express this option, so no request can use it.

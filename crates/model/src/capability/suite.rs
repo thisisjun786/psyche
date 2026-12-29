@@ -4,6 +4,7 @@
 use psyche_outlets::{
     Use,
     capability::{Capability, Lane, Trial},
+    image::{Frame, ImageRequest, Mask, Picture},
     judgment::Primitive,
     model::{Affinity, Block, Instructions, Message, Request, Role, Tool},
     thinking::Thinking,
@@ -37,7 +38,7 @@ pub fn standard(lane: Lane) -> Vec<Capability> {
         Lane::Embed => vec![EmbedStored, EmbedAsked],
         Lane::Rerank => vec![Rank],
         Lane::Decision => vec![Noul, Choice, Score, Box],
-        Lane::Image => vec![Generate],
+        Lane::Image => vec![Generate, Edit, Mask, References],
     }
 }
 
@@ -117,18 +118,65 @@ pub(super) fn trial(option: &Capability, model: &str) -> Option<Trial> {
                 primitive,
             }
         }
-        Generate | Size { .. } | Aspect { .. } | Quality(_) | Count(_) => {
-            if matches!(option, Aspect { width: 0, .. } | Aspect { height: 0, .. }) {
-                return None;
-            }
-            Trial::Image {
-                prompt: "A plain red circle on a white background.".into(),
-                option: (*option != Generate).then(|| option.clone()),
-            }
-        }
-        // Proving these needs a look at the pixels.
-        Edit | Mask | References | Unknown(_) => return None,
+        Generate
+        | Edit
+        | Mask
+        | References
+        | Size { .. }
+        | Aspect { .. }
+        | Quality(_)
+        | Count(_) => Trial::Image(std::boxed::Box::new(image(option)?)),
+        Unknown(_) => return None,
     })
+}
+
+/// The edits end with colors that only the option can produce. The masked trial
+/// never says where to paint, so that a dropped or inverted mask shows.
+fn image(option: &Capability) -> Option<ImageRequest> {
+    const SIDE: u32 = 1024;
+    const BLUE: [u8; 3] = [0, 0, 255];
+    let plain = |color| Picture::paint(SIDE, SIDE, move |_, _| color);
+    let mut request = ImageRequest::new(match option {
+        Capability::Edit => {
+            "Change the yellow right half to solid red. Keep the blue left half exactly as it is."
+        }
+        Capability::Mask => "Paint the masked area solid red. Change nothing else.",
+        Capability::References => {
+            "Make one picture of two plain halves. Fill the left half with the color of the first \
+             image and the right half with the color of the second image."
+        }
+        _ => "A plain red circle on a white background.",
+    });
+    match option {
+        Capability::Edit => {
+            let half = |x, _| if x < SIDE / 2 { BLUE } else { [255, 255, 0] };
+            request.base = Some(Picture::paint(SIDE, SIDE, half)?);
+        }
+        Capability::Mask => {
+            request.base = Some(plain(BLUE)?);
+            request.mask = Some(Mask::new(SIDE, SIDE, |x, _| x >= SIDE / 2)?);
+        }
+        Capability::References => {
+            request.references = vec![plain([255, 0, 0])?, plain([0, 200, 0])?];
+        }
+        Capability::Size { width, height } => {
+            request.frame = Frame::Size {
+                width: *width,
+                height: *height,
+            };
+        }
+        Capability::Aspect { width, height } => {
+            request.frame = Frame::Aspect {
+                width: *width,
+                height: *height,
+            };
+        }
+        Capability::Quality(name) => request.quality = Some(name.clone()),
+        Capability::Count(count) => request.count = *count,
+        _ => {}
+    }
+    request.check().ok()?;
+    Some(request)
 }
 
 fn text(option: &Capability, model: &str) -> Request {

@@ -101,6 +101,8 @@ pub enum Judgment {
         bounds: [f32; 4],
         confidence: f32,
     },
+    /// The provider declined this question. It never counts as an answer.
+    Refused,
 }
 
 fn probability(p: f32) -> bool {
@@ -108,13 +110,33 @@ fn probability(p: f32) -> bool {
 }
 
 fn distribution(ps: &[f32], count: usize) -> Option<f32> {
-    if ps.len() != count
-        || !ps.iter().copied().all(probability)
-        || (ps.iter().map(|&p| f64::from(p)).sum::<f64>() - 1.0).abs() > 1e-5
-    {
+    if ps.len() != count || !ps.iter().copied().all(probability) || !whole(ps) {
         return None;
     }
     ps.iter().copied().reduce(f32::max)
+}
+
+/// Whether the shares add up to one, or did so before a provider rounded each
+/// of them to a few decimals. 0.33 three times is a rounded third. 0.7 and 0.2
+/// are not, because no rounding loses a tenth.
+fn whole(ps: &[f32]) -> bool {
+    let shares = || ps.iter().map(|&p| f64::from(p));
+    let sum: f64 = shares().sum();
+    if (sum - 1.0).abs() <= 1e-5 {
+        return true;
+    }
+    [1e2, 1e3, 1e4, 1e5].into_iter().any(|scale| {
+        // Stay in tolerance of f32, which cannot hold most decimals exactly.
+        let rounded = |p: f64| {
+            let scaled = p * scale;
+            let nearest = (scaled + 0.5) as u32;
+            (scaled - f64::from(nearest)).abs() < 1e-6 * scale
+        };
+        let half = 0.5 / scale;
+        let least: f64 = shares().map(|p| (p - half).max(0.0)).sum();
+        let most: f64 = shares().map(|p| (p + half).min(1.0)).sum();
+        shares().all(rounded) && sum > 0.0 && least <= 1.0 + 1e-6 && most >= 1.0 - 1e-6
+    })
 }
 
 impl Judgment {
@@ -123,13 +145,14 @@ impl Judgment {
             return None;
         };
         distribution(probabilities, grades.len())?;
-        Some(
-            probabilities
-                .iter()
-                .zip(grades)
-                .map(|(&p, &g)| f64::from(p) * f64::from(g))
-                .sum(),
-        )
+        let total: f64 = probabilities.iter().map(|&p| f64::from(p)).sum();
+        let weighted: f64 = probabilities
+            .iter()
+            .zip(grades)
+            .map(|(&p, &g)| f64::from(p) * f64::from(g))
+            .sum();
+        // Rounded shares can miss one by a little.
+        Some(weighted / total)
     }
 
     /// Validate provider output against the original question before ranking.
@@ -169,6 +192,8 @@ pub enum FallbackReason {
     LowConfidence,
     UnsupportedPrimitive,
     InvalidResponse,
+    /// The provider declined to answer this question.
+    Refused,
     Transient,
 }
 
@@ -195,6 +220,8 @@ pub enum ProviderError {
     /// The provider spends a budget of its own, and that budget is closed.
     BudgetDeferred(crate::BudgetStop),
     Transient,
+    /// This route cannot take one of the questions. Nothing was sent.
+    Unsupported,
     GatewayOutage,
 }
 
@@ -209,6 +236,47 @@ pub struct JudgmentResponse {
 mod tests {
     use super::*;
     use alloc::vec;
+
+    #[test]
+    fn shares_that_a_provider_rounded_still_add_up() {
+        let confidence = |probabilities: &[f32]| {
+            let grades = (0..probabilities.len() as i32).collect();
+            Judgment::Score {
+                probabilities: probabilities.to_vec(),
+            }
+            .confidence(&Primitive::Score { grades })
+        };
+        for rounded in [
+            &[0.33, 0.33, 0.33][..],
+            &[0.17, 0.17, 0.17, 0.17, 0.17, 0.17],
+            &[0.14, 0.14, 0.14, 0.14, 0.14, 0.14, 0.14],
+            &[0.67, 0.17, 0.17],
+            &[0.98, 0.0, 0.0, 0.0, 0.0],
+            &[0.333, 0.333, 0.333],
+            &[0.1235, 0.1235, 0.7531],
+            &[1.0, 0.0],
+        ] {
+            assert!(confidence(rounded).is_some(), "{rounded:?}");
+        }
+        for wrong in [
+            &[0.7, 0.2][..],
+            &[0.5, 0.48],
+            &[0.5, 0.52],
+            &[0.34, 0.34, 0.34],
+            &[0.0, 0.0],
+            &[1.0, 1.0],
+            // Six decimals leave no room for a missing hundredth.
+            &[0.330_001, 0.330_002, 0.330_003],
+        ] {
+            assert_eq!(confidence(wrong), None, "{wrong:?}");
+        }
+        let thirds = Judgment::Score {
+            probabilities: vec![0.33; 3],
+        };
+        let mean = thirds.expected_value(&[1, 2, 3]).unwrap();
+        assert!((mean - 2.0).abs() < 1e-6);
+        assert_eq!(Judgment::Refused.confidence(&Primitive::Noul), None);
+    }
 
     #[test]
     fn only_matching_distributions_and_in_frame_boxes_have_confidence() {

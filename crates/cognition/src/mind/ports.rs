@@ -3,7 +3,7 @@
 //! and filled again from the journal and the commit seat.
 use super::claim::{Claim, Moment, Quote, Ref, Span, Verdict};
 use psyche_outlets::{BoxFuture, Cancel, Owner, commit::Unsure};
-pub use psyche_outlets::{Embed, PortError, Use};
+pub use psyche_outlets::{Embed, PortError, Rerank, Use};
 
 /// An original line. It can be found even when no claim was drawn from it.
 #[derive(Clone, Debug, PartialEq)]
@@ -498,5 +498,34 @@ pub trait Judge: Send + Sync {
                 })
                 .collect())
         })
+    }
+}
+
+/// Lets any reranking model score recalled text. The scores only order the
+/// texts of one call.
+pub struct RankJudge(pub std::sync::Arc<dyn Rerank>);
+
+impl Judge for RankJudge {
+    fn score<'a>(
+        &'a self,
+        question: &'a str,
+        texts: &'a [String],
+        cancel: &'a Cancel,
+    ) -> BoxFuture<'a, Result<Vec<f32>, PortError>> {
+        Box::pin(async move {
+            let ranking = self.0.rerank(question, texts, None, cancel).await?;
+            let mut scores = vec![None; texts.len()];
+            for place in ranking {
+                if let Some(score) = scores.get_mut(place.index) {
+                    *score = Some(place.score);
+                }
+            }
+            let scores: Option<Vec<_>> = scores.into_iter().collect();
+            scores.ok_or_else(|| PortError("The ranking misses a text".into()))
+        })
+    }
+
+    fn candidate_limit(&self) -> usize {
+        self.0.cap()
     }
 }

@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: MIT
 //! Decide from real output whether an option worked.
-use super::{Answered, Capability, Failure, Output, Trial, Verdict, image};
-use crate::judgment::{Judgment, Primitive};
+use super::{Answered, Capability, Failure, Output, Trial, Verdict};
+use crate::{
+    image::{self, Pixels},
+    judgment::{Judgment, Primitive},
+};
 use serde_json::Value;
 
 /// Output tokens that no visible text explains and that are still no thinking,
@@ -27,7 +30,7 @@ pub fn judge(option: &Capability, trial: &Trial, output: &Output) -> Verdict {
         (Trial::Decision { primitive, .. }, Output::Decision(judgment)) => {
             decision(primitive, judgment)
         }
-        (Trial::Image { .. }, Output::Images { files, quality }) => {
+        (Trial::Image(_), Output::Images { files, quality }) => {
             images(option, files, quality.as_deref())
         }
         _ => Err(Failure::WrongOutput),
@@ -169,6 +172,7 @@ fn decision(primitive: &Primitive, judgment: &Judgment) -> Proof {
             .all(|(i, share)| i == at || *share < shares[at])
     };
     need(match judgment {
+        Judgment::Refused => false,
         Judgment::Noul { yes } => *yes > 0.5,
         Judgment::Choice { probabilities } => highest(probabilities, 1),
         Judgment::Score { probabilities } => highest(probabilities, probabilities.len() - 1),
@@ -195,9 +199,7 @@ fn images(option: &Capability, files: &[Vec<u8>], quality: Option<&str>) -> Proo
             need(sizes.iter().all(|size| *size == (*width, *height)))
         }
         Capability::Aspect { width, height } => {
-            let wanted = f64::from(*width) / f64::from(*height);
-            let near =
-                |(w, h): &(u32, u32)| (f64::from(*w) / f64::from(*h) / wanted - 1.0).abs() < 0.02;
+            let near = |size: &(u32, u32)| crate::image::same_ratio(*size, (*width, *height));
             need(sizes.iter().all(near))
         }
         // Pixels do not show a quality setting. Only the provider's report of
@@ -206,8 +208,38 @@ fn images(option: &Capability, files: &[Vec<u8>], quality: Option<&str>) -> Proo
             Some(applied) => need(applied == wanted),
             None => Err(Failure::Unmeasured),
         },
+        // The trials say which color each half has to have in the end. Without a
+        // mask in the right polarity, the wrong half turns red.
+        Capability::Edit | Capability::Mask => halves(files, blue, red),
+        Capability::References => halves(files, red, green),
         _ => Err(Failure::Unmeasured),
     }
+}
+
+type Color = fn([u8; 4]) -> bool;
+
+/// One color value stands well above both others.
+fn leads(high: u8, others: [u8; 2]) -> bool {
+    let most = u16::from(others[0].max(others[1]));
+    high >= 96 && u16::from(high) >= most + 48
+}
+fn red([r, g, b, _]: [u8; 4]) -> bool {
+    leads(r, [g, b])
+}
+fn green([r, g, b, _]: [u8; 4]) -> bool {
+    leads(g, [r, b])
+}
+fn blue([r, g, b, _]: [u8; 4]) -> bool {
+    leads(b, [r, g])
+}
+
+fn halves(files: &[Vec<u8>], left: Color, right: Color) -> Proof {
+    for file in files {
+        // Only PNG pixels are read here.
+        let pixels = Pixels::read(file).ok_or(Failure::Unmeasured)?;
+        need(pixels.share(0.0, 0.5, left) > 0.8 && pixels.share(0.5, 1.0, right) > 0.8)?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -304,5 +336,33 @@ mod tests {
         let quality = Capability::Quality("high".into());
         assert_eq!(shows(quality), Err(Failure::Unmeasured));
         assert!(super::images(&Capability::Generate, &[b"{}".to_vec()], None).is_err());
+    }
+
+    #[test]
+    fn edits_are_judged_by_the_colors_of_each_half() {
+        let picture = |left: [u8; 3], right: [u8; 3]| {
+            let paint = move |x, _| if x < 32 { left } else { right };
+            let picture = image::Picture::paint(64, 64, paint).unwrap();
+            vec![picture.bytes().to_vec()]
+        };
+        let shows = |option, files: &[Vec<u8>]| super::images(&option, files, None);
+        let (red, green, blue) = ([220, 40, 30], [30, 180, 60], [20, 30, 230]);
+        let wrong = Err(Failure::WrongOutput);
+        assert_eq!(shows(Capability::Mask, &picture(blue, red)), Ok(()));
+        // An inverted mask, an ignored mask and an untouched picture.
+        for (left, right) in [(red, blue), (red, red), (blue, blue)] {
+            assert_eq!(shows(Capability::Mask, &picture(left, right)), wrong);
+        }
+        assert_eq!(shows(Capability::Edit, &picture(blue, red)), Ok(()));
+        assert_eq!(
+            shows(Capability::Edit, &picture(blue, [250, 240, 20])),
+            wrong
+        );
+        assert_eq!(shows(Capability::References, &picture(red, green)), Ok(()));
+        // The second reference was dropped.
+        assert_eq!(shows(Capability::References, &picture(red, red)), wrong);
+        let mut broken = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();
+        broken.extend([0, 0, 4, 0, 0, 0, 2, 0]);
+        assert_eq!(shows(Capability::Edit, &[broken]), Err(Failure::Unmeasured));
     }
 }

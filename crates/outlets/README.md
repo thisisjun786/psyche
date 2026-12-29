@@ -31,6 +31,11 @@ share, so that neither depends on the other. Engines do not need it.
 - [`capability`](src/capability.rs) names the options of a model in five lanes
   and judges them by real output. A `Gate` gives an implementation out only
   for verified options. `psyche_model::capability::Registry` stores the results.
+- [`image`](src/image.rs) describes pictures to make or edit, and the `Jobs`
+  that keep an open request until its result is known. `Mask` states which side
+  may change.
+- [`receipt`](src/receipt.rs) is what one embed, rerank, decision or image send
+  leaves behind.
 - [`budget`](src/budget.rs) has the `Allowance` a sender asks before background
   work. The host supplies the ledger, such as `psyche_model::budget::Budget`.
 
@@ -155,7 +160,10 @@ calls in the same session. `At` remains an instant for ordering and deadlines.
   reach `Piece::End` before any call can run. `Model::diagnostic` names a
   failure by a fixed text that is safe to record. Wrappers pass it through.
 * [Embed](src/embed.rs) turns stored text or queries into vectors with a
-  host-selected model. Compare vectors only within the same model name.
+  host-selected model. `Embedding::similarity` refuses vectors of another
+  model or size.
+* [Rerank](src/rerank.rs) scores documents against one question. It is
+  separate from [typed judgments](src/judgment.rs), which return probabilities.
 * [Store](src/store.rs) opens a session and issues a `Writer`. Each append
   checks the writer's fence and the expected last line, then persists the
   whole batch atomically. After `StoreError::Unsure`, reopen and read the

@@ -346,8 +346,16 @@ pub(crate) fn serve(
         .map(crate::config::Gateway::into_hidden)
         .unwrap_or_default();
     hidden.extend(calls.hidden());
-    crate::config::mask_keychain(&mut hidden).map_err(|e| Failure::new(Exit::Config, e))?;
     hidden.extend(judgment);
+    // That setting can be a reference to a file, so ask for the key itself.
+    let dedicated = psyche_model::judgment::JudgmentGateway::from_env().map_err(config)?;
+    if let Some(key) = dedicated.as_ref().and_then(|gateway| gateway.hidden()) {
+        if short(key) {
+            return Err(config(SHORT));
+        }
+        hidden.push(key.to_owned());
+    }
+    crate::config::mask_keychain(&mut hidden).map_err(|e| Failure::new(Exit::Config, e))?;
     if let Ok(address) = std::env::var(crate::database::SETTING)
         && address != crate::database::MANAGED
     {

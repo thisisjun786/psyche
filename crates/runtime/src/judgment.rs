@@ -300,6 +300,9 @@ impl JudgmentRunner {
             Err(ProviderError::BudgetDeferred(stop)) => {
                 vec![Err(FallbackReason::BudgetDeferred(stop)); chunk.len()]
             }
+            Err(ProviderError::Unsupported) => {
+                vec![Err(FallbackReason::UnsupportedPrimitive); chunk.len()]
+            }
             Err(ProviderError::Transient) => vec![Err(FallbackReason::Transient); chunk.len()],
             Ok(answers) => reconcile(chunk, answers),
         };
@@ -347,6 +350,9 @@ fn reconcile(chunk: &[JudgmentQuestion], answers: Vec<(u64, Judgment)>) -> Vec<J
         .iter()
         .map(|q| {
             let answer = by_id.remove(&q.id).ok_or(FallbackReason::InvalidResponse)?;
+            if answer == Judgment::Refused {
+                return Err(FallbackReason::Refused);
+            }
             let confidence = answer
                 .confidence(&q.primitive)
                 .ok_or(FallbackReason::InvalidResponse)?;

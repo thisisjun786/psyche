@@ -301,8 +301,9 @@ impl Registry {
     /// Try every option again because the host or the person asked for it.
     /// Until it finishes, calls continue on the last verdicts.
     ///
-    /// An option without a usable answer keeps its last verdict. If the route
-    /// has changed, the record then stays stale, as it does if nothing answered.
+    /// An option without a usable answer keeps its last verdict, and a changed
+    /// client or description then stays stale. At another address or protocol
+    /// it loses the verdict instead. If nothing answered, nothing changes.
     ///
     /// # Errors
     /// Fails if the model is not registered, a record cannot be written or the
@@ -374,16 +375,20 @@ impl Registry {
         // A newer request has started. Its answers count, not these.
         if record.runs == run {
             let mut kept = false;
+            // What another address proved says nothing about this one.
+            let moved = !record.probed.route.same_place(&registration.route);
+            let answered = |tried: &Tried| tried.verdict != Verdict::Unverified;
+            let moved = moved && found.iter().any(answered);
             let mut measured = false;
             for new in found {
                 let Some(old) = record.options.iter_mut().find(|o| o.option == new.option) else {
                     continue;
                 };
-                if new.verdict == Verdict::Unverified {
+                if new.verdict == Verdict::Unverified && !moved {
                     kept |= old.verdict != Verdict::Unverified;
                 } else {
+                    measured |= answered(&new);
                     old.verdict = new.verdict;
-                    measured = true;
                 }
             }
             if measured && !kept {

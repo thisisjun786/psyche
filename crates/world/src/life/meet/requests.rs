@@ -185,7 +185,7 @@ pub(super) fn runs(
                 input["held_back"] = json!(who.secrets.len());
                 // A want that repeats a secret would show it after all.
                 let secrets: Vec<_> = who.secrets.iter().map(String::as_str).collect();
-                wants.retain(|w| !memory::copied(&json!(w), &secrets, &[]));
+                wants.retain(|w| !memory::holds(w, &secrets));
             }
             if !wants.is_empty() {
                 input["wants"] = json!(wants);

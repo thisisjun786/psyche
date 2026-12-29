@@ -805,7 +805,13 @@ fn a_talk_is_not_over_once_each_has_said_their_piece() {
     let run = *ask(&s, &l, &due(&s, &l).unwrap(), &[]).unwrap().first;
     let told = |part: &str| run.instructions.contains(part);
     assert!(!told("one short turn") && !told("when you have said what you wanted"));
+    assert!(told(
+        "a few sentences when there is something to explain, tell or work out"
+    ));
     assert!(told("Never a speech"));
+    assert!(told(
+        "having said a thing once does not settle it: stay to hear how they take it"
+    ));
     assert!(told(
         "settled or refused and you have met what they asked you"
     ));

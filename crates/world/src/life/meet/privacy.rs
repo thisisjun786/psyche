@@ -556,6 +556,25 @@ fn a_want_is_for_its_owner_to_say_and_never_carries_a_secret() {
     assert!(script(&s, &l, &[say(open)]).is_ok());
     assert!(script(&s, &l, &[say("Reed forged the tide records.")]).is_err());
 
+    // A secret of a single word is found too, and an empty one takes nothing away.
+    let mut short = s.clone();
+    let reed = short.cast.iter_mut().find(|p| p.id == "reed").unwrap();
+    reed.secrets = vec!["임신했다".into(), "Bankrupt.".into(), String::new()];
+    let kept = "Hopes for work at the bank.";
+    reed.wants = [
+        "임신했다",
+        "임신했다고 말하기",
+        "A loan, being BANKRUPT",
+        kept,
+    ]
+    .map(String::from)
+    .into();
+    let run = *ask(&short, &l, &due(&short, &l).unwrap(), &[])
+        .unwrap()
+        .first;
+    let input: Value = serde_json::from_str(&run.input).unwrap();
+    assert_eq!(input["wants"], json!([kept]));
+
     // Once they have talked, the secret itself is shown and so is the want.
     let both = [("kite", "reed"), ("reed", "kite")];
     l.met.extend(both.map(|(a, b)| (a.into(), b.into())));

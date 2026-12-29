@@ -715,7 +715,13 @@ fn the_rule_for_speaking_first_needs_a_difficulty_and_not_just_useful_help() {
     ] {
         assert!(usual.contains(part), "{part}: {usual}");
     }
-    for part in ["asked for it", "getting on well", "stuck", "left alone"] {
+    for part in [
+        "asked for it",
+        "asking for help",
+        "getting on well",
+        "stuck",
+        "left alone",
+    ] {
         assert!(welcome.contains(part), "{part}: {welcome}");
     }
 }

@@ -83,9 +83,9 @@ const SEND_FIRST: &str = "Should the agent send this message now or remain silen
     the usual case for somebody without a difficulty who has just started, has looked something \
     up once, is finishing up, or is browsing, reading, comparing, writing or editing at an \
     ordinary pace.";
-const WELCOME: &str = "Is this message welcome now, because the person asked for it, or because, \
-    rather than getting on well without it, they are stuck, are about to make a mistake or lack \
-    the very part it supplies, and nothing shows that they want to be left alone?";
+const WELCOME: &str = "Is this message welcome now, because the person asked for it, is asking for \
+    help, or, rather than getting on well without it, is stuck, is about to make a mistake or \
+    lacks the very part it supplies, and nothing shows that they want to be left alone?";
 
 /// Whether to send a message nobody is waiting for, such as a check-in. It is
 /// already written, so the only options are to send it or stay silent. The

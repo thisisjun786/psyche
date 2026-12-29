@@ -473,14 +473,17 @@ fn check_ins_return_as_soon_as_the_model_can_judge_again() {
         holding(desk.root.path(), r#""task":"Periodic""#),
         Vec::<std::path::PathBuf>::new()
     );
-    // Three sends for each lost check-in and one for the last.
+    // Three sends for each lost check-in, then one per judgment. A change to
+    // the room, such as the queued check-in itself, can restart a judgment.
     let rows = receipts(&desk);
     let sends: Vec<_> = rows
         .iter()
         .map(|row| (row["claim_attempt"].as_u64(), row["http_status"].as_u64()))
         .collect();
     let lost = [1, 2, 3].map(|send| (Some(send), Some(503)));
-    assert_eq!(sends, [&lost[..], &lost, &[(Some(1), None)]].concat());
+    assert_eq!(sends[..6], [lost, lost].concat());
+    assert!(sends.len() > 6, "{sends:?}");
+    assert!(sends[6..].iter().all(|send| *send == (Some(1), None)));
     // The same bytes again are another attempt at the same request.
     assert!(rows.iter().all(|row| row["request"] == 1));
 }
@@ -545,8 +548,13 @@ fn a_judgment_leaves_a_detailed_receipt_for_each_entry_in_the_ledger() {
                 .sum::<u64>()
         })
         .collect();
-    assert_eq!((charged, counted), (vec![34, 34], vec![34, 34]));
-    assert_ne!(rows[0]["step"], rows[1]["step"]);
+    // A restarted judgment can add an entry that was cut off before its counts.
+    assert_eq!(charged, counted);
+    let complete = counted.iter().filter(|tokens| **tokens == 34).count();
+    assert!(complete >= texts.len(), "{counted:?}");
+    let steps: std::collections::BTreeSet<_> =
+        rows.iter().map(|row| row["step"].as_str()).collect();
+    assert_eq!(steps.len(), rows.len());
     for row in &rows {
         assert_eq!((&row["request"], &row["attempt"]), (&json!(1), &json!(1)));
         assert_eq!(row["rejected"], false);

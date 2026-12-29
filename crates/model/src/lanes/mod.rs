@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Embedding, reranking and image requests over HTTP. One call to a provider
 //! makes one attempt and always leaves one receipt.
 mod attempt;

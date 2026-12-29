@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Wake independent workers at startup, at planned times and after durable run ends.
 use crate::{Report, engines::Engines};
 #[cfg(test)]

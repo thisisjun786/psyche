@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use super::tick;
 use crate::life::{ledger::*, support::*};
 use std::collections::{BTreeMap, BTreeSet};

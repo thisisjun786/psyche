@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Another process can hold engine storage while it withdraws a message.
 //! A turn that needs the outcome waits for it, says so and still hears a stop.
 use super::*;

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Modified from the World runner for the Icarus private worker contract.
 #![forbid(unsafe_code)]
 

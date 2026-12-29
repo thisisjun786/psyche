@@ -1,4 +1,4 @@
--- SPDX-License-Identifier: MIT
+-- SPDX-License-Identifier: AGPL-3.0-only
 -- Match Period::Link for explicit changes in a replay. Only this rebuildable
 -- projection changes. The journal and the time of the decision stay intact.
 UPDATE psyche_recall.verdicts v SET

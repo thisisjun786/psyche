@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Input binding for pending public reads. This module never computes answers.
 use crate::{
     Result,

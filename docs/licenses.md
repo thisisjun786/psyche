@@ -1,7 +1,10 @@
 # Licences and notices of inherited sources
 
-The [MIT licence](../LICENSE) covers Psyche's own code and text, including the Core Slot, except for `apps/psyche-core/` (Psyche Core).
-The [Sustainable Use License 1.0](../apps/psyche-core/LICENSE) covers that directory. Third-party material keeps its own terms and notices.
+Copyright (c) 2026 LINA
+
+All of Psyche's own code and text is [AGPL-3.0-only](../LICENSE), including the engines, the Core Slot
+and Psyche Core. A separate commercial licence is available from the copyright holder.
+Third-party material keeps its own terms and notices.
 
 Some parts of the tree came from another project. This page
 has one row for each such part (a slice): where it is, where it came from, its licence, the notice files Psyche keeps
@@ -13,68 +16,71 @@ This page is a record of what the tree holds and what Psyche does about it. It i
 
 ## Licence policy
 
-The [MIT licence](../LICENSE) covers Psyche's own code and text outside Psyche Core, including Moirai,
-Cradle, Icarus, and the published SQL migrations in `crates/storage/postgres/migrations/`.
-The migration files retain their original bytes and checksums. The LCM-X attribution below still applies.
-Keep the copyright and permission notice with copies or substantial portions of MIT material.
+Psyche has one licence for the whole repository and a second way in for those it does not fit:
 
-The [Sustainable Use License 1.0](../apps/psyche-core/LICENSE) covers Psyche Core, the
-`apps/psyche-core/` showroom. The showroom includes the command line, controller, terminal app, T3
-connection and the presets that turn the engines into one example agent (`apps/psyche-core/LICENSE`).
-Companies may use Psyche Core internally.
-Nobody may sell it or offer it as a paid service. Distribution must be free and non-commercial.
+- **[AGPL-3.0-only](../LICENSE).** Anyone may use, change and sell Psyche. Whoever distributes it, or lets others
+  use a modified version over a network, offers those people the source.
+- **Commercial licence.** Whoever cannot meet the AGPL needs a separate licence from the copyright holder.
+  The [README](../README.md#licence) says how to ask.
 
-The Icarus types, outlets, loop, permission, record, model, tools, compact, children and runtime
-are MIT licensed. This includes the permission checks and record mechanisms, even though
-each product's core decides what to allow and what counts as fact. The assembly kit in `crates/kit/`
-is MIT licensed too. It holds the privacy exclusions, background supervision, engine rights and
-other assembly code that any core needs. An MIT crate must never
-depend on Psyche Core, even for builds and tests.
+Outside contributors sign the [CLA](../CLA.md), which lets the holder offer both. It covers the contributor's own
+work. Code, text or data from someone else needs a row under [Slices](#slices) and terms that allow
+a commercial licence too, so GPL and AGPL sources are not accepted.
+
+Every manifest, `SPDX-License-Identifier` line and the root `LICENSE` say the same thing, and the Checks job
+compares them. Applied SQL migrations are the exception, because they never change. Those in
+`crates/storage/migrations/seat/` and `crates/storage/migrations/recall/` keep the MIT line they were published
+with. Those in `crates/storage/postgres/migrations/` retain their original bytes and checksums. The LCM-X attribution below still applies.
+
+### Psyche Core stays separate
+
+One licence does not merge the parts. The commands, presets, T3 connection and terminal app of the example agent
+belong in `apps/psyche-core/`. Engine code and assembly code that a second product could use unchanged belong
+under `crates/`, and a crate there must never depend on Psyche Core, even for builds and tests.
 
 The Checks job loads the workspace in a temporary directory without Psyche Core.
-Cargo must report MIT for each remaining package, including `crates/tools/`.
-Run `python3 scripts/ci/check_ported_notices.py --test-mit` to also check all targets
+Cargo must report AGPL-3.0-only for each remaining package.
+Run `python3 scripts/ci/check_ported_notices.py --test-engines` to also check all targets
 and run the workspace tests and doctests there. Only the temporary lockfile changes.
 One test is left out, because it checks the design map of the whole checkout.
 The Rust workspace job runs the same script with `--test-second-core`. It builds and tests
 `crates/second-core/`, a product with its own memory and world, where Psyche Core is not on disk.
 
-The documentation in `terminal/` describes the showroom and contains no app code.
-
-Only the commands, presets and terminal app of the example agent belong in `apps/psyche-core/`.
-Engine code and assembly code that a second product could use unchanged belong in an MIT crate
-under `crates/`.
+The documentation in `terminal/` describes the terminal app and contains no app code.
 
 Versions published before this change keep the terms they were published with.
-Third-party code and data retain their own licences and notices. [Decision 0008](decisions/0008-licence-boundary.md) explains the boundary.
+[Decision 0009](decisions/0009-agpl-dual-license-and-cla.md) gives the reasons.
 
 ## Slices
 
 | Slice | Paths | Source | Licence | Notice files | Source offer | Ships in | Decision |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Terminal interface | `apps/psyche-core/terminal/` | [Localix CLI interface](https://github.com/localixai/localix-cli/tree/7abce387b7ea39979c56bc643b004237928887b6/apps/tui) and [flowdown and flowdown-widgets](https://github.com/localixai/flowdown/tree/52e2b792c16e50915c24a5edb9fca35cb4b3d7fb/crates). The Markdown parser is the `pulldown-cmark` package. `apps/psyche-core/terminal/markdown.rs` adapts flowdown's rules for color spans, formulas and bare links. | MIT | `apps/psyche-core/terminal/Localix-MIT.txt`, `apps/psyche-core/terminal/Flowdown-MIT.txt` | None | `psyche` | Preserve both notices with the terminal. Psyche Core changes use Sustainable Use License 1.0. |
+| Terminal interface | `apps/psyche-core/terminal/` | [Localix CLI interface](https://github.com/localixai/localix-cli/tree/7abce387b7ea39979c56bc643b004237928887b6/apps/tui) and [flowdown and flowdown-widgets](https://github.com/localixai/flowdown/tree/52e2b792c16e50915c24a5edb9fca35cb4b3d7fb/crates). The Markdown parser is the `pulldown-cmark` package. `apps/psyche-core/terminal/markdown.rs` adapts flowdown's rules for color spans, formulas and bare links. | MIT | `apps/psyche-core/terminal/Localix-MIT.txt`, `apps/psyche-core/terminal/Flowdown-MIT.txt` | None | `psyche` | Preserve both notices with the terminal. Psyche's changes are AGPL-3.0-only. |
 | Storage server notices | `crates/storage/postgres/server/licenses/` | PostgreSQL, pgvector and Snowball, pinned by the [storage build](../crates/storage/postgres/server/README.md) | PostgreSQL and BSD-3-Clause | `crates/storage/postgres/server/licenses/PostgreSQL.txt`, `crates/storage/postgres/server/licenses/pgvector.txt`, `crates/storage/postgres/server/licenses/Snowball-BSD-3-Clause.txt` | None | `psyche` | The Psyche archive holds the storage server. Both it and the separate server archive carry all three notices and the extracted PostgreSQL parts through `notices.sh`. |
 | Hermes Agent | `.github/actions/detect-changes/action.yml`, `scripts/ci/classify_changes.py` | [NousResearch/hermes-agent](https://github.com/NousResearch/hermes-agent). The project this tree came from began as a fork of it. The CI lanes follow its workflows. The command rules ported from its Python approval-detection module were removed with the original core. | MIT, Copyright (c) 2025 Nous Research | `LICENSES/Hermes-MIT.txt` | None | `psyche-server` | Keep the notice for the whole repository and in the server archive, not only for the paths named here. |
 | LCM-X table layout | `crates/storage/postgres/migrations/0007_ctx_lcm.sql`, `crates/storage/postgres/migrations/0008_ctx_lcm_vectors.sql`, `crates/storage/postgres/migrations/0011_ctx_lcm_fts_match.sql`, `crates/storage/postgres/migrations/0012_ctx_lcm_like_match.sql` | [electricsheephq/lcm-x](https://github.com/electricsheephq/lcm-x). The migrations keep its table, column and index names and the effect of its triggers; the SQL functions were written for the original server. A later migration drops the tables. | MIT, Copyright (c) 2026 Stephen Schoettler | `LICENSES/LCM-X-MIT.txt` | None | `psyche-server` | Keep the notice with the migrations in the server archive. |
-| Work-instruction skills | `crates/method/` | [LilMGenius/paperthin](https://github.com/LilMGenius/paperthin) (`1306ea4a`, v1.0.0) and [cursor/plugins](https://github.com/cursor/plugins/tree/main/pstack) (`eb55343a`, v0.15.50), adapted in `crates/method/skills/` and translated into conversation workflow parts in `crates/method/workflows/`. The writing rules in `crates/method/skills/report-document/references/korean-protocol/` come from [project820/korean-protocol](https://github.com/project820/korean-protocol) (`054f0aa2`, v0.10.1). | MIT for the three sources and the project's own text | `crates/method/NOTICES.md`, `LICENSES/Paperthin-MIT.txt`, `LICENSES/pstack-MIT.txt`, `LICENSES/Korean-Protocol-MIT.txt` | None | `psyche-server`, `psyche` | Both archives carry `crates/method/NOTICES.md` and the three MIT licence files. The credit for `mattpocock/skills` is not carried: none of the three files it covers is in `crates/method/`. |
+| Work-instruction skills | `crates/method/skills/`, `crates/method/workflows/`, `crates/method/NOTICES.md` | [LilMGenius/paperthin](https://github.com/LilMGenius/paperthin) (`1306ea4a`, v1.0.0) and [cursor/plugins](https://github.com/cursor/plugins/tree/main/pstack) (`eb55343a`, v0.15.50), adapted in `crates/method/skills/` and translated into conversation workflow parts in `crates/method/workflows/`. The writing rules in `crates/method/skills/report-document/references/korean-protocol/` come from [project820/korean-protocol](https://github.com/project820/korean-protocol) (`054f0aa2`, v0.10.1). | MIT for the three sources | `crates/method/NOTICES.md`, `LICENSES/Paperthin-MIT.txt`, `LICENSES/pstack-MIT.txt`, `LICENSES/Korean-Protocol-MIT.txt` | None | `psyche-server`, `psyche` | Both archives carry `crates/method/NOTICES.md` and the three MIT licence files. The credit for `mattpocock/skills` is not carried: none of the three files it covers is in `crates/method/`. |
 
 How to read the columns:
 
 - **Paths** are the files of the slice. A path that ends in `/` is a folder and everything below it.
 - **Notice files** are the files that hold the licence text or the credit. Each must exist.
 - **Source offer** says whether the source's licence requires Psyche to offer source code to those who get a binary. No
-  slice does. Psyche’s own licence requires no source offer either. The public repository holds the source.
+  slice does. Psyche's own licence does: whoever passes on a binary under the AGPL offers its source. The archive's
+  README names the public repository, which holds it.
 - **Ships in** names the archives whose notice files the checker requires. A slice marked `repository only` is in none.
 
 ## Psyche's own licence files
 
 | Path | What it is |
 | --- | --- |
-| `LICENSE` | The MIT licence text. Its copyright line names LINA, the holder of the original work. |
-| `apps/psyche-core/LICENSE` | Sustainable Use License 1.0 for Psyche Core, with the same copyright holder. |
+| `LICENSE` | The unchanged AGPL-3.0 text. |
+| `CLA.md` | The agreement an outside contributor signs. |
+| `crates/storage/migrations/seat/`, `crates/storage/migrations/recall/` | Applied migrations, which keep their first MIT line. A new one is AGPL-3.0-only. |
 | `LICENSES/` | The licence texts the slices above name, and the release list. |
 | `README.md` | Links to the licence policy and notices. |
 | `docs/licenses.md` | This page. |
+| `crates/method/reviews/` | Reviews of outside services, which quote their licences. |
 | `scripts/ci/check_ported_notices.py`, `tests/ci/test_release_notices.py` | The check and its tests, which spell the words they look for. |
 
 ## Archive notices
@@ -83,7 +89,7 @@ How to read the columns:
 archive name. [The copy script](../scripts/release/add_notices.sh) keeps their
 repository paths under `licenses/` so files with the same name stay separate.
 
-The inherited server archive carries the root MIT licence, `apps/psyche-core/LICENSE`, the Hermes and LCM-X notices,
+The inherited server archive carries the root licence, the Hermes and LCM-X notices,
 the four files in the Work-instruction skills row and the additional dependency and
 interface notices listed for that archive.
 
@@ -123,8 +129,8 @@ Dependency notices depend on the packages each build resolves from its lockfile.
   CI runs `cargo deny check` for advisories, bans, sources and licences.
   [The allowlist](../deny.toml) requires each third-party crate to have a
   permitted licence option. Unlicensed crates and dependencies requiring
-  GPL, AGPL or non-commercial terms fail the check. The separate notice
-  check verifies Psyche Core's Sustainable Use License.
+  GPL, AGPL or non-commercial terms fail the check. It skips Psyche's own
+  unpublished crates, whose licence the separate notice check verifies.
 
 K-Skill ([NomaDamas/k-skill](https://github.com/NomaDamas/k-skill)) was read at a pinned commit for the
 [service reviews](../crates/method/reviews/README.md). None of its text or code is in the tree, so it has no row above. Its
@@ -137,10 +143,11 @@ server and the earlier Python tree stayed in the earlier repository.
 
 When code, text or data comes in from another project:
 
-1. Keep its licence and notice files, or state the origin, the licence and the copyright in the file.
-2. Add a row to **Slices**.
-3. If an archive holds it, add its notice files to `LICENSES/release-notices.txt`.
+1. Check that its terms are permissive. GPL and AGPL material cannot be part of the commercial licence.
+2. Keep its licence and notice files, or state the origin, the licence and the copyright in the file.
+3. Add a row to **Slices**.
+4. If an archive holds it, add its notice files to `LICENSES/release-notices.txt`.
 
 The checker rejects missing rows, empty cells, missing paths and incomplete release lists.
-It checks source markers, SPDX declarations and notice files against the table, enforces
-the Psyche Core path, and verifies its approved terms and scope note by SHA-256.
+It checks source markers, SPDX declarations and notice files against the table, and verifies
+the root licence text by SHA-256.

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! What one worker did, read from the two journals that already record it.
 //! Nothing here is stored again, so a receipt cannot disagree with them.
 use super::WorkerSpec;

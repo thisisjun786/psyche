@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: MIT -->
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # Local CPU models
 
 `psyche-embed` implements `psyche_cognition::mind::ports::{Embed, Judge}`.

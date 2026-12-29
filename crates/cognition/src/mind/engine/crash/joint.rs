@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! The form wire format accepts one quote per item. Build the joint proposal
 //! here, where the engine's private writer is available, for both real seats.
 #[cfg(test)]

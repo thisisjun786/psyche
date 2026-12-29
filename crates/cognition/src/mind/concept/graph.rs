@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! The caller supplies standing rows known at the chosen knowledge time.
 //! `at` selects when a relation held, independently of when it was learned.
 use super::super::{

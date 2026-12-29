@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! What the mind needs from outside, apart from the outlets. Nothing here is a source of truth: a `View` can be dropped
 //! and filled again from the journal and the commit seat.
 use super::claim::{Claim, Moment, Quote, Ref, Span, Verdict};

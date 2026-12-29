@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use psyche_cognition::moirai::Moirai;
 use psyche_outlets::{
     At, BoxFuture, Owner, commit::Unsure, outlets::SourceRef, past::*, run::Worker,

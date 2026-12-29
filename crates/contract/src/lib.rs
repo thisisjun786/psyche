@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! What a product tells a core. The README beside this crate shows the folder a product writes.
 
 use std::collections::{BTreeMap, BTreeSet};

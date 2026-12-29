@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use super::invalid;
 use psyche_types::ChildGrant;
 use std::{collections::HashMap, fs::File, io, path::Path};

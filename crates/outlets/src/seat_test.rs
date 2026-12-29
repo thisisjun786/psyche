@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! The public test of a commit seat. Run this against each implementation.
 mod batch;
 use crate::{At, BoxFuture, Json, Owner, commit::*, outlets::SourceRef};

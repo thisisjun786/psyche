@@ -1,4 +1,4 @@
--- SPDX-License-Identifier: MIT
+-- SPDX-License-Identifier: AGPL-3.0-only
 WITH candidates AS (
     (SELECT seq,ref,0::numeric AS gap FROM psyche_recall.live_times
      WHERE owner=$1 AND ref NOT IN (SELECT psyche_recall.restricted($1,false)) AND numrange(lo,hi,'[]') && numrange($3::bigint,$4::bigint,'[]')

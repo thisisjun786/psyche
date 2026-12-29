@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Hold a [`Gateway`] to what its models have shown, and let a registry try
 //! them over the same route that later requests use.
 use super::{

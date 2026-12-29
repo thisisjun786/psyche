@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Advisory scoring and host-owned obligations have independent inputs.
 use super::{Error, Reduction};
 use psyche_types::{Note, Seen, Shortened, SourceRef};

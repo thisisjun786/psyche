@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 //! One advisory batch per authorized goal. The coordinator still checks every
 //! input and delivery receipt before giving a task to a worker.
 use super::{Goal, Result, Task};

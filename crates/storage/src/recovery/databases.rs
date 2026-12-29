@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Whole databases beside the live one, on the same server. The caller derives
 //! every name but the live one from this installation, so that no other
 //! program's database can be replaced or removed.

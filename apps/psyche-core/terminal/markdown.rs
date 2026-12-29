@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 
 //! Turns an answer's Markdown into a small tree for `answer.rs` to lay out.
 //!

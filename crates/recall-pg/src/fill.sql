@@ -1,4 +1,4 @@
--- SPDX-License-Identifier: MIT
+-- SPDX-License-Identifier: AGPL-3.0-only
 WITH filled AS (
     UPDATE psyche_recall.docs d
     SET embedding=($3::real[])[pos:pos+$4::integer-1]::@vector@.vector

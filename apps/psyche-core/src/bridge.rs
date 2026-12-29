@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 //! The live driver owns the writer. Only its public feed and visible history reach the pipe.
 use crate::guides::Snapshot;
 use crate::program::{Connection, Failure};

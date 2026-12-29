@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Immutable journal entries and pure decisions for replay.
 
 use crate::{Entry, Item, Limits, Note, RunId, SessionKey, SourceRef};

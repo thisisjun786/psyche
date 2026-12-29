@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
 use crate::past::{line_source, visible, withdrawals};
 use std::collections::{BTreeSet, HashMap, HashSet};

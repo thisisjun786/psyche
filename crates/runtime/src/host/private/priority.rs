@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use std::sync::Mutex;
 
 use psyche_outlets::{Cancel, run::Urgency};

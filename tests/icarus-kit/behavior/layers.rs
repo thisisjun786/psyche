@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use psyche_behavior::Definition;
 use psyche_method::start::{Procedure, Registration};
 use std::collections::BTreeMap;

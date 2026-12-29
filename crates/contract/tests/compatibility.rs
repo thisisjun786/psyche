@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use psyche_contract::compatibility::{Assignment, Phase, Refusal, Tested, Versions};
 use semver::Version;
 

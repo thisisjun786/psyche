@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: MIT -->
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # Withdrawal and storage
 
 The tables and the withdrawal walk belong to [Mnemosyne](../storage/README.md).

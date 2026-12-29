@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Person-directed memory. A correction records the original location so that
 //! checking its outcome never depends on the old fact remaining visible.
 use psyche_cognition::{

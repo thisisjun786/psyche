@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Provider keys kept by the operating system.
 //!
 //! macOS uses the login keychain through Security.framework, which ties an item

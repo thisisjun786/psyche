@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Look up current documentation. Both tools send one bounded GET without
 //! cookies or credentials and return plain text. A failure is an ordinary
 //! failed result that tells the model to go on without the web.

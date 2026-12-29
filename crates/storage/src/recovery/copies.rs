@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Protect the product's own materializations in the transaction that
 //! withdraws a source. The product installs these after migration or restore.
 use super::{Plan, Result, postgres};

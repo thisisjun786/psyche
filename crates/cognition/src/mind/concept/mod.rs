@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Reversible links over one owner's standing records. Shared vocabulary
 //! comes from the host or holderless `kind_of` facts. Inferred links are
 //! always private readings. Supply the relevant hierarchy in `near` so

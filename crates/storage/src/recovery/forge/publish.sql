@@ -1,4 +1,4 @@
--- SPDX-License-Identifier: MIT
+-- SPDX-License-Identifier: AGPL-3.0-only
 -- Preserve which commits were actually reviewed. Only the navigable pointers
 -- follow sanitized descendants, atomically with their new repository.
 WITH published AS (

@@ -1,4 +1,5 @@
-# Only the listed license alternatives may satisfy third-party dependencies.
+# Only the listed license alternatives may satisfy third-party dependencies. Keep GPL and AGPL
+# out: the commercial licence can only cover code that permits it (docs/licenses.md).
 [licenses]
 allow = [
     "Apache-2.0",
@@ -11,10 +12,9 @@ allow = [
     "Zlib",
 ]
 
-# Only the built-in application uses the Sustainable Use License.
-[[licenses.exceptions]]
-crate = "psyche-core"
-allow = ["SUL-1.0"]
+# Psyche's own unpublished crates are AGPL-3.0-only. scripts/ci/check_ported_notices.py checks them.
+[licenses.private]
+ignore = true
 
 [advisories]
 ignore = [

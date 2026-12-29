@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! A core without Psyche Core runs workers through the kit alone: it narrows
 //! them, routes their model, stops one of them and reads what each one did.
 use psyche_kit::children::{WorkerMode, WorkerModel, WorkerReceipt, WorkerSpec, receipts};

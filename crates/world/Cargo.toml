@@ -1,10 +1,10 @@
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: AGPL-3.0-only
 [package]
 name = "psyche-world"
 version.workspace = true
 edition = "2024"
 publish = false
-license = "MIT"
+license.workspace = true
 
 [dependencies]
 contracts = { package = "psyche-outlets", path = "../outlets" }

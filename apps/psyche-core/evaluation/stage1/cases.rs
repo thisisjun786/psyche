@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Original, frozen Stage 1 conversations. Day numbers are observation dates in June 2025.
 use serde::Serialize;
 

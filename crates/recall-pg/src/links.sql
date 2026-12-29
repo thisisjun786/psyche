@@ -1,4 +1,4 @@
--- SPDX-License-Identifier: MIT
+-- SPDX-License-Identifier: AGPL-3.0-only
 , seeds AS (
     SELECT ref,seq,names,evidence,parents,body->>'speaker' AS speaker FROM visible WHERE ref=ANY($8::jsonb[])
 ), hints AS (

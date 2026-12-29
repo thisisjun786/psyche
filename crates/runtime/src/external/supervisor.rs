@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! One single-threaded process per launch. Only this process attests to exit.
 mod confine;
 mod filter;

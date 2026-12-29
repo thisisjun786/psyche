@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use super::{ask, ledger::*, support::*};
 use contracts::Json;
 use serde_json::{Value, json};

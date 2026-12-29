@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! CPU inference over verified, explicitly provisioned models.
 #![forbid(unsafe_code)]
 

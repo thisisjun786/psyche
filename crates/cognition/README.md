@@ -147,7 +147,7 @@ still refuses a note that rests on it.
 
 ## License
 
-Moirai is [MIT licensed](../../LICENSE).
+Moirai is [AGPL-3.0-only](../../LICENSE).
 
 ## Verification
 

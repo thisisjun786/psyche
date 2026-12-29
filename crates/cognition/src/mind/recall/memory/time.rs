@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use super::{Body, Claim, Document, Index, Item, Moment, Scope, Span, Standing, Why};
 
 use crate::mind::{claim::RevisionState, ports::Edition};

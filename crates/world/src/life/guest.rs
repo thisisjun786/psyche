@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! A character whose mind is outside World, such as another program's agent. World asks no
 //! model for them and gives them no day. They call on someone, and the host brings their words
 //! turn by turn. The other one is asked as in any meeting, with the same limits on what they show.

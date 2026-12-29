@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! A seat for tests that suspends where a database would. It exposes neither
 //! withdrawal nor any file method, so a caller cannot depend on one.
 use psyche_outlets::{

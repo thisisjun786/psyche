@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Provider keys in the system keychain, from `psyche key` to the provider.
 //! macOS uses the real login keychain. Elsewhere a script stands in for
 //! `secret-tool`, so no test needs a D-Bus session.

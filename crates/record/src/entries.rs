@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Typed entries share the session sequence with starts and launch receipts.
 use crate::{Session, Store, StoreError, codec};
 use psyche_types::events::Event;

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use super::tests::{alternate, clock, supervise};
 use super::*;
 use psyche_outlets::commit::RecordReader;

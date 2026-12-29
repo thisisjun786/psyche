@@ -1,10 +1,10 @@
-# SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+# SPDX-License-Identifier: AGPL-3.0-only
 [package]
 name = "psyche-core"
 default-run = "psyche"
 version.workspace = true
 edition = "2024"
-license-file = "LICENSE"
+license.workspace = true
 publish = false
 
 [[bin]]

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
 use crate::live::{Decision, Feed, How, Icarus, Live, Parts, SessionSeat, Status, Stopped};
 use psyche_outlets::{

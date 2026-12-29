@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! The public test of a plug. Run this against each plug, whatever outlet it stands in.
 use crate::{At, BoxFuture, Cancel, outlets::*};
 use std::{

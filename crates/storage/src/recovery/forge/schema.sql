@@ -1,4 +1,4 @@
--- SPDX-License-Identifier: MIT
+-- SPDX-License-Identifier: AGPL-3.0-only
 -- Optional owner-only catalog. The product grants no direct agent access.
 CREATE SCHEMA IF NOT EXISTS psyche_forge;
 CREATE TABLE IF NOT EXISTS psyche_forge.repositories (

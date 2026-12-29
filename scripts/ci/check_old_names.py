@@ -292,7 +292,7 @@ def table_cells(line: str) -> list[str]:
 
 
 def package_errors(root: Path, text: str) -> list[str]:
-    """Check the module map against Cargo, engine ownership and the licence boundary."""
+    """Check the module map against Cargo, engine ownership and the project licence."""
     workspace = tomllib.loads((root / "Cargo.toml").read_text(encoding="utf-8"))["workspace"]
     engines = json.loads((root / ".design-map/map.json").read_text(encoding="utf-8"))["engines"]
     labels = {"core-slot": "Core Slot", "psyche-core": "Psyche Core", "riya": "RIYA"}
@@ -307,17 +307,12 @@ def package_errors(root: Path, text: str) -> list[str]:
         )
         if not owners:
             errors.append(f"{MODULES}: no engine or core owns {folder}")
-        if folder == "apps/psyche-core":
-            licence = "SUL 1.0"
-            if package.get("license-file") != "LICENSE" or "license" in package:
-                errors.append(f"{folder}: Psyche Core must use its own LICENSE")
-        else:
-            licence = "MIT"
-            declared = package.get("license")
-            if declared == {"workspace": True}:
-                declared = workspace["package"]["license"]
-            if declared != licence or "license-file" in package:
-                errors.append(f"{folder}: engine packages must use MIT")
+        licence = "AGPL-3.0-only"
+        declared = package.get("license")
+        if declared == {"workspace": True}:
+            declared = workspace["package"]["license"]
+        if declared != licence or "license-file" in package:
+            errors.append(f"{folder}: workspace packages must use {licence}")
         link = f"[`{folder}/`](../../{folder}/README.md)"
         expected[f"`{package['name']}`", link, ", ".join(owners), licence] += 1
 

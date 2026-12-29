@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Trusted tool adapters own process handles. The journal alone authorizes
 //! opening a gate or inspecting an effect after its worker tree has gone.
 

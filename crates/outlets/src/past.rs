@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! What an engine may read of past conversations. Reading only: it takes no lock and does not take a session over.
 //! The record implements it, so a run without Moirai leaves the same past, and an engine plugged in later finds it.
 use crate::{

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Synthetic h only. A fixture claim is a separately generated label, not
 //! text recovered from a withdrawn line. Never copy a real fallen claim.
 use crate::{

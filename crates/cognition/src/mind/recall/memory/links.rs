@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use super::{Body, Claim, HashSet, Hit, Index, Item, Ref, Scope, search::best, sequence};
 
 fn names(claim: &Claim) -> impl Iterator<Item = &str> {

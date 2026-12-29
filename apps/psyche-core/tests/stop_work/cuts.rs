@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 use psyche_record::Sessions;
 use psyche_types::{Entry, Owner, SessionKey, events::Event};
 use serde_json::Value;

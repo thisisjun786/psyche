@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use crate::{Client, Ledger};
 use anyhow::{Context, Result, ensure};
 use clap::Args;

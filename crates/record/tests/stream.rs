@@ -33,6 +33,8 @@ fn compare(input: &str, hidden: &[String], pieces: &[&str]) {
 #[test]
 fn package_versions_keep_their_section_at_every_split() {
     for input in [
+        "config['password']\n = {\n 'input-otp': '^1.2.4'\n};\n",
+        "const config = {['password']:\n  {'input-otp': '^1.2.4'}\n};\n",
         "[password]\ninput-otp = '^1.2.4'\n",
         "[password]\nnote = 'ok'\ninput-otp = '^1.2.4'\n[dependencies]\ninput-otp = '^2.3.4'\n",
         "password:\n  note: ok\n  input-otp: '^1.2.4'\ndependencies:\n  input-otp: '^2.3.4'\n",

@@ -155,6 +155,21 @@ async fn one_structured_request_answers_every_question_by_its_id() {
     );
 }
 
+#[test]
+fn the_model_can_read_every_option_before_it_answers() {
+    let (judge, _) = judge(vec![]);
+    let request = judge.request(&questions()).unwrap();
+    let input = text(&request.messages[0].blocks);
+    let (_, shape) = input.split_once("Answer with one JSON object").unwrap();
+    for line in [
+        r#""q0": {"yes": number from 0 to 1}"#,
+        r#""q1": {"choice": one of ["answer","ask","remain silent"], "confidence": number from 0 to 1}"#,
+        r#""q2": {"choice": one of [0,1], "confidence": number from 0 to 1}"#,
+    ] {
+        assert!(shape.contains(line), "{line}: {input}");
+    }
+}
+
 #[tokio::test]
 async fn prose_and_bad_values_get_one_more_try_and_then_no_answer() {
     for bad in [
@@ -173,7 +188,7 @@ async fn prose_and_bad_values_get_one_more_try_and_then_no_answer() {
         assert!(again.contains(AGAIN));
         // The unscreened answer never goes back out.
         assert!(
-            !again.contains("Probably") && !again.contains("yes"),
+            !again.contains("Probably") && !again.contains("0.75"),
             "{again}"
         );
 

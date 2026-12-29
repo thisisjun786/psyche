@@ -210,7 +210,9 @@ impl Definition<'_> {
             ("", _) => String::new(),
             (name, true) if descriptive(name) => format!("Your character: {name}."),
             (name, false) if descriptive(name) => format!("Your role: {name}, for {product}."),
-            (name, _) => format!("You are {name}, a {product} agent."),
+            // A bookseller or a friend is not the product's agent.
+            (name, true) => format!("You are {name}."),
+            (name, false) => format!("You are {name}, a {product} agent."),
         };
         if !duties.trim().is_empty() {
             if !identity.is_empty() {

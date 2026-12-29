@@ -615,10 +615,11 @@ impl Contacts {
             moment.lines.join("\n")
         };
         let evidence = format!(
-            "Nobody has asked the agent anything. It would speak first, unprompted. \
-             To answer means to send this now. Remain silent if the person asked for quiet or \
-             distance, is busy, resting or upset by contact, if the hour is unsuitable, or if this \
-             adds nothing to the conversation.\n\
+            "The person is not waiting for a reply. The agent would speak first. Sending fits if \
+             the person asked for this or said they would like it, and that time has come. The \
+             agent can send it now, even if it said earlier that it could not. Remain silent if the \
+             person asked for quiet or distance, is busy, resting or upset by contact, if the hour \
+             is unsuitable, or if this adds nothing to the conversation.\n\
              Local time: {}\nThe person last wrote: {spoke}\nRecent conversation:\n{lines}\n{wish}",
             self.policy.clock(now)
         );
@@ -627,8 +628,8 @@ impl Contacts {
             .contact(&self.key.name, &evidence, moment.sources.clone(), cancel)
             .await;
         match judged {
-            Some((Action::Reply, _)) => Ok(()),
-            Some((_, reason)) => Err(format!("{reason:?}").to_lowercase()),
+            Some(decision) if decision.action == Action::Reply => Ok(()),
+            Some(decision) => Err(format!("{:?}", decision.reason).to_lowercase()),
             None => Err("judgment_unavailable".into()),
         }
     }

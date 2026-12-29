@@ -40,7 +40,12 @@ fn a_persona_is_neither_a_worker_nor_called_by_its_description() {
     assert!(described.contains("Your character: 29-year-old Muslim woman."));
     let nameless = instructions(voice);
     assert!(!nameless.contains("You are"), "{nameless}");
-    for text in [&described, &nameless] {
+    let named = instructions(&format!(
+        "name: 하늘\nspecialty: Recommends books at a neighborhood bookstore.\n{voice}"
+    ));
+    assert!(named.contains("You are 하늘.\nYour domain: Recommends books"));
+    assert!(!named.contains("Stage agent"), "{named}");
+    for text in [&described, &nameless, &named] {
         assert!(text.contains("Tease gently."));
         assert!(WORK.iter().all(|w| !text.contains(w)), "{text}");
     }

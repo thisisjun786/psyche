@@ -223,7 +223,6 @@ fn judged(yes: f64, action: &'static str, words: &str) -> (Value, Vec<Value>) {
     desk.policy.as_object_mut().unwrap().remove("decision");
     let writer = judging(move |kind, _| match kind {
         "yes" => json!({ "yes": yes }),
-        "grade" => json!({"choice":1,"confidence":0.95}),
         _ => json!({"choice":action,"confidence":0.95}),
     });
     let mut command = desk.command("ada");
@@ -254,8 +253,7 @@ fn forgetting_a_message_voids_a_judgment_that_is_reading_it() {
         }
         match kind {
             "yes" => json!({"yes":0.95}),
-            "grade" => json!({"choice":1,"confidence":0.95}),
-            _ => json!({"choice":"answer","confidence":0.95}),
+            _ => json!({"choice":"send it now","confidence":0.95}),
         }
     });
     let mut command = desk.command("ada");
@@ -296,7 +294,7 @@ fn forgetting_a_message_voids_a_judgment_that_is_reading_it() {
 #[test]
 fn without_a_dedicated_judge_the_model_weighs_the_conversation_and_the_time() {
     let words = "I have an exam in ten minutes.";
-    let (event, asked) = judged(0.95, "answer", words);
+    let (event, asked) = judged(0.95, "send it now", words);
     assert_eq!(event["type"], "check_in", "{event}");
     assert_eq!(asked.len(), 1);
     let input = asked[0]["input"].to_string();
@@ -310,11 +308,33 @@ fn without_a_dedicated_judge_the_model_weighs_the_conversation_and_the_time() {
         assert!(input.contains(part), "{part}: {input}");
     }
 
-    for (yes, action) in [(0.05, "answer"), (0.95, "remain silent")] {
+    for (yes, action) in [(0.05, "send it now"), (0.95, "remain silent")] {
         let (event, _) = judged(yes, action, words);
         assert_eq!(event["type"], "check_in_dropped", "{event}");
         assert_eq!(event["text"], "Shall we plan the trip?");
     }
+}
+
+/// Offered a skill or a question, a judge that welcomed the message still
+/// silenced it. It may only send the message or stay silent, and has to read
+/// both options, because a schema alone is invisible while it reasons.
+#[test]
+fn a_follow_up_the_person_asked_for_is_sent() {
+    let words = "I have an interview in an hour. Ask me first how it went.";
+    let (event, asked) = judged(0.9, "send it now", words);
+    assert_eq!(event["type"], "check_in", "{event}");
+    let questions = asked[0]["text"]["format"]["schema"]["properties"]
+        .as_object()
+        .unwrap();
+    assert_eq!(questions.len(), 2);
+    assert_eq!(
+        questions["q0"]["properties"]["choice"]["enum"],
+        json!(["send it now", "remain silent"])
+    );
+    let input = asked[0]["input"][0]["content"].to_string();
+    assert!(input.contains("one of ["), "{input}");
+    assert!(input.contains("the person asked for this"), "{input}");
+    assert!(!input.contains("skill") && !input.contains("Nobody has asked"));
 }
 
 #[test]
@@ -327,8 +347,7 @@ fn a_slow_judge_never_delays_a_promise_or_outlives_a_request_to_stop() {
         }
         match kind {
             "yes" => json!({"yes":0.95}),
-            "grade" => json!({"choice":1,"confidence":0.95}),
-            _ => json!({"choice":"answer","confidence":0.95}),
+            _ => json!({"choice":"send it now","confidence":0.95}),
         }
     });
     let mut command = desk.command("ada");

@@ -57,6 +57,13 @@ impl ModelJudge {
             shapes.insert(name(index), shape(&question.primitive)?);
             input.push_str(&format!("{}: {}\n\n", name(index), question.prompt));
         }
+        // The schema only constrains the output. A model that reasons first never
+        // sees it, and would be forced into options it did not know about.
+        input.push_str("Answer with one JSON object of this shape:\n");
+        for (index, question) in questions.iter().enumerate() {
+            let form = form(&question.primitive)?;
+            input.push_str(&format!("{:?}: {form}\n", name(index)));
+        }
         let names: Vec<_> = shapes.keys().cloned().collect();
         let schema = json!({
             "type":"object","additionalProperties":false,"properties":shapes,"required":names
@@ -235,6 +242,19 @@ fn shape(primitive: &Primitive) -> Option<Value> {
     Some(json!({
         "type":"object","additionalProperties":false,"properties":fields,"required":required
     }))
+}
+
+/// The same shape in words, with every option spelled out.
+fn form(primitive: &Primitive) -> Option<String> {
+    let options = match primitive {
+        Primitive::Noul => return Some(r#"{"yes": number from 0 to 1}"#.into()),
+        Primitive::Choice { options } => json!(options),
+        Primitive::Score { grades } => json!(grades),
+        Primitive::Box { .. } => return None,
+    };
+    Some(format!(
+        r#"{{"choice": one of {options}, "confidence": number from 0 to 1}}"#
+    ))
 }
 
 /// The chosen option keeps the stated confidence and the others share the rest.

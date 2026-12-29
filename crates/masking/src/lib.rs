@@ -3257,6 +3257,22 @@ mod tests {
     }
 
     #[test]
+    fn regex_delimiters_do_not_end_secret_objects() {
+        for pattern in [r"/}/", r"/\//", r"/\/}/g", r"/[/}]/", r"/[}\](']/u", r"/a{1,3}/i"] {
+            let text = format!(
+                "const config = {{password: {{pattern: {pattern}, 'input-otp': '^1.2.4'}}, dependencies: {{'input-otp': '^2.3.4'}}}};"
+            );
+            let expected = text.replace("^1.2.4", SECRET);
+            assert_eq!(stored(&text), expected);
+            assert_eq!(captured(&text), expected);
+            assert_eq!(file_content(&text, false), expected);
+            assert_eq!(model_content(&text), expected);
+        }
+        let cut = "password: {pattern: /}, 'input-otp': '^1.2.4'";
+        assert_eq!(model_content(cut), cut.replace("^1.2.4", SECRET));
+    }
+
+    #[test]
     fn secret_expressions_protect_parenthesized_packages_only_inside_their_value() {
         for private in [
             r#"password: ({'input-otp': '^1.2.4'})"#,

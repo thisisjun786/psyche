@@ -49,6 +49,9 @@ pub struct AgentEntry {
     /// The name of its file.
     #[serde(skip)]
     pub id: String,
+    /// How it is called. Left out, a talking character has no name and a
+    /// working agent goes by its ID. A description of somebody is not a name.
+    #[serde(default)]
     pub name: String,
     /// What it is good at, in a line.
     #[serde(default)]

@@ -6,7 +6,10 @@ mod support;
 mod adaptation;
 #[path = "pieria/contacts.rs"]
 mod contacts;
+#[path = "pieria/extras.rs"]
+mod extras;
 
+use psyche_mock_magpie::{Magpie, Reply};
 use serde_json::{Value, json};
 use std::{
     io::{BufRead, BufReader, Write},
@@ -33,6 +36,10 @@ fn writer() -> Gateway {
 }
 
 fn command(root: &Path, writer: &Gateway) -> Command {
+    command_to(root, &writer.base_url())
+}
+
+fn command_to(root: &Path, writer: &str) -> Command {
     let work = root.join("work");
     std::fs::create_dir_all(&work).unwrap();
     let mut command = support::binary();
@@ -41,9 +48,46 @@ fn command(root: &Path, writer: &Gateway) -> Command {
         .env("PSYCHE_HOME", root)
         .env("PSYCHE_FORMAT", "openai-responses")
         .env("PSYCHE_ENGINES", "pieria")
-        .env("ICARUS_BASE_URL", writer.base_url())
+        .env("ICARUS_BASE_URL", writer)
         .env("ICARUS_API_KEY", "local");
     command
+}
+
+/// Answer the conversation as usual and each private judgment with `judge`,
+/// which reads the question text and fills in every requested field.
+fn judging(judge: impl Fn(&str, &str) -> Value + Send + Sync + 'static) -> Magpie {
+    Magpie::answering(move |request| {
+        let format = &request.body["text"]["format"];
+        if format["type"] != "json_schema" {
+            return Reply::Raw(answer());
+        }
+        let input = request.body["input"].to_string();
+        let questions = format["schema"]["properties"].as_object().unwrap();
+        let answers: serde_json::Map<_, _> = questions
+            .iter()
+            .map(|(name, shape)| {
+                let kind = if shape["properties"].get("yes").is_some() {
+                    "yes"
+                } else if shape["properties"]["choice"]["type"] == "integer" {
+                    "grade"
+                } else {
+                    "action"
+                };
+                (name.clone(), judge(kind, &input))
+            })
+            .collect();
+        Reply::Raw(message(&json!({
+            "type":"message","role":"assistant",
+            "content":[{"type":"output_text","text":Value::Object(answers).to_string()}]
+        })))
+    })
+}
+
+fn private(magpie: &Magpie) -> Vec<Value> {
+    let requests = magpie.requests().into_iter().map(|r| r.body.clone());
+    requests
+        .filter(|body| body["text"]["format"]["type"] == "json_schema")
+        .collect()
 }
 
 /// One open conversation over the pipe.

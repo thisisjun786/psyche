@@ -32,7 +32,14 @@ struct Connections {
 
 impl Connections {
     fn open(plan: &Plan, affinity: &str) -> Result<Self, Failure> {
-        let invalid = |_| Failure::new(Exit::Config, "invalid gateway configuration");
+        // The connection explains which setting to change, without its value.
+        let invalid = |error| {
+            let why = match error {
+                psyche_types::ModelError::Fatal(why) => format!(": {why}"),
+                _ => String::new(),
+            };
+            Failure::new(Exit::Config, format!("invalid gateway configuration{why}"))
+        };
         let routes = || {
             CallKind::ALL
                 .into_iter()
@@ -182,6 +189,18 @@ impl Tiers {
     /// Checks the host makes outside the named kinds.
     pub fn periodic(&self) -> Arc<Gateway> {
         self.metered(Task::Periodic, &self.plan.background)
+    }
+
+    /// Rare questions of the app itself. The session's model answers them
+    /// unless the background has one of its own.
+    pub fn judge(&self, model: &str) -> (PrivateHost, CallProfile) {
+        let mut route = self.plan.background.clone();
+        if route.profile.model.is_empty() {
+            route.profile.model = model.into();
+        }
+        let host = PrivateHost::new(self.metered(Task::Periodic, &route), calls::SHORT)
+            .with_hidden(self.hidden.clone());
+        (host, route.profile)
     }
 
     pub fn memory(&self) -> Arc<PrivateHost> {

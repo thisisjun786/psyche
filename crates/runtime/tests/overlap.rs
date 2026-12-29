@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 #[path = "overlap/disk.rs"]
 mod disk;
 #[path = "overlap/model.rs"]

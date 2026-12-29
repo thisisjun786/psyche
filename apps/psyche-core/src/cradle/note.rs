@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 //! A character's life is fiction, not a request from the person. Mark it so a
 //! model does not take its disclaimer as a reason to ignore the person's words.
 use psyche_outlets::outlets::Note;

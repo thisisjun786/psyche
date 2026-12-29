@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Deliberately bounded grammar. A person names a detail in their own words
 //! and the core binds the instruction to exactly that value, or asks. Only a
 //! whole, affirmative release changes the rule back. Never infer an exclusion

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 use super::{JournalTalks, Locked};
 use crate::{cradle::Talks, hands, index};
 use psyche_outlets::commit::RecordReader;

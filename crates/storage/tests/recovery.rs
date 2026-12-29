@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use psyche_storage::{
     large_files::{Bucket, LargeFiles, Sha256},
     recovery::{Checkpoint, Error, Ledger, Plan, Role},

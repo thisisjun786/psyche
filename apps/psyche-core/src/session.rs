@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Program-side event pump. Only the runtime adapter can commit or execute.
 use crate::cli::Exit;
 use crate::controller::Controller;

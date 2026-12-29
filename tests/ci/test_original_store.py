@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: AGPL-3.0-only
 """The migrations of the original store stay out of everything Psyche ships."""
 
 import re

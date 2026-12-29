@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use super::{EmbeddingSpace, Item, Mark, Owner, PgView, Said, Unsure, peers, unsure, write};
 use serde_json::json;
 use std::collections::HashSet;

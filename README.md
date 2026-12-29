@@ -91,14 +91,18 @@ Psyche keeps a session going. Conversations, goals, workers, accounts, apps and 
 - [What the core commits and how the engines divide work](docs/decisions/0005-psyche-proposes-core-commits.md)
 - [Where a product begins](docs/decisions/0006-lina-is-built-on-psyche.md)
 - [How contract versions are numbered](docs/decisions/0007-release-number-names-the-contract.md)
-- [Where the MIT licence stops](docs/decisions/0008-licence-boundary.md)
+- [One licence for the whole repository](docs/decisions/0009-agpl-dual-license-and-cla.md)
 
 *Psyche* is the Greek word for soul. It is also the word for butterfly.
 
 ## Licence
 
-The [MIT licence](LICENSE) covers Psyche's own code and text except `apps/psyche-core/`, the directory of **Psyche Core**. That directory falls under the [Sustainable Use License 1.0](apps/psyche-core/LICENSE). Third-party material keeps its own terms.
+Copyright (c) 2026 LINA
 
-Icarus, Moirai, Cradle, the published SQL migrations and the Core Slot are MIT licensed. Companies may use Psyche Core, the built-in example and terminal app, internally. Nobody may sell it or offer it as a paid service.
+Everything here that is Psyche's own, including Psyche Core, is available under the [GNU Affero General Public License v3.0 only](LICENSE) (AGPL-3.0-only). If you distribute it or let others use a modified version over a network, the AGPL requires you to offer them its source.
 
-See [licences and notices](docs/licenses.md).
+If those terms do not fit your product, you need a separate **commercial licence** from the copyright holder. [Open an issue](https://github.com/thisisjun786/psyche/issues/new) to ask for one, without confidential details.
+
+Third-party material keeps its own terms. See [licences and notices](docs/licenses.md).
+
+To contribute, sign the [Contributor License Agreement](CLA.md) with one comment on your first pull request. It lets the project offer both licences.

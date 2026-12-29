@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Psyche's own PostgreSQL schema. Every table starts here, and the crates that
 //! use the tables run these migrations. Products add theirs with [`crate::products`].
 use std::fmt;

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! A tentative reason can accompany advice. Neither is a claim, and merely
 //! reading a suggestion never extends its lifetime.
 use super::{claim::Kind, engine::kind, ports::Kept, recall::sequence};

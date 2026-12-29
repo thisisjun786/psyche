@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! The question as the word search should read it. Both views index plain
 //! lower-case words, so grammar is handled once here and never in an index.
 use std::collections::BTreeSet;

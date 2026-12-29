@@ -1,4 +1,4 @@
--- SPDX-License-Identifier: MIT
+-- SPDX-License-Identifier: AGPL-3.0-only
 -- Bind the entire made_from chain while it still exists. A later restore
 -- may predate the record or the link which established its provenance.
 WITH RECURSIVE ancestors(seat, id) AS (

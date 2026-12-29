@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Reconstruct pending comparisons for an already populated shared view.
 //! Work follows withdrawals and affected evidence, not the size of the journal.
 use super::{Lines, Link, Owner, Pairs, Record, RecordReader, WorkerError, error, kind};

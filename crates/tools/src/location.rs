@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Advisory location evidence only. A match never grants permission or runs a tool.
 
 use psyche_outlets::{

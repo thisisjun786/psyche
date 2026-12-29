@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Official subscriptions signed in on this computer. This reads their names
 //! and folders from the environment. It only asks whether a client is signed in,
 //! and never keeps or passes on a credential.

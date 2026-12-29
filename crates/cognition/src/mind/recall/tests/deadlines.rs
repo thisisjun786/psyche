@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
 use crate::mind::claim::Visibility;
 use crate::mind::recall::deadlines::{Date, Deadlines, Exception, Missing, PendingReminder};

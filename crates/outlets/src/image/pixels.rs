@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Read and write PNG pixels.
 use super::{ImageError, MAX_BYTES, MAX_PIXELS, size};
 use png::{BitDepth, ColorType, Decoder, Encoder, Transformations};

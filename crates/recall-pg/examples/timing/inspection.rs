@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use super::{Result, data, latency};
 use psyche_cognition::mind::{
     claim::{Kind, Moment, Ref, Relation, Span},

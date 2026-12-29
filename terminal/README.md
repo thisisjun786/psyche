@@ -52,5 +52,5 @@ journal, history and model input.
 The file panel reads local Git status and previews regular UTF-8 files up to
 64 KiB. Repositories with external clean filters have no preview.
 
-The [Psyche Core license](../apps/psyche-core/LICENSE) covers this app.
+The [project licence](../LICENSE) covers this app.
 Keep both [interface and Markdown notices](../docs/licenses.md) with copies.

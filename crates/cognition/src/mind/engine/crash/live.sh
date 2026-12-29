@@ -1,5 +1,5 @@
 #!/bin/bash
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: AGPL-3.0-only
 # Run from the workspace root with a dedicated absolute CARGO_TARGET_DIR.
 set -euo pipefail
 mkdir -p "${CARGO_TARGET_DIR:?}"

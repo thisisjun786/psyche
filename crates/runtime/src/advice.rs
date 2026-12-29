@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Observations for a host evaluating judgments alongside its current rules.
 //! No result from the advisor goes into the reducer, permission gate or journal.
 pub use crate::compact::{RetentionCandidate, RetentionScore, Unfinished};

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 #[path = "live_tools/advice.rs"]
 mod advice;
 #[path = "live_tools/after_reuse.rs"]

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
 
 const MARCH: Moment = Moment(1_709_294_400_000); // 2024-03-01 noon UTC

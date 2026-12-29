@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Runs the PostgreSQL that comes with storage, for one private folder.
 //!
 //! The folder holds the database (`data`), the socket (`run`), the log and two

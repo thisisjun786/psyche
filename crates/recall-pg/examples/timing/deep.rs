@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use super::{Batch, Record, Ref, Result, View, full_mark, owner};
 use std::time::Instant;
 

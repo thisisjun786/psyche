@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Shared contract checks for recall backends.
 use super::record;
 use crate::mind::{

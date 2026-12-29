@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! A model cannot withdraw a message or change a rule. Only the core does, and
 //! it reports that with a receipt. A model sentence that claims either one is
 //! therefore never evidence. Replace it with what the core has recorded.

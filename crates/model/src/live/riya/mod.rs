@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! RIYA translates one core-selected Responses request into one Chat Completions call.
 mod chat;
 pub mod keychain;

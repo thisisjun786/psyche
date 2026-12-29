@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Model-free worker conformance checks. Use a fresh directory and finite
 //! synthetic material. The factory must reconstruct the same worker each time.
 use super::{Disposition, DriverSeat, seat::FileSeat};

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Turn a page into text. This reads tags only well enough to drop them. The
 //! result goes to a model as untrusted text and is never shown as markup.
 

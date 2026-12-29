@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 //! An unpacked archive: the programs, their PostgreSQL and a product's parts.
 //!
 //! The list in [`LIST`] names every file with its checksum, so the checksum of

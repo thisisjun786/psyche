@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Which step comes next, and what a gap closes.
 use super::{Entry, judge, ledger::*, meet, plan};
 use std::collections::BTreeSet;

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Public events reconstructed from a session's typed journal.
 use psyche_types::{
     Act, Block, Call, ChildHow, Entry, How, Item, Kind, QuestionId, QuestionWhy, Receipt, RunId,

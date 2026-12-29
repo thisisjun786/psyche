@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Interrupt the real executable after each durable step, while its next
 //! HTTP request is waiting for a reply. No timing sleeps or live credentials.
 #![cfg(unix)]

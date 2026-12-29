@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 //! One trusted stdio peer. The peer can address bridge sessions only in the
 //! launch directory. Core sessions own execution, masking and recovery.
 mod session;

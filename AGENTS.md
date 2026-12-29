@@ -23,7 +23,7 @@ Korean is allowed only in human-facing maps and decision records under `.design-
 | Built-in Psyche Core CLI, terminal, T3 and presets (`psyche`) | `apps/psyche-core/` |
 | Product declaration contract (`made_for`, agents, features) | `crates/contract/` |
 | Assembly any core can use: privacy exclusions, background supervision, engine rights, withdrawal | `crates/kit/` |
-| MIT-only second core that CI runs without Psyche Core | `crates/second-core/` |
+| Second core that CI runs without Psyche Core | `crates/second-core/` |
 | Runtime orchestration, compaction and child sessions (Icarus) | `crates/runtime/`, `crates/loop/`, `crates/outlets/`, `crates/types/` |
 | Session journal, permissions, model calls, tools | `crates/record/`, `crates/permission/`, `crates/model/`, `crates/tools/` |
 | Agent instructions and behavior plugs (Pieria) | `crates/behavior/` |
@@ -71,7 +71,9 @@ The [workflow](.github/workflows/ci.yml) gives the full Checks and Toolbox comma
   cannot grant permission. Preserve the core's ability to stop work.
 - If a call ends without a receipt, establish what happened before retrying
   an external action. Cover the uncertain outcome in a test.
-- Keep MIT engine crates independent of `apps/psyche-core/` ([0008](docs/decisions/0008-licence-boundary.md)).
+- Keep engine crates independent of `apps/psyche-core/`. The whole repository is AGPL-3.0-only with a
+  commercial licence, so third-party dependencies must stay permissive, never GPL or AGPL
+  ([0009](docs/decisions/0009-agpl-dual-license-and-cla.md)).
 
 Use the [module map](docs/development/modules.md) for ownership details and
 the [decision records](docs/decisions/README.md) for durable boundary rules.

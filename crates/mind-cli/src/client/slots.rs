@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use psyche_outlets::model::ModelError;
 use std::{env, fs::File, path::PathBuf, sync::LazyLock, time::Duration};
 

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Exercise the private worker protocol independently of OS cleanup races.
 use std::io::{Read, Write};
 use std::os::unix::process::CommandExt;

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Per-turn advice in up to three batches. Questions that need an earlier
 //! answer wait for the next batch. The result is a recommendation only.
 use super::{Decision, Reason, Turn, choices, resolve, select, silent};

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Browser PKCE, device code and refresh requests.
 use super::{AuthError, CLIENT_ID, Endpoints, ORIGINATOR, body, callback::Listener, store};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};

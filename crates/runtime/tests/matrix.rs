@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Each engine and the core have their own run. A shared conversation would
 //! legitimately change when a plug adds text, so compare independent requests.
 mod common;

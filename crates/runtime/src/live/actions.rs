@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use super::{driver::Driver, *};
 use psyche_loop::{Do, Event as Input, Mark, State};
 use psyche_outlets::outlets::Settled;

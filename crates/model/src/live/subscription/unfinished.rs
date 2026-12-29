@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Work that must finish even though its caller has gone. It runs on threads
 //! of its own, because a runtime drops its tasks when it shuts down.
 use std::{

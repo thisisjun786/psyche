@@ -3,7 +3,6 @@
 # Archives: psyche (everything Psyche needs to run, scripts/release/archive.py) and the server archive, psyche-server.
 # scripts/ci/check_ported_notices.py checks this list.
 LICENSE psyche-server psyche
-apps/psyche-core/LICENSE psyche-server psyche
 LICENSES/Hermes-MIT.txt psyche-server
 LICENSES/LCM-X-MIT.txt psyche-server
 LICENSES/Apache-2.0.txt psyche-server psyche

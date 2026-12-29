@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 //! The recall index beside the PostgreSQL seat, end to end. Settings come from
 //! the environment, so a host with a scripted model runs in a child process.
 use crate::{

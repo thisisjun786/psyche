@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Bounds on the part of a tool result that a model sees. The journal keeps
 //! the whole masked text, so a boundary here never loses or splits a secret.
 use crate::How;

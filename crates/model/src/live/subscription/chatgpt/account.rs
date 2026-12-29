@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! One signed-in ChatGPT account on this computer.
 use super::{
     AuthError, Endpoints, body,

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Joins the parts into one worker for the runtime driver.
 use super::{
     KIND, bond, book::Book, clock, day, guest, guest::Guest, known, ledger::*, meet, post, reach,

@@ -1,4 +1,4 @@
--- SPDX-License-Identifier: MIT
+-- SPDX-License-Identifier: AGPL-3.0-only
 , nearest AS (
     SELECT seq,ref,greatest(0,lo::numeric-$9::bigint,$8::bigint-hi::numeric) AS distance
     FROM visible

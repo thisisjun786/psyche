@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Compare the exact multiset of trusted permission and schedule rows.
 //! The receipt binds table roles to the restore, even if settings later change.
 use super::{Error, Ledger, Plan, Result, Role, digest, postgres, publication};

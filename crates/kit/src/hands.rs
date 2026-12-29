@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Bind a session's tools to the installed worker and permission policy.
 use crate::boundary::Workspace;
 use psyche_outlets::BoxFuture;

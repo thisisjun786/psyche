@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Run this kit in addition to the outlet seat tests, on a fresh proof store.
 use crate::seat::{Disposition, DriverSeat};
 use crate::{At, Json, Owner, commit::*};

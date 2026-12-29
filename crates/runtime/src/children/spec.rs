@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! What a parent asks of one worker. A spec only narrows the parent's grant.
 //! It never names authority the parent does not already hold.
 use psyche_types::{ChildGrant, Format, Json, Kind, Opening, Tool};

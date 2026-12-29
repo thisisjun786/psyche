@@ -1,10 +1,10 @@
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: AGPL-3.0-only
 [package]
 name = "tide-note"
 version = "0.0.0"
 edition = "2024"
 publish = false
-license = "MIT"
+license = "AGPL-3.0-only"
 
 [dependencies]
 psyche-outlets = { path = "../../../crates/outlets" }

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Read a product's folder as a whole and report faults by file.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -18,9 +18,13 @@ const PRODUCT: &str = "product.yaml";
 const WORLD: &str = "world.yaml";
 const EVERY_AGENT: &str = "every-agent.md";
 const APP_WORDS: &str = "app-words.md";
-// The licence line in the example is not part of the product's words.
-const MIT_HEADER: &str = "<!-- SPDX-License-Identifier: MIT -->
-";
+// The licence line in the example is not part of the product's words. Folders
+// copied from an earlier example still carry the MIT one. Split, so the licence
+// check does not take these for this file's own.
+const NOTICES: [&str; 2] = [
+    concat!("<!-- SPDX-License-Identifier", ": AGPL-3.0-only -->"),
+    concat!("<!-- SPDX-License-Identifier", ": MIT -->"),
+];
 
 /// One thing that is wrong, and the file it is in.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -239,8 +243,9 @@ impl Reader<'_> {
         let mut text = |name: &str| -> Option<(String, String)> {
             let file = format!("texts/{name}");
             let text = found.contains(name).then(|| self.text(&file)).flatten()?;
-            let body = text
-                .strip_prefix(MIT_HEADER.trim_end_matches('\n'))
+            let body = NOTICES
+                .iter()
+                .find_map(|notice| text.strip_prefix(notice))
                 .and_then(|rest| {
                     rest.strip_prefix("\r\n")
                         .or_else(|| rest.strip_prefix('\n'))

@@ -21,7 +21,7 @@ fn read(table: Option<Value>, background: Option<&str>) -> Result<Calls, String>
 }
 
 fn plan_on(calls: &Calls, session: Format, riya: bool) -> Result<Plan, String> {
-    calls.plan_with(session, ("", None), 8192, None, riya)
+    calls.plan_with(session, "writer", ("", None), 8192, None, riya)
 }
 
 fn plan(table: Value) -> Result<Plan, String> {
@@ -142,7 +142,7 @@ fn chat_settings_apply_only_to_the_conversation() {
     let (effort, object) = calls.chat_thinking().unwrap();
     let plan = |selected, limit| {
         let recorded = (effort.as_str(), object.as_ref());
-        calls.plan_with(Format::Messages, recorded, limit, selected, false)
+        calls.plan_with(Format::Messages, "writer", recorded, limit, selected, false)
     };
     let ready = plan(Some("openai-responses"), 16000).unwrap();
     assert_eq!(ready.format, Format::Responses);
@@ -155,6 +155,7 @@ fn chat_settings_apply_only_to_the_conversation() {
     let error = calls
         .plan_with(
             Format::Responses,
+            "writer",
             ("", None),
             16000,
             Some("openai-responses"),
@@ -170,7 +171,14 @@ fn a_recorded_budget_cannot_move_to_a_protocol_without_one() {
     let calls = read(None, None).unwrap();
     let budget = Json(r#"{"type":"enabled","budget_tokens":2048}"#.into());
     let plan = |effort, riya| {
-        calls.plan_with(Format::Responses, (effort, Some(&budget)), 8192, None, riya)
+        calls.plan_with(
+            Format::Responses,
+            "writer",
+            (effort, Some(&budget)),
+            8192,
+            None,
+            riya,
+        )
     };
     assert!(
         plan("", false)
@@ -341,4 +349,28 @@ fn chatgpt_sol_defaults_extraction_to_low_but_honors_explicit_choices() {
         let error = resolve(Some(chosen)).err().unwrap();
         assert!(error.contains("extract") && error.contains("low"));
     }
+}
+
+#[test]
+fn chatgpt_checks_the_resolved_session_instead_of_the_table_defaults() {
+    let calls = Calls::read(|name| {
+        Ok(match name {
+            SETTING => Some(json!({"chat":{"model":"gpt-6.2-sol","thinking":"off"}}).to_string()),
+            "PSYCHE_GATEWAY" => Some("chatgpt-subscription".into()),
+            "PSYCHE_HOME" => Some("/state".into()),
+            _ => None,
+        })
+    })
+    .unwrap();
+    let session = |model, effort| {
+        calls.plan_with(Format::Responses, model, (effort, None), 8192, None, false)
+    };
+    assert!(session("gpt-6.2-sol", "low").is_ok());
+    assert!(session("gpt-6-luna", "none").is_ok());
+    assert!(
+        session("gpt-6.2-sol", "minimal")
+            .err()
+            .unwrap()
+            .contains("low")
+    );
 }

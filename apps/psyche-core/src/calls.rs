@@ -259,10 +259,11 @@ impl Calls {
     }
 
     /// Resolve every kind and reject settings its connection cannot carry.
-    /// `format`, `effort`, `recorded` and `max_output` come from the session.
+    /// Use the resolved session settings, including any recorded model change.
     pub fn plan(
         &self,
         format: Format,
+        model: &str,
         effort: &str,
         recorded: Option<&Json>,
         max_output: u32,
@@ -271,6 +272,7 @@ impl Calls {
         let riya = env::var("PSYCHE_GATEWAY").is_ok_and(|v| v == "RIYA" || v == "riya");
         self.plan_with(
             format,
+            model,
             (effort, recorded),
             max_output,
             selected.as_deref(),
@@ -281,6 +283,7 @@ impl Calls {
     fn plan_with(
         &self,
         session: Format,
+        model: &str,
         (effort, recorded): (&str, Option<&Json>),
         max_output: u32,
         selected: Option<&str>,
@@ -332,11 +335,9 @@ impl Calls {
                 .map_err(|why| refuse("chat", why))?;
         }
 
-        if let (Some(endpoint), Some(model), Some((effort, _))) =
-            (&chat, self.chat_model(), self.chat_thinking())
-        {
+        if let Some(endpoint) = &chat {
             endpoint
-                .check_effort(model, &effort)
+                .check_effort(model, effort)
                 .map_err(|why| refuse("chat", why.into()))?;
         }
 

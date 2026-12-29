@@ -68,8 +68,10 @@ a want that repeats a secret is left out of the request. Put goals and ordinary
 circumstances in `wants`, and what must stay hidden in `secrets`.
 
 `Tie.stance` shapes how warmly a character speaks and how far they go to work
-things out. A first refusal does not end a talk. A character stays until both
-sides are done, and may still walk out on someone hostile. Line breaks in what
+things out. A first refusal does not end a talk, nor does a plan to talk later.
+Characters settle on the spot what they can, and leave after both have said
+goodbye. They may still walk out on someone hostile. `Rules.turns` ends a talk
+after 20 turns unless the product sets another limit. Line breaks in what
 they say become spaces.
 
 ## Events and memory

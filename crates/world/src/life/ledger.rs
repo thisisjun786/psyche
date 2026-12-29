@@ -153,7 +153,7 @@ impl Default for Rules {
             grace_ms: 2 * 3_600_000,
             travel_min: 15,
             min_sleep_ms: 5 * 3_600_000,
-            turns: 12,
+            turns: 20,
             lapse_days: 3,
         }
     }

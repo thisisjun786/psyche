@@ -282,7 +282,8 @@ impl Scene {
         } else {
             "launches"
         });
-        let mut script = vec![shell(format), reply(format, None)];
+        // The command changes a file, so its run is asked once for a check.
+        let mut script = vec![shell(format), reply(format, None), reply(format, None)];
         let allow = if delegated {
             script.insert(0, delegate(format));
             script.push(reply(format, None));

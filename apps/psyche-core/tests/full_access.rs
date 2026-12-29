@@ -13,7 +13,7 @@ use std::process::{Command, Output};
 use std::sync::{Arc, Mutex};
 use support::Gateway;
 
-const CHECK: &str = "Files changed after the last successful command.";
+const CHECK: &str = "Files changed after the last successful check.";
 const PIVOT: &str = "failed 3 times in a row";
 const NOW_FULL: &str = "Shell commands now run without the sandbox";
 const NOW_CONFINED: &str = "Shell commands now run in a sandbox";
@@ -169,11 +169,46 @@ fn allow_all_works_like_a_terminal_and_asks_once_for_a_check() {
 }
 
 #[test]
+fn shell_edits_need_a_check_that_looking_does_not_give() {
+    let scene = Scene::new();
+    let shell = |id, command: &str| call(id, "shell", json!({"command": command}));
+    let gateway = Gateway::new(vec![
+        shell("save", "cat > job.py <<'EOF'\nprint(6 * 7)\nEOF"),
+        shell("look", "ls -la && cat job.py"),
+        answer(),
+        // Looking again after the reminder ends the run all the same.
+        shell("again", "ls"),
+        answer(),
+    ]);
+    let output = scene.run(&gateway, &["--allow", "all"]);
+    assert!(output.status.success(), "{output:?}");
+    let seen: Vec<_> = gateway.requests().iter().map(|r| count(r, CHECK)).collect();
+    assert_eq!(seen, [0, 0, 0, 1, 1]);
+
+    let scene = Scene::new();
+    let gateway = Gateway::new(vec![
+        shell("save", "echo 'print(6 * 7)' > job.py"),
+        shell("check", "python3 job.py | tail -1"),
+        shell("look", "git status; ls"),
+        answer(),
+    ]);
+    let output = scene.run(&gateway, &["--allow", "all"]);
+    assert!(output.status.success(), "{output:?}");
+    let seen: Vec<_> = gateway.requests().iter().map(|r| count(r, CHECK)).collect();
+    assert_eq!(seen, [0, 0, 0, 0]);
+}
+
+#[test]
 fn granting_the_shell_alone_keeps_the_sandbox_and_records_its_denials() {
     let script = json!({"command": "python3 -c 'open(\"made\", \"w\")' | cat"});
     for unconfined in [false, true] {
         let scene = Scene::new();
-        let gateway = Gateway::new(vec![call("go", "shell", script.clone()), answer()]);
+        let gateway = Gateway::new(vec![
+            call("go", "shell", script.clone()),
+            answer(),
+            // Saving the file asks for a check.
+            answer(),
+        ]);
         let mut args = vec!["--allow", "shell"];
         if unconfined {
             args.push("--unconfined");

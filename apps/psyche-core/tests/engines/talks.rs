@@ -331,7 +331,26 @@ async fn reopening_preserves_bytes_and_another_session_knows_what_was_told() {
     assert!(after.len() > prefix.len() && after.starts_with(&prefix));
     assert_eq!(notes(root, "first"), first);
     work(root, "second", "cradle");
-    assert_eq!(notes(root, "second"), first[..1]);
+    // Each session is told the hour it opened at, so the clock may move on
+    // between the two. Nothing else may differ.
+    let second = notes(root, "second");
+    assert_eq!(second.len(), 1);
+    let ((name, today), (first_name, first_today)) = (&second[0], &first[0]);
+    let ((hour, rest), (first_hour, first_rest)) = (opened_at(today), opened_at(first_today));
+    assert_eq!((name, rest), (first_name, first_rest));
+    assert!(hour >= first_hour, "{hour} is before {first_hour}");
+}
+
+/// The hour a village note was given at, and the note without it.
+fn opened_at(note: &psyche_types::Note) -> (String, psyche_types::Note) {
+    let (before, after) = note.text.split_once("Now it is ").unwrap();
+    let (hour, after) = after.split_once(" there").unwrap();
+    let text = format!("{before}Now it is … there{after}");
+    let rest = psyche_types::Note {
+        text,
+        ..note.clone()
+    };
+    (hour.to_owned(), rest)
 }
 
 #[test]

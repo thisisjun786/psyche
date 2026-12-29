@@ -118,7 +118,7 @@ fn released(worker: &Path) -> io::Result<bool> {
 
 fn launch(worker: &Path, frame: &[u8]) -> io::Result<Child> {
     // One atomic PIPE_BUF-sized request. A worker that never reads cannot
-    // block the supervisor, and it never inherits the cancellation channel.
+    // block the supervisor, and it never inherits the control pipe.
     let (reader, mut writer) = io::pipe()?;
     writer.write_all(frame)?;
     drop(writer);

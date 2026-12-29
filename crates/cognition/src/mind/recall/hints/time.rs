@@ -169,7 +169,7 @@ fn blurred(words: &[&str], i: usize) -> bool {
     };
     let before = &words[..i];
     match before {
-        [.., n, u] if number(n) && unit(u).is_some() => true,
+        [.., n, u] if count(n).is_some() && unit(u).is_some() => true,
         [.., n, u, "and"] if count(n).is_some() && unit(u).is_some() => true,
         [.., n, "and" | "to"] => number(n),
         [

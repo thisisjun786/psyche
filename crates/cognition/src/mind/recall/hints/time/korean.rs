@@ -239,18 +239,47 @@ fn counts_from_today(previous: Option<&str>) -> bool {
         "누구",
         "왜",
     ];
-    const PARTICLES: &[&str] = &[
-        "은", "는", "이", "가", "을", "를", "에", "에서", "엔", "와", "랑", "한테", "께",
+    // Nouns that end like a word with a particle.
+    const NOUNS: &[&str] = &[
+        "휴가",
+        "평가",
+        "참가",
+        "허가",
+        "증가",
+        "추가",
+        "사랑",
+        "집들이",
+        "나들이",
+        "놀이",
+        "맞이",
+        "풀이",
     ];
-    // Nouns that only look as if they carried a particle.
-    const NOUNS: &[&str] = &["휴가", "평가", "가을", "마을", "들이", "놀이", "맞이"];
     previous.is_none_or(|word| {
-        FREE.contains(&word)
-            || PARTICLES
-                .iter()
-                .any(|p| word.strip_suffix(p).is_some_and(|stem| !stem.is_empty()))
-                && !NOUNS.iter().any(|noun| word.ends_with(noun))
+        FREE.contains(&word) || particle(word) && !NOUNS.iter().any(|noun| word.ends_with(noun))
     })
+}
+
+/// Whether a word ends in a particle. Some depend on whether the syllable
+/// before them has a final consonant, which "아이" and "가을" get wrong.
+fn particle(word: &str) -> bool {
+    const AFTER_CONSONANT: &[&str] = &["은", "이", "을"];
+    const AFTER_VOWEL: &[&str] = &["는", "가", "를", "와", "랑"];
+    const ANYWHERE: &[&str] = &["에", "엔", "에서", "한테", "께"];
+    let follows = |particles: &[&str], closed: Option<bool>| {
+        particles
+            .iter()
+            .filter_map(|p| word.strip_suffix(p)?.chars().next_back())
+            .any(|c| {
+                closed.is_none_or(|closed| {
+                    // The final sound of another script is unknown.
+                    !('가'..='힣').contains(&c)
+                        || (c as u32 - '가' as u32).is_multiple_of(28) != closed
+                })
+            })
+    };
+    follows(AFTER_CONSONANT, Some(true))
+        || follows(AFTER_VOWEL, Some(false))
+        || follows(ANYWHERE, None)
 }
 
 pub(super) fn read(words: &[&str], i: usize, today: &Date) -> Reading {

@@ -21,7 +21,20 @@ impl Engine {
     /// search index: pending comparisons are not evidence or saved verdicts.
     /// Links have no timestamp for the start of a dispute. At any explicit
     /// cutoff only the underlying view's dated verdicts establish a dispute.
+    /// It keeps to the workspace of [`Engine::with_workspace`].
     pub async fn recall_view(&self, owner: &Owner) -> Result<Arc<dyn View>, WorkerError> {
+        let view = self.owner_view(owner).await?;
+        Ok(match &self.workspace {
+            Some(scope) => scope.view(view),
+            None => view,
+        })
+    }
+
+    /// Every workspace of this owner, for work that delivers no memory.
+    pub(in crate::mind::engine) async fn owner_view(
+        &self,
+        owner: &Owner,
+    ) -> Result<Arc<dyn View>, WorkerError> {
         let mark = self.view.mark(owner).await.map_err(unsure)?;
         self.combined(self.pairs_at(owner, mark).await?, HashSet::new())
     }
@@ -219,6 +232,7 @@ mod tests {
         Claim {
             confidence: None,
             visibility: Default::default(),
+            layer: Default::default(),
             revision_state: None,
             kind,
             holder: holder.into(),

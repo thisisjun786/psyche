@@ -167,6 +167,7 @@ fn withdrawal_removes_dependents_and_preserves_independent_evidence() -> Result<
     let mut first = Claim {
         confidence: None,
         visibility: Default::default(),
+        layer: Default::default(),
         revision_state: None,
         kind: Kind::Fact,
         holder: "Mira".into(),

@@ -144,6 +144,7 @@ impl Record {
         let claim = Claim {
             confidence: None,
             visibility: Default::default(),
+            layer: Default::default(),
             revision_state: None,
             kind: Kind::Event,
             fiction: false,

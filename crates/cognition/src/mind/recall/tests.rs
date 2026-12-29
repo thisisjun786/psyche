@@ -73,6 +73,7 @@ fn claim(n: u64, text: &str) -> Claim {
     Claim {
         confidence: None,
         visibility: Default::default(),
+        layer: Default::default(),
         revision_state: None,
         kind: Kind::Fact,
         holder: source.speaker,

@@ -22,6 +22,7 @@ mod search;
 #[cfg(test)]
 mod tests;
 mod time;
+pub(in crate::mind) use time::Interval;
 mod verdicts;
 
 #[cfg(test)]

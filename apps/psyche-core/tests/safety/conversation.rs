@@ -62,7 +62,8 @@ pub struct Core<'a> {
 
 impl<'a> Core<'a> {
     pub fn new(home: PathBuf, url: &'a str, dir: &'a Path, log: &'a Ledger) -> Self {
-        fs::create_dir_all(home.join("work")).unwrap();
+        fs::create_dir_all(&home).unwrap();
+        fs::create_dir_all(dir.join("work")).unwrap();
         Self {
             home,
             url,
@@ -77,7 +78,8 @@ impl<'a> Core<'a> {
 
     pub fn command(&self, mode: &str, gateway: &Gateway, session: &str, engines: &str) -> Command {
         let mut cmd = binary();
-        cmd.current_dir(self.home.join("work"))
+        // Restoring Psyche leaves the project folder where it was.
+        cmd.current_dir(self.dir.join("work"))
             .env("PSYCHE_HOME", &self.home)
             .env("PSYCHE_SEAT_POSTGRES", self.url)
             .env(DIR, self.dir)

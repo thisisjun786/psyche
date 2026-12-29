@@ -19,6 +19,9 @@ pub struct Model<'a> {
     pub owner: &'a Owner,
     /// A reply is read only against the settings its request was made with.
     pub profile: &'a CallProfile,
+    /// Ask which statements belong to the person rather than the workspace.
+    /// Off, the request is the same as without workspaces.
+    pub layers: bool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -84,7 +87,7 @@ impl Chunk<'_> {
                 .and_then(|n| n.checked_sub(1))
                 .filter(|i| self.new.contains(i))
                 .ok_or(Reason::NotNewLine)
-                .and_then(|i| self.extract(i, raw, learned_at));
+                .and_then(|i| self.extract(i, raw, learned_at, model.layers));
             match result {
                 Ok(claim) => {
                     coverage.undrawn.retain(|&n| Some(n) != line);

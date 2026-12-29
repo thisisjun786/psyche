@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::{Chunk, Reason, calendar};
-use crate::mind::claim::{Claim, Kind, Moment, Quote, Relation};
+use crate::mind::claim::{Claim, Kind, Layer, Moment, Quote, Relation};
+use psys_outlets::past::Of;
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -22,6 +23,8 @@ struct Item<'a> {
     through: Option<&'a str>,
     #[serde(default)]
     always: bool,
+    #[serde(default)]
+    personal: bool,
 }
 
 fn name(s: &str) -> bool {
@@ -48,6 +51,7 @@ impl Chunk<'_> {
         i: usize,
         raw: &Value,
         learned_at: Moment,
+        layers: bool,
     ) -> Result<Claim, Reason> {
         let line = &self.lines[i];
         let range = self.span(i);
@@ -105,6 +109,19 @@ impl Chunk<'_> {
         Ok(Claim {
             confidence: None,
             visibility: Default::default(),
+            // Only the person can describe themselves. Relayed and simulated
+            // statements never leave their workspace.
+            layer: if layers
+                && item.personal
+                && line.person
+                && !matches!(line.of, Some(Of::Relay(_)))
+                && !self.fiction
+                && kind != Kind::Hearsay
+            {
+                Layer::Personal
+            } else {
+                Layer::Workspace
+            },
             revision_state: None,
             kind,
             holder: line.speaker.clone(),

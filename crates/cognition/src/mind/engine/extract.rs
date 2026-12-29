@@ -34,11 +34,13 @@ fn form_reply(
     chunk: &form::Chunk<'_>,
     at: Moment,
     asked: &Asked<'_>,
+    layers: bool,
 ) -> Result<Vec<Proposal>, WorkerError> {
     let lines = &coverage.snapshot;
     let model = Model {
         owner: &asked.run.owner,
         profile: &CallProfile::of(asked.run),
+        layers,
     };
     let result = chunk
         .read(&model, asked, at)
@@ -149,6 +151,7 @@ impl Engine {
         Model {
             owner,
             profile: &self.profiles.extract,
+            layers: self.workspace.is_some(),
         }
     }
 
@@ -320,11 +323,18 @@ impl Engine {
         let at = talk.at;
         let replay = chunk.replay();
         let draw = coverage.clone();
+        let layers = self.workspace.is_some();
         let mut item = Work::ask(
             step,
             run,
             Box::new(move |asked| {
-                form_reply(&coverage, &replay(&coverage.snapshot), at, &asked[0])
+                form_reply(
+                    &coverage,
+                    &replay(&coverage.snapshot),
+                    at,
+                    &asked[0],
+                    layers,
+                )
             }),
         );
         if let Work::Ask(pending) = &mut item {

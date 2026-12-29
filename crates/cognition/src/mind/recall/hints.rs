@@ -365,17 +365,18 @@ pub(super) fn topic(question: &str, now: Moment, offset: Option<i32>) -> Option<
     let (_, named) = time::parse(&tokens, &calendar::Date::at(now.local(offset)))?;
     // "Tell me about yesterday" asks for a reply, wherever it stands. "What
     // did you tell me yesterday?" asks about the telling. "The list" is a noun.
-    let request = |at: usize| match tokens[at] {
-        "tell" | "show" | "remind" | "give" => {
-            matches!(tokens.get(at + 1), Some(&("me" | "us")))
-                && !tokens[..at]
-                    .iter()
-                    .any(|word| matches!(*word, "did" | "didn't" | "what" | "who" | "which"))
-        }
-        "describe" | "list" | "recap" | "summarize" | "summarise" => at
-            .checked_sub(1)
-            .is_none_or(|p| named.contains(&p) || matches!(tokens[p], "you" | "please")),
-        _ => false,
+    let request = |at: usize| {
+        let asked = |word: &&str| matches!(*word, "did" | "didn't" | "what" | "who" | "which");
+        let verb = match tokens[at] {
+            "tell" | "show" | "remind" | "give" => {
+                matches!(tokens.get(at + 1), Some(&("me" | "us")))
+            }
+            "describe" | "list" | "recap" | "summarize" | "summarise" => at
+                .checked_sub(1)
+                .is_none_or(|p| named.contains(&p) || matches!(tokens[p], "you" | "please")),
+            _ => false,
+        };
+        verb && !tokens[..at].iter().any(asked)
     };
     let kept: Vec<_> = (0..words.len())
         .filter(|at| !named.contains(at) && !ANY.contains(&tokens[*at]) && !request(*at))

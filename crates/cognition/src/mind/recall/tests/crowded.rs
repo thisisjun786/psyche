@@ -240,6 +240,8 @@ fn the_topic_leaves_out_the_words_that_name_the_period() {
             Some("What did you give me"),
         ),
         ("Summarize last week", None),
+        ("Can you list everything from last week?", None),
+        ("What did you list yesterday?", Some("What did you list")),
         ("Yesterday, can you tell me what happened?", None),
         ("For last week, summarize everything", None),
         ("Can’t you tell me what happened yesterday?", None),

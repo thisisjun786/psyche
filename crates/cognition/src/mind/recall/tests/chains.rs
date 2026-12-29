@@ -281,6 +281,32 @@ fn the_latest_line_of_facts_comes_first_when_every_step_has_two_values() {
 }
 
 #[test]
+fn a_denial_is_not_a_value_and_a_title_still_states_one() {
+    let o = owner("a");
+    let q = Query::new(&o, "What is the capital of Italy?", Moment(1_000));
+    let links = |later: &str| -> Vec<_> {
+        let texts = [
+            "Turin is the capital of Italy.",
+            "The Capital of Italy is Rome.",
+            later,
+        ];
+        let lines = (1..).zip(texts).map(|(n, text)| line(n, text)).collect();
+        let found = run(super::super::chain::walk(&load(lines, vec![]), &q)).unwrap();
+        found.into_iter().map(|l| l.text).collect()
+    };
+    for denial in [
+        "Milan isn't the capital of Italy.",
+        "Milan wasn\u{2019}t the capital of Italy.",
+        "Milan cannot be the capital of Italy.",
+        "Milan is not the capital of Italy.",
+    ] {
+        assert_eq!(links(denial), ["The Capital of Italy is Rome."], "{denial}");
+    }
+    let plain = "Duluth is the capital of Italy.";
+    assert_eq!(links(plain), [plain]);
+}
+
+#[test]
 fn several_values_that_can_hold_together_all_stay() {
     let view = world(&[
         ("Low Tide was written by Ada Bell.", false),

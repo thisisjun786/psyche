@@ -749,7 +749,9 @@ pub(super) fn select(
             if !protected.contains(&group.lines[0])
                 && let Some(line) = data.lines.get(&group.lines[0])
                 && if index < linked {
-                    pack.fit(data, line, query.limits.preview_chars)
+                    // A page may already show it.
+                    pack.lines.contains(&line.source)
+                        || pack.fit(data, line, query.limits.preview_chars)
                 } else {
                     pack.hit(data, line)
                 }

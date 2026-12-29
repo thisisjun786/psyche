@@ -99,7 +99,7 @@ const KINDS: &[&str] = &[
 const LINKS: &[&str] = &["affiliated", "associated", "called", "known", "named"];
 /// A sentence with one of these does not state that something holds.
 const UNSURE: &[&str] = &[
-    "if", "longer", "maybe", "never", "no", "not", "perhaps", "whether",
+    "cannot", "if", "longer", "maybe", "never", "no", "not", "perhaps", "whether",
 ];
 
 impl Family {
@@ -169,9 +169,17 @@ fn read(text: &str) -> Vec<Word> {
             last.owns = true;
             continue;
         }
+        // "Isn't" and "can't" deny as plainly as "not".
+        let denies = matches!(gap, "'" | "\u{2019}")
+            && word.eq_ignore_ascii_case("t")
+            && words.last().is_some_and(|last| last.lower.ends_with('n'));
         words.push(Word {
-            lower: word.to_lowercase(),
-            cased: word.starts_with(char::is_uppercase),
+            lower: if denies {
+                "not".to_owned()
+            } else {
+                word.to_lowercase()
+            },
+            cased: !denies && word.starts_with(char::is_uppercase),
             joined: !words.is_empty()
                 && gap
                     .chars()
@@ -216,7 +224,13 @@ fn names(words: &[Word]) -> Vec<(usize, usize)> {
             let title = initial
                 .next()
                 .map(|c| c.to_uppercase().chain(initial).collect::<String>());
-            if title.is_some_and(|t| !hints::cased_names(&t).is_empty()) && !family_word(word) {
+            // So does "Capital" in "The Capital of Italy", but not in a bank's name.
+            let relation = family_word(word)
+                && (start == 0 || !words.get(start + 1).is_some_and(|next| next.cased));
+            if words[start].cased
+                && title.is_some_and(|t| !hints::cased_names(&t).is_empty())
+                && !relation
+            {
                 break;
             }
             start += 1;
@@ -438,8 +452,11 @@ impl Reader<'_> {
 
     fn fact(&self, words: &[Word], (start, end): Span, left: &BTreeSet<usize>) -> Option<Fact> {
         let inside = |at: usize| (start..end).contains(&at);
+        let named = names(words);
         let matches = |i: usize, at: usize| {
-            self.open[i].forms.contains(&words[at].lower) && (at == 0 || !words[at].cased)
+            // A capital letter alone does not make a word part of a name.
+            self.open[i].forms.contains(&words[at].lower)
+                && (at == 0 || !named.iter().any(|&(a, b)| (a..b).contains(&at)))
         };
         let part: BTreeSet<_> = left
             .iter()
@@ -463,8 +480,9 @@ impl Reader<'_> {
                             .any(|asked| &asked.lower == w && asked.cased)
                     })
         };
-        let mut next: Vec<_> = names(words)
-            .into_iter()
+        let mut next: Vec<_> = named
+            .iter()
+            .copied()
             .filter(|&(a, b)| b <= start || a >= end)
             .map(|range| phrase(words, range))
             .filter(|name| !known(name))
@@ -763,6 +781,8 @@ mod tests {
         );
         assert_eq!(named("What is the capital of Italy?"), ["italy"]);
         assert!(named("where is it?").is_empty());
+        assert_eq!(named("The Capital of Italy is Rome."), ["italy", "rome"]);
+        assert_eq!(named("Ana banks with Capital One."), ["ana", "capital one"]);
     }
 
     #[test]

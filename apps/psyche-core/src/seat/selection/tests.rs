@@ -190,7 +190,13 @@ async fn local_journal_identity_and_kind_policy() {
     let b = temp.path().join("second");
     let moved = temp.path().join("renamed");
     let mut hidden = vec![];
-    let seat = select(&a, value, &mut hidden).await.unwrap();
+    let first = select_for_chat(&a, value, &mut hidden).await.ok().unwrap();
+    // This session may never use the recall index, so another one still can.
+    assert!(first.index.is_some());
+    let gate = fs::File::open(a.join("engines.backend.lock")).unwrap();
+    gate.try_lock_shared().unwrap();
+    drop(gate);
+    let seat = first.seat;
     assert!(hidden.contains(&setting));
     assert!(
         !fs::read_to_string(a.join(MARKER))

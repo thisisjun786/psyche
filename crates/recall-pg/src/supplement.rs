@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-use super::{EmbeddingSpace, Item, Mark, Owner, PgView, Said, Unsure, key, peers, unsure, write};
+use super::{EmbeddingSpace, Item, Mark, Owner, PgView, Said, Unsure, peers, unsure, write};
 use serde_json::json;
 use std::collections::HashSet;
 
@@ -58,7 +58,7 @@ impl PgView {
     ) -> Result<bool, Unsure> {
         let mut client = self.pool.get().await.map_err(unsure)?;
         let tx = client.transaction().await.map_err(unsure)?;
-        let owner = key(identity);
+        let owner = self.key(identity);
         let row = tx.query_one(write::LOCK, &[&owner]).await.map_err(unsure)?;
         if write::mark(&row)? != expected {
             tx.rollback().await.map_err(unsure)?;

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-use super::{Hit, Item, Owner, Param, PgView, Scope, Span, Unsure, key, unsure};
+use super::{Hit, Item, Owner, Param, PgView, Scope, Span, Unsure, unsure};
 use psyche_cognition::mind::ports::Edition;
 
 pub(super) enum Path {
@@ -51,7 +51,7 @@ impl PgView {
             return Ok(vec![]);
         }
         let k = i64::try_from(limit).unwrap_or(i64::MAX);
-        let owner = key(owner);
+        let owner = self.key(owner);
         let cutoff = scope.known_by.map(|t| t.0);
         let within = scope.within.is_some();
         let historical =

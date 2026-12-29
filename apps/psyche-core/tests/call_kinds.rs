@@ -428,3 +428,48 @@ fn a_failed_or_paused_route_never_moves_to_another_provider() {
         }
     }
 }
+
+/// Extraction calls of a reopened session that already spent its allowance.
+fn after_spending(calls: u64, tokens: u64, days_ago: u64) -> usize {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let first = Provider::new(|_| responses("DONE"));
+    let second = Provider::new(|body| {
+        let input = body["messages"][1]["content"].as_str().unwrap();
+        chat(&body["model"], &claims(input))
+    });
+    let table = json!({"extract":{"model":"tiny","endpoint":second.endpoint("openai-chat")}});
+    let turn = |engines: &str, text: &str| {
+        succeeded(&run(root, &first, &table, |c| {
+            c.args(["--session", "long", "--engines", engines])
+                .args(["--wait-engines", text]);
+        }));
+    };
+    turn("none", "My orchard is in Bristol.");
+    let ledger = std::fs::read_dir(root.join("sessions"))
+        .unwrap()
+        .map(|file| file.unwrap().path())
+        .find(|path| path.extension().is_some_and(|e| e == "ledger"))
+        .unwrap();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let mut file = std::fs::File::options().append(true).open(ledger).unwrap();
+    for _ in 0..calls {
+        let started = json!({"Started":{"task":"Memory","at":now - days_ago * 86_400}});
+        let charge = json!({"tokens":tokens / calls,"cost_micros":null,"incomplete":false});
+        let receipt = json!({"Receipt":{"task":"Memory","charge":charge,"completion":"Completed"}});
+        write!(file, "{started}\n{receipt}\n").unwrap();
+    }
+    turn("moirai", "Hello");
+    second.take().len()
+}
+
+#[test]
+fn a_long_conversation_keeps_learning_and_the_daily_limit_renews() {
+    // The limits that once ended memory work for the whole conversation.
+    assert!(after_spending(64, 128_000, 0) > 0);
+    assert_eq!(after_spending(512, 512, 0), 0);
+    assert!(after_spending(512, 2_048_000, 1) > 0);
+}

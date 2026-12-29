@@ -28,12 +28,18 @@ fn module_cause(module: Module, health: &RunHealth) -> String {
     module.cause().into()
 }
 
+/// The recall index to erase from after the seat confirms a withdrawal.
+type Durable = (
+    Arc<crate::recall::RecallIndex>,
+    Arc<dyn crate::seat::AppSeat>,
+);
+
 /// Owns the live writer and its event reader for one CLI invocation.
 pub struct Bridge {
     budget: Arc<Budget>,
     forget: crate::forget::Requests,
-    /// Withdrawals in progress, and whether PostgreSQL holds engine records.
-    requested: Option<(crate::forget::Requested, bool)>,
+    /// Withdrawals in progress, and the index if PostgreSQL holds engine records.
+    requested: Option<(crate::forget::Requested, Option<Durable>)>,
     pending_folder: Option<String>,
     exclusions: crate::exclusions::Exclusions,
     background: crate::background::Background,
@@ -291,10 +297,10 @@ impl Bridge {
         mut self,
         files: crate::forget::Files,
         requested: crate::forget::Requested,
-        connected: bool,
+        index: Option<Durable>,
     ) -> Self {
         self.forget.files = files;
-        self.requested = Some((requested, connected));
+        self.requested = Some((requested, index));
         self
     }
 
@@ -557,12 +563,20 @@ impl Bridge {
             Request::Forget { seq, .. } => {
                 let key = &self.journal.key;
                 let source = user_source(key, &self.journal.db.entries(key)?, seq)?;
-                let Some((requested, connected)) = &self.requested else {
+                let Some((requested, index)) = &self.requested else {
                     return Err(Error::Invalid("Withdrawal is not ready."));
                 };
                 let result = match requested.begin(seq) {
                     Ok(()) => self.live.forget(source).await,
                     Err(error) => Err(Error::Failure(error.to_string())),
+                };
+                let result = match (result, index) {
+                    (Ok(()), Some((index, seat))) => {
+                        index
+                            .erase(&key.owner, seat.clone(), self.journal.db.clone())
+                            .await
+                    }
+                    (result, _) => result,
                 };
                 if result.is_ok() {
                     self.exclusions.acted();
@@ -570,7 +584,7 @@ impl Bridge {
                 if result.is_ok() && requested.verified(seq).is_err() {
                     eprintln!("psyche: The removal is complete, but its progress note remains.");
                 }
-                crate::forget::receipt(id, seq, result, *connected)
+                crate::forget::receipt(id, seq, result, index.is_some())
             }
             Request::Shorten { words, .. } => {
                 let words = self.exclusions.summary(words).map_err(Error::Invalid)?;

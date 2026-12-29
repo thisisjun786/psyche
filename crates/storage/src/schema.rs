@@ -146,7 +146,8 @@ async fn holds(tx: &Transaction<'_>, test: impl fmt::Display) -> Result<bool, Er
     Ok(tx.query_one(&*format!("SELECT {test}"), &[]).await?.get(0))
 }
 
-/// Install or upgrade the recall view. One database keeps one embedding width.
+/// Install or upgrade the recall view. One database keeps one embedding width
+/// from its first vector on.
 pub async fn install_recall(tx: &Transaction<'_>, dims: i32) -> Result<Recall, Error> {
     tx.batch_execute(
         "SELECT pg_catalog.pg_advisory_xact_lock(733621904);
@@ -178,14 +179,25 @@ pub async fn install_recall(tx: &Transaction<'_>, dims: i32) -> Result<Recall, E
         .query_one("SELECT dims FROM psyche_recall.config", &[])
         .await?
         .get(0);
-    if dims != stored {
-        return Err(Error::Dimensions);
-    }
     let reorder = !holds(tx, LINEAGE).await?;
     for step in RECALL {
         if !holds(tx, step.done).await? {
             tx.batch_execute(&sql(step.sql)).await?;
         }
+    }
+    // An index without a single vector has not committed to a width yet.
+    if dims != stored
+        && tx
+            .execute(
+                "UPDATE psyche_recall.config SET dims=$1
+                 WHERE NOT EXISTS (SELECT FROM psyche_recall.docs WHERE embedding IS NOT NULL)
+                 AND NOT EXISTS (SELECT FROM psyche_recall.marks WHERE embedding_model IS NOT NULL)",
+                &[&dims],
+            )
+            .await?
+            != 1
+    {
+        return Err(Error::Dimensions);
     }
     Ok(Recall {
         vector_schema,

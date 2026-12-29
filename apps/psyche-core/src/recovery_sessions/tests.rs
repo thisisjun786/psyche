@@ -404,7 +404,11 @@ async fn postgres_replays_later_forget_and_exclusion_from_the_tracked_ledger() {
     db.set_title(&other, "independent title").unwrap();
     let archive = sets.run(&mut source, &files, true).await.unwrap().unwrap();
     drop(sets);
-    let (seat, policy_log) = seat::select_for_chat(&dir, Some(live.as_ref()), &mut vec![])
+    let seat::Selected {
+        seat,
+        policy: policy_log,
+        ..
+    } = seat::select_for_chat(&dir, Some(live.as_ref()), &mut vec![])
         .await
         .unwrap();
     let policy = Exclusions::open_with_log(&dir, &key.owner, &[], policy_log).unwrap();

@@ -8,6 +8,7 @@ use std::{collections::VecDeque, env, time::Duration};
 use psyche_outlets::{
     BoxFuture, Cancel,
     budget::{Completion, Task},
+    capability::Record,
     model::{Answering, Diagnostic, Model, ModelError, Piece, Wire},
     thinking::Protocol,
     usage::{MeasuredModel, Measurement},
@@ -125,7 +126,7 @@ pub struct Connection {
 
 /// How a request leaves this process.
 #[derive(Clone)]
-enum Carrier {
+pub(super) enum Carrier {
     Http(Http),
     /// An official client that runs on a sign-in of this computer.
     Subscription(Arc<Lane>),
@@ -136,19 +137,21 @@ enum Carrier {
 }
 
 #[derive(Clone)]
-struct Http {
+pub(super) struct Http {
     client: Client,
-    url: String,
-    key: HeaderValue,
-    riya: Option<Riya>,
+    pub url: String,
+    pub key: HeaderValue,
+    pub riya: Option<Riya>,
 }
 
 #[derive(Clone)]
 pub struct Gateway {
     budget: Option<(Arc<Budget>, Task, String)>,
+    /// The records of the models this route may use. `None` checks nothing.
+    pub(super) verified: Option<Arc<Vec<Arc<Record>>>>,
     pub(crate) previous: Option<Receipt>,
-    recorder: Recorder,
-    carrier: Carrier,
+    pub(super) recorder: Recorder,
+    pub(super) carrier: Carrier,
     pub(crate) format: Format,
     pub(crate) affinity: String,
 }
@@ -189,11 +192,15 @@ impl Model for Gateway {
                 Dialect::ChatGpt(&tag)
             }
         };
-        wire::encode(request, self.format, &self.affinity, prior, dialect)
+        let wire = wire::encode(request, self.format, &self.affinity, prior, dialect)?;
+        self.admits(&wire)?;
+        Ok(wire)
     }
     fn diagnostic(&self, error: &ModelError) -> Option<Diagnostic> {
         match error {
-            ModelError::Fatal(reason) => subscription_diagnostic(reason),
+            ModelError::Fatal(reason) => {
+                super::probe::diagnostic(reason).or_else(|| subscription_diagnostic(reason))
+            }
             error => responses_diagnostic(error).map(|text| Diagnostic {
                 text,
                 resumes: None,
@@ -231,6 +238,7 @@ impl Gateway {
             let direct = Arc::new(GrokHttp::open(settings)?);
             let (url, route) = GrokHttp::route(settings)?;
             let recorder = Recorder {
+                witness: None,
                 clock,
                 emit: Arc::new(emit),
             };
@@ -255,11 +263,13 @@ impl Gateway {
         };
         Ok(Self {
             budget: None,
+            verified: None,
             previous: None,
             carrier,
             format: settings.provider.protocol().format(),
             affinity,
             recorder: Recorder {
+                witness: None,
                 clock,
                 emit: Arc::new(emit),
             },
@@ -274,11 +284,13 @@ impl Gateway {
     ) -> Self {
         Self {
             budget: None,
+            verified: None,
             previous: None,
             carrier: Carrier::Direct(Arc::new(lane)),
             format: Format::Responses,
             affinity: "same".into(),
             recorder: Recorder {
+                witness: None,
                 clock,
                 emit: Arc::new(emit),
             },
@@ -312,6 +324,7 @@ impl Gateway {
         emit: impl Fn(Measurement) + Send + Sync + 'static,
     ) -> Result<Self, ModelError> {
         let recorder = Recorder {
+            witness: None,
             clock,
             emit: Arc::new(emit),
         };
@@ -351,6 +364,7 @@ impl Gateway {
             format,
             affinity,
             Recorder {
+                witness: None,
                 clock,
                 emit: Arc::new(emit),
             },
@@ -465,6 +479,7 @@ impl Gateway {
         let client = http(&parsed)?;
         Ok(Self {
             budget: None,
+            verified: None,
             previous: None,
             carrier: Carrier::Http(Http {
                 client,
@@ -496,6 +511,9 @@ impl Gateway {
         wire: &Wire,
         cancel: &'a Cancel,
     ) -> Result<Box<dyn Answering + 'a>, ModelError> {
+        // Again before any connection, client or budget: these bytes may come
+        // from another encoder.
+        self.admits(wire)?;
         #[derive(serde::Deserialize)]
         struct Header {
             model: String,
@@ -1024,10 +1042,14 @@ impl Answer<'_> {
                     Err(error) => self.pending_error = Some(error),
                 }
             }
-            Decoder::Messages(d) => self.pieces = d.event(raw)?.into(),
+            Decoder::Messages(d) => {
+                self.pieces = d.event(raw)?.into();
+                attempt.thought.tokens = d.thinking_tokens;
+            }
             Decoder::Responses(d) => {
                 let result = if direct { d.body(raw) } else { d.event(raw) };
                 attempt.prompt = d.prompt;
+                attempt.thought.tokens = d.thinking_tokens;
                 if let Some(reason) = d.retry_reason {
                     // Later carries only the delay. The live host may discard measurements.
                     use std::io::Write;

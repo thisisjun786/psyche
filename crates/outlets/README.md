@@ -28,6 +28,9 @@ share, so that neither depends on the other. Engines do not need it.
   portable setting. Nothing in them sends a request.
 - [`usage`](src/usage.rs) counts a send. A model that reports each attempt
   implements `MeasuredModel`.
+- [`capability`](src/capability.rs) names the options of a model in five lanes
+  and judges them by real output. A `Gate` gives an implementation out only
+  for verified options. `psyche_model::capability::Registry` stores the results.
 - [`budget`](src/budget.rs) has the `Allowance` a sender asks before background
   work. The host supplies the ledger, such as `psyche_model::budget::Budget`.
 

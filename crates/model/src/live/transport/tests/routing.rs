@@ -112,6 +112,7 @@ async fn never_follows_a_redirect_with_the_request() {
             "same".into(),
             (&root, "fixture"),
             Recorder {
+                witness: None,
                 clock: Arc::new(Ticks(AtomicU64::new(0))),
                 emit: Arc::new(|_| {}),
             },

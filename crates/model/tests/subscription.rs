@@ -685,7 +685,8 @@ async fn a_shaped_answer_arrives_as_its_json_text() {
     assert_eq!(stop, Stop::Done);
     assert_eq!(blocks, [Block::Text(r#"{"ok": true}"#.into())]);
     let client = &fixture.clients()[0];
-    assert_eq!(client["env"]["CLAUDE_CODE_DISABLE_THINKING"], "1");
+    assert_eq!(client["env"]["MAX_THINKING_TOKENS"], "0");
+    assert!(client["env"]["CLAUDE_CODE_DISABLE_THINKING"].is_null());
     // A shaped answer has no next message to wait for.
     gone(&client["pid"]).await;
 }

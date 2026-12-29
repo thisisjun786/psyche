@@ -2,6 +2,7 @@
 //! A single transport attempt. The runtime owns the retry budget and journal.
 mod anthropic;
 mod failure;
+mod probe;
 mod responses;
 mod riya;
 mod sse;
@@ -11,7 +12,7 @@ use psyche_outlets::usage::Measurement;
 use psyche_types::{At, Format, Usage};
 pub use responses::{recorded_diagnostic, responses_diagnostic};
 pub use riya::{RiyaReceipt, keychain};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 pub use subscription::{
     AuthError, BrowserLogin, DeviceLogin, DevicePrompt, GrokSession, Login, OAuthClient, Provider,
     SETTLES_WITHIN, SignIn, Standing, Subscription, codex_signed_in, settle,
@@ -32,6 +33,25 @@ pub trait Clock: Send + Sync {
 struct Recorder {
     clock: Arc<dyn Clock>,
     emit: Arc<dyn Fn(Measurement) + Send + Sync>,
+    /// Receives what a probe has to know about an answer's thinking.
+    witness: Option<Arc<Mutex<Thought>>>,
+}
+
+/// Signs of thinking that the released pieces do not carry.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+struct Thought {
+    /// The provider's own count.
+    tokens: Option<u64>,
+    /// Thinking arrived in a form that is not recorded.
+    seen: bool,
+}
+
+impl Thought {
+    /// Later counts replace earlier ones. Seen thinking stays seen.
+    fn merge(&mut self, update: Self) {
+        self.tokens = update.tokens.or(self.tokens);
+        self.seen |= update.seen;
+    }
 }
 
 struct SendGuard<'a> {
@@ -48,6 +68,7 @@ struct SendGuard<'a> {
     sent: At,
     first_piece: Option<At>,
     usage: Usage,
+    thought: Thought,
     retry_reason: Option<&'static str>,
     /// Why a subscription account stopped, for the choice of another one.
     trouble: Option<subscription::grok::Trouble>,
@@ -74,6 +95,7 @@ impl Recorder {
             sent: self.clock.now(),
             first_piece: None,
             usage: Usage::default(),
+            thought: Thought::default(),
             retry_reason: None,
             trouble: None,
         }
@@ -89,6 +111,9 @@ impl SendGuard<'_> {
 
 impl Drop for SendGuard<'_> {
     fn drop(&mut self) {
+        if let Some(witness) = &self.recorder.witness {
+            *witness.lock().unwrap_or_else(PoisonError::into_inner) = self.thought;
+        }
         let measurement = Measurement {
             rejected: self.rejected,
             model: std::mem::take(&mut self.model),

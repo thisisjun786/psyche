@@ -227,6 +227,15 @@ you. A shell command you approve can still read them.
 This route was tested only against a local server. xAI has not published whether
 `api.x.ai` accepts a subscription sign-in from a registered client.
 
+## Register a model
+
+A host can register each model once. RIYA then tries its options with short
+requests and refuses every option that did not really work, before sending. A
+newer client or another endpoint marks the result as stale and warns, while
+calls continue. It tries again only on request. See
+[Verified capabilities](../crates/model/README.md#verified-capabilities).
+The `psyche` command does not register models yet.
+
 ## Check a receipt
 
 The [model Outlet](../crates/model/README.md) reports cumulative token counts.

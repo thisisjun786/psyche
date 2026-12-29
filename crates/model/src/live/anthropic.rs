@@ -14,6 +14,7 @@ pub(crate) struct Anthropic {
     started: bool,
     closed: bool,
     observations: Observations,
+    pub(super) thinking_tokens: Option<u64>,
     actual_model: Option<String>,
     account: Option<String>,
     open: Option<Open>,
@@ -57,6 +58,7 @@ impl Anthropic {
             started: false,
             closed: false,
             observations: Observations::new(Format::Messages),
+            thinking_tokens: None,
             actual_model: None,
             account: None,
             open: None,
@@ -81,6 +83,9 @@ impl Anthropic {
                 }
             }
             self.observations.observe(data);
+            self.thinking_tokens = data["output_tokens_details"]["thinking_tokens"]
+                .as_u64()
+                .or(self.thinking_tokens);
             if let Some(account) = field(data, "account") {
                 self.account = Some(account.into());
             }

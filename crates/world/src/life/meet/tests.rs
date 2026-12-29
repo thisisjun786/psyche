@@ -809,14 +809,41 @@ fn a_talk_is_not_over_once_each_has_said_their_piece() {
         "several sentences when there is something to explain, tell or work out",
         "having said a thing once does not settle it: stay to hear how they take it",
         "A first no is seldom the end of it",
-        "one dodge or one refusal is not yet that",
-        "When both are done, take your leave",
+        "one refusal or a plan to talk again is not yet that",
         "you may leave at any moment",
     ] {
         assert!(told(part), "{part}");
     }
     assert!(!told("settled or refused"));
-    assert!(told("When turns_left is 1, leaves is always true"));
+    assert!(told("When it is 1, leaves is always true"));
+}
+
+#[test]
+fn a_talk_settles_what_it_can_and_ends_on_a_goodbye_of_both() {
+    let mut s = setting();
+    s.rules.turns = Rules::default().turns;
+    let mut l = start(&s);
+    let run = *ask(&s, &l, &due(&s, &l).unwrap(), &[]).unwrap().first;
+    for part in [
+        "do it now instead of putting it off",
+        "nothing you ask, offer or bring up in that turn will be worked out",
+        "take your leave as you would with leaves still false",
+        "never draw out a talk that is over",
+        "from six on, open nothing new and bring the talk to a close together",
+    ] {
+        assert!(run.instructions.contains(part), "{part}");
+    }
+    // An unhurried talk has room for this before the limit ends it.
+    for n in 1..=17 {
+        speak(&s, &mut l, say(&format!("Line {n}.")));
+    }
+    speak(&s, &mut l, say("Goodbye, then."));
+    let mut bye = say("Goodbye.");
+    bye["leaves"] = json!(true);
+    speak(&s, &mut l, bye);
+    assert!(matches!(due(&s, &l), Some(Due::Turn { n: 20, .. })));
+    speak(&s, &mut l, say("Take care."));
+    assert_eq!(finish(&s, &l).ending, Ending::Left);
 }
 
 #[test]

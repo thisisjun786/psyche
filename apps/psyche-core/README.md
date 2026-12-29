@@ -651,7 +651,7 @@ from midnight, and `utc_offset_min` says how far local time is from UTC.
 
 `travel_min`, `ties`, `seeds`, `promises`, `turns` and a character's `knows`,
 `wants`, `secrets` and `outside` are optional. `turns` is the most turns one meeting
-takes, from 2 to 100 (default 12). Text in `secrets` stays out of what a
+takes, from 2 to 100 (default 20). Text in `secrets` stays out of what a
 meeting supplies until they have talked with that person before, so a
 quarrel at a first meeting cannot draw it out. `wants` lists what a character
 hopes to get out of a talk, such as `["A room for the night, since the inn is

@@ -165,7 +165,7 @@ fn a_guest_speaks_turn_by_turn_and_only_the_resident_asks_a_model() {
     let running = life.meeting.as_ref().unwrap();
     assert_eq!(running.open.encounter.why, Meaning::First);
     let (meeting, n, left) = harbour.living().awaits(&life).unwrap();
-    assert_eq!((&meeting, n, left), (&running.open.meeting, 1, 12));
+    assert_eq!((&meeting, n, left), (&running.open.meeting, 1, 20));
     // Nothing goes on by itself, and the wait does not spin.
     harbour.run(NOON + HOUR);
     assert_eq!(harbour.kinds.len(), 2);

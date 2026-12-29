@@ -3358,6 +3358,9 @@ mod tests {
             "password: { # }\n  input-otp: '^1.2.4'\n}",
             r#"password = { note = """a " } b""", input-otp = "^1.2.4" }"#,
             r#"password: { note: 'it\'s }', 'input-otp': '^1.2.4' }"#,
+            r#"const password = {note: 'it\'s }', 'input-otp': '^1.2.4'};"#,
+            r#"config.password = [{note: 'it\'s }]', 'input-otp': '^1.2.4'}];"#,
+            r#"password = ({note: 'it\'s })', 'input-otp': '^1.2.4'});"#,
             "password: { // }\n  'input-otp': '^1.2.4'\n}",
             "password: { /* } */ 'input-otp': '^1.2.4' }",
         ] {

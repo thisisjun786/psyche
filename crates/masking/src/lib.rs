@@ -3180,6 +3180,24 @@ mod tests {
     }
 
     #[test]
+    fn dotted_toml_keys_protect_inline_children() {
+        for text in [
+            r#"password.note = { input-otp = "^1.2.4" }"#,
+            r#"user . password . note = [{ input-otp = "^1.2.4" }]"#,
+            r#"user."pass\u0077ord".'child name' = { auth-token = "^1.2.4" }"#,
+            r#"'password' . input-otp = "^1.2.4""#,
+        ] {
+            let expected = text.replace("^1.2.4", SECRET);
+            assert_eq!(stored(text), expected);
+            assert_eq!(captured(text), expected);
+            assert_eq!(file_content(text, false), expected);
+            assert_eq!(model_content(text), expected);
+        }
+        let public = r#"workspace.dependencies = { input-otp = "^1.2.4" }"#;
+        assert_eq!(model_content(public), public);
+    }
+
+    #[test]
     fn yaml_properties_do_not_hide_the_owner_of_a_flow_collection() {
         for (marks, collection) in [
             ("&credentials", r#"{input-otp: "^1.2.4"}"#),

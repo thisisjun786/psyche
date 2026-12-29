@@ -1,4 +1,4 @@
--- SPDX-License-Identifier: AGPL-3.0-only
+-- SPDX-License-Identifier: MIT
 -- Preserve exact entity identifiers. The name search columns are case-folded.
 CREATE VIEW psyche_recall.relations AS
 SELECT owner,ref,seq,known,starts,ends,replaced_at,

@@ -28,4 +28,4 @@ A company builds a paid service on Psyche's memory and never shares its changes.
 
 ## Consequences
 
-Versions published before this change keep the terms they were published with, so earlier MIT copies stay MIT. Some companies refuse AGPL code or a CLA and will not use Psyche or contribute to it.
+Versions published before this change keep the terms they were published with, so earlier MIT copies stay MIT. Applied database migrations never change, so they keep their MIT line. Some companies refuse AGPL code or a CLA and will not use Psyche or contribute to it.

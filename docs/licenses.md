@@ -28,8 +28,9 @@ work. Code, text or data from someone else needs a row under [Slices](#slices) a
 a commercial licence too, so GPL and AGPL sources are not accepted.
 
 Every manifest, `SPDX-License-Identifier` line and the root `LICENSE` say the same thing, and the Checks job
-compares them. The published SQL migrations in `crates/storage/postgres/migrations/` retain their original bytes
-and checksums. The LCM-X attribution below still applies.
+compares them. Applied SQL migrations are the exception, because they never change. Those in
+`crates/storage/migrations/seat/` and `crates/storage/migrations/recall/` keep the MIT line they were published
+with. Those in `crates/storage/postgres/migrations/` retain their original bytes and checksums. The LCM-X attribution below still applies.
 
 ### Psyche Core stays separate
 
@@ -75,6 +76,7 @@ How to read the columns:
 | --- | --- |
 | `LICENSE` | The unchanged AGPL-3.0 text. |
 | `CLA.md` | The agreement an outside contributor signs. |
+| `crates/storage/migrations/seat/`, `crates/storage/migrations/recall/` | Applied migrations, which keep their first MIT line. A new one is AGPL-3.0-only. |
 | `LICENSES/` | The licence texts the slices above name, and the release list. |
 | `README.md` | Links to the licence policy and notices. |
 | `docs/licenses.md` | This page. |

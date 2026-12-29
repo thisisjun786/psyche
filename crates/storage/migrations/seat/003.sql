@@ -1,4 +1,4 @@
--- SPDX-License-Identifier: AGPL-3.0-only
+-- SPDX-License-Identifier: MIT
 -- Installing the trigger excludes concurrent source updates through commit.
 -- It also covers a writer that opened the previous schema before migration.
 CREATE FUNCTION psyche_seat.erase_fallen() RETURNS trigger

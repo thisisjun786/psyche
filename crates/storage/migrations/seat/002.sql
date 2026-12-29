@@ -1,4 +1,4 @@
--- SPDX-License-Identifier: AGPL-3.0-only
+-- SPDX-License-Identifier: MIT
 -- The four fixed-width equality keys leave the cursor ordered within a
 -- stream. Queries still check the full engine and owner for hash collisions.
 CREATE INDEX record_stream ON psyche_seat.records

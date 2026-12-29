@@ -1,4 +1,4 @@
--- SPDX-License-Identifier: AGPL-3.0-only
+-- SPDX-License-Identifier: MIT
 -- Only original lines and Claim kinds enter search. Methods and hypotheses
 -- stay in the commit seat. Withdrawal scrubs either document to an empty body.
 ALTER TABLE psyche_recall.docs ADD CONSTRAINT searchable_document_kind CHECK (

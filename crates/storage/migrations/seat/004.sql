@@ -1,4 +1,4 @@
--- SPDX-License-Identifier: AGPL-3.0-only
+-- SPDX-License-Identifier: MIT
 -- Only application journals have a binding. Named seats remain independent.
 CREATE TABLE psyche_seat.journals (
     seat bigint PRIMARY KEY REFERENCES psyche_seat.seats,

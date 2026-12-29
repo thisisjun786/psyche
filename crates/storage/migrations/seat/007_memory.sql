@@ -1,4 +1,4 @@
--- SPDX-License-Identifier: AGPL-3.0-only
+-- SPDX-License-Identifier: MIT
 -- A single durable row owns the original. Eviction removes membership in
 -- the partial working index, without making another copy of the words.
 CREATE TABLE psyche_seat.memories (

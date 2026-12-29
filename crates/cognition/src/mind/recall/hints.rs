@@ -353,13 +353,20 @@ pub(super) fn topic(question: &str, now: Moment, offset: Option<i32>) -> Option<
         "있었나",
         "있었더라",
     ];
-    // "Tell me about yesterday" asks for a reply. "The show" is a topic.
-    let request = |tokens: &[&str], at: usize| match tokens[at] {
-        "tell" | "show" | "remind" | "give" => {
-            matches!(tokens.get(at + 1), Some(&("me" | "us")))
-        }
-        "describe" | "list" | "recap" | "summarize" | "summarise" => at == 0,
-        _ => false,
+    // "Can you tell me about yesterday?" opens with a request for a reply.
+    // "What did you tell me yesterday?" asks about the telling.
+    let request = |tokens: &[&str], at: usize| {
+        let opens = tokens[..at]
+            .iter()
+            .all(|word| matches!(*word, "can" | "could" | "would" | "will" | "you" | "please"));
+        opens
+            && match tokens[at] {
+                "tell" | "show" | "remind" | "give" => {
+                    matches!(tokens.get(at + 1), Some(&("me" | "us")))
+                }
+                "describe" | "list" | "recap" | "summarize" | "summarise" => true,
+                _ => false,
+            }
     };
     let words = split(question);
     let lower: Vec<_> = words.iter().map(|w| w.to_lowercase()).collect();

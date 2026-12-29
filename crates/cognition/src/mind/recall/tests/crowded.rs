@@ -234,6 +234,11 @@ fn the_topic_leaves_out_the_words_that_name_the_period() {
         ("What was I doing yesterday?", None),
         ("What else have I done today?", None),
         ("Tell me about yesterday", None),
+        ("Can you please show me last week?", None),
+        (
+            "What did you give me yesterday?",
+            Some("What did you give me"),
+        ),
         ("Summarize last week", None),
         ("What happened in the last week of March?", None),
         ("How was the show yesterday?", Some("How was the show")),

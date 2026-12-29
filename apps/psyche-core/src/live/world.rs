@@ -2,7 +2,10 @@
 //! `psyche world`: moves the village without a conversation, and lets another program speak
 //! for a character marked `outside`. Every step is committed on its own, so a stop at any
 //! moment loses at most the step that was out.
-use super::{Calls, JournalTalks, Wall, tiers::Tiers};
+use super::{
+    Calls, JournalTalks, Wall,
+    tiers::{self, Tiers},
+};
 use crate::{
     cli::{self, Exit},
     config,
@@ -11,9 +14,10 @@ use crate::{
     pieria::Product,
     program::Failure,
 };
-use psyche_model::Clock;
+use psyche_model::{Clock, budget::Snapshot};
 use psyche_outlets::{
     BoxFuture,
+    budget::{Charge, Completion, Task},
     commit::{Proposal, Step},
     run::{Asked, Private, Todo, Worker, WorkerError},
 };
@@ -30,8 +34,9 @@ use psyche_world::life::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
-    io::{BufRead, Write},
-    path::PathBuf,
+    fs::File,
+    io::{self, BufRead, BufReader, Write},
+    path::{Path, PathBuf},
     sync::{
         Arc, Mutex, PoisonError, Weak,
         atomic::{AtomicBool, Ordering},
@@ -496,6 +501,46 @@ fn signals(cancel: Cancel, reading: Arc<AtomicBool>) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Closes the world call that a killed process left open in its budget. Otherwise every later
+/// command would be deferred for ever, because all of them share this one ledger. Whoever
+/// holds the lock knows that the sender is gone. Its answer was never recorded and the call did
+/// nothing else, so the step can be asked again once its claim runs out. What the call used is
+/// unknown and is recorded so. Any other damage stays for the budget itself to refuse.
+fn settle_abandoned(ledger: &Path) -> io::Result<bool> {
+    let file = match File::options().read(true).append(true).open(ledger) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
+        file => file?,
+    };
+    if file.try_lock().is_err() {
+        return Ok(false);
+    }
+    let Ok(records) = Snapshot::read(BufReader::new(&file)) else {
+        return Ok(false);
+    };
+    let task = json!(Task::World);
+    let records = serde_json::to_value(&records)?;
+    let last = records
+        .as_array()
+        .into_iter()
+        .flatten()
+        .rfind(|r| r["Started"]["task"] == task || r["Receipt"]["task"] == task);
+    if last.is_none_or(|r| r["Started"].is_null()) {
+        return Ok(false);
+    }
+    let charge = Charge {
+        incomplete: true,
+        ..Charge::default()
+    };
+    let receipt = json!([{"Receipt":{"task":task,"charge":charge,
+        "completion":Completion::Interrupted}}]);
+    // One write, so that another kill leaves a whole line or none.
+    let mut line = vec![];
+    serde_json::from_value::<Snapshot>(receipt)?.write_to(&mut line)?;
+    (&file).write_all(&line)?;
+    file.sync_data()?;
+    Ok(true)
+}
+
 /// # Errors
 /// Returns the reason the world cannot open or go on.
 pub fn execute(
@@ -541,6 +586,11 @@ pub fn execute(
     let setting = std::env::var_os(crate::database::SETTING);
     let seat = rt.block_on(crate::seat::select(&dir, setting.as_deref(), &mut hidden))?;
     let key = index::session(&product.owner, "world");
+    let abandoned = settle_abandoned(&dir.join(tiers::budget_name(&key)))
+        .map_err(|_| Failure::new(Exit::Session, "cannot settle the world's model budget"))?;
+    if abandoned {
+        eprintln!("psyche: an earlier world command was killed during a model call. Going on.");
+    }
     let tiers = Tiers::open(&dir, &key, plan, "world", &hidden)?;
     let wall = Wall.now();
     let at = request.at.map_or(wall, At);
@@ -615,6 +665,58 @@ pub fn execute(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use psyche_model::budget::{Budget, Limits};
+    use psyche_outlets::budget::Deferred;
+
+    #[test]
+    fn only_a_world_call_whose_process_is_gone_is_settled() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("ledger");
+        let limits = Limits {
+            window_seconds: None,
+            tokens: 10,
+            cost_micros: None,
+            calls: 3,
+            retries: 0,
+        };
+        let open = || Arc::new(Budget::open(&path, limits).unwrap());
+        assert!(!settle_abandoned(&path).unwrap());
+        assert!(!path.exists());
+
+        let budget = open();
+        let sent = budget.begin(Task::World).unwrap();
+        assert!(!settle_abandoned(&path).unwrap(), "its process still runs");
+        drop((sent, budget));
+        let stuck = open();
+        assert_eq!(stuck.begin(Task::World).err(), Some(Deferred::Unconfirmed));
+        drop(stuck);
+
+        assert!(settle_abandoned(&path).unwrap());
+        assert!(!settle_abandoned(&path).unwrap(), "settled twice");
+        let budget = open();
+        let used = budget.totals(Task::World);
+        // The lost call still counts, and nobody claims to know what it cost.
+        assert_eq!(used.calls, 1);
+        assert!(used.incomplete && used.unknown_cost);
+        for _ in 0..2 {
+            let next = budget.begin(Task::World).unwrap();
+            next.finish(Charge::default(), Completion::Completed);
+        }
+        assert_eq!(budget.begin(Task::World).err(), Some(Deferred::Calls));
+        drop(budget);
+
+        // A torn or foreign line is not ours to explain.
+        for tail in [
+            "{\"Started\":{\"task\":\"Wor",
+            "{\"Started\":{\"task\":\"Memory\",\"at\":1}}\n",
+        ] {
+            let before = std::fs::read_to_string(&path).unwrap() + tail;
+            std::fs::write(&path, &before).unwrap();
+            assert!(!settle_abandoned(&path).unwrap());
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
+            std::fs::write(&path, before.strip_suffix(tail).unwrap()).unwrap();
+        }
+    }
 
     fn words(words: &str) -> Result<Request, &'static str> {
         parse(&words.split(' ').map(String::from).collect::<Vec<_>>())

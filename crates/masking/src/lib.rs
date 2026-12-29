@@ -3504,6 +3504,36 @@ mod tests {
     }
 
     #[test]
+    fn escaped_single_quoted_owners_keep_their_children_private() {
+        for owner in [r"'pass\x77ord'", r"'pass\u0077ord'", r"'api\x5ftoken'", r"'pass\u{77}ord'"] {
+            let text = format!(
+                "const config = {{{owner}: {{'input-otp': '^1.2.4'}}, 'dependencies': {{'input-otp': '^2.3.4'}}}};"
+            );
+            let expected = text.replace("^1.2.4", SECRET);
+            for masked in [stored(&text), captured(&text), file_content(&text, false), model_content(&text)] {
+                assert_eq!(masked, expected, "{text}");
+            }
+        }
+    }
+
+    #[test]
+    fn python_secret_choices_cover_every_branch() {
+        for expression in [
+            "{} if enabled else @",
+            "@ if enabled else {}",
+            "get_config() if flags[0] else @",
+            "{} if first else {} if second else @",
+            "{} or @",
+            "flags[0] and @",
+            "{} \\\n if enabled \\\n else @",
+            "'''fallback''' if enabled else @",
+        ] {
+            let value = expression.replace('@', "{'input-otp': '^1.2.4'}");
+            check_secret_then_dependency(&format!("password = {value}"));
+        }
+    }
+
+    #[test]
     fn chained_indexes_keep_secret_conditions() {
         for condition in ["grid[0][1]", "read()[index]", "flags[0] /* index */ [1]", "find()\n[0]"] {
             check_condition(condition);

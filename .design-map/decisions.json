@@ -13,6 +13,17 @@
       ]
     },
     {
+      "id": "psyche-core-001-coding-baseline",
+      "kind": "decided",
+      "date": "2026-12-30",
+      "title": "Psyche Core 0.0.1 ships an OMP-grade local coding agent baseline",
+      "now": "Default to a 1-command Mac coding terminal: auto-run in the folder, one approval for outside or risky acts, split memory, quiet Cradle checks. Leads LINA 0.0.1.",
+      "item_ids": [
+        "psyche-core/coding-agent-v001",
+        "psyche-core/reference-assembly"
+      ]
+    },
+    {
       "id": "native-external-supervisor",
       "kind": "changed",
       "date": "2026-12-29",

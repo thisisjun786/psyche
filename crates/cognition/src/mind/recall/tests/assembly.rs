@@ -409,3 +409,24 @@ fn unused_space_does_not_let_context_outgrow_its_share() {
     let large = context(&q);
     assert!(large > 1_000, "{large}");
 }
+
+#[test]
+fn a_long_change_is_shown_whole_when_it_fits() {
+    let old = format!("The harbor plan is A. {}", "It has a detail. ".repeat(200));
+    let view = load(
+        vec![line(1, &old), line(2, "The harbor plan is B.")],
+        vec![(1, claim(1, &old)), (2, claim(2, "The harbor plan is B."))],
+    );
+    decide(&view, 1, 2, Standing::Replaces(Why::Changed), None);
+    let o = owner("a");
+    let mut q = Query::new(&o, "harbor plan", Moment(1_000));
+    assert!(old.chars().count() > q.limits.full_chars);
+    let whole = note(&view, &q);
+    assert!(whole.text.contains(old.trim_end()), "{}", whole.text);
+    assert!(whole.text.contains("plan is B"));
+
+    // Neither side may speak alone when both do not fit.
+    q.chars = 3_000;
+    let cut = run(recall(&view, &q)).unwrap().note;
+    assert!(cut.is_none_or(|note| !note.text.contains("plan is A")));
+}

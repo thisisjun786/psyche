@@ -634,13 +634,17 @@ pub(super) fn select(
                 continue;
             }
             // Extraction keeps statements short. An imported one can still be
-            // long, and its shortened original then stands in for it.
-            let long = group.claims.iter().any(|id| {
-                let c = &data.claims[id].claim;
-                c.text.chars().nth(query.limits.full_chars).is_some()
-                    && c.evidence.iter().any(|q| data.lines.contains_key(&q.line))
-            });
-            if long || !pack.push(group.place(data), &group.value(data)) {
+            // long, and its shortened original then stands in for it. Nothing
+            // can stand in for a change or a dispute, so those only need to fit.
+            let value = group.value(data);
+            let over = |text: &str| text.chars().nth(query.limits.full_chars).is_some();
+            let long = !(group.change || group.disputed)
+                && group.claims.iter().any(|id| {
+                    let c = &data.claims[id].claim;
+                    over(&c.text) && c.evidence.iter().any(|q| data.lines.contains_key(&q.line))
+                })
+                && over(&value.to_string());
+            if long || !pack.push(group.place(data), &value) {
                 if group.change || group.disputed {
                     protected.extend(&group.lines);
                 } else if group.claims.len() > 1 {

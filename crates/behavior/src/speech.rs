@@ -787,110 +787,107 @@ mod korean {
         })
     }
 
-    /// Whether "…에" says when, as in "밤에 연락하지 마", or names the person's
-    /// own device. Any other place, such as "거래처에", receives the contact.
-    fn moment(word: &str) -> bool {
-        const WHOLE: [&str; 9] = ["전", "후", "뒤", "주", "달", "밤", "낮", "폰", "일"];
-        const ENDS: [&str; 51] = [
-            "자정",
-            "정오",
-            "정각",
-            "무렵",
-            "쯤",
-            "시간대",
-            "때",
-            "중",
-            "날",
-            "동안",
-            "시간",
-            "시각",
-            "순간",
-            "기간",
-            "사이",
-            "이전",
-            "이후",
-            "직전",
-            "직후",
-            "오전",
-            "오후",
-            "아침",
-            "점심",
-            "저녁",
-            "새벽",
-            "한밤",
-            "요일",
-            "휴일",
-            "평일",
-            "생일",
-            "당일",
-            "주말",
-            "연말",
-            "월말",
-            "명절",
-            "연휴",
-            "방학",
-            "휴가",
-            "평소",
-            "나중",
-            "이번",
-            "다음",
-            "수업",
-            "회의",
-            "근무",
-            "업무",
-            "식사",
-            "시험",
-            "휴대폰",
-            "핸드폰",
-            "화면",
+    /// Whether the word clearly names another person or an organization. The
+    /// list is closed: an unknown word never weakens a request for quiet.
+    fn someone(word: &str) -> bool {
+        const ENDS: [&str; 57] = [
+            "거래처",
+            "협력사",
+            "회사",
+            "본사",
+            "지사",
+            "업체",
+            "은행",
+            "병원",
+            "학교",
+            "학원",
+            "법원",
+            "약국",
+            "가게",
+            "매장",
+            "지점",
+            "대리점",
+            "기관",
+            "구청",
+            "시청",
+            "경찰서",
+            "부서",
+            "사무실",
+            "센터",
+            "팀",
+            "측",
+            "그쪽",
+            "단톡방",
+            "상대",
+            "상대방",
+            "고객",
+            "손님",
+            "담당자",
+            "직원",
+            "사람",
+            "친구",
+            "엄마",
+            "아빠",
+            "어머니",
+            "아버지",
+            "부모님",
+            "언니",
+            "오빠",
+            "누나",
+            "동생",
+            "남편",
+            "아내",
+            "와이프",
+            "남친",
+            "여친",
+            "애인",
+            "선생님",
+            "교수님",
+            "팀장",
+            "부장",
+            "사장",
+            "팀장님",
+            "걔",
         ];
-        WHOLE.contains(&word) || ENDS.iter().any(|end| word.ends_with(end)) || clock(word)
+        ENDS.iter().any(|end| word.ends_with(end))
     }
 
-    /// "11시" or "두시". "대구시" is a city.
-    fn clock(word: &str) -> bool {
-        const HOURS: &str = "한두세네섯곱덟홉열";
-        const COUNTS: &str = "일이삼사오육칠팔구십";
-        let word = word.strip_suffix('반').unwrap_or(word);
-        [
-            ("시", HOURS),
-            ("분", COUNTS),
-            ("일", COUNTS),
-            ("월", COUNTS),
-            ("년", COUNTS),
-        ]
-        .iter()
-        .any(|(unit, numbers)| {
-            word.strip_suffix(unit)
-                .and_then(|number| number.chars().next_back())
-                .is_some_and(|c| c.is_ascii_digit() || numbers.contains(c))
-        })
+    /// Words about time, which can stand between a recipient and the object.
+    fn moment(word: &str) -> bool {
+        const TIMES: [&str; 30] = [
+            "오늘", "내일", "모레", "어제", "때", "중", "날", "동안", "시간", "전", "후", "뒤",
+            "주", "달", "밤", "낮", "오전", "오후", "아침", "점심", "저녁", "새벽", "요일", "휴일",
+            "평일", "주말", "연휴", "이번", "다음", "회의",
+        ];
+        let word = ["에는", "에", "은", "는"]
+            .iter()
+            .find_map(|p| word.strip_suffix(p))
+            .unwrap_or(word);
+        TIMES.iter().any(|time| word.ends_with(time))
+            || word.starts_with(|c: char| c.is_ascii_digit())
     }
 
     /// Whether the contact goes to or comes from somebody else: "거래처에 연락하지
-    /// 마" or "친구가 연락 안 했으면 좋겠어". Read only the word next to the object,
-    /// because an earlier one can belong to another clause.
+    /// 마" or "친구가 연락 안 했으면 좋겠어". Another verb in between starts another
+    /// clause, as in "회사에 있으니까 연락하지 마".
     fn elsewhere(words: &[&str]) -> bool {
-        const YOU: [&str; 5] = ["네가", "니가", "너가", "당신이", "그쪽이"];
         const TO_ME: [&str; 6] = ["나한테", "저한테", "나에게", "저에게", "내게", "제게"];
         let Some(at) = words
             .iter()
-            .rposition(|w| !FILLERS.contains(w) && !TO_ME.contains(w))
+            .rposition(|w| !FILLERS.contains(w) && !TO_ME.contains(w) && !moment(w))
         else {
             return false;
         };
-        let word = &words[at];
-        let to = ["에다가는", "에다가", "에다", "에는", "에도", "에"]
-            .iter()
-            .find_map(|p| word.strip_suffix(p));
-        // "두 시에" and "두 시 반에" are written apart.
-        let apart = |place: &str| {
-            let near = words[at.saturating_sub(2)..at].concat();
-            ["시", "분", "일", "월", "년", "반"].contains(&place)
-                && clock(&format!("{near}{place}"))
-        };
-        to.is_some_and(|place| !place.is_empty() && !moment(place) && !apart(place))
-            || (["이", "가"].iter().any(|p| word.ends_with(p)) && !YOU.contains(word))
+        // "내 회사에" can be where the person is reached.
+        if at > 0 && matches!(words[at - 1], "내" | "제") {
+            return false;
+        }
+        let word = words[at];
+        matches!(word, "내가" | "제가")
+            || ["에다가", "에다", "에는", "에도", "에", "이", "가"]
+                .iter()
+                .find_map(|p| word.strip_suffix(p))
+                .is_some_and(someone)
     }
 
     /// Only words that can stand in front of "신경 쓰지 마" without giving it
@@ -1183,33 +1180,6 @@ mod korean {
         ];
         /// "돈 안 썼으면" and "신경 안 썼으면" are not about writing.
         const SPENT: [&str; 4] = ["돈", "신경", "힘", "마음"];
-        /// These end like a subject and are none.
-        const NO_SUBJECT: [&str; 10] = [
-            "없이",
-            "같이",
-            "많이",
-            "굳이",
-            "일일이",
-            "깊이",
-            "길이",
-            "차이",
-            "평가",
-            "추가",
-        ];
-        // "숫자가 아니라" and "링크가 있으면" describe the answer, not who acts.
-        const STATE: [&str; 9] = ["아니", "아닌", "있", "없", "많", "길", "짧", "필요", "되"];
-        let other = words.iter().enumerate().any(|(i, w)| {
-            let described = words
-                .get(i + 1)
-                .is_some_and(|next| STATE.iter().any(|state| next.starts_with(state)));
-            !described
-                && ["이", "가", "께서", "에서"].iter().any(|p| w.ends_with(p))
-                && !NO_SUBJECT.iter().any(|n| w.ends_with(n))
-                && !["네가", "니가", "너가", "당신이"].contains(w)
-        });
-        if other {
-            return None;
-        }
         // "빼줬으면 해", "말아주시면 좋겠어요": asked of the listener.
         let asked = ["줬으", "주셨으", "주시", "주"]
             .iter()
@@ -1218,6 +1188,12 @@ mod korean {
             return Some(format!("{stem}줘"));
         }
         let done = rest.strip_suffix('으')?;
+        // "짧게 했으면", but not "앞으로 했으면".
+        let manner = words
+            .iter()
+            .position(|w| w.starts_with("했으면"))
+            .and_then(|at| words.get(at.checked_sub(1)?))
+            .is_some_and(|w| w.ends_with('게') || (w.ends_with('로') && !w.starts_with("앞으로")));
         let talk = |text: &str| {
             let text = text.strip_suffix('안').unwrap_or(text);
             let text = ["은", "는", "을", "를", "도", "좀"]
@@ -1248,7 +1224,7 @@ mod korean {
                     .is_some_and(|p| ["", "은", "는", "을", "를", "도"].contains(&p))
             })
         });
-        (fits && !spent).then(|| format!("{done}줘"))
+        ((fits || manner) && !spent).then(|| format!("{done}줘"))
     }
 
     /// A word that makes a request last, and a verb that asks for it.
@@ -1356,10 +1332,19 @@ mod korean {
         }
         let mut packed: String = words.concat();
         if let Some(wish) = wished(&packed) {
-            let Some(plain) = softened(&words, wish) else {
+            // "앞으로 남편이 도와줬으면 해"
+            if words.iter().any(|w| {
+                w.ends_with("께서")
+                    || ["이", "가", "에서"]
+                        .iter()
+                        .find_map(|p| w.strip_suffix(p))
+                        .is_some_and(someone)
+            }) {
                 return false;
-            };
-            packed = plain;
+            }
+            if let Some(plain) = softened(&words, wish) {
+                packed = plain;
+            }
         }
         let asks = ASKS.iter().any(|e| packed.ends_with(e));
         let one_off = ONCE.iter().any(|verb| {

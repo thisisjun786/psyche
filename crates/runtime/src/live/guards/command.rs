@@ -111,6 +111,8 @@ fn program(words: &[String], input: Option<&str>, depth: usize) -> Effect {
         return Look;
     }
     match name {
+        "sort" if has_flag(args, "bcCdfghiMmnRrsuVz", 'o') || long(args, "--output") => Change,
+        "tree" if has("-o") => Change,
         "ls" | "pwd" | "cat" | "head" | "tail" | "wc" | "stat" | "echo" | "printf" | "grep"
         | "egrep" | "fgrep" | "rg" | "sort" | "uniq" | "cut" | "tr" | "nl" | "less" | "more"
         | "file" | "du" | "df" | "tree" | "which" | "type" | "whoami" | "id" | "uname"
@@ -128,8 +130,8 @@ fn program(words: &[String], input: Option<&str>, depth: usize) -> Effect {
             };
             if kept { Change } else { Look }
         }
-        "sed" if in_place(args, "nrEsuz") => Change,
-        "awk" | "gawk" if has("inplace") => Change,
+        "sed" if has_flag(args, "nrEsuz", 'i') || long(args, "--in-place") => Change,
+        "awk" | "gawk" if has("inplace") || args.iter().any(|arg| prints_to_file(arg)) => Change,
         "sed" | "awk" | "gawk" => Look,
         "find" if has("-delete") => Change,
         "find" => args
@@ -147,7 +149,7 @@ fn program(words: &[String], input: Option<&str>, depth: usize) -> Effect {
             .map_or(Run, |script| read(script, depth + 1))
         }
         _ => match name.trim_end_matches(|c: char| c == '.' || c.is_ascii_digit()) {
-            "perl" | "ruby" if in_place(args, "pnlaw0") => Change,
+            "perl" | "ruby" if has_flag(args, "pnlaw0", 'i') => Change,
             "python" | "node" | "perl" | "ruby" => {
                 let inline = |arg: &String| matches!(arg.as_str(), "-c" | "-e" | "--eval");
                 let code = match args.iter().position(inline) {
@@ -209,6 +211,7 @@ fn git(args: &[String]) -> Effect {
     };
     let has = |flags: &[&str]| args.iter().any(|arg| flags.contains(&arg.as_str()));
     let changes = match verb {
+        "diff" | "log" | "show" => long(args, "--output"),
         "am" | "cherry-pick" | "clean" | "merge" | "mv" | "pull" | "rebase" | "revert" | "rm" => {
             true
         }
@@ -225,16 +228,34 @@ fn git(args: &[String]) -> Effect {
     if changes { Change } else { Look }
 }
 
-/// `-i`, `-i.bak` or a cluster such as `-pi`. `before` lists the flags that
-/// may precede it without taking a value of their own.
-fn in_place(args: &[String], before: &str) -> bool {
+/// Whether a short flag is set, alone, with a value as in `-i.bak` or in a
+/// cluster such as `-pi`. `before` lists flags without a value of their own.
+fn has_flag(args: &[String], before: &str, flag: char) -> bool {
     args.iter().any(|arg| {
-        arg.starts_with("--in-place")
-            || arg.strip_prefix('-').is_some_and(|flags| {
-                flags
-                    .trim_start_matches(|c| before.contains(c))
-                    .starts_with('i')
-            })
+        arg.strip_prefix('-').is_some_and(|flags| {
+            flags
+                .trim_start_matches(|c| before.contains(c))
+                .starts_with(flag)
+        })
+    })
+}
+
+/// Whether a long option is set, with or without `=value`.
+fn long(args: &[String], option: &str) -> bool {
+    args.iter().any(|arg| {
+        arg.strip_prefix(option)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('='))
+    })
+}
+
+/// Whether an awk program prints into a named file.
+fn prints_to_file(program: &str) -> bool {
+    program.split("print").skip(1).any(|rest| {
+        let statement = rest.split([';', '}', '\n']).next().unwrap_or_default();
+        statement.split_once('>').is_some_and(|(_, target)| {
+            let target = target.trim_start_matches('>').trim_start();
+            target.strip_prefix('"').is_some_and(|path| !scratch(path))
+        })
     })
 }
 

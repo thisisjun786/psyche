@@ -3313,9 +3313,9 @@
         474
       ],
       "proof": {
-        "commit": "a505ab728fd304f3c6b51c4d7ba3e881b03bcfee",
+        "commit": "a87e4159fc4058cf7d588342545d2f519c988d87",
         "checked_at": "2026-12-30",
-        "evidence": "122 masking and 190 record tests passed. Escaped JavaScript identifiers and short possessives preserve secret boundaries. Public siblings keep their versions."
+        "evidence": "123 masking and 190 record tests passed. Quoted braces in Python replacement fields preserve secret boundaries in full and streamed input. Public siblings keep their versions."
       }
     },
     {

@@ -308,14 +308,15 @@ pub(crate) enum Judge {
 impl Judge {
     pub(super) fn new(
         dedicated: Option<Arc<Route>>,
-        (tiers, model): (&tiers::Tiers, &str),
+        (tiers, opening): (&tiers::Tiers, &Opening),
         seat: Arc<dyn Commit>,
         owner: psyche_types::Owner,
     ) -> Self {
         match dedicated {
             Some(route) => Self::Dedicated(route),
             None => {
-                let (judge, hidden) = (tiers.judge(model), tiers.hidden.clone());
+                let judge = tiers.judge(&opening.model, opening.max_output);
+                let hidden = tiers.hidden.clone();
                 Self::Model {
                     judge,
                     hidden,

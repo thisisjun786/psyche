@@ -269,6 +269,8 @@ sending. Choose `default` to leave the effort to the provider.
 An extra `background` entry applies to every kind except `chat`. Each empty
 field takes the value from `background`, then the default above. Without the
 setting, requests stay as they were. Typed judgments keep their own route.
+Without a dedicated judge the background model answers them, within
+`background.max_output_tokens` or else the session's limit.
 
 ```sh
 export PSYCHE_KEY_FAST="..."

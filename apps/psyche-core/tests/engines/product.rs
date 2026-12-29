@@ -50,7 +50,7 @@ fn an_external_product_sets_the_agent_and_owns_its_conversation() {
         command.env("PSYCHE_PRODUCT", folder);
     });
     let instructions = request["instructions"].as_str().unwrap();
-    assert!(instructions.contains("You are Mara, a Harbor agent."));
+    assert!(instructions.contains("You are Mara.\n"));
     assert!(instructions.contains("Speak in short sentences."));
     assert!(instructions.contains("Chart the tides."));
     assert!(!instructions.contains("Courtyard"));
@@ -256,7 +256,7 @@ fn a_product_with_its_own_world_receives_nothing_from_the_bundled_one() {
         );
         let request = &gateway.requests()[0];
         let instructions = request["instructions"].as_str().unwrap();
-        assert!(instructions.contains("You are Mara, a Harbor agent."));
+        assert!(instructions.contains("You are Mara.\n"));
         assert!(instructions.contains("Name a boat by its name"));
         for own in ["A small harbor town with a ferry", "- the net loft"] {
             assert_eq!(instructions.contains(own), switch == "on", "{own}");
@@ -323,13 +323,13 @@ fn selected_agent_scopes_listing_forks_and_resume_even_with_the_same_session_nam
         keeper["instructions"]
             .as_str()
             .unwrap()
-            .contains("You are Dawn, a Harbor agent.")
+            .contains("You are Dawn.\n")
     );
     assert!(
         pilot["instructions"]
             .as_str()
             .unwrap()
-            .contains("You are Mara, a Harbor agent.")
+            .contains("You are Mara.\n")
     );
     let offline = |agent, args: &[&str]| {
         let mut cmd = crate::support::binary();

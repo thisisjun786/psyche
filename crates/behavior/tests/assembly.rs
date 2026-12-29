@@ -106,6 +106,7 @@ fn classify(turn: &HeardIn, plug: &str, note: &Note) -> Option<Evidence> {
     Some(Evidence {
         priority,
         ranges: vec![],
+        collected: false,
     })
 }
 
@@ -220,6 +221,27 @@ fn distinct_ranges_survive_but_duplicate_or_unbound_citations_do_not() {
         policy.select(&input(), request(), &[], &notes),
         Ok(vec![0, 1])
     );
+}
+
+#[test]
+fn a_collector_that_compared_its_notes_may_cite_one_source_twice() {
+    let retained = [offer("memory", "A", &["page"])];
+    let notes = ["B", "C", "A"].map(|text| offer("memory", text, &["page"]));
+    for (collected, chosen) in [(false, vec![]), (true, vec![0, 1])] {
+        let policy = Assembler {
+            classify: &|turn, plug, note| {
+                Some(Evidence {
+                    collected,
+                    ..classify(turn, plug, note)?
+                })
+            },
+            ..assembler(100)
+        };
+        assert_eq!(
+            policy.select(&input(), request(), &retained, &notes),
+            Ok(chosen)
+        );
+    }
 }
 
 #[test]

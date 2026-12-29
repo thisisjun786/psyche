@@ -190,6 +190,12 @@ them before every split send and before releasing answers.
 mixed questions by owner, visibility, reference time, revision, model path and
 deadline, then splits each group at the provider's cap.
 
+Set `Parts::selector` to choose which offered notes follow each message, for
+example with Pieria's `Assembler`. The live loop places the words through
+`SessionOutlets::place_with` and rebuilds a summary that cites a withdrawn
+source first. It shortens history after placement, so a selector that finds the
+history too long returns the notes that must stand rather than refusing.
+
 Set `Parts::turn_observer` to inspect each recorded message with its recalled
 notes before the writing call. The observer has 1.5 seconds and returns
 nothing to the turn. Implement `JudgmentHost::is_standing` to recheck its sources

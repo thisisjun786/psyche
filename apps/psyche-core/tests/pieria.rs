@@ -6,6 +6,8 @@ mod support;
 mod adaptation;
 #[path = "pieria/contacts.rs"]
 mod contacts;
+#[path = "pieria/direct.rs"]
+mod direct;
 #[path = "pieria/extras.rs"]
 mod extras;
 

@@ -2,7 +2,7 @@
 //! One durable room per person, shared by every agent and process of a
 //! product. The limits come from the host. Each contact is counted in the
 //! commit seat before anyone sees it.
-use super::log::{ATTEMPTS, BUSY, ENGINE, Log, Row, UNAVAILABLE};
+use super::log::{ATTEMPTS, BUSY, ENGINE, Log, Row, UNAVAILABLE, record};
 use crate::{
     exclusions::Exclusions,
     initiative::{self, Intent, Limits, Pending, Preference},
@@ -13,9 +13,13 @@ use crate::{
 };
 use psyche_behavior::advice::{Action, Change};
 use psyche_model::Clock;
+use psyche_outlets::{
+    BoxFuture,
+    outlets::{Cx, Heard, HeardIn, Plug, PlugError},
+};
 use psyche_record::Sessions;
 use psyche_runtime::host::preview::ReadGrant;
-use psyche_types::{At, Block, Cancel, Entry, Item, Owner, SessionKey, SourceRef};
+use psyche_types::{At, Block, Cancel, Entry, Item, Note, Owner, Seen, SessionKey, SourceRef};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -37,6 +41,10 @@ const CHECK_IN: &str = "pieria_check_in";
 const DROPPED: &str = "pieria_dropped";
 const PROMISE: &str = "pieria_promise";
 const REPORT: &str = "pieria_report";
+/// Names the notes about what the agent still owes.
+pub(super) const NOTE: &str = "pieria.commitments";
+const OPEN: &str = "A commitment to the person that is still open. The report posts by itself when it is due, so keep to it and do not say that it was sent";
+const NOTE_CHARS: usize = 4_000;
 /// Another process can add work, so look again even without a local wake.
 const POLL_MS: u64 = 15_000;
 const TEXT_CHARS: usize = 4_000;
@@ -201,6 +209,8 @@ struct Room {
     /// Texts that will never be sent.
     stale: BTreeSet<u64>,
     promises: BTreeMap<String, SavedPromise>,
+    /// The row behind each promise.
+    accepted: BTreeMap<String, u64>,
     posted: BTreeSet<String>,
 }
 
@@ -292,6 +302,7 @@ impl Contacts {
             waiting: BTreeMap::new(),
             stale: BTreeSet::new(),
             promises: BTreeMap::new(),
+            accepted: BTreeMap::new(),
             posted: BTreeSet::new(),
         };
         for row in saved.rows {
@@ -346,6 +357,7 @@ impl Contacts {
                 }
                 PROMISE => {
                     let promise: SavedPromise = read(text)?;
+                    room.accepted.insert(promise.promise.clone(), row.seq);
                     room.promises.insert(promise.promise.clone(), promise);
                 }
                 REPORT => {
@@ -400,6 +412,48 @@ impl Contacts {
                 })
                 .collect(),
         })
+    }
+
+    /// Promised reports of this agent that are not in the room yet, soonest
+    /// first. Each names the message it stands beside, so the newest list wins.
+    async fn owed(&self) -> Result<Vec<Note>, String> {
+        let room = self.load().await?;
+        let mut open: Vec<_> = room
+            .promises
+            .values()
+            .filter(|p| p.agent == self.agent.agent() && !room.posted.contains(&p.promise))
+            .collect();
+        if open.is_empty() {
+            return Ok(vec![]);
+        }
+        open.sort_by_key(|p| p.due);
+        let number = super::message_number(&self.db, &self.key)?;
+        let now = Wall.now();
+        let mut left = NOTE_CHARS;
+        let mut notes = vec![];
+        for promise in open {
+            let report: String = self
+                .shown(&promise.text)
+                .chars()
+                .take(CONTEXT_CHARS)
+                .collect();
+            let text = format!(
+                "{OPEN} (message: {number}, due: {}, {} minutes from now): {report}",
+                self.policy.clock(At(promise.due)),
+                promise.due.saturating_sub(now.0) / 60_000
+            );
+            let Some(rest) = left.checked_sub(text.chars().count()) else {
+                eprintln!("psyche: too many commitments are open. The latest were left out");
+                break;
+            };
+            left = rest;
+            notes.push(Note {
+                text,
+                from: vec![record(room.accepted[&promise.promise])],
+                seen: Seen::ModelOnly,
+            });
+        }
+        Ok(notes)
     }
 
     /// Whether anything may be said unprompted at this hour.
@@ -615,10 +669,11 @@ impl Contacts {
             moment.lines.join("\n")
         };
         let evidence = format!(
-            "Nobody has asked the agent anything. It would speak first, unprompted. \
-             To answer means to send this now. Remain silent if the person asked for quiet or \
-             distance, is busy, resting or upset by contact, if the hour is unsuitable, or if this \
-             adds nothing to the conversation.\n\
+            "The person is not waiting for a reply. The agent would speak first. Sending fits if \
+             the person asked for this or said they would like it, and that time has come. The \
+             agent can send it now, even if it said earlier that it could not. Remain silent if the \
+             person asked for quiet or distance, is busy, resting or upset by contact, if the hour \
+             is unsuitable, or if this adds nothing to the conversation.\n\
              Local time: {}\nThe person last wrote: {spoke}\nRecent conversation:\n{lines}\n{wish}",
             self.policy.clock(now)
         );
@@ -627,8 +682,8 @@ impl Contacts {
             .contact(&self.key.name, &evidence, moment.sources.clone(), cancel)
             .await;
         match judged {
-            Some((Action::Reply, _)) => Ok(()),
-            Some((_, reason)) => Err(format!("{reason:?}").to_lowercase()),
+            Some(decision) if decision.action == Action::Reply => Ok(()),
+            Some(decision) => Err(format!("{:?}", decision.reason).to_lowercase()),
             None => Err("judgment_unavailable".into()),
         }
     }
@@ -908,6 +963,29 @@ impl Contacts {
                 () = tokio::time::sleep(Duration::from_millis(wait.max(10))) => {}
             }
         }
+    }
+}
+
+/// What this agent still owes the person, beside each of their messages. A
+/// delegated worker hears nothing about it.
+pub(crate) struct Commitments(pub Arc<Contacts>);
+
+impl Plug<Heard> for Commitments {
+    fn name(&self) -> &str {
+        NOTE
+    }
+
+    fn at<'a>(
+        &'a self,
+        input: &'a HeardIn,
+        _: &'a Cx,
+    ) -> BoxFuture<'a, Result<Vec<Note>, PlugError>> {
+        Box::pin(async move {
+            if input.owner != self.0.key.owner || input.session != self.0.key.name {
+                return Ok(vec![]);
+            }
+            self.0.owed().await.map_err(PlugError)
+        })
     }
 }
 

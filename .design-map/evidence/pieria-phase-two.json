@@ -2,7 +2,7 @@
   "ref": "pieria",
   "kind": "Local integration tests",
   "date": "2026-12-29",
-  "finding": "Tests online_action, initiative and adaptation cover the rules. Tests pieria and judgment_route run Psyche Core against a scripted gateway: corrections across sessions, shortening and withdrawal, plain workers, one contact allowance across two processes, a stop request, a muted report, untraced drafts and shown actions.",
+  "finding": "Tests online_action, initiative and adaptation cover the rules. Tests pieria and judgment_route run Psyche Core against a scripted gateway: direct questions without a judgment, notes in priority order, corrections across sessions, shortening and withdrawal, plain workers, one contact allowance across two processes, a stop request, a muted report and untraced drafts.",
   "takeaway": "Recheck sources at use and keep advisory output separate from permission and durable records.",
-  "limit": "The person or host starts each correction, promise, check-in and draft. Judgments are scripted and no live mood source exists. Live comparisons of tone, repetition thresholds and contact frequency are pending."
+  "limit": "The person or host starts each correction, promise, check-in and draft. Judgments are scripted and no live mood source exists. Live comparisons of repetition thresholds and contact frequency are pending."
 }

@@ -443,20 +443,6 @@ pub fn display(event: &Event, out: &mut impl Write) -> io::Result<()> {
                 }
             }
         }
-        // The reply itself shows an answer or a question.
-        Event::Action { target: None, .. } => {}
-        Event::Action {
-            action,
-            target: Some(target),
-            ..
-        } => {
-            let what = if action == "propose_skill" {
-                "the skill"
-            } else {
-                "delegating with"
-            };
-            writeln!(out, "Suggestion: {what} {} could help here.", Safe(target))?;
-        }
         Event::Contacts {
             preference,
             waiting,

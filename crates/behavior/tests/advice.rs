@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 use psyche_behavior::advice::{
     Action::*, Advice, CANDIDATE_LIMIT, Candidate, Decision, Materials, Passage, Reason, Turn,
+    speak_first,
 };
 use psyche_outlets::{At, BoxFuture, Cancel, Owner, judgment::*, seat_test::block};
 use std::sync::Mutex;
@@ -594,4 +595,63 @@ fn delegates_are_inspected_correctly_without_any_skill() {
     };
     let advice = block(turn().advise(&materials, &script, scope(), &Cancel::default())).unwrap();
     assert_eq!(advice.decision.action, ProposeRegisteredDelegation("clerk"));
+}
+
+#[test]
+fn speaking_first_offers_only_sending_or_silence_and_needs_both_answers() {
+    let choice = |send: f32| {
+        Ok(Judgment::Choice {
+            probabilities: vec![send, 1. - send],
+        })
+    };
+    let ready = Decision {
+        action: Reply,
+        reason: Reason::AnswerReady,
+    };
+    let unsure = || Err(FallbackReason::LowConfidence);
+    for (send, welcome, expected) in [
+        (choice(0.9), yes(0.9), ready),
+        (choice(0.05), yes(0.9), silent(Reason::Intentional)),
+        (choice(0.05), unsure(), silent(Reason::Intentional)),
+        (choice(0.9), yes(0.05), silent(Reason::Abstained)),
+        (choice(0.9), unsure(), silent(Reason::Abstained)),
+        // Too close to call.
+        (choice(0.6), yes(0.9), silent(Reason::Abstained)),
+        (choice(0.9), yes(0.6), silent(Reason::Abstained)),
+        (unsure(), yes(0.9), silent(Reason::Abstained)),
+    ] {
+        let script = Script::new(|q: &JudgmentQuestion| {
+            if is_choice(q) {
+                send.clone()
+            } else {
+                welcome.clone()
+            }
+        });
+        let decision = block(speak_first(
+            &script,
+            scope(),
+            "Check in with: How was it?",
+            0.7,
+            &Cancel::default(),
+        ))
+        .unwrap();
+        assert_eq!(decision, expected, "{send:?} {welcome:?}");
+        let sent = script.sent();
+        assert_eq!((sent.len(), sent[0].len()), (1, 2));
+        assert_eq!(
+            sent[0][0].primitive,
+            Primitive::Choice {
+                options: ["send it now", "remain silent"].map(String::from).into()
+            }
+        );
+    }
+
+    let script = Script::new(|q: &JudgmentQuestion| favor(q, 0));
+    let ask =
+        |evidence, cancel: &Cancel| block(speak_first(&script, scope(), evidence, 0.7, cancel));
+    assert_eq!(ask(" ", &Cancel::default()), Ok(silent(Reason::Abstained)));
+    let stopped = Cancel::default();
+    stopped.cancel();
+    assert_eq!(ask("Hello", &stopped), Err(JudgmentError::Cancelled));
+    assert!(script.sent().is_empty());
 }

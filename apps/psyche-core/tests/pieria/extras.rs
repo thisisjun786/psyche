@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
-//! Personas, tone, open decisions and switches that miss their engine.
+//! Personas, open decisions and switches that miss their engine.
 use super::*;
 
-fn product(root: &Path, agent: &str) -> std::path::PathBuf {
+pub(super) fn product(root: &Path, agent: &str) -> std::path::PathBuf {
     let folder = root.join("product");
     std::fs::create_dir_all(folder.join("agents")).unwrap();
     let version = env!("CARGO_PKG_VERSION");
@@ -40,7 +40,12 @@ fn a_persona_is_neither_a_worker_nor_called_by_its_description() {
     assert!(described.contains("Your character: 29-year-old Muslim woman."));
     let nameless = instructions(voice);
     assert!(!nameless.contains("You are"), "{nameless}");
-    for text in [&described, &nameless] {
+    let named = instructions(&format!(
+        "name: 하늘\nspecialty: Recommends books at a neighborhood bookstore.\n{voice}"
+    ));
+    assert!(named.contains("You are 하늘.\nYour domain: Recommends books"));
+    assert!(!named.contains("Stage agent"), "{named}");
+    for text in [&described, &nameless, &named] {
         assert!(text.contains("Tease gently."));
         assert!(WORK.iter().all(|w| !text.contains(w)), "{text}");
     }
@@ -48,37 +53,6 @@ fn a_persona_is_neither_a_worker_nor_called_by_its_description() {
     let working = instructions(&format!("name: Mara\n{voice}capabilities: [coding]\n"));
     assert!(working.contains("You are Mara, a Stage agent."));
     assert!(WORK.iter().all(|w| working.contains(w)), "{working}");
-}
-
-#[test]
-fn a_tone_touches_each_answer_and_only_if_chosen() {
-    for tone in [None, Some("off"), Some("cheerful")] {
-        let root = tempfile::tempdir().unwrap();
-        let writer = writer();
-        let mut command = command(root.path(), &writer);
-        if let Some(tone) = tone {
-            command.env("PSYCHE_TONE", tone);
-        }
-        let mut rpc = Rpc::open(command, "tone");
-        for words in ["Hello", "Go on."] {
-            rpc.say(words);
-            let input = writer.requests().pop().unwrap()["input"].to_string();
-            let last = &input[input.rfind(words).unwrap()..];
-            assert_eq!(
-                last.contains("Use a cheerful tone in the wording only."),
-                tone == Some("cheerful")
-            );
-        }
-    }
-    let root = tempfile::tempdir().unwrap();
-    let writer = writer();
-    let output = command(root.path(), &writer)
-        .env("PSYCHE_TONE", "angry")
-        .args(["run", "--model", "fixture", "Hello"])
-        .output()
-        .unwrap();
-    assert!(!output.status.success());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("neutral, cheerful or subdued"));
 }
 
 #[test]

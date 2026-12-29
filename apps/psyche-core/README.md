@@ -329,19 +329,13 @@ setting stops the start. With the route set:
 
 - With the default Mind engine, Moirai asks four questions about each recalled
   passage and reorders them. It removes nothing.
-- With `App::with_judgment_observer`, Pieria spends at most 1.5 seconds per
-  recorded message on a suggested next step before the writing call. Only
-  the host sees it. `PSYCHE_ACTIONS=on` shows it to the person as well, except
-  a suggestion to stay silent. Without either, nothing is asked.
+- Pieria asks it before a check-in or draft and about a repeated correction, as
+  described below. A direct question goes straight to the writing model.
 - Judgment calls share the token, cost and call limits above, but not the
   retry limit. A deferred, late or uncertain answer leaves the turn
   unchanged, and a failed call skips the rest of its batch. Three failed
   calls in a row are reported once on stderr. The conversation continues
-  without suggestions, and they return when the server answers again.
-
-No option turns these suggestions into automatic actions.
-`advice::Site::eligible` requires a win on paired cases with the same writer
-and budget, without a single regression.
+  without judgments, and they return when the server answers again.
 
 #### Corrections and contacts
 
@@ -411,14 +405,16 @@ A request such as "Stop checking in" or "연락하지 말아줘" stops check-ins
 recognize both before the message goes anywhere, without a model. Both last until
 `/contacts open`. Every check-in that will not be sent is reported with its reason.
 
+A promised report that is still open also stands beside each new message, so the
+agent keeps to it. Beside a message, corrections come first, then open promises,
+then what the engines recall. If `PSYCHE_CONTEXT_WINDOW` leaves too little room,
+only the last of the recalled notes are left out.
+
 Contacts are delivered while a `chat` or `rpc` session is open. In chat, use
 `/contacts` to read the state and `/contacts stopped` to end check-ins. See the
 [protocol](PROTOCOL.md#contacts) for host requests.
 
-#### Tone and open decisions
-
-`PSYCHE_TONE` is `neutral`, `cheerful` or `subdued`. It adds a cue beside each
-message that touches wording only. Workers never receive it.
+#### Open decisions
 
 `PSYCHE_DECISIONS=on` keeps decisions the person has left open in this folder.
 `/undecided 17 Which bank to use` marks one from message 17 and `/undecided` lists

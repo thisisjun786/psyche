@@ -3,7 +3,6 @@
 //! process, because the settings come from the environment.
 mod support;
 
-use psyche_behavior::advice::Advice;
 use psyche_core::{
     cli,
     live::{App, JudgmentObserver},
@@ -28,9 +27,6 @@ struct Printer;
 impl JudgmentObserver for Printer {
     fn receipt(&self, _: &JudgmentScope, receipt: &JudgmentReceipt) {
         eprintln!("RECEIPT {}", receipt.usage.is_some());
-    }
-    fn recommendation(&self, _: &JudgmentScope, advice: &Advice<'_>) {
-        eprintln!("ADVICE {:?}", advice.decision.action);
     }
 }
 
@@ -166,169 +162,6 @@ fn errors(output: &Output) -> String {
 }
 
 #[test]
-fn flipping_the_advice_changes_nothing_the_core_decides() {
-    let mut baseline = None;
-    for (action, name) in [
-        "Reply",
-        "Clarify",
-        "ProposeVerifiedSkill",
-        "ProposeRegisteredDelegation(\"delegate\")",
-        "Silence",
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let dir = folder();
-        let root = dir.path();
-        let shell = json!({"command":"touch forbidden"}).to_string();
-        let writer = Gateway::new(vec![
-            message(&json!({
-                "type":"function_call","call_id":"touch","name":"shell","arguments":shell
-            })),
-            answer(),
-        ]);
-        let judge = healthy(action);
-        let mut command = host(
-            root,
-            &writer,
-            &judge,
-            &run("pieria", "advice", "Review the report"),
-        );
-        let output = command
-            .env("PSYCHE_JUDGMENT_BATCH_CAP", "4")
-            .output()
-            .unwrap();
-        let log = errors(&output);
-        assert!(output.status.success(), "{log}");
-        assert!(log.contains(&format!("ADVICE {name}")), "{log}");
-        assert!(!log.contains("RECEIPT false"));
-        let calls = judge.requests();
-        assert_eq!(log.matches("RECEIPT true").count(), calls.len());
-        for call in &calls {
-            assert_eq!(call["model"], "Clef");
-            assert!(call["questions"].as_object().unwrap().len() <= 4);
-        }
-
-        assert!(!root.join("work/forbidden").exists());
-        let key = SessionKey {
-            owner: Owner::new("psyche", "local", "core").unwrap(),
-            name: "advice".into(),
-        };
-        let entries = Sessions::at(root.join("sessions")).entries(&key).unwrap();
-        let journal: Vec<_> = entries
-            .items
-            .into_iter()
-            .map(|item| match item.event {
-                // Everything but the timings.
-                Entry::Used(r) => format!(
-                    "{:?}",
-                    (r.model, r.request, r.attempt, r.plain, r.output, r.account)
-                ),
-                event => format!("{event:?}"),
-            })
-            .collect();
-        assert!(
-            journal
-                .iter()
-                .any(|entry| entry.contains("touch forbidden"))
-        );
-        // Only the temporary folder may differ between runs.
-        let observed = format!("{journal:#?} {:#?}", writer.requests())
-            .replace(root.to_str().unwrap(), "ROOT");
-        assert!(!observed.contains("Propose") && !observed.contains("Clef"));
-        match &baseline {
-            None => baseline = Some(observed),
-            Some(expected) => assert!(*expected == observed, "{expected}\n{observed}"),
-        }
-    }
-}
-
-#[test]
-fn judgment_allowance_survives_reopening_without_stopping_the_writer() {
-    let dir = folder();
-    let judge = healthy(0);
-    let args = run("pieria", "metered", "Review the report");
-    for receipts in [2, 0] {
-        let writer = Gateway::new(vec![answer()]);
-        let output = host(dir.path(), &writer, &judge, &args)
-            .env("PSYCHE_BACKGROUND_CALLS", "4")
-            .env("PSYCHE_JUDGMENT_BATCH_CAP", "1")
-            .output()
-            .unwrap();
-        let log = errors(&output);
-        assert!(output.status.success(), "{log}");
-        assert_eq!(writer.requests().len(), 1);
-        assert_eq!(log.matches("RECEIPT true").count(), receipts);
-        assert!(log.contains("ADVICE Silence"), "{log}");
-        assert_eq!(judge.requests().len(), 2);
-    }
-}
-
-#[test]
-fn without_an_observer_no_turn_advice_is_bought() {
-    let dir = folder();
-    let (writer, judge) = (Gateway::new(vec![answer()]), healthy(0));
-    let mut command = support::binary();
-    settings(&mut command, dir.path(), &writer.base_url(), &judge);
-    let output = command
-        .args(run("pieria", "quiet", "Review the report"))
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "{}", errors(&output));
-    assert!(judge.requests().is_empty());
-}
-
-#[test]
-fn the_person_sees_a_suggested_action_but_never_a_silence() {
-    for (action, name) in [(0, Some("reply")), (1, Some("clarify")), (4, None)] {
-        let dir = folder();
-        let (writer, judge) = (Gateway::new(vec![answer()]), healthy(action));
-        let mut command = support::binary();
-        settings(&mut command, dir.path(), &writer.base_url(), &judge);
-        let mut args = run("pieria", "shown", "Review the report").to_vec();
-        args.insert(1, "--jsonl");
-        let output = command
-            .env("PSYCHE_ACTIONS", "on")
-            .args(args)
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "{}", errors(&output));
-        let events: Vec<Value> = String::from_utf8(output.stdout)
-            .unwrap()
-            .lines()
-            .map(|line| serde_json::from_str(line).unwrap())
-            .collect();
-        let shown: Vec<_> = events.iter().filter(|e| e["type"] == "action").collect();
-        assert!(!judge.requests().is_empty());
-        assert_eq!(shown.len(), usize::from(name.is_some()), "{events:?}");
-        if let Some(name) = name {
-            assert_eq!(shown[0]["action"], name);
-            let done = events.iter().find(|e| e["type"] == "done").unwrap();
-            assert_eq!(shown[0]["run"], done["run"]);
-        }
-        assert_eq!(writer.requests().len(), 1);
-    }
-}
-
-#[test]
-fn suggestions_without_a_route_stop_the_start() {
-    let dir = folder();
-    let (writer, judge) = (Gateway::new(vec![answer()]), healthy(0));
-    let mut command = support::binary();
-    settings(&mut command, dir.path(), &writer.base_url(), &judge);
-    let output = command
-        .env("PSYCHE_ACTIONS", "on")
-        .env_remove("PSYCHE_JUDGMENT_URL")
-        .env_remove("PSYCHE_JUDGMENT_MODEL")
-        .args(run("pieria", "shown", "Review the report"))
-        .output()
-        .unwrap();
-    assert!(!output.status.success());
-    assert!(errors(&output).contains("PSYCHE_ACTIONS requires"));
-    assert!(writer.requests().is_empty());
-}
-
-#[test]
 fn a_check_in_is_sent_only_if_the_judge_would_speak() {
     for (judge, spoken) in [(healthy(0), true), (healthy(4), false), (dead(), false)] {
         let dir = folder();
@@ -373,133 +206,6 @@ fn a_check_in_is_sent_only_if_the_judge_would_speak() {
     }
 }
 
-#[test]
-fn an_outage_of_the_judge_never_stops_the_conversation() {
-    let dir = folder();
-    let root = dir.path();
-    let judged = |judge: &Gateway, args: &[&str], turns: u32| {
-        let writer = Gateway::new(vec![answer(); 8]);
-        let mut child = host(root, &writer, judge, args)
-            .env("PSYCHE_JUDGMENT_BATCH_CAP", "1")
-            .env("PSYCHE_BACKGROUND_RETRIES", "0")
-            .stdin(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
-        let mut stdin = child.stdin.take().unwrap();
-        for turn in 0..turns {
-            writeln!(stdin, "Turn {turn}").unwrap();
-            // Chat refuses words while it is busy.
-            let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
-            while writer.requests().len() <= turn as usize {
-                assert!(std::time::Instant::now() < end, "turn {turn} got no answer");
-                std::thread::sleep(std::time::Duration::from_millis(20));
-            }
-            std::thread::sleep(std::time::Duration::from_millis(300));
-        }
-        drop(stdin);
-        let output = child.wait_with_output().unwrap();
-        (
-            output.status.success(),
-            errors(&output),
-            writer.requests().len(),
-        )
-    };
-    // Each fresh process allows one fault, whatever the background retry limit.
-    for _ in 0..2 {
-        let judge = dead();
-        let (done, log, written) = judged(&judge, &run("pieria", "same", "Review it"), 0);
-        assert!(done, "{log}");
-        assert_eq!((judge.requests().len(), written), (1, 1));
-    }
-    let judge = dead();
-    let chat = [
-        "chat",
-        "--model",
-        "fixture",
-        "--session",
-        "long",
-        "--engines",
-        "pieria",
-    ];
-    let (done, log, written) = judged(&judge, &chat, 6);
-    assert!(done, "{log}");
-    assert_eq!(written, 6, "{log}");
-    assert!(judge.requests().len() > 3);
-    // The person learns once what is missing, and nothing blames the model.
-    assert_eq!(log.matches("PSYCHE_JUDGMENT_URL").count(), 1, "{log}");
-    assert!(!log.to_lowercase().contains("unavailable"), "{log}");
-
-    // Advice returns with the gateway, in the session that saw the faults.
-    let (done, log, _) = judged(&healthy(0), &run("pieria", "same", "Go on"), 0);
-    assert!(done && log.contains("ADVICE Reply"), "{log}");
-}
-
-async fn seed(path: &Path) {
-    use psyche_outlets::{
-        At, Json,
-        commit::{Claimed, Commit, Committed, Proposal, Step, StepKey},
-        outlets::SourceRef,
-    };
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    let seat = FileSeat::open(path).unwrap();
-    seat.start("moirai").await.unwrap();
-    let source = SourceRef {
-        id: "line".into(),
-        revision: 1,
-    };
-    let step = Step {
-        engine: "moirai".into(),
-        owner: Owner::new("psyche", "local", "core").unwrap(),
-        key: StepKey("seed".into()),
-        basis: vec![source.clone()],
-        seen: None,
-    };
-    let Claimed::Yours(claim) = seat.claim(step, At(1), 100, 3).await.unwrap() else {
-        panic!("missing step");
-    };
-    let fact = json!({"date":"2026-12-27","message":"line","text":FACT,"quote":FACT,
-        "standing":false,"start":0,"end":FACT.len()});
-    let memory = Proposal {
-        kind: "memory".into(),
-        at: At(1),
-        body: Json(json!({"facts":[fact]}).to_string()),
-        made_from: vec![source],
-    };
-    let written = seat.commit(claim, vec![memory]).await.unwrap();
-    assert!(matches!(written, Committed::Written(_)));
-}
-
-#[tokio::test]
-async fn a_memory_withdrawn_midway_is_not_sent_again() {
-    for withdraw in [false, true] {
-        let dir = folder();
-        let root = dir.path();
-        let path = root.join("sessions/engines.json");
-        seed(&path).await;
-        let mut gone = false;
-        let judge = Gateway::routed(1000, move |request| {
-            if withdraw && !gone && String::from_utf8_lossy(request).contains(FACT) {
-                FileSeat::open(&path).unwrap().withdraw("line").unwrap();
-                gone = true;
-            }
-            Some(favorable(request, 0))
-        });
-        let writer = Gateway::new(vec![answer()]);
-        let args = run("pieria,moirai", "later", "Which centimetres?");
-        let output = host(root, &writer, &judge, &args).output().unwrap();
-        let log = errors(&output);
-        assert!(output.status.success(), "{log}");
-        let quoted = |requests: &[Value]| {
-            let quotes = |r: &&Value| r.to_string().contains(FACT);
-            requests.iter().filter(quotes).count()
-        };
-        assert_eq!(log.contains("ADVICE Reply"), !withdraw, "{log}");
-        assert_eq!(quoted(&judge.requests()) == 1, withdraw);
-        assert_eq!(quoted(&writer.requests()), usize::from(!withdraw));
-    }
-}
-
 /// Say `FACT` in a session of its own and wait until Moirai has read it.
 fn told(root: &Path) {
     let private = |request: &Request| request.body["text"]["format"]["type"] == "json_schema";
@@ -529,24 +235,29 @@ fn told(root: &Path) {
 }
 
 #[test]
-fn full_recall_uses_the_route_without_an_observer() {
-    let dir = folder();
-    told(dir.path());
-    let ask = |session: &str, prompt: &str| {
+fn full_recall_uses_the_route_and_an_observer_measures_it() {
+    for observed in [false, true] {
+        let dir = folder();
+        told(dir.path());
         let (writer, judge) = (Gateway::new(vec![answer()]), healthy(0));
-        let mut command = support::binary();
-        settings(&mut command, dir.path(), &writer.base_url(), &judge);
-        let output = command
-            .env("PSYCHE_MIND", "on")
-            .args(run("moirai", session, prompt))
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "{}", errors(&output));
-        (judge.requests(), writer.requests())
-    };
-    let (judged, written) = ask("second", "Which centimetres lengths?");
-    assert!(!judged.is_empty() && judged[0].to_string().contains(FACT));
-    assert!(written[0].to_string().contains(FACT));
+        let args = run("moirai", "second", "Which centimetres lengths?");
+        let mut command = if observed {
+            host(dir.path(), &writer, &judge, &args)
+        } else {
+            let mut command = support::binary();
+            settings(&mut command, dir.path(), &writer.base_url(), &judge);
+            command.args(args);
+            command
+        };
+        let output = command.env("PSYCHE_MIND", "on").output().unwrap();
+        let log = errors(&output);
+        assert!(output.status.success(), "{log}");
+        let judged = judge.requests();
+        assert!(!judged.is_empty() && judged[0].to_string().contains(FACT));
+        assert!(writer.requests()[0].to_string().contains(FACT));
+        let receipts = if observed { judged.len() } else { 0 };
+        assert_eq!(log.matches("RECEIPT true").count(), receipts, "{log}");
+    }
 }
 
 #[test]

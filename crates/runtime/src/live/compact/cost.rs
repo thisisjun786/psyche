@@ -27,6 +27,19 @@ pub(super) fn message(m: &ConversationItem) -> u64 {
     blocks(&m.blocks) + 4
 }
 
+/// Estimate a whole prompt from its text, for one no provider has metered.
+pub fn estimate(request: &Request) -> u64 {
+    tokens(&request.instructions.fixed)
+        + tokens(&request.instructions.session)
+        + request
+            .tools
+            .iter()
+            .map(|t| tokens(&t.name) + tokens(&t.about) + tokens(&t.schema.0) + 8)
+            .sum::<u64>()
+        + request.messages.iter().map(message).sum::<u64>()
+        + request.shape.as_ref().map_or(0, |s| tokens(&s.schema.0))
+}
+
 pub(super) struct Costs<'a> {
     words: HashMap<MessageId, u64>,
     views: HashMap<u64, &'a std::ops::Range<usize>>,
@@ -97,15 +110,6 @@ impl<'a> Costs<'a> {
                 _ => {}
             }
         }
-        let current = tokens(&request.instructions.fixed)
-            + tokens(&request.instructions.session)
-            + request
-                .tools
-                .iter()
-                .map(|t| tokens(&t.name) + tokens(&t.about) + tokens(&t.schema.0) + 8)
-                .sum::<u64>()
-            + request.messages.iter().map(message).sum::<u64>()
-            + request.shape.as_ref().map_or(0, |s| tokens(&s.schema.0));
-        current.max(prior)
+        estimate(request).max(prior)
     }
 }

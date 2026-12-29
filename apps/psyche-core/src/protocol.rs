@@ -542,14 +542,6 @@ pub enum Event {
         recipient: String,
         rules: Vec<RuleView>,
     },
-    /// Pieria's suggested next step for a message. It starts nothing, and a
-    /// suggestion to stay silent is never sent.
-    Action {
-        run: String,
-        action: String,
-        target: Option<String>,
-        reason: String,
-    },
     Contacts {
         id: u64,
         preference: ContactPreference,

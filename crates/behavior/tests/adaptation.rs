@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
 use psyche_behavior::adaptation::{
-    Case, Content, Core, Correction, Kind, Material, Mood, Origin, Phrasing, Rule, Scope, Status,
-    worker_input,
+    Case, Content, Core, Correction, Kind, Material, Origin, Rule, Scope, Status, worker_input,
 };
 use psyche_outlets::{Owner, outlets::SourceRef};
 
@@ -237,7 +236,7 @@ fn restored_summaries_cannot_revive_blocked_rules_or_missing_revisions() {
 }
 
 #[test]
-fn mood_only_changes_owner_phrasing_and_workers_receive_approved_essentials() {
+fn workers_receive_only_approved_essentials() {
     let owner = owner();
     let rule = rule(&owner);
     let case = Case {
@@ -274,29 +273,13 @@ fn mood_only_changes_owner_phrasing_and_workers_receive_approved_essentials() {
             ..item("e", Content::RequiredTask("other case"))
         },
     ];
-    let run = |mood| {
-        let phrasing = Phrasing {
-            owner: &owner,
-            voice: "private voice",
-            mood,
-        };
-        let work = core.evaluate(case, rule);
-        let inputs = ["w1", "w2", "w3"].map(|worker| {
-            worker_input(case, worker, &materials, |target, who, src| {
-                case == target && who == worker && who != "w3" && src.revision == 1 && src.id != "b"
-            })
-        });
-        let stranger = Owner::new("product", "other", "agent").unwrap();
-        assert!(phrasing.render(&stranger).is_none());
-        (phrasing.render(&owner).unwrap(), work, inputs)
-    };
-    let (warm, work, inputs) = run(Mood::Cheerful);
-    let (quiet, same_work, same_inputs) = run(Mood::Subdued);
-    assert_ne!(warm, quiet);
-    assert!(warm.contains("private voice") && quiet.contains("private voice"));
+    let work = core.evaluate(case, rule);
     assert!(work.apply);
-    assert_eq!(work, same_work);
-    assert_eq!(inputs, same_inputs);
+    let inputs = ["w1", "w2", "w3"].map(|worker| {
+        worker_input(case, worker, &materials, |target, who, src| {
+            case == target && who == worker && who != "w3" && src.revision == 1 && src.id != "b"
+        })
+    });
     assert_eq!(
         inputs,
         [

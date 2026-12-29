@@ -4,6 +4,7 @@ mod cost;
 use self::cost::Costs;
 use super::{Commit, Error, driver::Driver, stream::Report};
 use crate::host::history;
+pub use cost::estimate;
 use psyche_compact::{Accepted, Budget, Recovery, Reduction, Trigger, plan, recover};
 use psyche_loop::{Do, Event as Input};
 use psyche_outlets::replay::replay;

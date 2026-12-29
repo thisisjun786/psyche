@@ -202,6 +202,7 @@ async fn run_cut(
 fn check_wire(format: Format, wire: &Wire, text: &str, how: Outcome) {
     let body: serde_json::Value = serde_json::from_slice(&wire.bytes).unwrap();
     assert_eq!(body.to_string().matches(WORDS).count(), 1);
+    let text = format!("<tool_output>\n{text}\n</tool_output>");
     match format {
         Format::Messages => {
             let blocks = body["messages"]

@@ -334,6 +334,27 @@ fn role_name(role: Role) -> &'static str {
     }
 }
 
+// Frame only the model's copy. Leave code and JSON alone except for tags
+// that could impersonate this boundary, including case and spacing variants.
+fn tool_output(text: &str) -> String {
+    const OPEN: &str = "<tool_output>\n";
+    const CLOSE: &str = "\n</tool_output>";
+    let mut out = String::with_capacity(OPEN.len() + text.len() + CLOSE.len());
+    out.push_str(OPEN);
+    let mut parts = text.split('<');
+    out.push_str(parts.next().unwrap());
+    for part in parts {
+        let marker = part.split_once('>').is_some_and(|(tag, _)| {
+            tag.trim_matches(|c: char| c == '/' || c.is_whitespace())
+                .eq_ignore_ascii_case("tool_output")
+        });
+        out.push_str(if marker { "&lt;" } else { "<" });
+        out.push_str(part);
+    }
+    out.push_str(CLOSE);
+    out
+}
+
 /// One block in the Messages format.
 pub fn messages_block(block: &Block) -> Result<String, ModelError> {
     Ok(match block {
@@ -349,7 +370,7 @@ pub fn messages_block(block: &Block) -> Result<String, ModelError> {
             raw(args)?
         ),
         Block::Result { id, text, error } => {
-            json!({"type":"tool_result","tool_use_id":id,"content":text,"is_error":error})
+            json!({"type":"tool_result","tool_use_id":id,"content":tool_output(text),"is_error":error})
                 .to_string()
         }
         Block::Opaque { raw: item, .. } => raw(item)?.to_owned(),
@@ -378,7 +399,8 @@ pub fn responses_block(block: &Block) -> Result<String, ModelError> {
             call.to_string()
         }
         Block::Result { id, text, .. } => {
-            json!({"type":"function_call_output","call_id":id,"output":text}).to_string()
+            json!({"type":"function_call_output","call_id":id,"output":tool_output(text)})
+                .to_string()
         }
         Block::Opaque { raw: item, .. } => raw(item)?.to_owned(),
     })

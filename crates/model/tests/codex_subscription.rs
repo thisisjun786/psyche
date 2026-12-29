@@ -278,8 +278,14 @@ async fn one_client_serves_tool_calls_and_later_messages_without_running_a_tool(
             .find(|i| i["type"] == "function_call_output" && i["call_id"] == call);
         found.unwrap()["output"].as_str().unwrap().to_owned()
     };
-    assert_eq!(output("b"), "denied by policy");
-    assert_eq!(output("a"), long);
+    assert_eq!(
+        output("b"),
+        "<tool_output>\ndenied by policy\n</tool_output>"
+    );
+    assert_eq!(
+        output("a"),
+        format!("<tool_output>\n{long}\n</tool_output>")
+    );
     let last = sent[2]["history"].as_array().unwrap().last().unwrap();
     assert_eq!(last["content"][0]["text"], "Second");
 

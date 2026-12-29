@@ -293,18 +293,22 @@ async fn in_flight(format: Format, copy: bool) {
     let assistant = messages.iter().find(|m| m["role"] == "assistant").unwrap();
     assert_eq!(assistant["content"][0]["text"], psyche_record::WITHDRAWN);
     let result = messages.last().unwrap();
+    let withdrawn = format!(
+        "<tool_output>\n{}\n</tool_output>",
+        psyche_record::WITHDRAWN
+    );
     match format {
         Format::Messages => {
             assert_eq!(result["role"], "user");
             let block = &result["content"][0];
             assert_eq!(block["type"], "tool_result");
             assert_eq!(block["tool_use_id"], "survey");
-            assert_eq!(block["content"], psyche_record::WITHDRAWN);
+            assert_eq!(block["content"], withdrawn);
         }
         Format::Responses => {
             assert_eq!(result["type"], "function_call_output");
             assert_eq!(result["call_id"], "survey");
-            assert_eq!(result["output"], psyche_record::WITHDRAWN);
+            assert_eq!(result["output"], withdrawn);
         }
     }
     assert!(!next.body.to_string().contains(WORDS));

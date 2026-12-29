@@ -185,7 +185,8 @@ class Gateway(HTTPServer):
         if not call and prompt.startswith("Lookup "):
             self.tool_ns.append(now - self.sent)
             block = {"type": "tool_result", "tool_use_id": f"call_{self.count - 1}",
-                     "content": SAMPLE, "is_error": False}
+                     "content": SAMPLE if self.engine == "pi" else f"<tool_output>\n{SAMPLE}\n</tool_output>",
+                     "is_error": False}
         else:
             block = {"type": "text", "text": prompt}
         self.history.append(("user", block))
@@ -202,6 +203,8 @@ class Gateway(HTTPServer):
         require(actual == self.history, "Incorrect or unmasked conversation history")
         if block["type"] == "tool_result":
             self.sample = actual[-1][1]["content"]
+            if self.engine != "pi":
+                self.sample = self.sample.removeprefix("<tool_output>\n").removesuffix("\n</tool_output>")
         if call:
             reply = {"type": "tool_use", "name": TOOL, "id": f"call_{self.count}", "input": {"name": "sample"}}
         else:

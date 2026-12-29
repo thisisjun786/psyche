@@ -80,6 +80,10 @@ fn start() -> Result<Exit, Failure> {
 }
 
 fn main() -> ExitCode {
+    #[cfg(target_os = "linux")]
+    if let Some(status) = psyche_runtime::external::supervisor_entry() {
+        return status;
+    }
     let ended = start();
     // An official client may still be saving its sign-in after a stop.
     if !psyche_model::settle(Duration::from_secs(1)) {

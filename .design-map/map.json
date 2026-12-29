@@ -3313,9 +3313,9 @@
         474
       ],
       "proof": {
-        "commit": "6af5402d09c9c61b12ef83edecfbd73c5c2a181c",
+        "commit": "48811a8d3af3bdc5fb8c94242c632ccdd3bd13fd",
         "checked_at": "2026-12-30",
-        "evidence": "119 masking and 190 record tests passed. YAML keys protect nested secrets across tags, anchors and bare list markers in streamed input. Public siblings keep their versions."
+        "evidence": "120 masking and 190 record tests passed. Braces in prefixed Python strings preserve secret boundaries across streamed lines. Public siblings keep their versions."
       }
     },
     {

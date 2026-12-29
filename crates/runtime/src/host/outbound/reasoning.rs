@@ -37,14 +37,15 @@ struct Thinking {
     signature: String,
 }
 
-/// Whether text outside the carrier slot starts with a signed envelope.
-/// Requiring a one-word label leaves prose that mentions the marker alone.
-pub(super) fn misplaced(value: &str) -> bool {
-    value.split_once(MARKER).is_some_and(|(label, _)| {
-        label
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
-    })
+/// The encoded part of a signed envelope with a one-word gateway label.
+/// The carrier slot and the check for misplaced carriers share this rule, so an
+/// accepted envelope cannot pass uninspected elsewhere.
+pub(super) fn envelope(value: &str) -> Option<&str> {
+    let (label, encoded) = value.split_once(MARKER)?;
+    label
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+        .then_some(encoded)
 }
 
 fn replace(raw: &str, token: &RawValue, value: &str) -> Json {
@@ -134,9 +135,11 @@ impl Privacy<'_> {
             // immutable fields with its normal protected-answer outcome.
             // Encoded envelopes need additional inspection before that check.
             let signed = (kind == Some("reasoning"))
-                .then(|| value.split_once(MARKER))
-                .flatten()
-                .map(|(_, encoded)| encoded);
+                .then(|| envelope(&value))
+                .flatten();
+            if kind == Some("reasoning") && signed.is_none() && value.contains(MARKER) {
+                return Err(blocked());
+            }
             if !recording || signed.is_some() {
                 self.literal(&value)?;
                 self.literals(raw)?;
@@ -322,6 +325,25 @@ mod tests {
                 assert!(privacy.received(&mut blocks).is_err());
                 assert!(privacy.protect(&mut blocks).is_err());
             }
+        }
+    }
+
+    #[test]
+    fn an_accepted_label_is_refused_outside_its_slot() {
+        let body = r#"{"type":"thinking","thinking":"Plan","signature":"c2lnbmVk"}"#;
+        let privacy = Privacy(&[]);
+        for (prefix, accepted) in [
+            (PREFIX, true),
+            ("other_hub.v2-claude1:", true),
+            ("-claude1:", true),
+            ("a hub-claude1:", false),
+            ("hub/1-claude1:", false),
+        ] {
+            let mut blocks = vec![labelled(prefix, body)];
+            assert_eq!(privacy.received(&mut blocks).is_ok(), accepted);
+            assert_eq!(privacy.protect(&mut blocks).is_ok(), accepted);
+            let moved = json!({"value": format!("{prefix}{}", STANDARD.encode(body))});
+            assert_eq!(privacy.json(&Json(moved.to_string())).is_err(), accepted);
         }
     }
 

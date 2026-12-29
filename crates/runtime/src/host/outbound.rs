@@ -262,7 +262,7 @@ impl Privacy<'_> {
             let value = token.next().ok_or_else(blocked)?.map_err(|_| blocked())?;
             // A carrier outside its typed slot cannot bypass the envelope
             // check by escaping the prefix in the original JSON.
-            if reasoning::misplaced(&value) {
+            if reasoning::envelope(&value).is_some() {
                 return Err(blocked());
             }
             self.exact(&value)?;

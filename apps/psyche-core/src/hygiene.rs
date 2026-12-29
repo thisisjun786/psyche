@@ -33,9 +33,10 @@ const WORKING_MS: i64 = 30 * DAY_MS;
 /// Moirai recalls across every folder of an owner, so its memories share one
 /// project. A product that separates projects binds its own.
 const PROJECT: &str = "conversation";
-/// Runs whose use may still be unreported, because an earlier process ended
-/// first. Below [`psyche_cognition::mind::hygiene::EVENTS_KEPT`], so a run seen
-/// twice counts once.
+/// Runs reported at a time, and how far to look back for one that an earlier
+/// process left half reported. Each memory remembers the last
+/// [`psyche_cognition::mind::hygiene::EVENTS_KEPT`] events of a kind. That is
+/// twice as many, so a run seen twice counts once.
 const RECENT_RUNS: usize = 32;
 /// The conversation has to rest this long before pages are drawn.
 const REST_MS: u64 = 10 * 60 * 1_000;
@@ -79,6 +80,12 @@ struct State {
     /// Ended runs whose use is stored. A late result raises the revision, and
     /// the run is read again.
     reported: HashSet<SourceRef>,
+    /// When the last reported run ended. Unknown at first and after a failure,
+    /// and then the store tells.
+    until: Option<At>,
+    /// When the next memory leaves the working set.
+    due: Option<Moment>,
+    tried: u64,
     /// Seat records looked at for new memories.
     through: Option<u64>,
 }
@@ -144,22 +151,29 @@ impl Hygiene {
 
     /// Do the same after each exchange. Cheap when there is nothing new.
     pub async fn tend(&self, now: At) -> Result<Settled, Unsure> {
+        let tried = now;
         let now = moment(now);
         let live = Authority(self.seat.as_ref());
         let book = self.book(&live);
-        let (first, through) = {
-            let state = self.state();
-            (state.through.is_none(), state.through)
+        let (through, until, due) = {
+            let mut state = self.state();
+            state.tried = tried.0;
+            // Taken, so that a failure below leaves it unknown.
+            (state.through, state.until.take(), state.due)
         };
+        let first = through.is_none();
+        let quiet = due.is_none_or(|due| now < due);
         let after = match through {
             Some(seq) => seq,
             None => book.through().await?,
         };
         let (pending, last) = self.learned(after).await?;
-        let runs = self.unreported().await?;
+        let (runs, until) = self.unreported(&book, until).await?;
         let ranks = self.state().ranks.clone();
-        if !first && pending.is_empty() && runs.is_empty() && ranks.is_empty() {
-            self.state().through = Some(last);
+        if !first && quiet && pending.is_empty() && runs.is_empty() && ranks.is_empty() {
+            let mut state = self.state();
+            state.through = Some(last);
+            state.until = until;
             return Ok(Settled::default());
         }
         let mut texts = BTreeMap::new();
@@ -172,9 +186,12 @@ impl Hygiene {
             }
             texts.extend(pending.iter().map(|m| (m.source.clone(), m.text.clone())));
         }
-        let events: Vec<_> = runs
-            .iter()
-            .flat_map(|(run, at)| reports(run, moment(*at), &texts))
+        let events: Vec<Vec<_>> = runs
+            .chunks(RECENT_RUNS)
+            .map(|batch| {
+                let of = |(run, at): &(Stretch, At)| reports(run, moment(*at), &texts);
+                batch.iter().flat_map(of).collect()
+            })
             .collect();
         let stored: Vec<_> = ranks.iter().map(|(seq, r)| (record(*seq), *r)).collect();
         let settled = book.settle(now, &pending, &events, &stored).await?;
@@ -193,6 +210,8 @@ impl Hygiene {
         let mut state = self.state();
         state.habits = Arc::new(habits);
         state.through = Some(last);
+        state.until = until.max(runs.last().map(|(_, at)| *at));
+        state.due = settled.next;
         state.ranks.retain(|seq, rank| ranks.get(seq) != Some(rank));
         state
             .reported
@@ -240,9 +259,26 @@ impl Hygiene {
         }
     }
 
-    async fn unreported(&self) -> Result<Vec<(Stretch, At)>, Unsure> {
-        let ended = self.past.ended(&self.owner).await?;
-        let recent = &ended[ended.len().saturating_sub(RECENT_RUNS)..];
+    /// Ended runs whose use is not stored yet, oldest first, and when the last
+    /// stored one ended.
+    async fn unreported(
+        &self,
+        book: &MemoryBook<'_>,
+        until: Option<At>,
+    ) -> Result<(Vec<(Stretch, At)>, Option<At>), Unsure> {
+        let mut ended = self.past.ended(&self.owner).await?;
+        ended.sort_by_key(|(_, at)| *at);
+        let until = match until {
+            Some(at) => Some(at),
+            None => {
+                let shown = book.exposures().await?;
+                let known = |run: &SourceRef| shown.contains(&event(run, SHOWN));
+                let last = ended.iter().rfind(|(run, _)| known(run));
+                last.map(|(_, at)| *at)
+            }
+        };
+        let stored = ended.partition_point(|(_, at)| until.is_some_and(|until| *at <= until));
+        let recent = &ended[stored.saturating_sub(RECENT_RUNS)..];
         let new: BTreeMap<_, _> = {
             let state = self.state();
             recent
@@ -252,7 +288,7 @@ impl Hygiene {
                 .collect()
         };
         if new.is_empty() {
-            return Ok(vec![]);
+            return Ok((vec![], until));
         }
         let sources: Vec<_> = new.keys().cloned().collect();
         let mut runs: Vec<_> = self
@@ -263,7 +299,15 @@ impl Hygiene {
             .filter_map(|run| new.get(&run.source).map(|at| (run, *at)))
             .collect();
         runs.sort_by_key(|(_, at)| *at);
-        Ok(runs)
+        Ok((runs, until))
+    }
+
+    /// When upkeep has work of its own. After a failure it waits a while.
+    fn wake_at(&self) -> Option<At> {
+        let state = self.state();
+        let due = At(u64::try_from(state.due?.0).unwrap_or(0));
+        let again = At(state.tried.saturating_add(REST_MS));
+        Some(if due.0 <= state.tried { again } else { due })
     }
 }
 
@@ -284,6 +328,13 @@ impl UsageLedger for Hygiene {
             self.state().ranks.extend(ranks);
         }
     }
+}
+
+const SHOWN: &str = "shown";
+
+/// The stable ID of what one run did.
+fn event(run: &SourceRef, what: &str) -> String {
+    format!("{}#{what}", run.id)
 }
 
 /// The records behind the memories that one run was given.
@@ -341,13 +392,13 @@ fn reports(run: &Stretch, at: Moment, texts: &BTreeMap<Ref, String>) -> Vec<Repo
     let attached = repeated(&given, &asked, &words(&task));
     let report = |source: &Ref, what: &str, signal| Report {
         source: source.clone(),
-        event: format!("{}#{what}", run.source.id),
+        event: event(&run.source, what),
         signal,
         at,
     };
     let mut found: Vec<_> = given
         .iter()
-        .map(|(source, _)| report(source, "shown", Signal::Exposed))
+        .map(|(source, _)| report(source, SHOWN, Signal::Exposed))
         .collect();
     found.extend(used.iter().map(|s| report(s, "used", Signal::ConfirmedUse)));
     found.extend(
@@ -522,8 +573,12 @@ impl Worker for Tended {
         _: At,
     ) -> BoxFuture<'a, Result<Option<At>, WorkerError>> {
         Box::pin(async move {
-            let rest = self.rest();
-            Ok((!rest.done).then(|| At(rest.since.saturating_add(REST_MS))))
+            let page = {
+                let rest = self.rest();
+                (!rest.done).then(|| At(rest.since.saturating_add(REST_MS)))
+            };
+            let upkeep = self.hygiene.as_ref().and_then(|h| h.wake_at());
+            Ok(page.into_iter().chain(upkeep).min())
         })
     }
 

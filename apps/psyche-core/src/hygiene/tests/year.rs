@@ -314,6 +314,8 @@ async fn live(url: String) {
         assert_eq!(row.working, kept, "{row:?}");
     }
 
+    silence(&year).await;
+
     // Learned a year ago and never used, but asked about directly.
     assert!(!year.row(LAST, "cellar ladder").await.working);
     let note = year.ask(LAST, "Where does the spare key hang?").await;
@@ -353,6 +355,18 @@ async fn absence(year: &Year, now: At) {
     )
     .await
     .unwrap();
+    // Far more exchanges than one batch holds, each using an archived memory.
+    const USES: u64 = 100;
+    let plumber = year.row(261, "Lindqvist").await.stored;
+    for n in 0..USES {
+        let lines = vec![
+            person("Who is my plumber?"),
+            noted(&[sequence(&plumber.memory.source).unwrap()]),
+            agent("That is Otto Lindqvist."),
+        ];
+        let at = At(year.at(241).0 + n * 1_000);
+        year.diary.add(&format!("missed/{n}"), at, lines);
+    }
     let before = year.sizes().await;
     assert!(year.hygiene.open(now).await.is_err());
     assert_eq!(year.sizes().await, before);
@@ -365,6 +379,34 @@ async fn absence(year: &Year, now: At) {
     let left = REMARKS as i64;
     assert_eq!(after.0 + after.1, before.0 + before.1 + left);
     assert_eq!(after.1, before.1 + settled.archived as i64);
+    // Each one counts, and counts once after another start.
+    let uses = async || year.row(261, "Lindqvist").await.stored.usage;
+    let used = uses().await;
+    assert_eq!(used.confirmed, plumber.usage.confirmed + USES);
+    assert_eq!(used.exposures, plumber.usage.exposures + USES);
+    let restarted = Hygiene::new(
+        year.hygiene.store.clone(),
+        year.seat.clone(),
+        year.diary.clone(),
+        owner(),
+    );
+    assert_eq!(restarted.open(now).await.unwrap().counted, 0);
+    assert_eq!(uses().await, used);
+}
+
+/// Nobody says anything, and the next memory still leaves on time.
+async fn silence(year: &Year) {
+    let now = At(year.at(LAST).0 + REST_MS);
+    year.work(now).await;
+    let due = year.worker.wake_at(&owner(), now).await.unwrap().unwrap();
+    assert!(due > now);
+    let (working, archived) = year.sizes().await;
+    year.work(At(due.0 - 1)).await;
+    assert_eq!(year.sizes().await, (working, archived));
+    year.work(due).await;
+    assert!(year.sizes().await.1 > archived);
+    let next = year.worker.wake_at(&owner(), due).await.unwrap();
+    assert!(next.is_some_and(|at| at > due), "{next:?}");
 }
 
 /// Equal relevance is decided by use, which fades. More relevance always wins.

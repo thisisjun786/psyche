@@ -365,12 +365,12 @@ async fn settling_stores_everything_and_its_use_before_it_archives_anything() {
         signal,
         at: day(45),
     };
-    let events = [
+    let events = [vec![
         event("root", Signal::ConfirmedUse),
         event("record:700", Signal::HandoffAttached),
         event("record:3", Signal::Exposed),
         event("gone", Signal::ConfirmedUse),
-    ];
+    ]];
     let reason = Usage::default().reason(day(45), day(1), 0.1 + 0.2);
     let selection = Selection::ExcludedByBudget;
     let audit = RankAudit { reason, selection };
@@ -381,12 +381,14 @@ async fn settling_stores_everything_and_its_use_before_it_archives_anything() {
         left_out: left_out.clone(),
         counted: 3,
         archived: 698,
+        next: Some(day(55)),
     };
     assert_eq!(settled, Ok(expected));
     // The same call after a lost acknowledgement changes nothing.
     let again = book.settle(day(50), &pending, &events, &ranks).await;
     let expected = Settled {
         left_out,
+        next: Some(day(55)),
         ..Settled::default()
     };
     assert_eq!(again, Ok(expected));
@@ -403,6 +405,8 @@ async fn settling_stores_everything_and_its_use_before_it_archives_anything() {
     assert_eq!(seen[0].stored.ranked, Some(last));
     assert_eq!(seen[0].stored.usage.exposures, 1);
     assert_eq!(seen[0].stored.memory, backlog[1]);
+    let remembered = book.exposures().await.unwrap();
+    assert_eq!(remembered, ["run/1#record:3".to_owned()].into());
     let habits = book.habits().await.unwrap();
     assert_eq!(habits.len(), 700);
     let used = habits.iter().filter(|(_, _, u)| u.last_used_at.is_some());

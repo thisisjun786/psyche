@@ -72,7 +72,8 @@ project, and pass the live withdrawal authority, also for a restored database.
   or its stored copy, or that its text cannot be stored. Fix or remove it.
 - `settle` does the same for a long absence in short transactions, and also stores
   the reported uses before it archives. A failure leaves a stored prefix and
-  archives nothing. Continue after `through`.
+  archives nothing. Continue after `through`. For the uses, `exposures` returns the
+  event IDs that memories remember. `next` in the result says when to call again.
 - A row is due from its `prune_at` on, unless a confirmed use or handoff is younger
   than the time from `created_at` to `prune_at`.
 - `demote` removes one exact record from the working set. It stays readable

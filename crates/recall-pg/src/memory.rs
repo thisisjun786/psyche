@@ -9,7 +9,7 @@ use psyche_cognition::mind::{
 };
 use psyche_outlets::outlets::SourceRef;
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 type Result<T> = std::result::Result<T, Unsure>;
 
@@ -69,6 +69,8 @@ pub struct Settled {
     /// Events that were new.
     pub counted: usize,
     pub archived: usize,
+    /// When the next memory is due, unless it is used before.
+    pub next: Option<Moment>,
 }
 
 pub struct Search {
@@ -264,6 +266,24 @@ impl<'a> MemoryBook<'a> {
             .collect()
     }
 
+    /// IDs of the latest exposures that memories here remember. A host that
+    /// starts again finds in them how far its reports came.
+    pub async fn exposures(&self) -> Result<BTreeSet<String>> {
+        let mut db = self.pool.get().await.map_err(unavailable)?;
+        let tx = self.begin(&mut db, false).await?;
+        let rows = tx
+            .query(
+                "SELECT DISTINCT e.id FROM psyche_seat.memories m,
+                        jsonb_array_elements_text(m.payload->'exposures') AS e(id)
+                 WHERE m.seat=$1 AND m.owner=$2 AND m.project=$3 AND (NOT m.private OR $4)",
+                &[&self.seat, &self.owner, &self.project, &self.private],
+            )
+            .await
+            .map_err(unavailable)?;
+        tx.commit().await.map_err(unavailable)?;
+        Ok(rows.iter().map(|r| r.get(0)).collect())
+    }
+
     /// Matches words in the first 65,536 characters of each text, since
     /// PostgreSQL rejects larger vectors. The selected text is complete.
     pub async fn search(&self, now: Moment, words: &str, limit: usize) -> Result<Search> {
@@ -427,13 +447,14 @@ impl<'a> MemoryBook<'a> {
     /// archive what is due. Use this after an absence, before the conversation
     /// goes on. Work moves in short transactions, in order, so an interruption
     /// leaves a stored prefix and the same call can finish later. Nothing is
-    /// archived while an earlier part could not be stored. Conflicts fail as
-    /// they do in [`Self::resume`].
+    /// archived while an earlier part could not be stored. Each batch of events
+    /// is stored before the next one, so give them oldest first. Conflicts fail
+    /// as they do in [`Self::resume`].
     pub async fn settle(
         &self,
         now: Moment,
         pending: &[Memory],
-        events: &[Report],
+        events: &[Vec<Report>],
         ranks: &[(Ref, LastRank)],
     ) -> Result<Settled> {
         self.check(pending.iter())?;
@@ -441,16 +462,22 @@ impl<'a> MemoryBook<'a> {
         for chunk in pending.chunks(CHUNK) {
             done.left_out.extend(self.flush(chunk).await?);
         }
-        done.counted = self.report(events, ranks).await?;
+        for batch in events {
+            done.counted += self.report(batch, &[]).await?;
+        }
+        self.report(&[], ranks).await?;
         let mut db = self.pool.get().await.map_err(unavailable)?;
         let tx = self.begin(&mut db, false).await?;
-        let due: Vec<Ref> = self
-            .rows(&tx, None, true, None)
-            .await?
-            .into_iter()
-            .filter(|(row, _)| row.stored.prunable(now))
-            .map(|(row, _)| row.stored.memory.source)
-            .collect();
+        let mut due = Vec::new();
+        for (row, _) in self.rows(&tx, None, true, None).await? {
+            if row.stored.prunable(now) {
+                due.push(row.stored.memory.source);
+            } else if let at = row.stored.prunable_at()
+                && at < Moment(i64::MAX)
+            {
+                done.next = Some(done.next.map_or(at, |next| next.min(at)));
+            }
+        }
         tx.commit().await.map_err(unavailable)?;
         drop(db);
         for chunk in due.chunks(CHUNK) {

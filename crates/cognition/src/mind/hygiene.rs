@@ -98,11 +98,23 @@ impl Stored {
     /// Whether an idle sweep may take it out of the working set. A confirmed
     /// use or handoff keeps it for as long again as a new memory gets.
     pub fn prunable(&self, now: Moment) -> bool {
+        !self.memory.retention.permits(now) || now >= self.window_end()
+    }
+
+    /// When the working set stops needing it, if nothing changes until then.
+    pub fn prunable_at(&self) -> Moment {
+        match self.memory.retention {
+            Retention::Until(end) => end.min(self.window_end()),
+            _ => self.window_end(),
+        }
+    }
+
+    fn window_end(&self) -> Moment {
         let m = &self.memory;
         let window = m.prune_at.0.saturating_sub(m.created_at.0);
-        let used = |at: Moment| now.0 < at.0.saturating_add(window);
-        !m.retention.permits(now)
-            || (now >= m.prune_at && !self.usage.last_used_at.is_some_and(used))
+        let after = |used: Moment| Moment(used.0.saturating_add(window));
+        let kept = self.usage.last_used_at.map(after);
+        kept.map_or(m.prune_at, |end| end.max(m.prune_at))
     }
 
     /// Keep the newest ranking only. False if this one is not newer.
@@ -202,15 +214,18 @@ mod tests {
             opening: Opening::None,
         });
         assert!(!row.prunable(Moment(129)));
+        assert_eq!(row.prunable_at(), Moment(130));
         assert!(row.prunable(Moment(130)));
         assert!(row.apply("shown", Signal::Exposed, Moment(128)));
         assert!(row.prunable(Moment(130)));
         assert!(row.apply("used", Signal::ConfirmedUse, Moment(120)));
         assert!(!row.prunable(Moment(149)));
         assert!(row.prunable(Moment(150)));
+        assert_eq!(row.prunable_at(), Moment(150));
         // A lapsed retention outweighs any use.
         row.memory.retention = Retention::Until(Moment(125));
         assert!(row.prunable(Moment(125)));
+        assert_eq!(row.prunable_at(), Moment(125));
         row.memory.retention = Retention::Permanent;
         row.memory.prune_at = Moment(i64::MAX);
         assert!(!row.prunable(Moment(i64::MAX - 1)));

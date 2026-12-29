@@ -138,6 +138,7 @@ fn extraction(run: &Private, held: bool) -> Value {
         .as_array()
         .unwrap()
         .iter()
+        .filter(|row| !row["text"].as_str().unwrap().ends_with('?'))
         .map(|row| {
             let mut claim = json!({"line":row["line"],"text":row["text"],
                 "holder":row["speaker"],"kind":"fact"});
@@ -153,7 +154,7 @@ fn extraction(run: &Private, held: bool) -> Value {
 impl Run {
     /// Do all the work the engine offers, answering like a careful model.
     fn settle(&mut self, held: bool) {
-        for _ in 0..64 {
+        for _ in 0..256 {
             let Some(todo) = block(self.engine.next(&owner(), NOW)).unwrap() else {
                 return;
             };
@@ -320,6 +321,45 @@ fn a_repeated_statement_is_linked_without_a_model_and_survives_the_first() {
     assert_eq!(run.asked, ["form_draw"; 3]);
     let data = run.hear("b", "Which tea does Nia like?").to_string();
     assert!(data.contains("enjoys") && !data.contains("likes"));
+}
+
+#[test]
+fn a_repeat_is_found_behind_many_closer_lines() {
+    let ask = |i: usize| -> &'static str { format!("q{i}").leak() };
+    let mut talks = vec![("one", JANUARY, "Nia likes green tea.")];
+    // Either claim has more than one page of lines closer than the other claim.
+    let asked = ["Nia likes green tea?", "Nia enjoys green tea?"];
+    talks.extend((0..140).map(|i| (ask(i), JANUARY + DAY, asked[i % 2])));
+    talks.push(("two", MAY, "Nia enjoys green tea."));
+    let mut run = open(talks, true);
+    run.settle(false);
+    assert_eq!(run.claims().len(), 2);
+    assert_eq!(run.verdicts().len(), 1);
+}
+
+#[test]
+fn a_repeat_links_to_a_statement_whose_own_comparison_was_given_up() {
+    let mut run = open(
+        vec![
+            ("one", JANUARY, "Nia likes green tea."),
+            ("two", MAY, "Nia enjoys green tea."),
+        ],
+        true,
+    );
+    while run.claims().len() < 2 {
+        let todo = block(run.engine.next(&owner(), NOW)).unwrap().unwrap();
+        run.step(todo, false);
+    }
+    block(run.engine.follow(&owner(), &Cancel::default())).unwrap();
+    let mut ledger = block(run.engine.ledger(&owner())).unwrap();
+    let given_up = [run.claims()[0].0].into();
+    let none = super::super::link::Pairs::default();
+    let work = block(run.engine.think(&owner(), &mut ledger, 1, &none, &given_up)).unwrap();
+    let linked = work.iter().any(|w| {
+        matches!(w, super::super::Work::Ready(step, rows)
+            if step.key.0.contains("duplicate") && rows.iter().any(|r| r.kind == kind::VERDICT))
+    });
+    assert!(linked);
 }
 
 #[test]

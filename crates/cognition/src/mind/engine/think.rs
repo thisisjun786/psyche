@@ -325,7 +325,8 @@ impl Engine {
                 if material.fresh.len() != ids.len() {
                     return Err(error("fresh claims changed during follow"));
                 }
-                if !deferred.is_empty() {
+                // A repeat rests on nothing unsettled, so it can join any.
+                if !deferred.is_empty() && name != "duplicate" {
                     material.near.retain(|k| !deferred.contains(&k.seq));
                     let sources = super::material::evidence(&material);
                     material.said.retain(|s| sources.contains(&s.source));

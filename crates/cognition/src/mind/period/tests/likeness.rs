@@ -108,6 +108,7 @@ fn a_visible_difference_outweighs_close_vectors() {
     ended.claim.held.to = Some(Moment(1));
     for fresh in [
         say(2, "Ada lives in Busan."),
+        say(2, "Ada lives in Seoulton."),
         say(2, "Ada does not live in Seoul."),
         say(2, "Ada no longer lives in Seoul."),
         say(2, "Ada lives in 2 places in Seoul."),
@@ -123,6 +124,11 @@ fn a_visible_difference_outweighs_close_vectors() {
             fresh.claim.text
         );
     }
+    // A short name inside another word is not a mention of it.
+    let mut ann = say(2, "Ada visits every week.");
+    ann.claim.about.push("Ann".into());
+    let annual = say(1, "Ada visits the annual fair every week.");
+    assert!(links(vec![annual], vec![ann], &[(2, 1)]).is_empty());
     let mut replaced = old;
     replaced.replaced_by = Some(9);
     assert!(
@@ -242,4 +248,29 @@ fn an_opposite_relation_is_a_conflict_and_not_a_repeat() {
     assert!(link(say(1, "Ada likes tea."), say(2, "Ada hates tea.")).is_empty());
     let korean = link(say(1, "준은 차를 좋아한다."), say(2, "준은 차를 싫어한다."));
     assert!(korean.is_empty());
+}
+
+#[test]
+fn numbers_and_names_keep_their_order() {
+    let link = |a: &str, b: &str| {
+        let named = |seq, text| {
+            let mut row = say(seq, text);
+            row.claim.about = vec!["Ann".into(), "Ben".into()];
+            row
+        };
+        links(vec![named(1, a)], vec![named(2, b)], &[(2, 1)]).len()
+    };
+    for (a, b) in [
+        ("The budget is 1.5 million.", "The budget is 5.1 million."),
+        ("The budget is 1.5 million.", "The budget is 15 million."),
+        ("It opens from 3 to 5.", "It opens from 5 to 3."),
+        ("Ann paid Ben.", "Ben paid Ann."),
+    ] {
+        assert_eq!(link(a, b), 0, "{a} {b}");
+    }
+    let same = ("The budget is 1.5 million.", "Its budget is (1.5) million");
+    assert_eq!(link(same.0, same.1), 1);
+    assert_eq!(link("Ann paid Ben.", "Ann has paid Ben."), 1);
+    // A name can be implied by the text and listed only beside it.
+    assert_eq!(link("Ann paid Ben.", "She paid Ben."), 1);
 }

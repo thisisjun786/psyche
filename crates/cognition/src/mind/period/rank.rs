@@ -12,6 +12,14 @@ fn words(text: &str) -> impl Iterator<Item = String> + '_ {
         .map(str::to_lowercase)
 }
 
+/// Every number as written and in order. "1.5" is neither "5.1" nor "15".
+fn amounts(text: &str) -> impl Iterator<Item = &str> {
+    text.split_whitespace()
+        .map(|w| w.trim_start_matches(['(', '"', '\'']))
+        .map(|w| w.trim_end_matches(['.', ',', ';', ':', '!', '?', ')', '"', '\'']))
+        .filter(|w| w.contains(char::is_numeric))
+}
+
 // Words that turn a statement around. "Don't" splits into "don" and "t".
 fn negates(word: &str) -> bool {
     matches!(
@@ -44,6 +52,18 @@ fn negates(word: &str) -> bool {
     ) || ["않", "없", "아니", "그만", "싫"]
         .iter()
         .any(|s| word.contains(s))
+}
+
+/// Where `name` stands in `text` as a word of its own. A Korean particle may follow
+/// it directly, so only an ASCII name must also end there.
+fn mention(text: &str, name: &str) -> Option<usize> {
+    let mut found = text.match_indices(name).map(|(at, _)| at);
+    found.find(|&at| {
+        let before = text[..at].chars().next_back();
+        let after = text[at + name.len()..].chars().next();
+        !before.is_some_and(char::is_alphanumeric)
+            && !(name.is_ascii() && after.is_some_and(|c| c.is_ascii_alphanumeric()))
+    })
 }
 
 struct Topic {
@@ -125,17 +145,28 @@ impl Topic {
         let text = text.to_lowercase();
         self.names
             .iter()
-            .any(|n| !other.names.contains(n) && !text.contains(n.as_str()))
-            || self.proper.iter().any(|n| !text.contains(n.as_str()))
+            .any(|n| !other.names.contains(n) && mention(&text, n).is_none())
+            || self.proper.iter().any(|n| mention(&text, n).is_none())
     }
 
-    fn marks(&self) -> BTreeSet<&str> {
-        let marked = |w: &&String| w.contains(char::is_numeric) || negates(w);
-        self.terms
-            .iter()
-            .filter(marked)
-            .map(String::as_str)
-            .collect()
+    fn negations(&self) -> BTreeSet<&str> {
+        let words = self.terms.iter().map(String::as_str);
+        words.filter(|w| negates(w)).collect()
+    }
+
+    /// Names that both texts mention, in the order `text` gives them.
+    /// "Ann paid Ben" is not "Ben paid Ann".
+    fn name_order(&self, other: &Self, text: &str, second: &str) -> Vec<String> {
+        let (text, second) = (text.to_lowercase(), second.to_lowercase());
+        let names = [&self.names, &self.proper, &other.names, &other.proper];
+        let names: BTreeSet<_> = names.into_iter().flatten().collect();
+        let mut found: Vec<_> = names
+            .into_iter()
+            .filter(|n| mention(&second, n).is_some())
+            .filter_map(|n| Some((mention(&text, n)?, n.clone())))
+            .collect();
+        found.sort();
+        found.into_iter().map(|(_, n)| n).collect()
     }
 }
 
@@ -164,13 +195,16 @@ impl Topics {
     pub(super) fn differ(&self, pair: Pair<'_>) -> bool {
         let a = &self.rows[&pair.old.seq];
         let b = &self.rows[&pair.fresh.seq];
-        a.marks() != b.marks()
+        let (old, fresh) = (&pair.old.claim.text, &pair.fresh.claim.text);
+        a.negations() != b.negations()
+            || amounts(old).ne(amounts(fresh))
             || a.object
                 .as_ref()
                 .zip(b.object.as_ref())
                 .is_some_and(|(x, y)| x != y || a.slot != b.slot)
-            || a.names_more(b, &pair.fresh.claim.text)
-            || b.names_more(a, &pair.old.claim.text)
+            || a.names_more(b, fresh)
+            || b.names_more(a, old)
+            || a.name_order(b, old, fresh) != b.name_order(a, fresh, old)
     }
 
     /// How strongly two statements look like one slot with two values. A

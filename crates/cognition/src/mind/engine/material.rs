@@ -4,7 +4,7 @@ use super::{order::Numbers, record};
 use crate::mind::{
     claim::Ref,
     period::SAME,
-    ports::{Hit, Item, Kept, Scope, Use},
+    ports::{Hit, Item, Kept, Scope, Use, View},
     thought::Material,
 };
 use psyche_outlets::{Cancel, Owner, commit::Unsure, outlets::SourceRef, run::WorkerError};
@@ -40,6 +40,37 @@ async fn ranked<F: Future<Output = Result<Vec<Hit>, Unsure>>>(
     }
     path.truncate(PATH_LIMIT);
     Ok(path)
+}
+
+/// Claims at least `SAME` close to a vector. Original lines rank among them,
+/// so widen the search until enough claims appear or the hits grow distant.
+async fn same_claims(
+    view: &dyn View,
+    owner: &Owner,
+    vector: &[f32],
+) -> Result<Vec<u64>, WorkerError> {
+    let mut limit = PATH_LIMIT * 2;
+    loop {
+        let hits = view
+            .by_meaning(owner, vector, Scope::default(), limit)
+            .await
+            .map_err(unsure)?;
+        let close = hits.iter().filter(|hit| hit.score >= SAME);
+        let ended = close.clone().count() < limit;
+        let claims: Vec<_> = close
+            .filter_map(|hit| match hit.item {
+                Item::Claim(seq) => Some(seq),
+                Item::Said(_) => None,
+            })
+            .take(PATH_LIMIT)
+            .collect();
+        if ended || claims.len() == PATH_LIMIT {
+            return Ok(claims);
+        }
+        limit = limit
+            .checked_mul(2)
+            .ok_or_else(|| WorkerError("search overflow".into()))?;
+    }
 }
 
 fn visible(row: &Kept, owner: &Owner, fallen: &BTreeSet<SourceRef>) -> bool {
@@ -146,10 +177,17 @@ impl super::Engine {
         let mut near = BTreeSet::new();
         for (index, seed) in material.fresh.iter().enumerate() {
             // Identical wording needs no model.
-            let mut found = view
+            // On equal scores a claim comes before an original line.
+            let ids: Vec<_> = view
                 .by_words(owner, &seed.claim.text, Scope::default(), PATH_LIMIT)
                 .await
-                .map_err(unsure)?;
+                .map_err(unsure)?
+                .into_iter()
+                .filter_map(|hit| match hit.item {
+                    Item::Claim(seq) => Some(seq),
+                    Item::Said(_) => None,
+                })
+                .collect();
             if let Some(vector) = vectors.get(index)
                 && self
                     .embed
@@ -158,28 +196,12 @@ impl super::Engine {
                 && !vector.is_empty()
                 && vector.iter().all(|x| x.is_finite())
             {
-                // Original lines also match. Look past them for the claims.
-                let hits = view
-                    .by_meaning(owner, vector, Scope::default(), PATH_LIMIT * 2)
-                    .await
-                    .map_err(unsure)?;
-                for hit in hits.into_iter().filter(|hit| hit.score >= SAME) {
-                    if let Item::Claim(seq) = hit.item
-                        && seq != seed.seq
-                    {
-                        material.alike.push((seed.seq, seq));
-                        near.insert(seq);
-                    }
+                let same = same_claims(view.as_ref(), owner, vector).await?;
+                for seq in same.into_iter().filter(|seq| *seq != seed.seq) {
+                    material.alike.push((seed.seq, seq));
+                    near.insert(seq);
                 }
             }
-            found.retain(|hit| matches!(hit.item, Item::Claim(_)));
-            let ids: Vec<_> = found
-                .iter()
-                .filter_map(|hit| match hit.item {
-                    Item::Claim(seq) => Some(seq),
-                    Item::Said(_) => None,
-                })
-                .collect();
             let rows = view
                 .recallable_at(owner, &ids, None)
                 .await

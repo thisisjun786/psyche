@@ -11,7 +11,7 @@ from scripts.ci.psyche_lanes import changed_files_from_git, classify
 
 def commits(api, repo, run):
     failed = run["head_sha"]
-    history = api(f"repos/{repo}/actions/workflows/{run['workflow_id']}/runs?branch=main&status=success&per_page=20")
+    history = api(f"repos/{repo}/actions/workflows/{run['workflow_id']}/runs?event=push&branch=main&status=success&per_page=20")
     green = next((r["head_sha"] for r in history["workflow_runs"]
                   if r["run_number"] < run["run_number"] and r.get("head_sha")), None)
     if not green or subprocess.run(["git", "merge-base", "--is-ancestor", green, failed]).returncode:

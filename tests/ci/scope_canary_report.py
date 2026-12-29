@@ -17,7 +17,15 @@ def test_scope_canary_reports_only_missed_merges(green):
     def api(endpoint, method="GET", body=None):
         if "/workflows/" in endpoint:
             assert "branch=main" in endpoint
-            return {"workflow_runs": [{"run_number": 11, "head_sha": missed}, {"run_number": 8, "head_sha": green}]}
+            # A checks-only dispatch at the failed SHA would hide the entire range.
+            runs = [
+                {"run_number": 11, "head_sha": missed, "event": "push"},
+                {"run_number": 9, "head_sha": missed, "event": "workflow_dispatch"},
+                {"run_number": 8, "head_sha": green, "event": "push"},
+            ]
+            if "event=push" in endpoint:
+                runs = [run for run in runs if run["event"] == "push"]
+            return {"workflow_runs": runs}
         if "/commits/" in endpoint:
             return [{"number": 17 if missed in endpoint else 18}]
         assert "/issues/17/comments" in endpoint

@@ -3747,6 +3747,19 @@ mod tests {
     }
 
     #[test]
+    fn closed_python_strings_starting_with_s_release_public_versions() {
+        for note in ["r's'", "r'S'", "r's/'", "r's folder/path/'", "r's ['", "f's!'"] {
+            let text = format!(
+                "password = {{'note': {note}}}\ndependencies = {{'input-otp': '^2.3.4', 'otp': '482910'}}"
+            );
+            for masked in [stored(&text), captured(&text), file_content(&text, false), model_content(&text)] {
+                assert!(masked.contains("^2.3.4"), "{masked}");
+                assert!(!masked.contains("482910"), "{masked}");
+            }
+        }
+    }
+
+    #[test]
     fn python_interpolations_keep_braces_inside_their_strings() {
         for note in [
             r#"f"{lookup["}"]}""#,

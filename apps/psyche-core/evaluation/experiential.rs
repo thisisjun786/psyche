@@ -2,10 +2,8 @@
 //! One online evaluation request through RIYA. The caller owns retries and
 //! accounting. Failures carry no detail, because it could hold the key or a prompt.
 use psyche_model::{Clock, Connection, Gateway, collect, keychain::Entry};
-use psyche_outlets::{
-    model::{Model, Stop},
-    thinking::Protocol,
-};
+use psyche_outlets::model::{Model, Stop};
+use psyche_outlets::thinking::Protocol;
 use psyche_types::*;
 use serde::{Deserialize, de};
 use std::{

@@ -448,8 +448,21 @@ fn local_yesterday_reaches_recall_from_the_hosts_line_and_context() {
             cancel: Cancel::default(),
         };
         let notes = block(Plug::<Heard>::at(&worker, &input, &cx)).unwrap();
-        let [a, b] = order.map(|text| notes[0].text.find(text).unwrap());
-        assert!(a < b, "{offset:?} {}", notes[0].text);
+        assert!(order.iter().all(|text| notes[0].text.contains(text)));
+        // With room for one line, the better match of the two is the one shown.
+        let small = worker.with_recall_limits(170, Default::default());
+        small.restore(&input.owner, &input.session, &[]);
+        let lead = block(Plug::<Heard>::at(&small, &input, &cx)).unwrap();
+        assert!(
+            lead[0].text.contains(order[0]),
+            "{offset:?} {}",
+            lead[0].text
+        );
+        assert!(
+            !lead[0].text.contains(order[1]),
+            "{offset:?} {}",
+            lead[0].text
+        );
         assert!(notes[0].text.contains("-03:30"), "{}", notes[0].text);
     }
 }

@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: MIT
 //! Budget complete JSON values, including escaping, separators and framing.
+//! Entries are chosen by rank and then shown in the order they were said.
 use super::{
-    Evidence, Quote, Ranking, Selection,
+    Evidence, Limits, Query, Quote, Ranking, Selection,
     hints::{HAPPENED, occurrence, timestamp},
+    limits::{excerpt, original, shortened},
     pages::Excerpt,
     record, sequence,
+    zoom::Turn,
 };
 use crate::mind::{
     claim::{Claim, Kind, Moment, Ref, Standing, Why},
@@ -12,7 +15,10 @@ use crate::mind::{
 };
 use psyche_outlets::outlets::{Note, Seen, SourceRef};
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    ops::Range,
+};
 
 struct Group {
     claims: Vec<u64>,
@@ -132,9 +138,14 @@ impl Evidence {
         groups.into_iter().map(|(_, g)| g).collect()
     }
 
-    fn raw(&self, line: &Said) -> Value {
+    /// `kept` lists what is left of a long original.
+    fn quoted(&self, line: &Said, kept: Option<&[Range<usize>]>) -> Value {
         let said = timestamp(line.at, line.utc_offset_min);
         let mut value = json!({"original":line.text,"who":line.speaker,"said":said});
+        if let Some(kept) = kept {
+            value["original"] = json!(shortened(&line.text, kept));
+            value["shortened"] = json!(true);
+        }
         if self.fiction.contains(&line.source) {
             value["fiction"] = json!(true);
         }
@@ -184,6 +195,9 @@ fn statement(row: &Kept, data: &Evidence, single: bool) -> Value {
     }
     if let Some(at) = c.said_at {
         value["said"] = json!(timestamp(at, c.utc_offset_min));
+    } else {
+        // Every entry needs a date to stand in a timeline.
+        value["learned"] = json!(timestamp(c.learned_at, None));
     }
     if c.kind == Kind::Event {
         if let Some(when) = occurrence(c.held, c.held_offset()) {
@@ -201,18 +215,75 @@ fn statement(row: &Kept, data: &Evidence, single: bool) -> Value {
 }
 
 impl Group {
+    /// A change stands where its latest state was said, a repeated statement
+    /// where it was said first.
+    fn place(&self, data: &Evidence) -> Place {
+        let rows = self.claims.iter().map(|id| &data.claims[id].claim);
+        let shown = if self.change || self.disputed {
+            rows.max_by_key(|c| said(c))
+        } else {
+            rows.min_by_key(|c| said(c))
+        };
+        let Some(c) = shown else {
+            return Place::Overview;
+        };
+        let line = c.evidence.iter().find_map(|q| data.lines.get(&q.line));
+        Place::Said(
+            said(c),
+            line.map(|l| (l.session.clone(), l.place)),
+            Part::Statement,
+        )
+    }
+
+    /// The originals that may be shown instead of a statement that is too
+    /// long. Nothing can stand in for a dispute or for both sides of a change.
+    /// Once only the current state is left, its own words can, if they say
+    /// nothing else.
+    fn stand_ins<'a>(&'a self, data: &'a Evidence) -> Vec<&'a Ref> {
+        if self.disputed || self.change && self.claims.len() > 1 {
+            return vec![];
+        }
+        self.claims
+            .iter()
+            .map(|id| &data.claims[id].claim)
+            .flat_map(|c| c.evidence.iter().map(move |q| (c, &q.line)))
+            .filter(|(c, id)| {
+                data.lines.get(id).is_some_and(|line| {
+                    !self.change || line.speaker == c.holder && covers(&c.text, line)
+                })
+            })
+            .map(|(_, id)| id)
+            .collect()
+    }
+
+    /// The answer rests on the decision even when only its result shows.
+    fn decisions(&self, data: &Evidence) -> Vec<SourceRef> {
+        let member = |id| self.claims.contains(&id) || self.retired.contains(&id);
+        data.verdicts
+            .iter()
+            .filter(|(_, v)| {
+                sequence(&v.earlier).is_some_and(member)
+                    && sequence(&v.later).is_some_and(member)
+                    && v.standing != Standing::Together
+            })
+            .map(|(&seq, _)| (&record(seq)).into())
+            .collect()
+    }
+
     fn branched(&self, data: &Evidence) -> bool {
         self.claims.iter().any(|&id| data.changes.branches(id))
     }
 
     // A page must not displace the leading direct answer or split a verdict.
-    fn reserve(&self, data: &Evidence, page: &Excerpt) -> Option<usize> {
+    fn reserve(&self, data: &Evidence, query: &Query<'_>, page: &Excerpt) -> Option<usize> {
         let value = if self.claims.is_empty() {
             let id = self.lines.first()?;
             if page.verbatim.iter().any(|q| &q.line == id) {
                 return Some(0);
             }
-            data.raw(data.lines.get(id)?)
+            let line = data.lines.get(id)?;
+            let kept = excerpt(&line.text, query.question, query.limits.full_chars);
+            data.quoted(line, kept.as_deref())
         } else if self.claims.iter().all(|id| page.shown.contains(id)) {
             return Some(0);
         } else {
@@ -309,47 +380,216 @@ impl Group {
 const OPEN: &str = "{\"memory_data\":[";
 const CLOSE: &str = "]}";
 /// Said once per note, and only when its entries come from different times.
-const GUIDE: &str = "],\"guide\":\"For current questions, prefer the most recent state. \
-    For questions about the past, use the earlier states.\"}";
+const GUIDE: &str = "],\"guide\":\"Entries run from oldest to newest. For current questions, prefer the most recent state. \
+    For questions about the past, use the earlier states. State what these entries support plainly. \
+    If none mentions what is asked, say so instead of using something similar.\"}";
 
-struct Pack {
-    left: usize,
-    entries: Vec<String>,
-    from: BTreeSet<SourceRef>,
-    lines: BTreeSet<Ref>,
+/// Where an entry stands in the note. A timeline page spans many dates and
+/// follows the dated entries.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum Place {
+    Said(Moment, Option<(String, u64)>, Part),
+    Overview,
 }
 
-impl Pack {
-    fn push(&mut self, value: Value) -> bool {
+/// A statement follows the words it was drawn from.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Part {
+    Original,
+    Statement,
+}
+
+struct Entry {
+    place: Place,
+    text: String,
+}
+
+struct Pack<'a> {
+    question: &'a str,
+    chars: usize,
+    limits: Limits,
+    /// Long originals shown beyond a preview so far.
+    long: usize,
+    left: usize,
+    /// Part of `left` that the current step must not spend.
+    held: usize,
+    entries: Vec<Entry>,
+    from: BTreeSet<SourceRef>,
+    lines: BTreeSet<Ref>,
+    /// What a shortened original still shows, by its place in `entries`.
+    cut: BTreeMap<Ref, (usize, Vec<Quote>)>,
+    /// The entries that `zoom` added, and what is left of their share.
+    around: (Range<usize>, usize),
+}
+
+impl Pack<'_> {
+    fn push(&mut self, place: Place, value: &Value) -> bool {
         let text = value.to_string();
         let cost = text.chars().count() + usize::from(!self.entries.is_empty());
-        if cost > self.left {
+        if cost > self.left.saturating_sub(self.held) {
             return false;
         }
         self.left -= cost;
-        self.entries.push(text);
+        self.entries.push(Entry { place, text });
         true
     }
 
-    fn line(&mut self, data: &Evidence, line: &Said) -> bool {
+    /// Show an original that ranked on its own. The first few long ones may
+    /// use the full allowance.
+    fn hit(&mut self, data: &Evidence, line: &Said) -> bool {
+        let long = line.text.chars().nth(self.limits.preview_chars).is_some();
+        if !long || self.long >= self.limits.full_items || self.lines.contains(&line.source) {
+            return self.line(data, line, self.limits.preview_chars);
+        }
+        let shown = self.line(data, line, self.limits.full_chars);
+        self.long += usize::from(shown);
+        shown
+    }
+
+    fn line(&mut self, data: &Evidence, line: &Said, cap: usize) -> bool {
         if self.lines.contains(&line.source) {
             return true;
         }
-        if !self.push(data.raw(line)) {
+        let cap = if line.person {
+            cap.max(self.limits.person_chars)
+        } else {
+            cap
+        };
+        // Without room for the full allowance, a preview may still fit.
+        self.fit(data, line, cap)
+            || self.limits.preview_chars < cap && self.fit(data, line, self.limits.preview_chars)
+    }
+
+    fn fit(&mut self, data: &Evidence, line: &Said, cap: usize) -> bool {
+        let kept = excerpt(&line.text, self.question, cap);
+        if kept.as_ref().is_some_and(Vec::is_empty) {
             return false;
+        }
+        let place = Place::Said(
+            line.at,
+            Some((line.session.clone(), line.place)),
+            Part::Original,
+        );
+        if !self.push(place, &data.quoted(line, kept.as_deref())) {
+            return false;
+        }
+        if let Some(kept) = kept {
+            let spans = original(&data.ranges[&line.source], &kept);
+            self.cut
+                .insert(line.source.clone(), (self.entries.len() - 1, spans));
         }
         self.lines.insert(line.source.clone());
         self.from.insert((&line.source).into());
         true
+    }
+
+    /// Give unused space back to shortened originals, best match first, once
+    /// everything else had its turn. Context still keeps to its own share.
+    fn extend(&mut self, data: &Evidence) {
+        let mut cut: Vec<_> = self
+            .cut
+            .iter()
+            .map(|(id, (at, _))| (*at, id.clone()))
+            .collect();
+        cut.sort_unstable();
+        for (at, id) in cut {
+            let line = &data.lines[&id];
+            let kept = excerpt(&line.text, self.question, self.limits.full_chars);
+            let text = data.quoted(line, kept.as_deref()).to_string();
+            let old = self.entries[at].text.chars().count();
+            let Some(more) = text.chars().count().checked_sub(old) else {
+                continue;
+            };
+            let around = self.around.0.contains(&at);
+            if more == 0 || more > self.left || around && more > self.around.1 {
+                continue;
+            }
+            self.left -= more;
+            if around {
+                self.around.1 -= more;
+            }
+            self.entries[at].text = text;
+            match kept {
+                Some(kept) => {
+                    let spans = original(&data.ranges[&id], &kept);
+                    self.cut.insert(id, (at, spans));
+                }
+                None => {
+                    self.cut.remove(&id);
+                }
+            }
+        }
+    }
+
+    /// The turns around the best matches, within their own share of the note.
+    fn zoom(
+        &mut self,
+        data: &Evidence,
+        turns: &[Turn],
+        groups: &[Group],
+        shown: &BTreeSet<u64>,
+        protected: &BTreeSet<&Ref>,
+    ) {
+        let share = self.limits.zoom_chars.min(self.chars / 8 * 3);
+        self.held = self.left.saturating_sub(share);
+        let first = self.entries.len();
+        // A change or a dispute is shown whole or not at all. The original of
+        // one side must not get past it, whether or not it fits later.
+        let sides: BTreeSet<_> = groups
+            .iter()
+            .filter(|group| group.change || group.disputed)
+            .flat_map(|group| &group.lines)
+            .collect();
+        let cites = |id: u64, line: &Ref| {
+            data.claims[&id]
+                .claim
+                .evidence
+                .iter()
+                .any(|q| &q.line == line)
+        };
+        // A statement that repeats the whole turn takes its place.
+        let restated = |line: &Said| {
+            data.claims.iter().any(|(&id, row)| {
+                cites(id, &line.source)
+                    && line.speaker == row.claim.holder
+                    && covers(&row.claim.text, line)
+            })
+        };
+        for turn in turns {
+            if protected.contains(&turn.line) || sides.contains(&turn.line) {
+                continue;
+            }
+            // Turns beside a match that did not fit would only be noise.
+            let explains = turn.center
+                || self.lines.contains(&turn.of)
+                || shown.iter().any(|&id| cites(id, &turn.of))
+                || data
+                    .lines
+                    .get(&turn.of)
+                    .is_none_or(|line| !sides.contains(&turn.of) && restated(line));
+            let line = &data.lines[&turn.line];
+            if explains && !restated(line) {
+                let cap = if turn.center {
+                    self.limits.person_chars.max(self.limits.preview_chars)
+                } else {
+                    self.limits.preview_chars
+                };
+                self.line(data, line, cap);
+            }
+        }
+        self.around = (first..self.entries.len(), self.left - self.held);
+        self.held = 0;
     }
 }
 
 pub(super) fn select(
     ranking: &mut Ranking,
     data: &mut Evidence,
-    chars: usize,
+    query: &Query<'_>,
     page: Option<Excerpt>,
+    turns: &[Turn],
 ) -> Option<(Note, Vec<Quote>)> {
+    let chars = query.chars;
     // A small note keeps its space for memories. Every entry is dated anyway.
     let guided = chars >= GUIDE.len() * 8 && {
         let claims = data.claims.values().map(|k| said(&k.claim));
@@ -357,13 +597,19 @@ pub(super) fn select(
     };
     let close = if guided { GUIDE } else { CLOSE };
     let mut pack = Pack {
+        question: query.question,
+        chars,
+        limits: query.limits,
+        long: 0,
+        held: 0,
+        cut: BTreeMap::new(),
+        around: (0..0, 0),
         left: chars.checked_sub(OPEN.len() + close.len())?,
         entries: vec![],
         from: BTreeSet::new(),
         lines: BTreeSet::new(),
     };
     let mut shown = BTreeSet::<u64>::new();
-    let mut direct_first = false;
     let mut protected = BTreeSet::new();
     // An excerpt can omit a branch. Render the complete group instead
     // if the page cites any of its claims.
@@ -375,11 +621,10 @@ pub(super) fn select(
                     .any(|&id| page.from.contains(&SourceRef::from(&record(id))))
         })
         && let Some(first) = groups.first()
-        && let Some(cost) = first.reserve(data, &page)
+        && let Some(cost) = first.reserve(data, query, &page)
         && cost.saturating_add(page.value.to_string().chars().count()) <= pack.left
-        && pack.push(page.value)
+        && pack.push(Place::Overview, &page.value)
     {
-        direct_first = cost > 0;
         pack.from.extend(page.from);
         for quote in page.verbatim {
             pack.lines.insert(quote.line.clone());
@@ -405,11 +650,17 @@ pub(super) fn select(
     let groups = data.groups(ranking);
     let mut centers = Vec::new();
     let mut context = Vec::new();
-    for group in &groups {
+    // The best answers go first, then the conversation around them. Everything
+    // else shares what they leave.
+    let lead = query.limits.full_items.clamp(1, groups.len().max(1));
+    for (index, group) in groups.iter().enumerate() {
+        if index == lead {
+            pack.zoom(data, turns, &groups, &shown, &protected);
+        }
         if group.claims.is_empty() {
             if !protected.contains(&group.lines[0])
                 && let Some(line) = data.lines.get(&group.lines[0])
-                && pack.line(data, line)
+                && pack.hit(data, line)
             {
                 centers.push(line);
             }
@@ -417,7 +668,28 @@ pub(super) fn select(
             if group.claims.iter().all(|id| data.covered.contains(id)) {
                 continue;
             }
-            if !pack.push(group.value(data)) {
+            // Extraction keeps statements short. An imported one can still be
+            // long, and its shortened original then stands in for it.
+            let value = group.value(data);
+            let over = |text: &str| text.chars().nth(query.limits.full_chars).is_some();
+            let stand_ins = group.stand_ins(data);
+            let long = !stand_ins.is_empty()
+                && group
+                    .claims
+                    .iter()
+                    .any(|id| over(&data.claims[id].claim.text))
+                && over(&value.to_string());
+            if long && group.change {
+                protected.extend(group.lines.iter().filter(|&l| !stand_ins.contains(&l)));
+                for line in stand_ins.iter().map(|&id| &data.lines[id]) {
+                    if !protected.contains(&line.source) && pack.hit(data, line) {
+                        pack.from.extend(group.decisions(data));
+                        centers.push(line);
+                    }
+                }
+                continue;
+            }
+            if long || !pack.push(group.place(data), &value) {
                 if group.change || group.disputed {
                     protected.extend(&group.lines);
                 } else if group.claims.len() > 1 {
@@ -427,7 +699,7 @@ pub(super) fn select(
                     for line in group.lines.iter().filter_map(|r| data.lines.get(r)) {
                         if !protected.contains(&line.source)
                             && words.insert(line.text.split_whitespace().collect::<Vec<_>>())
-                            && pack.line(data, line)
+                            && pack.hit(data, line)
                         {
                             centers.push(line);
                         }
@@ -455,27 +727,22 @@ pub(super) fn select(
                     }
                 }
             }
-            // The answer rests on the decision even when only its result shows.
-            let member = |id| group.claims.contains(&id) || group.retired.contains(&id);
-            for (&seq, v) in &data.verdicts {
-                if sequence(&v.earlier).is_some_and(member)
-                    && sequence(&v.later).is_some_and(member)
-                    && v.standing != Standing::Together
-                {
-                    pack.from.insert((&record(seq)).into());
-                }
-            }
+            pack.from.extend(group.decisions(data));
             for line in group.lines.iter().filter_map(|r| data.lines.get(r)) {
                 centers.push(line);
                 context.push(&line.source);
             }
         }
     }
+    if groups.len() <= lead {
+        pack.zoom(data, turns, &groups, &shown, &protected);
+    }
+    let preview = query.limits.preview_chars;
     for source in context {
         if !protected.contains(source)
             && let Some(line) = data.lines.get(source)
         {
-            pack.line(data, line);
+            pack.line(data, line, preview);
         }
     }
     let mut ordered: Vec<_> = data.lines.values().collect();
@@ -487,9 +754,10 @@ pub(super) fn select(
                 .iter()
                 .any(|c| c.session == line.session && selected.contains(&c.source))
         {
-            pack.line(data, line);
+            pack.line(data, line, preview);
         }
     }
+    pack.extend(data);
     // Note.from also includes dependencies whose text never reached the
     // model. Decide from the actual packed statements and verbatim lines.
     for hit in &mut ranking.hits {
@@ -523,19 +791,22 @@ pub(super) fn select(
     } else {
         CLOSE
     };
-    if direct_first && pack.entries.len() > 1 {
-        pack.entries.swap(0, 1);
-    }
+    // Rank chose the entries. Time orders them, so later states read as later.
+    pack.entries.sort_by(|a, b| a.place.cmp(&b.place));
     let delivered = pack
         .lines
         .iter()
-        .filter_map(|id| data.ranges.get(id))
+        .filter_map(|id| match pack.cut.get(id) {
+            Some((_, spans)) => Some(spans),
+            None => data.ranges.get(id),
+        })
         .flatten()
         .cloned()
         .collect();
+    let entries: Vec<_> = pack.entries.into_iter().map(|e| e.text).collect();
     Some((
         Note {
-            text: format!("{OPEN}{}{close}", pack.entries.join(",")),
+            text: format!("{OPEN}{}{close}", entries.join(",")),
             from: pack.from.into_iter().collect(),
             seen: Seen::ModelOnly,
         },

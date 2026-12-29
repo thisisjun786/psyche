@@ -118,7 +118,7 @@ fn caller_can_fill_a_large_window_outside_a_live_turn() {
     let o = owner("a");
     let mut q = Query::new(&o, "garden", Moment(0));
     let normal = run(recall(&view, &q)).unwrap().note.unwrap();
-    assert!(normal.text.chars().count() <= 16_000);
+    assert!(normal.text.chars().count() <= Heard::MAX_CHARS);
     q.chars = 65_536;
     let wide = run(recall(&view, &q)).unwrap().note.unwrap();
     assert!((64_000..=65_536).contains(&wide.text.chars().count()));

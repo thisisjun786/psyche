@@ -144,7 +144,7 @@ impl Outlet for Heard {
     const NAME: &'static str = "words.heard";
     const WITHOUT: Without = Without::GoOn;
     const LIMIT_MS: u64 = 1_500;
-    const MAX_CHARS: usize = 16_000;
+    const MAX_CHARS: usize = 32_000;
 }
 /// Before an act is judged. The answer can only narrow: there is no way to say "allowed", and no way to change it.
 pub struct ActBefore;

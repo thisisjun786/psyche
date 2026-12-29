@@ -181,19 +181,21 @@ impl Recall {
         cx: &Cx,
     ) -> Result<Vec<Note>, PlugError> {
         Ok(self
-            .prepare(owner, session, heard, cx, false)
+            .prepare(owner, session, heard, cx, None)
             .await?
             .map_or_else(Vec::new, |delivery| delivery.publish(cx)))
     }
 
+    /// `limit` is the space shared with another recall in the same answer.
     pub(crate) async fn prepare(
         &self,
         owner: &Owner,
         session: &str,
         heard: Option<&str>,
         cx: &Cx,
-        combined: bool,
+        limit: Option<usize>,
     ) -> Result<Option<Delivery>, PlugError> {
+        let combined = limit.is_some();
         if stopped(cx) {
             return Ok(None);
         }
@@ -226,7 +228,7 @@ impl Recall {
 
         let mut notes = Vec::new();
         let mut invalidated = Vec::new();
-        let mut budget = Heard::MAX_CHARS;
+        let mut budget = limit.unwrap_or(Heard::MAX_CHARS);
         if heard.is_some() {
             let pending: BTreeSet<_> = state
                 .said

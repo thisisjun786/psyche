@@ -127,11 +127,11 @@ fn replay_excludes_only_retained_bytes_and_compaction_refills_from_the_same_sess
 
 #[test]
 fn metadata_fits_with_unicode_and_dropped_entries_are_eligible_next_time() {
-    let text = format!("orchid {}", "花".repeat(120));
+    let text = format!("orchid {}", "花".repeat(300));
     let view = view((1..=100).map(|n| line(n, &text)).collect());
     let sessions = Sessions::default();
     let (note, delivered) = search(&sessions, &view).unwrap();
-    assert!((15_000..=Heard::MAX_CHARS).contains(&note.text.chars().count()));
+    assert!((31_000..=Heard::MAX_CHARS).contains(&note.text.chars().count()));
     assert_eq!(note.text.matches("orchid").count(), delivered.len());
     assert_eq!(note.from.len(), delivered.len());
     sessions.replace((owner(), "here".into()), &[note], &[]);

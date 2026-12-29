@@ -102,11 +102,6 @@ fn yes(yes: f32) -> JudgmentOutcome {
     Ok(Judgment::Noul { yes })
 }
 
-fn first(answer: &Recall) -> Value {
-    let note = &answer.note.as_ref().unwrap().text;
-    serde_json::from_str::<Value>(note).unwrap()["memory_data"][0].clone()
-}
-
 #[test]
 fn typed_axes_are_independent_and_a_suspected_injection_outranks_nothing() {
     let view = load(vec![line(1, "red bud"), line(2, "red rose")], vec![]);
@@ -296,7 +291,8 @@ fn interactive_reranking_keeps_the_tail_and_fits_one_send() {
 fn each_axis_alone_reorders_the_note_and_drops_nothing() {
     let view = load(vec![line(1, "red bud"), line(2, "red rose")], vec![]);
     let o = owner("a");
-    assert_eq!(first(&ask(&view, "red"))["original"], "red bud");
+    let rose_line = Item::Said(line(2, "").source);
+    assert_ne!(ask(&view, "red").ranking.hits[0].item, rose_line);
     for (changed, bud, rose) in [
         (RELEVANCE, 0.2, 0.9),
         (GROUNDING, 0.1, 0.9),
@@ -316,7 +312,7 @@ fn each_axis_alone_reorders_the_note_and_drops_nothing() {
         let judge = bind(&q, reader.clone());
         q.judge = Some(&judge);
         let result = run(recall(&view, &q)).unwrap();
-        assert_eq!(first(&result)["original"], "red rose", "axis {changed}");
+        assert_eq!(result.ranking.hits[0].item, rose_line, "axis {changed}");
         assert_eq!(result.ranking.judge, Some(Status::Complete));
         assert_eq!(result.ranking.hits.len(), 2);
         assert!(result.note.unwrap().text.contains("red bud"));
@@ -328,6 +324,7 @@ fn each_axis_alone_reorders_the_note_and_drops_nothing() {
 fn an_unanswered_warning_axis_leaves_relevance_in_charge() {
     let view = load(vec![line(1, "red bud"), line(2, "red rose")], vec![]);
     let o = owner("a");
+    let rose_line = Item::Said(line(2, "").source);
     for silent in [GROUNDING, CONFLICT, INJECTION] {
         let reader = Reader::new(move |prompt| match axis(prompt) {
             RELEVANCE => yes(if prompt.contains("rose") { 0.9 } else { 0.7 }),
@@ -339,7 +336,7 @@ fn an_unanswered_warning_axis_leaves_relevance_in_charge() {
         q.judge = Some(&judge);
         let result = run(recall(&view, &q)).unwrap();
         assert_eq!(result.ranking.judge, Some(Status::Complete));
-        assert_eq!(first(&result)["original"], "red rose", "axis {silent}");
+        assert_eq!(result.ranking.hits[0].item, rose_line, "axis {silent}");
     }
 }
 

@@ -325,6 +325,34 @@ fn an_event_keeps_its_id_when_the_run_is_read_again() {
 }
 
 #[test]
+fn a_handoff_is_dated_by_the_child_that_carried_the_memory() {
+    let texts = [
+        (1, "The boat is at berth 14 in Lisbon."),
+        (2, "Tea is stored in the attic."),
+    ];
+    let texts = texts.map(|(id, text)| (record(id), text.to_owned())).into();
+    let diary = Diary::default();
+    diary.add("a", At(5), vec![noted(&[1, 2]), agent("Done.")]);
+    let handoffs = |since: Option<At>| -> Vec<_> {
+        let mut runs = diary.ended_runs();
+        runs[0].since = since;
+        let all = reports(&runs[0], &texts).into_iter();
+        let all = all.filter(|r| r.signal == Signal::HandoffAttached);
+        all.map(|r| (sequence(&r.source).unwrap(), r.at.0))
+            .collect()
+    };
+    diary.settle("run/a", At(60), "Fetch tea from the attic");
+    diary.settle("run/a", At(10), "Go to berth 14 in Lisbon");
+    let expected = [(1, 10), (2, 60)];
+    assert_eq!(handoffs(None), expected);
+    // The next child with the same memory is no new handoff of this run.
+    diary.settle("run/a", At(70), "Clean berth 14 in Lisbon");
+    assert_eq!(handoffs(None), expected);
+    assert_eq!(handoffs(Some(At(30))), [(2, 60)]);
+    assert_eq!(handoffs(Some(At(60))), []);
+}
+
+#[test]
 fn late_handoffs_of_a_long_backlog_hide_no_use() {
     const RUNS: u64 = 300;
     let texts = BTreeMap::from([(record(1), "The boat is at berth 14 in Lisbon.".to_owned())]);

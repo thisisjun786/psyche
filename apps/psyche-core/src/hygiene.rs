@@ -421,9 +421,7 @@ fn carry(
 fn reports(ended: &Ended, texts: &BTreeMap<Ref, String>) -> Vec<Report> {
     let (run, at) = (&ended.run, moment(ended.at));
     let (mut asked, mut answer) = (ended.asked.clone(), String::new());
-    let (mut task, mut earlier) = (String::new(), String::new());
-    // A handoff happened when its child settled, which can be much later.
-    let mut handed = at;
+    let mut tasks = Vec::new();
     let add = |to: &mut String, text: &str| {
         to.push('\n');
         to.push_str(text);
@@ -445,10 +443,8 @@ fn reports(ended: &Ended, texts: &BTreeMap<Ref, String>) -> Vec<Report> {
                 ..
             } if tool == "delegate" => {
                 let args: serde_json::Value = serde_json::from_str(&args.0).unwrap_or_default();
-                let known = ended.since.is_some_and(|since| line.at <= since);
-                let to = if known { &mut earlier } else { &mut task };
-                handed = handed.max(moment(line.at));
-                add(to, args["task"].as_str().unwrap_or_default());
+                let task = words(args["task"].as_str().unwrap_or_default());
+                tasks.push((at.max(moment(line.at)), task));
             }
             _ => {}
         }
@@ -461,20 +457,27 @@ fn reports(ended: &Ended, texts: &BTreeMap<Ref, String>) -> Vec<Report> {
         .collect();
     let asked = words(&asked);
     let used = repeated(&given, &asked, &words(&answer));
-    let mut attached = repeated(&given, &asked, &words(&task));
+    // A memory was handed off when the first child whose task has it settled.
+    // That can be long after the run, and a later child does not change it.
+    tasks.sort_by_key(|(settled, _)| *settled);
+    let mut attached = BTreeMap::new();
+    for (settled, task) in &tasks {
+        for source in repeated(&given, &asked, task) {
+            attached.entry(source).or_insert(*settled);
+        }
+    }
     let report = |source: &Ref, what: &str, signal| Report {
         source: source.clone(),
         event: event(&run.source, what),
         signal,
         at,
     };
-    let handoff = |s: &&Ref| Report {
-        at: handed,
-        ..report(s, "handoff", Signal::HandoffAttached)
+    let handoff = |(source, settled): (&&Ref, &Moment)| Report {
+        at: *settled,
+        ..report(source, "handoff", Signal::HandoffAttached)
     };
-    if ended.since.is_some() {
-        let before = repeated(&given, &asked, &words(&earlier));
-        attached.retain(|source| !before.contains(source));
+    if let Some(since) = ended.since.map(moment) {
+        attached.retain(|_, settled| *settled > since);
         return attached.iter().map(handoff).collect();
     }
     let mut found: Vec<_> = given

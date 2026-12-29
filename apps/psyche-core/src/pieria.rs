@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 //! One checked product per invocation, including offline session operations.
 use crate::{cli::Exit, program::Failure};
-use psyche_behavior::{Behavior, Definition};
+use psyche_behavior::{Behavior, Conduct, Definition};
 use psyche_contract::{AgentEntry, Contract, Feature, Setting};
 use psyche_method::start::{Procedure, Registration};
 use psyche_outlets::outlets::Plugs;
@@ -11,7 +11,9 @@ use std::{env, fs, path::Path};
 
 pub(crate) mod contacts;
 mod log;
+pub(crate) mod questions;
 pub(crate) mod rules;
+pub(crate) mod tone;
 
 /// Switches of the trusted launcher. Everything here is off without them.
 pub(crate) struct Switches {
@@ -20,6 +22,17 @@ pub(crate) struct Switches {
     /// Separate cases before a correction can be proposed as a rule.
     pub adaptation: Option<usize>,
     pub contacts: Option<contacts::Policy>,
+    /// Keep open decisions and ask about one that is due.
+    pub decisions: bool,
+    pub tone: Option<psyche_behavior::adaptation::Mood>,
+}
+
+/// Why a request about corrections, contacts or decisions has no owner.
+#[derive(Clone, Copy)]
+pub(crate) struct Off {
+    pub corrections: &'static str,
+    pub contacts: &'static str,
+    pub decisions: &'static str,
 }
 
 impl Switches {
@@ -45,11 +58,60 @@ impl Switches {
                     .ok_or_else(|| config("invalid PSYCHE_CONTACTS policy"))
             })
             .transpose()?;
+        let decisions = match text("PSYCHE_DECISIONS")?.as_deref() {
+            None => false,
+            Some("on") => true,
+            Some(_) => return Err(config("PSYCHE_DECISIONS must be on or off")),
+        };
+        let tone = text("PSYCHE_TONE")?
+            .map(|name| {
+                tone::mood(&name)
+                    .ok_or_else(|| config("PSYCHE_TONE must be off, neutral, cheerful or subdued"))
+            })
+            .transpose()?;
         Ok(Self {
             actions,
             adaptation,
             contacts,
+            decisions,
+            tone,
         })
+    }
+
+    /// The switches that are set and need the engine.
+    pub fn named(&self) -> Vec<&'static str> {
+        [
+            ("PSYCHE_ACTIONS", self.actions),
+            ("PSYCHE_ADAPTATION", self.adaptation.is_some()),
+            ("PSYCHE_CONTACTS", self.contacts.is_some()),
+            ("PSYCHE_DECISIONS", self.decisions),
+            ("PSYCHE_TONE", self.tone.is_some()),
+        ]
+        .into_iter()
+        .filter_map(|(name, set)| set.then_some(name))
+        .collect()
+    }
+
+    /// Never ask for a switch that is already set.
+    pub fn off(&self, pieria: bool) -> Off {
+        let why = |set: bool, engine, switch| if set && !pieria { engine } else { switch };
+        Off {
+            corrections: why(
+                self.adaptation.is_some(),
+                "Corrections need the pieria engine. Add pieria to --engines or PSYCHE_ENGINES.",
+                "Corrections are off. Set PSYCHE_ADAPTATION.",
+            ),
+            contacts: why(
+                self.contacts.is_some(),
+                "Contacts need the pieria engine. Add pieria to --engines or PSYCHE_ENGINES.",
+                "Contacts are off. Set PSYCHE_CONTACTS.",
+            ),
+            decisions: why(
+                self.decisions,
+                "Open decisions need the pieria engine. Add pieria to --engines or PSYCHE_ENGINES.",
+                "Open decisions are off. Set PSYCHE_DECISIONS=on.",
+            ),
+        }
     }
 }
 
@@ -62,6 +124,8 @@ pub(crate) struct Product {
     rules: String,
     setting: Option<Setting>,
 }
+
+const DELIVERY: &str = "Distinguish preparing a result from confirming its delivery.";
 
 fn config(message: &str) -> Failure {
     Failure::new(Exit::Config, message)
@@ -141,16 +205,51 @@ impl Product {
         };
         // Offline commands and work records share the same owner. Validate
         // the selection even when no session plug will be installed.
+        let tools = crate::hands::tools(psyche_tools::Access::Confined);
         product
-            .definition(&product.method(world, feelings))
-            .compile(&names(&crate::hands::tools(psyche_tools::Access::Confined)))
-            .map_err(|_| config("invalid Pieria definition"))?;
+            .definition(product.conduct(), &product.manner(world, feelings))
+            .compile_as(product.conduct(), &names(&tools), "")
+            .map_err(|error| product.invalid(&error))?;
         Ok(product)
     }
 
+    fn invalid(&self, error: &psyche_behavior::Invalid) -> Failure {
+        config(&format!(
+            "invalid Pieria definition of agent {}: {error}",
+            self.agent.id
+        ))
+    }
+
+    /// Work rules belong to an agent whose product gives it work. Any other
+    /// agent is a character to talk with, and its own voice leads.
+    fn conduct(&self) -> Conduct {
+        let agent = &self.agent;
+        if agent.capabilities.is_empty()
+            && agent.conversation.is_none()
+            && agent.goal.is_none()
+            && agent.worker.is_none()
+        {
+            Conduct::Conversation
+        } else {
+            Conduct::Work
+        }
+    }
+
+    /// The method for a new session. A character has no result to deliver.
+    fn manner(&self, world: bool, feelings: bool) -> String {
+        let method = self.method(world, feelings);
+        match self.conduct() {
+            Conduct::Work => method,
+            Conduct::Conversation => method
+                .strip_prefix(DELIVERY)
+                .unwrap_or(&method)
+                .trim_start()
+                .to_owned(),
+        }
+    }
+
     fn method(&self, world: bool, feelings: bool) -> String {
-        let mut method =
-            String::from("Distinguish preparing a result from confirming its delivery.");
+        let mut method = String::from(DELIVERY);
         if feelings {
             method.push_str("\nLet your own perspective and feelings show quietly when relevant. Never claim to remember an experience without a source.");
         }
@@ -165,7 +264,7 @@ impl Product {
         method
     }
 
-    fn definition<'a>(&'a self, method: &'a str) -> Definition<'a> {
+    fn definition<'a>(&'a self, conduct: Conduct, method: &'a str) -> Definition<'a> {
         fn default<'a>(text: &'a str, fallback: &'a str) -> &'a str {
             if text.trim().is_empty() {
                 fallback
@@ -173,15 +272,20 @@ impl Product {
                 text
             }
         }
+        // Work needs a name to answer for it. A character may go without.
+        let (name, duties) = match conduct {
+            Conduct::Work => (&*self.agent.id, "Help the person with their request."),
+            Conduct::Conversation => ("", ""),
+        };
         Definition {
             product: &self.name,
-            name: &self.agent.name,
+            name: default(&self.agent.name, name),
             rules: &self.rules,
             voice: default(
                 &self.agent.voice,
                 "Answer clearly in the person's language.",
             ),
-            duties: default(&self.agent.specialty, "Help the person with their request."),
+            duties: default(&self.agent.specialty, duties),
             method,
             needs: &[],
         }
@@ -214,13 +318,14 @@ impl Product {
 
     pub fn behavior(&self, inventory: &[Tool], goal: bool) -> Result<Behavior, Failure> {
         let tools = names(inventory);
-        Behavior::with_specialist(
+        Behavior::with_conduct(
             self.owner.clone(),
-            self.definition(&self.method(self.world, self.feelings)),
+            self.definition(self.conduct(), &self.manner(self.world, self.feelings)),
+            self.conduct(),
             &tools,
             &self.specialist(&tools, goal)?,
         )
-        .map_err(|_| config("invalid Pieria definition or missing tool"))
+        .map_err(|error| self.invalid(&error))
     }
 
     pub fn worker(&self, inventory: &[Tool]) -> Result<psyche_runtime::Worker, Failure> {
@@ -258,10 +363,13 @@ impl Product {
             name: "Worker",
             voice: "Report plainly.",
             duties: "Complete only the delegated task.",
-            ..self.definition("Report the checked result of the delegated task to the parent.")
+            ..self.definition(
+                Conduct::Work,
+                "Report the checked result of the delegated task to the parent.",
+            )
         }
         .compile_with_specialist(&available, &body)
-        .map_err(|_| config("invalid worker instructions"))?;
+        .map_err(|error| config(&format!("invalid worker instructions: {error}")))?;
         Ok(psyche_runtime::Worker { fixed, kit_tools })
     }
 
@@ -319,7 +427,7 @@ impl Product {
                     "Work within the available tools and permissions. Distinguish creating a file",
                     1,
                 );
-                let d = self.definition(&method);
+                let d = self.definition(Conduct::Work, &method);
                 rest == format!(
                     "{separator}{after}\n\nYou are {}, a {} agent.\nYour domain: {}\n\n{}\n{}",
                     d.name,
@@ -330,6 +438,20 @@ impl Product {
                 )
             })
     }
+}
+
+/// The number of the message being answered. The host records a repeated note
+/// once, which leaves it behind as the conversation goes on. A reminder that
+/// must stand beside each message names the one it is for.
+fn message_number(
+    db: &psyche_record::Sessions,
+    key: &psyche_types::SessionKey,
+) -> Result<usize, String> {
+    let entries = db
+        .entries(key)
+        .map_err(|e| format!("cannot read this conversation: {e:?}"))?;
+    let words = |item: &&psyche_types::Item| matches!(item.event, psyche_types::Entry::Words(_));
+    Ok(entries.items.iter().filter(words).count())
 }
 
 fn names(tools: &[Tool]) -> Vec<&str> {

@@ -170,7 +170,9 @@ impl<'a> Core<'a> {
     }
 
     /// Other current changes for the same work that this audience can see.
-    fn peers(&self, target: Rule<'_>) -> BTreeSet<&'a str> {
+    /// [`Core::generalize`] compares the rule with exactly these, so its
+    /// verdict is out of date once they differ.
+    pub fn peers(&self, target: Rule<'_>) -> BTreeSet<&'a str> {
         let latest = self.latest(target.scope.owner);
         let at_target = |rule: Rule<'a>| -> bool {
             rule.scope.owner == target.scope.owner

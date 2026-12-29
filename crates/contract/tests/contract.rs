@@ -232,6 +232,15 @@ fn missing_color_does_not_hide_an_empty_name() {
 }
 
 #[test]
+fn a_character_may_leave_its_name_out() {
+    let folder = Folder::new(&[
+        ("product.yaml", PRODUCT),
+        ("agents/mara.yaml", "voice: Speak softly.\n"),
+    ]);
+    assert_eq!(folder.read().unwrap().agents[0].name, "");
+}
+
+#[test]
 fn an_area_has_one_default_agent() {
     let agent = "name: A\ndomains:\n  - {area: Berths, label: Berths, default: true}\n";
     let other = agent.replace("Berths,", "berths,");

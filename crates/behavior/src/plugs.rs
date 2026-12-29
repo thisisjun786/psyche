@@ -1,4 +1,4 @@
-use crate::{Definition, Invalid};
+use crate::{Conduct, Definition, Invalid};
 use psyche_outlets::{
     BoxFuture, Owner,
     model::{Instructions, Tool},
@@ -31,10 +31,24 @@ impl Behavior {
         tools: &[&str],
         specialist: &str,
     ) -> Result<Self, Invalid> {
+        Self::with_conduct(owner, definition, Conduct::Work, tools, specialist)
+    }
+
+    /// The same, with the common rules the product's agent asks for.
+    ///
+    /// # Errors
+    /// Rejects invalid definitions, unavailable tools or oversized instructions.
+    pub fn with_conduct(
+        owner: Owner,
+        definition: Definition<'_>,
+        conduct: Conduct,
+        tools: &[&str],
+        specialist: &str,
+    ) -> Result<Self, Invalid> {
         Ok(Self {
             owner,
             session_name: None,
-            instructions: freeze(definition, tools, specialist, "")?,
+            instructions: freeze(definition, conduct, tools, specialist, "")?,
         })
     }
 
@@ -60,7 +74,7 @@ impl Behavior {
             .filter(|tool| allowed(tool))
             .map(|tool| tool.name.as_str())
             .collect();
-        let instructions = freeze(definition, &names, "", instructions)?;
+        let instructions = freeze(definition, Conduct::Work, &names, "", instructions)?;
         tools.retain(allowed);
         tools.sort_by(|a, b| a.name.cmp(&b.name));
         Ok(Self {
@@ -73,11 +87,12 @@ impl Behavior {
 
 fn freeze(
     definition: Definition<'_>,
+    conduct: Conduct,
     tools: &[&str],
     specialist: &str,
     session: &str,
 ) -> Result<Instructions, Invalid> {
-    let fixed = definition.compile_with_specialist(tools, specialist)?;
+    let fixed = definition.compile_as(conduct, tools, specialist)?;
     let mut combined = fixed.chars().chain(session.chars());
     if combined.nth(Instructing::MAX_CHARS).is_some() {
         return Err(Invalid::Oversize);

@@ -362,11 +362,11 @@ fn a_check_in_is_sent_only_if_the_judge_would_speak() {
 }
 
 #[test]
-fn a_lasting_outage_stops_a_session_but_one_fault_only_drops_the_advice() {
+fn an_outage_of_the_judge_never_stops_the_conversation() {
     let dir = folder();
     let root = dir.path();
     let judged = |judge: &Gateway, args: &[&str], turns: u32| {
-        let writer = Gateway::new(vec![answer(); 4]);
+        let writer = Gateway::new(vec![answer(); 8]);
         let mut child = host(root, &writer, judge, args)
             .env("PSYCHE_JUDGMENT_BATCH_CAP", "1")
             .env("PSYCHE_BACKGROUND_RETRIES", "0")
@@ -375,12 +375,15 @@ fn a_lasting_outage_stops_a_session_but_one_fault_only_drops_the_advice() {
             .spawn()
             .unwrap();
         let mut stdin = child.stdin.take().unwrap();
-        // Chat refuses words while busy, so keep talking until the host stops.
         for turn in 0..turns {
-            if writeln!(stdin, "Turn {turn}").is_err() {
-                break;
+            writeln!(stdin, "Turn {turn}").unwrap();
+            // Chat refuses words while it is busy.
+            let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+            while writer.requests().len() <= turn as usize {
+                assert!(std::time::Instant::now() < end, "turn {turn} got no answer");
+                std::thread::sleep(std::time::Duration::from_millis(20));
             }
-            std::thread::sleep(std::time::Duration::from_millis(250));
+            std::thread::sleep(std::time::Duration::from_millis(300));
         }
         drop(stdin);
         let output = child.wait_with_output().unwrap();
@@ -407,9 +410,13 @@ fn a_lasting_outage_stops_a_session_but_one_fault_only_drops_the_advice() {
         "--engines",
         "pieria",
     ];
-    let (done, log, written) = judged(&judge, &chat, 60);
-    assert!(!done && log.contains("gateway"), "{log}");
-    assert_eq!((judge.requests().len(), written), (3, 2));
+    let (done, log, written) = judged(&judge, &chat, 6);
+    assert!(done, "{log}");
+    assert_eq!(written, 6, "{log}");
+    assert!(judge.requests().len() > 3);
+    // The person learns once what is missing, and nothing blames the model.
+    assert_eq!(log.matches("PSYCHE_JUDGMENT_URL").count(), 1, "{log}");
+    assert!(!log.to_lowercase().contains("unavailable"), "{log}");
 
     // Advice returns with the gateway, in the session that saw the faults.
     let (done, log, _) = judged(&healthy(0), &run("pieria", "same", "Go on"), 0);

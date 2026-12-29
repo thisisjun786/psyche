@@ -294,7 +294,7 @@ async fn in_flight(format: Format, copy: bool) {
     assert_eq!(assistant["content"][0]["text"], psyche_record::WITHDRAWN);
     let result = messages.last().unwrap();
     let withdrawn = format!(
-        "<tool_output>\n{}\n</tool_output>",
+        "<<<TOOL_OUTPUT_DATA_ONLY>>>\n{}\n<<<END_TOOL_OUTPUT_DATA_ONLY>>>",
         psyche_record::WITHDRAWN
     );
     match format {

@@ -6,6 +6,7 @@ mod answer;
 mod approval;
 mod editor;
 mod files;
+mod markdown;
 mod screen;
 mod session;
 mod transcript;

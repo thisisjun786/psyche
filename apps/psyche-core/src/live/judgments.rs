@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 //! One product route and budget per session. A new runner binds each snapshot.
-use super::*;
+use super::{model_judge::ModelJudge, *};
 use crate::{protocol::Event, session::Input};
 use psyche_behavior::advice::{
     Action, Advice, CANDIDATE_LIMIT, Candidate, Decision, Materials, Passage, Reason, Turn,
@@ -9,7 +9,10 @@ use psyche_cognition::mind::recall::TypedJudge;
 use psyche_model::{budget::Budget, judgment::JudgmentGateway};
 use psyche_outlets::{
     Cancel,
-    judgment::{JudgmentProvider, JudgmentScope},
+    judgment::{
+        FallbackReason, JudgmentBatchRequest, JudgmentError, JudgmentOutcome, JudgmentOutlet,
+        JudgmentProvider, JudgmentScope, SourceCheck,
+    },
 };
 use psyche_runtime::{
     RunHealth,
@@ -17,7 +20,7 @@ use psyche_runtime::{
     judgment::{JudgmentHost, JudgmentReceipt, JudgmentRunner},
 };
 
-const CONFIDENCE: f32 = 0.7;
+pub(crate) const CONFIDENCE: f32 = 0.7;
 
 /// Private host callbacks. Never append these to the conversation or treat
 /// a suggestion as approval. Return promptly without blocking the writer.
@@ -36,6 +39,8 @@ pub(crate) struct Route {
     actions: Option<SyncSender<Input>>,
     seat: Arc<dyn Commit>,
     health: OnceLock<RunHealth>,
+    /// Whether the person has been told about the current outage.
+    alerted: Arc<AtomicBool>,
     skills: Vec<psyche_method::Pinned>,
     /// The registered delegation tool, if this session has one.
     delegate: Option<psyche_types::Tool>,
@@ -47,6 +52,103 @@ struct Snapshot {
     observer: Option<Arc<dyn JudgmentObserver>>,
     seat: Arc<dyn Commit>,
     sources: Vec<SourceRef>,
+    alerted: Arc<AtomicBool>,
+}
+
+/// Judgments only advise. A judge that is down may cost a suggestion, but it
+/// must not stop the conversation, so an outage ends here as missing answers.
+/// The runner cancels the token it was given. It gets one of its own.
+struct Detached(JudgmentRunner);
+
+type Answers = Result<Vec<JudgmentOutcome>, JudgmentError>;
+
+/// `own` is the token of the call. Cancelling it lets the runner book what the
+/// call has already cost before it returns.
+async fn detach(
+    mut call: BoxFuture<'_, Answers>,
+    count: usize,
+    own: &Cancel,
+    cancel: &Cancel,
+) -> Answers {
+    if cancel.is_cancelled() {
+        return Err(JudgmentError::Cancelled);
+    }
+    let result = tokio::select! {
+        biased;
+        result = &mut call => result,
+        _ = cancel.cancelled() => {
+            own.cancel();
+            call.await
+        }
+    };
+    match result {
+        Err(JudgmentError::GatewayOutage) => Ok(vec![Err(FallbackReason::Transient); count]),
+        result => result,
+    }
+}
+
+impl JudgmentOutlet for Detached {
+    fn batch_cap(&self) -> Option<std::num::NonZeroUsize> {
+        self.0.batch_cap()
+    }
+
+    fn judge<'a>(
+        &'a self,
+        request: JudgmentBatchRequest,
+        cancel: &'a Cancel,
+    ) -> BoxFuture<'a, Result<Vec<JudgmentOutcome>, JudgmentError>> {
+        Box::pin(async move {
+            let (own, count) = (Cancel::default(), request.questions.len());
+            detach(self.0.judge(request, &own), count, &own, cancel).await
+        })
+    }
+
+    fn judge_while<'a>(
+        &'a self,
+        request: JudgmentBatchRequest,
+        standing: &'a SourceCheck<'a>,
+        cancel: &'a Cancel,
+    ) -> BoxFuture<'a, Result<Vec<JudgmentOutcome>, JudgmentError>> {
+        Box::pin(async move {
+            let (own, count) = (Cancel::default(), request.questions.len());
+            let standing = || standing();
+            let call = self.0.judge_while(request, &standing, &own);
+            detach(call, count, &own, cancel).await
+        })
+    }
+}
+
+/// Notices whether every question was answered. Doubt is an answer. A judge
+/// that is down, late or out of budget gives none.
+pub(crate) struct Watched<'a>(&'a dyn JudgmentOutlet, AtomicBool);
+
+impl<'a> Watched<'a> {
+    pub fn new(outlet: &'a dyn JudgmentOutlet) -> Self {
+        Self(outlet, AtomicBool::new(true))
+    }
+
+    pub fn answered(&self) -> bool {
+        self.1.load(Ordering::Relaxed)
+    }
+}
+
+impl JudgmentOutlet for Watched<'_> {
+    fn batch_cap(&self) -> Option<std::num::NonZeroUsize> {
+        self.0.batch_cap()
+    }
+
+    fn judge<'a>(
+        &'a self,
+        request: JudgmentBatchRequest,
+        cancel: &'a Cancel,
+    ) -> BoxFuture<'a, Result<Vec<JudgmentOutcome>, JudgmentError>> {
+        Box::pin(async move {
+            let answers = self.0.judge(request, cancel).await;
+            let whole = matches!(&answers, Ok(answers) if answers.iter().all(Result::is_ok));
+            self.1.fetch_and(whole, Ordering::Relaxed);
+            answers
+        })
+    }
 }
 
 impl JudgmentHost for Snapshot {
@@ -63,6 +165,13 @@ impl JudgmentHost for Snapshot {
     }
 
     fn record(&self, scope: &JudgmentScope, receipt: &JudgmentReceipt) {
+        if receipt
+            .outcomes
+            .as_ref()
+            .is_ok_and(|o| o.iter().any(Result::is_ok))
+        {
+            self.alerted.store(false, Ordering::Relaxed);
+        }
         // The shared budget has already journaled the actual charge.
         if let Some(observer) = &self.observer {
             observer.receipt(scope, receipt);
@@ -70,7 +179,13 @@ impl JudgmentHost for Snapshot {
     }
 
     fn alert_and_stop(&self, _: &JudgmentScope) {
-        self.health.stop(Module::Gateway);
+        if !self.alerted.swap(true, Ordering::Relaxed) {
+            eprintln!(
+                "psyche: The judgment server (PSYCHE_JUDGMENT_URL) failed three times in a row. \
+                 The conversation goes on without its suggestions, and nothing is said unprompted \
+                 until it answers again."
+            );
+        }
     }
 }
 
@@ -105,6 +220,7 @@ impl Route {
             actions,
             seat,
             health: OnceLock::new(),
+            alerted: Arc::default(),
             skills,
             delegate: opening
                 .tools
@@ -125,7 +241,7 @@ impl Route {
         now: At,
         deadline: At,
         sources: Vec<SourceRef>,
-    ) -> (JudgmentScope, JudgmentRunner) {
+    ) -> (JudgmentScope, Detached) {
         let scope = JudgmentScope {
             owner: self.key.owner.clone(),
             visibility_scope: visibility,
@@ -140,38 +256,12 @@ impl Route {
             observer: self.observer.clone(),
             seat: self.seat.clone(),
             sources,
+            alerted: self.alerted.clone(),
         };
         let runner = JudgmentRunner::new(Some(self.gateway.clone()), Arc::new(host))
             .with_budget(self.budget.clone())
             .with_hidden(self.hidden.clone());
-        (scope, runner)
-    }
-
-    /// Choose among the same five actions for something the agent would say
-    /// unprompted. It has nothing to propose, so only a reply can speak.
-    pub(crate) async fn contact(&self, evidence: &str) -> Option<(Action<'static>, Reason)> {
-        let now = Wall.now();
-        let deadline = At(now.0.saturating_add(10_000));
-        let visibility = format!("contact/{}", self.key.name);
-        let (scope, runner) = self.snapshot(visibility, now.0, now, deadline, vec![]);
-        let turn = Turn {
-            evidence,
-            quiet: false,
-            skill: None,
-            delegate: None,
-            verified_skills: &[],
-            registered_delegates: &[],
-            min_confidence: CONFIDENCE,
-        };
-        // An outage cancels the token it was given. Keep it to this question.
-        let cancel = Cancel::default();
-        let Decision { action, reason } = turn.decide(&runner, scope, &cancel).await.ok()?;
-        let action = match action {
-            Action::Reply => Action::Reply,
-            Action::Clarify => Action::Clarify,
-            _ => Action::Silence,
-        };
-        Some((action, reason))
+        (scope, Detached(runner))
     }
 
     /// Never wait for a slow screen. A lost suggestion costs nothing.
@@ -295,5 +385,107 @@ impl TurnObserver for Route {
                 self.suggest(turn.context.run, &advice.decision);
             }
         })
+    }
+}
+
+/// Who answers questions that no turn waits for: the product's dedicated judge
+/// or, without one, the background model.
+pub(crate) enum Judge {
+    Dedicated(Arc<Route>),
+    Model {
+        judge: Box<ModelJudge>,
+        seat: Arc<dyn Commit>,
+        owner: psyche_types::Owner,
+    },
+}
+
+impl Judge {
+    pub(super) fn new(
+        dedicated: Option<Arc<Route>>,
+        (tiers, model): (&tiers::Tiers, &str),
+        seat: Arc<dyn Commit>,
+        owner: psyche_types::Owner,
+    ) -> Self {
+        match dedicated {
+            Some(route) => Self::Dedicated(route),
+            None => {
+                let (host, profile) = tiers.judge(model);
+                let judge = Box::new(ModelJudge {
+                    host,
+                    profile,
+                    seat: seat.clone(),
+                    sources: vec![],
+                });
+                Self::Model { judge, seat, owner }
+            }
+        }
+    }
+
+    /// One snapshot of the sources. Withdrawing any of them voids the answer.
+    pub fn snapshot(
+        &self,
+        visibility: String,
+        sources: Vec<SourceRef>,
+    ) -> (JudgmentScope, Box<dyn JudgmentOutlet>) {
+        let now = Wall.now();
+        let after = |ms| At(now.0.saturating_add(ms));
+        match self {
+            Self::Dedicated(route) => {
+                let (scope, runner) =
+                    route.snapshot(visibility, now.0, now, after(10_000), sources);
+                (scope, Box::new(runner))
+            }
+            Self::Model { judge, seat, owner } => {
+                let scope = JudgmentScope {
+                    owner: owner.clone(),
+                    visibility_scope: visibility,
+                    reference_timestamp: now,
+                    source_revision: now.0,
+                    model_path: model_judge::MODEL_PATH.into(),
+                    deadline: after(model_judge::DEADLINE_MS),
+                };
+                let judge = ModelJudge {
+                    host: judge.host.guarded(seat.clone(), sources.clone()),
+                    profile: judge.profile.clone(),
+                    seat: seat.clone(),
+                    sources,
+                };
+                (scope, Box::new(judge))
+            }
+        }
+    }
+
+    /// Whether something the agent would say unprompted fits now. It has
+    /// nothing to propose, so only a reply can speak. `None` means that
+    /// nobody answered.
+    pub async fn contact(
+        &self,
+        session: &str,
+        evidence: &str,
+        sources: Vec<SourceRef>,
+        cancel: &Cancel,
+    ) -> Option<(Action<'static>, Reason)> {
+        let (scope, outlet) = self.snapshot(format!("contact/{session}"), sources);
+        let turn = Turn {
+            evidence,
+            quiet: false,
+            skill: None,
+            delegate: None,
+            verified_skills: &[],
+            registered_delegates: &[],
+            min_confidence: CONFIDENCE,
+        };
+        let watched = Watched::new(outlet.as_ref());
+        let decision = turn.decide(&watched, scope, cancel).await.ok()?;
+        if !watched.answered() {
+            return None;
+        }
+        let Decision { action, reason } = decision;
+        let action = match action {
+            Action::Reply => Action::Reply,
+            Action::Clarify => Action::Clarify,
+            _ => Action::Silence,
+        };
+        Some((action, reason))
     }
 }

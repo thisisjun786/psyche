@@ -76,6 +76,8 @@ each request. The runtime supplies `run`, `message` and `permission` identifiers
 {"type":"promise","id":20,"promise":"backup-1","due_ms":1700000000000,"text":"The backup finished."}
 {"type":"check_in","id":21,"text":"How did the review go?"}
 {"type":"offer","id":22,"path":"plan.txt","before":"Friday","after":"Monday"}
+{"type":"undecided","id":23,"seq":2,"text":"Which bank to use"}
+{"type":"decide","id":24,"decision":"5b1e09c4","choice":"keep_deferred"}
 ```
 
 `Prompt` starts work while idle. `TakeBack` retracts only unsent input.
@@ -173,14 +175,28 @@ approval of the named other recipient. Changes apply from the next message,
 also after shortening or reopening. Forgetting the message erases its
 corrections.
 
+Core also keeps a lasting correction the person says in a `prompt` or `words`,
+such as "From now on, use commas", with the kind `ambiguous`. A `rules` event with
+the request's `id` then follows `accepted`. `Correct` for the same message replaces
+it. A proposed rule can carry `advice` from a judge: `supported`, `conflict` or
+`hold`. Show it beside the proposal. It changes no state.
+
+### Open decisions
+
+These requests need `PSYCHE_DECISIONS=on`. `Undecided` marks the message `seq` as
+an open decision or, without `seq` and `text`, only lists them. A
+`decision_question` can follow `ready` for one whose review is due. `Decide`
+answers with `confirm`, `keep_deferred` or `discard`. Both requests answer with
+`undecided`, which lists what is still open in this folder.
+
 ### Contacts
 
 These requests need `PSYCHE_CONTACTS`. All agents of a product share one room
 per person. `Contacts` reads it or changes its preference: `open`,
 `notifications_off`, `quiet` or `stopped`. Every value except `open` cancels
-the waiting check-ins for good. A direct request to stop, such as "Stop
-checking in", does the same before the message is sent and adds a `contacts`
-event.
+the waiting check-ins for good. A direct request in English or Korean does the
+same before the message is sent and adds a `contacts` event. "Stop checking in"
+sets `stopped` and "Don't bother me" sets `quiet`, unless it is already `stopped`.
 
 `Promise` saves an obligation the host has already accepted. Reuse the same
 `promise` ID when retrying. From `due_ms` it produces one `report`, whatever
@@ -188,12 +204,16 @@ the limits. Do not notify if `notify` is false. `reports` in `contacts`
 lists every report in the room, including one lost to a crash before display.
 
 `CheckIn` waits for a suitable moment and then produces one `check_in` with the
-sending agent's own words. It expires after one window. `Offer` shows a
+sending agent's own words. It expires after one window. One that will never be
+sent ends in `check_in_dropped` in the process that dropped it. Its `reason` is
+`contact_closed`, `expired`, `excluded`, `judgment_unavailable` or the judge's
+reason, and `text` is null if an exclusion covers it now. Log it rather than
+retrying it. `Offer` shows a
 `draft` of one exact edit in a file of the session directory. Show it once and
 keep no copy. Nothing is written, and applying it needs an ordinary action
 with its own permission. `held` explains why a request was not presented:
 `check_ins_off`, `contact_closed`, `quiet_hours`, `limit`, `not_allowed`, `no_draft` or
-the judge's reason. A file version is offered at most once.
+the judge's reason, or `judgment_unavailable` if nobody answered. A file version is offered at most once.
 
 An `action` event suggests a next step for the message of `run`. It needs
 `PSYCHE_ACTIONS`, starts nothing and is never sent for silence.
@@ -266,7 +286,11 @@ and replay after withdrawal. See [withdrawal scope](README.md#what-withdrawal-co
 {"type":"action","run":"r1","action":"propose_skill","target":"review","reason":"skill_fits"}
 {"type":"rules","id":18,"task":"invoices","case":"march","recipient":"sam","rules":[{"rule":"1f0c2a9b","task":"invoices","recipient":"sam","kind":"method","change":"Put commas in every total.","cases":2,"state":"approved","applies":true}]}
 {"type":"contacts","id":19,"preference":"notifications_off","waiting":0,"promised":1,"reports":[]}
+{"type":"rules","id":18,"task":"invoices","case":"april","recipient":"sam","rules":[{"rule":"1f0c2a9b","task":"invoices","recipient":"sam","kind":"method","change":"Put commas in every total.","cases":2,"state":"proposed","applies":false,"advice":"supported"}]}
+{"type":"undecided","id":23,"decisions":[{"decision":"5b1e09c4","text":"Which bank to use","review_due_ms":1700000000000}]}
+{"type":"decision_question","decision":"5b1e09c4","text":"Which bank to use","options":["confirm","keep_deferred","discard"]}
 {"type":"check_in","agent":"core","text":"How did the review go?"}
+{"type":"check_in_dropped","agent":"core","reason":"judgment_unavailable","text":"How did the review go?"}
 {"type":"report","promise":"backup-1","agent":"core","due_ms":1700000000000,"text":"The backup finished.","notify":false}
 {"type":"offer","id":22,"agent":"core","path":"plan.txt","original":"Meet on Friday","draft":"Meet on Monday"}
 {"type":"held","id":22,"reason":"limit"}

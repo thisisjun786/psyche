@@ -175,7 +175,7 @@ impl DesignMap {
         Ok(text)
     }
 
-    fn count(&self, tier: Option<Tier>, status: Status) -> usize {
+    pub(super) fn count(&self, tier: Option<Tier>, status: Status) -> usize {
         let items = self.map.items.iter();
         items
             .filter(|i| i.status == status && tier.is_none_or(|t| i.tier == t))

@@ -679,9 +679,20 @@ impl Bridge {
                     skipped,
                 }
             }
+            // `send` has taken the message off. It goes in after the skill.
             Request::UseSkill { skill, .. } => {
-                let skill = self.workflow()?.use_skill(&self.live, &skill).await?;
-                Event::SkillAdded { id, skill }
+                let added = self.workflow()?.use_skill(&self.live, &skill).await?;
+                let mut events = vec![Event::SkillAdded {
+                    id,
+                    skill: added.name,
+                    project: added.project,
+                }];
+                events.extend(added.mode.map(|mode| Event::Mode { id, mode }));
+                return Ok(events);
+            }
+            Request::Map { action, .. } => {
+                let (ok, text) = self.workflow()?.map(&self.live, action).await;
+                Event::Map { id, ok, text }
             }
             Request::Close { .. } => Event::Closed { id },
             Request::SetCase { .. }
@@ -1012,6 +1023,26 @@ impl Connection for Bridge {
 
     fn send(&mut self, request: Request) -> io::Result<Vec<Event>> {
         use psyche_kit::forget::Resolution;
+        // The message that comes with a skill passes the same checks as any
+        // other, and only once the model has the skill.
+        let request = match request {
+            Request::UseSkill {
+                id,
+                skill,
+                text: Some(text),
+            } => {
+                let mut events = self.send(Request::UseSkill {
+                    id,
+                    skill,
+                    text: None,
+                })?;
+                if !events.iter().any(|e| matches!(e, Event::Error { .. })) {
+                    events.extend(self.send(Request::Prompt { id, text })?);
+                }
+                return Ok(events);
+            }
+            request => request,
+        };
         let id = request.id();
         let key = &self.journal.key;
         let resolution = match &request {

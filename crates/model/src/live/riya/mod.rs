@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! RIYA translates one core-selected Responses request into one Chat Completions call.
 mod chat;
+pub mod keychain;
 pub(super) mod request;
 
 use super::{Measurement, SendGuard, failure::malformed, subscription::grok::same_model};
@@ -10,16 +11,30 @@ use std::sync::Arc;
 
 pub(super) use chat::Chat;
 
-/// Both spellings are file references, never external gateway credentials.
-pub(super) fn key_path(reference: &str) -> Option<&str> {
+/// References say where RIYA finds a key. They are never external gateway
+/// credentials themselves.
+pub(super) fn is_reference(credential: &str) -> bool {
+    key_path(credential).is_some() || keychain::Entry::from_reference(credential).is_some()
+}
+
+fn key_path(reference: &str) -> Option<&str> {
     reference
         .strip_prefix("RIYA_FILE:")
         .or_else(|| reference.strip_prefix("riya-file:"))
 }
 
-/// Only the reference passes through core configuration and runtime masking.
-/// Resolve it once, before any attempt, so a retry cannot change accounts.
-pub(super) fn load_key(path: &str) -> Result<String, ModelError> {
+/// Resolve a reference once, before any attempt, so a retry cannot change
+/// accounts.
+pub(super) fn load_key(reference: &str) -> Result<String, ModelError> {
+    if let Some(entry) = keychain::Entry::from_reference(reference) {
+        return entry
+            .and_then(|entry| entry.key())
+            .map_err(|why| ModelError::Fatal(format!("Invalid RIYA key: {why}")));
+    }
+    load_file(key_path(reference).unwrap_or_default())
+}
+
+fn load_file(path: &str) -> Result<String, ModelError> {
     use std::{fs, io::Read, path::Path};
     let invalid = || ModelError::Fatal("Invalid RIYA key file".into());
     let path = Path::new(path);

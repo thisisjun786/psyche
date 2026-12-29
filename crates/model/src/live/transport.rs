@@ -115,7 +115,8 @@ pub struct Connection {
     pub protocol: Protocol,
     /// The API root, with or without a final `/v1`.
     pub url: String,
-    /// The key. For Chat Completions also an absolute `RIYA_FILE:` reference.
+    /// The key. For Chat Completions also an absolute `RIYA_FILE:` or a
+    /// `RIYA_KEYCHAIN:` reference.
     pub key: String,
     /// A public label for the key, recorded in Chat Completions receipts.
     pub account: String,
@@ -297,16 +298,17 @@ impl Gateway {
             emit: Arc::new(emit),
         };
         let format = connection.protocol.format();
-        let (url, reference) = (&connection.url, riya::key_path(&connection.key));
+        let (url, reference) = (&connection.url, riya::is_reference(&connection.key));
         if connection.protocol != Protocol::Chat {
-            if reference.is_some() {
+            if reference {
                 return Err(ModelError::Fatal("Invalid model configuration".into()));
             }
             return Self::open(format, affinity, (url, &connection.key), recorder, None);
         }
-        let key = match reference {
-            Some(path) => riya::load_key(path)?,
-            None => connection.key.clone(),
+        let key = if reference {
+            riya::load_key(&connection.key)?
+        } else {
+            connection.key.clone()
         };
         let route = Self::chat_route(url, connection.account.clone(), &key)?;
         Self::open(format, affinity, (url, &key), recorder, Some(route))
@@ -351,13 +353,21 @@ impl Gateway {
                 .ok_or_else(|| ModelError::Fatal(format!("Missing or invalid {name}")))
         };
         let base = read("ICARUS_BASE_URL")?;
-        let credential = read("ICARUS_API_KEY")?;
         let selection = lookup("PSYCHE_GATEWAY").unwrap_or_else(|| "external".into());
-        let (key, riya) = match (selection.to_str(), riya::key_path(&credential)) {
-            (Some("external"), None) => (credential, None),
-            (Some("RIYA" | "riya"), Some(path)) if format == Format::Responses => {
+        let built_in = matches!(selection.to_str(), Some("RIYA" | "riya"));
+        // Only an unset key falls back to the account's own keychain entry.
+        let credential = if built_in && lookup("ICARUS_API_KEY").is_none() {
+            riya::keychain::Entry::for_account(&read("RIYA_ACCOUNT")?)
+                .map_err(|why| ModelError::Fatal(format!("Invalid RIYA key: {why}")))?
+                .reference()
+        } else {
+            read("ICARUS_API_KEY")?
+        };
+        let (key, riya) = match (selection.to_str(), riya::is_reference(&credential)) {
+            (Some("external"), false) => (credential, None),
+            (Some("RIYA" | "riya"), true) if format == Format::Responses => {
                 let account = read("RIYA_ACCOUNT")?;
-                let key = riya::load_key(path)?;
+                let key = riya::load_key(&credential)?;
                 let route = Self::chat_route(&base, account, &key)?;
                 (key, Some(route))
             }

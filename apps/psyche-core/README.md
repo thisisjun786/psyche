@@ -107,7 +107,9 @@ Cradle simulation on resume.
 
 Use the Rust toolchain pinned by the repository. Supply `ICARUS_BASE_URL`
 and `ICARUS_API_KEY` through the environment of the process. Keep both
-out of arguments, project files and session logs.
+out of arguments, project files and session logs. With the built-in gateway,
+`psyche key set ACCOUNT` keeps the key in the
+[system keychain](../../model-gateway/README.md#the-system-keychain) instead.
 Psyche automatically masks gateway keys of eight bytes or more, treats
 shorter gateway keys as ordinary text, and always masks explicitly hidden values.
 
@@ -284,8 +286,8 @@ export PSYCHE_CALL_KINDS='{
   `wire_format` is `anthropic-messages`, `openai-responses` or `openai-chat`.
   `api_key_env` names a variable that starts with `PSYCHE_KEY_`. Never put the
   key itself in the table. For `openai-chat` the variable can also hold an
-  absolute `RIYA_FILE:` reference, and an optional `account` labels the key in
-  receipts. Shell tools never receive this table or the named keys.
+  absolute `RIYA_FILE:` or a `RIYA_KEYCHAIN:` reference, and an optional
+  `account` labels the key in receipts. Shell tools never receive this table or the named keys.
   `{"subscription": "claude"}` alone sends this kind to that subscription. Use
   `chatgpt` or `codex` for a ChatGPT one, and `grok` or `grok-direct` for Grok.
 
@@ -298,7 +300,8 @@ export PSYCHE_CALL_KINDS='{
 Psyche stops before opening a session if a kind, level or endpoint is unknown,
 or if its connection cannot carry the setting. A budget must be smaller than
 the output limit. `ICARUS_BASE_URL` and `ICARUS_API_KEY` stay required
-unless `PSYCHE_GATEWAY` selects a subscription. If
+unless `PSYCHE_GATEWAY` selects a subscription. `RIYA` can take the key from the
+keychain instead. If
 `chat` has its own endpoint, set `PSYCHE_FORMAT` for `ICARUS_BASE_URL` or give
 `background` an endpoint.
 

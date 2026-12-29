@@ -235,6 +235,8 @@ fn sequencing(words: &[&str]) -> Vec<bool> {
     const ARRANGE: &[&str] = &[
         "arrange", "give", "list", "name", "order", "put", "rank", "show", "sort", "tell",
     ];
+    const EXTREMES: &[&str] = &["earliest", "latest", "newest", "oldest", "recent"];
+    const MEASURES: &[&str] = &["date", "month", "time", "when", "year"];
     let is = |at: usize, list: &[&str]| words.get(at).is_some_and(|w| list.contains(w));
     let mut glue = vec![false; words.len()];
     // "from the earliest to the most recent", "oldest first"
@@ -242,23 +244,23 @@ fn sequencing(words: &[&str]) -> Vec<bool> {
         if !is(at, ENDS) {
             continue;
         }
+        let most = at > 0 && is(at - 1, &["most"]);
+        let start = at - usize::from(most);
         let mut to = at + 1;
         if is(to, &["to", "through", "until"]) {
             to += 1;
             while is(to, &["the", "most"]) {
                 to += 1;
             }
-            // "The first to last a year" is no range.
-            let framed = at > 0 && is(at - 1, &["from", "the", "most"]);
-            if is(to, ENDS) && words[to] != words[at] && (framed || to + 1 == words.len()) {
-                let most = at > 0 && words[at - 1] == "most";
-                glue[at - usize::from(most)..=to].fill(true);
+            // In "the first to last a year", "last" is a verb.
+            let from = |n: usize| start >= n && is(start - n, &["from"]);
+            let framed = from(1) || from(2) && is(start - 1, &["the"]);
+            let range = framed || to + 1 == words.len() || is(at, EXTREMES) && is(to, EXTREMES);
+            if is(to, ENDS) && words[to] != words[at] && range {
+                glue[start..=to].fill(true);
             }
-        } else if is(at, &["earliest", "latest", "newest", "oldest", "recent"])
-            && is(to, &["first", "last"])
-            && to + 1 == words.len()
-        {
-            glue[at..=to].fill(true);
+        } else if is(at, EXTREMES) && is(to, &["first", "last"]) && to + 1 == words.len() {
+            glue[start..=to].fill(true);
         }
     }
     let range = glue.contains(&true);
@@ -306,10 +308,9 @@ fn sequencing(words: &[&str]) -> Vec<bool> {
         glue[at] |= *word == "chronologically";
     }
     // "Order these by date" and "List them, oldest first" name no subject.
-    if arranges
-        && (glue.contains(&true)
-            || words[opening] == "order" && is(opening + 1, &["the", "them", "these", "those"]))
-    {
+    // "Order the shoes again" does.
+    let measured = (opening + 1..words.len()).any(|at| is(at, &["by"]) && is(at + 1, MEASURES));
+    if arranges && (glue.contains(&true) || words[opening] == "order" && measured) {
         glue[opening] = true;
     }
     glue
@@ -381,6 +382,46 @@ pub(super) fn subjects(question: &str) -> Vec<BTreeSet<String>> {
         .collect()
 }
 
+/// What "last" can count back to, as in "last year".
+const PERIODS: &[&str] = &[
+    "april",
+    "august",
+    "autumn",
+    "day",
+    "days",
+    "december",
+    "evening",
+    "fall",
+    "february",
+    "few",
+    "friday",
+    "january",
+    "july",
+    "june",
+    "march",
+    "may",
+    "monday",
+    "month",
+    "months",
+    "night",
+    "november",
+    "october",
+    "saturday",
+    "september",
+    "spring",
+    "summer",
+    "sunday",
+    "thursday",
+    "tuesday",
+    "wednesday",
+    "week",
+    "weekend",
+    "weeks",
+    "winter",
+    "year",
+    "years",
+];
+
 /// Whether the answer is spread over several conversations: a sequence, a
 /// count or a list of what the person did. A question about the assistant's own
 /// words is not, however many of them it asks for.
@@ -392,22 +433,33 @@ pub(super) fn gathers(question: &str, agent: &str) -> bool {
         .filter(|w| !w.is_empty())
         .collect();
     let has = |list: &[&str]| words.iter().any(|w| list.contains(w));
-    let plural = |word: &str| {
-        word.len() > 3
-            && word.ends_with('s')
-            && !word.ends_with("ss")
-            && !word.ends_with("us")
-            && !word.ends_with("is")
-            && !grammar(word)
+    // "Which museums did I visit?", but not "What happens next?"
+    let plural = |at: usize| {
+        const HELPERS: &[&str] = &[
+            "are", "can", "could", "did", "do", "had", "have", "i", "were", "will", "would",
+        ];
+        words.get(at).is_some_and(|word| {
+            word.len() > 3 && word.ends_with('s') && !word.ends_with("ss") && !grammar(word)
+        }) && words.get(at + 1).is_some_and(|w| HELPERS.contains(w))
+    };
+    // "Which came last?", but not "Which hotel did I book last year?"
+    let ordinal = |at: usize| match words[at] {
+        "earlier" | "later" => true,
+        "first" | "last" => words
+            .get(at + 1)
+            .is_none_or(|w| *w != "name" && !PERIODS.contains(w) && w.parse::<u32>().is_err()),
+        _ => false,
     };
     let wide = unordered(question) != question && !lower.contains("in order to")
         || has(&["all", "altogether", "both", "each", "every", "total"])
-        || words.windows(2).any(|w| match w[0] {
-            "how" => ["many", "often"].contains(&w[1]),
-            "what" | "which" => plural(w[1]),
+        || (0..words.len()).any(|at| match words[at] {
+            "how" => words
+                .get(at + 1)
+                .is_some_and(|w| ["many", "often"].contains(w)),
+            "what" | "which" => plural(at + 1),
             _ => false,
         })
-        || has(&["which", "who"]) && has(&["earlier", "first", "last", "later"])
+        || has(&["which", "who"]) && (0..words.len()).any(ordinal)
         || KOREAN.iter().any(|word| lower.contains(word));
     wide && !replied(&lower, &words, agent)
 }
@@ -477,7 +529,21 @@ fn replied(lower: &str, words: &[&str], agent: &str) -> bool {
         "말해준",
         "말해 준",
     ];
-    let named = words.iter().any(|w| w.eq_ignore_ascii_case(agent));
+    let says = |next: &[&str]| next.iter().any(|w| SAYING.contains(w));
+    let holds = |next: &[&str]| next.iter().any(|w| SAID.contains(w));
+    // The name alone is not enough: "How many trips did Vera and I take?"
+    let agent = agent.to_lowercase();
+    let name: Vec<_> = agent
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    let named = !name.is_empty()
+        && words.windows(name.len()).enumerate().any(|(at, found)| {
+            let end = at + name.len();
+            let next = &words[end..words.len().min(end + 3)];
+            let by = at > 1 && words[at - 1] == "by" && says(&words[at - 2..at - 1]);
+            found == name && (by || says(next) || next.first() == Some(&"s") && holds(next))
+        });
     named
         || words.iter().enumerate().any(|(at, word)| {
             let next = &words[at + 1..words.len().min(at + 4)];
@@ -485,9 +551,9 @@ fn replied(lower: &str, words: &[&str], agent: &str) -> bool {
                 "you" => {
                     !at.checked_sub(1)
                         .is_some_and(|p| REQUESTS.contains(&words[p]))
-                        && next.iter().any(|w| SAYING.contains(w))
+                        && says(next)
                 }
-                "your" => next.iter().any(|w| SAID.contains(w)),
+                "your" => holds(next),
                 "our" => next
                     .iter()
                     .any(|w| ["chat", "conversation", "discussion"].contains(w)),
@@ -632,7 +698,8 @@ mod tests {
 
     #[test]
     fn asking_for_a_sequence_is_not_a_search_for_an_order() {
-        const GLUE: [&str; 9] = [
+        const GLUE: [&str; 10] = [
+            "most",
             "order",
             "ordered",
             "earliest",
@@ -662,6 +729,8 @@ mod tests {
             ),
             ("List the museums in the order I visited them.", "museums"),
             ("List my jobs, oldest first.", "jobs"),
+            ("List my jobs, most recent first.", "jobs"),
+            ("Order my trips by date.", "trips"),
             ("Can you list my jobs chronologically?", "jobs"),
             ("Put the concerts in the right order.", "concerts"),
             (
@@ -696,12 +765,15 @@ mod tests {
             "What was the order of flowers I placed for Mom?",
             "What did I order, from earliest to latest?",
             "Which pizza did I order first?",
+            "Order the shoes again",
+            "Order those running shoes I liked",
         ] {
             assert!(seeks(question, "order"), "{question}: {}", terms(question));
         }
         assert!(seeks("What is the latest phone I bought?", "latest"));
         assert!(seeks("Which train is the earliest?", "earliest"));
         assert!(seeks("Who was first to last a year?", "last"));
+        assert!(seeks("Who was the first to last a year?", "last"));
     }
 
     #[test]
@@ -712,6 +784,8 @@ mod tests {
             "Which museums did I visit?",
             "Can you list all the trips I took?",
             "Which trip came first, Oslo or Rome?",
+            "Which job did I leave last?",
+            "How many trips did Vera and I take?",
             "내가 간 도시를 순서대로 알려줘",
         ] {
             assert!(gathers(question, "vera"), "{question}");
@@ -722,12 +796,26 @@ mod tests {
             "Which hotels were in your last suggestion?",
             "What were all the steps in our previous conversation?",
             "How many books did Vera recommend?",
+            "How many of the books recommended by Vera did I read?",
+            "What were all of Vera's suggestions?",
+            "What happens in the novel?",
+            "What always calms me down?",
+            "Which hotel did I book last year?",
+            "Who visited me last March?",
             "네가 추천해 준 책은 모두 뭐였지?",
             "Where did I meet Sophia?",
             "What did I do in order to pass the exam?",
         ] {
             assert!(!gathers(question, "vera"), "{question}");
         }
+    }
+
+    #[test]
+    fn an_agent_can_have_a_name_of_several_words() {
+        let question = "How many books did Vera-Lynn Reed recommend?";
+        assert!(!gathers(question, "Vera-Lynn Reed"));
+        assert!(gathers(question, "Nora"));
+        assert!(gathers(question, "!"));
     }
 
     #[test]

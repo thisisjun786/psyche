@@ -890,8 +890,7 @@ pub(super) fn select(
                 && let Some(line) = data.lines.get(&group.lines[0])
                 && if index < linked {
                     // A page may already show it.
-                    pack.lines.contains(&line.source)
-                        || pack.fit(data, line, query.limits.preview_chars)
+                    pack.lines.contains(&line.source) || pack.fit(data, line, pack.preview(line))
                 } else {
                     pack.hit(data, line)
                 }

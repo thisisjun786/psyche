@@ -42,19 +42,25 @@ impl Gateway {
 /// before opening a session. Later reads by RIYA reuse the same key.
 ///
 /// # Errors
-/// Fails if the system keychain does not release a referenced key.
+/// Fails if the system keychain does not release a referenced key. Every key it
+/// did release is still added.
 pub(crate) fn mask_keychain(hidden: &mut Vec<String>) -> Result<(), String> {
-    let keys = hidden
+    let (mut keys, mut refused) = (Vec::new(), None);
+    for entry in hidden
         .iter()
         .filter_map(|value| Entry::from_reference(value))
-        .map(|entry| entry.and_then(|entry| entry.key()))
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|why| match why {
-            KeychainError::Missing => format!("{why}. Store it with psyche key set"),
-            _ => why.to_string(),
-        })?;
+    {
+        match entry.and_then(|entry| entry.key()) {
+            Ok(key) => keys.push(key),
+            Err(why) => refused = Some(why),
+        }
+    }
     hidden.extend(keys);
-    Ok(())
+    match refused {
+        None => Ok(()),
+        Some(why @ KeychainError::Missing) => Err(format!("{why}. Store it with psyche key set")),
+        Some(why) => Err(why.to_string()),
+    }
 }
 
 /// Keys `PSYCHE_CALL_KINDS` can name, for output that no session masks.

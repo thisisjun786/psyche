@@ -982,6 +982,8 @@ impl Backend for App {
             .map(config::Gateway::into_hidden)
             .unwrap_or_default();
         hidden.extend(Calls::from_env().iter().flat_map(Calls::hidden));
+        // Removing a memory sends nothing, so it also works without the keychain.
+        let _ = config::mask_keychain(&mut hidden);
         let setting = std::env::var_os(crate::database::SETTING);
         let seat = rt
             .block_on(crate::seat::select(dir, setting.as_deref(), &mut hidden))

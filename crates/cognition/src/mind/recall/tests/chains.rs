@@ -745,3 +745,28 @@ fn a_verdict_that_both_values_hold_is_never_overruled() {
     shows(&text, &texts);
     assert!(!text.contains("earlier value"), "{text}");
 }
+
+#[test]
+fn a_connection_never_repeats_a_sentence_that_is_already_visible() {
+    let texts = [
+        "Ben Stone is married to Cora Lane. They keep bees.",
+        "Cora Lane is a citizen of Portugal.",
+    ];
+    let view = load((1..).zip(texts).map(|(n, t)| line(n, t)).collect(), vec![]);
+    let o = owner("a");
+    let question = "What is the citizenship of the spouse of Ben Stone?";
+    let mut q = Query::new(&o, question, Moment(1_000));
+    let all = run(recall(&view, &q)).unwrap().note.unwrap().text;
+    assert_eq!(connections(&entries(&all)).len(), 1, "{all}");
+    let visible = "Ben Stone is married to Cora Lane.";
+    let given = [Quote {
+        line: line(1, "").source,
+        start: 0,
+        end: visible.len().try_into().unwrap(),
+    }];
+    q.given = &given;
+    let text = run(recall(&view, &q)).unwrap().note.unwrap().text;
+    shows(&text, &["They keep bees.", texts[1]]);
+    assert!(!text.contains(visible), "{text}");
+    assert!(connections(&entries(&text)).is_empty(), "{text}");
+}

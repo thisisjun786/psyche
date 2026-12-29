@@ -636,14 +636,20 @@ impl Pack<'_> {
     }
 
     /// Repeat each line of facts in one piece. Its entries stand apart in the
-    /// timeline, among the values they replaced. Every fact must already be
-    /// in the note, so this adds no source of its own.
+    /// timeline, among the values they replaced. Every sentence must already
+    /// be in the note, so this adds neither a source nor new words.
     fn connect(&mut self, data: &Evidence, shown: &BTreeSet<u64>) {
         // The most recently stated line comes last, like every other entry.
         for line in data.links.lines.iter().rev() {
-            let present = line.iter().all(|step| match &step.item {
-                Item::Claim(id) => shown.contains(id),
-                Item::Said(id) => self.lines.contains(id),
+            let present = line.iter().all(|step| {
+                let source = match &step.item {
+                    Item::Claim(id) => shown.contains(id),
+                    Item::Said(id) => self.lines.contains(id),
+                };
+                // Visible or shortened words may be missing from the entry.
+                let quoted = json!(step.text).to_string();
+                let words = &quoted[1..quoted.len() - 1];
+                source && self.entries.iter().any(|entry| entry.text.contains(words))
             });
             let facts: Vec<_> = line
                 .iter()

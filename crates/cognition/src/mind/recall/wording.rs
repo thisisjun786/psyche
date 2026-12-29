@@ -241,6 +241,17 @@ fn sequencing(words: &[&str]) -> Vec<bool> {
     ];
     const EXTREMES: &[&str] = &["earliest", "latest", "newest", "oldest", "recent"];
     const MEASURES: &[&str] = &["date", "month", "time", "when", "year"];
+    /// What can follow a range. A noun would make "the last train" of its end.
+    const AFTER: &[&str] = &[
+        "and",
+        "before",
+        "by",
+        "in",
+        "including",
+        "on",
+        "since",
+        "with",
+    ];
     let is = |at: usize, list: &[&str]| words.get(at).is_some_and(|w| list.contains(w));
     let mut glue = vec![false; words.len()];
     // "from the earliest to the most recent", "oldest first"
@@ -261,7 +272,7 @@ fn sequencing(words: &[&str]) -> Vec<bool> {
             let from = |n: usize| start >= n && is(start - n, &["from"]);
             let framed = from(1) || from(2) && is(start - 1, &["the"]);
             let range = framed
-                || to > bare
+                || to > bare && is(to + 1, AFTER)
                 || to + 1 == words.len()
                 || is(at, EXTREMES) && is(to, EXTREMES);
             if is(to, ENDS) && words[to] != words[at] && range {
@@ -446,10 +457,21 @@ pub(super) fn gathers(question: &str, agent: &str) -> bool {
         .collect();
     let has = |list: &[&str]| words.iter().any(|w| list.contains(w));
     let plural = |at: usize| {
+        const SINGULAR: &[&str] = &[
+            "canvas",
+            "economics",
+            "lens",
+            "mathematics",
+            "news",
+            "physics",
+            "politics",
+            "series",
+        ];
         words.get(at).is_some_and(|word| {
             word.len() > 3
                 && word.ends_with('s')
                 && !["ss", "us", "is"].iter().any(|end| word.ends_with(end))
+                && !SINGULAR.contains(word)
                 && !grammar(word)
         })
     };
@@ -549,6 +571,23 @@ fn replied(lower: &str, words: &[&str], agent: &str) -> bool {
         "말해준",
         "말해 준",
     ];
+    const GIVEN: &[&str] = &[
+        "advised",
+        "described",
+        "explained",
+        "given",
+        "listed",
+        "mentioned",
+        "offered",
+        "proposed",
+        "provided",
+        "recommended",
+        "said",
+        "shared",
+        "suggested",
+        "told",
+        "written",
+    ];
     let says = |next: &[&str]| next.iter().any(|w| SAYING.contains(w));
     let holds = |next: &[&str]| next.iter().any(|w| SAID.contains(w));
     // The name alone is not enough: "How many trips did Vera and I take?"
@@ -562,7 +601,12 @@ fn replied(lower: &str, words: &[&str], agent: &str) -> bool {
             let end = at + name.len();
             let next = &words[end..words.len().min(end + 3)];
             // "the books recommended to me by Vera"
-            let by = at > 0 && words[at - 1] == "by" && says(&words[at.saturating_sub(5)..at]);
+            let by = at > 0 && words[at - 1] == "by" && {
+                let told = words[..at - 1]
+                    .iter()
+                    .rfind(|w| !["for", "me", "to", "us"].contains(w));
+                told.is_some_and(|w| GIVEN.contains(w))
+            };
             found == name && (by || says(next) || next.first() == Some(&"s") && holds(next))
         });
     named
@@ -805,6 +849,7 @@ mod tests {
         assert!(seeks("Which train is the earliest?", "earliest"));
         assert!(seeks("Who was first to last a year?", "last"));
         assert!(seeks("Who was the first to last a year?", "last"));
+        assert!(seeks("Who was first to the last train?", "last"));
     }
 
     #[test]
@@ -819,6 +864,7 @@ mod tests {
             "Which books belong to me?",
             "What museums should I count as visited?",
             "How many trips did Vera and I take?",
+            "How many times did I say that by Vera?",
             "내가 간 도시를 순서대로 알려줘",
         ] {
             assert!(gathers(question, "vera"), "{question}");
@@ -834,6 +880,8 @@ mod tests {
             "What happens in the novel?",
             "What always calms me down?",
             "Which campus did I visit?",
+            "Which news site did I read?",
+            "What lens should I use?",
             "Who came to dinner last time?",
             "How many books recommended to me by Vera did I read?",
             "Which hotel did I book last year?",

@@ -17,7 +17,7 @@ pub(super) struct Turn {
     pub center: bool,
 }
 
-/// Choose the turns, nearest to the best match first, and add their originals
+/// Choose the turns, nearest to their match first and then by its rank, and add their originals
 /// to the evidence. They pass the same view, period, withdrawal and visible
 /// range checks as every other line. The note then names each one it shows as
 /// a source, so the final seat check covers them again.
@@ -76,15 +76,20 @@ pub(super) async fn load(
         turns.sort_by_key(|line| (line.place, &line.source));
     }
     let mut chosen = Vec::<Turn>::new();
-    for center in &centers {
-        let Some((turns, at)) = places.values().find_map(|turns| {
-            let at = turns.iter().position(|line| &line.source == center)?;
-            Some((turns, at))
-        }) else {
-            continue;
-        };
-        let beside = (1..=around).flat_map(|n| [at.checked_sub(n), at.checked_add(n)]);
-        for place in std::iter::once(Some(at)).chain(beside).flatten() {
+    let found: Vec<_> = centers
+        .iter()
+        .filter_map(|center| {
+            places.values().find_map(|turns| {
+                let at = turns.iter().position(|line| &line.source == center)?;
+                Some((center, turns, at))
+            })
+        })
+        .collect();
+    // Every match gets the turns right beside it before any gets the next ones.
+    for (n, (center, turns, at)) in (1..=around).flat_map(|n| found.iter().map(move |f| (n, f))) {
+        let beside = [at.checked_sub(n), at.checked_add(n)];
+        let itself = (n == 1).then_some(*at);
+        for place in itself.into_iter().chain(beside.into_iter().flatten()) {
             if let Some(line) = turns.get(place)
                 && !gone.contains(&line.source)
                 && !chosen.iter().any(|turn| turn.line == line.source)
@@ -92,7 +97,7 @@ pub(super) async fn load(
                 chosen.push(Turn {
                     center: centers.contains(&line.source),
                     line: line.source.clone(),
-                    of: center.clone(),
+                    of: (*center).clone(),
                 });
             }
         }

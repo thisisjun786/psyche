@@ -27,7 +27,7 @@ ALLOWED = {
     "psyche-seat-pg": {"psyche-types", "psyche-outlets", "psyche-runtime", "psyche-storage"},
     "psyche-recall-pg": {"psyche-outlets", "psyche-cognition", "psyche-storage"},
     "psyche-embed": {"psyche-outlets", "psyche-cognition"},
-    "psyche-core": {"psyche-types", "psyche-outlets", "psyche-model", "psyche-record", "psyche-permission", "psyche-runtime", "psyche-seat-pg", "psyche-tools", "psyche-cognition", "psyche-behavior", "psyche-world", "psyche-contract", "psyche-method", "psyche-storage", "psyche-embed"},
+    "psyche-core": {"psyche-types", "psyche-outlets", "psyche-model", "psyche-record", "psyche-permission", "psyche-runtime", "psyche-seat-pg", "psyche-tools", "psyche-cognition", "psyche-behavior", "psyche-world", "psyche-contract", "psyche-method", "psyche-storage", "psyche-embed", "psyche-recall-pg"},
 }
 OPTIONAL = {"psyche-compact", "psyche-children", "psyche-behavior", "psyche-runtime", "psyche-cognition", "psyche-tools", "psyche-world", "psyche-seat-pg", "psyche-recall-pg", "psyche-embed", "psyche-core"}
 

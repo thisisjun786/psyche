@@ -5,6 +5,7 @@ use crate::calls::{self, Endpoint, Plan, Route};
 use psyche_model::budget::{Budget, Limits, Task};
 use psyche_runtime::{SummaryModel, drive::receipts::FileReceipts, host::private::PrivateHost};
 use psyche_types::CallProfile;
+use std::{ffi::OsString, num::NonZeroU64};
 
 /// Kinds served by the memory engines' shared host.
 pub(super) const MEMORY: [CallKind; 4] = [
@@ -67,8 +68,28 @@ impl Connections {
     }
 }
 
-fn amount(name: &str) -> Result<Option<u64>, Failure> {
-    std::env::var_os(name)
+/// One day of background work for one session. Extraction and comparison of a
+/// long conversation fit, and a loop that never settles still stops here.
+const WINDOW_SECONDS: u64 = 24 * 60 * 60;
+const WINDOW_TOKENS: u64 = 2_000_000;
+const WINDOW_CALLS: u64 = 512;
+
+fn limits(get: impl Fn(&str) -> Option<OsString>) -> Result<Limits, Failure> {
+    let set = |name| amount(name, get(name));
+    Ok(Limits {
+        // Zero keeps one allowance for the lifetime of the session.
+        window_seconds: NonZeroU64::new(
+            set("PSYCHE_BACKGROUND_WINDOW_SECONDS")?.unwrap_or(WINDOW_SECONDS),
+        ),
+        tokens: set("PSYCHE_BACKGROUND_TOKENS")?.unwrap_or(WINDOW_TOKENS),
+        cost_micros: set("PSYCHE_BACKGROUND_COST_MICROS")?,
+        calls: set("PSYCHE_BACKGROUND_CALLS")?.unwrap_or(WINDOW_CALLS),
+        retries: set("PSYCHE_BACKGROUND_RETRIES")?.unwrap_or(2),
+    })
+}
+
+fn amount(name: &str, value: Option<OsString>) -> Result<Option<u64>, Failure> {
+    value
         .map(|value| {
             value.to_str().and_then(|n| n.parse().ok()).ok_or_else(|| {
                 Failure::new(
@@ -113,24 +134,8 @@ impl Tiers {
             ));
         }
         let connections = Connections::open(&plan, affinity)?;
-        let limits = Limits {
-            window_seconds: amount("PSYCHE_BACKGROUND_WINDOW_SECONDS")?
-                .map(|n| {
-                    std::num::NonZeroU64::new(n).ok_or_else(|| {
-                        Failure::new(
-                            Exit::Config,
-                            "PSYCHE_BACKGROUND_WINDOW_SECONDS must be positive",
-                        )
-                    })
-                })
-                .transpose()?,
-            tokens: amount("PSYCHE_BACKGROUND_TOKENS")?.unwrap_or(100_000),
-            cost_micros: amount("PSYCHE_BACKGROUND_COST_MICROS")?,
-            calls: amount("PSYCHE_BACKGROUND_CALLS")?.unwrap_or(64),
-            retries: amount("PSYCHE_BACKGROUND_RETRIES")?.unwrap_or(2),
-        };
         let file = dir.join(budget_name(key));
-        let budget = Budget::open(&file, limits)
+        let budget = Budget::open(&file, limits(|name| std::env::var_os(name))?)
             .map_err(|_| Failure::new(Exit::Session, "cannot confirm the session model budget"))?;
         Ok(Self {
             budget: Arc::new(budget),
@@ -197,5 +202,74 @@ impl Tiers {
         Arc::new(kinds.iter().fold(host, |host, &call| {
             host.with_route(call, self.metered(task, self.plan.route(call)))
         }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use psyche_model::budget::{Charge, Completion, Deferred};
+
+    fn open(path: &Path, values: &[(&str, &str)]) -> Arc<Budget> {
+        let limits = limits(|name| {
+            let (_, value) = values.iter().find(|(key, _)| *key == name)?;
+            Some(value.into())
+        });
+        Arc::new(Budget::open(path, limits.ok().unwrap()).unwrap())
+    }
+
+    fn spend(budget: &Arc<Budget>, task: Task, tokens: u64) -> Result<(), Deferred> {
+        let charge = Charge {
+            tokens,
+            ..Charge::default()
+        };
+        budget.begin(task)?.finish(charge, Completion::Completed);
+        Ok(())
+    }
+
+    #[test]
+    fn memory_continues_past_the_old_limits_and_a_loop_still_stops() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("ledger");
+        // Reopening must neither reset nor shorten the allowance.
+        for _ in 0..2 {
+            let budget = open(&path, &[]);
+            for _ in 0..50 {
+                spend(&budget, Task::Memory, 2_000).unwrap();
+            }
+        }
+        let budget = open(&path, &[]);
+        let used = budget.totals(Task::Memory);
+        assert_eq!((used.calls, used.tokens), (100, 200_000));
+        // One large receipt reaches the token limit of this window.
+        spend(&budget, Task::Memory, WINDOW_TOKENS).unwrap();
+        assert_eq!(spend(&budget, Task::Memory, 1), Err(Deferred::Tokens));
+        assert_eq!(budget.window_seconds(), NonZeroU64::new(WINDOW_SECONDS));
+    }
+
+    #[test]
+    fn memory_leaves_half_of_the_window_to_a_judgment_route() {
+        let dir = tempfile::tempdir().unwrap();
+        let budget = open(&dir.path().join("ledger"), &[]);
+        budget.reserve_judgments();
+        spend(&budget, Task::Memory, WINDOW_TOKENS / 2).unwrap();
+        assert_eq!(spend(&budget, Task::Memory, 1), Err(Deferred::Tokens));
+        spend(&budget, Task::Judgment, 1).unwrap();
+    }
+
+    #[test]
+    fn the_call_limit_and_a_lifetime_allowance_can_be_set() {
+        let dir = tempfile::tempdir().unwrap();
+        let values = [
+            ("PSYCHE_BACKGROUND_WINDOW_SECONDS", "0"),
+            ("PSYCHE_BACKGROUND_CALLS", "2"),
+        ];
+        let budget = open(&dir.path().join("ledger"), &values);
+        assert_eq!(budget.window_seconds(), None);
+        for _ in 0..2 {
+            spend(&budget, Task::Memory, 0).unwrap();
+        }
+        assert_eq!(spend(&budget, Task::Memory, 0), Err(Deferred::Calls));
+        assert!(limits(|_| Some("many".into())).is_err());
     }
 }

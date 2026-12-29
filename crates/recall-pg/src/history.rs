@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-use super::{Kept, Owner, PgView, Ref, Said, Unsure, key, number, unsure};
+use super::{Kept, Owner, PgView, Ref, Said, Unsure, number, unsure};
 use psyche_cognition::mind::claim::{Moment, Verdict};
 use psyche_outlets::past::Of;
 use serde_json::{Value, json};
@@ -27,7 +27,7 @@ impl PgView {
              FROM psyche_recall.edges e JOIN psyche_recall.verdicts v USING(owner,ref)
              WHERE owner=$1 AND (e.earlier=ANY($2) OR e.later=ANY($2))
              ORDER BY split_part(v.ref->>'id',':',2)::numeric",
-            &[&key(owner), &ids],
+            &[&self.key(owner), &ids],
         )
         .await?
         .iter()
@@ -61,7 +61,7 @@ impl PgView {
             .rows(
                 include_str!("history.sql"),
                 &[
-                    &key(owner),
+                    &self.key(owner),
                     &ids,
                     &versions,
                     &cutoff.map(|at| at.0),
@@ -112,7 +112,10 @@ impl PgView {
         let refs: Vec<_> = of.iter().map(|r| json!(r)).collect();
         let count = i64::try_from(around).unwrap_or(i64::MAX);
         let rows = self
-            .rows(include_str!("lines.sql"), &[&key(owner), &refs, &count])
+            .rows(
+                include_str!("lines.sql"),
+                &[&self.key(owner), &refs, &count],
+            )
             .await?;
         rows.iter()
             .map(|row| {

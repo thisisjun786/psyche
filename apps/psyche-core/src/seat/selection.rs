@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 use super::{AppSeat, FileSeat, PostgresSeat, allows};
-use crate::{cli::Exit, database, program::Failure};
+use crate::{cli::Exit, database, program::Failure, recall::RecallIndex};
 use psyche_seat_pg::{Journal, local_config};
 use psyche_storage::recovery::{Checkpoint, Ledger};
 use std::{
@@ -132,7 +132,7 @@ pub(crate) async fn select(
 ) -> Result<Arc<dyn AppSeat>, Failure> {
     select_for_chat(dir, value, hidden)
         .await
-        .map(|(seat, _)| seat)
+        .map(|selected| selected.seat)
 }
 
 #[derive(Clone)]
@@ -141,11 +141,18 @@ pub(crate) struct PolicyLog {
     pub seat: String,
 }
 
+pub(crate) struct Selected {
+    pub seat: Arc<dyn AppSeat>,
+    pub policy: Option<PolicyLog>,
+    /// Only a folder bound to PostgreSQL has a durable recall index.
+    pub index: Option<RecallIndex>,
+}
+
 pub(crate) async fn select_for_chat(
     dir: &Path,
     value: Option<&OsStr>,
     hidden: &mut Vec<String>,
-) -> Result<(Arc<dyn AppSeat>, Option<PolicyLog>), Failure> {
+) -> Result<Selected, Failure> {
     let managed = match value {
         Some(value) if value == database::MANAGED => {
             let server = database::server()?;
@@ -200,13 +207,14 @@ pub(crate) async fn select_for_chat(
             }
         })?;
         // Keep the shared lock until the last consumer drops the file seat.
-        return Ok((
-            Arc::new(file.with_kind_policy(move |engine, owner, kind| {
+        return Ok(Selected {
+            seat: Arc::new(file.with_kind_policy(move |engine, owner, kind| {
                 let _guard = (&gate, &sessions);
                 allows(engine, owner, kind)
             })),
-            None,
-        ));
+            policy: None,
+            index: None,
+        });
     };
     // The address of the managed server is no secret, only a private folder.
     let secrets = if lease.is_some() { vec![] } else { secrets };
@@ -235,7 +243,7 @@ pub(crate) async fn select_for_chat(
     let ledger_id = ledger.as_ref().map(|log| log.id().to_string());
     let seat = tokio::time::timeout(
         Duration::from_secs(8),
-        PostgresSeat::open_journal_with_recovery(config, saved, ledger_id.as_deref()),
+        PostgresSeat::open_journal_with_recovery(config.clone(), saved, ledger_id.as_deref()),
     )
     .await
     .map_err(|_| Failure::new(Exit::Session, "engine storage connection timed out"))?
@@ -253,19 +261,21 @@ pub(crate) async fn select_for_chat(
     if fresh {
         publish(dir, journal).map_err(unavailable)?;
     }
+    let index = RecallIndex::new(config, journal.id.clone(), gate)?;
     // An enrolled seat refuses withdrawal without a log, including when
     // both host settings were omitted. The seat checks enrollment under lock.
     let seat = match ledger {
         Some(log) => seat.with_withdrawal_log(move |id, seat, root| log.withdraw(id, seat, root)),
         None => seat,
     };
-    Ok((
-        Arc::new(seat.with_kind_policy(move |engine, owner, kind| {
+    Ok(Selected {
+        seat: Arc::new(seat.with_kind_policy(move |engine, owner, kind| {
             let _running = (&lease, &sessions);
             allows(engine, owner, kind)
         })),
         policy,
-    ))
+        index: Some(index),
+    })
 }
 
 #[cfg(test)]

@@ -35,6 +35,7 @@ pub struct PgView {
     pool: Pool,
     dims: i32,
     vector_schema: String,
+    journal: Option<String>,
 }
 
 fn key(owner: &Owner) -> String {
@@ -46,6 +47,44 @@ fn unsure(err: impl std::fmt::Display) -> Unsure {
 }
 
 impl PgView {
+    /// Keep the rows of one seat journal apart from every other journal in this
+    /// database. Record numbers and withdrawals only have meaning within one.
+    #[must_use]
+    pub fn with_journal(mut self, id: impl Into<String>) -> Self {
+        self.journal = Some(id.into());
+        self
+    }
+
+    /// The width of an installed index, or `None` before the first install.
+    pub async fn installed(pool: &Pool) -> Result<Option<i32>, Unsure> {
+        let client = pool.get().await.map_err(unsure)?;
+        let exists: bool = client
+            .query_one(
+                "SELECT to_regclass('psyche_recall.config') IS NOT NULL",
+                &[],
+            )
+            .await
+            .map_err(unsure)?
+            .get(0);
+        if !exists {
+            return Ok(None);
+        }
+        let row = client
+            .query_one("SELECT dims FROM psyche_recall.config", &[])
+            .await
+            .map_err(unsure)?;
+        Ok(Some(row.get(0)))
+    }
+
+    // Row security and the peer checks read the person and the agent by
+    // position, so a journal can only follow them.
+    fn key(&self, owner: &Owner) -> String {
+        match &self.journal {
+            None => key(owner),
+            Some(id) => json!([owner.product(), owner.person(), owner.agent(), id]).to_string(),
+        }
+    }
+
     async fn rows(&self, sql: &str, args: &[Param<'_>]) -> Result<Vec<Row>, Unsure> {
         let client = self.pool.get().await.map_err(unsure)?;
         let qualified;
@@ -84,6 +123,7 @@ impl PgView {
             pool,
             dims,
             vector_schema: recall.vector_schema,
+            journal: None,
         })
     }
 }
@@ -95,7 +135,7 @@ impl View for PgView {
         name: &'a str,
         dims: usize,
     ) -> Reply<'a, EmbeddingSpace> {
-        Box::pin(self.bind(key(owner), name, dims))
+        Box::pin(self.bind(self.key(owner), name, dims))
     }
     fn missing<'a>(
         &'a self,
@@ -111,7 +151,7 @@ impl View for PgView {
             };
             self.rows("SELECT seq,ref FROM psyche_recall.docs
                 WHERE owner=$1 AND ref>$2 AND NOT fallen AND embedding IS NULL ORDER BY ref LIMIT $3",
-                &[&key(owner), &cursor, &i64::try_from(limit).unwrap_or(i64::MAX)]).await?
+                &[&self.key(owner), &cursor, &i64::try_from(limit).unwrap_or(i64::MAX)]).await?
                 .into_iter().map(|row| match row.get::<_,Option<i64>>(0) {
                     Some(seq) => Ok(Item::Claim(seq.try_into().map_err(unsure)?)),
                     None => serde_json::from_value(row.get(1)).map(Item::Said).map_err(unsure),
@@ -190,7 +230,7 @@ impl View for PgView {
             let rows = self
                 .rows(
                     "SELECT record,withdrawal FROM psyche_recall.marks WHERE owner=$1",
-                    &[&key(owner)],
+                    &[&self.key(owner)],
                 )
                 .await?;
             rows.first()
@@ -225,7 +265,7 @@ impl View for PgView {
             self.rows(
                 "SELECT ref,body->'stretch',body->>'session' FROM psyche_recall.docs WHERE owner=$1 AND seq IS NULL AND NOT fallen
                  ORDER BY ref->>'id' COLLATE \"C\",ref->'revision'",
-                &[&key(owner)],
+                &[&self.key(owner)],
             )
             .await?
             .iter()
@@ -246,7 +286,7 @@ impl View for PgView {
             let hits = self
                 .rows(
                     "SELECT 1 FROM psyche_recall.falls WHERE owner=$1 AND ref=ANY($2) LIMIT 1",
-                    &[&key(owner), &keys],
+                    &[&self.key(owner), &keys],
                 )
                 .await?;
             Ok(!hits.is_empty())
@@ -257,7 +297,7 @@ impl View for PgView {
             self.rows(
                 "SELECT split_part(ref->>'id', ':', 2) FROM psyche_recall.falls
                  WHERE owner=$1 AND ref->>'id' ~ '^record:[0-9]+$' AND ref->'revision'='1'::jsonb",
-                &[&key(owner)],
+                &[&self.key(owner)],
             )
             .await?
             .iter()

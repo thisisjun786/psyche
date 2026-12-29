@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-use super::{Owner, PeerEntry, PgView, Unsure, key, unsure, write};
+use super::{Owner, PeerEntry, PgView, Unsure, unsure, write};
 use deadpool_postgres::Transaction;
 use serde_json::json;
 
@@ -22,7 +22,7 @@ impl PgView {
         identity: &Owner,
         target: &str,
     ) -> Result<Option<Vec<(u64, PeerEntry)>>, Unsure> {
-        let owner = key(identity);
+        let owner = self.key(identity);
         let observer = identity.agent();
         let mut client = self.pool.get().await.map_err(unsure)?;
         let tx = client.transaction().await.map_err(unsure)?;
@@ -47,7 +47,7 @@ impl PgView {
     }
 
     pub(super) async fn clear_owner(&self, identity: &Owner) -> Result<(), Unsure> {
-        let owner = key(identity);
+        let owner = self.key(identity);
         let mut client = self.pool.get().await.map_err(unsure)?;
         let tx = client.transaction().await.map_err(unsure)?;
         let row = tx.query_one(write::LOCK, &[&owner]).await.map_err(unsure)?;

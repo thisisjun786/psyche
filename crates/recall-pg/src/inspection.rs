@@ -14,7 +14,7 @@ impl PgView {
         query: &str,
         extra: &[Param<'_>],
     ) -> Result<Vec<Row>, Unsure> {
-        let owner = key(o);
+        let owner = self.key(o);
         let cutoff = r.known_by.map(|t| t.0).unwrap_or(i64::MAX);
         let limit = i64::try_from(r.limit)
             .unwrap_or(i64::MAX - 1)

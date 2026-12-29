@@ -182,18 +182,20 @@ the chat model. With RIYA, both profiles must support Chat Completions.
 To give one kind of work its own model or provider, see
 [Settings for each kind of call](#settings-for-each-kind-of-call).
 
-Each session shares these background limits across restarts. By default
-they apply for the lifetime of the session. Set
-`PSYCHE_BACKGROUND_WINDOW_SECONDS` to a positive integer for fixed windows
-aligned to Unix time. A send belongs to the window in which it starts.
-Lifetime receipts survive renewal. Set the following limits to
-nonnegative integers. A zero token or call limit pauses background sends.
+Each session shares these background limits across restarts. They renew in
+fixed windows aligned to Unix time, by default at midnight UTC. Work that a
+limit deferred continues in the next window. A send belongs to the window in
+which it starts. Lifetime receipts survive renewal. Set these values to
+nonnegative integers. A zero window keeps one allowance for the lifetime of
+the session. A zero token or call limit pauses background sends. A typed
+judgment route reserves half of each allowance for itself.
 
 | Setting | Default | Applies to |
 | --- | --- | --- |
-| `PSYCHE_BACKGROUND_TOKENS` | 100000 | Reported prompt and output tokens |
+| `PSYCHE_BACKGROUND_WINDOW_SECONDS` | 86400 | Length of one window |
+| `PSYCHE_BACKGROUND_TOKENS` | 2000000 | Reported prompt and output tokens |
 | `PSYCHE_BACKGROUND_COST_MICROS` | unset | Millionths of a US dollar |
-| `PSYCHE_BACKGROUND_CALLS` | 64 | Sends including retries and judgment chunks |
+| `PSYCHE_BACKGROUND_CALLS` | 512 | Sends including retries and judgment chunks |
 | `PSYCHE_BACKGROUND_RETRIES` | 2 | Retries after consecutive failures in one task class |
 
 A send can cross a limit. The core checks before each new send and admits
@@ -1164,8 +1166,9 @@ ID from the [model list](../../crates/embed/README.md#published-figures). An
 unknown ID exits 3. Run `psyche models fetch` again after a change. The typed
 judgment route takes the place of the local reranker when it is configured.
 
-The index is built in memory each time a session opens, so changing the model
-needs no migration. Opening embeds earlier conversations for up to 10 seconds.
+With the file seat, the index is built in memory each time a session opens.
+With `PSYCHE_SEAT_POSTGRES`, it stays in the `psyche_recall` schema of that
+database, and a session adds only what is new. Opening embeds earlier conversations for up to 10 seconds.
 The background worker does the rest, and words find those memories until then.
 `--wait-engines` removes the limit. `PSYCHE_MIND=off` uses neither model.
 
@@ -1173,9 +1176,21 @@ Moirai reaches a model only through the `Embed` and `Judge` ports. A host can
 pass its own implementation, for example a client for a remote embedding
 endpoint, to [`App::with_recall_models`](src/live.rs). That replaces the
 settings above. Core has no remote provider itself, and such a client sends
-memory text to its endpoint. Core accepts any vector size. A persistent
-[PostgreSQL recall index](../../crates/recall-pg/README.md) keeps one model and
-size per database and must be rebuilt after a change.
+memory text to its endpoint.
+
+The [PostgreSQL index](../../crates/recall-pg/README.md) needs the `vector`
+extension, which the managed server includes. Sessions folders that share a
+database have separate rows. The first session with another model of the same
+vector size embeds the folder again. A session builds its own index in memory,
+and says so on stderr, in these cases:
+
+- The extension or the index is not available.
+- The database already holds vectors of another size. To change the size, close
+  all sessions and drop the `psyche_recall` schema. The next open builds it again.
+- Another open session uses the index with another model.
+
+Forgetting a message erases it from this index before Psyche confirms the
+removal, also when the session does not use memory. Backups leave the index out.
 
 Both defaults are trained on English. Their build needs the ONNX Runtime
 archive described in the [model guide](../../crates/embed/README.md#reproduce).

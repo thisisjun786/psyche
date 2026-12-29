@@ -43,7 +43,9 @@ psyche-cognition = { path = "../../crates/cognition" }
 psyche-embed = { path = "../../crates/embed" }
 psyche-permission = { path = "../../crates/permission" }
 psyche-runtime = { path = "../../crates/runtime" }
+deadpool-postgres = "0.15.0"
 tokio-postgres = "0.7.18"
+psyche-recall-pg = { path = "../../crates/recall-pg" }
 psyche-seat-pg = { path = "../../crates/seat-pg" }
 psyche-storage = { path = "../../crates/storage" }
 psyche-tools = { path = "../../crates/tools" }

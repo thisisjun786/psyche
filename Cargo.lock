@@ -2042,6 +2042,7 @@ version = "0.1.0-alpha.2"
 dependencies = [
  "base16ct",
  "crossterm",
+ "deadpool-postgres",
  "flowdown",
  "flowdown-widgets",
  "psyche-behavior",
@@ -2053,6 +2054,7 @@ dependencies = [
  "psyche-model",
  "psyche-outlets",
  "psyche-permission",
+ "psyche-recall-pg",
  "psyche-record",
  "psyche-runtime",
  "psyche-seat-pg",

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 use super::{
-    Batch, JournalDelta, Mark, Owner, PgView, Ref, Row, Said, Unsure, key, number, peers, unsure,
+    Batch, JournalDelta, Mark, Owner, PgView, Ref, Row, Said, Unsure, number, peers, unsure,
 };
 use deadpool_postgres::Transaction;
 use psyche_outlets::past::Of;
@@ -110,7 +110,7 @@ impl PgView {
         b: &Batch,
         journal: Option<&JournalDelta>,
     ) -> Result<bool, Unsure> {
-        let owner = key(identity);
+        let owner = self.key(identity);
         let mut client = self.pool.get().await.map_err(unsure)?;
         let tx = client.transaction().await.map_err(unsure)?;
         let row = tx.query_one(LOCK, &[&owner]).await.map_err(unsure)?;
@@ -219,7 +219,7 @@ impl PgView {
         expected: Mark,
         sources: &[Ref],
     ) -> Result<bool, Unsure> {
-        let owner = key(identity);
+        let owner = self.key(identity);
         let mut client = self.pool.get().await.map_err(unsure)?;
         let tx = client.transaction().await.map_err(unsure)?;
         let row = tx.query_one(LOCK, &[&owner]).await.map_err(unsure)?;

@@ -9,8 +9,10 @@ Pass a `deadpool_postgres::Pool` and the embedding dimension to
 The first connection needs permission to create the `psyche_recall` schema
 and the `vector` extension in `public` if absent. An existing installation
 can be in another schema. The connection needs usage on that schema.
-Later opens reject a different dimension. To change models, replay the
-journal in a fresh database.
+Later opens reject a different dimension once the database holds a vector.
+To change models, replay the journal in a fresh database.
+Record numbers and withdrawals belong to one seat journal. If a database
+holds several, name the journal with `with_journal(id)`. Each keeps its own rows.
 The pool and database must be trusted. The host authenticates the owner.
 
 An upsert locks the owner's mark through commit. Equal marks succeed

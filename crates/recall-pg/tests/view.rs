@@ -168,7 +168,6 @@ fn fact(name: &str, source: &str) -> Claim {
 async fn replay_restores_history_and_withdrawals_without_crossing_owners() {
     let pool = pool();
     let view = PgView::new(pool.clone(), 2).await.unwrap();
-    assert!(PgView::new(pool, 3).await.is_err());
     let a = &Owner::new("a/b", "c", "agent").unwrap();
     let other = &Owner::new("a", "b/c", "agent").unwrap();
     let mut end = fact("ended", "x");
@@ -211,6 +210,8 @@ async fn replay_restores_history_and_withdrawals_without_crossing_owners() {
     };
     view.clear(other).await.unwrap();
     view.apply(other, &batch).await.unwrap();
+    // A stored vector settles the width of the whole database.
+    assert!(PgView::new(pool.clone(), 3).await.is_err());
     let mut previous = None;
     for _ in 0..2 {
         view.clear(a).await.unwrap();

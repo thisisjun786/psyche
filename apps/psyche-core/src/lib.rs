@@ -31,6 +31,7 @@ mod pieria;
 pub mod product;
 pub mod program;
 pub mod protocol;
+mod recall;
 pub mod recovery_sessions;
 mod seat;
 pub mod session;

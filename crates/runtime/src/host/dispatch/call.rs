@@ -10,9 +10,9 @@ use std::{
         mpsc,
     },
     task::Poll,
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
-use tokio::{runtime::Handle, sync::oneshot};
+use tokio::{runtime::Handle, sync::oneshot, time::Instant};
 
 /// Both readings and deadline notifications must use the same timeline.
 pub trait Clock: Send + Sync + 'static {

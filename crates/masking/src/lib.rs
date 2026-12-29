@@ -1834,24 +1834,56 @@ fn isolated_opener(text: &str, field: Match, enclosed: bool) -> bool {
 }
 
 const JS_COMMENT: &str = r"/\*(?:[^*]|\*+[^*/])*\*+/|//[^\r\n]*[\r\n]";
-const JS_MEMBER: &str = r#""(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`(?:[^`\\]|\\.)*`|[A-Za-z0-9_$]+"#;
+const JS_ESCAPE: &str = r"\\u(?:[[:xdigit:]]{4}|\{[[:xdigit:]]+\})";
+static JS_IDENTIFIER: LazyLock<String> =
+    LazyLock::new(|| format!(r"(?:[A-Za-z0-9_$]|{JS_ESCAPE})+"));
+static JS_MEMBER: LazyLock<String> = LazyLock::new(|| {
+    format!(
+        r#""(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`(?:[^`\\]|\\.)*`|{}"#,
+        *JS_IDENTIFIER
+    )
+});
 
 // JS comments can separate a property, its brackets and its value.
 static JS_GAP: LazyLock<String> = LazyLock::new(|| format!(r"\s*(?:(?:{JS_COMMENT})\s*)*"));
-static JS_INDEXED: LazyLock<String> = LazyLock::new(|| {
+static JS_PATH: LazyLock<String> = LazyLock::new(|| {
     let gap = &*JS_GAP;
-    let index = format!(r"\[{gap}(?:{JS_MEMBER}){gap}\]");
-    format!(r"(?:{FIELD_NAME}{gap})?{index}(?:{gap}(?:\.{gap}{FIELD_NAME}|{index}))*")
+    let name = &*JS_IDENTIFIER;
+    let index = format!(r"\[{gap}(?:{}){gap}\]", *JS_MEMBER);
+    format!(r"(?:{name}|{index})(?:{gap}(?:\.{gap}{name}|{index}))*")
 });
 
-fn secret_indexed_path(path: &str) -> bool {
+fn secret_js_path(path: &str) -> bool {
     static PARTS: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(&format!(r"{JS_COMMENT}|({JS_MEMBER})")).unwrap());
-    // A secret can own any segment of a bracket assignment.
+        LazyLock::new(|| Regex::new(&format!(r"{JS_COMMENT}|({})", *JS_MEMBER)).unwrap());
+    static ESCAPE: LazyLock<Regex> = LazyLock::new(|| Regex::new(JS_ESCAPE).unwrap());
+    // Decode only bare identifiers for classification. Keep the original
+    // spelling and byte offsets for the enclosing expression and its fields.
     PARTS
         .captures_iter(path)
         .filter_map(|c| c.get(1))
-        .any(|part| secret_key(part.as_str()))
+        .any(|part| {
+            let name = part.as_str();
+            if !name.contains('\\') || name.starts_with(['"', '\'', '`']) {
+                return secret_key(name);
+            }
+            let mut decoded = String::new();
+            let mut end = 0;
+            for escape in ESCAPE.find_iter(name) {
+                let digits = escape.as_str()[2..].trim_matches(['{', '}']);
+                let Some(ch) = u32::from_str_radix(digits, 16)
+                    .ok()
+                    .and_then(char::from_u32)
+                else {
+                    return true;
+                };
+                decoded.push_str(&name[end..escape.start()]);
+                decoded.push(ch);
+                end = escape.end();
+            }
+            decoded.push_str(&name[end..]);
+            secret_key(&decoded)
+        })
 }
 
 // Find enclosing secret fields before JSON decoding can discard duplicate keys.
@@ -1862,11 +1894,11 @@ fn secret_containers(
     static OPEN: LazyLock<Regex> = LazyLock::new(|| {
         let gap = &*JS_GAP;
         let yaml_comments = r"\s+#[^\n]*\n\s*(?:#[^\n]*\n\s*)*";
-        let indexed = &*JS_INDEXED;
+        let js_path = &*JS_PATH;
         // Match the owner only. The expression scanner reads its whole
         // value, including any condition before the first group.
         Regex::new(&format!(
-            r"(?:(?P<key>{})(?:{gap}|{yaml_comments}):|(?P<path>{}){gap}=|(?P<indexed>{indexed}){gap}[:=]){gap}(?:{YAML_MARK}\s+){{0,2}}(?P<open>[\[{{(])?",
+            r"(?:(?P<key>{})(?:{gap}|{yaml_comments}):|(?P<path>{}){gap}=|(?P<js_path>{js_path}){gap}[:=]){gap}(?:{YAML_MARK}\s+){{0,2}}(?P<open>[\[{{(])?",
             container_key(),
             toml_path()
         ))
@@ -1883,8 +1915,8 @@ fn secret_containers(
         if nested.contains(&start) {
             continue;
         }
-        let secret = if let Some(path) = caps.name("indexed") {
-            secret_indexed_path(path.as_str())
+        let secret = if let Some(path) = caps.name("js_path") {
+            secret_js_path(path.as_str())
         } else if let Some(path) = caps.name("path") {
             secret_path(path.as_str())
         } else {

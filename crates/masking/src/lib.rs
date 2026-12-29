@@ -1588,7 +1588,8 @@ fn collection_end(text: &str, literal_quotes: bool) -> Option<usize> {
         match byte {
             b'{' => stack.push(b'}'),
             b'[' => stack.push(b']'),
-            b'}' | b']' => {
+            b'(' => stack.push(b')'),
+            b'}' | b']' | b')' => {
                 if stack.pop() != Some(byte) {
                     return None;
                 }
@@ -1633,8 +1634,11 @@ fn secret_containers(
     examples: &[std::ops::Range<usize>],
 ) -> Vec<std::ops::Range<usize>> {
     static OPEN: LazyLock<Regex> = LazyLock::new(|| {
+        // JS comments can separate a property, its colon and its value.
+        let gap = r"\s*(?:(?:/\*(?:[^*]|\*+[^*/])*\*+/|//[^\r\n]*[\r\n])\s*)*";
+        let call = format!(r"(?:{FIELD_NAME}{gap})?\(");
         Regex::new(&format!(
-            r"(?:(?P<key>{})\s*:|(?P<path>{})\s*=)\s*(?:{YAML_MARK}\s+){{0,2}}(?P<open>[\[{{])",
+            r"(?:(?P<key>{}){gap}:|(?P<path>{}){gap}=){gap}(?:{YAML_MARK}\s+){{0,2}}(?:[\[{{]|{call})",
             container_key(),
             toml_path()
         ))
@@ -1643,7 +1647,8 @@ fn secret_containers(
     let mut spans = Vec::new();
     let mut end = 0;
     for caps in OPEN.captures_iter(text) {
-        let start = caps.name("open").unwrap().start();
+        // The final byte opens the collection, group or call.
+        let start = caps.get(0).unwrap().end() - 1;
         if start < end {
             continue;
         }
@@ -3259,6 +3264,7 @@ mod tests {
             r#"password: /* private */ ({ note: ")", 'auth-token': '^1.2.4' })"#,
             "password: // private\n  ({'input-otp': '^1.2.4'})",
             r#"password: (ok ? {'input-otp': '^1.2.4'} : {'auth-token': '^1.2.4'})"#,
+            r#"password /* private */ : Object.freeze({'input-otp': '^1.2.4'})"#,
         ] {
             let text = format!("const config = {{{private}, dependencies: ({{'input-otp': '^2.3.4'}})}};");
             let expected = text.replace("^1.2.4", SECRET);

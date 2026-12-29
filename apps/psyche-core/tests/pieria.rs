@@ -17,7 +17,11 @@ use std::{
     io::{BufRead, BufReader, Write},
     path::Path,
     process::{Child, ChildStdin, Command, Stdio},
-    sync::mpsc::{Receiver, channel},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc::{Receiver, channel},
+    },
     time::{Duration, Instant},
 };
 use support::Gateway;
@@ -58,10 +62,21 @@ fn command_to(root: &Path, writer: &str) -> Command {
 /// Answer the conversation as usual and each private judgment with `judge`,
 /// which reads the question text and fills in every requested field.
 fn judging(judge: impl Fn(&str, &str) -> Value + Send + Sync + 'static) -> MockGateway {
+    judging_while(Arc::new(AtomicBool::new(true)), judge)
+}
+
+/// The same, but busy for every private judgment unless `alive`.
+fn judging_while(
+    alive: Arc<AtomicBool>,
+    judge: impl Fn(&str, &str) -> Value + Send + Sync + 'static,
+) -> MockGateway {
     MockGateway::answering(move |request| {
         let format = &request.body["text"]["format"];
         if format["type"] != "json_schema" {
             return Reply::Raw(answer());
+        }
+        if !alive.load(Ordering::Relaxed) {
+            return Reply::Busy(0);
         }
         let input = request.body["input"].to_string();
         let questions = format["schema"]["properties"].as_object().unwrap();

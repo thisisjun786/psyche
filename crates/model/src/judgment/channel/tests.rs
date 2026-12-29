@@ -205,7 +205,11 @@ async fn failures_keep_their_reason_and_only_passing_ones_are_retried() {
     let deferred = || Err(ModelError::BudgetDeferred(BudgetStop::Tokens));
     for (replies, expected) in [
         (vec![later(), says(GOOD)], Ok(3)),
-        (vec![later(), later()], Err(ProviderError::Transient)),
+        (vec![later(), later(), says(GOOD)], Ok(3)),
+        (
+            vec![later(), later(), later()],
+            Err(ProviderError::Transient),
+        ),
         (vec![fatal()], Err(ProviderError::Transient)),
         (
             vec![deferred()],
@@ -221,10 +225,50 @@ async fn failures_keep_their_reason_and_only_passing_ones_are_retried() {
     }
 }
 
+#[tokio::test]
+async fn a_complete_answer_is_read_inside_other_text() {
+    let other = GOOD.replace("0.9", "0.1");
+    for text in [
+        format!("```json\n{GOOD}\n```"),
+        format!("The {{person}} asked for it.\n\n{GOOD}\nThat is my answer."),
+        format!("{GOOD}\n{GOOD}"),
+        format!("{{\"note\":1}} {GOOD}"),
+    ] {
+        let (judge, script) = judge(vec![says(&text)]);
+        let reply = judge.send(&questions(), &Cancel::default()).await;
+        assert_eq!(reply.answers.unwrap().len(), 3, "{text}");
+        assert_eq!(script.requests.lock().unwrap().len(), 1);
+    }
+    // Two answers that disagree, or one that is cut off, are no answer.
+    for text in [format!("{GOOD}\n{other}"), GOOD[..GOOD.len() - 1].into()] {
+        let (judge, script) = judge(vec![says(&text), says(GOOD)]);
+        let reply = judge.send(&questions(), &Cancel::default()).await;
+        assert_eq!(reply.answers.unwrap().len(), 3, "{text}");
+        assert_eq!(script.requests.lock().unwrap().len(), 2);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_judgment_waits_for_another_call_to_finish_until_its_deadline() {
+    let busy = || Err(ModelError::BudgetDeferred(BudgetStop::Busy));
+    let mut replies: Vec<_> = (0..20).map(|_| busy()).collect();
+    replies.push(says(GOOD));
+    let (patient, _) = judge(replies);
+    let reply = patient.send(&questions(), &Cancel::default()).await;
+    assert_eq!(reply.answers.unwrap().len(), 3);
+
+    let (late, _) = judge((0..1000).map(|_| busy()).collect());
+    let start = tokio::time::Instant::now();
+    let reply = late.send(&questions(), &Cancel::default()).await;
+    assert_eq!(reply.answers, Err(ProviderError::Transient));
+    assert!(start.elapsed() < Duration::from_millis(late.time_limit_ms()));
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_withdrawal_stops_every_further_send() {
     for first in [
         Err(ModelError::Later { after_ms: Some(5) }),
+        Err(ModelError::BudgetDeferred(BudgetStop::Busy)),
         says("Probably yes."),
     ] {
         let (judge, script) = judge(vec![first, says(GOOD)]);

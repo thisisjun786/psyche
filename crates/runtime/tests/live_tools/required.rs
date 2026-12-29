@@ -900,6 +900,80 @@ async fn a_saved_answer_waits_only_for_engines_that_report() {
 }
 
 #[tokio::test]
+async fn a_fork_of_an_unfinished_run_keeps_its_required_engines() {
+    use psyche_record::Sessions;
+    let dir = tempfile::tempdir().unwrap();
+    let sessions = Sessions::at(dir.path());
+    drop(sessions.create(&key()).unwrap());
+    let folder = std::fs::read_dir(dir.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| path.is_dir())
+        .unwrap();
+    let journals = || {
+        let mut found: Vec<_> = std::fs::read_dir(&folder)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| path.extension().is_some_and(|e| e == "jsonl"))
+            .collect();
+        found.sort();
+        found
+    };
+    let original = journals().pop().unwrap();
+    let icarus = |path: &Path, acme: bool| {
+        let (mut parts, _, _) = fixture(path, Script::new("send", How::Create), false);
+        if acme {
+            parts.plugs = searched(Search("acme.heard", Arc::default(), 0), "Acme");
+        }
+        Icarus::new(parts)
+    };
+    let live = icarus(&original, true)
+        .open(key(), opening("send"), How::Create, None)
+        .await
+        .unwrap();
+    let mut events = live.events();
+    live.say("go", Delivery::Immediate).await.unwrap();
+    while !matches!(
+        timeout(Duration::from_secs(5), events.recv())
+            .await
+            .unwrap()
+            .unwrap()
+            .kind,
+        EventKind::Ended { .. }
+    ) {}
+    live.close().await.unwrap();
+
+    let items = sessions.entries(&key()).unwrap().items;
+    let seq = |wanted: fn(&Entry) -> bool| items.iter().find(|i| wanted(&i.event)).unwrap().seq;
+    for (name, cut, needed) in [
+        ("unfinished", seq(|e| matches!(e, Entry::Placed(_))), true),
+        ("settled", seq(|e| matches!(e, Entry::Ended { .. })), false),
+    ] {
+        let before = journals();
+        let fork = sessions.fork(&key(), cut, name).await.unwrap();
+        let mut copies = journals();
+        copies.retain(|path| !before.contains(path));
+        let copy = copies.pop().unwrap();
+        let resume = async |acme| {
+            icarus(&copy, acme)
+                .open(fork.clone(), opening("send"), How::Resume, None)
+                .await
+        };
+        let without = resume(false).await;
+        if needed {
+            assert!(
+                matches!(&without, Err(psyche_runtime::Error::Unavailable(part))
+                    if *part == Module::Engine("Acme".into())),
+                "{name}"
+            );
+        } else {
+            without.unwrap().close().await.unwrap();
+        }
+        resume(true).await.unwrap().close().await.unwrap();
+    }
+}
+
+#[tokio::test]
 async fn words_record_which_world_they_depend_on() {
     use psyche_outlets::store::Arrival;
     for (world, resident) in [(false, false), (true, false), (true, true)] {

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //! Required parts of one live run, including its child sessions.
-use psyche_outlets::outlets::is_engine_name;
+use psyche_record::arrival::{REQUIRES, required_engine};
 use psyche_types::At;
 use std::borrow::Cow;
 use tokio::sync::watch;
@@ -38,9 +38,7 @@ impl Module {
 
     /// The engine a note binds its run to, whether or not it is assembled now.
     pub(crate) fn from_marker(note: &str) -> Option<Self> {
-        note.strip_prefix(REQUIRES)
-            .filter(|name| is_engine_name(name))
-            .map(|name| Self::Engine(name.to_owned().into()))
+        required_engine(note).map(|name| Self::Engine(name.to_owned().into()))
     }
 
     /// Prefix of the notes that count this engine's failures in a row.
@@ -54,8 +52,6 @@ impl Module {
         }
     }
 }
-
-pub(crate) const REQUIRES: &str = "requires ";
 
 #[derive(Clone, Debug)]
 struct Stop {

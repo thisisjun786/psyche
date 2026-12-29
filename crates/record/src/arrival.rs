@@ -5,6 +5,15 @@ use psyche_outlets::store::{Arrival, StoreError};
 use psyche_types::{Entry, Item};
 use serde_json::Value;
 
+/// Prefix of the note that binds an unfinished run to an engine.
+pub const REQUIRES: &str = "requires ";
+
+/// The engine that such a note names.
+pub fn required_engine(note: &str) -> Option<&str> {
+    note.strip_prefix(REQUIRES)
+        .filter(|name| psyche_outlets::outlets::is_engine_name(name))
+}
+
 const REQUIRED: &str = "world_required";
 const EXCHANGE: &str = "world_exchange";
 

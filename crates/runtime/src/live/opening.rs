@@ -187,7 +187,7 @@ impl Driver {
                     .read()
                     .iter()
                     .rev()
-                    .filter(|line| line.0.contains(crate::failure::REQUIRES))
+                    .filter(|line| line.0.contains(psyche_record::arrival::REQUIRES))
                 {
                     let raw: serde_json::Value = serde_json::from_str(&line.0)
                         .map_err(|_| Error::Invalid("invalid journal metadata"))?;

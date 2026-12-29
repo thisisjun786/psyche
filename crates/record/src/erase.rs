@@ -195,9 +195,7 @@ impl Copies {
         if matches!(
             note.as_str(),
             "parked" | "workers gone" | PENDING | RELEASED | DISCARDED
-        ) || note
-            .strip_prefix("requires ")
-            .is_some_and(psyche_outlets::outlets::is_engine_name)
+        ) || crate::arrival::required_engine(note).is_some()
             || note
                 .strip_prefix("engine ")
                 .and_then(|rest| rest.split_once(" failures "))

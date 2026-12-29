@@ -2,6 +2,7 @@
 //! Bind one session to explicit foreground and background model routes.
 use super::*;
 use crate::calls::{self, Endpoint, Plan, Route};
+use crate::windows::Windows;
 use psyche_model::{
     budget::{Budget, Limits},
     judgment::ModelJudge,
@@ -191,10 +192,13 @@ impl Tiers {
         self.plan.route(CallKind::Extract).profile_or("low")
     }
 
-    pub fn summary(&self) -> SummaryModel {
+    pub fn summary(&self, windows: Windows) -> SummaryModel {
         let route = self.plan.route(CallKind::Summary);
         SummaryModel {
             profile: route.profile.clone(),
+            window: windows
+                .through(route.endpoint.as_ref())
+                .of(&route.profile.model),
             model: self.metered(Task::Summary, route),
             separate: (route.endpoint != self.plan.chat).then(|| {
                 route

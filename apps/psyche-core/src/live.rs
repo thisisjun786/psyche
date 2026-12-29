@@ -1366,7 +1366,7 @@ impl Backend for App {
                 .map(|file| Locked::new(file, Default::default()))
                 .map_err(|e| StoreError::Unsure(e.to_string()))
         });
-        parts.summary_model = Some(tiers.summary());
+        parts.summary_model = Some(tiers.summary(windows));
         parts.private_model = Some(tiers.periodic());
         parts.advisor = self.advisor.clone();
         if pieria {

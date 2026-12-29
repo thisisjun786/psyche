@@ -91,9 +91,9 @@ impl Windows {
         })
     }
 
-    /// Follow the connection that serves the chat. `None` is the shared one.
-    pub fn through(self, chat: Option<&Endpoint>) -> Self {
-        let subscription = match chat {
+    /// Follow the connection that serves a call. `None` is the shared one.
+    pub fn through(self, endpoint: Option<&Endpoint>) -> Self {
+        let subscription = match endpoint {
             Some(Endpoint::Subscription(subscription)) => Some(subscription.provider),
             Some(Endpoint::Http(_)) => None,
             None => crate::subscription::selected(|name| std::env::var(name).ok())

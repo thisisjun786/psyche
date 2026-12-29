@@ -114,7 +114,11 @@ fn a_large_tool_result_reaches_the_model_in_part() {
 
 #[test]
 fn a_known_model_shortens_without_a_configured_window() {
-    for (model, shortened) in [("claude-haiku-4-5", true), ("fixture", false)] {
+    for (model, background, shortened) in [
+        ("claude-haiku-4-5", "small", true),
+        ("claude-haiku-4-5", "claude-haiku-4-5", true),
+        ("fixture", "small", false),
+    ] {
         let root = tempfile::tempdir().unwrap();
         let work = root.path().join("work");
         std::fs::create_dir(&work).unwrap();
@@ -134,7 +138,7 @@ fn a_known_model_shortens_without_a_configured_window() {
                 .env("PSYCHE_HOME", root.path().join("home"))
                 .env("PSYCHE_ENGINES", "none")
                 .env("PSYCHE_FORMAT", "anthropic-messages")
-                .env("PSYCHE_BACKGROUND_MODEL", "small")
+                .env("PSYCHE_BACKGROUND_MODEL", background)
                 .env("ICARUS_BASE_URL", server.base_url())
                 .env("ICARUS_API_KEY", "local")
                 .args(["run", "--session", "long", "--model", model])
@@ -145,6 +149,15 @@ fn a_known_model_shortens_without_a_configured_window() {
         }
         let sent = server.requests();
         assert_eq!(sent.len(), if shortened { 3 } else { 2 }, "{model}");
+        if shortened {
+            // The summary fits the window of the model that writes it.
+            let limit = |request: &serde_json::Value| request["max_tokens"].as_u64().unwrap();
+            assert_eq!(
+                limit(&sent[1]) < limit(&sent[0]),
+                background != "small",
+                "{background}"
+            );
+        }
         let last = sent.last().unwrap();
         assert_eq!(last.to_string().contains("old inventory"), !shortened);
     }

@@ -163,6 +163,9 @@ pub struct SummaryModel {
     /// Set for a connection other than the chat's. Its receipts use this
     /// format, and provider-bound chat items stay with their own provider.
     pub separate: Option<Format>,
+    /// Total context tokens of this model on its connection. `None` leaves
+    /// its output limit alone. `Parts::context_window` still wins.
+    pub window: Option<u64>,
 }
 impl SummaryModel {
     /// Low effort and the session's output limit, on the chat's connection.
@@ -171,6 +174,7 @@ impl SummaryModel {
             profile: psyche_types::CallProfile::new(name, "low"),
             model,
             separate: None,
+            window: None,
         }
     }
 }
@@ -193,7 +197,7 @@ pub struct Parts {
     /// Total context tokens, whatever the model. None asks `known_window`.
     pub context_window: Option<u64>,
     /// Total context tokens of a model by name, asked again after a change of
-    /// model. None waits for a length refusal.
+    /// model. None waits for a length refusal. A `summary_model` has its own.
     pub known_window: Option<Arc<KnownWindow>>,
     pub gate: Gate,
     pub hands: Option<Arc<dyn Tools>>,

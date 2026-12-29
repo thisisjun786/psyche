@@ -201,8 +201,7 @@ impl Driver {
             })
             .unwrap_or(1);
         let used = compact::prompt_tokens(items, &request, self.summary.as_ref());
-        let window = self.app.parts.window(&request.model);
-        let model = if self.summary.is_some()
+        let (model, window) = if self.summary.is_some()
             && let Some(route) = &self.app.parts.summary_model
         {
             let profile = &route.profile;
@@ -214,9 +213,11 @@ impl Driver {
                 format = separate;
                 unbind(&mut request.messages);
             }
-            route.model.clone()
+            let window = self.app.parts.context_window.or(route.window);
+            (route.model.clone(), window)
         } else {
-            self.app.parts.model.clone()
+            let window = self.app.parts.window(&request.model);
+            (self.app.parts.model.clone(), window)
         };
         compact::fit_output(window, used, &mut request);
         let mut send = Attempt {

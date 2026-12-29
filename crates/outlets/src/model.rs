@@ -2,8 +2,8 @@
 //! The model. Making the bytes and sending them are apart, so that the bytes can be tested without a model.
 use crate::{At, BoxFuture, Cancel};
 pub use psyche_types::{
-    Affinity, Answer, Block, ConversationItem as Message, Format, Instructions, ModelError, Piece,
-    Receipt, Request, Reset, Role, Shortened, Stop, Tool, Usage, Wire,
+    Affinity, Answer, Block, ConversationItem as Message, Format, HttpFailure, Instructions,
+    ModelError, Piece, Receipt, Request, Reset, Role, Shortened, Stop, Tool, Usage, Wire,
 };
 pub trait Answering: Send {
     /// `None` before a `Piece::End` means the answer broke off: it is `Later`, and none of its calls run.

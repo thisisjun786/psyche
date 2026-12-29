@@ -64,8 +64,10 @@ pub(super) async fn answer(
         attempt.declined = true;
         return result;
     }
-    attempt.declined =
-        !attempt.started && matches!(result, Err(ModelError::TooLong | ModelError::Refused(_)));
+    attempt.declined = !attempt.started
+        && result
+            .as_ref()
+            .is_err_and(|error| psyche_outlets::usage::declined(error, &attempt.counts));
     result.map_err(|error| Privacy(control.hidden).error(error))
 }
 

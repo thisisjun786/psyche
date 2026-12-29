@@ -162,7 +162,7 @@ fn usage_row(receipt: &Receipt) -> serde_json::Value {
         Reset::ModelChanged => "model_changed",
         Reset::Withdrawn => "withdrawn",
     });
-    serde_json::json!({
+    let mut row = serde_json::json!({
         "type": "usage", "engine": null, "session": null, "seq": null, "run": null,
         "request": receipt.request, "attempt": receipt.attempt, "rejected": receipt.rejected,
         "model": receipt.model, "used": receipt.actual_model,
@@ -173,7 +173,15 @@ fn usage_row(receipt: &Receipt) -> serde_json::Value {
         "plain": receipt.plain, "read": receipt.read, "written": receipt.written,
         "output": receipt.output, "miss": receipt.miss_reason,
         "cost_usd": receipt.cost_usd,
-    })
+    });
+    // Only an HTTP error reply has these.
+    if let Some(status) = receipt.http_status {
+        row["http_status"] = status.into();
+    }
+    if let Some(wait) = receipt.retry_after_ms {
+        row["retry_after_ms"] = wait.into();
+    }
+    row
 }
 
 pub(crate) fn engines(

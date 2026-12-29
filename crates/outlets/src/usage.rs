@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! Cumulative provider observations for one send, including interrupted sends.
 use crate::{model::Model, wire};
-use psyche_types::{At, Format, Receipt, Reset, Usage, Wire};
+use psyche_types::{At, Format, ModelError, Receipt, Reset, Usage, Wire};
 use serde_json::Value;
 use std::sync::Arc;
 
@@ -62,6 +62,7 @@ impl Observations {
             output: self.output,
             model,
             account,
+            failure: None,
         }
     }
 }
@@ -74,6 +75,17 @@ pub fn merge(total: &mut Usage, update: Usage) {
     total.output = update.output.or(total.output);
     total.model = update.model.or_else(|| total.model.take());
     total.account = update.account.or_else(|| total.account.take());
+    total.failure = update.failure.or(total.failure);
+}
+
+/// Whether a send that released no output was turned away before generation.
+/// A timeout or a broken connection leaves that unknown.
+pub fn declined(error: &ModelError, usage: &Usage) -> bool {
+    match error {
+        ModelError::TooLong | ModelError::Refused(_) => true,
+        ModelError::Cancelled => false,
+        _ => usage.failure.is_some_and(|failure| failure.declined),
+    }
 }
 
 /// Per-send samples, including failed and cancelled sends.
@@ -204,6 +216,8 @@ fn finish(
         reset: attempt.reset,
         miss_reason: None,
         cost_usd: None,
+        http_status: usage.failure.map(|failure| failure.status),
+        retry_after_ms: usage.failure.and_then(|failure| failure.retry_after_ms),
     };
     if !current.rejected {
         current.miss_reason =

@@ -309,6 +309,10 @@ nonblocking callback per attempt with `with_observer`. Use `Measurement::receipt
 with the request and attempt numbers, wire, reset and previous wire and receipt.
 Keep this receipt even when the attempt failed. A provider refusal before any
 output sets `rejected`. Its reported counts remain available for diagnosis.
+An HTTP error reply also records its status and the full `Retry-After` wait.
+A throttle such as HTTP 429 sets `rejected` with zero counts. Other failures,
+such as HTTP 503, a timeout or a broken stream, may have used tokens, so
+counts they did not report stay unknown.
 Count rejected attempts separately and omit them from token totals and cache
 comparisons. For miss accounting, use the most recent non-rejected receipt.
 `Model::diagnostic` turns an error into one of the fixed texts of this crate, or

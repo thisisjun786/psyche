@@ -186,4 +186,8 @@ pub(super) struct Stored {
     miss_reason: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     cost_usd: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    http_status: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    retry_after_ms: Option<u64>,
 }

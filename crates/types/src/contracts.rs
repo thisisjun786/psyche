@@ -392,6 +392,16 @@ pub enum Reset {
     ModelChanged,
     Withdrawn,
 }
+/// An HTTP reply that carried an error status instead of an answer.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct HttpFailure {
+    pub status: u16,
+    /// The wait the server asked for, before the caller's own bound.
+    pub retry_after_ms: Option<u64>,
+    /// The server turned the request away before any generation, so it used
+    /// no tokens. False when that is unknown, as after a gateway timeout.
+    pub declined: bool,
+}
 /// Every count is `None` when the provider did not report it. Not reported is not zero.
 #[derive(Clone, Default, PartialEq, Eq, Debug)]
 pub struct Usage {
@@ -402,6 +412,8 @@ pub struct Usage {
     /// The model and the account that really answered, when the gateway says so.
     pub model: Option<String>,
     pub account: Option<String>,
+    /// Set only when the send ended with an HTTP error status.
+    pub failure: Option<HttpFailure>,
 }
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Stop {
@@ -497,6 +509,10 @@ pub struct Receipt {
     pub miss_reason: Option<String>,
     /// What the gateway said this send cost, in US dollars, digit for digit.
     pub cost_usd: Option<String>,
+    /// The error status, if the server replied with one.
+    pub http_status: Option<u16>,
+    /// The wait the server asked for with that status.
+    pub retry_after_ms: Option<u64>,
 }
 
 /// HYPOTHESIS. A tool that only looks. It has no kind to set: the host runs it as a read and nothing else, so an outward

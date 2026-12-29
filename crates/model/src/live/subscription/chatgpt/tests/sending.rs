@@ -723,3 +723,86 @@ async fn chatgpt_preserves_terminal_outcomes_without_token_counts() {
         assert_eq!(log[0].usage.output, None);
     }
 }
+
+#[tokio::test]
+async fn a_throttle_before_generation_is_a_free_and_complete_receipt() {
+    let error = json!({"error":{"code":"rate_limit_exceeded","message":"slow"}});
+    for (reply, code, wait, declined) in [
+        (
+            status("429 Too Many Requests\r\nRetry-After: 7", &error),
+            429,
+            Some(7000),
+            true,
+        ),
+        // The receipt keeps what the server said, also past the retry bound.
+        (
+            status("429 Too Many Requests\r\nRetry-After: 900", json!({})),
+            429,
+            Some(900_000),
+            true,
+        ),
+        // Work may have begun behind these.
+        (
+            status("503 Service Unavailable\r\nRetry-After: 3", json!({})),
+            503,
+            Some(3000),
+            false,
+        ),
+        (status("504 Gateway Timeout", json!({})), 504, None, false),
+    ] {
+        let server = Server::start(move |seen| match seen.path.as_str() {
+            "/wham/usage" => usage(10),
+            _ => reply.clone(),
+        })
+        .await;
+        let setup = setup(&server, &["one"]);
+        let wire = setup.gateway.wire(&request()).unwrap();
+        let cancel = Cancel::default();
+        let mut stream = setup.gateway.send(&wire, &cancel).await.unwrap();
+        // The core builds its receipt from the pieces, not the measurement.
+        let Some(Ok(Piece::Usage(seen))) = stream.next().await else {
+            panic!("no usage before the error")
+        };
+        let after_ms = wait.map(|wait| wait.min(300_000));
+        assert_eq!(
+            stream.next().await,
+            Some(Err(ModelError::Later { after_ms }))
+        );
+        assert_eq!(stream.next().await, None);
+        drop(stream);
+        let measured = setup.log.lock().unwrap().remove(0);
+        assert_eq!(seen, measured.usage);
+        let receipt = measured.receipt((1, 1), &wire, None, None);
+        assert_eq!(receipt.rejected, declined);
+        assert_eq!(receipt.http_status, Some(code));
+        assert_eq!(receipt.retry_after_ms, wait);
+        assert_eq!(receipt.account.as_deref(), Some("one"));
+        let count = declined.then_some(0);
+        assert_eq!(
+            [receipt.plain, receipt.read, receipt.written, receipt.output],
+            [count; 4]
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_throttled_account_leaves_no_trace_on_the_next_ones_receipt() {
+    let server = Server::start(|seen| match seen.path.as_str() {
+        "/wham/usage" => usage(10),
+        _ if from(seen, "one") => limit(json!({})),
+        _ => ok(stream(&[
+            json!({"type":"response.output_text.delta","delta":"hi"}),
+        ])),
+    })
+    .await;
+    let setup = setup(&server, &["one", "two"]);
+    let wire = setup.gateway.wire(&request()).unwrap();
+    // The second account began to answer, so what it used is unknown.
+    let result = send(&setup.gateway, &wire).await;
+    assert_eq!(result, Err(ModelError::Later { after_ms: None }));
+    let measured = setup.log.lock().unwrap().remove(0);
+    let receipt = measured.receipt((1, 1), &wire, None, None);
+    assert!(!receipt.rejected);
+    assert_eq!((receipt.http_status, receipt.retry_after_ms), (None, None));
+    assert_eq!((receipt.plain, receipt.output), (None, None));
+}

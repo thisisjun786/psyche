@@ -40,8 +40,8 @@ async fn proxy_routing() {
         }
         let wire = gateway.wire(&request()).unwrap();
         let cancel = Cancel::default();
-        let result = gateway.send(&wire, &cancel).await;
-        assert!(matches!(result, Err(ModelError::Refused(_))));
+        let error = refusal(&gateway, &wire, &cancel).await;
+        assert!(matches!(error, ModelError::Refused(_)));
         return;
     }
     for (host, direct) in [
@@ -129,7 +129,7 @@ async fn never_follows_a_redirect_with_the_request() {
             tokio::select! {
                 biased;
                 _ = target.accept() => panic!("followed a cross-host redirect"),
-                result = gateway.send(&wire,&cancel) => assert!(matches!(result, Err(ModelError::Fatal(_)))),
+                result = refusal(&gateway, &wire, &cancel) => assert!(matches!(result, ModelError::Fatal(_))),
             }
         };
         tokio::time::timeout(Duration::from_secs(5), async {

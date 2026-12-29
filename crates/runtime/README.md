@@ -245,6 +245,8 @@ claim fence, attempt number within the claim and the full model receipt.
 The receipt numbers attempts within a request. Unknown counts stay null.
 When a provider declines a request before producing output, the line keeps
 its reported counts with `rejected: true`. Older lines default to false.
+An HTTP error reply adds `http_status` and, if the server named a wait,
+`retry_after_ms`.
 Skip rejected rows in all totals and when selecting the previous request
 for cache comparisons. `psyche_outlets::usage::total` returns `None` for
 them. The private driver omits them from `Work::usage` even if recording

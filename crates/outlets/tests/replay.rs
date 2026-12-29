@@ -161,6 +161,8 @@ fn used() -> Entry {
         rejected: false,
         miss_reason: None,
         cost_usd: None,
+        http_status: None,
+        retry_after_ms: None,
     }))
 }
 fn shorten(cut: u64) -> Shortened {

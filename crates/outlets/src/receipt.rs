@@ -66,6 +66,7 @@ impl LaneReceipt {
             output: self.output_tokens,
             model: self.resolved_model.clone(),
             account: Some(self.account.clone()),
+            failure: None,
         }
     }
 }

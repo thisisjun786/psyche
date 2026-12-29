@@ -11,6 +11,18 @@ mod retry;
 mod riya;
 mod routing;
 
+/// The error of a send that no answer followed. Its usage comes first.
+async fn refusal(gateway: &Gateway, wire: &Wire, cancel: &Cancel) -> ModelError {
+    let mut stream = match gateway.send(wire, cancel).await {
+        Ok(stream) => stream,
+        Err(error) => return error,
+    };
+    assert!(matches!(stream.next().await, Some(Ok(Piece::Usage(_)))));
+    let error = stream.next().await.unwrap().unwrap_err();
+    assert_eq!(stream.next().await, None);
+    error
+}
+
 struct Ticks(AtomicU64);
 impl Clock for Ticks {
     fn now(&self) -> At {
@@ -102,12 +114,12 @@ async fn retry_sends_identical_bytes_and_each_attempt_has_its_own_clock_samples(
         }
     });
     let cancel = Cancel::default();
-    assert!(matches!(
-        model.start(&w, &cancel).await,
-        Err(ModelError::Later {
+    assert_eq!(
+        refusal(&model, &w, &cancel).await,
+        ModelError::Later {
             after_ms: Some(2000)
-        })
-    ));
+        }
+    );
     let a = rx.recv().await.unwrap();
     assert_eq!(a.first_piece, None);
     assert_eq!(a.ended, At(11));

@@ -2198,6 +2198,10 @@
         {
           "name": "World participation",
           "line": "The first accepted message records the run dependency. Only exchanges shared throughout count as visits. Unmarked history cannot create new visits."
+        },
+        {
+          "name": "Wants and secrets",
+          "line": "A character may state and explain a want. A secret stays hidden, and a want that repeats one is left out before the first talk. A talk ends once its matter is settled or refused."
         }
       ],
       "target_repo": "thisisjun786/psyche",

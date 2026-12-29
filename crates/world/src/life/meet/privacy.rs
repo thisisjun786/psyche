@@ -524,6 +524,47 @@ fn a_secret_cannot_come_out_at_a_first_meeting_even_in_a_quarrel() {
 }
 
 #[test]
+fn a_want_is_for_its_owner_to_say_and_never_carries_a_secret() {
+    const SECRET: &str = "Reed forged the tide records for a whole winter.";
+    const WANT: &str = "Needs a dry place to sleep, since the roof fell in.";
+    const LEAK: &str = "Wants help hiding that Reed forged the tide records.";
+    let mut s = setting();
+    let reed = s.cast.iter_mut().find(|p| p.id == "reed").unwrap();
+    reed.wants = vec![WANT.into(), LEAK.into()];
+    reed.secrets = vec![SECRET.into()];
+    let mut l = start(&s);
+    let request = |l: &Life| {
+        let run = *ask(&s, l, &due(&s, l).unwrap(), &[]).unwrap().first;
+        let input: Value = serde_json::from_str(&run.input).unwrap();
+        (run.input, input)
+    };
+    // The other never sees it, and who wants nothing in particular gets no such field.
+    let (all, input) = request(&l);
+    assert_eq!(input["you"], "kite");
+    assert!(!all.contains("dry place") && input.get("wants").is_none());
+    speak(&s, &mut l, say("You look soaked."));
+
+    let (all, input) = request(&l);
+    assert_eq!(input["you"], "reed");
+    assert_eq!(input["wants"], json!([WANT]));
+    // It stands apart from what they hide, and the one that repeats a secret is gone.
+    assert!(!input["only_you_know"].to_string().contains("dry place"));
+    assert_eq!(input["held_back"], 1);
+    assert!(!all.contains("forged") && input.get("secrets").is_none());
+    // Reed may say it outright, but what is hidden behind it is still refused.
+    let open = "I need a dry place to sleep, since the roof fell in.";
+    assert!(script(&s, &l, &[say(open)]).is_ok());
+    assert!(script(&s, &l, &[say("Reed forged the tide records.")]).is_err());
+
+    // Once they have talked, the secret itself is shown and so is the want.
+    let both = [("kite", "reed"), ("reed", "kite")];
+    l.met.extend(both.map(|(a, b)| (a.into(), b.into())));
+    let (_, input) = request(&l);
+    assert_eq!(input["wants"], json!([WANT, LEAK]));
+    assert_eq!(input["secrets"], json!([SECRET]));
+}
+
+#[test]
 fn an_account_that_stops_midway_is_asked_for_again_and_never_recorded() {
     let mut s = setting();
     s.rules.turns = 1;

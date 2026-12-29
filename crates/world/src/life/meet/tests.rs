@@ -799,6 +799,43 @@ fn what_is_left_of_a_talk_counts_as_if_nothing_else_was_said() {
 }
 
 #[test]
+fn a_talk_is_not_over_once_each_has_said_their_piece() {
+    let s = setting();
+    let l = start(&s);
+    let run = *ask(&s, &l, &due(&s, &l).unwrap(), &[]).unwrap().first;
+    let told = |part: &str| run.instructions.contains(part);
+    assert!(!told("one short turn") && !told("when you have said what you wanted"));
+    assert!(told("Never a speech"));
+    assert!(told(
+        "settled or refused and you have met what they asked you"
+    ));
+    assert!(told(
+        "Angry, bored or uncomfortable, you may leave at any moment"
+    ));
+    assert!(told("When turns_left is 1, leaves is always true"));
+}
+
+#[test]
+fn wants_are_optional_in_a_character_sheet() {
+    let sheet = |more: Value| {
+        let mut sheet = json!({"id":"guard","name":"Guard","character":"Keeps the gate.",
+            "voice":"Curt.","home":"pier","wakes":480,"sleeps":1320});
+        sheet
+            .as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        serde_json::from_value::<Character>(sheet)
+    };
+    assert!(sheet(json!({})).unwrap().wants.is_empty());
+    let guard = sheet(json!({"wants":["The toll"],"secrets":["Takes bribes"]})).unwrap();
+    assert_eq!(
+        (guard.wants, guard.secrets),
+        (vec!["The toll".into()], vec!["Takes bribes".into()])
+    );
+    assert!(sheet(json!({"want":["The toll"]})).is_err());
+}
+
+#[test]
 fn even_the_highest_turn_limit_can_be_counted_down() {
     let mut s = setting();
     s.rules.turns = u32::MAX;

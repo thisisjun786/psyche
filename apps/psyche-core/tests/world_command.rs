@@ -154,6 +154,7 @@ fn harbour(home: &Path, begin: u64) {
     let person = |id: &str, outside: bool| {
         json!({"id":id,"name":id,"character":"Keeps tide records.","voice":"Plain.",
             "home":"pier","wakes":480,"sleeps":1320,"outside":outside,
+            "wants":[format!("{id} needs a berth before the storm")],
             "secrets":[format!("{id} burned the old ledger")]})
     };
     let file = json!({"begin":begin,"utc_offset_min":0,"turns":4,
@@ -299,6 +300,9 @@ fn another_program_meets_a_resident_turn_by_turn_and_can_come_back() {
         .collect();
     assert_eq!(turns.len(), 1);
     assert!(!turns[0].to_string().contains("burned the old ledger"));
+    // What reed wants is, and nobody else's.
+    assert!(turns[0].to_string().contains("reed needs a berth"));
+    assert!(!turns[0].to_string().contains("wren needs a berth"));
 
     // The world waits in the meeting, however late it has become.
     let mut visit = Visit::open(dir.path(), &model, noon + 30 * DAY);

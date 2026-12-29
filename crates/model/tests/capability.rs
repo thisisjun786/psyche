@@ -686,6 +686,44 @@ async fn a_capable_provider_passes_and_a_refused_option_fails() {
     assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), before);
 }
 
+#[tokio::test]
+async fn a_record_counts_only_on_its_own_route() {
+    let provider = Provider::start(|_| Ok(said("391", 3, Some(0))));
+    let folder = tempfile::tempdir().unwrap();
+    let gateway = provider.open();
+    let here = Arc::new(probed(&gateway, folder.path()).await);
+    assert_eq!(here.verdict(&Capability::ThinkingOff), Verdict::Verified);
+    let changes: [Alter; 3] = [
+        |m| m.route.route_kind = RouteKind::Cli,
+        |m| m.route.api_protocol = "anthropic-messages".into(),
+        |m| m.route.provider_or_endpoint = "other".into(),
+    ];
+    let wire = gateway.wire(&request("none")).unwrap();
+    for change in changes {
+        let mut model = registration(here.current.route.clone(), vec![]);
+        change(&mut model);
+        let mut elsewhere = (*here).clone();
+        elsewhere.current.route = model.route;
+        let elsewhere = Arc::new(elsewhere);
+        let bound = gateway.verified(vec![elsewhere.clone()]);
+        let refusal = bound.permits(&wire).unwrap_err();
+        assert_eq!(refusal.reason, Reason::Unregistered);
+
+        // The other route comes first and proves less.
+        let mut failed = (*elsewhere).clone();
+        for tried in &mut failed.options {
+            tried.verdict = Verdict::Failed(Failure::Rejected);
+        }
+        let both = gateway.verified(vec![Arc::new(failed), here.clone()]);
+        assert_eq!(both.permits(&wire), Ok(()));
+    }
+    // A client update changes no route.
+    let mut updated = (*here).clone();
+    updated.current.route.client_version = Some("2.0.0".into());
+    let bound = gateway.verified(vec![Arc::new(updated)]);
+    assert_eq!(bound.permits(&wire), Ok(()));
+}
+
 #[test]
 fn an_address_is_stored_only_as_a_digest() {
     let stored = RouteKey::endpoint("https://models.example.invalid/v1/").unwrap();

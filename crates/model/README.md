@@ -169,13 +169,13 @@ registered model on this computer.
    to `Registry::register`. The first call sends one short request per option
    through that `Gateway`, within its budget. `capability::standard` lists the
    usual options of a lane. Add the exact budgets, sizes and counts you use.
-2. Bind the `Record` with `Gateway::verified`. A request for another model, or
-   with an option that is unverified or failed, then ends before anything is
-   sent. `Gateway::permits` names the option as a typed `Refusal`. Nothing is
+2. Bind the `Record` with `Gateway::verified`. A request for another model,
+   over another route than the recorded one or with an option that is
+   unverified or failed then ends before anything is sent. `Gateway::permits` names the option as a typed `Refusal`. Nothing is
    dropped or replaced.
 3. On every later start call `register` again. It sends nothing, even if the
-   first probe failed or was interrupted.
-   If another process is still running that probe, it waits for the result.
+   first probe failed or was interrupted. If another process is still running
+   that probe, it waits for the result.
 
 `register` compares the route with the one that was probed. If the client
 version, endpoint, protocol or metadata differs, it stores the difference, calls

@@ -21,7 +21,7 @@ const VOWELS: [char; 5] = ['a', 'e', 'i', 'o', 'u'];
 /// "What is the name of the cat?" is about the cat, and "now" is in "for now".
 const ASKING: &[&str] = &["currently", "name", "names", "now", "nowadays", "still"];
 
-fn grammar(word: &str) -> bool {
+pub(super) fn grammar(word: &str) -> bool {
     GRAMMAR.contains(&word) || ASKING.contains(&word)
 }
 

@@ -3,6 +3,7 @@
 //! authentication and supplies a question vector from the view's index space.
 //! No prompt, generation, or write occurs here.
 mod bridge;
+mod chain;
 mod changes;
 mod cited;
 mod conformance;
@@ -188,7 +189,7 @@ pub async fn recall(view: &dyn View, query: &Query<'_>) -> Result<Recall, Unsure
     // Reserve time for hydration, optional reranking and the final seat check.
     let mut ranking = rank::search(view, query, deadline - budget / 3).await;
     cover::credit(view, query, &mut ranking, deadline - budget / 3).await;
-    bridge::follow(view, query, &mut ranking, deadline - budget / 3).await;
+    let links = bridge::follow(view, query, &mut ranking, deadline - budget / 3).await;
     if ranking.hits.is_empty() {
         return Ok(Recall {
             ranking,
@@ -203,6 +204,7 @@ pub async fn recall(view: &dyn View, query: &Query<'_>) -> Result<Recall, Unsure
             rank::expand(view, query, &mut ranking, deadline - budget / 3).await;
         }
         let mut evidence = Evidence::load(view, query, &ranking).await?;
+        evidence.links = links;
         evidence.retire(view, query).await?;
         evidence.exclude(query.given)?;
         let direct = ranking.hits[..direct]

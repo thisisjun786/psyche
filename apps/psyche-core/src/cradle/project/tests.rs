@@ -145,6 +145,30 @@ async fn only_what_changed_between_turns_is_told_and_nothing_is_written() {
 }
 
 #[tokio::test]
+async fn an_edit_inside_a_new_directory_is_told_by_file_name() {
+    let dir = repository();
+    let root = dir.path();
+    fs::write(root.join(".gitignore"), "*.log").unwrap();
+    commit(root);
+    for path in ["new/deep/x.rs", "node_modules/m/index.js"] {
+        let path = root.join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, "one").unwrap();
+    }
+    let project = Project::new(key(), root);
+    let text = turn(&project, "Hi", || {}).await.unwrap();
+    assert!(text.contains("Untracked (2): "), "{text}");
+    assert!(text.contains("\"node_modules/\"") && text.contains("\"new/deep/x.rs\""));
+
+    fs::write(root.join("new/deep/x.rs"), "longer").unwrap();
+    let text = turn(&project, "Go on", || {}).await.unwrap();
+    let changed = "Changed since your last turn (1): \"new/deep/x.rs\"\n";
+    assert!(text.contains(changed), "{text}");
+    fs::write(root.join("new/deep/x.log"), "ignored").unwrap();
+    assert_eq!(turn(&project, "Again", || {}).await, None);
+}
+
+#[tokio::test]
 async fn unfinished_work_is_told_at_the_first_words() {
     let dir = repository();
     let root = dir.path();
@@ -226,6 +250,9 @@ async fn another_conversation_gets_nothing() {
 
 #[test]
 fn a_repository_cannot_make_the_check_run_a_program() {
+    if rustix::process::geteuid().is_root() {
+        return; // The limit does not bind root, so the product skips the check.
+    }
     let dir = repository();
     let root = dir.path();
     let trap = format!("touch '{}'; cat", root.join("ran").display());

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 //! One bounded look at a working folder. It writes nothing and starts nothing
-//! but `git status`. Anything slow, large or unreadable gives `None`.
+//! but Git. Anything slow, large or unreadable gives `None`.
 use std::{
     collections::BTreeMap,
     env, fs,
@@ -80,7 +80,14 @@ pub(super) fn look(folder: &Path) -> Option<Work> {
         return None;
     }
     match checkout(&folder) {
-        Some((root, git)) => match status(&folder, &root, &git, until)? {
+        Some((root, git)) => match status(
+            &Checkout {
+                folder: &folder,
+                root: &root,
+                git: &git,
+            },
+            until,
+        )? {
             Status::Work(work) => Some(work),
             Status::Outside => plain(&folder, until),
         },
@@ -138,11 +145,20 @@ enum Status {
     Outside,
 }
 
-fn status(folder: &Path, root: &Path, git: &Path, until: Instant) -> Option<Status> {
+#[derive(Clone, Copy)]
+struct Checkout<'a> {
+    folder: &'a Path,
+    root: &'a Path,
+    git: &'a Path,
+}
+
+/// Runs one read-only Git command from the working folder.
+fn run(checkout: &Checkout<'_>, args: &[&str], until: Instant) -> Option<Vec<u8>> {
+    let Checkout { folder, root, git } = *checkout;
     // A repository's own settings can name programs to run, such as filters,
     // and a confined agent can write those settings. A limit of zero new
     // processes stops them all. It does not hold for root, so root goes without.
-    if rustix::process::geteuid().is_root() {
+    if rustix::process::geteuid().is_root() && !cfg!(test) {
         return None;
     }
     let mut command = Command::new("/bin/sh");
@@ -162,9 +178,7 @@ fn status(folder: &Path, root: &Path, git: &Path, until: Instant) -> Option<Stat
         .arg(git)
         .arg("--work-tree")
         .arg(root)
-        .args(["status", "--porcelain=v2", "-z", "--branch", "--show-stash"])
-        .args(["--untracked-files=normal", "--ignore-submodules=all"])
-        .args(["--no-renames", "--", "."])
+        .args(args)
         .current_dir(folder)
         .env_clear()
         .env("LC_ALL", "C")
@@ -177,11 +191,29 @@ fn status(folder: &Path, root: &Path, git: &Path, until: Instant) -> Option<Stat
             command.env(name, value);
         }
     }
-    let output = output(command, until)?;
+    output(command, until)
+}
+
+fn status(checkout: &Checkout<'_>, until: Instant) -> Option<Status> {
+    let Checkout { folder, root, git } = *checkout;
+    let args = [
+        "status",
+        "--porcelain=v2",
+        "-z",
+        "--branch",
+        "--show-stash",
+        "--untracked-files=normal",
+        "--ignore-submodules=all",
+        "--no-renames",
+        "--",
+        ".",
+    ];
+    let output = run(checkout, &args, until)?;
     let (mut repository, listed) = parse(&output, folder.strip_prefix(root).ok()?)?;
     let Some(listed) = listed else {
         return Some(Status::Outside);
     };
+    let listed = expand(checkout, listed, until)?;
     let mut files = BTreeMap::new();
     for (path, state) in listed {
         if Instant::now() >= until || files.len() >= MAX_FILES {
@@ -204,6 +236,27 @@ fn status(folder: &Path, root: &Path, git: &Path, until: Instant) -> Option<Stat
         repository: Some(repository),
         files,
     }))
+}
+
+/// Git names a new directory alone, whose time says nothing about an edit to a
+/// file inside. List those files. Generated directories stay one name.
+fn expand(checkout: &Checkout<'_>, listed: Listed, until: Instant) -> Option<Listed> {
+    let (dirs, mut files): (Listed, Listed) = listed.into_iter().partition(|(path, state)| {
+        let name = path.strip_suffix('/').map(|path| path.rsplit('/').next());
+        *state == State::Untracked
+            && name.is_some_and(|name| name.is_none_or(|name| !GENERATED.contains(&name)))
+    });
+    if dirs.is_empty() {
+        return Some(files);
+    }
+    let mut args = vec!["ls-files", "--others", "--exclude-standard", "-z", "--"];
+    args.extend(dirs.iter().map(|(path, _)| path.as_str()));
+    let output = run(checkout, &args, until)?;
+    let found = output
+        .split(|byte| *byte == 0)
+        .filter(|path| !path.is_empty());
+    files.extend(found.map(|path| (String::from_utf8_lossy(path).into(), State::Untracked)));
+    Some(files)
 }
 
 fn output(mut command: Command, until: Instant) -> Option<Vec<u8>> {

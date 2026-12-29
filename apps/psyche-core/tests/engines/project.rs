@@ -21,6 +21,11 @@ fn project(root: &Path) -> std::path::PathBuf {
     work
 }
 
+/// The command leaves the check out for root, whom its process limit does not bind.
+fn root_user() -> bool {
+    rustix::process::geteuid().is_root()
+}
+
 /// What one command sent to the model.
 fn sent(root: &Path, session: &str, set: impl FnOnce(&mut Command)) -> String {
     let gateway = Gateway::new(vec![answer()]);
@@ -34,6 +39,9 @@ fn sent(root: &Path, session: &str, set: impl FnOnce(&mut Command)) -> String {
 
 #[test]
 fn a_coding_session_hears_of_the_project_only_when_it_changed() {
+    if root_user() {
+        return;
+    }
     let dir = tempfile::tempdir().unwrap();
     let work = project(dir.path());
     let gateway = Gateway::new(vec![answer(), answer(), answer()]);
@@ -89,6 +97,9 @@ fn a_coding_session_hears_of_the_project_only_when_it_changed() {
 
 #[test]
 fn a_selection_without_cradle_a_switch_and_a_world_each_leave_the_check_out() {
+    if root_user() {
+        return;
+    }
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     let work = project(root);

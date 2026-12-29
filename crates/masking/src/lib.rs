@@ -1660,9 +1660,29 @@ fn multiline_end(line: &str, quote: &str) -> Option<usize> {
     }
 }
 
-// A plain YAML value such as R's choice ends at a flow separator.
-// A closing quote or opening bracket first points to a string literal.
-const POSSESSIVE: &str = r"'[sS]\b[^',{}\[\]\r\n]*(?:[,}\]\r\n]|\z)";
+const POSSESSIVE: &str = r"'[sS]\b";
+
+// In the prose reading, the next quote may open a phrase containing
+// the apparent closing bracket. In r's/' it just ends the string.
+fn possible_possessive(text: &str) -> bool {
+    static PLAIN: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(&format!(r"\A{POSSESSIVE}[^',{{}}\[\]\r\n]*")).unwrap());
+    let Some(prefix) = PLAIN.find(text) else {
+        return false;
+    };
+    let rest = &text[prefix.end()..];
+    if let Some(quoted) = rest.strip_prefix('\'') {
+        // A comma can be part of the phrase. Do not pair the end of a
+        // closed literal with the opening quote of the next field name.
+        return quoted.split_once('\'').is_some_and(|(phrase, after)| {
+            phrase.contains(['}', ']'])
+                && !after
+                    .split_once('\'')
+                    .is_some_and(|(_, tail)| tail.trim_start().starts_with([':', '=']))
+        });
+    }
+    !rest.starts_with(['{', '['])
+}
 
 // A collection can be the condition or either branch of a larger value.
 // Only an outer separator ends that value. A cut or mismatched collection
@@ -1690,8 +1710,6 @@ fn expression_end(
     // token so an apostrophe in a word like "user's" stays ordinary text.
     static PREFIX: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"(?i)\b(?:[rub]|rb|br|(r?[ft]|[ft]r))\z").unwrap());
-    static SUFFIX: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(&format!(r"\A{POSSESSIVE}")).unwrap());
     let mut stack = Vec::new();
     let mut python_strings = 0;
     let bytes = text.as_bytes();
@@ -1797,7 +1815,7 @@ fn expression_end(
         if matches!(byte, b'\'' | b'"') && i > 0 && bytes[i - 1].is_ascii_alphanumeric() {
             let prefix = PREFIX.captures(&text[..i]);
             if byte == b'\''
-                && (prefix.is_none() || (literal_quotes && SUFFIX.is_match(&text[i..])))
+                && (prefix.is_none() || (literal_quotes && possible_possessive(&text[i..])))
             {
                 previous = Some(byte);
                 i += 1;
@@ -3750,7 +3768,10 @@ mod tests {
 
     #[test]
     fn a_quote_after_a_possessive_can_open_a_phrase_containing_braces() {
-        for note in ["R's '}'", "t's note '} text'", "rb's 'text }'", "f's 'a } b'", "R's '}', mark: 'ok'"] {
+        for note in [
+            "R's '}'", "t's note '} text'", "rb's 'text }'", "f's 'a } b'",
+            "R's '}', mark: 'ok'", "b's 'one, } two'", "R's '}, more'", "R's '}'s tail",
+        ] {
             check_secret_then_dependency(&format!(
                 "password: {{note: {note}, 'input-otp': '^1.2.4'}}"
             ));
@@ -3761,7 +3782,7 @@ mod tests {
     fn closed_python_strings_starting_with_s_release_public_versions() {
         for note in ["r's'", "r'S'", "r's/'", "r's folder/path/'", "r's ['", "r's {data}'", "f's!'"] {
             let text = format!(
-                "password = {{'note': {note}}}\ndependencies = {{'input-otp': '^2.3.4', 'otp': '482910'}}"
+                "password = {{'note': {note}}}\ndependencies = {{'_flag': True, 'input-otp': '^2.3.4', 'otp': '482910'}}"
             );
             for masked in [stored(&text), captured(&text), file_content(&text, false), model_content(&text)] {
                 assert!(masked.contains("^2.3.4"), "{masked}");

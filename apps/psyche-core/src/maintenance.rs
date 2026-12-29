@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 //! Trusted local operator commands. Never start a model or a conversation.
 use crate::{release::Release, service};
-use psyche_core::{cli::Exit, database::Database, product, program::Failure};
+use psyche_core::{
+    cli::Exit,
+    database::{Database, PROGRAMS},
+    product,
+    program::Failure,
+};
 use psyche_seat_pg::PostgresSeat;
 use psyche_storage::{
     large_files::LargeFiles,
@@ -13,7 +18,9 @@ use std::{
     fs::{self, File},
     io::{self, Write},
     num::{NonZeroU64, NonZeroUsize},
+    os::unix::process::CommandExt,
     path::{Path, PathBuf},
+    process::Command,
     time::Duration,
 };
 use tokio_postgres::{Client, Config, NoTls};
@@ -304,6 +311,31 @@ async fn target(prepare: bool) -> Result<(Database, Client)> {
     Ok((database, db))
 }
 
+/// An update removes the folder it replaces, which can be the working folder.
+/// Relative paths would then lead nowhere, here and in every command that this
+/// one runs. Start over from a folder that stays, with absolute paths.
+fn leave_folder(args: &[&str]) -> std::result::Result<(), Failure> {
+    let stays = Path::new("/");
+    if env::current_dir()? == stays {
+        return Ok(());
+    }
+    let mut command = Command::new(env::current_exe()?);
+    command.current_dir(stays);
+    for (position, arg) in args.iter().enumerate() {
+        match (args[0], position) {
+            ("update", 1) => command.arg(std::path::absolute(arg)?),
+            _ => command.arg(arg),
+        };
+    }
+    for name in ["PSYCHE_HOME", "PSYCHE_RECOVERY", "PSYCHE_PRODUCT", PROGRAMS] {
+        if let Some(path) = env::var_os(name).filter(|path| !path.is_empty()) {
+            command.env(name, std::path::absolute(path)?);
+        }
+    }
+    // Returns only when it fails.
+    Err(command.exec().into())
+}
+
 pub fn execute(args: &[String]) -> std::result::Result<Exit, Failure> {
     let args: Vec<_> = args.iter().map(String::as_str).collect();
     let watch = args == ["backup", "watch"];
@@ -316,6 +348,9 @@ pub fn execute(args: &[String]) -> std::result::Result<Exit, Failure> {
         }
         return Err(Failure::new(Exit::Config, message));
     };
+    if matches!(args[..], ["update", ..] | ["rollback"]) {
+        leave_folder(&args)?;
+    }
     let settings =
         Settings::load(Path::new(&path)).map_err(|e| Failure::new(Exit::Config, e.to_string()))?;
     let runtime = tokio::runtime::Builder::new_multi_thread()

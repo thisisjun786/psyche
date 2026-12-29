@@ -106,6 +106,10 @@ impl Installation {
     }
 
     fn run(&self, program: &str, args: &[&str]) -> Output {
+        self.command(program, args).output().unwrap()
+    }
+
+    fn command(&self, program: &str, args: &[&str]) -> Command {
         let mut command = Command::new(self.root().join(program));
         command.env_clear();
         let contract = self.root().join("bin/shop/contract");
@@ -117,9 +121,8 @@ impl Installation {
             .env("PSYCHE_HOME", self.root().join("home"))
             .env("PSYCHE_SEAT_POSTGRES", "managed")
             .env("PSYCHE_RECOVERY", self.root().join("recovery.json"))
-            .args(args)
-            .output()
-            .unwrap()
+            .args(args);
+        command
     }
 
     fn update(&self, candidate: &Path) -> Output {
@@ -428,7 +431,24 @@ async fn a_whole_archive_with_a_products_parts_moves_forward_and_back() {
     let version = success(f.psyche(&["--version"]));
     let before = f.schema("psyche").await;
     let started = f.started().await;
-    let update = || f.psyche(&["update", later.to_str().unwrap(), &sum]);
+    // From inside the folder that is replaced, with every path relative to it.
+    success(
+        Command::new("cp")
+            .arg("-R")
+            .args([&later, &f.root().join("candidate")])
+            .output()
+            .unwrap(),
+    );
+    let inside = |args: &[&str]| {
+        f.command("bin/psyche", args)
+            .current_dir(f.root().join("bin"))
+            .env("PSYCHE_HOME", "../home")
+            .env("PSYCHE_RECOVERY", "../recovery.json")
+            .env("PSYCHE_PRODUCT", "shop/contract")
+            .output()
+            .unwrap()
+    };
+    let update = || inside(&["update", "../candidate", &sum]);
 
     let reply = success(update());
     assert!(reply.starts_with("updated; recovery set "), "{reply}");
@@ -458,7 +478,7 @@ async fn a_whole_archive_with_a_products_parts_moves_forward_and_back() {
     );
     assert_eq!(f.started().await, restarted);
     drop(lease);
-    let reply = success(f.psyche(&["rollback"]));
+    let reply = success(inside(&["rollback"]));
     assert!(
         reply.starts_with("no update is left to take back"),
         "{reply}"

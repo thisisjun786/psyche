@@ -1,8 +1,8 @@
-# 0035. Psyche sets the rules of a core and brings one, and LINA is a product built on them
+# 0006. Psyche sets the rules of a core and brings one, and LINA is a product built on them
 
-**Accepted, not built** · [Decision index](README.md) · Extends [0034](0034-psyche-proposes-core-commits.md)
+**Accepted, not built** · [Decision index](README.md) · Extends [0005](0005-psyche-proposes-core-commits.md)
 
-Licence terms superseded by [0038](0038-licence-boundary.md).
+Licence terms superseded by [0008](0008-licence-boundary.md).
 
 ## The choice
 

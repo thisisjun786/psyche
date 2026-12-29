@@ -74,7 +74,7 @@ EXEMPT = {
     "docs/store.md": SQL_NAMES,
 }
 # Any guide may link to the decision that sets the boundary.
-BOUNDARY_ADR = "0035-lina-is-built-on-psyche.md"
+BOUNDARY_ADR = "0006-lina-is-built-on-psyche.md"
 
 Key = tuple[str, str]
 

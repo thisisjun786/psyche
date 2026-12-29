@@ -1113,9 +1113,17 @@ mod korean {
 
     /// "앞으로 남편이 도와줬으면 해". Another verb in between closes a clause that
     /// only describes: "회사에서 쓰는 용어로 답해줬으면 해".
-    fn hopes_of_others(words: &[&str]) -> bool {
+    fn hopes_of(words: &[&str], who: fn(&str) -> bool) -> bool {
         // Verb endings only. "편지는", "보고서" and "라면" are things.
-        const CLAUSE: [&str; 32] = [
+        const CLAUSE: [&str; 40] = [
+            "이해하게",
+            "알게",
+            "있게",
+            "보게",
+            "쉽게",
+            "도록",
+            "어보는",
+            "주는",
             "쓰는",
             "읽는",
             "하는",
@@ -1149,22 +1157,34 @@ mod korean {
             "오면",
             "보면",
         ];
-        const SHORT_VERBS: [&str; 5] = ["보는", "아는", "사는", "오는", "가는"];
-        let acts = |word: &str| {
-            word.ends_with("께서")
-                || ["이", "가", "에서"]
-                    .iter()
-                    .find_map(|p| word.strip_suffix(p))
-                    .is_some_and(someone)
-        };
+        const SHORT_VERBS: [&str; 13] = [
+            "보는", "아는", "사는", "오는", "가는", "준", "쓴", "한", "본", "말한", "보낸", "만든",
+            "고른",
+        ];
         // The wish itself, as in "해줬으면 좋겠어", is the last word in "면".
         let wish = words.iter().rposition(|w| w.contains('면'));
         let words = &words[..wish.unwrap_or(words.len())];
-        words.iter().rposition(|w| acts(w)).is_some_and(|at| {
+        words.iter().rposition(|w| who(w)).is_some_and(|at| {
             !words[at + 1..]
                 .iter()
                 .any(|w| SHORT_VERBS.contains(w) || CLAUSE.iter().any(|end| w.ends_with(end)))
         })
+    }
+
+    /// "남편이", "고객께서" or "회사에서", as the one who acts.
+    fn others(word: &str) -> bool {
+        word.ends_with("께서")
+            || ["이", "가", "에서"]
+                .iter()
+                .find_map(|p| word.strip_suffix(p))
+                .is_some_and(someone)
+    }
+
+    fn myself(word: &str) -> bool {
+        matches!(
+            word,
+            "내가" | "제가" | "나도" | "저도" | "우리가" | "저희가"
+        )
     }
 
     /// What stands in front of "-면 좋겠어".
@@ -1243,6 +1263,11 @@ mod korean {
         if let Some(stem) = asked {
             return Some(format!("{stem}줘"));
         }
+        // "앞으로 내가 편지를 자주 썼으면": the person means to do it. Asked as a
+        // favor, as in "내가 준 양식으로 써줬으면", it is still the listener's.
+        if hopes_of(words, myself) {
+            return None;
+        }
         let done = rest.strip_suffix('으')?;
         // "짧게 했으면", but not "앞으로 했으면".
         let manner = words
@@ -1280,7 +1305,14 @@ mod korean {
                     .is_some_and(|p| ["", "은", "는", "을", "를", "도"].contains(&p))
             })
         });
-        ((fits || manner) && !spent).then(|| format!("{done}줘"))
+        ((fits || manner) && !spent).then(|| {
+            // Back to "추천해줘", so that a one-off request is still seen as one.
+            let done = ["하셨", "했"]
+                .iter()
+                .find_map(|end| done.strip_suffix(end))
+                .map_or_else(|| done.to_owned(), |stem| format!("{stem}해"));
+            format!("{done}줘")
+        })
     }
 
     /// A word that makes a request last, and a verb that asks for it.
@@ -1388,7 +1420,7 @@ mod korean {
         }
         let mut packed: String = words.concat();
         if let Some(wish) = wished(&packed) {
-            if hopes_of_others(&words) {
+            if hopes_of(&words, others) {
                 return false;
             }
             if let Some(plain) = softened(&words, wish) {

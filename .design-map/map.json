@@ -3303,9 +3303,9 @@
         474
       ],
       "proof": {
-        "commit": "b8b3c6442e379a104c8c6fd399b0bc0e846c5c8b",
+        "commit": "58b6a905ae532a3f6d6a265692b8b177d54892d5",
         "checked_at": "2026-12-30",
-        "evidence": "99 masking tests passed. Public versions stay readable. OTPs, tokens and registered secrets stay masked across nested fields, JavaScript expressions with regex literals and mixed indentation."
+        "evidence": "102 masking and 189 record tests passed. Public versions stay readable. OTPs and nested secrets stay masked across streamed lines, escaped field names and JavaScript expressions."
       }
     },
     {

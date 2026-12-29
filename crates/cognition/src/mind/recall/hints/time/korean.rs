@@ -372,6 +372,8 @@ pub(super) fn read(words: &[&str], i: usize, today: &Date) -> Reading {
         Phrase::Calendar(unit, offset) => today.relative(unit, offset),
         Phrase::LastWeekday(day) => today.last_weekday(day),
         Phrase::WeekdayOf(offset, day) => today.weekday_of(offset, day),
+        // "출시 전 최근 3주" ends at the launch.
+        Phrase::Recent(..) if matches!(previous, Some("전" | "이전" | "직전")) => None,
         Phrase::Recent(unit, n) if bound.is_empty() => today.recent(unit, n),
         Phrase::RecentOrDate(n) if matches!(ending_found, Ending::Lasting) => {
             today.recent("day", n)

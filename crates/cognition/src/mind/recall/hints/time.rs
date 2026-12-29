@@ -191,26 +191,41 @@ fn continues(rest: &[&str]) -> bool {
     }
 }
 
-/// "It did last two weeks" is a verb, so a counted window needs words that
-/// introduce a noun.
-fn introduces(previous: &str) -> bool {
+/// "It did last two weeks" and "will this last two weeks" have a verb, so a
+/// counted window needs words before it that introduce a noun.
+fn introduced(before: &[&str], word: &str) -> bool {
+    let preposition = |w: &str| {
+        matches!(
+            w,
+            "in" | "over"
+                | "during"
+                | "within"
+                | "for"
+                | "from"
+                | "since"
+                | "before"
+                | "after"
+                | "until"
+                | "through"
+        )
+    };
+    match before {
+        [] | [.., "the"] => true,
+        [.., p, "this" | "these"] if preposition(p) => true,
+        [.., "this" | "these"] => word == "past",
+        [.., p] => preposition(p),
+    }
+}
+
+/// Whether a period is counted back from another event, as in "the last two
+/// weeks before the launch". "Last week before lunch" is not.
+fn anchored(words: &[&str], i: usize, used: usize) -> bool {
     matches!(
-        previous,
-        "" | "the"
-            | "this"
-            | "these"
-            | "in"
-            | "over"
-            | "during"
-            | "within"
-            | "for"
-            | "from"
-            | "since"
-            | "before"
-            | "after"
-            | "until"
-            | "through"
-    )
+        words.get(i + used),
+        Some(&("before" | "after" | "prior" | "preceding" | "leading"))
+    ) && (words[i] == "past"
+        || quantity(&words[i + 1..]).is_some()
+        || i > 0 && words[i - 1] == "the")
 }
 
 pub(super) fn parse(words: &[&str], today: &Date) -> Option<Span> {
@@ -290,7 +305,9 @@ pub(super) fn parse(words: &[&str], today: &Date) -> Option<Span> {
             {
                 (today.recent(next, 1)?, 2)
             }
-            ["last" | "past", tail @ ..] if introduces(previous) && quantity(tail).is_some() => {
+            ["last" | "past", tail @ ..]
+                if introduced(&words[..i], word) && quantity(tail).is_some() =>
+            {
                 let (n, unit, used) = quantity(tail)?;
                 if tail.get(used) == Some(&"ago") {
                     return None;
@@ -329,7 +346,9 @@ pub(super) fn parse(words: &[&str], today: &Date) -> Option<Span> {
             }
         };
         // "The last two weeks of March" does not end today.
-        if matches!(word, "last" | "past" | "previous") && words.get(i + used) == Some(&"of") {
+        if matches!(word, "last" | "past" | "previous")
+            && (words.get(i + used) == Some(&"of") || anchored(words, i, used))
+        {
             i += used;
             continue;
         }

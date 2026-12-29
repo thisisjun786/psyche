@@ -164,6 +164,11 @@ fn english_counts_may_be_words() {
             ("the red one two days ago", (2024, 2, 28), (2024, 2, 29)),
             ("the day before yesterday", (2024, 2, 28), (2024, 2, 29)),
             ("Tell me about last month", (2024, 2, 1), (2024, 3, 1)),
+            (
+                "What did I eat last week before lunch?",
+                (2024, 2, 19),
+                (2024, 2, 26),
+            ),
             ("last year", (2023, 1, 1), (2024, 1, 1)),
         ],
     );
@@ -178,6 +183,7 @@ fn a_counted_window_runs_through_today() {
             ("in the past two weeks", (2024, 2, 16), (2024, 3, 2)),
             ("over the last three months", (2023, 12, 1), (2024, 3, 2)),
             ("What about the last 10 days?", (2024, 2, 20), (2024, 3, 2)),
+            ("over these last two weeks", (2024, 2, 16), (2024, 3, 2)),
             ("during the past week", (2024, 2, 23), (2024, 3, 2)),
             ("최근 두 달", (2024, 1, 1), (2024, 3, 2)),
             ("최근 3주간 뭐 했지?", (2024, 2, 9), (2024, 3, 2)),
@@ -313,6 +319,12 @@ fn phrases_that_only_resemble_relative_dates_give_none() {
     for query in [
         // English verbs, prepositions and other nouns.
         "Did the battery last two weeks?",
+        "will this last two weeks?",
+        "did these last three months?",
+        "during the last two weeks before the launch",
+        "the last week before the launch",
+        "the past month leading up to the launch",
+        "출시 전 최근 3주",
         "Can the shop stay open past Friday?",
         "We walked past two months of posters",
         "the last Saturday of the festival",

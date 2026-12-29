@@ -1414,7 +1414,7 @@ impl Backend for App {
         let pieria_error = |cause: &str| Failure::new(Exit::Session, cause);
         let judge = Arc::new(judgments::judge(
             judgments.clone(),
-            (&tiers, &opening.model),
+            (&tiers, &opening),
             seat.clone(),
             key.owner.clone(),
         ));

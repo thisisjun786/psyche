@@ -219,6 +219,15 @@ fn a_cancelled_check_in_is_reported() {
 
 /// One conversation, one check-in and what became of it.
 fn judged(yes: f64, action: &'static str, words: &str) -> (Value, Vec<Value>) {
+    judged_with(yes, action, words, |_| ())
+}
+
+fn judged_with(
+    yes: f64,
+    action: &'static str,
+    words: &str,
+    setup: impl Fn(&mut Command),
+) -> (Value, Vec<Value>) {
     let mut desk = Desk::new(9, 1);
     desk.policy.as_object_mut().unwrap().remove("decision");
     let writer = judging(move |kind, _| match kind {
@@ -227,6 +236,7 @@ fn judged(yes: f64, action: &'static str, words: &str) -> (Value, Vec<Value>) {
     });
     let mut command = desk.command("ada");
     command.env("ICARUS_BASE_URL", writer.base_url());
+    setup(&mut command);
     let mut rpc = Rpc::open(command, "ada");
     rpc.say(words);
     check_in(&mut rpc, "Shall we plan the trip?");
@@ -313,6 +323,26 @@ fn without_a_dedicated_judge_the_model_weighs_the_conversation_and_the_time() {
         assert_eq!(event["type"], "check_in_dropped", "{event}");
         assert_eq!(event["text"], "Shall we plan the trip?");
     }
+}
+
+/// A model that reasons first can spend a few thousand tokens before the
+/// short answer. A lower limit of its own cut the judgment off.
+#[test]
+fn a_judgment_by_the_model_has_the_output_limit_of_the_session() {
+    let limit = |settings: &[(&str, &str)]| {
+        let (event, asked) = judged_with(0.95, "send it now", "Good morning.", |command| {
+            command.envs(settings.iter().copied());
+        });
+        assert_eq!(event["type"], "check_in", "{event}");
+        assert_eq!(asked.len(), 1);
+        asked[0]["max_output_tokens"].clone()
+    };
+    assert_eq!(limit(&[]), 32_768);
+    let session = ("PSYCHE_MAX_OUTPUT", "64000");
+    assert_eq!(limit(&[session]), 64_000);
+    // A limit for the background model still comes first.
+    let table = r#"{"background":{"max_output_tokens":9000}}"#;
+    assert_eq!(limit(&[session, ("PSYCHE_CALL_KINDS", table)]), 9000);
 }
 
 /// Offered a skill or a question, a judge that welcomed the message still

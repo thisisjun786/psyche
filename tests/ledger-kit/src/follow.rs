@@ -12,7 +12,7 @@ use psyche_cognition::mind::{
 };
 use psyche_outlets::{
     Owner,
-    commit::{Commit, Record},
+    commit::{Commit, Record, RecordReader},
 };
 use psyche_recall_pg::PgView;
 use std::{

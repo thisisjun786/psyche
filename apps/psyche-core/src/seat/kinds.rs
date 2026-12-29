@@ -3,7 +3,7 @@ use super::*;
 use crate::index::owner;
 use psyche_cognition::moirai::{Moirai, Remember};
 use psyche_outlets::{
-    commit::{Claimed, Committed, Proposal, Refusal, Step, StepKey},
+    commit::{Claimed, Committed, Proposal, RecordReader, Refusal, Step, StepKey},
     past::{By, Line, Past, Stretch, What},
     run::{Asked, Todo, Worker},
 };

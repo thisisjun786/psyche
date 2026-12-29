@@ -5,7 +5,9 @@
 use psyche_outlets::{
     At, BoxFuture, Owner,
     commit::Commit,
-    outlets::{Cx, Heard, HeardIn, Note, Opening, OpeningIn, Plug, PlugError, SourceRef},
+    outlets::{
+        Cx, Heard, HeardIn, Note, Opening, OpeningIn, Plug, PlugError, Plugs, Required, SourceRef,
+    },
     run::{CallProfile, WorkerError},
 };
 use psyche_world::{
@@ -216,6 +218,22 @@ impl News for Outlook {
     }
 }
 
+pub(crate) const TODAY: &str = "cradle.today";
+pub(crate) const HEARD: &str = "cradle.heard";
+
+/// Declare the character's plugs already registered here. The run stops when
+/// one stays unavailable. They read what was delivered from the journal, so
+/// they can be asked again and go first.
+pub(crate) fn require(plugs: &mut Plugs) {
+    let required = Required::engine("Cradle").with_worker();
+    if plugs.opening.iter().any(|plug| plug.name() == TODAY) {
+        plugs.require(TODAY, required.clone());
+    }
+    if plugs.heard.iter().any(|plug| plug.name() == HEARD) {
+        plugs.require(HEARD, required);
+    }
+}
+
 /// One character's side of a conversation. It only reads the seat.
 #[derive(Clone)]
 pub(crate) struct Talk {
@@ -251,7 +269,7 @@ impl Talk {
 
 impl Plug<Opening> for Talk {
     fn name(&self) -> &str {
-        "cradle.today"
+        TODAY
     }
     fn at<'a>(
         &'a self,
@@ -268,7 +286,7 @@ impl Plug<Opening> for Talk {
 
 impl Plug<Heard> for Talk {
     fn name(&self) -> &str {
-        "cradle.heard"
+        HEARD
     }
     fn at<'a>(&'a self, _: &'a HeardIn, _: &'a Cx) -> BoxFuture<'a, Result<Vec<Note>, PlugError>> {
         Box::pin(async {

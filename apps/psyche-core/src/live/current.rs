@@ -3,7 +3,7 @@
 use super::Mind;
 use psyche_cognition::mind::claim::{Quote, Ref};
 use psyche_outlets::BoxFuture;
-use psyche_outlets::commit::Commit;
+use psyche_outlets::commit::RecordReader;
 use psyche_outlets::outlets::{Cx, Heard, HeardIn, Plug, PlugError};
 use psyche_record::Sessions;
 use psyche_types::{Note, SessionKey};
@@ -16,7 +16,7 @@ use std::sync::Arc;
 pub(super) struct CurrentTalk {
     pub engine: Mind,
     pub db: Sessions,
-    pub seat: Arc<dyn Commit>,
+    pub seat: Arc<dyn RecordReader>,
 }
 
 impl CurrentTalk {

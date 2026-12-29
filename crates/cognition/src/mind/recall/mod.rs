@@ -43,7 +43,7 @@ use evidence::Evidence;
 pub(super) use parallel::until;
 use psyche_outlets::{
     BoxFuture, Cancel, Owner,
-    commit::{Commit, Unsure},
+    commit::{RecordReader, Unsure},
     outlets::{Heard, Note, Outlet, SourceRef},
 };
 #[cfg(test)]
@@ -68,12 +68,12 @@ pub trait Withdrawals: Sync {
     -> BoxFuture<'a, Result<Vec<SourceRef>, Unsure>>;
 }
 
-impl<T: Commit + ?Sized> Withdrawals for T {
+impl<T: RecordReader + ?Sized> Withdrawals for T {
     fn fallen<'a>(
         &'a self,
         refs: &'a [SourceRef],
     ) -> BoxFuture<'a, Result<Vec<SourceRef>, Unsure>> {
-        Commit::fallen(self, refs)
+        RecordReader::fallen(self, refs)
     }
 }
 

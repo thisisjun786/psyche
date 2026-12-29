@@ -6,7 +6,7 @@ use crate::{
 use psyche_cognition::mind::engine::NAME;
 use psyche_outlets::{
     At,
-    commit::{Claim, Claimed, Commit, Committed, Record},
+    commit::{Claim, Claimed, Commit, Committed, Record, RecordReader},
 };
 use std::{
     env,

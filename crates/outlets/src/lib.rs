@@ -7,6 +7,7 @@ use std::{future::Future, pin::Pin};
 pub use store::Store;
 pub mod commit;
 pub mod contract;
+pub mod driver_seat_test;
 pub mod embed;
 #[cfg(any(feature = "host", test))]
 pub mod host;
@@ -17,6 +18,7 @@ pub mod outlets;
 pub mod past;
 pub mod plug_test;
 pub mod run;
+pub mod seat;
 pub mod seat_test;
 pub mod store;
 pub mod worker;

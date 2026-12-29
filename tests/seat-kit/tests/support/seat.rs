@@ -52,6 +52,54 @@ impl Bench for Fixture {
     }
 }
 
+impl RecordReader for Fixture {
+    fn read<'a>(
+        &'a self,
+        engine: &'a str,
+        owner: &'a Owner,
+        after: u64,
+        limit: usize,
+    ) -> BoxFuture<'a, Result<Vec<Record>, Unsure>> {
+        self.seat.read(engine, owner, after, limit)
+    }
+
+    fn done<'a>(
+        &'a self,
+        engine: &'a str,
+        owner: &'a Owner,
+        after: u64,
+        limit: usize,
+    ) -> BoxFuture<'a, Result<Vec<(u64, StepKey)>, Unsure>> {
+        Box::pin(async move {
+            let mut keys = self.seat.done(engine, owner, after, limit).await?;
+            if self.fault == Fault::Duplicate
+                && let Some(key) = keys.first()
+            {
+                keys.push(key.clone());
+            }
+            Ok(keys)
+        })
+    }
+
+    fn fallen<'a>(
+        &'a self,
+        sources: &'a [SourceRef],
+    ) -> BoxFuture<'a, Result<Vec<SourceRef>, Unsure>> {
+        if self.fault == Fault::Stale {
+            return Box::pin(async { Ok(Vec::new()) });
+        }
+        self.seat.fallen(sources)
+    }
+
+    fn fallen_since(
+        &self,
+        after: u64,
+        limit: usize,
+    ) -> BoxFuture<'_, Result<Vec<(u64, SourceRef)>, Unsure>> {
+        self.seat.fallen_since(after, limit)
+    }
+}
+
 impl Commit for Fixture {
     fn claim<'a>(
         &'a self,
@@ -100,52 +148,6 @@ impl Commit for Fixture {
                 (_, result) => result,
             })
         })
-    }
-
-    fn read<'a>(
-        &'a self,
-        engine: &'a str,
-        owner: &'a Owner,
-        after: u64,
-        limit: usize,
-    ) -> BoxFuture<'a, Result<Vec<Record>, Unsure>> {
-        self.seat.read(engine, owner, after, limit)
-    }
-
-    fn done<'a>(
-        &'a self,
-        engine: &'a str,
-        owner: &'a Owner,
-        after: u64,
-        limit: usize,
-    ) -> BoxFuture<'a, Result<Vec<(u64, StepKey)>, Unsure>> {
-        Box::pin(async move {
-            let mut keys = self.seat.done(engine, owner, after, limit).await?;
-            if self.fault == Fault::Duplicate
-                && let Some(key) = keys.first()
-            {
-                keys.push(key.clone());
-            }
-            Ok(keys)
-        })
-    }
-
-    fn fallen<'a>(
-        &'a self,
-        sources: &'a [SourceRef],
-    ) -> BoxFuture<'a, Result<Vec<SourceRef>, Unsure>> {
-        if self.fault == Fault::Stale {
-            return Box::pin(async { Ok(Vec::new()) });
-        }
-        self.seat.fallen(sources)
-    }
-
-    fn fallen_since(
-        &self,
-        after: u64,
-        limit: usize,
-    ) -> BoxFuture<'_, Result<Vec<(u64, SourceRef)>, Unsure>> {
-        self.seat.fallen_since(after, limit)
     }
 
     fn stop<'a>(&'a self, engine: &'a str) -> BoxFuture<'a, Result<u64, Unsure>> {

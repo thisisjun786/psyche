@@ -12,7 +12,7 @@ use psyche_cognition::mind::{
 };
 use psyche_outlets::{
     At, BoxFuture, Cancel, Json, Owner,
-    commit::{Claimed, Commit, Committed, Refusal, Unsure},
+    commit::{Claimed, Commit, Committed, RecordReader, Refusal, Unsure},
     outlets::{Cx, Heard, HeardIn, Plug, SourceRef},
     past::{By, Line, Past, Stretch, What},
     run::{Asked, Todo, Worker},

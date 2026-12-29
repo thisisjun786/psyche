@@ -7,7 +7,7 @@ use crate::mind::{
 };
 use psyche_outlets::{
     At, Json, Owner,
-    commit::{Commit, Proposal, Record, Step, StepKey},
+    commit::{Proposal, Record, RecordReader, Step, StepKey},
     outlets::SourceRef,
     run::WorkerError,
 };
@@ -79,7 +79,7 @@ impl Ledger {
         }
     }
 
-    pub async fn load(seat: &dyn Commit, owner: &Owner) -> Result<Self, WorkerError> {
+    pub async fn load(seat: &dyn RecordReader, owner: &Owner) -> Result<Self, WorkerError> {
         let mut ledger = Self::default();
         ledger.refresh(seat, owner).await?;
         Ok(ledger)
@@ -116,7 +116,11 @@ impl Ledger {
         Ok(())
     }
 
-    pub async fn refresh(&mut self, seat: &dyn Commit, owner: &Owner) -> Result<(), WorkerError> {
+    pub async fn refresh(
+        &mut self,
+        seat: &dyn RecordReader,
+        owner: &Owner,
+    ) -> Result<(), WorkerError> {
         // Bound the read by receipts so a concurrent commit cannot leave half
         // a step in the cache. Empty and fully withdrawn steps still advance it.
         let mut after = self.through();

@@ -124,7 +124,10 @@ pub(crate) async fn effect(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use psyche_outlets::past::{By, What};
+    use psyche_outlets::{
+        commit::RecordReader,
+        past::{By, What},
+    };
     use psyche_runtime::SessionSeat;
     use psyche_types::{Act, Kind, SourceRef};
 

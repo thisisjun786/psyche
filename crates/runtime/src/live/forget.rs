@@ -7,11 +7,7 @@ use psyche_types::{Cancel, Entry, SourceRef, Unsure};
 mod waiting;
 pub(super) use waiting::stopped;
 
-/// Withdrawal is a runtime capability. Engines receive only `Commit`.
-pub trait SessionSeat: Commit {
-    /// Idempotent across restarts. This covers every revision of the ID.
-    fn withdraw_source<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<(), Unsure>>;
-}
+pub use psyche_outlets::seat::SessionSeat;
 
 impl SessionSeat for FileSeat {
     fn withdraw_source<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<(), Unsure>> {

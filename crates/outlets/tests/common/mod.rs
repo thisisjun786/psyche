@@ -93,74 +93,7 @@ fn sound(d: &Data, all: &[SourceRef], off: &str) -> Result<(), Refusal> {
     }
     Ok(())
 }
-impl Commit for Seat {
-    fn claim<'a>(
-        &'a self,
-        step: Step,
-        now: At,
-        hold_ms: u64,
-        max: u8,
-    ) -> BoxFuture<'a, Result<Claimed, Unsure>> {
-        Box::pin(async move {
-            let d = &mut *self.data.lock().unwrap();
-            if self.off != "already" && d.finished(&step) {
-                return Ok(Claimed::Already);
-            }
-            let e = &d.engines[&step.engine];
-            let generation = e.generation;
-            if !e.on && self.off != "stopped-claim" {
-                return Ok(Claimed::No(Refusal::Stopped));
-            }
-            if let Err(r) = sound(d, &step.basis, self.off) {
-                return Ok(Claimed::No(r));
-            }
-            if let Some((_, until)) = d.held.get(&step.key)
-                && *until > now.0
-                && (self.off == "clock" || *until - now.0 <= hold_ms.saturating_mul(2))
-                && self.off != "held"
-            {
-                return Ok(Claimed::Held(At(*until)));
-            }
-            d.fence += 1;
-            for source in &step.basis {
-                d.sources.insert(source.id.clone(), Some(source.revision));
-            }
-            let t = d.tries.entry(step.key.clone()).or_default();
-            let spent = *t >= max;
-            if self.off != "tries" {
-                *t = t.saturating_add(1);
-            }
-            d.held
-                .insert(step.key.clone(), (d.fence, now.0.saturating_add(hold_ms)));
-            let c = Claim::issue(step, generation, d.fence);
-            Ok(if spent {
-                Claimed::GiveUp(c)
-            } else {
-                Claimed::Yours(c)
-            })
-        })
-    }
-    fn release<'a>(&'a self, claim: Claim) -> BoxFuture<'a, Result<(), Unsure>> {
-        Box::pin(async move {
-            let d = &mut *self.data.lock().unwrap();
-            let k = &claim.step().key;
-            if d.held.get(k).is_some_and(|h| h.0 == claim.fence()) {
-                d.held.remove(k);
-                if self.off != "release" {
-                    let t = d.tries.get_mut(k).unwrap();
-                    *t = t.saturating_sub(1);
-                }
-            }
-            Ok(())
-        })
-    }
-    fn commit<'a>(
-        &'a self,
-        claim: Claim,
-        proposals: Vec<Proposal>,
-    ) -> BoxFuture<'a, Result<Committed, Unsure>> {
-        Box::pin(async move { self.write(claim, proposals) })
-    }
+impl RecordReader for Seat {
     fn read<'a>(
         &'a self,
         engine: &'a str,
@@ -245,6 +178,76 @@ impl Commit for Seat {
                 .cloned()
                 .collect())
         })
+    }
+}
+
+impl Commit for Seat {
+    fn claim<'a>(
+        &'a self,
+        step: Step,
+        now: At,
+        hold_ms: u64,
+        max: u8,
+    ) -> BoxFuture<'a, Result<Claimed, Unsure>> {
+        Box::pin(async move {
+            let d = &mut *self.data.lock().unwrap();
+            if self.off != "already" && d.finished(&step) {
+                return Ok(Claimed::Already);
+            }
+            let e = &d.engines[&step.engine];
+            let generation = e.generation;
+            if !e.on && self.off != "stopped-claim" {
+                return Ok(Claimed::No(Refusal::Stopped));
+            }
+            if let Err(r) = sound(d, &step.basis, self.off) {
+                return Ok(Claimed::No(r));
+            }
+            if let Some((_, until)) = d.held.get(&step.key)
+                && *until > now.0
+                && (self.off == "clock" || *until - now.0 <= hold_ms.saturating_mul(2))
+                && self.off != "held"
+            {
+                return Ok(Claimed::Held(At(*until)));
+            }
+            d.fence += 1;
+            for source in &step.basis {
+                d.sources.insert(source.id.clone(), Some(source.revision));
+            }
+            let t = d.tries.entry(step.key.clone()).or_default();
+            let spent = *t >= max;
+            if self.off != "tries" {
+                *t = t.saturating_add(1);
+            }
+            d.held
+                .insert(step.key.clone(), (d.fence, now.0.saturating_add(hold_ms)));
+            let c = Claim::issue(step, generation, d.fence);
+            Ok(if spent {
+                Claimed::GiveUp(c)
+            } else {
+                Claimed::Yours(c)
+            })
+        })
+    }
+    fn release<'a>(&'a self, claim: Claim) -> BoxFuture<'a, Result<(), Unsure>> {
+        Box::pin(async move {
+            let d = &mut *self.data.lock().unwrap();
+            let k = &claim.step().key;
+            if d.held.get(k).is_some_and(|h| h.0 == claim.fence()) {
+                d.held.remove(k);
+                if self.off != "release" {
+                    let t = d.tries.get_mut(k).unwrap();
+                    *t = t.saturating_sub(1);
+                }
+            }
+            Ok(())
+        })
+    }
+    fn commit<'a>(
+        &'a self,
+        claim: Claim,
+        proposals: Vec<Proposal>,
+    ) -> BoxFuture<'a, Result<Committed, Unsure>> {
+        Box::pin(async move { self.write(claim, proposals) })
     }
     fn stop<'a>(&'a self, engine: &'a str) -> BoxFuture<'a, Result<u64, Unsure>> {
         self.set(engine, false)

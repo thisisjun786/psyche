@@ -4,7 +4,7 @@ use crate::ledger::reference;
 use psyche_cognition::mind::claim::{Claim, Kind, Moment, Quote, Span, Standing, Verdict};
 use psyche_outlets::{
     At, Json,
-    commit::{Claimed, Commit, Committed, Step, StepKey},
+    commit::{Claimed, Commit, Committed, RecordReader, Step, StepKey},
     run::{Asked, Todo, Worker},
 };
 use std::sync::Arc;

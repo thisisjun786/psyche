@@ -13,6 +13,7 @@ mod rebuild_mask;
 #[path = "live/stop.rs"]
 mod stop;
 
+use psyche_outlets::commit::RecordReader;
 use psyche_outlets::{
     BoxFuture,
     model::{Answering, Model},
@@ -1968,16 +1969,16 @@ async fn consecutive_background_failures_survive_reopen_and_clear_only_after_suc
             .await
             .unwrap();
         let count = live
-            .worker_progress(Module::Cradle, Err(Module::Cradle))
+            .worker_progress(Module::CRADLE, Err(Module::CRADLE))
             .await
             .unwrap();
         if how == How::Create {
             assert_eq!(count, 1);
         } else {
             assert_eq!(count, 2);
-            assert_eq!(live.worker_progress(Module::Cradle, Ok(())).await, Ok(0));
+            assert_eq!(live.worker_progress(Module::CRADLE, Ok(())).await, Ok(0));
             assert_eq!(
-                live.worker_progress(Module::Cradle, Err(Module::Cradle))
+                live.worker_progress(Module::CRADLE, Err(Module::CRADLE))
                     .await,
                 Ok(1)
             );
@@ -1997,12 +1998,12 @@ async fn a_reopened_run_waits_for_a_successful_worker_probe() {
     let live = app.open(key(), opening(), How::Create, None).await.unwrap();
     for i in 1..=3 {
         assert_eq!(
-            live.worker_progress(Module::Cradle, Err(Module::Cradle))
+            live.worker_progress(Module::CRADLE, Err(Module::CRADLE))
                 .await,
             Ok(i)
         );
     }
-    assert_eq!(live.close().await, Err(Error::Unavailable(Module::Cradle)));
+    assert_eq!(live.close().await, Err(Error::Unavailable(Module::CRADLE)));
     let live = app
         .open(
             key(),
@@ -2012,7 +2013,7 @@ async fn a_reopened_run_waits_for_a_successful_worker_probe() {
         )
         .await
         .unwrap();
-    assert!(live.pending_repair(Module::Cradle));
+    assert!(live.pending_repair(Module::CRADLE));
     let mut events = live.events();
     assert!(
         timeout(Duration::from_millis(100), events.recv())
@@ -2020,7 +2021,7 @@ async fn a_reopened_run_waits_for_a_successful_worker_probe() {
             .is_err()
     );
     assert!(model.sent.lock().unwrap().is_empty());
-    assert_eq!(live.worker_progress(Module::Cradle, Ok(())).await, Ok(0));
+    assert_eq!(live.worker_progress(Module::CRADLE, Ok(())).await, Ok(0));
     through_end(&mut events).await;
     live.close().await.unwrap();
     assert_eq!(model.sent.lock().unwrap().len(), 1);

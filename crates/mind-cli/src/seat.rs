@@ -12,7 +12,10 @@ use psyche_cognition::mind::{
 };
 use psyche_outlets::{
     At, BoxFuture, Owner,
-    commit::{Claim, Claimed, Commit, Committed, Proposal, Record, Refusal, Step, StepKey, Unsure},
+    commit::{
+        Claim, Claimed, Commit, Committed, Proposal, Record, RecordReader, Refusal, Step, StepKey,
+        Unsure,
+    },
     outlets::SourceRef,
 };
 use rusqlite::{Connection, OptionalExtension, params};
@@ -143,6 +146,66 @@ fn receipt(db: &Connection, key: &StepKey) -> Result<Option<Vec<u64>>> {
         .optional()?)
 }
 
+impl RecordReader for Seat {
+    fn read<'a>(
+        &'a self,
+        engine: &'a str,
+        owner: &'a Owner,
+        after: u64,
+        limit: usize,
+    ) -> Reply<'a, Vec<Record>> {
+        self.access(move |ledger| {
+            self.check(engine, owner)?;
+            records::read(&ledger.db, owner, after, limit)
+        })
+    }
+
+    fn done<'a>(
+        &'a self,
+        engine: &'a str,
+        owner: &'a Owner,
+        after: u64,
+        limit: usize,
+    ) -> Reply<'a, Vec<(u64, StepKey)>> {
+        self.access(move |ledger| {
+            self.check(engine, owner)?;
+            let mut q = ledger
+                .db
+                .prepare("SELECT end,k FROM worker_done WHERE end>?1 ORDER BY end LIMIT ?2")?;
+            Ok(
+                q.query_map(params![i64::try_from(after)?, i64::try_from(limit)?], |r| {
+                    Ok((number(r, 0)?, StepKey(r.get(1)?)))
+                })?
+                .collect::<rusqlite::Result<_>>()?,
+            )
+        })
+    }
+
+    fn fallen<'a>(&'a self, sources: &'a [SourceRef]) -> Reply<'a, Vec<SourceRef>> {
+        self.access(move |ledger| fallen(&ledger.db, sources))
+    }
+
+    fn fallen_since<'a>(&'a self, after: u64, limit: usize) -> Reply<'a, Vec<(u64, SourceRef)>> {
+        self.access(move |ledger| {
+            let mut q = ledger
+                .db
+                .prepare("SELECT n,id FROM fallen WHERE n>?1 ORDER BY n LIMIT ?2")?;
+            Ok(
+                q.query_map(params![i64::try_from(after)?, i64::try_from(limit)?], |r| {
+                    Ok((
+                        number(r, 0)?,
+                        SourceRef {
+                            id: r.get(1)?,
+                            revision: 1,
+                        },
+                    ))
+                })?
+                .collect::<rusqlite::Result<_>>()?,
+            )
+        })
+    }
+}
+
 impl Commit for Seat {
     fn claim<'a>(&'a self, step: Step, now: At, hold_ms: u64, max_tries: u8) -> Reply<'a, Claimed> {
         self.access(move |ledger| {
@@ -239,64 +302,6 @@ impl Commit for Seat {
             tx.execute("DELETE FROM worker_tries WHERE k=?1", [&step.key.0])?;
             tx.commit()?;
             Ok(Committed::Written(ids))
-        })
-    }
-
-    fn read<'a>(
-        &'a self,
-        engine: &'a str,
-        owner: &'a Owner,
-        after: u64,
-        limit: usize,
-    ) -> Reply<'a, Vec<Record>> {
-        self.access(move |ledger| {
-            self.check(engine, owner)?;
-            records::read(&ledger.db, owner, after, limit)
-        })
-    }
-
-    fn done<'a>(
-        &'a self,
-        engine: &'a str,
-        owner: &'a Owner,
-        after: u64,
-        limit: usize,
-    ) -> Reply<'a, Vec<(u64, StepKey)>> {
-        self.access(move |ledger| {
-            self.check(engine, owner)?;
-            let mut q = ledger
-                .db
-                .prepare("SELECT end,k FROM worker_done WHERE end>?1 ORDER BY end LIMIT ?2")?;
-            Ok(
-                q.query_map(params![i64::try_from(after)?, i64::try_from(limit)?], |r| {
-                    Ok((number(r, 0)?, StepKey(r.get(1)?)))
-                })?
-                .collect::<rusqlite::Result<_>>()?,
-            )
-        })
-    }
-
-    fn fallen<'a>(&'a self, sources: &'a [SourceRef]) -> Reply<'a, Vec<SourceRef>> {
-        self.access(move |ledger| fallen(&ledger.db, sources))
-    }
-
-    fn fallen_since<'a>(&'a self, after: u64, limit: usize) -> Reply<'a, Vec<(u64, SourceRef)>> {
-        self.access(move |ledger| {
-            let mut q = ledger
-                .db
-                .prepare("SELECT n,id FROM fallen WHERE n>?1 ORDER BY n LIMIT ?2")?;
-            Ok(
-                q.query_map(params![i64::try_from(after)?, i64::try_from(limit)?], |r| {
-                    Ok((
-                        number(r, 0)?,
-                        SourceRef {
-                            id: r.get(1)?,
-                            revision: 1,
-                        },
-                    ))
-                })?
-                .collect::<rusqlite::Result<_>>()?,
-            )
         })
     }
 

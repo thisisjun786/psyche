@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 use psyche_cognition::moirai::{Recall, Remember};
+use psyche_outlets::commit::RecordReader;
 use psyche_outlets::{
     At, BoxFuture, Cancel, Owner,
     commit::Commit,
@@ -134,7 +135,7 @@ async fn event(events: &mut mpsc::UnboundedReceiver<Event>) -> Event {
 
 fn indexed(
     primary: Recall,
-    reader: Arc<dyn Commit>,
+    reader: Arc<dyn RecordReader>,
     reply: Reply,
 ) -> (GraphRecall, mpsc::UnboundedReceiver<Event>) {
     let (tx, events) = mpsc::unbounded_channel();
@@ -148,6 +149,7 @@ fn indexed(
 fn dispatch(recall: impl Plug<Heard> + 'static) -> Dispatcher {
     let mut plugs = Plugs::default();
     plugs.heard.push(Box::new(recall));
+    psyche_cognition::moirai::require(&mut plugs);
     Dispatcher::new(plugs).unwrap()
 }
 

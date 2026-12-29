@@ -367,8 +367,8 @@ impl Tools for Hands {
             if let Some(live) = live {
                 assert_eq!(
                     live.worker_progress(
-                        psyche_runtime::Module::Cradle,
-                        Err(psyche_runtime::Module::Cradle)
+                        psyche_runtime::Module::CRADLE,
+                        Err(psyche_runtime::Module::CRADLE)
                     )
                     .await,
                     Ok(3)

@@ -2,7 +2,7 @@
 mod common;
 use common::{client, config, name};
 use psyche_outlets::{BoxFuture, commit::Commit, seat_test};
-use psyche_runtime::drive::{DriverSeat, seat_test as driver};
+use psyche_outlets::{driver_seat_test as driver, seat::DriverSeat};
 use psyche_seat_pg::PostgresSeat;
 use psyche_types::SourceRef;
 use tokio::runtime::Runtime;

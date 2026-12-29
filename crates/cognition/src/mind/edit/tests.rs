@@ -6,6 +6,7 @@ use crate::mind::{
     period::Period,
     recall::{MemoryView, trace},
 };
+use psyche_outlets::commit::RecordReader;
 use psyche_outlets::{
     BoxFuture, Cancel,
     past::{Line, Stretch},

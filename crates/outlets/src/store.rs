@@ -84,6 +84,16 @@ pub enum StoreError {
     /// Written by a newer version. Left as it is.
     Newer { version: u32 },
 }
+/// What a host records beside accepted words, on the same line, so that a crash or a fork cannot part them.
+/// The default records nothing.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Arrival {
+    /// Whether the run needs its world. An unfinished run that does cannot resume without one. `None` in journals
+    /// from before this was recorded, where only a separate note names the dependency.
+    pub world_required: Option<bool>,
+    /// Whether a resident of that world took part in the exchange.
+    pub world_exchange: bool,
+}
 pub struct Opened {
     pub writer: Writer,
     pub lines: Vec<Json>,

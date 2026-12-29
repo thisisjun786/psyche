@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT
 //! A PostgreSQL commit seat. A name identifies one independent journal.
-use psyche_outlets::{BoxFuture, commit::*};
-use psyche_runtime::{
-    SessionSeat,
-    drive::{Disposition, DriverSeat},
+use psyche_outlets::{
+    BoxFuture,
+    commit::*,
+    seat::{Disposition, DriverSeat, SessionSeat},
 };
 use psyche_storage::{schema, wal};
 use psyche_types::{At, Json, Owner, SourceRef};

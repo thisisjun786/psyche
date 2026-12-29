@@ -194,24 +194,26 @@ impl Copies {
         use crate::publication::{DISCARDED, PENDING, RELEASED};
         if matches!(
             note.as_str(),
-            "parked"
-                | "workers gone"
-                | "requires Moirai"
-                | "requires Cradle"
-                | PENDING
-                | RELEASED
-                | DISCARDED
-        ) || [
-            "survivor ",
-            "take-back ",
-            "world failures ",
-            "memory failures ",
-        ]
-        .iter()
-        .any(|prefix| {
-            note.strip_prefix(prefix)
-                .is_some_and(|s| s.parse::<u64>().is_ok())
-        }) {
+            "parked" | "workers gone" | PENDING | RELEASED | DISCARDED
+        ) || crate::arrival::required_engine(note).is_some()
+            || note
+                .strip_prefix("engine ")
+                .and_then(|rest| rest.split_once(" failures "))
+                .is_some_and(|(engine, count)| {
+                    psyche_outlets::outlets::is_engine_name(engine) && count.parse::<u64>().is_ok()
+                })
+            || [
+                "survivor ",
+                "take-back ",
+                "world failures ",
+                "memory failures ",
+            ]
+            .iter()
+            .any(|prefix| {
+                note.strip_prefix(prefix)
+                    .is_some_and(|s| s.parse::<u64>().is_ok())
+            })
+        {
             return;
         }
         if let Some((id, output)) = note
@@ -558,6 +560,24 @@ impl<S: Store> Session<S> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recovery_notes_of_any_engine_survive_a_withdrawal_that_quotes_them() {
+        let mut copies = Copies::default();
+        for (note, kept) in [
+            ("requires Cradle", true),
+            ("requires Acme", true),
+            ("world failures 2", true),
+            ("engine Acme failures 2", true),
+            ("requires a second look", false),
+            ("engine Acme failures were frequent", false),
+        ] {
+            copies.remember(note);
+            let mut text = note.to_owned();
+            copies.raw_note(&mut text);
+            assert_eq!(text == note, kept, "{text}");
+        }
+    }
 
     #[test]
     fn both_token_formats_preserve_boundaries_and_disjoint_unicode_quotes() {

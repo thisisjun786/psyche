@@ -2805,6 +2805,199 @@
       ]
     },
     {
+      "id": "riya/empirical-capability-probe",
+      "kind": "mechanism",
+      "tier": "P1",
+      "milestone": "next",
+      "engine": "riya",
+      "title": "Empirical capability probe and local registry",
+      "refs": [],
+      "adrs": [
+        "0034"
+      ],
+      "status": "planned",
+      "dialogue": "aligned",
+      "scene": "A user registers a model once. RIYA tries each option live, keeps what really worked and refuses the rest before sending.",
+      "must_keep": [
+        "Key records by (route_kind, provider_or_endpoint, client_version_opt, model_id) and store no secrets",
+        "Give text, embed, rerank, decision and image their own probe suites. Vision input belongs to text",
+        "Judge an option by its real output. Thinking off passes only with zero thinking tokens and blocks",
+        "Reject unverified or failed options before dispatch. Never drop, ignore or replace them silently",
+        "Probe automatically only at first registration. Later probes need an explicit host or user request"
+      ],
+      "not_enough": [
+        "Trusting provider metadata, HTTP 200 or a CLI flag that was accepted as proof of a capability",
+        "Re-probing on a timer, at startup or after a version change without an explicit request",
+        "Dropping an unsupported option and sending the rest of the request as if it had been honored"
+      ],
+      "current_gap": "Option support comes from code and settings. No probe, capability registry or stale state exists.",
+      "evidence": [],
+      "decision_lines": [
+        {
+          "name": "Output is the proof",
+          "line": "A short live probe at registration decides what a model may be asked to do. Acceptance by the transport proves nothing."
+        },
+        {
+          "name": "Manual re-probe",
+          "line": "A changed CLI version, endpoint or model metadata marks the record stale. Only the host or user starts another probe."
+        },
+        {
+          "name": "Prerequisite",
+          "line": "The auxiliary lanes and the settings adapter read this registry, so it comes first."
+        }
+      ],
+      "target_repo": "thisisjun786/psyche",
+      "live_paths": [
+        "crates/model/",
+        "crates/outlets/",
+        "crates/mock-gateway/",
+        "model-gateway/"
+      ],
+      "ignore_paths": [],
+      "done_when": [
+        "A model that accepts thinking off but still returns thinking is recorded as failed for that option (test)",
+        "An unverified or failed option returns a typed error with zero requests sent, in all five lanes (test)",
+        "A changed client version, endpoint or metadata marks the record stale and sends zero probes (test)",
+        "Registration probes once. Restart and elapsed time send none, and a manual request sends one (test)",
+        "The stored registry contains no key, token or account secret (test)"
+      ],
+      "issues": []
+    },
+    {
+      "id": "riya/multimodal-auxiliary-lanes",
+      "kind": "mechanism",
+      "tier": "P1",
+      "milestone": "next",
+      "engine": "riya",
+      "title": "Unified embed, rerank, decision and image lanes",
+      "refs": [],
+      "adrs": [
+        "0034",
+        "0038"
+      ],
+      "status": "planned",
+      "dialogue": "aligned",
+      "scene": "A product embeds and reranks recall, asks a decision model and edits a masked image through one RIYA sign-in and one budget.",
+      "must_keep": [
+        "Contracts stay in crates/outlets. Implementations stay in crates/model and crates/embed",
+        "Embed runs local ONNX or remote /v1/embeddings. Vectors from different models are never compared",
+        "Rerank (query, documents to scores) and decision (typed probabilities) are separate lanes and contracts",
+        "Image v1 covers generation, editing, masks, multiple references, size, aspect, quality and count",
+        "All lanes share RIYA keys, sign-in, probe, receipts, Cancel, masking and budget accounting"
+      ],
+      "not_enough": [
+        "Silently answering for a configured decision model with a general writing model",
+        "Folding rerank into decision, or parsing generated prose as scores or probabilities",
+        "Shipping image generation alone and leaving edits, masks or references for later",
+        "Bypassing shared keys, receipts, masking or budget, or tying an MIT engine to Psyche Core or a model crate"
+      ],
+      "current_gap": "Embed and rerank run locally only. Decision uses the Judgment types and its own adapter. Image has no contract. Shared RIYA auth and probe are missing.",
+      "evidence": [],
+      "decision_lines": [
+        {
+          "name": "Five lanes, two layers",
+          "line": "RIYA serves text, embed, rerank, decision and image. Contracts in outlets never depend on the crates that implement them (0038)."
+        },
+        {
+          "name": "Rerank lane",
+          "line": "Rerank covers the local ONNX cross-encoder ms-marco-MiniLM-L6-v2 and remote /rerank APIs, and returns ranked scores for a query and its documents."
+        },
+        {
+          "name": "Decision lane",
+          "line": "Decision covers Jev, Clef and Decider-4B over /v1/decisions or /v1/systemone. The internal Judgment types can bridge or migrate to the public name."
+        },
+        {
+          "name": "Full image v1",
+          "line": "Generation and editing ship together in provider-standard terms. The probe records edit, mask and reference support per model."
+        },
+        {
+          "name": "Tool exposure",
+          "line": "The product or core decides whether an agent gets an image tool. RIYA supplies only the lane."
+        },
+        {
+          "name": "Order",
+          "line": "Start after the runtime no longer depends on the model crate and the capability probe is in place."
+        }
+      ],
+      "target_repo": "thisisjun786/psyche",
+      "live_paths": [
+        "crates/outlets/",
+        "crates/model/",
+        "crates/embed/",
+        "crates/cognition/",
+        "crates/mock-gateway/",
+        "model-gateway/"
+      ],
+      "ignore_paths": [],
+      "done_when": [
+        "Local and remote embed and rerank pass one contract suite per lane. Mixed vector names are refused (test)",
+        "When a configured decision model fails, its questions never reach a writing or rerank model (test)",
+        "Generate, edit, mask and multi-reference requests round-trip through the mock gateway (test)",
+        "Cancelled and uncertain calls in every lane keep a receipt and never undercount the budget (test)",
+        "Keys are masked in every lane, and the layer check rejects engine-to-implementation links (test)"
+      ],
+      "issues": []
+    },
+    {
+      "id": "riya/product-neutral-ui-adapter",
+      "kind": "mechanism",
+      "tier": "P1",
+      "milestone": "next",
+      "engine": "riya",
+      "title": "Role-agnostic provider and model adapter",
+      "refs": [],
+      "adrs": [
+        "0034",
+        "0035"
+      ],
+      "status": "planned",
+      "dialogue": "aligned",
+      "scene": "One product hides model settings and pins its models. Another shows them all. Both use the same RIYA adapter unchanged.",
+      "must_keep": [
+        "Expose provider, account, keychain, login and quota standing without revealing a secret",
+        "List models in all five lanes with verified capabilities, allowed options and stale status",
+        "Offer a one-click health check and a manual re-probe",
+        "Leave model roles, pinning and settings visibility to each product"
+      ],
+      "not_enough": [
+        "Building chat, dreamer or world role slots into RIYA",
+        "Requiring a settings screen, or assuming that every product shows one",
+        "Showing options from provider metadata that the probe has not verified"
+      ],
+      "current_gap": "Settings and login commands live in Psyche Core. RIYA has no shared view of accounts, verified models or stale results.",
+      "evidence": [],
+      "decision_lines": [
+        {
+          "name": "No product roles",
+          "line": "RIYA reports accounts, models and capabilities. The product decides which model does which job."
+        },
+        {
+          "name": "Visibility belongs to the product",
+          "line": "LINA may hide model settings while Psyche Core decides separately. Neither needs a change in RIYA."
+        },
+        {
+          "name": "Order",
+          "line": "Build after the capability probe and the auxiliary lanes, whose results this adapter presents."
+        }
+      ],
+      "target_repo": "thisisjun786/psyche",
+      "live_paths": [
+        "crates/model/",
+        "crates/outlets/",
+        "model-gateway/",
+        "apps/psyche-core/"
+      ],
+      "ignore_paths": [],
+      "done_when": [
+        "One UI-hiding and one UI-exposing host use the same adapter without product branches (test)",
+        "The adapter lists all five lanes with verified options and stale status (test)",
+        "Viewing standing sends no probe. A manual re-probe request sends exactly one (test)",
+        "Adapter output and errors contain no key, token or account secret (test)",
+        "The public adapter types contain no product role names (test)"
+      ],
+      "issues": []
+    },
+    {
       "id": "pillar/safety-isolation",
       "kind": "pillar",
       "tier": "P0",

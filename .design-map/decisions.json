@@ -218,6 +218,59 @@
       ]
     },
     {
+      "id": "riya-empirical-capabilities",
+      "kind": "decided",
+      "date": "2026-12-29",
+      "title": "Allow only model capabilities proven by a live probe",
+      "now": "A short probe at first registration checks real output. RIYA rejects unverified or failed options before sending and never drops or replaces them silently.",
+      "item_ids": [
+        "riya/empirical-capability-probe"
+      ]
+    },
+    {
+      "id": "riya-manual-reprobe",
+      "kind": "decided",
+      "date": "2026-12-29",
+      "title": "Re-probe a model only on request",
+      "now": "The automatic probe runs once, at registration. A changed CLI version, endpoint or metadata shows as stale until the host or user asks for a new probe.",
+      "item_ids": [
+        "riya/empirical-capability-probe",
+        "riya/product-neutral-ui-adapter"
+      ]
+    },
+    {
+      "id": "riya-five-lanes",
+      "kind": "decided",
+      "date": "2026-12-29",
+      "title": "RIYA serves text, embed, rerank, decision and image",
+      "now": "Rerank scores documents. Decision answers typed probability questions, never silently by a writing model. All share keys, probe, receipts and budget (0038).",
+      "item_ids": [
+        "riya/multimodal-auxiliary-lanes",
+        "riya/empirical-capability-probe"
+      ]
+    },
+    {
+      "id": "riya-image-generate-edit",
+      "kind": "decided",
+      "date": "2026-12-29",
+      "title": "The first image lane includes generation and editing",
+      "now": "Image v1 covers masks, multiple references, size, aspect, quality and count, probed per model. Vision input stays a text capability. Products expose tools.",
+      "item_ids": [
+        "riya/multimodal-auxiliary-lanes",
+        "riya/empirical-capability-probe"
+      ]
+    },
+    {
+      "id": "riya-product-neutral-settings",
+      "kind": "decided",
+      "date": "2026-12-29",
+      "title": "RIYA reports models and leaves roles and settings screens to products",
+      "now": "RIYA exposes standing, verified capabilities, stale status, health check and re-probe without secrets. Each product chooses roles and what its UI shows.",
+      "item_ids": [
+        "riya/product-neutral-ui-adapter"
+      ]
+    },
+    {
       "id": "moirai-core-default",
       "kind": "decided",
       "date": "2026-12-28",

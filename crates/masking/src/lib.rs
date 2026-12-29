@@ -1660,6 +1660,8 @@ fn multiline_end(line: &str, quote: &str) -> Option<usize> {
     }
 }
 
+const POSSESSIVE: &str = r"'[sS]\b";
+
 // A collection can be the condition or either branch of a larger value.
 // Only an outer separator ends that value. A cut or mismatched collection
 // has no reliable boundary, so keep protecting the rest.
@@ -1676,8 +1678,10 @@ fn expression_end(
     });
     // A Python prefix belongs to the opening quote. Require a whole
     // token so an apostrophe in a word like "user's" stays ordinary text.
-    static PYTHON_PREFIX: LazyLock<Regex> =
+    static PREFIX: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"(?i)\b(?:[rubft]|r[bft]|[bft]r)\z").unwrap());
+    static SUFFIX: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(&format!(r"\A{POSSESSIVE}")).unwrap());
     let mut stack = Vec::new();
     let bytes = text.as_bytes();
     // An operator may lead the next line. A YAML item starts a sibling,
@@ -1755,7 +1759,8 @@ fn expression_end(
             b'\''
                 if i > 0
                     && bytes[i - 1].is_ascii_alphanumeric()
-                    && !PYTHON_PREFIX.is_match_at(&text[..i], i.saturating_sub(2)) => {}
+                    && (!PREFIX.is_match(&text[..i])
+                        || (literal_quotes && SUFFIX.is_match(&text[i..]))) => {}
             b'"' | b'\'' if bytes[i..].starts_with(&[byte; 3]) => {
                 let quote = &text[i..i + 3];
                 i += 3;
@@ -1948,12 +1953,14 @@ fn secret_containers(
         {
             continue;
         }
-        let mut end = expression_end(&text[..limit], start, true, &mut nested).unwrap_or(limit);
-        // Backslashes are literal in YAML and TOML single quotes. In JS
-        // they can escape a quote, so protect both readings when ambiguous.
-        if end < limit && text[start..end].contains("\\'") {
+        let mut end = expression_end(&text[..limit], start, false, &mut nested).unwrap_or(limit);
+        // YAML can contain a possessive like "R's" or a literal backslash
+        // before a quote. Protect both the data and code interpretations.
+        static AMBIGUOUS: LazyLock<Regex> =
+            LazyLock::new(|| Regex::new(&format!(r"\\'|{POSSESSIVE}")).unwrap());
+        if end < limit && AMBIGUOUS.is_match(&text[start..end]) {
             end =
-                end.max(expression_end(&text[..limit], start, false, &mut nested).unwrap_or(limit));
+                end.max(expression_end(&text[..limit], start, true, &mut nested).unwrap_or(limit));
         }
         // The field's own scalar is not its child. Protect only the
         // groups in the expression, never a directly assigned version.
@@ -3677,7 +3684,7 @@ mod tests {
         for note in [
             "r'}'", "R'text }'", "b'}'", "u'}'", "Br'}'", "rB'}'",
             "f'}}'", "Fr'}}'", "rf'}}'", "t'}}'", "Tr'}}'", "rt'}}'",
-            "r'''line\n}'''", "r\"}\"",
+            "r'''line\n}'''", "r\"}\"", "r'folder/path/'",
         ] {
             check_secret_then_dependency(&format!(
                 "password = {{'note': {note}, 'input-otp': '^1.2.4'}}"

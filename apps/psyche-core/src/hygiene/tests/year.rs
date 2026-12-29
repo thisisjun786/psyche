@@ -355,15 +355,18 @@ async fn absence(year: &Year, now: At) {
     )
     .await
     .unwrap();
-    // Far more exchanges than one batch holds, each using an archived memory.
+    // Far more exchanges than one batch holds. The first is given an archived
+    // memory, and all of them use it.
     const USES: u64 = 100;
     let plumber = year.row(261, "Lindqvist").await.stored;
     for n in 0..USES {
-        let lines = vec![
+        let mut lines = vec![
             person("Who is my plumber?"),
-            noted(&[sequence(&plumber.memory.source).unwrap()]),
             agent("That is Otto Lindqvist."),
         ];
+        if n == 0 {
+            lines.insert(1, noted(&[sequence(&plumber.memory.source).unwrap()]));
+        }
         let at = At(year.at(241).0 + n * 1_000);
         year.diary.add(&format!("missed/{n}"), at, lines);
     }
@@ -383,7 +386,7 @@ async fn absence(year: &Year, now: At) {
     let uses = async || year.row(261, "Lindqvist").await.stored.usage;
     let used = uses().await;
     assert_eq!(used.confirmed, plumber.usage.confirmed + USES);
-    assert_eq!(used.exposures, plumber.usage.exposures + USES);
+    assert_eq!(used.exposures, plumber.usage.exposures + 1);
     let restarted = Hygiene::new(
         year.hygiene.store.clone(),
         year.seat.clone(),

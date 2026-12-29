@@ -275,15 +275,16 @@ impl<'a> MemoryBook<'a> {
             .collect()
     }
 
-    /// IDs of the latest exposures that memories here remember. A host that
+    /// IDs of the latest events that memories here remember. A host that
     /// starts again finds in them how far its reports came.
-    pub async fn exposures(&self) -> Result<BTreeSet<String>> {
+    pub async fn events(&self) -> Result<BTreeSet<String>> {
         let mut db = self.pool.get().await.map_err(unavailable)?;
         let tx = self.begin(&mut db, false).await?;
         let rows = tx
             .query(
                 "SELECT DISTINCT e.id FROM psyche_seat.memories m,
-                        jsonb_array_elements_text(m.payload->'exposures') AS e(id)
+                        jsonb_array_elements_text(
+                            (m.payload->'exposures')||(m.payload->'events')) AS e(id)
                  WHERE m.seat=$1 AND m.owner=$2 AND m.project=$3 AND (NOT m.private OR $4)",
                 &[&self.seat, &self.owner, &self.project, &self.private],
             )

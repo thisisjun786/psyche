@@ -16,7 +16,7 @@ use psyche_outlets::{
     BoxFuture,
     commit::{Proposal, RecordReader, Step},
     outlets::How,
-    past::{By, Past, Stretch, What},
+    past::{By, GroupedStretch, Line, Past, Stretch, What},
     run::{Asked, Private, Todo, Worker, WorkerError},
 };
 use psyche_recall_pg::memory::{MemoryBook, Report, Settled};
@@ -178,7 +178,7 @@ impl Hygiene {
         }
         let mut texts = BTreeMap::new();
         if !runs.is_empty() {
-            let given: BTreeSet<Ref> = runs.iter().flat_map(|(run, _)| given(run)).collect();
+            let given: BTreeSet<Ref> = runs.iter().flat_map(Ended::memories).collect();
             let given: Vec<Ref> = given.into_iter().collect();
             for row in book.find(now, &given).await? {
                 let memory = row.stored.memory;
@@ -188,10 +188,7 @@ impl Hygiene {
         }
         let events: Vec<Vec<_>> = runs
             .chunks(RECENT_RUNS)
-            .map(|batch| {
-                let of = |(run, at): &(Stretch, At)| reports(run, moment(*at), &texts);
-                batch.iter().flat_map(of).collect()
-            })
+            .map(|batch| batch.iter().flat_map(|run| reports(run, &texts)).collect())
             .collect();
         let stored: Vec<_> = ranks.iter().map(|(seq, r)| (record(*seq), *r)).collect();
         let settled = book.settle(now, &pending, &events, &stored).await?;
@@ -210,12 +207,12 @@ impl Hygiene {
         let mut state = self.state();
         state.habits = Arc::new(habits);
         state.through = Some(last);
-        state.until = until.max(runs.last().map(|(_, at)| *at));
+        state.until = until.max(runs.last().map(|ended| ended.at));
         state.due = settled.next;
         state.ranks.retain(|seq, rank| ranks.get(seq) != Some(rank));
         state
             .reported
-            .extend(runs.into_iter().map(|(run, _)| run.source));
+            .extend(runs.into_iter().map(|ended| ended.run.source));
         Ok(settled)
     }
 
@@ -265,41 +262,41 @@ impl Hygiene {
         &self,
         book: &MemoryBook<'_>,
         until: Option<At>,
-    ) -> Result<(Vec<(Stretch, At)>, Option<At>), Unsure> {
+    ) -> Result<(Vec<Ended>, Option<At>), Unsure> {
         let mut ended = self.past.ended(&self.owner).await?;
         ended.sort_by_key(|(_, at)| *at);
         let until = match until {
             Some(at) => Some(at),
             None => {
-                let shown = book.exposures().await?;
-                let known = |run: &SourceRef| shown.contains(&event(run, SHOWN));
-                let last = ended.iter().rfind(|(run, _)| known(run));
+                let events = book.events().await?;
+                let run = |event| Some(str::rsplit_once(event, '#')?.0);
+                let known: HashSet<_> = events.iter().filter_map(|e| run(e)).collect();
+                let last = ended.iter().rfind(|(run, _)| known.contains(&*run.id));
                 last.map(|(_, at)| *at)
             }
         };
         let stored = ended.partition_point(|(_, at)| until.is_some_and(|until| *at <= until));
         let recent = &ended[stored.saturating_sub(RECENT_RUNS)..];
-        let new: BTreeMap<_, _> = {
+        let new: HashSet<_> = {
             let state = self.state();
-            recent
-                .iter()
-                .filter(|(run, _)| !state.reported.contains(run))
+            let runs = recent.iter().map(|(run, _)| run);
+            runs.filter(|run| !state.reported.contains(run))
                 .cloned()
                 .collect()
         };
         if new.is_empty() {
             return Ok((vec![], until));
         }
-        let sources: Vec<_> = new.keys().cloned().collect();
-        let mut runs: Vec<_> = self
-            .past
-            .stretches(&self.owner, &sources)
-            .await?
+        // A run can use what an earlier one of its session was given.
+        let ends: BTreeMap<_, _> = ended.into_iter().collect();
+        let sources: Vec<_> = ends.keys().cloned().collect();
+        let all = self.past.grouped_stretches(&self.owner, &sources).await?;
+        let mut all: Vec<_> = all
             .into_iter()
-            .filter_map(|run| new.get(&run.source).map(|at| (run, *at)))
+            .filter_map(|run| ends.get(&run.stretch.source).map(|at| (run, *at)))
             .collect();
-        runs.sort_by_key(|(_, at)| *at);
-        Ok((runs, until))
+        all.sort_by_key(|(_, at)| *at);
+        Ok((carry(all, |run| new.contains(run)), until))
     }
 
     /// When upkeep has work of its own. After a failure it waits a while.
@@ -330,32 +327,91 @@ impl UsageLedger for Hygiene {
     }
 }
 
-const SHOWN: &str = "shown";
-
 /// The stable ID of what one run did.
 fn event(run: &SourceRef, what: &str) -> String {
     format!("{}#{what}", run.id)
 }
 
-/// The records behind the memories that one run was given.
-fn given(run: &Stretch) -> BTreeSet<Ref> {
-    run.lines
-        .iter()
-        .filter_map(|line| match &line.what {
-            What::Noted { plug, from, .. } if plug.starts_with("moirai.") => Some(from),
-            _ => None,
-        })
-        .flatten()
-        .map(Ref::from)
-        .filter(|source| sequence(source).is_some())
-        .collect()
+/// The records behind the memories in one note.
+fn memories(line: &Line) -> impl Iterator<Item = Ref> {
+    let from = match &line.what {
+        What::Noted { plug, from, .. } if plug.starts_with("moirai.") => from.as_slice(),
+        _ => &[],
+    };
+    let from = from.iter().map(Ref::from);
+    from.filter(|source| sequence(source).is_some())
 }
 
-/// What one ended run did with the memories it was given. Showing a memory is
+/// Those that one run was given itself.
+fn given(run: &Stretch) -> BTreeSet<Ref> {
+    run.lines.iter().flat_map(memories).collect()
+}
+
+/// An ended run, and what it still had in view from earlier in its session.
+struct Ended {
+    run: Stretch,
+    at: At,
+    carried: BTreeSet<Ref>,
+    /// What the person had said there.
+    asked: String,
+}
+
+impl Ended {
+    fn memories(&self) -> BTreeSet<Ref> {
+        given(&self.run).union(&self.carried).cloned().collect()
+    }
+}
+
+/// Follow each session through its runs, oldest first. A note stays in view
+/// until a compaction cut passes it. A copied session starts without the notes
+/// of its original, because the journal does not report those as its own.
+/// Returns the wanted runs.
+fn carry(runs: Vec<(GroupedStretch, At)>, wanted: impl Fn(&SourceRef) -> bool) -> Vec<Ended> {
+    type Seen = (u64, Vec<Ref>, String);
+    let mut sessions = BTreeMap::<String, Vec<Seen>>::new();
+    let mut found = Vec::new();
+    for (GroupedStretch { stretch, groups }, at) in runs {
+        let seen = sessions.entry(stretch.session.clone()).or_default();
+        let cut = groups.iter().map(|g| g.after_cut).min().unwrap_or(0);
+        seen.retain(|(exchange, ..)| *exchange > cut);
+        let view = wanted(&stretch.source).then(|| {
+            let carried = seen.iter().flat_map(|(_, from, _)| from).cloned().collect();
+            let asked: Vec<_> = seen.iter().map(|(.., said)| &**said).collect();
+            (carried, asked.join("\n"))
+        });
+        for (n, line) in stretch.lines.iter().enumerate() {
+            let said = match &line.what {
+                What::Said {
+                    by: By::Person,
+                    text,
+                } => text.clone(),
+                _ => String::new(),
+            };
+            let from: Vec<_> = memories(line).collect();
+            if !from.is_empty() || !said.is_empty() {
+                // A store without compaction keeps everything in view.
+                let exchange = groups.get(n).map_or(u64::MAX, |g| g.exchange);
+                seen.push((exchange, from, said));
+            }
+        }
+        if let Some((carried, asked)) = view {
+            found.push(Ended {
+                run: stretch,
+                at,
+                carried,
+                asked,
+            });
+        }
+    }
+    found
+}
+
+/// What one ended run did with the memories in its view. Showing a memory is
 /// an exposure and never counts as use. It was used if the answer repeats what
 /// only the memory said, and handed off if the task of a started child does.
-fn reports(run: &Stretch, at: Moment, texts: &BTreeMap<Ref, String>) -> Vec<Report> {
-    let (mut asked, mut answer, mut task) = (String::new(), String::new(), String::new());
+fn reports(ended: &Ended, texts: &BTreeMap<Ref, String>) -> Vec<Report> {
+    let (run, at) = (&ended.run, moment(ended.at));
+    let (mut asked, mut answer, mut task) = (ended.asked.clone(), String::new(), String::new());
     let add = |to: &mut String, text: &str| {
         to.push('\n');
         to.push_str(text);
@@ -382,7 +438,8 @@ fn reports(run: &Stretch, at: Moment, texts: &BTreeMap<Ref, String>) -> Vec<Repo
             _ => {}
         }
     }
-    let sources = given(run);
+    let shown = given(run);
+    let sources = ended.memories();
     let given: Vec<_> = sources
         .iter()
         .filter_map(|source| Some((source, texts.get(source)?.as_str())))
@@ -398,7 +455,8 @@ fn reports(run: &Stretch, at: Moment, texts: &BTreeMap<Ref, String>) -> Vec<Repo
     };
     let mut found: Vec<_> = given
         .iter()
-        .map(|(source, _)| report(source, SHOWN, Signal::Exposed))
+        .filter(|(source, _)| shown.contains(source))
+        .map(|(source, _)| report(source, "shown", Signal::Exposed))
         .collect();
     found.extend(used.iter().map(|s| report(s, "used", Signal::ConfirmedUse)));
     found.extend(

@@ -4,7 +4,7 @@ use psyche_cognition::mind::recall::MemoryView;
 use psyche_outlets::{
     commit::{Claimed, Committed},
     outlets::{Cx, Heard, HeardIn, Outlet, Plug},
-    past::Line,
+    past::LineGroup,
 };
 use psyche_types::{Cancel, Json};
 use serde_json::{Value, json};
@@ -46,6 +46,14 @@ impl Diary {
             lines,
         };
         self.0.lock().unwrap().push((run, at));
+    }
+
+    fn ended_runs(&self) -> Vec<Ended> {
+        let flat = |(stretch, at): &(Stretch, At)| {
+            let (stretch, groups) = (stretch.clone(), vec![]);
+            (GroupedStretch { stretch, groups }, *at)
+        };
+        carry(self.0.lock().unwrap().iter().map(flat).collect(), |_| true)
     }
 
     /// Forget one message, as the journal reports it afterwards.
@@ -165,8 +173,7 @@ fn signals(memories: &[&str], lines: Vec<What>) -> Vec<(u64, Signal)> {
     let diary = Diary::default();
     diary.add("one", At(5), lines);
     let texts = (1..).map(record).zip(memories.iter().map(|m| (*m).into()));
-    let run = diary.0.lock().unwrap()[0].0.clone();
-    reports(&run, Moment(5), &texts.collect())
+    reports(&diary.ended_runs()[0], &texts.collect())
         .into_iter()
         .map(|r| (sequence(&r.source).unwrap(), r.signal))
         .filter(|(_, signal)| *signal != Signal::Exposed)
@@ -240,13 +247,51 @@ fn only_an_answer_that_repeats_a_memory_confirms_its_use() {
 }
 
 #[test]
+fn a_memory_given_earlier_in_the_session_counts_until_it_is_cut() {
+    let texts = BTreeMap::from([(record(1), "The boat is at berth 14 in Lisbon.".to_owned())]);
+    let diary = Diary::default();
+    let follow_up = || vec![person("Write that down."), agent("Berth 14, Lisbon.")];
+    diary.add("talk/1", At(1), vec![noted(&[1]), agent("Hello.")]);
+    diary.add("talk/2", At(2), follow_up());
+    diary.add("other/1", At(3), follow_up());
+    diary.add("talk/3", At(4), vec![person("It is berth 14 in Lisbon.")]);
+    diary.add("talk/4", At(5), follow_up());
+    let events = |runs: Vec<Ended>| -> Vec<_> {
+        let all = runs.iter().flat_map(|run| reports(run, &texts));
+        all.map(|report| report.event).collect()
+    };
+    // It is shown once. After the person said it, the answer proves nothing.
+    let expected = ["run/talk/1#shown", "run/talk/2#used"];
+    assert_eq!(events(diary.ended_runs()), expected);
+
+    // Two exchanges at 10 and 20, and a cut that keeps or drops the first.
+    let cut = |after_cut| {
+        let runs = diary.0.lock().unwrap();
+        let grouped = |n: usize, exchange, after_cut| {
+            let (stretch, at) = runs[n].clone();
+            let group = LineGroup {
+                after_cut,
+                exchange,
+            };
+            let groups = vec![group; stretch.lines.len()];
+            (GroupedStretch { stretch, groups }, at)
+        };
+        events(carry(
+            vec![grouped(0, 10, 0), grouped(1, 20, after_cut)],
+            |_| true,
+        ))
+    };
+    assert_eq!(cut(9), expected);
+    assert_eq!(cut(10), ["run/talk/1#shown"]);
+}
+
+#[test]
 fn an_event_keeps_its_id_when_the_run_is_read_again() {
     let texts = BTreeMap::from([(record(1), "The code is 4417.".to_owned())]);
     let diary = Diary::default();
     diary.add("a", At(5), vec![noted(&[1]), agent("4417")]);
     let read = || {
-        let run = diary.0.lock().unwrap()[0].0.clone();
-        let reports = reports(&run, Moment(5), &texts);
+        let reports = reports(&diary.ended_runs()[0], &texts);
         reports.into_iter().map(|r| r.event).collect::<Vec<_>>()
     };
     let first = read();

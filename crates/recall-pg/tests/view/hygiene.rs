@@ -447,8 +447,9 @@ async fn settling_stores_everything_and_its_use_before_it_archives_anything() {
     assert_eq!(seen[0].stored.ranked, Some(last));
     assert_eq!(seen[0].stored.usage.exposures, 1);
     assert_eq!(seen[0].stored.memory, backlog[1]);
-    let remembered = book.exposures().await.unwrap();
-    assert_eq!(remembered, ["run/1#record:3".to_owned()].into());
+    let remembered = book.events().await.unwrap();
+    let ids = ["root", "record:700", "record:3"].map(|id| format!("run/1#{id}"));
+    assert_eq!(remembered, ids.into());
     let habits = book.habits().await.unwrap();
     assert_eq!(habits.len(), 700);
     let used = habits.iter().filter(|(_, _, u)| u.last_used_at.is_some());

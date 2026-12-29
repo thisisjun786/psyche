@@ -626,7 +626,7 @@ fn a_reason_the_want_keeps_private_is_not_volunteered() {
         // What follows does not take it back, with secrets or without.
         assert_eq!(told("except a reason that wants keeps private"), guarded);
         assert_eq!(
-            told("Only what wants, brief, remembered or plans"),
+            told("in confidence, and a reason that wants keeps private, stays unsaid"),
             !guarded
         );
         // The guard on secrets at a first meeting is as it was.

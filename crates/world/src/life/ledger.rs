@@ -52,6 +52,10 @@ pub struct Character {
     /// What they know before the first day. Nobody else is assumed to know it.
     #[serde(default)]
     pub knows: Vec<String>,
+    /// What they hope to get out of a talk. They may say it and explain it, so nothing here
+    /// is protected: what must stay hidden belongs in `secrets`.
+    #[serde(default)]
+    pub wants: Vec<String>,
     /// What they keep from everyone. Someone they have never talked with cannot get it out of
     /// them: until then a talk only tells them that there is something.
     #[serde(default)]

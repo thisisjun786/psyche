@@ -1494,8 +1494,11 @@ async fn a_cancelled_or_dropped_call_ends_at_once_and_keeps_its_receipt() {
     for dropped in [false, true] {
         for lane in ["rerank", "decision", "image"] {
             let (entered, started) = std::sync::mpsc::channel();
+            // No header comes before the call ends: an answer that has begun is another outcome.
+            let (_release, gate) = std::sync::mpsc::channel::<()>();
             let server = MockGateway::concurrent(move |_| {
                 entered.send(()).unwrap();
+                let _ = gate.recv();
                 Reply::Hold(vec![])
             });
             let book = Book::default();

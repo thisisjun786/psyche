@@ -53,10 +53,17 @@ returns their words for each turn. The resident answers as in any meeting.
 turn the world waits for. The wait survives a restart and ends after
 `rules.grace_ms`.
 
-`Character.secrets` never reach a request before the two have talked in an
-earlier meeting. Until then the character only learns how many they hold, and
-an answer that repeats one is refused. Text in `knows` is ordinary knowledge
-that the prompt alone protects.
+A meeting does not supply `Character.secrets` before the two have talked in an
+earlier one. Until then the character only learns how many they hold, and an
+answer that repeats one is refused. The character's own day requests do hold
+them. Text in `knows` is ordinary knowledge that the prompt alone protects.
+
+`Character.wants` is optional and separate from both. It holds what the
+character hopes to get out of a talk, such as a refund a practice customer asks
+for or a night's shelter a game character needs. Only that character's own
+turns receive it, and they may say it and explain why. Before the first talk,
+a want that repeats a secret is left out of the request. Put goals and ordinary
+circumstances in `wants`, and what must stay hidden in `secrets`.
 
 ## Events and memory
 

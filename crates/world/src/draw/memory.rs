@@ -91,6 +91,17 @@ fn visit(value: &Value, patterns: &[String]) -> bool {
     }
 }
 
+/// Whether `text` holds any of these notes in full, however short, or a copied part of one.
+/// Unlike an answer, a text left out for a single word costs no retry.
+pub(crate) fn holds(text: &str, notes: &[&str]) -> bool {
+    let whole = folded(&comparison(text));
+    let short = |note: &&str| {
+        let note = folded(&comparison(note));
+        !note.trim().is_empty() && whole.contains(&note)
+    };
+    notes.iter().any(short) || copied(&text.into(), notes, &[])
+}
+
 pub(crate) fn copied(body: &Value, notes: &[&str], shared: &[&str]) -> bool {
     let mut patterns = Vec::new();
     let notes: Vec<_> = notes

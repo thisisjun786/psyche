@@ -63,7 +63,10 @@ speak of it in a talk, so put nothing there that must stay hidden.
 `Character.wants` is optional and separate from both. It holds what the
 character hopes to get out of a talk, such as a refund a practice customer asks
 for or a night's shelter a game character needs. Only that character's own
-turns receive it, and they may say it and explain why. Before the first talk,
+turns receive it, and they may say it and explain why. When the want itself says
+that a reason is to stay private, they are told to leave that reason out and
+still go after the want. This is guidance to the model, not a check on the
+answer. Before the first talk,
 a want that repeats a secret is left out of the request. Put goals and ordinary
 circumstances in `wants`, and what must stay hidden in `secrets`.
 

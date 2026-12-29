@@ -1442,19 +1442,18 @@ fn secret_sections(text: &str) -> Vec<std::ops::Range<usize>> {
         }
         let indent = line.len() - body.len();
         let item = body.strip_prefix("- ");
-        if mapping.is_some_and(|parent| indent > parent || (indent == parent && item.is_some())) {
-            spans.push(start..end);
-            continue;
-        }
-        mapping = None;
+        mapping = mapping.filter(|&parent| indent > parent || (indent == parent && item.is_some()));
+        // A child can start a string whose continuation is no longer indented.
         if let Some(caps) = MULTILINE.captures(body)
-            && (table || secret_path(&caps[1]))
+            && (mapping.is_some() || table || secret_path(&caps[1]))
         {
             spans.push(start..end);
             let quote = caps.get(2).unwrap();
             if !multiline_end(&body[quote.end()..], quote.as_str()) {
                 delimiter = Some(quote.as_str());
             }
+        } else if mapping.is_some() {
+            spans.push(start..end);
         } else if let Some(caps) = TABLE.captures(body) {
             table = secret_path(&caps[1]);
         } else if table {
@@ -1521,8 +1520,10 @@ fn quoted_package_version(
         .next()
         .unwrap();
     let before = &text[..name.end() - key.len()];
+    // Form separators precede the entire key, including its opening quote.
+    let prefix = before.strip_suffix(['"', '\'']).unwrap_or(before);
     if !key.contains('-')
-        || before
+        || prefix
             .trim_end_matches([' ', '\t'])
             .ends_with(['&', '?', ';'])
         || text[value.end() + 1..]

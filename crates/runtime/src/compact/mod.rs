@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Plan a reduction over indivisible journal groups. Only the host writes the journal.
 #![forbid(unsafe_code)]
 

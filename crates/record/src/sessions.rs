@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use crate::{
     FileStore, Store, StoreError,
     file::{DirectoryLock, snapshot, sync_parent, unsure},

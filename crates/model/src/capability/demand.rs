@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Read from an encoded request which options it uses. The bytes decide, so a
 //! request that was encoded elsewhere passes the same check.
 use psyche_outlets::capability::{Capability, Lane};

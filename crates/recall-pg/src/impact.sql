@@ -1,4 +1,4 @@
--- SPDX-License-Identifier: MIT
+-- SPDX-License-Identifier: AGPL-3.0-only
 WITH RECURSIVE down(ref) AS (
     SELECT child FROM psyche_recall.dependencies d
     WHERE owner=$1 AND NOT required AND source->>'id'=$4

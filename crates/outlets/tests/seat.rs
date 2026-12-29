@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! One sound seat, and one broken seat for each rule. The public test must catch every broken one.
 mod common;
 use common::seat;

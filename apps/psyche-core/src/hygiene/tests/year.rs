@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 //! A year of use in virtual time, through the same parts a live session opens:
 //! the PostgreSQL seat, the memory worker with its upkeep, recall and the open
 //! decisions. Statements are extracted by a script, so no model is called.

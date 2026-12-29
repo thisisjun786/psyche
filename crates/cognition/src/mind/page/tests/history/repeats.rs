@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
 
 const FULL: &str = "The garage code is 7718.";

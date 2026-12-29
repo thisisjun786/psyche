@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
 
 pub(super) fn reply(groups: serde_json::Value) -> Json {

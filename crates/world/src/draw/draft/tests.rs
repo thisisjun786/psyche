@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Modified from the strict parser tests in world/runner.rs.
 
 use super::*;

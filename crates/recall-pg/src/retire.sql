@@ -1,4 +1,4 @@
--- SPDX-License-Identifier: MIT
+-- SPDX-License-Identifier: AGPL-3.0-only
 -- A plain original in falls withdraws its id forever. Wrap the exact revision
 -- so a late citation can be rejected without matching the id-wide lookup.
 WITH originals(ref) AS (

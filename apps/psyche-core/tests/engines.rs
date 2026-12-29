@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 #[path = "engines/cradle_memory.rs"]
 mod cradle_memory;
 #[path = "engines/product.rs"]

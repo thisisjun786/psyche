@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Make and change pictures. An image request can cost money without an answer
 //! arriving, so a [`Jobs`] store remembers it before it is sent.
 mod pixels;

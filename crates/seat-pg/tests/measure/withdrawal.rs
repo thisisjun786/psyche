@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use super::{PostgresSeat, client, config, name};
 use psyche_outlets::commit::{Claimed, Commit, RecordReader, Step, StepKey};
 use psyche_types::{At, Owner};

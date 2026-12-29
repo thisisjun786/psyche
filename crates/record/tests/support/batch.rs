@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Compare the batch validator with single-entry replay on 21,000 batches.
 use super::*;
 

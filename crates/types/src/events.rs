@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Durable inputs to the run reducer, distinct from provider responses.
 use crate::{Delivery, Entry, Item, Kind, MessageId, RunId};
 use alloc::vec::Vec;

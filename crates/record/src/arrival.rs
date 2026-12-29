@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! The journal form of `Arrival`, on the envelope of a words entry.
 use crate::{Session, codec::BAD};
 use psyche_outlets::store::{Arrival, StoreError};

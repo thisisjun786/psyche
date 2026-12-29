@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Rebuild an invalidated summary from bounded pieces of its original range.
 use super::Error;
 use super::journal::{Batch, batches, outstanding};

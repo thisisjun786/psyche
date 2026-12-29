@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! One send. Dropping it at any point still settles the budget and emits its
 //! receipt.
 use crate::live::Clock;

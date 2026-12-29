@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Draw from a closed conversation, then verify the draft under a separate claim.
 //! The host alone owns the conversation, schedules private calls and writes receipts.
 

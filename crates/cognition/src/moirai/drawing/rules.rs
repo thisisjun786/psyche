@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Pure forms of the memory/refine/{person,extract,reads} rules and the
 //! memory/own_words.rs passage checks of the original server (commit 148fd1b20).
 

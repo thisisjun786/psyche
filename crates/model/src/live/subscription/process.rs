@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Run an official client without letting it outlive its owner.
 use super::unfinished::Unfinished;
 use std::{

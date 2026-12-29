@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use super::{configured, escapes, mask_input, stored};
 
 /// One answer's visible text, split at arbitrary UTF-8 boundaries.

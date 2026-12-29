@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 
 /// Sum whole relation objects, never numbers extracted from claim text.
 /// A missing quantity, incompatible unit or unrepresentable intermediate

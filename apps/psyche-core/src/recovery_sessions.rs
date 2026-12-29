@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Capture journals and their validated companion files under one lock.
 //! Never walk the operator's entire home.
 use crate::live::budget_name;

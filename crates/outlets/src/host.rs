@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! One fresh session on the public JSONL pipe. The core owns work and confirms its end.
 #[cfg(test)]
 mod tests;

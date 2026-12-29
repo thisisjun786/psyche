@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Work handed from one app to another on the same computer.
 //!
 //! The app that asks keeps an [`Outbox`] and the app that takes the work keeps

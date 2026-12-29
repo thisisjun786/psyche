@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Resolve a single deadline from the owner's current recall view. The host
 //! supplies structured dates and revision selectors, never a ranked search
 //! result or a date guessed from the wording of a claim.

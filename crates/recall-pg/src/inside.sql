@@ -1,4 +1,4 @@
--- SPDX-License-Identifier: MIT
+-- SPDX-License-Identifier: AGPL-3.0-only
 WITH RECURSIVE inside(e,d) AS (
     SELECT $6::text COLLATE "C",0
     UNION

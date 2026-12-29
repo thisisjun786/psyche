@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Deterministic request bytes from the recorded conversation. Nothing here
 //! sends them. A gateway names the [`Dialect`] of the route it chose.
 use psyche_types::*;

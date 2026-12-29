@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! A world that carries itself from day to day. `Life` is the committed records
 //! applied in order, and the next step follows from `Life` and the time alone.
 //! The host wakes `Living` at idle priority and commits one step at a time.

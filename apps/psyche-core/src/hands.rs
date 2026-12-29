@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Bind the CLI's session tools to the worker installed beside `psyche`.
 use crate::{cli::Exit, program::Failure};
 use psyche_kit::hands::Unbound;

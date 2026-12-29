@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use super::{Batch, Cancel, Engine, HashSet, SourceRef, WorkerError, record, running, unsure};
 use crate::mind::{ports::Use, recall::until};
 use std::time::Instant;

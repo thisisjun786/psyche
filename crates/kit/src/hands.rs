@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Bind a session's tools to the installed worker and permission policy.
 use psyche_permission::{Gate, Rules};
 use psyche_record::tools::Tools;

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Order documents by how well they answer a query. This is not a judgment: a
 //! score has no fixed scale, says nothing about truth and is not a probability.
 //! Ask a [`JudgmentProvider`](crate::judgment::JudgmentProvider) for those.

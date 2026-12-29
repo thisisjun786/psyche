@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Two very different products use one adapter. Nothing here reaches a provider.
 mod stand_in;
 

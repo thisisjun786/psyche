@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! What a caller asks of Icarus. One loop, told apart only by these settings.
 use crate::{
     At, BoxFuture, Cancel, Json, Owner,

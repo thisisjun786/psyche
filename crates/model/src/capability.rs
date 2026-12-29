@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Probe a model once, remember what really worked and mark what changed.
 //!
 //! [`Registry::register`] sends trials only for a model it has never seen.

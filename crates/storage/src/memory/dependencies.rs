@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Disposable, typed reverse links for migration 0415. Use a trusted owner
 //! connection and the authenticated agent and holder. The projection never
 //! grants access, stores descriptions or determines whether to send a reminder.

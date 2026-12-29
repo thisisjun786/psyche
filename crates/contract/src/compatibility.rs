@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Product-owned upgrade rehearsals. Engines cannot approve their own replacement.
 use semver::Version;
 use serde::{Deserialize, Deserializer, Serialize};

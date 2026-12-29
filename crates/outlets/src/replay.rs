@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Project a durable journal into the next request without running any outlets.
 use psyche_types::*;
 use std::collections::{HashMap, HashSet, VecDeque};

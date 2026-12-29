@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: AGPL-3.0-only
 """Match by task and trial before computing any aggregate."""
 
 from concurrent.futures import ThreadPoolExecutor

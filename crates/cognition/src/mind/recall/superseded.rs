@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! A question about the present gets the present. The earlier version stays
 //! in the index and the seat, and a question about the past still shows it.
 use super::{

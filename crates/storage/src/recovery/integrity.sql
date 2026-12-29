@@ -1,4 +1,4 @@
--- SPDX-License-Identifier: MIT
+-- SPDX-License-Identifier: AGPL-3.0-only
 -- A missing edge would stop the withdrawal walk early. Compare both ways,
 -- including roots with no record of their own and already erased copies.
 WITH expected AS (

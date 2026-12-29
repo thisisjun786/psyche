@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Harbor's own core. It serves one message and exits, like a small product would.
 //! It knows the product contract and the public engine APIs, and nothing of Psyche Core.
 use psyche_cognition::moirai::{FactPlace, Recall, Remember};

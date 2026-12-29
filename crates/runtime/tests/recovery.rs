@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Pipes order the processes. Each uses a paused clock and explicit seat times.
 #[path = "recovery/receipts.rs"]
 mod receipts;

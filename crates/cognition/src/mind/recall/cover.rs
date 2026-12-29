@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Credit evidence for the parts of a question that better hits leave out.
 //! "How far were the canal, hill and lake runs?" needs one entry for each.
 //! Overall similarity prefers several entries about the best matching part.

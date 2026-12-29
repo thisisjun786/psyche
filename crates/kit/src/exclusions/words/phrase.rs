@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Find where a person's own words name a detail and where its value ends.
 //! When the end is not certain, ask instead of guessing.
 use super::{ASK, Kind, claims, identifier};

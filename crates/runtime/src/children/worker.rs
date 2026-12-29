@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Compare a worker's claims to the approved output list and the files left
 //! in its fresh private directory. The caller must first reap the entire tree.
 use psyche_outlets::worker::Artifact;

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 #![cfg(any(target_os = "linux", target_os = "macos"))]
 
 use psyche_outlets::replay::replay;

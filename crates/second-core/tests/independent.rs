@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! What makes this core proof of anything: it is small, and it borrows neither
 //! the first core nor the engines that core was built with.
 use std::path::Path;

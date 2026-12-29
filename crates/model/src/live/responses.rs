@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 
 use psyche_outlets::usage::Observations;
 use psyche_types::{Block, CHATGPT_STATE, Format, Json, ModelError, Piece, Stop, Usage};

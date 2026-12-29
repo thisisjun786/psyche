@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use psyche_outlets::usage::{Attempt, Observations, below_half, miss, receipt, total};
 use psyche_outlets::wire;
 use psyche_types::{Format, Receipt, Reset, Usage, Wire};

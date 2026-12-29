@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Read what the provider says is left of the plan.
 use crate::live::subscription::slots::{RESERVE, Report, Slot, Window};
 use reqwest::header::HeaderMap;

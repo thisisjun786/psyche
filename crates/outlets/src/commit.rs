@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! The commit seat. Engines propose; only this writes. The core implements it.
 use crate::{At, BoxFuture, Owner, outlets::SourceRef};
 

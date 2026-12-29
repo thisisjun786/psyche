@@ -1,4 +1,4 @@
--- SPDX-License-Identifier: MIT
+-- SPDX-License-Identifier: AGPL-3.0-only
 -- The seat withdraws an ID at every revision, even if the original is absent.
 -- Materialize exact keys for the dependency walk and for evidence filtering.
 WITH ids AS (SELECT r->>'id' AS id FROM unnest($2::jsonb[]) r),

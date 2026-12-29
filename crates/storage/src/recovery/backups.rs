@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! One private directory per installation. A set's timestamp is part of the seal.
 use super::{Error, Ledger, Plan, Result, Review, Scratch};
 use crate::large_files::LargeFiles;

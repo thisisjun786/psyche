@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use super::{Hit, Item, Owner, Param, PgView, Scope, Span, Unsure, unsure};
 use psyche_cognition::mind::ports::Edition;
 

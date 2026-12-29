@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Context sizes of known models, so a long conversation is shortened before
 //! the provider refuses it. A size that is too small only shortens earlier.
 //! A name missing here has no default and waits for the refusal.

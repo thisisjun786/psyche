@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
 use crate::budget::{Budget, Limits};
 use psyche_outlets::budget::Deferred;

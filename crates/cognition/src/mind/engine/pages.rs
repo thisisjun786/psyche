@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Page membership is exact. A ranked search can miss both the previous
 //! edition and the observations made before a subject qualified for a page.
 use super::{Engine, error, kind, ledger::Ledger, material::evidence, order::Numbers, record};

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 //! The design map of the open folder, if it keeps one. Larnax checks it. This
 //! module only reads the folder's files, writes a decision the person recorded
 //! and tells the model what the map asks of it.

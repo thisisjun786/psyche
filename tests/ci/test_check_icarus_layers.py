@@ -166,23 +166,6 @@ def test_no_workspace_member_can_import_the_application(
     assert any(f"psyche-{owner} -> psyche-core as app" in error for error in errors)
 
 
-@pytest.mark.parametrize("names", [("compact",), ("children",), ("compact", "children")])
-def test_optional_layers_can_arrive_independently(workspace: Path, names: tuple[str, ...]) -> None:
-    for name in names:
-        crate(workspace / "crates" / name, f"psyche-{name}",
-              'psyche-types.workspace = true\npsyche-outlets = { path = "../outlets" }')
-    assert check_icarus_layers.check_repo(workspace) == []
-
-
-@pytest.mark.parametrize("owner,peer", [("compact", "children"), ("children", "compact")])
-def test_optional_layers_cannot_depend_on_each_other(workspace: Path, owner: str, peer: str) -> None:
-    crate(workspace / "crates" / peer, f"psyche-{peer}")
-    crate(workspace / "crates" / owner, f"psyche-{owner}",
-          f'[dev-dependencies]\nother = {{ package = "psyche-{peer}", path = "../{peer}" }}')
-    errors = check_icarus_layers.check_repo(workspace)
-    assert any(f"psyche-{owner} -> psyche-{peer} as other" in error for error in errors)
-
-
 @pytest.mark.parametrize("owner", ["types", "loop"])
 def test_no_external_dependencies_in_pure_crates(workspace: Path, owner: str) -> None:
     add(workspace, owner, 'external-library = "1"')

@@ -1,5 +1,5 @@
 //! A realistic window: 200,000 tokens, a fixed front of 8,000, a summary of 2,000.
-use psyche_compact::{Budget, Error, Group, Protect, Summary, Trigger, plan_groups, retained};
+use crate::compact::{Budget, Error, Group, Protect, Summary, Trigger, plan_groups, retained};
 const WINDOW: u64 = 200_000;
 const FRONT: u64 = 8_000;
 fn g(id: u64, tokens: u64) -> Group<u64> {

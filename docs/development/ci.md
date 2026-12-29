@@ -114,9 +114,9 @@ target-specific dependencies. The showroom can depend on the engines it assemble
 | --- | --- |
 | `psyche-types`, `psyche-masking`, `psyche-contract`, `psyche-method`, `psyche-storage`, `psyche-mock-gateway` | None |
 | `psyche-loop`, `psyche-outlets` | `psyche-types` |
-| `psyche-permission`, `psyche-model`, `psyche-behavior`, `psyche-cognition`, `psyche-world`, `psyche-compact`, `psyche-children` | `psyche-types`, `psyche-outlets` |
+| `psyche-permission`, `psyche-model`, `psyche-behavior`, `psyche-cognition`, `psyche-world` | `psyche-types`, `psyche-outlets` |
 | `psyche-record` | Also `psyche-permission`, `psyche-masking` |
-| `psyche-runtime` | The contracts, `psyche-loop`, `psyche-permission`, `psyche-record`, `psyche-compact`, `psyche-children` |
+| `psyche-runtime` | The contracts, `psyche-loop`, `psyche-permission`, `psyche-record` |
 | `psyche-tools` | The contracts and `psyche-record` |
 | `psyche-seat-pg` | The contracts and `psyche-storage` |
 | `psyche-recall-pg`, `psyche-embed` | `psyche-outlets`, `psyche-cognition`. `psyche-recall-pg` also uses `psyche-storage` |

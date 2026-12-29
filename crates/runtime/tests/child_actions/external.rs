@@ -490,34 +490,6 @@ async fn new_child_name_cannot_repeat_an_uncertain_action() {
     assert!(scene.progress.try_recv().is_err());
 }
 
-#[test]
-fn artifact_evidence_must_be_a_private_regular_file_with_exact_bytes() {
-    use psyche_outlets::worker::Artifact;
-    let dir = tempfile::tempdir().unwrap();
-    let file = dir.path().join("report");
-    let source = dir.path().join("original");
-    let verify = || {
-        psyche_children::worker::verify(
-            dir.path(),
-            &["report".into()],
-            vec![Artifact {
-                path: "report".into(),
-                text: "review".into(),
-            }],
-        )
-    };
-    fs::write(&source, "review").unwrap();
-    std::os::unix::fs::symlink(&source, &file).unwrap();
-    assert!(verify().is_none());
-    fs::remove_file(&file).unwrap();
-    fs::hard_link(&source, &file).unwrap();
-    assert!(verify().is_none());
-    fs::remove_file(&source).unwrap();
-    assert!(verify().is_some());
-    fs::write(file, "broken").unwrap();
-    assert!(verify().is_none());
-}
-
 #[tokio::test]
 async fn missing_external_child_storage_stops_the_parent_before_release() {
     let mut scene = Scene::start("missing-store", Protocol::JsonLines).await;

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //! Advisory scoring and host-owned obligations have independent inputs.
-use crate::{Error, Reduction};
+use super::{Error, Reduction};
 use psyche_types::{Note, Seen, Shortened, SourceRef};
 
 /// A whole visible exchange leaving the replay tail. Resolve only the listed

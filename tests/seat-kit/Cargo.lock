@@ -1113,21 +1113,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "psyche-children"
-version = "0.1.0-alpha.2"
-dependencies = [
- "psyche-outlets",
- "psyche-types",
-]
-
-[[package]]
-name = "psyche-compact"
-version = "0.1.0-alpha.2"
-dependencies = [
- "psyche-types",
-]
-
-[[package]]
 name = "psyche-loop"
 version = "0.1.0-alpha.2"
 dependencies = [
@@ -1186,8 +1171,6 @@ dependencies = [
  "base64 0.23.1",
  "jsonschema",
  "libc",
- "psyche-children",
- "psyche-compact",
  "psyche-loop",
  "psyche-outlets",
  "psyche-permission",

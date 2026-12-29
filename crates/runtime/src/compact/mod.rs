@@ -1,9 +1,10 @@
+// SPDX-License-Identifier: MIT
 //! Plan a reduction over indivisible journal groups. Only the host writes the journal.
 #![forbid(unsafe_code)]
 
 pub mod fold;
 mod journal;
-pub use journal::{Reduction, plan, plan as prepare};
+pub use journal::{Reduction, plan};
 mod retention;
 pub use retention::{RetentionCandidate, RetentionScore, Unfinished, retain_unfinished};
 mod overflow;
@@ -229,3 +230,6 @@ fn pending_calls<Id>(groups: &[Group<Id>]) -> Result<String, Error> {
     }
     Ok(pending)
 }
+
+#[cfg(test)]
+mod tests;

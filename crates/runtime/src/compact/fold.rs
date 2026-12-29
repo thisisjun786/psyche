@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! Rebuild an invalidated summary from bounded pieces of its original range.
-use crate::Error;
-use crate::journal::{Batch, batches, outstanding};
+use super::Error;
+use super::journal::{Batch, batches, outstanding};
 use psyche_types::{Anchors, Entry, Item, Note, Shortened, SourceRef};
 use std::collections::{BTreeSet, HashSet};
 
@@ -48,12 +48,12 @@ pub struct Fold<'log> {
     cut: u64,
     anchors: Anchors,
     notes: Vec<Note>,
-    views: crate::overflow::Views,
+    views: super::overflow::Views,
 }
 
 pub struct Piece<'a> {
     fold: &'a Fold<'a>,
-    views: crate::overflow::Views,
+    views: super::overflow::Views,
     largest: usize,
     short_budget: Option<u64>,
     target: u64,
@@ -86,7 +86,7 @@ impl<'log> Fold<'log> {
         fallen: &[SourceRef],
         cost: impl Fn(&Item) -> u64 + 'log,
     ) -> Result<Self, FoldError> {
-        let (target, old) = crate::replay::latest(items)
+        let (target, old) = super::replay::latest(items)
             .map_err(FoldError::Policy)?
             .ok_or(FoldError::Policy(Error::InvalidHistory))?;
         let end = items
@@ -111,7 +111,7 @@ impl<'log> Fold<'log> {
             target,
             groups,
             cut: old.cut,
-            views: crate::overflow::views(items, old.cut, &anchors, false)
+            views: super::overflow::views(items, old.cut, &anchors, false)
                 .map_err(FoldError::Policy)?,
             anchors,
             notes,
@@ -156,7 +156,7 @@ impl<'log> Fold<'log> {
                 summary.push_str(&format!("\nAwaiting a later result for call {id:?}"));
             }
             if !self.views.is_empty() {
-                summary.push_str(crate::overflow::NOTICE);
+                summary.push_str(super::overflow::NOTICE);
             }
             return Ok(Step::Done(Shortened {
                 cut: self.cut,

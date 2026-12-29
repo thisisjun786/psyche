@@ -16,7 +16,7 @@ from graphlib import CycleError, TopologicalSorter
 from pathlib import Path
 
 ALLOWED = {
-    "psyche-runtime": {"psyche-types", "psyche-outlets", "psyche-loop", "psyche-permission", "psyche-record", "psyche-compact", "psyche-children"},
+    "psyche-runtime": {"psyche-types", "psyche-outlets", "psyche-loop", "psyche-permission", "psyche-record"},
     "psyche-types": set(),
     "psyche-loop": {"psyche-types"},
     "psyche-outlets": {"psyche-types"},
@@ -24,8 +24,6 @@ ALLOWED = {
     "psyche-model": {"psyche-types", "psyche-outlets"},
     "psyche-cognition": {"psyche-types", "psyche-outlets"},
     "psyche-world": {"psyche-types", "psyche-outlets"},
-    "psyche-compact": {"psyche-types", "psyche-outlets"},
-    "psyche-children": {"psyche-types", "psyche-outlets"},
     "psyche-behavior": {"psyche-types", "psyche-outlets"},
     "psyche-record": {"psyche-types", "psyche-outlets", "psyche-permission", "psyche-masking"},
     "psyche-tools": {"psyche-types", "psyche-outlets", "psyche-record"},

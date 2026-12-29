@@ -3,9 +3,9 @@ mod cost;
 
 use self::cost::Costs;
 use super::{Commit, Error, driver::Driver, stream::Report};
+use crate::compact::{Accepted, Budget, Recovery, Reduction, Trigger, plan, recover};
 use crate::host::history;
 pub use cost::estimate;
-use psyche_compact::{Accepted, Budget, Recovery, Reduction, Trigger, plan, recover};
 use psyche_loop::{Do, Event as Input};
 use psyche_outlets::replay::replay;
 use psyche_types::{
@@ -118,7 +118,7 @@ impl Driver {
                 task.obligation = self.session.stored_text(&task.obligation);
                 task.evidence = self.session.stored_text(&task.evidence);
             }
-            psyche_compact::retain_unfinished(summary, tasks, room, |note| {
+            crate::compact::retain_unfinished(summary, tasks, room, |note| {
                 (note.text.len() as u64).div_ceil(4) + 8
             })
             .map_err(|_| {
@@ -204,7 +204,7 @@ pub(super) fn plan_summary(
         costs.item(i)
     }) {
         Ok(Some(r)) => r,
-        Ok(None) | Err(psyche_compact::Error::NoProgress) => return Ok((request, None)),
+        Ok(None) | Err(crate::compact::Error::NoProgress) => return Ok((request, None)),
         Err(e) => return Err(Error::Failure(format!("cannot plan shortening: {e:?}"))),
     };
     let prompt = reduction

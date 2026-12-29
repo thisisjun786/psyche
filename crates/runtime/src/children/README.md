@@ -1,8 +1,8 @@
-# psyche-children
+# Child sessions
 
 An editor can delegate a review with read access to one directory. A batch
 runner can use the same protocol for independent reports. The runtime drives
-the loops and owns the session writers. This crate uses `psyche_types` for
+the loops and owns the session writers. This module uses `psyche_types` for
 history, grants and entries, and `psyche_outlets` for the completion notice.
 
 A host can provide a `Worker` with its own fixed instructions and a kit's
@@ -27,7 +27,7 @@ contain private parent instructions still stop before replay.
    with `Session::record` and return that exact `Item`. The host adapts the
    async store on a blocking worker. Each failed or interrupted write requires
    reopening and reading the journals before further dispatch.
-   `ChildStarted::carry` belongs to the product. This crate never reads it
+   `ChildStarted::carry` belongs to the product. This module never reads it
    and returns it in the notification.
 3. For each `pending()` child lock its recorded session and pass its key and
    complete items to `revive`. Only a successful empty read permits launch.
@@ -43,7 +43,7 @@ contain private parent instructions still stop before replay.
    Only `PlugFailed` entries may follow the end.
 
 ```rust
-use psyche_children::{Action, Children};
+use psyche_runtime::children::{Action, Children};
 use psyche_types::*;
 use std::io;
 
@@ -84,7 +84,7 @@ tool result or render a replacement from mutable state.
 Resolve roots to canonical absolute directories before recording grants.
 The shared subset check covers tools, folder components, turns, retries,
 deaths, total deaths and milliseconds. The host charges shared budgets,
-restores usage and enforces deadlines. This crate checks paths again before
+restores usage and enforces deadlines. This module checks paths again before
 dispatch and pins Unix directory identities for the projection's lifetime.
 `ChildGrant` stores only the path. The host must bind the sandbox securely,
 verify root identity across reopen and confine every actual tool access.
@@ -103,4 +103,4 @@ cannot be determined. An interim `Pending` only fills a conversation slot.
 It leaves the child open. After a crash, reopen the owning run and finish
 collecting its children there. A different run cannot settle them.
 
-Run `cargo test --locked -p psyche-children` from the workspace root.
+Run `cargo test --locked -p psyche-runtime --lib children::` from the workspace root.

@@ -98,8 +98,6 @@
     "icarus": {
       "path": "crates/runtime",
       "additional_paths": [
-        "crates/children",
-        "crates/compact",
         "crates/loop",
         "crates/model",
         "crates/permission",

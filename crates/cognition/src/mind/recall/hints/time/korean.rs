@@ -209,7 +209,9 @@ fn ending(text: &str) -> Option<Ending> {
             Ending::Bound("before")
         }
         "나" | "이나" | "인지" | "인가" | "쯤" | "쯤에" | "경" | "경에" | "무렵" | "무렵에"
-        | "즈음" | "즈음에" | "정도" => Ending::Unclear,
+        | "즈음" | "즈음에" | "정도" | "가량" | "남짓" | "안팎" | "이상" | "이하" => {
+            Ending::Unclear
+        }
         _ => return None,
     })
 }
@@ -329,7 +331,18 @@ pub(super) fn read(words: &[&str], i: usize, today: &Date) -> Reading {
         return Reading::Unclear;
     }
     if let Some(&next) = rest.get(used) {
-        if matches!(next, "또는" | "혹은" | "아니면" | "말고") {
+        if matches!(
+            next,
+            "또는"
+                | "혹은"
+                | "아니면"
+                | "말고"
+                | "아니라"
+                | "아닌"
+                | "빼고"
+                | "제외하고"
+                | "제외한"
+        ) {
             return Reading::Unclear;
         }
         // "나" and "이" are common words when they stand alone.
@@ -344,7 +357,10 @@ pub(super) fn read(words: &[&str], i: usize, today: &Date) -> Reading {
         }
     }
     let previous = i.checked_sub(1).map(|p| words[p]);
-    if matches!(previous, Some("또는" | "혹은" | "아니면")) {
+    if matches!(
+        previous,
+        Some("또는" | "혹은" | "아니면" | "약" | "대략" | "거의")
+    ) {
         return Reading::Unclear;
     }
     let bound = match ending_found {

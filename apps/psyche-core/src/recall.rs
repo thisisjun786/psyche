@@ -16,6 +16,8 @@ use std::{fs::File, sync::Arc, time::Duration};
 use tokio_postgres::{Config, NoTls};
 
 const WAIT: Duration = Duration::from_secs(8);
+/// A lookup searches by meaning, words, links and time at once.
+const CONNECTIONS: usize = 4;
 /// The width of the default model. The first vector can still settle on another.
 const WIDTH: i32 = 384;
 
@@ -58,7 +60,7 @@ impl RecallIndex {
             .keepalives_idle(Duration::from_secs(10))
             .tcp_user_timeout(Duration::from_secs(20));
         let pool = Pool::builder(Manager::new(config, NoTls))
-            .max_size(4)
+            .max_size(CONNECTIONS)
             .runtime(Runtime::Tokio1)
             .wait_timeout(Some(WAIT))
             .create_timeout(Some(WAIT))
@@ -114,7 +116,20 @@ impl RecallIndex {
                 }
             }
         }
+        self.warm().await;
         Ok(Arc::new(view))
+    }
+
+    /// Connect now, outside the short time limit of the first lookup. A
+    /// connection that fails here is opened again when it is needed.
+    async fn warm(&self) {
+        let mut opening = tokio::task::JoinSet::new();
+        for _ in 0..CONNECTIONS {
+            let pool = self.pool.clone();
+            opening.spawn(async move { pool.get().await });
+        }
+        // Hold every connection until the last one is open.
+        drop(opening.join_all().await);
     }
 
     async fn reset(&self, owner: &Owner, view: &PgView) -> Result<(), &'static str> {

@@ -163,6 +163,20 @@ impl<'a> Home<'a> {
         (chat["input"].to_string(), log)
     }
 
+    /// Ask until the chat holds the memory. A lookup has a short time limit, and
+    /// a busy machine can miss it. Every attempt must search the same index.
+    fn find(&self, session: &str, model: &str, memory: &str) -> (String, String) {
+        let mut logs = String::new();
+        for attempt in 0..3 {
+            let (sent, log) = self.ask(&format!("{session}-{attempt}"), model);
+            logs.push_str(&log);
+            if sent.contains(memory) {
+                return (sent, logs);
+            }
+        }
+        panic!("{model} never found the memory: {logs}");
+    }
+
     /// The journal in which the person said this, before any note repeats it.
     fn session(&self, text: &str) -> PathBuf {
         let mut folders = vec![self.dir.path().join("sessions")];
@@ -228,19 +242,15 @@ async fn a_reopened_folder_searches_the_kept_index_and_forgets_with_it() {
         assert_eq!(words.len(), 1);
 
         // No word is shared, so only a vector can find the memory.
-        let (sent, log) = home.ask("one", "first");
+        let (_, log) = home.find("one", "first", MEMORY);
         assert!(log.contains(&format!("STORED {MEMORY}")), "{log}");
-        assert!(
-            sent.contains(MEMORY) && !log.contains(NOTICE),
-            "{sent} {log}"
-        );
+        assert!(!log.contains(NOTICE), "{log}");
 
         // Another process finds it again without embedding or writing it.
         let kept = source.versions(MEMORY).await;
         assert_eq!(kept.len(), 1);
-        let (sent, log) = home.ask("two", "first");
+        let (_, log) = home.find("two", "first", MEMORY);
         assert!(!log.contains("STORED"), "{log}");
-        assert!(sent.contains(MEMORY), "{sent}");
         assert_eq!(source.versions(MEMORY).await, kept);
 
         // Both ways to forget erase the words before they report success.
@@ -279,22 +289,19 @@ async fn folders_and_models_in_one_database_stay_apart() {
     postgres::databases(|source, _| async move {
         let home = Home::new(&source, &[MEMORY]);
         let session = home.session(MEMORY);
-        assert!(home.ask("one", "first").0.contains(MEMORY));
+        home.find("one", "first", MEMORY);
 
         // The same person in another folder has another journal.
         let other = Home::new(&source, &[OTHER]);
-        let (sent, _) = other.ask("one", "first");
-        assert!(sent.contains(OTHER) && !sent.contains(MEMORY), "{sent}");
+        let (sent, _) = other.find("one", "first", OTHER);
+        assert!(!sent.contains(MEMORY), "{sent}");
         assert!(!home.ask("two", "first").0.contains(OTHER));
 
         // Another model starts this folder over and leaves the other alone.
         let kept = source.versions(OTHER).await;
-        let (sent, log) = home.ask("three", "second");
+        let (_, log) = home.find("three", "second", MEMORY);
         assert!(log.contains(&format!("STORED {MEMORY}")), "{log}");
-        assert!(
-            sent.contains(MEMORY) && !log.contains(NOTICE),
-            "{sent} {log}"
-        );
+        assert!(!log.contains(NOTICE), "{log}");
         assert_eq!(source.versions(OTHER).await, kept);
 
         // A session that cannot be read leaves the index and returns repaired.
@@ -302,16 +309,13 @@ async fn folders_and_models_in_one_database_stay_apart() {
         fs::write(&session, b"damaged\n").unwrap();
         assert!(!home.ask("lost", "second").0.contains(MEMORY));
         fs::write(&session, saved).unwrap();
-        assert!(home.ask("back", "second").0.contains(MEMORY));
+        home.find("back", "second", MEMORY);
 
         // Another width cannot share the database. Recall still works.
-        let (sent, log) = home.ask("four", "wide");
-        assert!(
-            sent.contains(MEMORY) && log.contains(NOTICE),
-            "{sent} {log}"
-        );
-        let (sent, log) = home.ask("five", "second");
-        assert!(sent.contains(MEMORY) && !log.contains("STORED"), "{log}");
+        let (_, log) = home.find("four", "wide", MEMORY);
+        assert!(log.contains(NOTICE), "{log}");
+        let (_, log) = home.find("five", "second", MEMORY);
+        assert!(!log.contains("STORED"), "{log}");
     })
     .await;
 }

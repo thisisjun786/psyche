@@ -12,6 +12,10 @@ on:
 
 permissions: {}
 
+# Let the original investigation finish handling its retry before the same
+# CI run's completion event can comment on that issue.
+concurrency: auto-revert-${{ github.event.workflow_run.id }}
+
 jobs:
   resolve:
     if: >-

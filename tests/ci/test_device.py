@@ -477,3 +477,14 @@ def test_repeating_an_interrupted_close_does_not_repeat_the_comment(retry):
     device.close_issue(api, "repos/o/r/issues/9", passed, retry=retry)
     assert patches == ["closed", "closed"]
     assert len(comments) == 1
+
+
+def test_retry_and_completion_share_one_workflow_slot_per_ci_run():
+    workflow = YAML(typ="safe").load(WORKFLOWS / "auto-revert.yml")
+
+    def group(run_id, attempt, result):
+        run = {"id": run_id, "run_attempt": attempt, "conclusion": result}
+        return gha.render(workflow["concurrency"], {"github": {"event": {"workflow_run": run}}})
+
+    assert group(19, 1, "failure") == group(19, 2, "success")
+    assert group(19, 1, "failure") != group(20, 1, "failure")

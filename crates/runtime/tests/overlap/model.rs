@@ -109,7 +109,8 @@ impl Script {
             } else {
                 RESULT[i]
             };
-            assert_eq!(slots[n + i], (ID[i], value));
+            let framed = format!("<tool_output>\n{value}\n</tool_output>");
+            assert_eq!(slots[n + i], (ID[i], framed.as_str()));
         }
     }
 }

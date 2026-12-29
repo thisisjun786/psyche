@@ -242,8 +242,14 @@ async fn one_client_serves_tool_calls_and_later_messages_without_running_a_tool(
     // Each result answers its own call, whatever order it was recorded in.
     let answered = &sent[1]["messages"][2]["content"];
     assert_eq!(answered[0]["tool_use_id"], "a");
-    assert_eq!(answered[0]["content"][0]["text"], "contents");
-    assert_eq!(answered[1]["content"][0]["text"], "denied");
+    assert_eq!(
+        answered[0]["content"][0]["text"],
+        "<tool_output>\ncontents\n</tool_output>"
+    );
+    assert_eq!(
+        answered[1]["content"][0]["text"],
+        "<tool_output>\ndenied\n</tool_output>"
+    );
     assert_eq!(answered[1]["is_error"], true);
     assert_eq!(sent[2]["messages"][4]["content"][0]["text"], "Second");
 
@@ -365,7 +371,10 @@ async fn a_changed_history_starts_a_new_client_from_the_recorded_conversation() 
     let interrupted = messages(2);
     assert_eq!(interrupted.as_array().unwrap().len(), 5);
     assert_eq!(interrupted[3]["content"][0]["name"], "mcp__psyche__read");
-    assert_eq!(interrupted[4]["content"][0]["content"], "contents");
+    assert_eq!(
+        interrupted[4]["content"][0]["content"],
+        "<tool_output>\ncontents\n</tool_output>"
+    );
     assert_eq!(interrupted[4]["content"][1]["text"], "Also this");
     assert_eq!(messages(3).as_array().unwrap().len(), 7);
 }
@@ -384,7 +393,10 @@ async fn a_reached_limit_moves_to_the_next_sign_in_and_then_stops() {
     turn(&gateway, &mut request, next).await;
     let moved = fixture.log("request").pop().unwrap();
     assert_eq!(moved["account"], "second");
-    assert_eq!(moved["messages"][2]["content"][0]["content"], "contents");
+    assert_eq!(
+        moved["messages"][2]["content"][0]["content"],
+        "<tool_output>\ncontents\n</tool_output>"
+    );
 
     let error = ask(&gateway, &request).await.unwrap_err();
     let ModelError::Fatal(reason) = &error else {
@@ -663,7 +675,10 @@ async fn a_call_the_client_would_answer_itself_starts_a_new_one() {
         assert_eq!(blocks, [Block::Text("Recorded".into())]);
         assert_eq!(fixture.clients().len(), 2);
         let sent = fixture.log("request").pop().unwrap();
-        assert_eq!(sent["messages"][2]["content"][0]["content"], "no such tool");
+        assert_eq!(
+            sent["messages"][2]["content"][0]["content"],
+            "<tool_output>\nno such tool\n</tool_output>"
+        );
     }
 }
 

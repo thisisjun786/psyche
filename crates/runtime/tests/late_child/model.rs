@@ -84,6 +84,7 @@ impl Script {
             ];
         }
         // A subsequent message must never replace the original result slot.
+        let pending = format!("<tool_output>\n{}\n</tool_output>", PENDING_RESULT);
         if messages {
             assert_eq!(input[1]["role"], "assistant");
             assert_eq!(input[2]["role"], "user");
@@ -94,14 +95,14 @@ impl Script {
             assert_eq!(call[0]["id"], CALL);
             assert_eq!(result[0]["type"], "tool_result");
             assert_eq!(result[0]["tool_use_id"], CALL);
-            assert_eq!(result[0]["content"], PENDING_RESULT);
+            assert_eq!(result[0]["content"], pending);
             assert_eq!(result[0]["is_error"], false);
         } else {
             assert_eq!(input[1]["type"], "function_call");
             assert_eq!(input[1]["call_id"], CALL);
             assert_eq!(input[2]["type"], "function_call_output");
             assert_eq!(input[2]["call_id"], CALL);
-            assert_eq!(input[2]["output"], PENDING_RESULT);
+            assert_eq!(input[2]["output"], pending);
         }
         assert_eq!(text(&input[3], "user"), WORDS);
         if input.len() == 4 {

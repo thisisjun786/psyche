@@ -147,12 +147,14 @@ impl Script {
         if slots.is_empty() {
             return vec![self.call(first), Piece::End(Stop::Calls)];
         }
-        let mut expected = vec![(a, "delegate"), (a, PENDING_RESULT)];
+        let pending = format!("<tool_output>\n{PENDING_RESULT}\n</tool_output>");
+        let mut expected = vec![(a, "delegate"), (a, pending.as_str())];
         if !complete {
             assert_eq!(slots, expected);
             return vec![self.call(second), Piece::End(Stop::Calls)];
         }
-        expected.extend([(b, "delegate"), (b, second_result.as_str())]);
+        let framed = format!("<tool_output>\n{second_result}\n</tool_output>");
+        expected.extend([(b, "delegate"), (b, framed.as_str())]);
         assert_eq!(slots, expected);
         // Even if the older child finished first, its late note cannot
         // separate the second call from its provider result.

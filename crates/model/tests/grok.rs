@@ -350,7 +350,7 @@ async fn psyche_receives_calls_and_returns_recorded_results() {
     );
     assert_eq!(
         document["conversation"][2]["content"][1]["result"],
-        json!({"id":two,"text":format!("result of {two}"),"error":true})
+        json!({"id":two,"text":format!("<tool_output>\nresult of {two}\n</tool_output>"),"error":true})
     );
 }
 

@@ -6,7 +6,7 @@ use super::{
     hints::{HAPPENED, occurrence, timestamp},
     limits::{excerpt, original, shortened},
     pages::Excerpt,
-    record, sequence,
+    record, sequence, wording,
     zoom::Turn,
 };
 use crate::mind::{
@@ -309,12 +309,13 @@ impl Group {
     }
 
     /// The space of the shortest useful form.
-    fn preview(&self, data: &Evidence, query: &Query<'_>) -> usize {
+    fn preview(&self, data: &Evidence, query: &Query<'_>, brief: Option<&str>) -> usize {
         let value = if self.claims.is_empty() {
             let Some(line) = self.lines.first().and_then(|id| data.lines.get(id)) else {
                 return 0;
             };
-            let kept = data.excerpt(line, query.question, query.limits.preview_chars);
+            let cap = preview(&query.limits, brief, line);
+            let kept = data.excerpt(line, query.question, cap);
             data.quoted(line, kept.as_deref())
         } else {
             self.value(data)
@@ -513,8 +514,22 @@ struct Entry {
     text: String,
 }
 
+/// A reply that must leave room for what the person said elsewhere.
+fn reply(brief: Option<&str>, line: &Said) -> bool {
+    !line.person && brief.is_some_and(|agent| line.speaker == agent)
+}
+
+/// The first share of an original. [`Pack::extend`] returns to those that
+/// were shortened once every match had its turn.
+fn preview(limits: &Limits, brief: Option<&str>, line: &Said) -> usize {
+    let whole = limits.preview_chars;
+    if reply(brief, line) { whole / 2 } else { whole }
+}
+
 struct Pack<'a> {
     question: &'a str,
+    /// Whose replies start short, if the answer is spread over conversations.
+    brief: Option<&'a str>,
     chars: usize,
     limits: Limits,
     /// Long originals shown beyond a preview so far.
@@ -545,9 +560,20 @@ impl Pack<'_> {
         true
     }
 
+    fn reply(&self, line: &Said) -> bool {
+        reply(self.brief, line)
+    }
+
+    fn preview(&self, line: &Said) -> usize {
+        preview(&self.limits, self.brief, line)
+    }
+
     /// Show an original that ranked on its own. The first few long ones may
     /// use the full allowance.
     fn hit(&mut self, data: &Evidence, line: &Said) -> bool {
+        if self.reply(line) {
+            return self.line(data, line, self.preview(line));
+        }
         let long = line.text.chars().nth(self.limits.preview_chars).is_some();
         if !long || self.long >= self.limits.full_items || self.lines.contains(&line.source) {
             return self.line(data, line, self.limits.preview_chars);
@@ -719,9 +745,14 @@ impl Pack<'_> {
                     .is_none_or(|line| !sides.contains(&turn.of) && restated(line));
             let line = &data.lines[&turn.line];
             if explains && !restated(line) {
-                let preview = self.limits.preview_chars;
+                let preview = self.preview(line);
                 if turn.center {
-                    self.line(data, line, self.limits.person_chars.max(preview));
+                    let cap = if self.reply(line) {
+                        preview
+                    } else {
+                        self.limits.person_chars.max(preview)
+                    };
+                    self.line(data, line, cap);
                 } else if !self.lines.contains(&line.source) {
                     // Whoever said it, a few long turns must not keep the
                     // turns beside the other matches out.
@@ -747,6 +778,7 @@ fn arrange<'a>(
     query: &Query<'_>,
     groups: &'a [Group],
     left: usize,
+    brief: Option<&str>,
 ) -> (Vec<&'a Group>, usize) {
     let mut first = Vec::new();
     let mut space = left / 3;
@@ -757,7 +789,7 @@ fn arrange<'a>(
         if data.superseded(&link.item) || first.contains(&at) {
             continue;
         }
-        let cost = groups[at].preview(data, query);
+        let cost = groups[at].preview(data, query, brief);
         if cost <= space {
             space -= cost;
             first.push(at);
@@ -782,8 +814,11 @@ pub(super) fn select(
         varied(claims.chain(data.lines.values().map(|l| l.at)))
     };
     let close = if guided { GUIDE } else { CLOSE };
+    let agent = query.owner.agent();
+    let brief = wording::gathers(query.question, agent).then_some(agent);
     let mut pack = Pack {
         question: query.question,
+        brief,
         chars,
         limits: query.limits,
         long: 0,
@@ -839,7 +874,7 @@ pub(super) fn select(
     let mut context = Vec::new();
     // The best answers go first, then the conversation around them. Everything
     // else shares what they leave.
-    let (order, linked) = arrange(data, query, &groups, pack.left);
+    let (order, linked) = arrange(data, query, &groups, pack.left, brief);
     data.confirm(&order[..linked]);
     let data = &*data;
     let mut protected: BTreeSet<_> = paged.iter().collect();
@@ -848,7 +883,7 @@ pub(super) fn select(
     let needs: Vec<_> = order
         .iter()
         .take(linked + HEAD)
-        .map(|group| group.preview(data, query))
+        .map(|group| group.preview(data, query, brief))
         .collect();
     for (index, &group) in order.iter().enumerate() {
         if index == linked {
@@ -866,8 +901,7 @@ pub(super) fn select(
                 && let Some(line) = data.lines.get(&group.lines[0])
                 && if index < linked {
                     // A page may already show it.
-                    pack.lines.contains(&line.source)
-                        || pack.fit(data, line, query.limits.preview_chars)
+                    pack.lines.contains(&line.source) || pack.fit(data, line, pack.preview(line))
                 } else {
                     pack.hit(data, line)
                 }
@@ -948,12 +982,11 @@ pub(super) fn select(
     if groups.len() <= lead {
         pack.zoom(data, turns, &groups, &shown, &protected);
     }
-    let preview = query.limits.preview_chars;
     for source in context {
         if !protected.contains(source)
             && let Some(line) = data.lines.get(source)
         {
-            pack.line(data, line, preview);
+            pack.line(data, line, pack.preview(line));
         }
     }
     let mut ordered: Vec<_> = data.lines.values().collect();
@@ -965,7 +998,7 @@ pub(super) fn select(
                 .iter()
                 .any(|c| c.session == line.session && selected.contains(&c.source))
         {
-            pack.line(data, line, preview);
+            pack.line(data, line, pack.preview(line));
         }
     }
     // A fact can also get its space late. Nothing else waits for what is left.

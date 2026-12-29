@@ -7,7 +7,7 @@
       "date": "2026-12-30",
       "title": "Mark tool results as untrusted data on model requests",
       "was": "The tool role identified the source, but its text carried no boundary.",
-      "now": "The encoder frames each result once and escapes embedded markers. The shared rules explain the boundary. Records and visible output stay unchanged.",
+      "now": "The encoder frames each tool result block once and escapes embedded markers. The shared rules explain the boundary. Records and visible output stay unchanged.",
       "item_ids": [
         "icarus/rust-session-loop",
         "pieria/harness-instruction-layers"

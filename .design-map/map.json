@@ -1082,7 +1082,7 @@
       "decision_lines": [
         {
           "name": "Tool result boundary",
-          "line": "Messages, Responses and Chat frame each result once. Embedded end tags stay inside the data. The journal keeps the original result."
+          "line": "Messages, Responses and Chat frame each tool result block once. Embedded end tags stay inside the data. The journal keeps the original result."
         },
         {
           "name": "단일 실행 경로",

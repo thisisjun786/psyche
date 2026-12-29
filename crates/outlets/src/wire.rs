@@ -344,10 +344,17 @@ fn tool_output(text: &str) -> String {
     let mut parts = text.split('<');
     out.push_str(parts.next().unwrap());
     for part in parts {
-        let marker = part.split_once('>').is_some_and(|(tag, _)| {
-            tag.trim_matches(|c: char| c == '/' || c.is_whitespace())
+        // A shortened result can end in the middle of a closing tag.
+        let marker = if let Some(end) = part.trim_start().strip_prefix('/') {
+            end.trim_start()
+                .split(|c: char| c.is_whitespace() || matches!(c, '>' | '/'))
+                .next()
+                .unwrap()
                 .eq_ignore_ascii_case("tool_output")
-        });
+        } else {
+            part.split_once('>')
+                .is_some_and(|(tag, _)| tag.trim().eq_ignore_ascii_case("tool_output"))
+        };
         out.push_str(if marker { "&lt;" } else { "<" });
         out.push_str(part);
     }

@@ -4,5 +4,5 @@
   "date": "2026-12-30",
   "finding": "tool_output_is_framed_only_on_the_wire checks code, JSON, empty results and embedded markers in Messages and Responses. chat_keeps_a_forged_closing_tag_inside_the_tool_result checks the translated Chat message. The app checks masked file contents in requests and journal entries separately.",
   "takeaway": "Frame the model copy after masking. Replay the original result and keep the rule in the fixed instructions.",
-  "limit": "These tests check sent bytes and recorded data. They do not measure model compliance or provider cache hits."
+  "limit": "Only tool result blocks are framed. Deferred completions replayed as ordinary text keep their existing format. Model compliance and provider cache hits remain unmeasured."
 }

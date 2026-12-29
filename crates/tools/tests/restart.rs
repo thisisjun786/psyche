@@ -7,9 +7,9 @@ mod process;
 mod tree;
 
 use process::Process;
-use psyche_record::tools::{Identity, Survivors, Tools};
-use psyche_tools::{CLEANUP_UNCONFIRMED, SEARCH_URL, TOOL_FAILED, catalog, output};
-use psyche_types::{Owner, SessionKey};
+use psys_record::tools::{Identity, Survivors, Tools};
+use psys_tools::{CLEANUP_UNCONFIRMED, SEARCH_URL, TOOL_FAILED, catalog, output};
+use psys_types::{Owner, SessionKey};
 use serde_json::json;
 use std::fs;
 use std::os::unix::process::ExitStatusExt;
@@ -81,7 +81,7 @@ while time.monotonic() < end:
         Path::new("."),
         tool,
         &args.to_string(),
-        psyche_tools::Access::Session,
+        psys_tools::Access::Session,
         None,
     )
     .unwrap();
@@ -131,7 +131,7 @@ fn surviving_command_after_separate_host_and_worker_deaths() {
     let ready = fs::read_to_string(session.0.join("ready")).unwrap();
     let (command, name) = ready.trim().split_once(' ').unwrap();
     let command: u32 = command.parse().unwrap();
-    let hands = psyche_tools::Hands::new(
+    let hands = psys_tools::Hands::new(
         SessionKey {
             owner: Owner::new("app", "test", "agent").unwrap(),
             name: "probe".into(),

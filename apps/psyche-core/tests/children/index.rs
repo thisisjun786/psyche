@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use crate::support;
-use psyche_types::Format;
+use psys_types::Format;
 use serde_json::{Value, json};
 use std::{process::Command, sync::mpsc, time::Duration};
 
@@ -116,8 +116,8 @@ impl Scene {
         } else {
             assert!(scene.run(&args).contains("complete"));
         }
-        let db = psyche_record::Sessions::at(scene.root.path().join("sessions"));
-        let owner = psyche_types::Owner::new("psyche", "local", "core").unwrap();
+        let db = psys_record::Sessions::at(scene.root.path().join("sessions"));
+        let owner = psys_types::Owner::new("psyche", "local", "core").unwrap();
         let rows = db.list(&owner).unwrap();
         assert_eq!(rows.len(), 2);
         scene.child = rows
@@ -166,13 +166,13 @@ fn latest_resumes_parent_even_when_child_wrote_last() {
         assert_eq!(requests.len(), 4);
         assert_eq!(requests[1], requests[2]);
         assert_eq!(requests[3].to_string().matches("reviewed").count(), 1);
-        let db = psyche_record::Sessions::at(scene.root.path().join("sessions"));
-        let key = psyche_types::SessionKey {
-            owner: psyche_types::Owner::new("psyche", "local", "core").unwrap(),
+        let db = psys_record::Sessions::at(scene.root.path().join("sessions"));
+        let key = psys_types::SessionKey {
+            owner: psys_types::Owner::new("psyche", "local", "core").unwrap(),
             name: "parent".into(),
         };
         let events = db.entries(&key).unwrap().items;
-        use psyche_types::Entry;
+        use psys_types::Entry;
         assert_eq!(
             events
                 .iter()

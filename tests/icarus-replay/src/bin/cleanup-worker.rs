@@ -7,7 +7,7 @@ use std::time::Duration;
 fn main() {
     assert!(std::env::args_os().any(|arg| arg == "--handshake"));
     std::io::stderr()
-        .write_all(psyche_tools::catalog::WORKER_HELLO)
+        .write_all(psys_tools::catalog::WORKER_HELLO)
         .unwrap();
     let mut request = Vec::new();
     std::io::stdin().read_to_end(&mut request).unwrap();

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-use psyche_behavior::adaptation::{
+use psys_behavior::adaptation::{
     Case, Core, Correction, Generalization, Kind, Origin, Rule, Scope, Status, Verdict,
 };
-use psyche_outlets::{
+use psys_outlets::{
     At, BoxFuture, Cancel, Owner, judgment::*, outlets::SourceRef, seat_test::block,
 };
 use std::sync::Mutex;
@@ -287,7 +287,7 @@ fn only_current_visible_corrections_for_the_same_work_are_compared() {
 fn too_many_corrections_to_compare_hold_instead_of_dropping_some() {
     let owner = owner();
     let date = rule(&owner, DATE);
-    let changes: Vec<String> = (0..=psyche_behavior::advice::CANDIDATE_LIMIT)
+    let changes: Vec<String> = (0..=psys_behavior::advice::CANDIDATE_LIMIT)
         .map(|i| format!("Change {i}"))
         .collect();
     let mut records = vec![direct(date, "a"), direct(date, "b")];

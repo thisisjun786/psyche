@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Public events reconstructed from a session's typed journal.
-use psyche_types::{
+use psys_types::{
     Act, Block, Call, ChildHow, Entry, How, Item, Kind, QuestionId, QuestionWhy, Receipt, RunId,
     Stop, events::Event as Input,
 };
@@ -59,8 +59,8 @@ impl Reason {
 pub enum EventKind {
     Text(String),
     Unread {
-        id: psyche_types::MessageId,
-        delivery: psyche_types::Delivery,
+        id: psys_types::MessageId,
+        delivery: psys_types::Delivery,
         placed: bool,
     },
     ToolStarted {
@@ -98,7 +98,7 @@ pub enum EventKind {
     /// A model call of a delegated session. The event has no `seq` because
     /// `seq` and `run` here are positions in the child's own journal.
     ChildUsed {
-        child: psyche_types::SessionKey,
+        child: psys_types::SessionKey,
         run: RunId,
         seq: u64,
         receipt: Box<Receipt>,
@@ -108,7 +108,7 @@ pub enum EventKind {
         answer: Option<String>,
     },
     SummaryUnavailable,
-    SummaryDeferred(psyche_types::BudgetStop),
+    SummaryDeferred(psys_types::BudgetStop),
     /// The turn cannot go on before another process releases engine storage.
     WaitingForStorage,
     Failure(String),
@@ -119,8 +119,8 @@ struct RunState {
     // Answer and Called describe the same acts in order, starting at zero per run.
     calls: Vec<(usize, usize)>,
     kinds: Vec<Kind>,
-    unread: Vec<(psyche_types::MessageId, psyche_types::Delivery)>,
-    placed: std::collections::HashSet<psyche_types::MessageId>,
+    unread: Vec<(psys_types::MessageId, psys_types::Delivery)>,
+    placed: std::collections::HashSet<psys_types::MessageId>,
     hidden: std::collections::HashSet<QuestionId>,
     publication: Option<super::Publication>,
 }
@@ -159,7 +159,7 @@ impl RunState {
             tool: tool.clone(),
             args: args.0.clone(),
         };
-        if psyche_record::copies_private_context(&items[..item_index], caller, call_id, &call) {
+        if psys_record::copies_private_context(&items[..item_index], caller, call_id, &call) {
             return None;
         }
         Some(EventKind::ToolStarted {
@@ -182,7 +182,7 @@ impl Projector {
     pub(super) fn advance(
         &mut self,
         items: &[Item],
-        lines: &[psyche_types::Json],
+        lines: &[psys_types::Json],
         caller: [usize; 2],
     ) -> Vec<Event> {
         for (index, line) in lines.iter().enumerate().skip(self.seen_lines) {
@@ -289,7 +289,7 @@ impl Projector {
                 } => {
                     // A journal can predate the check at judgment. Never
                     // publish the old question, even to a replay subscriber.
-                    if psyche_record::copies_private_context(
+                    if psys_record::copies_private_context(
                         &items[..item_index],
                         caller,
                         call_id,
@@ -351,7 +351,7 @@ impl Projector {
 }
 
 #[cfg(test)]
-pub(super) fn project(items: &[Item], lines: &[psyche_types::Json]) -> Vec<Event> {
+pub(super) fn project(items: &[Item], lines: &[psys_types::Json]) -> Vec<Event> {
     Projector::default().advance(items, lines, [0, 0])
 }
 
@@ -359,7 +359,7 @@ pub(super) fn project(items: &[Item], lines: &[psyche_types::Json]) -> Vec<Event
 mod tests {
     use super::*;
     use crate::live::{Feed, Live};
-    use psyche_types::{Answer, At, Json};
+    use psys_types::{Answer, At, Json};
     use tokio::sync::{mpsc, watch};
 
     fn revised_questions_and_late_output() -> Vec<Event> {

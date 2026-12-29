@@ -7,7 +7,7 @@ mod schema;
 mod tests;
 
 use super::{Entry, clock, ledger::*};
-use contracts::run::{Asked, Runs, WorkerError};
+use psys_outlets::run::{Asked, Runs, WorkerError};
 
 const TURN_MS: Ms = 30_000;
 

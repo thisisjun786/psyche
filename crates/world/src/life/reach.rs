@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! What a character has to tell the person who comes back.
 use super::{ask, clock, judge, known, ledger::*, meet};
-use contracts::outlets::{Note, Seen, SourceRef};
+use psys_outlets::outlets::{Note, Seen, SourceRef};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[cfg(test)]

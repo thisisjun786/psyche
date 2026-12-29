@@ -2,11 +2,11 @@
 //! Two real folders, their recorded sessions and one seat. Every step opens
 //! the engine again, as a restarted program does.
 use super::*;
-use psyche_cognition::{
+use psys_cognition::{
     mind::{claim::Layer, engine::Engine, recall::MemoryView},
     moirai::Remember,
 };
-use psyche_outlets::{
+use psys_outlets::{
     Cancel, Json,
     commit::{Claimed, Commit, Committed, RecordReader},
     outlets::{Cx, Heard, HeardIn, Opening, OpeningIn, Outlet, Plug},
@@ -14,9 +14,9 @@ use psyche_outlets::{
     run::{Asked, Todo, Worker},
     seat::SourceSeat,
 };
-use psyche_record::Session;
-use psyche_runtime::drive::seat::FileSeat;
-use psyche_types::{At, Delivery, Entry, Message, MessageId, RunId, SourceRef};
+use psys_record::Session;
+use psys_runtime::drive::seat::FileSeat;
+use psys_types::{At, Delivery, Entry, Message, MessageId, RunId, SourceRef};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
@@ -80,7 +80,7 @@ impl Bench {
         let entries = self.db.entries(&key).unwrap();
         let words = entries.items.iter().filter_map(|item| match &item.event {
             Entry::Words(words) => Some(Line {
-                source: psyche_kit::evidence::source(&key, item, &[]),
+                source: psys_kit::evidence::source(&key, item, &[]),
                 of: None,
                 at: item.at,
                 utc_offset_min: None,
@@ -169,7 +169,7 @@ impl Bench {
             .find(|item| session.line_source(item, 0) == *source)
             .unwrap()
             .seq;
-        psyche_runtime::forget_message(&mut session, self.seat().as_ref(), seq)
+        psys_runtime::forget_message(&mut session, self.seat().as_ref(), seq)
             .await
             .unwrap();
     }
@@ -261,8 +261,7 @@ async fn a_saved_fact_keeps_its_scope_and_a_correction_inherits_it() {
     seat.register_source(&correction.source).await.unwrap();
     let rows = seat.read("moirai", &bench.owner, 0, 1).await.unwrap();
     let body: Value = serde_json::from_str(&rows[0].proposal.body.0).unwrap();
-    let old =
-        psyche_cognition::moirai::FactPlace::from_fact(rows[0].seq, &body["facts"][0]).unwrap();
+    let old = psys_cognition::moirai::FactPlace::from_fact(rows[0].seq, &body["facts"][0]).unwrap();
     // Repeating the same correction is accepted, as after a lost reply.
     for _ in 0..2 {
         tool()

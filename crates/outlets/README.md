@@ -1,8 +1,8 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
-# psyche-outlets
+# psys-outlets
 
 The Core Slot includes interfaces for extensions, model calls and
-storage. The default build depends only on [psyche-types](../types/README.md).
+storage. The default build depends only on [psys-types](../types/README.md).
 The host supplies the implementations and drives the asynchronous calls.
 
 ## Serve a local session
@@ -30,9 +30,9 @@ share, so that neither depends on the other. Engines do not need it.
   implements `MeasuredModel`.
 - [`capability`](src/capability.rs) names the options of a model in five lanes
   and judges them by real output. A `Gate` gives an implementation out only
-  for verified options. `psyche_model::capability::Registry` stores the results.
+  for verified options. `psys_model::capability::Registry` stores the results.
 - [`adapter`](src/adapter.rs) reports accounts and models to a product and takes
-  its requests for a check or a new probe. `psyche_model::adapter::RiyaAdapter`
+  its requests for a check or a new probe. `psys_model::adapter::RiyaAdapter`
   implements it.
 - [`image`](src/image.rs) describes pictures to make or edit, and the `Jobs`
   that keep an open request until its result is known. `Mask` states which side
@@ -40,7 +40,7 @@ share, so that neither depends on the other. Engines do not need it.
 - [`receipt`](src/receipt.rs) is what one embed, rerank, decision or image send
   leaves behind.
 - [`budget`](src/budget.rs) has the `Allowance` a sender asks before background
-  work. The host supplies the ledger, such as `psyche_model::budget::Budget`.
+  work. The host supplies the ledger, such as `psys_model::budget::Budget`.
 
 ## Extend a run
 
@@ -131,14 +131,14 @@ or a call past its deadline may return `PlugError`. Panicking or hanging
 in either case fails the test. Implement
 `plug_test::Bench` instead of the tuple if the Plug needs a runtime of its own.
 [repair_shop](examples/repair_shop.rs) is a whole Plug that uses nothing but
-this crate. Test it with `cargo test -p psyche-outlets --example repair_shop`.
+this crate. Test it with `cargo test -p psys-outlets --example repair_shop`.
 
 ## Compare contracts
 
 [contracts/outlets.json](../../contracts/outlets.json) lists every Outlet with
 its fields, limits and fallback. A test fails when the file and the code
 differ. Write it again with
-`cargo run -p psyche-outlets --example contract > contracts/outlets.json`.
+`cargo run -p psys-outlets --example contract > contracts/outlets.json`.
 With the path of an earlier file the same example prints what changed and
 which part of the [release number](../../docs/development/versioning.md) rises.
 It cannot see that a field with the same name and type now means something else.

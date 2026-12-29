@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use crate::compact::fold::{Fold, FoldError, Step};
-use psyche_types::*;
+use psys_types::*;
 use std::{
     env,
     io::{BufRead, BufReader, Read, Write},

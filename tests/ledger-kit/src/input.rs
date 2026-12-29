@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use crate::{Result, owner};
-use psyche_cognition::mind::{
+use psys_cognition::mind::{
     claim::*,
     engine::{NAME, kind},
 };
-use psyche_outlets::{
+use psys_outlets::{
     At, Json,
     commit::{Proposal, Step, StepKey},
     past::Of,
@@ -44,14 +44,14 @@ pub struct Line {
 }
 
 impl Line {
-    pub fn said(self, person: &str) -> Result<psyche_cognition::mind::ports::Said> {
+    pub fn said(self, person: &str) -> Result<psys_cognition::mind::ports::Said> {
         let of = match (self.copy_of, self.relay_of) {
             (Some(n), None) => Some(Of::Copy((&source(n)).into())),
             (None, Some(n)) => Some(Of::Relay((&source(n)).into())),
             (None, None) => None,
             (Some(_), Some(_)) => return Err("ambiguous line origin".into()),
         };
-        Ok(psyche_cognition::mind::ports::Said {
+        Ok(psys_cognition::mind::ports::Said {
             of,
             source: source(self.id),
             session: format!("fixture:{person}"),
@@ -128,7 +128,7 @@ fn vectors(path: &Path) -> Result<Vec<Vec<f32>>> {
 
 impl Fixture {
     // A redraw appends a new sequence for the same fixture ID.
-    pub fn target(&self, id: u64) -> Result<(&psyche_outlets::Owner, u64)> {
+    pub fn target(&self, id: u64) -> Result<(&psys_outlets::Owner, u64)> {
         let (&n, _) = self
             .ids
             .iter()
@@ -142,7 +142,7 @@ impl Fixture {
             .ok_or("missing claim group")?;
         Ok((&group.step.owner, n))
     }
-    pub fn owners(&self) -> Vec<psyche_outlets::Owner> {
+    pub fn owners(&self) -> Vec<psys_outlets::Owner> {
         let mut owners = vec![];
         for group in &self.groups {
             if !owners.contains(&group.step.owner) {

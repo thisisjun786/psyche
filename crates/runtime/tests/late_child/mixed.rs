@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
-use psyche_record::{Begun, tools::*};
+use psys_record::{Begun, tools::*};
 use std::io::Write;
 
 const WRITE: &str = "note";
@@ -66,7 +66,7 @@ impl Model for Pair {
         self.wire_after(request, None)
     }
     fn wire_after(&self, request: &Request, prior: Option<&Receipt>) -> Result<Wire, ModelError> {
-        psyche_outlets::wire::wire_after(request, self.format, "stable", prior)
+        psys_outlets::wire::wire_after(request, self.format, "stable", prior)
     }
     fn send<'a>(
         &'a self,

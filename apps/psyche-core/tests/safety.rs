@@ -10,7 +10,7 @@ mod recall;
 mod support;
 
 use conversation::Core;
-use psyche_storage::{large_files::LargeFiles, recovery::Ledger};
+use psys_storage::{large_files::LargeFiles, recovery::Ledger};
 
 #[tokio::test]
 #[ignore = "requires PSYCHE_RECOVERY_TEST_URL for disposable local PostgreSQL 18 with pgvector"]

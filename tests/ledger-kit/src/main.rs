@@ -8,7 +8,7 @@ mod questions;
 mod redraw;
 
 use input::Fixture;
-use psyche_outlets::{Owner, commit::Unsure};
+use psys_outlets::{Owner, commit::Unsure};
 use std::{env, path::Path};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;

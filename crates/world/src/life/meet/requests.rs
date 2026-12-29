@@ -4,7 +4,7 @@ use crate::{
     draw::memory,
     life::{ask, bond, known, ledger::*},
 };
-use contracts::run::{Runs, WorkerError};
+use psys_outlets::run::{Runs, WorkerError};
 use serde_json::{Value, json};
 
 const CHAT: &str = "Tell a passing exchange for both people in one or two short, finished sentences. Let their voices show in an ordinary remark or gesture tied to what they are doing. manner in a sheet is how that one has spoken to the other until now: they are as formal or familiar with them again, whatever their usual way is. A name it gives need not be said each time. If together is true, they came to do this together: show it, and one small thing that came of it. If it is false, each is here on their own, however alike what they are doing sounds. When sought_by names one of them, that one has come to the other with it: show it brought up and how the other takes it, and settle whatever small thing can be settled on the spot. Stay with what both could see or hear. earlier is what the two last went through together: go on from there and never repeat what was already said or found out. If a name is null, say who it is by what can be seen and let nobody use or learn that name. No private thoughts, backstory, promises or changes of heart.";

@@ -11,7 +11,7 @@ use crate::live::{
     transport::{http_client, loopback},
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-use psyche_types::{Cancel, ModelError};
+use psys_types::{Cancel, ModelError};
 use reqwest::Url;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

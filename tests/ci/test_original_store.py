@@ -20,7 +20,7 @@ def test_no_program_reads_the_original_store() -> None:
 
 def test_the_storage_package_leaves_the_original_store_out() -> None:
     packed = subprocess.run(
-        ["cargo", "package", "--list", "--allow-dirty", "--offline", "-p", "psyche-storage"],
+        ["cargo", "package", "--list", "--allow-dirty", "--offline", "-p", "psys-storage"],
         cwd=ROOT, capture_output=True, text=True, check=True,
     ).stdout.splitlines()
     assert "migrations/withdraw.sql" in packed

@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-use psyche_cognition::moirai::Moirai;
-use psyche_outlets::{
+use psys_cognition::moirai::Moirai;
+use psys_outlets::{
     At, BoxFuture, Owner, commit::Unsure, outlets::SourceRef, past::*, run::Worker,
 };
-use psyche_runtime::drive::{seat::FileSeat, worker_test::broken};
-use psyche_world::{Activity, Day, Meeting, Participant, Schedule, World};
+use psys_runtime::drive::{seat::FileSeat, worker_test::broken};
+use psys_world::{Activity, Day, Meeting, Participant, Schedule, World};
 use std::sync::Arc;
 
 const HOUR: u64 = 3_600_000;

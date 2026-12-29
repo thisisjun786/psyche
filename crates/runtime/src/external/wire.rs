@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-use psyche_outlets::worker::{Artifact, Progress, Protocol};
+use psys_outlets::worker::{Artifact, Progress, Protocol};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Read};

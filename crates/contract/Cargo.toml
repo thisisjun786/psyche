@@ -1,10 +1,16 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 [package]
-name = "psyche-contract"
+name = "psys-contract"
+description = "Reads and checks the product declaration of an agent built on Psyche"
 version.workspace = true
-edition = "2024"
+edition.workspace = true
 license.workspace = true
-publish = false
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+keywords = ["agent", "llm", "config", "manifest"]
+categories = ["config", "artificial-intelligence"]
+publish = true
 
 [dependencies]
 semver = { version = "1.0.28", features = ["serde"] }

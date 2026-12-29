@@ -6,11 +6,11 @@ mod records;
 
 use crate::{Ledger, ledger::number};
 use anyhow::{Result, ensure};
-use psyche_cognition::mind::{
+use psys_cognition::mind::{
     engine::{Engine, NAME},
     ports::View,
 };
-use psyche_outlets::{
+use psys_outlets::{
     At, BoxFuture, Owner,
     commit::{
         Claim, Claimed, Commit, Committed, Proposal, Record, RecordReader, Refusal, Step, StepKey,

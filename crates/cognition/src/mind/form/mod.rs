@@ -11,7 +11,7 @@ mod tests;
 use super::claim::{Claim, Moment};
 pub(crate) use batch::grouped_chunks;
 pub use batch::{Chunk, chunks};
-use psyche_types::{Asked, CallProfile, Owner};
+use psys_types::{Asked, CallProfile, Owner};
 use serde::Serialize;
 use serde_json::Value;
 

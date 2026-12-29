@@ -7,15 +7,15 @@ use super::{
     claims::{self, Facts},
     words::{self, Turn},
 };
-use psyche_outlets::{
+use psys_outlets::{
     BoxFuture,
     model::{
         Affinity, Answering, Block, Diagnostic, Format, Model, ModelError, Piece, Receipt, Request,
         Role, Stop, Wire,
     },
 };
-use psyche_record::Sessions;
-use psyche_types::{Cancel, SessionKey};
+use psys_record::Sessions;
+use psys_types::{Cancel, SessionKey};
 use sha2::{Digest, Sha256};
 use std::collections::VecDeque;
 
@@ -325,7 +325,7 @@ impl<'a> Checked<'a> {
         if let Block::Call { args, .. } = &mut block
             && self.exclusions.repeats(&args.0)
         {
-            args.0 = psyche_record::MASKED_ARGUMENTS.into();
+            args.0 = psys_record::MASKED_ARGUMENTS.into();
         }
         block
     }
@@ -437,14 +437,14 @@ mod tests {
     #[tokio::test]
     async fn duplicate_fields_cannot_hide_a_late_value_in_a_signed_block() {
         let dir = tempfile::tempdir().unwrap();
-        let owner = psyche_types::Owner::new("p", "u", "a").unwrap();
+        let owner = psys_types::Owner::new("p", "u", "a").unwrap();
         let user = Exclusions::open(dir.path(), &owner, &[]).unwrap();
         user.talk.lock().unwrap().late = vec![(Kind::Room, "4417".into())];
         let opaque = |text: &str| {
             Piece::Block(Block::Opaque {
                 model: "fixture".into(),
                 provider: Format::Responses.name().into(),
-                raw: psyche_types::Json(text.into()),
+                raw: psys_types::Json(text.into()),
             })
         };
         let safe = opaque(r#"{"type":"reasoning", "id":"r1","id":"r2"}"#);
@@ -474,7 +474,7 @@ mod tests {
     #[tokio::test]
     async fn a_private_answer_also_hides_a_late_value() {
         let dir = tempfile::tempdir().unwrap();
-        let owner = psyche_types::Owner::new("p", "u", "a").unwrap();
+        let owner = psys_types::Owner::new("p", "u", "a").unwrap();
         let user = Exclusions::open(dir.path(), &owner, &[]).unwrap();
         user.talk.lock().unwrap().late = vec![(Kind::Room, "4417".into())];
         let pieces = VecDeque::from([
@@ -499,7 +499,7 @@ mod tests {
     #[tokio::test]
     async fn a_late_exclusion_hides_the_rest_of_a_partly_shown_value() {
         let dir = tempfile::tempdir().unwrap();
-        let owner = psyche_types::Owner::new("p", "u", "a").unwrap();
+        let owner = psys_types::Owner::new("p", "u", "a").unwrap();
         for (value, shown, rest, expected) in [
             (
                 "44172903",
@@ -559,7 +559,7 @@ mod tests {
     #[tokio::test]
     async fn a_preview_never_shows_half_of_a_value_with_two_sentences() {
         let dir = tempfile::tempdir().unwrap();
-        let owner = psyche_types::Owner::new("p", "u", "a").unwrap();
+        let owner = psys_types::Owner::new("p", "u", "a").unwrap();
         let user = Exclusions::open(dir.path(), &owner, &[]).unwrap();
         user.talk.lock().unwrap().late = vec![(
             Kind::Named("gate passphrase".into()),

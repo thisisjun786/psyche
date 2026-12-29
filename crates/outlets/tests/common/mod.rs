@@ -2,7 +2,7 @@
 //! A small seat in memory. `off` leaves one rule out.
 mod write;
 
-use psyche_outlets::{At, BoxFuture, Owner, commit::*, outlets::SourceRef, seat_test::Bench};
+use psys_outlets::{At, BoxFuture, Owner, commit::*, outlets::SourceRef, seat_test::Bench};
 use std::{
     collections::BTreeMap,
     sync::{Arc, Mutex},

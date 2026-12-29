@@ -38,7 +38,7 @@ Build from the workspace root. Make sure the endpoint, key and model names
 are already in the environment before running `ingest` or `answer`.
 
 ```sh
-cargo build --release --locked -p psyche-mind-cli
+cargo build --release --locked -p psys-mind-cli
 mind="${CARGO_TARGET_DIR:-target}/release/psyche-mind"
 "$mind" fetch
 "$mind" ingest --space travel <<'JSONL'
@@ -204,6 +204,6 @@ attempts, retries, failures and token usage. `calls.by_stage` separates
 the stages. Unknown provider token counts can be null. Times ending in
 `_us` are microseconds and those ending in `_ms` are milliseconds.
 
-Run `cargo test --locked -p psyche-mind-cli --features test-embed` for
+Run `cargo test --locked -p psys-mind-cli --features test-embed` for
 offline tests, including restart, withdrawal, embedding failures and the
 text sent to a local test endpoint.

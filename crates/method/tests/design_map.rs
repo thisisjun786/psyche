@@ -6,11 +6,11 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::{env, fs, io};
 
-use psyche_method::design_map::{
+use psys_method::design_map::{
     Checkout, Decision, DecisionKind, DesignMap, Dialogue, Error, Format, Issue, Proof, Status,
 };
-use psyche_method::kit::{Assembly, Check, Evidence, Judgment, Kit, Playbook, Scenario};
-use psyche_method::{Layer, Library};
+use psys_method::kit::{Assembly, Check, Evidence, Judgment, Kit, Playbook, Scenario};
+use psys_method::{Layer, Library};
 use serde_json::{Value, json};
 
 const DRAFT: &str = "berths/assign-by-draft";

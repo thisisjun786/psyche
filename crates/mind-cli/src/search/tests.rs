@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
-use psyche_cognition::mind::{
+use psys_cognition::mind::{
     claim::{Claim, Kind, Span},
     engine::{NAME, kind},
     ports::Batch,
     recall::MemoryView,
 };
-use psyche_outlets::{
+use psys_outlets::{
     Json,
     commit::{Claimed, Commit, Committed, Proposal, Step, StepKey},
     outlets::{Seen, SourceRef},
@@ -192,7 +192,7 @@ async fn fitting_opening_is_byte_identical() -> Result<()> {
         deadline: At(3001),
         cancel: Default::default(),
     };
-    let full = psyche_outlets::outlets::Plug::<Opening>::at(&engine, &input, &cx)
+    let full = psys_outlets::outlets::Plug::<Opening>::at(&engine, &input, &cx)
         .await
         .unwrap();
     assert_eq!(full.len(), 1);

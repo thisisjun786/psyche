@@ -19,7 +19,7 @@ use super::{
     ports::{Item, Kept},
     thought::{Material, Offer, Question, Thought},
 };
-use psyche_outlets::Json;
+use psys_outlets::Json;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Default)]

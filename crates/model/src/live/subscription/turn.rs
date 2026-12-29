@@ -3,7 +3,7 @@
 mod responses;
 
 use crate::live::failure::invalid_wire;
-use psyche_types::{Format, ModelError};
+use psys_types::{Format, ModelError};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, value::RawValue};
 use sha2::{Digest, Sha256};

@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
-use psyche_outlets::commit::RecordReader;
-use psyche_outlets::{
+use psys_outlets::commit::RecordReader;
+use psys_outlets::{
     BoxFuture,
     commit::Claimed,
     model::{Answering, Model},
     run::{Asked, Private, Todo, WorkerError},
 };
-use psyche_types::{At, Json, ModelError, Piece, Proposal, Request, Step, StepKey, Wire};
+use psys_types::{At, Json, ModelError, Piece, Proposal, Request, Step, StepKey, Wire};
 use std::{
     io::{BufRead, BufReader, Write},
     process::{Command, Stdio},
@@ -122,10 +122,10 @@ struct Script {
 
 impl Model for Script {
     fn wire(&self, request: &Request) -> Result<Wire, ModelError> {
-        use psyche_outlets::wire::{affinity, wire};
+        use psys_outlets::wire::{affinity, wire};
         wire(
             request,
-            psyche_outlets::model::Format::Messages,
+            psys_outlets::model::Format::Messages,
             &affinity(request, b"asks"),
         )
     }
@@ -137,7 +137,7 @@ impl Model for Script {
     ) -> BoxFuture<'a, Result<Box<dyn Answering + 'a>, ModelError>> {
         Box::pin(async {
             let call = self.calls.fetch_add(1, Ordering::SeqCst) + 1;
-            let pieces = [(self.answer)(call)?, Piece::End(psyche_types::Stop::Done)];
+            let pieces = [(self.answer)(call)?, Piece::End(psys_types::Stop::Done)];
             Ok(Box::new(Reply(pieces.into_iter())) as Box<dyn Answering>)
         })
     }

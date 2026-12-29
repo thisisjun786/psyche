@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Script only the live handle and directory operations missing from the skeleton.
-use psyche_core::cli::{Exit, Options};
-use psyche_core::guides::Snapshot;
-use psyche_core::input;
-use psyche_core::listing::{CacheReceipt, Row};
-use psyche_core::program::{Backend, Connection, Failure, Folder, Start};
-use psyche_core::protocol::{self, Event, Outcome, QuestionReason, Request};
-use psyche_core::session::Input;
-use psyche_outlets::{replay::replay, store::StoreError, usage, wire};
-use psyche_permission::{Gate, Rules};
-use psyche_record::{FileStore, Session};
-use psyche_types::{
+use psys::cli::{Exit, Options};
+use psys::guides::Snapshot;
+use psys::input;
+use psys::listing::{CacheReceipt, Row};
+use psys::program::{Backend, Connection, Failure, Folder, Start};
+use psys::protocol::{self, Event, Outcome, QuestionReason, Request};
+use psys::session::Input;
+use psys_outlets::{replay::replay, store::StoreError, usage, wire};
+use psys_permission::{Gate, Rules};
+use psys_record::{FileStore, Session};
+use psys_types::{
     Act, Answer, Block, Call, ChildGrant, Delivery, Entry, Format, How, Item, Json, Kind, Lane,
     Limits, Message, MessageId, Opening, Owner, QuestionId, RunId, SessionKey, Stop, Usage, Wire,
 };
@@ -101,7 +101,7 @@ impl Script {
         self.interrupted_with_note(None)
     }
 
-    fn interrupted_with_note(&self, note: Option<psyche_types::Note>) -> Journal {
+    fn interrupted_with_note(&self, note: Option<psys_types::Note>) -> Journal {
         let run = RunId(self.next_run.fetch_add(1, Ordering::Relaxed));
         let mut journal = self.journal("NAME", run).unwrap();
         let options = Options {
@@ -149,9 +149,9 @@ impl Journal {
     }
 
     fn opening(&mut self, options: &Options, format: Format, folder: &Folder) {
-        use psyche_outlets::outlets::{Cx, OpeningIn, Plugs};
-        use psyche_types::{At, Cancel};
-        let plugs = psyche_kit::assembly::assemble(
+        use psys_outlets::outlets::{Cx, OpeningIn, Plugs};
+        use psys_types::{At, Cancel};
+        let plugs = psys_kit::assembly::assemble(
             Plugs::default(),
             folder.instructions.clone(),
             input::opening_notes(&folder.guides),
@@ -273,16 +273,14 @@ impl Journal {
 
 #[test]
 fn offline_cache_reports_exact_positions_while_the_writer_is_open() {
-    use psyche_core::{cli::Command, live::App, program::execute};
+    use psys::{cli::Command, live::App, program::execute};
 
     let script = Script::default();
     let key = SessionKey {
         owner: Owner::new("psyche", "local", "core").unwrap(),
         name: "offline".into(),
     };
-    let store = psyche_record::Sessions::at(&script.dir)
-        .create(&key)
-        .unwrap();
+    let store = psys_record::Sessions::at(&script.dir).create(&key).unwrap();
     let runtime = Builder::new_current_thread().build().unwrap();
     let gate = Gate::new(Box::new(Deny));
     let session = runtime
@@ -307,7 +305,7 @@ fn offline_cache_reports_exact_positions_while_the_writer_is_open() {
     let rejected = journal.append(Entry::Used(receipt.clone()));
     assert_eq!((rejected.seq, rejected.run), (6, RunId(27)));
 
-    use psyche_runtime::drive::receipts::{Attempt, FileReceipts, Outlet};
+    use psys_runtime::drive::receipts::{Attempt, FileReceipts, Outlet};
     let files = FileReceipts::at(&script.dir);
     for (agent, engine) in [("core", "moirai"), ("world", "world")] {
         let owner = Owner::new("psyche", "local", agent).unwrap();
@@ -416,13 +414,13 @@ fn offline_cache_reports_exact_positions_while_the_writer_is_open() {
 #[test]
 fn a_saved_question_cannot_export_a_private_note() {
     let script = Script::default();
-    let mut journal = script.interrupted_with_note(Some(psyche_types::Note {
+    let mut journal = script.interrupted_with_note(Some(psys_types::Note {
         text: "private memory".into(),
         from: vec![],
-        seen: psyche_types::Seen::ModelOnly,
+        seen: psys_types::Seen::ModelOnly,
     }));
     let question = journal.append(Entry::Question {
-        why: psyche_types::QuestionWhy::Unknown,
+        why: psys_types::QuestionWhy::Unknown,
         id: QuestionId(9),
         call_id: "call-1".into(),
         call: Call {
@@ -446,7 +444,7 @@ fn reopened_permission_uses_first_proposal_and_exact_revised_arguments() {
     drop(script.interrupted());
     let mut journal = script.journal("NAME", RunId(1)).unwrap();
     let question = journal.append(Entry::Question {
-        why: psyche_types::QuestionWhy::Permission,
+        why: psys_types::QuestionWhy::Permission,
         id: QuestionId(9),
         call_id: "call-1".into(),
         call: Call {
@@ -621,7 +619,7 @@ impl Backend for Script {
                 state.instructions = options.instructions;
                 state.guides = guides;
             } else if pending.is_none()
-                && let Some(note) = psyche_core::guides::change_note(&state.guides, &guides)
+                && let Some(note) = psys::guides::change_note(&state.guides, &guides)
             {
                 journal.append(Entry::Note("folder".into(), input::guide_note(note)));
                 state.guides = guides;
@@ -680,7 +678,7 @@ impl Live {
             panic!("expected the interrupted shell call")
         };
         let question = self.journal.append(Entry::Question {
-            why: psyche_types::QuestionWhy::Unknown,
+            why: psys_types::QuestionWhy::Unknown,
             id: QuestionId(1),
             call_id: id.clone(),
             call: Call {
@@ -757,7 +755,7 @@ impl Connection for Live {
             };
             assert_eq!(message.delivery, Delivery::Boundary);
             let Entry::Question {
-                why: psyche_types::QuestionWhy::Unknown,
+                why: psys_types::QuestionWhy::Unknown,
                 id: q,
                 call_id,
                 call,

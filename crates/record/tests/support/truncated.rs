@@ -17,7 +17,7 @@ async fn only_trusted_cuts_mask_a_partial_value_and_only_normal_results_reopen()
     let dir = std::env::temp_dir().join(format!("limited-{}", std::process::id()));
     std::fs::create_dir(&dir).unwrap();
     let path = dir.join("s");
-    let store = psyche_record::FileStore::open(&path).unwrap();
+    let store = psys_record::FileStore::open(&path).unwrap();
     let mut writer = store.open(key("s")).await.unwrap().writer;
     store.append(&mut writer, 0, seed.read()).await.unwrap();
     drop(store);
@@ -88,6 +88,6 @@ async fn a_limited_late_result_keeps_its_slot() {
     .unwrap();
     let item = s.record(limited("a", "violet", 6, true)).await.unwrap();
     assert!(
-        matches!(item.event,Entry::LateTool{text,how:How::Failed,..} if text==psyche_masking::SECRET)
+        matches!(item.event,Entry::LateTool{text,how:How::Failed,..} if text==psys_masking::SECRET)
     );
 }

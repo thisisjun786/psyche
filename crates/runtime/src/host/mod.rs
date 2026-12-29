@@ -7,23 +7,23 @@ pub(crate) mod outbound;
 pub mod preview;
 pub mod private;
 pub mod session;
-use psyche_outlets::{
+use psys_outlets::{
     commit::{RecordReader, Unsure},
     outlets::SourceRef,
 };
 
-use psyche_types::{ModelError, Request, Wire};
+use psys_types::{ModelError, Request, Wire};
 
 /// The masking of model requests, for embedding, reranking and image requests.
 /// `hidden` holds the product's own protected values.
 #[must_use]
-pub fn screen(hidden: Vec<String>) -> std::sync::Arc<dyn psyche_outlets::Screen> {
+pub fn screen(hidden: Vec<String>) -> std::sync::Arc<dyn psys_outlets::Screen> {
     std::sync::Arc::new(Masking(hidden))
 }
 
 struct Masking(Vec<String>);
 
-impl psyche_outlets::Screen for Masking {
+impl psys_outlets::Screen for Masking {
     fn clean(&self, text: &str) -> Option<String> {
         outbound::Privacy(&self.0).text(text).ok()
     }

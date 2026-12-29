@@ -25,7 +25,7 @@ RELEASE_LIST = "LICENSES/release-notices.txt"
 ARCHIVES = {"psyche-server", "psyche"}
 COLUMNS = ["Slice", "Paths", "Source", "Licence", "Notice files", "Source offer", "Ships in", "Decision"]
 NOTICE_NAME = re.compile(r"^(LICEN[SC]E|NOTICE|COPYING|UNLICENSE|THIRD-PARTY|UPSTREAM|PATENTS)")
-SECOND_CORE = "psyche-second-core"
+SECOND_CORE = "psys-second-core"
 # This test checks the design map of the whole checkout, including the application.
 WHOLE_CHECKOUT_TEST = "psyches_own_map_passes_without_the_external_toolkit"
 MARKER = re.compile(r"\b(vendored|adapted|ported) from\b", re.IGNORECASE)
@@ -267,6 +267,9 @@ def check(root: Path, *, test_engines: bool = False, test_second_core: bool = Fa
         if path.startswith("LICENSES/"):
             if path != RELEASE_LIST and path not in named_notices and path not in all_carried:
                 errors.append(f"{path}: no row of {TABLE} names it as a notice file")
+            continue
+        # Each published package links the root licence into its own folder.
+        if (root / path).is_symlink() and (root / path).resolve() == (root / "LICENSE").resolve():
             continue
         if not in_row and NOTICE_NAME.match(Path(path).name):
             errors.append(f"{path}: a licence, notice or source-record file outside every row of {TABLE}")

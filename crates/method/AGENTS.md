@@ -1,4 +1,4 @@
-# Larnax (`psyche-method`)
+# Larnax (`psys-method`)
 
 Start with the [standalone library](README.md#standalone-library) for method selection, review and kit checks. The [Larnax guide](LIBRARY-GUIDE.md) covers authoring decisions for hosts.
 
@@ -45,7 +45,7 @@ The standalone crate does not load the whole catalog. A host brings its own read
 From the repository root, run the standalone tests and asset checks.
 
 ```sh
-cargo test --locked -p psyche-method
+cargo test --locked -p psys-method
 python3 scripts/ci/check_library_tests.py
 python3 scripts/ci/check_skill_homes.py
 python3 scripts/dev/skill_reach.py --check-reach

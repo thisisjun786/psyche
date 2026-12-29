@@ -3,11 +3,11 @@
 //! in PgView's disposable index. Only the trusted host opens this adapter.
 use super::{Moment, Owner, Pool, Ref, Unsure, key};
 use deadpool_postgres::Transaction;
-use psyche_cognition::mind::{
+use psys_cognition::mind::{
     hygiene::{LastRank, Memory, Signal, Stored},
     recall::{RankAudit, Selection, Usage, Withdrawals},
 };
-use psyche_outlets::outlets::SourceRef;
+use psys_outlets::outlets::SourceRef;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
@@ -141,7 +141,7 @@ impl<'a> MemoryBook<'a> {
     ) -> Result<Vec<(Entry, f64)>> {
         // Match the restore-time expression index. Keeping the predicate on
         // the original table lets PostgreSQL use GIN before ranking candidates.
-        let split = |text: &str| psyche_storage::schema::MEMORY_TERMS.replace("@text@", text);
+        let split = |text: &str| psys_storage::schema::MEMORY_TERMS.replace("@text@", text);
         let text = split("m.payload->'memory'->>'text'");
         let query = split("$8::text");
         let sql = format!(

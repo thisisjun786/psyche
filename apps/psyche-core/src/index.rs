@@ -6,9 +6,9 @@ use crate::{
     listing::{CacheReceipt, Row},
     program::Failure,
 };
-use psyche_outlets::store::StoreError;
-use psyche_record::{Session, Sessions};
-use psyche_types::{Entry, Owner, RunId, SessionKey};
+use psys_outlets::store::StoreError;
+use psys_record::{Session, Sessions};
+use psys_types::{Entry, Owner, RunId, SessionKey};
 use std::path::Path;
 
 /// Test fixture for the original journal namespace.
@@ -83,7 +83,7 @@ pub fn list(owner: &Owner, dir: &Path) -> Result<Vec<Row>, Failure> {
 pub(crate) fn latest(
     owner: &Owner,
     dir: &Path,
-    fits: impl Fn(&psyche_types::Opening) -> bool,
+    fits: impl Fn(&psys_types::Opening) -> bool,
 ) -> Result<Option<String>, Failure> {
     crate::recovery_sessions::ready(dir)?;
     let db = Sessions::at(dir);
@@ -102,7 +102,7 @@ pub(crate) fn latest(
         .map(|key| key.name))
 }
 
-pub(crate) fn parent(items: &[psyche_types::Item]) -> Option<&SessionKey> {
+pub(crate) fn parent(items: &[psys_types::Item]) -> Option<&SessionKey> {
     match &items.first()?.event {
         Entry::Opened(opening) => Some(&opening.parent.as_ref()?.parent),
         _ => None,
@@ -204,7 +204,7 @@ pub fn receipts(owner: &Owner, dir: &Path, name: &str) -> Result<Vec<CacheReceip
     Ok(usage(items))
 }
 
-fn usage(items: Vec<psyche_types::Item>) -> Vec<CacheReceipt> {
+fn usage(items: Vec<psys_types::Item>) -> Vec<CacheReceipt> {
     items
         .into_iter()
         .filter_map(|item| match item.event {

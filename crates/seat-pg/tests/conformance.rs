@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 mod common;
 use common::{client, config, name};
-use psyche_outlets::{BoxFuture, commit::Commit, seat_test};
-use psyche_outlets::{driver_seat_test as driver, seat::DriverSeat};
-use psyche_seat_pg::PostgresSeat;
-use psyche_types::SourceRef;
+use psys_outlets::{BoxFuture, commit::Commit, seat_test};
+use psys_outlets::{driver_seat_test as driver, seat::DriverSeat};
+use psys_seat_pg::PostgresSeat;
+use psys_types::SourceRef;
 use tokio::runtime::Runtime;
 
 struct Bench<'a> {

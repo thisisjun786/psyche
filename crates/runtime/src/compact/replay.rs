@@ -1,5 +1,5 @@
 use super::{Error, Group};
-use psyche_types::{Entry, Item, Shortened};
+use psys_types::{Entry, Item, Shortened};
 
 /// The node ID and its inclusive cursor come from the same durable item.
 /// A raw receipt can leave a gap between typed sequence numbers.

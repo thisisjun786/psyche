@@ -192,7 +192,7 @@ impl Snapshot {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use psyche_outlets::seat_test::block;
+    use psys_outlets::seat_test::block;
     use std::{
         pin::pin,
         task::{Context, Waker},

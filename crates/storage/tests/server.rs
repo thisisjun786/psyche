@@ -2,7 +2,7 @@
 //! Runs the shipped PostgreSQL programs. Set PSYCHE_POSTGRES_PROGRAMS to the
 //! unpacked archive and run as an ordinary user.
 #![cfg(unix)]
-use psyche_storage::server::{Error, Server};
+use psys_storage::server::{Error, Server};
 use std::{
     fs,
     os::unix::fs::PermissionsExt,

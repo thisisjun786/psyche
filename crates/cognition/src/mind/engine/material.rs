@@ -7,7 +7,7 @@ use crate::mind::{
     ports::{Hit, Item, Kept, Scope, Use, View},
     thought::Material,
 };
-use psyche_outlets::{Cancel, Owner, commit::Unsure, outlets::SourceRef, run::WorkerError};
+use psys_outlets::{Cancel, Owner, commit::Unsure, outlets::SourceRef, run::WorkerError};
 use std::collections::{BTreeMap, BTreeSet};
 
 // Leave room for the seed, original lines and hits already supplied by another path.
@@ -369,7 +369,7 @@ mod tests {
 
     #[test]
     fn a_tie_crossing_the_path_limit_does_not_hide_the_first_claim() {
-        let hits = psyche_outlets::seat_test::block(ranked(&Numbers::default(), |n| {
+        let hits = psys_outlets::seat_test::block(ranked(&Numbers::default(), |n| {
             std::future::ready(Ok((1..=70).rev().take(n).map(|id| hit(id, 1.)).collect()))
         }))
         .unwrap();

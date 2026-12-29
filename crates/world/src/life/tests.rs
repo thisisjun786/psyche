@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::{ask, ledger::*, support::*};
-use contracts::Json;
+use psys_outlets::Json;
 use serde_json::{Value, json};
 
 fn gap() -> Body {

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
-use psyche_record::{SummaryId, SummaryPage};
+use psys_record::{SummaryId, SummaryPage};
 
 fn shortened(cut: u64, text: &str) -> Entry {
     Entry::Shortened(Shortened {

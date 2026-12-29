@@ -13,7 +13,7 @@ use crate::mind::{
     claim::{Confidence, Moment, Ref},
     ports::PeerRows,
 };
-use psyche_outlets::{
+use psys_outlets::{
     At, Cancel, Owner,
     commit::{Proposal, Step},
     outlets::SourceRef,

@@ -7,7 +7,7 @@ for every product.
 
 ## Run it
 
-[`psyche_storage::server::Server`](../../src/server.rs) takes the unpacked
+[`psys_storage::server::Server`](../../src/server.rs) takes the unpacked
 archive and one private folder. A product supplies only these two paths.
 
 - `lease()` starts the server if needed and holds it. The last lease to be
@@ -91,7 +91,7 @@ Set `PSYCHE_POSTGRES_PROGRAMS` to an unpacked archive to test the lifecycle and
 an update between two versions of Psyche:
 
 ```sh
-cargo nextest run --locked -p psyche-storage --features postgres-tests --test server
+cargo nextest run --locked -p psys-storage --features postgres-tests --test server
 apps/psyche-core/tests/update.sh
 ```
 

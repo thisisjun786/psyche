@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Exercise both engine hooks against the same unconfigured Icarus runner.
-use psyche_behavior::advice::suggest;
-use psyche_cognition::mind::{
+use psys_behavior::advice::suggest;
+use psys_cognition::mind::{
     claim::{Moment, Ref},
     ports::{Batch, Mark, Said, View},
     recall::{MemoryView, Query, TypedJudge, recall},
 };
-use psyche_outlets::{At, Owner, judgment::JudgmentScope};
-use psyche_runtime::judgment::{JudgmentHost, JudgmentReceipt, JudgmentRunner};
+use psys_outlets::{At, Owner, judgment::JudgmentScope};
+use psys_runtime::judgment::{JudgmentHost, JudgmentReceipt, JudgmentRunner};
 use std::sync::Arc;
 
 struct Local(JudgmentScope);

@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! A seat for tests that suspends where a database would. It exposes neither
 //! withdrawal nor any file method, so a caller cannot depend on one.
-use psyche_outlets::{
+use psys_outlets::{
     BoxFuture,
     commit::*,
     seat::{Disposition, DriverSeat, SourceSeat},
 };
-use psyche_types::{At, Owner, SourceRef};
+use psys_types::{At, Owner, SourceRef};
 
 pub struct Alternate<S>(pub S);
 

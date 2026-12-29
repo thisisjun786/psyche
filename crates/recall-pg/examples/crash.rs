@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Run through tests/crash.sh against the dedicated crash database.
 use deadpool_postgres::{Manager, Pool};
-use psyche_cognition::mind::{
+use psys_cognition::mind::{
     claim::{Claim, Kind, Moment, Quote, Ref, Span},
     ports::{Batch, Mark, Said, View},
 };
-use psyche_outlets::Owner;
-use psyche_recall_pg::PgView;
+use psys_outlets::Owner;
+use psys_recall_pg::PgView;
 use serde_json::json;
 use std::{env, error::Error, io::Write, time::Duration};
 use tokio_postgres::{Config, NoTls};

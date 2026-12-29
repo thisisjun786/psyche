@@ -3,10 +3,10 @@
 //! corrections, then open commitments, then everything the engines selected.
 //! Plug names decide the class. No engine is imported and no note is parsed.
 use crate::windows::Windows;
-use psyche_behavior::{Assembler, Evidence, Priority};
-use psyche_outlets::outlets::{HeardIn, NeedsCompaction, SelectNotes};
-use psyche_runtime::estimate_tokens;
-use psyche_types::{Block, Note, Request, SessionKey, SourceRef};
+use psys_behavior::{Assembler, Evidence, Priority};
+use psys_outlets::outlets::{HeardIn, NeedsCompaction, SelectNotes};
+use psys_runtime::estimate_tokens;
+use psys_types::{Block, Note, Request, SessionKey, SourceRef};
 
 pub(crate) struct Selection {
     pub key: SessionKey,
@@ -109,7 +109,7 @@ impl SelectNotes for Selection {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use psyche_types::{Affinity, ConversationItem, Instructions, Lane, Owner, Role, Seen};
+    use psys_types::{Affinity, ConversationItem, Instructions, Lane, Owner, Role, Seen};
 
     fn key() -> SessionKey {
         SessionKey {

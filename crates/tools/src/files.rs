@@ -12,7 +12,7 @@
 //! `Reach::Any` drops the containment rules for a caller that already has the
 //! host account's full access. The kernel resolves links, parents and mounts.
 
-use psyche_tools::output::MAX_BYTES;
+use psys_tools::output::MAX_BYTES;
 use regex::Regex;
 use std::borrow::Cow;
 use std::collections::BTreeSet;

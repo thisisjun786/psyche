@@ -13,19 +13,19 @@ mod rebuild_mask;
 #[path = "live/stop.rs"]
 mod stop;
 
-use psyche_outlets::commit::RecordReader;
-use psyche_outlets::{
+use psys_outlets::commit::RecordReader;
+use psys_outlets::{
     BoxFuture,
     model::{Answering, Diagnostic, Model},
     store::StoreError,
 };
-use psyche_permission::{Gate, Rules};
-use psyche_record::FileStore;
-use psyche_runtime::{
+use psys_permission::{Gate, Rules};
+use psys_record::FileStore;
+use psys_runtime::{
     Error, Event, EventKind, Events, How, Icarus, Live, Parts, Status, Stopped,
     drive::seat::FileSeat,
 };
-use psyche_types::*;
+use psys_types::*;
 use std::sync::{Arc, Mutex};
 use tokio::sync::Notify;
 use tokio::time::{Duration, timeout};
@@ -75,13 +75,13 @@ impl Answering for Pieces {
 impl Model for Script {
     fn wire_after(&self, request: &Request, prior: Option<&Receipt>) -> Result<Wire, ModelError> {
         match self.format {
-            Some(format) => psyche_outlets::wire::wire_after(request, format, "stable", prior),
+            Some(format) => psys_outlets::wire::wire_after(request, format, "stable", prior),
             None => self.wire(request),
         }
     }
     fn wire(&self, request: &Request) -> Result<Wire, ModelError> {
         if let Some(format) = self.format {
-            return psyche_outlets::wire::wire(request, format, "stable");
+            return psys_outlets::wire::wire(request, format, "stable");
         }
         common::render(request)
     }
@@ -246,7 +246,7 @@ fn parts(dir: &tempfile::TempDir, model: Arc<Script>) -> Parts {
     parts_with_store(dir, model, std::convert::identity)
 }
 
-fn parts_with_store<S: psyche_outlets::Store + 'static>(
+fn parts_with_store<S: psys_outlets::Store + 'static>(
     dir: &tempfile::TempDir,
     model: Arc<Script>,
     wrap: fn(FileStore) -> S,
@@ -333,10 +333,7 @@ async fn a_missing_journal_reports_the_loss_before_sending_any_words() {
     assert!(matches!(error, Error::Store(StoreError::Unsure(_))));
     assert!(error.to_string().contains("deleted or moved"));
     assert_eq!(live.close().await, Err(error));
-    assert_eq!(
-        live.health().cause(),
-        Some(psyche_runtime::Module::Mnemosyne)
-    );
+    assert_eq!(live.health().cause(), Some(psys_runtime::Module::Mnemosyne));
     assert!(model.sent.lock().unwrap().is_empty());
     assert!(!path.exists());
 }
@@ -423,8 +420,8 @@ async fn refused_openings_leave_the_recorded_settings_intact() {
 
 #[tokio::test]
 async fn masked_plug_name_collisions_refuse_creation_and_resume_without_writes() {
-    use psyche_outlets::outlets::{Cx, Heard, HeardIn, Plug, PlugError, Plugs};
-    use psyche_runtime::host::dispatch::Dispatcher;
+    use psys_outlets::outlets::{Cx, Heard, HeardIn, Plug, PlugError, Plugs};
+    use psys_runtime::host::dispatch::Dispatcher;
 
     struct Listener(&'static str);
     impl Plug<Heard> for Listener {
@@ -773,13 +770,13 @@ async fn retry_wait_stops_without_advancing_time() {
 
 #[tokio::test(start_paused = true)]
 async fn reopen_retry_waits_only_the_remaining_time() {
-    use psyche_loop::{Event as Input, ModelError as Failure};
+    use psys_loop::{Event as Input, ModelError as Failure};
     use std::time::{SystemTime, UNIX_EPOCH};
 
     for stored in [Some(7000), None] {
         let dir = tempfile::tempdir().unwrap();
         let gate = Gate::new(Box::new(Deny));
-        let mut session = psyche_record::Session::open(
+        let mut session = psys_record::Session::open(
             key(),
             RunId(1),
             &gate,
@@ -895,10 +892,9 @@ async fn provider_backoff_survives_a_cut_at_the_failed_reply() {
     assert!(prefix.contains(r#"\"event\":\"failed\""#));
     std::fs::write(&path, &prefix).unwrap();
     let gate = Gate::new(Box::new(Deny));
-    let saved =
-        psyche_record::Session::open(key(), RunId(1), &gate, FileStore::open(&path).unwrap())
-            .await
-            .unwrap();
+    let saved = psys_record::Session::open(key(), RunId(1), &gate, FileStore::open(&path).unwrap())
+        .await
+        .unwrap();
     let at = saved.items().unwrap().last().unwrap().at.0;
     drop(saved);
     let remaining = || {
@@ -1312,7 +1308,7 @@ async fn committed_note(seat: &FileSeat) -> Note {
 }
 
 async fn committed_note_from(seat: &FileSeat, sources: Vec<SourceRef>) -> Note {
-    use psyche_outlets::commit::{Claimed, Commit};
+    use psys_outlets::commit::{Claimed, Commit};
     seat.start("garden").await.unwrap();
     let step = Step {
         engine: "garden".into(),
@@ -1345,9 +1341,9 @@ async fn open_with_past_line(
     dir: &tempfile::TempDir,
     model: Arc<Script>,
     seat: Arc<FileSeat>,
-) -> (Live, Events, psyche_outlets::past::Stretch, SourceRef) {
-    use psyche_outlets::past::{Past, What};
-    use psyche_record::Sessions;
+) -> (Live, Events, psys_outlets::past::Stretch, SourceRef) {
+    use psys_outlets::past::{Past, What};
+    use psys_record::Sessions;
     let db = Sessions::at(dir.path().join("sessions"));
     let store = db.clone();
     let mut parts = Parts::new(model, Gate::new(Box::new(Deny)), move |k| {
@@ -1385,11 +1381,11 @@ async fn open_with_past_line(
 
 #[tokio::test]
 async fn forget_original_past_line_changes_the_stretch_and_fences_learning() {
-    use psyche_outlets::{
+    use psys_outlets::{
         commit::{Claimed, Commit},
         past::Past,
     };
-    use psyche_record::Sessions;
+    use psys_record::Sessions;
     let dir = tempfile::tempdir().unwrap();
     let seat = Arc::new(FileSeat::open(dir.path().join("seat")).unwrap());
     seat.start("reader").await.unwrap();
@@ -1408,12 +1404,12 @@ async fn forget_original_past_line_changes_the_stretch_and_fences_learning() {
     assert_eq!(after.revision, before.revision + 2);
     let surviving = reopened.stretch(&owner, &after).await.unwrap().unwrap();
     assert_eq!(surviving.lines.len() + 2, old.lines.len());
-    let kept = |l: &psyche_outlets::past::Line| {
+    let kept = |l: &psys_outlets::past::Line| {
         l.source != line
             && !matches!(
                 &l.what,
-                psyche_outlets::past::What::Said {
-                    by: psyche_outlets::past::By::Agent,
+                psys_outlets::past::What::Said {
+                    by: psys_outlets::past::By::Agent,
                     ..
                 }
             )
@@ -1445,7 +1441,7 @@ async fn forget_original_past_line_changes_the_stretch_and_fences_learning() {
 
 #[tokio::test]
 async fn forgetting_a_past_line_retracts_its_record_and_dependent_note() {
-    use psyche_outlets::commit::{Claimed, Commit};
+    use psys_outlets::commit::{Claimed, Commit};
     let dir = tempfile::tempdir().unwrap();
     let model = automatic(reply);
     let seat = Arc::new(FileSeat::open(dir.path().join("seat")).unwrap());
@@ -1590,19 +1586,19 @@ async fn a_sourced_note_without_a_seat_fails_before_sending() {
     assert!(matches!(event.kind, EventKind::Failure(_)));
     assert_eq!(
         live.close().await,
-        Err(Error::Unavailable(psyche_runtime::Module::Mnemosyne))
+        Err(Error::Unavailable(psys_runtime::Module::Mnemosyne))
     );
     assert!(model.sent.lock().unwrap().is_empty());
 }
 
 #[tokio::test]
 async fn compaction_preserves_original_outcomes_and_sourced_notes_without_plugs() {
-    use psyche_outlets::replay::replay;
-    use psyche_types::How;
+    use psys_outlets::replay::replay;
+    use psys_types::How;
     let dir = tempfile::tempdir().unwrap();
     let gate = Gate::new(Box::new(Deny));
     let reopen = || {
-        psyche_record::Session::open(
+        psys_record::Session::open(
             key(),
             RunId(1),
             &gate,
@@ -2006,7 +2002,7 @@ async fn an_exhausted_gateway_gets_only_one_repair_probe_after_reopen() {
         }
         assert_eq!(
             live.close().await,
-            Err(Error::Unavailable(psyche_runtime::Module::Gateway))
+            Err(Error::Unavailable(psys_runtime::Module::Gateway))
         );
         let sent = model.sent.lock().unwrap();
         assert_eq!(sent.len(), expected);
@@ -2016,7 +2012,7 @@ async fn an_exhausted_gateway_gets_only_one_repair_probe_after_reopen() {
 
 #[tokio::test]
 async fn consecutive_background_failures_survive_reopen_and_clear_only_after_success() {
-    use psyche_runtime::Module;
+    use psys_runtime::Module;
     let dir = tempfile::tempdir().unwrap();
     for how in [How::Create, How::Resume] {
         let mut parts = parts(&dir, automatic(reply));
@@ -2046,7 +2042,7 @@ async fn consecutive_background_failures_survive_reopen_and_clear_only_after_suc
 
 #[tokio::test]
 async fn a_reopened_run_waits_for_a_successful_worker_probe() {
-    use psyche_runtime::Module;
+    use psys_runtime::Module;
     let dir = tempfile::tempdir().unwrap();
     let model = automatic(reply);
     let mut parts = parts(&dir, model.clone());
@@ -2121,7 +2117,7 @@ async fn a_session_cannot_open_or_replay_another_owners_record_without_plugs() {
 
 #[tokio::test(start_paused = true)]
 async fn only_a_declined_send_is_recorded_as_free() {
-    use psyche_types::HttpFailure;
+    use psys_types::HttpFailure;
     let model = automatic(|turn| {
         let failure = |status, declined| {
             Some(HttpFailure {

@@ -2,7 +2,7 @@
 # Cargo.lock when an archive is built. Dev-dependencies never ship.
 ignore-dev-dependencies = true
 ignore-build-dependencies = false
-# Each archive carries LICENSE for Psyche's own crates.
+# Skips the crates that are never published. The published ones are listed with their own licences.
 private = { ignore = true }
 
 # The targets the release builds the core for.
@@ -24,3 +24,28 @@ accepted = [
     "MIT-0",
     "CDLA-Permissive-2.0",
 ]
+
+# Psyche's own published crates, by name, so that no third-party crate can bring the AGPL in.
+# scripts/ci/check_packages.py keeps the list complete.
+psyche-system.accepted = ["AGPL-3.0-only"]
+psys.accepted = ["AGPL-3.0-only"]
+psys-behavior.accepted = ["AGPL-3.0-only"]
+psys-cognition.accepted = ["AGPL-3.0-only"]
+psys-contract.accepted = ["AGPL-3.0-only"]
+psys-embed.accepted = ["AGPL-3.0-only"]
+psys-kit.accepted = ["AGPL-3.0-only"]
+psys-loop.accepted = ["AGPL-3.0-only"]
+psys-masking.accepted = ["AGPL-3.0-only"]
+psys-method.accepted = ["AGPL-3.0-only"]
+psys-mind-cli.accepted = ["AGPL-3.0-only"]
+psys-model.accepted = ["AGPL-3.0-only"]
+psys-outlets.accepted = ["AGPL-3.0-only"]
+psys-permission.accepted = ["AGPL-3.0-only"]
+psys-recall-pg.accepted = ["AGPL-3.0-only"]
+psys-record.accepted = ["AGPL-3.0-only"]
+psys-runtime.accepted = ["AGPL-3.0-only"]
+psys-seat-pg.accepted = ["AGPL-3.0-only"]
+psys-storage.accepted = ["AGPL-3.0-only"]
+psys-tools.accepted = ["AGPL-3.0-only"]
+psys-types.accepted = ["AGPL-3.0-only"]
+psys-world.accepted = ["AGPL-3.0-only"]

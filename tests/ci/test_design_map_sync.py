@@ -72,7 +72,7 @@ def test_the_renderer_and_verifier_use_the_same_checkout(tmp_path, option, publi
             git() { exit 97; }
             node() { exit 98; }
             cargo() {
-                [[ "$*" == "run --locked --quiet -p psyche-method --bin psyche-design-map -- "* ]] || exit 99
+                [[ "$*" == "run --locked --quiet -p psys-method --bin psyche-design-map -- "* ]] || exit 99
                 shift 8; printf '%s\t' "$@"; echo; }
             source "$0"
         """, str(script), *args],

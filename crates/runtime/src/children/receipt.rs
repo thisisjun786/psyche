@@ -2,7 +2,7 @@
 //! What one worker did, read from the two journals that already record it.
 //! Nothing here is stored again, so a receipt cannot disagree with them.
 use super::WorkerSpec;
-use psyche_types::{
+use psys_types::{
     Block, ChildGrant, ChildHow, ChildStarted, Entry, How, Item, Receipt, SessionKey,
 };
 

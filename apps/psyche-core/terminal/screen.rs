@@ -11,7 +11,7 @@ use crossterm::{
     style::{Color, Print, ResetColor, SetBackgroundColor, SetForegroundColor},
     terminal::{Clear, ClearType},
 };
-use psyche_core::protocol::Request;
+use psys::protocol::Request;
 use std::{
     env,
     io::{self, Write},
@@ -342,7 +342,7 @@ impl Screen {
                 } else if matches!(
                     text.split_whitespace().next(),
                     Some("/plan" | "/skills" | "/skill" | "/map")
-                ) || psyche_core::lines::door(text, 1).is_some()
+                ) || psys::lines::door(text, 1).is_some()
                 {
                     let text = text.to_owned();
                     self.session.workflow(&text)
@@ -366,7 +366,7 @@ impl Screen {
 mod tests {
     use super::*;
     use crate::session::Close;
-    use psyche_core::protocol::{Event, QuestionReason, WorkMode};
+    use psys::protocol::{Event, QuestionReason, WorkMode};
 
     #[test]
     fn a_rejected_switch_cannot_redirect_a_later_exit() {
@@ -749,7 +749,7 @@ mod tests {
                 screen
                     .session
                     .log
-                    .message(psyche_core::protocol::Role::Assistant, answer.clone());
+                    .message(psys::protocol::Role::Assistant, answer.clone());
                 screen.editor.insert(&words);
                 let frame = screen.frame(cols, height);
                 let rows = painted(&frame, cols);

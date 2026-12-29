@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! One model send. Only a matching terminal piece makes its blocks replayable.
 use crate::host::outbound::Privacy;
-use psyche_outlets::model::{Diagnostic, Model};
-use psyche_outlets::usage;
-use psyche_types::{
+use psys_outlets::model::{Diagnostic, Model};
+use psys_outlets::usage;
+use psys_types::{
     Answer, Block, Cancel, Format, ModelError, Piece, Receipt, Request, Reset, Stop, Usage,
 };
 use std::sync::Arc;
@@ -161,7 +161,7 @@ impl Attempt {
         // Mask editable fields before checking immutable metadata. The journal
         // then checks the exact representation used for dispatch and revival.
         let blocks = &mut report.answer.blocks;
-        if psyche_record::mask_received_fields(blocks, &self.hidden).is_none()
+        if psys_record::mask_received_fields(blocks, &self.hidden).is_none()
             || privacy.received(blocks).is_err()
         {
             blocks.clear();
@@ -169,7 +169,7 @@ impl Attempt {
             return report;
         }
         report.text = visible(blocks, deltas);
-        let Some((answer, _)) = psyche_record::mask_answer(&report.answer, &self.hidden) else {
+        let Some((answer, _)) = psys_record::mask_answer(&report.answer, &self.hidden) else {
             report.answer.blocks.clear();
             report.text.clear();
             report.error = Some(ModelError::LocalPolicyBlock);

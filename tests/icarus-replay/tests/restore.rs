@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-use psyche_loop::{Do, Event, Found, Limits, Mark, Run, State};
-use psyche_outlets::seat_test::block;
-use psyche_permission::{Gate, Rules};
-use psyche_record::{FileStore, Session};
-use psyche_types::{
+use psys_loop::{Do, Event, Found, Limits, Mark, Run, State};
+use psys_outlets::seat_test::block;
+use psys_permission::{Gate, Rules};
+use psys_record::{FileStore, Session};
+use psys_types::{
     Call, ChildGrant, Delivery, Entry, Format, Kind, Lane, Message, MessageId, Opening, Owner,
     RunId, SessionKey,
 };
@@ -64,7 +64,7 @@ fn reopened_run_checks_an_interrupted_outward_action_before_retrying() {
         grant: ChildGrant {
             tools: vec![],
             folder: "/work".into(),
-            limits: psyche_types::Limits {
+            limits: psys_types::Limits {
                 turns: limits.turns,
                 retries: limits.retries,
                 deaths: limits.deaths,
@@ -90,7 +90,7 @@ fn reopened_run_checks_an_interrupted_outward_action_before_retrying() {
     let mut session = open(run);
     let arrived = session.items().unwrap();
     assert_eq!(arrived.last().unwrap().event, Entry::Words(message.clone()));
-    let (queued, _) = Run::restore(limits, psyche_types::events::for_run(run, arrived));
+    let (queued, _) = Run::restore(limits, psys_types::events::for_run(run, arrived));
     assert_eq!(queued.unread, [(message.id, message.delivery)]);
     let mut live = Run::new(limits);
     let mut last = vec![];
@@ -119,8 +119,7 @@ fn reopened_run_checks_an_interrupted_outward_action_before_retrying() {
     let reopened = open(run);
     let items = reopened.items().unwrap().to_vec();
     drop(reopened);
-    let (mut restored, decisions) =
-        Run::restore(limits, psyche_types::events::for_run(run, &items));
+    let (mut restored, decisions) = Run::restore(limits, psys_types::events::for_run(run, &items));
     assert_eq!(restored, live);
     assert_eq!(decisions, last);
     assert_eq!(restored.consumed, [message.id]);
@@ -152,7 +151,7 @@ fn reopened_run_checks_an_interrupted_outward_action_before_retrying() {
     }
     drop(session);
     let items = open(run).items().unwrap().to_vec();
-    let (mut again, stop) = Run::restore(limits, psyche_types::events::for_run(run, &items));
+    let (mut again, stop) = Run::restore(limits, psys_types::events::for_run(run, &items));
     assert_eq!(stop, [Do::Cut(2), Do::Write]);
     assert_eq!(restored.on(Event::Stop), stop);
     assert_eq!(again, restored);

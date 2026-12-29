@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use crate::{ledger, report};
 use anyhow::{Result, ensure};
-use psyche_cognition::mind::{
+use psys_cognition::mind::{
     claim::{Claim, Ref, Verdict},
     engine::{NAME, kind},
 };
-use psyche_outlets::{
+use psys_outlets::{
     At, Json, Owner,
     commit::{Proposal, Record, Step, StepKey},
     outlets::SourceRef,

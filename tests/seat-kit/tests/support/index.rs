@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-use psyche_outlets::commit::Record;
+use psys_outlets::commit::Record;
 use std::{
     collections::BTreeMap,
     fs::{self, File},

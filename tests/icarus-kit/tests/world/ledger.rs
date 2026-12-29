@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::support::*;
-use psyche_outlets::{
+use psys_outlets::{
     At, BoxFuture, Cancel, Json,
     commit::{Committed, Proposal, Record, StepKey},
     model::{Answering, Model, ModelError, Request, Wire},
 };
-use psyche_runtime::drive::{Driver, Outcome, Runner};
-use psyche_world::{Activity, Schedule, World};
+use psys_runtime::drive::{Driver, Outcome, Runner};
+use psys_world::{Activity, Schedule, World};
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
 

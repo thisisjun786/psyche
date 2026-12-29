@@ -25,7 +25,7 @@ async fn refusal_masking_preserves_provider_bytes_and_visible_history() {
         native_stop: None,
     };
     assert_eq!(
-        psyche_record::mask_answer(&answer(&text), &hidden),
+        psys_record::mask_answer(&answer(&text), &hidden),
         Some((answer(&expected), vec![]))
     );
     s.record(Entry::Answer {

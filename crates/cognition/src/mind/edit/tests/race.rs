@@ -4,7 +4,7 @@ use crate::mind::{
     reading::Reading,
     thought::{Material, Offer, Question, Thought},
 };
-use psyche_outlets::commit::RecordReader;
+use psys_outlets::commit::RecordReader;
 use std::{
     pin::pin,
     task::{Context, Waker},
@@ -80,7 +80,7 @@ fn concurrent_retirement_invalidates_a_listing_even_at_the_same_mark() {
 
 #[test]
 fn shared_retirement_during_the_last_seat_check_blocks_the_opening_note() {
-    use psyche_outlets::outlets::{Cx, OpeningIn};
+    use psys_outlets::outlets::{Cx, OpeningIn};
     let f = setup(Kind::Fact);
     let (_, view) = f.follow();
     let mut reader = seat::Seat::open(&f.dir);
@@ -161,7 +161,7 @@ fn before_correction() -> (Fixture, Arc<Published>) {
 #[test]
 fn correction_fences_background_work_and_refreshes_only_the_delta() {
     use crate::mind::authority::publish_past;
-    use psyche_outlets::{
+    use psys_outlets::{
         outlets::{Cx, OpeningIn},
         run::Asked,
     };
@@ -235,7 +235,7 @@ fn correction_fences_background_work_and_refreshes_only_the_delta() {
 
 #[test]
 fn a_frozen_turn_cannot_reinstate_a_corrected_fact() {
-    use psyche_outlets::run::Asked;
+    use psys_outlets::run::Asked;
     let (f, past) = before_correction();
     let engine = Engine::new(
         f.seat.clone(),
@@ -280,7 +280,7 @@ fn a_frozen_turn_cannot_reinstate_a_corrected_fact() {
 #[test]
 fn correction_reopens_a_question_even_when_the_window_end_stays_fixed() {
     use crate::mind::reading::Reading;
-    use psyche_outlets::run::Asked;
+    use psys_outlets::run::Asked;
     let (f, past) = before_correction();
     let seed = block(f.seat.read(NAME, &owner(), 0, 1))
         .unwrap()

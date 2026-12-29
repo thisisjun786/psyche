@@ -11,8 +11,34 @@ allow = [
     "Unicode-3.0",
     "Zlib",
 ]
+# Psyche's own published crates, by name, so that no third-party crate can bring the AGPL in.
+# scripts/ci/check_packages.py keeps the list complete.
+exceptions = [
+    { crate = "psyche-system", allow = ["AGPL-3.0-only"] },
+    { crate = "psys", allow = ["AGPL-3.0-only"] },
+    { crate = "psys-behavior", allow = ["AGPL-3.0-only"] },
+    { crate = "psys-cognition", allow = ["AGPL-3.0-only"] },
+    { crate = "psys-contract", allow = ["AGPL-3.0-only"] },
+    { crate = "psys-embed", allow = ["AGPL-3.0-only"] },
+    { crate = "psys-kit", allow = ["AGPL-3.0-only"] },
+    { crate = "psys-loop", allow = ["AGPL-3.0-only"] },
+    { crate = "psys-masking", allow = ["AGPL-3.0-only"] },
+    { crate = "psys-method", allow = ["AGPL-3.0-only"] },
+    { crate = "psys-mind-cli", allow = ["AGPL-3.0-only"] },
+    { crate = "psys-model", allow = ["AGPL-3.0-only"] },
+    { crate = "psys-outlets", allow = ["AGPL-3.0-only"] },
+    { crate = "psys-permission", allow = ["AGPL-3.0-only"] },
+    { crate = "psys-recall-pg", allow = ["AGPL-3.0-only"] },
+    { crate = "psys-record", allow = ["AGPL-3.0-only"] },
+    { crate = "psys-runtime", allow = ["AGPL-3.0-only"] },
+    { crate = "psys-seat-pg", allow = ["AGPL-3.0-only"] },
+    { crate = "psys-storage", allow = ["AGPL-3.0-only"] },
+    { crate = "psys-tools", allow = ["AGPL-3.0-only"] },
+    { crate = "psys-types", allow = ["AGPL-3.0-only"] },
+    { crate = "psys-world", allow = ["AGPL-3.0-only"] },
+]
 
-# Psyche's own unpublished crates are AGPL-3.0-only. scripts/ci/check_ported_notices.py checks them.
+# The crates that are never published. scripts/ci/check_ported_notices.py checks their licence.
 [licenses.private]
 ignore = true
 
@@ -24,7 +50,7 @@ ignore = [
 
 [bans]
 wildcards = "deny"
-# Every workspace crate is `publish = false`, so a path dependency without a version is fine.
+# Only a crate that is not published, or a development dependency, may name a path without a version.
 allow-wildcard-paths = true
 multiple-versions = "deny"
 deny = [
@@ -47,7 +73,7 @@ skip = [
     "r-efi",
     "rand",
     "rand_core",
-    # 2026-12-27: psyche-embed uses 0.10 while psyche-core, psyche-storage and postgres-protocol use 0.11.
+    # 2026-12-27: psys-embed uses 0.10 while psys, psys-storage and postgres-protocol use 0.11.
     "sha2",
     "syn",
     "wasi",

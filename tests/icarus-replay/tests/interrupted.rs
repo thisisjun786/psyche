@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-use psyche_loop::{Do, Limits as RunLimits, Run, State, Why};
-use psyche_model::collect;
-use psyche_outlets::{
+use psys_loop::{Do, Limits as RunLimits, Run, State, Why};
+use psys_model::collect;
+use psys_outlets::{
     BoxFuture,
     model::Answering,
     replay::replay,
@@ -9,9 +9,9 @@ use psyche_outlets::{
     usage::{Attempt, receipt},
     wire::{affinity, wire},
 };
-use psyche_permission::{Gate, Rules};
-use psyche_record::{FileStore, Session};
-use psyche_types::{
+use psys_permission::{Gate, Rules};
+use psys_record::{FileStore, Session};
+use psys_types::{
     events::{Event, ModelError as RunError, for_run},
     *,
 };

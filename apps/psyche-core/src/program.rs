@@ -33,9 +33,9 @@ impl From<io::Error> for Failure {
     fn from(error: io::Error) -> Self {
         // The live driver returns its terminal error through Connection::close.
         // Only expose this fixed diagnostic, never arbitrary I/O details.
-        if let Some(psyche_runtime::Error::Unavailable(part)) = error
+        if let Some(psys_runtime::Error::Unavailable(part)) = error
             .get_ref()
-            .and_then(|e| e.downcast_ref::<psyche_runtime::Error>())
+            .and_then(|e| e.downcast_ref::<psys_runtime::Error>())
         {
             return Self::new(Exit::Failed, part.cause());
         }
@@ -46,7 +46,7 @@ impl From<io::Error> for Failure {
 /// Only direct, standalone words can authorize offline withdrawal.
 pub fn local_forget(parts: &[cli::Input]) -> Option<&str> {
     match parts {
-        [cli::Input::Text(text)] if psyche_kit::forget::parse(text).is_some() => Some(text),
+        [cli::Input::Text(text)] if psys_kit::forget::parse(text).is_some() => Some(text),
         _ => None,
     }
 }
@@ -64,12 +64,12 @@ pub enum Start {
 pub struct Folder {
     pub path: String,
     pub guides: Snapshot,
-    pub instructions: psyche_types::Instructions,
+    pub instructions: psys_types::Instructions,
     /// Only this invocation's unattended permissions. Never written to an opening.
     pub child_allow: Vec<String>,
     /// Run tools as the host account, without confinement. Also per invocation.
     pub unconfined: bool,
-    pub(crate) files: psyche_kit::forget::Files,
+    pub(crate) files: psys_kit::forget::Files,
 }
 
 impl Folder {
@@ -107,7 +107,7 @@ pub trait Backend {
     fn engine_receipts(
         &self,
         _dir: &Path,
-    ) -> Result<psyche_runtime::drive::receipts::Report, Failure> {
+    ) -> Result<psys_runtime::drive::receipts::Report, Failure> {
         Ok(Default::default())
     }
     fn fork(&self, dir: &Path, from: &str, to: &str) -> Result<(), Failure>;
@@ -365,8 +365,8 @@ pub fn execute(
             || !matches!(
                 error
                     .get_ref()
-                    .and_then(|e| e.downcast_ref::<psyche_runtime::Error>()),
-                Some(psyche_runtime::Error::Unavailable(_))
+                    .and_then(|e| e.downcast_ref::<psys_runtime::Error>()),
+                Some(psys_runtime::Error::Unavailable(_))
             )
         {
             return Err(error.into());
@@ -378,7 +378,7 @@ pub fn execute(
 /// A failure that can only come from an engine working beside the conversation,
 /// once the turn is over. Losing the journal or the runtime is never one of them.
 fn beside_the_turn(error: &io::Error) -> Option<String> {
-    use psyche_runtime::{Error, Module};
+    use psys_runtime::{Error, Module};
     match error.get_ref()?.downcast_ref::<Error>()? {
         Error::Unavailable(Module::Gateway) => Some("the model gateway is unavailable".into()),
         Error::Unavailable(Module::Engine(name)) => Some(format!("{name} is unavailable")),

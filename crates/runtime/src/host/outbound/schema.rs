@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Inspect a separate view of JSON Schema. The adapter gets the original bytes.
 use super::{Privacy, blocked};
-use psyche_types::{Json, ModelError};
+use psys_types::{Json, ModelError};
 use serde_json::{Value, json};
 
 impl Privacy<'_> {
@@ -15,7 +15,7 @@ impl Privacy<'_> {
         self.literals(schema)?;
         declarations(&mut view, None);
         let text = view.to_string();
-        (psyche_record::mask_input(&text, self.0) == text)
+        (psys_record::mask_input(&text, self.0) == text)
             .then_some(())
             .ok_or_else(blocked)
     }

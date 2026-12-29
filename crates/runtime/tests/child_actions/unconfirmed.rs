@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
-use psyche_outlets::outlets::{Cx, Plug, PlugError, Plugs, Stopped as StoppedOutlet, StoppedIn};
-use psyche_record::Sessions;
-use psyche_runtime::{Error, Stopped as Report, host::dispatch::Dispatcher};
+use psys_outlets::outlets::{Cx, Plug, PlugError, Plugs, Stopped as StoppedOutlet, StoppedIn};
+use psys_record::Sessions;
+use psys_runtime::{Error, Stopped as Report, host::dispatch::Dispatcher};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
 use tokio::sync::Notify;
 
@@ -202,7 +202,7 @@ async fn scene(format: Format, interrupt: bool, reopen: bool, expire: bool) {
             );
             if items
                 .iter()
-                .any(|i| matches!(i.event, Entry::Loop(psyche_loop::Event::Stop)))
+                .any(|i| matches!(i.event, Entry::Loop(psys_loop::Event::Stop)))
             {
                 break;
             }
@@ -292,7 +292,7 @@ enum Exit {
 
 const KILL: &str = "PSYCHE_UNCONFIRMED_CHILD_DIR";
 
-async fn start(app: &Icarus, state: &State, settings: Opening) -> psyche_runtime::Live {
+async fn start(app: &Icarus, state: &State, settings: Opening) -> psys_runtime::Live {
     let live = app
         .open(
             parent(),

@@ -4,7 +4,7 @@
 pub use crate::drive::receipts::JudgmentReceipt;
 use crate::host::dispatch::{Clock, SystemClock};
 use crate::host::outbound::Privacy;
-use psyche_outlets::{
+use psys_outlets::{
     At, BoxFuture, Cancel,
     budget::{Allowance, Charge, Completion, Settle, Task},
     judgment::*,

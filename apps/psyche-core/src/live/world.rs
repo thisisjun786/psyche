@@ -14,20 +14,20 @@ use crate::{
     pieria::Product,
     program::Failure,
 };
-use psyche_model::{Clock, budget::Snapshot};
-use psyche_outlets::{
+use psys_model::{Clock, budget::Snapshot};
+use psys_outlets::{
     BoxFuture,
     budget::{Charge, Completion, Task},
     commit::{Proposal, Step},
     run::{Asked, Private, Todo, Worker, WorkerError},
 };
-use psyche_record::Sessions;
-use psyche_runtime::{
+use psys_record::Sessions;
+use psys_runtime::{
     drive::{Driver, DriverSeat, Outcome, Runner},
     host::private::PrivateHost,
 };
-use psyche_types::{At, BudgetStop, CallKind, Cancel, Committed, Owner, Refusal};
-use psyche_world::life::{
+use psys_types::{At, BudgetStop, CallKind, Cancel, Committed, Owner, Refusal};
+use psys_world::life::{
     Guest, Living, Said,
     ledger::{Life, Running, Words},
 };
@@ -670,8 +670,8 @@ pub fn execute(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use psyche_model::budget::{Budget, Limits};
-    use psyche_outlets::budget::Deferred;
+    use psys_model::budget::{Budget, Limits};
+    use psys_outlets::budget::Deferred;
 
     #[test]
     fn only_a_world_call_whose_process_is_gone_is_settled() {

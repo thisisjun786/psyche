@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Probe models over a local server, a scripted client and counting stand-ins.
 //! Nothing here reaches a provider.
-use psyche_model::{
+use psys_model::{
     Clock, Connection, Gateway,
     capability::{Registration, RegistryError, standard},
 };
-use psyche_outlets::{
+use psys_outlets::{
     BoxFuture, Cancel, Embed, PortError, Use,
     capability::{
         Capability, Change, Failure, Gate, Lane, Output, Reason, Record, RouteKey, RouteKind,
@@ -14,7 +14,7 @@ use psyche_outlets::{
     model::{Model, ModelError, Request},
     thinking::Protocol,
 };
-use psyche_types::{At, Json};
+use psys_types::{At, Json};
 use serde_json::{Value, json};
 use stand_in::{Able, MODEL, registration, registry, route};
 use std::{
@@ -75,7 +75,7 @@ async fn unproven_options_reach_no_implementation_in_any_lane() {
         let sends = AtomicUsize::new(0);
         let send = |sends: &AtomicUsize| sends.fetch_add(1, Ordering::Relaxed);
         let mut failed = record.clone();
-        failed.options.push(psyche_outlets::capability::Tried {
+        failed.options.push(psys_outlets::capability::Tried {
             option: option.clone(),
             verdict: Verdict::Failed(Failure::WrongOutput),
         });
@@ -468,13 +468,13 @@ fn request(effort: &str) -> Request {
         thinking: None,
         effort: effort.into(),
         max_output: 256,
-        affinity: psyche_types::Affinity::Lane(psyche_types::Lane("test".into())),
-        lane: psyche_types::Lane("test".into()),
+        affinity: psys_types::Affinity::Lane(psys_types::Lane("test".into())),
+        lane: psys_types::Lane("test".into()),
         tools: vec![],
-        instructions: psyche_types::Instructions::default(),
-        messages: vec![psyche_types::ConversationItem {
-            role: psyche_types::Role::User,
-            blocks: vec![psyche_types::Block::Text("Hello".into())],
+        instructions: psys_types::Instructions::default(),
+        messages: vec![psys_types::ConversationItem {
+            role: psys_types::Role::User,
+            blocks: vec![psys_types::Block::Text("Hello".into())],
         }],
         shape: None,
     }
@@ -696,7 +696,7 @@ fn an_address_is_stored_only_as_a_digest() {
 #[cfg(unix)]
 mod client {
     use super::*;
-    use psyche_model::{Provider, SignIn, Subscription};
+    use psys_model::{Provider, SignIn, Subscription};
     use std::os::unix::fs::PermissionsExt;
 
     struct Client(tempfile::TempDir);

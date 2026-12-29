@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
 use crate::{hands, index, live::talks::opening};
-use psyche_kit::exclusions::Exclusions;
-use psyche_record::Session;
-use psyche_types::{Delivery, Entry, Message, MessageId, RunId, SessionKey};
+use psys_kit::exclusions::Exclusions;
+use psys_record::Session;
+use psys_types::{Delivery, Entry, Message, MessageId, RunId, SessionKey};
 
 const SEAT: &str = "3cc885ea-4596-4a82-a462-8ecddf9bf2a3";
 const TOKEN: &str = "25fc80ec-4437-492d-b48e-0392df6ed62b";
 
-async fn record(db: &psyche_record::Sessions, key: &SessionKey, text: &str) -> String {
+async fn record(db: &psys_record::Sessions, key: &SessionKey, text: &str) -> String {
     let mut writer = Session::open(
         key.clone(),
         RunId(1),
@@ -48,7 +48,7 @@ fn bind(root: &Path) {
 async fn replay_matches_real_seat_and_line_ids_and_preserves_unrelated_history() {
     let root = tempfile::tempdir().unwrap();
     let dir = root.path().join("sessions");
-    let live = psyche_record::Sessions::at(&dir);
+    let live = psys_record::Sessions::at(&dir);
     let main = index::key("old/thread");
     let other = index::key("separate");
     let lost = record(&live, &main, "Forget the lilacs").await;
@@ -81,7 +81,7 @@ async fn replay_matches_real_seat_and_line_ids_and_preserves_unrelated_history()
             &[],
         )
         .unwrap();
-    let restored = psyche_record::Sessions::at(&dest);
+    let restored = psys_record::Sessions::at(&dest);
     assert_eq!(
         restored.history(&other).unwrap(),
         live.history(&other).unwrap()
@@ -133,7 +133,7 @@ fn capture_and_replay_keep_only_the_latest_rule_names() {
             .contains("9918")
     );
     let latest = root.path().join("latest");
-    let id = psyche_kit::exclusions::owner_id(&owner);
+    let id = psys_kit::exclusions::owner_id(&owner);
     sessions
         .restore(
             Some(&bytes),
@@ -199,7 +199,7 @@ fn missing_rules_and_links_fail_closed() {
     let kinds = dir
         .join(format!(
             "exclusions-{}",
-            psyche_kit::exclusions::owner_id(&owner)
+            psys_kit::exclusions::owner_id(&owner)
         ))
         .join("kinds.json");
     fs::remove_file(&kinds).unwrap();
@@ -214,7 +214,7 @@ fn missing_rules_and_links_fail_closed() {
 async fn interrupted_publication_is_closed_to_offline_and_live_readers() {
     let root = tempfile::tempdir().unwrap();
     let dir = root.path().join("sessions");
-    let live = psyche_record::Sessions::at(&dir);
+    let live = psys_record::Sessions::at(&dir);
     let key = index::key("pending");
     record(&live, &key, "private words").await;
     let marker = root.path().join(".psyche-restore-pending");
@@ -235,8 +235,8 @@ async fn interrupted_publication_is_closed_to_offline_and_live_readers() {
 #[tokio::test]
 #[ignore = "requires an isolated local PostgreSQL with database creation rights"]
 async fn postgres_replays_later_forget_and_exclusion_from_the_tracked_ledger() {
-    use psyche_seat_pg::PostgresSeat;
-    use psyche_storage::{
+    use psys_seat_pg::PostgresSeat;
+    use psys_storage::{
         large_files::LargeFiles,
         recovery::{Backups, Ledger, Plan},
     };
@@ -329,13 +329,13 @@ async fn postgres_replays_later_forget_and_exclusion_from_the_tracked_ledger() {
         .unwrap();
     let key = index::key("source");
     let other = index::key("unrelated");
-    let db = psyche_record::Sessions::at(&dir);
+    let db = psys_record::Sessions::at(&dir);
     let id = record(&db, &key, "later forgotten").await;
     record(&db, &other, "independent history").await;
     // The note points to an engine record, not directly to the user line.
     // The ledger contains only the root. The seat supplies the dependency.
-    use psyche_outlets::commit::{Claimed, Committed, Proposal, Step, StepKey};
-    use psyche_types::{At, Json, Note, Seen, SourceRef};
+    use psys_outlets::commit::{Claimed, Committed, Proposal, Step, StepKey};
+    use psys_types::{At, Json, Note, Seen, SourceRef};
     seat.start("moirai").await.unwrap();
     let step = Step {
         engine: "moirai".into(),
@@ -442,7 +442,7 @@ async fn postgres_replays_later_forget_and_exclusion_from_the_tracked_ledger() {
         .await
         .unwrap();
     let dir = dest.join("sessions");
-    let restored = psyche_record::Sessions::at(&dir);
+    let restored = psys_record::Sessions::at(&dir);
     assert!(restored.entries(&key).unwrap().withdrawn.contains(&2));
     assert!(
         restored
@@ -477,13 +477,13 @@ async fn postgres_replays_later_forget_and_exclusion_from_the_tracked_ledger() {
 #[tokio::test]
 async fn recovery_keeps_spent_and_unsettled_budgets_with_their_journals() {
     use crate::live::budget_name;
-    use psyche_model::budget::{Budget, Limits};
-    use psyche_outlets::budget::{Charge, Completion, Deferred, Task};
+    use psys_model::budget::{Budget, Limits};
+    use psys_outlets::budget::{Charge, Completion, Deferred, Task};
     use std::sync::Arc;
 
     let root = tempfile::tempdir().unwrap();
     let dir = root.path().join("sessions");
-    let live = psyche_record::Sessions::at(&dir);
+    let live = psys_record::Sessions::at(&dir);
     let spent = index::key("spent");
     let pending = index::key("unsettled");
     record(&live, &spent, "first").await;

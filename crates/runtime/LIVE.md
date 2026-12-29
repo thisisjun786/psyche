@@ -2,7 +2,7 @@
 # Live conversations
 
 Construct `Parts::new(model, gate, sessions)` with a shared model, a
-`psyche_permission::Gate` and a function that opens the store for one
+`psys_permission::Gate` and a function that opens the store for one
 `SessionKey`. Use a separate file per key. Set `parts.plugs` and `parts.seat`
 before `Icarus::new(parts)`. Every send checks the sources of notes against
 the seat. A missing seat stops a sourced request before it reaches the model.
@@ -28,7 +28,7 @@ listed earlier act in this run must have a durable successful result.
 Return an empty list for independent work. Return `None` for an unclear
 link to hold outward work while reads can proceed.
 
-To enable delegation, include `psyche_runtime::delegate_tool()` in the
+To enable delegation, include `psys_runtime::delegate_tool()` in the
 parent's catalog and `delegate` in its grant. The runtime classifies this
 call as `Kind::Child`. The gate must allow it. A request supplies `name`
 and `task`, with optional `tools` and a relative `folder` under the
@@ -243,7 +243,7 @@ Failed or interrupted attempts can already have shown a safe prefix.
 Their pending text is discarded. Summaries never emit text previews.
 
 An answer containing hidden arguments keeps the call ID and replaces the
-arguments with `psyche_record::MASKED_ARGUMENTS`. This JSON value is reserved.
+arguments with `psys_record::MASKED_ARGUMENTS`. This JSON value is reserved.
 The writer returns a blocked result before permission checks, even on resume
 with a different masking configuration. Other calls keep their own decisions.
 A hidden identifier or signed block invalidates the whole reply and consumes

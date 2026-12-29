@@ -6,13 +6,13 @@ use crate::{
     input::{Fixture, Group, LINE, Line, record, seq},
     ledger,
 };
-use psyche_cognition::mind::{
+use psys_cognition::mind::{
     claim::{Claim, Standing, Verdict, Why},
     engine::{NAME, kind},
     form,
     ports::Said,
 };
-use psyche_outlets::{
+use psys_outlets::{
     Json, Owner,
     commit::{Commit, Proposal, Step, StepKey},
 };
@@ -25,7 +25,7 @@ fn draw(
     live: &[Said],
     label: &mut Claim,
     old: u64,
-) -> Result<Vec<psyche_outlets::outlets::SourceRef>> {
+) -> Result<Vec<psys_outlets::outlets::SourceRef>> {
     let first = live
         .iter()
         .position(|l| label.evidence.iter().any(|q| q.line == l.source))
@@ -44,7 +44,7 @@ fn draw(
     };
     let run = chunk.request(&form::Model {
         owner,
-        profile: &psyche_outlets::run::CallProfile::new("fixture", "none"),
+        profile: &psys_outlets::run::CallProfile::new("fixture", "none"),
         layers: false,
     });
     let request: serde_json::Value = serde_json::from_str(&run.input)?;

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
-use psyche_types::Stop;
+use psys_types::Stop;
 use serde_json::json;
 use tokio::net::TcpListener;
 
@@ -23,10 +23,10 @@ async fn measured(
     Result<Stop, ModelError>,
     Measurement,
     Wire,
-    psyche_types::Usage,
+    psys_types::Usage,
 ) {
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-    let mut observed = psyche_types::Usage::default();
+    let mut observed = psys_types::Usage::default();
     let socket = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
         .await
         .unwrap();
@@ -65,7 +65,7 @@ async fn measured(
                     }
                 }
                 Piece::End(stop) => return Ok(stop),
-                Piece::Block(psyche_types::Block::Call { .. }) => {
+                Piece::Block(psys_types::Block::Call { .. }) => {
                     panic!("refused call escaped")
                 }
                 _ => {}
@@ -126,7 +126,7 @@ async fn too_long(format: Format, after_usage: AfterUsage) {
         let receipt = measurement.receipt((1, 1), &wire, None, None);
         assert!(receipt.rejected);
         assert_eq!(receipt.plain, Some(1920000));
-        assert_eq!(psyche_outlets::usage::total(&receipt), None);
+        assert_eq!(psys_outlets::usage::total(&receipt), None);
     }
 }
 

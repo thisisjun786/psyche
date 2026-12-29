@@ -1,9 +1,9 @@
 # World engine (Cradle)
 
-`psyche-world` proposes fictional encounters and daily entries. It needs a clock
+`psys-world` proposes fictional encounters and daily entries. It needs a clock
 from its caller, a schedule and a view of the commit seat. It opens no conversation,
 performs no external action and grants no permission. Run its offline tests with
-`cargo test --locked -p psyche-world`.
+`cargo test --locked -p psys-world`.
 
 Cradle is [AGPL-3.0-only](../../LICENSE).
 

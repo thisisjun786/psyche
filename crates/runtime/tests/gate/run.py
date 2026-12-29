@@ -185,16 +185,16 @@ def local(exe):
 def binaries():
     # Resolve exact executables from Cargo, including when a custom target directory is in use.
     result = {}
-    for package, targets in (("psyche-runtime", ["live_tools", "live_scenes", "live", "delegation",
+    for package, targets in (("psys-runtime", ["live_tools", "live_scenes", "live", "delegation",
                                                 "child_actions", "dispatch"]),
-                             ("psyche-record", ["damage"]),
+                             ("psys-record", ["damage"]),
                              # The runtime alone has no model, so the kit assembles the session.
                              ("icarus-kit", ["gate"])):
         command = ["cargo", "test", "--release", "--locked", "--no-run", "--message-format=json",
                    "-p", package]
         if package == "icarus-kit":
             command.extend(["--manifest-path", "tests/icarus-kit/Cargo.toml"])
-        if package == "psyche-runtime":
+        if package == "psys-runtime":
             command.append("--lib")
         for target in targets:
             command.extend(["--test", target])
@@ -208,7 +208,7 @@ def binaries():
 def checks(bins):
     tests = {
         "dispatch": ["healthy_slot_reuses_its_thread_with_the_current_callers_runtime"],
-        "psyche_runtime": ["live::workers::tests::benchmark_incremental_recovery",
+        "psys_runtime": ["live::workers::tests::benchmark_incremental_recovery",
                            "live::events::equiv_tests::a_streaming_session_is_bounded_and_loses_no_previews"],
         "live_tools": ["resumed_outward_call_reports_unknown_without_repeating_it",
                        "no_plugs_and_no_approval_never_release_an_outward_action",
@@ -231,7 +231,7 @@ def checks(bins):
     }
     for target, names in tests.items():
         command = [bins[target], "--exact", *names, "--test-threads=1"]
-        if target in ("live", "psyche_runtime"):
+        if target in ("live", "psys_runtime"):
             command.append("--nocapture")  # Report stop and scan timings.
         result = subprocess.run(command, stdout=subprocess.PIPE, text=True, timeout=60,
                                 env={**os.environ, "ICARUS_STRICT_LATENCY": "1"})

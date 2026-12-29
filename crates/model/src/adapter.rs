@@ -8,11 +8,11 @@ use crate::{
     lanes::secret,
     live::is_reference,
 };
-pub use psyche_outlets::adapter::{
+pub use psys_outlets::adapter::{
     Access, Account, AccountId, Adapter, AdapterError, Health, Limit, ModelEntry, ModelId, Models,
     Probe, State, Withheld,
 };
-use psyche_outlets::{
+use psys_outlets::{
     BoxFuture, Cancel,
     capability::{Capability, Reason, Record, RouteKey, Subject, Trouble, public_name},
 };
@@ -301,7 +301,7 @@ impl Connected {
 
     /// What to ask in a health check. A proven option comes first, because a
     /// failed one would make a working connection look broken.
-    fn question(&self, record: Option<&Record>) -> Option<psyche_outlets::capability::Trial> {
+    fn question(&self, record: Option<&Record>) -> Option<psys_outlets::capability::Trial> {
         let route = &self.registration.route;
         let known = record.map_or(&[][..], |record| &record.options);
         let proven = known

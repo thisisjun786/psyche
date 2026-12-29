@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-use psyche_outlets::wire::{affinity, wire};
-use psyche_outlets::{
+use psys_outlets::wire::{affinity, wire};
+use psys_outlets::{
     BoxFuture, Store,
     model::{Answering, Model},
     store::{Opened, StoreError, Writer},
 };
-use psyche_permission::{Gate, Rules};
-use psyche_record::{FileStore, Session};
-use psyche_runtime::{EventKind, Events, How, Icarus, Parts};
-use psyche_types::*;
+use psys_permission::{Gate, Rules};
+use psys_record::{FileStore, Session};
+use psys_runtime::{EventKind, Events, How, Icarus, Parts};
+use psys_types::*;
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicUsize, Ordering::SeqCst},

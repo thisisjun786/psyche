@@ -6,8 +6,8 @@ use super::{
     *,
 };
 use crate::children::{Action, WorkerSpec};
-use psyche_loop::Event as Input;
-use psyche_types::{ChildHow, ChildSettled, Entry, Item};
+use psys_loop::Event as Input;
+use psys_types::{ChildHow, ChildSettled, Entry, Item};
 use std::io;
 
 impl Driver {
@@ -83,7 +83,7 @@ impl Driver {
             opening,
             // An old start may already be durable. Reconcile the original
             // child, but never create or rerun it with a private task.
-            task: (!psyche_record::copies_private_context(context, self.caller, &id, &call))
+            task: (!psys_record::copies_private_context(context, self.caller, &id, &call))
                 .then(|| task.prompt()),
             sources,
             parent_filter: self.session.withdrawal_filter(),
@@ -162,8 +162,8 @@ impl Driver {
             }
             Ok(None) | Err(_) => {
                 let unresolved = items.is_ok();
-                if unresolved && stopping && self.run.why == psyche_loop::Why::Stopped {
-                    self.run.why = psyche_loop::Why::StillRunning;
+                if unresolved && stopping && self.run.why == psys_loop::Why::Stopped {
+                    self.run.why = psys_loop::Why::StillRunning;
                 }
                 let end = ChildSettled {
                     call_id: start.call_id.clone(),
@@ -208,7 +208,7 @@ impl Driver {
     async fn deliver_child(
         &mut self,
         act: Act,
-        start: &psyche_types::ChildStarted,
+        start: &psys_types::ChildStarted,
         items: Vec<Item>,
         stopping: bool,
     ) -> Result<Action, Error> {

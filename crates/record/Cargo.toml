@@ -1,17 +1,23 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 [package]
-name = "psyche-record"
+name = "psys-record"
+description = "File-backed session journals for agents, with crash recovery and durable approvals"
 version.workspace = true
-edition = "2024"
-publish = false
+edition.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+keywords = ["agent", "journal", "session", "recovery"]
+categories = ["filesystem", "artificial-intelligence"]
+publish = true
 
 [dependencies]
 sha2 = "0.11"
-psyche-masking = { path = "../masking" }
-psyche-outlets = { path = "../outlets" }
-psyche-permission = { path = "../permission" }
-psyche-types = { path = "../types" }
+psys-masking.workspace = true
+psys-outlets.workspace = true
+psys-permission.workspace = true
+psys-types.workspace = true
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }
 time = { version = "0.3.55", features = ["local-offset"] }

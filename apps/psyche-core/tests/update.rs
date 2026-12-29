@@ -1,18 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Two real builds of Psyche, one migration apart, on a managed PostgreSQL.
 //! Run with tests/update.sh, which makes the later build.
-use psyche_seat_pg::PostgresSeat;
-use psyche_storage::{
+use psys_seat_pg::PostgresSeat;
+use psys_storage::{
     large_files::Sha256,
     recovery::{Ledger, forge::Forge},
     server::Server,
 };
 use sha2::Digest;
 use std::{
-    env, fs,
+    env, fs, io,
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     process::{Command, Output},
+    thread::sleep,
+    time::{Duration, Instant},
 };
 use tokio_postgres::{Client, NoTls};
 
@@ -106,7 +108,19 @@ impl Installation {
     }
 
     fn run(&self, program: &str, args: &[&str]) -> Output {
-        self.command(program, args).output().unwrap()
+        let started = Instant::now();
+        loop {
+            match self.command(program, args).output() {
+                // Another test's new process can briefly hold the copied program open.
+                Err(error)
+                    if error.kind() == io::ErrorKind::ExecutableFileBusy
+                        && started.elapsed() < Duration::from_secs(10) =>
+                {
+                    sleep(Duration::from_millis(10));
+                }
+                output => break output.unwrap(),
+            }
+        }
     }
 
     fn command(&self, program: &str, args: &[&str]) -> Command {

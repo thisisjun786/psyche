@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Decode one Messages answer. Only message_stop commits the ordered blocks.
 
-use psyche_outlets::usage::Observations;
-use psyche_types::{Block, Format, Json, ModelError, Piece, Stop};
+use psys_outlets::usage::Observations;
+use psys_types::{Block, Format, Json, ModelError, Piece, Stop};
 use serde::Deserialize;
 use serde_json::{Value, value::RawValue};
 

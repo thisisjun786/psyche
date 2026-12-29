@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
-use psyche_cognition::mind::recall::MemoryView;
-use psyche_outlets::{
+use psys_cognition::mind::recall::MemoryView;
+use psys_outlets::{
     commit::{Claimed, Committed},
     outlets::{Cx, Heard, HeardIn, Outlet, Plug},
     past::LineGroup,
 };
-use psyche_types::{Cancel, Json};
+use psys_types::{Cancel, Json};
 use serde_json::{Value, json};
 
 mod year;
@@ -367,7 +367,7 @@ fn late_handoffs_of_a_long_backlog_hide_no_use() {
             "Go to berth 14 in Lisbon",
         );
     }
-    let mut row = psyche_cognition::mind::hygiene::Stored::new(Memory {
+    let mut row = psys_cognition::mind::hygiene::Stored::new(Memory {
         source: record(1),
         text: String::new(),
         created_at: Moment(0),
@@ -472,7 +472,7 @@ async fn an_offer_that_was_not_stored_does_not_use_up_the_pages_of_a_rest() {
 
 #[tokio::test]
 async fn pages_wait_until_the_conversation_rests_and_then_stop() {
-    use psyche_cognition::mind::{claim::Kind, recall::Selection};
+    use psys_cognition::mind::{claim::Kind, recall::Selection};
     let dir = tempfile::tempdir().unwrap();
     let seat: Arc<dyn CoreSeat> = Arc::new(crate::seat::open(dir.path().join("seat")).unwrap());
     seat.start(engine::NAME).await.unwrap();

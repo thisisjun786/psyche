@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
 use crate::life::support::*;
-use contracts::Json;
+use psys_outlets::Json;
 
 fn bedtime() -> Due {
     Due::Sleep {

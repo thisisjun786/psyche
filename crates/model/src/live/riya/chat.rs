@@ -4,7 +4,7 @@ use super::super::{
     failure::{later, malformed},
 };
 use super::check_arguments;
-use psyche_types::{Block, Json, ModelError, Piece, Stop};
+use psys_types::{Block, Json, ModelError, Piece, Stop};
 use serde_json::Value;
 use std::collections::BTreeSet;
 

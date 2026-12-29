@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-use psyche_types::{
-    Block, Call, ChildHow, ChildSettled, Entry, How, Item, QuestionWhy, RunId, Stop,
-};
+use psys_types::{Block, Call, ChildHow, ChildSettled, Entry, How, Item, QuestionWhy, RunId, Stop};
 use std::collections::HashMap;
 
 // A new provider id does not make an uncertain outward operation safe to repeat.
@@ -39,7 +37,7 @@ pub(super) fn uncertain(items: &[Item], run: RunId, call: &Call) -> bool {
                     && **tool == call.tool
                     // Once erased, the previous arguments cannot prove a
                     // different operation. Ask before risking a repeat.
-                    && (previous.0 == psyche_record::MASKED_ARGUMENTS
+                    && (previous.0 == psys_record::MASKED_ARGUMENTS
                         || previous.0 == call.args
                         || same_arguments(&call.tool, &previous.0, args.as_ref()))
                 {
@@ -82,7 +80,7 @@ fn same_arguments(tool: &str, prior: &str, current: Option<&serde_json::Value>) 
         && let Some(task) = old.get("task").and_then(|value| value.as_str())
     {
         // Erasure can replace just part of a delegated message.
-        return task.contains(psyche_record::WITHDRAWN) || new.get("task") == old.get("task");
+        return task.contains(psys_record::WITHDRAWN) || new.get("task") == old.get("task");
     }
     old == *new
 }
@@ -91,7 +89,7 @@ fn same_arguments(tool: &str, prior: &str, current: Option<&serde_json::Value>) 
 fn a_partially_withdrawn_task_cannot_rule_out_a_repeat() {
     let prior = serde_json::json!({
         "name": "old",
-        "task": format!("send {}", psyche_record::WITHDRAWN),
+        "task": format!("send {}", psys_record::WITHDRAWN),
     });
     let now = serde_json::json!({"name": "new", "task": "send report"});
     assert!(same_arguments("delegate", &prior.to_string(), Some(&now)));

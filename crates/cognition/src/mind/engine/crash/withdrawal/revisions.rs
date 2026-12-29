@@ -6,7 +6,7 @@ use crate::mind::{
     ports::Scope,
     recall::MemoryView,
 };
-use psyche_outlets::past::{By, Stretch, What};
+use psys_outlets::past::{By, Stretch, What};
 
 fn original(worker: &Engine) -> Stretch {
     let ended = block(worker.past.ended(&owner())).unwrap();

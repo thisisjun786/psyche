@@ -5,21 +5,21 @@ mod erasure;
 mod joint;
 #[path = "shared.rs"]
 mod shared;
-use psyche_cognition::mind::{
+use psys_cognition::mind::{
     claim::{Claim, Kind, Moment, Quote, Ref, Span},
     edit::{Correction, Edits},
     engine::{Engine, NAME, kind},
     recall::MemoryView,
 };
-use psyche_outlets::{
+use psys_outlets::{
     At, BoxFuture, Cancel, Json, Owner,
     commit::{Claimed, Commit, Committed, Proposal, Step, StepKey, Unsure},
     outlets::{Cx, Heard, HeardIn, Plug, SourceRef},
     past::{By, Line, Past, Stretch, What},
     run::{Asked, Todo, Worker},
 };
-use psyche_runtime::drive::seat::FileSeat;
-use psyche_seat_pg::PostgresSeat;
+use psys_runtime::drive::seat::FileSeat;
+use psys_seat_pg::PostgresSeat;
 use serde_json::{Value, json};
 use std::{
     env, fs,

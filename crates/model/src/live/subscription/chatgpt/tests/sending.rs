@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
 use crate::{Gateway, Provider, SignIn, Subscription, subscription_diagnostic};
-use psyche_outlets::model::Model;
-use psyche_outlets::{model::Diagnostic, usage::Measurement};
-use psyche_types::{
+use psys_outlets::model::Model;
+use psys_outlets::{model::Diagnostic, usage::Measurement};
+use psys_types::{
     Affinity, Block, CHATGPT_STATE, Cancel, ConversationItem, Instructions, Json, Lane, ModelError,
     Piece, Request, Role, Stop, Tool, Wire,
 };

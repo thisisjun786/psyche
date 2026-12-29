@@ -3,10 +3,10 @@
 //! Both arrive as host notes at the end of the journal, so the recorded
 //! opening keeps its bytes. Neither can grant a permission.
 use crate::protocol::{MapAction, SkillView, WorkMode};
-use psyche_kit::hands::PlanMode;
-use psyche_method::{Asset, DOORS, Layer, Library, Package, Publisher};
-use psyche_runtime::{Error, Live};
-use psyche_types::{Note, Seen};
+use psys_kit::hands::PlanMode;
+use psys_method::{Asset, DOORS, Layer, Library, Package, Publisher};
+use psys_runtime::{Error, Live};
+use psys_types::{Note, Seen};
 use rustix::fs::{Mode, OFlags};
 use std::fs::{self, File};
 use std::io::{self, Read};

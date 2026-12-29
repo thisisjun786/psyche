@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::{joint::*, *};
 use deadpool_postgres::{Manager, Pool};
-use psyche_cognition::mind::{
+use psys_cognition::mind::{
     ports::{Batch, View},
     recall::{Query, recall},
 };
-use psyche_recall_pg::PgView;
+use psys_recall_pg::PgView;
 use tokio_postgres::{Config, NoTls};
 
 pub(super) async fn run(name: &str) {

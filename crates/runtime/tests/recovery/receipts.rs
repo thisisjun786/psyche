@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
-use psyche_outlets::{
+use psys_outlets::{
     model::{Answering, Format, Model, ModelError, Piece, Request, Reset, Stop, Wire},
     usage::{MeasuredModel, Measurement},
     wire::{front, wire},
 };
-use psyche_runtime::{
+use psys_runtime::{
     drive::receipts::{Attempt, FileReceipts, Outlet, Recorded, Source},
     host::private::PrivateHost,
 };
@@ -121,7 +121,7 @@ impl Model for Provider {
                 Reply::Long => ModelError::TooLong,
                 Reply::Failed => ModelError::Fatal("offline".into()),
                 Reply::Deferred => {
-                    return Err(ModelError::BudgetDeferred(psyche_types::BudgetStop::Busy));
+                    return Err(ModelError::BudgetDeferred(psys_types::BudgetStop::Busy));
                 }
                 Reply::CountedRejection | Reply::Answer | Reply::Cancel(_) => {
                     let rejected = matches!(reply, Reply::CountedRejection);
@@ -185,7 +185,7 @@ async fn drive(path: &Path, now: u64, cancel: &Cancel, host: &PrivateHost) -> Wo
 
 #[tokio::test(start_paused = true)]
 async fn a_routed_kind_uses_only_its_own_connection_and_shares_the_receipts() {
-    use psyche_outlets::run::CallKind;
+    use psys_outlets::run::CallKind;
     let provider = |replies: Vec<Reply>| {
         Arc::new(Provider {
             script: Arc::new(Mutex::new(replies.into_iter())),
@@ -235,7 +235,7 @@ async fn rejected_counts_survive_shortening_only_in_the_audit_log() {
     assert_eq!(rows[1].receipt.reset, Some(Reset::Shortened));
     let input: u64 = rows
         .iter()
-        .filter_map(|row| psyche_outlets::usage::total(&row.receipt))
+        .filter_map(|row| psys_outlets::usage::total(&row.receipt))
         .sum();
     assert_eq!(input, 23);
     let mut legacy = serde_json::to_value(&rows[1]).unwrap();
@@ -270,8 +270,8 @@ async fn rejection_is_excluded_even_without_an_outlet_or_when_writes_fail() {
 }
 
 impl Outlet for Full {
-    fn append(&self, _: &Owner, _: &Attempt) -> Result<(), psyche_types::Unsure> {
-        Err(psyche_types::Unsure("disk full".into()))
+    fn append(&self, _: &Owner, _: &Attempt) -> Result<(), psys_types::Unsure> {
+        Err(psys_types::Unsure("disk full".into()))
     }
 }
 
@@ -371,10 +371,10 @@ async fn receipt_paths_are_private_on_creation_and_reopen() {
 
 #[tokio::test(start_paused = true)]
 async fn engine_work_does_not_change_the_session_or_its_request() {
-    use psyche_permission::{Gate, Rules};
-    use psyche_record::{Session, Sessions};
-    use psyche_runtime::{EventKind, How, Icarus, Parts};
-    use psyche_types::{Call, ChildGrant, Delivery, Opening, RunId, SessionKey};
+    use psys_permission::{Gate, Rules};
+    use psys_record::{Session, Sessions};
+    use psys_runtime::{EventKind, How, Icarus, Parts};
+    use psys_types::{Call, ChildGrant, Delivery, Opening, RunId, SessionKey};
 
     struct Deny;
     impl Rules for Deny {
@@ -422,7 +422,7 @@ async fn engine_work_does_not_change_the_session_or_its_request() {
     let parts = Parts::new(model, Gate::new(Box::new(Deny)), move |key| {
         Sessions::at(&root)
             .create(key)
-            .map_err(|e| psyche_outlets::store::StoreError::Unsure(e.to_string()))
+            .map_err(|e| psys_outlets::store::StoreError::Unsure(e.to_string()))
     });
     let live = Icarus::new(parts)
         .open(
@@ -459,7 +459,7 @@ async fn engine_work_does_not_change_the_session_or_its_request() {
         .await
         .unwrap();
         let items = session.items().unwrap();
-        let (format, request, _) = psyche_outlets::replay::replay(&key, items).unwrap();
+        let (format, request, _) = psys_outlets::replay::replay(&key, items).unwrap();
         (
             fs::read(&journal).unwrap(),
             wire(&request, format, "test").unwrap().bytes,
@@ -555,7 +555,7 @@ async fn missing_counts_and_each_shortening_keep_the_transport_measurement() {
             run.input.pop();
         }
         let wire = wire(
-            &psyche_outlets::replay::private_request(&run, 64),
+            &psys_outlets::replay::private_request(&run, 64),
             Format::Messages,
             "test",
         )

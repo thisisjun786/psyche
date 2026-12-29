@@ -4,7 +4,7 @@
 //! Never use a saved evaluation or model text as a decision or an original.
 
 use crate::advice::{CANDIDATE_LIMIT, Stage, agreed, noul};
-use psyche_outlets::{Cancel, Owner, judgment::*, outlets::SourceRef};
+use psys_outlets::{Cancel, Owner, judgment::*, outlets::SourceRef};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The core assigns the same class only to similar tasks. A recipient can

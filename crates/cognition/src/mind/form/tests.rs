@@ -2,7 +2,7 @@
 use super::*;
 use crate::mind::claim::{Kind, Ref};
 use crate::mind::ports::Said;
-use psyche_types::{CallProfile, Json};
+use psys_types::{CallProfile, Json};
 use serde_json::json;
 
 fn lines(texts: &[&str]) -> Vec<Said> {
@@ -383,7 +383,7 @@ fn standing_requests_cannot_drop_conditions_or_negations() {
 
 #[test]
 fn leaf_cuts_keep_global_line_numbers_and_fit_whole_exchanges() {
-    use psyche_outlets::past::LineGroup;
+    use psys_outlets::past::LineGroup;
     let large = "x".repeat(40_000);
     let mut rows = lines(&[
         "read",
@@ -414,7 +414,7 @@ fn leaf_cuts_keep_global_line_numbers_and_fit_whole_exchanges() {
 
 #[test]
 fn the_cap_moves_a_question_with_its_answer_inside_one_leaf() {
-    use psyche_outlets::past::LineGroup;
+    use psys_outlets::past::LineGroup;
     let mut rows = lines(&["first", &"a".repeat(40_000), "second", &"b".repeat(30_000)]);
     rows[1].person = false;
     rows[3].person = false;
@@ -470,7 +470,7 @@ fn only_a_host_with_workspaces_asks_what_is_personal() {
     assert_eq!(read(&plain, "opinion", false), hidden);
     // The host knows a relay even when the model calls it an opinion.
     let mut relayed = rows.clone();
-    relayed[0].of = Some(psyche_outlets::past::Of::Relay((&rows[1].source).into()));
+    relayed[0].of = Some(psys_outlets::past::Of::Relay((&rows[1].source).into()));
     assert_eq!(layers(&relayed, &layered, "opinion", false), hidden);
 
     let chunk = &chunks(&rows, 0, false)[0];

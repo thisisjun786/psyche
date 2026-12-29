@@ -3,7 +3,7 @@ use super::{
     Engine, HashMap, HashSet, Moment, Owner, PAGE, Ref, Said, SourceRef, Talk, WorkerError,
     running, unsure,
 };
-use psyche_outlets::{
+use psys_outlets::{
     Cancel,
     past::{By, GroupedStretch, Stretch, What},
 };
@@ -49,7 +49,7 @@ impl Fresh {
     }
 }
 
-fn past_time(epoch: Moment, at: psyche_outlets::At) -> Moment {
+fn past_time(epoch: Moment, at: psys_outlets::At) -> Moment {
     Moment(epoch.0.saturating_add_unsigned(at.0))
 }
 
@@ -99,7 +99,7 @@ impl Engine {
     pub(super) async fn journal(
         &self,
         owner: &Owner,
-        ended: &[(SourceRef, psyche_outlets::At)],
+        ended: &[(SourceRef, psys_outlets::At)],
         known: &HashMap<SourceRef, Position>,
         cancel: &Cancel,
         mut fresh: Option<&mut Fresh>,
@@ -218,7 +218,7 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use psyche_outlets::{At, Json, outlets::How, past::Line};
+    use psys_outlets::{At, Json, outlets::How, past::Line};
 
     #[test]
     fn notes_are_not_evidence_and_actions_keep_the_result_verbatim() {
@@ -266,7 +266,7 @@ mod tests {
                 ),
             ],
         };
-        let origin = psyche_outlets::past::Of::Relay(stretch.source.clone());
+        let origin = psys_outlets::past::Of::Relay(stretch.source.clone());
         stretch.lines[0].of = Some(origin.clone());
         stretch.lines[0].utc_offset_min = Some(345);
         let mut place = 5;
@@ -285,7 +285,7 @@ mod tests {
     #[test]
     fn only_the_owners_own_words_can_become_a_standing_request() {
         use crate::mind::form::{Model, chunks};
-        use psyche_types::Asked;
+        use psys_types::Asked;
         let owner = Owner::new("p", "Vexa", "A").unwrap();
         let text = "Please use footnotes in future replies.";
         let said = |by| What::Said {
@@ -326,7 +326,7 @@ mod tests {
             let rows = convert(&owner, owner.person(), Moment(0), stretch, &mut 0).unwrap();
             let model = Model {
                 owner: &owner,
-                profile: &psyche_types::CallProfile::new("local", "low"),
+                profile: &psys_types::CallProfile::new("local", "low"),
                 layers: false,
             };
             let chunk = &chunks(&rows, 0, false)[0];

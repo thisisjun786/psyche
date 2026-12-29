@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-use psyche_core::protocol::{Event, Request, receive};
+use psys::protocol::{Event, Request, receive};
 use serde_json::Value;
 
 #[test]

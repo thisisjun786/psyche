@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
-use psyche_types::{Block, Stop};
+use psys_types::{Block, Stop};
 use serde_json::json;
 use tokio::net::TcpListener;
 

@@ -13,13 +13,13 @@ Cross-module schemas, data formats, and versions owned by the `contracts` produc
 
 - [Host pipe v1](host/README.md) defines the common JSONL requests, events and tests for one local session.
 - `module-graph.json`: machine-readable DAG of product modules and their allowed dependencies (`python3 scripts/ci/check_module_graph.py`).
-- [`outlets.json`](outlets.json): every Outlet a Plug can stand in, with its fields, limits and fallback. It is written by [`psyche-outlets`](../crates/outlets/README.md#compare-contracts), so change the code and not the file.
+- [`outlets.json`](outlets.json): every Outlet a Plug can stand in, with its fields, limits and fallback. It is written by [`psys-outlets`](../crates/outlets/README.md#compare-contracts), so change the code and not the file.
 - `models/efforts.json` defines the shared reasoning-effort vocabulary.
-- [`crates/masking/`](../crates/masking/README.md) holds the `psyche-masking` crate and its test inputs.
+- [`crates/masking/`](../crates/masking/README.md) holds the `psys-masking` crate and its test inputs.
 
 ## Verification
 
 - `cargo check --workspace --tests`
-- `cargo test --locked -p psyche-masking`
-- `cargo test --locked -p psyche-outlets --test contract`
+- `cargo test --locked -p psys-masking`
+- `cargo test --locked -p psys-outlets --test contract`
 - `python3 scripts/ci/check_module_graph.py`

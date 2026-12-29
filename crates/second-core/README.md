@@ -1,6 +1,6 @@
 # Second core
 
-`psyche-second-core` is a harbour log. It answers a keeper, remembers what they
+`psys-second-core` is a harbour log. It answers a keeper, remembers what they
 say about themselves and follows a harbour that changes whether or not anyone
 is talking. It exists to prove that a product can replace
 [Psyche Core](../../apps/psyche-core/README.md) and keep its safeguards.
@@ -30,7 +30,7 @@ The tests script the model provider and read the exact bytes it would receive.
 They call no live model.
 
 ```sh
-cargo test --locked -p psyche-second-core
+cargo test --locked -p psys-second-core
 python3 scripts/ci/check_ported_notices.py --test-second-core
 ```
 

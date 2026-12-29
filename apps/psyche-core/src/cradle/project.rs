@@ -7,11 +7,11 @@
 use super::note;
 use crate::guides::quoted_path;
 use look::{Entry, Repository, State, Work, look};
-use psyche_outlets::{
+use psys_outlets::{
     BoxFuture,
     outlets::{Cx, Ended, EndedIn, Heard, HeardIn, Look, Note, Plug, PlugError, Seen},
 };
-use psyche_types::SessionKey;
+use psys_types::SessionKey;
 use std::{path::Path, path::PathBuf, sync::Arc};
 use tokio::sync::{Mutex, oneshot};
 

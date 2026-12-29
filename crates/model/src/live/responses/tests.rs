@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use super::*;
-use psyche_types::{Affinity, ConversationItem, Lane, Request, Role, Usage};
+use psys_types::{Affinity, ConversationItem, Lane, Request, Role, Usage};
 
 const CALL: &str = r#"{"type":"function_call","id":"fc","call_id":"invoke","name":"open","arguments":"{ \"b\":2, \"a\":1 }"}"#;
 
@@ -111,7 +111,7 @@ fn encrypted_reasoning_messages_and_call_replay_once_in_order() {
             blocks,
         }],
     };
-    let wire = psyche_outlets::wire::wire(&request, Format::Responses, "test").unwrap();
+    let wire = psys_outlets::wire::wire(&request, Format::Responses, "test").unwrap();
     let body = String::from_utf8(wire.bytes).unwrap();
     assert!(body.contains(thinking));
     let parsed: Value = serde_json::from_str(&body).unwrap();

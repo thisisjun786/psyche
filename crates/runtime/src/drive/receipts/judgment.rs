@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! One private measurement per dedicated judgment send. No prompts or answers.
-use psyche_outlets::judgment::{FallbackReason, JudgmentError, JudgmentUsage};
+use psys_outlets::judgment::{FallbackReason, JudgmentError, JudgmentUsage};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct JudgmentReceipt {

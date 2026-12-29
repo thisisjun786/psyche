@@ -1,6 +1,6 @@
 # Masking of secrets
 
-The crate `psyche-masking` hides passwords, keys, and card, account and national ID numbers in a text before it is shown, stored or sent to a model. It names no product and uses no other part of this repository.
+The crate `psys-masking` hides passwords, keys, and card, account and national ID numbers in a text before it is shown, stored or sent to a model. It names no product and uses no other part of this repository.
 
 **Unstable.** Any name here may change.
 
@@ -27,4 +27,4 @@ decimal. A space after the point makes the card a separate number.
 
 ## Verification
 
-- `cargo test --locked -p psyche-masking`
+- `cargo test --locked -p psys-masking`

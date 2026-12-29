@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
 use crate::mind::recall::{Query, recall};
-use psyche_outlets::outlets::SourceRef;
+use psys_outlets::outlets::SourceRef;
 
 async fn rows(v: &dyn View, o: &Owner, ids: &[u64], time: i64) -> Vec<Kept> {
     v.claims_at(o, ids, Some(Moment(time))).await.unwrap()

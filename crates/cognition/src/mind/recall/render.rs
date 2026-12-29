@@ -13,7 +13,7 @@ use crate::mind::{
     claim::{Claim, Kind, Moment, Ref, Standing, Why},
     ports::{Item, Kept, Said},
 };
-use psyche_outlets::outlets::{Note, Seen, SourceRef};
+use psys_outlets::outlets::{Note, Seen, SourceRef};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},

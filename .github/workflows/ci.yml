@@ -113,6 +113,8 @@ jobs:
         run: bash scripts/ci/check_rust_toolchain_pin.sh
       - name: Icarus crates respect their dependency layers
         run: python3 scripts/ci/check_icarus_layers.py
+      - name: Published packages are ready for crates.io
+        run: python3 scripts/ci/check_packages.py
       - name: Data domains stay apart
         run: python3 scripts/ci/check_domain_boundaries.py
       - run: rustup toolchain install
@@ -166,16 +168,16 @@ jobs:
         run: cargo deny check
       - name: Lint workspace
         if: matrix.shard == strategy.job-total
-        run: cargo clippy --locked --workspace --all-targets --features psyche-mind-cli/test-embed -- -D warnings
+        run: cargo clippy --locked --workspace --all-targets --features psys-mind-cli/test-embed -- -D warnings
       - name: Test workspace
         if: github.event_name != 'pull_request'
-        run: cargo nextest run --locked --workspace --features psyche-mind-cli/test-embed
+        run: cargo nextest run --locked --workspace --features psys-mind-cli/test-embed
       - name: Test workspace partition
         if: github.event_name == 'pull_request'
         env:
           PARTITION: hash:${{ matrix.shard }}/${{ strategy.job-total }}
         run: >-
-          cargo nextest run --locked --workspace --features psyche-mind-cli/test-embed
+          cargo nextest run --locked --workspace --features psys-mind-cli/test-embed
           --partition "$PARTITION" --no-tests fail
       - name: Test workspace doctests
         if: matrix.shard == 1
@@ -349,37 +351,37 @@ jobs:
             .
             tests/seat-kit
       - name: Check PostgreSQL migrations and seat contracts
-        run: cargo test --locked -p psyche-seat-pg --test migrations --test erase --test conformance --test inputs --test settings --test transactions -- --ignored --test-threads=1
+        run: cargo test --locked -p psys-seat-pg --test migrations --test erase --test conformance --test inputs --test settings --test transactions -- --ignored --test-threads=1
       - name: Rehearse the store upgrade
         run: bash crates/storage/tests/upgrade.sh
       - name: Rehearse storage recovery and local Git restoration
         env:
           PSYCHE_RECOVERY_TEST_URL: "host=127.0.0.1 user=postgres dbname=postgres"
-        run: cargo test --locked -p psyche-storage --features postgres-tests --test recovery -- --test-threads=1
+        run: cargo test --locked -p psys-storage --features postgres-tests --test recovery -- --test-threads=1
       - name: Restore journals, exclusions and operator approvals
         env:
           PSYCHE_RECOVERY_TEST_URL: postgresql://postgres@127.0.0.1/postgres
         run: |
-          cargo test --locked -p psyche-core --lib recovery_sessions::tests -- --include-ignored
-          cargo test --locked -p psyche-core --test maintenance -- --include-ignored
+          cargo test --locked -p psys --lib recovery_sessions::tests -- --include-ignored
+          cargo test --locked -p psys --test maintenance -- --include-ignored
       - name: Live through a year of memories, their archive and withdrawals
         env:
           PSYCHE_RECOVERY_TEST_URL: host=127.0.0.1 user=postgres dbname=postgres
-        run: cargo test --locked -p psyche-core --lib hygiene::tests -- --include-ignored
+        run: cargo test --locked -p psys --lib hygiene::tests -- --include-ignored
       - name: Kill and recover PostgreSQL clients
         run: cargo test --manifest-path tests/seat-kit/Cargo.toml --locked --features postgres --test postgres -- --nocapture --test-threads=1
       - name: Check local engine storage selection
         run: |
-          cargo test --locked -p psyche-core --lib seat::selection::tests::local_journal_identity_and_kind_policy -- --exact --ignored
-          cargo test --locked -p psyche-core --test gateway_keys engine_setting_is_hidden_on_creation_and_reopen -- --exact --ignored
-          cargo test --locked -p psyche-core --test gateway_keys an_opening_refuses_to_go_on_before_the_last_memories_are_stored -- --exact --ignored
-          cargo test --locked -p psyche-core --test forget reconnecting_the_store_finishes_and_verifies_a_pending_removal -- --exact --ignored
+          cargo test --locked -p psys --lib seat::selection::tests::local_journal_identity_and_kind_policy -- --exact --ignored
+          cargo test --locked -p psys --test gateway_keys engine_setting_is_hidden_on_creation_and_reopen -- --exact --ignored
+          cargo test --locked -p psys --test gateway_keys an_opening_refuses_to_go_on_before_the_last_memories_are_stored -- --exact --ignored
+          cargo test --locked -p psys --test forget reconnecting_the_store_finishes_and_verifies_a_pending_removal -- --exact --ignored
       - name: Verify live withdrawal and recovery of a pre-withdrawal snapshot
         env:
           PSYCHE_RECOVERY_TEST_URL: host=127.0.0.1 user=postgres dbname=postgres
-        run: cargo test --locked -p psyche-core --test safety -- --include-ignored
+        run: cargo test --locked -p psys --test safety -- --include-ignored
       - name: Check sparse pages, withdrawal plans and competing writers
-        run: cargo test --locked -p psyche-seat-pg --test measure -- --ignored --nocapture --test-threads=1
+        run: cargo test --locked -p psys-seat-pg --test measure -- --ignored --nocapture --test-threads=1
       # Each suite drops and rebuilds the recall schema, so each has its own database.
       - name: Check the recall index, its upgrades and owner isolation
         run: |
@@ -387,16 +389,16 @@ jobs:
             psql -X -v ON_ERROR_STOP=1 -c "CREATE DATABASE $db"
           done
           DATABASE_URL="host=127.0.0.1 user=postgres dbname=recall_view" \
-            cargo test --locked -p psyche-recall-pg --test view -- --ignored --test-threads=1
+            cargo test --locked -p psys-recall-pg --test view -- --ignored --test-threads=1
           RECALL_UPGRADE_URL="host=127.0.0.1 user=postgres dbname=recall_upgrade" \
-            cargo test --locked -p psyche-recall-pg --test upgrade -- --ignored
+            cargo test --locked -p psys-recall-pg --test upgrade -- --ignored
           RECALL_ISOLATION_URL="host=127.0.0.1 user=postgres dbname=recall_isolation" \
-            cargo test --locked -p psyche-recall-pg --test isolation -- --ignored
+            cargo test --locked -p psys-recall-pg --test isolation -- --ignored
       - name: Preserve conversation order after withdrawal and restart
         run: |
           psql -X -v ON_ERROR_STOP=1 -c "CREATE DATABASE recall_cli"
           PSYCHE_MIND_DATABASE_URL="host=127.0.0.1 user=postgres dbname=recall_cli" \
-            cargo test --locked -p psyche-mind-cli --features test-embed --bin psyche-mind -- --ignored --exact index::tests::postgres_replay_appends_after_withdrawal
+            cargo test --locked -p psys-mind-cli --features test-embed --bin psyche-mind -- --ignored --exact index::tests::postgres_replay_appends_after_withdrawal
       - name: Withdraw either original on both seats with the PostgreSQL index
         run: |
           psql -X -v ON_ERROR_STOP=1 -c "CREATE DATABASE recall_joint"
@@ -450,8 +452,8 @@ jobs:
       - name: Start, kill and stop the managed server
         run: |
           export CARGO_TARGET_DIR="$PWD/$BUILT"
-          cargo test --locked -p psyche-storage --features postgres-tests --test server
-          cargo test --locked -p psyche-core --test gateway_keys a_conversation_brings_its_own_database_and_takes_it_down_again -- --exact --ignored
+          cargo test --locked -p psys-storage --features postgres-tests --test server
+          cargo test --locked -p psys --test gateway_keys a_conversation_brings_its_own_database_and_takes_it_down_again -- --exact --ignored
 
   postgres-seat:
     name: PostgreSQL seat
@@ -514,7 +516,7 @@ jobs:
         if: needs.changes.outputs.toolbox == 'true'
         run: |
           rustup toolchain install
-          cargo test --locked -p psyche-method --test shipped
+          cargo test --locked -p psys-method --test shipped
       - name: Skip notice
         if: needs.changes.outputs.toolbox != 'true'
         run: echo "Toolbox lane skipped (no affected paths)."

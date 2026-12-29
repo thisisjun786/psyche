@@ -98,7 +98,7 @@ os.wait()
         alive && elapsed < Duration::from_secs(2),
         "{elapsed:?} {result:?}"
     );
-    assert_eq!(result.status.code(), Some(psyche_tools::TOOL_FAILED.into()));
+    assert_eq!(result.status.code(), Some(psys_tools::TOOL_FAILED.into()));
     assert_eq!(result.stdout, b"opened");
     let notes = String::from_utf8(result.stderr).unwrap();
     assert!(notes.contains("[exit status: 7]"));
@@ -163,14 +163,14 @@ fn retry(receive: bool) {
     let mut metadata = worker.stderr.take().unwrap();
     let (tx, rx) = std::sync::mpsc::channel();
     let reader = std::thread::spawn(move || {
-        let mut bytes = vec![0; psyche_tools::CLEANUP_UNCONFIRMED.len()];
+        let mut bytes = vec![0; psys_tools::CLEANUP_UNCONFIRMED.len()];
         metadata.read_exact(&mut bytes).unwrap();
         tx.send(bytes.clone()).unwrap();
         metadata.read_to_end(&mut bytes).unwrap();
         bytes
     });
     let notice = rx.recv_timeout(Duration::from_secs(3)).unwrap();
-    assert_eq!(notice, psyche_tools::CLEANUP_UNCONFIRMED.as_bytes());
+    assert_eq!(notice, psys_tools::CLEANUP_UNCONFIRMED.as_bytes());
     let pid: i32 = fs::read_to_string(root.join("pid"))
         .unwrap()
         .parse()

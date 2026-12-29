@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::{Evidence, Quote, Ref, limits::GAP};
-use psyche_outlets::commit::Unsure;
+use psys_outlets::commit::Unsure;
 use std::collections::BTreeMap;
 
 impl Evidence {

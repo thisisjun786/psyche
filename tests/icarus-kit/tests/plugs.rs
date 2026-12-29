@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-use psyche_behavior::{Behavior, Context, Definition};
-use psyche_cognition::moirai::{Recall, Remember};
-use psyche_outlets::{
+use psys_behavior::{Behavior, Context, Definition};
+use psys_cognition::moirai::{Recall, Remember};
+use psys_outlets::{
     At, Cancel, Json, Owner,
     commit::Commit,
     model::Instructions,
     outlets::*,
     past::{By, Line, What},
 };
-use psyche_runtime::{
+use psys_runtime::{
     drive::seat::FileSeat,
     host::dispatch::{Dispatcher, plug_test::check},
 };
@@ -165,7 +165,7 @@ async fn moirai_and_combined_dispatch() {
         ended: vec![recall()],
         ..Default::default()
     };
-    psyche_cognition::moirai::require(&mut plugs);
+    psys_cognition::moirai::require(&mut plugs);
     let dispatcher = Dispatcher::new(plugs).unwrap();
     let report = dispatcher.heard(heard(), &Cancel::default()).await;
     assert!(report.failures.is_empty(), "{:?}", report.failures);

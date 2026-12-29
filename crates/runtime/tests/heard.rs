@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-use psyche_outlets::{
+use psys_outlets::{
     BoxFuture,
     outlets::{Cx, Heard, HeardIn, Plug, PlugError, Plugs},
 };
-use psyche_permission::{Gate, Rules};
-use psyche_record::{FileStore, Session};
-use psyche_runtime::host::{
+use psys_permission::{Gate, Rules};
+use psys_record::{FileStore, Session};
+use psys_runtime::host::{
     dispatch::Dispatcher,
     session::{Error, SessionOutlets},
 };
-use psyche_types::*;
+use psys_types::*;
 
 struct Deny;
 impl Rules for Deny {
@@ -179,7 +179,7 @@ async fn run_with_hidden(inputs: &[&str], hidden: &[&str]) -> Vec<String> {
                 }]
             ));
         }
-        let (_, r, _) = psyche_outlets::replay::replay(&key, items).unwrap();
+        let (_, r, _) = psys_outlets::replay::replay(&key, items).unwrap();
         let mut blocks = vec![Block::Text(input.to_string())];
         for item in &items[before..] {
             if let Entry::Note(_, note) = &item.event {

@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Program contributions to a new session, in registration order.
-use psyche_outlets::BoxFuture;
-use psyche_outlets::outlets::{
+use psys_outlets::BoxFuture;
+use psys_outlets::outlets::{
     Cx, Heard, HeardIn, Instructing, Opening, OpeningIn, Plug, PlugError, Plugs,
 };
-use psyche_types::{Instructions, Note, Seen, SessionKey};
+use psys_types::{Instructions, Note, Seen, SessionKey};
 
 /// Append caller instructions and optional public folder guides after engine plugs.
 /// Reserve the plug names `caller` and `folder` for these contributions. Supply

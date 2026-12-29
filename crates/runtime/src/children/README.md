@@ -2,8 +2,8 @@
 
 An editor can delegate a review with read access to one directory. A batch
 runner can use the same protocol for independent reports. The runtime drives
-the loops and owns the session writers. This module uses `psyche_types` for
-history, grants and entries, and `psyche_outlets` for the completion notice.
+the loops and owns the session writers. This module uses `psys_types` for
+history, grants and entries, and `psys_outlets` for the completion notice.
 
 A host can provide a `Worker` with its own fixed instructions and a kit's
 tool list. The runtime intersects that list with the parent grant and task
@@ -43,8 +43,8 @@ contain private parent instructions still stop before replay.
    Only `PlugFailed` entries may follow the end.
 
 ```rust
-use psyche_runtime::children::{Action, Children};
-use psyche_types::*;
+use psys_runtime::children::{Action, Children};
+use psys_types::*;
 use std::io;
 
 fn launch(
@@ -74,7 +74,7 @@ one runs. `Session::record` syncs the earlier `Entry::Pending` and the later
 Call `advance` when the conversation itself needs to pass outstanding children.
 Process preceding non-child calls in the runtime first.
 
-`psyche_outlets::replay` renders `PENDING_RESULT` and appends late settlements
+`psys_outlets::replay` renders `PENDING_RESULT` and appends late settlements
 as messages naming the original tool, call, outcome and text. Both entries
 remain in the journal. Send the recorded result once. Never add a second
 tool result or render a replacement from mutable state.
@@ -103,4 +103,4 @@ cannot be determined. An interim `Pending` only fills a conversation slot.
 It leaves the child open. After a crash, reopen the owning run and finish
 collecting its children there. A different run cannot settle them.
 
-Run `cargo test --locked -p psyche-runtime --lib children::` from the workspace root.
+Run `cargo test --locked -p psys-runtime --lib children::` from the workspace root.

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
-use psyche_storage::recovery::forge::{Forge, Mirror};
+use psys_storage::recovery::forge::{Forge, Mirror};
 use std::{path::Path, process::Command};
 
 fn git(dir: &Path, args: &[&str]) -> String {
@@ -88,7 +88,7 @@ async fn capture_pins_issues_reviews_git_and_files_and_rejects_mixed_sets() {
         )]
         .into();
         for client in [&mut db, &mut target] {
-            psyche_storage::products::migrate(client, "docs", &schemas)
+            psys_storage::products::migrate(client, "docs", &schemas)
                 .await
                 .unwrap();
         }

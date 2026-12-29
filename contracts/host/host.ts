@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import spec from './v1.json' with { type: 'json' }
+import spec from '../../crates/outlets/src/host/v1.json' with { type: 'json' }
 
 type Frame = Record<string, unknown>
 type Shape = { fields: Record<string, string | string[]>, meaning: string, nullRun?: string }

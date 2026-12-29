@@ -21,8 +21,8 @@ use crate::live::{
     failure::{classify, later, malformed},
 };
 use mcp::{Declared, Request};
-use psyche_outlets::BoxFuture;
-use psyche_types::{Block, ModelError, Piece, Stop};
+use psys_outlets::BoxFuture;
+use psys_types::{Block, ModelError, Piece, Stop};
 use serde::Deserialize;
 use serde_json::{Value, json, value::RawValue};
 use std::{
@@ -725,7 +725,7 @@ fn said(pieces: &[Piece]) -> Result<Mark, ModelError> {
     let mut blocks = Vec::new();
     for piece in pieces {
         if let Piece::Block(block) = piece {
-            blocks.push(psyche_outlets::wire::messages_block(block)?);
+            blocks.push(psys_outlets::wire::messages_block(block)?);
         }
     }
     Ok(mark(

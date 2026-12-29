@@ -112,7 +112,7 @@ def test_retry_to_output(green, tmp_path, monkeypatch, case):
     ("rust-kits-storage", "rust", "Test seat kit", NEXTEST),
     ("postgres-seat-run", "postgres-seat", POSTGRES_STEP, LIBTEST),
     ("postgres-seat-run", "postgres-seat", "Rehearse storage recovery and local Git restoration",
-     "     Running tests/recovery.rs (target/debug/build/psyche-storage/abc123/out/recovery-abc123)\n"
+     "     Running tests/recovery.rs (target/debug/build/psys-storage/abc123/out/recovery-abc123)\n"
      "test forge::restore ... FAILED"),
     ("postgres-seat-run", "postgres-seat", "Verify live withdrawal and recovery of a pre-withdrawal snapshot",
      "     Running tests/safety.rs (target/debug/deps/safety-abc123)\n"

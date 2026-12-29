@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-use psyche_outlets::{
+use psys_outlets::{
     At, Json, Owner,
     commit::*,
     outlets::SourceRef,
     seat_test::{Bench, block, broken},
 };
-use psyche_runtime::drive::seat::FileSeat;
+use psys_runtime::drive::seat::FileSeat;
 use std::fs;
 use tempfile::TempDir;
 
@@ -113,8 +113,8 @@ fn has_state_refuses_malformed_snapshots_without_repair() {
     }
 }
 
-impl psyche_runtime::drive::seat_test::Bench for Proof {
-    fn seat(&self) -> &dyn psyche_runtime::drive::DriverSeat {
+impl psys_runtime::drive::seat_test::Bench for Proof {
+    fn seat(&self) -> &dyn psys_runtime::drive::DriverSeat {
         &self.seat
     }
     fn reopen(&mut self) {
@@ -127,7 +127,7 @@ impl psyche_runtime::drive::seat_test::Bench for Proof {
 
 #[tokio::test]
 async fn driver_seat_kit() {
-    psyche_runtime::drive::seat_test::check(fresh()).await;
+    psys_runtime::drive::seat_test::check(fresh()).await;
 }
 
 fn step(key: &str) -> Step {

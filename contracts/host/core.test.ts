@@ -64,7 +64,7 @@ for (const product of ['bundled', 'external']) {
 
 for (const [fault, declaration] of [
   ['incompatible version', 'made_for: 999.0.0'],
-  ['unknown field', 'made_for: 0.1.0-alpha.2\nstop: false'],
+  ['unknown field', 'made_for: 0.0.1-alpha.1\nstop: false'],
 ]) {
   test(`refuse a product with an ${fault} before ready`, t => {
     const { cwd, env } = sandbox(t)

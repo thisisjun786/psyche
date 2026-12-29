@@ -31,8 +31,8 @@ pub use live::{
     SETTLES_WITHIN, SignIn, Standing, Subscription, recorded_diagnostic, responses_diagnostic,
     settle, subscription_diagnostic,
 };
-use psyche_outlets::model::{Answering, ModelError, Piece, Stop};
-use psyche_types::Cancel;
+use psys_outlets::model::{Answering, ModelError, Piece, Stop};
+use psys_types::Cancel;
 
 /// Journal every piece, including a partial answer, but only release complete
 /// calls after the provider's terminal event. The caller also records failure.

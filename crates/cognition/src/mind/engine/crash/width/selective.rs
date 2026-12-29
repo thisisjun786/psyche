@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
 use crate::mind::ports::{Item, Scope};
-use psyche_outlets::commit::RecordReader;
-use psyche_outlets::past::{GroupedStretch, LineGroup};
+use psys_outlets::commit::RecordReader;
+use psys_outlets::past::{GroupedStretch, LineGroup};
 
 fn talk(n: u64, lines: Vec<(By, String)>) -> Stretch {
     let source = |id| SourceRef { id, revision: 1 };
@@ -253,7 +253,7 @@ fn one_oversized_utterance_resumes_at_utf8_boundaries_after_a_revision() {
 
 #[test]
 fn opening_restores_only_the_standing_sentence_from_a_long_message() {
-    use psyche_outlets::{
+    use psys_outlets::{
         Cancel,
         outlets::{Cx, OpeningIn},
     };
@@ -461,7 +461,7 @@ fn thought_order_follows_originals_when_a_cut_gains_a_digit() {
         for (step, run) in forms(&resumed, 3).into_iter().rev() {
             save(&resumed, step, &run);
         }
-        block(resumed.follow(&owner(), &psyche_outlets::Cancel::default())).unwrap();
+        block(resumed.follow(&owner(), &psys_outlets::Cancel::default())).unwrap();
         let ledger = block(Ledger::load(seat.as_ref(), &owner())).unwrap();
         let ids: Vec<_> = ledger
             .rows
@@ -485,7 +485,7 @@ fn thought_order_follows_originals_when_a_cut_gains_a_digit() {
 
 #[test]
 fn a_reply_is_matched_to_the_settings_its_request_was_made_with() {
-    use psyche_outlets::run::{CallKind, CallProfile};
+    use psys_outlets::run::{CallKind, CallProfile};
     let dir = Scratch::new();
     let seat = Arc::new(Seat::open(&dir.0));
     block(seat.start(NAME)).unwrap();
@@ -526,7 +526,7 @@ fn a_reply_is_matched_to_the_settings_its_request_was_made_with() {
 
 #[test]
 fn changing_the_settings_keeps_earlier_extractions_after_a_restart() {
-    use psyche_outlets::run::{CallKind, CallProfile};
+    use psys_outlets::run::{CallKind, CallProfile};
     let dir = Scratch::new();
     let said = |n: u64, text: &str| talk(n, vec![(By::Person, text.into())]);
     let mut talks = vec![said(1, "The meeting is on Friday.")];
@@ -567,7 +567,7 @@ fn changing_the_settings_keeps_earlier_extractions_after_a_restart() {
 #[test]
 fn every_kind_of_request_carries_only_its_own_settings() {
     use crate::mind::thought::Question;
-    use psyche_outlets::run::{CallKind, CallProfile};
+    use psys_outlets::run::{CallKind, CallProfile};
     let dir = Scratch::new();
     let seat = Arc::new(Seat::open(&dir.0));
     let profile = |call: CallKind| CallProfile {

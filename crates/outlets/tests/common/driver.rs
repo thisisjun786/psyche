@@ -2,7 +2,7 @@
 //! Every order of two drivers on one seat: a crash at any point, a withdrawal, a stop and a start, giving way, an answer
 //! that is not known to be written. Two steps, the second made from the record of the first.
 use super::common::{Data, Engine, Seat};
-use psyche_outlets::{At, Json, Owner, commit::*, outlets::SourceRef, seat_test::block};
+use psys_outlets::{At, Json, Owner, commit::*, outlets::SourceRef, seat_test::block};
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     sync::{Arc, Mutex},

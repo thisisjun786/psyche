@@ -2,7 +2,7 @@
 
 # Request a T3 Code review or patch
 
-On Linux, `psyche_core::t3_worker` delegates one approved change description
+On Linux, `psys::t3_worker` delegates one approved change description
 or short diff to a host-installed T3 Code worker. Icarus journals the
 delegation and runs the process. A local deterministic caller proposes
 only the delegation and the exact task. It uses no model gateway, chat
@@ -19,8 +19,8 @@ Keep that check fast and supply all known secrets in `hidden`.
 Only include material approved for sharing in the task.
 
 ```rust,no_run
-use psyche_core::t3_worker::{Outcome, T3Worker};
-use psyche_types::SessionKey;
+use psys::t3_worker::{Outcome, T3Worker};
+use psys_types::SessionKey;
 use std::{path::Path, sync::{Arc, atomic::{AtomicBool, Ordering}}};
 
 async fn review(key: SessionKey, approved: String, allowed: Arc<AtomicBool>,

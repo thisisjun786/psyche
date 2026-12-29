@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
-use psyche_cognition::mind::recall::{Query, recall};
+use psys_cognition::mind::recall::{Query, recall};
 
 const DAY: i64 = 86_400_000;
 const YESTERDAY: i64 = 99 * DAY;

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
 use fixture::Fixture;
-use psyche_cognition::mind::recall::MemoryView;
+use psys_cognition::mind::recall::MemoryView;
 
 async fn incompatible(name: &str, dims: usize) -> Result<()> {
     let dir = tempfile::tempdir()?;

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 mod support;
 
-use psyche_outlets::commit::RecordReader;
-use psyche_record::Sessions;
-use psyche_types::{Entry, Owner, SessionKey};
+use psys_outlets::commit::RecordReader;
+use psys_record::Sessions;
+use psys_types::{Entry, Owner, SessionKey};
 use serde_json::{Value, json};
 use std::{path::Path, process::Output};
 use support::Gateway;
@@ -227,14 +227,14 @@ fn damaged_or_missing_policy_stops_before_sending_or_recording() {
 
 #[tokio::test]
 async fn background_keeps_the_unrelated_quote_with_its_withdrawable_source() {
-    use psyche_cognition::moirai::Moirai;
-    use psyche_outlets::{
+    use psys_cognition::moirai::Moirai;
+    use psys_outlets::{
         commit::{Claimed, Commit, Committed},
         past::Past,
         run::{Asked, Todo, Worker},
     };
-    use psyche_runtime::drive::seat::FileSeat;
-    use psyche_types::{At, Json};
+    use psys_runtime::drive::seat::FileSeat;
+    use psys_types::{At, Json};
     use std::sync::Arc;
     const QUOTE: &str = "My orchard is in Bristol.";
     let root = tempfile::tempdir().unwrap();

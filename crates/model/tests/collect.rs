@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-use psyche_model::collect;
-use psyche_outlets::{BoxFuture, model::Answering};
-use psyche_types::{Block, Cancel, Json, ModelError, Piece, Stop};
+use psys_model::collect;
+use psys_outlets::{BoxFuture, model::Answering};
+use psys_types::{Block, Cancel, Json, ModelError, Piece, Stop};
 use std::task::{Context, Poll, Waker};
 
 struct Stream<I>(I);

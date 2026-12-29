@@ -2,7 +2,7 @@
 //! The replaceable drawing method. Only this adapter splits drawing across
 //! the driver's request, shortening and answer callbacks.
 use super::{ENGINE, Material, Moirai, VERSION, part_key};
-use psyche_outlets::{
+use psys_outlets::{
     At, BoxFuture, Json, Owner,
     commit::{Proposal, Step},
     run::{Asked, CallKind, Lane, Limits, Private, Runs, Shape, Todo, Worker, WorkerError},
@@ -69,7 +69,7 @@ fn prepare(
             .as_array()
             .is_some_and(|facts| facts.iter().any(|f| f.get("replaces").is_some()))
         {
-            step.basis.push(psyche_outlets::outlets::SourceRef {
+            step.basis.push(psys_outlets::outlets::SourceRef {
                 id: format!("record:{}", row.seq),
                 revision: 1,
             });

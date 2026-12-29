@@ -10,7 +10,7 @@ use crate::live::{
         slots::{Halt, Slot, Slots},
     },
 };
-use psyche_types::ModelError;
+use psys_types::ModelError;
 use std::collections::BTreeMap;
 
 pub(in crate::live) struct Direct {

@@ -2,10 +2,10 @@
 //! Inspect the requests that reach the model, the questions a person sees,
 //! the child's durable journal and the actual release of the tool.
 use super::*;
-use psyche_outlets::outlets::{
+use psys_outlets::outlets::{
     ActBefore, ActIn, Cx, Instructing, Narrow, OpeningIn, Outlet, Plug, PlugError, Plugs,
 };
-use psyche_runtime::{Decision, Status, host::dispatch::Dispatcher};
+use psys_runtime::{Decision, Status, host::dispatch::Dispatcher};
 use std::sync::{
     Mutex,
     atomic::{AtomicBool, Ordering::SeqCst},
@@ -73,7 +73,7 @@ struct Survey {
 impl Model for Survey {
     fn wire(&self, request: &Request) -> Result<Wire, ModelError> {
         self.requests.lock().unwrap().push(request.clone());
-        psyche_outlets::wire::wire(request, Format::Messages, "stable")
+        psys_outlets::wire::wire(request, Format::Messages, "stable")
     }
     fn send<'a>(
         &'a self,
@@ -412,7 +412,7 @@ async fn reopening_an_old_private_call_neither_reissues_it_nor_starts_the_child(
     survey(d.path(), "delegate", TASK, true, false).await;
     // Simulate a writer predating the privacy check. Keep the call and
     // approval fingerprint intact, with the same text in an earlier note.
-    use psyche_outlets::Store;
+    use psys_outlets::Store;
     let source = FileStore::open(d.path().join("parent")).unwrap();
     let mut lines = source.open(parent()).await.unwrap().lines;
     let note = lines
@@ -454,7 +454,7 @@ async fn reopening_an_old_private_call_neither_reissues_it_nor_starts_the_child(
 // Replay the interrupted job on two copies. An unmarked legacy opening may
 // contain parent text. A marked one still needs a compatible current grant.
 pub(super) async fn check_interrupted_worker(dir: &Path, child: &SessionKey) {
-    use psyche_outlets::Store;
+    use psys_outlets::Store;
     for legacy in [false, true] {
         let copy = tempfile::tempdir().unwrap();
         for key in [&parent(), child] {
@@ -472,7 +472,7 @@ pub(super) async fn check_interrupted_worker(dir: &Path, child: &SessionKey) {
             let mut opened = target.open(key.clone()).await.unwrap();
             target.append(&mut opened.writer, 0, &lines).await.unwrap();
         }
-        let worker = Some(psyche_runtime::Worker {
+        let worker = Some(psys_runtime::Worker {
             fixed: "Updated survey instructions.".into(),
             kit_tools: Some(if legacy { vec!["read".into()] } else { vec![] }),
         });
@@ -486,7 +486,7 @@ pub(super) async fn check_interrupted_worker(dir: &Path, child: &SessionKey) {
     }
 }
 
-async fn resume_parent_only(dir: &Path, settings: Opening, worker: Option<psyche_runtime::Worker>) {
+async fn resume_parent_only(dir: &Path, settings: Opening, worker: Option<psys_runtime::Worker>) {
     let root = dir.to_owned();
     let model = Arc::new(Survey {
         requests: Mutex::default(),

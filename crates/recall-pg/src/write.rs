@@ -3,7 +3,7 @@ use super::{
     Batch, JournalDelta, Mark, Owner, PgView, Ref, Row, Said, Unsure, number, peers, unsure,
 };
 use deadpool_postgres::Transaction;
-use psyche_outlets::past::Of;
+use psys_outlets::past::Of;
 use serde_json::{Value, json};
 
 pub(super) const LOCK: &str = "INSERT INTO psyche_recall.marks(owner) VALUES($1)

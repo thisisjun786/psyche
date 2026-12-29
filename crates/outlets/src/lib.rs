@@ -2,7 +2,7 @@
 //! The contracts between Icarus and what is plugged into it. Shapes only: nothing here does input or output.
 #![forbid(unsafe_code)]
 pub use embed::{Embed, Embedding, PortError, Space, Use};
-pub use psyche_types::{At, Cancel, Json, Owner};
+pub use psys_types::{At, Cancel, Json, Owner};
 pub use rerank::{Ranked, Rerank};
 pub use screen::Screen;
 use std::{future::Future, pin::Pin};

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! A model that supports everything, shared by the tests of the probe and the
 //! adapter. It reaches no provider.
-use psyche_model::capability::{Registration, Registry, Stale};
-use psyche_outlets::{
+use psys_model::capability::{Registration, Registry, Stale};
+use psys_outlets::{
     BoxFuture, Cancel,
     capability::{
         Answered, Capability, Lane, Output, RouteKey, RouteKind, Subject, Trial, Trouble,
@@ -10,7 +10,7 @@ use psyche_outlets::{
     image::{ImageRequest, Picture},
     judgment::{Judgment, Primitive},
 };
-use psyche_types::Json;
+use psys_types::Json;
 use std::{
     path::Path,
     sync::{

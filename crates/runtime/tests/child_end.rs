@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-use psyche_loop::Event;
-use psyche_outlets::{
+use psys_loop::Event;
+use psys_outlets::{
     BoxFuture,
     model::{Answering, Model},
     store::StoreError,
 };
-use psyche_permission::{Gate, Rules};
-use psyche_record::{FileStore, Session};
-use psyche_runtime::{How, Icarus, Parts};
-use psyche_types::*;
+use psys_permission::{Gate, Rules};
+use psys_record::{FileStore, Session};
+use psys_runtime::{How, Icarus, Parts};
+use psys_types::*;
 use std::{path::Path, sync::Arc};
 
 struct Offline;
@@ -152,7 +152,7 @@ async fn seed(path: &Path, wake: bool) -> Session<FileStore> {
     session
 }
 
-async fn reopen(path: &Path) -> psyche_runtime::Live {
+async fn reopen(path: &Path) -> psys_runtime::Live {
     let file = path.to_owned();
     let app = Icarus::new(Parts::new(
         Arc::new(Offline),
@@ -252,7 +252,7 @@ async fn stop_after_reopening_parked_children() {
     let path = dir.path().join("parked");
     drop(seed(&path, false).await);
     let live = reopen(&path).await;
-    assert_eq!(live.stop().await, Ok(psyche_runtime::Stopped::Stopped));
+    assert_eq!(live.stop().await, Ok(psys_runtime::Stopped::Stopped));
     live.close().await.unwrap();
     let items = journal(&path).await.items().unwrap().to_vec();
     let mut open = std::collections::HashSet::new();

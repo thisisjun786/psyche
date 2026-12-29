@@ -2,14 +2,14 @@
 //! Pipes order the processes. Each uses a paused clock and explicit seat times.
 #[path = "recovery/receipts.rs"]
 mod receipts;
-use psyche_outlets::{
+use psys_outlets::{
     At, BoxFuture, Cancel, Json, Owner,
     commit::{Commit, Committed, Proposal, RecordReader, Refusal, Step, StepKey},
     model::Usage,
     run::*,
     seat_test::block,
 };
-use psyche_runtime::drive::{Driver, Outcome, Runner, Work, seat::FileSeat};
+use psys_runtime::drive::{Driver, Outcome, Runner, Work, seat::FileSeat};
 use std::{
     env,
     io::{self, BufRead, BufReader, Read, Write},
@@ -132,7 +132,7 @@ impl Worker for Script {
             };
             let run = Private {
                 attempt_ms: None,
-                call: Some(psyche_types::CallKind::Extract),
+                call: Some(psys_types::CallKind::Extract),
                 thinking: None,
                 max_output: None,
                 owner: owner.clone(),

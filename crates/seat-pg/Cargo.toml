@@ -1,15 +1,21 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 [package]
-name = "psyche-seat-pg"
+name = "psys-seat-pg"
+description = "PostgreSQL session storage and commit Outlets for Psyche agents"
 version.workspace = true
+edition.workspace = true
 license.workspace = true
-edition = "2024"
-publish = false
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+keywords = ["agent", "postgres", "session", "storage"]
+categories = ["artificial-intelligence", "database"]
+publish = true
 
 [dependencies]
-psyche-types = { path = "../types" }
-psyche-outlets = { path = "../outlets" }
-psyche-storage = { path = "../storage" }
+psys-types.workspace = true
+psys-outlets.workspace = true
+psys-storage.workspace = true
 tokio = { version = "1", features = ["rt", "sync", "time"] }
 tokio-postgres = "0.7.18"
 

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::invalid;
-use psyche_types::{Answer, Block, RunId, Stop};
+use psys_types::{Answer, Block, RunId, Stop};
 use std::{collections::HashMap, io};
 
 struct Call {

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
-use psyche_outlets::{
+use psys_outlets::{
     Cancel, Json,
     commit::{Proposal, Refusal, Step},
     outlets::{Cx, Heard, HeardIn, Plug},
@@ -65,7 +65,7 @@ fn corrected_short_fact_retires_paraphrases_and_their_dependents_before_selectio
         mind::claim::{Claim, Ref},
         moirai::{FactPlace, Remember},
     };
-    use psyche_outlets::{
+    use psys_outlets::{
         outlets::{Opening, OpeningIn, SourceRef},
         past::{By, Line, What},
     };
@@ -165,7 +165,7 @@ fn corrected_short_fact_retires_paraphrases_and_their_dependents_before_selectio
 #[test]
 fn opening_keeps_a_reading_about_the_confirmed_person_label() {
     use crate::mind::claim::{Claim, Kind};
-    use psyche_outlets::outlets::{Opening, OpeningIn};
+    use psys_outlets::outlets::{Opening, OpeningIn};
     let (_dir, seat, worker) = setup();
     let worker = worker.with_person_label(owner(), "Mira".into());
     advance(&seat, &worker);
@@ -274,7 +274,7 @@ fn private_batches_do_not_stall_or_enter_later_thoughts() {
 #[test]
 fn opening_excludes_standing_requests_with_a_private_ancestor() {
     use crate::mind::claim::{Claim, Kind, Ref, Visibility};
-    use psyche_outlets::outlets::OpeningIn;
+    use psys_outlets::outlets::OpeningIn;
 
     let (_dir, seat, worker) = setup();
     advance(&seat, &worker);
@@ -319,7 +319,7 @@ fn opening_excludes_standing_requests_with_a_private_ancestor() {
 #[test]
 fn opening_counts_whole_unicode_entries_and_only_marks_delivered_ranges() {
     use crate::mind::claim::{Claim, Kind};
-    use psyche_outlets::outlets::{Opening, OpeningIn};
+    use psys_outlets::outlets::{Opening, OpeningIn};
     let (_dir, seat, worker) = setup();
     advance(&seat, &worker);
     let mut claim: Claim = serde_json::from_str(&snapshot(&seat).rows[0].proposal.body.0).unwrap();
@@ -397,7 +397,7 @@ fn just_ended_words_are_available_before_the_first_step() {
 #[test]
 fn local_yesterday_reaches_recall_from_the_hosts_line_and_context() {
     use crate::mind::recall::MemoryView;
-    use psyche_outlets::{
+    use psys_outlets::{
         outlets::SourceRef,
         past::{By, Line, Stretch, What},
     };

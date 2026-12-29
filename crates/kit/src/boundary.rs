@@ -6,8 +6,8 @@
 //! a build script or a test can still reach further than its command says. Use
 //! a sandbox where that matters.
 use crate::hands::worker_tool;
-use psyche_tools::catalog::{self, Action};
-use psyche_types::{Call, Kind};
+use psys_tools::catalog::{self, Action};
+use psys_types::{Call, Kind};
 use std::io;
 use std::path::{Component, Path, PathBuf};
 

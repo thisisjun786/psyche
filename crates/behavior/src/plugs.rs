@@ -1,5 +1,5 @@
 use crate::{Conduct, Definition, Invalid};
-use psyche_outlets::{
+use psys_outlets::{
     BoxFuture, Owner,
     model::{Instructions, Tool},
     outlets::{Cx, Heard, HeardIn, Instructing, Note, OpeningIn, Outlet, Plug, PlugError},

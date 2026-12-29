@@ -13,7 +13,7 @@ mod width;
 mod withdrawal;
 
 use super::{Engine, NAME, kind};
-use psyche_outlets::{
+use psys_outlets::{
     At, Owner,
     commit::{Claimed, Commit, Committed, Record, RecordReader, StepKey, Unsure},
     run::{Asked, Todo, Worker},

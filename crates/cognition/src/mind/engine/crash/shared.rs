@@ -3,7 +3,7 @@
 //! shared projection, another reads it without ever running a follower.
 use super::*;
 use deadpool_postgres::{Manager, Pool};
-use psyche_recall_pg::PgView;
+use psys_recall_pg::PgView;
 use tokio_postgres::{Config, NoTls};
 
 pub(super) async fn run(mode: &str) {

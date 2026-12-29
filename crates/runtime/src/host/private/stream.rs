@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-use psyche_outlets::model::*;
+use psys_outlets::model::*;
 use std::sync::atomic::Ordering;
 
 use super::Control;
@@ -67,7 +67,7 @@ pub(super) async fn answer(
     attempt.declined = !attempt.started
         && result
             .as_ref()
-            .is_err_and(|error| psyche_outlets::usage::declined(error, &attempt.counts));
+            .is_err_and(|error| psys_outlets::usage::declined(error, &attempt.counts));
     result.map_err(|error| Privacy(control.hidden).error(error))
 }
 
@@ -119,7 +119,7 @@ async fn receive(
             attempt.started = true;
         }
         match piece {
-            Piece::Usage(update) => psyche_outlets::usage::merge(&mut attempt.counts, update),
+            Piece::Usage(update) => psys_outlets::usage::merge(&mut attempt.counts, update),
             Piece::Text(piece) => preview.push_str(&piece),
             Piece::Block(block) => {
                 match &block {

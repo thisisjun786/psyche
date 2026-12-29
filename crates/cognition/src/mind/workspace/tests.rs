@@ -4,7 +4,7 @@ use crate::mind::{
     claim::{Claim, Kind, Replaces, Why},
     recall::{MemoryView, Query, recall},
 };
-use psyche_outlets::seat_test::block;
+use psys_outlets::seat_test::block;
 
 const ALPHA: &str = "project_alpha";
 const BETA: &str = "project_beta";

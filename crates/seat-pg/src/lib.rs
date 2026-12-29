@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! A PostgreSQL commit seat. A name identifies one independent journal.
-use psyche_outlets::{
+use psys_outlets::{
     BoxFuture,
     commit::*,
     seat::{Disposition, DriverSeat, SessionSeat, SourceSeat},
 };
-use psyche_storage::{schema, wal};
-use psyche_types::{At, Json, Owner, SourceRef};
+use psys_storage::{schema, wal};
+use psys_types::{At, Json, Owner, SourceRef};
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},

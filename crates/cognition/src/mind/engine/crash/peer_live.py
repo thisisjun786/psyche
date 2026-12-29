@@ -101,7 +101,7 @@ def exercise(binary, home, *, product=False):
         folder = home / "product"
         (folder / "agents").mkdir(parents=True)
         (folder / "product.yaml").write_text(
-            "format: unstable-1\nname: Harbor\nmade_for: 0.1.0-alpha.2\nfeatures: []\n"
+            "format: unstable-1\nname: Harbor\nmade_for: 0.0.1-alpha.1\nfeatures: []\n"
         )
         (folder / "agents/core.yaml").write_text("name: Mara\n")
     policy = {

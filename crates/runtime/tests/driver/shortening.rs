@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
-use psyche_runtime::drive::{Disposition, DriverSeat};
+use psys_runtime::drive::{Disposition, DriverSeat};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
@@ -331,8 +331,8 @@ async fn engine_restart_fences_the_next_shortened_send() {
     let during = || {
         if calls.fetch_add(1, Ordering::SeqCst) == 1 {
             let seat = s.seat();
-            psyche_outlets::seat_test::block(seat.stop("worker")).unwrap();
-            psyche_outlets::seat_test::block(seat.start("worker")).unwrap();
+            psys_outlets::seat_test::block(seat.stop("worker")).unwrap();
+            psys_outlets::seat_test::block(seat.start("worker")).unwrap();
         }
     };
     let script = Script {

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-use psyche_outlets::replay::{private_request, replay};
-use psyche_outlets::wire::{affinity, wire};
-use psyche_types::*;
+use psys_outlets::replay::{private_request, replay};
+use psys_outlets::wire::{affinity, wire};
+use psys_types::*;
 use serde_json::{Value, json};
 
 fn key(name: &str) -> SessionKey {
@@ -219,9 +219,9 @@ fn harness_journal(format: Format, name: &str) -> Vec<Item> {
 }
 
 fn send_turn(items: &mut Vec<Item>, name: &str, number: u64) -> (Wire, String) {
-    use psyche_outlets::replay::previous;
-    use psyche_outlets::usage::{Attempt, receipt_after};
-    use psyche_outlets::wire::{cache_key, wire_after};
+    use psys_outlets::replay::previous;
+    use psys_outlets::usage::{Attempt, receipt_after};
+    use psys_outlets::wire::{cache_key, wire_after};
 
     let (format, request, reset) = replay(&key(name), items).unwrap();
     assert_eq!(reset, None);
@@ -516,9 +516,9 @@ fn checkpoints_failures_and_other_revisions_leave_the_request_unchanged() {
 
 #[test]
 fn fork_and_retry_recover_the_previous_mark_across_a_long_append() {
-    use psyche_outlets::replay::previous;
-    use psyche_outlets::usage::{Attempt, receipt};
-    use psyche_outlets::wire::wire_after;
+    use psys_outlets::replay::previous;
+    use psys_outlets::usage::{Attempt, receipt};
+    use psys_outlets::wire::wire_after;
     let mut items = journal();
     let Entry::Opened(opening) = &mut items[0].event else {
         unreachable!()
@@ -1039,7 +1039,7 @@ fn private_none_effort_does_not_request_encrypted_reasoning_in_responses() {
         serde_json::from_slice::<Value>(&sent.bytes).unwrap(),
         json!({
             "model":"m", "stream":true, "store":false, "max_output_tokens":256,
-            "prompt_cache_key":psyche_outlets::wire::cache_key(&request),
+            "prompt_cache_key":psys_outlets::wire::cache_key(&request),
             "reasoning":{"effort":"none"},
             "text":{"format":{"type":"json_schema","name":"reply","strict":true,"schema":{}}},
             "tools":[], "instructions":"task",
@@ -1079,8 +1079,8 @@ fn private_input_is_separate_from_both_lane_keys() {
     assert_eq!(second.messages[0].blocks, [text("second")]);
     assert_eq!(affinity(&first, b"salt"), affinity(&second, b"salt"));
     assert_eq!(
-        psyche_outlets::wire::cache_key(&first),
-        psyche_outlets::wire::cache_key(&second)
+        psys_outlets::wire::cache_key(&first),
+        psys_outlets::wire::cache_key(&second)
     );
     run.looks.push(Look {
         name: "ledger".into(),
@@ -1351,7 +1351,7 @@ fn a_model_with_a_budget_gets_its_thinking_back() {
 
 #[test]
 fn a_large_result_recorded_in_part_names_what_was_left_out() {
-    let text = "0123456789".repeat(psyche_types::output::VIEW / 10 + 1);
+    let text = "0123456789".repeat(psys_types::output::VIEW / 10 + 1);
     let left = |shown| text.len() - shown;
     let mut items = journal();
     words(&mut items, "go");

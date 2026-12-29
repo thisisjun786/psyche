@@ -4,15 +4,15 @@ mod disk;
 #[path = "overlap/model.rs"]
 mod model;
 
-use psyche_outlets::{
+use psys_outlets::{
     BoxFuture, Store,
     model::{Answering, Model},
     store::{Opened, StoreError, Writer},
 };
-use psyche_permission::{Gate, Rules};
-use psyche_record::{FileStore, Session};
-use psyche_runtime::{Decision, EventKind, How as Open, Icarus, Parts, Reason, Status};
-use psyche_types::*;
+use psys_permission::{Gate, Rules};
+use psys_record::{FileStore, Session};
+use psys_runtime::{Decision, EventKind, How as Open, Icarus, Parts, Reason, Status};
+use psys_types::*;
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -55,7 +55,7 @@ fn opening(dir: &Path, format: Format) -> Opening {
         tail: String::new(),
         shape: None,
         parent: None,
-        tools: vec![psyche_runtime::delegate_tool()],
+        tools: vec![psys_runtime::delegate_tool()],
         grant: ChildGrant {
             folder: dir.canonicalize().unwrap().to_str().unwrap().into(),
             tools: vec!["delegate".into()],

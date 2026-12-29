@@ -120,6 +120,20 @@
         "storage-engine"
       ]
     },
+    "umbrella": {
+      "path": "crates/psyche-system",
+      "allowed_dev_dependencies": ["mock-gateway"],
+      "allowed_dependencies": [
+        "contracts",
+        "storage-engine",
+        "behavior-engine",
+        "cognition-engine",
+        "method-engine",
+        "world-engine",
+        "icarus",
+        "assembly-kit"
+      ]
+    },
     "mock-gateway": {
       "path": "crates/mock-gateway",
       "allowed_dependencies": []

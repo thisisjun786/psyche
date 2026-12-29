@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
-use psyche_loop::{Event as Input, Limits, Mark, Run, State};
-use psyche_types::ActResult;
+use psys_loop::{Event as Input, Limits, Mark, Run, State};
+use psys_types::ActResult;
 use std::collections::{HashMap, HashSet};
 
 // Opening words and tail settlement precede the first reducer decision.

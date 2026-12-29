@@ -19,7 +19,7 @@ use journal::Journal;
 mod model;
 mod opening;
 mod publication;
-use psyche_record::publication::Publication;
+use psys_record::publication::Publication;
 mod replay;
 mod risk;
 mod stream;
@@ -29,15 +29,15 @@ use crate::host::{dispatch::Dispatcher, private::PrivateHost};
 use crate::{Module, RunHealth};
 pub(crate) use events::child_outcome;
 pub use events::{Event, EventKind, Reason};
-use psyche_outlets::{
+use psys_outlets::{
     BoxFuture, Store,
     commit::{Commit, RecordReader},
     model::Model,
     store::{Opened, StoreError, Writer},
 };
-use psyche_permission::Gate;
-use psyche_record::tools::Tools;
-use psyche_types::{
+use psys_permission::Gate;
+use psys_record::tools::Tools;
+use psys_types::{
     Act, Delivery, Format, Json, Kind, MessageId, Note, Opening, QuestionId, RunId, SessionKey,
 };
 use std::{
@@ -108,14 +108,14 @@ impl Error {
     // The session factory can fail before a Session exists. Use the journal's
     // text policy here too, before an error leaves the runtime.
     fn masked(mut self, hidden: &[String]) -> Self {
-        use psyche_types::{Answer, Block};
+        use psys_types::{Answer, Block};
         if let Self::Failure(text) | Self::Store(StoreError::Unsure(text)) = &mut self {
             let answer = Answer {
                 blocks: vec![Block::Text(std::mem::take(text))],
                 end: None,
                 native_stop: None,
             };
-            *text = match psyche_record::mask_answer(&answer, hidden)
+            *text = match psys_record::mask_answer(&answer, hidden)
                 .and_then(|(mut answer, _)| answer.blocks.pop())
             {
                 Some(Block::Text(safe)) => safe,
@@ -158,7 +158,7 @@ impl std::error::Error for Error {}
 /// How the host wants conversations shortened.
 #[derive(Clone)]
 pub struct SummaryModel {
-    pub profile: psyche_types::CallProfile,
+    pub profile: psys_types::CallProfile,
     pub model: Arc<dyn Model>,
     /// Set for a connection other than the chat's. Its receipts use this
     /// format, and provider-bound chat items stay with their own provider.
@@ -171,7 +171,7 @@ impl SummaryModel {
     /// Low effort and the session's output limit, on the chat's connection.
     pub fn new(name: String, model: Arc<dyn Model>) -> Self {
         Self {
-            profile: psyche_types::CallProfile::new(name, "low"),
+            profile: psys_types::CallProfile::new(name, "low"),
             model,
             separate: None,
             window: None,
@@ -188,7 +188,7 @@ pub struct Parts {
     /// Chooses which offered notes follow each message. None keeps them all.
     /// History is shortened after placement, so a policy that finds it too
     /// long still returns the notes that must stand. Refusing ends the run.
-    pub selector: Option<Arc<dyn psyche_outlets::outlets::SelectNotes + Send>>,
+    pub selector: Option<Arc<dyn psys_outlets::outlets::SelectNotes + Send>>,
     pub model: Arc<dyn Model>,
     /// A core-selected, separately metered route for both kinds of summary.
     pub summary_model: Option<SummaryModel>,
@@ -219,7 +219,7 @@ pub struct Parts {
     pub seat: Option<Arc<dyn SessionSeat>>,
     /// Ends a wait for `seat` while a session opens. The opening still
     /// succeeds. Call `Live::stop` on the result to finish the stop.
-    pub opening_stop: psyche_types::Cancel,
+    pub opening_stop: psys_types::Cancel,
     /// Called when an opening waits for `seat`, before `Live::events` exists.
     pub opening_waits: Option<Arc<dyn Fn() + Send + Sync>>,
     pub classify: fn(&str) -> Kind,
@@ -280,7 +280,7 @@ pub struct Icarus {
     health: RunHealth,
     private: Arc<PrivateHost>,
     child: bool,
-    task_sources: Vec<psyche_types::SourceRef>,
+    task_sources: Vec<psys_types::SourceRef>,
     hands: Option<Arc<dyn Tools>>,
 }
 impl Icarus {
@@ -309,9 +309,9 @@ impl Icarus {
     }
     /// What to record beside the person's words. A child has neither a world
     /// nor a resident of its own.
-    fn arrival(&self) -> psyche_outlets::store::Arrival {
+    fn arrival(&self) -> psys_outlets::store::Arrival {
         let person = !self.child;
-        psyche_outlets::store::Arrival {
+        psys_outlets::store::Arrival {
             world_required: Some(person && self.health.required().contains(&Module::CRADLE)),
             world_exchange: person
                 && self
@@ -568,7 +568,7 @@ type Queued = (Command, Option<tokio::sync::OwnedSemaphorePermit>);
 
 #[derive(Default)]
 struct StopSignal {
-    token: psyche_types::Cancel,
+    token: psys_types::Cancel,
     children: Mutex<Vec<std::sync::Weak<Self>>>,
 }
 
@@ -604,7 +604,7 @@ enum Command {
     StopChild(String, Reply<Status>),
     Close,
     TakeBack(MessageId, Reply<Status>),
-    Forget(psyche_types::SourceRef, Reply<()>),
+    Forget(psys_types::SourceRef, Reply<()>),
     Note(String, Note, Reply<()>),
     Shorten(String, Reply<()>),
     Model(Format, String, String, Option<Json>, Reply<()>),
@@ -751,7 +751,7 @@ impl Live {
     }
     /// Withdraw at the seat first, then record the source revision in this session.
     /// Repeat on reopen if completion was uncertain.
-    pub async fn forget(&self, source: psyche_types::SourceRef) -> Result<(), Error> {
+    pub async fn forget(&self, source: psys_types::SourceRef) -> Result<(), Error> {
         self.request(|r| Command::Forget(source, r)).await
     }
     pub async fn take_back(&self, id: MessageId) -> Result<Status, Error> {

@@ -5,16 +5,16 @@ use crate::{
     ledger::{self, Seat},
 };
 use deadpool_postgres::{Manager, Pool};
-use psyche_cognition::mind::{
+use psys_cognition::mind::{
     claim::Ref,
     engine::{NAME, kind},
     ports::{Batch, Mark, View},
 };
-use psyche_outlets::{
+use psys_outlets::{
     Owner,
     commit::{Commit, Record, RecordReader},
 };
-use psyche_recall_pg::PgView;
+use psys_recall_pg::PgView;
 use std::{
     env,
     fs::File,

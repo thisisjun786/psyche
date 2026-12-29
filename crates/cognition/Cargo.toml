@@ -1,13 +1,19 @@
 [package]
-name = "psyche-cognition"
+name = "psys-cognition"
+description = "Moirai, the Psyche cognition engine: records memories, tracks their sources and ranks evidence for recall"
 version.workspace = true
-edition = "2024"
-publish = false
+edition.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+keywords = ["agent", "llm", "memory", "recall"]
+categories = ["data-structures", "artificial-intelligence"]
+publish = true
 
 [dependencies]
-psyche-outlets = { path = "../outlets" }
-psyche-types = { path = "../types" }
+psys-outlets.workspace = true
+psys-types.workspace = true
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = { version = "1.0.149", features = ["arbitrary_precision", "preserve_order"] }
 uuid = { version = "1.20.0", features = ["serde", "v4"] }

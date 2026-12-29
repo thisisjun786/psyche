@@ -29,7 +29,7 @@ impl Model for Replies {
     }
 
     fn wire_after(&self, request: &Request, prior: Option<&Receipt>) -> Result<Wire, ModelError> {
-        psyche_outlets::wire::wire_after(request, self.format, "stable", prior)
+        psys_outlets::wire::wire_after(request, self.format, "stable", prior)
     }
 
     fn send<'a>(
@@ -235,7 +235,7 @@ async fn exercise(format: Format, case: Case) {
     {
         let gate = Gate::new(Box::new(Policy { ask: false }));
         let store = FileStore::open(&path).unwrap();
-        let journal = psyche_record::Session::open(key(), RunId(1), &gate, store)
+        let journal = psys_record::Session::open(key(), RunId(1), &gate, store)
             .await
             .unwrap();
         let mut masked = 0;

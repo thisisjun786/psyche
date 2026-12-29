@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Cumulative provider observations for one send, including interrupted sends.
 use crate::{model::Model, wire};
-use psyche_types::{At, Format, ModelError, Receipt, Reset, Usage, Wire};
+use psys_types::{At, Format, ModelError, Receipt, Reset, Usage, Wire};
 use serde_json::Value;
 use std::sync::Arc;
 

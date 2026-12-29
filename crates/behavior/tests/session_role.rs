@@ -1,5 +1,5 @@
-use psyche_behavior::{Behavior, Context, Definition, Invalid};
-use psyche_outlets::{
+use psys_behavior::{Behavior, Context, Definition, Invalid};
+use psys_outlets::{
     At, Cancel, Json, Owner,
     model::Tool,
     outlets::{Cx, HeardIn, Instructing, Note, OpeningIn, Outlet, Plug, Seen, SourceRef},

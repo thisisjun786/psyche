@@ -1,4 +1,4 @@
-# psyche-permission
+# psys-permission
 
 The host creates one `Gate` with its `Rules`. Only trusted code should
 construct or restore an `Answer`. The gate checks the owner, session name,
@@ -30,20 +30,20 @@ can still refuse.
 `Allowed` owns the approved call. Callers cannot mint, duplicate or edit it.
 
 ```compile_fail,E0451
-use psyche_permission::Allowed;
+use psys_permission::Allowed;
 fn forge(token: Allowed) -> Allowed {
     Allowed { gate: 1, ..token }
 }
 ```
 
 ```compile_fail,E0599
-fn duplicate(token: psyche_permission::Allowed) {
+fn duplicate(token: psys_permission::Allowed) {
     let _ = token.clone();
 }
 ```
 
 ```compile_fail,E0616
-fn change(mut token: psyche_permission::Allowed) {
+fn change(mut token: psys_permission::Allowed) {
     token.call.args = "different".into();
 }
 ```

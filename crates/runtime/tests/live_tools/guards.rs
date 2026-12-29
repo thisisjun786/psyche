@@ -2,7 +2,7 @@
 //! Reminders for unattended work. Each run is a script of tool names, where
 //! `answer` ends a turn. `read_limited` is the fixture's failing tool.
 use super::*;
-use psyche_runtime::WorkGuards;
+use psys_runtime::WorkGuards;
 use std::sync::Mutex;
 
 const CHECK: &str = "Files changed after the last successful check.";

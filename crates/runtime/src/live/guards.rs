@@ -5,8 +5,8 @@
 use super::driver::Driver;
 use super::*;
 use command::Effect;
-use psyche_loop::{Event as Input, State, Why};
-use psyche_types::{Block, Entry, How as Outcome, Item, Seen, Stop};
+use psys_loop::{Event as Input, State, Why};
+use psys_types::{Block, Entry, How as Outcome, Item, Seen, Stop};
 use std::collections::HashMap;
 
 mod command;

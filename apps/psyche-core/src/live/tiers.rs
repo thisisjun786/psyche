@@ -3,17 +3,17 @@
 use super::*;
 use crate::calls::{self, Endpoint, Plan, Route};
 use crate::windows::Windows;
-use psyche_model::{
+use psys_model::{
     budget::{Budget, Limits},
     judgment::ModelJudge,
 };
-use psyche_outlets::{budget::Task, thinking::EFFORTS};
-use psyche_runtime::{
+use psys_outlets::{budget::Task, thinking::EFFORTS};
+use psys_runtime::{
     SummaryModel,
     drive::receipts::{FileReceipts, Recorded, Source},
     host::private::PrivateHost,
 };
-use psyche_types::{CallProfile, Owner};
+use psys_types::{CallProfile, Owner};
 use std::{
     ffi::OsString,
     num::NonZeroU64,
@@ -48,7 +48,7 @@ impl Connections {
         // The connection explains which setting to change, without its value.
         let invalid = |error| {
             let why = match error {
-                psyche_types::ModelError::Fatal(why) => format!(": {why}"),
+                psys_types::ModelError::Fatal(why) => format!(": {why}"),
                 _ => String::new(),
             };
             Failure::new(Exit::Config, format!("invalid gateway configuration{why}"))
@@ -176,7 +176,7 @@ impl Tiers {
     /// A worker keeps the session's connection. It may use the session's
     /// model or one the host configured there, so a model cannot choose what
     /// the account pays for. Anything else falls back to the parent's.
-    pub fn worker_model(&self) -> Arc<psyche_runtime::ChildModel> {
+    pub fn worker_model(&self) -> Arc<psys_runtime::ChildModel> {
         let allowed: Vec<String> = self.plan.chat_models().map(str::to_owned).collect();
         let check = self.plan.checker();
         Arc::new(move |parent, worker| {
@@ -188,7 +188,7 @@ impl Tiers {
                 Some(effort) if EFFORTS.contains(&effort.as_str()) => (effort.clone(), None),
                 _ => (parent.effort.clone(), parent.thinking.clone()),
             };
-            check(model, &effort, thinking.as_ref()).then(|| psyche_runtime::WorkerModel {
+            check(model, &effort, thinking.as_ref()).then(|| psys_runtime::WorkerModel {
                 format: parent.format,
                 model: model.clone(),
                 effort,
@@ -295,7 +295,7 @@ impl Tiers {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use psyche_outlets::budget::{Charge, Completion, Deferred};
+    use psys_outlets::budget::{Charge, Completion, Deferred};
 
     fn open(path: &Path, values: &[(&str, &str)]) -> Arc<Budget> {
         let limits = limits(|name| {

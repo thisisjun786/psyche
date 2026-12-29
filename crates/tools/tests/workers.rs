@@ -12,7 +12,7 @@ mod tree;
 mod detached;
 
 use process::Process;
-use psyche_tools::{Access, CLEANUP_UNCONFIRMED, SEARCH_URL, TOOL_FAILED, catalog, output};
+use psys_tools::{Access, CLEANUP_UNCONFIRMED, SEARCH_URL, TOOL_FAILED, catalog, output};
 use serde_json::json;
 use std::fs;
 use std::io::Write;
@@ -67,7 +67,7 @@ fn finish(worker: &mut Process) -> String {
 
 #[test]
 fn byte_cuts_come_from_the_worker_and_end_on_complete_characters() {
-    use psyche_tools::output::MAX_BYTES;
+    use psys_tools::output::MAX_BYTES;
     let session = Session::new();
     let file = session.0.join("text");
     let notice = format!("[Partial output: {MAX_BYTES}-byte limit reached]");
@@ -180,7 +180,7 @@ fn oversized_arguments_are_refused_without_a_write() {
     let mut worker = session.gate(
         "write",
         json!({
-            "path":"effect","content":"a".repeat(psyche_tools::output::MAX_BYTES)
+            "path":"effect","content":"a".repeat(psys_tools::output::MAX_BYTES)
         }),
     );
     worker.release().unwrap();
@@ -295,7 +295,7 @@ fn excessive_output_stops_the_producer_and_reports_the_limit() {
     worker.release().unwrap();
     let result = finish(&mut worker);
     let (data, notice) = result.split_once('\n').unwrap();
-    assert_eq!(data.len(), psyche_tools::output::MAX_BYTES);
+    assert_eq!(data.len(), psys_tools::output::MAX_BYTES);
     assert_eq!(notice, "Output limit exceeded. Effects may be partial.");
     assert!(!tree::inspect(worker.pid(), worker.start, &worker.nonce).unwrap());
 }
@@ -555,7 +555,7 @@ fn stable_script_with_errors_and_a_disjoint_edit() {
 
 #[test]
 fn catalog_survives_restart_and_unavailable_calls() {
-    use psyche_tools::catalog::catalog;
+    use psys_tools::catalog::catalog;
     const CHILD: &str = "PSYCHE_TEST_CATALOG_CHILD";
     if std::env::var_os(CHILD).is_some() {
         let session = Session::new();
@@ -946,7 +946,7 @@ fn a_job_that_detaches_after_its_shell_exits_is_kept() {
 
 #[test]
 fn output_dropped_after_a_full_access_command_exits_is_reported() {
-    use psyche_tools::output::MAX_BYTES;
+    use psys_tools::output::MAX_BYTES;
     let session = Session::new();
     let early = MAX_BYTES - 20_000;
     let command = format!(

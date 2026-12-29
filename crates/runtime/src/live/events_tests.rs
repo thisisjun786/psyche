@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
 use crate::live::{Decision, Feed, How, Icarus, Live, Parts, SessionSeat, Status, Stopped};
-use psyche_outlets::{
+use psys_outlets::{
     BoxFuture, Store,
     commit::{Claim, Claimed, Commit, RecordReader},
     model::{Answering, Model},
     store::{Opened, StoreError, Writer},
 };
-use psyche_permission::{Gate, Rules};
-use psyche_record::{Begun, Session, tools::*};
-use psyche_types::{
+use psys_permission::{Gate, Rules};
+use psys_record::{Begun, Session, tools::*};
+use psys_types::{
     ActResult, Call, Cancel, ChildGrant, Delivery, Format, Json, Kind, Lane, Limits, ModelError,
     Opening, Owner, Piece, Request, RunId, SessionKey, SourceRef, Stop, Tool, Unsure, Wire,
 };
@@ -29,7 +29,7 @@ struct MemStore {
     lines: Arc<Mutex<Vec<Json>>>,
 }
 
-impl psyche_outlets::store::Purge for MemStore {
+impl psys_outlets::store::Purge for MemStore {
     fn purge<'a>(
         &'a self,
         _: &'a Writer,
@@ -110,7 +110,7 @@ impl RecordReader for MemSeat {
         _: &'a Owner,
         _: u64,
         _: usize,
-    ) -> BoxFuture<'a, Result<Vec<psyche_outlets::commit::Record>, Unsure>> {
+    ) -> BoxFuture<'a, Result<Vec<psys_outlets::commit::Record>, Unsure>> {
         Box::pin(async { Ok(vec![]) })
     }
     fn done<'a>(
@@ -119,7 +119,7 @@ impl RecordReader for MemSeat {
         _: &'a Owner,
         _: u64,
         _: usize,
-    ) -> BoxFuture<'a, Result<Vec<(u64, psyche_outlets::commit::StepKey)>, Unsure>> {
+    ) -> BoxFuture<'a, Result<Vec<(u64, psys_outlets::commit::StepKey)>, Unsure>> {
         Box::pin(async { Ok(vec![]) })
     }
     fn fallen<'a>(
@@ -146,8 +146,8 @@ impl RecordReader for MemSeat {
 impl Commit for MemSeat {
     fn claim<'a>(
         &'a self,
-        _: psyche_outlets::commit::Step,
-        _: psyche_types::At,
+        _: psys_outlets::commit::Step,
+        _: psys_types::At,
         _: u64,
         _: u8,
     ) -> BoxFuture<'a, Result<Claimed, Unsure>> {
@@ -159,8 +159,8 @@ impl Commit for MemSeat {
     fn commit<'a>(
         &'a self,
         _: Claim,
-        _: Vec<psyche_outlets::commit::Proposal>,
-    ) -> BoxFuture<'a, Result<psyche_outlets::commit::Committed, Unsure>> {
+        _: Vec<psys_outlets::commit::Proposal>,
+    ) -> BoxFuture<'a, Result<psys_outlets::commit::Committed, Unsure>> {
         Box::pin(async { Err(Unsure("unused".into())) })
     }
     fn stop<'a>(&'a self, _: &'a str) -> BoxFuture<'a, Result<u64, Unsure>> {
@@ -269,7 +269,7 @@ impl Script {
 
 impl Model for Script {
     fn wire(&self, r: &Request) -> Result<Wire, ModelError> {
-        psyche_outlets::wire::wire(r, Format::Messages, "equiv")
+        psys_outlets::wire::wire(r, Format::Messages, "equiv")
     }
     fn send<'a>(
         &'a self,
@@ -355,9 +355,9 @@ impl Running for ToolRun {
             ActResult::Completed(output)
         })
     }
-    fn stop(self: Box<Self>) -> BoxFuture<'static, psyche_record::tools::Stopped> {
+    fn stop(self: Box<Self>) -> BoxFuture<'static, psys_record::tools::Stopped> {
         Box::pin(async {
-            psyche_record::tools::Stopped {
+            psys_record::tools::Stopped {
                 gone: true,
                 text: String::new(),
             }

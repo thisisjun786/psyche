@@ -7,15 +7,15 @@ mod refusal;
 #[path = "delegation/status.rs"]
 mod status;
 
-use psyche_outlets::{
+use psys_outlets::{
     BoxFuture, Store,
     model::{Answering, Model},
     store::{Opened, StoreError, Writer},
 };
-use psyche_permission::{Gate, Rules};
-use psyche_record::{FileStore, Session};
-use psyche_runtime::{EventKind, How, Icarus, Parts};
-use psyche_types::*;
+use psys_permission::{Gate, Rules};
+use psys_record::{FileStore, Session};
+use psys_runtime::{EventKind, How, Icarus, Parts};
+use psys_types::*;
 use std::{
     fs,
     path::Path,
@@ -141,7 +141,7 @@ fn opening(dir: &Path) -> Opening {
         tail: String::new(),
         shape: None,
         parent: None,
-        tools: vec![psyche_runtime::delegate_tool()],
+        tools: vec![psys_runtime::delegate_tool()],
         grant: ChildGrant {
             folder: dir.canonicalize().unwrap().to_str().unwrap().into(),
             tools: vec!["delegate".into()],
@@ -289,7 +289,7 @@ impl Rules for AskParent {
 
 #[tokio::test]
 async fn only_an_approved_parent_call_can_open_a_child() {
-    use psyche_runtime::{Decision, Status};
+    use psys_runtime::{Decision, Status};
     for decision in [Decision::No, Decision::Yes] {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().to_owned();

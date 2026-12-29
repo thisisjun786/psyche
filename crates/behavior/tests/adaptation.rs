@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-use psyche_behavior::adaptation::{
+use psys_behavior::adaptation::{
     Case, Content, Core, Correction, Kind, Material, Origin, Rule, Scope, Status, worker_input,
 };
-use psyche_outlets::{Owner, outlets::SourceRef};
+use psys_outlets::{Owner, outlets::SourceRef};
 
 fn owner() -> Owner {
     Owner::new("product", "account", "agent").unwrap()

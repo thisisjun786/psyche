@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::tests::{alternate, clock, supervise};
 use super::*;
-use psyche_outlets::commit::RecordReader;
-use psyche_outlets::{
+use psys_outlets::commit::RecordReader;
+use psys_outlets::{
     BoxFuture,
     model::{Answering, Model},
 };
-use psyche_types::{ModelError, Piece, Request, Wire};
-use psyche_world::{Activity, Day, Participant, Schedule, World};
+use psys_types::{ModelError, Piece, Request, Wire};
+use psys_world::{Activity, Day, Participant, Schedule, World};
 use std::sync::atomic::AtomicU64;
 
 const START: u64 = 100_000;
@@ -22,10 +22,10 @@ impl Answering for Answer {
 
 impl Model for Journal {
     fn wire(&self, request: &Request) -> Result<Wire, ModelError> {
-        use psyche_outlets::wire::{affinity, wire};
+        use psys_outlets::wire::{affinity, wire};
         wire(
             request,
-            psyche_outlets::model::Format::Messages,
+            psys_outlets::model::Format::Messages,
             &affinity(request, b"journal"),
         )
     }
@@ -37,17 +37,14 @@ impl Model for Journal {
     ) -> BoxFuture<'a, Result<Box<dyn Answering + 'a>, ModelError>> {
         Box::pin(async {
             let text = r#"{"cause":"tide","summary":"Kite logged it.","detail":"Kite saw it.","made_from":[],"post":null}"#;
-            let pieces = vec![
-                Piece::Text(text.into()),
-                Piece::End(psyche_types::Stop::Done),
-            ];
+            let pieces = vec![Piece::Text(text.into()), Piece::End(psys_types::Stop::Done)];
             Ok(Box::new(Answer(pieces.into_iter())) as Box<dyn Answering>)
         })
     }
 }
 
 fn planned(
-    seat: Arc<dyn psyche_runtime::drive::DriverSeat>,
+    seat: Arc<dyn psys_runtime::drive::DriverSeat>,
     slot: At,
     model: Arc<dyn Model>,
 ) -> (Background, Owner, Arc<AtomicU64>) {

@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
-use psyche_outlets::{
+use psys_outlets::{
     At, Json,
     commit::{Claimed, Committed, RecordReader},
     run::{Asked, Todo, Worker},
 };
-use psyche_world::life::{
+use psys_world::life::{
     Living,
     ledger::{Rules, Setting},
 };
@@ -37,7 +37,7 @@ async fn morning(root: &Path) -> Value {
     let living = Living::new(
         Setting {
             owner: owner.clone(),
-            profile: psyche_types::CallProfile::new("fixture", "low"),
+            profile: psys_types::CallProfile::new("fixture", "low"),
             begin,
             utc_offset_min: offset,
             cast: serde_json::from_value(file["cast"].clone()).unwrap(),
@@ -121,7 +121,7 @@ fn key(session: &str) -> SessionKey {
     }
 }
 
-fn notes(root: &Path, session: &str) -> Vec<(String, psyche_types::Note)> {
+fn notes(root: &Path, session: &str) -> Vec<(String, psys_types::Note)> {
     Sessions::at(root.join("sessions"))
         .entries(&key(session))
         .unwrap()
@@ -345,11 +345,11 @@ async fn reopening_preserves_bytes_and_another_session_knows_what_was_told() {
 }
 
 /// The hour a village note was given at, and the note without it.
-fn opened_at(note: &psyche_types::Note) -> (String, psyche_types::Note) {
+fn opened_at(note: &psys_types::Note) -> (String, psys_types::Note) {
     let (before, after) = note.text.split_once("Now it is ").unwrap();
     let (hour, after) = after.split_once(" there").unwrap();
     let text = format!("{before}Now it is … there{after}");
-    let rest = psyche_types::Note {
+    let rest = psys_types::Note {
         text,
         ..note.clone()
     };

@@ -103,7 +103,7 @@ impl Rules for AskOnRepeat {
 
 impl Model for Conversation {
     fn wire(&self, request: &Request) -> Result<Wire, ModelError> {
-        psyche_outlets::wire::wire(request, self.format, "stable")
+        psys_outlets::wire::wire(request, self.format, "stable")
     }
 
     fn send<'a>(

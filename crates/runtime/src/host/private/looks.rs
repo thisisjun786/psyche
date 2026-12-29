@@ -5,7 +5,7 @@ use std::{
     time::SystemTime,
 };
 
-use psyche_outlets::{
+use psys_outlets::{
     At,
     commit::Step,
     model::Block,
@@ -69,7 +69,7 @@ pub(super) async fn read(
             .as_millis() as u64;
         let left = control.limit.saturating_sub(control.started.elapsed());
         let cx = Cx {
-            utc_offset_min: psyche_record::utc_offset_min(At(now)),
+            utc_offset_min: psys_record::utc_offset_min(At(now)),
             now: At(now),
             deadline: At(now.saturating_add(left.as_millis() as u64)),
             cancel: control.admission.cancel.clone(),

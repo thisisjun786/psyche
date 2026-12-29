@@ -1,9 +1,9 @@
 # Pieria
 
-`psyche-behavior` compiles a product's agent definition and selects evidence for a turn. It supplies two independent Plugs, each for a different Icarus Outlet. The host owns the session, tools, record and model.
+`psys-behavior` compiles a product's agent definition and selects evidence for a turn. It supplies two independent Plugs, each for a different Icarus Outlet. The host owns the session, tools, record and model.
 
 ```rust
-use psyche_behavior::Definition;
+use psys_behavior::Definition;
 
 let definition = Definition {
     product: "Harbor Desk",
@@ -17,7 +17,7 @@ let definition = Definition {
 let instructions = definition.compile(&["tides"])?;
 assert!(instructions.contains(definition.method));
 assert!(definition.compile(&[]).is_err());
-# Ok::<(), psyche_behavior::Invalid>(())
+# Ok::<(), psys_behavior::Invalid>(())
 ```
 
 Supply trusted configuration at session creation. `product` and `name` are display names of 1–64 Unicode characters. Start and end each with a letter or digit. Inside a name, you can also use single spaces, dots, straight or curly apostrophes, hyphens and underscores. For example, `Harbor Desk`, `Dr. Kim`, `O'Connor` and `김 하늘` are valid. Repeated spaces, line breaks, control characters, backticks and markup are rejected.
@@ -84,7 +84,7 @@ Pass the worker only the result of `worker_input` for that worker's grant. Keep 
 `speech::intent` recognizes a direct request in English or Korean to stop contact or not to disturb, without a model. It returns `Unclear` for quotations, questions, reported speech and requests about someone else. `Unclear` is neither a stop nor a welcome reply. `speech::correction` recognizes a lasting change the person asks for, as in "From now on, use commas" or "앞으로 이모지는 빼줬으면 해". The host decides what follows and keeps the record.
 
 ```rust
-use psyche_behavior::speech::{Intent, correction, intent};
+use psys_behavior::speech::{Intent, correction, intent};
 
 assert_eq!(intent("당분간 연락하지 말아줘"), Intent::Stop);
 assert_eq!(intent("Don't bother me"), Intent::Quiet);
@@ -97,8 +97,8 @@ assert!(correction("앞으로 가격은 쉼표를 넣어서 써줘"));
 `decision::question` picks at most one decision to ask about: the one whose review date is oldest within the reader's owner, seat and project. It is a pure function. It records nothing, sends nothing and never mentions what it left out.
 
 ```rust
-use psyche_behavior::decision::{Choice, Entry, Reader, question};
-use psyche_outlets::{Owner, outlets::SourceRef};
+use psys_behavior::decision::{Choice, Entry, Reader, question};
+use psys_outlets::{Owner, outlets::SourceRef};
 
 let owner = Owner::new("harbor", "account", "agent").unwrap();
 let reader = Reader { owner: &owner, seat: "desk", project: "shop" };
@@ -118,13 +118,13 @@ Pieria does not depend on Moirai. A trusted host that links both connects them:
 
 1. Authenticate the session and build `Reader` from it, never from model text or request fields.
 2. Read the stored decisions under the database's row-level security. Drop withdrawn sources.
-3. Keep those where `psyche_cognition::mind::decision::Decision::eligible(now, exempt)` is true. `exempt` marks a pinned or permanent record. Pieria cannot check this again.
+3. Keep those where `psys_cognition::mind::decision::Decision::eligible(now, exempt)` is true. `exempt` marks a pinned or permanent record. Pieria cannot check this again.
 4. Build one `Entry` for each. `review_due_at` is `Decision::review_due_at().0`, in milliseconds since 1970. Copy the owner, seat and project from the stored row, never from the reader.
 5. Call `question`. `allows` must confirm that everyone who will see the question can read that exact, current source revision.
 6. Show `text` and the three options, and keep `source` with the pending question. Treat the text as data. If a note carries it to the model instead, set `Note.from` to that source so that a withdrawal removes it.
 7. Map what happened to an event. Recheck the scope, permission and source, then call `Decision::apply(event, now, exempt)`. Save the decision only if it returns true.
 
-| What happened | `psyche_cognition::mind::decision::Event` |
+| What happened | `psys_cognition::mind::decision::Event` |
 | --- | --- |
 | Selected, put in a model request, or delivery failed | None. The decision stays eligible. |
 | Delivery uncertain | None until the host finds the receipt. |
@@ -135,4 +135,4 @@ Pieria does not depend on Moirai. A trusted host that links both connects them:
 
 An answer does not replace the receipt. If both arrive together, apply `Delivered` first, since a settled decision takes no more events. Saving the lifecycle must not change the source's revision, or a pending answer loses the question it belongs to.
 
-Run `cargo test --locked -p psyche-behavior` from the workspace root.
+Run `cargo test --locked -p psys-behavior` from the workspace root.

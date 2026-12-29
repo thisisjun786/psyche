@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
-use psyche_storage::links::{
+use psys_storage::links::{
     dependencies::{Error as GraphError, Scope},
     restore_dependencies,
 };

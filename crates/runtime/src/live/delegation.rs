@@ -3,8 +3,8 @@ use super::driver::Driver;
 use super::*;
 pub(super) use crate::children::spec::NAME;
 use crate::children::{Children, WorkerSpec};
-use psyche_loop::Event as Input;
-use psyche_types::{Call, ChildGrant, ChildStarted, Entry, Item};
+use psys_loop::Event as Input;
+use psys_types::{Call, ChildGrant, ChildStarted, Entry, Item};
 
 /// The host binds this adapter to the supplied child, never to the parent.
 pub type ChildHands =
@@ -63,7 +63,7 @@ impl Driver {
         if opening.parent.is_some()
             || call.tool != NAME
             || call.act.kind != Kind::Child
-            || call.args.contains(psyche_record::WITHDRAWN)
+            || call.args.contains(psys_record::WITHDRAWN)
         {
             return None;
         }
@@ -96,7 +96,7 @@ impl Driver {
 
     pub(super) async fn authorize_child(
         &mut self,
-        allowed: psyche_permission::Allowed,
+        allowed: psys_permission::Allowed,
         grant: ChildGrant,
         carry: Option<Json>,
     ) -> Result<(), Error> {
@@ -114,13 +114,13 @@ impl Driver {
             Ok(_) => {}
             // A crash after begin but before the batch below leaves the
             // same proposal under judgment. Policy has just allowed it again.
-            Err(psyche_record::Refused::Duplicate)
+            Err(psys_record::Refused::Duplicate)
                 if self
                     .session
                     .proposed(self.session.run(), act.id)
                     .is_some_and(|seq| seq <= self.opened)
                     && !book.pending().any(|c| c.call_id == start.call_id) => {}
-            Err(psyche_record::Refused::Store(e)) => return Err(e.into()),
+            Err(psys_record::Refused::Store(e)) => return Err(e.into()),
             Err(_) => return Err(Error::Invalid("child authorization rejected")),
         }
         // The queued Spawn cannot run until both the start and reducer input

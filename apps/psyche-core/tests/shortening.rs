@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 mod support;
 
-use psyche_types::Format;
+use psys_types::Format;
 use serde_json::json;
 use support::Gateway;
 
@@ -99,17 +99,17 @@ fn a_large_tool_result_reaches_the_model_in_part() {
     assert!(result.contains("more bytes of output omitted"));
     assert!(result.len() < 50 * 1024, "{}", result.len());
     // The journal still holds the whole result.
-    let owner = psyche_types::Owner::new("psyche", "local", "core").unwrap();
-    let key = psyche_types::SessionKey {
+    let owner = psys_types::Owner::new("psyche", "local", "core").unwrap();
+    let key = psys_types::SessionKey {
         owner,
         name: "big".into(),
     };
-    let items = psyche_record::Sessions::at(root.path().join("home/sessions"))
+    let items = psys_record::Sessions::at(root.path().join("home/sessions"))
         .entries(&key)
         .unwrap()
         .items;
     assert!(items.iter().any(|item| matches!(&item.event,
-        psyche_types::Entry::ToolResult { text: whole, .. } if whole.contains(text.trim_end()))));
+        psys_types::Entry::ToolResult { text: whole, .. } if whole.contains(text.trim_end()))));
 }
 
 #[test]

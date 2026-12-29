@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Overflow recovery is a single model attempt over a known accepted prefix.
 use super::{Error, journal::outstanding};
-use psyche_types::*;
+use psys_types::*;
 use std::collections::BTreeSet;
 
 pub(crate) type Views = Vec<(u64, std::ops::Range<usize>)>;

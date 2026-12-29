@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
-use psyche_outlets::commit::RecordReader;
+use psys_outlets::commit::RecordReader;
 
 fn unreadable(_: u64) -> Result<Piece, ModelError> {
     Ok(Piece::Block(Block::Image {

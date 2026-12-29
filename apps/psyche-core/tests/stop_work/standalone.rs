@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Only the two installed executables, a fresh home and a loopback model.
 use super::{rpc::Rpc, support, village::village};
-use psyche_mock_gateway::{MockGateway, Reply};
+use psys_mock_gateway::{MockGateway, Reply};
 use serde_json::{Value, json};
 use std::{
     fs,

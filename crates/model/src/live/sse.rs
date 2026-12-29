@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::failure::malformed;
-use psyche_types::ModelError;
+use psys_types::ModelError;
 use std::collections::VecDeque;
 
 // Responses repeats the complete output in one event. Leave room for that

@@ -2,11 +2,11 @@
 //! Plugs hear of a stop and of an act with an unknown outcome. They can change neither.
 use super::interruptions::{scenarios::scenario, settings};
 use super::*;
-use psyche_outlets::outlets::{
+use psys_outlets::outlets::{
     Cx, Ended, EndedIn, Look, Plug, PlugError, Plugs, Stopped as StoppedOutlet, StoppedIn,
     Uncertain, UncertainIn,
 };
-use psyche_runtime::{Live, Stopped as Report, host::dispatch::Dispatcher};
+use psys_runtime::{Live, Stopped as Report, host::dispatch::Dispatcher};
 use std::sync::Mutex;
 
 #[derive(Clone, Default)]

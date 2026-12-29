@@ -166,7 +166,7 @@ fn hidden_and_repeated_exceptions_cannot_change_scope_or_counts() {
     let mut derived = fact(6, None, None);
     derived.derived_from.push(record(5));
     let mut copy = line(7, "Deadline");
-    copy.of = Some(psyche_outlets::past::Of::Copy((&line(2, "").source).into()));
+    copy.of = Some(psys_outlets::past::Of::Copy((&line(2, "").source).into()));
     let view = load(
         vec![copy],
         vec![

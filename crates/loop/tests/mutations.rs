@@ -34,7 +34,7 @@ impl Scratch {
         success(
             scratch
                 .rustc()
-                .args(["--crate-type=lib", "--crate-name=psyche_types"])
+                .args(["--crate-type=lib", "--crate-name=psys_types"])
                 .arg(types)
                 .output()
                 .unwrap(),
@@ -54,9 +54,9 @@ impl Scratch {
         self.rustc()
             .args([
                 "--crate-type=lib",
-                "--crate-name=psyche_loop",
+                "--crate-name=psys_loop",
                 "--extern",
-                "psyche_types=libpsyche_types.rlib",
+                "psys_types=libpsys_types.rlib",
                 "lib.rs",
             ])
             .output()
@@ -92,9 +92,9 @@ fn witness() {{
                     "--test",
                     "explore.rs",
                     "--extern",
-                    "psyche_types=libpsyche_types.rlib",
+                    "psys_types=libpsys_types.rlib",
                     "--extern",
-                    "psyche_loop=libpsyche_loop.rlib",
+                    "psys_loop=libpsys_loop.rlib",
                     "-o",
                 ])
                 .arg(&exe)
@@ -130,11 +130,9 @@ fn compile_boundaries() {
         ),
         (
             "tools",
-            format!(
-                "{CORE}\npub fn go(b: psyche_record::Begun) {{ psyche_tools::run(b, |_| {{}}); }}"
-            ),
+            format!("{CORE}\npub fn go(b: psys_record::Begun) {{ psys_tools::run(b, |_| {{}}); }}"),
             "E0433",
-            "psyche_tools",
+            "psys_tools",
         ),
         (
             "missing state",

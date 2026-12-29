@@ -32,8 +32,8 @@ mod worker;
 pub use guest::{Guest, Said};
 pub use worker::{Living, News};
 
-use contracts::{commit::Record, run::WorkerError};
 use ledger::{Body, Life, Seq, Setting, VERSION};
+use psys_outlets::{commit::Record, run::WorkerError};
 use serde::Deserialize;
 
 /// A record as every part sees it.

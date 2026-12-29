@@ -1923,9 +1923,9 @@ dependencies = [
 
 [[package]]
 name = "pin-project-lite"
-version = "0.2.18"
+version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c938015719552d665fd0553b90d96cd7ff58e83e4c061ca99e6bb78865a72752"
+checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
 name = "piper"
@@ -2038,59 +2038,55 @@ dependencies = [
 ]
 
 [[package]]
-name = "psyche-behavior"
-version = "0.1.0-alpha.2"
+name = "psyche-system"
+version = "0.0.1-alpha.1"
 dependencies = [
- "psyche-outlets",
-]
-
-[[package]]
-name = "psyche-cognition"
-version = "0.1.0-alpha.2"
-dependencies = [
- "psyche-outlets",
- "psyche-types",
- "serde",
+ "futures-util",
+ "psys-behavior",
+ "psys-cognition",
+ "psys-contract",
+ "psys-kit",
+ "psys-method",
+ "psys-mock-gateway",
+ "psys-model",
+ "psys-outlets",
+ "psys-permission",
+ "psys-record",
+ "psys-runtime",
+ "psys-storage",
+ "psys-types",
+ "psys-world",
  "serde_json",
- "uuid",
+ "sha2 0.11.3",
+ "tempfile",
+ "tokio",
 ]
 
 [[package]]
-name = "psyche-contract"
-version = "0.1.0-alpha.2"
-dependencies = [
- "semver",
- "serde",
- "serde_json",
- "serde_norway",
- "thiserror",
-]
-
-[[package]]
-name = "psyche-core"
-version = "0.1.0-alpha.2"
+name = "psys"
+version = "0.0.1-alpha.1"
 dependencies = [
  "base16ct",
  "crossterm",
  "deadpool-postgres",
- "psyche-behavior",
- "psyche-cognition",
- "psyche-contract",
- "psyche-embed",
- "psyche-kit",
- "psyche-method",
- "psyche-mock-gateway",
- "psyche-model",
- "psyche-outlets",
- "psyche-permission",
- "psyche-recall-pg",
- "psyche-record",
- "psyche-runtime",
- "psyche-seat-pg",
- "psyche-storage",
- "psyche-tools",
- "psyche-types",
- "psyche-world",
+ "psys-behavior",
+ "psys-cognition",
+ "psys-contract",
+ "psys-embed",
+ "psys-kit",
+ "psys-method",
+ "psys-mock-gateway",
+ "psys-model",
+ "psys-outlets",
+ "psys-permission",
+ "psys-recall-pg",
+ "psys-record",
+ "psys-runtime",
+ "psys-seat-pg",
+ "psys-storage",
+ "psys-tools",
+ "psys-types",
+ "psys-world",
  "pulldown-cmark",
  "rustix",
  "serde",
@@ -2106,14 +2102,43 @@ dependencies = [
 ]
 
 [[package]]
-name = "psyche-embed"
-version = "0.1.0-alpha.2"
+name = "psys-behavior"
+version = "0.0.1-alpha.1"
+dependencies = [
+ "psys-outlets",
+]
+
+[[package]]
+name = "psys-cognition"
+version = "0.0.1-alpha.1"
+dependencies = [
+ "psys-outlets",
+ "psys-types",
+ "serde",
+ "serde_json",
+ "uuid",
+]
+
+[[package]]
+name = "psys-contract"
+version = "0.0.1-alpha.1"
+dependencies = [
+ "semver",
+ "serde",
+ "serde_json",
+ "serde_norway",
+ "thiserror",
+]
+
+[[package]]
+name = "psys-embed"
+version = "0.0.1-alpha.1"
 dependencies = [
  "blocking",
  "futures-lite",
  "ort",
- "psyche-cognition",
- "psyche-outlets",
+ "psys-cognition",
+ "psys-outlets",
  "sha2 0.10.9",
  "tempfile",
  "thiserror",
@@ -2122,17 +2147,17 @@ dependencies = [
 ]
 
 [[package]]
-name = "psyche-kit"
-version = "0.1.0-alpha.2"
+name = "psys-kit"
+version = "0.0.1-alpha.1"
 dependencies = [
  "base16ct",
- "psyche-outlets",
- "psyche-permission",
- "psyche-record",
- "psyche-runtime",
- "psyche-tools",
- "psyche-types",
- "psyche-world",
+ "psys-outlets",
+ "psys-permission",
+ "psys-record",
+ "psys-runtime",
+ "psys-tools",
+ "psys-types",
+ "psys-world",
  "serde",
  "serde_json",
  "sha2 0.11.3",
@@ -2141,15 +2166,15 @@ dependencies = [
 ]
 
 [[package]]
-name = "psyche-loop"
-version = "0.1.0-alpha.2"
+name = "psys-loop"
+version = "0.0.1-alpha.1"
 dependencies = [
- "psyche-types",
+ "psys-types",
 ]
 
 [[package]]
-name = "psyche-masking"
-version = "0.1.0-alpha.2"
+name = "psys-masking"
+version = "0.0.1-alpha.1"
 dependencies = [
  "base64 0.23.1",
  "regex",
@@ -2160,8 +2185,8 @@ dependencies = [
 ]
 
 [[package]]
-name = "psyche-method"
-version = "0.1.0-alpha.2"
+name = "psys-method"
+version = "0.0.1-alpha.1"
 dependencies = [
  "chrono",
  "regex",
@@ -2175,20 +2200,20 @@ dependencies = [
 ]
 
 [[package]]
-name = "psyche-mind-cli"
-version = "0.1.0-alpha.2"
+name = "psys-mind-cli"
+version = "0.0.1-alpha.1"
 dependencies = [
  "anyhow",
  "chrono",
  "clap",
  "deadpool-postgres",
  "futures-util",
- "psyche-cognition",
- "psyche-embed",
- "psyche-model",
- "psyche-outlets",
- "psyche-recall-pg",
- "psyche-runtime",
+ "psys-cognition",
+ "psys-embed",
+ "psys-model",
+ "psys-outlets",
+ "psys-recall-pg",
+ "psys-runtime",
  "rusqlite",
  "serde",
  "serde_json",
@@ -2200,8 +2225,8 @@ dependencies = [
 ]
 
 [[package]]
-name = "psyche-mock-gateway"
-version = "0.1.0-alpha.2"
+name = "psys-mock-gateway"
+version = "0.0.1-alpha.1"
 dependencies = [
  "base64 0.23.1",
  "serde",
@@ -2209,15 +2234,15 @@ dependencies = [
 ]
 
 [[package]]
-name = "psyche-model"
-version = "0.1.0-alpha.2"
+name = "psys-model"
+version = "0.0.1-alpha.1"
 dependencies = [
  "base16ct",
  "base64 0.23.1",
  "getrandom 0.4.4",
  "httpdate",
- "psyche-outlets",
- "psyche-types",
+ "psys-outlets",
+ "psys-types",
  "rcgen",
  "reqwest",
  "rustix",
@@ -2232,46 +2257,46 @@ dependencies = [
 ]
 
 [[package]]
-name = "psyche-outlets"
-version = "0.1.0-alpha.2"
+name = "psys-outlets"
+version = "0.0.1-alpha.1"
 dependencies = [
  "base16ct",
  "png",
- "psyche-types",
+ "psys-types",
  "serde",
  "serde_json",
  "sha2 0.11.3",
 ]
 
 [[package]]
-name = "psyche-permission"
-version = "0.1.0-alpha.2"
+name = "psys-permission"
+version = "0.0.1-alpha.1"
 dependencies = [
- "psyche-types",
+ "psys-types",
  "sha2 0.11.3",
 ]
 
 [[package]]
-name = "psyche-recall-pg"
-version = "0.1.0-alpha.2"
+name = "psys-recall-pg"
+version = "0.0.1-alpha.1"
 dependencies = [
  "deadpool-postgres",
- "psyche-cognition",
- "psyche-outlets",
- "psyche-storage",
+ "psys-cognition",
+ "psys-outlets",
+ "psys-storage",
  "serde_json",
  "tokio",
  "tokio-postgres",
 ]
 
 [[package]]
-name = "psyche-record"
-version = "0.1.0-alpha.2"
+name = "psys-record"
+version = "0.0.1-alpha.1"
 dependencies = [
- "psyche-masking",
- "psyche-outlets",
- "psyche-permission",
- "psyche-types",
+ "psys-masking",
+ "psys-outlets",
+ "psys-permission",
+ "psys-types",
  "serde",
  "serde_json",
  "sha2 0.11.3",
@@ -2280,17 +2305,17 @@ dependencies = [
 ]
 
 [[package]]
-name = "psyche-runtime"
-version = "0.1.0-alpha.2"
+name = "psys-runtime"
+version = "0.0.1-alpha.1"
 dependencies = [
  "base64 0.23.1",
  "jsonschema",
  "libc",
- "psyche-loop",
- "psyche-outlets",
- "psyche-permission",
- "psyche-record",
- "psyche-types",
+ "psys-loop",
+ "psys-outlets",
+ "psys-permission",
+ "psys-record",
+ "psys-types",
  "serde",
  "serde_json",
  "tempfile",
@@ -2298,25 +2323,25 @@ dependencies = [
 ]
 
 [[package]]
-name = "psyche-seat-pg"
-version = "0.1.0-alpha.2"
+name = "psys-seat-pg"
+version = "0.0.1-alpha.1"
 dependencies = [
- "psyche-outlets",
- "psyche-storage",
- "psyche-types",
+ "psys-outlets",
+ "psys-storage",
+ "psys-types",
  "tokio",
  "tokio-postgres",
 ]
 
 [[package]]
-name = "psyche-second-core"
-version = "0.1.0-alpha.2"
+name = "psys-second-core"
+version = "0.0.1-alpha.1"
 dependencies = [
- "psyche-kit",
- "psyche-outlets",
- "psyche-record",
- "psyche-runtime",
- "psyche-types",
+ "psys-kit",
+ "psys-outlets",
+ "psys-record",
+ "psys-runtime",
+ "psys-types",
  "serde",
  "serde_json",
  "tempfile",
@@ -2324,8 +2349,8 @@ dependencies = [
 ]
 
 [[package]]
-name = "psyche-storage"
-version = "0.1.0-alpha.2"
+name = "psys-storage"
+version = "0.0.1-alpha.1"
 dependencies = [
  "axum",
  "base16ct",
@@ -2348,13 +2373,13 @@ dependencies = [
 ]
 
 [[package]]
-name = "psyche-tools"
-version = "0.1.0-alpha.2"
+name = "psys-tools"
+version = "0.0.1-alpha.1"
 dependencies = [
  "libc",
- "psyche-outlets",
- "psyche-record",
- "psyche-types",
+ "psys-outlets",
+ "psys-record",
+ "psys-types",
  "regex",
  "serde",
  "serde_json",
@@ -2363,15 +2388,15 @@ dependencies = [
 ]
 
 [[package]]
-name = "psyche-types"
-version = "0.1.0-alpha.2"
+name = "psys-types"
+version = "0.0.1-alpha.1"
 
 [[package]]
-name = "psyche-world"
-version = "0.1.0-alpha.2"
+name = "psys-world"
+version = "0.0.1-alpha.1"
 dependencies = [
  "jsonschema",
- "psyche-outlets",
+ "psys-outlets",
  "serde",
  "serde_json",
  "tempfile",

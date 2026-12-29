@@ -12,7 +12,7 @@ mod visibility;
 pub use recovery::{batch, commit, fence, race};
 pub use visibility::{index, visible, withdrawal};
 
-use psyche_outlets::{At, Json, Owner, commit::*, outlets::SourceRef, seat_test::Bench};
+use psys_outlets::{At, Json, Owner, commit::*, outlets::SourceRef, seat_test::Bench};
 use std::path::Path;
 
 const ENGINE: &str = "proof";

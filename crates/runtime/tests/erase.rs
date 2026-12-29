@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-use psyche_outlets::commit::{Claimed, Commit};
-use psyche_runtime::drive::seat::FileSeat;
-use psyche_types::{At, Committed, Json, Owner, Proposal, SourceRef, Step, StepKey};
+use psys_outlets::commit::{Claimed, Commit};
+use psys_runtime::drive::seat::FileSeat;
+use psys_types::{At, Committed, Json, Owner, Proposal, SourceRef, Step, StepKey};
 use serde_json::{Value, json};
 use std::{fs, path::Path};
 

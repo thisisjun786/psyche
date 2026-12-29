@@ -16,8 +16,8 @@ use std::{
 };
 
 use priority::{Admission, Priority};
-use psyche_loop::{Do, Event, ModelError as Failure, Run};
-use psyche_outlets::{
+use psys_loop::{Do, Event, ModelError as Failure, Run};
+use psys_outlets::{
     BoxFuture, Cancel, Json,
     commit::{Claim, Commit, Step},
     model::*,
@@ -149,13 +149,13 @@ impl PrivateHost {
             Ok(tools) => tools,
             Err(end) => return end,
         };
-        let mut state = Run::new(psyche_loop::Limits {
+        let mut state = Run::new(psys_loop::Limits {
             turns: run.limits.turns,
             retries: run.limits.retries,
             deaths: run.limits.deaths,
             all_deaths: run.limits.all_deaths,
         });
-        let mut request = psyche_outlets::replay::private_request(&run, self.max_output);
+        let mut request = psys_outlets::replay::private_request(&run, self.max_output);
         let model = run
             .call
             .and_then(|call| self.routes.get(&call))
@@ -276,7 +276,7 @@ impl PrivateHost {
             effects = state.on(event);
         }
         match state.why {
-            psyche_loop::Why::Limit | psyche_loop::Why::MalformedStream => PrivateEnd::Unreadable,
+            psys_loop::Why::Limit | psys_loop::Why::MalformedStream => PrivateEnd::Unreadable,
             _ if control.terminal.load(Ordering::Relaxed) => PrivateEnd::Unreadable,
             _ if control.cut.load(Ordering::Relaxed) => PrivateEnd::Refused(CUT.into()),
             _ => later(asked, "model retries exhausted"),

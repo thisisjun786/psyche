@@ -2,7 +2,7 @@
 //! Model-free worker conformance checks. Use a fresh directory and finite
 //! synthetic material. The factory must reconstruct the same worker each time.
 use super::{Disposition, DriverSeat, seat::FileSeat};
-use psyche_outlets::{
+use psys_outlets::{
     At, Json, Owner,
     commit::{Claimed, Commit, Committed, Proposal, RecordReader, Step},
     run::{Asked, Private, Runs, Todo, Worker},

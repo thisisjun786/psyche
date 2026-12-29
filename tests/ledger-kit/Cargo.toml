@@ -10,15 +10,15 @@ license = "AGPL-3.0-only"
 publish = false
 
 [features]
-postgres = ["dep:psyche-seat-pg"]
+postgres = ["dep:psys-seat-pg"]
 
 [dependencies]
-psyche-seat-pg = { path = "../../crates/seat-pg", optional = true }
+psys-seat-pg = { path = "../../crates/seat-pg", optional = true }
 deadpool-postgres = "0.15"
-psyche-cognition = { path = "../../crates/cognition" }
-psyche-outlets = { path = "../../crates/outlets" }
-psyche-recall-pg = { path = "../../crates/recall-pg" }
-psyche-runtime = { path = "../../crates/runtime" }
+psys-cognition = { path = "../../crates/cognition" }
+psys-outlets = { path = "../../crates/outlets" }
+psys-recall-pg = { path = "../../crates/recall-pg" }
+psys-runtime = { path = "../../crates/runtime" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["macros", "rt", "time"] }

@@ -2,11 +2,11 @@
 //! Public conformance checks for a plug with a known input and expected answer.
 //! Run `plug_test::check::<Heard>(Box::new(plug), input, expected).await`
 //! in a Tokio test with time enabled. Use a fresh fixture for each case.
-//! `psyche_outlets::plug_test::broken` checks more and needs neither this crate nor Tokio.
+//! `psys_outlets::plug_test::broken` checks more and needs neither this crate nor Tokio.
 
 use super::{Clock, Reason, Slot, SystemClock, call};
-pub use psyche_outlets::outlets::Answer;
-use psyche_outlets::{Cancel, outlets::*};
+pub use psys_outlets::outlets::Answer;
+use psys_outlets::{Cancel, outlets::*};
 use std::sync::Arc;
 
 /// Check identity, cancellation before entry, deadline and size enforcement,

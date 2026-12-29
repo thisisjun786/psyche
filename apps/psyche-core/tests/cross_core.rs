@@ -13,10 +13,10 @@ mod harbor;
 mod support;
 
 use harbor::Job;
-use psyche_outlets::commit::{Record, RecordReader};
-use psyche_record::Sessions;
-use psyche_runtime::drive::seat::FileSeat;
-use psyche_types::{Entry, How, Item, Owner, SessionKey};
+use psys_outlets::commit::{Record, RecordReader};
+use psys_record::Sessions;
+use psys_runtime::drive::seat::FileSeat;
+use psys_types::{Entry, How, Item, Owner, SessionKey};
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -354,7 +354,7 @@ fn an_act_with_an_unknown_outcome_is_not_repeated_by_either_core() {
 
 #[test]
 fn a_replacement_requires_matching_effects_after_restart_and_rollback() {
-    use psyche_contract::compatibility::{Phase, Refusal, Tested, Versions};
+    use psys_contract::compatibility::{Phase, Refusal, Tested, Versions};
 
     let build = |core: &str| Versions {
         app: env!("CARGO_PKG_VERSION").parse().unwrap(),

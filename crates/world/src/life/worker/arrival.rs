@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::{Living, News};
 use crate::life::{body, book::tests::Pages, ledger::*, support::*};
-use contracts::{
+use psys_outlets::{
     At, BoxFuture,
     outlets::SourceRef,
     run::{Todo, Worker, WorkerError},

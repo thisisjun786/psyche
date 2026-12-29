@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
-use contracts::run::Private;
+use psys_outlets::run::Private;
 
 fn plant(s: &mut Setting, l: &mut Life) -> Vec<(AgentId, String)> {
     let mut notes = vec![];

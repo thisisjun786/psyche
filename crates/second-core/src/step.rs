@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! What both engines need to find and ask for their next step.
-use psyche_outlets::{commit::RecordReader, run::WorkerError};
-use psyche_types::{
+use psys_outlets::{commit::RecordReader, run::WorkerError};
+use psys_types::{
     CallKind, Json, Lane, Limits, Owner, Private, Record, Shape, SourceRef, StepKey, Unsure,
     Urgency,
 };

@@ -261,29 +261,6 @@ fn every_worker_is_the_same_plain_pair_of_hands() {
 }
 
 #[test]
-fn a_decision_made_elsewhere_never_hides_the_correction() {
-    let desk = Desk::new();
-    let mut deciding = desk.open("one");
-    let seq = deciding.say("The totals are hard to read.");
-    let rule = correct(&mut deciding, seq, "method", "direct");
-    let mut reading = desk.open("two");
-    let end = Instant::now() + Duration::from_secs(5);
-    let writer = std::thread::spawn(move || {
-        while Instant::now() < end {
-            for decision in ["suspend", "resume"] {
-                let rules = decide(&mut deciding, &rule, decision, None);
-                assert_eq!(rules["rules"][0]["rule"], rule["rule"], "{rules}");
-            }
-        }
-    });
-    while !writer.is_finished() {
-        let rules = reading.ask(json!({"type":"rules"}));
-        assert_eq!(rules["rules"].as_array().map(Vec::len), Some(1), "{rules}");
-    }
-    writer.join().unwrap();
-}
-
-#[test]
 fn a_fork_limits_the_corrections_it_copied() {
     for shorten in [false, true] {
         let desk = Desk::new();

@@ -33,8 +33,14 @@ pub(super) fn record(seq: u64) -> SourceRef {
 
 impl Log {
     pub async fn read(&self) -> Result<Rows, &'static str> {
+        self.read_after(async || {}).await
+    }
+
+    /// `between` marks where another process can still change the log.
+    async fn read_after(&self, between: impl AsyncFn()) -> Result<Rows, &'static str> {
         for _ in 0..ATTEMPTS {
             let latest = self.latest().await?;
+            between().await;
             let mut rows: Vec<Record> = Vec::new();
             loop {
                 let after = rows.last().map_or(0, |row| row.seq);
@@ -158,3 +164,34 @@ impl Row {
 /// Bound the comparison loop. Reaching it means constant contention.
 pub(super) const ATTEMPTS: usize = 64;
 pub(super) const BUSY: &str = "Another session is changing the same records. Retry.";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    #[tokio::test]
+    async fn a_row_replaced_during_the_read_is_never_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = Log {
+            seat: Arc::new(crate::seat::open(dir.path().join("seat")).unwrap()),
+            owner: Owner::new("desk", "sam", "ada").unwrap(),
+        };
+        log.seat.start(ENGINE).await.unwrap();
+        let row = |text| vec![Row::new("pieria_rule", &text)];
+        let old = log.append(0, row("old")).await.unwrap().unwrap()[0];
+        let replaced = AtomicBool::new(false);
+        let read = log
+            .read_after(async || {
+                if !replaced.swap(true, Ordering::Relaxed) {
+                    log.append(old, row("new")).await.unwrap().unwrap();
+                    log.retire(old).await.unwrap();
+                }
+            })
+            .await
+            .unwrap();
+        let bodies: Vec<_> = read.rows.iter().map(|r| &*r.proposal.body.0).collect();
+        assert_eq!(bodies, [r#""new""#]);
+        assert_eq!(read.latest, read.rows[0].seq);
+    }
+}

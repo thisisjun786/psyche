@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Source checks around the model crate's journal projection.
 use super::fallen;
-use psyche_outlets::replay::replay;
-use psyche_outlets::{commit::Commit, store::StoreError};
-use psyche_record::{Session, Store};
-use psyche_types::*;
+use psys_outlets::replay::replay;
+use psys_outlets::{commit::Commit, store::StoreError};
+use psys_record::{Session, Store};
+use psys_types::*;
 use std::collections::BTreeSet;
 
 #[derive(Debug, PartialEq, Eq)]

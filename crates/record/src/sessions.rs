@@ -4,7 +4,7 @@ use crate::{
     file::{DirectoryLock, snapshot, sync_parent, unsure},
     validate,
 };
-use psyche_types::*;
+use psys_types::*;
 mod shown;
 mod whole;
 use sha2::{Digest, Sha256};

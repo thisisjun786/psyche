@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use crate::*;
-use psyche_outlets::outlets::{ActsAfter, ActsIn, Cx, Plug, PlugError};
+use psys_outlets::outlets::{ActsAfter, ActsIn, Cx, Plug, PlugError};
 
 struct Turns {
     batches: &'static [&'static [&'static str]],

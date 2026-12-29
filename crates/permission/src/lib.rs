@@ -2,7 +2,7 @@
 #![doc = include_str!("../README.md")]
 #![forbid(unsafe_code)]
 
-use psyche_types::{Call, Kind, RunId, SessionKey};
+use psys_types::{Call, Kind, RunId, SessionKey};
 use sha2::{Digest, Sha256};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};

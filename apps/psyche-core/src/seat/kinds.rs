@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
 use crate::index::owner;
-use psyche_cognition::moirai::{Moirai, Remember};
-use psyche_outlets::{
+use psys_cognition::moirai::{Moirai, Remember};
+use psys_outlets::{
     BoxFuture,
     commit::{Claimed, Commit, Committed, Proposal, RecordReader, Refusal, Step, StepKey},
     past::{By, Line, Past, Stretch, What},
     run::{Asked, Todo, Worker},
 };
-use psyche_types::{At, Json, Owner, SourceRef};
+use psys_types::{At, Json, Owner, SourceRef};
 use serde_json::{Value, json};
 use std::sync::Arc;
 

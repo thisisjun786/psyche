@@ -11,7 +11,7 @@ mod direct;
 #[path = "pieria/extras.rs"]
 mod extras;
 
-use psyche_mock_gateway::{MockGateway, Reply};
+use psys_mock_gateway::{MockGateway, Reply};
 use serde_json::{Value, json};
 use std::{
     io::{BufRead, BufReader, Write},

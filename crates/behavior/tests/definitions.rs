@@ -1,4 +1,4 @@
-use psyche_behavior::{Definition, Invalid, MAX_BYTES};
+use psys_behavior::{Definition, Invalid, MAX_BYTES};
 
 const HARBOR: Definition<'static> = Definition {
     product: "Harbor",

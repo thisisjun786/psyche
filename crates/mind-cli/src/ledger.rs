@@ -3,7 +3,7 @@
 //! withdrawal cannot race the last evidence check or a second ingest.
 use anyhow::{Context, Result, ensure};
 use chrono::DateTime;
-use psyche_cognition::mind::{
+use psys_cognition::mind::{
     claim::{Claim, Moment, Ref, Verdict},
     ports::{Mark, Said},
 };
@@ -60,11 +60,11 @@ impl Ledger {
             .optional()?)
     }
 
-    pub fn owner(&self) -> Result<psyche_outlets::Owner> {
+    pub fn owner(&self) -> Result<psys_outlets::Owner> {
         let name: String = self
             .db
             .query_row("SELECT name FROM identity WHERE k=1", [], |r| r.get(0))?;
-        psyche_outlets::Owner::new("mind", &name, "cli").context("invalid ledger identity")
+        psys_outlets::Owner::new("mind", &name, "cli").context("invalid ledger identity")
     }
 
     pub fn open(home: &Path, space: &str) -> Result<Self> {

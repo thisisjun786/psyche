@@ -2,8 +2,8 @@
 //! Register the product's own tables with storage. From then on every backup,
 //! restore and withdrawal covers them, also while another product is selected.
 use crate::{cli::Exit, program::Failure};
-use psyche_contract::Contract;
-use psyche_storage::products;
+use psys_contract::Contract;
+use psys_storage::products;
 use sha2::{Digest, Sha256};
 use std::{env, path::Path};
 use tokio_postgres::Client;

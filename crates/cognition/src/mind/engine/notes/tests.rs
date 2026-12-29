@@ -5,7 +5,7 @@ use crate::mind::{
     ports::{Batch, Kept, Mark, Said, View},
     recall::{MemoryView, Ranking},
 };
-use psyche_outlets::{
+use psys_outlets::{
     At,
     commit::{Record, StepKey},
 };
@@ -279,7 +279,7 @@ fn pre_epoch_replacement_is_new_only_after_the_last_conversation() {
         claim::{Standing, Verdict, Why},
         engine::{follow::Talk, kind},
     };
-    use psyche_outlets::{Json, commit::Proposal};
+    use psys_outlets::{Json, commit::Proposal};
 
     let (row, source) = opening_row(&line(1, "orchid"), Kind::Fact, Moment(-4));
     let verdict = Verdict {
@@ -391,7 +391,7 @@ fn a_late_note_that_needs_a_smaller_selection_is_still_returned() {
             &'a self,
             _: &'a str,
             texts: &'a [String],
-            _: &'a psyche_outlets::Cancel,
+            _: &'a psys_outlets::Cancel,
         ) -> BoxFuture<'a, Result<Vec<f32>, PortError>> {
             clock::advance(Duration::from_millis(1_522));
             Box::pin(async move { Ok(vec![1.; texts.len()]) })

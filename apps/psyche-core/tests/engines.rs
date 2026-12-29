@@ -11,11 +11,11 @@ mod talks;
 #[path = "engines/workspaces.rs"]
 mod workspaces;
 
-use psyche_outlets::commit::Commit;
-use psyche_outlets::commit::RecordReader;
-use psyche_record::Sessions;
-use psyche_runtime::drive::seat::FileSeat;
-use psyche_types::{Entry, Owner, Seen, SessionKey};
+use psys_outlets::commit::Commit;
+use psys_outlets::commit::RecordReader;
+use psys_record::Sessions;
+use psys_runtime::drive::seat::FileSeat;
+use psys_types::{Entry, Owner, Seen, SessionKey};
 use serde_json::{Value, json};
 use std::{
     path::Path,
@@ -86,7 +86,7 @@ fn check(request: &Value, pieria: bool, moirai: bool) {
 
 #[tokio::test]
 async fn cli_records_the_local_offset_on_every_item() {
-    use psyche_outlets::Store;
+    use psys_outlets::Store;
 
     for (zone, minutes) in [("KST-9", 540), ("UTC0", 0)] {
         let dir = tempfile::tempdir().unwrap();
@@ -394,7 +394,7 @@ fn moirai_notes(root: &Path, session: &str, prompt: &str) -> (Vec<(String, Strin
 
 /// Record each fact as its own memory, each from its own source.
 async fn seed(path: &Path, facts: &[(&str, &str, bool)]) {
-    use psyche_outlets::{
+    use psys_outlets::{
         At, Json,
         commit::{Claimed, Committed, Proposal, Step, StepKey},
         outlets::SourceRef,
@@ -476,10 +476,10 @@ async fn a_memory_that_shared_a_withdrawn_note_can_be_recalled_again() {
 
 #[tokio::test]
 async fn discarded_preview_stays_out_of_the_journal_memory_and_resumed_request() {
-    use psyche_behavior::advice::Change;
-    use psyche_core::initiative::{Contacts, Limits};
-    use psyche_outlets::{At, outlets::SourceRef};
-    use psyche_runtime::host::preview::ReadGrant;
+    use psys::initiative::{Contacts, Limits};
+    use psys_behavior::advice::Change;
+    use psys_outlets::{At, outlets::SourceRef};
+    use psys_runtime::host::preview::ReadGrant;
     use std::fs::{self, File};
 
     let dir = tempfile::tempdir().unwrap();

@@ -81,7 +81,7 @@ pub trait Plug<O: Outlet>: Send + Sync {
     fn at<'a>(&'a self, input: &'a O::In, cx: &'a Cx) -> BoxFuture<'a, Result<O::Out, PlugError>>;
 }
 
-pub use psyche_types::{Note, Seen, SourceRef};
+pub use psys_types::{Note, Seen, SourceRef};
 pub struct OpeningIn {
     pub owner: Owner,
     pub session: String,
@@ -191,7 +191,7 @@ pub struct Settled {
     pub tool: String,
     pub how: How,
 }
-pub use psyche_types::How;
+pub use psys_types::How;
 impl Outlet for ActsAfter {
     type In = ActsIn;
     type Out = Vec<Note>;

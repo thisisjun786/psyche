@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Bounded read and temporary presentation. The host grants a specific
 //! immutable snapshot, never a path supplied by the proposing engine.
-use psyche_outlets::{Owner, outlets::SourceRef};
+use psys_outlets::{Owner, outlets::SourceRef};
 use std::{
     fs::File,
     io::{Read, Seek},

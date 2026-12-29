@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
-use psyche_outlets::outlets::{
+use psys_outlets::outlets::{
     Cx, Declaration, Heard, HeardIn, Outlet, Plug, PlugError, Plugs, Required,
 };
-use psyche_runtime::{Module, host::dispatch::Dispatcher};
+use psys_runtime::{Module, host::dispatch::Dispatcher};
 
 fn searched(search: impl Plug<Heard> + 'static, engine: &'static str) -> Dispatcher {
     declared(search, Required::engine(engine))
@@ -66,7 +66,7 @@ impl<O: Outlet<Out = Vec<Note>>> Plug<O> for Lookup {
 
 async fn recover_notes(at_open: bool, [memory, world]: [(&'static str, &'static str); 2]) {
     use super::interruptions::scenarios::scenario;
-    use psyche_runtime::Error;
+    use psys_runtime::Error;
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("chat");
     let (mut parts, _) = scenario(&path, &[], false);
@@ -142,8 +142,8 @@ async fn same_assembly_resumes_placement_without_losing_undelivered_memory() {
 
 #[tokio::test]
 async fn failed_instructions_leave_recall_available_for_a_new_open() {
-    use psyche_outlets::outlets::{Instructing, OpeningIn};
-    use psyche_runtime::host::session::{Error, opening_batch};
+    use psys_outlets::outlets::{Instructing, OpeningIn};
+    use psys_runtime::host::session::{Error, opening_batch};
     struct InstructionsOnce(AtomicUsize);
     impl Plug<Instructing> for InstructionsOnce {
         fn name(&self) -> &str {
@@ -325,7 +325,7 @@ async fn storage_loss_during_a_stream_blocks_both_preview_and_outward_release() 
     let seat = dir.path().join("seat");
     let (mut parts, _, counts) = fixture(&path, LostSeat(seat.clone()), false);
     parts.seat = Some(Arc::new(
-        psyche_runtime::drive::seat::FileSeat::open(seat).unwrap(),
+        psys_runtime::drive::seat::FileSeat::open(seat).unwrap(),
     ));
     let live = Icarus::new(parts)
         .open(
@@ -487,7 +487,7 @@ async fn one_late_memory_search_is_retried_without_repeating_healthy_contributio
 
 #[tokio::test]
 async fn a_world_failure_during_receipt_sync_prevents_release() {
-    use psyche_runtime::Error;
+    use psys_runtime::Error;
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("chat");
     let (mut parts, _, counts) = fixture(&path, Script::new("send", How::Create), false);
@@ -525,7 +525,7 @@ async fn fail_during_answer_sync(
     path: &Path,
     marker: &'static str,
 ) -> (Icarus, Arc<Script>, Arc<Counts>) {
-    use psyche_runtime::Error;
+    use psys_runtime::Error;
     let (mut parts, model, counts) = fixture(path, Script::new("send", How::Create), false);
     // This host performs memory lookup inline, without a reporting worker.
     parts.plugs = searched(Search("moirai.heard", Arc::default(), 0), "Moirai");
@@ -559,7 +559,7 @@ async fn fail_during_answer_sync(
 
 #[tokio::test]
 async fn a_durable_answer_waits_for_repair_even_when_the_reducer_has_ended() {
-    use psyche_runtime::Error;
+    use psys_runtime::Error;
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("chat");
     let (app, model, counts) = fail_during_answer_sync(&path, r#""answered""#).await;
@@ -620,7 +620,7 @@ async fn an_end_saved_during_worker_failure_stays_private_until_repaired() {
 }
 
 async fn check_saved_end(marker: &'static str) {
-    use psyche_runtime::Error;
+    use psys_runtime::Error;
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("chat");
     let (app, model, counts) = fail_during_answer_sync(&path, marker).await;
@@ -686,7 +686,7 @@ async fn stopping_during_repair_discards_the_held_answer() {
         let live = reopen().await.unwrap();
         let before = live.opened_at();
         let mut events = live.events();
-        assert_eq!(live.stop().await, Ok(psyche_runtime::Stopped::Stopped));
+        assert_eq!(live.stop().await, Ok(psys_runtime::Stopped::Stopped));
         live.close().await.unwrap();
         let stopped = events.recv().await.unwrap();
         assert_eq!(
@@ -718,8 +718,8 @@ async fn a_stop_during_preparation_keeps_the_release_gate_closed() {
     for n in 1..=2 {
         assert_eq!(
             live.worker_progress(
-                psyche_runtime::Module::CRADLE,
-                Err(psyche_runtime::Module::CRADLE)
+                psys_runtime::Module::CRADLE,
+                Err(psys_runtime::Module::CRADLE)
             )
             .await,
             Ok(n)
@@ -741,8 +741,8 @@ async fn a_stop_during_preparation_keeps_the_release_gate_closed() {
     assert_eq!(counts.releases.load(SeqCst), 0);
     assert_eq!(
         live.close().await,
-        Err(psyche_runtime::Error::Unavailable(
-            psyche_runtime::Module::CRADLE
+        Err(psys_runtime::Error::Unavailable(
+            psys_runtime::Module::CRADLE
         ))
     );
 }
@@ -800,7 +800,7 @@ async fn only_the_declaration_makes_a_plug_required_and_sets_its_retries() {
 
 #[tokio::test]
 async fn a_third_party_worker_failure_streak_stops_the_run_and_survives_a_restart() {
-    use psyche_runtime::Error;
+    use psys_runtime::Error;
     let acme = || Module::Engine("Acme".into());
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("chat");
@@ -827,7 +827,7 @@ async fn a_third_party_worker_failure_streak_stops_the_run_and_survives_a_restar
 /// The process exits after the end is saved and before its release is.
 #[tokio::test]
 async fn a_saved_answer_waits_only_for_engines_that_report() {
-    use psyche_runtime::Error;
+    use psys_runtime::Error;
     let acme = || Module::Engine("Acme".into());
     let inline = Required::engine("Acme");
     for (world, before, after, waits) in [
@@ -852,7 +852,7 @@ async fn a_saved_answer_waits_only_for_engines_that_report() {
                 .await
                 .unwrap()
         };
-        let ended = async |events: &mut psyche_runtime::Events| {
+        let ended = async |events: &mut psys_runtime::Events| {
             while let Some(event) = events.recv().await {
                 if let EventKind::Ended { answer, .. } = event.kind {
                     return answer;
@@ -901,7 +901,7 @@ async fn a_saved_answer_waits_only_for_engines_that_report() {
 
 #[tokio::test]
 async fn a_fork_of_an_unfinished_run_keeps_its_required_engines() {
-    use psyche_record::Sessions;
+    use psys_record::Sessions;
     let dir = tempfile::tempdir().unwrap();
     let sessions = Sessions::at(dir.path());
     drop(sessions.create(&key()).unwrap());
@@ -962,7 +962,7 @@ async fn a_fork_of_an_unfinished_run_keeps_its_required_engines() {
         let without = resume(false).await;
         if needed {
             assert!(
-                matches!(&without, Err(psyche_runtime::Error::Unavailable(part))
+                matches!(&without, Err(psys_runtime::Error::Unavailable(part))
                     if *part == Module::Engine("Acme".into())),
                 "{name}"
             );
@@ -975,7 +975,7 @@ async fn a_fork_of_an_unfinished_run_keeps_its_required_engines() {
 
 #[tokio::test]
 async fn words_record_which_world_they_depend_on() {
-    use psyche_outlets::store::Arrival;
+    use psys_outlets::store::Arrival;
     for (world, resident) in [(false, false), (true, false), (true, true)] {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("chat");
@@ -990,7 +990,7 @@ async fn words_record_which_world_they_depend_on() {
             .unwrap();
         live.say("go", Delivery::Immediate).await.unwrap();
         let _ = live.close().await;
-        let session = psyche_record::Session::open(
+        let session = psys_record::Session::open(
             key(),
             RunId(1),
             &Gate::new(Box::new(Policy { ask: false })),
@@ -1032,7 +1032,7 @@ impl Plug<Heard> for Gated {
 
 /// Notes the recorded cause at the moment the waiting report is dropped.
 struct Dropped(
-    psyche_runtime::RunHealth,
+    psys_runtime::RunHealth,
     std::sync::Mutex<Option<Option<Module>>>,
 );
 impl std::task::Wake for Dropped {

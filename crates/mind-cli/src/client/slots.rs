@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-use psyche_outlets::model::ModelError;
+use psys_outlets::model::ModelError;
 use std::{env, fs::File, path::PathBuf, sync::LazyLock, time::Duration};
 
 pub(crate) fn slot_limit() -> anyhow::Result<Option<u8>> {

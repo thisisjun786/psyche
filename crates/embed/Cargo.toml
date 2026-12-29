@@ -1,16 +1,22 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 [package]
-name = "psyche-embed"
+name = "psys-embed"
+description = "Local embedding and judgment models for Psyche memory search"
 version.workspace = true
-edition = "2024"
-publish = false
+edition.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+keywords = ["embedding", "onnx", "agent", "recall"]
+categories = ["artificial-intelligence", "text-processing"]
+publish = true
 
 [dependencies]
 blocking = "1"
 ort = { version = "=2.0.0-rc.12", default-features = false, features = ["std", "download-binaries", "copy-dylibs", "tls-rustls", "api-24"] }
-psyche-cognition = { path = "../cognition" }
-psyche-outlets = { path = "../outlets" }
+psys-cognition.workspace = true
+psys-outlets.workspace = true
 sha2 = "0.10"
 tempfile = "3"
 thiserror = "2"

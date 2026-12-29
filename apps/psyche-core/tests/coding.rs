@@ -6,7 +6,7 @@
 mod rpc;
 mod support;
 
-use psyche_types::Format;
+use psys_types::Format;
 use rpc::{Rpc, reply};
 use serde_json::{Value, json};
 use std::path::PathBuf;

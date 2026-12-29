@@ -13,8 +13,8 @@ mod village;
 #[path = "stop_work/waiting.rs"]
 mod waiting;
 
-use psyche_record::{Entries, Sessions};
-use psyche_types::{ChildHow, Entry, Format, How, events::Event};
+use psys_record::{Entries, Sessions};
+use psys_types::{ChildHow, Entry, Format, How, events::Event};
 use rpc::{Rpc, reply};
 use serde_json::{Value, json};
 use std::fs;

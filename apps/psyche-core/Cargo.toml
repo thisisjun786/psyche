@@ -1,15 +1,26 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 [package]
-name = "psyche-core"
-default-run = "psyche"
+name = "psys"
+description = "Psyche Core, the built-in agent of the Psyche engines: the psyche command and its terminal app"
 version.workspace = true
-edition = "2024"
+edition.workspace = true
 license.workspace = true
-publish = false
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+keywords = ["agent", "llm", "cli", "memory", "terminal"]
+categories = ["artificial-intelligence", "command-line-utilities"]
+publish = true
+default-run = "psyche"
 
 [[bin]]
 name = "psyche"
 path = "src/main.rs"
+
+# The package's own name starts the same program.
+[[bin]]
+name = "psys"
+path = "src/alias.rs"
 
 [[bin]]
 name = "psyche-terminal"
@@ -26,35 +37,35 @@ signal-hook = "0.3"
 unicode-segmentation = "1"
 unicode-width = "0.2"
 base16ct = { version = "1", features = ["alloc"] }
-psyche-types = { path = "../../crates/types" }
-psyche-outlets = { path = "../../crates/outlets", features = ["requests"] }
-psyche-record = { path = "../../crates/record" }
+psys-types.workspace = true
+psys-outlets = { workspace = true, features = ["requests"] }
+psys-record.workspace = true
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"
 tempfile = "3"
 
-psyche-method = { path = "../../crates/method" }
-psyche-kit = { path = "../../crates/kit" }
-psyche-model = { path = "../../crates/model" }
-psyche-behavior = { path = "../../crates/behavior" }
-psyche-contract = { path = "../../crates/contract" }
-psyche-cognition = { path = "../../crates/cognition" }
-psyche-embed = { path = "../../crates/embed" }
-psyche-permission = { path = "../../crates/permission" }
-psyche-runtime = { path = "../../crates/runtime" }
+psys-method.workspace = true
+psys-kit.workspace = true
+psys-model.workspace = true
+psys-behavior.workspace = true
+psys-contract.workspace = true
+psys-cognition.workspace = true
+psys-embed.workspace = true
+psys-permission.workspace = true
+psys-runtime.workspace = true
 deadpool-postgres = "0.15.0"
 tokio-postgres = "0.7.18"
-psyche-recall-pg = { path = "../../crates/recall-pg" }
-psyche-seat-pg = { path = "../../crates/seat-pg" }
-psyche-storage = { path = "../../crates/storage" }
-psyche-tools = { path = "../../crates/tools" }
-psyche-world = { path = "../../crates/world" }
+psys-recall-pg.workspace = true
+psys-seat-pg.workspace = true
+psys-storage.workspace = true
+psys-tools.workspace = true
+psys-world.workspace = true
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "sync", "time"] }
 
 [dev-dependencies]
 serde_norway = "0.9.42"
-psyche-mock-gateway = { path = "../../crates/mock-gateway" }
+psys-mock-gateway = { path = "../../crates/mock-gateway" }
 rustix = { version = "1", features = ["pty", "termios"] }
 tokio = { version = "1", features = ["test-util"] }
 

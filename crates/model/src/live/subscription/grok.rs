@@ -20,8 +20,8 @@ use crate::live::{
     failure::{self, later, malformed},
     validate_arguments,
 };
-use psyche_outlets::BoxFuture;
-use psyche_types::{Block, Json, ModelError, Piece, Stop, Usage};
+use psys_outlets::BoxFuture;
+use psys_types::{Block, Json, ModelError, Piece, Stop, Usage};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json, value::RawValue};
 use std::{
@@ -322,7 +322,7 @@ impl Prepared {
             return Err(fatal("The Grok client accepts only thinking effort levels").into());
         }
         if let Some(effort) = &turn.effort
-            && !psyche_outlets::thinking::EFFORTS.contains(&effort.as_str())
+            && !psys_outlets::thinking::EFFORTS.contains(&effort.as_str())
         {
             return Err(refused("Invalid model input"));
         }

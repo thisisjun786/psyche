@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-use psyche_behavior::{Conduct, Definition, Invalid};
+use psys_behavior::{Conduct, Definition, Invalid};
 
 const PERSONA: Definition<'static> = Definition {
     product: "Stage",

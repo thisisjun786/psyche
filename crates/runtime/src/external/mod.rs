@@ -5,15 +5,15 @@
 mod supervisor;
 mod wire;
 
-use psyche_outlets::{
+use psys_outlets::{
     BoxFuture,
     worker::{Progress, Protocol},
 };
-use psyche_record::{
+use psys_record::{
     Begun,
     tools::{Effect, Gone, Identity, Pending, Release, Reopened, Running, Stopped, Tools},
 };
-use psyche_types::{ActResult, Call, Kind, SessionKey};
+use psys_types::{ActResult, Call, Kind, SessionKey};
 use std::{
     fs::{self, File},
     io::{self, Read, Write},

@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! A second product assembles the public slot and chooses its own review order.
-use psyche_outlets::{
+use psys_outlets::{
     BoxFuture,
     model::{Answering, Model},
     outlets::{Cx, Ended, EndedIn, Look, Plug, PlugError, Plugs},
     store::StoreError,
 };
-use psyche_permission::{Gate, Rules};
-use psyche_record::Sessions;
-use psyche_runtime::{EventKind, How, Icarus, Parts, host::dispatch::Dispatcher};
-use psyche_types::*;
+use psys_permission::{Gate, Rules};
+use psys_record::Sessions;
+use psys_runtime::{EventKind, How, Icarus, Parts, host::dispatch::Dispatcher};
+use psys_types::*;
 use std::sync::{Arc, Mutex};
 use tokio::time::{Duration, timeout};
 
@@ -129,7 +129,7 @@ impl Rules for Offline {
 impl Model for Offline {
     fn wire(&self, request: &Request) -> Result<Wire, ModelError> {
         assert_eq!(request.messages.len(), 1);
-        psyche_outlets::wire::wire(request, Format::Messages, "offline")
+        psys_outlets::wire::wire(request, Format::Messages, "offline")
     }
 
     fn send<'a>(

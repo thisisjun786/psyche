@@ -7,7 +7,7 @@ use super::{
     transport::{Carrier, Http},
 };
 use crate::capability::demands;
-use psyche_outlets::{
+use psys_outlets::{
     BoxFuture, Cancel,
     capability::{
         Answered, Capability, InvalidRoute, Lane, Output, Reason, Record, Refusal, RouteKey,
@@ -18,7 +18,7 @@ use psyche_outlets::{
     usage::merge,
     wire::visible_text,
 };
-use psyche_types::Usage;
+use psys_types::Usage;
 use std::sync::{Arc, Mutex, PoisonError};
 
 /// Shown for every [`Refusal`]. The option follows in the error itself.

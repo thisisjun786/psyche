@@ -26,10 +26,10 @@ pub use erase::{WITHDRAWN, WithdrawalFilter};
 pub use file::FileStore;
 #[cfg(unix)]
 pub use file::JournalBackup;
-pub use psyche_outlets::Store;
-use psyche_outlets::store::{Opened, StoreError, Writer};
-use psyche_permission::{Allowed, Gate, fingerprint};
-use psyche_types::{Act, At, Call, Json, Kind, RunId, SessionKey};
+pub use psys_outlets::Store;
+use psys_outlets::store::{Opened, StoreError, Writer};
+use psys_permission::{Allowed, Gate, fingerprint};
+use psys_types::{Act, At, Call, Json, Kind, RunId, SessionKey};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 
@@ -97,11 +97,11 @@ pub struct Session<S> {
     erased: WithdrawalFilter,
     parent_filter: Option<WithdrawalFilter>,
     checked: entries::State,
-    items: Vec<psyche_types::Item>,
+    items: Vec<psys_types::Item>,
     origins: Vec<(u64, String)>,
     request_through: Option<u64>,
     offset_at: fn(At) -> Option<i32>,
-    arrival: psyche_outlets::store::Arrival,
+    arrival: psys_outlets::store::Arrival,
     torn: bool,
     doubtful_tail: Option<u64>,
     failed: Option<StoreError>,
@@ -144,7 +144,7 @@ impl<S: Store> Session<S> {
     }
 
     /// Older receipts have no explicit boundary.
-    pub fn request_through(&self, receipt: &psyche_types::Item) -> u64 {
+    pub fn request_through(&self, receipt: &psys_types::Item) -> u64 {
         self.lines
             .get(receipt.seq as usize - 1)
             .and_then(|line| serde_json::from_str::<Value>(&line.0).ok())
@@ -153,7 +153,7 @@ impl<S: Store> Session<S> {
     }
 
     /// The same source as Past, including lines inherited through nested forks.
-    pub fn line_source(&self, item: &psyche_types::Item, part: usize) -> psyche_types::SourceRef {
+    pub fn line_source(&self, item: &psys_types::Item, part: usize) -> psys_types::SourceRef {
         let mut key = self.writer.key().clone();
         if let Some((_, name)) = self.origins.iter().find(|(end, _)| item.seq <= *end) {
             key.name.clone_from(name);
@@ -233,7 +233,7 @@ struct Validated {
     settled_tail: Option<u64>,
     begun: HashMap<Start, Option<[u8; 32]>>,
     checked: entries::State,
-    items: Vec<psyche_types::Item>,
+    items: Vec<psys_types::Item>,
     // Inclusive ends of copied segments, with the original session name.
     origins: Vec<(u64, String)>,
 }
@@ -285,7 +285,7 @@ fn validate(key: &SessionKey, lines: &[Json]) -> Result<Validated, StoreError> {
                 return Err(damaged());
             }
             if let Some(raw) = entry.get("summary_omissions") {
-                if !matches!(item.event, psyche_types::Entry::Shortened(_)) {
+                if !matches!(item.event, psys_types::Entry::Shortened(_)) {
                     return Err(damaged());
                 }
                 summary_omissions.insert(
@@ -295,7 +295,7 @@ fn validate(key: &SessionKey, lines: &[Json]) -> Result<Validated, StoreError> {
             }
             checked.restore_owner(&mut item);
             if checked.check(key, &item, &items, &[], entry["recovery_pending"] == true) {
-                if matches!(item.event, psyche_types::Entry::Words(_)) {
+                if matches!(item.event, psys_types::Entry::Words(_)) {
                     let arrival = arrival::decode(&entry).map_err(|_| damaged())?;
                     *world_runs.entry(item.run).or_insert(true) &= arrival.world_exchange;
                 }
@@ -316,7 +316,7 @@ fn validate(key: &SessionKey, lines: &[Json]) -> Result<Validated, StoreError> {
                 seq: index as u64 + 1,
                 at: entry
                     .get("at")
-                    .map(|v| v.as_u64().map(psyche_types::At).ok_or_else(damaged))
+                    .map(|v| v.as_u64().map(psys_types::At).ok_or_else(damaged))
                     .transpose()?,
                 receipt: serde_json::from_value(raw.clone()).map_err(|_| damaged())?,
             });

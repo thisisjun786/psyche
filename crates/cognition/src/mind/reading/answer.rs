@@ -5,7 +5,7 @@ use crate::mind::{
     ports::Item,
     thought::Offer,
 };
-use psyche_outlets::Json;
+use psys_outlets::Json;
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::BTreeSet;

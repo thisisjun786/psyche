@@ -137,7 +137,7 @@ fn check_cleanup(restore: bool) {
         let mut bytes = Vec::new();
         metadata
             .by_ref()
-            .take(psyche_tools::CLEANUP_UNCONFIRMED.len() as u64)
+            .take(psys_tools::CLEANUP_UNCONFIRMED.len() as u64)
             .read_to_end(&mut bytes)
             .unwrap();
         tx.send(bytes.clone()).unwrap();
@@ -146,7 +146,7 @@ fn check_cleanup(restore: bool) {
     });
     assert_eq!(
         rx.recv_timeout(Duration::from_secs(5)).unwrap(),
-        psyche_tools::CLEANUP_UNCONFIRMED.as_bytes()
+        psys_tools::CLEANUP_UNCONFIRMED.as_bytes()
     );
     assert!(live());
     let folder = File::open(&dir).unwrap();
@@ -177,7 +177,7 @@ fn check_cleanup(restore: bool) {
     assert!(!live());
     assert_eq!(
         reader.join().unwrap(),
-        psyche_tools::CLEANUP_UNCONFIRMED.as_bytes()
+        psys_tools::CLEANUP_UNCONFIRMED.as_bytes()
     );
     until(|| write.try_wait().unwrap().is_some());
     assert!(write.wait().unwrap().success());

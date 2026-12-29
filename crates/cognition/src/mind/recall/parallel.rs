@@ -2,7 +2,7 @@
 //! Keep View futures on their caller's executor. Only synchronous in-memory
 //! scans move to worker threads. A pending operation needs a deadline wake
 //! even when the underlying port never wakes its caller.
-use psyche_outlets::commit::Unsure;
+use psys_outlets::commit::Unsure;
 use std::{
     future::poll_fn,
     sync::{Arc, Mutex, mpsc},

@@ -3,7 +3,7 @@ use super::{
     Claimed, Commit, Cut, HOLD, NOW, Seat, Todo, Worker, block, drive, fixture, owner, snapshot,
     uninterrupted,
 };
-use psyche_outlets::At;
+use psys_outlets::At;
 use std::{
     env, fs,
     io::{Read, Write},

@@ -16,7 +16,7 @@ pub use rerank::{RemoteRerank, RerankProtocol};
 pub use route::{Route, Settings};
 pub(crate) use route::{address, key_header, same_record, secret};
 
-use psyche_outlets::{
+use psys_outlets::{
     PortError,
     budget::Deferred,
     capability::{Refusal, Trouble},
@@ -81,8 +81,8 @@ pub(crate) fn fault(reply: &Reply) -> Fault {
         return Fault::Access;
     }
     match crate::live::classify(reply.status, &body, reply.retry.as_deref()) {
-        psyche_types::ModelError::Later { .. } => Fault::Later,
-        psyche_types::ModelError::Refused(_) | psyche_types::ModelError::TooLong => Fault::Rejected,
+        psys_types::ModelError::Later { .. } => Fault::Later,
+        psys_types::ModelError::Refused(_) | psys_types::ModelError::TooLong => Fault::Rejected,
         _ if matches!(reply.status, 400 | 404 | 413 | 422) => Fault::Rejected,
         _ if matches!(reply.status, 401..=403) => Fault::Access,
         _ => Fault::Later,

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Read from an encoded request which options it uses. The bytes decide, so a
 //! request that was encoded elsewhere passes the same check.
-use psyche_outlets::capability::{Capability, Lane};
-use psyche_types::Format;
+use psys_outlets::capability::{Capability, Lane};
+use psys_types::Format;
 use serde::Deserialize;
 use serde_json::{Value, value::RawValue};
 use std::collections::BTreeMap;
@@ -157,7 +157,7 @@ fn shows_image(messages: &RawValue) -> Option<bool> {
 mod tests {
     use super::*;
     use crate::capability::suite;
-    use psyche_outlets::{
+    use psys_outlets::{
         capability::Trial,
         wire::{Dialect, encode},
     };

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Exhaust the reachable graph including crashes between individual effects.
-use psyche_loop::{Do, Event, Found, Limits, Mark, ModelError, Run, State, Why};
-use psyche_types::{
+use psys_loop::{Do, Event, Found, Limits, Mark, ModelError, Run, State, Why};
+use psys_types::{
     Act, Delivery, Kind,
     Kind::{Child as C, Outward as O, Read as R},
     MessageId,

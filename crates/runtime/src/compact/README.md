@@ -153,7 +153,7 @@ after sync continues at the next whole group. The host never includes the
 entry in model history, user history, exports or forks. Only its validated
 summary text can be input to another rebuild piece.
 
-Run `cargo test --locked -p psyche-runtime --lib compact::`. The tests cover repeated cuts,
+Run `cargo test --locked -p psys-runtime --lib compact::`. The tests cover repeated cuts,
 protected groups, damaged frontiers, focused shortening, overflow and withdrawal.
 
 Design references include the pi compaction guide, senpi's compaction and

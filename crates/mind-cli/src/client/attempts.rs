@@ -4,8 +4,8 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-use psyche_model::Gateway;
-use psyche_outlets::{
+use psys_model::Gateway;
+use psys_outlets::{
     At, BoxFuture, Cancel,
     model::{Answering, Block, Diagnostic, Format, Model, ModelError, Piece, Request, Stop, Wire},
     usage::Measurement,
@@ -16,7 +16,7 @@ use tokio::time::{Instant, sleep_until};
 
 pub(super) struct Clock;
 
-impl psyche_model::Clock for Clock {
+impl psys_model::Clock for Clock {
     fn now(&self) -> At {
         let elapsed = SystemTime::now()
             .duration_since(SystemTime::UNIX_EPOCH)
@@ -56,7 +56,7 @@ impl Tokens {
 
 #[derive(Default)]
 struct Totals {
-    stages: psyche_cognition::mind::engine::usage::Tally,
+    stages: psys_cognition::mind::engine::usage::Tally,
     attempts: u64,
     failed: u64,
     not_received: u64,

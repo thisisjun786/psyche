@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
-use psyche_outlets::commit::RecordReader;
-use psyche_runtime::drive::DriverSeat;
-use psyche_types::Block;
-use psyche_world::{Activity, Day, Participant, Schedule, World};
+use psys_outlets::commit::RecordReader;
+use psys_runtime::drive::DriverSeat;
+use psys_types::Block;
+use psys_world::{Activity, Day, Participant, Schedule, World};
 
 mod halted;
 mod recovery;

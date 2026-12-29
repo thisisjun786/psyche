@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Embedding, reranking, decision and image requests against a local server
 //! that speaks each provider's published form. Nothing here reaches a provider.
-use psyche_cognition::mind::ports::{Judge, RankJudge};
-use psyche_mock_gateway::{Embed as Row, MockGateway, Reply, Request, lanes as mock};
-use psyche_model::{
+use psys_cognition::mind::ports::{Judge, RankJudge};
+use psys_mock_gateway::{Embed as Row, MockGateway, Reply, Request, lanes as mock};
+use psys_model::{
     Clock,
     capability::{Registration, Registry, standard},
     judgment::{DecisionProtocol, JudgmentGateway},
@@ -12,7 +12,7 @@ use psyche_model::{
         RerankProtocol, Route, Settings,
     },
 };
-use psyche_outlets::{
+use psys_outlets::{
     At, Cancel, Embed, Owner, Rerank, Use,
     budget::{Allowance, Charge, Completion, Deferred, Settle, Task},
     capability::{
@@ -95,7 +95,7 @@ fn open(url: String, model: &str, book: &Book) -> Route {
             account: "work".into(),
             model: model.into(),
         },
-        psyche_runtime::host::screen(vec![HIDDEN.into()]),
+        psys_runtime::host::screen(vec![HIDDEN.into()]),
         Arc::new(Still),
         book.sink(),
     )
@@ -476,15 +476,15 @@ async fn remote_models_meet_the_shared_contract() {
 #[tokio::test]
 #[ignore = "requires explicitly fetched defaults in PSYCHE_EMBED_CACHE"]
 async fn local_models_meet_the_shared_contract() {
-    use psyche_embed::{DEFAULT_EMBED, DEFAULT_JUDGE, LocalEmbed, LocalJudge};
-    use psyche_outlets::capability::{EmbedSubject, RerankSubject, RouteKind};
+    use psys_embed::{DEFAULT_EMBED, DEFAULT_JUDGE, LocalEmbed, LocalJudge};
+    use psys_outlets::capability::{EmbedSubject, RerankSubject, RouteKind};
     let cache = std::env::var_os("PSYCHE_EMBED_CACHE").unwrap();
     let cache = Path::new(&cache);
     let key = |lane, model: &str| RouteKey {
         lane,
         route_kind: RouteKind::Local,
         api_protocol: "onnx".into(),
-        provider_or_endpoint: "psyche-embed".into(),
+        provider_or_endpoint: "psys-embed".into(),
         client_version: None,
         model_id: model.into(),
     };
@@ -899,7 +899,7 @@ async fn openai_makes_and_edits_pictures_with_a_transparent_mask() {
     assert!(gateway_open(folder.path()).is_empty());
 }
 
-fn gateway_open(folder: &Path) -> Vec<psyche_outlets::image::OpenJob> {
+fn gateway_open(folder: &Path) -> Vec<psys_outlets::image::OpenJob> {
     FileJobs::new(folder.join("jobs")).open().unwrap()
 }
 
@@ -1629,7 +1629,7 @@ fn a_route_needs_a_safe_address_and_never_shows_its_key() {
             account: "work".into(),
             model: model.into(),
         };
-        let screen = psyche_runtime::host::screen(vec![]);
+        let screen = psys_runtime::host::screen(vec![]);
         Route::open(&settings, screen, Arc::new(Still), Book::default().sink())
             .map(drop)
             .map_err(|error| error.0)

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Reads the committed records into a `Life` and keeps it current.
 use super::{body, ledger::*};
-use contracts::{commit::Commit, outlets::SourceRef, run::WorkerError};
+use psys_outlets::{commit::Commit, outlets::SourceRef, run::WorkerError};
 use std::{collections::BTreeSet, sync::Arc};
 
 // A file seat reads its whole file for every page.

@@ -28,8 +28,8 @@ use crate::{
     maintenance::{Held, Result, Settings, connect, offline},
     update::{self, at, copy, digest, reached, rename, sync},
 };
-use psyche_core::database::{Database, MANAGED, PROGRAMS, SETTING, programs, server_of};
-use psyche_storage::{
+use psys::database::{Database, MANAGED, PROGRAMS, SETTING, programs, server_of};
+use psys_storage::{
     large_files::LargeFiles,
     recovery::{Databases, Error, Ledger},
 };
@@ -854,7 +854,7 @@ async fn schema(db: &tokio_postgres::Client) -> Result<i32> {
 mod tests {
     use super::*;
     use crate::update::tests::{crash_at, seal};
-    use psyche_storage::server::{Lease, Server};
+    use psys_storage::server::{Lease, Server};
     use std::{env, os::unix::fs::PermissionsExt, thread};
 
     struct Fixture {

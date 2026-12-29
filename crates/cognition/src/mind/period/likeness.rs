@@ -7,7 +7,7 @@ use crate::mind::{
     claim::{Moment, Ref, Standing, Verdict},
     thought::{Material, Offer, Question, Thought},
 };
-use psyche_outlets::Json;
+use psys_outlets::Json;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The cosine similarity from which two statements count as one wording.

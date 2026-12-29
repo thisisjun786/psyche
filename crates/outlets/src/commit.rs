@@ -2,7 +2,7 @@
 //! The commit seat. Engines propose; only this writes. The core implements it.
 use crate::{At, BoxFuture, Owner, outlets::SourceRef};
 
-pub use psyche_types::{Committed, Proposal, Record, Refusal, Step, StepKey, Unsure};
+pub use psys_types::{Committed, Proposal, Record, Refusal, Step, StepKey, Unsure};
 /// The right to commit one step once. Not Clone. The seat checks it again: a type cannot reach another process.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Claim {
@@ -62,7 +62,7 @@ pub enum Claimed {
 /// turned back into a `dyn Commit`. A plug that only reads takes this.
 ///
 /// ```compile_fail,E0599
-/// # use psyche_outlets::commit::{Commit, RecordReader};
+/// # use psys_outlets::commit::{Commit, RecordReader};
 /// fn stop(reader: &dyn RecordReader) {
 ///     let _ = reader.stop("moirai");
 /// }

@@ -5,8 +5,8 @@ mod cuts;
 mod rpc;
 mod support;
 
-use psyche_record::Sessions;
-use psyche_types::{Entry, Format, How};
+use psys_record::Sessions;
+use psys_types::{Entry, Format, How};
 use rpc::{Rpc, reply};
 use serde_json::{Value, json};
 use support::Gateway;
@@ -64,7 +64,7 @@ fn sweep(format: Format, scene: &str) {
     cuts::each(root.path(), |completed| {
         cuts += 1;
         let prefix = sessions.entries(&cuts::parent()).unwrap().items;
-        let closed = |item: &psyche_types::Item| matches!(item.event, Entry::QuestionClosed { .. });
+        let closed = |item: &psys_types::Item| matches!(item.event, Entry::QuestionClosed { .. });
         let gateway = Gateway::new(vec![reply(format, None)]);
         let mut next = Rpc::open(root.path(), &gateway, format);
         if !completed {

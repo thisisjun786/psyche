@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
-use contracts::BoxFuture;
+use psys_outlets::BoxFuture;
 use serde_json::{Value, json};
 
 fn src(id: &str) -> SourceRef {

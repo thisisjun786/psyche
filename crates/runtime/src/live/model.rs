@@ -5,15 +5,15 @@ use super::{
     *,
 };
 use crate::host::session::Placement;
-use psyche_loop::{Event as Input, ModelError as Failure};
-use psyche_outlets::outlets::SelectNotes;
-use psyche_record::StreamingMasker;
-use psyche_types::{Block, Cancel, Entry, ModelError, Stop};
+use psys_loop::{Event as Input, ModelError as Failure};
+use psys_outlets::outlets::SelectNotes;
+use psys_record::StreamingMasker;
+use psys_types::{Block, Cancel, Entry, ModelError, Stop};
 
 // Signed and encrypted items belong to the provider that made them. Another
 // may use the same model name, so a name alone cannot tell them apart. The
 // encoder keeps only the visible text of an item without a model.
-fn unbind(messages: &mut [psyche_types::ConversationItem]) {
+fn unbind(messages: &mut [psys_types::ConversationItem]) {
     for block in messages.iter_mut().flat_map(|m| &mut m.blocks) {
         match block {
             Block::Opaque { model, .. } => model.clear(),
@@ -156,7 +156,7 @@ impl Driver {
         if request
             .messages
             .last()
-            .is_none_or(|m| m.role != psyche_types::Role::User)
+            .is_none_or(|m| m.role != psys_types::Role::User)
         {
             return Err(Error::Invalid("no input after previous answer"));
         }
@@ -180,9 +180,9 @@ impl Driver {
     pub(super) fn launch_model(
         &mut self,
         mut format: Format,
-        mut request: psyche_types::Request,
-        reset: Option<psyche_types::Reset>,
-        override_items: Option<&[psyche_types::Item]>,
+        mut request: psys_types::Request,
+        reset: Option<psys_types::Reset>,
+        override_items: Option<&[psys_types::Item]>,
     ) -> Result<(), Error> {
         if self.stop.token.is_cancelled() {
             return Ok(());
@@ -236,7 +236,7 @@ impl Driver {
                 _ => None,
             }),
             breakpoint: if reset.is_none() {
-                psyche_outlets::replay::previous(items, self.session.run(), number).cloned()
+                psys_outlets::replay::previous(items, self.session.run(), number).cloned()
             } else {
                 None
             },

@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Memory, feelings and a world attach in the same way. Each can be left out or exchanged without a change to the
 //! other two, and none of them can loosen what the host refuses.
-use psyche_outlets::{BoxFuture, Cancel, Json, Owner, outlets::*, plug_test};
-use psyche_permission::{Decision, Gate, Rules};
-use psyche_runtime::host::dispatch::Dispatcher;
-use psyche_types::{Act, Call, Kind, RunId, SessionKey};
+use psys_outlets::{BoxFuture, Cancel, Json, Owner, outlets::*, plug_test};
+use psys_permission::{Decision, Gate, Rules};
+use psys_runtime::host::dispatch::Dispatcher;
+use psys_types::{Act, Call, Kind, RunId, SessionKey};
 
 fn owner() -> Owner {
     Owner::new("shop", "mina", "desk").unwrap()

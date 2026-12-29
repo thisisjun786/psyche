@@ -7,7 +7,7 @@ use std::{
     sync::{Arc, Mutex, PoisonError},
 };
 
-use psyche_outlets::{
+use psys_outlets::{
     At, Owner,
     commit::{Record, RecordReader, Step, StepKey},
     outlets::SourceRef,

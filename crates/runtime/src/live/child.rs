@@ -2,8 +2,8 @@
 //! One dedicated session. Only the parent holds the task and observes its end.
 use super::{driver::Driver, *};
 use crate::children::{Action, Children};
-use psyche_loop::{Event as Input, Why};
-use psyche_types::{ChildStarted, Entry, Item};
+use psys_loop::{Event as Input, Why};
+use psys_types::{ChildStarted, Entry, Item};
 use std::time::Duration;
 use tokio::task::JoinSet;
 
@@ -15,8 +15,8 @@ pub(super) struct Job {
     pub start: ChildStarted,
     pub opening: Opening,
     pub task: Option<String>,
-    pub sources: Vec<psyche_types::SourceRef>,
-    pub parent_filter: psyche_record::WithdrawalFilter,
+    pub sources: Vec<psys_types::SourceRef>,
+    pub parent_filter: psys_record::WithdrawalFilter,
     pub expires: u64,
     pub book: Children,
     pub feed: Feed,
@@ -44,13 +44,13 @@ pub(super) struct Group {
     control: watch::Sender<Control>,
     pub(super) running: std::collections::HashSet<u64>,
     /// Each running child's session, tool signal and own request to stop.
-    stops: std::collections::HashMap<u64, (String, Arc<StopSignal>, psyche_types::Cancel)>,
+    stops: std::collections::HashMap<u64, (String, Arc<StopSignal>, psys_types::Cancel)>,
 }
 
 impl Group {
     pub fn launch(&mut self, app: Icarus, job: Job) {
         if self.running.insert(job.act.id) {
-            let alone = psyche_types::Cancel::default();
+            let alone = psys_types::Cancel::default();
             self.stops.insert(
                 job.act.id,
                 (
@@ -121,7 +121,7 @@ fn execute(
     mut app: Icarus,
     mut job: Job,
     control: watch::Receiver<Control>,
-    alone: psyche_types::Cancel,
+    alone: psys_types::Cancel,
 ) -> BoxFuture<'static, Completion> {
     Box::pin(async move {
         let items = job.drive(&mut app, control, alone).await;
@@ -138,7 +138,7 @@ impl Job {
         &mut self,
         app: &mut Icarus,
         mut control: watch::Receiver<Control>,
-        alone: psyche_types::Cancel,
+        alone: psys_types::Cancel,
     ) -> Result<Option<Vec<Item>>, Error> {
         let key = &self.start.child;
         let grant = &self.start.grant;

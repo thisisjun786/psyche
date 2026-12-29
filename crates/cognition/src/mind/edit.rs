@@ -23,7 +23,7 @@ use super::{
     engine::{NAME, kind},
     ports::{Kept, View},
 };
-use psyche_outlets::{
+use psys_outlets::{
     At, Json, Owner,
     commit::{Claimed, Commit, Committed, Proposal, Record, Refusal, Step, StepKey, Unsure},
     outlets::SourceRef,

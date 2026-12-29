@@ -215,7 +215,7 @@ agents. Run synchronous Git work on a blocking worker.
 
 ## Verification
 
-- `cargo test --locked -p psyche-storage`
+- `cargo test --locked -p psys-storage`
 - `python3 scripts/ci/check_release_migrations.py`
 - `python3 scripts/ci/check_migration_numbers.py --base origin/main`
 - `python3 scripts/ci/check_migration_data.py --base origin/main`
@@ -223,7 +223,7 @@ agents. Run synchronous Git work on a blocking worker.
 
 For live recovery tests use a disposable PostgreSQL with pgvector and database
 creation rights. Set `PSYCHE_RECOVERY_TEST_URL` to its connection string and run
-`cargo nextest run --locked -p psyche-storage --features postgres-tests`.
+`cargo nextest run --locked -p psys-storage --features postgres-tests`.
 The same command runs the lifecycle tests, which also need
 `PSYCHE_POSTGRES_PROGRAMS` set to an unpacked server archive.
 For link tests also set `PGHOST`, `PGPORT`, `PGUSER`, `PGDATABASE` and

@@ -12,16 +12,16 @@ use crate::{
     protocol::{ContactPreference, Event, ReportView},
     session::Input,
 };
-use psyche_behavior::advice::{Action, Change};
-use psyche_kit::{exclusions::Exclusions, seat::CoreSeat};
-use psyche_model::Clock;
-use psyche_outlets::{
+use psys_behavior::advice::{Action, Change};
+use psys_kit::{exclusions::Exclusions, seat::CoreSeat};
+use psys_model::Clock;
+use psys_outlets::{
     BoxFuture,
     outlets::{Cx, Heard, HeardIn, Plug, PlugError},
 };
-use psyche_record::Sessions;
-use psyche_runtime::host::preview::ReadGrant;
-use psyche_types::{At, Block, Cancel, Entry, Item, Note, Owner, Seen, SessionKey, SourceRef};
+use psys_record::Sessions;
+use psys_runtime::host::preview::ReadGrant;
+use psys_types::{At, Block, Cancel, Entry, Item, Note, Owner, Seen, SessionKey, SourceRef};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -121,7 +121,7 @@ impl Policy {
         const DAYS: [&str; 7] = ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"];
         let known = self
             .utc_offset_min
-            .or_else(|| psyche_record::utc_offset_min(now));
+            .or_else(|| psys_record::utc_offset_min(now));
         let offset = known.unwrap_or(0);
         let minutes = (now.0 / 60_000) as i64 + i64::from(offset);
         let (day, minute) = (minutes.div_euclid(1440), minutes.rem_euclid(1440));
@@ -143,7 +143,7 @@ impl Policy {
         // Without a time zone nobody knows whether the person is asleep.
         let Some(offset) = self
             .utc_offset_min
-            .or_else(|| psyche_record::utc_offset_min(now))
+            .or_else(|| psys_record::utc_offset_min(now))
         else {
             return true;
         };
@@ -666,7 +666,7 @@ impl Contacts {
             };
             let short: String = text.chars().take(CONTEXT_CHARS).collect();
             lines.push(format!("{who}: {short:?}"));
-            sources.push(psyche_kit::evidence::source(
+            sources.push(psys_kit::evidence::source(
                 &self.key,
                 item,
                 &entries.origins,

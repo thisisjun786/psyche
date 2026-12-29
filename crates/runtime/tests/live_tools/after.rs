@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
-use psyche_outlets::outlets::{ActsAfter, ActsIn, Cx, Plug, PlugError, Plugs};
+use psys_outlets::outlets::{ActsAfter, ActsIn, Cx, Plug, PlugError, Plugs};
 
 struct AskSend;
 impl Rules for AskSend {

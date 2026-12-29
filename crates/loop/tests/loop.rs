@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-use psyche_loop::*;
-use psyche_types::{Delivery, Kind, MessageId};
+use psys_loop::*;
+use psys_types::{Delivery, Kind, MessageId};
 
 fn run() -> Run {
     Run::new(Limits {

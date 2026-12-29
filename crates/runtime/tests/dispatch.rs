@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-use psyche_outlets::{At, BoxFuture, Cancel, Json, Owner, model::Instructions, outlets::*};
-use psyche_runtime::host::dispatch::{
-    AssemblyError, Clock, Dispatcher, Failure, Reason, plug_test,
-};
+use psys_outlets::{At, BoxFuture, Cancel, Json, Owner, model::Instructions, outlets::*};
+use psys_runtime::host::dispatch::{AssemblyError, Clock, Dispatcher, Failure, Reason, plug_test};
 use std::sync::{Arc, Mutex, mpsc};
 use tokio::sync::{Notify, watch};
 
@@ -120,7 +118,7 @@ fn invalid_names_are_rejected_without_rewriting_them() {
 
 #[test]
 fn a_declaration_that_cannot_take_effect_refuses_the_assembly() {
-    use psyche_outlets::outlets::Required;
+    use psys_outlets::outlets::Required;
     let build = |declared: &[(&str, &'static str)]| {
         let mut plugs = Plugs {
             heard: vec![Box::new(Fixed("acme.heard", vec![]))],

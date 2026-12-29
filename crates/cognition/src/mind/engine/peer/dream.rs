@@ -4,7 +4,7 @@ use crate::mind::{
     engine::{Work, ledger::Ledger},
     thought::Question,
 };
-use psyche_outlets::{
+use psys_outlets::{
     Json,
     run::{CallKind, Private},
 };

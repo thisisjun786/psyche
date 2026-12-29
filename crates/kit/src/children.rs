@@ -3,20 +3,20 @@
 //! identity even after the process that accepted the grant has died.
 use crate::boundary::Workspace;
 use crate::hands;
-use psyche_outlets::BoxFuture;
-use psyche_outlets::model::{
+use psys_outlets::BoxFuture;
+use psys_outlets::model::{
     Affinity, Answering, Block, Diagnostic, Model, ModelError, Receipt, Request, Wire,
 };
-use psyche_outlets::store::StoreError;
-use psyche_record::tools::{Effect, Gone, Identity, Pending, Reopened, Survivors, Tools};
-use psyche_record::{Begun, Sessions};
-use psyche_runtime::{ChildHands, Error};
+use psys_outlets::store::StoreError;
+use psys_record::tools::{Effect, Gone, Identity, Pending, Reopened, Survivors, Tools};
+use psys_record::{Begun, Sessions};
+use psys_runtime::{ChildHands, Error};
 /// The worker contract any core shares: the request, its modes and the result.
-pub use psyche_runtime::{
+pub use psys_runtime::{
     ChildModel, WorkerAct, WorkerMode, WorkerModel, WorkerReceipt, WorkerSpec, WorkerUsage,
 };
-use psyche_tools::{Access, Hands};
-use psyche_types::{Cancel, ChildGrant, SessionKey};
+use psys_tools::{Access, Hands};
+use psys_types::{Cancel, ChildGrant, SessionKey};
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};

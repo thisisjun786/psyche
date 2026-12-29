@@ -1,6 +1,6 @@
 //! Exercise the actual plugs in fresh processes without a live model.
-use psyche_behavior::{Behavior, Context, Definition};
-use psyche_outlets::{
+use psys_behavior::{Behavior, Context, Definition};
+use psys_outlets::{
     At, Cancel, Owner,
     outlets::{Cx, HeardIn, Note, OpeningIn, Plug, Seen},
     seat_test::block,

@@ -5,9 +5,9 @@ use crate::{
     config::{self, Format},
     subscription,
 };
-use psyche_model::{Connection, Gateway, Provider, Subscription};
-use psyche_outlets::thinking::{self, EFFORTS, Protocol, Thinking};
-use psyche_types::{CallKind, CallProfile, Json, ModelError};
+use psys_model::{Connection, Gateway, Provider, Subscription};
+use psys_outlets::thinking::{self, EFFORTS, Protocol, Thinking};
+use psys_types::{CallKind, CallProfile, Json, ModelError};
 use serde_json::{Map, Value};
 use std::{collections::BTreeMap, env, sync::Arc};
 
@@ -80,7 +80,7 @@ fn check_model(
 ) -> Result<(), &'static str> {
     match endpoint {
         Some(Endpoint::Subscription(s)) if s.provider == Provider::ChatGpt => {
-            psyche_model::chatgpt::check_effort(model, effort)
+            psys_model::chatgpt::check_effort(model, effort)
         }
         Some(Endpoint::Subscription(_)) => Ok(()),
         endpoint if endpoint.map_or(shared, Endpoint::protocol) == Protocol::Messages => {

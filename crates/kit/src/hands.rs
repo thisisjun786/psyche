@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Bind a session's tools to the installed worker and permission policy.
 use crate::boundary::Workspace;
-use psyche_outlets::BoxFuture;
-use psyche_permission::{Gate, Rules};
-use psyche_record::Begun;
-use psyche_record::tools::{Effect, Gone, Identity, Pending, Reopened, Survivors, Tools};
-use psyche_runtime::Reason;
-use psyche_tools::{Access, Hands, catalog};
-use psyche_types::{Call, Kind, SessionKey};
+use psys_outlets::BoxFuture;
+use psys_permission::{Gate, Rules};
+use psys_record::Begun;
+use psys_record::tools::{Effect, Gone, Identity, Pending, Reopened, Survivors, Tools};
+use psys_runtime::Reason;
+use psys_tools::{Access, Hands, catalog};
+use psys_types::{Call, Kind, SessionKey};
 use std::collections::BTreeSet;
 use std::io;
 use std::os::unix::fs::PermissionsExt;
@@ -22,18 +22,18 @@ pub fn access(full: bool) -> Access {
     if full { Access::Full } else { Access::Confined }
 }
 
-pub fn tools(access: Access) -> Vec<psyche_types::Tool> {
-    let mut tools = psyche_tools::tools_for(access);
-    tools.push(psyche_runtime::delegate_tool());
+pub fn tools(access: Access) -> Vec<psys_types::Tool> {
+    let mut tools = psys_tools::tools_for(access);
+    tools.push(psys_runtime::delegate_tool());
     tools
 }
 
 /// The tools of a session bound with [`workspace_hands`]. File tools reach any
 /// path, because the person can approve one outside the folder.
 #[must_use]
-pub fn workspace_tools() -> Vec<psyche_types::Tool> {
+pub fn workspace_tools() -> Vec<psys_types::Tool> {
     let mut tools = tools(Access::Full);
-    let shell = psyche_tools::tools_for(Access::Session)
+    let shell = psys_tools::tools_for(Access::Session)
         .into_iter()
         .find(|tool| tool.name == "shell");
     for tool in &mut tools {
@@ -297,7 +297,7 @@ impl Tools for Edge {
 
 /// Give the tools exactly this access.
 pub fn bound(hands: Hands, access: Access) -> Hands {
-    let hands = hands.with_search(std::env::var(psyche_tools::SEARCH_URL).ok());
+    let hands = hands.with_search(std::env::var(psys_tools::SEARCH_URL).ok());
     match access {
         Access::Confined => hands.with_confinement(true),
         Access::Session => hands.with_confinement(false),
@@ -325,8 +325,8 @@ pub fn checked_worker(worker: &Path, root: &Path, dir: &Path) -> Result<PathBuf,
 #[cfg(test)]
 mod tests {
     use super::*;
-    use psyche_permission::{Answer, Decision};
-    use psyche_types::{Act, RunId};
+    use psys_permission::{Answer, Decision};
+    use psys_types::{Act, RunId};
 
     fn call(tool: &str, args: &str) -> Call {
         let act = Act {

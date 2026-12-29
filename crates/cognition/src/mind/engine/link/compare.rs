@@ -7,7 +7,7 @@ use crate::mind::{
     engine::{Engine, Work, kind, record},
     thought::Question,
 };
-use psyche_outlets::{
+use psys_outlets::{
     At, Json, Owner,
     commit::{Proposal, StepKey},
     run::WorkerError,

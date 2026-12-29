@@ -2,7 +2,7 @@
 #[path = "../examples/contract/file.rs"]
 mod file;
 
-use psyche_outlets::contract::*;
+use psys_outlets::contract::*;
 
 const FILE: &str = include_str!("../../../contracts/outlets.json");
 
@@ -10,7 +10,7 @@ const FILE: &str = include_str!("../../../contracts/outlets.json");
 fn the_contract_file_is_what_this_build_does() {
     assert!(
         FILE == file::write(&live()),
-        "Run `cargo run -p psyche-outlets --example contract > contracts/outlets.json` and look at the difference."
+        "Run `cargo run -p psys-outlets --example contract > contracts/outlets.json` and look at the difference."
     );
     assert_eq!(file::read(FILE).unwrap(), live());
 }

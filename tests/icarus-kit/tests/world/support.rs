@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-use psyche_outlets::wire::{affinity, wire};
-use psyche_outlets::{
+use psys_outlets::wire::{affinity, wire};
+use psys_outlets::{
     At, BoxFuture, Cancel, Owner,
     commit::{Commit, Committed, Record, RecordReader},
     model::*,
     run::Worker,
 };
-use psyche_runtime::{
+use psys_runtime::{
     drive::{Driver, Outcome, Runner, seat::FileSeat},
     host::private::PrivateHost,
 };
-use psyche_world::{Activity, Day, Meeting, Participant, Schedule, World};
+use psys_world::{Activity, Day, Meeting, Participant, Schedule, World};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},

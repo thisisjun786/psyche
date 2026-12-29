@@ -3,7 +3,7 @@ mod late;
 mod lifecycle;
 mod worker;
 
-use psyche_types::*;
+use psys_types::*;
 use std::{
     fs,
     path::PathBuf,

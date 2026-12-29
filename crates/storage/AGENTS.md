@@ -1,6 +1,6 @@
 # Mnemosyne storage
 
-Every PostgreSQL table of Psyche, and the `psyche-storage` crate: product tables, recovery, the large-file store and the one HTTP client. The [README](README.md) lists the parts, and [store.md](../../docs/store.md) describes the original store under `postgres/migrations/`.
+Every PostgreSQL table of Psyche, and the `psys-storage` crate: product tables, recovery, the large-file store and the one HTTP client. The [README](README.md) lists the parts, and [store.md](../../docs/store.md) describes the original store under `postgres/migrations/`.
 
 For a change to that original store, follow `.agents/skills/store-migration/SKILL.md`. This guide does not repeat its steps.
 
@@ -42,4 +42,4 @@ For a change to that original store, follow `.agents/skills/store-migration/SKIL
 
 ## Commands
 
-The checks are under [Verification](README.md#verification). `cargo test --locked -p psyche-storage` needs no database. The recovery and link tests need the services named there.
+The checks are under [Verification](README.md#verification). `cargo test --locked -p psys-storage` needs no database. The recovery and link tests need the services named there.

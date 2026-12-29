@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-use psyche_permission::{Gate, Rules};
-use psyche_types::{Call, Kind, Owner, SessionKey};
+use psys_permission::{Gate, Rules};
+use psys_types::{Call, Kind, Owner, SessionKey};
 
 pub(crate) fn key(name: &str) -> SessionKey {
     SessionKey {

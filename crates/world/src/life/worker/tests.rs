@@ -9,7 +9,7 @@ use crate::{
         support::*,
     },
 };
-use contracts::{
+use psys_outlets::{
     At, BoxFuture, Json, Owner,
     commit::{Record, Step},
     outlets::SourceRef,
@@ -207,7 +207,7 @@ fn life_goes_on_whichever_record_is_withdrawn() {
     seat.rows.push(record(seq, "tick/met", now.0, &tick));
     seat.done.push(seq);
     seat.keys
-        .insert(seq, contracts::commit::StepKey("tick/met".into()));
+        .insert(seq, psys_outlets::commit::StepKey("tick/met".into()));
     go_on(&mut seat, &setting, &mut now, 9);
     let kinds: std::collections::BTreeSet<_> =
         seat.rows.iter().map(|r| r.proposal.kind.clone()).collect();
@@ -240,7 +240,7 @@ fn life_goes_on_whichever_record_is_withdrawn() {
 }
 
 /// The next step of a character's first morning, whatever the others do before it.
-fn first_morning(setting: &Setting, seat: &mut Pages) -> (Living, Step, contracts::run::Runs) {
+fn first_morning(setting: &Setting, seat: &mut Pages) -> (Living, Step, psys_outlets::run::Runs) {
     let mut now = At(setting.begin);
     loop {
         let living = Living::new(setting.clone(), Arc::new(seat.clone())).unwrap();
@@ -640,7 +640,7 @@ fn resume_meeting(letter: &str) {
         let note = living
             .tell(&after, At(after.now), agent, &[])
             .expect("a meeting matters without a change of heart");
-        assert_eq!(note.seen, contracts::outlets::Seen::ModelOnly);
+        assert_eq!(note.seen, psys_outlets::outlets::Seen::ModelOnly);
         assert_eq!(note.text.matches(scene).count(), 1);
         assert!(!note.text.contains("Private") && !note.text.contains(letter));
         assert!(note.text.contains("Fiction") && note.text.contains("permission"));

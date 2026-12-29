@@ -2,8 +2,8 @@
 //! A step whose answer can never be used must be given up, so that the next one gets its turn.
 mod common;
 
-use psyche_outlets::{commit::*, model::*, run::*, *};
-use psyche_runtime::{
+use psys_outlets::{commit::*, model::*, run::*, *};
+use psys_runtime::{
     drive::{Driver, Outcome, Runner, seat::FileSeat},
     host::private::PrivateHost,
 };

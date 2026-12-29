@@ -7,4 +7,4 @@ publish = false
 license = "AGPL-3.0-only"
 
 [dependencies]
-psyche-outlets = { path = "../../../crates/outlets" }
+psys-outlets = { path = "../../../crates/outlets" }

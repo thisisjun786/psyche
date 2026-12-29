@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Select intact offers for one replayed request. No session state or delivery writes.
-use psyche_outlets::{
+use psys_outlets::{
     model::{Block, Request},
     outlets::{HeardIn, NeedsCompaction, Note, Seen, SelectNotes, SourceRef},
 };

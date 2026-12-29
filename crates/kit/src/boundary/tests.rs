@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::{Crossing::*, *};
-use psyche_types::Act;
+use psys_types::Act;
 use serde_json::json;
 use std::fs;
 use std::os::unix::fs::symlink;

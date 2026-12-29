@@ -84,7 +84,7 @@ pub(super) fn verify(dir: &Path, items: &[Item]) {
     let ready = items[..answer]
         .iter()
         .rev()
-        .find(|i| matches!(i.event, Entry::Loop(psyche_loop::Event::Ready { .. })))
+        .find(|i| matches!(i.event, Entry::Loop(psys_loop::Event::Ready { .. })))
         .unwrap();
     let mut cuts = items.iter().filter_map(|i| match &i.event {
         Entry::Shortened(s) => Some(s),

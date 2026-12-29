@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Portable thinking settings and the protocols that can carry them.
-use psyche_types::{Format, Json};
+use psys_types::{Format, Json};
 
 /// What a gateway speaks. Chat Completions requests are translated from the
 /// recorded Responses form, so both share one journal [`Format`].

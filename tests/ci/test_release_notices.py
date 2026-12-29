@@ -15,6 +15,7 @@ import pytest
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "scripts" / "ci"))
 
+import check_packages
 import check_ported_notices as cpn
 
 HEAD = "| " + " | ".join(cpn.COLUMNS) + " |\n|" + " --- |" * len(cpn.COLUMNS) + "\n"
@@ -84,7 +85,7 @@ def test_the_second_core_has_to_pass_without_the_application(tmp_path, source, p
     root = _tree(tmp_path / "repo", {
         "Cargo.toml": '[workspace]\nmembers = ["crates/second-core", "crates/other"]\nresolver = "3"\n',
         "rust-toolchain.toml": (REPO / "rust-toolchain.toml").read_bytes(),
-        "crates/second-core/Cargo.toml": '[package]\nname = "psyche-second-core"\nversion = "0.1.0"\nlicense = "AGPL-3.0-only"\n',
+        "crates/second-core/Cargo.toml": '[package]\nname = "psys-second-core"\nversion = "0.1.0"\nlicense = "AGPL-3.0-only"\n',
         "crates/second-core/src/lib.rs": OURS + source,
         # Only --test-engines covers the rest of the workspace.
         "crates/other/Cargo.toml": '[package]\nname = "other"\nversion = "0.1.0"\nlicense = "AGPL-3.0-only"\n',
@@ -336,4 +337,7 @@ def test_third_party_dependencies_stay_permissive():
     policy = tomllib.loads((REPO / "deny.toml").read_text())["licenses"]
     copyleft = re.compile(r"GPL|SUL|SSPL|BUSL|MPL|EUPL|CC-BY-(?:NC|SA)")
     assert not [name for name in policy["allow"] if copyleft.search(name)]
-    assert not policy.get("exceptions")
+    # Psyche's own published packages are the only exceptions, and only for the project licence.
+    published = check_packages.published(check_packages.workspace(REPO))
+    assert {name: package["source"] for name, package in published.items()} == dict.fromkeys(published)
+    assert policy["exceptions"] == [{"crate": name, "allow": [cpn.PROJECT]} for name in sorted(published)]

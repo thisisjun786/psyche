@@ -3,15 +3,15 @@
 //! and the journals stay the only sources: the index can always be built again.
 use crate::{cli::Exit, program::Failure};
 use deadpool_postgres::{Hook, HookError, Manager, Pool, Runtime};
-use psyche_cognition::mind::{
+use psys_cognition::mind::{
     claim::Ref,
     engine::Engine,
     ports::{Embed, EmbeddingSpace, Mark, View},
 };
-use psyche_outlets::{commit::Commit, past::Past, run::WorkerError};
-use psyche_recall_pg::PgView;
-use psyche_record::Sessions;
-use psyche_types::{Owner, Unsure};
+use psys_outlets::{commit::Commit, past::Past, run::WorkerError};
+use psys_recall_pg::PgView;
+use psys_record::Sessions;
+use psys_types::{Owner, Unsure};
 use std::{fs::File, sync::Arc, time::Duration};
 use tokio_postgres::{Config, NoTls};
 
@@ -212,8 +212,8 @@ impl RecallIndex {
         owner: &Owner,
         seat: Arc<dyn Commit>,
         past: Sessions,
-    ) -> Result<(), psyche_runtime::Error> {
-        let failed = |_| psyche_runtime::Error::Failure(UNAVAILABLE.into());
+    ) -> Result<(), psys_runtime::Error> {
+        let failed = |_| psys_runtime::Error::Failure(UNAVAILABLE.into());
         let Some(dims) = PgView::installed(&self.pool).await.map_err(failed)? else {
             return Ok(());
         };
@@ -226,6 +226,6 @@ impl RecallIndex {
         let engine = Engine::new(seat, Arc::new(past.clone()), view.clone(), String::new());
         self.follow(&engine, &past, owner, &view)
             .await
-            .map_err(|_| psyche_runtime::Error::Failure(UNAVAILABLE.into()))
+            .map_err(|_| psys_runtime::Error::Failure(UNAVAILABLE.into()))
     }
 }

@@ -8,8 +8,8 @@
 //! reset: it is tried last until it answers again.
 use super::{SignIn, Subscription, clock, exhausted, fatal};
 use crate::live::failure::malformed;
-use psyche_outlets::BoxFuture;
-use psyche_types::ModelError;
+use psys_outlets::BoxFuture;
+use psys_types::ModelError;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{

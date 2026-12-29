@@ -28,6 +28,7 @@ EXPECTED_MODULES = frozenset({
     "mock-gateway",
     "contracts",
     "method-engine",
+    "umbrella",
 })
 
 _SCRIPT_SCANS = (

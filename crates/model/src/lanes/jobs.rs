@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The open image requests of this computer, in one file. Each line is one
 //! change. A line is on disk before the caller goes on.
-use psyche_outlets::image::{Job, JobError, Jobs, OpenJob, Ticket};
+use psys_outlets::image::{Job, JobError, Jobs, OpenJob, Ticket};
 use serde::{Deserialize, Serialize};
 use std::{
     fs::File,

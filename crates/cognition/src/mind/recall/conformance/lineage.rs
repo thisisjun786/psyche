@@ -5,7 +5,7 @@ use crate::mind::{
     ports::{Inspection, Walk},
     recall::{Query, recall},
 };
-use psyche_outlets::outlets::SourceRef;
+use psys_outlets::outlets::SourceRef;
 
 pub(super) async fn editions(v: &dyn View, o: &Owner) {
     v.clear(o).await.unwrap();

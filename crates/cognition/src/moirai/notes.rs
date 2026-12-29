@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use crate::mind::{claim::Layer, workspace::WorkspaceScope};
-use psyche_outlets::{
+use psys_outlets::{
     BoxFuture, Owner,
     commit::RecordReader,
     outlets::{

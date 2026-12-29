@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The worker gate controls both the first preview and durable replay.
 use super::{Error, EventKind, Publication, driver::Driver};
-use psyche_loop::Why;
-use psyche_record::publication::{DISCARDED, PENDING, RELEASED};
-use psyche_types::Entry;
+use psys_loop::Why;
+use psys_record::publication::{DISCARDED, PENDING, RELEASED};
+use psys_types::Entry;
 
 impl Driver {
     async fn decision(&mut self, note: &str) -> Result<(), Error> {

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The model. Making the bytes and sending them are apart, so that the bytes can be tested without a model.
 use crate::{At, BoxFuture, Cancel};
-pub use psyche_types::{
+pub use psys_types::{
     Affinity, Answer, Block, ConversationItem as Message, Format, HttpFailure, Instructions,
     ModelError, Piece, Receipt, Request, Reset, Role, Shortened, Stop, Tool, Usage, Wire,
 };

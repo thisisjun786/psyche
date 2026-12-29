@@ -3,7 +3,7 @@
 """Check the dependencies of every workspace crate.
 
 Contracts sit at the bottom. Engines and the runtime use only them, so they
-meet nowhere but in an application. The assembly kit adds to the runtime what
+meet nowhere but in an application or the umbrella, which only names them. The assembly kit adds to the runtime what
 every application needs and names no engine. Every crate has to be listed in
 ALLOWED."""
 
@@ -16,38 +16,39 @@ from graphlib import CycleError, TopologicalSorter
 from pathlib import Path
 
 ALLOWED = {
-    "psyche-runtime": {"psyche-types", "psyche-outlets", "psyche-loop", "psyche-permission", "psyche-record"},
-    "psyche-types": set(),
-    "psyche-loop": {"psyche-types"},
-    "psyche-outlets": {"psyche-types"},
-    "psyche-permission": {"psyche-types", "psyche-outlets"},
-    "psyche-model": {"psyche-types", "psyche-outlets"},
-    "psyche-cognition": {"psyche-types", "psyche-outlets"},
-    "psyche-world": {"psyche-types", "psyche-outlets"},
-    "psyche-behavior": {"psyche-types", "psyche-outlets"},
-    "psyche-record": {"psyche-types", "psyche-outlets", "psyche-permission", "psyche-masking"},
-    "psyche-tools": {"psyche-types", "psyche-outlets", "psyche-record"},
-    "psyche-seat-pg": {"psyche-types", "psyche-outlets", "psyche-storage"},
-    "psyche-recall-pg": {"psyche-outlets", "psyche-cognition", "psyche-storage"},
-    "psyche-embed": {"psyche-outlets", "psyche-cognition"},
-    "psyche-masking": set(),
-    "psyche-contract": set(),
-    "psyche-method": set(),
-    "psyche-storage": set(),
-    "psyche-mock-gateway": set(),
-    "psyche-mind-cli": {"psyche-outlets", "psyche-model", "psyche-runtime", "psyche-cognition", "psyche-embed", "psyche-recall-pg"},
-    "psyche-kit": {"psyche-types", "psyche-outlets", "psyche-permission", "psyche-record", "psyche-runtime", "psyche-tools"},
-    "psyche-second-core": {"psyche-types", "psyche-outlets", "psyche-record", "psyche-runtime", "psyche-kit"},
-    "psyche-core": {"psyche-kit", "psyche-types", "psyche-outlets", "psyche-model", "psyche-record", "psyche-permission", "psyche-runtime", "psyche-seat-pg", "psyche-tools", "psyche-cognition", "psyche-behavior", "psyche-world", "psyche-contract", "psyche-method", "psyche-storage", "psyche-embed", "psyche-recall-pg"},
+    "psys-runtime": {"psys-types", "psys-outlets", "psys-loop", "psys-permission", "psys-record"},
+    "psys-types": set(),
+    "psys-loop": {"psys-types"},
+    "psys-outlets": {"psys-types"},
+    "psys-permission": {"psys-types", "psys-outlets"},
+    "psys-model": {"psys-types", "psys-outlets"},
+    "psys-cognition": {"psys-types", "psys-outlets"},
+    "psys-world": {"psys-types", "psys-outlets"},
+    "psys-behavior": {"psys-types", "psys-outlets"},
+    "psys-record": {"psys-types", "psys-outlets", "psys-permission", "psys-masking"},
+    "psys-tools": {"psys-types", "psys-outlets", "psys-record"},
+    "psys-seat-pg": {"psys-types", "psys-outlets", "psys-storage"},
+    "psys-recall-pg": {"psys-outlets", "psys-cognition", "psys-storage"},
+    "psys-embed": {"psys-outlets", "psys-cognition"},
+    "psys-masking": set(),
+    "psys-contract": set(),
+    "psys-method": set(),
+    "psys-storage": set(),
+    "psys-mock-gateway": set(),
+    "psys-mind-cli": {"psys-outlets", "psys-model", "psys-runtime", "psys-cognition", "psys-embed", "psys-recall-pg"},
+    "psys-kit": {"psys-types", "psys-outlets", "psys-permission", "psys-record", "psys-runtime", "psys-tools"},
+    "psys-second-core": {"psys-types", "psys-outlets", "psys-record", "psys-runtime", "psys-kit"},
+    "psyche-system": {"psys-types", "psys-outlets", "psys-contract", "psys-permission", "psys-kit", "psys-record", "psys-runtime", "psys-behavior", "psys-cognition", "psys-world", "psys-storage", "psys-method", "psys-model"},
+    "psys": {"psys-kit", "psys-types", "psys-outlets", "psys-model", "psys-record", "psys-permission", "psys-runtime", "psys-seat-pg", "psys-tools", "psys-cognition", "psys-behavior", "psys-world", "psys-contract", "psys-method", "psys-storage", "psys-embed", "psys-recall-pg"},
 }
-REQUIRED = {"psyche-types", "psyche-loop", "psyche-outlets", "psyche-permission", "psyche-model", "psyche-record"}
+REQUIRED = {"psys-types", "psys-loop", "psys-outlets", "psys-permission", "psys-model", "psys-record"}
 # These never see one another. Adding such an edge to ALLOWED is an error too.
-SEPARATE = {"psyche-behavior", "psyche-cognition", "psyche-world", "psyche-model", "psyche-storage", "psyche-method", "psyche-runtime"}
+SEPARATE = {"psys-behavior", "psys-cognition", "psys-world", "psys-model", "psys-storage", "psys-method", "psys-runtime"}
 # A product with engines of its own uses the kit unchanged, and the second core
 # proves it. Neither may bring one of these engines along.
-WITHOUT_ENGINES = {"psyche-kit", "psyche-second-core"}
+WITHOUT_ENGINES = {"psys-kit", "psys-second-core"}
 # Tests may use these. A normal or build dependency on them is still an error.
-DEV_ONLY = {"psyche-core": {"psyche-mock-gateway"}, "psyche-kit": {"psyche-world"}}
+DEV_ONLY = {"psys": {"psys-mock-gateway"}, "psyche-system": {"psys-mock-gateway"}, "psys-kit": {"psys-world"}}
 
 
 def packages(root: Path) -> list[dict]:
@@ -70,9 +71,9 @@ def core_dependencies(root: Path, workspace: list[dict]) -> list[str]:
                 continue
             seen.add(source)
             for dep in package["dependencies"]:
-                if dep["name"] == "psyche-core":
+                if dep["name"] == "psys":
                     alias = f" as {dep['rename']}" if dep["rename"] else ""
-                    errors.append(f"{package['name']} -> psyche-core{alias}: remove the application dependency.")
+                    errors.append(f"{package['name']} -> psys{alias}: remove the application dependency.")
                 if not dep.get("path"):
                     continue
                 target = Path(dep["path"]).resolve()
@@ -106,7 +107,7 @@ def check_repo(root: Path) -> list[str]:
         for target in sorted(ALLOWED[name] & SEPARATE):
             errors.append(f"{name} -> {target}: remove this edge from ALLOWED. Only an application may join the two.")
     for name in sorted(WITHOUT_ENGINES):
-        for target in sorted(ALLOWED[name] & (SEPARATE - {"psyche-runtime"})):
+        for target in sorted(ALLOWED[name] & (SEPARATE - {"psys-runtime"})):
             errors.append(f"{name} -> {target}: remove this edge from ALLOWED. A product brings its own engines.")
     for name in sorted(members.keys() - ALLOWED.keys()):
         errors.append(f"{name}: list this crate in ALLOWED with the workspace crates it may use.")
@@ -125,7 +126,7 @@ def check_repo(root: Path) -> list[str]:
                 if target in DEV_ONLY.get(name, ()) and dep["kind"] == "dev":
                     continue
             if (not path and target not in members and dep["source"] is not None
-                    and name not in {"psyche-types", "psyche-loop"}):
+                    and name not in {"psys-types", "psys-loop"}):
                 continue
             kind = dep["kind"] or "normal"
             alias = f" as {dep['rename']}" if dep["rename"] else ""

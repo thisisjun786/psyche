@@ -1,10 +1,16 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 [package]
-name = "psyche-mind-cli"
+name = "psys-mind-cli"
+description = "The psyche-mind command for working with a local Psyche memory ledger"
 version.workspace = true
-edition = "2024"
-publish = false
+edition.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+keywords = ["agent", "memory", "cli", "recall"]
+categories = ["artificial-intelligence", "command-line-utilities"]
+publish = true
 
 [features]
 test-embed = ["tokio/test-util"]
@@ -19,12 +25,12 @@ chrono = "0.4"
 clap = { version = "4", features = ["derive"] }
 deadpool-postgres = "0.15"
 futures-util = "0.3"
-psyche-embed = { path = "../embed" }
-psyche-cognition = { path = "../cognition" }
-psyche-model = { path = "../model" }
-psyche-outlets = { path = "../outlets", features = ["requests"] }
-psyche-recall-pg = { path = "../recall-pg" }
-psyche-runtime = { path = "../runtime" }
+psys-embed.workspace = true
+psys-cognition.workspace = true
+psys-model.workspace = true
+psys-outlets = { workspace = true, features = ["requests"] }
+psys-recall-pg.workspace = true
+psys-runtime.workspace = true
 rusqlite = { version = "0.44", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

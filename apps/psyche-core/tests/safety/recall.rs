@@ -6,9 +6,9 @@ use crate::{
     postgres::{self, Database},
     support::{Gateway, binary},
 };
-use psyche_cognition::mind::ports::{Embed, PortError, Use};
-use psyche_core::{cli, live::App, models::RecallModels, program};
-use psyche_outlets::{BoxFuture, Cancel};
+use psys::{cli, live::App, models::RecallModels, program};
+use psys_cognition::mind::ports::{Embed, PortError, Use};
+use psys_outlets::{BoxFuture, Cancel};
 use serde_json::{Value, json};
 use std::{
     fs,

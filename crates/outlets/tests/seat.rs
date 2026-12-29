@@ -2,7 +2,7 @@
 //! One sound seat, and one broken seat for each rule. The public test must catch every broken one.
 mod common;
 use common::seat;
-use psyche_outlets::seat_test::broken;
+use psys_outlets::seat_test::broken;
 #[test]
 fn a_sound_seat_breaks_no_rule() {
     assert_eq!(broken(seat("")), Vec::<&str>::new());

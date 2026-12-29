@@ -4,9 +4,9 @@
 //! questions go to the default memory and to the worker it replaced.
 use super::*;
 use crate::experiential::{BASE, EFFORT, MODEL};
-use psyche_outlets::past::{Past, What};
-use psyche_record::{Session, Sessions};
-use psyche_types::*;
+use psys_outlets::past::{Past, What};
+use psys_record::{Session, Sessions};
+use psys_types::*;
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
@@ -104,7 +104,7 @@ impl Home {
                 owner: owner.clone(),
                 name: format!("june-{}", group[0].day),
             };
-            let gate = psyche_permission::Gate::new(Box::new(Deny));
+            let gate = psys_permission::Gate::new(Box::new(Deny));
             let file = db.create(&key).map_err(text)?;
             let mut session = Session::open(key.clone(), RunId(1), &gate, file)
                 .await
@@ -304,7 +304,7 @@ impl Home {
 }
 
 struct Deny;
-impl psyche_permission::Rules for Deny {
+impl psys_permission::Rules for Deny {
     fn may(&self, _: &SessionKey, _: &Call, _: bool) -> Option<bool> {
         Some(false)
     }

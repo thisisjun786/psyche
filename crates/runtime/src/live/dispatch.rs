@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
-use psyche_loop::Found;
-use psyche_outlets::outlets::Narrow;
-use psyche_permission::{Answer, Decision as Judgment};
-use psyche_record::tools::{Effect, LaunchError};
+use psys_loop::Found;
+use psys_outlets::outlets::Narrow;
+use psys_permission::{Answer, Decision as Judgment};
+use psys_record::tools::{Effect, LaunchError};
 
 // Restore the call the person actually saw. A Yes in the reducer can
 // also be the answer to an uncertainty question, which grants nothing.
@@ -101,7 +101,7 @@ fn a_grant_follows_only_the_checked_revision_of_the_same_proposal() {
             seq: i as u64 + 1,
             revision: 1,
             run,
-            at: psyche_types::At(0),
+            at: psys_types::At(0),
             event,
         })
         .collect::<Vec<_>>();
@@ -166,8 +166,8 @@ impl Driver {
             Do::Judge(a) => {
                 self.settled().await?;
                 let (call_id, call) = self.call(a)?;
-                let private = call.args == psyche_record::MASKED_ARGUMENTS
-                    || psyche_record::copies_private_context(
+                let private = call.args == psys_record::MASKED_ARGUMENTS
+                    || psys_record::copies_private_context(
                         self.session.items()?,
                         self.caller,
                         &call_id,
@@ -309,7 +309,7 @@ impl Driver {
                         })
                 });
                 let private =
-                    psyche_record::copies_private_context(items, self.caller, &call_id, &call);
+                    psys_record::copies_private_context(items, self.caller, &call_id, &call);
                 if !open {
                     let why = if items
                         .iter()
@@ -412,7 +412,7 @@ impl Driver {
                     .begin(vec![grant])
                     .await
                     .map_err(|error| match error {
-                        psyche_record::Refused::Store(e) => Error::Store(e),
+                        psys_record::Refused::Store(e) => Error::Store(e),
                         _ => Error::Invalid("authorization rejected"),
                     })?
                     .pop()
@@ -432,7 +432,7 @@ impl Driver {
                         w.enqueue_failure(a, ActResult::Failed(reason))
                     }
                     Err(LaunchError::Unknown(_)) => w.enqueue_failure(a, ActResult::Unknown),
-                    Err(LaunchError::Refused(psyche_record::Refused::Store(error))) => {
+                    Err(LaunchError::Refused(psys_record::Refused::Store(error))) => {
                         return Err(Error::Store(error));
                     }
                     Err(LaunchError::Refused(_)) => return Err(Error::Invalid("launch refused")),

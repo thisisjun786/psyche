@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-use psyche_behavior::speech::{Intent, correction, intent};
+use psys_behavior::speech::{Intent, correction, intent};
 
 fn all(expected: Intent, texts: &[&str]) {
     let wrong: Vec<_> = texts

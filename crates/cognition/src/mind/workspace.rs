@@ -11,7 +11,7 @@ use super::{
     ports::{Batch, Edition, Hit, Item, Kept, Mark, PeerRows, Said, Scope, View},
     recall::{Interval, sequence},
 };
-use psyche_outlets::{BoxFuture, Owner, commit::Unsure};
+use psys_outlets::{BoxFuture, Owner, commit::Unsure};
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
     io,

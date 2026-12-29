@@ -9,8 +9,8 @@ mod sse;
 mod subscription;
 mod transport;
 pub(crate) use failure::classify;
-use psyche_outlets::usage::Measurement;
-use psyche_types::{At, Format, Usage};
+use psys_outlets::usage::Measurement;
+use psys_types::{At, Format, Usage};
 pub use responses::{recorded_diagnostic, responses_diagnostic};
 pub use riya::{RiyaReceipt, keychain};
 pub(crate) use riya::{check_json, is_reference, load_key};
@@ -57,9 +57,9 @@ impl Thought {
 }
 
 struct SendGuard<'a> {
-    cancel: &'a psyche_types::Cancel,
+    cancel: &'a psys_types::Cancel,
     permit: Option<crate::budget::Permit>,
-    completion: psyche_outlets::budget::Completion,
+    completion: psys_outlets::budget::Completion,
     prompt: Option<u64>,
     rejected: bool,
     recorder: &'a Recorder,
@@ -81,12 +81,12 @@ impl Recorder {
         &'a self,
         model: String,
         format: Format,
-        cancel: &'a psyche_types::Cancel,
+        cancel: &'a psys_types::Cancel,
     ) -> SendGuard<'a> {
         SendGuard {
             cancel,
             permit: None,
-            completion: psyche_outlets::budget::Completion::Interrupted,
+            completion: psys_outlets::budget::Completion::Interrupted,
             prompt: None,
             rejected: false,
             recorder: self,
@@ -129,7 +129,7 @@ impl Drop for SendGuard<'_> {
         };
         if let Some(permit) = self.permit.take() {
             let billing = self.billing.as_ref();
-            let mut charge = psyche_outlets::budget::Charge::measured(
+            let mut charge = psys_outlets::budget::Charge::measured(
                 &measurement.usage,
                 billing.and_then(|b| b.prompt).or(self.prompt),
                 billing.and_then(|b| b.cost.as_deref()),
@@ -142,10 +142,10 @@ impl Drop for SendGuard<'_> {
             if self.cancel.expired()
                 && matches!(
                     self.completion,
-                    psyche_outlets::budget::Completion::Interrupted
+                    psys_outlets::budget::Completion::Interrupted
                 )
             {
-                self.completion = psyche_outlets::budget::Completion::Failed;
+                self.completion = psys_outlets::budget::Completion::Failed;
             }
             permit.finish(charge, self.completion);
         }
@@ -157,7 +157,7 @@ impl Drop for SendGuard<'_> {
 }
 
 /// All decoders validate the complete argument string before releasing any calls.
-fn validate_arguments(args: &str) -> Result<(), psyche_types::ModelError> {
+fn validate_arguments(args: &str) -> Result<(), psys_types::ModelError> {
     let raw: &serde_json::value::RawValue =
         serde_json::from_str(args).map_err(|_| failure::malformed())?;
     if !raw.get().starts_with('{') {

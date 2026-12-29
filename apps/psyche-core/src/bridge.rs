@@ -4,12 +4,12 @@ use crate::guides::Snapshot;
 use crate::program::{Connection, Failure};
 use crate::protocol::{self, Event, Request, Role, VisibleMessage, WorkMode};
 use crate::session::Input;
-use psyche_kit::forget::user_source;
-use psyche_model::budget::{Budget, Totals};
-use psyche_outlets::budget::Task;
-use psyche_record::{Entries, Sessions};
-use psyche_runtime::{Decision, Error, EventKind, Live, Module, RunHealth, Status, Stopped};
-use psyche_types::{At, Block, Delivery, Entry, Item, MessageId, QuestionId, RunId, SessionKey};
+use psys_kit::forget::user_source;
+use psys_model::budget::{Budget, Totals};
+use psys_outlets::budget::Task;
+use psys_record::{Entries, Sessions};
+use psys_runtime::{Decision, Error, EventKind, Live, Module, RunHealth, Status, Stopped};
+use psys_types::{At, Block, Delivery, Entry, Item, MessageId, QuestionId, RunId, SessionKey};
 use std::collections::HashMap;
 use std::io;
 use std::sync::Arc;
@@ -21,7 +21,7 @@ fn module_cause(module: Module, health: &RunHealth) -> String {
     if module == Module::Gateway
         && let Some(reason) = health.gateway_diagnostic()
     {
-        let resumes = health.gateway_resumes().and_then(psyche_record::local_time);
+        let resumes = health.gateway_resumes().and_then(psys_record::local_time);
         let resumes = resumes.map_or(String::new(), |time| format!(" First reset: {time}."));
         return format!("{} {reason}{resumes}", module.cause());
     }
@@ -31,19 +31,19 @@ fn module_cause(module: Module, health: &RunHealth) -> String {
 /// The recall index to erase from after the seat confirms a withdrawal.
 type Durable = (
     Arc<crate::recall::RecallIndex>,
-    Arc<dyn psyche_kit::seat::CoreSeat>,
+    Arc<dyn psys_kit::seat::CoreSeat>,
 );
 
 /// Owns the live writer and its event reader for one CLI invocation.
 pub struct Bridge {
     budget: Arc<Budget>,
-    forget: psyche_kit::forget::Requests,
+    forget: psys_kit::forget::Requests,
     /// Withdrawals in progress, and the index if PostgreSQL holds engine records.
-    requested: Option<(psyche_kit::forget::Requested, Option<Durable>)>,
+    requested: Option<(psys_kit::forget::Requested, Option<Durable>)>,
     pending_folder: Option<String>,
-    exclusions: psyche_kit::exclusions::Exclusions,
-    background: psyche_kit::background::Background,
-    interrupted: Option<psyche_types::Cancel>,
+    exclusions: psys_kit::exclusions::Exclusions,
+    background: psys_kit::background::Background,
+    interrupted: Option<psys_types::Cancel>,
     live: Live,
     journal: Journal,
     pump: JoinHandle<()>,
@@ -62,10 +62,10 @@ pub struct Bridge {
 pub(crate) struct Opened {
     pub resumed: bool,
     pub first: bool,
-    pub background: psyche_kit::background::Background,
+    pub background: psys_kit::background::Background,
     pub pending_folder: Option<String>,
     pub budget: Arc<Budget>,
-    pub exclusions: psyche_kit::exclusions::Exclusions,
+    pub exclusions: psys_kit::exclusions::Exclusions,
     /// The scope of an exclusion in the first message.
     pub notice: Option<String>,
     /// The state of a withdrawal that an earlier process began.
@@ -124,10 +124,10 @@ impl Journal {
         let Entry::Answer { answer, .. } = &last.event else {
             return None;
         };
-        psyche_model::recorded_diagnostic(answer.native_stop.as_deref()?)
+        psys_model::recorded_diagnostic(answer.native_stop.as_deref()?)
     }
 
-    fn tool(&self, event: &psyche_runtime::Event, call: &str) -> Result<String, Error> {
+    fn tool(&self, event: &psys_runtime::Event, call: &str) -> Result<String, Error> {
         for item in self.history()?.into_iter().rev() {
             if item.run == event.run
                 && Some(item.seq) < event.seq
@@ -152,7 +152,7 @@ struct Projection {
 }
 
 impl Projection {
-    fn project(&mut self, event: psyche_runtime::Event) -> Result<Option<Event>, Error> {
+    fn project(&mut self, event: psys_runtime::Event) -> Result<Option<Event>, Error> {
         let run = event.run.0.to_string();
         let seq = event.seq.unwrap_or_default();
         Ok(Some(match event.kind {
@@ -293,7 +293,7 @@ impl Projection {
 }
 
 // A replay is a snapshot. Never wait for another live event to complete it.
-fn snapshot(live: &Live) -> impl Iterator<Item = psyche_runtime::Event> {
+fn snapshot(live: &Live) -> impl Iterator<Item = psys_runtime::Event> {
     let mut stream = live.events_after(0);
     std::iter::from_fn(move || {
         let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
@@ -309,10 +309,10 @@ impl Bridge {
     /// background allowance. The writing route never supplies judgments.
     pub fn judgments(
         &self,
-        provider: Arc<dyn psyche_outlets::judgment::JudgmentProvider>,
-        host: Arc<dyn psyche_runtime::judgment::JudgmentHost>,
-    ) -> psyche_runtime::judgment::JudgmentRunner {
-        psyche_runtime::judgment::JudgmentRunner::new(Some(provider), host)
+        provider: Arc<dyn psys_outlets::judgment::JudgmentProvider>,
+        host: Arc<dyn psys_runtime::judgment::JudgmentHost>,
+    ) -> psys_runtime::judgment::JudgmentRunner {
+        psys_runtime::judgment::JudgmentRunner::new(Some(provider), host)
             .with_hidden(self.exclusions.hidden().to_vec())
             .with_budget(self.budget.clone())
     }
@@ -323,8 +323,8 @@ impl Bridge {
 
     pub(crate) fn with_files(
         mut self,
-        files: psyche_kit::forget::Files,
-        requested: psyche_kit::forget::Requested,
+        files: psys_kit::forget::Files,
+        requested: psys_kit::forget::Requested,
         index: Option<Durable>,
     ) -> Self {
         self.forget.files = files;
@@ -343,7 +343,7 @@ impl Bridge {
         key: SessionKey,
         events: SyncSender<Input>,
         opened: Opened,
-        interrupted: Option<psyche_types::Cancel>,
+        interrupted: Option<psys_types::Cancel>,
     ) -> Result<Self, Failure> {
         let Opened {
             resumed,
@@ -918,7 +918,7 @@ async fn hear(
     let Some((item, text)) = last else {
         return false;
     };
-    let source = psyche_kit::evidence::source(key, item, &entries.origins);
+    let source = psys_kit::evidence::source(key, item, &entries.origins);
     match rules.hear(source, text).await {
         Ok(kept) => kept,
         Err(cause) => {
@@ -963,7 +963,7 @@ async fn ask(
 fn visible_history(
     history: Vec<Item>,
     entries: &Entries,
-    events: impl Iterator<Item = psyche_runtime::Event>,
+    events: impl Iterator<Item = psys_runtime::Event>,
 ) -> Vec<VisibleMessage> {
     // A durable end can still be waiting for a worker. Only the public feed
     // confirms release. Continue to take text from the withdrawal-filtered view.
@@ -987,7 +987,7 @@ fn visible(item: Item) -> Option<VisibleMessage> {
     let (seq, role, text) = match item.event {
         Entry::Words(message) => (Some(item.seq), Role::User, message.text),
         Entry::Note(_, note) => (None, Role::User, note.text),
-        Entry::Answer { answer, .. } if answer.end == Some(psyche_types::Stop::Done) => {
+        Entry::Answer { answer, .. } if answer.end == Some(psys_types::Stop::Done) => {
             let text = answer
                 .blocks
                 .into_iter()
@@ -1011,7 +1011,7 @@ fn request_cause(error: Error) -> &'static str {
     match error {
         Error::Busy => "A run is in progress.",
         Error::Invalid(reason) => reason,
-        Error::Store(e) => psyche_record::FileStore::path_message(&e).unwrap_or(REJECTED),
+        Error::Store(e) => psys_record::FileStore::path_message(&e).unwrap_or(REJECTED),
         _ => REJECTED,
     }
 }
@@ -1022,7 +1022,7 @@ impl Connection for Bridge {
     }
 
     fn send(&mut self, request: Request) -> io::Result<Vec<Event>> {
-        use psyche_kit::forget::Resolution;
+        use psys_kit::forget::Resolution;
         // The message that comes with a skill passes the same checks as any
         // other, and only once the model has the skill.
         let request = match request {
@@ -1212,7 +1212,7 @@ impl Connection for Bridge {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use psyche_types::{Message, Owner};
+    use psys_types::{Message, Owner};
 
     #[test]
     fn history_waits_for_release_and_never_publishes_a_stopped_answer() {
@@ -1224,9 +1224,9 @@ mod tests {
             event: Entry::Answer {
                 request: 1,
                 attempt: 1,
-                answer: psyche_types::Answer {
+                answer: psys_types::Answer {
                     blocks: vec![Block::Text("held".into())],
-                    end: Some(psyche_types::Stop::Done),
+                    end: Some(psys_types::Stop::Done),
                     native_stop: None,
                 },
             },
@@ -1246,11 +1246,11 @@ mod tests {
             },
             ..saved.clone()
         });
-        let show = |entries: &Entries, event: Option<psyche_runtime::Event>| {
+        let show = |entries: &Entries, event: Option<psys_runtime::Event>| {
             visible_history(vec![saved.clone()], entries, event.into_iter())
         };
         let end = |why: &str, answer| {
-            Some(psyche_runtime::Event {
+            Some(psys_runtime::Event {
                 run: saved.run,
                 seq: Some(3),
                 kind: EventKind::Ended {
@@ -1270,7 +1270,7 @@ mod tests {
     #[test]
     fn journal_path_errors_reach_the_caller_without_arbitrary_details() {
         let cause = |s: &str| {
-            request_cause(Error::Store(psyche_outlets::store::StoreError::Unsure(
+            request_cause(Error::Store(psys_outlets::store::StoreError::Unsure(
                 s.into(),
             )))
         };
@@ -1318,7 +1318,7 @@ mod tests {
         let fork = key("fork");
         assert_eq!(
             user_source(&fork, &entries, 17).unwrap(),
-            psyche_kit::evidence::source(&key("parent"), &words, &[])
+            psys_kit::evidence::source(&key("parent"), &words, &[])
         );
         assert!(visible(private).is_none());
         let mut out = Vec::new();

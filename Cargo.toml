@@ -22,6 +22,7 @@ members = [
     "crates/tools",
     "crates/kit",
     "crates/second-core",
+    "crates/psyche-system",
     "apps/psyche-core",
 ]
 resolver = "3"
@@ -29,4 +30,30 @@ resolver = "3"
 # The one version of everything this repository ships (docs/development/versioning.md).
 [workspace.package]
 license = "AGPL-3.0-only"
-version = "0.1.0-alpha.2"
+version = "0.0.1-alpha.1"
+edition = "2024"
+repository = "https://github.com/thisisjun786/psyche"
+homepage = "https://github.com/thisisjun786/psyche#readme"
+
+# Published crates depend on one another by exact version. An alpha may change
+# the contract, so a newer one must never slip in beside an older one.
+[workspace.dependencies]
+psys-types = { path = "crates/types", version = "=0.0.1-alpha.1" }
+psys-outlets = { path = "crates/outlets", version = "=0.0.1-alpha.1" }
+psys-contract = { path = "crates/contract", version = "=0.0.1-alpha.1" }
+psys-permission = { path = "crates/permission", version = "=0.0.1-alpha.1" }
+psys-record = { path = "crates/record", version = "=0.0.1-alpha.1" }
+psys-loop = { path = "crates/loop", version = "=0.0.1-alpha.1" }
+psys-masking = { path = "crates/masking", version = "=0.0.1-alpha.1" }
+psys-model = { path = "crates/model", version = "=0.0.1-alpha.1" }
+psys-tools = { path = "crates/tools", version = "=0.0.1-alpha.1" }
+psys-runtime = { path = "crates/runtime", version = "=0.0.1-alpha.1" }
+psys-kit = { path = "crates/kit", version = "=0.0.1-alpha.1" }
+psys-behavior = { path = "crates/behavior", version = "=0.0.1-alpha.1" }
+psys-cognition = { path = "crates/cognition", version = "=0.0.1-alpha.1" }
+psys-embed = { path = "crates/embed", version = "=0.0.1-alpha.1" }
+psys-recall-pg = { path = "crates/recall-pg", version = "=0.0.1-alpha.1" }
+psys-world = { path = "crates/world", version = "=0.0.1-alpha.1" }
+psys-storage = { path = "crates/storage", version = "=0.0.1-alpha.1" }
+psys-seat-pg = { path = "crates/seat-pg", version = "=0.0.1-alpha.1" }
+psys-method = { path = "crates/method", version = "=0.0.1-alpha.1" }

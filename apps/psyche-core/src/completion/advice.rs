@@ -2,8 +2,8 @@
 //! One advisory batch per authorized goal. The coordinator still checks every
 //! input and delivery receipt before giving a task to a worker.
 use super::{Goal, Result, Task};
-use psyche_outlets::judgment::*;
-use psyche_types::Cancel;
+use psys_outlets::judgment::*;
+use psys_types::Cancel;
 use std::{
     collections::{BTreeMap, BTreeSet},
     time::Duration,

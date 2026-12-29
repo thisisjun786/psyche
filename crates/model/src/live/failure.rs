@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-use psyche_types::{HttpFailure, ModelError};
+use psys_types::{HttpFailure, ModelError};
 use serde_json::Value;
 use std::time::SystemTime;
 

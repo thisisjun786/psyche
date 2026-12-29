@@ -42,6 +42,6 @@ mod windows;
 mod workflow;
 
 /// The kit's reports go to the person as this program's own diagnostics.
-pub(crate) fn report() -> psyche_kit::Report {
+pub(crate) fn report() -> psys_kit::Report {
     std::sync::Arc::new(|line| eprintln!("psyche: {line}"))
 }

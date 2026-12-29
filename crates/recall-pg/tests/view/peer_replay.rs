@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
-use psyche_cognition::mind::{
+use psys_cognition::mind::{
     authority::Role,
     engine::{
         Engine, NAME,
         peer::{Audience, Dreamer, Experience, Target},
     },
 };
-use psyche_outlets::{
+use psys_outlets::{
     At, BoxFuture, Json,
     commit::{Claimed, Commit, Committed, Unsure},
     outlets::SourceRef,

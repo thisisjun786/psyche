@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
-use psyche_types::Stop;
+use psys_types::Stop;
 use tokio::net::TcpListener;
 
 fn fixture(root: &str) -> (Gateway, tokio::sync::mpsc::UnboundedReceiver<Measurement>) {

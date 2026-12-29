@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
-use psyche_outlets::wire::{affinity, wire};
-use psyche_runtime::Error;
+use psys_outlets::wire::{affinity, wire};
+use psys_runtime::Error;
 
 struct SafeCall {
     format: Format,
@@ -105,7 +105,7 @@ async fn failed_answer(format: Format, error: StoreError) {
     let failure = events.recv().await.expect("missing storage failure");
     assert_eq!(
         failure.kind,
-        EventKind::Failure(psyche_runtime::Module::Mnemosyne.cause().into())
+        EventKind::Failure(psys_runtime::Module::Mnemosyne.cause().into())
     );
     assert_eq!(failure.seq, None);
     assert_eq!(events.recv().await, None);

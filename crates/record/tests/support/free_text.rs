@@ -108,7 +108,7 @@ async fn free_text_round_trips_with_only_the_hidden_span_changed() {
                 let mut expected = input.clone();
                 input.insert_str(1, inserted);
                 if !inserted.is_empty() {
-                    expected.insert_str(1, psyche_masking::SECRET);
+                    expected.insert_str(1, psys_masking::SECRET);
                 }
                 db.set_title(&key(), &input).unwrap();
                 s.record_batch(events(format, &input, &opening.grant))
@@ -171,7 +171,7 @@ async fn escaped_identifiers_refuse_only_a_match_and_backslashes_survive() {
         native_stop: None,
     };
     assert_eq!(
-        psyche_record::mask_answer(&answer, &["violet meadow".into()]),
+        psys_record::mask_answer(&answer, &["violet meadow".into()]),
         Some((answer, vec![]))
     );
 }

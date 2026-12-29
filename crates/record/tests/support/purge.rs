@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
-use psyche_permission::Decision;
-use psyche_record::{MASKED_ARGUMENTS, Refused, Store, WITHDRAWN};
+use psys_permission::Decision;
+use psys_record::{MASKED_ARGUMENTS, Refused, Store, WITHDRAWN};
 
 const OLD: &str = "old-green-fern";
 const KEEP: &str = "no calls before ten";

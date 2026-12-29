@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use deadpool_postgres::{Manager, Pool};
-use psyche_cognition::mind::{
+use psys_cognition::mind::{
     claim::{Moment, Ref},
     ports::{Inspection, Mark, View, Walk},
 };
-use psyche_outlets::Owner;
-use psyche_recall_pg::PgView;
+use psys_outlets::Owner;
+use psys_recall_pg::PgView;
 use tokio_postgres::NoTls;
 
 #[tokio::test]
@@ -106,7 +106,7 @@ async fn upgrade(pool: &Pool, migrations: &[&str]) {
                 .await
                 .unwrap();
             assert_eq!(hits.len(), 1);
-            assert_eq!(hits[0].item, psyche_cognition::mind::ports::Item::Claim(1));
+            assert_eq!(hits[0].item, psys_cognition::mind::ports::Item::Claim(1));
             let verdict = v.verdicts(&owner, &[1]).await.unwrap();
             assert_eq!(verdict[0].1.boundary, Some(Moment(6)));
             assert_eq!(verdict[0].1.learned_at, Moment(30));
@@ -125,7 +125,7 @@ async fn upgrade(pool: &Pool, migrations: &[&str]) {
         assert_eq!(old.len(), 1);
         assert_eq!(old[0].of, None);
         assert_eq!(v.missing(&o, None, 10).await.unwrap().len(), 4);
-        use psyche_cognition::mind::ports::EmbeddingSpace::{Compatible, RebuildRequired};
+        use psys_cognition::mind::ports::EmbeddingSpace::{Compatible, RebuildRequired};
         assert_eq!(
             v.bind_embedding(&o, "original", 2).await.unwrap(),
             Compatible

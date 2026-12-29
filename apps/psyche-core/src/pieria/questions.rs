@@ -6,14 +6,14 @@ use crate::{
     live::Wall,
     protocol::{DecisionChoice, DecisionView, Event},
 };
-use psyche_behavior::decision::{Entry, Reader, question};
-use psyche_cognition::mind::{
+use psys_behavior::decision::{Entry, Reader, question};
+use psys_cognition::mind::{
     claim::Moment,
     decision::{Decision, Event as Change, Status},
 };
-use psyche_kit::{exclusions::Exclusions, seat::CoreSeat};
-use psyche_model::Clock;
-use psyche_types::{Owner, SourceRef};
+use psys_kit::{exclusions::Exclusions, seat::CoreSeat};
+use psys_model::Clock;
+use psys_types::{Owner, SourceRef};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::sync::Arc;
@@ -328,7 +328,7 @@ impl Questions {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use psyche_cognition::mind::decision::{ASK_AGAIN_AFTER_MS, REVIEW_AFTER_MS};
+    use psys_cognition::mind::decision::{ASK_AGAIN_AFTER_MS, REVIEW_AFTER_MS};
 
     fn source(id: &str) -> SourceRef {
         SourceRef {

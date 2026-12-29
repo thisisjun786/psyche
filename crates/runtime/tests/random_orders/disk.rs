@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
-use psyche_outlets::{
+use psys_outlets::{
     Store,
     store::{Opened, StoreError, Writer},
 };

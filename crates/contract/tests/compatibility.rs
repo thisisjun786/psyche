@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-use psyche_contract::compatibility::{Assignment, Phase, Refusal, Tested, Versions};
+use psys_contract::compatibility::{Assignment, Phase, Refusal, Tested, Versions};
 use semver::Version;
 
 fn build(patch: u64) -> Versions {

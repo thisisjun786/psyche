@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 mod common;
 use common::{client, config, name};
-use psyche_outlets::commit::{Claimed, Commit, RecordReader, Step, StepKey};
-use psyche_seat_pg::{Journal, PostgresSeat};
-use psyche_types::{At, Owner};
+use psys_outlets::commit::{Claimed, Commit, RecordReader, Step, StepKey};
+use psys_seat_pg::{Journal, PostgresSeat};
+use psys_types::{At, Owner};
 use std::{env, process::Stdio};
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},

@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Starts and stops the database and says when it and the core are ready.
-use psyche_core::{
+use psys::{
     cli::Exit,
     database::{self, Database, MANAGED, SETTING},
     product,
     program::Failure,
 };
-use psyche_seat_pg::PostgresSeat;
+use psys_seat_pg::PostgresSeat;
 use std::{
     env,
     io::{self, Write},

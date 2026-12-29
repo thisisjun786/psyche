@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-use contracts::{
+use psys_outlets::{
     At, BoxFuture, Owner,
     outlets::{Note, Seen, SourceRef},
     run::WorkerError,

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use futures_lite::future::block_on;
-use psyche_cognition::mind::ports::{Embed, Judge, Use};
-use psyche_embed::{LocalEmbed, LocalJudge};
-use psyche_outlets::Cancel;
+use psys_cognition::mind::ports::{Embed, Judge, Use};
+use psys_embed::{LocalEmbed, LocalJudge};
+use psys_outlets::Cancel;
 use std::{path::PathBuf, time::Instant};
 
 const QUESTION: &str = "Where did the team leave the spare keys?";

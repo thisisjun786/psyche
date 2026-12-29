@@ -287,7 +287,7 @@ async fn stop_at_receipt(queued: u64) {
         }
         let (stopped, ()) =
             tokio::join!(biased; live.stop(), async { counts.last_finished.notify_one() });
-        assert_eq!(stopped, Ok(psyche_runtime::Stopped::Stopped));
+        assert_eq!(stopped, Ok(psys_runtime::Stopped::Stopped));
         live.close().await.unwrap();
         assert_eq!(counts.launches.load(SeqCst), 1);
         assert_eq!(counts.releases.load(SeqCst), 0);

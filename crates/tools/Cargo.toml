@@ -1,20 +1,25 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 [package]
-name = "psyche-tools"
+name = "psys-tools"
 description = "Run recorded tools in isolated session workers."
 version.workspace = true
-edition = "2024"
+edition.workspace = true
 license.workspace = true
-publish = false
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+keywords = ["agent", "llm", "tools", "sandbox"]
+categories = ["artificial-intelligence", "command-line-utilities"]
+publish = true
 
 [[bin]]
 name = "psyche-worker"
 path = "src/main.rs"
 
 [dependencies]
-psyche-types = { path = "../types" }
-psyche-outlets = { path = "../outlets" }
-psyche-record = { path = "../record" }
+psys-types.workspace = true
+psys-outlets.workspace = true
+psys-record.workspace = true
 tokio = { version = "1", features = ["sync"] }
 libc = "0.2.192"
 regex = "1.13.2"

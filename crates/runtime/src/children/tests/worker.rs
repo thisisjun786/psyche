@@ -3,7 +3,7 @@ use std::fs;
 
 #[test]
 fn artifact_evidence_must_be_a_private_regular_file_with_exact_bytes() {
-    use psyche_outlets::worker::Artifact;
+    use psys_outlets::worker::Artifact;
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("report");
     let source = dir.path().join("original");

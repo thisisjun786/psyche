@@ -1113,15 +1113,15 @@ dependencies = [
 ]
 
 [[package]]
-name = "psyche-loop"
-version = "0.1.0-alpha.2"
+name = "psys-loop"
+version = "0.0.1-alpha.1"
 dependencies = [
- "psyche-types",
+ "psys-types",
 ]
 
 [[package]]
-name = "psyche-masking"
-version = "0.1.0-alpha.2"
+name = "psys-masking"
+version = "0.0.1-alpha.1"
 dependencies = [
  "base64 0.23.1",
  "regex",
@@ -1131,33 +1131,33 @@ dependencies = [
 ]
 
 [[package]]
-name = "psyche-outlets"
-version = "0.1.0-alpha.2"
+name = "psys-outlets"
+version = "0.0.1-alpha.1"
 dependencies = [
  "base16ct",
  "png",
- "psyche-types",
+ "psys-types",
  "serde",
  "serde_json",
  "sha2",
 ]
 
 [[package]]
-name = "psyche-permission"
-version = "0.1.0-alpha.2"
+name = "psys-permission"
+version = "0.0.1-alpha.1"
 dependencies = [
- "psyche-types",
+ "psys-types",
  "sha2",
 ]
 
 [[package]]
-name = "psyche-record"
-version = "0.1.0-alpha.2"
+name = "psys-record"
+version = "0.0.1-alpha.1"
 dependencies = [
- "psyche-masking",
- "psyche-outlets",
- "psyche-permission",
- "psyche-types",
+ "psys-masking",
+ "psys-outlets",
+ "psys-permission",
+ "psys-types",
  "serde",
  "serde_json",
  "sha2",
@@ -1165,36 +1165,36 @@ dependencies = [
 ]
 
 [[package]]
-name = "psyche-runtime"
-version = "0.1.0-alpha.2"
+name = "psys-runtime"
+version = "0.0.1-alpha.1"
 dependencies = [
  "base64 0.23.1",
  "jsonschema",
  "libc",
- "psyche-loop",
- "psyche-outlets",
- "psyche-permission",
- "psyche-record",
- "psyche-types",
+ "psys-loop",
+ "psys-outlets",
+ "psys-permission",
+ "psys-record",
+ "psys-types",
  "serde",
  "serde_json",
  "tokio",
 ]
 
 [[package]]
-name = "psyche-seat-pg"
-version = "0.1.0-alpha.2"
+name = "psys-seat-pg"
+version = "0.0.1-alpha.1"
 dependencies = [
- "psyche-outlets",
- "psyche-storage",
- "psyche-types",
+ "psys-outlets",
+ "psys-storage",
+ "psys-types",
  "tokio",
  "tokio-postgres",
 ]
 
 [[package]]
-name = "psyche-storage"
-version = "0.1.0-alpha.2"
+name = "psys-storage"
+version = "0.0.1-alpha.1"
 dependencies = [
  "base16ct",
  "base64 0.23.1",
@@ -1215,8 +1215,8 @@ dependencies = [
 ]
 
 [[package]]
-name = "psyche-types"
-version = "0.1.0-alpha.2"
+name = "psys-types"
+version = "0.0.1-alpha.1"
 
 [[package]]
 name = "quote"
@@ -1448,9 +1448,9 @@ checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
 name = "seat-kit"
 version = "0.0.0"
 dependencies = [
- "psyche-outlets",
- "psyche-runtime",
- "psyche-seat-pg",
+ "psys-outlets",
+ "psys-runtime",
+ "psys-seat-pg",
  "serde_json",
  "tempfile",
  "tokio",

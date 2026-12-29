@@ -7,7 +7,7 @@ mod memory;
 mod support;
 mod time;
 use crate::*;
-use contracts::{
+use psys_outlets::{
     At, Json, Owner,
     commit::*,
     outlets::SourceRef,

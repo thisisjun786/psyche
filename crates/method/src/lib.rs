@@ -2,7 +2,7 @@
 //! access to files, test execution, durable records and all run decisions.
 //!
 //! ```
-//! use psyche_method::{Asset, Layer, Library, Package, Publisher};
+//! use psys_method::{Asset, Layer, Library, Package, Publisher};
 //!
 //! let mut methods = Library::default();
 //! let request = "tdd";
@@ -17,7 +17,7 @@
 //! let next = methods.select("code", request)?;
 //! assert_eq!(next.body(), "Reproduce the issue.");
 //! assert_ne!(next.hash(), first.hash());
-//! # Ok::<(), psyche_method::Error>(())
+//! # Ok::<(), psys_method::Error>(())
 //! ```
 #![forbid(unsafe_code)]
 

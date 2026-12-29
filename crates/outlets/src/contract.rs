@@ -174,7 +174,7 @@ fn words(ty: &str) -> impl Iterator<Item = &str> {
         .filter(|w| !w.is_empty())
 }
 
-// `alloc::vec::Vec<psyche_types::contracts::Note>` is `Vec<Note>` to a plug.
+// `alloc::vec::Vec<psys_types::contracts::Note>` is `Vec<Note>` to a plug.
 fn short(full: &str) -> String {
     let mut out = String::new();
     for part in full.split_inclusive(|c: char| !c.is_alphanumeric() && c != '_' && c != ':') {

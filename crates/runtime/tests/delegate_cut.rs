@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 mod common;
 
-use psyche_outlets::{
+use psys_outlets::{
     BoxFuture,
     model::{Answering, Model},
     store::StoreError,
 };
-use psyche_permission::{Gate, Rules};
-use psyche_record::{FileStore, Session};
-use psyche_runtime::{EventKind, How, Icarus, Parts, delegate_tool};
-use psyche_types::*;
+use psys_permission::{Gate, Rules};
+use psys_record::{FileStore, Session};
+use psys_runtime::{EventKind, How, Icarus, Parts, delegate_tool};
+use psys_types::*;
 use serde_json::Value;
 use std::{sync::Arc, time::Duration};
 use tokio::sync::{mpsc, oneshot};
@@ -83,7 +83,7 @@ impl Model for Script {
     fn wire(&self, request: &Request) -> Result<Wire, ModelError> {
         match self.0 {
             Format::Messages => common::render(request),
-            Format::Responses => psyche_outlets::wire::wire(request, self.0, "runtime-tests"),
+            Format::Responses => psys_outlets::wire::wire(request, self.0, "runtime-tests"),
         }
     }
 

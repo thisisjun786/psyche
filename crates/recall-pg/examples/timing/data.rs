@@ -2,11 +2,11 @@
 //! Global offsets count pairs. Each owner has a contiguous, one-based record sequence.
 use std::time::Instant;
 
-use psyche_cognition::mind::{
+use psys_cognition::mind::{
     claim::{Claim, Kind, Moment, Quote, Ref, Relation, Span},
     ports::{Batch, Mark, Said, View},
 };
-use psyche_outlets::Owner;
+use psys_outlets::Owner;
 use serde_json::json;
 
 use super::Result;

@@ -211,7 +211,7 @@ pub fn door(input: &str, id: u64) -> Option<Request> {
     let input = input.trim();
     let (name, text) = input.split_once(char::is_whitespace).unwrap_or((input, ""));
     let skill = name.strip_prefix('/')?;
-    psyche_method::DOORS
+    psys_method::DOORS
         .contains(&skill)
         .then(|| Request::UseSkill {
             id,
@@ -289,7 +289,7 @@ pub fn skill_lines(skills: &[SkillView], skipped: u64) -> Vec<String> {
         .iter()
         .map(|skill| {
             let from = if skill.project { " (project)" } else { "" };
-            let door = psyche_method::DOORS.contains(&skill.name.as_str());
+            let door = psys_method::DOORS.contains(&skill.name.as_str());
             let command = if door { "/" } else { "/skill " };
             format!("{command}{}{from}  {}", skill.name, brief(&skill.about))
         })
@@ -707,7 +707,7 @@ mod tests {
                 text: text.map(Into::into),
             })
         };
-        for name in psyche_method::DOORS {
+        for name in psys_method::DOORS {
             assert_eq!(ask(&format!("/{name}")), door(name, None));
             assert_eq!(
                 ask(&format!("/{name}  Do it. ")),

@@ -1,14 +1,20 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 [package]
-name = "psyche-model"
+name = "psys-model"
+description = "RIYA, the Psyche model gateway: provider calls, subscriptions, streaming and a budget ledger"
 version.workspace = true
-edition = "2024"
+edition.workspace = true
 license.workspace = true
-publish = false
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+keywords = ["agent", "llm", "gateway", "streaming"]
+categories = ["artificial-intelligence", "api-bindings"]
+publish = true
 
 [dependencies]
-psyche-types = { path = "../types" }
-psyche-outlets = { path = "../outlets", features = ["requests"] }
+psys-types.workspace = true
+psys-outlets = { workspace = true, features = ["requests"] }
 sha2 = "0.11"
 base16ct = { version = "1", features = ["alloc"] }
 base64 = "0.23.1"

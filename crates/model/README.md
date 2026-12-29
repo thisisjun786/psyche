@@ -1,8 +1,8 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
-# psyche-model
+# psys-model
 
 This crate sends model requests, collects streamed replies, meters them against
-a durable budget and answers judgments. [psyche-outlets](../outlets/README.md)
+a durable budget and answers judgments. [psys-outlets](../outlets/README.md)
 holds the parts that need no provider: journal replay, encoding and usage.
 Icarus uses only those and never this crate. `Gateway` implements the [model Outlet](../outlets/src/model.rs).
 Set `PSYCHE_GATEWAY=RIYA` to send Responses requests through
@@ -256,7 +256,7 @@ Loopback addresses and `localhost` bypass proxies. Other hosts follow system pro
 
 ## Prepare a request
 
-`replay`, `wire`, `usage` and `thinking` below are modules of `psyche-outlets`
+`replay`, `wire`, `usage` and `thinking` below are modules of `psys-outlets`
 behind its `requests` feature.
 
 1. Pass the session key and ordered journal items to
@@ -342,7 +342,7 @@ wire and normalized usage even when the stream was interrupted.
 ## Embed, rerank and image lanes
 
 [`lanes`](src/lanes/mod.rs) reaches auxiliary models through the contracts in
-[`psyche-outlets`](../outlets/README.md). Open a `Route` with `Settings` (URL,
+[`psys-outlets`](../outlets/README.md). Open a `Route` with `Settings` (URL,
 key, account label and model), then choose the provider's protocol.
 
 | Lane | Type | Protocols |
@@ -379,7 +379,7 @@ arrive with length one. Texts the provider would cut silently are refused where
 it can be told to do so.
 
 A ranking has to name every requested document once. `RankJudge` in
-[`psyche-cognition`](../cognition/README.md) lets recall use any `Rerank`.
+[`psys-cognition`](../cognition/README.md) lets recall use any `Rerank`.
 
 ### Images
 

@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::tests::{clock, supervise};
 use super::*;
-use psyche_outlets::{
+use psys_outlets::{
     BoxFuture,
     model::{Answering, Model},
     run::{Asked, Private, Todo, WorkerError},
 };
-use psyche_types::{Json, ModelError, Proposal, Request, Step, StepKey, Wire};
+use psys_types::{Json, ModelError, Proposal, Request, Step, StepKey, Wire};
 use std::sync::atomic::{AtomicU64, Ordering};
 use tokio::time::advance;
 

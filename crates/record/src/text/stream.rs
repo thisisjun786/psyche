@@ -30,9 +30,9 @@ impl StreamingMasker {
         // first provider delta needs an immediate response.
         static INIT: std::sync::Once = std::sync::Once::new();
         INIT.call_once(|| {
-            psyche_masking::model_content("");
-            psyche_masking::undecided_start("");
-            psyche_masking::continues_line("");
+            psys_masking::model_content("");
+            psys_masking::undecided_start("");
+            psys_masking::continues_line("");
         });
         Self {
             hidden,
@@ -82,7 +82,7 @@ impl StreamingMasker {
         }
         let cut = escapes::pending(&self.raw, &self.hidden, 8);
         let configured = configured(&self.raw[..cut], &self.hidden, None);
-        let ready = psyche_masking::undecided_start(&configured);
+        let ready = psys_masking::undecided_start(&configured);
         // A pending configured literal or escape can be decided even by
         // a single letter. Only skip continuations of a recognized field.
         self.long_field = cut == self.raw.len()
@@ -112,7 +112,7 @@ impl StreamingMasker {
             && safe.ends_with('\n')
             && cut == self.raw.len()
             && ready == configured.len()
-            && !psyche_masking::continues_line(&configured)
+            && !psys_masking::continues_line(&configured)
         {
             self.raw.clear();
             self.sent.clear();
@@ -125,7 +125,7 @@ impl StreamingMasker {
             && ready == cut
             && configured == self.raw[..cut]
         {
-            let keep = psyche_masking::discardable_prefix(&configured);
+            let keep = psys_masking::discardable_prefix(&configured);
             self.raw.drain(..keep);
             self.sent.drain(..keep);
         }

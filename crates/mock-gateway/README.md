@@ -1,6 +1,6 @@
-# psyche-mock-gateway
+# psys-mock-gateway
 
-RIYA is the [planned model gateway](../../model-gateway/README.md).
+RIYA is the [built-in model gateway](../../model-gateway/README.md).
 This local HTTP server lets tests control when a reply arrives, what it
 contains and whether the stream finishes.
 
@@ -20,5 +20,5 @@ error.
 Run the tests from the workspace root.
 
 ```sh
-cargo test --locked -p psyche-mock-gateway
+cargo test --locked -p psys-mock-gateway
 ```

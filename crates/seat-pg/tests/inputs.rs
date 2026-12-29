@@ -2,9 +2,9 @@
 mod common;
 
 use common::{client, config, name};
-use psyche_outlets::commit::*;
-use psyche_seat_pg::PostgresSeat;
-use psyche_types::{At, Json, Owner, SourceRef};
+use psys_outlets::commit::*;
+use psys_seat_pg::PostgresSeat;
+use psys_types::{At, Json, Owner, SourceRef};
 
 const ENGINE: &str = "inputs";
 

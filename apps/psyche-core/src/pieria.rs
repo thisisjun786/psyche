@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! One checked product per invocation, including offline session operations.
 use crate::{cli::Exit, program::Failure};
-use psyche_behavior::{Behavior, Conduct, Definition};
-use psyche_contract::{AgentEntry, Contract, Feature, Setting};
-use psyche_method::start::{Procedure, Registration};
-use psyche_outlets::outlets::Plugs;
-use psyche_types::{Instructions, Owner, Tool};
+use psys_behavior::{Behavior, Conduct, Definition};
+use psys_contract::{AgentEntry, Contract, Feature, Setting};
+use psys_method::start::{Procedure, Registration};
+use psys_outlets::outlets::Plugs;
+use psys_types::{Instructions, Owner, Tool};
 use sha2::{Digest, Sha256};
 use std::{env, fs, path::Path};
 
@@ -274,7 +274,7 @@ impl Product {
         };
         // Offline commands and work records share the same owner. Validate
         // the selection even when no session plug will be installed.
-        let tools = crate::hands::tools(psyche_tools::Access::Confined);
+        let tools = crate::hands::tools(psys_tools::Access::Confined);
         product
             .definition(product.conduct(), &product.manner(world, feelings))
             .compile_as(product.conduct(), &names(&tools), "")
@@ -284,7 +284,7 @@ impl Product {
 
     /// Whether this product's agent opened the conversation. Both presets
     /// share one owner. Without instructions only the tools tell them apart.
-    pub fn opened(&self, opening: &psyche_types::Opening) -> bool {
+    pub fn opened(&self, opening: &psys_types::Opening) -> bool {
         let agent = self.definition(self.conduct(), "");
         let own = format!("You are {}, a {} agent.", agent.name, agent.product);
         let workspace = crate::hands::Reach::Workspace.tools();
@@ -299,16 +299,16 @@ impl Product {
 
     /// The approvals for a conversation, new or saved. One that another agent
     /// opened keeps asking unless the launcher chose otherwise.
-    pub fn approvals_for(&self, items: &[psyche_types::Item]) -> Approvals {
+    pub fn approvals_for(&self, items: &[psys_types::Item]) -> Approvals {
         match items.first().map(|item| &item.event) {
-            Some(psyche_types::Entry::Opened(opening)) if !self.chosen && !self.opened(opening) => {
+            Some(psys_types::Entry::Opened(opening)) if !self.chosen && !self.opened(opening) => {
                 Approvals::Every
             }
             _ => self.approvals,
         }
     }
 
-    fn invalid(&self, error: &psyche_behavior::Invalid) -> Failure {
+    fn invalid(&self, error: &psys_behavior::Invalid) -> Failure {
         config(&format!(
             "invalid Pieria definition of agent {}: {error}",
             self.agent.id
@@ -432,7 +432,7 @@ impl Product {
         .map_err(|error| self.invalid(&error))
     }
 
-    pub fn worker(&self, inventory: &[Tool]) -> Result<psyche_runtime::Worker, Failure> {
+    pub fn worker(&self, inventory: &[Tool]) -> Result<psys_runtime::Worker, Failure> {
         let available: Vec<_> = names(inventory)
             .into_iter()
             .filter(|t| crate::hands::worker_tool(t))
@@ -474,7 +474,7 @@ impl Product {
         }
         .compile_with_specialist(&available, &body)
         .map_err(|error| config(&format!("invalid worker instructions: {error}")))?;
-        Ok(psyche_runtime::Worker { fixed, kit_tools })
+        Ok(psys_runtime::Worker { fixed, kit_tools })
     }
 
     /// Only compare the complete addition. Never re-select a procedure on resume.
@@ -548,13 +548,13 @@ impl Product {
 /// once, which leaves it behind as the conversation goes on. A reminder that
 /// must stand beside each message names the one it is for.
 fn message_number(
-    db: &psyche_record::Sessions,
-    key: &psyche_types::SessionKey,
+    db: &psys_record::Sessions,
+    key: &psys_types::SessionKey,
 ) -> Result<usize, String> {
     let entries = db
         .entries(key)
         .map_err(|e| format!("cannot read this conversation: {e:?}"))?;
-    let words = |item: &&psyche_types::Item| matches!(item.event, psyche_types::Entry::Words(_));
+    let words = |item: &&psys_types::Item| matches!(item.event, psys_types::Entry::Words(_));
     Ok(entries.items.iter().filter(words).count())
 }
 
@@ -574,9 +574,9 @@ pub(crate) fn register(plugs: &mut Plugs, behavior: Behavior, caller: &mut Instr
 mod tests {
     use super::*;
     use crate::{cli::Options, hands, index, input};
-    use psyche_kit::assembly;
-    use psyche_outlets::outlets::{Cx, OpeningIn};
-    use psyche_types::{At, Cancel};
+    use psys_kit::assembly;
+    use psys_outlets::outlets::{Cx, OpeningIn};
+    use psys_types::{At, Cancel};
 
     fn companion() -> Product {
         Product::from(None, Preset::Companion).unwrap()
@@ -592,7 +592,7 @@ mod tests {
         if options.instructions.is_none() {
             let product = companion();
             let behavior = product
-                .behavior(&hands::tools(psyche_tools::Access::Confined), false)
+                .behavior(&hands::tools(psys_tools::Access::Confined), false)
                 .unwrap();
             register(&mut plugs, behavior, &mut caller);
         }
@@ -791,7 +791,7 @@ mod tests {
         assert_eq!(product.owner, index::owner());
         assert_eq!(companion().owner, index::owner());
         assert_eq!(companion().approvals, Approvals::Every);
-        let tools = hands::tools(psyche_tools::Access::Confined);
+        let tools = hands::tools(psys_tools::Access::Confined);
         for goal in [false, true] {
             let work = product.specialist(&names(&tools), goal).unwrap();
             assert!(work.contains("# Working with code"), "{work}");

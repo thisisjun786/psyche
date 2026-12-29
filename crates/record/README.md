@@ -1,4 +1,4 @@
-# psyche-record
+# psys-record
 
 Give each session a dedicated file. `FileStore::open` opens the handle and
 `Session::open` takes an exclusive, nonblocking OS lock through `Store::open`.
@@ -272,9 +272,9 @@ records missing the run ID cannot safely be resumed.
 The host passes each `Begun` by value to the tool runner.
 
 ```no_run
-use psyche_permission::{Decision, Gate};
-use psyche_record::{Begun, FileStore, Session};
-use psyche_types::{Call, RunId, SessionKey};
+use psys_permission::{Decision, Gate};
+use psys_record::{Begun, FileStore, Session};
+use psys_types::{Call, RunId, SessionKey};
 fn run(action: Begun) { let _ = action.call(); }
 async fn dispatch(key: SessionKey, id: RunId, gate: &Gate, store: FileStore, call: Call) {
     let mut s = Session::open(key, id, gate, store).await.unwrap();
@@ -288,35 +288,35 @@ async fn dispatch(key: SessionKey, id: RunId, gate: &Gate, store: FileStore, cal
 Neither a raw call nor a permission can enter the runner directly.
 
 ```compile_fail,E0308
-fn run(_: psyche_record::Begun) {}
-fn bypass(call: psyche_types::Call) { run(call); }
+fn run(_: psys_record::Begun) {}
+fn bypass(call: psys_types::Call) { run(call); }
 ```
 
 ```compile_fail,E0308
-fn run(_: psyche_record::Begun) {}
-fn bypass(token: psyche_permission::Allowed) { run(token); }
+fn run(_: psys_record::Begun) {}
+fn bypass(token: psys_permission::Allowed) { run(token); }
 ```
 
 Only the journal issues `Begun`.
 
 ```compile_fail,E0451
-use psyche_record::Begun;
-fn forge(allowed: psyche_permission::Allowed) -> Begun { Begun { allowed } }
+use psys_record::Begun;
+fn forge(allowed: psys_permission::Allowed) -> Begun { Begun { allowed } }
 ```
 
 A permission can be spent once, and the journal supplies the record.
 
 ```compile_fail,E0382
-use psyche_record::{Session, Store};
-async fn reuse(s: &mut Session<impl Store>, token: psyche_permission::Allowed) {
+use psys_record::{Session, Store};
+async fn reuse(s: &mut Session<impl Store>, token: psys_permission::Allowed) {
     let _ = s.begin(vec![token]).await;
     let _ = s.begin(vec![token]).await;
 }
 ```
 
 ```compile_fail,E0061
-use psyche_record::{Session, Store};
-async fn substitute(s: &mut Session<impl Store>, token: psyche_permission::Allowed) {
+use psys_record::{Session, Store};
+async fn substitute(s: &mut Session<impl Store>, token: psys_permission::Allowed) {
     let _ = s.begin(vec![token], "read a file").await;
 }
 ```
@@ -324,8 +324,8 @@ async fn substitute(s: &mut Session<impl Store>, token: psyche_permission::Allow
 Every session requires an identity.
 
 ```compile_fail,E0308
-use psyche_record::{Session, Store};
-async fn anonymous(gate: &psyche_permission::Gate, store: impl Store) {
-    let _ = Session::open(None, psyche_types::RunId(1), gate, store).await;
+use psys_record::{Session, Store};
+async fn anonymous(gate: &psys_permission::Gate, store: impl Store) {
+    let _ = Session::open(None, psys_types::RunId(1), gate, store).await;
 }
 ```

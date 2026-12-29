@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 
-use psyche_method::format::{Catalog, Manifest, Proof, Scenario};
+use psys_method::format::{Catalog, Manifest, Proof, Scenario};
 use serde_norway::Value;
 
 type Files = BTreeMap<String, String>;

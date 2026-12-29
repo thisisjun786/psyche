@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
 use interruptions::scenarios::scenario;
-use psyche_outlets::outlets::{ActBefore, ActIn, Cx, Narrow, Plug, PlugError, Plugs};
-use psyche_runtime::host::dispatch::Dispatcher;
+use psys_outlets::outlets::{ActBefore, ActIn, Cx, Narrow, Plug, PlugError, Plugs};
+use psys_runtime::host::dispatch::Dispatcher;
 
 struct Unattended;
 
@@ -55,7 +55,7 @@ fn settings() -> Opening {
     settings
 }
 
-async fn start(parts: Parts) -> psyche_runtime::Live {
+async fn start(parts: Parts) -> psys_runtime::Live {
     Icarus::new(parts)
         .open(
             key(),

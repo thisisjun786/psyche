@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::Memory;
-use psyche_kit::actions::wrap;
-use psyche_outlets::commit::Commit;
-use psyche_outlets::commit::RecordReader;
-use psyche_permission::{Answer as Approval, Decision};
-use psyche_record::{Refused, Session, Sessions, tools::Effect};
-use psyche_types::*;
+use psys_kit::actions::wrap;
+use psys_outlets::commit::Commit;
+use psys_outlets::commit::RecordReader;
+use psys_permission::{Answer as Approval, Decision};
+use psys_record::{Refused, Session, Sessions, tools::Effect};
+use psys_types::*;
 use std::{
     env,
     path::Path,
@@ -42,7 +42,7 @@ fn words(id: u64) -> Entry {
 }
 
 fn proposal(key: &SessionKey, call: &Call) -> Vec<Entry> {
-    use psyche_types::events::Event;
+    use psys_types::events::Event;
     vec![
         Entry::Opened(Box::new(Opening {
             affinity: key.clone(),
@@ -119,7 +119,7 @@ async fn recover_committed_memory() {
     let gate = crate::hands::gate();
     let run = RunId(1);
     let mut session = Session::open(key.clone(), run, &gate, store).await.unwrap();
-    let worker = psyche_tools::Hands::new(key.clone(), dir.into(), dir.join("unused"));
+    let worker = psys_tools::Hands::new(key.clone(), dir.into(), dir.join("unused"));
     let tools = wrap(
         Arc::new(worker),
         sessions.clone(),

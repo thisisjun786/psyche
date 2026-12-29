@@ -2,7 +2,7 @@
 //! A page must reach the screen before the next page or choice is available.
 use crate::editor::{Editor, printable, review_lines};
 use crossterm::event::KeyCode;
-use psyche_core::protocol::{QuestionReason, file_edit_preview};
+use psys::protocol::{QuestionReason, file_edit_preview};
 use std::time::{Duration, Instant};
 
 // A queued key may arrive after an idle notification but before the screen

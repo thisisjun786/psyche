@@ -3,8 +3,8 @@
 mod rpc;
 mod support;
 
-use psyche_record::{Entries, Sessions};
-use psyche_types::{Entry, Format, How, Owner, SessionKey, events::Event};
+use psys_record::{Entries, Sessions};
+use psys_types::{Entry, Format, How, Owner, SessionKey, events::Event};
 use serde_json::{Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};

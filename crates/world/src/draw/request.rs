@@ -3,7 +3,7 @@
 use super::draft::parse;
 use super::history::{self, source};
 use crate::{Activity, Observation, Phase, Slot};
-use contracts::{
+use psys_outlets::{
     Json,
     commit::{Commit, Record, Step},
     outlets::SourceRef,

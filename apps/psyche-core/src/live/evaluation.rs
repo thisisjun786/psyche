@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Replay plug inputs in UTC without changing transport receipts or lease expiry.
 use super::{App, At, BoxFuture};
-use psyche_runtime::host::dispatch::Clock;
+use psys_runtime::host::dispatch::Clock;
 use std::time::{Duration, Instant};
 
 impl App {
@@ -51,8 +51,8 @@ impl Clock for Timeline {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use psyche_outlets::outlets::{Cx, Heard, HeardIn, Note, Outlet, Plug, PlugError, Plugs};
-    use psyche_types::{Cancel, Owner};
+    use psys_outlets::outlets::{Cx, Heard, HeardIn, Note, Outlet, Plug, PlugError, Plugs};
+    use psys_types::{Cancel, Owner};
 
     const JUNE_29: At = At(1_751_155_200_000);
 

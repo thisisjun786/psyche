@@ -37,6 +37,28 @@ fn local_commands_work_without_a_home_or_gateway() {
 }
 
 #[test]
+fn the_package_name_starts_the_program_beside_it() {
+    let short = env!("CARGO_BIN_EXE_psys");
+    let run = |program: &std::path::Path, args: &[&str]| {
+        Command::new(program)
+            .env_clear()
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let version = run(short.as_ref(), &["--version"]);
+    assert_eq!(version, binary(&["--version"]).output().unwrap());
+    let refused = run(short.as_ref(), &["run"]);
+    assert_eq!(refused, binary(&["run"]).output().unwrap());
+    failure(refused, 2, "run requires");
+
+    let alone = tempfile::tempdir().unwrap();
+    let copy = alone.path().join("psys");
+    std::fs::copy(short, &copy).unwrap();
+    failure(run(&copy, &["--version"]), 1, "cannot start the psyche");
+}
+
+#[test]
 fn help_names_the_engines_and_explains_which_ones_are_selectable() {
     let output = binary(&["--help"]).output().unwrap();
     assert!(output.status.success());

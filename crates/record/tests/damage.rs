@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-use psyche_outlets::store::StoreError;
-use psyche_permission::{Decision, Gate, Rules};
-use psyche_record::{FileStore, Refused, Session, Store};
-use psyche_types::{Act, Call, Json, Kind, Owner, RunId, SessionKey};
+use psys_outlets::store::StoreError;
+use psys_permission::{Decision, Gate, Rules};
+use psys_record::{FileStore, Refused, Session, Store};
+use psys_types::{Act, Call, Json, Kind, Owner, RunId, SessionKey};
 use std::{env, fs, io, path::PathBuf, process};
 
 struct Yes;
@@ -262,7 +262,7 @@ async fn a_second_writer_is_refused() {
 
 #[tokio::test]
 async fn every_byte_cut_discards_the_whole_typed_batch() {
-    use psyche_types::*;
+    use psys_types::*;
     let p = Fixture::new("typed");
     let gate = Gate::new(Box::new(Yes));
     let mut s = p.session(&gate).await.unwrap();

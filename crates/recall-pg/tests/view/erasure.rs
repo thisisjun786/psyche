@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
-use psyche_cognition::mind::{
+use psys_cognition::mind::{
     claim::Replaces,
     recall::{Query, Withdrawals, recall},
 };
-use psyche_outlets::{BoxFuture, commit::Unsure, outlets::SourceRef};
+use psys_outlets::{BoxFuture, commit::Unsure, outlets::SourceRef};
 
 struct Withdrawn(SourceRef);
 

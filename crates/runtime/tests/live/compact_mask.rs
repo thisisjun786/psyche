@@ -39,7 +39,7 @@ async fn compact(earlier: &str) -> String {
     let appended = journal.strip_prefix(old.as_slice()).unwrap();
     let gate = Gate::new(Box::new(Deny));
     let session =
-        psyche_record::Session::open(key(), RunId(1), &gate, FileStore::open(path).unwrap())
+        psys_record::Session::open(key(), RunId(1), &gate, FileStore::open(path).unwrap())
             .await
             .unwrap();
     let items = session.items().unwrap();

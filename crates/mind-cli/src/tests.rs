@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
 use crate::ledger::reference;
-use psyche_cognition::mind::claim::{Claim, Kind, Moment, Quote, Span, Standing, Verdict};
-use psyche_outlets::{
+use psys_cognition::mind::claim::{Claim, Kind, Moment, Quote, Span, Standing, Verdict};
+use psys_outlets::{
     At, Json,
     commit::{Claimed, Commit, Committed, RecordReader, Step, StepKey},
     run::{Asked, Todo, Worker},
@@ -71,7 +71,7 @@ async fn restarting_skips_completed_empty_steps_and_preserves_pending_lines() ->
     ledger.stage(input.as_bytes())?;
     let seat = Arc::new(seat::Seat::new(ledger)?);
     let engine = seat.engine(
-        Arc::new(psyche_cognition::mind::recall::MemoryView::default()),
+        Arc::new(psys_cognition::mind::recall::MemoryView::default()),
         "local".into(),
     );
     let Some(Todo::Ask(step, runs)) = engine.next(&seat.owner, At(0)).await.unwrap() else {
@@ -108,7 +108,7 @@ async fn stale_claim_cannot_write_after_reclaim_or_stop() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let seat = seat::Seat::new(Ledger::open(dir.path(), "seat")?)?;
     let step = Step {
-        engine: psyche_cognition::mind::engine::NAME.into(),
+        engine: psys_cognition::mind::engine::NAME.into(),
         owner: seat.owner.clone(),
         key: StepKey("turn/1/period/9".into()),
         basis: vec![],
@@ -261,7 +261,7 @@ fn unknown_withdrawal_does_not_reserve_an_id() -> Result<()> {
 
 #[tokio::test]
 async fn local_calendar_survives_restart_for_projection_and_extraction() -> Result<()> {
-    use psyche_cognition::mind::recall::MemoryView;
+    use psys_cognition::mind::recall::MemoryView;
     let dir = tempfile::tempdir()?;
     let mut ledger = Ledger::open(dir.path(), "calendar")?;
     let input = r#"{"session":"s","id":"1","speaker":"Mira","at":"2025-01-01T23:30:00-05:00","text":"I leave tomorrow."}"#;
@@ -311,7 +311,7 @@ fn opening_a_legacy_ledger_keeps_unknown_offsets_unknown() -> Result<()> {
 
 #[tokio::test]
 async fn one_pass_preserves_pre_epoch_dates_and_whole_line_evidence() -> Result<()> {
-    use psyche_cognition::mind::recall::MemoryView;
+    use psys_cognition::mind::recall::MemoryView;
     let dir = tempfile::tempdir()?;
     let mut ledger = Ledger::open(dir.path(), "history")?;
     let input = r#"{"session":"s","id":"1","speaker":"Mira","at":"1969-01-02T23:30:00-05:00","text":"I have two cats. 🐈"}"#;
@@ -365,7 +365,7 @@ async fn one_pass_preserves_pre_epoch_dates_and_whole_line_evidence() -> Result<
 
 #[tokio::test]
 async fn one_pass_restart_reads_old_receipts_without_scheduling_doubts() -> Result<()> {
-    use psyche_cognition::mind::recall::MemoryView;
+    use psys_cognition::mind::recall::MemoryView;
     let dir = tempfile::tempdir()?;
     let mut ledger = Ledger::open(dir.path(), "legacy")?;
     ledger.stage(INPUT.split(|&b| b == b'\n').next().unwrap())?;

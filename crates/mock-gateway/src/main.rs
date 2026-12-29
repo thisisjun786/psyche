@@ -8,7 +8,7 @@ use std::process::ExitCode;
 use std::time::Duration;
 use std::{env, fs, io, process, thread};
 
-use psyche_mock_gateway::{MockGateway, Part, Reply, started};
+use psys_mock_gateway::{MockGateway, Part, Reply, started};
 use serde::Deserialize;
 use serde_json::{Value, json};
 

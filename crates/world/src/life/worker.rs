@@ -4,7 +4,7 @@ use super::{
     KIND, bond, book::Book, clock, day, guest, guest::Guest, known, ledger::*, meet, post, reach,
 };
 use crate::{Memories, draw::memory};
-use contracts::{
+use psys_outlets::{
     At, BoxFuture, Json, Owner,
     commit::{Commit, Proposal, Step, StepKey},
     outlets::{Note, SourceRef},

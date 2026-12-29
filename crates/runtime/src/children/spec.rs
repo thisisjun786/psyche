@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! What a parent asks of one worker. A spec only narrows the parent's grant.
 //! It never names authority the parent does not already hold.
-use psyche_types::{ChildGrant, Format, Json, Kind, Opening, Tool};
+use psys_types::{ChildGrant, Format, Json, Kind, Opening, Tool};
 use serde::{Deserialize, Serialize};
 use std::path::{Component, Path};
 
@@ -249,7 +249,7 @@ mod tests {
             tools: [NAME, "read", "write", "unavailable"]
                 .map(Into::into)
                 .to_vec(),
-            limits: psyche_types::Limits {
+            limits: psys_types::Limits {
                 turns: 4,
                 retries: 2,
                 deaths: 1,

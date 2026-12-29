@@ -2,16 +2,16 @@
 //! Wake independent workers at startup, at planned times and after durable run ends.
 use crate::{Report, engines::Engines};
 #[cfg(test)]
-use psyche_outlets::commit::Commit;
-use psyche_outlets::run::Worker;
+use psys_outlets::commit::Commit;
+use psys_outlets::run::Worker;
 #[cfg(test)]
-use psyche_runtime::drive::seat::FileSeat;
-use psyche_runtime::{
+use psys_runtime::drive::seat::FileSeat;
+use psys_runtime::{
     Live, Module,
     drive::{Driver, DriverSeat, Outcome, Runner},
     host::private::PrivateHost,
 };
-use psyche_types::{At, Cancel, Committed, Owner, Refusal};
+use psys_types::{At, Cancel, Committed, Owner, Refusal};
 use std::{sync::Arc, time::Duration};
 use tokio::{
     runtime::Runtime,
@@ -335,7 +335,7 @@ impl Background {
                         }
                         // A deferred probe cannot certify an exhausted worker as healthy.
                         Outcome::BudgetDeferred(_) if repair => return run.stop(module),
-                        Outcome::BudgetDeferred(psyche_types::BudgetStop::Busy) => {
+                        Outcome::BudgetDeferred(psys_types::BudgetStop::Busy) => {
                             ("background model busy", false)
                         }
                         Outcome::BudgetDeferred(reason) => {
@@ -344,7 +344,7 @@ impl Background {
                                 worker.name()
                             ));
                             let Some(seconds) =
-                                window.filter(|_| reason != psyche_types::BudgetStop::Unconfirmed)
+                                window.filter(|_| reason != psys_types::BudgetStop::Unconfirmed)
                             else {
                                 return;
                             };

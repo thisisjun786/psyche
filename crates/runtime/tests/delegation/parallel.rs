@@ -150,7 +150,7 @@ async fn stop_waits_for_both_parallel_children_and_ends_output() {
     });
     parts.classify = |_| Kind::Child;
     let mut config = opening(dir.path());
-    config.tools = vec![psyche_runtime::delegate_tool()];
+    config.tools = vec![psys_runtime::delegate_tool()];
     let live = Icarus::new(parts)
         .open(
             parent(),
@@ -165,7 +165,7 @@ async fn stop_waits_for_both_parallel_children_and_ends_output() {
         .await
         .expect("both child model calls must overlap");
     let stopped = timeout(Duration::from_secs(5), live.stop()).await.unwrap();
-    assert_eq!(stopped, Ok(psyche_runtime::Stopped::Stopped));
+    assert_eq!(stopped, Ok(psys_runtime::Stopped::Stopped));
     let committed = ends.lock().unwrap().clone();
     assert_eq!(committed.len(), 3);
     assert_eq!(committed[2], parent());
@@ -176,7 +176,7 @@ async fn stop_waits_for_both_parallel_children_and_ends_output() {
     loop {
         match events.recv().await.unwrap().kind {
             EventKind::ToolEnded { call_id, how } => {
-                assert_eq!(how, psyche_types::How::Cut);
+                assert_eq!(how, psys_types::How::Cut);
                 cuts.push(call_id);
             }
             EventKind::Ended { why, answer } => {

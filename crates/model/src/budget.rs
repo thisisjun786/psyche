@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! One core-owned session ledger. Record admission before the send and
 //! reconcile on stream drop. No inputs, identities or answers enter the file.
-use psyche_outlets::budget::{Allowance, Charge, Completion, Deferred, Settle, Task};
+use psys_outlets::budget::{Allowance, Charge, Completion, Deferred, Settle, Task};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,

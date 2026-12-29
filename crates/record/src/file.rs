@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use crate::identity;
-use psyche_outlets::{
+use psys_outlets::{
     BoxFuture, Store,
     store::{Opened, StoreError, Writer},
 };
-use psyche_types::{Json, SessionKey};
+use psys_types::{Json, SessionKey};
 use serde::Deserialize;
 use serde_json::{Value, json, value::RawValue};
 use sha2::{Digest, Sha256};
@@ -482,8 +482,8 @@ impl Store for FileStore {
 mod tests {
     use super::*;
     use crate::{Refused, Session};
-    use psyche_permission::{Decision, Gate, Rules};
-    use psyche_types::{Act, Call, Kind, Owner, RunId};
+    use psys_permission::{Decision, Gate, Rules};
+    use psys_types::{Act, Call, Kind, Owner, RunId};
 
     struct Permit;
     impl Rules for Permit {
@@ -552,7 +552,7 @@ mod tests {
 #[cfg(test)]
 mod executor_tests {
     use super::*;
-    use psyche_types::Owner;
+    use psys_types::Owner;
     use std::{sync::mpsc, thread, time::Duration};
 
     // Hold the same mutex as a slow scan or sync. Only another task on this

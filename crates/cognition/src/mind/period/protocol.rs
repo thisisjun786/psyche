@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::{Decision, Kept, Material, Moment, Offer, Pair, Question, pairs};
-use psyche_outlets::Json;
+use psys_outlets::Json;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;

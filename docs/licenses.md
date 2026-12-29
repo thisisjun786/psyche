@@ -75,6 +75,7 @@ How to read the columns:
 | Path | What it is |
 | --- | --- |
 | `LICENSE` | The unchanged AGPL-3.0 text. |
+| `crates/*/LICENSE`, `apps/psyche-core/LICENSE` | Links to the root text, so that each package on crates.io carries it. |
 | `CLA.md` | The agreement an outside contributor signs. |
 | `crates/storage/migrations/seat/`, `crates/storage/migrations/recall/` | Applied migrations, which keep their first MIT line. A new one is AGPL-3.0-only. |
 | `LICENSES/` | The licence texts the slices above name, and the release list. |
@@ -129,8 +130,10 @@ Dependency notices depend on the packages each build resolves from its lockfile.
   CI runs `cargo deny check` for advisories, bans, sources and licences.
   [The allowlist](../deny.toml) requires each third-party crate to have a
   permitted licence option. Unlicensed crates and dependencies requiring
-  GPL, AGPL or non-commercial terms fail the check. It skips Psyche's own
-  unpublished crates, whose licence the separate notice check verifies.
+  GPL, AGPL or non-commercial terms fail the check. Psyche's own
+  published crates are the only exceptions, each by name, and the
+  [package check](development/ci.md#published-packages) keeps that list exact. The separate
+  notice check verifies the licence of every crate.
 
 K-Skill ([NomaDamas/k-skill](https://github.com/NomaDamas/k-skill)) was read at a pinned commit for the
 [service reviews](../crates/method/reviews/README.md). None of its text or code is in the tree, so it has no row above. Its

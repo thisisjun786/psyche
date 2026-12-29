@@ -7,8 +7,8 @@ use crate::{
     erase::{Codes, Copies, Snapshot, scope},
     sessions::Temporary,
 };
-use psyche_outlets::store::Purge;
-use psyche_types::SourceRef;
+use psys_outlets::store::Purge;
+use psys_types::SourceRef;
 use std::{collections::HashSet, fs, sync::Weak};
 
 #[derive(Debug)]

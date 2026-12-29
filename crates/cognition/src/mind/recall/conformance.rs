@@ -5,7 +5,7 @@ use crate::mind::{
     claim::{Claim, Kind, Moment, Quote, Ref, Relation, Replaces, Span, Standing, Verdict, Why},
     ports::{Batch, Item, Kept, Mark, STALE_MARK, Said, Scope, View},
 };
-use psyche_outlets::Owner;
+use psys_outlets::Owner;
 
 mod boundaries;
 mod branches;

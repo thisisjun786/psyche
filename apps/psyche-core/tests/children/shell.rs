@@ -4,8 +4,8 @@ mod process;
 
 use crate::support::{self, Gateway};
 use process::parent;
-use psyche_record::Sessions;
-use psyche_types::{ChildHow, Entry, Format, Owner, SessionKey};
+use psys_record::Sessions;
+use psys_types::{ChildHow, Entry, Format, Owner, SessionKey};
 use serde_json::{Value, json};
 use std::fs;
 use std::os::unix::process::ExitStatusExt;

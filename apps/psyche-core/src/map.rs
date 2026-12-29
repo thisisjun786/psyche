@@ -3,10 +3,10 @@
 //! module only reads the folder's files, writes a decision the person recorded
 //! and tells the model what the map asks of it.
 use crate::protocol::MapAction;
-use psyche_method::design_map::{Checkout, Decision, DecisionKind, DesignMap, Format};
-use psyche_outlets::BoxFuture;
-use psyche_outlets::outlets::{Cx, Heard, HeardIn, Plug, PlugError};
-use psyche_types::{Entry, Item, Note, Seen};
+use psys_method::design_map::{Checkout, Decision, DecisionKind, DesignMap, Format};
+use psys_outlets::BoxFuture;
+use psys_outlets::outlets::{Cx, Heard, HeardIn, Plug, PlugError};
+use psys_types::{Entry, Item, Note, Seen};
 use std::fs;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};

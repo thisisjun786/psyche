@@ -3,7 +3,7 @@
 //! an earlier contract file it prints what changed since, and which part of the release number rises.
 mod file;
 
-use psyche_outlets::contract::{Bump, bump, compare, live};
+use psys_outlets::contract::{Bump, bump, compare, live};
 
 fn main() -> Result<(), String> {
     let Some(path) = std::env::args().nth(1) else {

@@ -1,17 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::{living, support::*};
-use psyche_outlets::{
+use psys_outlets::{
     At, BoxFuture, Cancel, Owner,
     commit::*,
     model::*,
     outlets::SourceRef,
     run::{Todo, Worker},
 };
-use psyche_runtime::{
+use psys_runtime::{
     drive::{Disposition, Driver, DriverSeat, Outcome, Runner, seat::FileSeat},
     host::private::PrivateHost,
 };
-use psyche_world::{Schedule, World};
+use psys_world::{Schedule, World};
 use serde_json::Value;
 use std::{
     env,

@@ -1,20 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! A core without Psyche Core runs workers through the kit alone: it narrows
 //! them, routes their model, stops one of them and reads what each one did.
-use psyche_kit::children::{WorkerMode, WorkerModel, WorkerReceipt, WorkerSpec, receipts};
-use psyche_outlets::{
+use psys_kit::children::{WorkerMode, WorkerModel, WorkerReceipt, WorkerSpec, receipts};
+use psys_outlets::{
     BoxFuture,
     model::{Answering, Model},
     store::StoreError,
     wire,
 };
-use psyche_permission::{Gate, Rules};
-use psyche_record::{
+use psys_permission::{Gate, Rules};
+use psys_record::{
     Begun, Sessions,
     tools::{Effect, Gone, Identity, Pending, Release, Reopened, Running, Stopped, Tools},
 };
-use psyche_runtime::{EventKind, How as Open, Icarus, Live, Parts, Status};
-use psyche_types::*;
+use psys_runtime::{EventKind, How as Open, Icarus, Live, Parts, Status};
+use psys_types::*;
 use std::{path::Path, sync::Arc, time::Duration};
 
 struct Allow;
@@ -140,7 +140,7 @@ fn opening(dir: &Path) -> Opening {
             schema: Json(r#"{"type":"object"}"#.into()),
         })
         .into();
-    tools.push(psyche_runtime::delegate_tool());
+    tools.push(psys_runtime::delegate_tool());
     Opening {
         affinity: parent(),
         format: Format::Messages,

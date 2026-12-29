@@ -96,4 +96,4 @@ jobs:
       - name: Update and go back between two versions, interrupted at every step
         run: bash apps/psyche-core/tests/update.sh
       - name: Start, kill and stop the managed server
-        run: cargo test --locked -p psyche-storage --features postgres-tests --test server
+        run: cargo test --locked -p psys-storage --features postgres-tests --test server

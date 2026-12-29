@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
 use crate::{Clock, live::Recorder};
-use psyche_types::Format;
+use psys_types::Format;
 
 /// A client that starts well and then reports only bookkeeping.
 struct Busy;

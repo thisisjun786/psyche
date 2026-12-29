@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Where a remembered line was said. The opening of its session records the
 //! folder, so no memory needs a copy of it and older sessions have one too.
-use psyche_cognition::mind::workspace::{Workspace, WorkspaceScope, Workspaces};
-use psyche_outlets::BoxFuture;
-use psyche_record::Sessions;
-use psyche_types::{Owner, SessionKey, Unsure};
+use psys_cognition::mind::workspace::{Workspace, WorkspaceScope, Workspaces};
+use psys_outlets::BoxFuture;
+use psys_record::Sessions;
+use psys_types::{Owner, SessionKey, Unsure};
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex, PoisonError},

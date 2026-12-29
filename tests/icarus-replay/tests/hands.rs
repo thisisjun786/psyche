@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #![cfg(any(target_os = "linux", target_os = "macos"))]
 
-use psyche_outlets::replay::replay;
-use psyche_outlets::seat_test::block;
-use psyche_permission::{Decision, Gate, Rules};
-use psyche_record::{
+use psys_outlets::replay::replay;
+use psys_outlets::seat_test::block;
+use psys_permission::{Decision, Gate, Rules};
+use psys_record::{
     FileStore, Session,
     tools::{Identity, Reopened, Running, Tools},
 };
-use psyche_tools::{Hands, output::MAX_BYTES};
-use psyche_types::*;
+use psys_tools::{Hands, output::MAX_BYTES};
+use psys_types::*;
 use std::fs;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -256,7 +256,7 @@ fn replay_keeps_timeout_and_masks_the_interrupted_suffix() {
         lane: Lane("test".into()),
         fixed: String::new(),
         tail: String::new(),
-        tools: psyche_tools::tools(),
+        tools: psys_tools::tools(),
         shape: None,
         parent: None,
         grant: ChildGrant {

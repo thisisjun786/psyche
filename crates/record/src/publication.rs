@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Publication receipts share the session sequence with the saved answer.
 //! An unmarked end from an older writer remains immediately visible.
-use psyche_types::{Entry, Item, Json, RunId, Stop};
+use psys_types::{Entry, Item, Json, RunId, Stop};
 use std::collections::HashMap;
 
 pub const PENDING: &str = "answer pending";

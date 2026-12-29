@@ -2,7 +2,7 @@
 //! A tentative reason can accompany advice. Neither is a claim, and merely
 //! reading a suggestion never extends its lifetime.
 use super::{claim::Kind, engine::kind, ports::Kept, recall::sequence};
-use psyche_outlets::{
+use psys_outlets::{
     At, Json,
     commit::{Proposal, Record},
     outlets::SourceRef,

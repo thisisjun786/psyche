@@ -1,17 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-use psyche_outlets::wire::{wire, wire_after};
-use psyche_outlets::{
+use psys_outlets::wire::{wire, wire_after};
+use psys_outlets::{
     BoxFuture,
     model::{Answering, Model},
     past::{Past, What},
     store::StoreError,
 };
-use psyche_permission::{Gate, Rules};
-use psyche_record::{FileStore, Session, Sessions};
-use psyche_runtime::{
+use psys_permission::{Gate, Rules};
+use psys_record::{FileStore, Session, Sessions};
+use psys_runtime::{
     EventKind, Events, How, Icarus, Live, Parts, drive::seat::FileSeat, host::history,
 };
-use psyche_types::*;
+use psys_types::*;
 use std::{
     fs,
     path::{Path, PathBuf},

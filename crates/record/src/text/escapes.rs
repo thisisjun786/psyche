@@ -87,7 +87,7 @@ pub(super) fn mask(text: &str, hidden: &[String], cut: Option<usize>) -> String 
     for span in spans {
         if end == 0 || span.start > end {
             out.push_str(&text[end..span.start]);
-            out.push_str(psyche_masking::SECRET);
+            out.push_str(psys_masking::SECRET);
         }
         end = end.max(span.end);
     }
@@ -158,8 +158,8 @@ pub(super) fn pending(text: &str, hidden: &[String], layers: usize) -> usize {
     let mut end = unfinished(text);
     if let Some(i) = text.rfind(['«', '[']) {
         let tail = &text[i..];
-        if psyche_masking::SECRET.starts_with(tail) && tail != psyche_masking::SECRET
-            || psyche_masking::KEY_MASK.starts_with(tail) && tail != psyche_masking::KEY_MASK
+        if psys_masking::SECRET.starts_with(tail) && tail != psys_masking::SECRET
+            || psys_masking::KEY_MASK.starts_with(tail) && tail != psys_masking::KEY_MASK
             || tail.starts_with("«redacted:") && !tail.contains('»')
         {
             end = end.min(i);

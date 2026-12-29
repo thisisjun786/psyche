@@ -48,7 +48,7 @@ use super::{
 };
 use evidence::Evidence;
 pub(super) use parallel::until;
-use psyche_outlets::{
+use psys_outlets::{
     BoxFuture, Cancel, Owner,
     commit::{RecordReader, Unsure},
     outlets::{Heard, Note, Outlet, SourceRef},

@@ -1,18 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #![doc = include_str!("../T3-WORKER.md")]
 
-use psyche_outlets::{
+use psys_outlets::{
     BoxFuture,
     model::{Answering, Model},
     store::StoreError,
     worker::{Progress, Protocol},
 };
-use psyche_permission::{Gate, Rules};
-use psyche_record::{Sessions, StreamingMasker};
-use psyche_runtime::{
+use psys_permission::{Gate, Rules};
+use psys_record::{Sessions, StreamingMasker};
+use psys_runtime::{
     Error, EventKind, How as Open, Icarus, Live, Parts, Stopped, delegate_tool, external,
 };
-use psyche_types::{
+use psys_types::{
     Block, Call, Cancel, ChildGrant, Delivery, Format, How, Json, Kind, Lane, Limits, ModelError,
     Opening, Piece, Request, SessionKey, Stop, Tool, Wire,
 };
@@ -255,7 +255,7 @@ struct Plan {
 
 impl Model for Plan {
     fn wire(&self, request: &Request) -> Result<Wire, ModelError> {
-        psyche_outlets::wire::wire(request, Format::Messages, "local")
+        psys_outlets::wire::wire(request, Format::Messages, "local")
     }
 
     fn send<'a>(

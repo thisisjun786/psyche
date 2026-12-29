@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! A product's own plugs. They know only psyche-outlets.
-use psyche_outlets::{BoxFuture, outlets::*};
+//! A product's own plugs. They know only psys-outlets.
+use psys_outlets::{BoxFuture, outlets::*};
 
 pub struct Tide(pub &'static str);
 

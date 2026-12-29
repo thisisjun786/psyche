@@ -2,7 +2,7 @@
 //! Optional graph maintenance for a required recall plug. Only the primary
 //! supplies notes. Neither the query nor record bodies cross the graph boundary.
 
-use psyche_outlets::{
+use psys_outlets::{
     BoxFuture, Owner,
     commit::RecordReader,
     outlets::{Cx, Heard, HeardIn, Note, Plug, PlugError, SourceRef},

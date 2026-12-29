@@ -2,8 +2,8 @@
 //! One RPC process serves one session. Only the core can accept messages or decisions.
 use crate::{approval::Question, transcript::Transcript};
 use crossterm::event::KeyCode;
-use psyche_core::lines::{mode_line, skill_added, skill_lines};
-use psyche_core::protocol::{Event, Request, Role, When, WorkMode};
+use psys::lines::{mode_line, skill_added, skill_lines};
+use psys::protocol::{Event, Request, Role, When, WorkMode};
 use std::{collections::VecDeque, io};
 
 struct Pending {
@@ -97,9 +97,9 @@ impl Session {
             return None;
         }
         let id = self.id();
-        let request = psyche_core::lines::door(text, id).map_or_else(
+        let request = psys::lines::door(text, id).map_or_else(
             // A pasted decision may span lines, which mean nothing in JSON.
-            || psyche_core::lines::command(&text.replace('\n', " "), id, self.run.as_deref()),
+            || psys::lines::command(&text.replace('\n', " "), id, self.run.as_deref()),
             Ok,
         );
         let request = request
@@ -399,7 +399,7 @@ impl Session {
             }
             Event::Map { text, .. } => self.log.notice(text),
             Event::Contacts { preference, .. } => {
-                if preference != psyche_core::protocol::ContactPreference::Open {
+                if preference != psys::protocol::ContactPreference::Open {
                     self.log
                         .notice("Check-ins are off. Waiting ones are cancelled.");
                 }

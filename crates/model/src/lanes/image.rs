@@ -6,7 +6,7 @@ mod gemini;
 mod openai;
 
 use super::{Attempt, Fault, Lost, Reply, Route, fault, fetch, refused_unbilled};
-use psyche_outlets::{
+use psys_outlets::{
     BoxFuture, Cancel,
     capability::{
         Capability, InvalidRoute, Lane, Output, RouteKey, Subject, Trial, Trouble, digest,
@@ -450,7 +450,7 @@ impl ImageGateway {
             return None;
         }
         let get = self.route.client.get(url);
-        let limit = psyche_outlets::image::MAX_BYTES;
+        let limit = psys_outlets::image::MAX_BYTES;
         let reply = self.step(get, limit, until, cancel).await.ok()?;
         if reply.status != 200 {
             return None;

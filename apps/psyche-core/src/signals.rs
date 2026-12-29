@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Keep the signal reader independent of the runtime's worker shutdown.
 use crate::{cli::Exit, session::Input};
-use psyche_runtime::{Error, Stopped};
-use psyche_types::Cancel;
+use psys_runtime::{Error, Stopped};
+use psys_types::Cancel;
 use std::io::{self, Write};
 use std::sync::mpsc::SyncSender;
 use std::time::Duration;

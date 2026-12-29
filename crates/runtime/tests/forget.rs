@@ -2,17 +2,17 @@
 // allow: SIZE_OK — one crash scenario runs both sides of the same test executable.
 mod common;
 
-use psyche_outlets::{
+use psys_outlets::{
     BoxFuture, Store,
     commit::{Claim, Claimed, Commit, RecordReader},
     model::{Answering, Model},
     past::{Past, What},
     store::{Opened, StoreError, Writer},
 };
-use psyche_permission::{Gate, Rules};
-use psyche_record::{FileStore, Session, Sessions};
-use psyche_runtime::{EventKind, How, Icarus, Live, Parts, drive::seat::FileSeat, host::history};
-use psyche_types::*;
+use psys_permission::{Gate, Rules};
+use psys_record::{FileStore, Session, Sessions};
+use psys_runtime::{EventKind, How, Icarus, Live, Parts, drive::seat::FileSeat, host::history};
+use psys_types::*;
 use std::{
     env,
     io::{BufRead, BufReader, Write},

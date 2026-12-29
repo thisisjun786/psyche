@@ -38,18 +38,18 @@ pub fn finish_background(
 }
 
 /// Freeze this catalog when opening the session. On resume use its record.
-pub fn tools() -> Vec<psyche_types::Tool> {
+pub fn tools() -> Vec<psys_types::Tool> {
     tools_for(Access::Session)
 }
 
 /// The same tools and arguments, described for the access they will have.
-pub fn tools_for(access: Access) -> Vec<psyche_types::Tool> {
+pub fn tools_for(access: Access) -> Vec<psys_types::Tool> {
     catalog::catalog_for(access)
         .into_iter()
-        .map(|entry| psyche_types::Tool {
+        .map(|entry| psys_types::Tool {
             name: entry["name"].as_str().unwrap().into(),
             about: entry["about"].as_str().unwrap().into(),
-            schema: psyche_types::Json(entry["schema"].to_string()),
+            schema: psys_types::Json(entry["schema"].to_string()),
         })
         .collect()
 }

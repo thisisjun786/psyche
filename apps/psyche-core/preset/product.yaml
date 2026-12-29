@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 format: unstable-1
 name: Psyche
-made_for: 0.1.0-alpha.2
+made_for: 0.0.1-alpha.1
 features: [world, feelings]

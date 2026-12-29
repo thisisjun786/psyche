@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-use psyche_outlets::wire::{affinity, cache_key, front, wire};
-use psyche_types::*;
+use psys_outlets::wire::{affinity, cache_key, front, wire};
+use psys_types::*;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -65,8 +65,8 @@ fn body(w: &Wire) -> Value {
 
 #[test]
 fn previous_tail_walks_back_over_thinking_only_on_an_exact_prefix() {
-    use psyche_outlets::usage::{Attempt, receipt};
-    use psyche_outlets::wire::wire_after;
+    use psys_outlets::usage::{Attempt, receipt};
+    use psys_outlets::wire::wire_after;
     let mut r = request();
     let thinking = Block::Opaque {
         model: r.model.clone(),
@@ -425,7 +425,7 @@ fn malformed_recorded_json_cannot_change_the_envelope() {
 
 #[test]
 fn thinking_settings_use_each_direct_protocols_own_fields() {
-    use psyche_outlets::thinking::Thinking;
+    use psys_outlets::thinking::Thinking;
     let sent = |setting: Thinking, format| {
         let mut r = request();
         r.shape = None;

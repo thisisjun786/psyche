@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::interruptions::{scenarios::scenario, settings};
 use super::*;
-use psyche_runtime::Live;
+use psys_runtime::Live;
 use std::sync::Mutex;
 
 const SENDS: &[&str] = &["send_slow", "send"];

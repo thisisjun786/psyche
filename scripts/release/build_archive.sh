@@ -40,7 +40,7 @@ PY
 cargo about generate --locked --workspace --config scripts/release/about.toml scripts/release/about.hbs \
     --output-file "$work/notices/CRATE-NOTICES.txt" &
 about=$!
-CARGO_PROFILE_RELEASE_STRIP=symbols cargo build --release --locked -p psyche-core -p psyche-tools --bins
+CARGO_PROFILE_RELEASE_STRIP=symbols cargo build --release --locked -p psys -p psys-tools --bins
 wait "$about"
 for program in psyche psyche-worker psyche-terminal; do
     cp "${CARGO_TARGET_DIR:-target}/release/$program" "$work/programs/"

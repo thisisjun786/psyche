@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 mod support;
 
-use psyche_record::Sessions;
-use psyche_types::{Entry, Owner, SessionKey};
+use psys_record::Sessions;
+use psys_types::{Entry, Owner, SessionKey};
 use serde_json::{Value, json};
 use std::io::Write;
 use std::process::{Command, Stdio};
@@ -150,7 +150,7 @@ fn a_core_check_counts_a_withdrawal_once_despite_an_echo_and_a_literal_marker() 
     ]);
     chat.run(SECRET);
     assert!(chat.run(FORGET).contains("Forgot message"));
-    chat.run(psyche_record::WITHDRAWN);
+    chat.run(psys_record::WITHDRAWN);
     let answer = chat.run("I would like you to forget the trip message I sent.");
     assert!(
         answer.contains("One earlier message in this conversation is withdrawn."),
@@ -186,7 +186,7 @@ fn a_core_check_counts_withdrawals_in_the_shortened_fork() {
     let answer = run("I would like you to forget the trip message I sent.");
     let request = chat.gateway.requests().pop().unwrap().to_string();
     assert!(request.contains("Keep the schedule."), "{request}");
-    assert!(!request.contains(psyche_record::WITHDRAWN), "{request}");
+    assert!(!request.contains(psys_record::WITHDRAWN), "{request}");
     assert!(
         answer.contains("One earlier message in this conversation is withdrawn."),
         "{answer}"
@@ -524,7 +524,7 @@ fn an_offline_retry_finishes_a_sweep_interrupted_by_a_busy_fork() {
     let store = db.resume(&branch).unwrap();
     let rt = tokio::runtime::Runtime::new().unwrap();
     let _writer = rt
-        .block_on(psyche_record::Store::open(&store, branch.clone()))
+        .block_on(psys_record::Store::open(&store, branch.clone()))
         .unwrap();
     let out = chat
         .command("run")
@@ -540,7 +540,7 @@ fn an_offline_retry_finishes_a_sweep_interrupted_by_a_busy_fork() {
     );
     let store = db.resume(&branch).unwrap();
     let opened = rt
-        .block_on(psyche_record::Store::open(&store, branch))
+        .block_on(psys_record::Store::open(&store, branch))
         .unwrap();
     // A record's time can end in the same digits by chance.
     let numbers = |l: &str| l.split(|c: char| !c.is_ascii_digit()).any(|n| n == "4829");
@@ -660,7 +660,7 @@ fn a_confirmed_but_unfinished_withdrawal_is_reported_as_verified_once() {
     let store = db.resume(&branch).unwrap();
     let rt = tokio::runtime::Runtime::new().unwrap();
     let writer = rt
-        .block_on(psyche_record::Store::open(&store, branch.clone()))
+        .block_on(psys_record::Store::open(&store, branch.clone()))
         .unwrap();
     let out = chat.command("run").arg(FORGET).output().unwrap();
     assert!(!out.status.success());

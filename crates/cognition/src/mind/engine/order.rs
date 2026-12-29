@@ -11,7 +11,7 @@ use crate::mind::{
     ports::Item,
     thought::{Material, Offer},
 };
-use psyche_outlets::run::WorkerError;
+use psys_outlets::run::WorkerError;
 use serde::Deserialize;
 use std::collections::HashMap;
 

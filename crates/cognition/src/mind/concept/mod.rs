@@ -9,7 +9,7 @@ use super::{
     thought::{Material, Offer, Question, Thought},
 };
 use candidates::Candidate;
-use psyche_outlets::Json;
+use psys_outlets::Json;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};

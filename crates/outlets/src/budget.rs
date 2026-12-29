@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! What background work asks of a shared spending limit. The host owns the
 //! ledger. A caller only admits a send and settles it.
-pub use psyche_types::BudgetStop as Deferred;
+pub use psys_types::BudgetStop as Deferred;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 

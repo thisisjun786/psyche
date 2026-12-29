@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Rebuild one Chat Completions attempt from the unchanged Responses wire.
-use psyche_types::{ModelError, Wire};
+use psys_types::{ModelError, Wire};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json, value::RawValue};
 use std::collections::BTreeSet;
@@ -244,8 +244,8 @@ fn encode(wire: &Wire, secret: &str, grok: bool) -> Result<Vec<u8>, ModelError> 
 #[cfg(test)]
 mod tests {
     use super::{chat_body, grok_body};
-    use psyche_outlets::wire::wire;
-    use psyche_types::*;
+    use psys_outlets::wire::wire;
+    use psys_types::*;
     use serde_json::{Value, json};
 
     const KEY: &str = "test-only-credential";
@@ -333,7 +333,7 @@ mod tests {
 
     #[test]
     fn thinking_settings_use_chat_completions_fields() {
-        use psyche_outlets::thinking::Thinking;
+        use psys_outlets::thinking::Thinking;
         for (setting, expected) in [
             (Thinking::Default, json!([null, null, null])),
             (Thinking::Off, json!([{"type":"disabled"}, null, null])),
@@ -345,12 +345,12 @@ mod tests {
         ] {
             let mut r = request();
             (r.effort, r.thinking) = setting.settings();
-            let wire = psyche_outlets::wire::encode(
+            let wire = psys_outlets::wire::encode(
                 &r,
                 Format::Responses,
                 "same",
                 None,
-                psyche_outlets::wire::Dialect::Chat("route"),
+                psys_outlets::wire::Dialect::Chat("route"),
             )
             .unwrap();
             let body: Value = serde_json::from_slice(&chat_body(&wire, KEY).unwrap()).unwrap();
@@ -368,7 +368,7 @@ mod tests {
 
     #[test]
     fn grok_takes_effort_levels_only() {
-        use psyche_outlets::thinking::Thinking;
+        use psys_outlets::thinking::Thinking;
         for (setting, expected) in [
             (Thinking::Off, Some("none")),
             (Thinking::Effort("low".into()), Some("low")),
@@ -376,12 +376,12 @@ mod tests {
         ] {
             let mut r = request();
             (r.effort, r.thinking) = setting.settings();
-            let wire = psyche_outlets::wire::encode(
+            let wire = psys_outlets::wire::encode(
                 &r,
                 Format::Responses,
                 "same",
                 None,
-                psyche_outlets::wire::Dialect::Chat("route"),
+                psys_outlets::wire::Dialect::Chat("route"),
             )
             .unwrap();
             let body = grok_body(&wire, KEY)

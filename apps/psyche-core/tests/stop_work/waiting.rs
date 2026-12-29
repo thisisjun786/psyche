@@ -5,7 +5,7 @@ use super::{
     rpc::{Rpc, reply},
     support::{self, Gateway},
 };
-use psyche_types::Format;
+use psys_types::Format;
 use serde_json::json;
 use std::{
     fs::{self, File},

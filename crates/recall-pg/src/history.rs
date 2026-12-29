@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::{Kept, Owner, PgView, Ref, Said, Unsure, number, unsure};
-use psyche_cognition::mind::claim::{Moment, Verdict};
-use psyche_outlets::past::Of;
+use psys_cognition::mind::claim::{Moment, Verdict};
+use psys_outlets::past::Of;
 use serde_json::{Value, json};
 
 pub(super) enum Read {
@@ -145,7 +145,7 @@ impl PgView {
                     text: serde_json::from_value(b["text"].take()).map_err(unsure)?,
                 };
                 if let Some(quotes) = row.get::<_, Option<Value>>(1) {
-                    let quotes: Vec<psyche_cognition::mind::claim::Quote> =
+                    let quotes: Vec<psys_cognition::mind::claim::Quote> =
                         serde_json::from_value(quotes).map_err(unsure)?;
                     Ok(line.quoted(&quotes))
                 } else {

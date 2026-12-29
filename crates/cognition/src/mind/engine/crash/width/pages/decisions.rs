@@ -6,8 +6,8 @@ use crate::mind::{
     period::Period,
     recall::{Query, recall},
 };
-use psyche_outlets::commit::RecordReader;
-use psyche_outlets::{Cancel, outlets::Note};
+use psys_outlets::commit::RecordReader;
+use psys_outlets::{Cancel, outlets::Note};
 
 const FIRST: &str = "Orchard logged the riverside walk of 3 km.";
 const SECOND: &str = "Orchard reported the riverside walk of 3 km.";

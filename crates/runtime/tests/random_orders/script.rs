@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
-use psyche_outlets::model::{Answering, Model};
-use psyche_record::{Begun, tools::*};
+use psys_outlets::model::{Answering, Model};
+use psys_record::{Begun, tools::*};
 use std::{io::Write, path::PathBuf};
 use tokio::sync::Notify;
 
 pub(super) fn opening(dir: &Path, format: Format) -> Opening {
-    let mut tools = vec![psyche_runtime::delegate_tool()];
+    let mut tools = vec![psys_runtime::delegate_tool()];
     for name in ["read", "write"] {
         tools.push(Tool {
             name: name.into(),
@@ -173,7 +173,7 @@ impl Model for Script {
         self.wire_after(request, None)
     }
     fn wire_after(&self, request: &Request, prior: Option<&Receipt>) -> Result<Wire, ModelError> {
-        psyche_outlets::wire::wire_after(request, self.format, "stable", prior)
+        psys_outlets::wire::wire_after(request, self.format, "stable", prior)
     }
     fn send<'a>(
         &'a self,

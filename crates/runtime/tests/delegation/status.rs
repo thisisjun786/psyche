@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! What a parent is told, and what a product gets back, while its children work.
 use super::*;
-use psyche_outlets::outlets::{ChildEnded, ChildIn, Cx, Plug, PlugError, Plugs};
-use psyche_runtime::{Live, host::dispatch::Dispatcher};
+use psys_outlets::outlets::{ChildEnded, ChildIn, Cx, Plug, PlugError, Plugs};
+use psys_runtime::{Live, host::dispatch::Dispatcher};
 use tokio::sync::Semaphore;
 
 /// The first request starts two children. They wait until the test lets them finish.
@@ -170,7 +170,7 @@ async fn immediate_words_are_followed_by_the_children_at_work() {
         assert!(listed(&log[at + 1]).is_some(), "{words}");
         assert!(matches!(
             log[at + 2].event,
-            Entry::Loop(psyche_loop::Event::Ready { .. })
+            Entry::Loop(psys_loop::Event::Ready { .. })
         ));
     }
 
@@ -188,7 +188,7 @@ async fn immediate_words_are_followed_by_the_children_at_work() {
     );
 }
 
-type Ending = (String, psyche_types::How, Option<Json>);
+type Ending = (String, psys_types::How, Option<Json>);
 #[derive(Clone, Default)]
 struct Returned(Arc<Mutex<Vec<Ending>>>);
 impl Plug<ChildEnded> for Returned {
@@ -255,7 +255,7 @@ async fn a_product_gets_its_own_field_back_unread_even_after_a_restart() {
     let given = [Some(Json(GIVEN.into())), None];
     for (start, carry) in starts(&log).into_iter().zip(given) {
         assert_eq!(start.carry, carry);
-        let end = (start.child.name.clone(), psyche_types::How::Done, carry);
+        let end = (start.child.name.clone(), psys_types::How::Done, carry);
         assert!(returned.0.lock().unwrap().contains(&end), "{end:?}");
         // It is the product's own. Neither the child nor a model gets to see it.
         let child = fs::read_to_string(dir.path().join(&start.child.name)).unwrap();
@@ -290,7 +290,7 @@ async fn a_field_that_could_not_be_kept_whole_stops_only_that_child() {
     assert_eq!(calls, ["a"]);
     assert!(log.iter().any(|i| matches!(
         &i.event,
-        Entry::ToolResult { id, how: psyche_types::How::Blocked, .. } if id == "b"
+        Entry::ToolResult { id, how: psys_types::How::Blocked, .. } if id == "b"
     )));
     let file = fs::read_to_string(dir.path().join("parent")).unwrap();
     assert!(!file.contains("open-sesame"));

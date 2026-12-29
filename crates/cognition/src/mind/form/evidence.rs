@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::{Chunk, Reason, calendar};
 use crate::mind::claim::{Claim, Kind, Layer, Moment, Quote, Relation};
-use psyche_outlets::past::Of;
+use psys_outlets::past::Of;
 use serde::Deserialize;
 use serde_json::Value;
 

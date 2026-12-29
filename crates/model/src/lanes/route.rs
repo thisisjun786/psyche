@@ -2,7 +2,7 @@
 //! Where a request goes, on whose account and under which limits.
 use super::{Attempt, Fault};
 use crate::live::{Clock, check_json, http_client, is_reference, load_key, loopback};
-use psyche_outlets::{
+use psys_outlets::{
     Cancel, PortError, Screen,
     budget::{Allowance, Task},
     capability::{
@@ -65,7 +65,7 @@ pub(crate) fn address(url: &str) -> Option<Url> {
 pub(crate) fn secret(key: &str) -> Result<String, PortError> {
     let key = if is_reference(key) {
         load_key(key).map_err(|error| match error {
-            psyche_types::ModelError::Fatal(why) => PortError(why),
+            psys_types::ModelError::Fatal(why) => PortError(why),
             _ => PortError(INVALID.into()),
         })?
     } else {
@@ -318,7 +318,7 @@ impl Route {
         bill: impl FnOnce(&mut Attempt, &Value),
         cancel: &Cancel,
     ) -> Result<Value, Fault> {
-        use psyche_outlets::receipt::Outcome;
+        use psys_outlets::receipt::Outcome;
         let reply = tokio::select! {
             biased;
             () = cancel.cancelled() => return Err(Fault::Cancelled),

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
 use crate::life::{Living, body, book::tests::Pages, support::*};
-use contracts::{
+use psys_outlets::{
     At, Json,
     commit::Record,
     run::{Asked, Todo, Worker},

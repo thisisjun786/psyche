@@ -6,7 +6,7 @@ use crate::mind::{
     claim::{Claim, Ref},
     thought::Material,
 };
-use psyche_outlets::{Owner, outlets::SourceRef, run::WorkerError};
+use psys_outlets::{Owner, outlets::SourceRef, run::WorkerError};
 use std::collections::{HashMap, HashSet};
 
 impl Engine {

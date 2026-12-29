@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
-use psyche_outlets::past::{By, Past, What};
+use psys_outlets::past::{By, Past, What};
 
 fn row(id: &str, speaker: Option<&str>, person: bool) -> Value {
     json!({"id":id,"session":"s","speaker":speaker,"person":person,

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Resolve only a person's instruction against their current journal. Never ask
 //! a model to choose the source or to attest that withdrawal succeeded.
-use psyche_record::Entries;
-use psyche_types::{Entry, SessionKey, SourceRef};
+use psys_record::Entries;
+use psys_types::{Entry, SessionKey, SourceRef};
 use std::collections::HashSet;
 
 mod files;
@@ -44,13 +44,13 @@ pub fn user_source(
     key: &SessionKey,
     entries: &Entries,
     seq: u64,
-) -> Result<SourceRef, psyche_runtime::Error> {
+) -> Result<SourceRef, psys_runtime::Error> {
     let item = entries
         .items
         .iter()
         .find(|item| item.seq == seq)
         .filter(|item| matches!(item.event, Entry::Words(_)) && !entries.withdrawn.contains(&seq))
-        .ok_or(psyche_runtime::Error::Invalid("User message unavailable."))?;
+        .ok_or(psys_runtime::Error::Invalid("User message unavailable."))?;
     Ok(crate::evidence::source(key, item, &entries.origins))
 }
 
@@ -271,7 +271,7 @@ impl Requests {
         key: &SessionKey,
         entries: &Entries,
         seq: u64,
-    ) -> Result<(), psyche_runtime::Error> {
+    ) -> Result<(), psys_runtime::Error> {
         self.proposed = Some((seq, user_source(key, entries, seq)?));
         Ok(())
     }
@@ -279,8 +279,8 @@ impl Requests {
         &mut self,
         text: &str,
         key: &SessionKey,
-        read: impl FnOnce() -> Result<Entries, psyche_runtime::Error>,
-    ) -> Result<Resolution, psyche_runtime::Error> {
+        read: impl FnOnce() -> Result<Entries, psys_runtime::Error>,
+    ) -> Result<Resolution, psys_runtime::Error> {
         let pending = self.proposed.take();
         if let Some((seq, source)) = pending {
             match text
@@ -291,7 +291,7 @@ impl Requests {
             {
                 "yes" | "yes, forget it" | "\u{b124}" | "\u{c751}" => {
                     if user_source(key, &read()?, seq)? != source {
-                        return Err(psyche_runtime::Error::Invalid(
+                        return Err(psys_runtime::Error::Invalid(
                             "The proposed message changed. Please ask again.",
                         ));
                     }

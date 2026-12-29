@@ -113,8 +113,8 @@ fn scene(mode: &str, name: &str, exit: i32) {
     );
     assert_eq!(status.code(), Some(exit));
     assert_eq!(gateway.requests().len(), 1);
-    let owner = psyche_types::Owner::new("psyche", "local", "core").unwrap();
-    let rows = psyche_record::Sessions::at(records).list(&owner).unwrap();
+    let owner = psys_types::Owner::new("psyche", "local", "core").unwrap();
+    let rows = psys_record::Sessions::at(records).list(&owner).unwrap();
     assert_eq!(rows[0].ended.as_deref(), Some("Stopped"));
 }
 

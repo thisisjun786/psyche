@@ -2,7 +2,7 @@
 //! Psyche's tools as an MCP server on the client's own pipes. The server
 //! describes tools and passes calls on. It has no way to run one.
 use crate::live::subscription::turn::{Answered, Tool};
-use psyche_types::ModelError;
+use psys_types::ModelError;
 use serde::Serialize;
 use serde_json::{Value, json, value::RawValue};
 

@@ -8,8 +8,8 @@ mod inference;
 pub use cache::fetch;
 use catalog::{Kind, lookup};
 use inference::{Engine, Input};
-use psyche_cognition::mind::ports::{Embed, Judge, PortError, Use};
-use psyche_outlets::{BoxFuture, Cancel, Ranked, Rerank, rerank::ordered};
+use psys_cognition::mind::ports::{Embed, Judge, PortError, Use};
+use psys_outlets::{BoxFuture, Cancel, Ranked, Rerank, rerank::ordered};
 use std::{path::Path, sync::Arc};
 
 const DIMS: usize = 384;

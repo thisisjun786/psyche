@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::{Body, STATE, Unsent, fitting, name, share};
-use psyche_outlets::judgment::*;
+use psys_outlets::judgment::*;
 use serde::{Serialize, Serializer, ser::SerializeMap};
 use serde_json::Value;
 

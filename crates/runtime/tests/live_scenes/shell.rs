@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-use psyche_outlets::BoxFuture;
-use psyche_record::{
+use psys_outlets::BoxFuture;
+use psys_record::{
     Begun,
     tools::{Effect, Gone, Identity, Pending, Release, Reopened, Running, Stopped, Tools},
 };
-use psyche_types::{ActResult, Kind};
+use psys_types::{ActResult, Kind};
 use std::{
     fs::File,
     io::{Read, Write},

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
-use psyche_types::Owner;
+use psys_types::Owner;
 use std::{fs, process::Command};
 
 fn git(root: &Path, args: &[&str]) {
@@ -81,8 +81,8 @@ async fn turn(project: &Project, words: &str, act: impl FnOnce()) -> Option<Stri
     };
     let cx = Cx {
         utc_offset_min: None,
-        now: psyche_types::At(0),
-        deadline: psyche_types::At(0),
+        now: psys_types::At(0),
+        deadline: psys_types::At(0),
         cancel: Default::default(),
     };
     Plug::<Ended>::at(project, &ended, &cx).await.unwrap();
@@ -281,8 +281,8 @@ async fn another_conversation_gets_nothing() {
     };
     let cx = Cx {
         utc_offset_min: None,
-        now: psyche_types::At(0),
-        deadline: psyche_types::At(0),
+        now: psys_types::At(0),
+        deadline: psys_types::At(0),
         cancel: Default::default(),
     };
     let notes = Plug::<Heard>::at(&project, &input, &cx).await.unwrap();

@@ -11,7 +11,7 @@ mod tests;
 
 use super::{ask, bond, clock, judge, known, ledger::*, plan, post};
 use crate::draw::draft::parse;
-use contracts::run::{Asked, Runs, WorkerError};
+use psys_outlets::run::{Asked, Runs, WorkerError};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 

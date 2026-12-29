@@ -29,7 +29,7 @@ impl Request {
         let mut bytes = params.to_string().into_bytes();
         bytes.push(b'\n');
         // One atomic write to the empty Linux control pipe at release.
-        (bytes.len() <= 4096).then_some(bytes)
+        (bytes.len() <= super::MAX_FRAME).then_some(bytes)
     }
 }
 

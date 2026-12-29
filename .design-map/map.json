@@ -3239,9 +3239,9 @@
         474
       ],
       "proof": {
-        "commit": "4a1f4669818807aefeecf31848f3f251886a462e",
+        "commit": "877dc0aa176c511430fbf79d02807b9604ab1b5e",
         "checked_at": "2026-12-30",
-        "evidence": "83 masking tests passed. Source, manifests and decoded JSON preserve package versions. Real codes, tokens, registered values and nested password fields remain masked."
+        "evidence": "84 masking tests passed. Package versions survive in source and decoded JSON. Codes, tokens, registered secrets and password fields with duplicate or truncated entries remain masked."
       }
     },
     {

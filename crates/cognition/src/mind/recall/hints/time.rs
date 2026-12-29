@@ -228,7 +228,7 @@ fn anchored(words: &[&str], i: usize, used: usize) -> bool {
         || i > 0 && words[i - 1] == "the")
 }
 
-/// The period that the words name, and the places of the words that name it.
+/// The period that the words name, and the places of all words about time.
 pub(super) fn parse(words: &[&str], today: &Date) -> Option<(Span, Vec<usize>)> {
     let mut found = None;
     let mut taken = Vec::new();
@@ -351,6 +351,8 @@ pub(super) fn parse(words: &[&str], today: &Date) -> Option<(Span, Vec<usize>)> 
         if matches!(word, "last" | "past" | "previous")
             && (words.get(i + used) == Some(&"of") || anchored(words, i, used))
         {
+            // Not the period, but still about time and nothing else.
+            taken.extend(i..i + used);
             i += used;
             continue;
         }

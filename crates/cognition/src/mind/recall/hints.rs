@@ -322,6 +322,14 @@ pub(super) fn topic(question: &str, now: Moment, offset: Option<i32>) -> Option<
         "happened",
         "happening",
         "happens",
+        "doing",
+        "done",
+        "anything",
+        "everything",
+        "something",
+        "thing",
+        "things",
+        "else",
         "뭐",
         "뭘",
         "뭐를",
@@ -345,12 +353,20 @@ pub(super) fn topic(question: &str, now: Moment, offset: Option<i32>) -> Option<
         "있었나",
         "있었더라",
     ];
+    // "Tell me about yesterday" asks for a reply. "The show" is a topic.
+    let request = |tokens: &[&str], at: usize| match tokens[at] {
+        "tell" | "show" | "remind" | "give" => {
+            matches!(tokens.get(at + 1), Some(&("me" | "us")))
+        }
+        "describe" | "list" | "recap" | "summarize" | "summarise" => at == 0,
+        _ => false,
+    };
     let words = split(question);
     let lower: Vec<_> = words.iter().map(|w| w.to_lowercase()).collect();
     let tokens: Vec<_> = lower.iter().map(String::as_str).collect();
     let (_, named) = time::parse(&tokens, &calendar::Date::at(now.local(offset)))?;
     let kept: Vec<_> = (0..words.len())
-        .filter(|at| !named.contains(at) && !ANY.contains(&tokens[*at]))
+        .filter(|at| !named.contains(at) && !ANY.contains(&tokens[*at]) && !request(&tokens, *at))
         .map(|at| words[at])
         .collect();
     let topic = kept.join(" ");

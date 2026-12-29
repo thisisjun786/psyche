@@ -19,6 +19,9 @@ use serde_json::Value;
 pub use render::Format;
 pub use schema::*;
 
+const MAP: &str = ".design-map/map.json";
+const FEED: &str = ".design-map/decisions.json";
+
 /// Read access to one repository, by path relative to its root with `/`
 /// separators. The host decides which files these calls may reach.
 pub trait Checkout {
@@ -104,8 +107,8 @@ impl DesignMap {
     /// Read `.design-map/` and refuse it unless every check passes.
     pub fn load(checkout: &dyn Checkout) -> Result<Self, Error> {
         const FOLDER: &str = ".design-map/evidence";
-        let map = json(checkout, ".design-map/map.json")?;
-        let feed = json(checkout, ".design-map/decisions.json")?;
+        let map = json(checkout, MAP)?;
+        let feed = json(checkout, FEED)?;
         let mut evidence = BTreeMap::new();
         for file in checkout
             .list(FOLDER)

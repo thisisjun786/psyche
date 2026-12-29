@@ -92,15 +92,6 @@ fn args() -> Result<Args, Failure> {
     Ok(args)
 }
 
-fn save(root: &Path, map: &DesignMap) -> io::Result<()> {
-    // The feed goes first: repeating `record` then finishes the cards.
-    write(
-        &root.join(".design-map/decisions.json"),
-        &map.decisions_json(),
-    )?;
-    write(&root.join(".design-map/map.json"), &map.map_json())
-}
-
 fn run() -> Result<(), Failure> {
     let args = args()?;
     let words: Vec<&str> = args.words.iter().map(String::as_str).collect();
@@ -137,7 +128,10 @@ fn run() -> Result<(), Failure> {
         ["doc"] => write(&doc, &load()?.summary())?,
         ["record", file] => {
             let entry = Decision::parse(&fs::read_to_string(file)?)?;
-            save(&root, &load()?.record(&checkout, &entry, args.aligned)?)?;
+            let map = load()?.record(&checkout, &entry, args.aligned)?;
+            for (path, text) in map.writes(&entry) {
+                write(&root.join(path), &text)?;
+            }
         }
         ["issue", id] => match load()?.issue(id, args.title.as_deref())? {
             Issue::Linked { repo, numbers } => {
@@ -154,7 +148,8 @@ fn run() -> Result<(), Failure> {
             ),
         },
         ["link", id, number] => {
-            save(&root, &load()?.link_issue(&checkout, id, number.parse()?)?)?;
+            let map = load()?.link_issue(&checkout, id, number.parse()?)?;
+            write(&root.join(".design-map/map.json"), &map.map_json())?;
         }
         _ => return Err(USAGE.into()),
     }

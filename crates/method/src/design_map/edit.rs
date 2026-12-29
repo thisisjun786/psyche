@@ -31,13 +31,30 @@ impl DesignMap {
         pretty(&self.raw_feed)
     }
 
+    /// Both files after recording `entry`, in the order to write them. If the
+    /// host stops after the first, the checkout still loads and repeating
+    /// [`Self::record`] completes it. A gate must reach its cards first, since
+    /// an aligned card under an open gate is refused. A decision that settles
+    /// a gate must reach the feed first for the same reason.
+    #[must_use]
+    pub fn writes(&self, entry: &Decision) -> [(&'static str, String); 2] {
+        let mut files = [
+            (super::FEED, self.decisions_json()),
+            (super::MAP, self.map_json()),
+        ];
+        if entry.kind == DecisionKind::Gate {
+            files.reverse();
+        }
+        files
+    }
+
     /// Record what a dialogue settled, in the feed and on every card it names.
     ///
     /// A gate marks its cards as needing dialogue. A decision with the ID of
     /// an open gate settles that gate and must cover all of its cards.
     /// `aligned` states that the owner finished the dialogue on these cards.
-    /// Recording the same decision again changes nothing, so a host that
-    /// stopped between its two writes can repeat the call.
+    /// Recording the same decision again changes nothing. Write the result in
+    /// the order [`Self::writes`] gives.
     pub fn record(
         &self,
         checkout: &dyn Checkout,

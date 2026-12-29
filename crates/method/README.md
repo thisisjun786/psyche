@@ -41,7 +41,7 @@ Append the requested revision to the turn history after the opening.
 | --- | --- |
 | Print a card for a person or an implementer | `brief` with `Format::Issue` or `Format::Agent` |
 | Render the committed summary | `summary` |
-| Record a settled point or an open gate in the feed and on its cards | `record` |
+| Record a settled point or an open gate in the feed and on its cards | `record`, then save in the order of `writes` |
 | Draft an issue, then note its number. An open gate refuses both | `issue`, `link_issue` |
 | Require a card's `done_when` lines from a work [kit](src/kit.rs), then mark it verified | `checks`, `verify` |
 

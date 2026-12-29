@@ -291,7 +291,7 @@ fn a_card_with_an_open_gate_cannot_open_or_link_an_issue() {
 
 #[test]
 fn a_decision_reaches_the_feed_and_the_card_together() {
-    let mut harbor = Harbor::new();
+    let harbor = Harbor::new();
     let map = harbor.load().unwrap();
     let new = decision(json!({
         "id": "stay-margin", "kind": "changed", "date": "2026-02-11", "title": "Whole stay plus margin",
@@ -304,21 +304,42 @@ fn a_decision_reaches_the_feed_and_the_card_together() {
     assert_eq!(lines.len(), 1, "the overturned line is replaced");
     assert_eq!(lines[0].line, new.now);
 
-    // A host stopped after writing the feed repeats the call.
-    let feed = next.decisions_json();
-    harbor
-        .0
-        .insert(".design-map/decisions.json".into(), feed.clone());
-    let again = harbor.load().unwrap().record(&harbor, &new, true).unwrap();
-    assert_eq!(again.map_json(), next.map_json());
-    assert_eq!(again.decisions_json(), feed);
-
     let mut rewritten = new.clone();
     rewritten.now = "Depth is not checked.".into();
     assert!(matches!(
         next.record(&harbor, &rewritten, false),
         Err(Error::Recorded(_))
     ));
+}
+
+#[test]
+fn a_record_stopped_between_its_two_writes_can_be_repeated() {
+    const CARD: &str = "access/desk-only-moves";
+    let mut harbor = Harbor::new();
+    let entry = |kind: &str| {
+        decision(json!({
+            "id": "night-moves", "kind": kind, "date": "2026-02-13", "title": "Moves at night",
+            "now": "The desk decides about moves at night.", "item_ids": [CARD]
+        }))
+    };
+    // The card starts out explicitly aligned, is gated, then settled again.
+    let start = harbor.load().unwrap();
+    assert_eq!(start.item(CARD).unwrap().dialogue, Some(Dialogue::Aligned));
+    for (entry, aligned) in [(entry("gate"), false), (entry("decided"), true)] {
+        let whole = harbor
+            .load()
+            .unwrap()
+            .record(&harbor, &entry, aligned)
+            .unwrap();
+        let [(path, text), _] = whole.writes(&entry);
+        harbor.0.insert(path.into(), text);
+        let partial = harbor.load().unwrap();
+        let again = partial.record(&harbor, &entry, aligned).unwrap();
+        assert_eq!(again.map_json(), whole.map_json());
+        assert_eq!(again.decisions_json(), whole.decisions_json());
+        harbor.write(&again);
+    }
+    assert!(harbor.load().unwrap().issue(CARD, None).is_ok());
 }
 
 #[test]

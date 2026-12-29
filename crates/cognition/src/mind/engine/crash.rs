@@ -2,6 +2,7 @@
 //! Replay the public Worker protocol against a fresh view after losing a driver.
 mod fixture;
 mod joint;
+mod lazy;
 mod peer;
 mod process;
 mod seat {

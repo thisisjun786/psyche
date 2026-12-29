@@ -150,6 +150,9 @@ pub struct Engine {
     person_label: Option<(Owner, String)>,
     pending: Arc<Mutex<HashMap<Owner, Requests>>>,
     ledgers: Arc<Mutex<HashMap<Owner, ledger::Ledger>>>,
+    /// At most one pair per owner, from the latest recall that met one. It is
+    /// only a hint. A restart loses it and the next such recall finds it again.
+    contested: Arc<Mutex<HashMap<Owner, (u64, u64)>>>,
 }
 
 impl Engine {
@@ -176,6 +179,7 @@ impl Engine {
             thoughts: vec![],
             pending: Arc::default(),
             ledgers: Arc::default(),
+            contested: Arc::default(),
         }
     }
 
@@ -253,7 +257,12 @@ impl Engine {
     pub fn with_thought(mut self, thought: Arc<dyn Thought>) -> Self {
         self.thoughts.retain(|old| old.name() != thought.name());
         self.thoughts.push(thought);
-        self.thoughts.sort_by_key(|t| t.name() != "period");
+        // Settle how statements relate before anything is built on them.
+        self.thoughts.sort_by_key(|t| match t.name() {
+            "period" => 0,
+            "duplicate" => 1,
+            _ => 2,
+        });
         self
     }
 
@@ -405,6 +414,9 @@ impl Engine {
                 .think(owner, &mut ledger, width, &pairs, &deferred)
                 .await?;
         }
+        if work.is_empty() && pairs.0.is_empty() {
+            work = self.contested_work(owner, &ledger, blocked)?;
+        }
         if work.is_empty()
             && pairs.0.is_empty()
             && let Some(policy) = self.dreamer.as_deref().filter(|p| p.owner == *owner)
@@ -412,6 +424,36 @@ impl Engine {
         {
             work.push(item);
         }
+        Ok((self.select(owner, ledger, work).await?, followed))
+    }
+
+    /// Remember a pair that one recall showed together and that might be two
+    /// states of the same thing. `ready` offers its comparison when no other
+    /// work is left, so recall itself neither asks a model nor writes.
+    pub fn notice(&self, owner: &Owner, pair: (u64, u64)) {
+        self.contested
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(owner.clone(), pair);
+    }
+
+    /// Only the comparison for the pair last noticed, for a host that can wait
+    /// for it before it answers. `None` if the pair is settled or has gone.
+    /// The caller sets the time limit, and commits the verdict like any step.
+    pub async fn adjudicate(&self, owner: &Owner) -> Result<Option<Todo>, WorkerError> {
+        self.follow(owner, &Cancel::default()).await?;
+        let ledger = self.ledger(owner).await?;
+        let work = self.contested_work(owner, &ledger, &HashSet::new())?;
+        Ok(self.select(owner, ledger, work).await?.pop())
+    }
+
+    /// Check each step's sources once more and keep its request for `read`.
+    async fn select(
+        &self,
+        owner: &Owner,
+        ledger: ledger::Ledger,
+        work: Vec<Work>,
+    ) -> Result<Vec<Todo>, WorkerError> {
         let selected = !work.is_empty();
         let mut available = Vec::new();
         for item in work {
@@ -458,7 +500,7 @@ impl Engine {
                 }
             });
         }
-        Ok((todos, followed))
+        Ok(todos)
     }
 
     fn request(&self, step: &Step) -> Option<Arc<Pending>> {

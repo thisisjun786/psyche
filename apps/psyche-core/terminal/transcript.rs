@@ -95,6 +95,8 @@ pub struct Transcript {
     blocks: Vec<(Content, Block)>,
     expanded: bool,
     pub scroll: usize,
+    /// Rows below the last view, before anything new arrived.
+    shown: usize,
 }
 
 impl Transcript {
@@ -177,9 +179,15 @@ impl Transcript {
     }
 
     pub fn finish(&mut self, run: &str, answer: Option<String>) {
+        let mut streamed = Block::default();
         self.blocks.retain_mut(|(content, block)| {
             match content {
-                Content::Stream { run: current, .. } if current == run => return answer.is_none(),
+                Content::Stream { run: current, .. } if current == run => {
+                    if answer.is_some() {
+                        streamed.rows = std::mem::take(&mut block.rows);
+                    }
+                    return answer.is_none();
+                }
                 Content::Work {
                     run: current,
                     folded,
@@ -193,7 +201,9 @@ impl Transcript {
             true
         });
         if let Some(text) = answer {
-            self.message(Role::Assistant, text);
+            // Remember the height of the text this replaces to hold a scrolled view.
+            self.blocks
+                .push((Content::Message(Role::Assistant, text), streamed));
         }
     }
 
@@ -206,7 +216,34 @@ impl Transcript {
         }
     }
 
+    /// Text that arrives below a scrolled view must not move what is being read.
+    fn hold_place(&mut self, cols: usize) {
+        let mut below = self.shown;
+        for (content, block) in self.blocks.iter_mut().rev() {
+            let old = block.rows.len();
+            if below == 0 && old == 0 {
+                break; // Older text that was never shown, not new text.
+            }
+            let resized = block.width.is_some_and(|width| width != cols);
+            let new = block.render(content, cols, self.expanded).len();
+            let (was, now) = if below < old && resized {
+                (below, below * new / old)
+            } else {
+                (old, new)
+            };
+            self.scroll = self.scroll.saturating_add(now).saturating_sub(was);
+            if below < old {
+                break;
+            }
+            below -= old;
+        }
+    }
+
     pub fn view(&mut self, cols: usize, height: usize) -> Vec<String> {
+        if self.scroll > 0 && self.shown > 0 {
+            self.hold_place(cols);
+        }
+        self.shown = self.scroll;
         let mut visible = Vec::new();
         let mut skip = self.scroll;
         for (content, block) in self.blocks.iter_mut().rev() {
@@ -226,6 +263,7 @@ impl Transcript {
         }
         if self.scroll > 0 && visible.len() < height {
             self.scroll = self.scroll.saturating_sub(skip + height - visible.len());
+            self.shown = self.scroll;
             return self.view(cols, height);
         }
         visible.reverse();
@@ -262,5 +300,49 @@ mod tests {
         log.finish("r", Some("corrected".into()));
         let text = log.view(20, 5).join(" ");
         assert!(text.contains("corrected") && !text.contains("onetwo"));
+    }
+
+    #[test]
+    fn scrolled_text_stays_put_while_an_answer_grows_and_finishes() {
+        let lines =
+            |n: std::ops::Range<usize>| n.map(|n| format!("line {n}\n\n")).collect::<String>();
+        let mut log = Transcript::default();
+        log.message(Role::User, "question".into());
+        log.chunk("r", &lines(0..20));
+        log.view(40, 6);
+        log.scroll = 10;
+        let reading = log.view(40, 6);
+        log.chunk("r", &lines(20..30));
+        assert_eq!(log.view(40, 6), reading);
+        log.tool("r", "1", "read", Some(Outcome::Done));
+        log.notice("Retry");
+        assert_eq!(log.view(40, 6), reading);
+        log.toggle();
+        assert_eq!(log.view(40, 6), reading);
+        let whole = lines(0..30);
+        log.finish("r", Some(whole.trim_end().into()));
+        assert!(log.view(40, 6).contains(&"line 14".to_owned()));
+        log.scroll = 0;
+        assert_eq!(log.view(40, 6).last().unwrap(), "line 29");
+        log.notice("Newest");
+        assert_eq!(log.view(40, 6).last().unwrap(), "Newest");
+    }
+
+    #[test]
+    fn a_resize_keeps_the_place_in_older_text() {
+        let mut log = Transcript::default();
+        log.notice("target");
+        for _ in 0..20 {
+            log.notice("a sentence that wraps into more rows ".repeat(4));
+        }
+        log.view(159, 5);
+        log.scroll = usize::MAX;
+        assert_eq!(log.view(159, 5)[0], "target");
+        log.scroll -= 2;
+        let below = log.view(159, 5);
+        for cols in [80, 40, 106, 159] {
+            log.view(cols, 5);
+        }
+        assert_eq!(log.view(159, 5), below);
     }
 }

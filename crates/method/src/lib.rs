@@ -24,6 +24,7 @@
 use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 use std::sync::Arc;
 
+pub mod format;
 pub mod kit;
 mod package;
 pub mod start;
@@ -258,15 +259,9 @@ impl Library {
             "interrogate" => include_bytes!("../skills/interrogate/SKILL.md"),
             _ => return self.select(domain, &name),
         };
-        let manifest: serde_norway::Value =
-            serde_norway::from_str(include_str!("../kits/code/manifest.yaml"))
-                .map_err(|_| Error::Invalid("code kit"))?;
-        let listed = |key: &str| {
-            manifest["skills"][key]
-                .as_sequence()
-                .is_some_and(|list| list.iter().any(|v| v.as_str() == Some(&name)))
-        };
-        if domain.trim().is_empty() || !listed("on_request") || listed("never") {
+        let manifest = format::Manifest::parse("code", include_str!("../kits/code/manifest.yaml"))
+            .map_err(|_| Error::Invalid("code kit"))?;
+        if domain.trim().is_empty() || !manifest.skills.on_request.contains(&name) {
             return Err(Error::Missing);
         }
         Ok(Pinned {

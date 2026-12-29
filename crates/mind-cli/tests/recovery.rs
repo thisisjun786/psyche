@@ -401,3 +401,63 @@ fn empty_ingest_resumes_only_the_failed_draw() {
     assert_eq!(result["stats"]["steps"], 5);
     assert_eq!(result["stats"]["claims"], 5);
 }
+
+fn homes(cmd: &mut Command, listener: &TcpListener) -> Child {
+    let mut child = cmd.spawn().unwrap();
+    let mut input = child.stdin.take().unwrap();
+    let homes = [
+        ("1", "2025-01-10", "Seoul"),
+        ("2", "2025-02-10", "Oslo"),
+        ("3", "2025-05-10", "Busan"),
+    ];
+    for (id, day, city) in homes {
+        let row = json!({"session":id,"id":id,"speaker":"Mira","at":format!("{day}T00:00:00Z"),
+            "text":format!("I live quietly at the harbour in {city}.")});
+        writeln!(input, "{row}").unwrap();
+    }
+    drop(input);
+    for (_, day, city) in homes {
+        let text = format!("Mira lives quietly at the harbour in {city}.");
+        let claim = json!({"line":1,"text":text,"holder":"Mira","kind":"fact","from":day});
+        reply(receive(listener), &json!({"claims":[claim]}).to_string());
+    }
+    child
+}
+
+#[test]
+fn storing_sessions_by_default_asks_only_for_extraction() {
+    let dir = tempfile::tempdir().unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let child = homes(&mut thinking_command(&dir, &listener), &listener);
+    // Any further request would now be refused and leave pending work.
+    drop(listener);
+    let out = child.wait_with_output().unwrap();
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert!(out.status.success(), "{report}");
+    assert_eq!(report["calls"]["attempts"], 3);
+    assert_eq!(report["calls"]["by_stage"]["form"]["attempts"], 3);
+    assert_eq!(report["thought"]["duplicate"]["asked"], 0);
+    assert_eq!(report["thought"]["reading"]["asked"], 0);
+    assert!(report["thought"].get("period").is_none());
+}
+
+#[test]
+fn storing_can_compare_statements_on_request() {
+    let dir = tempfile::tempdir().unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut cmd = thinking_command(&dir, &listener);
+    cmd.arg("--compare");
+    let child = homes(&mut cmd, &listener);
+    let (socket, body) = receive_body(&listener);
+    assert!(String::from_utf8_lossy(&body).contains("old/fresh pair"));
+    let sent: Value = serde_json::from_slice(&body).unwrap();
+    let input = sent["messages"][0]["content"][0]["text"].as_str().unwrap();
+    let pairs: Vec<Value> = serde_json::from_str(input).unwrap();
+    let through = &pairs.last().unwrap()["id"];
+    let answer = json!({"answers":[],"through":through,"others":"compatible"});
+    reply(socket, &answer.to_string());
+    let out = child.wait_with_output().unwrap();
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert!(out.status.success(), "{report}");
+    assert_eq!(report["thought"]["period"]["asked"], 1);
+}

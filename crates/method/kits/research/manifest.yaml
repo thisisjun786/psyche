@@ -17,4 +17,4 @@ checks:
   proof: [artifacts, {rerun: sourcechk/scripts/check.mjs}]
   judged: []
 result: {artifacts: [report.md, sources.json]}
-origin: {source: psyche, commit: psyche, approval: merge, sandbox: true}
+origin: {approval: merge, sandbox: true}

@@ -132,7 +132,10 @@ pub fn thought(report: &mut Value, step: &Step, asked: bool, proposals: &[Propos
     else {
         return;
     };
-    if !matches!(name, "period" | "concept" | "reading" | "page") {
+    if !matches!(
+        name,
+        "duplicate" | "period" | "concept" | "reading" | "page"
+    ) {
         return;
     }
     let phase = &mut report[name];

@@ -22,4 +22,4 @@ checks:
   proof: [artifacts, {rerun: browser-record/scripts/check.mjs}]
   judged: []
 result: {artifacts: [record.json]}
-origin: {source: psyche, commit: psyche, approval: merge, sandbox: true}
+origin: {approval: merge, sandbox: true}

@@ -392,3 +392,18 @@ fn fiction_cannot_inform_a_real_reading_or_revise_one() {
     assert_eq!(o.claims[0].derived_from, [record(9)]);
     assert_eq!(o.claims[0].replaces, None);
 }
+
+#[test]
+fn an_observation_that_names_nobody_asks_nothing() {
+    let mut m = scene();
+    assert_eq!(Reading.ask(&m, Moment(10)).len(), 1);
+    // A name in an older observation cannot be adopted for a fresh one.
+    for about in [vec![], vec![" ".to_owned()]] {
+        m.fresh[0].claim.about = about;
+        assert!(Reading.ask(&m, Moment(10)).is_empty());
+    }
+    let mut named = row(5, Kind::Fact, "光 sent a video.");
+    named.claim.about = vec!["光".into()];
+    m.fresh.push(named);
+    assert_eq!(Reading.ask(&m, Moment(10)).len(), 1);
+}

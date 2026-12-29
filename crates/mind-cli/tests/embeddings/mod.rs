@@ -216,3 +216,95 @@ fn answer_sends_the_exact_search_text() {
         assert!(!String::from_utf8_lossy(&bytes).contains("private-test-token"));
     }
 }
+
+#[test]
+fn answering_compares_one_conflict_once_and_works_without_a_reply() {
+    let dir = tempfile::tempdir().unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let child = homes(&mut command(&dir, &listener), &listener);
+    assert!(child.wait_with_output().unwrap().status.success());
+
+    let query = |verb: &str, memory: bool| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_psyche-mind"));
+        cmd.env_clear()
+            .env("PSYCHE_HOME", dir.path())
+            .env("PSYCHE_EMBED_MODEL", "fixture")
+            .env(
+                "ICARUS_BASE_URL",
+                format!("http://{}", listener.local_addr().unwrap()),
+            )
+            .env("ICARUS_API_KEY", "synthetic")
+            .env("PSYCHE_ANSWER_MODEL", "test/opus")
+            .args([verb, "--space", "restart", "--now", "2025-06-02T00:00:00Z"])
+            .args(["--question", "Where does Mira live now?"])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        if memory {
+            cmd.env("PSYCHE_MEMORY_MODEL", "test/opus");
+        }
+        cmd
+    };
+    let text = |body: &[u8]| {
+        let sent: Value = serde_json::from_slice(body).unwrap();
+        let text = sent["messages"][0]["content"][0]["text"].as_str().unwrap();
+        text.to_owned()
+    };
+    let finish = |child: Child, with: &str| -> Value {
+        let (socket, body) = receive_body(&listener);
+        let sent = text(&body);
+        assert!(sent.contains("Memories:") && sent.contains(with), "{sent}");
+        reply(socket, r#"{"answer":"Busan."}"#);
+        let out = child.wait_with_output().unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        serde_json::from_slice(&out.stdout).unwrap()
+    };
+    // Searching sends nothing. It only names the pair.
+    let out = query("search", true).output().unwrap();
+    let found: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(found["contested"].as_array().unwrap().len(), 2, "{found}");
+    assert!(
+        found["text"]
+            .as_str()
+            .unwrap()
+            .contains("most recent state")
+    );
+    // No memory model means no comparison, and the answer still comes.
+    let plain = finish(query("answer", false).spawn().unwrap(), "Seoul");
+    assert!(plain.get("compare_calls").is_none());
+    // An unusable reply writes nothing. Both states reach the reader.
+    let child = query("answer", true).spawn().unwrap();
+    for _ in 0..2 {
+        reply(receive(&listener), "{}");
+    }
+    let failed = finish(child, "Seoul");
+    assert_eq!(failed["contested"], found["contested"]);
+
+    // Each answer settles at most one pair.
+    let mut asked = vec![];
+    for _ in 0..3 {
+        let child = query("answer", true).spawn().unwrap();
+        let (socket, body) = receive_body(&listener);
+        let pair = text(&body);
+        assert!(
+            pair.contains("\"fresh\"") && !asked.contains(&pair),
+            "{pair}"
+        );
+        asked.push(pair);
+        reply(
+            socket,
+            r#"{"answers":[{"id":0,"decision":"changed","correction":""}],"through":0,"others":"compatible"}"#,
+        );
+        let done = finish(child, "Busan");
+        assert_eq!(done["compare_calls"]["attempts"], 1);
+        if done["contested"].is_null() {
+            break;
+        }
+    }
+    let last = finish(query("answer", true).spawn().unwrap(), "Busan");
+    assert!(last["contested"].is_null() && last.get("compare_calls").is_none());
+    assert!(!last["text"].as_str().unwrap().contains("Seoul"), "{last}");
+}

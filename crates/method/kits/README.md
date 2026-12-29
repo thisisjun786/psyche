@@ -2,7 +2,7 @@
 
 > [Larnax](../README.md)
 
-These manifests describe how a host packages work for a worker. The standalone [`psyche-method` kit API](../src/kit.rs) does not parse these files. Each kit is one folder, `crates/method/kits/<kind>/`, with four parts.
+These manifests describe how a host packages work for a worker. Call [`Manifest::parse`](../src/format/manifest.rs) with the folder name and manifest text. Each kit is one folder, `crates/method/kits/<kind>/`, with four parts.
 
 | Part | Where | What it holds |
 | --- | --- | --- |
@@ -37,7 +37,7 @@ checks:
   proof: [artifacts, {rerun: measure/scripts/sizes.sh}]
   judged: [vote]
 result: {artifacts: [images]}
-origin: {source: psyche, commit: psyche, approval: merge, sandbox: true}
+origin: {approval: merge, sandbox: true}
 ```
 
 | Key | Meaning |
@@ -51,17 +51,17 @@ origin: {source: psyche, commit: psyche, approval: merge, sandbox: true}
 | `tools` | The tools the kit's skills use. |
 | `machine` | What the machine must have, in the fields a task's needs use (`os`, `memory` and `gpu_memory` in MiB, `permissions`, `steady`, `fast_link`). `{}` for none. |
 | `outbound` | Hosts a run may send to, besides the host and the model gateway. It covers sending only: what a run may read is a separate matter the manifest does not state. |
-| `writes` | Optional list of operations implemented by trusted adapters. Omitting it allows no kit writes. The code kit declares `git_push`, `pull_request` and `merge`. The image kit declares `upload`, `mail_send`, `message_send` and `order_place`. Only `upload` is card-free over worker HTTP. The browser kit declares none, so nothing a page says can add one. A mail or message lists its files under `attachments`, each as `{name, content}` with the content in base64; a link, a path or another field name for files is refused, because the approval would not cover the file. A recipient is a text or `{email, name}`, alone or in a list, and `recipients` may group them as `{to, cc, bcc}`; one written as a field name is refused, because the card would not show it. |
+| `writes` | Optional list of operations implemented by trusted adapters. Omitting it allows no kit writes. The code kit declares `git_push`, `pull_request` and `merge`. The image kit declares `upload`, `mail_send`, `message_send` and `order_place`. The browser kit declares none. The host checks operation arguments and approvals separately. |
 | `secrets` | Names of the secrets the kit reads. The owner's config says which stored secret each name is. |
 | `spend_limit` | `none` when the kit makes no paid call, `budget` when its paid calls run inside the budgets the person set. |
-| `paid_tools` | Each paid tool with how its cost is estimated. The spend gate owns the shape of an entry. |
+| `paid_tools` | Each unique `tool` names a `service`, `kind: metered` and a `price` with one positive integer rate, `per_call` or `per_gpu_minute`. |
 | `ask_first` | Steps a run takes only when its task allows them. |
 | `checks.proof` | Deterministic checks the host runs again or verifies itself: `forge` (the forge's check of the branch), `artifacts` (the files the result names), `rerun: <skill>/<path>` (a script one of the kit's skills ships, by its path under [`../skills/`](../skills/)). |
 | `checks.judged` | Checks a model judges, by name. |
 | `result.artifacts` | What a finished run names under `artifacts` in `RESULT.md`. |
-| `origin` | Where the kit comes from. Keep the four bundled values above exactly as written. The source and commit are fixed identifiers. A plugin gives an https `source`, the full `commit` it is pinned to, `approval: owner` and `sandbox: true`. |
+| `origin` | Where the kit comes from. Bundled kits use only `approval: merge` and `sandbox: true`. A plugin requires a public HTTPS `source`, a 40-digit hexadecimal `commit`, `approval: owner` and `sandbox: true`. The host verifies provenance independently. |
 
-Rules a host parser holds:
+The reader enforces these rules.
 
 - A name (a kind, skill, tool, secret, step, check or artifact) is 1 to 64 ASCII letters, digits, `.`, `_` and `-`, and starts with a letter or digit. It is a YAML string, so a name such as `123` or `null` is written in quotes.
 - A skill stands in one of the four skill lists, once.
@@ -74,8 +74,8 @@ Rules a host parser holds:
 
 A manifest declares. It approves nothing and runs nothing.
 
-- **Spending.** `spend_limit` is a reference to the person's budgets and sets no amount. The parser reads `paid_tools` by the spend gate's rules into the gate's own form, so an entry the gate would refuse fails the kit. A declared tool is only priced: whether a call runs is the spend gate's decision.
-- **Sending.** `outbound` names candidates. Listing an operation in `writes` cannot remove its approval requirement.
+- **Spending.** `spend_limit` is a reference to the person's budgets and sets no amount. A declared tool is only priced: whether a call runs is the spend gate's decision.
+- **Sending.** `outbound` names candidates. Listing an operation in `writes` cannot remove its approval requirement. For mail and messages, the host checks `attachments` as a list of `{name, content}` with base64 content. Reject paths, links and alternate attachment keys. Show each recipient as text or `{email, name}`, individually or in lists, optionally grouped by `to`, `cc` and `bcc` under `recipients`. Reject recipients hidden in field names.
 - **Browser profiles.** No key names one, in a manifest or a config. A task names an account in `plan`, the host finds its profile and keeps it in `needs.browser`, and only the node that holds the profile knows its folder.
 - **Outward steps.** `ask_first` names the steps. Whether a run may take one is for its task to say.
 
@@ -95,7 +95,7 @@ The same answer applies to a skill another skill calls.
 
 ## Checks on this folder
 
-`crates/method/tests/shipped.rs` reads every kit folder here and fails when one lacks a part: a manifest whose `kind` is the folder name, a sample config that is a YAML mapping, a skill folder for each name in the four skill lists, and the file of each `rerun` script. It does not check every field of the table above. A host parser does.
+`crates/method/tests/shipped.rs` reads every kit folder here and fails when one lacks a part: a manifest whose `kind` is the folder name, a sample config that is a YAML mapping, a skill folder for each name in the four skill lists, and the file of each `rerun` script. It uses the same reader as a host and checks script access across all kits.
 
 It also checks relative Markdown links starting with `./` or `../` in skill pages and explicit principle names, and flags links to skills the same kit never provides. References in ordinary prose can be missed.
 

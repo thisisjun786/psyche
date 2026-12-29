@@ -1104,7 +1104,7 @@ order. Model answers and elapsed time can vary.
 - Fusion-only fuses word overlap, corpus co-occurrence similarity, links
   through names and dates by reciprocal rank.
 - Moirai stores each history with the engine Core ships, including its own
-  extraction and comparison by the live model, before any question exists.
+  extraction by the live model, before any question exists.
   The live Mind engine then recalls with a fresh memory view.
 
 The first two are [local strategy baselines](evaluation/stage1/baselines.rs)

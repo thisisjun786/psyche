@@ -223,6 +223,7 @@ async fn a_subscription_request_goes_straight_to_responses_as_psyche() {
     let log = setup.log.lock().unwrap();
     assert_eq!(log.len(), 1);
     assert_eq!(log[0].usage.account.as_deref(), Some("one"));
+    assert_eq!(log[0].usage.cache_read, Some(4));
     assert_eq!(
         (log[0].usage.input, log[0].usage.output),
         (Some(6), Some(3))
@@ -601,4 +602,67 @@ async fn cancelling_sends_nothing() {
     assert_eq!(result.err(), Some(ModelError::Cancelled));
     tokio::time::sleep(Duration::from_millis(20)).await;
     assert!(server.seen.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn chatgpt_requires_a_terminal_answer_before_releasing_calls() {
+    let item = json!({"type":"response.output_item.done","item":{"type":"function_call","call_id":"c","name":"look","arguments":"{}"}});
+    for (body, reason) in [
+        (
+            stream(&[
+                json!({"type":"response.output_text.delta","delta":"{"}),
+                item,
+            ]) + "data: {\"type\":",
+            "before a terminal event",
+        ),
+        (
+            stream(&[
+                json!({"type":"response.completed","response":{"status":"completed","output":[]}}),
+            ]),
+            "without an answer",
+        ),
+    ] {
+        let server = Server::start(move |seen| match seen.path.as_str() {
+            "/wham/usage" => usage(10),
+            _ => ok(&body),
+        })
+        .await;
+        let setup = setup(&server, &["one"]);
+        let wire = setup.gateway.wire(&request()).unwrap();
+        let cancel = Cancel::default();
+        let mut reply = setup.gateway.send(&wire, &cancel).await.unwrap();
+        loop {
+            match reply.next().await {
+                Some(Ok(Piece::Text(_) | Piece::Usage(_))) => continue,
+                Some(Err(ModelError::Later { .. })) => break,
+                other => panic!("unexpected stream outcome: {other:?}"),
+            }
+        }
+        assert!(reply.next().await.is_none());
+        drop(reply);
+        let log = setup.log.lock().unwrap();
+        assert!(log[0].retry_reason.is_some_and(|s| s.contains(reason)));
+        assert_eq!(log[0].usage.output, None);
+    }
+}
+
+#[tokio::test]
+async fn chatgpt_sol_rejects_unsupported_effort_before_sending() {
+    let server = Server::start(|_| usage(10)).await;
+    let setup = setup(&server, &["one"]);
+    let mut req = request();
+    for effort in ["none", "minimal"] {
+        req.effort = effort.into();
+        assert!(matches!(setup.gateway.wire(&req), Err(ModelError::Fatal(s)) if s.contains("low")));
+    }
+    for effort in ["", "low"] {
+        req.effort = effort.into();
+        let wire = setup.gateway.wire(&req).unwrap();
+        let body: Value = serde_json::from_slice(&wire.bytes).unwrap();
+        assert_eq!(
+            body["reasoning"]["effort"].as_str(),
+            (!effort.is_empty()).then_some(effort)
+        );
+    }
+    assert_eq!(server.count("/codex/responses"), 0);
 }

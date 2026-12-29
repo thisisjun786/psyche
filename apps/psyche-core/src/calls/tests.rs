@@ -309,3 +309,36 @@ fn a_subscription_serves_one_kind_or_everything() {
         assert!(error.contains("endpoint.subscription"), "{error}");
     }
 }
+
+#[test]
+fn chatgpt_sol_defaults_extraction_to_low_but_honors_explicit_choices() {
+    let resolve = |thinking: Option<&str>| {
+        let mut table =
+            json!({"background":{"model":"gpt-6.2-sol","endpoint":{"subscription":"chatgpt"}}});
+        if let Some(value) = thinking {
+            table["extract"] = json!({"thinking":value});
+        }
+        let calls = Calls::read(|name| {
+            Ok(match name {
+                SETTING => Some(table.to_string()),
+                "PSYCHE_HOME" => Some("/state".into()),
+                _ => None,
+            })
+        })?;
+        plan_on(&calls, Format::Responses, false)
+    };
+    for (chosen, expected) in [(None, "low"), (Some("default"), ""), (Some("high"), "high")] {
+        assert_eq!(
+            resolve(chosen)
+                .unwrap()
+                .route(CallKind::Extract)
+                .profile
+                .effort,
+            expected
+        );
+    }
+    for chosen in ["off", "minimal"] {
+        let error = resolve(Some(chosen)).err().unwrap();
+        assert!(error.contains("extract") && error.contains("low"));
+    }
+}

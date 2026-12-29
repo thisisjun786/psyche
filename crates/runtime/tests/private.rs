@@ -383,11 +383,14 @@ async fn model_errors_and_deadlines_keep_one_receipt_per_attempt() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn exhausted_incomplete_answers_count_even_when_the_last_retry_is_silent() {
-    for first in [
-        Script::Stream(vec![Piece::End(Stop::CutOff)]),
-        Script::Stream(vec![Piece::Text("{".into())]),
-        Script::Partial(ModelError::Later { after_ms: Some(1) }),
+async fn exhausted_private_retries_distinguish_cutoff_from_lost_streams() {
+    for (first, counted) in [
+        (Script::Stream(vec![Piece::End(Stop::CutOff)]), true),
+        (Script::Stream(vec![Piece::Text("{".into())]), false),
+        (
+            Script::Partial(ModelError::Later { after_ms: Some(1) }),
+            false,
+        ),
     ] {
         let (runtime, log) = host(vec![
             first,
@@ -395,7 +398,11 @@ async fn exhausted_incomplete_answers_count_even_when_the_last_retry_is_silent()
             Script::Fail(ModelError::Later { after_ms: None }),
         ]);
         let result = runtime.private(retry_run(), None, &Cancel::default()).await;
-        assert_eq!(result.end, PrivateEnd::Unreadable);
+        if counted {
+            assert_eq!(result.end, PrivateEnd::Unreadable);
+        } else {
+            assert!(matches!(result.end, PrivateEnd::ModelFailed(_)));
+        }
         assert_eq!(result.usage.len(), 3);
         assert_eq!(log.requests.lock().unwrap().len(), 1);
         let sends = log.sends.lock().unwrap();

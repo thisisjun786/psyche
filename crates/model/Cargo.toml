@@ -24,6 +24,10 @@ tokio = { version = "1", features = ["rt", "time", "macros", "net", "sync"] }
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1", features = ["process"] }
 
+# 2.x shares core-foundation 0.9 with reqwest's system-proxy support.
+[target.'cfg(target_os = "macos")'.dependencies]
+security-framework = "2.11.1"
+
 [dev-dependencies]
 tempfile = "3"
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs"] }

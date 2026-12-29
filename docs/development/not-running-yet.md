@@ -31,6 +31,15 @@ The workspace runs the method library, `crates/method/tests/layers.rs` and `crat
 
 The offline model test in `crates/embed/tests/offline.rs` and the ignored test in `apps/psyche-core/tests/recall_models.rs` require both default models in `PSYCHE_EMBED_CACHE`. CI does not download them.
 
+## RIYA
+
+Two ignored tests write one entry to the login keychain of a Mac and remove it. CI has no macOS job. Linux runs the same conversation test with a script in place of `secret-tool`, not against a real Secret Service. On a Mac with an unlocked login keychain, run:
+
+```sh
+cargo test --locked -p psyche-model --lib keychain -- --include-ignored
+cargo test --locked -p psyche-core --test keychain -- --include-ignored
+```
+
 ## Checks that are missing
 
 | Check | Why |

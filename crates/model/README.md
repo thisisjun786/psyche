@@ -158,9 +158,11 @@ Tests use local servers and contact no provider.
 
 Use HTTPS for a gateway on another computer. External mode allows HTTP and sends
 both the API key and the entire request unencrypted. RIYA accepts HTTP only on
-loopback and takes an absolute `RIYA_FILE:` reference in `ICARUS_API_KEY`.
-Only RIYA reads the provider key. Loopback addresses and
-`localhost` bypass proxies. Other hosts follow system proxy settings, including
+loopback and takes an absolute `RIYA_FILE:` or a `RIYA_KEYCHAIN:` reference in
+`ICARUS_API_KEY`. Without one it reads the keychain entry for `RIYA_ACCOUNT`.
+RIYA alone sends the provider key. A host reads a keychain key through
+`keychain::Entry` before it opens a session, only to mask it.
+Loopback addresses and `localhost` bypass proxies. Other hosts follow system proxy settings, including
 `NO_PROXY`. The client never follows redirects.
 
 ## Prepare a request

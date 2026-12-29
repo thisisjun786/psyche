@@ -31,6 +31,8 @@ Usage:
   psyche login grok-direct [ACCOUNT] [--device]
                                        The same for Grok, with your own xAI client ID
   psyche accounts                       Show the limits known for each subscription sign-in
+  psyche key set|check|delete NAME      Keep a provider key in the system keychain. set reads
+                                       it from the terminal or stdin. Nothing shows it
   psyche models fetch                   Download the local models that search memory by meaning
   psyche start | stop | status          Run the database and report when it is ready
   psyche migrate                        Bring the database up to this version
@@ -48,7 +50,8 @@ Usage:
 PSYCHE_SEAT_POSTGRES selects the database: \"managed\" for the one Psyche runs, or
 the address of a local PostgreSQL server. Neither replaces the other on failure.
 Maintenance requires PSYCHE_RECOVERY. See the recovery guide in the Core README.
-Live commands require ICARUS_BASE_URL and ICARUS_API_KEY, or
+Live commands require ICARUS_BASE_URL and ICARUS_API_KEY. PSYCHE_GATEWAY=RIYA takes
+the key from the keychain entry named by RIYA_ACCOUNT if ICARUS_API_KEY is unset. Or set
 PSYCHE_GATEWAY=claude-subscription, chatgpt-subscription, codex-subscription
 (ChatGPT through the official client), grok-subscription or
 grok-direct-subscription for a subscription signed in here.

@@ -273,6 +273,62 @@ fn a_judge_reviews_a_repeated_correction_but_only_the_person_approves_it() {
 }
 
 #[test]
+fn a_judge_also_reviews_a_correction_that_was_only_said() {
+    let root = tempfile::tempdir().unwrap();
+    let writer = judging(|_, _| json!({"yes":0.95}));
+    let mut command = command_to(root.path(), &writer.base_url());
+    command.env("PSYCHE_ADAPTATION", "2");
+    let mut rpc = Rpc::open(command, "books");
+    for name in ["alpha", "beta"] {
+        case(&mut rpc, "invoices", name, "sam");
+        rpc.say("From now on, put commas in the totals.");
+    }
+    let end = Instant::now() + Duration::from_secs(20);
+    let rule = loop {
+        let rule = rpc.ask(json!({"type":"rules"}))["rules"][0].clone();
+        if rule.get("advice").is_some() || Instant::now() > end {
+            break rule;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    assert_eq!(rule["advice"], "supported", "{rule}");
+    assert_eq!(rule["applies"], true, "said in this case: {rule}");
+}
+
+#[test]
+fn advice_follows_the_corrections_it_was_compared_with() {
+    let root = tempfile::tempdir().unwrap();
+    // Yes to "does it hold elsewhere" and to every "do the two conflict".
+    let writer = judging(|_, _| json!({"yes":0.95}));
+    let mut command = command_to(root.path(), &writer.base_url());
+    command.env("PSYCHE_ADAPTATION", "2");
+    let mut rpc = Rpc::open(command, "books");
+    let advised = |rpc: &mut Rpc, wanted: &str| {
+        let end = Instant::now() + Duration::from_secs(20);
+        loop {
+            let rule = rpc.ask(json!({"type":"rules"}))["rules"][0].clone();
+            if rule["advice"] == wanted {
+                break;
+            }
+            assert!(Instant::now() < end, "never {wanted}: {rule}");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+    for name in ["alpha", "beta"] {
+        case(&mut rpc, "invoices", name, "sam");
+        let seq = rpc.say(&format!("The totals of {name} are hard to read."));
+        correct(&mut rpc, seq, "method", "direct");
+    }
+    advised(&mut rpc, "supported");
+    rpc.say("From now on, write totals without commas.");
+    advised(&mut rpc, "conflict");
+    let list = rpc.ask(json!({"type":"rules"}));
+    let other = list["rules"][1].clone();
+    decide(&mut rpc, &other, "withdraw", None);
+    advised(&mut rpc, "supported");
+}
+
+#[test]
 fn personal_corrections_never_reach_someone_else() {
     for kind in ["greeting", "personal", "promise", "ambiguous"] {
         let desk = Desk::new();

@@ -24,6 +24,9 @@ pub(super) const DEADLINE_MS: u64 = 60_000;
 pub(crate) struct ModelJudge {
     pub host: PrivateHost,
     pub profile: CallProfile,
+    pub seat: Arc<dyn Commit>,
+    /// What the questions quote. Withdrawing any of it voids the answers.
+    pub sources: Vec<SourceRef>,
 }
 
 fn name(index: usize) -> String {
@@ -135,7 +138,15 @@ impl JudgmentOutlet for ModelJudge {
                 },
             };
             let all = |reason| Ok(vec![Err(reason); questions.len()]);
-            match self.host.private(run, None, cancel).await.end {
+            let end = self.host.private(run, None, cancel).await.end;
+            // The host checked the sources before it asked. Answering took time.
+            let standing = psyche_runtime::host::fallen(self.seat.as_ref(), &self.sources)
+                .await
+                .is_ok_and(|gone| gone.is_empty());
+            if !standing {
+                return Err(JudgmentError::StaleRevision);
+            }
+            match end {
                 PrivateEnd::Answer(Json(text)) => {
                     let answers: Value = serde_json::from_str(&text).unwrap_or_default();
                     Ok(questions

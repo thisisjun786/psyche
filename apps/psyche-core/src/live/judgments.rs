@@ -410,7 +410,12 @@ impl Judge {
             Some(route) => Self::Dedicated(route),
             None => {
                 let (host, profile) = tiers.judge(model);
-                let judge = Box::new(ModelJudge { host, profile });
+                let judge = Box::new(ModelJudge {
+                    host,
+                    profile,
+                    seat: seat.clone(),
+                    sources: vec![],
+                });
                 Self::Model { judge, seat, owner }
             }
         }
@@ -440,8 +445,10 @@ impl Judge {
                     deadline: after(model_judge::DEADLINE_MS),
                 };
                 let judge = ModelJudge {
-                    host: judge.host.guarded(seat.clone(), sources),
+                    host: judge.host.guarded(seat.clone(), sources.clone()),
                     profile: judge.profile.clone(),
+                    seat: seat.clone(),
+                    sources,
                 };
                 (scope, Box::new(judge))
             }

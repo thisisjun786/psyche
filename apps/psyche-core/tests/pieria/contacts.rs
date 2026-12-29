@@ -167,6 +167,20 @@ fn silence_backs_off_and_a_request_to_stop_cancels_what_waits() {
 }
 
 #[test]
+fn a_request_for_quiet_never_loosens_a_stop_sent_at_the_same_time() {
+    let desk = Desk::new(9, 1);
+    let (mut ada, mut ben) = (desk.open("ada"), desk.open("ben"));
+    for _ in 0..12 {
+        std::thread::scope(|both| {
+            both.spawn(|| ada.say("당분간 연락하지 말아줘"));
+            both.spawn(|| ben.say("조용히 해줘"));
+        });
+        assert_eq!(room(&mut ada)["preference"], "stopped");
+        ada.ask(json!({"type":"contacts","preference":"open"}));
+    }
+}
+
+#[test]
 fn a_korean_request_for_quiet_closes_the_room_until_the_person_opens_it() {
     let desk = Desk::new(9, 1);
     for (words, preference) in [
@@ -224,6 +238,43 @@ fn judged(yes: f64, action: &'static str, words: &str) -> (Value, Vec<Value>) {
         )
         .expect("a check-in is sent or reported");
     (event, private(&writer))
+}
+
+#[test]
+fn forgetting_a_message_voids_a_judgment_that_is_reading_it() {
+    let mut desk = Desk::new(9, 1);
+    desk.policy.as_object_mut().unwrap().remove("decision");
+    let (asked, waiting) = std::sync::mpsc::channel();
+    let (release, held) = std::sync::mpsc::channel::<()>();
+    let held = std::sync::Mutex::new(held);
+    let writer = judging(move |kind, _| {
+        if kind == "yes" {
+            let _ = asked.send(());
+            let _ = held.lock().unwrap().recv_timeout(Duration::from_secs(20));
+        }
+        match kind {
+            "yes" => json!({"yes":0.95}),
+            "grade" => json!({"choice":1,"confidence":0.95}),
+            _ => json!({"choice":"answer","confidence":0.95}),
+        }
+    });
+    let mut command = desk.command("ada");
+    command.env("ICARUS_BASE_URL", writer.base_url());
+    let mut rpc = Rpc::open(command, "ada");
+    let seq = rpc.say("I have an exam in ten minutes.");
+    rpc.say("The invoice is paid.");
+    check_in(&mut rpc, "Shall we plan the trip?");
+    waiting.recv_timeout(Duration::from_secs(20)).unwrap();
+    let forgotten = rpc.ask(json!({"type":"forget","seq":seq}));
+    assert_ne!(forgotten["type"], "error", "{forgotten}");
+    drop(release);
+    let event = rpc
+        .until(
+            |e| e["type"] == "check_in" || e["type"] == "check_in_dropped",
+            Duration::from_secs(20),
+        )
+        .expect("a check-in is sent or reported");
+    assert_eq!(event["type"], "check_in_dropped", "{event}");
 }
 
 #[test]

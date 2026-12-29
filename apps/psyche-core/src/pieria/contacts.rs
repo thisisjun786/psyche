@@ -409,24 +409,38 @@ impl Contacts {
     }
 
     pub async fn prefer(&self, value: ContactPreference) -> Result<(), &'static str> {
-        let cancelled = self
+        self.change(value, |_| true).await.map(drop)
+    }
+
+    /// `allowed` sees the preference that this change would replace, also when
+    /// another session has just written it. Returns its answer.
+    async fn change(
+        &self,
+        value: ContactPreference,
+        allowed: impl Fn(ContactPreference) -> bool,
+    ) -> Result<bool, &'static str> {
+        let (allowed, cancelled) = self
             .commit(|room| {
+                if !allowed(room.preference) {
+                    return Ok((None, (false, vec![])));
+                }
                 if room.preference == value {
-                    return Ok((None, vec![]));
+                    return Ok((None, (true, vec![])));
                 }
                 let gone = match value {
                     ContactPreference::Open => vec![],
                     _ => std::mem::take(&mut room.waiting).into_values().collect(),
                 };
                 let row = Row::new(PREFERENCE, &SavedPreference { preference: value });
-                Ok((Some(row), gone))
+                Ok((Some(row), (true, gone)))
             })
             .await?;
         for waiting in cancelled {
             self.refuse(waiting.agent, "contact_closed", &waiting.text);
         }
         self.wake.notify_one();
-        self.settled().await.map(drop)
+        self.settled().await?;
+        Ok(allowed)
     }
 
     /// Read the person's words before the model does. A request to stop is
@@ -440,11 +454,10 @@ impl Contacts {
             }
             Intent::Quiet => {
                 // Asking for quiet never loosens an earlier request to stop.
-                let stopped = self.load().await?.preference == ContactPreference::Stopped;
-                if !stopped {
-                    self.prefer(ContactPreference::Quiet).await?;
-                }
-                Ok(!stopped)
+                self.change(ContactPreference::Quiet, |old| {
+                    old != ContactPreference::Stopped
+                })
+                .await
             }
             Intent::Unclear => Ok(false),
             Intent::Reply => {

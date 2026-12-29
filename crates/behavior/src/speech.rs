@@ -309,14 +309,15 @@ mod english {
     }
 
     /// "Always" and "never" count only at the start, where they command.
+    /// "Next time" alone may mean once. It lasts only as an objection to the
+    /// answer just given: "No, next time put the total first".
     pub fn lasting(sentence: &str) -> bool {
-        const MARKS: [&str; 7] = [
+        const MARKS: [&str; 6] = [
             "from now on",
             "from here on",
             "going forward",
             "in future",
             "in the future",
-            "next time",
             "from this point on",
         ];
         const ASKS: [&str; 34] = [
@@ -326,9 +327,14 @@ mod english {
             "please ", "address ", "list ", "round ", "make ", "only ", "i want ",
         ];
         let command = |text: &str| after(text.trim_matches([' ', ',']), &ASKS).is_some();
-        let sentence = sentence
-            .trim_start_matches("no, ")
-            .trim_start_matches("please ");
+        let objection = sentence.strip_prefix("no, ");
+        if objection
+            .and_then(|rest| rest.strip_prefix("next time"))
+            .is_some_and(command)
+        {
+            return true;
+        }
+        let sentence = objection.unwrap_or(sentence).trim_start_matches("please ");
         if after(sentence, &["always ", "never "])
             .is_some_and(|rest| command(&format!("{rest} ")) && !rest.starts_with("mind"))
         {

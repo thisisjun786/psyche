@@ -21,8 +21,17 @@ const CONNECTIONS: usize = 4;
 /// The width of the default model. The first vector can still settle on another.
 const WIDTH: i32 = 384;
 
+/// Where this folder's durable memories are. The number scopes every query and
+/// grants nothing by itself.
+#[derive(Clone)]
+pub(crate) struct MemoryStore {
+    pub pool: Pool,
+    pub seat: i64,
+}
+
 pub(crate) struct RecallIndex {
     pool: Pool,
+    seat: i64,
     journal: String,
     /// Shared while a session uses the index. Starting it over needs it alone.
     gate: File,
@@ -53,7 +62,12 @@ async fn returned(past: &Sessions, owner: &Owner, view: &PgView) -> Result<bool,
 }
 
 impl RecallIndex {
-    pub fn new(mut config: Config, journal: String, gate: File) -> Result<Self, Failure> {
+    pub fn new(
+        mut config: Config,
+        journal: String,
+        seat: i64,
+        gate: File,
+    ) -> Result<Self, Failure> {
         config
             .connect_timeout(WAIT)
             .keepalives(true)
@@ -78,9 +92,17 @@ impl RecallIndex {
             .map_err(|_| Failure::new(Exit::Session, UNAVAILABLE))?;
         Ok(Self {
             pool,
+            seat,
             journal,
             gate,
         })
+    }
+
+    pub fn memories(&self) -> MemoryStore {
+        MemoryStore {
+            pool: self.pool.clone(),
+            seat: self.seat,
+        }
     }
 
     async fn view(&self, dims: i32) -> Result<PgView, Unsure> {

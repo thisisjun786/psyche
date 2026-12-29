@@ -110,6 +110,11 @@ Move the world without a conversation (needs people in cradle.json):
                                Speak for VISITOR, a character marked outside, one
                                JSON line per turn over stdin and stdout
 
+Look for open decisions that have waited too long:
+  psyche doctor [--sessions DIR]
+                               Warns after 183 days about decisions of this folder.
+                               Changes nothing. A warning still exits 0
+
 Run only:
   --wait-engines               Wait for the selected engines before exiting
   --jsonl                      Stream events instead of printing the answer text

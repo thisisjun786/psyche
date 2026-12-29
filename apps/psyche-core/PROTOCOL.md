@@ -187,7 +187,8 @@ it. A proposed rule can carry `advice` from a judge: `supported`, `conflict` or
 These requests need `PSYCHE_DECISIONS=on`. `Undecided` marks the message `seq` as
 an open decision or, without `seq` and `text`, only lists them. A
 `decision_question` can follow `ready` for one whose review is due. `Decide`
-answers with `confirm`, `keep_deferred` or `discard`. Both requests answer with
+answers with `confirm`, `keep_deferred` or `discard`, or with `pin` to keep the
+decision open past the 365 days after which it lapses. Both requests answer with
 `undecided`, which lists what is still open in this folder.
 
 ### Contacts

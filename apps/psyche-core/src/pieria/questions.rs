@@ -29,6 +29,18 @@ struct Saved {
     project: String,
     text: String,
     state: Decision,
+    /// The person wants to keep it open for as long as it takes.
+    #[serde(default)]
+    pinned: bool,
+}
+
+/// What a health check finds, without changing anything.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct Overdue {
+    /// Open for too long in this folder: its ID, how many days, and its words
+    /// unless the person has excluded some of them since.
+    pub here: Vec<(String, i64, Option<String>)>,
+    pub elsewhere: usize,
 }
 
 struct Kept {
@@ -77,6 +89,15 @@ impl Questions {
     }
 
     async fn load(&self) -> Result<(u64, Vec<Kept>), &'static str> {
+        let (latest, kept, stale) = self.scan().await?;
+        for seq in stale {
+            self.log.retire(seq).await?;
+        }
+        Ok((latest, kept))
+    }
+
+    /// The open rows, and those that a later one settled or replaced.
+    async fn scan(&self) -> Result<(u64, Vec<Kept>, Vec<u64>), &'static str> {
         const DAMAGED: &str = "Decision records are damaged.";
         let read = self.log.read().await?;
         let mut kept: Vec<Kept> = vec![];
@@ -110,15 +131,39 @@ impl Questions {
             }
             !settled
         });
-        for seq in stale {
-            self.log.retire(seq).await?;
+        Ok((read.latest, kept, stale))
+    }
+
+    /// Decisions of this owner that have been open for too long. It writes
+    /// nothing, and a finding is never an error.
+    pub async fn overdue(&self) -> Result<Overdue, &'static str> {
+        self.overdue_at(now()).await
+    }
+
+    pub(crate) async fn overdue_at(&self, now: Moment) -> Result<Overdue, &'static str> {
+        const DAY_MS: i64 = 24 * 60 * 60 * 1_000;
+        let (_, kept, _) = self.scan().await?;
+        let mut found = Overdue::default();
+        for Kept { saved, .. } in kept {
+            if !saved.state.doctor(now, saved.pinned) {
+                continue;
+            }
+            if saved.project != self.project {
+                found.elsewhere += 1;
+                continue;
+            }
+            let days = (now.0 - saved.state.opened_at().0) / DAY_MS;
+            let shown = self.exclusions.receipt(saved.text.clone());
+            let text = shown.filter(|shown| *shown == saved.text);
+            found.here.push((saved.decision, days, text));
         }
-        Ok((read.latest, kept))
+        Ok(found)
     }
 
     fn here<'a>(&self, kept: &'a [Kept], now: Moment) -> impl Iterator<Item = &'a Kept> {
-        kept.iter()
-            .filter(move |k| k.saved.project == self.project && !k.saved.state.expired(now, false))
+        kept.iter().filter(move |k| {
+            k.saved.project == self.project && !k.saved.state.expired(now, k.saved.pinned)
+        })
     }
 
     pub async fn list(&self, id: u64) -> Result<Event, &'static str> {
@@ -160,6 +205,7 @@ impl Questions {
                 project: self.project.clone(),
                 text: text.into(),
                 state: Decision::unresolved(now()),
+                pinned: false,
             };
             let row = Row::new(DECISION, &saved).from(source.clone());
             if self.log.append(latest, vec![row]).await?.is_some() {
@@ -178,16 +224,32 @@ impl Questions {
     /// Save the change. The next load erases what it replaced, and the whole
     /// decision once it is settled.
     async fn change(&self, decision: &str, event: Change) -> Result<(), &'static str> {
+        self.change_at(decision, event, now()).await
+    }
+
+    pub(crate) async fn change_at(
+        &self,
+        decision: &str,
+        event: Change,
+        now: Moment,
+    ) -> Result<(), &'static str> {
+        let apply = |saved: &mut Saved| saved.state.apply(event, now, saved.pinned);
+        self.update(decision, now, apply).await
+    }
+
+    async fn update(
+        &self,
+        decision: &str,
+        now: Moment,
+        change: impl Fn(&mut Saved) -> bool,
+    ) -> Result<(), &'static str> {
         for _ in 0..ATTEMPTS {
             let (latest, kept) = self.load().await?;
-            let Some(old) = self
-                .here(&kept, now())
-                .find(|k| k.saved.decision == decision)
-            else {
+            let Some(old) = self.here(&kept, now).find(|k| k.saved.decision == decision) else {
                 return Err(UNKNOWN);
             };
             let mut saved = old.saved.clone();
-            if !saved.state.apply(event, now(), false) {
+            if !change(&mut saved) {
                 return Ok(());
             }
             if self.replace(latest, old, &saved).await? {
@@ -203,12 +265,15 @@ impl Questions {
         decision: &str,
         choice: DecisionChoice,
     ) -> Result<Event, &'static str> {
-        let event = match choice {
-            DecisionChoice::Confirm => Change::Confirm,
-            DecisionChoice::KeepDeferred => Change::KeepDeferred,
-            DecisionChoice::Discard => Change::Discard,
-        };
-        self.change(decision, event).await?;
+        match choice {
+            DecisionChoice::Confirm => self.change(decision, Change::Confirm).await?,
+            DecisionChoice::KeepDeferred => self.change(decision, Change::KeepDeferred).await?,
+            DecisionChoice::Discard => self.change(decision, Change::Discard).await?,
+            DecisionChoice::Pin => {
+                let pin = |saved: &mut Saved| !std::mem::replace(&mut saved.pinned, true);
+                self.update(decision, now(), pin).await?;
+            }
+        }
         self.list(id).await
     }
 
@@ -217,11 +282,11 @@ impl Questions {
         self.due_at(now()).await
     }
 
-    async fn due_at(&self, now: Moment) -> Result<Option<Event>, &'static str> {
+    pub(crate) async fn due_at(&self, now: Moment) -> Result<Option<Event>, &'static str> {
         let (_, kept) = self.load().await?;
         let entries: Vec<_> = self
             .here(&kept, now)
-            .filter(|k| k.saved.state.eligible(now, false))
+            .filter(|k| k.saved.state.eligible(now, k.saved.pinned))
             .map(|k| Entry {
                 owner: &self.owner,
                 seat: self.owner.agent(),
@@ -254,7 +319,7 @@ impl Questions {
         }))
     }
 
-    /// Only a question that was handed to the screen starts the pause.
+    /// Only a question that was written out to the person starts the pause.
     pub async fn delivered(&self, decision: &str) -> Result<(), &'static str> {
         self.change(decision, Change::Delivered { at: now() }).await
     }
@@ -338,6 +403,51 @@ mod tests {
         assert_eq!(gone, Err(UNKNOWN));
         let stored = std::fs::read_dir(dir.path()).unwrap().count();
         assert!(stored > 0);
+    }
+
+    #[tokio::test]
+    async fn doctor_reports_long_open_decisions_without_changing_them() {
+        const DAY: i64 = 24 * 60 * 60 * 1_000;
+        let dir = tempfile::tempdir().unwrap();
+        let seat: Arc<dyn CoreSeat> = Arc::new(crate::seat::open(dir.path().join("seat")).unwrap());
+        let owner = Owner::new("desk", "sam", "ada").unwrap();
+        let rules = || Exclusions::open(dir.path(), &owner, &[]).unwrap();
+        let at = |folder: &str| Questions::new(seat.clone(), owner.clone(), folder, rules());
+        let here = at("/work");
+        here.open().await.unwrap();
+        let mut ids = vec![];
+        for (line, text) in [("line/1", "Which bank"), ("line/2", "Which boat")] {
+            let listed = views(here.note(1, source(line), text).await.unwrap());
+            ids.push(
+                listed
+                    .into_iter()
+                    .find(|d| d.text == text)
+                    .unwrap()
+                    .decision,
+            );
+        }
+        let pinned = here.decide(2, &ids[1], DecisionChoice::Pin).await.unwrap();
+        assert_eq!(views(pinned).len(), 2);
+        let day = |days: i64| Moment(now().0 + days * DAY + DAY / 24);
+        let before = here.log.latest().await.unwrap();
+        assert_eq!(here.overdue_at(day(182)).await, Ok(Overdue::default()));
+        let found = here.overdue_at(day(183)).await.unwrap();
+        let bank = (ids[0].clone(), 183, Some("Which bank".into()));
+        assert_eq!(found.here.len(), 2);
+        assert!(found.here.contains(&bank), "{found:?}");
+        // Another folder learns that there is something, not what.
+        let other = at("/other").overdue_at(day(183)).await.unwrap();
+        assert_eq!((other.here.len(), other.elsewhere), (0, 2));
+        // Only the pinned one outlives a year, and it can still be settled.
+        let found = here.overdue_at(day(365)).await.unwrap();
+        assert_eq!(found.here.len(), 1);
+        assert_eq!(found.here[0].0, ids[1]);
+        assert_eq!(here.log.latest().await.unwrap(), before);
+        here.change_at(&ids[1], Change::Confirm, day(400))
+            .await
+            .unwrap();
+        let settled = at("/other").overdue_at(day(400)).await.unwrap();
+        assert_eq!(settled, Overdue::default());
     }
 
     #[tokio::test]

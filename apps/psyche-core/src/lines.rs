@@ -149,7 +149,7 @@ pub fn command(line: &str, id: u64, run: Option<&str>) -> Result<Request, &'stat
             })
         }
         "/decide" => {
-            const USAGE: &str = "expected /decide DECISION confirm, keep_deferred or discard";
+            const USAGE: &str = "expected /decide DECISION confirm, keep_deferred, discard or pin";
             let mut fields = args.split_whitespace();
             let (Some(decision), Some(choice), None) =
                 (fields.next(), fields.next(), fields.next())

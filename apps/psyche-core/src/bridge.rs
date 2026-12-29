@@ -882,7 +882,10 @@ async fn ask(
             return Ok(());
         };
         let decision = decision.clone();
-        if crate::pieria::contacts::show(events, Box::new(event)).await {
+        // Waiting in the queue is no delivery. The session can end first.
+        let (done, shown) = tokio::sync::oneshot::channel();
+        let input = Input::Shown(Box::new(event), done);
+        if crate::pieria::contacts::hand(events, input).await && shown.await.is_ok() {
             open.delivered(&decision).await?;
         }
         Ok::<(), &str>(())

@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: MIT
 use super::*;
-use crate::mind::{ports::View, recall::Ranking};
+use crate::mind::{
+    ports::{Item, View},
+    recall::Ranking,
+};
 use serde_json::{Value, json};
 
 type Key = (Owner, String);
@@ -113,6 +116,7 @@ impl Sessions {
         mut query: Query<'_>,
         deadline: Instant,
         contested: &mut Option<(u64, u64)>,
+        ranks: &mut Vec<(u64, RankAudit)>,
     ) -> Result<Option<(Note, Vec<Quote>)>, PlugError> {
         let limit = query.chars;
         loop {
@@ -126,6 +130,15 @@ impl Sessions {
                 .unwrap_or_else(PoisonError::into_inner)
                 .observe(&result.ranking);
             *contested = result.contested;
+            *ranks = result
+                .ranking
+                .hits
+                .iter()
+                .filter_map(|hit| match (&hit.item, hit.audit) {
+                    (Item::Claim(seq), Some(audit)) => Some((*seq, audit)),
+                    _ => None,
+                })
+                .collect();
             let Some(note) = result.note else {
                 return Ok(None);
             };

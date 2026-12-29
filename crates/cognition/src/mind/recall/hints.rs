@@ -330,6 +330,7 @@ pub(super) fn topic(question: &str, now: Moment, offset: Option<i32>) -> Option<
         "thing",
         "things",
         "else",
+        "please",
         "뭐",
         "뭘",
         "뭐를",

@@ -19,7 +19,7 @@ impl Model for Paused {
         wire: &'a Wire,
         cancel: &'a Cancel,
     ) -> BoxFuture<'a, Result<Box<dyn Answering + 'a>, ModelError>> {
-        if common::input(wire) == "inspect" {
+        if common::input(wire).ends_with("inspect") {
             *self.cancelled.lock().unwrap() = Some(cancel.clone());
             self.started.notify_one();
             return Box::pin(std::future::pending());

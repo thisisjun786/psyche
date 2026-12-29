@@ -240,10 +240,7 @@ async fn exhausted_later_retries_refund_the_claim_until_the_gateway_recovers() {
             .await;
         let rows = seat.read("two", &owner, 0, 9).await.unwrap();
         if wake < 4 {
-            assert_eq!(
-                work.outcome,
-                Outcome::ModelFailed("model retries exhausted".into())
-            );
+            assert_eq!(work.outcome, Outcome::ModelLater { after_ms: 1 });
             assert_eq!(work.usage, [Usage::default(), Usage::default()]);
             assert!(rows.is_empty());
             assert!(seat.done("two", &owner, 0, 9).await.unwrap().is_empty());

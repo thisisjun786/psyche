@@ -104,7 +104,7 @@ impl Model for SlowChild {
         wire: &'a Wire,
         cancel: &'a Cancel,
     ) -> BoxFuture<'a, Result<Box<dyn Answering + 'a>, ModelError>> {
-        if common::input(wire) == "inspect" {
+        if common::input(wire).ends_with("inspect") {
             self.attempts.fetch_add(1, SeqCst);
             return Box::pin(std::future::pending());
         }
@@ -178,7 +178,7 @@ impl Model for Attempt {
     ) -> BoxFuture<'a, Result<Box<dyn Answering + 'a>, ModelError>> {
         Box::pin(async move {
             let body: serde_json::Value = serde_json::from_slice(&wire.bytes).unwrap();
-            let child = common::input(wire) == "inspect";
+            let child = common::input(wire).ends_with("inspect");
             let pieces = if body["messages"].as_array().unwrap().len() == 1 {
                 let (id, tool, args) = if !child && self.0 == "named" {
                     (

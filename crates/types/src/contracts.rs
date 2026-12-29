@@ -286,6 +286,10 @@ pub enum PrivateEnd {
     LocalPolicyBlock,
     /// The model failed or the stream broke before completion. Return the try.
     ModelFailed(String),
+    /// The provider is busy and named how long to wait. Return the try.
+    ModelLater {
+        after_ms: u64,
+    },
 }
 pub struct Finished {
     pub end: PrivateEnd,

@@ -215,10 +215,11 @@ impl Background {
                     let previous = held.take();
                     let prior_refusal = refused_until.take();
                     let cause = match result.outcome {
-                        Outcome::ModelFailed(_) => Module::Gateway,
+                        Outcome::ModelFailed(_) | Outcome::ModelLater { .. } => Module::Gateway,
                         Outcome::Unsure(_) => Module::Mnemosyne,
                         _ => module.clone(),
                     };
+                    let mut asked = Duration::ZERO;
                     let (reason, stop_on_close) = match result.outcome {
                         Outcome::Committed(Committed::Written(_) | Committed::Already(_))
                         | Outcome::Already => {
@@ -366,6 +367,11 @@ impl Background {
                             break;
                         }
                         Outcome::ModelFailed(_) => ("model unavailable", false),
+                        // Waiting for a limit to pass must not hold up exit.
+                        Outcome::ModelLater { after_ms } => {
+                            asked = Duration::from_millis(after_ms);
+                            ("model busy", true)
+                        }
                         Outcome::Worker(_) => ("worker could not select work", false),
                         Outcome::Unsure(_) => ("engine storage could not confirm the step", false),
                         // Ask for fresh work, never replay a rejected or uncertain write.
@@ -388,10 +394,13 @@ impl Background {
                     // Connection and selection failures have no such receipt.
                     // A withdrawn or superseded proposal also needs a fresh
                     // selection. It says nothing about engine availability.
+                    // Neither does a provider that only names a time to wait,
+                    // so a short rate limit never ends the person's turn.
                     if !matches!(
                         result.outcome,
                         Outcome::Unreadable
                             | Outcome::ModelRefused(..)
+                            | Outcome::ModelLater { .. }
                             | Outcome::BudgetDeferred(_)
                             | Outcome::Refused(
                                 Refusal::Changed | Refusal::NotHeld | Refusal::Withdrawn
@@ -422,7 +431,7 @@ impl Background {
                             worker.name()
                         ));
                     }
-                    let delay = Duration::from_secs((1 << failures.min(6)).min(60));
+                    let delay = Duration::from_secs((1 << failures.min(6)).min(60)).max(asked);
                     failures = failures.saturating_add(1);
                     // Wakes coalesce during backoff. Only shutdown may cut it short.
                     tokio::select! {

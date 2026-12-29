@@ -13,6 +13,8 @@ const DEEPEST: usize = 48;
 /// The most bytes read to find the end of a span's words and of its attribute list.
 const SPAN_WORDS: usize = 300;
 const SPAN_LIST: usize = 256;
+/// The most bytes read to find the end of a footnote's label.
+const NOTE_LABEL: usize = 256;
 const HUES: [&str; 9] = [
     "red", "orange", "yellow", "green", "teal", "blue", "purple", "pink", "gray",
 ];
@@ -87,7 +89,7 @@ pub(crate) fn parse(text: &str) -> Option<Node> {
         text = escaped.into();
         added = escapes;
     }
-    let events: Vec<_> = Parser::new_ext(&text, options).into_offset_iter().collect();
+    let events: Vec<_> = events(&text, options).collect();
     let mut markers = if plain {
         Vec::new()
     } else {
@@ -96,6 +98,15 @@ pub(crate) fn parse(text: &str) -> Option<Node> {
     markers.append(&mut added);
     markers.sort_by_key(|marker| marker.start);
     Tree::new(&text, &markers, !plain).read(events)
+}
+
+/// The parser's events, each with where it stands in `text`. With tabs and wide
+/// characters, the parser can report places inside a character.
+fn events(text: &str, options: Options) -> impl Iterator<Item = (Event<'_>, Range<usize>)> {
+    let place = |at| text.floor_char_boundary(at);
+    Parser::new_ext(text, options)
+        .into_offset_iter()
+        .map(move |(event, range)| (event, place(range.start)..place(range.end)))
 }
 
 struct Tree<'a> {
@@ -398,13 +409,14 @@ fn without(text: &str, range: &Range<usize>, source: &str, markers: &[Range<usiz
 
 /// Where `[words]{.blue}` marks a color: its bracket, and what closes it.
 fn color_markers(text: &str, events: &[(Event<'_>, Range<usize>)]) -> Vec<Range<usize>> {
-    let mut found: Vec<Range<usize>> = Vec::new();
+    let mut found: Vec<(usize, usize, usize)> = Vec::new();
     if !text.contains("]{") {
-        return found;
+        return Vec::new();
     }
     let bytes = text.as_bytes();
     let mut limit = text.len();
     let mut code = false;
+    let mut shown_text = Vec::new();
     for (event, range) in events {
         match event {
             Event::Start(Tag::CodeBlock(_)) => code = true,
@@ -413,6 +425,7 @@ fn color_markers(text: &str, events: &[(Event<'_>, Range<usize>)]) -> Vec<Range<
                 limit = range.end
             }
             Event::Text(shown) if !code && text.get(range.clone()) == Some(shown) => {
+                shown_text.push(range);
                 for at in range.clone().filter(|at| bytes[*at] == b'[') {
                     let image = at > 0 && bytes[at - 1] == b'!' && !escaped(bytes, at - 1);
                     let note = bytes.get(at + 1) == Some(&b'^');
@@ -420,15 +433,24 @@ fn color_markers(text: &str, events: &[(Event<'_>, Range<usize>)]) -> Vec<Range<
                         continue;
                     }
                     if let Some((close, end)) = color_span(&bytes[..limit], at) {
-                        found.push(at..at + 1);
-                        found.push(close..end);
+                        found.push((at, close, end));
                     }
                 }
             }
             _ => {}
         }
     }
-    found
+    // A bracket in a code span closes nothing.
+    found.retain(|(_, close, _)| {
+        let next = shown_text.partition_point(|range| range.end <= *close);
+        shown_text
+            .get(next)
+            .is_some_and(|range| range.contains(close))
+    });
+    let pairs = found.into_iter();
+    pairs
+        .flat_map(|(at, close, end)| [at..at + 1, close..end])
+        .collect()
 }
 
 /// Whether an odd number of backslashes stands before `at`.
@@ -518,13 +540,12 @@ fn fence_formulas(text: &str, options: Options) -> Option<String> {
     if !text.contains("$$") {
         return None;
     }
-    let code = Parser::new_ext(text, options).into_offset_iter();
-    let code: Vec<_> = code
+    let code: Vec<_> = events(text, options)
         .filter(|(event, _)| matches!(event, Event::Start(Tag::CodeBlock(_) | Tag::HtmlBlock)))
         .map(|(_, range)| range)
         .collect();
     let mut out = String::with_capacity(text.len());
-    let mut open = None;
+    let mut open: Option<Formula> = None;
     let mut start = 0;
     for line in text.split_inclusive('\n') {
         let body = line.trim_start_matches([' ', '\t', '>']);
@@ -536,29 +557,49 @@ fn fence_formulas(text: &str, options: Options) -> Option<String> {
         let at = start + prefix.len();
         start += line.len();
         // Leaving the quote that holds a formula ends it.
-        open = open.filter(|(_, within)| quotes >= *within);
-        let fence = match open {
-            Some((least, _)) => run >= least && info.trim().is_empty(),
-            None => run >= 2 && !info.contains('$') && !code.iter().any(|c| c.contains(&at)),
-        };
-        if !fence {
-            out.push_str(line);
-            continue;
+        if let Some(left) = open.take_if(|formula| quotes < formula.quotes) {
+            left.write(&mut out);
         }
-        out.push_str(prefix);
-        out.push_str(if open.is_none() {
-            "~~~~~~math "
+        let closed = |formula: &mut Formula| run >= formula.run && info.trim().is_empty();
+        if let Some(formula) = open.take_if(closed) {
+            let fence = formula.write(&mut out);
+            out.push_str(prefix);
+            out.push_str(&fence);
+            out.push_str(info);
+        } else if let Some(formula) = &mut open {
+            formula.lines.push_str(line);
         } else {
-            "~~~~~~"
-        });
-        out.push_str(info);
-        open = if open.is_none() {
-            Some((run, quotes))
-        } else {
-            None
-        };
+            out.push_str(prefix);
+            if run >= 2 && !info.contains('$') && !code.iter().any(|c| c.contains(&at)) {
+                let lines = format!("math {info}");
+                open = Some(Formula { run, quotes, lines });
+            } else {
+                out.push_str(body);
+            }
+        }
+    }
+    if let Some(cut_off) = open {
+        cut_off.write(&mut out);
     }
     Some(out)
+}
+
+/// A formula block being read: its fence's dollars, the quotes around it and its lines.
+struct Formula {
+    run: usize,
+    quotes: usize,
+    lines: String,
+}
+
+impl Formula {
+    /// Writes the lines after a code fence that none of them can close, and returns the fence.
+    fn write(self, out: &mut String) -> String {
+        let runs = self.lines.split(|c| c != '~').map(str::len);
+        let fence = "~".repeat(runs.max().unwrap_or(0).max(2) + 1);
+        out.push_str(&fence);
+        out.push_str(&self.lines);
+        fence
+    }
 }
 
 /// What follows a list item's marker, when `line` starts with one.
@@ -577,7 +618,7 @@ fn after_marker(line: &str) -> Option<&str> {
 /// kept apart from a bracket after it. Also returns where the added characters are.
 fn escape_literals(text: &str, options: Options) -> Option<(String, Vec<Range<usize>>)> {
     let math = options.contains(Options::ENABLE_MATH) && text.contains('$');
-    if !math && !["://", "www.", "]:"].iter().any(|mark| text.contains(mark)) {
+    if !math && !text.contains(['*', '_', '~', '^']) {
         return None;
     }
     let bytes = text.as_bytes();
@@ -586,7 +627,7 @@ fn escape_literals(text: &str, options: Options) -> Option<(String, Vec<Range<us
     let mut labels = Vec::new();
     let mut references = Vec::new();
     let (mut inert, mut linked) = (0_usize, 0);
-    for (event, range) in Parser::new_ext(text, options).into_offset_iter() {
+    for (event, range) in events(text, options) {
         match event {
             Event::Start(Tag::CodeBlock(_)) => inert += 1,
             Event::End(TagEnd::CodeBlock) => inert -= 1,
@@ -631,9 +672,14 @@ fn escape_literals(text: &str, options: Options) -> Option<(String, Vec<Range<us
         .into_iter()
         .filter(|(label, _)| labels.contains(label));
     // Any text between the two will do: it is left out of the answer again.
-    let joined = joined.map(|(_, after)| (after, '.'));
-    let notes = notes.into_iter().map(|at| (at, '\n'));
-    let escapes = escapes.into_iter().map(|at| (at, '\\'));
+    let joined = joined.map(|(_, after)| (after, ".".to_owned()));
+    let notes = notes.into_iter().map(|at| {
+        // The new line stays in the quote or the list item it splits.
+        let before = &text[..at];
+        let line = before.rfind('\n').map_or(0, |end| end + 1);
+        (at, format!("\n{}", &before[line..]))
+    });
+    let escapes = escapes.into_iter().map(|at| (at, "\\".to_owned()));
     let mut edits: Vec<_> = notes.chain(escapes).chain(joined).collect();
     if edits.is_empty() {
         return None;
@@ -645,8 +691,8 @@ fn escape_literals(text: &str, options: Options) -> Option<(String, Vec<Range<us
     let mut from = 0;
     for (at, mark) in edits {
         out.push_str(&text[from..at]);
-        added.push(out.len()..out.len() + 1);
-        out.push(mark);
+        added.push(out.len()..out.len() + mark.len());
+        out.push_str(&mark);
         from = at;
     }
     out.push_str(&text[from..]);
@@ -656,14 +702,15 @@ fn escape_literals(text: &str, options: Options) -> Option<(String, Vec<Range<us
 /// The label of the `[^label]` at `at`, in lower case, and where its bracket ends.
 fn note_label(text: &str, at: usize) -> Option<(String, usize)> {
     let rest = text.get(at..)?.strip_prefix("[^")?;
-    let len = rest.find(|c: char| c == ']' || c.is_whitespace())?;
+    let end = |b: u8| b == b']' || b.is_ascii_whitespace();
+    let len = rest.bytes().take(NOTE_LABEL).position(end)?;
     (len > 0 && rest[len..].starts_with(']')).then(|| (rest[..len].to_lowercase(), at + len + 3))
 }
 
 /// Whether a line inside a paragraph starts a footnote, `[^label]: text`, at `at`.
 fn footnote_line(text: &str, at: usize) -> bool {
     note_label(text, at).is_some_and(|(_, end)| text[end..].starts_with(':'))
-        && text[..at].trim_end_matches(' ').ends_with('\n')
+        && text[..at].trim_end_matches([' ', '>']).ends_with('\n')
 }
 
 /// A footnote reference with `[` or `(` right after it, which the parser reads as a link.
@@ -679,7 +726,10 @@ fn joined_reference(text: &str, at: usize) -> Option<(String, usize)> {
 fn bare_link(text: &str, at: usize) -> Option<usize> {
     let rest = text.get(at..)?;
     let schemes = ["https://", "http://", "ftp://", "www."];
-    let scheme = schemes.iter().find(|scheme| rest.starts_with(**scheme))?;
+    let scheme = schemes.iter().find(|scheme| {
+        let start = rest.get(..scheme.len());
+        start.is_some_and(|start| start.eq_ignore_ascii_case(scheme))
+    })?;
     let before = text[..at].bytes().next_back();
     if before.is_some_and(|b| !b.is_ascii_whitespace() && !b"*_~(|".contains(&b)) {
         return None;

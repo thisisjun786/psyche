@@ -388,6 +388,8 @@ mod tests {
                 "[3] last",
             ],
         );
+        shows("> a[^1]\n> [^1]: b", &["> a[1]", "", "[1] b"]);
+        shows("- a[^1]\n  [^1]: b\n- c", &["- a[1]", "- c", "", "[1] b"]);
         // A bracket right after a reference does not hide the footnote.
         shows(
             "a[^1][b] c[^1](d)\n\n[^1]: e",
@@ -408,6 +410,7 @@ mod tests {
         );
         let links = "https://x.org/*/a/*/b www.x.org/_c_/d (https://x.org/~~e~~/f)";
         shows(links, &[links]);
+        shows("HTTPS://x.org/_a_/b", &["HTTPS://x.org/_a_/b"]);
         shows("**https://x.org**", &["https://x.org"]);
     }
 
@@ -441,6 +444,7 @@ mod tests {
             shows(text, &[text]);
         }
         shows("`[a]{.red}` \\[b]{.red}", &["[a]{.red} [b]{.red}"]);
+        shows("[a `]{.red}` b", &["[a ]{.red} b"]);
         // Logic and reply forms turn every extension off.
         shows("[a]{.red} $b$ {#if x}", &["[a]{.red} $b$ {#if x}"]);
         shows("> [!NOTE]\n> [a]{.red}", &["> [!NOTE] [a]{.red}"]);
@@ -465,6 +469,10 @@ mod tests {
         );
         shows("1. $$\n   x\n   $$\n2. y", &["1. x", "2. y"]);
         shows("```math\nx *y*\n```", &["x *y*"]);
+        shows(
+            "$$\na\n~~~~~~~\n+ b\n$$\nc",
+            &["a", "~~~~~~~", "+ b", "", "c"],
+        );
         shows("```sh\n$$\n```", &["```sh", "$$", "```"]);
     }
 

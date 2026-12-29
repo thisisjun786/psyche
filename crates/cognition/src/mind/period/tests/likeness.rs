@@ -219,3 +219,27 @@ fn a_shared_relation_outranks_shared_words() {
     ];
     assert_eq!(clash(&rows), Some((3, 4)));
 }
+
+#[test]
+fn an_opposite_relation_is_a_conflict_and_not_a_repeat() {
+    let feels = |seq, predicate: &str| {
+        let mut row = say(seq, &format!("Ada {predicate} tea."));
+        row.claim.relation = Some(Relation {
+            subject: "Ada".into(),
+            predicate: predicate.into(),
+            object: "tea".into(),
+        });
+        row
+    };
+    let link = |a, b| links(vec![a], vec![b], &[(2, 1)]);
+    let (likes, hates) = (feels(1, "likes"), feels(2, "hates"));
+    assert!(link(likes.clone(), hates.clone()).is_empty());
+    assert_eq!(clash(&[likes.clone(), hates]), Some((1, 2)));
+    // No list of opposites is complete. The predicate alone keeps them apart.
+    assert!(link(likes.clone(), feels(2, "rejects")).is_empty());
+    assert_eq!(link(likes, say(2, "Ada likes tea a lot.")), [pair(1, 2)]);
+    // Without a relation the words must show it.
+    assert!(link(say(1, "Ada likes tea."), say(2, "Ada hates tea.")).is_empty());
+    let korean = link(say(1, "준은 차를 좋아한다."), say(2, "준은 차를 싫어한다."));
+    assert!(korean.is_empty());
+}

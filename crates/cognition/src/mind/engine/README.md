@@ -42,7 +42,7 @@ shows the host connections with a file seat and an in-memory index.
 
 Register `period::Duplicate` to link repeated statements in code. It needs
 the same holder, frame, audience and kind, a cosine similarity of at least
-0.95 and no visible difference in names, numbers, dates, objects or
+0.95 and no visible difference in names, numbers, dates, relations or
 negation. Without vectors only identical text qualifies. The link cites
 both claims. Withdrawing either one removes the link and leaves the other.
 

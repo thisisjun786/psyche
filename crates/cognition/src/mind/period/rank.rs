@@ -29,9 +29,19 @@ fn negates(word: &str) -> bool {
             | "quit"
             | "former"
             | "formerly"
+            | "hate"
+            | "hates"
+            | "hated"
+            | "dislike"
+            | "dislikes"
+            | "disliked"
+            | "avoid"
+            | "avoids"
+            | "refuse"
+            | "refuses"
             | "안"
             | "못"
-    ) || ["않", "없", "아니", "그만"]
+    ) || ["않", "없", "아니", "그만", "싫"]
         .iter()
         .any(|s| word.contains(s))
 }
@@ -149,7 +159,7 @@ impl Topics {
         Self { rows, frequency }
     }
 
-    /// Visible in the words: another name, number, negation or value. Two
+    /// Visible in the words: another name, number, negation or relation. Two
     /// statements that differ so are not one, however close their vectors.
     pub(super) fn differ(&self, pair: Pair<'_>) -> bool {
         let a = &self.rows[&pair.old.seq];
@@ -158,7 +168,7 @@ impl Topics {
             || a.object
                 .as_ref()
                 .zip(b.object.as_ref())
-                .is_some_and(|(x, y)| x != y)
+                .is_some_and(|(x, y)| x != y || a.slot != b.slot)
             || a.names_more(b, &pair.fresh.claim.text)
             || b.names_more(a, &pair.old.claim.text)
     }
@@ -173,9 +183,14 @@ impl Topics {
         if a.slot.is_some() && a.slot == b.slot && a.object != b.object {
             return Some((true, shared));
         }
+        let turned = a.terms.symmetric_difference(&b.terms).any(|w| negates(w));
+        // The same two ends, joined the opposite way.
+        let ends = |t: &Topic| Some((t.slot.as_ref()?.0.clone(), t.object.clone()?));
+        if turned && ends(a).is_some() && ends(a) == ends(b) {
+            return Some((true, shared));
+        }
         // Extra detail alone is no conflict, unless it is a negation.
         let swapped = shared < a.terms.len() && shared < b.terms.len();
-        let turned = a.terms.symmetric_difference(&b.terms).any(|w| negates(w));
         (shared >= 2 && shared * 3 >= all && (swapped || turned)).then_some((false, shared))
     }
 

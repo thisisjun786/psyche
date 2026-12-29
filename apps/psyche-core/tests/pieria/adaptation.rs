@@ -178,6 +178,26 @@ fn a_correction_steers_every_later_turn_until_it_is_withdrawn() {
 }
 
 #[test]
+fn a_repeated_correction_has_the_last_word_again() {
+    let desk = Desk::new();
+    let mut rpc = desk.open("shop");
+    let (with, without) = (
+        "From now on, write totals with commas.",
+        "From now on, write totals without commas.",
+    );
+    for (said, last) in [(with, with), (without, without), (with, with)] {
+        rpc.say(said);
+        rpc.say("Go on.");
+        let request = desk.writer.requests().pop().unwrap();
+        let input = request["input"].to_string();
+        let after = &input[input.rfind("Go on.").unwrap()..];
+        let found = [with, without].map(|text| after.rfind(text));
+        let winner = if found[0] > found[1] { with } else { without };
+        assert_eq!(winner, last, "{after}");
+    }
+}
+
+#[test]
 fn a_spoken_correction_is_kept_like_a_command() {
     let desk = Desk::new();
     let mut rpc = desk.open("shop");

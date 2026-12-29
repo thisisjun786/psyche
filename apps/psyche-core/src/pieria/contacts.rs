@@ -546,7 +546,8 @@ impl Contacts {
         dropped.push(event);
     }
 
-    /// Withdrawn lines are already gone here, and exclusions apply again.
+    /// A withdrawn line keeps its place in the history without its words. Leave
+    /// it out, because citing it voids every answer. Exclusions apply again.
     fn moment(&self) -> Result<Moment, &'static str> {
         const UNREADABLE: &str = "Cannot read this conversation.";
         let items = self.db.history(&self.key).map_err(|_| UNREADABLE)?;
@@ -561,7 +562,8 @@ impl Contacts {
         });
         let mut lines = vec![];
         let mut sources = vec![];
-        for item in items.iter().rev() {
+        let standing = |item: &&Item| !entries.withdrawn.contains(&item.seq);
+        for item in items.iter().rev().filter(standing) {
             let (who, text) = match &item.event {
                 Entry::Words(message) => ("person", message.text.clone()),
                 Entry::Answer { answer, .. } => {

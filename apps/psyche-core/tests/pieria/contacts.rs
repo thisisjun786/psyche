@@ -275,6 +275,22 @@ fn forgetting_a_message_voids_a_judgment_that_is_reading_it() {
         )
         .expect("a check-in is sent or reported");
     assert_eq!(event["type"], "check_in_dropped", "{event}");
+
+    // Only that judgment is void. The next one no longer reads the message.
+    check_in(&mut rpc, "Shall we book the hotel?");
+    let event = rpc
+        .until(
+            |e| e["type"] == "check_in" || e["type"] == "check_in_dropped",
+            Duration::from_secs(20),
+        )
+        .expect("a check-in is sent or reported");
+    assert_eq!(event["type"], "check_in", "{event}");
+    let asked = private(&writer).pop().unwrap()["input"].to_string();
+    assert!(asked.contains("The invoice is paid."), "{asked}");
+    assert!(
+        !asked.contains("exam") && !asked.contains("withdrawn"),
+        "{asked}"
+    );
 }
 
 #[test]

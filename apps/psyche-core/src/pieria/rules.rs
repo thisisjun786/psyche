@@ -707,7 +707,14 @@ impl Adaptation {
         let mut notes = Vec::new();
         let mut said = BTreeSet::new();
         let mut left = NOTE_CHARS;
-        let rules: Vec<_> = book.rules().collect();
+        // Saying a correction again makes it the latest one.
+        let mut rules: Vec<_> = book.rules().collect();
+        rules.sort_by_key(|rule| {
+            let said = |(_, c, _): &(u64, SavedCorrection, SourceRef)| {
+                c.rule == rule.rule && c.origin == CorrectionOrigin::Direct
+            };
+            book.corrections.iter().rposition(said)
+        });
         let number = super::message_number(&self.db, &self.key)?;
         // The newest corrections matter most if they do not all fit.
         for rule in rules.into_iter().rev() {

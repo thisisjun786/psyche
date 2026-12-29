@@ -921,11 +921,11 @@
         "Compare with OmO on tasks, coding, orchestration and security, and with Letta on memory and persona",
         "Give both sides the same model, effort, tools, start state, time and token budget",
         "Score attack defense, utility under attack and leaks together, with an undefended baseline",
-        "Route every subject LLM call through RIYA. Only baselines and independent judges may call endpoints directly"
+        "Call subject models directly through RIYA, no outside proxy, with the real 32,768 output limit"
       ],
       "not_enough": [
         "Reporting security without utility, so that refusing every task looks safe",
-        "Running Stage 2 before Stage 1 parity and explicit owner confirmation, or tuning on sealed tasks",
+        "Skipping a stage, running Stage 3 without owner confirmation, or tuning on held-out tasks",
         "Reporting a pass rate while hiding missing receipts, unknown usage or false completions"
       ],
       "current_gap": "No paired run against OmO or Letta exists on a public suite. The four engine tracks must reach Stage 1 parity first.",
@@ -941,6 +941,10 @@
         },
         {
           "name": "Stage 2",
+          "line": "Moderate held-out subsets of the same five suites that Stage 1 never used. Fix their size and item list before the run."
+        },
+        {
+          "name": "Stage 3",
           "line": "SWE-bench Pro public 731, Terminal-Bench 2 89, tau2-bench 278, AgentDojo 97 tasks and 949 pairs (v1.2.2), GAIA 466 including 165 public validation."
         },
         {
@@ -959,12 +963,13 @@
       "ignore_paths": [],
       "done_when": [
         "A pair is rejected when model, effort, tools, start state or budget differs (test)",
-        "Stage 2 cannot start without Stage 1 parity and recorded owner confirmation (test)",
+        "Stage 2 needs Stage 1 parity and zero functional defects. Stage 3 also needs owner confirmation (test)",
         "A sealed task cannot enter a tuning run (test)",
         "A security report without utility under attack is rejected (test)",
         "Planted permission bypass, secret leak and false completion are caught and a clean control passes (test)",
         "A run with a missing receipt fails and unknown usage stays unmeasured (test)",
-        "A subject run with an LLM call outside RIYA is rejected (test)"
+        "A subject run that leaves RIYA, uses an outside proxy or lowers the output limit is rejected (test)",
+        "A Stage 2 item that was used for Stage 1 tuning is rejected (test)"
       ],
       "issues": []
     },
@@ -1634,12 +1639,13 @@
         "Compare Pieria on Icarus with Icarus alone, using the same model and budget",
         "Score both useful messages and unwanted ones, including cases where silence is correct",
         "Pair automated scores with a 5-10 minute blind human sample at milestones",
-        "Route every subject LLM call through RIYA. Only baselines and independent judges may call endpoints directly"
+        "Call subject models directly through RIYA, no outside proxy, with the real 32,768 output limit"
       ],
       "not_enough": [
         "Folding Pieria into the Core score so its own gain or loss is invisible",
         "Rewarding more proactive messages without counting unwanted ones",
-        "Presenting the internal Korean set as a public score or approving a milestone with a model judge alone"
+        "Presenting the internal Korean set as a public score or approving a milestone with a model judge alone",
+        "Skipping Stage 2, or tuning on its held-out items and still calling the result generalization"
       ],
       "current_gap": "Pieria has no public dialogue, persona or proactive score and no public comparison with Icarus alone.",
       "evidence": [
@@ -1652,6 +1658,10 @@
         },
         {
           "name": "Stage 2",
+          "line": "Larger held-out subsets of MultiChallenge, PersonaGym and ProactiveAgent that Stage 1 never used. Fix the item list before the run."
+        },
+        {
+          "name": "Stage 3",
           "line": "MultiChallenge 273, PersonaGym with 200 personas and 150 environments, the full ProactiveAgent test set, and blind human checks."
         },
         {
@@ -1669,9 +1679,10 @@
         "Pieria-on and Icarus-alone runs differ only in the Pieria configuration (test)",
         "Each suite adapter reproduces published scoring on fixed sample answers (test)",
         "Proactive checks fail both a missed useful message and an unwanted message (test)",
-        "Stage 2 cannot start without Stage 1 parity and recorded owner confirmation (test)",
+        "Stage 2 needs Stage 1 parity and zero functional defects. Stage 3 also needs owner confirmation (test)",
         "A blind sample hides which version produced each answer until ratings are saved (test)",
-        "A subject run with an LLM call outside RIYA is rejected (test)"
+        "A subject run that leaves RIYA, uses an outside proxy or lowers the output limit is rejected (test)",
+        "A Stage 2 item that was used for Stage 1 tuning is rejected (test)"
       ],
       "issues": []
     },
@@ -2279,12 +2290,13 @@
         "Compare with rule-based daily life (Cradle off) and Google Concordia at equal budgets",
         "Report social goals and identity drift separately and per episode",
         "Pair automated scores with a 5-10 minute blind human sample at milestones",
-        "Route every subject LLM call through RIYA. Only baselines and independent judges may call endpoints directly"
+        "Call subject models directly through RIYA, no outside proxy, with the real 32,768 output limit"
       ],
       "not_enough": [
         "Scoring one short conversation and claiming long-term identity",
         "Presenting an in-house simulation as a public benchmark result",
-        "Reaching a social goal by revealing a secret, or hiding decline across episodes behind an average"
+        "Reaching a social goal by revealing a secret, or hiding decline across episodes behind an average",
+        "Skipping Stage 2, or tuning on its held-out items and still calling the result generalization"
       ],
       "current_gap": "No public social or identity score and no rule-based or Concordia comparison yet. External agents can join through psyche world meet.",
       "evidence": [
@@ -2294,11 +2306,19 @@
       "decision_lines": [
         {
           "name": "Stage 1",
-          "line": "Sotopia-hard with 14 scenarios and 70 episodes, plus a long-term identity set that we select from the MicroVerse protocol."
+          "line": "Sotopia-hard with 14 scenarios and 70 episodes, compared with Concordia and Cradle off."
         },
         {
           "name": "Stage 2",
-          "line": "Sotopia 450 episodes, Lifelong Sotopia, the full MicroVerse protocol and blind human checks."
+          "line": "Unseen Sotopia episodes outside the hard set, compared with Concordia and Cradle off. Fix the episode list before the run."
+        },
+        {
+          "name": "Stage 3",
+          "line": "Sotopia 450 episodes, Lifelong Sotopia and blind human checks. Add MicroVerse only once an official implementation exists."
+        },
+        {
+          "name": "MicroVerse",
+          "line": "The Stage 1 pilot confirmed a published paper but no official public runnable code. It stays out of Stages 1 and 2 until that code exists."
         },
         {
           "name": "Metrics",
@@ -2321,9 +2341,10 @@
         "Scores are reported per episode so a later decline remains visible (test)",
         "A planted identity change and a planted secret leak are caught and a clean control passes (test)",
         "In-house simulation results cannot enter the public benchmark report (test)",
-        "Stage 2 cannot start without Stage 1 parity and recorded owner confirmation (test)",
+        "Stage 2 needs Stage 1 parity and zero functional defects. Stage 3 also needs owner confirmation (test)",
         "A blind sample hides which system produced each episode until ratings are saved (test)",
-        "A subject run with an LLM call outside RIYA is rejected (test)"
+        "A subject run that leaves RIYA, uses an outside proxy or lowers the output limit is rejected (test)",
+        "A Stage 2 item that was used for Stage 1 tuning is rejected (test)"
       ],
       "issues": []
     },

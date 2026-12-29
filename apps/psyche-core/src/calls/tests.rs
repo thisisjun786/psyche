@@ -446,3 +446,19 @@ fn claude_models_that_always_think_extract_at_low_and_refuse_an_explicit_off() {
         );
     }
 }
+
+#[test]
+fn a_worker_may_only_use_models_on_the_conversations_connection() {
+    let one = at("https://one.invalid", "openai-chat", "PSYCHE_KEY_ONE");
+    let plan = plan(json!({
+        "background": {"model":"shared"},
+        "extract": {"model":"elsewhere", "endpoint":one}
+    }))
+    .unwrap();
+    let models: Vec<_> = plan.chat_models().collect();
+    assert!(models.contains(&"shared") && !models.contains(&"elsewhere"));
+    let check = plan.checker();
+    assert!(check("shared", "low", None));
+    // The connection's own rules still apply to a hinted effort.
+    assert!(!check("claude-fable-5", "none", None));
+}

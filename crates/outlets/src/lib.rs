@@ -8,6 +8,8 @@ pub use screen::Screen;
 use std::{future::Future, pin::Pin};
 pub use store::Store;
 #[cfg(feature = "requests")]
+pub mod adapter;
+#[cfg(feature = "requests")]
 pub mod budget;
 #[cfg(feature = "requests")]
 pub mod capability;

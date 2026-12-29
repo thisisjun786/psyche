@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! Only a complete model response can supply executable calls.
 #![forbid(unsafe_code)]
+pub mod adapter;
 pub mod budget;
 pub mod capability;
 pub mod judgment;

@@ -5,7 +5,8 @@
 use crate::program::Failure;
 use crate::{cli::Exit, config};
 use psyche_model::{
-    OAuthClient, Provider, SignIn, Standing, Subscription,
+    OAuthClient, Provider, SignIn, Subscription,
+    adapter::{Account, Adapter, RiyaAdapter, State},
     chatgpt::{AuthError, codex_signed_in},
 };
 use psyche_types::{At, Cancel, ModelError};
@@ -484,18 +485,15 @@ fn chatgpt(settings: &Subscription, account: Option<&str>, device: bool) -> Resu
     Ok(Exit::Success)
 }
 
-fn describe(standing: &Standing) -> String {
+fn describe(standing: &Account) -> String {
     let mut parts = Vec::new();
-    if standing.needs_sign_in {
+    if standing.state == State::SignInNeeded {
         parts.push("sign in again".to_owned());
     }
-    for (family, reset) in &standing.limits {
-        let time = psyche_record::local_time(At(*reset)).unwrap_or_default();
-        let scope = if family.is_empty() {
-            String::new()
-        } else {
-            format!(" for {family}")
-        };
+    for limit in &standing.limits {
+        let time = psyche_record::local_time(At(limit.resets_at)).unwrap_or_default();
+        let family = limit.family.as_ref();
+        let scope = family.map_or_else(String::new, |family| format!(" for {family}"));
         parts.push(format!("limit reached{scope}, resets {time}"));
     }
     if parts.is_empty() {
@@ -519,13 +517,17 @@ pub fn accounts(out: &mut impl Write) -> Result<Exit, Failure> {
     let mut shown = Vec::new();
     for provider in Provider::ALL {
         let settings = settings(provider, variable).map_err(wrong)?;
-        let standings = settings.standings();
+        let empty = settings.sign_ins.iter().all(SignIn::absent);
+        let mut adapter = RiyaAdapter::default();
+        adapter
+            .add_subscription(settings)
+            .map_err(|_| wrong(format!("{SETTING}: {} cannot be used", provider.name())))?;
+        let standings = adapter.accounts();
         let named = match &raw {
             Some(raw) => listed(provider, raw, Some).map_err(wrong)?.is_some(),
             None => false,
         };
-        let used = |s: &Standing| s.needs_sign_in || s.used.is_some() || !s.limits.is_empty();
-        let empty = settings.sign_ins.iter().all(SignIn::absent);
+        let used = |s: &Account| s.state != State::NotChecked;
         let used = !empty && standings.iter().any(used);
         let chosen = named || selected == Some(provider) || used;
         shown.push((provider, chosen, standings));
@@ -534,7 +536,7 @@ pub fn accounts(out: &mut impl Write) -> Result<Exit, Failure> {
     let any = shown.iter().any(|(_, chosen, _)| *chosen);
     for (provider, _, standings) in shown.into_iter().filter(|s| s.1 || !any) {
         for standing in standings {
-            let (name, state) = (&standing.account, describe(&standing));
+            let (name, state) = (&standing.id.account, describe(&standing));
             writeln!(out, "{}  {name}  {state}", provider.name())?;
         }
     }

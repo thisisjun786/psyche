@@ -131,3 +131,18 @@ fn the_macos_keychain_round_trips_and_leaves_nothing() {
     assert_eq!(entry.0.key(), Err(KeychainError::Missing));
     assert_eq!(entry.0.delete(), Err(KeychainError::Missing));
 }
+
+#[test]
+fn a_known_key_is_found_while_someone_waits_for_the_keychain() {
+    let entry = Entry::parse("psyche-test-only/known-while-asking").unwrap();
+    read().insert(entry.clone(), KEY.into());
+    let asking = asking();
+    let found = entry.clone();
+    let other = Entry::parse("psyche-test-only/other").unwrap();
+    let (send, answer) = std::sync::mpsc::channel();
+    std::thread::spawn(move || send.send((found.key(), other.known())));
+    let answer = answer.recv_timeout(Duration::from_secs(10)).unwrap();
+    assert_eq!(answer, (Ok(KEY.into()), None));
+    drop(asking);
+    entry.forget();
+}

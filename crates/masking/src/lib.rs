@@ -2814,6 +2814,79 @@ mod tests {
     }
 
     #[test]
+    fn dependency_versions_keep_their_spelling_in_source_and_manifests() {
+        for text in [
+            "'input-otp': '^1.2.4'",
+            r#""input-otp": "^1.2.4""#,
+            r#""react-otp-input": "~3.1.0""#,
+            r#""otp-auth": "~2.0.1""#,
+            r#""otp-lib": "1.2.4""#,
+            r#""auth-token": ">=2.3.1-beta.1""#,
+            r#""my-token-lib": ">=1.0.0""#,
+            r#""widget-secret": "1.2.4-alpha.1""#,
+            "[dependencies]\ninput-otp = \"1.2.4\"\nwidget-token = \"^2.0.1\"\n",
+            r#"{ "dependencies": { "input-otp": "^1.2.4", "auth-token": ">=2.3.1-beta.1" } }"#,
+            r#"{"devDependencies":{"widget-otp":"v1.2.4","ui-token":"~2.0.1"}}"#,
+        ] {
+            assert_eq!(model_content(text), text);
+            assert_eq!(file_content(text, false), text);
+            assert_eq!(captured(text), text);
+        }
+    }
+
+    #[test]
+    fn dependency_names_do_not_exempt_codes_or_credentials() {
+        for (text, expected) in [
+            ("otp: 482910", "otp: {S}"),
+            ("'otp': '482910'", "'otp': '{S}'"),
+            (r#""otp": "123456""#, r#""otp": "{S}""#),
+            (r#""input_otp": "482910""#, r#""input_otp": "{S}""#),
+            ("otp=839201", "otp={S}"),
+            ("otp=123456", "otp={S}"),
+            (r#"otp: "839201""#, r#"otp: "{S}""#),
+            ("totp: 192837", "totp: {S}"),
+            ("one_time_code: 904-128", "one_time_code: {S}"),
+            (r#"verification_code: "654321""#, r#"verification_code: "{S}""#),
+            (r#""api_token": "real-secret-value-12345""#, r#""api_token": "{S}""#),
+            (r#"{"input-otp":"482910","auth-token":"real-secret-value-12345"}"#,
+             r#"{"input-otp":"{S}","auth-token":"{S}"}"#),
+            (r#"{"otp":"1.2.4","api_token":"^1.2.4","password":"1.2.4"}"#,
+             r#"{"otp":"{S}","api_token":"{S}","password":"{S}"}"#),
+            (r#""input-otp": "^1.2.4 extra""#, r#""input-otp": "{S}""#),
+            (r#""input-otp": "^1.2.4"#, r#""input-otp": "{S}"#),
+            (r#""auth-token": "1.2.4-private-value-12345""#, r#""auth-token": "{S}""#),
+            (r#"{"pin":"4829","passcode":"987654","client_secret":"private-value-12345"}"#,
+             r#"{"pin":"{S}","passcode":"{S}","client_secret":"{S}"}"#),
+        ] {
+            let expected = expected.replace("{S}", SECRET);
+            assert_eq!(model_content(text), expected, "{text}");
+            assert_eq!(file_content(text, false), expected, "{text}");
+            assert_eq!(captured(text), expected, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_dependency_version_only_belongs_to_its_own_field() {
+        let source = serde_json::json!({
+            "dependencies": {"input-otp": "^1.2.4", "auth-token": ">=2.3.1-beta.1"},
+            "otp": "482910",
+            "password": {"input-otp": "^1.2.4"},
+            "auth-token": ["1.2.4"],
+        });
+        let expected = serde_json::json!({
+            "dependencies": {"input-otp": "^1.2.4", "auth-token": ">=2.3.1-beta.1"},
+            "otp": SECRET,
+            "password": {"input-otp": SECRET},
+            "auth-token": [SECRET],
+        });
+        assert_eq!(captured_json(&source), expected);
+        assert_eq!(stored_json(&source), expected);
+        assert_eq!(model_content(&source.to_string()), expected.to_string());
+        assert_eq!(file_content(&source.to_string(), false), expected.to_string());
+        assert_eq!(card("'input-otp': '^1.2.4'", &["^1.2.4".into()]), format!("'input-otp': '{SECRET}'"));
+    }
+
+    #[test]
     fn a_labelled_sign_in_code_is_masked_and_the_work_text_around_it_stays() {
         let cases = [
             ("Amount: 1,250,000 KRW, Date: 2026-12-31, OTP: 482913, Ref: INV-2026-0412", "Amount: 1,250,000 KRW, Date: 2026-12-31, OTP: {S}, Ref: INV-2026-0412"),

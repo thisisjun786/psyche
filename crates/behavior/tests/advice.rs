@@ -657,9 +657,9 @@ fn speaking_first_offers_only_sending_or_silence_and_needs_both_answers() {
 }
 
 /// The rule stands before the data, and names each reason to speak and each
-/// reason for silence. Work that goes well is one for silence.
+/// reason for silence. A visible lack is one to speak. Steady work is not.
 #[test]
-fn the_rule_for_speaking_first_needs_a_difficulty_and_not_just_useful_help() {
+fn the_rule_for_speaking_first_needs_a_visible_lack_and_not_just_useful_help() {
     let script = Script::new(|q: &JudgmentQuestion| favor(q, 0));
     block(speak_first(
         &script,
@@ -683,6 +683,8 @@ fn the_rule_for_speaking_first_needs_a_difficulty_and_not_just_useful_help() {
     let (speak, usual) = rest.split_once("If none of these holds").unwrap();
     for part in [
         "asked for quiet",
+        "turned down or dismissed",
+        "already have or have finished",
         "meeting",
         "asleep",
         "nothing shows that they are awake",
@@ -702,23 +704,28 @@ fn the_rule_for_speaking_first_needs_a_difficulty_and_not_just_useful_help() {
         "looked up again",
         "hesitation",
         "about to make a mistake",
+        "unfinished task that the evidence shows",
         "still lacks",
+        "that very thing",
+        "looking up how to do something",
+        "gathering or comparing material",
         "need not have asked",
     ] {
         assert!(speak.contains(part), "{part}: {speak}");
     }
     for part in [
         "remain silent, however relevant and useful",
-        "just started",
-        "finishing up",
-        "ordinary pace",
+        "only opened or switched",
+        "steady pace",
+        "has finished",
     ] {
         assert!(usual.contains(part), "{part}: {usual}");
     }
     for part in [
         "asked for it",
         "asking for help",
-        "getting on well",
+        "carrying on well without it",
+        "still lacks",
         "stuck",
         "left alone",
     ] {

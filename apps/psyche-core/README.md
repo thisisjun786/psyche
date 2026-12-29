@@ -413,10 +413,12 @@ export PSYCHE_CONTACTS='{"cap":1,"window_ms":86400000,"first_gap_ms":3600000,
   holds the last twelve messages of the session, the local time and the time since
   the person last wrote, and what the host says they are doing. The person has
   to have asked for the message, ask for help, be stuck, be about to make a mistake, or
-  keep looking for a part of their work that the message supplies. While they get on
-  well, the agent stays silent, even if its message is useful. The same goes if they
-  asked for quiet, are in a meeting, concentrating or asleep, or if the message is
-  small talk, repeated, unrelated or only comments on what they are doing. The dedicated judgment route answers it or, without one,
+  have an unfinished task and be looking for the very thing that the message offers,
+  such as how to do a step. While they carry out a step that they know, or once they
+  have finished, the agent stays silent, even if its message is useful. The same goes if
+  they asked for quiet, turned such help down, are in a meeting, concentrating or
+  asleep, or if the message is small talk, repeated, unrelated or only comments on what
+  they are doing. The dedicated judgment route answers it or, without one,
   the background model within the background limits. If nobody answers, nothing is
   said. Use `host` only if your own scheduler has already decided. The person's
   preference, quiet hours and limits apply either way.

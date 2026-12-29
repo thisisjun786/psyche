@@ -1088,6 +1088,7 @@ impl Backend for App {
             .map(config::Gateway::into_hidden)
             .unwrap_or_default();
         hidden.extend(calls.hidden());
+        config::mask_keychain(&mut hidden).map_err(|e| Failure::new(Exit::Config, e))?;
         let dedicated = psyche_model::judgment::JudgmentGateway::from_env()
             .map_err(|e| Failure::new(Exit::Config, e))?;
         if let Ok(key) = std::env::var("PSYCHE_JUDGMENT_API_KEY")

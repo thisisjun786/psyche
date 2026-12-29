@@ -266,6 +266,9 @@ fn selection_fails_closed_and_preserves_the_external_default() {
         selected(root, None, Some(ACCOUNT), "riya-file:/private"),
         selected(root, Some("RIYA"), Some(ACCOUNT), SECRET),
         selected(root, None, Some(ACCOUNT), "RIYA_FILE:/private"),
+        // Neither reaches the keychain or leaves as an external credential.
+        selected(root, None, Some(ACCOUNT), "RIYA_KEYCHAIN:research"),
+        selected(root, Some("RIYA"), Some(ACCOUNT), "RIYA_KEYCHAIN:-x"),
         selected(root, Some("typo"), Some(ACCOUNT), SECRET),
         configured(root, None),
         configured(root, Some(SECRET)),

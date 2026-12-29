@@ -31,6 +31,67 @@ fn compare(input: &str, hidden: &[String], pieces: &[&str]) {
 }
 
 #[test]
+fn a_condition_can_finish_on_the_line_before_its_branches() {
+    for condition in [
+        "{}",
+        "mode === 'on'",
+        "mode === \"on\"",
+        "`ready`",
+        "!\nready",
+        "flags[0][1]",
+        "mode\n === 'on'",
+        "a *\n b",
+        "/x/.test(value)",
+    ] {
+        let input =
+            format!("const password = {condition}\n ? {{'input-otp': '^1.2.4'}}\n : {{}};\n");
+        assert!(!stored(&input, &[]).contains("^1.2.4"), "{input}");
+        compare(
+            &input,
+            &[],
+            &input.split_inclusive('\n').collect::<Vec<_>>(),
+        );
+    }
+}
+
+#[test]
+fn package_versions_keep_their_section_at_every_split() {
+    for input in [
+        "const password = enabled\n ? {'input-otp': '^1.2.4'}\n : {};\n",
+        "const password = check()\n ? {'input-otp': '^1.2.4'}\n : {};\n",
+        "const password = enabled ?\n {'input-otp': '^1.2.4'}\n : {'input-otp': '^1.2.4'};\n",
+        "config['password']\n = {\n 'input-otp': '^1.2.4'\n};\n",
+        "const config = {pass\\u0077ord\n : {'input-otp': '^1.2.4'}, dependencies: {'input-otp': '^2.3.4'}};\n",
+        "config.pass\\u{77}ord['note']\n = {\n 'input-otp': '^1.2.4'\n};\n",
+        "const config = {['password']:\n  {'input-otp': '^1.2.4'}\n};\n",
+        "password = {'note': r'}',\n 'input-otp': '^1.2.4'}\ndependencies = {'input-otp': '^2.3.4'}\n",
+        "password = {'note': f\"{lookup[\"}\"]}\",\n 'input-otp': '^1.2.4'}\ndependencies = {'input-otp': '^2.3.4'}\n",
+        "[password]\ninput-otp = '^1.2.4'\n",
+        "[password]\nnote = 'ok'\ninput-otp = '^1.2.4'\n[dependencies]\ninput-otp = '^2.3.4'\n",
+        "password:\n  note: ok\n  input-otp: '^1.2.4'\ndependencies:\n  input-otp: '^2.3.4'\n",
+        "password:\n-\n  input-otp: '^1.2.4'\ndependencies:\n-\n  input-otp: '^2.3.4'\n",
+        "!!str &key password:\n  input-otp: '^1.2.4'\n!!str dependencies:\n  input-otp: '^2.3.4'\n",
+        "? password # private\n# note\n:\n  input-otp: '^1.2.4'\n? dependencies\n:\n  input-otp: '^2.3.4'\n",
+        "?\n  password\n:\n  input-otp: '^1.2.4'\n?\n  dependencies\n:\n  input-otp: '^2.3.4'\n",
+        "password: {\n  note: {},\n  \"input-\\u006ftp\": \"^1.2.4\"\n}\n",
+        "password: {\n  note: {},\n  'input-otp': '^1.2.4'\n}\n",
+        "password: {note: R's '}',\n 'input-otp': '^1.2.4'}\ndependencies: {'input-otp': '^2.3.4'}\n",
+        "password = '''\nexample\ninput-otp = '^1.2.4'\n'''\n",
+    ] {
+        let want = stored(input, &[]);
+        assert!(!want.contains("^1.2.4"), "{want}");
+        assert_eq!(want.contains("^2.3.4"), input.contains("^2.3.4"));
+        let mut chars = Vec::new();
+        for (at, ch) in input.char_indices() {
+            compare(input, &[], &[&input[..at], &input[at..]]);
+            chars.push(&input[at..at + ch.len_utf8()]);
+        }
+        compare(input, &[], &chars);
+        compare(input, &[], &input.split_inclusive('\n').collect::<Vec<_>>());
+    }
+}
+
+#[test]
 fn verification_values_never_appear_before_the_writer_masks_them() {
     let hidden = ["violet meadow", "pa&ss", "🦀한"].map(String::from);
     let cases = [

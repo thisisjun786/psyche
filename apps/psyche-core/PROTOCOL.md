@@ -82,6 +82,11 @@ each request. The runtime supplies `run`, `message` and `permission` identifiers
 {"type":"set_mode","id":24,"mode":"plan"}
 {"type":"skills","id":25}
 {"type":"use_skill","id":26,"skill":"tdd"}
+{"type":"use_skill","id":27,"skill":"fw","text":"Why is startup slow?"}
+{"type":"map","id":28,"action":"status"}
+{"type":"map","id":29,"action":"check"}
+{"type":"map","id":30,"action":{"brief":{"card":"berths/waiting-list"}}}
+{"type":"map","id":31,"action":{"record":{"entry":"decision.json","aligned":true}}}
 ```
 
 `Prompt` starts work while idle. `TakeBack` retracts only unsent input.
@@ -289,6 +294,8 @@ and replay after withdrawal. See [withdrawal scope](README.md#what-withdrawal-co
 {"type":"mode","id":24,"mode":"plan"}
 {"type":"skills","id":25,"skills":[{"name":"tdd","about":"Drive a change with a failing test.","project":false}],"skipped":0}
 {"type":"skill_added","id":26,"skill":"tdd"}
+{"type":"skill_added","id":26,"skill":"deploy","project":true}
+{"type":"map","id":29,"ok":true,"text":"The design map is valid: 3 cards, 12 decisions, 1 evidence files."}
 {"type":"usage","seq":26,"run":"r1","request":1,"attempt":1,"rejected":false,"model":"example","used":null,"format":"openai-responses","account":null,"sent_ms":1700000000000,"first_ms":1700000000150,"ended_ms":1700000000400,"front_length":4100,"front":"abc","reset":null,"plain":64,"read":0,"written":1024,"output":8,"miss":"first"}
 {"type":"usage","session":"s1-child","parent":"s1","seq":5,"run":"1","request":1,"attempt":1,"rejected":false,"model":"example","used":null,"format":"openai-responses","account":null,"sent_ms":1700000000000,"first_ms":1700000000150,"ended_ms":1700000000400,"front_length":4100,"front":"abc","reset":null,"plain":64,"read":0,"written":1024,"output":8,"miss":"first"}
 {"type":"done","seq":27,"run":"r1","answer":"Build steps follow."}
@@ -320,8 +327,18 @@ calls of a turn. `Replay` returns only this session's own events.
 `mode` with `id` 0 right after `ready`. In plan mode Core blocks every tool
 that is not a read or a web lookup, without a `permission` question. `skills`
 lists what the person can ask for. `project` marks a skill from the working
-folder and `skipped` counts folders there without a valid one. Send
-`use_skill` only for a name the person chose. T3 sessions refuse all three.
+folder, which replaces a bundled one of the same name. `skipped` counts folders
+there without a valid one. Send `use_skill` only for a name the person chose.
+With `text` it sends that message once the skill is in, and `accepted` follows
+as for a `prompt`. `fw` and `fu` also turn on plan mode and the bundled `fg`
+ends it. A `mode` event with the same `id` follows when it changed.
+
+`map` works on `.design-map/` in the working folder. `status` and `check` can
+run at any time. `brief` and `record` add to the conversation, so they need an
+idle session. `record` takes the decision as JSON or the path of a file in the
+folder. Send it only for a decision the person made. `ok` is false when there
+is no valid map or the request was refused, and nothing was recorded unless the
+text names a file to finish. T3 sessions refuse all of these.
 
 `delegate` takes `name`, `task`, optional relative `folder` and optional
 `tools`. Omitting `tools` inherits the parent's file, web and shell catalog.

@@ -760,6 +760,10 @@
         {
           "name": "웹 조회는 읽기",
           "line": "웹 검색·문서 읽기는 바꾸는 것이 없어 계획 모드와 읽기 전용 워커에서도 묻지 않고 쓴다. 제품은 도구 목록에서 빼서 막을 수 있다"
+        },
+        {
+          "name": "Larnax ships the harness and Core opens it",
+          "line": "Four doors, their playbooks and the design map come with Psyche Core. A project's skill may replace a bundled one, is marked, and never ends plan mode."
         }
       ],
       "target_repo": "thisisjun786/psyche",
@@ -2719,6 +2723,10 @@
         {
           "name": "담당 변경과 분야 확장",
           "line": "담당 변경 때만 필요한 스킬을 복사하고 이후 각자 고친다. 다른 분야에 쓰기 전에는 그 분야의 실제 사례로 먼저 시험한다."
+        },
+        {
+          "name": "Larnax ships the harness and Core opens it",
+          "line": "Four doors, their playbooks and the design map come with Psyche Core. A project's skill may replace a bundled one, is marked, and never ends plan mode."
         }
       ],
       "target_repo": "thisisjun786/psyche",
@@ -2780,6 +2788,10 @@
         {
           "name": "Run map checks and CI in Psyche",
           "line": "Psyche runs the Rust checker and owns review, card verification, workflow lint and Scope Canary. Required check names and rollback rules stay the same."
+        },
+        {
+          "name": "Larnax ships the harness and Core opens it",
+          "line": "Four doors, their playbooks and the design map come with Psyche Core. A project's skill may replace a bundled one, is marked, and never ends plan mode."
         }
       ],
       "target_repo": "thisisjun786/psyche",

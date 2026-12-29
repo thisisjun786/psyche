@@ -1247,6 +1247,12 @@ impl Backend for App {
         } else {
             crate::guides::on_resume(&items, &folder.guides, |s| journal.stored_text(s))
         };
+        // A client that fixes its own tools has no use for the folder's map.
+        let map_note = self
+            .bridge_scope
+            .is_none()
+            .then(|| crate::map::on_open(&items, folder.path.as_ref(), |s| journal.stored_text(s)))
+            .flatten();
         let pending_answer = items.last().is_some_and(|item| {
             psyche_record::publication::Publication::pending(journal.read(), item.run)
         });
@@ -1719,6 +1725,9 @@ impl Backend for App {
         if !active && resumed && access_changed(&items, access) {
             let (name, text) = access_note(access);
             notes.push((name, text.to_owned()));
+        }
+        if !active && let Some(text) = map_note {
+            notes.push((crate::map::NOTE, text));
         }
         let delayed = if !active && (update.is_some() || !notes.is_empty()) {
             first.take()

@@ -921,6 +921,18 @@
         "pieria/behavior-adaptation",
         "pieria/public-persona-benchmark"
       ]
+    },
+    {
+      "id": "larnax-terminal-harness",
+      "kind": "decided",
+      "date": "2026-12-30",
+      "title": "Larnax ships the harness and Core opens it",
+      "now": "Four doors, their playbooks and the design map come with Psyche Core. A project's skill may replace a bundled one, is marked, and never ends plan mode.",
+      "item_ids": [
+        "psyche-core/coding-agent-v001",
+        "larnax/agent-skills-layers",
+        "larnax/design-map-integration"
+      ]
     }
   ]
 }

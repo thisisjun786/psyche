@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 //! Interactive line input and terminal output for the public protocol.
-use crate::protocol::{Event, Outcome, QuestionReason, Request, Role, SkillView, When, WorkMode};
+use crate::protocol::{
+    Event, MapAction, Outcome, QuestionReason, Request, Role, SkillView, When, WorkMode,
+};
 use std::fmt;
 use std::io::{self, Write};
 
@@ -23,6 +25,9 @@ pub fn command(line: &str, id: u64, run: Option<&str>) -> Result<Request, &'stat
         });
     }
 
+    if let Some(request) = door(input, id) {
+        return Ok(request);
+    }
     let (name, args) = input.split_once(char::is_whitespace).unwrap_or((input, ""));
     let args = args.trim_start();
     match name {
@@ -102,8 +107,15 @@ pub fn command(line: &str, id: u64, run: Option<&str>) -> Result<Request, &'stat
             Ok(Request::UseSkill {
                 id,
                 skill: args.into(),
+                text: None,
             })
         }
+        "/map" => Ok(Request::Map {
+            id,
+            action: map_action(args).ok_or(
+                "expected /map, /map check, /map brief ID or /map record [--aligned] followed by a decision as JSON or its file",
+            )?,
+        }),
         "/case" => {
             let mut fields = args.split_whitespace().map(str::to_owned);
             let (Some(task), Some(case), recipient, None) =
@@ -193,6 +205,46 @@ pub fn command(line: &str, id: u64, run: Option<&str>) -> Result<Request, &'stat
     }
 }
 
+/// `/fw TEXT` loads the door and sends the text, which can span lines.
+/// `/fw` alone only loads it.
+pub fn door(input: &str, id: u64) -> Option<Request> {
+    let input = input.trim();
+    let (name, text) = input.split_once(char::is_whitespace).unwrap_or((input, ""));
+    let skill = name.strip_prefix('/')?;
+    psyche_method::DOORS
+        .contains(&skill)
+        .then(|| Request::UseSkill {
+            id,
+            skill: skill.into(),
+            text: Some(text.trim())
+                .filter(|text| !text.is_empty())
+                .map(Into::into),
+        })
+}
+
+fn map_action(args: &str) -> Option<MapAction> {
+    let (word, rest) = args.split_once(char::is_whitespace).unwrap_or((args, ""));
+    let rest = rest.trim();
+    match (word, rest) {
+        ("", _) => Some(MapAction::Status),
+        ("check", "") => Some(MapAction::Check),
+        ("brief", card) if !card.is_empty() && !card.contains(char::is_whitespace) => {
+            Some(MapAction::Brief { card: card.into() })
+        }
+        ("record", rest) => {
+            let (aligned, entry) = match rest.strip_prefix("--aligned") {
+                Some(entry) if entry.starts_with(char::is_whitespace) => (true, entry.trim()),
+                _ => (false, rest),
+            };
+            (!entry.is_empty() && !entry.starts_with("--")).then(|| MapAction::Record {
+                entry: entry.into(),
+                aligned,
+            })
+        }
+        _ => None,
+    }
+}
+
 /// Use the pipe's spelling for a fixed choice.
 fn word<T: serde::de::DeserializeOwned>(text: &str) -> Option<T> {
     serde_json::from_value(text.into()).ok()
@@ -213,13 +265,33 @@ pub fn mode_line(mode: WorkMode) -> &'static str {
     }
 }
 
+/// Enough of a description to choose by.
+fn brief(text: &str) -> String {
+    const MAX: usize = 120;
+    match text.char_indices().nth(MAX) {
+        None => text.into(),
+        Some((end, _)) => {
+            let kept = &text[..end];
+            let kept = kept.rsplit_once(' ').map_or(kept, |(kept, _)| kept);
+            format!("{}...", kept.trim_end_matches([',', ';', ':', '.', ' ']))
+        }
+    }
+}
+
+pub fn skill_added(skill: &str, project: bool) -> String {
+    let from = if project { " (project)" } else { "" };
+    format!("Skill added: {skill}{from}")
+}
+
 /// One line for each skill. The caller escapes the project's own text.
 pub fn skill_lines(skills: &[SkillView], skipped: u64) -> Vec<String> {
     let mut lines: Vec<_> = skills
         .iter()
         .map(|skill| {
             let from = if skill.project { " (project)" } else { "" };
-            format!("/skill {}{from}  {}", skill.name, skill.about)
+            let door = psyche_method::DOORS.contains(&skill.name.as_str());
+            let command = if door { "/" } else { "/skill " };
+            format!("{command}{}{from}  {}", skill.name, brief(&skill.about))
         })
         .collect();
     if skipped > 0 {
@@ -444,7 +516,13 @@ pub fn display(event: &Event, out: &mut impl Write) -> io::Result<()> {
                 writeln!(out, "{}", Safe(&line))?;
             }
         }
-        Event::SkillAdded { skill, .. } => writeln!(out, "Skill added: {}", Safe(skill))?,
+        Event::SkillAdded { skill, project, .. } => {
+            writeln!(out, "{}", Safe(&skill_added(skill, *project)))?;
+        }
+        Event::Map { text, .. } => {
+            write_answer(out, text)?;
+            writeln!(out)?;
+        }
         Event::Rules {
             task,
             case,
@@ -593,7 +671,11 @@ mod tests {
         let skill = "tdd".into();
         assert_eq!(
             command("/skill tdd", 2, None).unwrap(),
-            Request::UseSkill { id: 2, skill }
+            Request::UseSkill {
+                id: 2,
+                skill,
+                text: None
+            }
         );
         for line in ["/plan on", "/skills all", "/skill", "/skill a b"] {
             assert!(command(line, 2, None).is_err(), "{line}");
@@ -613,6 +695,64 @@ mod tests {
         let text = String::from_utf8(out).unwrap();
         assert!(text.starts_with("/skill deploy (project)  Ship"), "{text}");
         assert!(!text.contains('\u{1b}') && text.contains("Skipped 1"));
+    }
+
+    #[test]
+    fn doors_carry_a_message_and_map_commands_name_one_action() {
+        let ask = |line: &str| command(line, 2, None);
+        let door = |skill: &str, text: Option<&str>| {
+            Ok(Request::UseSkill {
+                id: 2,
+                skill: skill.into(),
+                text: text.map(Into::into),
+            })
+        };
+        for name in psyche_method::DOORS {
+            assert_eq!(ask(&format!("/{name}")), door(name, None));
+            assert_eq!(
+                ask(&format!("/{name}  Do it. ")),
+                door(name, Some("Do it."))
+            );
+        }
+        assert_eq!(
+            super::door("/fw one\ntwo", 2),
+            door("fw", Some("one\ntwo")).ok()
+        );
+        assert!(ask("/fgx").is_err());
+        assert!(super::door("fw this", 2).is_none());
+        let map = |action| Ok(Request::Map { id: 2, action });
+        let entry = r#"{"id": "a"}"#;
+        let record = |aligned| MapAction::Record {
+            entry: entry.into(),
+            aligned,
+        };
+        assert_eq!(ask("/map"), map(MapAction::Status));
+        assert_eq!(ask("/map check"), map(MapAction::Check));
+        let card = "a/b".into();
+        assert_eq!(ask("/map brief a/b"), map(MapAction::Brief { card }));
+        assert_eq!(ask(&format!("/map record {entry}")), map(record(false)));
+        let line = format!("/map record --aligned {entry}");
+        assert_eq!(ask(&line), map(record(true)));
+        for line in ["/map x", "/map check x", "/map brief", "/map brief a b"] {
+            assert!(ask(line).is_err(), "{line}");
+        }
+        for line in [
+            "/map record",
+            "/map record --aligned",
+            "/map record --all x",
+        ] {
+            assert!(ask(line).is_err(), "{line}");
+        }
+        let lines = skill_lines(
+            &[SkillView {
+                name: "fw".into(),
+                about: "word ".repeat(100),
+                project: false,
+            }],
+            0,
+        );
+        assert!(lines[0].starts_with("/fw  word") && lines[0].ends_with("word..."));
+        assert!(lines[0].len() < 140);
     }
 
     #[test]

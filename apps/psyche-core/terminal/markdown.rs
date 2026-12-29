@@ -73,6 +73,9 @@ pub(crate) fn parse(text: &str) -> Option<Node> {
         | Options::ENABLE_STRIKETHROUGH
         | Options::ENABLE_TASKLISTS;
     let mut text = Cow::Borrowed(text);
+    if text.contains("\r\n") {
+        text = text.replace("\r\n", "\n").into();
+    }
     if !plain {
         options |= Options::ENABLE_MATH;
         if let Some(fenced) = fence_formulas(&text, options) {

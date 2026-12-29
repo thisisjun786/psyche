@@ -477,6 +477,19 @@ mod tests {
     }
 
     #[test]
+    fn reads_windows_line_endings_like_any_other() {
+        for text in [
+            "`a\nb` c\\\nd  \ne",
+            "```sh\na\n\nb\n```\n\n    c\n    d",
+            "$$\na\n+ b\n$$\n\n$x\ny$",
+            "- a\n\n- b\n  > c\n\n<div>\nd\n</div>",
+            "|a|b|\n|-|-|\n|c|d|\n\ne[^1]\n[^1]: f",
+        ] {
+            assert_eq!(render(&text.replace('\n', "\r\n"), 80), render(text, 80));
+        }
+    }
+
+    #[test]
     fn survives_incomplete_markdown_and_deep_nesting() {
         for text in [
             "[broken](path",

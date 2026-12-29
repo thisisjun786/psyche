@@ -103,7 +103,7 @@ async fn turn(project: &Project, words: &str, act: impl FnOnce()) -> Option<Stri
 async fn only_what_changed_between_turns_is_told_and_nothing_is_written() {
     let dir = repository();
     let root = dir.path();
-    let project = Project::new(key(), root);
+    let project = Project::new(key(), root, None);
     assert_eq!(turn(&project, "Hi", || {}).await, None, "a clean project");
 
     // The agent knows its own work.
@@ -147,6 +147,17 @@ async fn only_what_changed_between_turns_is_told_and_nothing_is_written() {
     let text = turn(&project, "Go on", || {}).await.unwrap();
     assert!(text.contains("Changed since your last turn (1): \"b.rs\"\n"));
 
+    // The host drops a note equal to the last one, so these must differ.
+    fs::write(root.join("b.rs"), "the person's third and last thought").unwrap();
+    let third = turn(&project, "Go on", || {}).await.unwrap();
+    assert_ne!(third, text);
+
+    // A restart does not repeat the state that was told last.
+    let restarted = Project::new(key(), root, Some(third.clone()));
+    assert_eq!(turn(&restarted, "Hi", || {}).await, None);
+    let restarted = Project::new(key(), root, Some(text));
+    assert!(turn(&restarted, "Hi", || {}).await.is_some());
+
     // So does another staged version behind the same file.
     let staged = |content: &str| {
         fs::write(root.join("staged"), content).unwrap();
@@ -184,7 +195,7 @@ async fn an_edit_inside_a_new_directory_is_told_by_file_name() {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, "one").unwrap();
     }
-    let project = Project::new(key(), root);
+    let project = Project::new(key(), root, None);
     let text = turn(&project, "Hi", || {}).await.unwrap();
     assert!(text.contains("Untracked (2): "), "{text}");
     assert!(text.contains("\"node_modules/\"") && text.contains("\"new/deep/x.rs\""));
@@ -214,7 +225,9 @@ async fn unfinished_work_is_told_at_the_first_words() {
         .output()
         .unwrap();
     assert!(!merge.status.success());
-    let text = turn(&Project::new(key(), root), "Hi", || {}).await.unwrap();
+    let text = turn(&Project::new(key(), root, None), "Hi", || {})
+        .await
+        .unwrap();
     assert!(text.contains("Unfinished merge."), "{text}");
     assert!(text.contains("Conflicts (1): \"a.rs\"\n"), "{text}");
     assert!(!text.contains("last turn"), "{text}");
@@ -227,7 +240,7 @@ async fn a_plain_folder_tells_changes_without_a_repository() {
     fs::create_dir_all(root.join("src/target")).unwrap();
     fs::write(root.join("src/old.txt"), "one").unwrap();
     fs::write(root.join("gone.txt"), "one").unwrap();
-    let project = Project::new(key(), root);
+    let project = Project::new(key(), root, None);
     assert_eq!(turn(&project, "Hi", || {}).await, None);
     assert_eq!(turn(&project, "Again", || {}).await, None);
 
@@ -240,7 +253,7 @@ async fn a_plain_folder_tells_changes_without_a_repository() {
     assert!(!text.contains("Branch") && !text.contains("uncommitted"));
     assert_eq!(turn(&project, "Again", || {}).await, None);
 
-    let missing = Project::new(key(), &root.join("missing"));
+    let missing = Project::new(key(), &root.join("missing"), None);
     assert_eq!(turn(&missing, "Hi", || {}).await, None);
 }
 
@@ -248,7 +261,7 @@ async fn a_plain_folder_tells_changes_without_a_repository() {
 async fn words_during_a_run_are_silent_and_a_repeated_question_gets_the_same_answer() {
     let dir = repository();
     fs::write(dir.path().join("a.rs"), "pending").unwrap();
-    let project = Project::new(key(), dir.path());
+    let project = Project::new(key(), dir.path(), None);
     let first = project.heard("Start").await;
     assert_eq!(first.len(), 1);
     fs::write(dir.path().join("b.rs"), "by the agent").unwrap();
@@ -260,7 +273,7 @@ async fn words_during_a_run_are_silent_and_a_repeated_question_gets_the_same_ans
 async fn another_conversation_gets_nothing() {
     let dir = repository();
     fs::write(dir.path().join("a.rs"), "pending").unwrap();
-    let project = Project::new(key(), dir.path());
+    let project = Project::new(key(), dir.path(), None);
     let input = HeardIn {
         owner: key().owner,
         session: "delegated".into(),

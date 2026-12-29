@@ -1628,8 +1628,12 @@ impl Backend for App {
             && self.bridge_scope.is_none()
             && opening.grant.tools.iter().any(|tool| tool == "read")
         {
-            let project =
-                crate::cradle::project::Project::new(key.clone(), Path::new(&opening.grant.folder));
+            use crate::cradle::project::{HEARD, Project};
+            let told = items.iter().rev().find_map(|item| match &item.event {
+                Entry::Note(name, note) if name == HEARD => Some(note.text.clone()),
+                _ => None,
+            });
+            let project = Project::new(key.clone(), Path::new(&opening.grant.folder), told);
             plugs.heard.push(Box::new(project.clone()));
             plugs.ended.push(Box::new(project));
         }

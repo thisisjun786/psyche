@@ -54,14 +54,17 @@ struct Turns {
 pub(crate) struct Project {
     key: SessionKey,
     folder: PathBuf,
+    /// The last note of an earlier process in this conversation.
+    told: Option<String>,
     turns: Arc<Mutex<Turns>>,
 }
 
 impl Project {
-    pub(crate) fn new(key: SessionKey, folder: &Path) -> Self {
+    pub(crate) fn new(key: SessionKey, folder: &Path, told: Option<String>) -> Self {
         Self {
             key,
             folder: folder.into(),
+            told,
             turns: Arc::default(),
         }
     }
@@ -99,6 +102,10 @@ impl Project {
         let Ok(Some(now)) = self.see().await else {
             return vec![];
         };
+        let known = |told: &String| told.contains(&snapshot(&now));
+        if opening && self.told.as_ref().is_some_and(known) {
+            return vec![];
+        }
         let notes: Vec<_> = briefing(&now, left.as_ref())
             .map(|text| {
                 note::background(Note {
@@ -179,6 +186,12 @@ fn list(title: &str, mut files: Vec<(&String, Option<&Entry>, &str)>) -> Option<
     ))
 }
 
+/// The host drops a note that repeats the one before. This line tells a second
+/// edit of the same files from the first.
+fn snapshot(work: &Work) -> String {
+    format!("Snapshot {}.", work.id())
+}
+
 fn short(commit: &str) -> &str {
     commit.get(..10).unwrap_or(commit)
 }
@@ -210,7 +223,7 @@ fn briefing(now: &Work, left: Option<&Work>) -> Option<String> {
         .repository
         .as_ref()
         .is_some_and(|repository| repository.underway.is_some() || !now.files.is_empty());
-    if left.map_or(!unfinished, |left| now.same(left)) {
+    if left.map_or(!unfinished, |left| now.id() == left.id()) {
         return None;
     }
     let mut lines =
@@ -266,6 +279,7 @@ fn briefing(now: &Work, left: Option<&Work>) -> Option<String> {
             .collect();
         lines.extend(list("Changed since your last turn", changed));
     }
+    lines.push(snapshot(now));
     lines.push("Use it only where it helps with the request.".into());
     Some(lines.join("\n"))
 }

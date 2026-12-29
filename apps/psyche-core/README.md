@@ -605,6 +605,8 @@ gets a brief private note: the branch, an unfinished merge or rebase, conflicts,
 staged, unstaged and untracked files, and what changed since its last turn. A
 new conversation starts with such a note only if work is already pending.
 Without a change nothing is added, and you never see a message about it.
+How a turn left the folder is remembered only while Psyche runs. After a
+restart, pending work is told once more unless the last note described the same state.
 
 The check makes no model call, writes nothing and gives up quietly after
 600 milliseconds. It reads the state from Git if the folder is in a

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 //! One bounded look at a working folder. It writes nothing and starts nothing
 //! but Git. Anything slow, large or unreadable gives `None`.
+use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
     env, fs,
@@ -63,14 +64,15 @@ pub(super) struct Work {
 }
 
 impl Work {
-    /// Fetching or stashing elsewhere is no change to the work in this folder.
-    pub fn same(&self, other: &Self) -> bool {
-        let place = |work: &Self| {
-            work.repository
-                .as_ref()
-                .map(|r| (r.branch.clone(), r.commit.clone(), r.underway))
-        };
-        place(self) == place(other) && self.files == other.files
+    /// Names this state of the work in the folder. Fetching or stashing is no
+    /// change to it, so neither moves the name.
+    pub fn id(&self) -> String {
+        let place = self
+            .repository
+            .as_ref()
+            .map(|r| (&r.branch, &r.commit, r.underway));
+        let state = format!("{:?}", (place, &self.files));
+        base16ct::lower::encode_string(&Sha256::digest(state)[..6])
     }
 }
 

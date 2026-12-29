@@ -35,6 +35,7 @@ The Checks job loads the workspace in a temporary directory without Psyche Core.
 Cargo must report MIT for each remaining package, including `crates/tools/`.
 Run `python3 scripts/ci/check_ported_notices.py --test-mit` to also check all targets
 and run the workspace tests and doctests there. Only the temporary lockfile changes.
+One test is left out, because it checks the design map of the whole checkout.
 The Rust workspace job runs the same script with `--test-second-core`. It builds and tests
 `crates/second-core/`, a product with its own memory and world, where Psyche Core is not on disk.
 

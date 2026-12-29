@@ -26,6 +26,8 @@ ARCHIVES = {"psyche-server", "psyche"}
 COLUMNS = ["Slice", "Paths", "Source", "Licence", "Notice files", "Source offer", "Ships in", "Decision"]
 NOTICE_NAME = re.compile(r"^(LICEN[SC]E|NOTICE|COPYING|UNLICENSE|THIRD-PARTY|UPSTREAM|PATENTS)")
 SECOND_CORE = "psyche-second-core"
+# This test checks the design map of the whole checkout, including the application.
+WHOLE_CHECKOUT_TEST = "psyches_own_map_passes_without_the_external_toolkit"
 MARKER = re.compile(r"\b(vendored|adapted|ported) from\b", re.IGNORECASE)
 SPDX = re.compile(r"SPDX-Licen[cs]e-Identifier:\s*([^\n]*?)\s*(?:-->|\*/)?\s*$", re.IGNORECASE)
 CORE = "apps/psyche-core/"
@@ -156,7 +158,10 @@ def check_mit_workspace(root: Path, tracked: list[str], tests: list[str]) -> lis
             # Removing the application lets Cargo prune its packages from the copy of Cargo.lock.
             # A shared target can reuse binaries with CARGO_MANIFEST_DIR pointing at a deleted copy.
             for command in (["check", "--all-targets"], ["test", "--locked"]):
-                if subprocess.run(["cargo", *command, *tests, "--target-dir", "target"], cwd=workspace).returncode:
+                run = ["cargo", *command, *tests, "--target-dir", "target"]
+                if command[0] == "test":
+                    run += ["--", "--skip", WHOLE_CHECKOUT_TEST]
+                if subprocess.run(run, cwd=workspace).returncode:
                     return [f"cargo {command[0]} failed without Psyche Core"]
         return errors
 

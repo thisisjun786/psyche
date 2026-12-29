@@ -298,8 +298,18 @@ async fn a_clean_idle_scan_clears_a_partial_failure_streak_across_restarts() {
     for failures in [1, 2] {
         let journal = Journal::new(away);
         let live = journal.reopen(failures, None).await;
+        let chat = journal._dir.path().join("chat");
+        let size = || std::fs::metadata(&chat).unwrap().len();
+        let before = size();
         let bg = journal.launch(&live, journal.world(0));
-        settle().await;
+        // The scan reads the seat on another thread. Wait for its record.
+        timeout(LIMIT, async {
+            while size() == before {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        })
+        .await
+        .unwrap();
         bg.finish(false).await;
         live.close().await.unwrap();
 

@@ -1401,6 +1401,13 @@ fn secret_key(key: &str) -> bool {
     Field::of(key.trim_matches('\'')).is_some()
 }
 
+// A TOML path can introduce a secret at any level, including an inline
+// table or multiline string below a non-secret leaf name.
+fn secret_path(path: &str) -> bool {
+    // Keep compound code labels such as verification.code recognizable too.
+    Field::of(path).is_some() || path.split('.').any(|key| secret_key(key.trim()))
+}
+
 // YAML children and block scalars end at a dedent. A TOML header inside
 // a multiline string is data and must not end the enclosing secret.
 fn secret_sections(text: &str) -> Vec<std::ops::Range<usize>> {
@@ -1415,7 +1422,6 @@ fn secret_sections(text: &str) -> Vec<std::ops::Range<usize>> {
         LazyLock::new(|| Regex::new(r"^\[\[?(.+?)\]\]?(?:\s*#.*)?$").unwrap());
     static MULTILINE: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r#"^(.+?)\s*=\s*("""|''')"#).unwrap());
-    let secret_path = |path: &str| path.split('.').any(|key| secret_key(key.trim()));
     let mut delimiter = None;
     let mut spans = Vec::new();
     let mut table = false;
@@ -1484,8 +1490,9 @@ fn multiline_end(line: &str, quote: &str) -> bool {
 // If a container is cut or uses non-JSON syntax, keep protecting the remaining text.
 fn secret_containers(text: &str) -> Vec<std::ops::Range<usize>> {
     static OPEN: LazyLock<Regex> = LazyLock::new(|| {
+        let part = format!(r#"(?:"(?:[^"\\]|\\.)*"|'[^'\r\n]*'|[A-Za-z0-9_-]+|{KOREAN_NAME})"#);
         Regex::new(&format!(
-            r"(?P<key>{})\s*[:=]\s*(?:{YAML_MARK}\s+){{0,2}}(?P<open>[\[{{])",
+            r"(?:(?P<key>{})\s*:|(?P<path>{part}(?:[ \t]*\.[ \t]*{part})*)\s*=)\s*(?:{YAML_MARK}\s+){{0,2}}(?P<open>[\[{{])",
             container_key()
         ))
         .unwrap()
@@ -1494,7 +1501,14 @@ fn secret_containers(text: &str) -> Vec<std::ops::Range<usize>> {
     let mut end = 0;
     for caps in OPEN.captures_iter(text) {
         let start = caps.name("open").unwrap().start();
-        if start < end || !secret_key(&caps["key"]) {
+        if start < end {
+            continue;
+        }
+        let secret = match caps.name("path") {
+            Some(path) => secret_path(path.as_str()),
+            None => secret_key(&caps["key"]),
+        };
+        if !secret {
             continue;
         }
         let mut values = serde_json::Deserializer::from_str(&text[start..]).into_iter::<Value>();
@@ -1520,12 +1534,12 @@ fn quoted_package_version(
         .next()
         .unwrap();
     let before = &text[..name.end() - key.len()];
-    // Form separators precede the entire key, including its opening quote.
+    // Check outside quotes for form separators and dotted key continuations.
     let prefix = before.strip_suffix(['"', '\'']).unwrap_or(before);
     if !key.contains('-')
         || prefix
             .trim_end_matches([' ', '\t'])
-            .ends_with(['&', '?', ';'])
+            .ends_with(['&', '?', ';', '.'])
         || text[value.end() + 1..]
             .trim_start_matches([' ', '\t'])
             .starts_with(['&', ';'])
@@ -3183,6 +3197,7 @@ mod tests {
     fn dotted_toml_keys_protect_inline_children() {
         for text in [
             r#"password.note = { input-otp = "^1.2.4" }"#,
+            r#"verification.code = { input-otp = "^1.2.4" }"#,
             r#"user . password . note = [{ input-otp = "^1.2.4" }]"#,
             r#"user."pass\u0077ord".'child name' = { auth-token = "^1.2.4" }"#,
             r#"'password' . input-otp = "^1.2.4""#,
@@ -3193,8 +3208,12 @@ mod tests {
             assert_eq!(file_content(text, false), expected);
             assert_eq!(model_content(text), expected);
         }
-        let public = r#"workspace.dependencies = { input-otp = "^1.2.4" }"#;
-        assert_eq!(model_content(public), public);
+        for public in [
+            r#"workspace.dependencies = { input-otp = "^1.2.4" }"#,
+            r#""workspace" . "dependencies" = { input-otp = "^1.2.4" }"#,
+        ] {
+            assert_eq!(model_content(public), public);
+        }
     }
 
     #[test]

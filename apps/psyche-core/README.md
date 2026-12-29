@@ -274,7 +274,10 @@ An extra `background` entry applies to every kind except `chat`. Each empty
 field takes the value from `background`, then the default above. Without the
 setting, requests stay as they were. Typed judgments keep their own route.
 Without a dedicated judge the background model answers them, within
-`background.max_output_tokens` or else the session's limit.
+`background.max_output_tokens` or else the session's limit. They use the slot
+for judgments and up to half of each background allowance. They wait for
+another judgment to finish, and retry a passing failure twice, for at most a
+minute in total.
 
 ```sh
 export PSYCHE_KEY_FAST="..."
@@ -408,9 +411,11 @@ export PSYCHE_CONTACTS='{"cap":1,"window_ms":86400000,"first_gap_ms":3600000,
 - `decision` is `judge` unless set. Before each check-in or draft, Psyche asks
   whether it fits now and presents it only if the answer is to speak. The question
   holds the last twelve messages of the session, the local time and the time since
-  the person last wrote, and what the host says they are doing. Being useful is not
-  enough. The person has to have asked for the message, ask for help or be visibly
-  stuck. While they browse, search or read on their own, the agent stays silent. The dedicated judgment route answers it or, without one,
+  the person last wrote, and what the host says they are doing. The person has
+  to have asked for the message, ask for help or be stuck, or the message has to offer
+  specific, practical help with the task they are doing now. If they asked for quiet,
+  are in a meeting, concentrating, asleep or passively browsing, or if the message is
+  small talk, repeated or unrelated, the agent stays silent. The dedicated judgment route answers it or, without one,
   the background model within the background limits. If nobody answers, nothing is
   said. Use `host` only if your own scheduler has already decided. The person's
   preference, quiet hours and limits apply either way.

@@ -691,10 +691,7 @@ impl Contacts {
         };
         let evidence = format!(
             "The person is not waiting for a reply. The agent would speak first. The agent can \
-             send it now, even if it said earlier that it could not. Remain silent if the person \
-             asked for quiet or distance or is upset by contact, if the hour is unsuitable, if \
-             this adds nothing to the conversation, or if they are busy or resting and did not \
-             ask for this message.\n\
+             send it now, even if it said earlier that it could not.\n\
              Local time: {}\nThe person last wrote: {spoke}\nRecent conversation:\n{lines}\n{wish}",
             self.policy.clock(now)
         );

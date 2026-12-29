@@ -63,7 +63,7 @@ Answer a direct question without a judgment. The main model gets the persona, co
 
 Where several people talk and nobody addressed the agent, give `advice::Turn::decide` the current visible evidence, the core's verified skills and registered delegates, and its quiet preference. A single judgment batch checks response type, willingness and evidence. Abstention produces silence. Cancellation, a stale scope or an outage stops the decision. A proposal carries no execution authority.
 
-For a message nobody is waiting for, such as a check-in, call `advice::speak_first`. The message is already written, so the judge only chooses between sending it and silence, and separately says whether the person wants the interruption. Both must clearly agree. A useful message is not enough: the person asked for it, asks for help or is visibly stuck. Smooth browsing, searching or reading calls for silence. Apply the person's request for quiet before asking.
+For a message nobody is waiting for, such as a check-in, call `advice::speak_first`. The message is already written, so the judge only chooses between sending it and silence, and separately says whether the person wants the interruption. Both must clearly agree. The person asked for the message, asks for help or is stuck, or the message offers specific, practical help with the task they are doing now. A request for quiet, a meeting, concentration, sleep, passive browsing, small talk, repetition and unrelated messages call for silence, even if the help is good. Apply the person's request for quiet before asking.
 
 To choose from several notes, skills or delegates, pass `advice::Materials` to `advice::Turn::advise`. It sends at most three batches, each depending on answers from the one before:
 

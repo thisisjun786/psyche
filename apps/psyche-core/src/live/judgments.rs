@@ -84,8 +84,11 @@ pub(crate) async fn contact(
 ) -> Option<Decision<'static>> {
     let (scope, outlet) = judge.snapshot(format!("contact/{session}"), sources);
     let watched = Watched::new(outlet.as_ref());
-    let decision = speak_first(&watched, scope, evidence, CONFIDENCE, cancel)
-        .await
-        .ok()?;
-    watched.answered().then_some(decision)
+    let decision = speak_first(&watched, scope, evidence, CONFIDENCE, cancel).await;
+    if let Some(missing) = watched.missing()
+        && !cancel.is_cancelled()
+    {
+        eprintln!("psyche: nobody could judge whether to speak first ({missing:?})");
+    }
+    decision.ok().filter(|_| watched.answered())
 }

@@ -364,7 +364,7 @@ fn a_follow_up_the_person_asked_for_is_sent() {
     let input = asked[0]["input"][0]["content"].to_string();
     assert!(input.contains("one of ["), "{input}");
     assert!(
-        input.contains("the person asked for this message"),
+        input.contains("The person asked for this message"),
         "{input}"
     );
     assert!(!input.contains("skill") && !input.contains("Nobody has asked"));

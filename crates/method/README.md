@@ -13,6 +13,8 @@ See the [Larnax guide](LIBRARY-GUIDE.md) ([한국어](LIBRARY-GUIDE.ko.md)) to d
 - `Package::draft` freezes a candidate for testing. The host submits case results for its hash and domain through `Library::review`. Keep the results and replay them when restoring the library. Failures become required regression cases. `withdraw` rolls back that domain only. A permanent handoff exports just the requested agent files for independent review by the next owner.
 - A [kit](src/kit.rs) assembles a pinned skill with a scenario in the same domain, advice, tools and required checks. Only failed or missing requirements create blockers. Evidence must match the scenario and kit.
 
+Use [`format`](src/format/mod.rs) to read a kit manifest or scenario supplied by the host. The readers check declarations without opening files, approving actions or executing scripts.
+
 Run `cargo nextest run --locked -p psyche-method` for the library tests. `tests/shipped.rs` checks the shipped skills, kits and scenarios below.
 
 ## Opening a session or worker

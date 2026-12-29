@@ -7,7 +7,7 @@ use super::{
     record, sequence,
 };
 use crate::mind::{
-    claim::{Claim, Kind, Ref, Standing, Why},
+    claim::{Claim, Kind, Moment, Ref, Standing, Why},
     ports::{Item, Kept, Said},
 };
 use psyche_outlets::outlets::{Note, Seen, SourceRef};
@@ -308,6 +308,9 @@ impl Group {
 
 const OPEN: &str = "{\"memory_data\":[";
 const CLOSE: &str = "]}";
+/// Said once per note, and only when its entries come from different times.
+const GUIDE: &str = "],\"guide\":\"For current questions, prefer the most recent state. \
+    For questions about the past, use the earlier states.\"}";
 
 struct Pack {
     left: usize,
@@ -347,8 +350,14 @@ pub(super) fn select(
     chars: usize,
     page: Option<Excerpt>,
 ) -> Option<(Note, Vec<Quote>)> {
+    // A small note keeps its space for memories. Every entry is dated anyway.
+    let guided = chars >= GUIDE.len() * 8 && {
+        let claims = data.claims.values().map(|k| said(&k.claim));
+        varied(claims.chain(data.lines.values().map(|l| l.at)))
+    };
+    let close = if guided { GUIDE } else { CLOSE };
     let mut pack = Pack {
-        left: chars.checked_sub(OPEN.len() + CLOSE.len())?,
+        left: chars.checked_sub(OPEN.len() + close.len())?,
         entries: vec![],
         from: BTreeSet::new(),
         lines: BTreeSet::new(),
@@ -497,6 +506,23 @@ pub(super) fn select(
     if pack.entries.is_empty() {
         return None;
     }
+    let close = if guided && {
+        let claims = shown
+            .iter()
+            .filter_map(|id| data.claims.get(id))
+            .map(|k| said(&k.claim));
+        varied(
+            claims.chain(
+                pack.lines
+                    .iter()
+                    .filter_map(|id| Some(data.lines.get(id)?.at)),
+            ),
+        )
+    } {
+        GUIDE
+    } else {
+        CLOSE
+    };
     if direct_first && pack.entries.len() > 1 {
         pack.entries.swap(0, 1);
     }
@@ -509,12 +535,22 @@ pub(super) fn select(
         .collect();
     Some((
         Note {
-            text: format!("{OPEN}{}{CLOSE}", pack.entries.join(",")),
+            text: format!("{OPEN}{}{close}", pack.entries.join(",")),
             from: pack.from.into_iter().collect(),
             seen: Seen::ModelOnly,
         },
         delivered,
     ))
+}
+
+fn said(c: &Claim) -> Moment {
+    c.said_at.unwrap_or(c.learned_at)
+}
+
+fn varied(mut times: impl Iterator<Item = Moment>) -> bool {
+    times
+        .next()
+        .is_some_and(|first| times.any(|at| at != first))
 }
 
 // Only compare a claim with its own source. Punctuation, case and digits

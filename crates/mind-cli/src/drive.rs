@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-use crate::{Client, embedding::Measured, index, report, seat::Seat};
+use crate::{Client, embedding::Measured, index, ingest::Depth, report, seat::Seat};
 use anyhow::{Result, anyhow, ensure};
 use futures_util::{StreamExt, stream::FuturesUnordered};
 use psyche_cognition::mind::{
@@ -7,7 +7,7 @@ use psyche_cognition::mind::{
     concept::Concept,
     engine::{Engine, NAME, kind},
     page::Page,
-    period::Period,
+    period::{Duplicate, Period},
     ports::View,
     reading::Reading,
     recall::MemoryView,
@@ -22,7 +22,7 @@ use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 use std::{
     sync::Arc,
-    time::{Instant, SystemTime},
+    time::{Duration, Instant, SystemTime},
 };
 
 fn now() -> At {
@@ -153,13 +153,61 @@ async fn request(
     }
 }
 
+/// How long an answer may wait for one comparison.
+const COMPARE_WITHIN: Duration = Duration::from_secs(20);
+
+/// Compare the one pair a search showed as two possible states of the same
+/// thing, and keep the verdict. Without a usable reply in time nothing is
+/// written and the search stands as it is.
+pub async fn compare(
+    seat: &Seat,
+    engine: &Engine,
+    client: &Client,
+    pair: (u64, u64),
+) -> Result<bool> {
+    engine.notice(&seat.owner, pair);
+    let todo = engine
+        .adjudicate(&seat.owner)
+        .await
+        .map_err(|_| anyhow!("comparison selection failed"))?;
+    let Some(Todo::Ask(step, runs)) = todo else {
+        return Ok(false);
+    };
+    let writer = Role::Past.writer(seat, &seat.owner);
+    let Claimed::Yours(claim) = writer
+        .claim(step.clone(), now(), 900_000, u8::MAX)
+        .await
+        .map_err(storage)?
+    else {
+        return Ok(false);
+    };
+    let run = &*runs.first;
+    let read = |answer| {
+        let asked = [Asked {
+            run,
+            answer: &answer,
+        }];
+        engine.read(&step, &asked).ok()
+    };
+    let asking = client.validated("compare", run, Instant::now(), read);
+    let Ok(Some(records)) = tokio::time::timeout(COMPARE_WITHIN, asking).await else {
+        seat.release(claim).await.map_err(storage)?;
+        return Ok(false);
+    };
+    let done = publish_past(seat, claim, records, now(), 900_000, u8::MAX)
+        .await
+        .map_err(storage)?;
+    Ok(matches!(done, Committed::Written(_)))
+}
+
 pub async fn run(
     seat: &Arc<Seat>,
     client: &Client,
     space: &str,
-    no_think: bool,
+    depth: Depth,
     width: usize,
 ) -> Result<Value> {
+    let no_think = depth == Depth::Extract;
     let start = Instant::now();
     let after = seat.lock().map_err(storage)?.mark()?.record;
     let mut progress = Progress {
@@ -191,10 +239,13 @@ pub async fn run(
     }
     if !no_think {
         engine = engine
-            .with_thought(Arc::new(Period))
+            .with_thought(Arc::new(Duplicate))
             .with_thought(Arc::new(Concept::default()))
             .with_thought(Arc::new(Reading))
             .with_thought(Arc::new(Page));
+    }
+    if depth == Depth::Compare {
+        engine = engine.with_thought(Arc::new(Period));
     }
     let mut blocked = HashSet::new();
     let mut active = HashSet::new();

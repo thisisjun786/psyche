@@ -12,6 +12,60 @@ fn words(text: &str) -> impl Iterator<Item = String> + '_ {
         .map(str::to_lowercase)
 }
 
+/// Every number as written and in order. "1.5" is neither "5.1" nor "15".
+fn amounts(text: &str) -> impl Iterator<Item = &str> {
+    text.split_whitespace()
+        .map(|w| w.trim_start_matches(['(', '"', '\'']))
+        .map(|w| w.trim_end_matches(['.', ',', ';', ':', '!', '?', ')', '"', '\'']))
+        .filter(|w| w.contains(char::is_numeric))
+}
+
+// Words that turn a statement around. "Don't" splits into "don" and "t".
+fn negates(word: &str) -> bool {
+    matches!(
+        word,
+        "no" | "not"
+            | "never"
+            | "none"
+            | "neither"
+            | "nor"
+            | "cannot"
+            | "without"
+            | "t"
+            | "longer"
+            | "stopped"
+            | "quit"
+            | "former"
+            | "formerly"
+            | "hate"
+            | "hates"
+            | "hated"
+            | "dislike"
+            | "dislikes"
+            | "disliked"
+            | "avoid"
+            | "avoids"
+            | "refuse"
+            | "refuses"
+            | "안"
+            | "못"
+    ) || ["않", "없", "아니", "그만", "싫"]
+        .iter()
+        .any(|s| word.contains(s))
+}
+
+/// Where `name` stands in `text` as a word of its own. A Korean particle may follow
+/// it directly, so only an ASCII name must also end there.
+fn mention(text: &str, name: &str) -> Option<usize> {
+    let mut found = text.match_indices(name).map(|(at, _)| at);
+    found.find(|&at| {
+        let before = text[..at].chars().next_back();
+        let after = text[at + name.len()..].chars().next();
+        !before.is_some_and(char::is_alphanumeric)
+            && !(name.is_ascii() && after.is_some_and(|c| c.is_ascii_alphanumeric()))
+    })
+}
+
 struct Topic {
     holder: String,
     names: BTreeSet<String>,
@@ -19,6 +73,9 @@ struct Topic {
     labels: BTreeSet<String>,
     fragments: BTreeSet<[char; 3]>,
     slot: Option<(String, String)>,
+    object: Option<String>,
+    /// Capitalized inside the sentence, so probably a name.
+    proper: BTreeSet<String>,
 }
 
 impl Topic {
@@ -52,6 +109,15 @@ impl Topic {
                 )
             })
             .filter(|(s, p)| !s.is_empty() && !p.is_empty());
+        let object = c.relation.as_ref().map(|r| r.object.trim().to_lowercase());
+        let proper = c
+            .text
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|s| !s.is_empty())
+            .skip(1)
+            .filter(|s| s.chars().next().is_some_and(char::is_uppercase))
+            .map(str::to_lowercase)
+            .collect();
         // Whitespace need not delimit words. Retain short shared sequences
         // in non-ASCII text even when inflection changes both word endings.
         let mut fragments = BTreeSet::new();
@@ -69,7 +135,38 @@ impl Topic {
             labels,
             fragments,
             slot,
+            object,
+            proper,
         }
+    }
+
+    /// It names something the other statement does not mention at all.
+    fn names_more(&self, other: &Self, text: &str) -> bool {
+        let text = text.to_lowercase();
+        self.names
+            .iter()
+            .any(|n| !other.names.contains(n) && mention(&text, n).is_none())
+            || self.proper.iter().any(|n| mention(&text, n).is_none())
+    }
+
+    fn negations(&self) -> BTreeSet<&str> {
+        let words = self.terms.iter().map(String::as_str);
+        words.filter(|w| negates(w)).collect()
+    }
+
+    /// Names that both texts mention, in the order `text` gives them.
+    /// "Ann paid Ben" is not "Ben paid Ann".
+    fn name_order(&self, other: &Self, text: &str, second: &str) -> Vec<String> {
+        let (text, second) = (text.to_lowercase(), second.to_lowercase());
+        let names = [&self.names, &self.proper, &other.names, &other.proper];
+        let names: BTreeSet<_> = names.into_iter().flatten().collect();
+        let mut found: Vec<_> = names
+            .into_iter()
+            .filter(|n| mention(&second, n).is_some())
+            .filter_map(|n| Some((mention(&text, n)?, n.clone())))
+            .collect();
+        found.sort();
+        found.into_iter().map(|(_, n)| n).collect()
     }
 }
 
@@ -91,6 +188,44 @@ impl Topics {
             })
             .collect();
         Self { rows, frequency }
+    }
+
+    /// Visible in the words: another name, number, negation or relation. Two
+    /// statements that differ so are not one, however close their vectors.
+    pub(super) fn differ(&self, pair: Pair<'_>) -> bool {
+        let a = &self.rows[&pair.old.seq];
+        let b = &self.rows[&pair.fresh.seq];
+        let (old, fresh) = (&pair.old.claim.text, &pair.fresh.claim.text);
+        a.negations() != b.negations()
+            || amounts(old).ne(amounts(fresh))
+            || a.object
+                .as_ref()
+                .zip(b.object.as_ref())
+                .is_some_and(|(x, y)| x != y || a.slot != b.slot)
+            || a.names_more(b, fresh)
+            || b.names_more(a, old)
+            || a.name_order(b, old, fresh) != b.name_order(a, fresh, old)
+    }
+
+    /// How strongly two statements look like one slot with two values. A
+    /// shared relation outranks any number of shared words.
+    pub(super) fn clash(&self, pair: Pair<'_>) -> Option<(bool, usize)> {
+        let a = &self.rows[&pair.old.seq];
+        let b = &self.rows[&pair.fresh.seq];
+        let shared = a.terms.intersection(&b.terms).count();
+        let all = a.terms.union(&b.terms).count();
+        if a.slot.is_some() && a.slot == b.slot && a.object != b.object {
+            return Some((true, shared));
+        }
+        let turned = a.terms.symmetric_difference(&b.terms).any(|w| negates(w));
+        // The same two ends, joined the opposite way.
+        let ends = |t: &Topic| Some((t.slot.as_ref()?.0.clone(), t.object.clone()?));
+        if turned && ends(a).is_some() && ends(a) == ends(b) {
+            return Some((true, shared));
+        }
+        // Extra detail alone is no conflict, unless it is a negation.
+        let swapped = shared < a.terms.len() && shared < b.terms.len();
+        (shared >= 2 && shared * 3 >= all && (swapped || turned)).then_some((false, shared))
     }
 
     fn score(&self, pair: Pair<'_>) -> (bool, bool, usize, usize) {

@@ -71,7 +71,13 @@ fn search(sessions: &Sessions, view: &MemoryView) -> Option<(Note, Vec<Quote>)> 
     let visible = sessions.snapshot(&(owner.clone(), "here".into()));
     let mut query = Query::new(&owner, "orchid", Moment(6));
     query.given = &visible;
-    run(sessions.recall(view, query, Instant::now() + Duration::from_millis(1500))).unwrap()
+    run(sessions.recall(
+        view,
+        query,
+        Instant::now() + Duration::from_millis(1500),
+        &mut None,
+    ))
+    .unwrap()
 }
 
 #[test]
@@ -141,10 +147,14 @@ fn search_fits_the_remaining_budget_after_editable_facts_including_provenance() 
     let mut query = Query::new(&owner, "orchid", Moment(6));
     query.chars = 1024;
     let sessions = Sessions::default();
-    let (note, delivered) =
-        run(sessions.recall(&view, query, Instant::now() + Duration::from_millis(1500)))
-            .unwrap()
-            .unwrap();
+    let (note, delivered) = run(sessions.recall(
+        &view,
+        query,
+        Instant::now() + Duration::from_millis(1500),
+        &mut None,
+    ))
+    .unwrap()
+    .unwrap();
     assert!(note.text.chars().count() <= 1024);
     assert_eq!(note.text.matches("orchid 水").count(), delivered.len());
     assert!(!delivered.is_empty());

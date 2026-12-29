@@ -18,6 +18,8 @@ pub struct Material {
     pub verdicts: Vec<(u64, Verdict)>,
     /// Original lines under both, each once, in order.
     pub said: Vec<Said>,
+    /// Pairs of the claims above whose wording is almost the same, by the host's embedding model. Empty without one.
+    pub alike: Vec<(u64, u64)>,
     /// Whose understanding this is. An agent never reads another holder's `Reading`.
     pub holder: String,
 }

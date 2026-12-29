@@ -153,8 +153,10 @@ impl PeerPolicy {
     }
 }
 
-/// Core and the evaluation use the same Moirai configuration. Comparing
-/// statements lets a later one end or correct an earlier one.
+/// Core and the evaluation use the same Moirai configuration. Storing a
+/// conversation asks the model only to extract statements. Repeated ones are
+/// linked by code. A recall that shows two possible states of one thing has
+/// that pair compared once, by the background worker.
 pub fn memory_engine(
     seat: Arc<dyn Commit>,
     past: Arc<dyn psyche_outlets::past::Past>,
@@ -163,7 +165,7 @@ pub fn memory_engine(
 ) -> Mind {
     Mind::new(seat, past, view, model)
         .with_short_facts()
-        .with_thought(Arc::new(psyche_cognition::mind::period::Period))
+        .with_thought(Arc::new(psyche_cognition::mind::period::Duplicate))
 }
 
 fn switch(name: &str) -> Result<bool, Failure> {

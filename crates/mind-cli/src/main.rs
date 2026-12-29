@@ -19,7 +19,8 @@ use client::Client;
 use ledger::Ledger;
 use serde_json::{Value, json};
 use std::time::Instant;
-use std::{env, path::PathBuf, process::ExitCode};
+use std::{env, path::PathBuf, process::ExitCode, sync::Arc};
+use tokio::sync::Semaphore;
 
 #[derive(Parser)]
 #[command(
@@ -129,8 +130,14 @@ async fn execute(command: Command) -> Result<Option<Value>> {
             let space = &q.space.space;
             let ledger = Ledger::open(&home, space)?;
             // Keep the space lease through the answer's final send.
-            let (mut out, seat) =
-                search::search(ledger, &q, index::Models::settings(&home)).await?;
+            // A comparison is optional: without a memory model there is none.
+            let memory = if answering {
+                Client::memory(space, Arc::new(Semaphore::new(1))).ok()
+            } else {
+                None
+            };
+            let models = index::Models::settings(&home);
+            let (mut out, seat) = search::search(ledger, &q, models, memory.as_ref()).await?;
             if answering {
                 anyhow::ensure!(out["embed_failed"] == 0, "question embedding failed");
                 let client = Client::answering(space)?;

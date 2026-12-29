@@ -89,7 +89,14 @@ impl<'a> Context<'a> {
             })
             .map(|r| r.seq)
             .collect();
-        (!fresh.is_empty()).then_some(Self {
+        // `interpret` accepts only a guess about a name that a fresh
+        // observation lists. Without one no answer could be kept.
+        let named = |id| {
+            let about = &rows.get(id)?.claim.about;
+            about.iter().find(|name| !name.trim().is_empty())
+        };
+        fresh.iter().find_map(named)?;
+        Some(Self {
             holder,
             fiction,
             rows,

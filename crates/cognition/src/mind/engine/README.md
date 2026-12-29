@@ -38,6 +38,27 @@ General assistant explanations stay searchable in the journal.
 The [Icarus test](../../../../../tests/moirai-kit/tests/support/mod.rs)
 shows the host connections with a file seat and an in-memory index.
 
+## Link repeats and compare on demand
+
+Register `period::Duplicate` to link repeated statements in code. It needs
+the same holder, frame, audience and kind, a cosine similarity of at least
+0.95 and no visible difference in names, numbers, dates, relations or
+negation. Without vectors only identical text qualifies. The link cites
+both claims. Withdrawing either one removes the link and leaves the other.
+
+Register `period::Period` to have the model compare every new statement
+with related ones while storing. This is optional and can take many calls.
+
+Recall never asks a model and never writes. When it shows two standing
+claims that look like different states of one thing, `Recall::contested`
+names one pair. `Heard` passes it to `Engine::notice`. The worker offers
+that single comparison once no extraction or thought is ready. A host that
+can wait calls `notice` and then `adjudicate`. The verdict cites both
+claims. A pair with any verdict, or whose comparison ran out of attempts,
+is not offered again. The noticed pair lives in memory. After a restart
+the next recall finds it again. Until then the note shows both statements
+with their dates.
+
 ## Revise part of a conversation
 
 Advance the stretch revision and the revision of each changed line. Keep

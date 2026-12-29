@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: MIT
 use super::*;
+use crate::mind::{
+    reading::Reading,
+    thought::{Material, Offer, Question, Thought},
+};
 use std::{
     pin::pin,
     task::{Context, Waker},
@@ -119,6 +123,32 @@ fn shared_retirement_during_the_last_seat_check_blocks_the_opening_note() {
     assert!(block(notes).unwrap().is_empty());
 }
 
+/// A direct correction carries no names, so it never prompts a real reading.
+/// Name its words here, because these tests are about refreshing a question.
+struct Named;
+
+fn named(m: &Material) -> Material {
+    let mut m = m.clone();
+    for row in m.fresh.iter_mut().chain(&mut m.near) {
+        if row.claim.about.is_empty() {
+            row.claim.about.push(row.claim.text.clone());
+        }
+    }
+    m
+}
+
+impl Thought for Named {
+    fn name(&self) -> &str {
+        Reading.name()
+    }
+    fn ask(&self, m: &Material, now: Moment) -> Vec<Question> {
+        Reading.ask(&named(m), now)
+    }
+    fn read(&self, m: &Material, q: &Question, a: &Json, now: Moment) -> Result<Offer, String> {
+        Reading.read(&named(m), q, a, now)
+    }
+}
+
 fn before_correction() -> (Fixture, Arc<Published>) {
     let mut f = setup(Kind::Fact);
     f.journal = Journal::new("second", "Seoul");
@@ -129,7 +159,7 @@ fn before_correction() -> (Fixture, Arc<Published>) {
 
 #[test]
 fn correction_fences_background_work_and_refreshes_only_the_delta() {
-    use crate::mind::{authority::publish_past, reading::Reading};
+    use crate::mind::authority::publish_past;
     use psyche_outlets::{
         outlets::{Cx, OpeningIn},
         run::Asked,
@@ -139,7 +169,7 @@ fn correction_fences_background_work_and_refreshes_only_the_delta() {
     let (f, past) = before_correction();
     let view = Arc::new(MemoryView::default());
     let engine = Engine::new(f.seat.clone(), past.clone(), view.clone(), "test".into())
-        .with_thought(Arc::new(Reading));
+        .with_thought(Arc::new(Named));
     let Some(Todo::Ask(step, runs)) = block(engine.next(&owner(), At(10))).unwrap() else {
         panic!("expected an interpretation of the original fact");
     };
@@ -204,7 +234,6 @@ fn correction_fences_background_work_and_refreshes_only_the_delta() {
 
 #[test]
 fn a_frozen_turn_cannot_reinstate_a_corrected_fact() {
-    use crate::mind::reading::Reading;
     use psyche_outlets::run::Asked;
     let (f, past) = before_correction();
     let engine = Engine::new(
@@ -213,7 +242,7 @@ fn a_frozen_turn_cannot_reinstate_a_corrected_fact() {
         Arc::new(MemoryView::default()),
         "test".into(),
     )
-    .with_thought(Arc::new(Reading));
+    .with_thought(Arc::new(Named));
     let Some(Todo::Ask(step, runs)) = block(engine.next(&owner(), At(10))).unwrap() else {
         panic!()
     };

@@ -12,8 +12,9 @@ Use separate storage directories for people who should not share access.
 model endpoint to extract claims in one pass per batch. The model cites
 line numbers. The CLI links each claim to its full source line locally.
 Later steps can also send earlier claims and supporting lines. `answer`
-sends the question, reference time and selected memory text. Choose an
-endpoint you trust with that data.
+sends the question, reference time and selected memory text. It can first
+send two conflicting claims with their supporting lines, once per pair.
+Choose an endpoint you trust with that data.
 
 Both commands read `ICARUS_BASE_URL` and `ICARUS_API_KEY` from the process
 environment. Use the API root, with or without a trailing `/v1`. Supply
@@ -137,6 +138,23 @@ no known model, rebuild the projection from the ledger with the matching
 encoder before writing vectors. A live conversation can still use text
 matches when a projection needs rebuilding. CLI search reports the
 incompatibility instead of returning a partial ranking.
+
+## Repeated and conflicting claims
+
+Storing a conversation asks the model only to extract claims and derive
+readings and pages. Code links a claim to an earlier one when their
+vectors reach a cosine similarity of 0.95 and their names, numbers, dates,
+negation and kind agree. Without an encoder only identical text is linked.
+Both claims and their sources stay, so withdrawing one leaves the other.
+
+If a search shows two claims that look like different states of one thing,
+`contested` holds their record numbers. The memory text keeps both dates.
+`search` stops there. `answer` asks `PSYCHE_MEMORY_MODEL` to compare that
+pair, waits at most 20 seconds, stores the verdict and searches again.
+`compare_calls` reports the request. Without that model, or a usable reply
+in time, the answer uses both claims as found. A compared pair is not sent
+again. Pass `--compare` to `ingest` to compare new claims while storing.
+This can take many more requests.
 
 ## Reading the output
 

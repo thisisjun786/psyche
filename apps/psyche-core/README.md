@@ -107,7 +107,9 @@ Cradle simulation on resume.
 
 Use the Rust toolchain pinned by the repository. Supply `ICARUS_BASE_URL`
 and `ICARUS_API_KEY` through the environment of the process. Keep both
-out of arguments, project files and session logs.
+out of arguments, project files and session logs. With the built-in gateway,
+`psyche key set ACCOUNT` keeps the key in the
+[system keychain](../../model-gateway/README.md#the-system-keychain) instead.
 Psyche automatically masks gateway keys of eight bytes or more, treats
 shorter gateway keys as ordinary text, and always masks explicitly hidden values.
 
@@ -171,6 +173,8 @@ the model name supplied by your gateway. `PSYCHE_FORMAT` selects
 Set `PSYCHE_CONTEXT_WINDOW` to the model's total context size in tokens
 to shorten long conversations before reaching the limit. Leave it unset
 to shorten only after the provider rejects a request for length.
+With this set, a long conversation also lowers the output limit when the
+remaining window cannot hold it. See [Output limit](#output-limit).
 
 The core sends chat and delegated turns to the session model. Set
 `PSYCHE_BACKGROUND_MODEL` to a lightweight model on the same gateway and
@@ -208,6 +212,26 @@ Chat, cancellation and safety alerts remain available. The host can inspect
 usage by task with `Bridge::usage` and bind a dedicated probability provider
 with `Bridge::judgments`. Release the runner before reopening the session.
 
+#### Output limit
+
+One chat answer may use up to 32768 output tokens, thinking included. Choose
+another limit for a new session with an option or a variable:
+
+```sh
+psyche run --max-output 64000 "Write the full report."
+export PSYCHE_MAX_OUTPUT=16000
+```
+
+`--max-output` comes first, then `max_output_tokens` for `chat` in
+`PSYCHE_CALL_KINDS`, then `PSYCHE_MAX_OUTPUT`. Choose a smaller limit if the
+provider refuses the default for your model. Psyche does not know each
+model's own ceiling. The direct ChatGPT subscription accepts no limit.
+
+With `PSYCHE_CONTEXT_WINDOW` set, Psyche halves the limit until it fits
+beside the conversation, with 4096 tokens to spare. It keeps at least 4096
+tokens beyond a thinking budget. With less room than that it sends the
+original limit, and a length refusal shortens the conversation.
+
 #### Settings for each kind of call
 
 `PSYCHE_CALL_KINDS` holds a JSON object with one entry for each kind of model
@@ -215,7 +239,7 @@ call you want to change:
 
 | Kind | Work | Thinking | Output tokens |
 | --- | --- | --- | --- |
-| `chat` | Conversation and delegated turns | the selected agent's effort | 8192 |
+| `chat` | Conversation and delegated turns | the selected agent's effort | 32768 |
 | `summary` | Shortening a long conversation | `low` | the session's limit |
 | `extract` | Drawing memories | `off` | 32768 |
 | `organize` | Comparing and reflecting on memories | `low` | 32768 |
@@ -254,13 +278,14 @@ export PSYCHE_CALL_KINDS='{
 - `thinking` is `default`, `off`, `minimal`, `low`, `medium`, `high`, `xhigh`,
   `max` or `{"budget_tokens": N}`. `default` sends no setting. A provider may
   support only some of the levels.
-- `max_output_tokens` includes thinking.
+- `max_output_tokens` includes thinking. For `chat` it overrides
+  `PSYCHE_MAX_OUTPUT`, and `--max-output` overrides both.
 - `endpoint` is inherited as a whole, so a key only goes to its own URL.
   `wire_format` is `anthropic-messages`, `openai-responses` or `openai-chat`.
   `api_key_env` names a variable that starts with `PSYCHE_KEY_`. Never put the
   key itself in the table. For `openai-chat` the variable can also hold an
-  absolute `RIYA_FILE:` reference, and an optional `account` labels the key in
-  receipts. Shell tools never receive this table or the named keys.
+  absolute `RIYA_FILE:` or a `RIYA_KEYCHAIN:` reference, and an optional
+  `account` labels the key in receipts. Shell tools never receive this table or the named keys.
   `{"subscription": "claude"}` alone sends this kind to that subscription. Use
   `chatgpt` or `codex` for a ChatGPT one, and `grok` or `grok-direct` for Grok.
 
@@ -273,7 +298,8 @@ export PSYCHE_CALL_KINDS='{
 Psyche stops before opening a session if a kind, level or endpoint is unknown,
 or if its connection cannot carry the setting. A budget must be smaller than
 the output limit. `ICARUS_BASE_URL` and `ICARUS_API_KEY` stay required
-unless `PSYCHE_GATEWAY` selects a subscription. If
+unless `PSYCHE_GATEWAY` selects a subscription. `RIYA` can take the key from the
+keychain instead. If
 `chat` has its own endpoint, set `PSYCHE_FORMAT` for `ICARUS_BASE_URL` or give
 `background` an endpoint.
 
@@ -588,8 +614,9 @@ and misses. A question mark indicates a missing count.
 Use `psyche run --session first "Report what finished."` with the same
 session ID and record directory. If another live process has the session
 open, `run` exits with code 4 and records nothing. An unfinished run keeps
-its recorded tools, instructions, model and effort. Until it finishes,
-specifying a different `--model` or `--effort` gives code 2.
+its recorded tools, instructions, model, effort and output limit. Until it
+finishes, specifying a different `--model`, `--effort` or `--max-output`
+gives code 2.
 
 `run` records the new text first, then resumes the unfinished run.
 The model reads the new text at the next safe boundary, after pending
@@ -1125,7 +1152,7 @@ order. Model answers and elapsed time can vary.
 - Hindsight-only fuses word overlap, corpus co-occurrence similarity, links
   through names and dates by reciprocal rank.
 - Moirai stores each history with the engine Core ships, including its own
-  extraction and comparison by the live model, before any question exists.
+  extraction by the live model, before any question exists.
   The live Mind engine then recalls with a fresh memory view.
 
 The first two are [local strategy baselines](evaluation/stage1/baselines.rs)

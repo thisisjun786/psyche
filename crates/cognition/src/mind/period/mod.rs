@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: MIT
 //! Compare standing records without rewriting them. Each verdict rests on both
 //! records. Unrelated pairs and unreadable answers go to `Offer::left_out`.
+mod likeness;
 mod protocol;
 mod rank;
 #[cfg(test)]
 mod tests;
 mod timeline;
 
+pub(super) use likeness::contested;
+pub use likeness::{Duplicate, SAME};
 pub use timeline::timeline;
 
 use super::{
@@ -18,7 +21,9 @@ use psyche_outlets::Json;
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 
-/// Classifies fresh claims against earlier standing claims.
+/// Classifies fresh claims against earlier standing claims while they are
+/// being stored. Attach it to have every new statement compared at once. By
+/// default a host leaves this to recall, which has at most one pair compared.
 pub struct Period;
 
 #[derive(Clone, Copy, Deserialize)]
@@ -216,6 +221,17 @@ impl Pair<'_> {
             learned_at: now,
         });
     }
+}
+
+/// Nothing has replaced or ended this statement.
+fn open(row: &Kept, verdicts: &[(u64, Verdict)]) -> bool {
+    let this = record(row.seq);
+    row.replaced_by.is_none()
+        && row.claim.replaces.is_none()
+        && !verdicts.iter().any(|(_, v)| match v.standing {
+            Standing::Replaces(why) => v.earlier == this || (why == Why::Ended && v.later == this),
+            _ => false,
+        })
 }
 
 // Redrawing a statement changes its seat number, not when it was said.

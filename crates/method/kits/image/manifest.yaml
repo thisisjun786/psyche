@@ -18,4 +18,4 @@ checks:
   proof: [artifacts, {rerun: image-judge/scripts/check.mjs}]
   judged: [vote]
 result: {artifacts: [images]}
-origin: {source: lina, commit: lina, approval: merge, sandbox: true}
+origin: {approval: merge, sandbox: true}

@@ -21,7 +21,7 @@ fn read(table: Option<Value>, background: Option<&str>) -> Result<Calls, String>
 }
 
 fn plan_on(calls: &Calls, session: Format, riya: bool) -> Result<Plan, String> {
-    calls.plan_with(session, "writer", ("", None), 8192, None, riya)
+    calls.plan_with(session, "writer", ("", None), CHAT, None, riya)
 }
 
 fn plan(table: Value) -> Result<Plan, String> {
@@ -62,7 +62,7 @@ fn without_a_table_every_kind_keeps_its_previous_settings() {
             let legacy = plan.route(CallKind::Extract).profile_or("low");
             assert_eq!(legacy.effort, "low");
         }
-        assert_eq!(calls.chat_max_output(), 8192);
+        assert_eq!(calls.chat_max_output(), 32_768);
         assert!(calls.chat_thinking().is_none() && calls.chat_model().is_none());
         assert!(calls.hidden().is_empty());
     }
@@ -167,6 +167,31 @@ fn chat_settings_apply_only_to_the_conversation() {
 }
 
 #[test]
+fn the_chat_output_limit_comes_from_the_table_then_the_variable() {
+    let limit = |table: Option<u32>, variable: Option<&str>| {
+        let table = table.map(|n| json!({"chat":{"max_output_tokens":n}}).to_string());
+        Calls::read(|name| {
+            Ok(match name {
+                SETTING => table.clone(),
+                MAX_OUTPUT => variable.map(Into::into),
+                _ => None,
+            })
+        })
+        .map(|calls| calls.chat_max_output())
+    };
+    assert_eq!(limit(None, None), Ok(32_768));
+    assert_eq!(limit(None, Some("64000")), Ok(64_000));
+    for table in [2_000, 128_000] {
+        assert_eq!(limit(Some(table), None), Ok(table));
+        assert_eq!(limit(Some(table), Some("64000")), Ok(table));
+    }
+    for wrong in ["", "0", "-1", "marker", "4294967296"] {
+        let error = limit(None, Some(wrong)).unwrap_err();
+        assert_eq!(error, "PSYCHE_MAX_OUTPUT must be a positive integer");
+    }
+}
+
+#[test]
 fn a_recorded_budget_cannot_move_to_a_protocol_without_one() {
     let calls = read(None, None).unwrap();
     let budget = Json(r#"{"type":"enabled","budget_tokens":2048}"#.into());
@@ -175,7 +200,7 @@ fn a_recorded_budget_cannot_move_to_a_protocol_without_one() {
             Format::Responses,
             "writer",
             (effort, Some(&budget)),
-            8192,
+            CHAT,
             None,
             riya,
         )
@@ -212,8 +237,8 @@ fn unsupported_settings_are_refused_before_any_request() {
             "world: budget_tokens (4096) must be less than max_output_tokens (4096)",
         ),
         (
-            json!({"chat":{"thinking":{"budget_tokens":8192}}}),
-            "chat: budget_tokens (8192)",
+            json!({"chat":{"thinking":{"budget_tokens":32_768}}}),
+            "chat: budget_tokens (32768)",
         ),
         (json!({"marker":{}}), "unknown call kind"),
         (json!({"judgment":{}}), "unknown call kind"),
@@ -363,7 +388,7 @@ fn chatgpt_checks_the_resolved_session_instead_of_the_table_defaults() {
     })
     .unwrap();
     let session = |model, effort| {
-        calls.plan_with(Format::Responses, model, (effort, None), 8192, None, false)
+        calls.plan_with(Format::Responses, model, (effort, None), CHAT, None, false)
     };
     assert!(session("gpt-6.2-sol", "low").is_ok());
     assert!(session("gpt-6-luna", "none").is_ok());

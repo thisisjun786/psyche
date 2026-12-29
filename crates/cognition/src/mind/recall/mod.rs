@@ -146,6 +146,10 @@ pub struct Recall {
     pub note: Option<Note>,
     /// Verbatim source ranges delivered by this note, excluding paraphrases.
     pub delivered: Vec<Quote>,
+    /// The two statements in this note, earlier report first, that most look
+    /// like two states of one thing and have no verdict yet. A host can have
+    /// them compared once, now or later, with `Engine::notice`.
+    pub contested: Option<(u64, u64)>,
 }
 
 /// A late search or Judge loses only its own votes. Failure to verify
@@ -174,6 +178,7 @@ pub async fn recall(view: &dyn View, query: &Query<'_>) -> Result<Recall, Unsure
             ranking,
             note: None,
             delivered: vec![],
+            contested: None,
         });
     }
     until(deadline, async {
@@ -268,10 +273,14 @@ pub async fn recall(view: &dyn View, query: &Query<'_>) -> Result<Recall, Unsure
         if query.cancel.is_cancelled() {
             return Err(Unsure("recall cancelled".into()));
         }
+        let contested = note
+            .as_ref()
+            .and_then(|note| evidence.contested(query, &ranking, note));
         Ok(Recall {
             ranking,
             note,
             delivered,
+            contested,
         })
     })
     .await

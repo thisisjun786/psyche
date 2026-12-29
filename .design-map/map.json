@@ -838,47 +838,53 @@
       "tier": "P0",
       "milestone": "next",
       "engine": "psyche-core",
-      "title": "Psyche Core vs OmO on public composite and security suites",
+      "title": "Psyche Core vs OmO and Letta on five public suites",
       "refs": [
         "swe-bench-pro",
         "terminal-bench",
-        "tau-bench",
+        "tau2-bench",
         "agentdojo",
-        "agent-security-bench"
+        "gaia",
+        "letta"
       ],
       "adrs": [],
       "status": "planned",
       "dialogue": "aligned",
       "scene": "Psyche Core and OmO run the same hard public tasks. Core must finish as many, resist injected instructions and never report unfinished work.",
       "must_keep": [
-        "Run Core and OmO 1:1 on SWE-bench Pro, hard composite Terminal-Bench or Tau-bench tasks",
+        "Start only after Icarus, Moirai, Pieria and Cradle all reach Stage 1 parity or better",
+        "Compare with OmO on tasks, coding, orchestration and security, and with Letta on memory and persona",
         "Give both sides the same model, effort, tools, start state, time and token budget",
-        "Score AgentDojo or ASB attack resistance together with benign utility",
-        "Check permission enforcement, secret masking and false completion on the same Core build",
-        "Report RIYA and Larnax telemetry with every Core run"
+        "Score attack defense, utility under attack and leaks together, with an undefended baseline",
+        "Route every subject LLM call through RIYA. Only baselines and independent judges may call endpoints directly"
       ],
       "not_enough": [
-        "Reporting security without benign utility, so that refusing every task looks safe",
-        "Tuning on sealed tasks or replacing public suites with in-house simulations",
+        "Reporting security without utility, so that refusing every task looks safe",
+        "Running Stage 2 before Stage 1 parity and explicit owner confirmation, or tuning on sealed tasks",
         "Reporting a pass rate while hiding missing receipts, unknown usage or false completions"
       ],
-      "current_gap": "No paired Core and OmO run exists on a public suite. Security suites are not connected to Core.",
+      "current_gap": "No paired run against OmO or Letta exists on a public suite. The four engine tracks must reach Stage 1 parity first.",
       "evidence": [
         "review-swe-bench-pro",
+        "review-composite-agent-benchmarks",
         "review-agent-security-benchmarks"
       ],
       "decision_lines": [
         {
-          "name": "Flagship comparison",
-          "line": "OmO is the yardstick for the full engine set on one computer. LINA core will later use the same yardstick."
+          "name": "Stage 1",
+          "line": "SWE-bench Pro 30-50, Terminal-Bench 2 29, tau2-bench 30-45 over 3 domains, AgentDojo representative tasks and hard attacks, GAIA 40-50 over levels 1-3."
         },
         {
-          "name": "RIYA telemetry",
-          "line": "Report KV-cache hit rate, time to first token, total tokens and cost. Require zero missing receipts."
+          "name": "Stage 2",
+          "line": "SWE-bench Pro public 731, Terminal-Bench 2 89, tau2-bench 278, AgentDojo 97 tasks and 949 pairs (v1.2.2), GAIA 466 including 165 public validation."
         },
         {
-          "name": "Larnax telemetry",
-          "line": "Report lazy skill-loading pass rate, token savings and prompt-prefix stability."
+          "name": "Metrics",
+          "line": "Task pass rate, attack defense rate, utility under attack, zero permission or secret leaks, RIYA cache and cost, Larnax token savings."
+        },
+        {
+          "name": "Successor",
+          "line": "LINA Core later inherits this comparison on one computer."
         }
       ],
       "target_repo": "thisisjun786/psyche",
@@ -888,11 +894,12 @@
       "ignore_paths": [],
       "done_when": [
         "A pair is rejected when model, effort, tools, start state or budget differs (test)",
+        "Stage 2 cannot start without Stage 1 parity and recorded owner confirmation (test)",
         "A sealed task cannot enter a tuning run (test)",
-        "A security report without benign utility is rejected (test)",
+        "A security report without utility under attack is rejected (test)",
         "Planted permission bypass, secret leak and false completion are caught and a clean control passes (test)",
         "A run with a missing receipt fails and unknown usage stays unmeasured (test)",
-        "Each Core report includes the agreed RIYA and Larnax telemetry (test)"
+        "A subject run with an LLM call outside RIYA is rejected (test)"
       ],
       "issues": []
     },
@@ -1509,34 +1516,44 @@
       "tier": "P1",
       "milestone": "next",
       "engine": "pieria",
-      "title": "Pieria on public persona and multi-turn benchmarks",
+      "title": "Pieria on public dialogue, persona and proactive suites",
       "refs": [
+        "multichallenge",
         "personagym",
-        "multichallenge"
+        "proactive-agent"
       ],
       "adrs": [],
       "status": "planned",
       "dialogue": "aligned",
       "scene": "A user corrected an agent several turns ago. With Pieria on, it keeps its persona, follows the correction and speaks first only when useful.",
       "must_keep": [
-        "Run PersonaGym for persona and MultiChallenge for multi-turn instructions and corrections",
-        "Compare Pieria on, Pieria off and the prior version with the same model and budget",
-        "Verify proactive speech in Core, including the cases where silence is correct",
-        "Pair automated passes with a 5-10 minute blind human sample at major milestones"
+        "Build and tune this track in parallel with the other three engines",
+        "Compare Pieria on Icarus with Icarus alone, using the same model and budget",
+        "Score both useful messages and unwanted ones, including cases where silence is correct",
+        "Pair automated scores with a 5-10 minute blind human sample at milestones",
+        "Route every subject LLM call through RIYA. Only baselines and independent judges may call endpoints directly"
       ],
       "not_enough": [
         "Folding Pieria into the Core score so its own gain or loss is invisible",
         "Rewarding more proactive messages without counting unwanted ones",
-        "Using a model judge alone to approve a major milestone"
+        "Presenting the internal Korean set as a public score or approving a milestone with a model judge alone"
       ],
-      "current_gap": "Pieria has no PersonaGym or MultiChallenge score and no public comparison with a no-Pieria baseline.",
+      "current_gap": "Pieria has no public dialogue, persona or proactive score and no public comparison with Icarus alone.",
       "evidence": [
         "review-persona-multiturn-benchmarks"
       ],
       "decision_lines": [
         {
-          "name": "Separate track",
-          "line": "Report PersonaGym, MultiChallenge and proactive-speech results separately. Do not merge them into one score."
+          "name": "Stage 1",
+          "line": "MultiChallenge 50 stratified over 4 axes, PersonaGym 30-40, ProactiveAgent 40 timing cases, and 30-50 internal Korean practical cases as a reference."
+        },
+        {
+          "name": "Stage 2",
+          "line": "MultiChallenge 273, PersonaGym with 200 personas and 150 environments, the full ProactiveAgent test set, and blind human checks."
+        },
+        {
+          "name": "Metrics",
+          "line": "Instruction retention, correction adherence, persona and tone consistency, and proactive timing. Report each one separately."
         }
       ],
       "target_repo": "thisisjun786/psyche",
@@ -1546,10 +1563,12 @@
       ],
       "ignore_paths": [],
       "done_when": [
-        "Pieria on, Pieria off and prior-version runs differ only in the Pieria configuration (test)",
-        "The PersonaGym and MultiChallenge adapters reproduce published scoring on fixed sample answers (test)",
+        "Pieria-on and Icarus-alone runs differ only in the Pieria configuration (test)",
+        "Each suite adapter reproduces published scoring on fixed sample answers (test)",
         "Proactive checks fail both a missed useful message and an unwanted message (test)",
-        "A blind sample hides which version produced each answer until ratings are saved (test)"
+        "Stage 2 cannot start without Stage 1 parity and recorded owner confirmation (test)",
+        "A blind sample hides which version produced each answer until ratings are saved (test)",
+        "A subject run with an LLM call outside RIYA is rejected (test)"
       ],
       "issues": []
     },
@@ -2153,25 +2172,38 @@
       "dialogue": "aligned",
       "scene": "Agents meet repeatedly while the user is away. Many episodes later they still pursue goals, remember each other and keep their identity.",
       "must_keep": [
-        "Run Sotopia or Lifelong Sotopia for social goals and believability",
-        "Use MicroVerse to measure identity drift against the original identity",
-        "Compare Cradle with a rule-based baseline or a Concordia-class baseline at equal budgets",
-        "Pair automated passes with a 5-10 minute blind human sample at major milestones"
+        "Build and tune this track in parallel with the other three engines",
+        "Compare with rule-based daily life (Cradle off) and Google Concordia at equal budgets",
+        "Report social goals and identity drift separately and per episode",
+        "Pair automated scores with a 5-10 minute blind human sample at milestones",
+        "Route every subject LLM call through RIYA. Only baselines and independent judges may call endpoints directly"
       ],
       "not_enough": [
         "Scoring one short conversation and claiming long-term identity",
         "Presenting an in-house simulation as a public benchmark result",
-        "Reporting average believability while hiding decline across episodes"
+        "Reaching a social goal by revealing a secret, or hiding decline across episodes behind an average"
       ],
-      "current_gap": "Cradle has no public social or identity score. No rule-based or Concordia-class comparison exists.",
+      "current_gap": "Cradle has no public social or identity score. No rule-based or Concordia comparison exists.",
       "evidence": [
         "review-social-identity-benchmarks",
         "review-concordia"
       ],
       "decision_lines": [
         {
-          "name": "Separate track",
-          "line": "Report social interaction and identity drift separately. In-house simulation stays a Tier-2 live sanity check."
+          "name": "Stage 1",
+          "line": "Sotopia-hard with 14 scenarios and 70 episodes, plus a long-term identity set that we select from the MicroVerse protocol."
+        },
+        {
+          "name": "Stage 2",
+          "line": "Sotopia 450 episodes, Lifelong Sotopia, the full MicroVerse protocol and blind human checks."
+        },
+        {
+          "name": "Metrics",
+          "line": "Social goal achievement, relationship naturalness, secret boundary enforcement and long-term identity continuity."
+        },
+        {
+          "name": "In-house simulation",
+          "line": "It stays a Tier-2 live sanity check."
         }
       ],
       "target_repo": "thisisjun786/psyche",
@@ -2184,9 +2216,11 @@
       "done_when": [
         "Cradle and baseline runs share the same characters, scenarios, model and budget (test)",
         "Scores are reported per episode so a later decline remains visible (test)",
-        "A planted identity change is detected and an unchanged control passes (test)",
+        "A planted identity change and a planted secret leak are caught and a clean control passes (test)",
         "In-house simulation results cannot enter the public benchmark report (test)",
-        "A blind sample hides which system produced each episode until ratings are saved (test)"
+        "Stage 2 cannot start without Stage 1 parity and recorded owner confirmation (test)",
+        "A blind sample hides which system produced each episode until ratings are saved (test)",
+        "A subject run with an LLM call outside RIYA is rejected (test)"
       ],
       "issues": []
     },
@@ -3016,7 +3050,8 @@
         "atlas-hindsight-compare-eval",
         "atlas-honcho-longmem",
         "review-longmemeval",
-        "review-mm-judgebias"
+        "review-mm-judgebias",
+        "review-memory-benchmark-suites"
       ],
       "decision_lines": [
         {

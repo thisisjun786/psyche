@@ -7,7 +7,6 @@
 ## Contents
 
 - `src/ontology.rs`: read/projection/binding ontology verification and transition rules.
-- `src/trust.rs`: deterministic trust ranking for contested memory lines (`Evidence`, `Verdict`, `rank`, `rank_group`).
 - `src/recall.rs`: per-session recall deduplication, compaction tracking, and byte/character budget packing (`Sessions`, `Session`, `Search`, `Hit`, `QuotedItem`).
 
 ## Closed conversations

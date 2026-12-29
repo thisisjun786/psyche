@@ -5,4 +5,3 @@ pub mod mind;
 pub mod moirai;
 pub mod ontology;
 pub mod recall;
-pub mod trust;

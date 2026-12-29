@@ -2,7 +2,7 @@
 //! Read a `sh` command without running it. Anything this reader does not
 //! understand counts as crossing, never as safe.
 use super::{Crossing, Workspace, resolve};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 /// Stands for a value known only when the command runs.
@@ -11,6 +11,8 @@ const MAX_BYTES: usize = 64 * 1024;
 const MAX_DEPTH: usize = 8;
 /// How many files a pattern may be compared with.
 const MAX_ENTRIES: usize = 4096;
+/// How many combinations of values one command is judged with.
+const MAX_FORMS: usize = 64;
 
 pub(super) fn crossing(workspace: &Workspace, command: &str) -> Option<Crossing> {
     if command.len() > MAX_BYTES || command.contains(VALUE) {
@@ -28,6 +30,9 @@ pub(super) fn crossing(workspace: &Workspace, command: &str) -> Option<Crossing>
 #[derive(Clone, Debug, Default)]
 struct Word {
     text: String,
+    /// What each [`VALUE`] in the text stands for, in order. A name also tells
+    /// whether it stood in quotes. Output of a command has none.
+    values: Vec<Option<(String, bool)>>,
     /// Names whose values the word takes.
     names: Vec<String>,
     /// Commands whose output becomes part of the word.
@@ -99,6 +104,14 @@ impl Lexer {
         self.word.get_or_insert_default().text.push(c);
     }
 
+    /// Text that a command supplies.
+    fn output(&mut self, command: String) {
+        self.push(VALUE);
+        let word = self.word.get_or_insert_default();
+        word.values.push(None);
+        word.nested.push(command);
+    }
+
     fn separate(&mut self, by: &'static str) {
         self.end_word();
         self.tokens.push(Token::Break(by));
@@ -143,16 +156,14 @@ impl Lexer {
                     c => nested.push(c),
                 }
             }
-            self.push(VALUE);
-            self.word.get_or_insert_default().nested.push(nested);
+            self.output(nested);
             return Some(());
         }
         let name = match self.peek() {
             Some('(') => {
                 self.at += 1;
                 let nested = self.bracketed('(', ')')?;
-                self.push(VALUE);
-                self.word.get_or_insert_default().nested.push(nested);
+                self.output(nested);
                 return Some(());
             }
             Some('{') => {
@@ -198,7 +209,9 @@ impl Lexer {
             self.push('.');
         } else {
             self.push(VALUE);
-            self.word.get_or_insert_default().names.push(name);
+            let word = self.word.get_or_insert_default();
+            word.values.push(Some((name.clone(), quoted)));
+            word.names.push(name);
         }
         Some(())
     }
@@ -234,8 +247,7 @@ impl Lexer {
         if self.peek() == Some('(') {
             self.at += 1;
             let nested = self.bracketed('(', ')')?;
-            self.push(VALUE);
-            self.word.get_or_insert_default().nested.push(nested);
+            self.output(nested);
             return Some(());
         }
         if start == '<' && self.eat('<') {
@@ -582,13 +594,11 @@ const READERS: &[&str] = &[
     "sort",
     "stat",
     "tail",
-    "tar",
     "test",
     "tree",
     "uniq",
     "wc",
     "xxd",
-    "zip",
 ];
 
 /// Programs whose output is a name in this folder, a number or a short label.
@@ -699,13 +709,21 @@ struct Reader<'a> {
     workspace: &'a Workspace,
     /// Every folder the next command could run in.
     folders: Vec<PathBuf>,
-    /// Names the command sets, and whether their value is only known later.
-    names: BTreeMap<String, bool>,
+    /// Names the command sets.
+    names: BTreeMap<String, Held>,
     depth: usize,
 }
 
+/// Everything a name may hold by now, whichever branch ran.
+#[derive(Clone, Debug, Default)]
+struct Held {
+    texts: Vec<Word>,
+    /// Part of it is only known when the command runs.
+    later: bool,
+}
+
 /// One command between separators.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Simple {
     words: Vec<Word>,
     files: Vec<(Word, bool)>,
@@ -774,7 +792,49 @@ impl Reader<'_> {
         None
     }
 
+    /// Judge the command once for every value its names may hold.
     fn command(&mut self, command: &Simple, inputs: &[Word], piped: bool) -> Option<Crossing> {
+        let mut forms = vec![(command.clone(), inputs.to_vec())];
+        let names: BTreeSet<String> = (command.words.iter())
+            .chain(command.files.iter().map(|(file, _)| file))
+            .chain(command.inputs.iter().map(|index| &inputs[*index]))
+            .flat_map(|word| word.names.iter().cloned())
+            .collect();
+        for name in names {
+            let Some(held) = self.names.get(&name).filter(|held| !held.texts.is_empty()) else {
+                continue;
+            };
+            let mut next = Vec::new();
+            for (command, inputs) in &forms {
+                if held.later {
+                    next.push((command.clone(), inputs.clone()));
+                }
+                for value in &held.texts {
+                    next.push(with(command, inputs, &name, value));
+                }
+            }
+            if next.len() > MAX_FORMS {
+                return Some(Crossing::Unclear);
+            }
+            forms = next;
+        }
+        forms
+            .iter()
+            .find_map(|(command, inputs)| self.judge(command, inputs, piped))
+    }
+
+    /// Remember a value, next to those of other branches.
+    fn hold(&mut self, name: String, value: Word) {
+        let later = self.later(&value);
+        let held = self.names.entry(name).or_default();
+        if value.dynamic() {
+            held.later |= later;
+        } else if held.texts.iter().all(|old| old.text != value.text) {
+            held.texts.push(value);
+        }
+    }
+
+    fn judge(&mut self, command: &Simple, inputs: &[Word], piped: bool) -> Option<Crossing> {
         let given = command.inputs.iter().map(|index| &inputs[*index]);
         for word in (command.words.iter())
             .chain(command.files.iter().map(|(file, _)| file))
@@ -802,24 +862,33 @@ impl Reader<'_> {
                 | "esac" | "!" | "{" | "}" | "function" => words = rest,
                 "for" | "select" => {
                     let (name, values) = rest.split_first()?;
-                    let later = values.iter().any(|word| self.later(word));
-                    self.names.insert(name.text.clone(), later);
+                    for value in values.iter().skip(1) {
+                        self.hold(name.text.clone(), value.clone());
+                    }
+                    // Without a list the arguments of the script come next.
+                    if values.is_empty() {
+                        self.names.entry(name.text.clone()).or_default().later = true;
+                    }
                     return values.iter().find_map(|word| self.scan(word, false));
                 }
                 "case" => return rest.iter().find_map(|word| self.scan(word, false)),
                 _ => {
-                    let Some(name) = assigned(first) else { break };
+                    let Some((name, value)) = assigned(first) else {
+                        break;
+                    };
                     if let found @ Some(_) = self.scan(first, false) {
                         return found;
                     }
-                    let later = self.later(first);
-                    self.names.insert(name, later);
+                    self.hold(name, value);
                     words = rest;
                 }
             }
         }
         let (program, args) = words.split_first()?;
-        if program.dynamic() || (program.glob && !matches!(program.text.as_str(), "[" | "[[")) {
+        if program.dynamic()
+            || program.text.contains(char::is_whitespace)
+            || (program.glob && !matches!(program.text.as_str(), "[" | "[["))
+        {
             return Some(Crossing::Unclear);
         }
         let name = match self.program(&program.text) {
@@ -901,6 +970,28 @@ impl Reader<'_> {
                 return Some(Crossing::Destructive);
             }
         }
+        let holds = |flag: char| {
+            args.iter().any(|a| {
+                a.text.starts_with('-') && !a.text.starts_with("--") && a.text.contains(flag)
+            })
+        };
+        match name {
+            // One argument holds the whole command.
+            "env" if holds('S') || args.iter().any(|a| a.text.starts_with("--split")) => {
+                return Some(Crossing::Unclear);
+            }
+            "flock" | "script" if holds('c') || has(&["--command"]) => {
+                return Some(Crossing::Unclear);
+            }
+            "parallel" | "watch" => {
+                for word in args.iter().filter(|a| a.text.contains(char::is_whitespace)) {
+                    if let found @ Some(_) = self.text(std::iter::once(word)) {
+                        return found;
+                    }
+                }
+            }
+            _ => {}
+        }
         if WRAPPERS.contains(&name) {
             for at in 0..args.len() {
                 let Ok(inner) = self.program(&args[at].text) else {
@@ -917,7 +1008,7 @@ impl Reader<'_> {
         {
             return found;
         }
-        let reads = READERS.contains(&name)
+        let reads = (READERS.contains(&name) && !(name == "sort" && holds('o')))
             || (PATTERNS.contains(&name)
                 && !(name == "sed" && args.iter().any(|a| a.text.starts_with("-i"))));
         if !reads && name != "git" && args.iter().any(|a| self.records(a)) {
@@ -939,15 +1030,14 @@ impl Reader<'_> {
             "alias" => (!args.is_empty()).then_some(Crossing::Unclear),
             "read" => {
                 for name in operands() {
-                    self.names.insert(name.text.clone(), true);
+                    self.names.entry(name.text.clone()).or_default().later = true;
                 }
                 None
             }
             "export" | "local" | "readonly" | "declare" | "typeset" => {
                 for word in args {
-                    if let Some(name) = assigned(word) {
-                        let later = self.later(word);
-                        self.names.insert(name, later);
+                    if let Some((name, value)) = assigned(word) {
+                        self.hold(name, value);
                     }
                 }
                 None
@@ -994,7 +1084,7 @@ impl Reader<'_> {
                         {
                             return Some(Crossing::Destructive);
                         }
-                        if let found @ Some(_) = self.effect("env", &args[at + 1..]) {
+                        if let found @ Some(_) = self.effect("command", &args[at + 1..]) {
                             return found;
                         }
                     }
@@ -1093,7 +1183,7 @@ impl Reader<'_> {
                     .skip_while(|a| a.text.starts_with('-'));
                 return self.text(script);
             }
-            "bisect" => return self.effect("env", args),
+            "bisect" => return self.effect("command", args),
             "rebase" => {
                 for (at, word) in args.iter().enumerate() {
                     let found = match word.text.as_str() {
@@ -1228,7 +1318,7 @@ impl Reader<'_> {
             || word
                 .names
                 .iter()
-                .any(|name| self.names.get(name).copied().unwrap_or(true))
+                .any(|name| self.names.get(name).is_none_or(|held| held.later))
     }
 
     /// The whole word as one path.
@@ -1312,6 +1402,13 @@ impl Reader<'_> {
                     || (!pattern && home.starts_with(|c: char| c.is_ascii_alphabetic()))
             } else if path.split('/').any(|part| part == "..") {
                 path.contains(VALUE) || leaves(path)
+            } else if path.split('/').any(|part| {
+                // A value next to a dot can complete `..`.
+                part.contains(VALUE)
+                    && part.contains('.')
+                    && part.chars().all(|c| c == VALUE || c == '.')
+            }) {
+                true
             } else if path.starts_with(VALUE) && path[1..].starts_with('/') {
                 self.elsewhere(word)
             } else if at != 0 && !text[..at].ends_with('=') || path.len() > 4096 {
@@ -1330,16 +1427,85 @@ impl Reader<'_> {
     }
 }
 
-/// The name in `NAME=value`.
-fn assigned(word: &Word) -> Option<String> {
-    let (name, _) = word.text.split_once('=')?;
-    let name = name.strip_suffix('+').unwrap_or(name);
+/// Put a value in the place of a name. A bare word splits at its spaces.
+fn with(command: &Simple, inputs: &[Word], name: &str, value: &Word) -> (Simple, Vec<Word>) {
+    let one = |word: &Word| {
+        let mut filled = Word {
+            nested: word.nested.clone(),
+            glob: word.glob,
+            ..Word::default()
+        };
+        let mut values = word.values.iter();
+        for c in word.text.chars() {
+            if c != VALUE {
+                filled.text.push(c);
+                continue;
+            }
+            match values.next() {
+                Some(Some((found, quoted))) if found == name => {
+                    filled.text.push_str(&value.text);
+                    filled.glob |= value.glob && !quoted;
+                }
+                other => {
+                    filled.text.push(c);
+                    let other = other.cloned().flatten();
+                    filled
+                        .names
+                        .extend(other.iter().map(|(name, _)| name.clone()));
+                    filled.values.push(other);
+                }
+            }
+        }
+        filled
+    };
+    let words = command.words.iter().flat_map(|word| {
+        let filled = one(word);
+        let bare = matches!(&word.values[..], [Some((found, false))] if found == name);
+        if bare && word.text.chars().eq([VALUE]) {
+            let split = value.text.split_whitespace();
+            split
+                .map(|text| Word {
+                    text: text.to_owned(),
+                    glob: filled.glob,
+                    ..Word::default()
+                })
+                .collect()
+        } else {
+            vec![filled]
+        }
+    });
+    let filled = Simple {
+        words: words.collect(),
+        files: (command.files.iter())
+            .map(|(file, written)| (one(file), *written))
+            .collect(),
+        inputs: command.inputs.clone(),
+    };
+    (filled, inputs.iter().map(one).collect())
+}
+
+/// The name and the value in `NAME=value`.
+fn assigned(word: &Word) -> Option<(String, Word)> {
+    let (name, value) = word.text.split_once('=')?;
+    let mut value = Word {
+        text: value.to_owned(),
+        ..word.clone()
+    };
+    let name = match name.strip_suffix('+') {
+        // The earlier text comes before it.
+        Some(name) => {
+            value.text.insert(0, VALUE);
+            value.nested.push(String::new());
+            name
+        }
+        None => name,
+    };
     let mut chars = name.chars();
     (chars
         .next()
         .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
         && chars.all(|c| c.is_ascii_alphanumeric() || c == '_'))
-    .then(|| name.to_owned())
+    .then(|| (name.to_owned(), value))
 }
 
 fn in_path(c: char) -> bool {

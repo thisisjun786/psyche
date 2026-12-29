@@ -228,6 +228,7 @@ fn links_inside_the_folder_and_a_childs_programs_work() {
         ),
         // The sandbox of a confined child has no Python.
         shell("python", "python3 src/a.py > out.txt"),
+        call("childs", "read", json!({"path":"alias/a.py"})),
         answer(),
         answer(),
     ]);
@@ -242,6 +243,35 @@ fn links_inside_the_folder_and_a_childs_programs_work() {
     assert_eq!(
         fs::read_to_string(scene.work.join("out.txt")).unwrap(),
         "42\n"
+    );
+    assert!(requests[5].to_string().contains("print(6 * 7)"));
+}
+
+#[test]
+fn a_child_in_a_deeper_folder_is_judged_from_there() {
+    let scene = Scene::new();
+    // From the parent's folder both calls would name a missing file inside.
+    std::os::unix::fs::symlink("../../secret", scene.work.join("src/out")).unwrap();
+    let task = json!({"name":"helper","task":"Look","folder":"src"});
+    let gateway = Gateway::new(vec![
+        call("delegate", "delegate", task),
+        shell("cat", "cat out"),
+        call("read", "read", json!({"path":"out"})),
+        shell("own", "cat a.py"),
+        answer(),
+        answer(),
+    ]);
+    let mut rpc = scene.rpc(&gateway);
+    turn(&mut rpc, false);
+    let requests = gateway.requests();
+    assert!(
+        requests[4].to_string().contains("print(6 * 7)"),
+        "{requests:?}"
+    );
+    assert!(
+        requests
+            .iter()
+            .all(|r| !r.to_string().contains("plum-stone"))
     );
 }
 

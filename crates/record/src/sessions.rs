@@ -145,7 +145,7 @@ impl Sessions {
     /// Fails if the journal cannot be opened.
     pub fn held(&self, key: &SessionKey) -> io::Result<bool> {
         let file = fs::File::open(self.path(key))?;
-        match file.try_lock() {
+        match file.try_lock_shared() {
             Ok(()) => file.unlock().map(|()| false),
             Err(fs::TryLockError::WouldBlock) => Ok(true),
             Err(fs::TryLockError::Error(error)) => Err(error),

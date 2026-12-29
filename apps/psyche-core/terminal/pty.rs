@@ -295,6 +295,8 @@ fn psyche_alone_opens_this_folder_and_continues_after_a_restart() {
         answer("The note says ripe"),
         answer("A quiet orchard"),
         answer("Beside the first window"),
+        answer("Back in the first window"),
+        answer("Not the older conversation"),
     ]);
     // The start screen of a new conversation, whose ID begins with its time.
     const FRESH: &str = "-- tokens   s1";
@@ -339,6 +341,15 @@ fn psyche_alone_opens_this_folder_and_continues_after_a_restart() {
     second.write_all(b"Hello again\r").unwrap();
     seen("Beside the first window");
     leave(second, beside, Box::new(seen));
+    // An older conversation is free now, but the open one is still the latest.
+    until("tokens   s1");
+    master.write_all(b"And now?\r").unwrap();
+    until("Back in the first window");
+    let (mut second, beside, mut seen) = start(&work);
+    seen(FRESH);
+    second.write_all(b"Third\r").unwrap();
+    seen("Not the older conversation");
+    leave(second, beside, Box::new(seen));
     leave(master, child, Box::new(until));
 
     let requests: Vec<_> = gateway
@@ -350,7 +361,8 @@ fn psyche_alone_opens_this_folder_and_continues_after_a_restart() {
         .iter()
         .map(|r| r.contains("Write a plum note"))
         .collect();
-    assert_eq!(knows, [true, true, true, false, false]);
+    assert_eq!(knows, [true, true, true, false, false, true, false]);
+    assert!(!requests[6].contains("Hello again"));
 }
 
 #[test]

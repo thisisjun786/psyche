@@ -3602,6 +3602,19 @@ mod tests {
     }
 
     #[test]
+    fn python_string_prefixes_do_not_turn_opening_quotes_into_apostrophes() {
+        for note in [
+            "r'}'", "R'text }'", "b'}'", "u'}'", "Br'}'", "rB'}'",
+            "f'}}'", "Fr'}}'", "rf'}}'", "t'}}'", "Tr'}}'", "rt'}}'",
+            "r'''line\n}'''", "r\"}\"",
+        ] {
+            check_secret_then_dependency(&format!(
+                "password = {{'note': {note}, 'input-otp': '^1.2.4'}}"
+            ));
+        }
+    }
+
+    #[test]
     fn python_secret_choices_cover_every_branch() {
         for expression in [
             "{} if enabled else @",
@@ -3783,6 +3796,7 @@ mod tests {
             r#"password = { path = 'C:\', note = '}', input-otp = "^1.2.4" }"#,
             r#"password: { path: 'C:\', note: '}', input-otp: "^1.2.4" }"#,
             r#"password: {note: don't, input-otp: "^1.2.4"}"#,
+            r#"password: {note: user's choice, input-otp: "^1.2.4"}"#,
             "password: { # }\n  input-otp: '^1.2.4'\n}",
             r#"password = { note = """a " } b""", input-otp = "^1.2.4" }"#,
             r#"password: { note: 'it\'s }', 'input-otp': '^1.2.4' }"#,

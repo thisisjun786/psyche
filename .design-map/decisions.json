@@ -2,6 +2,170 @@
   "version": 1,
   "entries": [
     {
+      "id": "module-benchmark-and-optimization-strategy",
+      "kind": "changed",
+      "date": "2026-12-29",
+      "title": "Five public benchmark tracks with a yardstick for each module",
+      "was": "Icarus was compared with pi, and Moirai with Honcho-only and Hindsight-only.",
+      "now": "Icarus faces senpi without OmO. Moirai faces BM25 and Hindsight. Pieria faces Icarus alone. Cradle faces rules and Concordia. Core faces OmO and Letta.",
+      "item_ids": [
+        "psyche-core/public-benchmark-vs-omo",
+        "pieria/public-persona-benchmark",
+        "cradle/public-social-benchmark",
+        "icarus/rust-session-loop",
+        "moirai/hindsight-recall",
+        "pillar/eval-and-trace"
+      ]
+    },
+    {
+      "id": "benchmark-two-stage-funnel",
+      "kind": "decided",
+      "date": "2026-12-29",
+      "title": "Tune on a small set before running the official full set",
+      "now": "Tune on Stage 1. Run the full Stage 2, including sealed splits, only after parity or better and explicit owner confirmation. Then publish the scorecard.",
+      "item_ids": [
+        "psyche-core/public-benchmark-vs-omo",
+        "pieria/public-persona-benchmark",
+        "cradle/public-social-benchmark",
+        "icarus/rust-session-loop",
+        "moirai/hindsight-recall",
+        "pillar/eval-and-trace"
+      ]
+    },
+    {
+      "id": "benchmark-bottom-up-order",
+      "kind": "decided",
+      "date": "2026-12-29",
+      "title": "Four engines first, then the integrated Core",
+      "now": "Finish Icarus and Moirai while building Pieria and Cradle in parallel. Start the Core track only after all four reach Stage 1 parity or better.",
+      "item_ids": [
+        "psyche-core/public-benchmark-vs-omo",
+        "pieria/public-persona-benchmark",
+        "cradle/public-social-benchmark",
+        "icarus/rust-session-loop",
+        "moirai/hindsight-recall",
+        "pillar/eval-and-trace"
+      ]
+    },
+    {
+      "id": "benchmark-riya-routing",
+      "kind": "decided",
+      "date": "2026-12-29",
+      "title": "Every module under test calls models through RIYA",
+      "now": "Subject LLM calls use the RIYA provider layer, never an ad-hoc HTTP wrapper. Only external baselines and independent judges may call endpoints directly.",
+      "item_ids": [
+        "psyche-core/public-benchmark-vs-omo",
+        "pieria/public-persona-benchmark",
+        "cradle/public-social-benchmark",
+        "icarus/rust-session-loop",
+        "moirai/hindsight-recall",
+        "pillar/eval-and-trace",
+        "riya/core-routed-gateway"
+      ]
+    },
+    {
+      "id": "icarus-benchmark-track",
+      "kind": "decided",
+      "date": "2026-12-29",
+      "title": "Icarus track uses Terminal-Bench 2",
+      "now": "Stage 1 runs 29 tasks and Stage 2 all 89, against senpi without OmO. Report pass rate, cost and time per task, and false-completion rate.",
+      "item_ids": [
+        "icarus/rust-session-loop",
+        "pillar/eval-and-trace"
+      ]
+    },
+    {
+      "id": "moirai-benchmark-suites",
+      "kind": "decided",
+      "date": "2026-12-29",
+      "title": "Moirai track uses three public memory suites",
+      "now": "Stage 1: LongMemEval_S 50, MemoryAgentBench conflict subset. Stage 2: LongMemEval_S 500 with sealed holdout_100, LoCoMo 1,986, MemoryAgentBench 4 axes.",
+      "item_ids": [
+        "moirai/hindsight-recall",
+        "pillar/eval-and-trace"
+      ]
+    },
+    {
+      "id": "moirai-benchmark-metrics",
+      "kind": "decided",
+      "date": "2026-12-29",
+      "title": "Moirai track reports each memory ability separately",
+      "now": "Report accuracy, evidence recall, latest update or correction, abstention and conflict resolution against BM25 and Hindsight.",
+      "item_ids": [
+        "moirai/hindsight-recall",
+        "pillar/eval-and-trace"
+      ]
+    },
+    {
+      "id": "benchmark-tier-two-telemetry",
+      "kind": "decided",
+      "date": "2026-12-29",
+      "title": "RIYA and Larnax are measured inside Tier-1 runs",
+      "now": "RIYA reports KV-cache hits, TTFT, cost and zero missing receipts. Larnax reports lazy loading, token savings and prefix stability. Both keep guard tests.",
+      "item_ids": [
+        "riya/core-routed-gateway",
+        "larnax/agent-skills-layers",
+        "pillar/eval-and-trace"
+      ]
+    },
+    {
+      "id": "benchmark-tier-two-integrity",
+      "kind": "decided",
+      "date": "2026-12-29",
+      "title": "Mnemosyne and in-house simulation stay in Tier-2",
+      "now": "Mnemosyne gates scale latency, 100% restore parity and zero reappearance after forgetting. In-house simulation is only a live sanity check.",
+      "item_ids": [
+        "mnemosyne/pg-single-backup",
+        "pillar/eval-and-trace"
+      ]
+    },
+    {
+      "id": "fixed-model-harness-optimization",
+      "kind": "decided",
+      "date": "2026-12-29",
+      "title": "Optimize the engines and harness with fixed models",
+      "now": "Tune engines, context, retrieval and orchestration, not LLM weights. Log clear harness ceilings, such as a reranker, for small-model training review.",
+      "item_ids": [
+        "psyche-core/public-benchmark-vs-omo",
+        "pieria/public-persona-benchmark",
+        "cradle/public-social-benchmark",
+        "icarus/rust-session-loop",
+        "moirai/hindsight-recall",
+        "pillar/eval-and-trace",
+        "pillar/harness-behavioral-eval"
+      ]
+    },
+    {
+      "id": "benchmark-graduation-and-cadence",
+      "kind": "decided",
+      "date": "2026-12-29",
+      "title": "Reach parity first, then refine through short dialogues",
+      "now": "Graduate at parity or better plus wins on cost, security and reliability. Tune daily with sealed holdouts and check milestones on flagship models.",
+      "item_ids": [
+        "psyche-core/public-benchmark-vs-omo",
+        "pieria/public-persona-benchmark",
+        "cradle/public-social-benchmark",
+        "icarus/rust-session-loop",
+        "moirai/hindsight-recall",
+        "pillar/eval-and-trace"
+      ]
+    },
+    {
+      "id": "benchmark-pilot-budget-cap",
+      "kind": "decided",
+      "date": "2026-12-29",
+      "title": "Every bulk run starts with a small pilot",
+      "now": "Run 3-5 items first, estimate tokens and cost per item, then set a budget cap before the bulk run.",
+      "item_ids": [
+        "psyche-core/public-benchmark-vs-omo",
+        "pieria/public-persona-benchmark",
+        "cradle/public-social-benchmark",
+        "icarus/rust-session-loop",
+        "moirai/hindsight-recall",
+        "pillar/eval-and-trace"
+      ]
+    },
+    {
       "id": "pragmatic-user-forgetting",
       "kind": "changed",
       "date": "2026-12-29",

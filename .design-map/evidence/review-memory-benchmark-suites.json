@@ -1,0 +1,11 @@
+{
+  "ref": "memoryagentbench",
+  "kind": "Paper review",
+  "date": "2026-12-29",
+  "finding": "MemoryAgentBench tests accurate retrieval, test-time learning, long-range understanding and selective forgetting, which includes conflicting updates. LongMemEval_S has 500 questions. LoCoMo has 1,986, of which 446 are adversarial.",
+  "takeaway": "Report each memory axis and the exact question set.",
+  "avoid": "Do not compare a full LoCoMo score with one on the 1,540 non-adversarial questions.",
+  "question": "Does an update replace the old fact without hurting retrieval of unrelated facts?",
+  "limit": "Published papers only. The LongMemEval_S 50-question and holdout_100 splits are ours, not official.",
+  "url": "https://arxiv.org/abs/2507.05257"
+}

@@ -1,0 +1,11 @@
+{
+  "ref": "swe-bench-pro",
+  "kind": "Paper review",
+  "date": "2026-12-29",
+  "finding": "SWE-Bench Pro has 1,865 long-horizon coding tasks. Its public set releases 731. The 858 held-out tasks stay private, and only results are published for the 276 commercial tasks.",
+  "takeaway": "Seal our own split of the public set before tuning.",
+  "avoid": "Do not call a score on public tasks a held-out result.",
+  "question": "Which public tasks stay sealed while the harness is tuned on the rest?",
+  "limit": "Published paper only. Coding tasks alone do not cover composite agent work.",
+  "url": "https://arxiv.org/abs/2509.16941"
+}

@@ -10,6 +10,7 @@ mod timeline;
 
 pub(super) use likeness::contested;
 pub use likeness::{Duplicate, SAME};
+pub(super) use timeline::project;
 pub use timeline::timeline;
 
 use super::{

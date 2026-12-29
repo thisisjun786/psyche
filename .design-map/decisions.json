@@ -798,6 +798,77 @@
       "item_ids": [
         "larnax/design-map-integration"
       ]
+    },
+    {
+      "id": "pieria-engine-identity",
+      "kind": "decided",
+      "date": "2026-12-29",
+      "title": "Pieria orchestrates behavior and conversation over Icarus",
+      "now": "One of seven engines. It works with Moirai (memory, emotion, relationships) and Cradle (daily life, encounters) through the core slot, with no sibling imports.",
+      "item_ids": [
+        "pieria/role-prompt-assembly",
+        "pieria/online-action-selection",
+        "pieria/behavior-adaptation"
+      ]
+    },
+    {
+      "id": "pieria-four-responsibilities",
+      "kind": "decided",
+      "date": "2026-12-29",
+      "title": "Pieria has four responsibilities",
+      "now": "Keep personas steady, workers plain. Assemble turn evidence. Pace outreach and silence. Learn from repeated corrections after conflict checks and core approval.",
+      "item_ids": [
+        "pieria/role-prompt-assembly",
+        "pieria/online-action-selection",
+        "pieria/behavior-adaptation"
+      ]
+    },
+    {
+      "id": "pieria-direct-turns-ungated",
+      "kind": "changed",
+      "date": "2026-12-29",
+      "title": "Direct 1:1 questions skip the pre-turn judgment",
+      "was": "Pieria chose one of five actions before every reply, including replies to direct questions.",
+      "now": "The main model answers with Pieria's persona, correction habits and evidence notes. This avoids needless silence, added latency and double calls.",
+      "item_ids": [
+        "pieria/online-action-selection"
+      ]
+    },
+    {
+      "id": "pieria-judgment-scope",
+      "kind": "decided",
+      "date": "2026-12-29",
+      "title": "Pieria uses JudgmentOutlet on three paths only",
+      "now": "Outreach timing, group-chat intervention, and generalizing corrections with conflict checks. DND and stop requests stay on the instant path without a model.",
+      "item_ids": [
+        "pieria/online-action-selection",
+        "pieria/behavior-adaptation"
+      ]
+    },
+    {
+      "id": "pieria-phase-a-standalone",
+      "kind": "decided",
+      "date": "2026-12-29",
+      "title": "Phase A finishes Pieria on its own",
+      "now": "Drop the direct-turn gate and manual tone switch. Wire `Assembler` into Psyche Core. Then Stage 1 compares Pieria on Icarus with Icarus alone.",
+      "item_ids": [
+        "pieria/online-action-selection",
+        "pieria/role-prompt-assembly",
+        "pieria/behavior-adaptation",
+        "pieria/public-persona-benchmark"
+      ]
+    },
+    {
+      "id": "pieria-phase-b-integration",
+      "kind": "decided",
+      "date": "2026-12-29",
+      "title": "Phase B connects Moirai, Cradle and Pieria",
+      "now": "Starts only after each engine passes its own Stage 1. The core slot carries memory, emotion and daily life into Pieria's turn assembly.",
+      "item_ids": [
+        "pieria/role-prompt-assembly",
+        "pieria/behavior-adaptation",
+        "pieria/public-persona-benchmark"
+      ]
     }
   ]
 }

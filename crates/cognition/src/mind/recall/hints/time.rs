@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: MIT
+mod korean;
+
 use super::{Span, calendar::Date};
 
 pub(super) fn month(word: &str) -> Option<i64> {
@@ -78,13 +80,128 @@ fn named(words: &[&str], today: &Date) -> Option<(Span, usize)> {
     Some((Date::period(year, Some(m), d)?, used))
 }
 
+fn weekday(word: &str) -> Option<i64> {
+    Some(match word {
+        "monday" => 0,
+        "tuesday" => 1,
+        "wednesday" => 2,
+        "thursday" => 3,
+        "friday" => 4,
+        "saturday" => 5,
+        "sunday" => 6,
+        _ => return None,
+    })
+}
+
+fn unit(word: &str) -> Option<&str> {
+    let singular = word.strip_suffix('s').unwrap_or(word);
+    matches!(singular, "day" | "week" | "month" | "year").then_some(singular)
+}
+
+fn ones(word: &str) -> Option<i32> {
+    Some(match word {
+        "one" => 1,
+        "two" => 2,
+        "three" => 3,
+        "four" => 4,
+        "five" => 5,
+        "six" => 6,
+        "seven" => 7,
+        "eight" => 8,
+        "nine" => 9,
+        _ => return None,
+    })
+}
+
+fn tens(word: &str) -> Option<i32> {
+    Some(match word {
+        "twenty" => 20,
+        "thirty" => 30,
+        "forty" => 40,
+        "fifty" => 50,
+        "sixty" => 60,
+        "seventy" => 70,
+        "eighty" => 80,
+        "ninety" => 90,
+        _ => return None,
+    })
+}
+
 fn count(word: &str) -> Option<i32> {
-    match word {
-        "a" | "an" | "one" => Some(1),
-        "two" => Some(2),
-        "three" => Some(3),
-        _ => word.parse::<i32>().ok().filter(|n| *n > 0),
+    if let Some((ten, one)) = word.split_once('-') {
+        return Some(tens(ten)? + ones(one)?);
     }
+    ones(word).or_else(|| tens(word)).or_else(|| {
+        Some(match word {
+            "a" | "an" => 1,
+            "ten" => 10,
+            "eleven" => 11,
+            "twelve" => 12,
+            "thirteen" => 13,
+            "fourteen" => 14,
+            "fifteen" => 15,
+            "sixteen" => 16,
+            "seventeen" => 17,
+            "eighteen" => 18,
+            "nineteen" => 19,
+            _ => return word.parse().ok().filter(|n| *n > 0),
+        })
+    })
+}
+
+/// A count, which may be two words as in "twenty five", then its unit.
+fn quantity<'a>(words: &[&'a str]) -> Option<(i32, &'a str, usize)> {
+    if let [ten, one, u, ..] = words
+        && let (Some(ten), Some(one), Some(u)) = (tens(ten), ones(one), unit(u))
+    {
+        return Some((ten + one, u, 3));
+    }
+    let [n, u, ..] = words else { return None };
+    Some((count(n)?, unit(u)?, 2))
+}
+
+/// Whether the words before the count at `i` make it part of a larger, vaguer
+/// or fractional amount, as in "two to three weeks ago" or "1.5 weeks ago".
+fn blurred(words: &[&str], i: usize) -> bool {
+    let number = |w: &str| {
+        !matches!(w, "a" | "an") && count(w).is_some()
+            || matches!(w, "hundred" | "thousand" | "half")
+    };
+    let before = &words[..i];
+    match before {
+        [.., n, u] if number(n) && unit(u).is_some() => true,
+        [.., n, u, "and"] if count(n).is_some() && unit(u).is_some() => true,
+        [.., n, "and" | "to"] => number(n),
+        [
+            ..,
+            "than" | "over" | "under" | "nearly" | "almost" | "least" | "most",
+        ] => true,
+        // "The red one two weeks ago" has a pronoun, not a count.
+        [.., n] => *n != "one" && number(n) && numeric(n) == numeric(words[i]),
+        [] => false,
+    }
+}
+
+/// "It did last two weeks" is a verb, so a counted window needs words that
+/// introduce a noun.
+fn introduces(previous: &str) -> bool {
+    matches!(
+        previous,
+        "" | "the"
+            | "this"
+            | "these"
+            | "in"
+            | "over"
+            | "during"
+            | "within"
+            | "for"
+            | "from"
+            | "since"
+            | "before"
+            | "after"
+            | "until"
+            | "through"
+    )
 }
 
 pub(super) fn parse(words: &[&str], today: &Date) -> Option<Span> {
@@ -92,6 +209,12 @@ pub(super) fn parse(words: &[&str], today: &Date) -> Option<Span> {
     let mut i = 0;
     while i < words.len() {
         let previous = i.checked_sub(1).map_or("", |p| words[p]);
+        // "Before the last two weeks" is as open as "before last week".
+        let mut before = &words[..i];
+        while let [earlier @ .., "the" | "this"] = before {
+            before = earlier;
+        }
+        let lead = before.last().copied().unwrap_or("");
         let rest = &words[i..];
         let word = words[i];
         let next = words.get(i + 1).copied().unwrap_or("");
@@ -109,7 +232,19 @@ pub(super) fn parse(words: &[&str], today: &Date) -> Option<Span> {
                 | "of"
                 | "year"
         );
+        let mut bound = lead;
         let (mut period, used) = match rest {
+            _ if korean::written(rest) => match korean::read(words, i, today) {
+                korean::Reading::Absent => {
+                    i += 1;
+                    continue;
+                }
+                korean::Reading::Unclear => return None,
+                korean::Reading::Date(span, used, particle) => {
+                    bound = particle;
+                    (span, used)
+                }
+            },
             ["day", "before", "yesterday", ..] => (today.relative("day", -2)?, 3),
             ["day", "after", "tomorrow", ..] => (today.relative("day", 2)?, 3),
             ["yesterday", ..] => (today.relative("day", -1)?, 1),
@@ -136,7 +271,31 @@ pub(super) fn parse(words: &[&str], today: &Date) -> Option<Span> {
                 };
                 (today.relative(next, offset)?, 2)
             }
-            [n, unit, "ago", ..] => (today.relative(unit.trim_end_matches('s'), -count(n)?)?, 3),
+            ["last", w, ..] if weekday(w).is_some() => (today.last_weekday(weekday(w)?)?, 2),
+            // Without a determiner, "past" can mean "beyond".
+            ["past", w, ..] if weekday(w).is_some() && matches!(previous, "the" | "this") => {
+                (today.last_weekday(weekday(w)?)?, 2)
+            }
+            ["past", "day" | "week" | "month" | "year", ..]
+                if matches!(previous, "the" | "this") =>
+            {
+                (today.recent(next, 1)?, 2)
+            }
+            ["last" | "past", tail @ ..] if introduces(previous) && quantity(tail).is_some() => {
+                let (n, unit, used) = quantity(tail)?;
+                if tail.get(used) == Some(&"ago") {
+                    return None;
+                }
+                (today.recent(unit, n)?, used + 1)
+            }
+            _ if quantity(rest).is_some_and(|(.., used)| rest.get(used) == Some(&"ago")) => {
+                let (n, unit, used) = quantity(rest)?;
+                if blurred(words, i) {
+                    return None;
+                }
+                (today.relative(unit, -n)?, used + 1)
+            }
+            [_, _, "ago", ..] => return None,
             _ if numeric(word) && word.contains('-') => (iso(word)?, 1),
             _ if numeric(word)
                 && (month(next).is_some()
@@ -160,19 +319,25 @@ pub(super) fn parse(words: &[&str], today: &Date) -> Option<Span> {
                 continue;
             }
         };
-        if found.is_some()
-            || matches!(
-                previous,
-                "around" | "about" | "roughly" | "between" | "approximately" | "or" | "not"
-            )
+        // "The last two weeks of March" does not end today.
+        if matches!(word, "last" | "past" | "previous") && words.get(i + used) == Some(&"of") {
+            i += used;
+            continue;
+        }
+        // "About last week" names a topic, "about two weeks ago" an estimate.
+        let topic = previous == "about"
+            && matches!(word, "last" | "past" | "previous" | "this" | "yesterday");
+        if matches!(
+            previous,
+            "around" | "about" | "roughly" | "approximately" | "not"
+        ) && !topic
+            || matches!(lead, "between" | "or")
             || matches!(words.get(i + used), Some(&"or" | &"to"))
-            || (matches!(previous, "before" | "after")
-                && i >= 2
-                && matches!(words[i - 2], "not" | "or"))
+            || matches!(before, [.., "not" | "or", "before" | "after"])
         {
             return None;
         }
-        match previous {
+        match bound {
             "before" | "until" => {
                 period = Span {
                     from: None,
@@ -188,6 +353,10 @@ pub(super) fn parse(words: &[&str], today: &Date) -> Option<Span> {
             "since" | "from" => period.to = None,
             "by" | "through" => period.from = None,
             _ => {}
+        }
+        // "Last Saturday, February 24" says one date twice.
+        if found.is_some_and(|earlier| earlier != period) {
+            return None;
         }
         found = Some(period);
         i += used;

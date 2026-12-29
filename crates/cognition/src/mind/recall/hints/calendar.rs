@@ -94,6 +94,40 @@ impl Date {
             _ => None,
         }
     }
+
+    /// The given number of units up to and including today. A month without
+    /// this day of the month starts the interval on its last day.
+    pub fn recent(&self, unit: &str, count: i32) -> Option<Span> {
+        let n = i64::from(count);
+        let months = match unit {
+            "day" => return span(self.days - n, self.days + 1),
+            "week" => return span(self.days - 7 * n, self.days + 1),
+            "month" => n,
+            "year" => 12 * n,
+            _ => return None,
+        };
+        let index = self.month - 1 - months;
+        let year = self.year + index.div_euclid(12);
+        let month = index.rem_euclid(12) + 1;
+        let day = self.day.min(length(year, month));
+        Some(Span {
+            from: Self::period(year, Some(month), Some(day))?.from,
+            to: span(self.days, self.days + 1)?.to,
+        })
+    }
+
+    /// The latest such weekday before today. Monday is 0.
+    pub fn last_weekday(&self, weekday: i64) -> Option<Span> {
+        let back = (self.days + 3 - weekday - 1).rem_euclid(7) + 1;
+        span(self.days - back, self.days - back + 1)
+    }
+
+    /// A weekday of the calendar week `offset` weeks away. Monday is 0.
+    pub fn weekday_of(&self, offset: i32, weekday: i64) -> Option<Span> {
+        let monday = self.days - (self.days + 3).rem_euclid(7);
+        let day = monday + 7 * i64::from(offset) + weekday;
+        span(day, day + 1)
+    }
 }
 
 // The exclusive upper bound limits when an event could have happened.

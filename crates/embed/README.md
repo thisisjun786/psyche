@@ -2,6 +2,8 @@
 # Local CPU models
 
 `psyche-embed` implements `psyche_cognition::mind::ports::{Embed, Judge}`.
+`LocalJudge` also implements `Rerank`, the contract it shares with the
+[remote rerankers](../model/README.md#embed-rerank-and-image-lanes).
 The defaults are `sentence-transformers/all-MiniLM-L6-v2` and
 `cross-encoder/ms-marco-MiniLM-L6-v2`. Both had the lowest median latency
 in their role in two runs on the same Mac. They also need the least disk

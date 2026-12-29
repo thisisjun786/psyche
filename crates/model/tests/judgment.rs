@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-use psyche_model::judgment::JudgmentGateway;
+use psyche_model::judgment::{DecisionProtocol::SystemOne, JudgmentGateway};
 use psyche_outlets::{At, Cancel, Owner, judgment::*};
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -10,9 +10,10 @@ use tokio::{
 
 async fn gateway(vision: bool) -> (JudgmentGateway, TcpListener) {
     let server = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}/v1/judgments", server.local_addr().unwrap());
+    let url = format!("http://{}/v1/systemone", server.local_addr().unwrap());
     let gateway = JudgmentGateway::new(
         &url,
+        SystemOne,
         "Jev-Omni",
         Some("fixture"),
         4.try_into().unwrap(),
@@ -46,7 +47,7 @@ async fn receive(server: &TcpListener) -> (TcpStream, Value) {
     while !headers.ends_with("\r\n\r\n") {
         assert_ne!(reader.read_line(&mut headers).await.unwrap(), 0);
     }
-    assert!(headers.starts_with("POST /v1/judgments HTTP/1.1"));
+    assert!(headers.starts_with("POST /v1/systemone HTTP/1.1"));
     assert!(headers.contains("authorization: Bearer fixture\r\n"));
     assert!(headers.contains("content-type: application/json\r\n"));
     let length = headers
@@ -79,79 +80,79 @@ async fn exchange(
     .unwrap()
 }
 
+const IMAGE: &str = "data:image/png;base64,iVBORw0KGgo=";
+
 fn reply() -> Value {
-    json!({"model":"Jev-Omni", "usage":{"input":7,"output":2,"cache_read":4,"cache_write":2,"cost_micros":9},
-    "results":[
-        {"id":2,"answer":{"noul":{"yes":0.64}},"usage":{"input":5,"output":1,"cache_read":3,"cache_write":2,"cost_micros":6}},
-        {"id":1,"answer":{"noul":{"yes":0.13}},"usage":{"input":2,"output":1,"cache_read":1,"cache_write":0,"cost_micros":3}}
-    ]})
+    json!({"model":"Jev-Omni","usage":{"input_tokens":7,"output_tokens":2,"cost":0.000009},
+    "answers":{"q1":{"type":"noul","noul":0.64},"q0":{"type":"noul","noul":0.13}}})
 }
 
 #[tokio::test]
 async fn sends_only_typed_inputs_and_returns_real_distributions_by_id() {
     let (gateway, server) = gateway(true).await;
-    let questions = [
-        question(1, Primitive::Noul),
+    let mut questions = [
+        question(11, Primitive::Noul),
         question(
-            2,
+            12,
             Primitive::Score {
                 grades: vec![-2, 4],
             },
         ),
         question(
-            3,
+            13,
             Primitive::Choice {
-                options: vec!["A".into(), "B".into()],
+                options: vec!["B".into(), "A".into()],
             },
         ),
         question(
-            4,
+            14,
             Primitive::Box {
-                images: vec!["ref".into()],
+                images: vec![IMAGE.into()],
             },
         ),
     ];
-    let usage = json!({"input":3,"output":1});
-    let body = json!({"model":"Jev-Omni","usage":{"input":12,"output":4},"results":[
-        {"id":2,"answer":{"score":{"probabilities":[0.4,0.6]}},"usage":usage},
-        {"id":4,"answer":{"box":{"image_index":0,"bounds":[0.1,0.2,0.8,1.0],"confidence":0.77}},"usage":usage},
-        {"id":1,"answer":{"noul":{"yes":0.51}},"usage":usage},
-        {"id":3,"answer":{"choice":{"probabilities":[0.31,0.69]}},"usage":usage}
-    ]});
+    questions[3].prompt = format!("Find the cat in {IMAGE}.");
+    let body = json!({"model":"Jev-Omni","usage":{"input_tokens":12,"output_tokens":4},"answers":{
+        "q1":{"type":"score","score":0.6,"confidence":0.2,"legend":{"0":"-2","1":"4"},
+            "probabilities":{"1":0.6,"0":0.4}},
+        "q3":{"type":"box","box":{"left":0.1,"top":0.2,"right":0.8,"bottom":1.0},"confidence":null},
+        "q0":{"type":"noul","noul":0.51},
+        "q2":{"type":"choice","choice":"A","confidence":0.4,"probabilities":{"A":0.69,"B":0.31}}
+    }});
     let (response, request) = exchange(&gateway, &server, &questions, 200, body).await;
+    let place = "{{image}}";
     assert_eq!(
         request,
-        json!({"model":"Jev-Omni","questions":[
-            {"id":1,"prompt":"grounded?","primitive":"noul"},
-            {"id":2,"prompt":"grounded?","primitive":{"score":{"grades":[-2,4]}}},
-            {"id":3,"prompt":"grounded?","primitive":{"choice":{"options":["A","B"]}}},
-            {"id":4,"prompt":"grounded?","primitive":{"box":{"images":["ref"]}}}
-        ]})
+        json!({"model":"Jev-Omni","state":place,"questions":{
+            "q0":{"type":"noul","instructions":"grounded?"},
+            "q1":{"type":"score","instructions":"grounded?","criteria":["-2","4"]},
+            "q2":{"type":"choice","instructions":"grounded?","criteria":{"B":null,"A":null}},
+            "q3":{"type":"box","instructions":format!("Find the cat in {place}.")}
+        },"assets":{place:{"type":"image","format":"png","data_base64":"iVBORw0KGgo="}}})
     );
-    let mut answers = response.answers.unwrap();
-    answers.sort_by_key(|a| a.0);
     assert_eq!(
-        answers,
+        response.answers.unwrap(),
         vec![
-            (1, Judgment::Noul { yes: 0.51 }),
+            (11, Judgment::Noul { yes: 0.51 }),
             (
-                2,
+                12,
                 Judgment::Score {
                     probabilities: vec![0.4, 0.6]
                 }
             ),
             (
-                3,
+                13,
                 Judgment::Choice {
                     probabilities: vec![0.31, 0.69]
                 }
             ),
             (
-                4,
+                14,
                 Judgment::Box {
                     image_index: 0,
                     bounds: [0.1, 0.2, 0.8, 1.0],
-                    confidence: 0.77
+                    // The model did not say how sure it is.
+                    confidence: 0.0
                 }
             ),
         ]
@@ -163,50 +164,37 @@ async fn sends_only_typed_inputs_and_returns_real_distributions_by_id() {
 }
 
 #[tokio::test]
-async fn rejects_invalid_answers_and_unreconciled_charges_but_keeps_the_bill() {
+async fn rejects_invalid_answers_but_keeps_the_bill() {
     let questions = [question(1, Primitive::Noul), question(2, Primitive::Noul)];
     for case in [
-        "duplicate",
         "missing",
+        "extra",
         "alien",
         "prose",
         "kind",
         "probability",
         "model",
-        "missing_usage",
-        "mixed_unknown",
-        "overflow",
-        "cost_overflow",
-        "input",
-        "cache_read",
-        "cache_write",
-        "output",
-        "cost_micros",
+        "no_model",
     ] {
         let (gateway, server) = gateway(false).await;
         let mut body = reply();
-        let first = &mut body["results"][0];
+        let answers = body["answers"].as_object_mut().unwrap();
+        let first = answers["q0"].clone();
         match case {
-            "duplicate" => first["id"] = json!(1),
-            "missing" => {
-                body["results"].as_array_mut().unwrap().pop();
+            "missing" => drop(answers.remove("q0")),
+            "extra" => drop(answers.insert("q2".into(), first)),
+            "alien" => {
+                answers.remove("q0");
+                answers.insert("q7".into(), first);
             }
-            "alien" => first["id"] = json!(3),
-            "prose" => first["answer"] = json!("yes"),
-            "kind" => first["answer"] = json!({"choice":{"probabilities":[0.01,0.99]}}),
-            "probability" => first["answer"]["noul"]["yes"] = json!(1.2),
+            "prose" => answers["q0"] = json!("yes"),
+            "kind" => {
+                answers["q0"] = json!({"type":"choice","choice":"a","confidence":1,
+                    "probabilities":{"a":1.0}});
+            }
+            "probability" => answers["q0"]["noul"] = json!(1.2),
             "model" => body["model"] = json!("other"),
-            "missing_usage" => first["usage"] = Value::Null,
-            "mixed_unknown" => first["usage"]["cache_write"] = Value::Null,
-            "overflow" => {
-                first["usage"]["input"] = json!(u64::MAX);
-                body["results"][1]["usage"]["input"] = json!(8);
-            }
-            "cost_overflow" => {
-                first["usage"]["cost_micros"] = json!(u64::MAX);
-                body["results"][1]["usage"]["cost_micros"] = json!(10);
-            }
-            field => first["usage"][field] = json!(0),
+            _ => body["model"] = Value::Null,
         }
         let (response, _) = exchange(&gateway, &server, &questions, 200, body).await;
         assert_eq!(response.answers, Err(ProviderError::Transient), "{case}");
@@ -214,6 +202,15 @@ async fn rejects_invalid_answers_and_unreconciled_charges_but_keeps_the_bill() {
         assert_eq!(usage.tokens.input, Some(7));
         assert_eq!(usage.cost_micros, Some(9));
     }
+}
+
+#[tokio::test]
+async fn an_answer_inside_the_hosts_own_envelope_is_read_like_any_other() {
+    let (gateway, server) = gateway(false).await;
+    let questions = [question(1, Primitive::Noul), question(2, Primitive::Noul)];
+    let body = json!({"success":true,"errors":[],"result":reply()});
+    let (response, _) = exchange(&gateway, &server, &questions, 200, body).await;
+    assert_eq!(response.answers.unwrap().len(), 2);
 }
 
 #[tokio::test]
@@ -230,8 +227,6 @@ async fn repeated_failures_span_clones_and_a_good_reply_resets_health() {
         }
         let usage = response.usage.unwrap();
         assert_eq!(usage.tokens.output, Some(2));
-        assert_eq!(usage.tokens.cache_read, Some(4));
-        assert_eq!(usage.tokens.cache_write, Some(2));
         assert_eq!(usage.cost_micros, Some(9));
     }
 }
@@ -262,7 +257,11 @@ async fn rejects_unsupported_mixed_dependent_expired_and_oversized_batches_local
             _ => cancel.cancel(),
         }
         let response = gateway.send(&batch, &cancel).await;
-        assert_eq!(response.answers, Err(ProviderError::Transient));
+        let expected = match case {
+            0 => ProviderError::Unsupported,
+            _ => ProviderError::Transient,
+        };
+        assert_eq!(response.answers, Err(expected));
         assert_eq!(response.usage, None);
     }
     assert!(
@@ -328,9 +327,10 @@ async fn unanswered_requests_time_out_and_escalate() {
 
 #[test]
 fn explicit_configuration_pins_a_product_route_and_rejects_unsafe_urls() {
-    for model in ["Clef", "Jev", "Jev-Omni", "Decider-4B"] {
+    for model in ["Clef", "Jev", "Jev-Omni", "pplx-decider-flash-v1.3"] {
         let gateway = JudgmentGateway::new(
             "https://gateway.invalid/judge",
+            SystemOne,
             model,
             None,
             2.try_into().unwrap(),
@@ -346,7 +346,10 @@ fn explicit_configuration_pins_a_product_route_and_rejects_unsafe_urls() {
         "https://host/#fragment",
         "file:///tmp/gateway",
     ] {
-        assert!(JudgmentGateway::new(url, "Clef", None, 2.try_into().unwrap(), false).is_err());
+        assert!(
+            JudgmentGateway::new(url, SystemOne, "Clef", None, 2.try_into().unwrap(), false)
+                .is_err()
+        );
     }
 }
 
@@ -355,7 +358,7 @@ async fn an_invalid_token_field_cannot_erase_a_known_charge() {
     let (gateway, server) = gateway(false).await;
     let questions = [question(1, Primitive::Noul), question(2, Primitive::Noul)];
     let mut body = reply();
-    body["usage"]["input"] = json!(-1);
+    body["usage"]["input_tokens"] = json!(-1);
     let (response, _) = exchange(&gateway, &server, &questions, 200, body).await;
     assert_eq!(response.answers, Err(ProviderError::Transient));
     let usage = response.usage.unwrap();
@@ -403,13 +406,10 @@ async fn a_callers_short_deadline_is_not_an_outage() {
 #[tokio::test]
 async fn token_counts_are_required_even_when_unknown_everywhere() {
     let questions = [question(1, Primitive::Noul), question(2, Primitive::Noul)];
-    for field in ["input", "output"] {
+    for field in ["input_tokens", "output_tokens"] {
         let (gateway, server) = gateway(false).await;
         let mut body = reply();
         body["usage"][field] = Value::Null;
-        for row in body["results"].as_array_mut().unwrap() {
-            row["usage"][field] = Value::Null;
-        }
         let (response, _) = exchange(&gateway, &server, &questions, 200, body).await;
         assert_eq!(
             response.answers,
@@ -422,7 +422,14 @@ async fn token_counts_are_required_even_when_unknown_everywhere() {
 #[test]
 fn a_key_visible_in_the_route_is_rejected() {
     let build = |url, model| {
-        JudgmentGateway::new(url, model, Some("hunter2"), 2.try_into().unwrap(), false)
+        JudgmentGateway::new(
+            url,
+            SystemOne,
+            model,
+            Some("hunter2"),
+            2.try_into().unwrap(),
+            false,
+        )
     };
     assert!(build("https://gateway.invalid/judge", "Clef").is_ok());
     assert!(build("https://gateway.invalid/hunter2", "Clef").is_err());

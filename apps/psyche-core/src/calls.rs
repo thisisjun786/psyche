@@ -50,13 +50,6 @@ impl Endpoint {
         }
     }
 
-    fn check_effort(&self, model: &str, effort: &str) -> Result<(), &'static str> {
-        if matches!(self, Self::Subscription(s) if s.provider == Provider::ChatGpt) {
-            psyche_model::chatgpt::check_effort(model, effort)?;
-        }
-        Ok(())
-    }
-
     /// Opening sends nothing and starts no process.
     pub fn open(&self, affinity: &str) -> Result<Gateway, ModelError> {
         let clock = Arc::new(crate::live::Wall);
@@ -76,6 +69,26 @@ impl Endpoint {
             Self::Http(connection) => Some(connection),
             Self::Subscription(_) => None,
         }
+    }
+}
+
+/// Known limits of a model on its connection. `None` is the shared address,
+/// which speaks `shared`. An official client adapts its own requests.
+fn check_model(
+    endpoint: Option<&Endpoint>,
+    shared: Protocol,
+    model: &str,
+    (effort, object): (&str, Option<&Json>),
+) -> Result<(), &'static str> {
+    match endpoint {
+        Some(Endpoint::Subscription(s)) if s.provider == Provider::ChatGpt => {
+            psyche_model::chatgpt::check_effort(model, effort)
+        }
+        Some(Endpoint::Subscription(_)) => Ok(()),
+        endpoint if endpoint.map_or(shared, Endpoint::protocol) == Protocol::Messages => {
+            thinking::check_claude(model, effort, object)
+        }
+        _ => Ok(()),
     }
 }
 
@@ -356,14 +369,11 @@ impl Calls {
                 .map_err(|why| refuse("chat", why))?;
         }
 
-        if let Some(endpoint) = &chat {
-            endpoint
-                .check_effort(model, effort)
-                .map_err(|why| refuse("chat", why.into()))?;
-        }
+        check_model(chat.as_ref(), shared, model, (effort, recorded))
+            .map_err(|why| refuse("chat", why.into()))?;
 
         let resolve = |name: &str, entry: &Entry, (default, limit): (Thinking, u32)| {
-            let shared = &self.background;
+            let (protocol, shared) = (shared, &self.background);
             let endpoint = entry
                 .endpoint
                 .as_ref()
@@ -382,9 +392,8 @@ impl Calls {
                 .cloned()
                 .unwrap_or_default();
             let (mut effort, object) = thinking.settings();
-            if let Some(endpoint) = &endpoint
-                && let Err(why) = endpoint.check_effort(&model, &effort)
-            {
+            let settings = (effort.as_str(), object.as_ref());
+            if let Err(why) = check_model(endpoint.as_ref(), protocol, &model, settings) {
                 if chosen.is_some() {
                     return Err(refuse(name, why.into()));
                 }

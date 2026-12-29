@@ -9,7 +9,7 @@ pub use cache::fetch;
 use catalog::{Kind, lookup};
 use inference::{Engine, Input};
 use psyche_cognition::mind::ports::{Embed, Judge, PortError, Use};
-use psyche_outlets::{BoxFuture, Cancel};
+use psyche_outlets::{BoxFuture, Cancel, Ranked, Rerank, rerank::ordered};
 use std::{path::Path, sync::Arc};
 
 const DIMS: usize = 384;
@@ -73,6 +73,34 @@ impl Judge for LocalJudge {
                 .run(Input::Pair(question.into()), texts, cancel)
                 .await?;
             Ok(rows.into_iter().flatten().collect())
+        })
+    }
+}
+
+impl Rerank for LocalJudge {
+    fn name(&self) -> &str {
+        self.0.model.id
+    }
+
+    fn cap(&self) -> usize {
+        // Each document is a run of its own, so only time limits them.
+        usize::MAX
+    }
+
+    fn rerank<'a>(
+        &'a self,
+        query: &'a str,
+        documents: &'a [String],
+        top: Option<usize>,
+        cancel: &'a Cancel,
+    ) -> BoxFuture<'a, Result<Vec<Ranked>, PortError>> {
+        Box::pin(async move {
+            let scores = self.score(query, documents, cancel).await?;
+            let places = scores.into_iter().enumerate();
+            let places = places.map(|(index, score)| Ranked { index, score });
+            let mut ranking = ordered(places.collect(), documents.len(), None)?;
+            ranking.truncate(top.unwrap_or(documents.len()));
+            Ok(ranking)
         })
     }
 }

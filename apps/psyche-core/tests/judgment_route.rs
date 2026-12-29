@@ -63,29 +63,41 @@ fn answer() -> String {
 
 fn favorable(request: &[u8], action: usize) -> String {
     let request: Value = serde_json::from_slice(request).unwrap();
-    let results: Vec<_> = request["questions"]
-        .as_array()
-        .unwrap()
+    let questions = request["questions"].as_object().unwrap();
+    let answers: serde_json::Map<_, _> = questions
         .iter()
-        .rev()
-        .map(|q| {
-            let primitive = &q["primitive"];
-            let answer = if primitive == "noul" {
-                let none_needed = q["prompt"].as_str().unwrap().contains("none of the skills");
-                json!({"noul":{"yes": if none_needed { 0.05 } else { 0.95 }}})
-            } else if primitive.get("score").is_some() {
-                json!({"score":{"probabilities":[0.05,0.95]}})
-            } else {
-                let options = primitive["choice"]["options"].as_array().unwrap().len();
-                let p: Vec<_> = (0..options).map(|i| f32::from(i == action)).collect();
-                json!({"choice":{"probabilities":p}})
+        .map(|(name, question)| {
+            let answer = match question["type"].as_str().unwrap() {
+                "noul" => {
+                    let prompt = question["instructions"].as_str().unwrap();
+                    let none_needed = prompt.contains("none of the skills");
+                    json!({"type":"noul","noul": if none_needed { 0.05 } else { 0.95 }})
+                }
+                "score" => json!({
+                    "type":"score","score":0.95,"confidence":0.8,"legend":{},
+                    "probabilities":{"0":0.05,"1":0.95},
+                }),
+                _ => {
+                    // Options keep the order they were sent in.
+                    let options = question["criteria"].as_object().unwrap();
+                    let rest = 0.05 / (options.len() - 1) as f64;
+                    let shares: serde_json::Map<_, _> = options
+                        .keys()
+                        .enumerate()
+                        .map(|(i, name)| {
+                            (name.clone(), json!(if i == action { 0.95 } else { rest }))
+                        })
+                        .collect();
+                    let chosen = options.keys().nth(action).unwrap();
+                    json!({"type":"choice","choice":chosen,"confidence":0.9,"probabilities":shares})
+                }
             };
-            json!({"id":q["id"],"answer":answer,"usage":{"input":2,"output":1,"cost_micros":7}})
+            (name.clone(), answer)
         })
         .collect();
-    let n = results.len();
-    json!({"model":"Clef","results":results,"usage":{"input":2*n,"output":n,"cost_micros":7*n}})
-        .to_string()
+    let n = answers.len();
+    let usage = json!({"input_tokens":2*n,"output_tokens":n,"cost":0.000_007 * n as f64});
+    json!({"model":"Clef","answers":answers,"usage":usage}).to_string()
 }
 
 fn healthy(action: usize) -> Gateway {

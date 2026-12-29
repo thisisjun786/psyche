@@ -681,6 +681,13 @@ fn probe_ids(mode: &str, address: &str, ids: &[&str]) -> std::process::Output {
     let root = tempfile::tempdir().unwrap();
     let work = root.path().join("work");
     fs::create_dir(&work).unwrap();
+    // One connection names the key directly, the other its file.
+    let mut judgment = "judgment-fixture".to_owned();
+    if mode == "mcp" {
+        let file = root.path().join("judgment-key");
+        fs::write(&file, &judgment).unwrap();
+        judgment = format!("RIYA_FILE:{}", file.display());
+    }
     let mut child = support::binary()
         .current_dir(work)
         .env("PSYCHE_HOME", root.path().join("home"))
@@ -688,7 +695,7 @@ fn probe_ids(mode: &str, address: &str, ids: &[&str]) -> std::process::Output {
         .env("ICARUS_API_KEY", KEY)
         .env("PSYCHE_JUDGMENT_URL", "http://127.0.0.1:1")
         .env("PSYCHE_JUDGMENT_MODEL", "fixture")
-        .env("PSYCHE_JUDGMENT_API_KEY", "judgment-fixture")
+        .env("PSYCHE_JUDGMENT_API_KEY", judgment)
         .env("PSYCHE_SEAT_POSTGRES", address)
         .stderr(Stdio::piped())
         .args(["t3", mode])

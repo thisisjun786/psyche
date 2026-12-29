@@ -136,12 +136,14 @@ impl JudgmentProvider for Script {
                 }
                 "duplicate" => answers[0].0 = answers[1].0,
                 "alien" => answers[0].0 = 999,
+                "refused" => answers.iter_mut().for_each(|a| a.1 = Judgment::Refused),
                 _ => (),
             }
             JudgmentResponse {
                 answers: match self.0 {
                     "down" | "concurrent" | "racing-outage" => Err(ProviderError::GatewayOutage),
                     "billed" => Err(ProviderError::Transient),
+                    "unsupported" => Err(ProviderError::Unsupported),
                     _ => Ok(answers),
                 },
                 usage: Some(JudgmentUsage {
@@ -522,6 +524,8 @@ async fn fallback_is_explicit_and_scoped() {
         ("missing", FallbackReason::InvalidResponse),
         ("duplicate", FallbackReason::InvalidResponse),
         ("alien", FallbackReason::InvalidResponse),
+        ("refused", FallbackReason::Refused),
+        ("unsupported", FallbackReason::UnsupportedPrimitive),
     ] {
         let (runner, host) = runner(mode);
         assert_eq!(

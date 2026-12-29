@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: MIT
 //! The contracts between Icarus and what is plugged into it. Shapes only: nothing here does input or output.
 #![forbid(unsafe_code)]
-pub use embed::{Embed, PortError, Use};
+pub use embed::{Embed, Embedding, PortError, Space, Use};
 pub use psyche_types::{At, Cancel, Json, Owner};
+pub use rerank::{Ranked, Rerank};
+pub use screen::Screen;
 use std::{future::Future, pin::Pin};
 pub use store::Store;
 #[cfg(feature = "requests")]
@@ -15,6 +17,8 @@ pub mod driver_seat_test;
 pub mod embed;
 #[cfg(any(feature = "host", test))]
 pub mod host;
+#[cfg(feature = "requests")]
+pub mod image;
 pub mod judgment;
 pub mod model;
 #[path = "engine.rs"]
@@ -22,8 +26,12 @@ pub mod outlets;
 pub mod past;
 pub mod plug_test;
 #[cfg(feature = "requests")]
+pub mod receipt;
+#[cfg(feature = "requests")]
 pub mod replay;
+pub mod rerank;
 pub mod run;
+pub mod screen;
 pub mod seat;
 pub mod seat_test;
 pub mod store;

@@ -16,22 +16,28 @@ const CONTACTS: &str = r#"{"cap":1,"window_ms":3600000,"first_gap_ms":1,"check_i
 
 fn ruling(request: &[u8], send: bool) -> String {
     let request: Value = serde_json::from_slice(request).unwrap();
-    let questions = request["questions"].as_array().unwrap();
-    let results: Vec<_> = questions
+    let questions = request["questions"].as_object().unwrap();
+    let yes = if send { 0.95 } else { 0.05 };
+    let answers: serde_json::Map<_, _> = questions
         .iter()
-        .map(|q| {
-            let yes = if send { 0.95 } else { 0.05 };
-            let answer = if q["primitive"] == "noul" {
-                json!({"noul":{"yes":yes}})
+        .map(|(name, question)| {
+            let answer = if question["type"] == "noul" {
+                json!({"type":"noul","noul":yes})
             } else {
-                json!({"choice":{"probabilities":[yes, 1.0 - yes]}})
+                // Options keep the order they were sent in.
+                let options = question["criteria"].as_object().unwrap().keys();
+                let shares: serde_json::Map<_, _> = options
+                    .zip([yes, 1.0 - yes])
+                    .map(|(option, share)| (option.clone(), json!(share)))
+                    .collect();
+                json!({"type":"choice","probabilities":shares})
             };
-            json!({"id":q["id"],"answer":answer,"usage":{"input":1,"output":1,"cost_micros":1}})
+            (name.clone(), answer)
         })
         .collect();
-    let n = results.len();
-    json!({"model":"Clef","results":results,"usage":{"input":n,"output":n,"cost_micros":n}})
-        .to_string()
+    let n = answers.len();
+    let usage = json!({"input_tokens":n,"output_tokens":n,"cost":0.000_001 * n as f64});
+    json!({"model":"Clef","answers":answers,"usage":usage}).to_string()
 }
 
 fn judged(root: &Path, writer: &Gateway, judge: &Gateway) -> Command {

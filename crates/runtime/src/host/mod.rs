@@ -14,6 +14,26 @@ use psyche_outlets::{
 
 use psyche_types::{ModelError, Request, Wire};
 
+/// The masking of model requests, for embedding, reranking and image requests.
+/// `hidden` holds the product's own protected values.
+#[must_use]
+pub fn screen(hidden: Vec<String>) -> std::sync::Arc<dyn psyche_outlets::Screen> {
+    std::sync::Arc::new(Masking(hidden))
+}
+
+struct Masking(Vec<String>);
+
+impl psyche_outlets::Screen for Masking {
+    fn clean(&self, text: &str) -> Option<String> {
+        outbound::Privacy(&self.0).text(text).ok()
+    }
+
+    fn holds(&self, text: &str) -> bool {
+        let mut values = self.0.iter().filter(|value| !value.is_empty());
+        values.any(|value| text.contains(value.as_str()))
+    }
+}
+
 impl outbound::Privacy<'_> {
     /// A failure before encoding belongs to the local checker. Preserve the
     /// adapter's own classification once it has received a safe request.

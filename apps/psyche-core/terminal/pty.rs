@@ -178,7 +178,11 @@ fn reader(mut input: File) -> impl FnMut(&str) {
                 output.drain(..i + word.len());
                 return;
             }
-            assert!(Instant::now() < deadline, "Waiting for {word}");
+            assert!(
+                Instant::now() < deadline,
+                "Waiting for {word} in {}",
+                String::from_utf8_lossy(&output).replace("\x1b", "E")
+            );
             match input.read(&mut buffer) {
                 Ok(0) => panic!("Terminal closed before {word}"),
                 Ok(n) => output.extend_from_slice(&buffer[..n]),
@@ -292,6 +296,8 @@ fn psyche_alone_opens_this_folder_and_continues_after_a_restart() {
         answer("A quiet orchard"),
         answer("Beside the first window"),
     ]);
+    // The start screen of a new conversation, whose ID begins with its time.
+    const FRESH: &str = "-- tokens   s1";
     // Only the settings of the scripted gateway. No session and no preset.
     let start = |folder: &Path| {
         let mut command = support::binary();
@@ -301,13 +307,15 @@ fn psyche_alone_opens_this_folder_and_continues_after_a_restart() {
         (master, child, until)
     };
     let leave = |mut master: File, mut child: Child, mut until: Box<dyn FnMut(&str)>| {
+        // The name returns once the turn has ended. Until then the key is ignored.
+        until("tokens   s1");
         master.write_all(b"\x04").unwrap();
         until("\x1b[?1049l");
         assert!(child.wait().unwrap().success());
     };
 
     let (mut master, child, mut until) = start(&work);
-    until("What shall we work on?");
+    until(FRESH);
     master.write_all(b"Write a plum note\r").unwrap();
     // The write ran without a question on the way.
     until("Saved the plum note");
@@ -322,12 +330,12 @@ fn psyche_alone_opens_this_folder_and_continues_after_a_restart() {
 
     // Another folder starts its own conversation, and so does a second window.
     let (mut second, beside, mut seen) = start(&other);
-    seen("What shall we work on?");
+    seen(FRESH);
     second.write_all(b"Hello\r").unwrap();
     seen("A quiet orchard");
     leave(second, beside, Box::new(seen));
     let (mut second, beside, mut seen) = start(&work);
-    seen("What shall we work on?");
+    seen(FRESH);
     second.write_all(b"Hello again\r").unwrap();
     seen("Beside the first window");
     leave(second, beside, Box::new(seen));

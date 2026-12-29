@@ -199,7 +199,7 @@ async fn a_subscription_request_goes_straight_to_responses_as_psyche() {
     let body = sent.json();
     assert_eq!(body["store"], false);
     assert_eq!(body["instructions"], "");
-    assert_eq!(body["max_output_tokens"], Value::Null);
+    assert_eq!(body["max_output_tokens"], 256);
     assert_eq!(body["input"][0]["role"], "developer");
     assert_eq!(
         body["input"][0]["content"][0]["text"],
@@ -231,6 +231,26 @@ async fn a_subscription_request_goes_straight_to_responses_as_psyche() {
     );
     // Reply headers replace the earlier reading.
     assert_eq!(setup.settings.standings()[0].used, Some(0.42));
+}
+
+#[tokio::test]
+async fn the_configured_output_limit_reaches_every_account() {
+    let server = Server::start(|seen| match seen.path.as_str() {
+        "/wham/usage" => usage(10),
+        _ if from(seen, "one") => limit(json!({})),
+        _ => answer(),
+    })
+    .await;
+    let setup = setup(&server, &["one", "two"]);
+    let mut request = request();
+    request.max_output = 32_768;
+    let wire = setup.gateway.wire(&request).unwrap();
+    send(&setup.gateway, &wire).await.unwrap();
+
+    assert_eq!(asked(&server), ["one", "two"]);
+    for sent in server.to("/codex/responses") {
+        assert_eq!(sent.json()["max_output_tokens"], 32_768);
+    }
 }
 
 #[tokio::test]

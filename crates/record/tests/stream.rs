@@ -33,6 +33,7 @@ fn compare(input: &str, hidden: &[String], pieces: &[&str]) {
 #[test]
 fn package_versions_keep_their_section_at_every_split() {
     for input in [
+        "const password = enabled ?\n {'input-otp': '^1.2.4'}\n : {'input-otp': '^1.2.4'};\n",
         "config['password']\n = {\n 'input-otp': '^1.2.4'\n};\n",
         "const config = {['password']:\n  {'input-otp': '^1.2.4'}\n};\n",
         "[password]\ninput-otp = '^1.2.4'\n",

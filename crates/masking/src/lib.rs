@@ -3456,6 +3456,34 @@ mod tests {
     }
 
     #[test]
+    fn secret_expressions_protect_both_branches_but_not_the_next_property() {
+        for expression in [
+            "enabled ? @ : {}",
+            "enabled ? {} : @",
+            "flags.enabled ? @ : @",
+            "ready(a, b) ? @ : {}",
+            "(a && b) ? {} : @",
+            "flags[0] ? @ : {}",
+            "enabled && @",
+            "fallback ?? @",
+            "enabled /* , */ ? @ : null",
+            "enabled ? (ready ? @ : {}) : @",
+            "mode === 'login' ? @ : {}",
+            "enabled ?\n @\n :\n @",
+            "enabled ? 'a,b' : @",
+        ] {
+            let value = expression.replace('@', "{'input-otp': '^1.2.4'}");
+            let text = format!(
+                "const config = {{password: {value}, dependencies: {{'input-otp': '^2.3.4'}}}};"
+            );
+            let expected = text.replace("^1.2.4", SECRET);
+            for masked in [stored(&text), captured(&text), file_content(&text, false), model_content(&text)] {
+                assert_eq!(masked, expected, "{text}");
+            }
+        }
+    }
+
+    #[test]
     fn secret_expressions_protect_parenthesized_packages_only_inside_their_value() {
         for private in [
             r#"password: ({'input-otp': '^1.2.4'})"#,

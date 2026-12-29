@@ -2027,7 +2027,7 @@
         326
       ],
       "proof": {
-        "commit": "f742f78ba6311f42896cf988c1fe3041451b4625",
+        "commit": "44104f5654a640d073208032e2b57d7fe2a8a0f5",
         "checked_at": "2026-12-29",
         "evidence": "PG 18.7: a simulated year in psyche-core with 2771 memories, at most 231 working; archive, recall, withdrawal and failed stores pass. psyche-core 273, cognition 673, recall hygiene 4, pipes 14."
       }

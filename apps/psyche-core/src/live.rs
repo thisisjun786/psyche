@@ -1476,7 +1476,7 @@ impl Backend for App {
                     seat: seat.clone(),
                 }));
                 plugs.ended.push(Box::new(engine.clone()));
-                mind = Some(engine);
+                mind = Some((engine, models));
             } else {
                 let recall = psyche_cognition::moirai::Recall::new(seat.clone());
                 short_facts = Some(recall.clone());
@@ -1514,7 +1514,7 @@ impl Backend for App {
             .dispatcher(plugs)
             .map_err(|_| Failure::new(Exit::Config, "invalid plug registration"))?;
         if moirai {
-            let engine = mind.clone();
+            let engine = mind.as_ref().map(|(engine, _)| engine.clone());
             parts.plugs = parts.plugs.with_delivery_restore(move |key, recorded| {
                 let notes: Vec<_> = recorded
                     .iter()
@@ -1622,7 +1622,8 @@ impl Backend for App {
         } else {
             None
         };
-        if let Some(engine) = mind {
+        if let Some((engine, models)) = mind {
+            let engine = models.stopping(engine, background.cancel.clone());
             background.start(&rt, tiers.memory(), seat.clone(), key.owner.clone(), engine);
         } else if moirai {
             let memory =

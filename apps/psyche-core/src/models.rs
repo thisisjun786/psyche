@@ -4,7 +4,7 @@
 use crate::{cli::Exit, config, program::Failure};
 use psyche_cognition::mind::{
     engine::Engine as Mind,
-    ports::{Embed, Judge, PortError},
+    ports::{Embed, Judge, PortError, Use},
 };
 use psyche_embed::{DEFAULT_EMBED, DEFAULT_JUDGE, Error, LocalEmbed, LocalJudge};
 use psyche_outlets::{BoxFuture, Cancel};
@@ -83,6 +83,18 @@ pub fn execute(args: &[String], out: &mut impl Write) -> Result<Exit, Failure> {
     if settings.embed == Source::Off && settings.judge == Source::Off {
         writeln!(out, "both recall models are off")?;
     }
+    // Opening refuses an unknown ID or the wrong role before it reads a file.
+    // Check both settings first, so a mistake costs no download.
+    if let Source::Local(id) = &settings.embed
+        && let Err(Error::Model) = LocalEmbed::open(&cache, id)
+    {
+        return Err(unusable(EMBED));
+    }
+    if let Source::Local(id) = &settings.judge
+        && let Err(Error::Model) = LocalJudge::open(&cache, id)
+    {
+        return Err(unusable(JUDGE));
+    }
     for (name, model) in [(EMBED, settings.embed), (JUDGE, settings.judge)] {
         let Source::Local(model) = model else {
             continue;
@@ -113,6 +125,14 @@ impl RecallModels {
             engine = engine.with_judge(judge.clone());
         }
         engine
+    }
+
+    /// The same engine for background work, which must end when `stop` does.
+    pub(crate) fn stopping(&self, engine: Mind, stop: Cancel) -> Mind {
+        match self.embed.clone() {
+            Some(model) => engine.with_embed(Arc::new(Stopping { model, stop })),
+            None => engine,
+        }
     }
 
     /// The models this process selected. Each is loaded once and shared by
@@ -190,6 +210,39 @@ fn opened<T>(
     };
     failed.push(format!("the {role} model {reason}"));
     Ok(None)
+}
+
+/// A worker selects its next step without a cancel signal, and that step can
+/// first embed a long history. Refuse the rest once the program stops. Lines
+/// without a vector are embedded on the next open.
+struct Stopping {
+    model: Arc<dyn Embed>,
+    stop: Cancel,
+}
+
+impl Embed for Stopping {
+    fn name(&self) -> &str {
+        self.model.name()
+    }
+
+    fn dims(&self) -> usize {
+        self.model.dims()
+    }
+
+    fn embed<'a>(
+        &'a self,
+        texts: &'a [String],
+        purpose: Use,
+        cancel: &'a Cancel,
+    ) -> BoxFuture<'a, Result<Vec<Vec<f32>>, PortError>> {
+        Box::pin(async move {
+            tokio::select! {
+                biased;
+                _ = self.stop.cancelled() => Err(PortError("stopped".into())),
+                rows = self.model.embed(texts, purpose, cancel) => rows,
+            }
+        })
+    }
 }
 
 /// Rerank only the best matches. Each pair is a separate inference and recall

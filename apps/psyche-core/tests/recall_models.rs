@@ -6,12 +6,14 @@ mod support;
 
 use psyche_cognition::mind::ports::{Embed, Judge, PortError, Use};
 use psyche_core::{cli, live::App, models::RecallModels, program};
+use psyche_embed::{DEFAULT_EMBED, DEFAULT_JUDGE};
 use psyche_outlets::{BoxFuture, Cancel};
 use serde_json::{Value, json};
 use std::{
     path::Path,
     process::{Command, Output, Stdio},
     sync::Arc,
+    time::{Duration, Instant},
 };
 use support::Gateway;
 
@@ -23,6 +25,32 @@ const NOTICE: &str = "psyche models fetch";
 
 /// Places the distractor nearest the question and the memory just behind it.
 struct Scripted;
+
+/// Stored lines take far longer than a session may stay open for them.
+struct Slow;
+
+impl Embed for Slow {
+    fn name(&self) -> &str {
+        "slow"
+    }
+    fn dims(&self) -> usize {
+        2
+    }
+    fn embed<'a>(
+        &'a self,
+        texts: &'a [String],
+        purpose: Use,
+        cancel: &'a Cancel,
+    ) -> BoxFuture<'a, Result<Vec<Vec<f32>>, PortError>> {
+        Box::pin(async move {
+            if purpose == Use::Stored {
+                eprintln!("SLOW BATCH");
+                tokio::time::sleep(Duration::from_secs(60)).await;
+            }
+            Scripted.embed(texts, purpose, cancel).await
+        })
+    }
+}
 
 impl Embed for Scripted {
     fn name(&self) -> &str {
@@ -72,13 +100,16 @@ fn scripted_host() {
     let Ok(models) = std::env::var("PSYCHE_TEST_MODELS") else {
         return;
     };
-    let mut app = App::default();
-    if models != "local" {
-        app = app.with_recall_models(RecallModels {
-            embed: models.contains("embed").then(|| Arc::new(Scripted) as _),
-            judge: models.contains("judge").then(|| Arc::new(Scripted) as _),
-        });
-    }
+    let app = App::default();
+    let embed: Option<Arc<dyn Embed>> = match models.as_str() {
+        "none" => None,
+        "slow" => Some(Arc::new(Slow)),
+        _ => Some(Arc::new(Scripted)),
+    };
+    let app = app.with_recall_models(RecallModels {
+        embed,
+        judge: models.contains("judge").then(|| Arc::new(Scripted) as _),
+    });
     let exit = program::execute(
         &app,
         cli::parse(arguments("today", "moirai", QUESTION)).unwrap(),
@@ -199,6 +230,17 @@ fn vectors_find_and_the_judge_orders_what_shared_words_miss() {
 }
 
 #[test]
+fn a_run_ends_while_the_background_worker_is_still_embedding() {
+    let home = Home::new();
+    let start = Instant::now();
+    let (_, log) = home.ask("slow");
+    assert!(log.contains("still indexing"), "{log}");
+    // Opening gave up on the first batch. The worker normally begins another.
+    assert!(log.contains("SLOW BATCH"), "{log}");
+    assert!(start.elapsed() < Duration::from_secs(40), "{log}");
+}
+
+#[test]
 fn an_empty_cache_keeps_word_search_and_says_how_to_fetch() {
     let question = "Which countertop did we install?";
     let (sent, log) = Home::new().ask_shipped(&[], question);
@@ -213,16 +255,24 @@ fn an_empty_cache_keeps_word_search_and_says_how_to_fetch() {
 
 #[test]
 fn fetch_checks_its_settings_before_any_download() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = dir.path().join("models");
     for (args, name, value, code) in [
         (&["models"][..], "HOME", "/missing", 2),
         (&["models", "fetch", "extra"], "HOME", "/missing", 2),
-        (&["models", "fetch"], "PSYCHE_JUDGE_MODEL", "off", 3),
+        (&["models", "fetch"], "PSYCHE_JUDGE_MODEL", "other", 3),
         (&["models", "fetch"], "PSYCHE_EMBED_MODEL", "other", 3),
+        (&["models", "fetch"], "PSYCHE_EMBED_MODEL", DEFAULT_JUDGE, 3),
+        (&["models", "fetch"], "PSYCHE_JUDGE_MODEL", DEFAULT_EMBED, 3),
     ] {
         let mut command = support::binary();
+        if name != "HOME" {
+            command.env("PSYCHE_EMBED_CACHE", &cache);
+        }
         let output = command.args(args).env(name, value).output().unwrap();
         assert_eq!(output.status.code(), Some(code), "{}", errors(&output));
         assert!(output.stdout.is_empty());
+        assert!(!cache.exists());
     }
 }
 

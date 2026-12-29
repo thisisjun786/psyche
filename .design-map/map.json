@@ -3303,9 +3303,9 @@
         474
       ],
       "proof": {
-        "commit": "d75fbf2a3f4337c1b4988f53c0b33926c2fa79de",
+        "commit": "594b94e567eda4c27738d3e9fab24323e541516b",
         "checked_at": "2026-12-30",
-        "evidence": "93 masking tests passed. Versions stay readable in dependencies. Codes, tokens, registered secrets, YAML scalars, dotted TOML keys, nested multiline secrets and quoted forms stay masked."
+        "evidence": "97 masking tests passed. Public versions remain readable after collections and examples. Codes, tokens, registered secrets and nested fields with mixed indentation remain protected."
       }
     },
     {

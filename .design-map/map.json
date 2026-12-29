@@ -3027,7 +3027,7 @@
         "0005",
         "0006"
       ],
-      "status": "planned",
+      "status": "verified",
       "dialogue": "aligned",
       "scene": "One product hides model settings and pins its models. Another shows them all. Both use the same RIYA adapter unchanged.",
       "must_keep": [
@@ -3041,7 +3041,7 @@
         "Requiring a settings screen, or assuming that every product shows one",
         "Showing options from provider metadata that the probe has not verified"
       ],
-      "current_gap": "Settings and login commands live in Psyche Core. RIYA has no shared view of accounts, verified models or stale results.",
+      "current_gap": "Settings and login commands stay in Psyche Core, which lists only accounts through the adapter and registers no models. No live provider was tried.",
       "evidence": [],
       "decision_lines": [
         {
@@ -3072,7 +3072,14 @@
         "Adapter output and errors contain no key, token or account secret (test)",
         "The public adapter types contain no product role names (test)"
       ],
-      "issues": []
+      "issues": [
+        443
+      ],
+      "proof": {
+        "commit": "0a707964e5e33cced8277b29d5a2bff15692760f",
+        "checked_at": "2026-12-29",
+        "evidence": "crates/model/tests/adapter.rs covers two hosts, five lanes, stale status, no implicit sends, one probe per request, secrets and role names."
+      }
     },
     {
       "id": "pillar/safety-isolation",

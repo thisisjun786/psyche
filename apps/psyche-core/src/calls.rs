@@ -5,10 +5,8 @@ use crate::{
     config::{self, Format},
     subscription,
 };
-use psyche_model::{
-    Connection, Gateway, Provider, Subscription,
-    thinking::{self, EFFORTS, Protocol, Thinking},
-};
+use psyche_model::{Connection, Gateway, Provider, Subscription};
+use psyche_outlets::thinking::{self, EFFORTS, Protocol, Thinking};
 use psyche_types::{CallKind, CallProfile, Json, ModelError};
 use serde_json::{Map, Value};
 use std::{collections::BTreeMap, env, sync::Arc};

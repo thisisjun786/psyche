@@ -129,7 +129,7 @@ impl Rules for Offline {
 impl Model for Offline {
     fn wire(&self, request: &Request) -> Result<Wire, ModelError> {
         assert_eq!(request.messages.len(), 1);
-        psyche_model::wire::wire(request, Format::Messages, "offline")
+        psyche_outlets::wire::wire(request, Format::Messages, "offline")
     }
 
     fn send<'a>(

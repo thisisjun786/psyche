@@ -60,8 +60,8 @@ impl SendPoint {
 struct Script(Format, mpsc::UnboundedSender<SendPoint>);
 impl Model for Script {
     fn wire(&self, request: &Request) -> Result<Wire, ModelError> {
-        let account = psyche_model::wire::affinity(request, b"runtime-tests");
-        psyche_model::wire::wire(request, self.0, &account)
+        let account = psyche_outlets::wire::affinity(request, b"runtime-tests");
+        psyche_outlets::wire::wire(request, self.0, &account)
     }
 
     fn send<'a>(

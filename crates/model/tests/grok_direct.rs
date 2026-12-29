@@ -3,12 +3,13 @@
 #![cfg(unix)]
 
 use psyche_model::{
-    Clock, Gateway, GrokSession, Measurement, OAuthClient, Provider, SignIn, Subscription,
+    Clock, Gateway, GrokSession, OAuthClient, Provider, SignIn, Subscription,
     subscription_diagnostic,
 };
 use psyche_outlets::{
     Cancel,
     model::{Model, ModelError, Piece, Stop},
+    usage::Measurement,
 };
 use psyche_types::{Affinity, At, Block, ConversationItem, Json, Lane, Request, Role, Tool};
 use serde_json::{Value, json};

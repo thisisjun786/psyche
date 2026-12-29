@@ -4,10 +4,11 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-use psyche_model::{Gateway, Measurement};
+use psyche_model::Gateway;
 use psyche_outlets::{
     At, BoxFuture, Cancel,
-    model::{Answering, Block, Format, Model, ModelError, Piece, Request, Stop, Wire},
+    model::{Answering, Block, Diagnostic, Format, Model, ModelError, Piece, Request, Stop, Wire},
+    usage::Measurement,
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -265,6 +266,10 @@ impl Drop for Meter {
 impl Model for Meter {
     fn wire(&self, request: &Request) -> Result<Wire, ModelError> {
         self.gateway.wire(request)
+    }
+
+    fn diagnostic(&self, error: &ModelError) -> Option<Diagnostic> {
+        self.gateway.diagnostic(error)
     }
 
     fn send<'a>(

@@ -38,7 +38,7 @@ impl Answering for Stream {
 impl Model for Capture {
     fn wire(&self, request: &Request) -> Result<Wire, ModelError> {
         self.requests.lock().unwrap().push(request.clone());
-        psyche_model::wire::wire(request, Format::Messages, "stable")
+        psyche_outlets::wire::wire(request, Format::Messages, "stable")
     }
 
     fn send<'a>(

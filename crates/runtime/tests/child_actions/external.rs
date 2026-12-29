@@ -12,7 +12,7 @@ struct Propose(&'static str, Arc<AtomicBool>);
 
 impl Model for Propose {
     fn wire(&self, request: &Request) -> Result<Wire, ModelError> {
-        psyche_model::wire::wire(request, Format::Messages, "stable")
+        psyche_outlets::wire::wire(request, Format::Messages, "stable")
     }
     fn send<'a>(
         &'a self,

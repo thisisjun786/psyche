@@ -22,7 +22,7 @@ futures-util = "0.3"
 psyche-embed = { path = "../embed" }
 psyche-cognition = { path = "../cognition" }
 psyche-model = { path = "../model" }
-psyche-outlets = { path = "../outlets" }
+psyche-outlets = { path = "../outlets", features = ["requests"] }
 psyche-recall-pg = { path = "../recall-pg" }
 psyche-runtime = { path = "../runtime" }
 rusqlite = { version = "0.44", features = ["bundled"] }

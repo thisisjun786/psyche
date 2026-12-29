@@ -20,7 +20,7 @@
 // SOFTWARE.
 //! Run offline with `cargo run -p psyche-runtime --example one_turn`.
 
-use psyche_model::wire::{affinity, wire};
+use psyche_outlets::wire::{affinity, wire};
 use psyche_outlets::{
     BoxFuture,
     model::{Answering, Model},

@@ -710,7 +710,7 @@ fn said(pieces: &[Piece]) -> Result<Mark, ModelError> {
     let mut blocks = Vec::new();
     for piece in pieces {
         if let Piece::Block(block) = piece {
-            blocks.push(crate::wire::messages_block(block)?);
+            blocks.push(psyche_outlets::wire::messages_block(block)?);
         }
     }
     Ok(mark(

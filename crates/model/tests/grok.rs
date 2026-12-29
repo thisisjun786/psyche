@@ -3,12 +3,11 @@
 //! in, reads a credential or reaches a provider.
 #![cfg(unix)]
 
-use psyche_model::{
-    Clock, Gateway, Measurement, Provider, SignIn, Subscription, subscription_diagnostic,
-};
+use psyche_model::{Clock, Gateway, Provider, SignIn, Subscription, subscription_diagnostic};
 use psyche_outlets::{
     Cancel,
     model::{Model, ModelError, Piece, Stop},
+    usage::Measurement,
 };
 use psyche_types::{
     Affinity, At, Block, ConversationItem, Instructions, Json, Lane, Request, Role, Shape, Tool,

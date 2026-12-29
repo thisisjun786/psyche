@@ -150,7 +150,7 @@ impl Model for Script {
     }
 
     fn wire_after(&self, request: &Request, prior: Option<&Receipt>) -> Result<Wire, ModelError> {
-        psyche_model::wire::wire_after(request, self.0, "stable", prior)
+        psyche_outlets::wire::wire_after(request, self.0, "stable", prior)
     }
 
     fn send<'a>(

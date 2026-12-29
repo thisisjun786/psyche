@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-use psyche_model::wire::{wire, wire_after};
+use psyche_outlets::wire::{wire, wire_after};
 use psyche_outlets::{
     BoxFuture,
     model::{Answering, Model},

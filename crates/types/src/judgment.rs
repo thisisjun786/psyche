@@ -192,6 +192,8 @@ pub struct JudgmentUsage {
 /// The gateway owns health classification across calls and sessions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ProviderError {
+    /// The provider spends a budget of its own, and that budget is closed.
+    BudgetDeferred(crate::BudgetStop),
     Transient,
     GatewayOutage,
 }

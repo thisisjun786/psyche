@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: MIT
 //! Dedicated, product-selected judgment gateway. Each send makes one bounded
 //! HTTP attempt. Share a gateway across sessions to retain outage history.
+mod channel;
 mod wire;
+
+pub use channel::ModelJudge;
 
 use crate::live::{http_client, loopback};
 use psyche_outlets::{BoxFuture, Cancel, judgment::*};

@@ -3313,9 +3313,9 @@
         474
       ],
       "proof": {
-        "commit": "83fa462f1c04102396b9477b00555ccc7689ec29",
+        "commit": "7d7421b800ce4a856f1a06e48eeb896b7621fb96",
         "checked_at": "2026-12-30",
-        "evidence": "124 masking and 190 record tests passed. Python replacement fields preserve secret boundaries across streamed lines. Closed strings leave later public versions readable."
+        "evidence": "125 masking and 190 record tests passed. Quoted braces after possessives preserve secret boundaries across streamed lines. Closed strings leave later public versions readable."
       }
     },
     {

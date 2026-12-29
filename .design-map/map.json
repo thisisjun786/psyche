@@ -733,7 +733,7 @@
         "0006",
         "0008"
       ],
-      "status": "planned",
+      "status": "in_progress",
       "dialogue": "aligned",
       "scene": "맥에서 명령 하나로 터미널 코딩 에이전트를 열어 폴더 안 수정·테스트·웹검색·로컬 위임을 자동 수행하고, 취향은 공통·코드는 폴더별로 기억하며 크래들 자가 점검까지 완주한다.",
       "must_keep": [
@@ -748,7 +748,7 @@
         "크래들을 끄기만 하거나 카페 일상 대사를 코딩 세션에 그대로 노출해 도메인 적응을 못 보여주는 상태",
         "웹 검색이나 프로젝트별 기억 분리 없이 단순 채팅·로컬 파일 수정만 되며 OMP 실전 개발에 못 미치는 상태"
       ],
-      "current_gap": "The bundled product still opens as the Moirai companion in the Courtyard. The coding default described by this card has not been built or verified.",
+      "current_gap": "Coding default, one-command start and folder approvals work. Web search, per-project memory and the Cradle self-check are open.",
       "evidence": [],
       "decision_lines": [
         {
@@ -759,6 +759,7 @@
       "target_repo": "thisisjun786/psyche",
       "live_paths": [
         "apps/psyche-core/",
+        "crates/kit/",
         "crates/cognition/",
         "crates/world/",
         "crates/tools/",
@@ -772,7 +773,9 @@
         "크래들 프로젝트 자가 점검이 알림 도배 없이 다음 코딩 턴에 유용한 상태를 제공한다 (test)",
         "폴더 바깥·외부 전송·큰 삭제는 정확히 1번 승인 후 실행되고 거부 시 차단된다 (test)"
       ],
-      "issues": []
+      "issues": [
+        483
+      ]
     },
     {
       "id": "psyche-core/work-orchestration",

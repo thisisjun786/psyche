@@ -1,0 +1,370 @@
+// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+//! The default agent as installed: work in the folder runs at once, and a call
+//! that crosses its edge waits for one answer. Every reply is scripted.
+#[path = "stop_work/rpc.rs"]
+#[expect(dead_code)]
+mod rpc;
+mod support;
+
+use psyche_types::Format;
+use rpc::{Rpc, reply};
+use serde_json::{Value, json};
+use std::path::PathBuf;
+use std::process::{Command, Output};
+use std::{fs, time::Duration, time::Instant};
+use support::Gateway;
+
+struct Scene {
+    home: tempfile::TempDir,
+    work: PathBuf,
+}
+
+impl Scene {
+    /// A committed repository with a remote beside it.
+    fn new() -> Self {
+        let home = tempfile::tempdir().unwrap();
+        let work = home.path().canonicalize().unwrap().join("work");
+        fs::create_dir_all(work.join("src")).unwrap();
+        fs::write(work.join("src/a.py"), "print(6 * 7)\n").unwrap();
+        fs::write(home.path().join("secret"), "plum-stone").unwrap();
+        let scene = Self { home, work };
+        for args in [
+            &["init", "-q", "--bare", "../remote"][..],
+            &["init", "-q", "-b", "main", "."],
+            &["add", "."],
+            &[
+                "-c",
+                "user.name=a",
+                "-c",
+                "user.email=b",
+                "commit",
+                "-qm",
+                "first",
+            ],
+            &["remote", "add", "origin", "../remote"],
+        ] {
+            assert!(scene.git(args).status.success());
+        }
+        scene
+    }
+
+    fn git(&self, args: &[&str]) -> Output {
+        let mut git = Command::new("git");
+        git.current_dir(&self.work).args(args).output().unwrap()
+    }
+
+    fn pushed(&self) -> bool {
+        self.git(&["ls-remote", "origin", "main"]).stdout.len() > 1
+    }
+
+    fn command(&self, gateway: &Gateway) -> Command {
+        let mut command = support::binary();
+        command
+            .env_remove("PSYCHE_PRESET")
+            .current_dir(&self.work)
+            .env("PATH", std::env::var_os("PATH").unwrap())
+            .env("HOME", self.home.path())
+            .env("PSYCHE_FORMAT", "openai-responses")
+            .env("PSYCHE_MODEL", "fixture")
+            .env("PSYCHE_ENGINES", "pieria")
+            .env("ICARUS_BASE_URL", gateway.base_url())
+            .env("ICARUS_API_KEY", "fixture-only");
+        command
+    }
+
+    fn rpc(&self, gateway: &Gateway) -> Rpc {
+        let rpc = Rpc::spawn(self.command(gateway).args(["rpc", "--session", "job"]));
+        rpc.until("ready");
+        rpc
+    }
+
+    fn run(&self, gateway: &Gateway) -> Output {
+        let mut command = self.command(gateway);
+        command.args(["run", "Do it."]).output().unwrap()
+    }
+}
+
+fn call(id: &str, tool: &str, args: Value) -> String {
+    reply(Format::Responses, Some((id, tool, args)))
+}
+
+fn shell(id: &str, command: &str) -> String {
+    call(id, "shell", json!({"command": command}))
+}
+
+fn answer() -> String {
+    reply(Format::Responses, None)
+}
+
+/// Follow one turn, answer every question and return the questions and the
+/// outcome of each call.
+fn turn(rpc: &mut Rpc, allow: bool) -> (Vec<Value>, Vec<(String, String)>) {
+    rpc.prompt("Do it.");
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let (mut asked, mut ended) = (Vec::new(), Vec::new());
+    loop {
+        let event = rpc.next_event(deadline);
+        match event["type"].as_str().unwrap() {
+            "permission" => {
+                rpc.send(
+                    json!({"type":"decision","id":100 + asked.len(),"run":event["run"],
+                    "act":event["act"],"revision":event["revision"],
+                    "permission":event["permission"],"allow":allow}),
+                );
+                asked.push(event);
+            }
+            "tool_ended" => ended.push((
+                event["call"].as_str().unwrap().to_owned(),
+                event["outcome"].as_str().unwrap().to_owned(),
+            )),
+            "done" => return (asked, ended),
+            "error" | "failed" => panic!("{event}"),
+            _ => {}
+        }
+    }
+}
+
+#[test]
+fn a_plain_start_is_a_coding_agent_without_a_story() {
+    let scene = Scene::new();
+    for command in ["run", "rpc"] {
+        let gateway = Gateway::new(vec![answer()]);
+        if command == "run" {
+            assert!(scene.run(&gateway).status.success());
+        } else {
+            let mut rpc = scene.rpc(&gateway);
+            assert!(turn(&mut rpc, false).0.is_empty());
+        }
+        let request = &gateway.requests()[0];
+        let fixed = request["instructions"].as_str().unwrap();
+        assert!(
+            fixed.contains("You are Psyche, a Psyche Core agent."),
+            "{fixed}"
+        );
+        assert!(fixed.contains("# Working with code"));
+        let all = request.to_string();
+        for story in ["Moirai", "모이라이", "Courtyard", "Seven doors", "feelings"] {
+            assert!(!all.contains(story), "{story}");
+        }
+        let tools = request["tools"].to_string();
+        assert!(tools.contains("Run an ordinary sh command"), "{tools}");
+        assert!(tools.contains("\"delegate\""));
+    }
+}
+
+#[test]
+fn work_in_the_folder_runs_without_a_question() {
+    let scene = Scene::new();
+    let edit = json!({"path":"src/a.py","edits":[{"oldText":"6 * 7","newText":"6 * 9"}]});
+    let gateway = Gateway::new(vec![
+        call("read", "read", json!({"path":"src/a.py"})),
+        call("grep", "grep", json!({"pattern":"print"})),
+        call("edit", "edit", edit),
+        call(
+            "write",
+            "write",
+            json!({"path":"src/b.py","content":"import a\n"}),
+        ),
+        shell(
+            "test",
+            "python3 src/b.py > out.txt && git add -A && git status --short",
+        ),
+        shell("clean", "mkdir -p build/x && rm -rf build && rm out.txt"),
+        call(
+            "delegate",
+            "delegate",
+            json!({"name":"helper","task":"Write a note"}),
+        ),
+        // The child works in the same folder and cannot ask.
+        call(
+            "note",
+            "write",
+            json!({"path":"note.txt","content":"from a child"}),
+        ),
+        shell("away", "cat ../secret"),
+        answer(),
+        answer(),
+    ]);
+    let mut rpc = scene.rpc(&gateway);
+    let (asked, ended) = turn(&mut rpc, false);
+    assert!(asked.is_empty(), "{asked:?}");
+    for id in ["read", "grep", "edit", "write", "test", "clean"] {
+        let call = ended.iter().find(|(call, _)| call == id);
+        assert_eq!(
+            call.map(|(_, how)| how.as_str()),
+            Some("done"),
+            "{id} {ended:?}"
+        );
+    }
+    let read = |path: &str| fs::read_to_string(scene.work.join(path)).unwrap();
+    assert_eq!(read("src/a.py"), "print(6 * 9)\n");
+    assert_eq!(read("note.txt"), "from a child");
+    assert!(!scene.work.join("build").exists() && !scene.work.join("out.txt").exists());
+    let requests = gateway.requests();
+    assert_eq!(requests.len(), 11);
+    assert!(
+        requests[9]
+            .to_string()
+            .contains("The parent must perform this action.")
+    );
+    assert!(
+        requests
+            .iter()
+            .all(|r| !r.to_string().contains("plum-stone"))
+    );
+}
+
+#[test]
+fn links_inside_the_folder_and_a_childs_programs_work() {
+    let scene = Scene::new();
+    std::os::unix::fs::symlink("src", scene.work.join("alias")).unwrap();
+    let gateway = Gateway::new(vec![
+        call("link", "read", json!({"path":"alias/a.py"})),
+        call("up", "read", json!({"path":"build/../src/a.py"})),
+        call(
+            "delegate",
+            "delegate",
+            json!({"name":"helper","task":"Run it"}),
+        ),
+        // The sandbox of a confined child has no Python.
+        shell("python", "python3 src/a.py > out.txt"),
+        answer(),
+        answer(),
+    ]);
+    let mut rpc = scene.rpc(&gateway);
+    let (asked, _) = turn(&mut rpc, false);
+    assert!(asked.is_empty(), "{asked:?}");
+    let requests = gateway.requests();
+    for (at, id) in [(1, "link"), (2, "up")] {
+        let request = requests[at].to_string();
+        assert!(request.contains("print(6 * 7)"), "{id}: {request}");
+    }
+    assert_eq!(
+        fs::read_to_string(scene.work.join("out.txt")).unwrap(),
+        "42\n"
+    );
+}
+
+#[test]
+fn a_companion_conversation_keeps_asking_after_a_plain_restart() {
+    let scene = Scene::new();
+    let first = Gateway::new(vec![answer()]);
+    let mut command = scene.command(&first);
+    command.env("PSYCHE_PRESET", "companion");
+    let mut rpc = Rpc::spawn(command.args(["rpc", "--session", "job"]));
+    rpc.until("ready");
+    turn(&mut rpc, false);
+    drop(rpc);
+    let write = call("save", "write", json!({"path":"b","content":"x"}));
+    let gateway = Gateway::new(vec![write, answer()]);
+    let mut rpc = scene.rpc(&gateway);
+    assert_eq!(turn(&mut rpc, false).0.len(), 1);
+    assert!(!scene.work.join("b").exists());
+}
+
+#[test]
+fn a_call_that_crosses_the_edge_asks_once_and_obeys_the_answer() {
+    for allow in [false, true] {
+        let scene = Scene::new();
+        let away = scene.home.path().join("away.txt");
+        let gateway = Gateway::new(vec![
+            call("read", "read", json!({"path":"../secret"})),
+            call("write", "write", json!({"path":away,"content":"kept"})),
+            shell("append", "echo more >> ../log"),
+            shell("push", "git push -q origin main"),
+            shell("remove", "rm -rf src"),
+            answer(),
+        ]);
+        let mut rpc = scene.rpc(&gateway);
+        let (asked, ended) = turn(&mut rpc, allow);
+        let tools: Vec<_> = asked.iter().map(|q| q["tool"].as_str().unwrap()).collect();
+        assert_eq!(
+            tools,
+            ["read", "write", "shell", "shell", "shell"],
+            "{allow}"
+        );
+        assert_eq!(ended.len(), 5, "{ended:?}");
+        for (id, how) in &ended {
+            assert_eq!(how == "done", allow, "{id} {how}");
+        }
+        let log = scene.home.path().join("log");
+        assert_eq!(fs::read_to_string(&away).ok(), allow.then(|| "kept".into()));
+        // Exactly one line: an approval starts the command once.
+        assert_eq!(fs::read_to_string(log).ok(), allow.then(|| "more\n".into()));
+        assert_eq!(scene.pushed(), allow);
+        assert_eq!(scene.work.join("src").exists(), !allow);
+        let requests = gateway.requests();
+        assert_eq!(requests[1].to_string().contains("plum-stone"), allow);
+    }
+}
+
+#[test]
+fn an_approval_does_not_cover_the_same_call_again() {
+    let scene = Scene::new();
+    let again = |id| shell(id, "echo more >> ../log");
+    let gateway = Gateway::new(vec![again("one"), again("two"), answer()]);
+    let mut rpc = scene.rpc(&gateway);
+    assert_eq!(turn(&mut rpc, true).0.len(), 2);
+    let log = fs::read_to_string(scene.home.path().join("log")).unwrap();
+    assert_eq!(log, "more\nmore\n");
+}
+
+#[test]
+fn a_run_works_in_the_folder_and_refuses_to_leave_it() {
+    let scene = Scene::new();
+    let gateway = Gateway::new(vec![
+        shell("make", "python3 src/a.py > out.txt"),
+        shell("push", "git push -q origin main"),
+        answer(),
+    ]);
+    let output = scene.run(&gateway);
+    assert_eq!(output.status.code(), Some(6), "{output:?}");
+    assert_eq!(
+        fs::read_to_string(scene.work.join("out.txt")).unwrap(),
+        "42\n"
+    );
+    assert!(!scene.pushed());
+}
+
+#[test]
+fn a_person_can_choose_to_answer_every_call() {
+    let scene = Scene::new();
+    let gateway = Gateway::new(vec![
+        call("save", "write", json!({"path":"b","content":"x"})),
+        answer(),
+    ]);
+    let mut command = scene.command(&gateway);
+    let output = command
+        .env("PSYCHE_APPROVALS", "every")
+        .args(["run", "Do it."])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(6), "{output:?}");
+    assert!(!scene.work.join("b").exists());
+    for (name, value) in [("PSYCHE_APPROVALS", "never"), ("PSYCHE_PRESET", "other")] {
+        let mut command = scene.command(&gateway);
+        let output = command.env(name, value).args(["run", "Do it."]).output();
+        let output = output.unwrap();
+        assert_eq!(output.status.code(), Some(3));
+        assert!(String::from_utf8_lossy(&output.stderr).contains(name));
+    }
+}
+
+#[test]
+fn a_start_without_any_model_service_says_how_to_sign_in() {
+    let scene = Scene::new();
+    let gateway = Gateway::new(vec![]);
+    let mut command = scene.command(&gateway);
+    for name in [
+        "ICARUS_BASE_URL",
+        "ICARUS_API_KEY",
+        "PSYCHE_FORMAT",
+        "PSYCHE_MODEL",
+    ] {
+        command.env_remove(name);
+    }
+    let output = command.args(["run", "Hello"]).output().unwrap();
+    assert_eq!(output.status.code(), Some(3));
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(error.contains("psyche login chatgpt"), "{error}");
+}

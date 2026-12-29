@@ -2,7 +2,9 @@
 
 Follow the [Psyche Core installation guide](../apps/psyche-core/README.md).
 The installation puts `psyche-terminal`, `psyche` and `psyche-worker` together.
-In a project folder, run `psyche-terminal` or `psyche-terminal --session ID`.
+In a project folder, run `psyche`. It opens this screen on the folder's last
+conversation. `psyche-terminal` starts a new one, and `psyche-terminal --session ID`
+opens a chosen one.
 Use the same gateway settings and working folder rules as for `psyche chat`.
 
 | Key | Action |
@@ -24,6 +26,8 @@ Use `/open ID` while idle to switch sessions. An unknown ID creates a session.
 Use `/interrupt TEXT` to interrupt work with new instructions. Wait for the
 core to confirm a stop before starting again.
 
+The coding agent works in the folder without asking. See
+[what runs without a question](../apps/psyche-core/README.md#what-runs-without-a-question).
 A permission question takes over the screen. Let go of the keys, then read
 the entire proposal with Page Down or Down. Enter refuses by default.
 Only after the last page can Tab select **Allow once** and Enter confirm it.

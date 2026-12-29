@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 //! Official subscriptions signed in on this computer. This reads their names
-//! and folders from the environment. It only asks whether Codex is signed in to
-//! ChatGPT, and never handles a credential itself.
+//! and folders from the environment. It only asks whether a client is signed in,
+//! and never keeps or passes on a credential.
 use crate::program::Failure;
 use crate::{cli::Exit, config};
 use psyche_model::{
@@ -60,6 +60,96 @@ pub(crate) fn selected(
     Provider::parse(name)
         .map(Some)
         .ok_or("PSYCHE_GATEWAY names an unknown subscription. Use claude-subscription, chatgpt-subscription, codex-subscription, grok-subscription or grok-direct-subscription")
+}
+
+/// The model for conversations when nobody chose one, and the request format
+/// that the provider's subscription speaks.
+const fn chat_model(provider: Provider) -> (&'static str, &'static str) {
+    match provider {
+        Provider::Claude => ("opus", "anthropic-messages"),
+        Provider::ChatGpt | Provider::Codex => ("gpt-6.2-sol", "openai-responses"),
+        Provider::Grok | Provider::GrokDirect => ("grok-4.5", "openai-responses"),
+    }
+}
+
+/// A sign-in that already exists on this computer. This opens no connection.
+fn found(lookup: impl Fn(&str) -> Result<Option<String>, String>) -> Option<Provider> {
+    let ready = |provider, signed_in: fn(&Path) -> bool| {
+        let settings = settings(provider, &lookup).ok()?;
+        let home = lookup("HOME").ok().flatten();
+        let usual = home.and_then(|home| Some(folder(&home)?.join(usual_folder(provider)?)));
+        let mut sign_ins = settings.sign_ins.iter();
+        sign_ins
+            .any(|one| {
+                let folder = one.directory.as_deref().or(usual.as_deref());
+                !one.absent() && (one.managed || folder.is_some_and(signed_in))
+            })
+            .then_some(provider)
+    };
+    // Direct requests need no other program, so ChatGPT comes first.
+    ready(Provider::ChatGpt, codex_usable).or_else(|| ready(Provider::Claude, claude_signed_in))
+}
+
+/// A damaged file is reported to someone who chose ChatGPT, but chooses nothing.
+fn codex_usable(folder: &Path) -> bool {
+    holds(&folder.join("auth.json"), "tokens") && codex_signed_in(folder)
+}
+
+fn claude_signed_in(folder: &Path) -> bool {
+    // On macOS the credential is in the keychain and only the account is here.
+    holds(&folder.join(".credentials.json"), "claudeAiOauth")
+        || holds(&folder.with_extension("json"), "oauthAccount")
+}
+
+/// Whether the file is a JSON object with something under this name.
+fn holds(file: &Path, name: &str) -> bool {
+    std::fs::read(file)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+        .is_some_and(|value| value.get(name).is_some_and(Value::is_object))
+}
+
+/// Settings that a person who signed in need not type. Any gateway setting of
+/// their own turns the search off, and nothing here replaces one.
+#[must_use]
+pub fn defaults() -> Vec<(&'static str, &'static str)> {
+    defaults_from(variable)
+}
+
+fn defaults_from(
+    lookup: impl Fn(&str) -> Result<Option<String>, String>,
+) -> Vec<(&'static str, &'static str)> {
+    // A value that cannot be read is still a choice.
+    let set = |name: &str| !matches!(lookup(name), Ok(None));
+    if ["ICARUS_BASE_URL", "ICARUS_API_KEY", "PSYCHE_CALL_KINDS"]
+        .iter()
+        .any(|name| set(name))
+    {
+        return Vec::new();
+    }
+    let provider = if set(GATEWAY) {
+        selected(|name| lookup(name).ok().flatten()).ok().flatten()
+    } else {
+        found(&lookup)
+    };
+    let Some(provider) = provider else {
+        return Vec::new();
+    };
+    let gateway = match provider {
+        Provider::Claude => "claude-subscription",
+        Provider::ChatGpt => "chatgpt-subscription",
+        Provider::Codex => "codex-subscription",
+        Provider::Grok => "grok-subscription",
+        Provider::GrokDirect => "grok-direct-subscription",
+    };
+    let (model, format) = chat_model(provider);
+    let mut values = vec![(GATEWAY, gateway), ("PSYCHE_FORMAT", format)];
+    // A product can name its own model, which a setting would replace.
+    if !set("PSYCHE_PRODUCT") {
+        values.push(("PSYCHE_MODEL", model));
+    }
+    values.retain(|(name, _)| !set(name));
+    values
 }
 
 /// The client's folder inside the home folder when nothing else is chosen.
@@ -567,6 +657,61 @@ mod tests {
                     .map(|(_, value)| (*value).into()),
             })
         })
+    }
+
+    #[test]
+    fn a_plain_start_uses_a_sign_in_and_never_replaces_a_choice() {
+        let temp = tempfile::tempdir().unwrap();
+        let read = |extra: &[(&str, &str)]| {
+            defaults_from(|name| {
+                let extra = extra.iter().find(|(known, _)| *known == name);
+                Ok(match (name, extra) {
+                    (_, Some((_, value))) => Some((*value).into()),
+                    ("HOME", _) => temp.path().to_str().map(Into::into),
+                    _ => None,
+                })
+            })
+        };
+        assert!(read(&[]).is_empty());
+        let claude = temp.path().join(".claude");
+        std::fs::create_dir(&claude).unwrap();
+        assert!(read(&[]).is_empty());
+        let account = temp.path().join(".claude.json");
+        std::fs::write(&account, r#"{"oauthAccount":{}}"#).unwrap();
+        let expected = [
+            ("PSYCHE_GATEWAY", "claude-subscription"),
+            ("PSYCHE_FORMAT", "anthropic-messages"),
+            ("PSYCHE_MODEL", "opus"),
+        ];
+        assert_eq!(read(&[]), expected);
+        std::fs::remove_file(&account).unwrap();
+        let credentials = claude.join(".credentials.json");
+        std::fs::write(&credentials, "{}").unwrap();
+        assert!(read(&[]).is_empty());
+        std::fs::write(&credentials, r#"{"claudeAiOauth":{}}"#).unwrap();
+        assert_eq!(read(&[]), expected);
+
+        // An API key in the Codex folder is not a subscription.
+        let codex = temp.path().join(".codex");
+        std::fs::create_dir(&codex).unwrap();
+        for unusable in [r#"{"auth_mode":"apikey"}"#, "{"] {
+            std::fs::write(codex.join("auth.json"), unusable).unwrap();
+            assert_eq!(read(&[]), expected);
+        }
+        let auth = json!({"auth_mode":"chatgpt","tokens":{"access_token":"a","account_id":"b"}});
+        std::fs::write(codex.join("auth.json"), auth.to_string()).unwrap();
+        assert_eq!(read(&[])[0], ("PSYCHE_GATEWAY", "chatgpt-subscription"));
+
+        for own in ["ICARUS_BASE_URL", "ICARUS_API_KEY", "PSYCHE_CALL_KINDS"] {
+            assert!(read(&[(own, "x")]).is_empty(), "{own}");
+        }
+        assert!(read(&[("PSYCHE_GATEWAY", "RIYA")]).is_empty());
+        let chosen = [("PSYCHE_GATEWAY", "claude-subscription")];
+        assert_eq!(read(&chosen), expected[1..]);
+        let chosen = [("PSYCHE_MODEL", "mine"), ("PSYCHE_FORMAT", "x")];
+        assert_eq!(read(&chosen).len(), 1);
+        let names = read(&[("PSYCHE_PRODUCT", "/p")]);
+        assert!(names.iter().all(|(name, _)| *name != "PSYCHE_MODEL"));
     }
 
     #[test]

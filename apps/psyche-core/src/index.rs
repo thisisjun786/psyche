@@ -78,6 +78,27 @@ pub fn list(owner: &Owner, dir: &Path) -> Result<Vec<Row>, Failure> {
         .collect())
 }
 
+/// The most recent conversation whose opening fits and that no process holds.
+pub(crate) fn latest(
+    owner: &Owner,
+    dir: &Path,
+    fits: impl Fn(&psyche_types::Opening) -> bool,
+) -> Result<Option<String>, Failure> {
+    crate::recovery_sessions::ready(dir)?;
+    let db = Sessions::at(dir);
+    let mut rows = db.list(owner).map_err(failure)?;
+    rows.retain(|info| !info.damaged && crate::cli::valid_session(&info.key.name));
+    rows.sort_by_key(|info| std::cmp::Reverse(info.last.map(|at| at.0)));
+    Ok(rows.into_iter().map(|info| info.key).find_map(|key| {
+        let items = db.entries(&key).ok()?.items;
+        let Entry::Opened(opening) = &items.first()?.event else {
+            return None;
+        };
+        let free = opening.parent.is_none() && fits(opening) && db.held(&key).is_ok_and(|h| !h);
+        free.then_some(key.name)
+    }))
+}
+
 pub(crate) fn parent(items: &[psyche_types::Item]) -> Option<&SessionKey> {
     match &items.first()?.event {
         Entry::Opened(opening) => Some(&opening.parent.as_ref()?.parent),

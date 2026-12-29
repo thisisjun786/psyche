@@ -138,6 +138,19 @@ impl Sessions {
         let guard = self.writing()?;
         FileStore::options(&self.path(key), false, false).map(|s| s.in_directory(key, guard))
     }
+    /// Whether a process has this journal open for writing.
+    ///
+    /// # Errors
+    ///
+    /// Fails if the journal cannot be opened.
+    pub fn held(&self, key: &SessionKey) -> io::Result<bool> {
+        let file = fs::File::open(self.path(key))?;
+        match file.try_lock() {
+            Ok(()) => file.unlock().map(|()| false),
+            Err(fs::TryLockError::WouldBlock) => Ok(true),
+            Err(fs::TryLockError::Error(error)) => Err(error),
+        }
+    }
     pub(super) fn keys(&self, owner: &Owner) -> Result<Vec<SessionKey>, StoreError> {
         let dir = match fs::read_dir(self.root.join(owner_id(owner))) {
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(vec![]),

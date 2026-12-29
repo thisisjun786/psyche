@@ -55,6 +55,7 @@ for the person go through [`Report`](src/lib.rs) and hold no conversation text.
 | Module | Use |
 | --- | --- |
 | [`actions`](src/actions.rs) | Add an engine's tools, such as saving a memory, to the session's tools. The adapter checks each call against the journal first |
+| [`boundary`](src/boundary.rs) | Tell whether a tool call stays in the project folder. `hands::live_gate` with a `Workspace` runs such calls at once and asks about every other call |
 | [`forget`](src/forget.rs) | Find the message a person wants withdrawn and follow an interrupted withdrawal |
 | [`hands`](src/hands.rs), [`children`](src/children.rs) | Bind the session's and each child's tools to a trusted worker program |
 | [`judgments`](src/judgments.rs) | Ask a judge for advice without letting it stop a conversation |

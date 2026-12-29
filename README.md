@@ -11,20 +11,25 @@
 
 Psyche is a collection of agent systems. The aim is for each part to work on its own so you can take only the ones you need. Today Icarus runs agents on its own, written in Rust, and Pieria, Moirai and Cradle each plug into it. Each of the three works without the other two.
 
-The built-in example, **Psyche Core**, connects the parts into one working agent: the `psyche` command. You can talk to it line by line, run a single request or drive it from another program. For a full-screen session, run `psyche-terminal`.
+The built-in example, **Psyche Core**, connects the parts into one working agent: the `psyche` command. Run it in a project folder for a full-screen coding session. You can also talk to it line by line, run a single request or drive it from another program.
 
 > [!WARNING]
 > **Under construction.** There is no release yet, and formats and commands may still change. [What exists today](#what-exists-today) says how far each part is.
 
 ## Try it
 
-You need Rust, the address and key of a model gateway, and a checkout of this repository. From its root:
+You need Rust, a ChatGPT or Claude subscription or the address and key of a model gateway, and a checkout of this repository. From its root:
 
 ```sh
 cargo install --locked --path crates/tools && cargo install --locked --path apps/psyche-core
 ```
 
 This installs `psyche`, `psyche-terminal` and the helper `psyche-worker`. The [module map](docs/development/modules.md#first-public-release) lists the package names planned for the first public release. The [guide to Psyche Core](apps/psyche-core/README.md) covers the settings and the first conversation.
+
+```sh
+psyche login chatgpt    # or: psyche login claude
+psyche
+```
 
 ## How it fits together
 

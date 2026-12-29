@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 //! Assemble the installed command around one exclusive session writer.
 use crate::cli::{Exit, Options, WorkMode};
+use crate::hands::Reach;
 use crate::models::RecallModels;
-use crate::pieria::Product;
+use crate::pieria::{Approvals, Product};
 use crate::program::{Backend, Failure, Folder, Start};
 use crate::{bridge::Bridge, config, hands, index, input, listing, session};
 mod current;
@@ -28,7 +29,6 @@ use psyche_outlets::store::{Opened, StoreError, Writer};
 use psyche_outlets::{BoxFuture, Store};
 use psyche_record::{FileStore, Session, Sessions};
 use psyche_runtime::{How, Icarus, Module, Parts, host::dispatch::Dispatcher};
-use psyche_tools::Access;
 use psyche_types::{
     At, CallKind, ChildGrant, Delivery, Entry, Item, Json, Lane, Limits, Note, Opening, RunId,
     SessionKey, SourceRef,
@@ -495,6 +495,31 @@ impl App {
         Ok(crate::completion::Records::new(seat, owner))
     }
 
+    /// The conversation that a plain start in `folder` goes on with. It is the
+    /// latest one this agent opened there for the same kind of model. One that
+    /// another window holds is left to it. Nothing is written.
+    ///
+    /// # Errors
+    /// Names a setting or an installation that would stop the session, which a
+    /// full-screen client could not show.
+    pub fn continues(&self, folder: &Path) -> Result<Option<String>, Failure> {
+        let product = self.product()?;
+        let wrong = |cause: &str| Failure::new(Exit::Config, cause);
+        let dir = config::home().map_err(wrong)?.join("sessions");
+        hands::check(folder, &dir)?;
+        let model = config::model_with_default(None, product.agent.model.as_deref());
+        let format = model.map_err(wrong)?.format;
+        if !dir.exists() {
+            return Ok(None);
+        }
+        let folder = folder.canonicalize()?;
+        index::latest(&product.owner, &dir, |opening| {
+            Path::new(&opening.grant.folder) == folder
+                && opening.format == format
+                && product.opened(opening)
+        })
+    }
+
     fn product(&self) -> Result<&Product, Failure> {
         self.product
             .get_or_init(Product::load)
@@ -741,45 +766,60 @@ fn legacy_skills(options: &Options) -> Option<String> {
 }
 
 const ACCESS_FULL: &str = "access-full";
+const ACCESS_WORKSPACE: &str = "access-workspace";
 const ACCESS_CONFINED: &str = "access-confined";
 
-fn access_note(access: Access) -> (&'static str, &'static str) {
-    if access == Access::Full {
-        (
+fn access_note(reach: Reach) -> (&'static str, &'static str) {
+    match reach {
+        Reach::Full => (
             ACCESS_FULL,
             "Tool access changed. Shell commands now run without the sandbox, with every installed program and the network. File tools accept any path.",
-        )
-    } else {
-        (
+        ),
+        Reach::Workspace => (
+            ACCESS_WORKSPACE,
+            "Tool access changed. Shell commands now run in an ordinary shell with every installed program. Work in the session directory runs at once. The person is asked before a call reaches outside it, sends something out or deletes broadly.",
+        ),
+        Reach::Confined => (
             ACCESS_CONFINED,
             "Tool access changed. Shell commands now run in a sandbox with basic file and text utilities only. File tools stay in the session directory.",
-        )
+        ),
     }
 }
 
 /// Compare with what the model last read, from a later note or the opening.
-fn access_changed(items: &[Item], access: Access) -> bool {
+fn access_changed(items: &[Item], reach: Reach) -> bool {
     let noted = items.iter().rev().find_map(|item| match &item.event {
-        Entry::Note(name, _) if name == ACCESS_FULL => Some(true),
-        Entry::Note(name, _) if name == ACCESS_CONFINED => Some(false),
+        Entry::Note(name, _) if name == ACCESS_FULL => Some(Reach::Full),
+        Entry::Note(name, _) if name == ACCESS_WORKSPACE => Some(Reach::Workspace),
+        Entry::Note(name, _) if name == ACCESS_CONFINED => Some(Reach::Confined),
         _ => None,
     });
     let Some(Entry::Opened(opening)) = items.first().map(|item| &item.event) else {
         return false;
     };
     // Only some definitions depend on access, and a product can omit them.
-    let confined = hands::tools(Access::Confined);
-    let full: Vec<_> = hands::tools(Access::Full)
+    let confined = Reach::Confined.tools();
+    let changing: Vec<_> = Reach::Full
+        .tools()
         .into_iter()
         .filter(|tool| !confined.contains(tool))
+        .map(|tool| tool.name)
         .collect();
-    let saved = &opening.tools;
-    if !saved.iter().any(|t| full.iter().any(|f| f.name == t.name)) {
+    let saved = opening.tools.iter().filter(|t| changing.contains(&t.name));
+    let saved: Vec<_> = saved.collect();
+    if saved.is_empty() {
         return false;
     }
-    // Earlier versions always confined these tools.
-    let was_full = noted.unwrap_or_else(|| saved.iter().any(|tool| full.contains(tool)));
-    was_full != (access == Access::Full)
+    let read = |reach: Reach| {
+        let tools = reach.tools();
+        saved.iter().all(|tool| tools.contains(tool))
+    };
+    // Earlier versions always confined these tools and said it differently.
+    let opened = || match reach {
+        Reach::Confined => !read(Reach::Full) && !read(Reach::Workspace),
+        other => read(other),
+    };
+    !noted.map_or_else(opened, |noted| noted == reach)
 }
 
 fn settings(
@@ -1152,9 +1192,17 @@ impl Backend for App {
         }
         let moirai = engines.iter().any(|name| name == "moirai");
         // A bridge host grants its own fixed tools and never the whole account.
-        let access = hands::access(folder.unconfined && self.bridge_scope.is_none());
+        let bridged = self.bridge_scope.is_some();
+        let unconfined = folder.unconfined;
+        let reach = |approvals| match approvals {
+            _ if bridged => Reach::Confined,
+            _ if unconfined => Reach::Full,
+            Approvals::Workspace => Reach::Workspace,
+            Approvals::Every => Reach::Confined,
+        };
         let prepare = |items: &[Item], addition_bytes| {
-            let mut tools = hands::tools(access);
+            let reach = reach(product.approvals_for(items));
+            let mut tools = reach.tools();
             if moirai {
                 tools.extend(crate::memory::tools());
             }
@@ -1233,6 +1281,8 @@ impl Backend for App {
             ));
         }
         let items = journal.items().map_err(storage)?.to_vec();
+        let approvals = product.approvals_for(&items);
+        let reach = reach(approvals);
         let addition_bytes = recorded_addition_bytes(journal.read())?;
         if items.is_empty()
             && pieria
@@ -1292,10 +1342,11 @@ impl Backend for App {
         let allowed = product.agent.tools.clone();
         let unattended_shell = !plan
             && matches!(start, Start::Run(_))
-            && folder
-                .child_allow
-                .iter()
-                .any(|n| n == "all" || n == "shell");
+            && (reach == Reach::Workspace
+                || folder
+                    .child_allow
+                    .iter()
+                    .any(|n| n == "all" || n == "shell"));
         let gate = match &self.bridge_scope {
             Some(scope) => scope.gate(&key, plan, allowed),
             None => hands::live_gate(
@@ -1303,6 +1354,12 @@ impl Backend for App {
                 std::mem::take(&mut folder.child_allow),
                 plan,
                 allowed,
+                match approvals {
+                    Approvals::Every => None,
+                    Approvals::Workspace => {
+                        Some(hands::Workspace::at(Path::new(&opening.grant.folder))?)
+                    }
+                },
             ),
         };
         let affinity = Sha256::new()
@@ -1379,8 +1436,8 @@ impl Backend for App {
         parts.context_window = windows.setting;
         parts.known_window = Some(Arc::new(move |model: &str| windows.of(model)));
         parts.hidden = hidden.clone();
-        let worker = hands::hands(key.clone(), &opening.grant.folder, dir, access)?;
-        parts.child_hands = Some(hands::children(&opening.grant, dir, access)?);
+        let worker = hands::hands(key.clone(), &opening.grant.folder, dir, reach)?;
+        parts.child_hands = Some(hands::children(&opening.grant, dir, reach)?);
         parts.child_tools = hands::worker_tool;
         parts.classify = hands::classify;
         if self.bridge_scope.is_none() {
@@ -1719,8 +1776,8 @@ impl Backend for App {
         }
         // The recorded tool descriptions stay fixed. Say when this invocation
         // has different access, unless an unfinished turn must go first.
-        if !active && resumed && access_changed(&items, access) {
-            let (name, text) = access_note(access);
+        if !active && resumed && access_changed(&items, reach) {
+            let (name, text) = access_note(reach);
             notes.push((name, text.to_owned()));
         }
         let delayed = if !active && (update.is_some() || !notes.is_empty()) {

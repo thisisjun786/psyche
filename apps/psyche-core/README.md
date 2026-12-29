@@ -28,18 +28,26 @@ together. Once installed, the bundled product needs no checkout, Psyche
 account or database server. Start in an empty working folder. Keep the
 executables and sessions directory outside it.
 
-`psyche --version` works without settings. `sessions`, `cache` and `fork`
-work offline. For a first conversation, set `ICARUS_BASE_URL` and
-`ICARUS_API_KEY` for a compatible external gateway. The bundled agent
-also needs `PSYCHE_MODEL` and a [request format](#model-settings).
-Missing required settings cause exit 3. For the built-in gateway, see
-[RIYA](../../model-gateway/README.md).
+Go to a project folder and start a coding session:
 
 ```sh
-psyche chat --session tour "Show me the Courtyard."
-# Enter /close when idle, then reopen from the same working folder.
-psyche resume tour
+psyche login chatgpt    # or: psyche login claude
+psyche
 ```
+
+`psyche` alone opens the [full screen](../../terminal/README.md) on the current
+folder and continues the folder's last conversation. If that conversation is
+open in another window, it starts a new one. `psyche chat` and
+`psyche-terminal` start a new conversation. Records stay in `PSYCHE_HOME`, by
+default `$HOME/.psyche`.
+
+Without gateway settings, Psyche uses the ChatGPT or Claude sign-in it finds on
+this computer, ChatGPT first. `PSYCHE_GATEWAY` picks one, and `PSYCHE_MODEL`
+replaces the model. For a compatible external gateway, set `ICARUS_BASE_URL`,
+`ICARUS_API_KEY`, `PSYCHE_MODEL` and a [request format](#model-settings).
+Missing required settings cause exit 3. For the built-in gateway, see
+[RIYA](../../model-gateway/README.md). `psyche --version` works without
+settings. `sessions`, `cache` and `fork` work offline.
 
 Run the library and integration tests from the repository root.
 
@@ -84,13 +92,15 @@ choice and fixed additions, even when the product folder changes.
 
 ## Choose a product
 
-The [bundled product](preset/) starts Moirai, one partner who weighs the
-past, decides what matters now and looks ahead. Ask for a tour of the
-Courtyard to explore the engines. Its setting and the agent's expression
-of feelings are independent options in the opening instructions.
+The default is a [coding agent](coding/). `PSYCHE_PRESET=companion` starts the
+other [bundled product](preset/) with Moirai, one partner who weighs the
+past, decides what matters now and looks ahead. Ask Moirai for a tour of the
+Courtyard to explore the engines. That product's setting and its agent's
+expression of feelings are independent options in the opening instructions.
 
 ```sh
-PSYCHE_WORLD=off PSYCHE_FEELINGS=off psyche run "Read the meeting notes."
+PSYCHE_PRESET=companion psyche chat --session tour "Show me the Courtyard."
+PSYCHE_PRESET=companion PSYCHE_WORLD=off psyche run "Read the meeting notes."
 PSYCHE_PRODUCT=crates/contract/example PSYCHE_AGENT=mara psyche run "Who are you?"
 ```
 
@@ -105,7 +115,9 @@ take precedence. The contract cannot grant tools or permission.
 Use the same selection for listing, resuming, forking and inspecting usage.
 External products use their declared name and agent file ID for storage.
 Choose different names or session directories for unrelated products.
-The bundled product keeps its original local storage IDs, including `core`.
+Both bundled products keep the original local storage IDs, including `core`,
+so they share conversations and memories. The village of `psyche world` belongs
+to the companion.
 A saved conversation keeps its opening instructions. Start a fresh one to
 apply a new voice or setting. `PSYCHE_WORLD=off` also stops the optional
 Cradle simulation on resume.
@@ -480,17 +492,48 @@ psyche run --session first "Summarize the last answer."
 psyche cache --session first --jsonl
 ```
 
-In a new session the model can ask to `delegate` a named task. Approve
-the request in chat or use `--allow delegate` for one `run`. Each child
+### What runs without a question
+
+The coding agent works in the current folder without asking. It reads, edits,
+runs commands, builds and tests, and hands tasks to children there. Psyche asks
+once, about that exact call, before the call:
+
+- reads or changes something outside the folder, through a link as well
+- sends something out, such as `git push`, `curl` to another computer, a
+  publish command or mail
+- deletes broadly, such as `rm -rf src` or `git reset --hard`, or writes into
+  `.git`. Generated folders like `target` and `node_modules` are exempt
+- is a command Psyche cannot read with certainty
+
+A refusal blocks the call. An approval covers one start of it. `run` has nobody
+to ask, so it refuses such a call unless `--allow` names its tool.
+
+Commands run as your account in an ordinary shell. Psyche reads the command,
+not the programs it starts, so a build script or test can still reach further.
+For code you do not trust, use the setting below or a container.
+
+`PSYCHE_APPROVALS=every` asks before every write, command and delegation and
+runs commands in the sandbox described next. It is the default for the companion and
+for `PSYCHE_PRODUCT`. `PSYCHE_APPROVALS=workspace` selects the rule above there.
+The T3 bridge always asks.
+
+A child cannot ask, so its calls that cross the edge fail and the parent has to
+make them.
+
+### Delegation and the sandbox
+
+In a new session the model can `delegate` a named task. Each child
 uses the parent's model and its own journal. The child can use file and
 shell tools within its granted directory. It cannot delegate, change
-memory or ask for permission. In `chat` and `rpc`, a child can read and
-answer. Writes and commands require `run` with the corresponding `--allow`
-names, for example `--allow delegate,write` or `--allow delegate,shell`.
-The task must also grant the tool.
+memory or ask for permission. The task must also grant the tool.
 
-Parent and child shell commands run in an operating system sandbox by
-default. It offers basic file and text utilities, no network and no paths
+With `PSYCHE_APPROVALS=every`, approve the delegation in chat or use
+`--allow delegate` for one `run`. In `chat` and `rpc`, a child can then only
+read and answer. Writes and commands require `run` with the corresponding
+`--allow` names, for example `--allow delegate,write` or `--allow delegate,shell`.
+
+Parent and child shell commands then run in an operating system sandbox.
+It offers basic file and text utilities, no network and no paths
 outside the working directory. The worker refuses the command when the
 sandbox is unavailable. A command that hits a denial counts as failed, even
 if its last program succeeded. See
@@ -535,7 +578,7 @@ digits, hyphens or underscores.
 in argument order, separated by newlines. Use `--jsonl` for streamed events.
 `--file` accepts absolute paths and paths relative to the working directory.
 
-Reads need no approval. `--allow write,shell` permits those tools to pass
+Reads in the folder need no approval. `--allow write,shell` permits those tools to pass
 the caller's permission check. `--allow all` covers every tool. Both grants
 expire when this invocation ends. They cover new acts and one recovery
 case. An earlier command or write can proceed if it was already approved,
@@ -696,8 +739,8 @@ meeting or grants permission to act.
 
 ### Moving the world without a conversation
 
-`psyche world` needs the village object in `cradle.json` and the usual
-gateway settings. It uses the `world` settings of `PSYCHE_CALL_KINDS` and the
+`psyche world` needs `PSYCHE_PRESET=companion` or a product with a village, the
+village object in `cradle.json` and the usual gateway settings. It uses the `world` settings of `PSYCHE_CALL_KINDS` and the
 background budget.
 
 ```sh

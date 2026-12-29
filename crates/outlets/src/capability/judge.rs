@@ -218,7 +218,7 @@ fn images(option: &Capability, files: &[Vec<u8>], quality: Option<&str>) -> Proo
 
 type Color = fn([u8; 4]) -> bool;
 
-/// One channel stands well above both others.
+/// One color value stands well above both others.
 fn leads(high: u8, others: [u8; 2]) -> bool {
     let most = u16::from(others[0].max(others[1]));
     high >= 96 && u16::from(high) >= most + 48

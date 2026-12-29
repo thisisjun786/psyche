@@ -22,16 +22,12 @@ done
 
 temp=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/design-map.XXXXXXXX")
 trap 'rm -rf "$temp"' EXIT
-kit="$temp/kit"
-git init -q "$kit"
-git -C "$kit" fetch --depth 1 https://github.com/thisisjun786/design-map.git 2a935767973ed2a197b73e2ef9b2da1b78d09f30
-git -C "$kit" checkout -q --detach FETCH_HEAD
 
-cli="$kit/bin/design-map.mjs"
-node "$cli" check --dir "$root"
+cli=(cargo run --locked --quiet -p psyche-method --bin psyche-design-map --)
+"${cli[@]}" check --dir "$root"
 doc="$temp/DESIGN-MAP.md"
 if [[ $publish == true ]]; then
   doc=docs/DESIGN-MAP.md
 fi
-node "$cli" build --dir "$root" --out "$temp/viewer" --write-doc --doc "$doc"
-node "$cli" check --dir "$root" --check-doc --doc "$doc"
+"${cli[@]}" doc --dir "$root" --doc "$doc"
+"${cli[@]}" check --dir "$root" --check-doc --doc "$doc"

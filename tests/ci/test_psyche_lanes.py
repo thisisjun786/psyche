@@ -230,9 +230,17 @@ def test_database_migrations_are_reported_and_tested(path):
 
 
 def test_verify_card_and_run_summary_flag_the_same_irreversible_paths():
-    from ruamel.yaml import YAML
+    from subprocess import CompletedProcess
 
-    root = Path(__file__).resolve().parents[2]
-    card = YAML(typ="safe").load(root / ".github/workflows/verify-card.yml")
-    paths = card["jobs"]["verify-card"]["with"]["irreversible_prefixes"]
-    assert set(paths.splitlines()) == set(psyche_lanes.IRREVERSIBLE_PREFIXES)
+    from scripts.ci.verify_card import card
+
+    files = [p + "file" if p.endswith("/") else p for p in psyche_lanes.IRREVERSIBLE_PREFIXES]
+    for code in (0, 1):
+        result = CompletedProcess([], code, stdout="[Test] OK · mechanisms 2 · pillars 1", stderr="bad proof")
+        body = card("a" * 40, "https://example.org/run", files + ["ordinary"], result)
+        assert body.startswith("<!-- design-map-verify-card -->")
+        assert ("FAIL" in body) == ("bad proof" in body) == bool(code)
+        assert ("PASS (2 mechanisms, 1 pillars)" in body) == (code == 0)
+        assert "[Test]" not in body
+        assert all(path in body for path in files)
+        assert "ordinary" not in body

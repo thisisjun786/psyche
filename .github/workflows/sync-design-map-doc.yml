@@ -5,6 +5,8 @@ on:
     branches: [main]
     paths:
       - '.design-map/**'
+      - 'crates/method/src/design_map/**'
+      - 'crates/method/src/bin/psyche-design-map.rs'
       - 'docs/DESIGN-MAP.md'
       - 'scripts/ci/check_design_map.sh'
       - '.github/workflows/sync-design-map-doc.yml'
@@ -28,9 +30,7 @@ jobs:
         with:
           ref: main
           persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: "24"
+      - run: rustup toolchain install
       - name: Render and verify the summary
         run: bash scripts/ci/check_design_map.sh --write-doc
       - name: Reconcile the single summary pull request

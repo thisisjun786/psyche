@@ -13,24 +13,53 @@ concurrency:
 
 jobs:
   verify-card:
-    name: Verify Card
+    name: Verify Card / Verify Card
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
     permissions:
       contents: read
+    outputs:
+      body: ${{ steps.verify.outputs.body }}
+    steps:
+      - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a # v7.0.1
+        with:
+          fetch-depth: 2 # Match the first-parent diff in Changes.
+          persist-credentials: false
+      - run: rustup toolchain install
+      - id: verify
+        name: Generate Verify Card
+        run: python3 -m scripts.ci.verify_card
+
+  # Never build PR code on the runner with comment permission.
+  comment:
+    name: Publish Verify Card
+    needs: verify-card
+    if: >-
+      !cancelled() &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      needs.verify-card.outputs.body != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
       pull-requests: write
-    uses: thisisjun786/design-map/.github/workflows/reusable-verify-card.yml@2a935767973ed2a197b73e2ef9b2da1b78d09f30 # v0.1.0
-    with:
-      design_map_ref: 2a935767973ed2a197b73e2ef9b2da1b78d09f30
-      design_map_check: true
-      check_doc: false
-      post_pr_comment: true
-      irreversible_prefixes: |
-        .github/workflows/
-        .design-map/POLICY.md
-        deny.toml
-        crates/storage/postgres/migrations/
-        crates/storage/migrations/
-        contracts/
-        crates/contract/
-        crates/permission/
-        crates/outlets/
-        docs/decisions/
+    steps:
+      - name: Upsert sticky PR Verify Card comment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          BODY_JSON: ${{ needs.verify-card.outputs.body }}
+        shell: bash
+        run: |
+          comments="repos/$GITHUB_REPOSITORY/issues"
+          id=$(gh api --paginate --slurp "$comments/$PR/comments?per_page=100" |
+            jq -r 'first(.[][] | select(.user.login == "github-actions[bot]" and
+              (.body | startswith("<!-- design-map-verify-card -->"))) | .id) // empty')
+          if [[ -n "$id" ]]; then
+            endpoint="$comments/comments/$id"
+            method=PATCH
+          else
+            endpoint="$comments/$PR/comments"
+            method=POST
+          fi
+          jq -e 'select(type == "string") | {body: .}' <<< "$BODY_JSON" |
+            gh api --silent --method "$method" "$endpoint" --input -

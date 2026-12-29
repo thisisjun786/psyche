@@ -13,15 +13,17 @@ Every push has its own run. A newer commit to a pull request replaces its previo
 
 ## Design map
 
-Run `bash scripts/ci/check_design_map.sh` with Git and Node.js 24 to repeat
-the Checks job's design map validation. Use `--root DIR` or `--repo DIR` to
-check a different checkout. The script fetches the pinned toolkit, validates
-the map and its evidence, then renders and verifies a temporary summary.
-Fix errors in `.design-map/` and leave `docs/DESIGN-MAP.md` out of feature PRs.
+Run `bash scripts/ci/check_design_map.sh` from the workspace root to repeat
+the Checks job. It uses Cargo and the locked `psyche-design-map` binary to
+validate the map and its evidence, then render and verify a temporary summary.
+Use `--root DIR` or `--repo DIR` to check another checkout. Fix errors in
+`.design-map/` and leave `docs/DESIGN-MAP.md` out of feature PRs.
 
-`cargo run -p psyche-method --bin psyche-design-map -- check` applies the same
-rules without Node or a download. CI keeps the pinned toolkit until its shared
-workflows move too ([#405](https://github.com/thisisjun786/psyche/issues/405)).
+Verify Card runs the same native check and reports the paths flagged by
+Changes. A separate job updates the PR comment without checking out PR code.
+Review Gate, workflow lint and Scope Canary also run from this repository.
+Scope Canary replays the PR classifier on each first-parent diff after a
+failure on `main` and reports missed lanes on the affected PRs.
 
 After a merge, [Sync design map summary](../../.github/workflows/sync-design-map-doc.yml)
 runs the same script with `--write-doc` to regenerate and verify

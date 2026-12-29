@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Redacts text before the model sees it: file content and exact secret values.
 //! Masks hold no secret characters so a model writing them back cannot leak partial keys.
 
@@ -1414,7 +1415,7 @@ fn protected_in<'a>(text: &'a str, source: &'a str) -> impl Fn(usize) -> bool + 
 }
 
 fn container_key() -> String {
-    format!(r#""(?:[^"\\]|\\.)*"|'?(?:{FIELD_NAME}|{KOREAN_NAME})'?"#)
+    format!(r#""(?:[^"\\]|\\.)*"|'(?:[^'\\\r\n]|\\.)*'|'?(?:{FIELD_NAME}|{KOREAN_NAME})'?"#)
 }
 
 fn secret_key(key: &str) -> bool {
@@ -1425,7 +1426,12 @@ fn secret_key(key: &str) -> bool {
             Err(_) => true,
         };
     }
-    Field::of(key.trim_matches('\'')).is_some()
+    // Single-quoted and template keys admit non-JSON escapes. Keep
+    // ambiguous owners private in both ordinary and indexed properties.
+    if key.starts_with(['\'', '`']) && key.contains('\\') {
+        return true;
+    }
+    Field::of(key.trim_matches(['\'', '`'])).is_some()
 }
 
 // A TOML path can introduce a secret at any level, including an inline
@@ -1633,7 +1639,7 @@ fn expression_end(
     // even though its dash also looks like a subtraction operator.
     static NEXT: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(&format!(
-            r"\A{}(?:[?.!<>=+*/%&|^(\[-]|\bin(?:stanceof)?\b)",
+            r"\A{}(?:[?.!<>=+*/%&|^(\[-]|\\\r?\n|\b(?:if|else|or|and|is|not|in|instanceof)\b)",
             *JS_GAP
         ))
         .unwrap()
@@ -1675,7 +1681,7 @@ fn expression_end(
                 b'?' if bytes.get(i + 1) != Some(&b'.') => questions += 1,
                 b':' => questions = questions.saturating_sub(1),
                 b'\n' if questions == 0 => {
-                    let unfinished = previous.is_some_and(|op| b"?:&|>!=<+*/%^.-".contains(&op));
+                    let unfinished = previous.is_some_and(|op| b"?:&|>!=<+*/%^.-\\".contains(&op));
                     if ITEM.is_match(&text[i..]) || (!unfinished && !NEXT.is_match(&text[i..])) {
                         return Some(i);
                     }
@@ -1704,8 +1710,13 @@ fn expression_end(
                 let quote = &text[i..i + 3];
                 i += 3;
                 i += multiline_end(&text[i..], quote)?;
-                // A TOML multiline scalar cannot be a JS condition.
-                if stack.is_empty() {
+                // A Python triple-quoted value can precede a conditional.
+                // An isolated TOML scalar still ends at its delimiter.
+                if stack.is_empty()
+                    && text[i..]
+                        .trim_start_matches([' ', '\t'])
+                        .starts_with(['\r', '\n', '#'])
+                {
                     return Some(i);
                 }
                 previous = Some(byte);
@@ -1785,19 +1796,11 @@ static JS_INDEXED: LazyLock<String> = LazyLock::new(|| {
 fn secret_indexed_path(path: &str) -> bool {
     static PARTS: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(&format!(r"{JS_COMMENT}|({JS_MEMBER})")).unwrap());
-    // A secret can own any segment of a bracket assignment. Only
-    // decode known string literals and keep unknown escapes private.
+    // A secret can own any segment of a bracket assignment.
     PARTS
         .captures_iter(path)
         .filter_map(|c| c.get(1))
-        .any(|part| {
-            let key = part.as_str();
-            if key.starts_with(['\'', '`']) {
-                key.contains('\\') || secret_key(&key[1..key.len() - 1])
-            } else {
-                secret_key(key)
-            }
-        })
+        .any(|part| secret_key(part.as_str()))
 }
 
 // Find enclosing secret fields before JSON decoding can discard duplicate keys.
@@ -3527,6 +3530,7 @@ mod tests {
             "flags[0] and @",
             "{} \\\n if enabled \\\n else @",
             "'''fallback''' if enabled else @",
+            "{} if '''condition''' else @",
         ] {
             let value = expression.replace('@', "{'input-otp': '^1.2.4'}");
             check_secret_then_dependency(&format!("password = {value}"));

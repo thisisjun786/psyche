@@ -2,8 +2,9 @@
 //! Entries inside the period a question asks about. All of them fit it, so
 //! relevance decides which ones a limit keeps, never the order of storage.
 use super::{
-    Query, Ranked,
+    Query, Ranked, hints,
     parallel::{both, until},
+    wording,
 };
 use crate::mind::{
     claim::Span,
@@ -37,24 +38,28 @@ fn overlap(window: Option<Span>, span: Span) -> Option<Span> {
 /// only improves on the search by time, so it must not cost that search its
 /// result. It gives up early, and an error leaves out its own votes. The same
 /// error also reaches the caller through the search of all periods.
+///
+/// Empty for a question about the period as a whole. Everything inside it is
+/// an answer then, not only what resembles the question or repeats its date.
 pub(super) async fn relevant(
     view: &dyn View,
     q: &Query<'_>,
     span: Span,
-    terms: &str,
     limit: usize,
     deadline: Instant,
 ) -> Vec<Hit> {
-    let Some(within) = overlap(q.scope.within, span) else {
+    let topic = hints::topic(q.question, q.now, q.utc_offset_min);
+    let (Some(topic), Some(within)) = (topic, overlap(q.scope.within, span)) else {
         return vec![];
     };
+    let terms = wording::terms(&topic);
     let scope = Scope {
         within: Some(within),
         ..q.scope
     };
     let now = crate::mind::now();
     let by = now + deadline.saturating_duration_since(now) / 2;
-    let words = until(by, view.by_words(q.owner, terms, scope, limit));
+    let words = until(by, view.by_words(q.owner, &terms, scope, limit));
     let meaning = until(by, async {
         if q.vector.is_empty() {
             return Ok(vec![]);

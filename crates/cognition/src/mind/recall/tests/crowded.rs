@@ -185,16 +185,56 @@ fn a_date_never_lifts_a_suspected_injection_or_a_missing_source() {
 }
 
 #[test]
-fn a_question_about_a_day_alone_is_answered_from_that_day() {
-    let mut stored: Vec<_> = (0..60)
-        .map(|n| (told(&format!("I did what I do, part {n}"), n), vec![]))
+fn a_question_about_a_day_alone_counts_all_of_that_day_alike() {
+    // One repeats the date, one resembles the question, others have no vector.
+    let mut stored: Vec<_> = (0..30)
+        .map(|n| (told(&format!("chore {n}"), YESTERDAY + n), vec![]))
         .collect();
-    stored.push((told("I fixed the gate", YESTERDAY + 1), vec![]));
-    stored.extend((0..20).map(|n| (told(&format!("chore {n}"), YESTERDAY + 2 + n), vec![])));
-    let found = ranked(&stored, "What did I do yesterday?", None);
-    let that_day = |text: &String| !text.contains("part");
-    assert!(
-        found.iter().take(12).filter(|t| that_day(t)).count() >= 6,
-        "{found:?}"
-    );
+    stored.push((told("yesterday was long", YESTERDAY + 40), vec![0., 1.]));
+    stored.push((told("what I did", YESTERDAY + 41), vec![1., 0.]));
+    let batch = Batch {
+        claims: (1..).zip(stored).map(|(n, (c, v))| (n, c, v)).collect(),
+        upto: Mark {
+            record: 100,
+            withdrawal: 0,
+        },
+        ..Batch::default()
+    };
+    let (view, o) = (MemoryView::default(), owner("a"));
+    run(view.apply(&o, &batch)).unwrap();
+    for (question, alike) in [
+        ("What did I do yesterday?", true),
+        ("What happened yesterday?", true),
+        ("어제 뭐 했지?", true),
+        ("Which chore yesterday?", false),
+    ] {
+        let mut q = Query::new(&o, question, NOW);
+        q.vector = &[1., 0.];
+        let hits = run(recall(&view, &q)).unwrap().ranking.hits;
+        assert_eq!(hits.len(), 32, "{question}");
+        let first = hits.iter().all(|hit| hit.ranks[&Path::Time] == 1);
+        assert_eq!(first, alike, "{question}");
+    }
+}
+
+#[test]
+fn the_topic_leaves_out_the_words_that_name_the_period() {
+    let topic = |question| hints::topic(question, NOW, None);
+    for (question, expected) in [
+        (
+            "What did Mira plant two weeks ago?",
+            Some("What did Mira plant"),
+        ),
+        (
+            "Which walk in March 1969 was long?",
+            Some("Which walk in was long"),
+        ),
+        ("지난주에 산 자전거", Some("산 자전거")),
+        ("What did we do last week?", None),
+        ("What did I do during May 2020?", None),
+        ("What happened on March 3?", None),
+        ("Which walk was long?", None),
+    ] {
+        assert_eq!(topic(question).as_deref(), expected, "{question}");
+    }
 }

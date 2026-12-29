@@ -228,8 +228,10 @@ fn anchored(words: &[&str], i: usize, used: usize) -> bool {
         || i > 0 && words[i - 1] == "the")
 }
 
-pub(super) fn parse(words: &[&str], today: &Date) -> Option<Span> {
+/// The period that the words name, and the places of the words that name it.
+pub(super) fn parse(words: &[&str], today: &Date) -> Option<(Span, Vec<usize>)> {
     let mut found = None;
+    let mut taken = Vec::new();
     let mut i = 0;
     while i < words.len() {
         let previous = i.checked_sub(1).map_or("", |p| words[p]);
@@ -401,7 +403,8 @@ pub(super) fn parse(words: &[&str], today: &Date) -> Option<Span> {
             return None;
         }
         found = Some(period);
+        taken.extend(i..i + used);
         i += used;
     }
-    found
+    Some((found?, taken))
 }

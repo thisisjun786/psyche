@@ -140,7 +140,7 @@ pub(super) async fn search(view: &dyn View, q: &Query<'_>, deadline: Instant) ->
     }
     if let Some(span) = hint.time {
         let closest = view.by_time(o, span, s, n);
-        let relevant = period::relevant(view, q, span, &terms, n, deadline);
+        let relevant = period::relevant(view, q, span, n, deadline);
         let search = async {
             let (closest, relevant) = both(closest, relevant).await;
             Ok(period::merge(relevant, closest?, n))

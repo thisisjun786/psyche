@@ -40,6 +40,7 @@ psyche-model = { path = "../../crates/model" }
 psyche-behavior = { path = "../../crates/behavior" }
 psyche-contract = { path = "../../crates/contract" }
 psyche-cognition = { path = "../../crates/cognition" }
+psyche-embed = { path = "../../crates/embed" }
 psyche-permission = { path = "../../crates/permission" }
 psyche-runtime = { path = "../../crates/runtime" }
 tokio-postgres = "0.7.18"

@@ -29,7 +29,7 @@ The workspace runs the method library, `crates/method/tests/layers.rs` and `crat
 
 ## Moirai
 
-The offline model test in `crates/embed/tests/offline.rs` requires both default models in `PSYCHE_EMBED_CACHE`. CI does not download them.
+The offline model test in `crates/embed/tests/offline.rs` and the ignored test in `apps/psyche-core/tests/recall_models.rs` require both default models in `PSYCHE_EMBED_CACHE`. CI does not download them.
 
 ## Checks that are missing
 

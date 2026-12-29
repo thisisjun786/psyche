@@ -31,6 +31,7 @@ Usage:
   psyche login grok-direct [ACCOUNT] [--device]
                                        The same for Grok, with your own xAI client ID
   psyche accounts                       Show the limits known for each subscription sign-in
+  psyche models fetch                   Download the local models that search memory by meaning
   psyche start | stop | status          Run the database and report when it is ready
   psyche migrate                        Bring the database up to this version
   psyche backup init|run|due|watch|list Manage registered PostgreSQL, Git and file backups

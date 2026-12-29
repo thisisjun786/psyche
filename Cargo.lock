@@ -2047,6 +2047,7 @@ dependencies = [
  "psyche-behavior",
  "psyche-cognition",
  "psyche-contract",
+ "psyche-embed",
  "psyche-method",
  "psyche-mock-magpie",
  "psyche-model",

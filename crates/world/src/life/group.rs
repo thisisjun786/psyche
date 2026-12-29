@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! One round of a group conversation. The host supplies the scene and the draws,
 //! and decides how to take each turn. Scheduling writes no records.
 

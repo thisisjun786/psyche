@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! How long World waits for a model. One send and the whole request have separate
 //! limits, so a slow send does not use up the time its retries need.
 use contracts::run::{CallProfile, Limits, Private};

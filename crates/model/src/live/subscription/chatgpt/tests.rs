@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Every server here is local. No test contacts OpenAI.
 use super::{account::*, limits::Reading, *};
 use crate::Clock;

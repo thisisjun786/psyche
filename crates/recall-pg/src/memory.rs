@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Durable Moirai memories live in the migrated commit seat database, not
 //! in PgView's disposable index. Only the trusted host opens this adapter.
 use super::{Moment, Owner, Pool, Ref, Unsure, key};

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! What a registered model has shown it can do.
 //!
 //! A [`Subject`] answers short trials. [`judge`] reads the real output and

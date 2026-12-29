@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Observe what enters the adapter and the exact bytes handed to the transport.
 use psyche_outlets::{
     BoxFuture,

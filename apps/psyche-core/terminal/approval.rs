@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 //! A page must reach the screen before the next page or choice is available.
 use crate::editor::{Editor, printable, review_lines};
 use crossterm::event::KeyCode;

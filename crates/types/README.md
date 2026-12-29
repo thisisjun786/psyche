@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: MIT -->
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # psyche-types
 
 The run loop, permission gate, journal and model adapter share these values.

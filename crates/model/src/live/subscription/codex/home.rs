@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! A private Codex home for one client. It holds nothing of the person's own
 //! setup except a link to the sign-in.
 use super::super::{CLIENT, fatal, process};

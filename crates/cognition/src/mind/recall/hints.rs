@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Local clues for the link and time paths. Neither is a restriction on other paths.
 mod calendar;
 mod time;

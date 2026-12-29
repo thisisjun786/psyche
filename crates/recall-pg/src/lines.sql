@@ -1,4 +1,4 @@
--- SPDX-License-Identifier: MIT
+-- SPDX-License-Identifier: AGPL-3.0-only
 WITH blocked AS MATERIALIZED (
     SELECT psyche_recall.restricted($1,false) AS ref
 ), requested AS (

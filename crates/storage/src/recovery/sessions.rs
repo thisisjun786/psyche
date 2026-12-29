@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use super::{Error, Plan, Result, archive::Manifest, ledger::Locked};
 use std::{path::Path, sync::Arc};
 use tokio_postgres::Transaction;

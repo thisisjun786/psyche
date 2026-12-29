@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
 use crate::live::subscription::{Provider, subscription_diagnostic};
 use psyche_types::At;

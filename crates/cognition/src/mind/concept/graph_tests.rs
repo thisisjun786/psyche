@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use super::super::super::claim::{Claim, Ref, Replaces, Span};
 use super::*;
 fn would_cycle(rows: &[Kept], edge: &Relation, holder: &str) -> bool {

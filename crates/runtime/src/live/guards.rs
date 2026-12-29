@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Short reminders for unattended work, added after the recorded history.
 //! The instructions, tools and earlier messages never change, so a provider
 //! can keep its cached prefix. The journal alone decides whether to add one.

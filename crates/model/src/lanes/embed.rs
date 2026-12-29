@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Vectors from a provider.
 use super::{Attempt, Fault, Route, decimal};
 use psyche_outlets::{

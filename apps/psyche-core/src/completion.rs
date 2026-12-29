@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 //! File and delivery evidence for host-authorized recipes and concurrent work.
 //! The host owns the output directory and receipt lookup. Neither a model
 //! response nor the contents of an output file can supply a receipt.

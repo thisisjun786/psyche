@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Ask the client's agent mode how much included usage is left. No session is
 //! opened, so no model runs and none of the agent's tools can act.
 use super::{GRACE, Trouble, command, configure, scratch};

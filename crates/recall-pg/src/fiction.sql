@@ -1,4 +1,4 @@
--- SPDX-License-Identifier: MIT
+-- SPDX-License-Identifier: AGPL-3.0-only
 WITH RECURSIVE simulated(ref) AS (
     SELECT d.ref FROM psyche_recall.docs d WHERE d.owner=$1 AND d.ref=ANY($2::jsonb[])
       AND (d.body->>'fiction'='true' OR EXISTS(

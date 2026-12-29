@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Grok through the official `grok` command line client.
 //!
 //! One headless run answers one recorded request. The client's own tools are

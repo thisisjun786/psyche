@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Installation recovery for the PostgreSQL seat and registered product tables.
 //! Only the trusted registration supplies SQL identifiers. Archive contents are data.
 mod archive;

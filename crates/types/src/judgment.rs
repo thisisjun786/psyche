@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Read-only estimates. No variant represents permission, a commit, or a route.
 use crate::{At, Owner, Usage};
 use alloc::{collections::BTreeSet, string::String, vec::Vec};

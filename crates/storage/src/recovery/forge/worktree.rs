@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use super::{Forge, Locked, Scratch, View, clone, diff, git, history::oid, name, path, publish};
 use crate::recovery::{Error, Result};
 use std::{fs, path::PathBuf};

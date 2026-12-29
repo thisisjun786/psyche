@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Cradle in a coding project. There is no world and nobody lives in it. While
 //! the agent waits, its surroundings are the project, so Cradle notices what
 //! changed there and tells the model at the next words. It makes no model

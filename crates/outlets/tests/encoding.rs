@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use psyche_outlets::wire::{affinity, cache_key, front, wire};
 use psyche_types::*;
 use serde_json::{Value, json};

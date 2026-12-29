@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Concurrent handles to a single journal writer per session.
 mod actions;
 mod child;

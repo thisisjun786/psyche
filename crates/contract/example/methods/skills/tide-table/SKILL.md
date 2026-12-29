@@ -1,5 +1,5 @@
 ---
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: AGPL-3.0-only
 name: tide-table
 description: Read a tide table and name the next high water.
 ---

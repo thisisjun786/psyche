@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! A server keeps a request after its client dies. The next operation
 //! releases it at a deterministic point on either side of takeover.
 use super::*;

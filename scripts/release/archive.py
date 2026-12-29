@@ -46,7 +46,10 @@ elsewhere. The path must not contain $, `, ", \\ or a comma.
 Data is kept in PSYCHE_HOME, by default ~/.psyche. Once backups are set up with
 PSYCHE_RECOVERY, update with "psyche update FOLDER SHA256" and go back with
 "psyche rollback". FOLDER is a newer unpacked archive and SHA256 the published
-checksum of its psyche-archive.json. Licences are in licenses/ and postgres/licenses/.
+checksum of its psyche-archive.json.
+
+Psyche is free software under AGPL-3.0-only. Its source is at
+https://github.com/thisisjun786/psyche. Licences are in licenses/ and postgres/licenses/.
 """
 
 

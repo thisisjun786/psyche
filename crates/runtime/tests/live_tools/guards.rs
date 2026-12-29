@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Reminders for unattended work. Each run is a script of tool names, where
 //! `answer` ends a turn. `read_limited` is the fixture's failing tool.
 use super::*;

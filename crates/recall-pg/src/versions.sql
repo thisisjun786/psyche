@@ -1,4 +1,4 @@
--- SPDX-License-Identifier: MIT
+-- SPDX-License-Identifier: AGPL-3.0-only
 WITH RECURSIVE effective AS NOT MATERIALIZED (
     SELECT d.*,least(ends,CASE WHEN $2::bigint IS NULL THEN closed_at
         WHEN replaced_at<=$2 THEN (

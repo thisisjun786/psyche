@@ -1,4 +1,4 @@
--- SPDX-License-Identifier: MIT
+-- SPDX-License-Identifier: AGPL-3.0-only
 -- Seal the ordered history, trigger events, conditions and function bodies.
 -- Local role grants come from the destination host, never the archive.
 SELECT json_build_array(

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Recover the same memory evidence at launch and after a lost worker.
 use psyche_outlets::past::{By, Line, What};
 use psyche_types::{

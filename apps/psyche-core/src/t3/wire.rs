@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 //! The only JSON-RPC projections of a session. Never serialize a journal or a raw error.
 use crate::cli::T3Protocol::{self, Acp, Mcp};
 use crate::protocol::{Event, QuestionReason};

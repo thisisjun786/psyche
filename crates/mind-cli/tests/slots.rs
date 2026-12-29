@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 mod gateway;
 use serde_json::{Value, json};
 use std::{

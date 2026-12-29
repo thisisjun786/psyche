@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! A page is a holder's dated account of one subject. The host supplies standing
 //! records, including superseded versions. After withdrawal requeue surviving
 //! claims as fresh: Material has no separate invalidation signal.

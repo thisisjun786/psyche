@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 
 //! Read-only answer layout adapted from Localix CLI's Markdown and table renderers.
 

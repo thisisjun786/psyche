@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! This product's own memory. It copies facts out of ended turns, word for
 //! word, and offers the ones that share a word with a new message.
 use crate::step;

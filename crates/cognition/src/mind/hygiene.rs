@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Source content is immutable. Only the host may register a decision or
 //! report a delivery or use. A judgment result can supply a candidate.
 use super::{

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use psyche_outlets::store::StoreError;
 use psyche_permission::{Decision, Gate, Rules};
 use psyche_record::{FileStore, Refused, Session, Store};

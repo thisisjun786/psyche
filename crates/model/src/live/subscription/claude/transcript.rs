@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! A recorded conversation in the form the client resumes from. It keeps each
 //! block's bytes, so a new client can still use the provider's prompt cache.
 use super::mcp;

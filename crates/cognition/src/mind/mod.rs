@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Moirai's ledger of claims. `claim` is what is kept, `ports` is what the host supplies,
 //! `thought` is the form of all later understanding.
 pub mod authority;

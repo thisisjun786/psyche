@@ -5,7 +5,7 @@ from its caller, a schedule and a view of the commit seat. It opens no conversat
 performs no external action and grants no permission. Run its offline tests with
 `cargo test --locked -p psyche-world`.
 
-Cradle is [MIT licensed](../../LICENSE).
+Cradle is [AGPL-3.0-only](../../LICENSE).
 
 ## Driving a world
 

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Local strategy baselines. Neither calls a model or reads the answer key.
 use super::{Arm, Memory};
 use std::collections::{BTreeMap, BTreeSet as Set};

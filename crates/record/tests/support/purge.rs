@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
 use psyche_permission::Decision;
 use psyche_record::{MASKED_ARGUMENTS, Refused, Store, WITHDRAWN};

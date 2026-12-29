@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! A holder's tentative understanding. Only direct observations can prompt a
 //! reading. Previous interpretations are context for revision, never proof.
 mod answer;

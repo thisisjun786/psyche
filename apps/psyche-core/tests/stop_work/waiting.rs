@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Another process holds engine storage while it withdraws a message.
 //! A person's stop must not wait for that process.
 use super::{

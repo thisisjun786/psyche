@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Only the child enters Seatbelt. The worker still needs to identify and
 //! stop descendants, using the same cleanup pipe as an ordinary shell.
 use std::path::Path;

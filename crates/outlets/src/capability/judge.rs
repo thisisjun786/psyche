@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Decide from real output whether an option worked.
 use super::{Answered, Capability, Failure, Output, Trial, Verdict};
 use crate::{

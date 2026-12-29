@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! One model send. Only a matching terminal piece makes its blocks replayable.
 use crate::host::outbound::Privacy;
 use psyche_outlets::model::{Diagnostic, Model};

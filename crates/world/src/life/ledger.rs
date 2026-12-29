@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! What World records and what those records add up to. No other file defines a
 //! recorded shape. Times are epoch milliseconds, supplied by the caller.
 use contracts::{Owner, outlets::SourceRef, run::CallProfile};

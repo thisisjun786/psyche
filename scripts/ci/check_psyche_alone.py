@@ -58,11 +58,11 @@ EXEMPT = {
     "scripts/ci/test_public_names.py": ALL,
     "docs/development/ci.md": r"the name LINA in any spelling",  # Documents this check.
     # The holder of the original copyright. The notice must stay with the code (docs/licenses.md).
-    "LICENSE": HOLDER,
-    "apps/psyche-core/LICENSE": HOLDER,
+    "README.md": HOLDER,
+    "CLA.md": ALL,  # Names the party that receives the contributor's grant.
     "crates/runtime/examples/one_turn.rs": HOLDER,
     "crates/tools/src/confine.rs": HOLDER,
-    "docs/licenses.md": r"Its copyright line names LINA, the holder",
+    "docs/licenses.md": HOLDER,
     # Recognises that holder's own notices and rejects its retired licence.
     "scripts/ci/check_ported_notices.py": r"LicenseRef-LINA-Module-1\.1|\(\?:the \)\?LINA\\b|\)\*LINA\\b",
     "tests/ci/test_release_notices.py": ALL,

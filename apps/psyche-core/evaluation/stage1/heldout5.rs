@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Fifth held-out suite, written blind: a farrier who lives on a narrowboat, rings bells and grows leeks.
 use super::cases::{Case, Memory, case, line};
 

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 use super::{git, init};
 use crate::recovery::{Error, Result, ledger::Blocked};
 use std::{collections::BTreeMap, path::Path};

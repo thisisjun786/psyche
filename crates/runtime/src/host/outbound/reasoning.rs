@@ -6,7 +6,10 @@ use psyche_types::{CHATGPT_STATE, Format, Json, ModelError};
 use serde::Deserialize;
 use serde_json::value::RawValue;
 
-pub(super) const PREFIX: &str = "magpie-claude1:";
+// A gateway that translates Claude to the Responses format carries the signed
+// thinking as `<gateway>-claude1:<base64 JSON>`. The label names the gateway and
+// is never trusted, so every label gets the same inspection.
+pub(super) const MARKER: &str = "-claude1:";
 const MASKED_THINKING: &str = "psyche_masked_thinking";
 
 // Borrow the tokens rather than re-encoding an object or resolving duplicate
@@ -32,6 +35,16 @@ struct Thinking {
     r#type: String,
     thinking: String,
     signature: String,
+}
+
+/// Whether text outside the carrier slot starts with a signed envelope.
+/// Requiring a one-word label leaves prose that mentions the marker alone.
+pub(super) fn misplaced(value: &str) -> bool {
+    value.split_once(MARKER).is_some_and(|(label, _)| {
+        label
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+    })
 }
 
 fn replace(raw: &str, token: &RawValue, value: &str) -> Json {
@@ -120,21 +133,24 @@ impl Privacy<'_> {
             // The receiving journal already rejects literal matches in
             // immutable fields with its normal protected-answer outcome.
             // Encoded envelopes need additional inspection before that check.
-            let envelope = kind == Some("reasoning") && value.starts_with(PREFIX);
-            if !recording || envelope {
+            let signed = (kind == Some("reasoning"))
+                .then(|| value.split_once(MARKER))
+                .flatten()
+                .map(|(_, encoded)| encoded);
+            if !recording || signed.is_some() {
                 self.literal(&value)?;
                 self.literals(raw)?;
             }
-            if envelope {
-                self.check_magpie_reasoning(&value[PREFIX.len()..])?;
+            if let Some(encoded) = signed {
+                self.check_signed_reasoning(encoded)?;
             }
             let view = replace(&raw.0, token, r#""""#);
-            if view.0.contains(PREFIX) {
+            if view.0.contains(MARKER) {
                 return Err(blocked());
             }
             self.json(&view)?;
         } else {
-            if kind == Some("reasoning") && raw.0.contains(PREFIX) {
+            if kind == Some("reasoning") && raw.0.contains(MARKER) {
                 return Err(blocked());
             }
             self.json(raw)?;
@@ -142,9 +158,9 @@ impl Privacy<'_> {
         Ok(false)
     }
 
-    // Magpie wraps readable, signed thinking inside an otherwise opaque
+    // Some gateways wrap readable, signed thinking inside an otherwise opaque
     // carrier. Keep its envelope validation and inspect the decoded literals.
-    fn check_magpie_reasoning(&self, encoded: &str) -> Result<(), ModelError> {
+    fn check_signed_reasoning(&self, encoded: &str) -> Result<(), ModelError> {
         let bytes = STANDARD.decode(encoded).map_err(|_| blocked())?;
         let decoded = String::from_utf8(bytes).map_err(|_| blocked())?;
         if !decoded.trim_start().starts_with('{') {
@@ -172,8 +188,14 @@ mod tests {
     use psyche_types::{Block, Format};
     use serde_json::json;
 
+    const PREFIX: &str = "gateway-claude1:";
+
     fn item(body: &str) -> Block {
-        let encoded = format!("{PREFIX}{}", STANDARD.encode(body));
+        labelled(PREFIX, body)
+    }
+
+    fn labelled(prefix: &str, body: &str) -> Block {
+        let encoded = format!("{prefix}{}", STANDARD.encode(body));
         Block::Opaque {
             provider: Format::Responses.name().into(),
             model: "fixture".into(),
@@ -242,7 +264,7 @@ mod tests {
         }
         assert!(Privacy(&[]).protect(&mut vec![other.clone()]).is_err());
         if let Block::Opaque { raw, .. } = &mut other {
-            raw.0 = raw.0.replace("magpie", r"\u006dagpie");
+            raw.0 = raw.0.replace("gateway", r"\u0067ateway");
         }
         assert!(Privacy(&[]).protect(&mut vec![other]).is_err());
         raw.0 =
@@ -259,7 +281,7 @@ mod tests {
         let encoded = STANDARD
             .encode(br#"{"type":"thinking","thinking":"hidden phrase","signature":"c2lnbmVk"}"#);
         let privacy = Privacy(&["hidden phrase".into()]);
-        for prefix in [PREFIX, r"\u006dagpie-claude1:"] {
+        for prefix in [PREFIX, r"\u0067ateway-claude1:", "other_hub.v2-claude1:"] {
             let args = Json(format!(r#"{{"value":"{prefix}{encoded}","value":"ok"}}"#));
             assert!(privacy.json(&args).is_err());
             let mut blocks = vec![Block::Call {
@@ -270,6 +292,36 @@ mod tests {
             }];
             assert!(privacy.received(&mut blocks).is_err());
             assert!(privacy.protect(&mut blocks).is_err());
+        }
+    }
+
+    #[test]
+    fn every_gateway_label_gets_the_same_inspection() {
+        let privacy = Privacy(&["hidden phrase".into()]);
+        for prefix in [
+            PREFIX,
+            "Hub-claude1:",
+            "other_hub.v2-claude1:",
+            "a hub/1-claude1:",
+            "-claude1:",
+        ] {
+            let safe = labelled(
+                prefix,
+                r#"{"type":"thinking","thinking":"Plan","signature":"c2lnbmVk"}"#,
+            );
+            let mut blocks = vec![safe.clone()];
+            privacy.received(&mut blocks).unwrap();
+            privacy.protect(&mut blocks).unwrap();
+            assert_eq!(blocks, [safe]);
+            for body in [
+                r#"{"type":"thinking","thinking":"hidden phrase","signature":"c2lnbmVk"}"#,
+                r#"{"type":"thinking","thinking":"Plan","signature":""}"#,
+                "corrupt",
+            ] {
+                let mut blocks = vec![labelled(prefix, body)];
+                assert!(privacy.received(&mut blocks).is_err());
+                assert!(privacy.protect(&mut blocks).is_err());
+            }
         }
     }
 

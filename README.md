@@ -77,7 +77,7 @@ Psyche keeps a session going. Conversations, goals, workers, accounts, apps and 
 | **Cradle** | [`crates/world/`](crates/world/README.md) moves meetings and days of characters forward, as a worker for Icarus. |
 | **Mnemosyne** | [`crates/storage/`](crates/storage/README.md) holds recovery code, the database schema, migrations, large file store and the [build for the bundled PostgreSQL server](crates/storage/postgres/server/README.md) |
 | **Larnax** | [`crates/method/`](crates/method/README.md) selects reviewed methods and pins the chosen version for a run. |
-| **RIYA** | The [built-in gateway](model-gateway/README.md) sends calls to a Chat Completions provider. By default, Psyche uses an external gateway such as Magpie. |
+| **RIYA** | The [built-in gateway](model-gateway/README.md) calls providers and signed-in subscriptions directly. Turn it on with `PSYCHE_GATEWAY`. The default, `external`, sends OpenAI Responses or Anthropic Messages requests to the endpoint you set. |
 | **Psyche Core** | [`apps/psyche-core/`](apps/psyche-core/README.md) provides the `psyche` command. |
 | **Terminal** | The [Psyche Terminal guide](terminal/README.md) covers `psyche-terminal`, the full-screen interface for Psyche Core. |
 

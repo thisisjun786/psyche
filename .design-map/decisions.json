@@ -81,7 +81,7 @@
       "kind": "decided",
       "date": "2026-12-29",
       "title": "Benchmark calls use official routes and the real output limit",
-      "now": "Baseline: experiential deepseek-flash-latest at high. Report ChatGPT Direct gpt-6.2-sol runs separately. No Magpie. Match model, effort and 32,768 output limit.",
+      "now": "Baseline: experiential deepseek-flash-latest at high. Report ChatGPT Direct gpt-6.2-sol separately. No proxies. Match model, effort and 32,768 output limit.",
       "item_ids": [
         "psyche-core/public-benchmark-vs-omo",
         "pieria/public-persona-benchmark",
@@ -756,11 +756,11 @@
       ]
     },
     {
-      "id": "magpie-signed-reasoning",
+      "id": "gateway-signed-reasoning",
       "kind": "decided",
       "date": "2026-12-28",
       "title": "Inspect signed reasoning without changing its replay bytes",
-      "now": "Check the Magpie envelope, decoded text and configured secrets before accepting or replaying it. Only fixed diagnostics may accompany a gateway stop.",
+      "now": "Check the signed gateway envelope, decoded text and configured secrets before accepting or replaying it. Only fixed diagnostics may accompany a gateway stop.",
       "item_ids": [
         "pillar/failure-mode-policy"
       ]

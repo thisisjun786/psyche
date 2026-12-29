@@ -8,7 +8,7 @@ use psyche_core::{
     live::{App, JudgmentObserver},
     program,
 };
-use psyche_mock_magpie::{Magpie, Reply, Request};
+use psyche_mock_gateway::{MockGateway, Reply, Request};
 use psyche_outlets::judgment::JudgmentScope;
 use psyche_record::Sessions;
 use psyche_runtime::{drive::seat::FileSeat, judgment::JudgmentReceipt};
@@ -209,7 +209,7 @@ fn a_check_in_is_sent_only_if_the_judge_would_speak() {
 /// Say `FACT` in a session of its own and wait until Moirai has read it.
 fn told(root: &Path) {
     let private = |request: &Request| request.body["text"]["format"]["type"] == "json_schema";
-    let writer = Magpie::answering(move |request| {
+    let writer = MockGateway::answering(move |request| {
         Reply::Raw(if private(request) {
             message(&json!({
                 "type":"message","role":"assistant",

@@ -78,6 +78,7 @@ each request. The runtime supplies `run`, `message` and `permission` identifiers
 {"type":"offer","id":22,"path":"plan.txt","before":"Friday","after":"Monday"}
 {"type":"undecided","id":23,"seq":2,"text":"Which bank to use"}
 {"type":"decide","id":24,"decision":"5b1e09c4","choice":"keep_deferred"}
+{"type":"check_in","id":25,"text":"Want a hand with that build error?","activity":"Ran the same failing build five times."}
 ```
 
 `Prompt` starts work while idle. `TakeBack` retracts only unsent input.
@@ -205,10 +206,14 @@ the limits. Do not notify if `notify` is false. `reports` in `contacts`
 lists every report in the room, including one lost to a crash before display.
 
 `CheckIn` waits for a suitable moment and then produces one `check_in` with the
-sending agent's own words. It expires after one window. One that will never be
+sending agent's own words. The optional `activity` says what the host sees the
+person doing. Only the judge reads it, together with its age. It expires after one window. One that will never be
 sent ends in `check_in_dropped` in the process that dropped it. Its `reason` is
 `contact_closed`, `expired`, `excluded`, `judgment_unavailable` or the judge's
-reason, and `text` is null if an exclusion covers it now. Log it rather than
+reason: `intentional` if it chose silence, or `abstained` if it was unsure or saw
+no welcome for the message. To test the timing of outreach, send `check_in` with
+an `activity` in a new `rpc` session. `check_in` means speak and
+`check_in_dropped` means hold, with its reason. `text` is null if an exclusion covers it now. Log it rather than
 retrying it. `Offer` shows a
 `draft` of one exact edit in a file of the session directory. Show it once and
 keep no copy. Nothing is written, and applying it needs an ordinary action

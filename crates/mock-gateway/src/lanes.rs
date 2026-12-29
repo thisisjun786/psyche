@@ -25,7 +25,7 @@ fn texts(value: &Value) -> Vec<&str> {
 
 /// Vectors for Cohere (`/v2/embed`) and Gemini (`:batchEmbedContents`). The
 /// `/embeddings` path of the other providers belongs to
-/// [`Magpie::embeddings_asked`](crate::Magpie::embeddings_asked).
+/// [`MockGateway::embeddings_asked`](crate::MockGateway::embeddings_asked).
 pub fn vectors(request: &Request, vector: impl Fn(&str) -> Vec<f32>) -> Reply {
     if request.path.ends_with("/v2/embed") {
         let rows: Vec<_> = texts(&request.body["texts"])

@@ -123,6 +123,9 @@ pub enum Request {
     CheckIn {
         id: u64,
         text: String,
+        /// What the host sees the person doing. Only the judge reads it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        activity: Option<String>,
     },
     /// Mark a message of this session as an open decision, or list them.
     Undecided {
@@ -325,7 +328,10 @@ impl Request {
                     rule, recipient, ..
                 } => token(rule) && recipient.as_ref().is_none_or(|r| !r.trim().is_empty()),
                 Self::Promise { promise, text, .. } => token(promise) && !text.trim().is_empty(),
-                Self::CheckIn { text, .. } => !text.trim().is_empty(),
+                Self::CheckIn { text, activity, .. } => {
+                    !text.trim().is_empty()
+                        && activity.as_ref().is_none_or(|a| !a.trim().is_empty())
+                }
                 Self::Offer { path, before, .. } => {
                     !path.trim().is_empty() && !before.trim().is_empty()
                 }

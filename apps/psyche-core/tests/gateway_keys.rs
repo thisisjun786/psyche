@@ -524,9 +524,10 @@ fn rejected_responses_record_the_structural_reason_without_the_payload() {
     assert_eq!(server.requests().len(), 4);
 }
 
-// Synthetic signed thinking, using the envelope seen in Magpie's Responses stream.
+// Synthetic signed thinking, using the envelope a translating gateway
+// puts in its Responses stream.
 const THINKING: &str = concat!(
-    "magpie-claude1:",
+    "gateway-claude1:",
     "eyJ0eXBlIjoidGhpbmtpbmciLCJ0aGlua2luZyI6IkNoZWNrIHRoZSBmaWxlcy4i",
     "LCJzaWduYXR1cmUiOiJjMmxuYm1WayJ9"
 );
@@ -586,7 +587,7 @@ fn run_haiku(root: &Path, server: &Gateway) -> Output {
 }
 
 #[test]
-fn magpie_signed_reasoning_survives_both_tool_turns() {
+fn gateway_signed_reasoning_survives_both_tool_turns() {
     for with_message in [false, true] {
         let root = tempfile::tempdir().unwrap();
         let server = Gateway::new(vec![
@@ -620,7 +621,7 @@ fn magpie_signed_reasoning_survives_both_tool_turns() {
 }
 
 #[test]
-fn magpie_invalid_envelope_blocks_both_calls_with_a_safe_reason() {
+fn gateway_invalid_envelope_blocks_both_calls_with_a_safe_reason() {
     let root = tempfile::tempdir().unwrap();
     let bad = format!("{THINKING}.private-data");
     let server = Gateway::new(vec![haiku_reply(false, &bad)]);

@@ -62,26 +62,29 @@ pub(super) fn encode(model: &str, prompt: &str, request: &ImageRequest) -> Encod
     })
 }
 
-pub(super) fn read(attempt: &mut Attempt, body: &Value) -> Option<Made> {
+pub(super) fn read(attempt: &mut Attempt, body: &Value) -> Made {
     let usage = &body["usage"];
     attempt.receipt.input_tokens = usage["total_input_tokens"].as_u64();
     attempt.receipt.output_tokens = usage["total_output_tokens"].as_u64();
     if let Some(model) = body["model"].as_str().filter(|name| name.len() <= 200) {
         attempt.receipt.resolved_model = Some(model.into());
     }
-    let steps = body["steps"].as_array()?.iter();
-    let parts = steps
+    let Some(steps) = body["steps"].as_array() else {
+        return Made::Unclear;
+    };
+    let files: Vec<_> = steps
+        .iter()
         .filter(|step| step["type"] == "model_output")
         .filter_map(|step| step["content"].as_array())
-        .flatten();
-    let pictures: Option<Vec<_>> = parts
+        .flatten()
         .filter(|part| part["type"] == "image")
         .map(|part| {
             let bytes = BASE64_STANDARD.decode(part["data"].as_str()?).ok()?;
             Picture::new(bytes).ok()
         })
         .collect();
-    let pictures = pictures.filter(|pictures| !pictures.is_empty())?;
-    attempt.unit("images", &json!(pictures.len()));
-    Some((pictures, None))
+    if !files.is_empty() {
+        attempt.unit("images", &json!(files.len()));
+    }
+    Made::of(files, None)
 }

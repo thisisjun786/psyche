@@ -1000,6 +1000,8 @@ async fn a_flux_result_points_at_no_other_address_and_never_spells_the_key() {
         "https://10.0.0.8/picture.png".to_owned(),
         "https://collector.example/picture.png".into(),
         "https://bfl.ai.example/picture.png".into(),
+        // Another service on this computer.
+        "http://127.0.0.1:9/picture.png".into(),
         format!("https://delivery.eu1.bfl.ai/{coded}"),
     ]
     .into_iter()
@@ -1044,6 +1046,81 @@ fn ticket_of(error: ImageError) -> Option<Ticket> {
 }
 
 #[tokio::test]
+async fn a_damaged_picture_neither_costs_the_others_nor_allows_a_second_purchase() {
+    let good = plain(RED).bytes().to_vec();
+    let bad = good[..24].to_vec();
+    for (files, kept) in [(vec![good, bad.clone()], 1), (vec![bad], 0)] {
+        let server = Magpie::answering(move |request| mock::pictures(request, &files));
+        let folder = tempfile::tempdir().unwrap();
+        let book = Book::default();
+        let route = open(root(&server), "gpt-image-2.6-flare", &book);
+        let gateway = images(route, ImageProtocol::OpenAi, &folder.path().join("jobs"));
+        let mut request = ImageRequest::new("A circle.");
+        request.count = 2;
+        match gateway.create(&request, &Cancel::default()).await {
+            Ok(made) => assert_eq!((made.pictures.len(), made.exact), (kept, Some(false))),
+            Err(error) => assert!(matches!(error, ImageError::Uncertain(_)) && kept == 0),
+        }
+        assert_eq!(gateway_open(folder.path()).len(), 1);
+        let again = gateway.create(&request, &Cancel::default()).await;
+        assert!(matches!(again, Err(ImageError::Open(_))));
+    }
+}
+
+#[tokio::test]
+async fn a_flux_job_is_asked_about_only_by_its_own_connection_and_name() {
+    let poll = Arc::new(Mutex::new(String::new()));
+    let own = poll.clone();
+    let server = Magpie::answering(move |request| {
+        let body = if request.method == "POST" {
+            json!({"id":"job-1","polling_url":*own.lock().unwrap()})
+        } else {
+            json!({"id":"job-2","status":"Failed"})
+        };
+        Reply::Status(200, body.to_string())
+    });
+    *poll.lock().unwrap() = format!("{}/v1/get_result?id=1", root(&server));
+    let folder = tempfile::tempdir().unwrap();
+    let jobs = folder.path().join("jobs");
+    let book = Book::default();
+    let cancel = Cancel::default();
+    let route = open(root(&server), "flux-3.1-image", &book);
+    let gateway = images(route.clone(), ImageProtocol::Flux, &jobs);
+    let gateway = gateway.waiting(Duration::from_millis(300));
+    let answer = gateway
+        .create(&ImageRequest::new("A circle."), &cancel)
+        .await;
+    // Another job failed, not this one.
+    let ticket = answer.map(|_| ()).err().and_then(ticket_of).unwrap();
+    let asked = server.requests().len();
+
+    let other = open(root(&server), "flux-3-image", &book);
+    let other = images(other, ImageProtocol::Flux, &jobs);
+    let answer = other.resume(&ticket, &cancel).await;
+    assert!(matches!(answer, Err(ImageError::Invalid(_))));
+    let store: Arc<dyn Jobs> = Arc::new(FileJobs::new(jobs));
+    let unproven = ImageGateway::new(route, ImageProtocol::Flux, store);
+    let answer = unproven.resume(&ticket, &cancel).await;
+    assert!(matches!(answer, Err(ImageError::Unproven(_))));
+    assert_eq!(server.requests().len(), asked);
+}
+
+#[tokio::test]
+async fn a_protected_value_in_a_job_name_is_not_stored() {
+    let body = json!({"id":HIDDEN,"polling_url":"https://api.bfl.ai/v1/get_result"});
+    let server = Magpie::start(vec![Reply::Status(200, body.to_string())]);
+    let folder = tempfile::tempdir().unwrap();
+    let book = Book::default();
+    let route = open(root(&server), "flux-3.1-image", &book);
+    let gateway = images(route, ImageProtocol::Flux, &folder.path().join("jobs"));
+    let request = ImageRequest::new("A circle.");
+    let answer = gateway.create(&request, &Cancel::default()).await;
+    assert!(matches!(answer, Err(ImageError::Uncertain(_))));
+    let stored = std::fs::read_to_string(folder.path().join("jobs")).unwrap();
+    assert!(!format!("{stored}{:?}", book.all()).contains(HIDDEN));
+}
+
+#[tokio::test]
 async fn a_key_in_an_answer_or_split_over_two_texts_goes_nowhere() {
     let row = json!({"index":0,"relevance_score":0.5});
     let body =
@@ -1081,6 +1158,14 @@ async fn a_key_in_an_answer_or_split_over_two_texts_goes_nowhere() {
                 .is_err()
         );
     }
+    // Also over the question and two documents.
+    let spread = lines(&[&KEY[4..8], &KEY[8..]]);
+    assert!(
+        rerank
+            .rerank(&KEY[..4], &spread, None, &cancel)
+            .await
+            .is_err()
+    );
     let halves = [
         question(1, left, Primitive::Noul),
         question(2, right, Primitive::Noul),

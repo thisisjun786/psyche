@@ -379,7 +379,10 @@ impl JudgmentGateway {
                 Lane::Decision,
                 self.model.clone(),
                 ledger.account,
-                self.hidden().map(Into::into),
+                {
+                    let gateway = self.clone();
+                    Arc::new(move |text| gateway.reveals(text))
+                },
                 ledger.clock,
                 ledger.receipts,
             )

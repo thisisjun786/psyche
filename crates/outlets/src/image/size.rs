@@ -46,11 +46,24 @@ pub(super) fn whole(bytes: &[u8]) -> bool {
             // Encoded data never contains either marker. Cameras add more
             // data behind the picture.
             let last = |marker: u8| bytes.windows(2).rposition(|pair| pair == [0xff, marker]);
-            last(0xda).is_some_and(|scan| last(0xd9).is_some_and(|end| scan < end))
+            let data = last(0xda).and_then(|scan| Some(scan + 2 + be16(bytes, scan + 2)? as usize));
+            data.is_some_and(|data| last(0xd9).is_some_and(|end| data < end))
         }
-        _ => le(bytes, 4, 4)
-            .is_some_and(|rest| bytes.len() as u64 >= u64::from(rest) + 8 && rest > 22),
+        _ => webp_ends(bytes).is_some(),
     }
+}
+
+fn webp_ends(bytes: &[u8]) -> Option<()> {
+    let end = 8 + le(bytes, 4, 4)? as usize;
+    bytes.get(..end)?;
+    let (mut at, mut data) = (12, false);
+    while at < end {
+        let length = le(bytes, at + 4, 4)? as usize;
+        let kind = bytes.get(at..at + 4)?;
+        data |= matches!(kind, b"VP8 " | b"VP8L" | b"ANMF") && length > 10;
+        at = at.checked_add(8 + length + length % 2)?;
+    }
+    data.then_some(())
 }
 
 fn png_ends(bytes: &[u8]) -> Option<()> {
@@ -107,12 +120,19 @@ mod tests {
         ];
         assert_eq!(size(&jpeg), Some((768, 512)));
         assert!(!whole(&jpeg));
-        let scan = [&jpeg[..], &[0xff, 0xda, 7, 7]].concat();
+        let scan = [&jpeg[..], &[0xff, 0xda, 0, 3, 1]].concat();
         assert!(!whole(&scan));
-        assert!(whole(&[&scan[..], &[0xff, 0xd9, 0, 0]].concat()));
+        // A scan without any data.
+        assert!(!whole(&[&scan[..], &[0xff, 0xd9]].concat()));
+        assert!(whole(&[&scan[..], &[7, 0xff, 0xd9, 0, 0]].concat()));
         let mut webp = b"RIFF\0\0\0\0WEBPVP8X\x0a\0\0\0\0\0\0\0".to_vec();
         webp.extend([0xff, 3, 0, 0xff, 1, 0]);
         assert_eq!(size(&webp), Some((1024, 512)));
+        assert!(!whole(&webp));
+        webp.extend(b"VP8 \x0c\0\0\0............");
+        webp[4] = (webp.len() - 8) as u8;
+        assert!(whole(&webp));
+        assert!(!whole(&webp[..webp.len() - 1]));
         assert_eq!(size(b"{\"width\":1024}"), None);
     }
 }

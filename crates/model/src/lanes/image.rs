@@ -61,8 +61,31 @@ struct Call {
 
 type Encoded = Result<Call, ImageError>;
 
-/// The pictures in an answer and the quality that it reports.
-type Made = (Vec<Picture>, Option<String>);
+/// What an answer to a request holds.
+enum Made {
+    /// The sound pictures and the quality that the provider reports.
+    Pictures(Vec<Picture>, Option<String>),
+    /// The provider finished without a picture.
+    Nothing,
+    /// Not the provider's own answer, or no picture in it can be read. The
+    /// purchase may stand.
+    Unclear,
+}
+
+impl Made {
+    /// One damaged picture does not cost the others.
+    fn of(files: Vec<Option<Picture>>, quality: Option<String>) -> Self {
+        if files.is_empty() {
+            return Self::Nothing;
+        }
+        let sound: Vec<_> = files.into_iter().flatten().collect();
+        if sound.is_empty() {
+            Self::Unclear
+        } else {
+            Self::Pictures(sound, quality)
+        }
+    }
+}
 
 const fn unsupported(why: &'static str) -> ImageError {
     ImageError::Unsupported(why)
@@ -142,6 +165,19 @@ impl ImageGateway {
         self.route.route_key(Lane::Image, self.protocol.name())
     }
 
+    /// Names the provider, model and account in every request it stores, so
+    /// that no other connection asks about its jobs.
+    fn owner(&self) -> String {
+        let route = &self.route;
+        let owner = [
+            self.protocol.name(),
+            route.root.as_str(),
+            &route.model,
+            &route.account,
+        ];
+        digest(owner.join("\n").as_bytes())[..16].to_owned()
+    }
+
     fn sign(&self, request: RequestBuilder) -> RequestBuilder {
         match self.protocol {
             ImageProtocol::OpenAi => self.route.bearer(request),
@@ -180,6 +216,7 @@ impl ImageGateway {
         let url = self.route.path(&call.path);
         // The account is part of it: another account buys another picture.
         let digest = digest(format!("{url}\n{}\n{body}", self.route.account).as_bytes());
+        let digest = format!("{}-{digest}", self.owner());
         let ticket = self.jobs.begin(&digest).map_err(storage)?;
         let mut attempt = match self.route.begin(Lane::Image) {
             Ok(attempt) => attempt,
@@ -208,9 +245,9 @@ impl ImageGateway {
             return Err(self.refused(&mut attempt, ticket, &reply));
         }
         let body = reply.json();
-        let (made, told) = match self.protocol {
-            ImageProtocol::OpenAi => (openai::read(&mut attempt, &body), &body["data"]),
-            ImageProtocol::Gemini => (gemini::read(&mut attempt, &body), &body["steps"]),
+        let made = match self.protocol {
+            ImageProtocol::OpenAi => openai::read(&mut attempt, &body),
+            ImageProtocol::Gemini => gemini::read(&mut attempt, &body),
             ImageProtocol::Flux => {
                 let Some(job) = self.accepted(&mut attempt, &body) else {
                     return Err(ImageError::Uncertain(ticket));
@@ -230,15 +267,15 @@ impl ImageGateway {
             }
         };
         match made {
-            Some(made) => {
-                let mut result = self.deliver(&mut attempt, &ticket, made);
+            Made::Pictures(pictures, quality) => {
+                let mut result = self.deliver(&mut attempt, &ticket, pictures, quality);
                 result.exact = Some(request.fits(&result.pictures));
                 Ok(result)
             }
-            // This is not the provider's own answer, so it says nothing about
-            // the work.
-            None if !told.is_array() => Err(ImageError::Uncertain(ticket)),
-            None => Err(self.end(&mut attempt, &ticket, Outcome::Failed, ImageError::Failed)),
+            Made::Unclear => Err(ImageError::Uncertain(ticket)),
+            Made::Nothing => {
+                Err(self.end(&mut attempt, &ticket, Outcome::Failed, ImageError::Failed))
+            }
         }
     }
 
@@ -276,13 +313,14 @@ impl ImageGateway {
         &self,
         attempt: &mut Attempt,
         ticket: &Ticket,
-        (pictures, quality): Made,
+        pictures: Vec<Picture>,
+        quality: Option<String>,
     ) -> ImageResult {
         attempt.receipt.outcome = Outcome::Completed;
         ImageResult {
             ticket: ticket.clone(),
             pictures,
-            quality: quality.filter(|text| !self.route.reveals(text)),
+            quality: quality.filter(|text| !self.route.hides()(text)),
             exact: None,
         }
     }
@@ -321,7 +359,7 @@ impl ImageGateway {
         flux::count(attempt, body);
         let id = body["id"].as_str()?;
         let sound = (1..=200).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_graphic());
-        if !sound || self.route.reveals(id) {
+        if !sound || self.route.hides()(id) {
             return None;
         }
         attempt.receipt.provider_request_id = Some(id.into());
@@ -343,7 +381,7 @@ impl ImageGateway {
             && url.password().is_none()
             && url.fragment().is_none()
             && poll.len() <= 2000
-            && !self.route.address_reveals(poll);
+            && !self.route.address_reveals(&url);
         (sound && (own || flux::family(&url) && flux::family(root))).then_some(url)
     }
 
@@ -364,7 +402,7 @@ impl ImageGateway {
         loop {
             let ask = self.sign(self.route.client.get(url.clone()));
             let state = match self.step(ask, MAX_NOTE, until, cancel).await {
-                Ok(reply) => flux::state(&reply),
+                Ok(reply) => flux::state(&reply, &job.id),
                 Err(_) => flux::State::Working,
             };
             match state {
@@ -372,7 +410,7 @@ impl ImageGateway {
                 flux::State::Ready(body) => {
                     flux::count(attempt, &body);
                     if let Some(picture) = self.picture(&body, until, cancel).await {
-                        return Ok(self.deliver(attempt, ticket, (vec![picture], None)));
+                        return Ok(self.deliver(attempt, ticket, vec![picture], None));
                     }
                     // The next answer names a fresh address.
                 }
@@ -402,9 +440,8 @@ impl ImageGateway {
     async fn picture(&self, body: &Value, until: Instant, cancel: &Cancel) -> Option<Picture> {
         let url = Url::parse(body["result"]["sample"].as_str()?).ok()?;
         let root = &self.route.root;
-        let local = crate::live::loopback(&url) && crate::live::loopback(root);
         let known = flux::family(&url) || url.origin() == root.origin();
-        if !(local || known) || self.route.address_reveals(url.as_str()) {
+        if !known || self.route.address_reveals(&url) {
             return None;
         }
         let get = self.route.client.get(url);
@@ -427,6 +464,12 @@ impl ImageGateway {
         let open = self.jobs.open().map_err(storage)?;
         let entry = open.into_iter().find(|entry| entry.ticket == *ticket);
         let entry = entry.ok_or(ImageError::Invalid("This image request is not open"))?;
+        if !entry.request.starts_with(&format!("{}-", self.owner())) {
+            return Err(ImageError::Invalid("This job belongs to another provider"));
+        }
+        self.route
+            .permit(Lane::Image, self.protocol.name(), &[])
+            .map_err(ImageError::Unproven)?;
         let job = match entry.job {
             Some(job) if self.protocol == ImageProtocol::Flux => job,
             // Nothing can be asked without a name for the job.
@@ -440,7 +483,7 @@ impl ImageGateway {
             Lane::Image,
             self.route.model.clone(),
             self.route.account.clone(),
-            self.route.key.clone(),
+            self.route.hides(),
             self.route.clock.clone(),
             self.route.receipts.clone(),
         );

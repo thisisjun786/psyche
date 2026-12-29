@@ -297,6 +297,16 @@ impl RouteKey {
         ))
     }
 
+    /// Whether both reach the same model at the same address in the same way.
+    /// Only the version of a client may differ.
+    #[must_use]
+    pub fn same_place(&self, other: &Self) -> bool {
+        (self.lane, self.route_kind) == (other.lane, other.route_kind)
+            && self.api_protocol == other.api_protocol
+            && self.provider_or_endpoint == other.provider_or_endpoint
+            && self.model_id == other.model_id
+    }
+
     /// # Errors
     /// Fails if a part is not a public name.
     pub fn check(&self) -> Result<(), InvalidRoute> {

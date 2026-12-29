@@ -80,7 +80,7 @@ pub(super) fn encode(model: &str, prompt: &str, request: &ImageRequest) -> Encod
     })
 }
 
-pub(super) fn read(attempt: &mut Attempt, body: &Value) -> Option<Made> {
+pub(super) fn read(attempt: &mut Attempt, body: &Value) -> Made {
     let usage = &body["usage"];
     let cached = usage["input_tokens_details"]["cached_tokens"].as_u64();
     attempt.prompt = usage["input_tokens"].as_u64();
@@ -93,15 +93,16 @@ pub(super) fn read(attempt: &mut Attempt, body: &Value) -> Option<Made> {
     if let Some(model) = body["model"].as_str().filter(|name| name.len() <= 200) {
         attempt.receipt.resolved_model = Some(model.into());
     }
-    let pictures: Option<Vec<_>> = body["data"]
-        .as_array()?
-        .iter()
-        .map(|entry| {
-            let bytes = BASE64_STANDARD.decode(entry["b64_json"].as_str()?).ok()?;
-            Picture::new(bytes).ok()
-        })
-        .collect();
-    let pictures = pictures.filter(|pictures| !pictures.is_empty())?;
-    attempt.unit("images", &json!(pictures.len()));
-    Some((pictures, body["quality"].as_str().map(Into::into)))
+    let Some(data) = body["data"].as_array() else {
+        return Made::Unclear;
+    };
+    if !data.is_empty() {
+        attempt.unit("images", &json!(data.len()));
+    }
+    let picture = |entry: &Value| {
+        let bytes = BASE64_STANDARD.decode(entry["b64_json"].as_str()?).ok()?;
+        Picture::new(bytes).ok()
+    };
+    let quality = body["quality"].as_str().map(Into::into);
+    Made::of(data.iter().map(picture).collect(), quality)
 }

@@ -486,6 +486,36 @@ async fn a_probe_that_measured_nothing_leaves_a_changed_route_stale() {
     assert!(record.stale().is_empty());
 }
 
+#[tokio::test]
+async fn verdicts_of_two_addresses_never_mix() {
+    let folder = tempfile::tempdir().unwrap();
+    let (registry, _) = registry(folder.path());
+    let (able, cancel) = (Able::default(), Cancel::default());
+    /// Answers only the base trial.
+    struct Partly<'a>(&'a Able, AtomicUsize);
+    impl Subject for Partly<'_> {
+        fn ask<'a>(
+            &'a self,
+            trial: &'a Trial,
+            cancel: &'a Cancel,
+        ) -> BoxFuture<'a, Result<Output, Trouble>> {
+            if self.1.fetch_add(1, Ordering::Relaxed) == 0 {
+                return self.0.ask(trial, cancel);
+            }
+            Box::pin(async { Err(Trouble::Inconclusive) })
+        }
+    }
+    let mut model = registration(route(Lane::Rerank), vec![Capability::Top(1)]);
+    let first = registry.register(&model, &able, &cancel).await.unwrap();
+    assert_eq!(first.verdict(&Capability::Top(1)), Verdict::Verified);
+    model.route.provider_or_endpoint = "other".into();
+    let partly = Partly(&able, AtomicUsize::new(0));
+    let moved = registry.reprobe(&model, &partly, &cancel).await.unwrap();
+    assert_eq!(moved.verdict(&Capability::Rank), Verdict::Verified);
+    assert_eq!(moved.verdict(&Capability::Top(1)), Verdict::Unverified);
+    assert!(moved.stale().is_empty());
+}
+
 /// A Chat Completions provider that answers from the request it reads.
 struct Provider {
     url: String,
@@ -716,6 +746,19 @@ async fn a_documented_claude_refusal_is_local_until_a_probe_asks() {
         let error = gateway.wire(refused).unwrap_err();
         assert!(gateway.diagnostic(&error).is_some());
     }
+    // Bytes that another encoder made meet the same rule.
+    let mut wire = gateway.wire(&{
+        let mut plain = off.clone();
+        plain.effort = "low".into();
+        plain
+    });
+    let wire = wire.as_mut().unwrap();
+    let mut body: Value = serde_json::from_slice(&wire.bytes).unwrap();
+    body["thinking"] = json!({"type":"disabled"});
+    wire.bytes = body.to_string().into_bytes();
+    let cancel = Cancel::default();
+    let sent = gateway.send(wire, &cancel).await;
+    assert!(matches!(sent.err(), Some(ModelError::Fatal(_))));
     assert_eq!(provider.requests(), 0);
 
     // Only a probe takes the question to the provider.

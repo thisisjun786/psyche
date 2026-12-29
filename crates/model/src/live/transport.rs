@@ -195,16 +195,7 @@ impl Model for Gateway {
                 Dialect::ChatGpt(&tag)
             }
         };
-        // Without a record, the provider's documents are the best knowledge.
-        if matches!(self.carrier, Carrier::Http(_))
-            && self.format == Format::Messages
-            && self.verified.is_none()
-            && !self.trial
-        {
-            let thinking = request.thinking.as_ref();
-            thinking::check_claude(&request.model, &request.effort, thinking)
-                .map_err(|reason| ModelError::Fatal(reason.into()))?;
-        }
+        self.known(&request.model, &request.effort, request.thinking.as_ref())?;
         let wire = wire::encode(request, self.format, &self.affinity, prior, dialect)?;
         self.admits(&wire)?;
         Ok(wire)
@@ -509,6 +500,24 @@ impl Gateway {
         })
     }
 
+    /// Without a record, the provider's documents are the best knowledge.
+    fn known(
+        &self,
+        model: &str,
+        effort: &str,
+        object: Option<&psyche_types::Json>,
+    ) -> Result<(), ModelError> {
+        if matches!(self.carrier, Carrier::Http(_))
+            && self.format == Format::Messages
+            && self.verified.is_none()
+            && !self.trial
+        {
+            thinking::check_claude(model, effort, object)
+                .map_err(|reason| ModelError::Fatal(reason.into()))?;
+        }
+        Ok(())
+    }
+
     fn admit(&self, cancel: &Cancel) -> Result<Option<Permit>, ModelError> {
         let Some((budget, task, _)) = &self.budget else {
             return Ok(None);
@@ -531,10 +540,20 @@ impl Gateway {
         // from another encoder.
         self.admits(wire)?;
         #[derive(serde::Deserialize)]
-        struct Header {
+        struct Header<'a> {
             model: String,
+            #[serde(borrow, default)]
+            thinking: Option<&'a serde_json::value::RawValue>,
         }
-        let Header { model } = serde_json::from_slice(&wire.bytes).map_err(|_| invalid_wire())?;
+        let Header { model, thinking } =
+            serde_json::from_slice(&wire.bytes).map_err(|_| invalid_wire())?;
+        self.known(
+            &model,
+            "",
+            thinking
+                .map(|raw| psyche_types::Json(raw.get().into()))
+                .as_ref(),
+        )?;
         if wire.ends.last().is_some_and(|&end| end > wire.plain.len()) {
             return Err(invalid_wire());
         }

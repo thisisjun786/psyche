@@ -181,7 +181,8 @@ registered model on this computer.
 version, endpoint, protocol or metadata differs, it stores the difference, calls
 the registry's warning callback and returns a stale record. Calls continue on
 the last verdicts. Only `Registry::reprobe` sends trials again, so call it when
-the person asks. An option without a usable answer then keeps its last verdict.
+the person asks. An option without a usable answer then keeps its last verdict,
+unless the address or protocol changed. A verdict never moves to another address.
 
 | Option | What proves it |
 | --- | --- |
@@ -362,7 +363,8 @@ is sent and stays open until the host calls `Images::close`. Store the pictures
 first. `ImageResult::exact` says whether their number and size are as asked.
 FLUX's job name and address are stored before the first question about
 it. Only a refusal or a reported failure closes a request by itself. While it is
-open, a second identical request returns `ImageError::Open` with its ticket. `Images::resume`
+open, a second identical request returns `ImageError::Open` with its ticket.
+`Images::resume`
 fetches the result of a named job. If no job name arrived, the outcome is
 `Uncertain`, and only the host can close it and buy again. FLUX files are
 fetched only from its own hosts.

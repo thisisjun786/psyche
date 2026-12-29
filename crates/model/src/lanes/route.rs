@@ -40,7 +40,7 @@ pub struct Route {
     pub(super) clock: Arc<dyn Clock>,
     pub(super) receipts: Receipts,
     pub(super) wait: Duration,
-    screen: Screen,
+    screen: Arc<dyn Screen>,
     budget: Option<(Arc<dyn Allowance>, Task)>,
     record: Option<Arc<Record>>,
     trial: bool,
@@ -87,12 +87,7 @@ pub(crate) fn key_header(prefix: &str, key: &str) -> Option<HeaderValue> {
 pub(crate) fn same_record(record: &Record, here: &RouteKey) -> bool {
     [&record.probed.route, &record.current.route]
         .into_iter()
-        .all(|known| {
-            (known.lane, known.route_kind) == (here.lane, here.route_kind)
-                && known.api_protocol == here.api_protocol
-                && known.provider_or_endpoint == here.provider_or_endpoint
-                && known.model_id == here.model_id
-        })
+        .all(|known| known.same_place(here))
 }
 
 /// Undo percent encoding, also if it was applied more than once.
@@ -129,7 +124,7 @@ impl Route {
     /// Fails if a setting is invalid or the key cannot be read.
     pub fn open(
         settings: &Settings,
-        screen: Screen,
+        screen: Arc<dyn Screen>,
         clock: Arc<dyn Clock>,
         receipts: Receipts,
     ) -> Result<Self, PortError> {
@@ -237,12 +232,22 @@ impl Route {
     }
 
     /// An address can spell the key in percent codes.
-    pub(super) fn address_reveals(&self, address: &str) -> bool {
-        self.reveals(address) || self.reveals(&plain(address))
+    pub(super) fn address_reveals(&self, address: &Url) -> bool {
+        // The host's own address can be one of its protected values.
+        let rest = &format!("{}?{}", address.path(), address.query().unwrap_or_default());
+        self.reveals(address.as_str()) || self.hides()(rest) || self.hides()(&plain(rest))
+    }
+
+    /// Whether a text from a provider repeats the key or a protected value.
+    pub(super) fn hides(&self) -> super::Hides {
+        let (key, screen) = (self.key.clone(), self.screen.clone());
+        Arc::new(move |text| {
+            key.as_ref().is_some_and(|key| text.contains(key)) || screen.holds(text)
+        })
     }
 
     pub(super) fn clean(&self, text: &str) -> Result<String, Fault> {
-        (self.screen)(text).ok_or(Fault::Protected)
+        self.screen.clean(text).ok_or(Fault::Protected)
     }
 
     pub(super) fn clean_all(&self, texts: &[String]) -> Result<Vec<String>, Fault> {
@@ -252,7 +257,7 @@ impl Route {
             .collect::<Result<_, _>>()?;
         // Neighbors can hold the two halves of a protected value.
         let joined = clean.concat();
-        if self.reveals(&joined) || self.clean(&joined)? != joined {
+        if self.hides()(&joined) {
             return Err(Fault::Protected);
         }
         Ok(clean)
@@ -300,7 +305,7 @@ impl Route {
         };
         let (model, account) = (self.model.clone(), self.account.clone());
         let (clock, receipts) = (self.clock.clone(), self.receipts.clone());
-        Ok(Attempt::new(lane, model, account, self.key.clone(), clock, receipts).admitted(permit))
+        Ok(Attempt::new(lane, model, account, self.hides(), clock, receipts).admitted(permit))
     }
 
     /// One request that has no use once its caller is gone.

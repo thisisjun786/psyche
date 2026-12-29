@@ -139,7 +139,7 @@ pub(super) enum State {
     Denied,
 }
 
-pub(super) fn state(reply: &Reply) -> State {
+pub(super) fn state(reply: &Reply, job: &str) -> State {
     if matches!(reply.status, 401..=403) {
         return State::Denied;
     }
@@ -147,6 +147,10 @@ pub(super) fn state(reply: &Reply) -> State {
         return State::Working;
     }
     let body = reply.json();
+    // An answer about another job says nothing about this one.
+    if body["id"].as_str().is_some_and(|id| id != job) {
+        return State::Working;
+    }
     match body["status"].as_str() {
         Some("Ready") => State::Ready(body),
         Some("Request Moderated" | "Content Moderated") => State::Moderated(body),

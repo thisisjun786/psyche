@@ -189,6 +189,8 @@ pub struct Job {
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct OpenJob {
     pub ticket: Ticket,
+    /// What [`Jobs::begin`] was given.
+    pub request: String,
     /// Absent if no answer to the request arrived. Nobody can ask the provider
     /// about such a request.
     pub job: Option<Job>,

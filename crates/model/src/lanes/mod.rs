@@ -8,7 +8,7 @@ mod jobs;
 mod rerank;
 mod route;
 
-pub(crate) use attempt::{Attempt, Lost, Reply, fetch};
+pub(crate) use attempt::{Attempt, Hides, Lost, Reply, fetch};
 pub use embed::{EmbedProtocol, RemoteEmbed};
 pub use image::{ImageGateway, ImageProtocol};
 pub use jobs::FileJobs;

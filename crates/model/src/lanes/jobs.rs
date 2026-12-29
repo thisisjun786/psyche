@@ -175,6 +175,7 @@ impl Jobs for FileJobs {
             Ok(open
                 .map(|entry| OpenJob {
                     ticket: Ticket(entry.ticket),
+                    request: entry.request,
                     job: entry.job,
                 })
                 .collect())
@@ -204,6 +205,7 @@ mod tests {
             reopened.open().unwrap(),
             [OpenJob {
                 ticket: ticket.clone(),
+                request: "digest".into(),
                 job: Some(job)
             }]
         );

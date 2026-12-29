@@ -199,9 +199,7 @@ fn images(option: &Capability, files: &[Vec<u8>], quality: Option<&str>) -> Proo
             need(sizes.iter().all(|size| *size == (*width, *height)))
         }
         Capability::Aspect { width, height } => {
-            let wanted = f64::from(*width) / f64::from(*height);
-            let near =
-                |(w, h): &(u32, u32)| (f64::from(*w) / f64::from(*h) / wanted - 1.0).abs() < 0.02;
+            let near = |size: &(u32, u32)| crate::image::same_ratio(*size, (*width, *height));
             need(sizes.iter().all(near))
         }
         // Pixels do not show a quality setting. Only the provider's report of

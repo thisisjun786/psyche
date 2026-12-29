@@ -316,12 +316,14 @@ Each lane follows the same rules.
 
 - The key is a value, a `RIYA_FILE:` or a `RIYA_KEYCHAIN:` reference, read once.
   It is never forwarded to another host. Subscriptions serve text only.
-- `Route::verified` binds a capability record of this exact route. Without it
-  only a probe can send.
+- `Route::verified` binds a capability record whose probe ran on this exact
+  route. Without it only a probe can send. A registration that moved to another
+  address needs `Registry::reprobe` before these lanes accept it.
 - The host's `Screen` masks each text. A request that would still contain the
-  key ends here. A reranker or an embedding model sees the masked text.
-- `Route::metered` asks the budget before each send. An uncertain send stays
-  charged.
+  key, or split a protected value over neighboring texts, ends here.
+- `Route::metered` asks the budget before each send. Only a refusal or a failed
+  connection counts as free. After a server fault or timeout the amount is
+  unknown.
 - Each send leaves one `LaneReceipt`, also if it is cancelled or its future is
   dropped. Unknown amounts stay unknown.
 - One call makes one attempt. Nothing here retries, follows a redirect or
@@ -331,8 +333,9 @@ Each lane follows the same rules.
 
 `Use::Stored` and `Use::Asked` become the provider's own words for documents and
 questions. OpenAI has no such setting. The name of a vector space includes the
-protocol and model, and `Embedding::similarity` refuses vectors of another name
-or size. An answer from another model or of another size is an error. Vectors
+protocol, the model and a digest of the address, so moving to another server
+needs a new index. `Embedding::similarity` refuses vectors of another name or
+size. An answer from another model or of another size is an error. Vectors
 arrive with length one. Texts the provider would cut silently are refused where
 it can be told to do so.
 
@@ -355,11 +358,14 @@ of the first reference.
 | Exact size and quality on Gemini | It takes an aspect and a resolution class |
 
 A picture is expensive, so an open request is stored through `Jobs` before it
-is sent. FLUX's job name and address are stored before the first question about
-it. After a crash, cancellation or lost answer the request stays open. A second
-identical request returns `ImageError::Open` with its ticket. `Images::resume`
+is sent and stays open until the host calls `Images::close`. Store the pictures
+first. `ImageResult::exact` says whether their number and size are as asked.
+FLUX's job name and address are stored before the first question about
+it. Only a refusal or a reported failure closes a request by itself. While it is
+open, a second identical request returns `ImageError::Open` with its ticket. `Images::resume`
 fetches the result of a named job. If no job name arrived, the outcome is
-`Uncertain`, and only the host can decide to buy again.
+`Uncertain`, and only the host can close it and buy again. FLUX files are
+fetched only from its own hosts.
 [`FileJobs`](src/lanes/jobs.rs) stores digests, job names and addresses in one
 private file. It stores no prompt, picture or key.
 

@@ -82,13 +82,43 @@ pub(crate) fn key_header(prefix: &str, key: &str) -> Option<HeaderValue> {
     Some(value)
 }
 
-/// Whether a record was made for this route. An update of a client only warns.
+/// Whether the probe behind a record ran on this very route. A registration
+/// that moved to another address has to be probed again before it counts here.
 pub(crate) fn same_record(record: &Record, here: &RouteKey) -> bool {
-    let known = &record.current.route;
-    (known.lane, known.route_kind) == (here.lane, here.route_kind)
-        && known.api_protocol == here.api_protocol
-        && known.provider_or_endpoint == here.provider_or_endpoint
-        && known.model_id == here.model_id
+    [&record.probed.route, &record.current.route]
+        .into_iter()
+        .all(|known| {
+            (known.lane, known.route_kind) == (here.lane, here.route_kind)
+                && known.api_protocol == here.api_protocol
+                && known.provider_or_endpoint == here.provider_or_endpoint
+                && known.model_id == here.model_id
+        })
+}
+
+/// Undo percent encoding, also if it was applied more than once.
+fn plain(address: &str) -> String {
+    let mut text = address.as_bytes().to_vec();
+    loop {
+        let (mut next, mut at) = (Vec::with_capacity(text.len()), 0);
+        while at < text.len() {
+            let digit = |at: usize| char::from(*text.get(at)?).to_digit(16);
+            match (text[at], digit(at + 1), digit(at + 2)) {
+                (b'%', Some(high), Some(low)) => {
+                    next.push((high * 16 + low) as u8);
+                    at += 3;
+                }
+                (byte, ..) => {
+                    next.push(byte);
+                    at += 1;
+                }
+            }
+        }
+        // Each round shortens the text, so this ends.
+        if next.len() == text.len() {
+            return String::from_utf8_lossy(&next).into_owned();
+        }
+        text = next;
+    }
 }
 
 impl Route {
@@ -206,12 +236,26 @@ impl Route {
         self.key.as_ref().is_some_and(|key| text.contains(key))
     }
 
+    /// An address can spell the key in percent codes.
+    pub(super) fn address_reveals(&self, address: &str) -> bool {
+        self.reveals(address) || self.reveals(&plain(address))
+    }
+
     pub(super) fn clean(&self, text: &str) -> Result<String, Fault> {
         (self.screen)(text).ok_or(Fault::Protected)
     }
 
     pub(super) fn clean_all(&self, texts: &[String]) -> Result<Vec<String>, Fault> {
-        texts.iter().map(|text| self.clean(text)).collect()
+        let clean: Vec<_> = texts
+            .iter()
+            .map(|text| self.clean(text))
+            .collect::<Result<_, _>>()?;
+        // Neighbors can hold the two halves of a protected value.
+        let joined = clean.concat();
+        if self.reveals(&joined) || self.clean(&joined)? != joined {
+            return Err(Fault::Protected);
+        }
+        Ok(clean)
     }
 
     /// The final body. It must not repeat the key.
@@ -256,7 +300,7 @@ impl Route {
         };
         let (model, account) = (self.model.clone(), self.account.clone());
         let (clock, receipts) = (self.clock.clone(), self.receipts.clone());
-        Ok(Attempt::new(lane, model, account, clock, receipts).admitted(permit))
+        Ok(Attempt::new(lane, model, account, self.key.clone(), clock, receipts).admitted(permit))
     }
 
     /// One request that has no use once its caller is gone.
@@ -285,10 +329,18 @@ impl Route {
                 return Err(Fault::Later);
             }
         };
-        attempt.receipt.provider_request_id = reply.id.clone().filter(|id| !self.reveals(id));
+        attempt.receipt.provider_request_id = reply.id.clone();
         if !(200..300).contains(&reply.status) {
-            attempt.rejected();
+            // A failure can still report what it cost.
+            let usage = &reply.json()["usage"];
+            attempt.read(&usage["total_tokens"]);
+            attempt.receipt.cost_usd = super::decimal(&usage["cost"]);
             let fault = super::fault(&reply);
+            if super::refused_unbilled(reply.status) {
+                attempt.rejected();
+            } else {
+                attempt.receipt.outcome = Outcome::Unknown;
+            }
             if fault == Fault::Rejected {
                 attempt.receipt.outcome = Outcome::Refused;
             }

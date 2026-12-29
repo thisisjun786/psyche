@@ -186,7 +186,8 @@ impl Model for Gateway {
                 },
                 _,
             ) => Dialect::Chat(&route.provider),
-            Carrier::Http(_) | Carrier::Grok(..) | Carrier::Subscription(_) => Dialect::Direct,
+            Carrier::Http(_) => Dialect::Direct,
+            Carrier::Grok(..) | Carrier::Subscription(_) => Dialect::Client,
             Carrier::Direct(lane) => {
                 crate::chatgpt::check_effort(&request.model, &request.effort)
                     .map_err(|reason| ModelError::Fatal(reason.into()))?;

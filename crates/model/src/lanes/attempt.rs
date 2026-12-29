@@ -18,6 +18,8 @@ pub(crate) struct Attempt {
     clock: Arc<dyn Clock>,
     receipts: Receipts,
     permit: Option<Box<dyn Settle>>,
+    /// The account's key. A provider can repeat it in any field.
+    key: Option<String>,
     /// Certain to have cost nothing.
     unsent: bool,
     /// Refused before any work. An explicit bill still counts.
@@ -29,6 +31,7 @@ impl Attempt {
         lane: Lane,
         model: String,
         account: String,
+        key: Option<String>,
         clock: Arc<dyn Clock>,
         receipts: Receipts,
     ) -> Self {
@@ -54,6 +57,7 @@ impl Attempt {
             clock,
             receipts,
             permit: None,
+            key,
             unsent: false,
             rejected: false,
         }
@@ -94,6 +98,19 @@ impl Attempt {
 impl Drop for Attempt {
     fn drop(&mut self) {
         self.receipt.ended_ms = self.clock.now().0;
+        if let Some(key) = &self.key {
+            let receipt = &mut self.receipt;
+            for text in [
+                &mut receipt.resolved_model,
+                &mut receipt.provider_request_id,
+                &mut receipt.cost_usd,
+            ] {
+                if text.as_ref().is_some_and(|text| text.contains(key)) {
+                    *text = None;
+                }
+            }
+            receipt.units.retain(|unit| !unit.amount.contains(key));
+        }
         if let Some(permit) = self.permit.take() {
             let cost = self.receipt.cost_usd.as_deref();
             let mut charge = Charge::measured(&self.receipt.usage(), self.prompt, cost);
@@ -102,8 +119,7 @@ impl Drop for Attempt {
                     cost_micros: Some(0),
                     ..Charge::default()
                 };
-            } else if self.rejected {
-                charge.tokens = 0;
+            } else if self.rejected && charge.tokens == 0 {
                 charge.incomplete = false;
             }
             permit.settle(

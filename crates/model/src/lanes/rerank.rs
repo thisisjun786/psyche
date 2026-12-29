@@ -73,6 +73,8 @@ impl RemoteRerank {
         }
         let query = self.route.clean(query)?;
         let documents = self.route.clean_all(documents)?;
+        self.route
+            .clean_all(&[query.clone(), documents[0].clone()])?;
         let count = top.unwrap_or(documents.len()).min(documents.len());
         let mut body = json!({"model":self.route.model,"query":query,"documents":documents});
         let path = match self.protocol {

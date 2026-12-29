@@ -3,7 +3,7 @@
   "kind": "Provider documentation review",
   "date": "2026-12-29",
   "finding": "System One keys answers by question name, while /v1/decisions returns a named list with typed refusals. Providers round probabilities. OpenAI edits the transparent side of a mask, FLUX and Gemini the white side. FLUX returns a job to poll later. Cohere, Voyage, Jina and Gemini each name the embedding purpose differently.",
-  "takeaway": "Give each protocol its own encoder behind one contract per lane, convert the mask side, and store a job before polling it.",
+  "takeaway": "One contract per lane, one encoder per protocol. Convert the mask side and store a job before polling.",
   "avoid": "Do not demand an exact sum of rounded shares, guess the mask side or send an open image request again.",
   "question": "Can one contract per lane cover these providers without dropping an option silently?",
   "limit": "Official documents only. No live provider was called, so each route still needs its own probe."

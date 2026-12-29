@@ -2,6 +2,7 @@
 use super::{Attempt, Call, Encoded, Reply, sized, unsupported};
 use base64::{Engine, prelude::BASE64_STANDARD};
 use psyche_outlets::image::{Frame, ImageRequest, Polarity};
+use reqwest::Url;
 use serde_json::{Value, json};
 
 const MAX_FILE: usize = 20 << 20;
@@ -120,6 +121,12 @@ pub(super) fn count(attempt: &mut Attempt, body: &Value) {
     attempt.unit("credits", &body["cost"]);
     attempt.unit("input_megapixels", &body["input_mp"]);
     attempt.unit("output_megapixels", &body["output_mp"]);
+}
+
+/// The provider's own hosts. Its regions and deliveries have their own names.
+pub(super) fn family(url: &Url) -> bool {
+    let named = |host: &str| host == "bfl.ai" || host.ends_with(".bfl.ai");
+    url.scheme() == "https" && url.port().is_none() && url.host_str().is_some_and(named)
 }
 
 pub(super) enum State {

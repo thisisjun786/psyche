@@ -153,7 +153,12 @@ pub fn check_claude(
         "opus" | "sonnet" => ((5, 5)..(6, 0)).contains(&version),
         _ => false,
     };
-    if effort == "none" {
+    #[derive(serde::Deserialize)]
+    struct Kind {
+        r#type: String,
+    }
+    let object = thinking.and_then(|raw| serde_json::from_str::<Kind>(&raw.0).ok());
+    if effort == "none" || object.is_some_and(|object| object.r#type == "disabled") {
         return if always { Err(ALWAYS_THINKS) } else { Ok(()) };
     }
     if budget(thinking).is_some() && version >= (4, 7) {
@@ -215,6 +220,7 @@ mod tests {
     #[test]
     fn claude_settings_follow_the_published_table() {
         let object = Thinking::BudgetTokens(2048).settings().1;
+        let disabled = Some(Json(r#"{"type":"disabled"}"#.into()));
         // Model, whether thinking can be off, whether it takes a budget.
         for (model, off, budget) in [
             ("claude-fable-5-2", false, false),
@@ -234,6 +240,8 @@ mod tests {
             ("deepseek-flash-latest", true, true),
         ] {
             assert_eq!(check_claude(model, "none", None).is_ok(), off, "{model}");
+            let object_off = check_claude(model, "", disabled.as_ref());
+            assert_eq!(object_off.is_ok(), off, "{model}");
             let refused = check_claude(model, "", object.as_ref());
             assert_eq!(refused.is_ok(), budget, "{model}");
             assert_eq!(check_claude(model, "low", None), Ok(()), "{model}");

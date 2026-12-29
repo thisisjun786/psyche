@@ -37,6 +37,38 @@ pub fn size(bytes: &[u8]) -> Option<(u32, u32)> {
     (found.0 > 0 && found.1 > 0).then_some(found)
 }
 
+/// Whether the file reaches its own end. A download can stop early, and a
+/// header alone shows nothing.
+pub(super) fn whole(bytes: &[u8]) -> bool {
+    match bytes.first() {
+        Some(0x89) => png_ends(bytes).is_some(),
+        Some(0xff) => {
+            // Encoded data never contains either marker. Cameras add more
+            // data behind the picture.
+            let last = |marker: u8| bytes.windows(2).rposition(|pair| pair == [0xff, marker]);
+            last(0xda).is_some_and(|scan| last(0xd9).is_some_and(|end| scan < end))
+        }
+        _ => le(bytes, 4, 4)
+            .is_some_and(|rest| bytes.len() as u64 >= u64::from(rest) + 8 && rest > 22),
+    }
+}
+
+fn png_ends(bytes: &[u8]) -> Option<()> {
+    let (mut at, mut data) = (8, false);
+    loop {
+        let length = (be16(bytes, at)? << 16 | be16(bytes, at + 2)?) as usize;
+        let kind = bytes.get(at + 4..at + 8)?;
+        // Its checksum follows the content.
+        let next = at.checked_add(length)?.checked_add(12)?;
+        bytes.get(..next)?;
+        data |= kind == b"IDAT" && length > 0;
+        if kind == b"IEND" {
+            return data.then_some(());
+        }
+        at = next;
+    }
+}
+
 fn jpeg(bytes: &[u8]) -> Option<(u32, u32)> {
     let mut at = 2;
     loop {
@@ -57,7 +89,7 @@ fn jpeg(bytes: &[u8]) -> Option<(u32, u32)> {
 
 #[cfg(test)]
 mod tests {
-    use super::size;
+    use super::{size, whole};
 
     #[test]
     fn sizes_come_from_the_file_and_other_bytes_have_none() {
@@ -65,10 +97,19 @@ mod tests {
         png.extend([0, 1, 0, 0, 0, 0, 2, 0]);
         assert_eq!(size(&png), Some((65536, 512)));
         assert_eq!(size(&png[..20]), None);
+        // Only a header.
+        assert!(!whole(&png));
+        let painted = crate::image::pixels::paint(3, 2, |_, _| [1, 2, 3]).unwrap();
+        assert!(whole(&painted));
+        assert!(!whole(&painted[..painted.len() - 1]));
         let jpeg = [
             0xff, 0xd8, 0xff, 0xe0, 0, 4, 1, 1, 0xff, 0xff, 0xc2, 0, 11, 8, 2, 0, 3, 0,
         ];
         assert_eq!(size(&jpeg), Some((768, 512)));
+        assert!(!whole(&jpeg));
+        let scan = [&jpeg[..], &[0xff, 0xda, 7, 7]].concat();
+        assert!(!whole(&scan));
+        assert!(whole(&[&scan[..], &[0xff, 0xd9, 0, 0]].concat()));
         let mut webp = b"RIFF\0\0\0\0WEBPVP8X\x0a\0\0\0\0\0\0\0".to_vec();
         webp.extend([0xff, 3, 0, 0xff, 1, 0]);
         assert_eq!(size(&webp), Some((1024, 512)));

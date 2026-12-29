@@ -26,7 +26,9 @@ impl Picture {
     /// # Errors
     /// Fails if this is not a PNG, JPEG or WebP file of a usable size.
     pub fn new(bytes: Vec<u8>) -> Result<Self, ImageError> {
-        let size = size(&bytes).ok_or(ImageError::Invalid("A picture cannot be read"))?;
+        let size = size(&bytes)
+            .filter(|_| size::whole(&bytes))
+            .ok_or(ImageError::Invalid("A picture cannot be read"))?;
         if bytes.len() > MAX_BYTES || u64::from(size.0) * u64::from(size.1) > MAX_PIXELS {
             return Err(ImageError::Invalid("A picture is too large"));
         }
@@ -113,6 +115,20 @@ impl ImageRequest {
         }
     }
 
+    /// Whether these pictures have the number and size that was asked for.
+    #[must_use]
+    pub fn fits(&self, pictures: &[Picture]) -> bool {
+        let sized = |picture: &Picture| {
+            let (wide, high) = picture.size();
+            match self.frame {
+                Frame::Auto => true,
+                Frame::Size { width, height } => (wide, high) == (width, height),
+                Frame::Aspect { width, height } => same_ratio((wide, high), (width, height)),
+            }
+        };
+        pictures.len() == self.count && pictures.iter().all(sized)
+    }
+
     /// # Errors
     /// Fails if the parts do not fit together.
     pub fn check(&self) -> Result<(), ImageError> {
@@ -138,11 +154,24 @@ impl ImageRequest {
     }
 }
 
+/// Models round sizes, so a ratio is right within two percent.
+pub(crate) fn same_ratio(actual: (u32, u32), wanted: (u32, u32)) -> bool {
+    let ratio = |(width, height): (u32, u32)| f64::from(width) / f64::from(height);
+    (ratio(actual) / ratio(wanted) - 1.0).abs() < 0.02
+}
+
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct ImageResult {
+    /// The request stays open under this name. Store the pictures, then pass
+    /// it to [`Images::close`].
+    pub ticket: Ticket,
     pub pictures: Vec<Picture>,
     /// The quality the provider says it applied.
     pub quality: Option<String>,
+    /// Whether the number and size of the pictures are what was asked for.
+    /// They were paid for either way. Unknown for a resumed request, because
+    /// the store never holds what was asked.
+    pub exact: Option<bool>,
 }
 
 /// Names one image request in a [`Jobs`] store.
@@ -183,8 +212,7 @@ pub trait Jobs: Send + Sync {
     fn begin(&self, request: &str) -> Result<Ticket, JobError>;
     /// Called before the first question about the job.
     fn accepted(&self, ticket: &Ticket, job: &Job) -> Result<(), JobError>;
-    /// Called once the result is known. A host also calls it to give up on a
-    /// request that it no longer wants.
+    /// Called once nothing more is expected from the request.
     fn settle(&self, ticket: &Ticket) -> Result<(), JobError>;
     /// The requests without a known result, the oldest first.
     fn open(&self) -> Result<Vec<OpenJob>, JobError>;
@@ -203,7 +231,7 @@ pub enum ImageError {
     Deferred(Deferred),
     /// The request contains a protected value. Nothing was sent.
     Protected,
-    /// The same request is open. Resume it, or settle it to give up on it.
+    /// The same request is open. Resume it, or close it to give up on it.
     Open(Ticket),
     /// The store of open requests failed. Nothing was sent.
     Storage,
@@ -246,8 +274,9 @@ impl std::error::Error for ImageError {}
 
 /// Makes and changes pictures. The host chooses the model.
 pub trait Images: Send + Sync {
-    /// Send one request. Dropping the future or cancelling it leaves its
-    /// ticket open unless the result is already known.
+    /// Send one request. It stays open until [`Images::close`], also if the
+    /// future is dropped or cancelled. Only a known failure closes it by
+    /// itself.
     fn create<'a>(
         &'a self,
         request: &'a ImageRequest,
@@ -260,6 +289,13 @@ pub trait Images: Send + Sync {
         ticket: &'a Ticket,
         cancel: &'a Cancel,
     ) -> BoxFuture<'a, Result<ImageResult, ImageError>>;
+
+    /// End a request after its pictures are stored, or give up on it. An
+    /// equal request can be bought after this.
+    ///
+    /// # Errors
+    /// Fails if the request is unknown or the store failed. It then stays open.
+    fn close(&self, ticket: &Ticket) -> Result<(), ImageError>;
 }
 
 #[cfg(test)]

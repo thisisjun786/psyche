@@ -269,9 +269,7 @@ impl JudgmentGateway {
         if let Some(attempt) = attempt {
             let id = response.headers().get("x-request-id");
             let id = id.and_then(|id| id.to_str().ok());
-            attempt.receipt.provider_request_id = id
-                .filter(|id| id.len() <= 200 && !self.reveals(id))
-                .map(Into::into);
+            attempt.receipt.provider_request_id = id.filter(|id| id.len() <= 200).map(Into::into);
         }
         if response
             .content_length()
@@ -283,13 +281,24 @@ impl JudgmentGateway {
         while let Some(chunk) = response.chunk().await.ok()? {
             body.write_all(&chunk).ok()?;
         }
-        let decoded = wire::decode(
+        let mut decoded = wire::decode(
             self.protocol,
             &body.bytes,
             response.status().is_success(),
             &self.model,
             questions,
         )?;
+        // A provider can repeat the key where its model name belongs.
+        if decoded
+            .model
+            .as_ref()
+            .is_some_and(|name| self.reveals(name))
+        {
+            decoded.model = None;
+            if let Some(usage) = &mut decoded.response.usage {
+                usage.tokens.model = None;
+            }
+        }
         if let Some(attempt) = attempt {
             let receipt = &mut attempt.receipt;
             receipt.resolved_model = decoded.model.filter(|name| public_name(name));
@@ -342,8 +351,10 @@ impl JudgmentGateway {
             Err(wire::Unsent::Invalid) => return transient(),
             Err(wire::Unsent::Unsupported) => return failed(ProviderError::Unsupported),
         };
+        // Two questions can hold the two halves of it.
+        let prompts: String = questions.iter().map(|q| q.prompt.as_str()).collect();
         if let Some((key, _)) = &self.key
-            && check_json(&encoded.body, key).is_err()
+            && (check_json(&encoded.body, key).is_err() || prompts.contains(key))
         {
             return transient();
         }
@@ -368,6 +379,7 @@ impl JudgmentGateway {
                 Lane::Decision,
                 self.model.clone(),
                 ledger.account,
+                self.hidden().map(Into::into),
                 ledger.clock,
                 ledger.receipts,
             )

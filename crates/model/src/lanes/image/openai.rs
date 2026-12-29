@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
-use super::{Attempt, Call, Encoded, sized, unsupported};
+use super::{Attempt, Call, Encoded, Made, sized, unsupported};
 use base64::{Engine, prelude::BASE64_STANDARD};
-use psyche_outlets::image::{Frame, ImageError, ImageRequest, ImageResult, Picture, Polarity};
+use psyche_outlets::image::{Frame, ImageError, ImageRequest, Picture, Polarity};
 use serde_json::{Value, json};
 
 const MAX_INPUTS: usize = 16;
@@ -80,7 +80,7 @@ pub(super) fn encode(model: &str, prompt: &str, request: &ImageRequest) -> Encod
     })
 }
 
-pub(super) fn read(attempt: &mut Attempt, body: &Value) -> Option<ImageResult> {
+pub(super) fn read(attempt: &mut Attempt, body: &Value) -> Option<Made> {
     let usage = &body["usage"];
     let cached = usage["input_tokens_details"]["cached_tokens"].as_u64();
     attempt.prompt = usage["input_tokens"].as_u64();
@@ -103,8 +103,5 @@ pub(super) fn read(attempt: &mut Attempt, body: &Value) -> Option<ImageResult> {
         .collect();
     let pictures = pictures.filter(|pictures| !pictures.is_empty())?;
     attempt.unit("images", &json!(pictures.len()));
-    Some(ImageResult {
-        pictures,
-        quality: body["quality"].as_str().map(Into::into),
-    })
+    Some((pictures, body["quality"].as_str().map(Into::into)))
 }

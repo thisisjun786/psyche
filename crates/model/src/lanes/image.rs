@@ -5,7 +5,7 @@ mod flux;
 mod gemini;
 mod openai;
 
-use super::{Attempt, Fault, Lost, Reply, Route, fault, fetch};
+use super::{Attempt, Fault, Lost, Reply, Route, fault, fetch, refused_unbilled};
 use psyche_outlets::{
     BoxFuture, Cancel,
     capability::{
@@ -60,6 +60,9 @@ struct Call {
 }
 
 type Encoded = Result<Call, ImageError>;
+
+/// The pictures in an answer and the quality that it reports.
+type Made = (Vec<Picture>, Option<String>);
 
 const fn unsupported(why: &'static str) -> ImageError {
     ImageError::Unsupported(why)
@@ -176,8 +179,8 @@ impl ImageGateway {
         }
         let url = self.route.path(&call.path);
         // The account is part of it: another account buys another picture.
-        let request = digest(format!("{url}\n{}\n{body}", self.route.account).as_bytes());
-        let ticket = self.jobs.begin(&request).map_err(storage)?;
+        let digest = digest(format!("{url}\n{}\n{body}", self.route.account).as_bytes());
+        let ticket = self.jobs.begin(&digest).map_err(storage)?;
         let mut attempt = match self.route.begin(Lane::Image) {
             Ok(attempt) => attempt,
             Err(fault) => {
@@ -196,20 +199,18 @@ impl ImageGateway {
             Err(Lost::Unsent) => {
                 attempt.unsent();
                 let error = ImageError::Later { after_ms: None };
-                return Err(self.close(&mut attempt, &ticket, Outcome::Failed, error));
+                return Err(self.end(&mut attempt, &ticket, Outcome::Failed, error));
             }
             Err(Lost::Unknown) => return Err(ImageError::Uncertain(ticket)),
         };
-        if let Some(id) = reply.id.clone().filter(|id| !self.route.reveals(id)) {
-            attempt.receipt.provider_request_id = Some(id);
-        }
+        attempt.receipt.provider_request_id = reply.id.clone();
         if !(200..300).contains(&reply.status) {
             return Err(self.refused(&mut attempt, ticket, &reply));
         }
         let body = reply.json();
-        let result = match self.protocol {
-            ImageProtocol::OpenAi => openai::read(&mut attempt, &body),
-            ImageProtocol::Gemini => gemini::read(&mut attempt, &body),
+        let (made, told) = match self.protocol {
+            ImageProtocol::OpenAi => (openai::read(&mut attempt, &body), &body["data"]),
+            ImageProtocol::Gemini => (gemini::read(&mut attempt, &body), &body["steps"]),
             ImageProtocol::Flux => {
                 let Some(job) = self.accepted(&mut attempt, &body) else {
                     return Err(ImageError::Uncertain(ticket));
@@ -221,12 +222,23 @@ impl ImageGateway {
                 }
                 return self
                     .follow(&mut attempt, &ticket, &job, until, cancel)
-                    .await;
+                    .await
+                    .map(|mut result| {
+                        result.exact = Some(request.fits(&result.pictures));
+                        result
+                    });
             }
         };
-        match result {
-            Some(result) => self.deliver(&mut attempt, &ticket, result),
-            None => Err(self.close(&mut attempt, &ticket, Outcome::Failed, ImageError::Failed)),
+        match made {
+            Some(made) => {
+                let mut result = self.deliver(&mut attempt, &ticket, made);
+                result.exact = Some(request.fits(&result.pictures));
+                Ok(result)
+            }
+            // This is not the provider's own answer, so it says nothing about
+            // the work.
+            None if !told.is_array() => Err(ImageError::Uncertain(ticket)),
+            None => Err(self.end(&mut attempt, &ticket, Outcome::Failed, ImageError::Failed)),
         }
     }
 
@@ -246,7 +258,7 @@ impl ImageGateway {
     }
 
     /// End a request whose result is known.
-    fn close(
+    fn end(
         &self,
         attempt: &mut Attempt,
         ticket: &Ticket,
@@ -259,26 +271,31 @@ impl ImageGateway {
         error
     }
 
+    /// The request stays open until the host has stored the pictures.
     fn deliver(
         &self,
         attempt: &mut Attempt,
         ticket: &Ticket,
-        result: ImageResult,
-    ) -> Result<ImageResult, ImageError> {
+        (pictures, quality): Made,
+    ) -> ImageResult {
         attempt.receipt.outcome = Outcome::Completed;
-        let _ = self.jobs.settle(ticket);
-        Ok(result)
+        ImageResult {
+            ticket: ticket.clone(),
+            pictures,
+            quality: quality.filter(|text| !self.route.reveals(text)),
+            exact: None,
+        }
     }
 
     fn refused(&self, attempt: &mut Attempt, ticket: Ticket, reply: &Reply) -> ImageError {
-        // Something between here and the provider gave up waiting. The
-        // provider may have finished.
-        if matches!(reply.status, 408 | 502 | 504 | 520..=599) {
+        // Something between here and the provider may have given up, or the
+        // provider may have failed after its work.
+        if !refused_unbilled(reply.status) {
             return ImageError::Uncertain(ticket);
         }
         attempt.rejected();
         if moderated(&reply.json()) {
-            return self.close(attempt, &ticket, Outcome::Refused, ImageError::Moderated);
+            return self.end(attempt, &ticket, Outcome::Refused, ImageError::Moderated);
         }
         let fault = fault(reply);
         let outcome = if fault == Fault::Rejected {
@@ -296,7 +313,7 @@ impl ImageGateway {
             },
             fault => failure(fault),
         };
-        self.close(attempt, &ticket, outcome, error)
+        self.end(attempt, &ticket, outcome, error)
     }
 
     /// The job that a provider took on.
@@ -322,20 +339,12 @@ impl ImageGateway {
         let root = &self.route.root;
         let own = (url.scheme(), url.host_str(), url.port_or_known_default())
             == (root.scheme(), root.host_str(), root.port_or_known_default());
-        // Its regions have hosts of their own.
-        let family = |url: &Url| {
-            url.scheme() == "https"
-                && url.port().is_none()
-                && url
-                    .host_str()
-                    .is_some_and(|host| host == "bfl.ai" || host.ends_with(".bfl.ai"))
-        };
         let sound = url.username().is_empty()
             && url.password().is_none()
             && url.fragment().is_none()
             && poll.len() <= 2000
-            && !self.route.reveals(poll);
-        (sound && (own || family(&url) && family(root))).then_some(url)
+            && !self.route.address_reveals(poll);
+        (sound && (own || flux::family(&url) && flux::family(root))).then_some(url)
     }
 
     /// Ask about a job until its result is known or the time is over. These
@@ -362,23 +371,18 @@ impl ImageGateway {
                 flux::State::Working => {}
                 flux::State::Ready(body) => {
                     flux::count(attempt, &body);
-                    if let Some(result) = self.picture(&body, until, cancel).await {
-                        return self.deliver(attempt, ticket, result);
+                    if let Some(picture) = self.picture(&body, until, cancel).await {
+                        return Ok(self.deliver(attempt, ticket, (vec![picture], None)));
                     }
                     // The next answer names a fresh address.
                 }
                 flux::State::Moderated(body) => {
                     flux::count(attempt, &body);
-                    return Err(self.close(
-                        attempt,
-                        ticket,
-                        Outcome::Refused,
-                        ImageError::Moderated,
-                    ));
+                    return Err(self.end(attempt, ticket, Outcome::Refused, ImageError::Moderated));
                 }
                 flux::State::Failed(body) => {
                     flux::count(attempt, &body);
-                    return Err(self.close(attempt, ticket, Outcome::Failed, ImageError::Failed));
+                    return Err(self.end(attempt, ticket, Outcome::Failed, ImageError::Failed));
                 }
                 flux::State::Denied => return Err(ImageError::Access),
             }
@@ -394,15 +398,13 @@ impl ImageGateway {
     }
 
     /// The finished file lies on another host, which never receives the key.
-    async fn picture(&self, body: &Value, until: Instant, cancel: &Cancel) -> Option<ImageResult> {
+    /// An answer cannot point this computer at any other address.
+    async fn picture(&self, body: &Value, until: Instant, cancel: &Cancel) -> Option<Picture> {
         let url = Url::parse(body["result"]["sample"].as_str()?).ok()?;
-        let local = crate::live::loopback(&url);
-        let allowed = if local {
-            crate::live::loopback(&self.route.root)
-        } else {
-            url.scheme() == "https"
-        };
-        if !allowed || self.route.reveals(url.as_str()) {
+        let root = &self.route.root;
+        let local = crate::live::loopback(&url) && crate::live::loopback(root);
+        let known = flux::family(&url) || url.origin() == root.origin();
+        if !(local || known) || self.route.address_reveals(url.as_str()) {
             return None;
         }
         let get = self.route.client.get(url);
@@ -411,10 +413,7 @@ impl ImageGateway {
         if reply.status != 200 {
             return None;
         }
-        Some(ImageResult {
-            pictures: vec![Picture::new(reply.bytes).ok()?],
-            quality: None,
-        })
+        Picture::new(reply.bytes).ok()
     }
 
     async fn fetch_open(
@@ -441,6 +440,7 @@ impl ImageGateway {
             Lane::Image,
             self.route.model.clone(),
             self.route.account.clone(),
+            self.route.key.clone(),
             self.route.clock.clone(),
             self.route.receipts.clone(),
         );
@@ -468,6 +468,10 @@ impl Images for ImageGateway {
     ) -> BoxFuture<'a, Result<ImageResult, ImageError>> {
         Box::pin(self.fetch_open(ticket, cancel))
     }
+
+    fn close(&self, ticket: &Ticket) -> Result<(), ImageError> {
+        self.jobs.settle(ticket).map_err(storage)
+    }
 }
 
 impl Subject for ImageGateway {
@@ -483,6 +487,10 @@ impl Subject for ImageGateway {
             let mut subject = self.clone();
             subject.route = self.route.for_trial();
             match subject.make(request, cancel).await {
+                // Nobody needs the picture of a trial again.
+                Ok(result) if self.jobs.settle(&result.ticket).is_err() => {
+                    Err(Trouble::Inconclusive)
+                }
                 Ok(result) => Ok(Output::Images {
                     files: result
                         .pictures

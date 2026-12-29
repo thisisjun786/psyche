@@ -336,6 +336,13 @@ async fn typed_vectors_of_two_models_refuse_to_be_compared() {
                 .unwrap(),
         );
     }
+    // Another server can use the same name for another model.
+    let elsewhere = Magpie::start(vec![]);
+    elsewhere.embeddings_asked(|_, text| Row::Vector(direction(text)));
+    let route = open(root(&elsewhere), "m-1", &book);
+    let embed = embed(route, EmbedProtocol::OpenAi, 2);
+    let theirs = embed.embeddings(&texts, Use::Stored, &cancel).await;
+    assert!(vectors[0].similarity(&theirs.unwrap()[0]).is_err());
     assert!(vectors[0].similarity(&vectors[0]).is_ok());
     assert!(vectors[0].similarity(&vectors[1]).is_err());
 }
@@ -646,8 +653,17 @@ async fn nothing_leaves_without_a_record_of_this_exact_route() {
     // The same model on another protocol was never tried.
     let other = RemoteEmbed::new(route.clone(), EmbedProtocol::Voyage, 2);
     let options = vec![Capability::EmbedStored, Capability::Dimensions(2)];
-    let foreign = record(other.route_key().unwrap(), options);
-    for route in [route.clone(), route.clone().verified(foreign)] {
+    let foreign = record(other.route_key().unwrap(), options.clone());
+    // Registered here by now, but probed on another server.
+    let here = RemoteEmbed::new(route.clone(), EmbedProtocol::OpenAi, 2);
+    let mut moved = (*record(here.route_key().unwrap(), options)).clone();
+    moved.probed.route.provider_or_endpoint =
+        RouteKey::endpoint("https://elsewhere.example").unwrap();
+    for route in [
+        route.clone(),
+        route.clone().verified(foreign),
+        route.clone().verified(Arc::new(moved)),
+    ] {
         let embed = RemoteEmbed::new(route.clone(), EmbedProtocol::OpenAi, 2);
         assert!(embed.embed(&texts, Use::Stored, &cancel).await.is_err());
         let rerank = RemoteRerank::new(route.clone(), RerankProtocol::Cohere);
@@ -759,7 +775,7 @@ async fn openai_makes_and_edits_pictures_with_a_transparent_mask() {
     );
 
     let request = full_edit();
-    gateway.create(&request, &cancel).await.unwrap();
+    let bought = gateway.create(&request, &cancel).await.unwrap();
     let sent = &server.requests()[1];
     assert_eq!(sent.path, "/v1/images/edits");
     let inputs = sent.body["images"].as_array().unwrap();
@@ -777,6 +793,11 @@ async fn openai_makes_and_edits_pictures_with_a_transparent_mask() {
         request.mask
     );
     assert!(Mask::read(&mask, Polarity::WhiteChanges).is_err());
+
+    assert_eq!((made.exact, bought.exact), (Some(false), Some(true)));
+    for result in [&made, &bought] {
+        gateway.close(&result.ticket).unwrap();
+    }
 
     // This provider cannot make that size, and says so before it is paid.
     let mut odd = ImageRequest::new("A red square.");
@@ -887,6 +908,11 @@ async fn a_flux_job_is_on_disk_before_the_first_question_about_it() {
     // The file lies elsewhere, so that request never carries the key.
     assert_eq!(sent[4].path, "/delivery/picture.png");
     assert!(!sent[4].headers.contains_key("x-key"));
+    // A crash before the host stores the picture must not lose it.
+    assert_eq!(gateway_open(folder.path()).len(), 1);
+    let again = gateway.create(&request, &Cancel::default()).await;
+    assert_eq!(again, Err(ImageError::Open(made.ticket.clone())));
+    gateway.close(&made.ticket).unwrap();
     assert!(gateway_open(folder.path()).is_empty());
     assert_eq!(book.outcomes(), [Outcome::Completed]);
     let receipt = book.last();
@@ -931,7 +957,7 @@ async fn an_interrupted_flux_job_is_fetched_later_and_never_bought_twice() {
     let again = gateway.create(&request, &Cancel::default()).await;
     assert_eq!(again, Err(ImageError::Open(ticket.clone())));
     let made = gateway.resume(&ticket, &Cancel::default()).await.unwrap();
-    assert_eq!(made.pictures, [plain(RED)]);
+    assert_eq!((&made.pictures[..], made.exact), (&[plain(RED)][..], None));
     let sent = server.requests();
     assert_eq!(sent.iter().filter(|sent| sent.method == "POST").count(), 1);
     // Both receipts name one purchase, and the budget counted it once.
@@ -944,6 +970,7 @@ async fn an_interrupted_flux_job_is_fetched_later_and_never_bought_twice() {
     let settled = purse.settled.lock().unwrap().clone();
     assert_eq!(settled.len(), 1);
     assert!(settled[0].0.incomplete, "an unknown amount is not free");
+    gateway.close(&ticket).unwrap();
     assert!(gateway_open(folder.path()).is_empty());
     let gone = gateway.resume(&ticket, &Cancel::default()).await;
     assert!(matches!(gone, Err(ImageError::Invalid(_))));
@@ -966,6 +993,129 @@ async fn a_flux_job_never_sends_the_key_to_another_host() {
 }
 
 #[tokio::test]
+async fn a_flux_result_points_at_no_other_address_and_never_spells_the_key() {
+    let coded: String = KEY.bytes().map(|b| format!("%{b:02X}")).collect();
+    let folder = tempfile::tempdir().unwrap();
+    for (at, address) in [
+        "https://10.0.0.8/picture.png".to_owned(),
+        "https://collector.example/picture.png".into(),
+        "https://bfl.ai.example/picture.png".into(),
+        format!("https://delivery.eu1.bfl.ai/{coded}"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let poll = Arc::new(Mutex::new(String::new()));
+        let own = poll.clone();
+        let server = Magpie::answering(move |request| {
+            let body = if request.method == "POST" {
+                json!({"id":"job-1","polling_url":*own.lock().unwrap()})
+            } else {
+                json!({"id":"job-1","status":"Ready","result":{"sample":address}})
+            };
+            Reply::Status(200, body.to_string())
+        });
+        *poll.lock().unwrap() = format!("{}/v1/get_result?id=1", root(&server));
+        let book = Book::default();
+        let route = open(root(&server), "flux-3.1-image", &book);
+        let jobs = folder.path().join(format!("jobs-{at}"));
+        let gateway = images(route, ImageProtocol::Flux, &jobs);
+        let gateway = gateway.waiting(Duration::from_millis(300));
+        let request = ImageRequest::new("A circle.");
+        let answer = gateway.create(&request, &Cancel::default()).await;
+        assert!(matches!(answer, Err(ImageError::Uncertain(_))));
+
+        // The same for the address that reports progress.
+        gateway
+            .close(&answer.map(|_| ()).err().and_then(ticket_of).unwrap())
+            .unwrap();
+        *poll.lock().unwrap() = format!("{}/v1/{coded}", root(&server));
+        let _ = gateway.create(&request, &Cancel::default()).await;
+        let stored = std::fs::read_to_string(jobs).unwrap();
+        assert!(!stored.contains(&coded));
+    }
+}
+
+fn ticket_of(error: ImageError) -> Option<Ticket> {
+    match error {
+        ImageError::Uncertain(ticket) | ImageError::Open(ticket) => Some(ticket),
+        _ => None,
+    }
+}
+
+#[tokio::test]
+async fn a_key_in_an_answer_or_split_over_two_texts_goes_nowhere() {
+    let row = json!({"index":0,"relevance_score":0.5});
+    let body =
+        json!({"id":KEY,"model":"m","results":[row],"meta":{"billed_units":{"search_units":1}}});
+    let decision = json!({"model":KEY,"answers":{"q0":{"type":"noul","noul":0.5}},
+        "usage":{"input_tokens":1,"output_tokens":1}});
+    let server = Magpie::start(vec![
+        Reply::Status(200, body.to_string()),
+        Reply::Status(200, decision.to_string()),
+    ]);
+    let book = Book::default();
+    let cancel = Cancel::default();
+    let rerank = rerank(open(root(&server), "m", &book), RerankProtocol::Cohere);
+    let one = lines(&["one"]);
+    rerank.rerank("q", &one, None, &cancel).await.unwrap();
+    let decide = decider(&server.base_url(), DecisionProtocol::SystemOne, &book);
+    let answer = decide
+        .send(&[question(1, "yes?", Primitive::Noul)], &cancel)
+        .await;
+    assert!(answer.answers.is_err());
+    assert_eq!(answer.usage.unwrap().tokens.model, None);
+    assert_eq!(book.all().len(), 2);
+    assert!(!format!("{:?}", book.all()).contains(KEY));
+
+    let (left, right) = KEY.split_at(9);
+    let (hidden_left, hidden_right) = HIDDEN.split_at(5);
+    for halves in [[left, right], [hidden_left, hidden_right]] {
+        let texts = lines(&halves);
+        assert!(rerank.rerank("q", &texts, None, &cancel).await.is_err());
+        let last = lines(&halves[1..]);
+        assert!(
+            rerank
+                .rerank(halves[0], &last, None, &cancel)
+                .await
+                .is_err()
+        );
+    }
+    let halves = [
+        question(1, left, Primitive::Noul),
+        question(2, right, Primitive::Noul),
+    ];
+    assert!(decide.send(&halves, &cancel).await.answers.is_err());
+    assert_eq!(server.requests().len(), 2);
+}
+
+#[tokio::test]
+async fn a_server_fault_may_have_cost_something_but_a_refusal_did_not() {
+    let billed = json!({"usage":{"total_tokens":9,"cost":0.000002}}).to_string();
+    for (status, body, tokens, cost, incomplete, outcome) in [
+        (504, "{}".to_owned(), 0, None, true, Outcome::Unknown),
+        (500, billed, 9, Some(2), false, Outcome::Unknown),
+        (400, "{}".into(), 0, None, false, Outcome::Refused),
+    ] {
+        let server = Magpie::start(vec![Reply::Status(status, body)]);
+        let book = Book::default();
+        let purse = Arc::new(Purse::default());
+        let route = open(root(&server), "m", &book).metered(purse.clone(), Task::Memory);
+        let rerank = rerank(route, RerankProtocol::Voyage);
+        let texts = lines(&["one"]);
+        let answer = rerank.rerank("q", &texts, None, &Cancel::default()).await;
+        assert!(answer.is_err());
+        let (charge, _) = purse.settled.lock().unwrap()[0];
+        assert_eq!(
+            (charge.tokens, charge.cost_micros, charge.incomplete),
+            (tokens, cost, incomplete),
+            "{status}"
+        );
+        assert_eq!(book.outcomes(), [outcome]);
+    }
+}
+
+#[tokio::test]
 async fn only_a_known_result_closes_an_image_request() {
     let moderated =
         json!({"error":{"code":"moderation_blocked","type":"image_generation_user_error"}});
@@ -979,6 +1129,17 @@ async fn only_a_known_result_closes_an_image_request() {
         ),
         (
             Reply::Status(504, "{}".into()),
+            ImageError::Uncertain(ticket()),
+            Outcome::Unknown,
+        ),
+        (
+            Reply::Status(500, "{}".into()),
+            ImageError::Uncertain(ticket()),
+            Outcome::Unknown,
+        ),
+        // Something in between can answer for the provider.
+        (
+            Reply::Status(200, "{}".into()),
             ImageError::Uncertain(ticket()),
             Outcome::Unknown,
         ),
@@ -1005,7 +1166,7 @@ async fn only_a_known_result_closes_an_image_request() {
             Outcome::Failed,
         ),
         (
-            Reply::Status(200, "{}".into()),
+            Reply::Status(200, json!({"data":[]}).to_string()),
             ImageError::Failed,
             Outcome::Failed,
         ),

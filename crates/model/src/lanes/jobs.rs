@@ -60,11 +60,20 @@ impl FileJobs {
             use std::os::unix::fs::OpenOptionsExt;
             options.mode(0o600);
         }
-        let new = !self.path.exists();
         let mut file = options.open(&self.path).map_err(storage)?;
         file.lock().map_err(storage)?;
         #[cfg(unix)]
-        if new {
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mut rights = file.metadata().map_err(storage)?.permissions();
+            if rights.mode() & 0o077 != 0 {
+                rights.set_mode(0o600);
+                file.set_permissions(rights).map_err(storage)?;
+            }
+        }
+        // Whoever created the file may not have reached this point.
+        #[cfg(unix)]
+        if file.metadata().map_err(storage)?.len() == 0 {
             // The name has to survive a crash as well as the content.
             let folder = self.path.parent().filter(|p| !p.as_os_str().is_empty());
             File::open(folder.unwrap_or(std::path::Path::new(".")))
@@ -211,6 +220,12 @@ mod tests {
             reopened.settle(&Ticket("none".into())),
             Err(JobError::Unknown)
         );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let open = std::fs::Permissions::from_mode(0o644);
+            std::fs::set_permissions(&path, open).unwrap();
+        }
         std::fs::write(&path, "damaged\n").unwrap();
         assert_eq!(reopened.begin("digest"), Err(JobError::Storage));
         #[cfg(unix)]

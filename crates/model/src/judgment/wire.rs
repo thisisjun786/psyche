@@ -216,7 +216,9 @@ pub(super) fn decode(
 }
 
 fn share(value: &Value) -> Option<f32> {
-    value.as_f64().map(|share| share as f32)
+    // Rounding to `f32` could hide a number that is slightly out of range.
+    let share = value.as_f64().filter(|share| (0.0..=1.0).contains(share));
+    share.map(|share| share as f32)
 }
 
 /// An answer that does not fit its question makes the whole batch unusable.

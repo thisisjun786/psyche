@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
-use super::{Attempt, Call, Encoded, unsupported};
+use super::{Attempt, Call, Encoded, Made, unsupported};
 use base64::{Engine, prelude::BASE64_STANDARD};
-use psyche_outlets::image::{Frame, ImageRequest, ImageResult, Picture, Polarity};
+use psyche_outlets::image::{Frame, ImageRequest, Picture, Polarity};
 use serde_json::{Value, json};
 
 /// Pins the shape of requests and answers.
@@ -62,7 +62,7 @@ pub(super) fn encode(model: &str, prompt: &str, request: &ImageRequest) -> Encod
     })
 }
 
-pub(super) fn read(attempt: &mut Attempt, body: &Value) -> Option<ImageResult> {
+pub(super) fn read(attempt: &mut Attempt, body: &Value) -> Option<Made> {
     let usage = &body["usage"];
     attempt.receipt.input_tokens = usage["total_input_tokens"].as_u64();
     attempt.receipt.output_tokens = usage["total_output_tokens"].as_u64();
@@ -83,8 +83,5 @@ pub(super) fn read(attempt: &mut Attempt, body: &Value) -> Option<ImageResult> {
         .collect();
     let pictures = pictures.filter(|pictures| !pictures.is_empty())?;
     attempt.unit("images", &json!(pictures.len()));
-    Some(ImageResult {
-        pictures,
-        quality: None,
-    })
+    Some((pictures, None))
 }

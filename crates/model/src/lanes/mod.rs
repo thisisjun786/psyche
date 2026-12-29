@@ -66,6 +66,12 @@ impl From<Fault> for Trouble {
     }
 }
 
+/// Whether this status means that the provider did no work. After a timeout or
+/// a fault of a server it may have.
+pub(crate) fn refused_unbilled(status: u16) -> bool {
+    (400..500).contains(&status) && status != 408
+}
+
 /// What a failed HTTP status means.
 pub(crate) fn fault(reply: &Reply) -> Fault {
     let body = reply.json();

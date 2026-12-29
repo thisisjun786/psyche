@@ -3,7 +3,9 @@
 use super::{Attempt, Fault, Reply, Route, decimal};
 use psyche_outlets::{
     BoxFuture, Cancel, Embed, PortError, Use,
-    capability::{Capability, InvalidRoute, Lane, Output, RouteKey, Subject, Trial, Trouble},
+    capability::{
+        Capability, InvalidRoute, Lane, Output, RouteKey, Subject, Trial, Trouble, digest,
+    },
     receipt::Outcome,
 };
 use serde_json::{Value, json};
@@ -62,15 +64,23 @@ impl RemoteEmbed {
     /// that many.
     #[must_use]
     pub fn new(route: Route, protocol: EmbedProtocol, dims: usize) -> Self {
-        // The way of telling purposes apart changes the vectors too.
-        let name = format!("{}/{}", protocol.name(), route.model);
-        Self {
+        let mut embed = Self {
             route,
             protocol,
             dims,
             sized: true,
-            name,
-        }
+            name: String::new(),
+        };
+        // The way of telling purposes apart changes the vectors too. Two
+        // servers can also use one name for different models.
+        let server = digest(embed.route.path(&embed.path()).as_str().as_bytes());
+        embed.name = format!(
+            "{}/{}@{}",
+            protocol.name(),
+            embed.route.model,
+            &server[..12]
+        );
+        embed
     }
 
     /// For a model of a fixed size that refuses to be asked for one.

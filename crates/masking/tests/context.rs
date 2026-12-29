@@ -82,6 +82,40 @@ fn evidence_for_a_card_or_credential_still_hides_the_value() {
 }
 
 #[test]
+fn escaped_package_names_keep_their_original_secret_ancestor() {
+    let text = "password: {\n  note: {},\n  \"input-\\u006ftp\": \"^1.2.4\"\n}\n";
+    let public = text.replace("password", "dependencies");
+    assert!(!model_content(text).contains("^1.2.4"));
+    assert!(!file_content(text, false).contains("^1.2.4"));
+    assert_eq!(model_content(&public), public);
+    assert_eq!(file_content(&public, false), public);
+}
+
+#[test]
+fn a_stream_can_release_closed_secret_sections() {
+    for (open, close) in [
+        ("[password]\nnote = 'ok'\n", "[dependencies]\n"),
+        ("password:\n  note: ok\n", "public: 42\n"),
+        ("password: {\n  note: {},\n}\n", "public: 42\n"),
+        ("password = \"\"\"\nexample\n", "\"\"\"\n"),
+    ] {
+        assert!(psyche_masking::continues_line(open), "{open}");
+        assert!(
+            !psyche_masking::continues_line(&format!("{open}{close}")),
+            "{open}{close}"
+        );
+    }
+}
+
+#[test]
+fn early_field_checks_preserve_token_markers() {
+    let text = format!(r#"{{"api_token":"sk-{}"}}"#, "z".repeat(30));
+    let expected = r#"{"api_token":"«redacted:sk-…»"}"#;
+    assert_eq!(model_content(&text), expected);
+    assert_eq!(file_content(&text, false), expected);
+}
+
+#[test]
 fn a_stream_retains_payment_context_until_the_value_arrives() {
     for label in ["card", "payment", "Billing", "Paid with", "결제"] {
         let line = format!("{label}\n");

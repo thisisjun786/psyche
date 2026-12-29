@@ -1,0 +1,9 @@
+{
+  "ref": "crates/masking/src/lib.rs",
+  "kind": "Offline regression tests",
+  "date": "2026-12-30",
+  "finding": "Splitting package names at hyphens made input-otp a code label. A digit and four characters were enough to hide ^1.2.4. The same decision hid versions in decoded JSON and blocked otherwise valid tool arguments.",
+  "takeaway": "Use the direct field name and the complete version together. Keep checking other fields and outer labels.",
+  "avoid": "Do not exempt an entire manifest, package name or version-shaped value from secret checks.",
+  "limit": "Synthetic inputs exercise local masking. No live provider was called."
+}

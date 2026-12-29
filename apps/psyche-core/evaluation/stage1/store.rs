@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 //! Seed verbatim, one-claim-per-line inputs. No extractor gets to see a question.
 use super::{Arm, JUNE, Memory, NOW, baselines, plan};
+use crate::experiential::{Client, settings_key};
 use psyche_cognition::mind::{
     authority::{Role, publish_past},
     claim::{Claim, Moment, Ref},
@@ -257,7 +258,7 @@ impl Store {
                         let ask = tokio::task::spawn_blocking(move || {
                             let mut calls = vec![];
                             let answer: Option<Value> = crate::runner::invoke(
-                                None,
+                                crate::runner::Route::Riya(&Client::open(settings_key())),
                                 "store",
                                 &system,
                                 Value::String(input),

@@ -4,6 +4,10 @@ use psyche_outlets::{At, BoxFuture, Cancel, Owner, judgment::*};
 use psyche_runtime::judgment::{JudgmentHost, JudgmentReceipt, JudgmentRunner};
 use std::sync::Arc;
 
+#[path = "../evaluation/experiential.rs"]
+mod experiential;
+use experiential::{Client, MAX_OUTPUT, any_key};
+
 struct Host;
 impl JudgmentHost for Host {
     fn is_current(&self, scope: &JudgmentScope) -> bool {
@@ -191,10 +195,6 @@ async fn responsibility_changes_only_after_acceptance_and_recording() {
 #[ignore = "uses the configured Experiential writing model"]
 async fn paired_writer_never_promotes_ties_or_regressions() {
     use psyche_runtime::advice::{Comparison, Mode, Site};
-    use std::{
-        io::Write,
-        process::{Command, Stdio},
-    };
 
     fn write(action: psyche_behavior::advice::Action<'_>) -> u32 {
         let instruction = match action {
@@ -202,32 +202,12 @@ async fn paired_writer_never_promotes_ties_or_regressions() {
             Clarify => r#"Do not answer yet. Return exactly this JSON: {"answer":"ASK"}"#,
             _ => panic!("unexpected action"),
         };
-        let mut child = Command::new("python3")
-            .arg(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/evaluation/experiential.py"
-            ))
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .unwrap();
-        let prompt = serde_json::json!({
-            "system": instruction,
-            "user": "The ferry leaves from Dover. Which port does it leave from?"
-        });
-        child
-            .stdin
-            .take()
-            .unwrap()
-            .write_all(prompt.to_string().as_bytes())
-            .unwrap();
-        let result = child.wait_with_output().unwrap();
-        assert!(result.status.success());
-        let result: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
-        assert!(result["tokens"].as_u64().is_some_and(|n| n > 0));
+        let client = Client::open(any_key()).unwrap();
+        let user = "The ferry leaves from Dover. Which port does it leave from?";
+        let result = client.complete(instruction, user, MAX_OUTPUT).unwrap();
+        assert!(result.tokens.is_some_and(|n| n > 0));
         // The client forwards only answers it could decode as JSON.
-        let answer: serde_json::Value =
-            serde_json::from_str(result["content"].as_str().unwrap()).unwrap();
+        let answer: serde_json::Value = serde_json::from_str(&result.content).unwrap();
         let answer = answer["answer"].as_str().unwrap().trim();
         u32::from(answer.eq_ignore_ascii_case("Dover"))
     }

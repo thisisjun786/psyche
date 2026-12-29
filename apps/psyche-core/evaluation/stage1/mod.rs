@@ -12,6 +12,10 @@ mod practice;
 mod store;
 #[cfg(test)]
 mod tests;
+use crate::{
+    experiential::{Client, settings_key},
+    runner::Route,
+};
 use cases::*;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -341,7 +345,7 @@ impl Prepared {
     fn read(self, trial: usize) -> Result<Cell, String> {
         let mut calls = vec![];
         let reply: Option<Reply> = crate::runner::invoke(
-            None,
+            Route::Riya(&Client::open(settings_key())),
             "stage1",
             self.settings["system"].as_str().unwrap(),
             self.prompt(),

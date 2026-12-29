@@ -1076,9 +1076,14 @@
         "review-restate-rust-sdk",
         "review-senpi",
         "icarus-session-admission",
-        "icarus-session-replay"
+        "icarus-session-replay",
+        "tool-output-boundary"
       ],
       "decision_lines": [
+        {
+          "name": "Tool result boundary",
+          "line": "Messages, Responses and Chat frame each tool result block once. Embedded end tags stay inside the data. The journal keeps the original result."
+        },
         {
           "name": "단일 실행 경로",
           "line": "에이전트의 실행은 모두 이카루스를 거치고, 코어는 권한과 저널 기록을 확인한다."
@@ -1117,7 +1122,8 @@
         238,
         251,
         252,
-        253
+        253,
+        479
       ],
       "proof": {
         "commit": "b4f3c4fcfdf309306da9959bb744ced8b1b53ce6",
@@ -1448,7 +1454,8 @@
       "evidence": [
         "review-deepseek-kv-cache",
         "harness-instruction-and-eval-study",
-        "pieria-harness-verification"
+        "pieria-harness-verification",
+        "tool-output-boundary"
       ],
       "decision_lines": [
         {
@@ -1469,7 +1476,7 @@
         },
         {
           "name": "세션 고정 경계",
-          "line": "1층·2층의 절차 또는 키트·4층과 이름순 도구 정의를 고정한다. crates/model/src/wire.rs의 키 입력인 경로(lane)·모델·고정 지시·도구 이름·설명·스키마를 유지한다."
+          "line": "1층·2층의 절차 또는 키트·4층과 이름순 도구 정의를 고정한다. crates/outlets/src/wire.rs의 키 입력인 경로(lane)·모델·고정 지시·도구 이름·설명·스키마를 유지한다."
         },
         {
           "name": "턴별 추가",
@@ -1499,7 +1506,8 @@
         "도구 등록 순서를 뒤집어도 접두부가 같고 대조군에서 고정 지시나 도구 스키마 한 바이트를 바꾸면 차이를 검출한다 (test)"
       ],
       "issues": [
-        338
+        338,
+        479
       ],
       "proof": {
         "commit": "f2139a40799fa42fb4d554c03972a459862a78aa",

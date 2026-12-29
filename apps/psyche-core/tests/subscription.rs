@@ -133,11 +133,11 @@ fn streams(output: &Output) -> (String, String) {
 
 #[test]
 fn psyche_runs_checks_masks_and_records_every_tool_call() {
-    let touch = json!({"command":"touch made-by-shell"});
+    let write = json!({"command":"printf created > made-by-shell"});
     let setup = Setup::new(json!({"first":{"helper":true,"replies":[
         {"content":[
             call("r1", "read", json!({"path":"note.txt"})),
-            call("s1", "shell", touch)
+            call("s1", "shell", write)
         ],"stop":"tool_use"},
         text("ALL DONE")
     ]}}));
@@ -154,7 +154,8 @@ fn psyche_runs_checks_masks_and_records_every_tool_call() {
     assert_eq!(sent.len(), 2);
     let results = &sent[1]["messages"][2]["content"];
     let read = results[0]["content"][0]["text"].as_str().unwrap();
-    assert!(read.contains("The key is"), "{read}");
+    assert!(read.starts_with("<tool_output>\nThe key is"), "{read}");
+    assert!(read.ends_with("\n</tool_output>"));
     assert_eq!(results[1]["is_error"], true);
     let log = fs::read_to_string(setup.path().join("client/log.jsonl")).unwrap();
     assert!(!log.contains(KEY));
@@ -177,7 +178,7 @@ fn a_granted_tool_runs_and_a_masked_answer_restarts_the_client() {
     let setup = Setup::new(json!({"first":{"replies":[
         {"content":[
             {"type":"text","text":secret},
-            call("s1", "shell", json!({"command":"touch made-by-shell"}))
+            call("s1", "shell", json!({"command":"printf created > made-by-shell"}))
         ],"stop":"tool_use"},
         text("ALL DONE"),
         // The new file asks once for a check.
@@ -187,7 +188,10 @@ fn a_granted_tool_runs_and_a_masked_answer_restarts_the_client() {
     let (stdout, stderr) = streams(&output);
     assert!(output.status.success(), "{stderr}");
     assert!(!stdout.contains(KEY));
-    assert!(setup.path().join("work/made-by-shell").exists());
+    assert_eq!(
+        fs::read(setup.path().join("work/made-by-shell")).unwrap(),
+        b"created"
+    );
     // The first client remembers the unmasked text, so it may not continue.
     assert_eq!(setup.clients(), 2);
     let sent = setup.log("request");

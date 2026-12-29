@@ -197,8 +197,14 @@ impl Model for Script {
                     assert_eq!(slot["tool_use_id"], id);
                     assert_eq!(slot["is_error"], id == "middle");
                 }
-                assert_eq!(slots[0]["content"], "slow data");
-                assert_eq!(slots[2]["content"], "fast data");
+                assert_eq!(
+                    slots[0]["content"],
+                    "<tool_output>\nslow data\n</tool_output>"
+                );
+                assert_eq!(
+                    slots[2]["content"],
+                    "<tool_output>\nfast data\n</tool_output>"
+                );
                 [Piece::Text("batch finished".into()), Piece::End(Stop::Done)]
             } else {
                 let body: serde_json::Value = serde_json::from_slice(&wire.bytes).unwrap();
@@ -217,7 +223,10 @@ impl Model for Script {
                             .contains("unknown")
                     );
                 } else {
-                    assert_eq!(result["content"], "sample data");
+                    assert_eq!(
+                        result["content"],
+                        "<tool_output>\nsample data\n</tool_output>"
+                    );
                     assert_eq!(result["is_error"], false);
                 }
                 [Piece::Text("finished".into()), Piece::End(Stop::Done)]

@@ -236,7 +236,9 @@ impl Model for Conversation {
                         assert_eq!(block["is_error"], true);
                         assert!(text.contains("could not be confirmed as ended"), "{text}");
                     }
-                    "read" | "retry" => assert_eq!(text, "sample data"),
+                    "read" | "retry" => {
+                        assert_eq!(text, "<tool_output>\nsample data\n</tool_output>")
+                    }
                     _ => panic!("unexpected tool result {block}"),
                 }
                 answer(id)

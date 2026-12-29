@@ -1,0 +1,301 @@
+// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+//! Recall by meaning, end to end. Settings come from the environment, so a
+//! host with scripted models runs in a child process.
+#[allow(dead_code)]
+mod support;
+
+use psyche_cognition::mind::ports::{Embed, Judge, PortError, Use};
+use psyche_core::{cli, live::App, models::RecallModels, program};
+use psyche_embed::{DEFAULT_EMBED, DEFAULT_JUDGE};
+use psyche_outlets::{BoxFuture, Cancel};
+use serde_json::{Value, json};
+use std::{
+    path::Path,
+    process::{Command, Output, Stdio},
+    sync::Arc,
+    time::{Duration, Instant},
+};
+use support::Gateway;
+
+const QUESTION: &str = "Any tips to keep the kitchen clean?";
+const MEMORY: &str = "We installed a granite countertop near the sink.";
+const DISTRACTOR: &str = "Yesterday Omar polished some hallway mirrors.";
+const UNRELATED: &str = "The train to Leeds leaves at noon.";
+const NOTICE: &str = "psyche models fetch";
+
+/// Places the distractor nearest the question and the memory just behind it.
+struct Scripted;
+
+/// Stored lines take far longer than a session may stay open for them.
+struct Slow;
+
+impl Embed for Slow {
+    fn name(&self) -> &str {
+        "slow"
+    }
+    fn dims(&self) -> usize {
+        2
+    }
+    fn embed<'a>(
+        &'a self,
+        texts: &'a [String],
+        purpose: Use,
+        cancel: &'a Cancel,
+    ) -> BoxFuture<'a, Result<Vec<Vec<f32>>, PortError>> {
+        Box::pin(async move {
+            if purpose == Use::Stored {
+                eprintln!("SLOW BATCH");
+                tokio::time::sleep(Duration::from_secs(60)).await;
+            }
+            Scripted.embed(texts, purpose, cancel).await
+        })
+    }
+}
+
+impl Embed for Scripted {
+    fn name(&self) -> &str {
+        "scripted"
+    }
+    fn dims(&self) -> usize {
+        2
+    }
+    fn embed<'a>(
+        &'a self,
+        texts: &'a [String],
+        purpose: Use,
+        _: &'a Cancel,
+    ) -> BoxFuture<'a, Result<Vec<Vec<f32>>, PortError>> {
+        let rows = texts.iter().map(|text| {
+            if purpose == Use::Stored && text == MEMORY {
+                eprintln!("STORED VECTOR");
+            }
+            match text.as_str() {
+                QUESTION => vec![1.0, 0.0],
+                DISTRACTOR => vec![0.96, 0.28],
+                MEMORY => vec![0.8, 0.6],
+                _ => vec![-1.0, 0.0],
+            }
+        });
+        let rows = rows.collect();
+        Box::pin(async { Ok(rows) })
+    }
+}
+
+impl Judge for Scripted {
+    fn score<'a>(
+        &'a self,
+        question: &'a str,
+        texts: &'a [String],
+        _: &'a Cancel,
+    ) -> BoxFuture<'a, Result<Vec<f32>, PortError>> {
+        assert_eq!(question, QUESTION);
+        let rows = texts.iter().map(|t| f32::from(t.contains(MEMORY)));
+        let rows = rows.collect();
+        Box::pin(async { Ok(rows) })
+    }
+}
+
+#[test]
+fn scripted_host() {
+    let Ok(models) = std::env::var("PSYCHE_TEST_MODELS") else {
+        return;
+    };
+    let app = App::default();
+    let embed: Option<Arc<dyn Embed>> = match models.as_str() {
+        "none" => None,
+        "slow" => Some(Arc::new(Slow)),
+        _ => Some(Arc::new(Scripted)),
+    };
+    let app = app.with_recall_models(RecallModels {
+        embed,
+        judge: models.contains("judge").then(|| Arc::new(Scripted) as _),
+    });
+    let exit = program::execute(
+        &app,
+        cli::parse(arguments("today", "moirai", QUESTION)).unwrap(),
+        &std::env::current_dir().unwrap(),
+        std::io::empty(),
+        &mut std::io::stderr(),
+        &mut std::io::stderr(),
+    );
+    assert!(matches!(exit, Ok(cli::Exit::Success)));
+}
+
+fn arguments(session: &str, engines: &str, text: &str) -> Vec<String> {
+    let line = [
+        "run",
+        "--model",
+        "fixture",
+        "--session",
+        session,
+        "--engines",
+        engines,
+        text,
+    ];
+    line.map(String::from).into()
+}
+
+fn done() -> String {
+    let item = json!({"type":"message","role":"assistant",
+        "content":[{"type":"output_text","text":"DONE"}]});
+    let event = json!({"type":"response.completed","response":{"output":[item]}});
+    format!("data: {event}\n\n")
+}
+
+struct Home(tempfile::TempDir);
+
+impl Home {
+    /// Three earlier conversations, one line each.
+    fn new() -> Self {
+        let home = Self(tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap());
+        std::fs::create_dir(home.path().join("work")).unwrap();
+        for (i, text) in [MEMORY, DISTRACTOR, UNRELATED].into_iter().enumerate() {
+            let mut command = support::binary();
+            command.args(arguments(&format!("day-{i}"), "none", text));
+            home.finish(&mut command);
+        }
+        home
+    }
+
+    fn path(&self) -> &Path {
+        self.0.path()
+    }
+
+    /// Returns what the chat model received and the messages on stderr.
+    fn finish(&self, command: &mut Command) -> (String, String) {
+        // The background worker may also ask. It gets no usable answer.
+        let gateway = Gateway::routed(1000, |_| Some(done()));
+        let output = command
+            .current_dir(self.path().join("work"))
+            .env("PSYCHE_HOME", self.path())
+            .env("PSYCHE_FORMAT", "openai-responses")
+            .env("ICARUS_BASE_URL", gateway.base_url())
+            .env("ICARUS_API_KEY", "local")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let log = errors(&output);
+        assert!(output.status.success(), "{log}");
+        let requests = gateway.requests();
+        let chat = |r: &&Value| r["text"]["format"].is_null();
+        let chat = requests.iter().find(chat).unwrap();
+        (chat["input"].to_string(), log)
+    }
+
+    /// Ask in a new conversation, through a host with the named models.
+    fn ask(self, models: &str) -> (String, String) {
+        let built = support::binary().get_program().to_owned();
+        let bin = self.path().join("bin");
+        std::fs::create_dir(&bin).unwrap();
+        // An installed product has its worker beside it.
+        let host = bin.join("host");
+        std::fs::hard_link(std::env::current_exe().unwrap(), &host).unwrap();
+        let worker = Path::new(&built).with_file_name("psyche-worker");
+        std::fs::hard_link(worker, bin.join("psyche-worker")).unwrap();
+        let mut command = Command::new(host);
+        command
+            .env_clear()
+            .args(["--exact", "scripted_host", "--nocapture"])
+            .env("PSYCHE_TEST_MODELS", models);
+        self.finish(&mut command)
+    }
+
+    /// Ask in a new conversation, through the shipped command.
+    fn ask_shipped(self, settings: &[(&str, &str)], question: &str) -> (String, String) {
+        let mut command = support::binary();
+        command
+            .envs(settings.iter().copied())
+            .args(arguments("today", "moirai", question));
+        self.finish(&mut command)
+    }
+}
+
+fn errors(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stderr).into_owned()
+}
+
+#[test]
+fn vectors_find_and_the_judge_orders_what_shared_words_miss() {
+    let (sent, log) = Home::new().ask("none");
+    assert!(!sent.contains(MEMORY), "{sent}");
+    assert!(!log.contains("STORED VECTOR"));
+
+    let (sent, log) = Home::new().ask("embed");
+    assert!(log.contains("STORED VECTOR"), "{log}");
+    let place = |sent: &str, text| sent.find(text).unwrap_or_else(|| panic!("{text}: {sent}"));
+    assert!(place(&sent, DISTRACTOR) < place(&sent, MEMORY), "{sent}");
+
+    let (sent, _) = Home::new().ask("embed,judge");
+    assert!(place(&sent, MEMORY) < place(&sent, DISTRACTOR), "{sent}");
+}
+
+#[test]
+fn a_run_ends_while_the_background_worker_is_still_embedding() {
+    let home = Home::new();
+    let start = Instant::now();
+    let (_, log) = home.ask("slow");
+    assert!(log.contains("still indexing"), "{log}");
+    // Opening gave up on the first batch. The worker normally begins another.
+    assert!(log.contains("SLOW BATCH"), "{log}");
+    assert!(start.elapsed() < Duration::from_secs(40), "{log}");
+}
+
+#[test]
+fn an_empty_cache_keeps_word_search_and_says_how_to_fetch() {
+    let question = "Which countertop did we install?";
+    let (sent, log) = Home::new().ask_shipped(&[], question);
+    assert!(sent.contains(MEMORY), "{sent}");
+    assert_eq!(log.matches(NOTICE).count(), 1, "{log}");
+
+    let off = [("PSYCHE_EMBED_MODEL", "off"), ("PSYCHE_JUDGE_MODEL", "off")];
+    let (sent, log) = Home::new().ask_shipped(&off, question);
+    assert!(sent.contains(MEMORY), "{sent}");
+    assert!(!log.contains(NOTICE), "{log}");
+}
+
+#[test]
+fn fetch_checks_its_settings_before_any_download() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = dir.path().join("models");
+    for (args, name, value, code) in [
+        (&["models"][..], "HOME", "/missing", 2),
+        (&["models", "fetch", "extra"], "HOME", "/missing", 2),
+        (&["models", "fetch"], "PSYCHE_JUDGE_MODEL", "other", 3),
+        (&["models", "fetch"], "PSYCHE_EMBED_MODEL", "other", 3),
+        (&["models", "fetch"], "PSYCHE_EMBED_MODEL", DEFAULT_JUDGE, 3),
+        (&["models", "fetch"], "PSYCHE_JUDGE_MODEL", DEFAULT_EMBED, 3),
+    ] {
+        let mut command = support::binary();
+        if name != "HOME" {
+            command.env("PSYCHE_EMBED_CACHE", &cache);
+        }
+        let output = command.args(args).env(name, value).output().unwrap();
+        assert_eq!(output.status.code(), Some(code), "{}", errors(&output));
+        assert!(output.stdout.is_empty());
+        assert!(!cache.exists());
+    }
+}
+
+#[test]
+#[ignore = "requires explicitly fetched defaults in PSYCHE_EMBED_CACHE"]
+fn shipped_models_find_a_memory_that_shares_no_words() {
+    let cache = std::env::var("PSYCHE_EMBED_CACHE").unwrap();
+    let cached = [("PSYCHE_EMBED_CACHE", cache.as_str())];
+    // Verified files are kept, so this needs no connection.
+    let fetch = support::binary()
+        .args(["models", "fetch"])
+        .envs(cached)
+        .output()
+        .unwrap();
+    assert!(fetch.status.success(), "{}", errors(&fetch));
+    assert_eq!(String::from_utf8_lossy(&fetch.stdout).lines().count(), 2);
+
+    let (sent, log) = Home::new().ask_shipped(&cached, QUESTION);
+    assert!(!log.contains(NOTICE), "{log}");
+    let place = |text| sent.find(text);
+    let memory = place(MEMORY).unwrap_or_else(|| panic!("{sent}"));
+    assert!(
+        place(UNRELATED).is_none_or(|other| memory < other),
+        "{sent}"
+    );
+}

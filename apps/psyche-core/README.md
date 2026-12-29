@@ -1107,11 +1107,54 @@ The clock advances during each command so timeouts still work. Normal
 builds reject the evaluation flag. Dated session journals are
 learned by its background worker. Every question then opens a new session in a
 private copy of that home. The same questions go to the default memory and to
-`PSYCHE_MIND=off`. Learning a month at once gets a larger background budget
+`PSYCHE_MIND=off`. Set `PSYCHE_EMBED_CACHE` to a fetched folder to include the
+[search models](#memory-search-models), because each question runs in a fresh
+home. Learning a month at once gets a larger background budget
 than Core's default, and the report names it. A pass needs the right value and
 every gold line behind the memory notes in the session journal. It also
 withdraws a learned message with the product's own command and checks that
 another person's or agent's words never arrive.
+
+### Memory search models
+
+Moirai finds memories by words, links and time. Two local models add search
+by meaning and rerank the best matches. They run on the CPU and send nothing
+anywhere. Download them once, about 183 MB:
+
+```sh
+psyche models fetch
+```
+
+This is the only command that downloads model files. Every other command opens
+the verified copies offline. While a model is missing or damaged, memory works
+without it and Psyche says so on stderr when a session opens.
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `PSYCHE_EMBED_CACHE` | `PSYCHE_HOME/models` | Folder of the downloaded files |
+| `PSYCHE_EMBED_MODEL` | `sentence-transformers/all-MiniLM-L6-v2` | Search by meaning |
+| `PSYCHE_JUDGE_MODEL` | `cross-encoder/ms-marco-MiniLM-L6-v2` | Reranks the 32 best matches |
+
+Set a model to `off` to go without it and without the message, or to another
+ID from the [model list](../../crates/embed/README.md#published-figures). An
+unknown ID exits 3. Run `psyche models fetch` again after a change. The typed
+judgment route takes the place of the local reranker when it is configured.
+
+The index is built in memory each time a session opens, so changing the model
+needs no migration. Opening embeds earlier conversations for up to 10 seconds.
+The background worker does the rest, and words find those memories until then.
+`--wait-engines` removes the limit. `PSYCHE_MIND=off` uses neither model.
+
+Moirai reaches a model only through the `Embed` and `Judge` ports. A host can
+pass its own implementation, for example a client for a remote embedding
+endpoint, to [`App::with_recall_models`](src/live.rs). That replaces the
+settings above. Core has no remote provider itself, and such a client sends
+memory text to its endpoint. Core accepts any vector size. A persistent
+[PostgreSQL recall index](../../crates/recall-pg/README.md) keeps one model and
+size per database and must be rebuilt after a change.
+
+Both defaults are trained on English. Their build needs the ONNX Runtime
+archive described in the [model guide](../../crates/embed/README.md#reproduce).
 
 ### Memory worker
 

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 //! Assemble the installed command around one exclusive session writer.
 use crate::cli::{Exit, Options, WorkMode};
+use crate::models::RecallModels;
 use crate::pieria::Product;
 use crate::program::{Backend, Failure, Folder, Start};
 use crate::{assembly, bridge::Bridge, config, hands, index, input, listing, session};
@@ -420,6 +421,7 @@ pub struct App {
     advisor: Option<Arc<dyn psyche_runtime::advice::Advisor>>,
     judgments: Option<Arc<dyn JudgmentObserver>>,
     unfinished: Option<Arc<psyche_runtime::advice::Outstanding>>,
+    models: Option<RecallModels>,
     product: OnceLock<Result<Product, Failure>>,
 }
 
@@ -463,6 +465,12 @@ impl App {
         self
     }
 
+    /// Recall with these models in place of the local ones from the settings.
+    pub fn with_recall_models(mut self, models: RecallModels) -> Self {
+        self.models = Some(models);
+        self
+    }
+
     /// Supply verified work to preserve across conversation cuts.
     pub fn with_unfinished(
         mut self,
@@ -491,6 +499,10 @@ impl App {
             .map_err(|e| Failure::new(e.0, &e.1))
     }
 }
+
+/// How long opening a session may embed history. The background worker does
+/// the rest, unless the caller waits for the engines anyway.
+const VECTORS_WITHIN: std::time::Duration = std::time::Duration::from_secs(10);
 
 pub(crate) struct Wall;
 impl Clock for Wall {
@@ -1435,6 +1447,29 @@ impl Backend for App {
                 // lookup, whose time limit is for finding things. That lookup
                 // reports a journal this step could not read.
                 let _ = rt.block_on(engine.follow(&key.owner, &Default::default()));
+                // Words are searchable now. Add vectors within a time limit.
+                let models = match &self.models {
+                    Some(models) => models.clone(),
+                    // A typed judge takes the place of the local one.
+                    None => RecallModels::local(judgments.is_none())?,
+                };
+                engine = models.attach(engine);
+                if models.embed.is_some() {
+                    let limit = if options.wait_engines {
+                        std::time::Duration::MAX
+                    } else {
+                        VECTORS_WITHIN
+                    };
+                    let done = rt.block_on(async {
+                        let cancel = Default::default();
+                        tokio::time::timeout(limit, engine.follow(&key.owner, &cancel)).await
+                    });
+                    if done.is_err() {
+                        eprintln!(
+                            "psyche: still indexing older memories by meaning. They can be found by words"
+                        );
+                    }
+                }
                 plugs.opening.push(Box::new(engine.clone()));
                 plugs.heard.push(Box::new(current::CurrentTalk {
                     engine: engine.clone(),
@@ -1442,7 +1477,7 @@ impl Backend for App {
                     seat: seat.clone(),
                 }));
                 plugs.ended.push(Box::new(engine.clone()));
-                mind = Some(engine);
+                mind = Some((engine, models));
             } else {
                 let recall = psyche_cognition::moirai::Recall::new(seat.clone());
                 short_facts = Some(recall.clone());
@@ -1480,7 +1515,7 @@ impl Backend for App {
             .dispatcher(plugs)
             .map_err(|_| Failure::new(Exit::Config, "invalid plug registration"))?;
         if moirai {
-            let engine = mind.clone();
+            let engine = mind.as_ref().map(|(engine, _)| engine.clone());
             parts.plugs = parts.plugs.with_delivery_restore(move |key, recorded| {
                 let notes: Vec<_> = recorded
                     .iter()
@@ -1588,7 +1623,8 @@ impl Backend for App {
         } else {
             None
         };
-        if let Some(engine) = mind {
+        if let Some((engine, models)) = mind {
+            let engine = models.stopping(engine, background.cancel.clone());
             background.start(&rt, tiers.memory(), seat.clone(), key.owner.clone(), engine);
         } else if moirai {
             let memory =

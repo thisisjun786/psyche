@@ -3252,6 +3252,24 @@ mod tests {
     }
 
     #[test]
+    fn secret_expressions_protect_parenthesized_packages_only_inside_their_value() {
+        for private in [
+            r#"password: ({'input-otp': '^1.2.4'})"#,
+            r#""password": ( ( [ { "input-otp": "^1.2.4" } ] ) )"#,
+            r#"password: /* private */ ({ note: ")", 'auth-token': '^1.2.4' })"#,
+            "password: // private\n  ({'input-otp': '^1.2.4'})",
+            r#"password: (ok ? {'input-otp': '^1.2.4'} : {'auth-token': '^1.2.4'})"#,
+        ] {
+            let text = format!("const config = {{{private}, dependencies: ({{'input-otp': '^2.3.4'}})}};");
+            let expected = text.replace("^1.2.4", SECRET);
+            assert_eq!(stored(&text), expected);
+            assert_eq!(captured(&text), expected);
+            assert_eq!(file_content(&text, false), expected);
+            assert_eq!(model_content(&text), expected);
+        }
+    }
+
+    #[test]
     fn closed_flow_collections_release_later_dependencies() {
         for secret in [
             r#"password: {input-otp: "^1.2.4"}"#,

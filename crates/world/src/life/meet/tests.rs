@@ -805,20 +805,33 @@ fn a_talk_is_not_over_once_each_has_said_their_piece() {
     let run = *ask(&s, &l, &due(&s, &l).unwrap(), &[]).unwrap().first;
     let told = |part: &str| run.instructions.contains(part);
     assert!(!told("one short turn") && !told("when you have said what you wanted"));
-    assert!(told(
-        "a few sentences when there is something to explain, tell or work out"
-    ));
-    assert!(told("Never a speech"));
-    assert!(told(
-        "having said a thing once does not settle it: stay to hear how they take it"
-    ));
-    assert!(told(
-        "settled or refused and you have met what they asked you"
-    ));
-    assert!(told(
-        "Angry, bored or uncomfortable, you may leave at any moment"
-    ));
+    for part in [
+        "several sentences when there is something to explain, tell or work out",
+        "having said a thing once does not settle it: stay to hear how they take it",
+        "A first no is seldom the end of it",
+        "one dodge or one refusal is not yet that",
+        "When both are done, take your leave",
+        "you may leave at any moment",
+    ] {
+        assert!(told(part), "{part}");
+    }
+    assert!(!told("settled or refused"));
     assert!(told("When turns_left is 1, leaves is always true"));
+}
+
+#[test]
+fn where_one_stands_with_the_other_is_theirs_to_show() {
+    let s = setting();
+    let l = start(&s);
+    let run = *ask(&s, &l, &due(&s, &l).unwrap(), &[]).unwrap().first;
+    let input: Value = serde_json::from_str(&run.input).unwrap();
+    assert_eq!(input["toward"]["stance"], "Likes the calm.");
+    assert!(
+        run.instructions
+            .contains("toward.stance is where you stand")
+    );
+    // The other's view of them is not theirs to see.
+    assert!(!run.input.contains("Trusts the eye"));
 }
 
 #[test]
@@ -1073,9 +1086,21 @@ fn a_gesture_without_a_word_is_a_turn_but_nothing_at_all_is_not() {
     let words = speak(&s, &mut l, v);
     assert!(words.say.is_empty() && words.does.is_some());
     assert!(script(&s, &l, &[say("")]).is_err());
-    let mut broken = say("One line.\nAnother.");
-    broken["does"] = json!("Waves.");
-    assert!(script(&s, &l, &[broken]).is_err());
+    // A line that is too long is not passed off as a mere gesture.
+    let mut long = say(&"é".repeat(1025));
+    long["does"] = json!("Waves.");
+    assert!(script(&s, &l, &[long]).is_err());
+}
+
+#[test]
+fn line_breaks_in_an_answer_become_spaces() {
+    let s = setting();
+    let mut l = start(&s);
+    let mut v = say("First this.\r\n\nThen that.\u{2028}And you?\n");
+    v["does"] = json!("Waves,\nthen sits.");
+    let words = speak(&s, &mut l, v);
+    assert_eq!(words.say, "First this. Then that. And you?");
+    assert_eq!(words.does.as_deref(), Some("Waves, then sits."));
 }
 
 #[test]
@@ -1099,7 +1124,7 @@ fn delayed_yes_survives_close_failure_with_same_day_step() {
 fn invalid_step_loses_only_the_step_and_bad_lines_retry() {
     let s = setting();
     let mut l = start(&s);
-    for bad in [" ", "two\nlines", "a\rb", &"é".repeat(1025)] {
+    for bad in [" ", "\n", &"é".repeat(1025)] {
         assert!(script(&s, &l, &[say(bad)]).is_err());
     }
     for (at, place) in [(AT - 1, "pier"), (AT + HOUR, "nowhere")] {

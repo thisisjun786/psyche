@@ -8,9 +8,7 @@ use serde_json::Value;
 use std::collections::BTreeSet;
 
 fn text(v: &Value) -> Option<String> {
-    let s = v.as_str()?;
-    (s.len() <= 2048 && !s.trim().is_empty() && !s.contains(['\r', '\n', '\u{2028}', '\u{2029}']))
-        .then(|| s.to_owned())
+    ask::line(v.as_str()?).filter(|line| !line.is_empty())
 }
 
 fn required(v: &Value) -> Result<String, WorkerError> {

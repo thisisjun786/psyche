@@ -463,7 +463,11 @@ fn a_secret_cannot_come_out_at_a_first_meeting_even_in_a_quarrel() {
     };
     let (all, input) = request(&l);
     assert_eq!(input["you"], "kite");
-    assert_eq!(input["held_back"], 0);
+    // Kite hides nothing, so nothing tells them to be on their guard.
+    for field in ["held_back", "secrets", "only_you_know"] {
+        assert!(input.get(field).is_none(), "{field}");
+    }
+    assert!(!all.contains("dodge, deny, lie") && all.contains("speak of it freely"));
     assert!(!all.contains(SECRET) && !all.contains("lost skiff"));
     speak(&s, &mut l, say("You made those numbers up, admit it!"));
 
@@ -477,14 +481,16 @@ fn a_secret_cannot_come_out_at_a_first_meeting_even_in_a_quarrel() {
         json!(["Has never told anyone about the lost skiff."])
     );
     assert!(all.contains("a quarrel, or a first meeting is no reason to confess"));
+    assert!(all.contains("dodge, deny, lie") && !all.contains("speak of it freely"));
 
     // Known from a memory or a plan, it is still refused, whether said, shown or offered.
     let confession = "Fine. I forged the tide records for a whole winter.";
+    let broken = "Fine. I forged\nthe tide records\nfor a whole winter.";
     let mut shown = say("Fine.");
     shown["does"] = json!("Writes: forged the tide records for a whole winter.");
     let mut offered = say("Fine.");
     offered["offer"] = json!({"plan":null,"aim":confession,"next":null,"over":false});
-    for turn in [say(confession), shown, offered] {
+    for turn in [say(confession), say(broken), shown, offered] {
         assert!(script(&s, &l, &[turn]).is_err());
     }
     // Repeating the accusation or dodging it gives nothing away.
@@ -517,9 +523,10 @@ fn a_secret_cannot_come_out_at_a_first_meeting_even_in_a_quarrel() {
     let o = Body::Open(open(&s, &l, later, &e, &[]));
     let key = due(&s, &l).unwrap().key();
     l.apply(&s, &record(l.seq + 1, &key, later, &o)).unwrap();
-    let (_, input) = request(&l);
+    let (all, input) = request(&l);
     assert_eq!(input["you"], "reed");
     assert_eq!(input["secrets"], json!([SECRET]));
+    assert!(input.get("held_back").is_none() && all.contains("dodge, deny, lie"));
     assert!(script(&s, &l, &[say(confession)]).is_ok());
 }
 

@@ -20,6 +20,13 @@ pub(super) fn as_witness(task: &str) -> String {
     format!("{RULES}\n\n{task}")
 }
 
+/// A text on one line, as everyone in World speaks. Line breaks become spaces.
+/// `None` for more than 2048 bytes, since nothing is ever cut.
+pub(super) fn line(text: &str) -> Option<String> {
+    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    (line.len() <= 2048).then_some(line)
+}
+
 /// A local `HH:MM` as a minute of the day.
 pub(super) fn minute(value: &Value) -> Option<u32> {
     let [h, i, b':', m, n] = *value.as_str()?.as_bytes() else {

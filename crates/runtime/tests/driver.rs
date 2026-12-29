@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
-use psyche_outlets::{
+use psys_outlets::{
     At, BoxFuture, Cancel, Json, Owner, commit::*, model::Usage, outlets::SourceRef, run::*,
 };
-use psyche_runtime::drive::{Driver, Outcome, Runner, seat::FileSeat};
+use psys_runtime::drive::{Driver, Outcome, Runner, seat::FileSeat};
 use std::sync::{Arc, Mutex};
 
 #[path = "driver/shortening.rs"]
@@ -310,7 +310,7 @@ async fn cancel_during_read_releases_and_withdrawal_prevents_next_send() {
 
 #[tokio::test(start_paused = true)]
 async fn a_stale_model_answer_releases_the_step_for_immediate_reselection() {
-    use psyche_outlets::seat_test::block;
+    use psys_outlets::seat_test::block;
     let scene = Scene::new().await;
     let seat = scene.seat();
     let mut step = Step {

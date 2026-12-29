@@ -2,7 +2,7 @@
 //! One RPC process serves one session. Only the core can accept messages or decisions.
 use crate::{approval::Question, transcript::Transcript};
 use crossterm::event::KeyCode;
-use psyche_core::protocol::{Event, Request, Role, When};
+use psys::protocol::{Event, Request, Role, When};
 use std::{collections::VecDeque, io};
 
 struct Pending {
@@ -351,7 +351,7 @@ impl Session {
                 self.log.notice(format!("Error: {cause}"));
             }
             Event::Contacts { preference, .. } => {
-                if preference != psyche_core::protocol::ContactPreference::Open {
+                if preference != psys::protocol::ContactPreference::Open {
                     self.log
                         .notice("Check-ins are off. Waiting ones are cancelled.");
                 }

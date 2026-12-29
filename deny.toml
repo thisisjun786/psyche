@@ -13,7 +13,7 @@ allow = [
 
 # Only the built-in application uses the Sustainable Use License.
 [[licenses.exceptions]]
-crate = "psyche-core"
+crate = "psys"
 allow = ["SUL-1.0"]
 
 [advisories]
@@ -24,7 +24,7 @@ ignore = [
 
 [bans]
 wildcards = "deny"
-# Every workspace crate is `publish = false`, so a path dependency without a version is fine.
+# Only a crate that is not published, or a development dependency, may name a path without a version.
 allow-wildcard-paths = true
 multiple-versions = "deny"
 deny = [
@@ -47,7 +47,7 @@ skip = [
     "r-efi",
     "rand",
     "rand_core",
-    # 2026-12-27: psyche-embed uses 0.10 while psyche-core, psyche-storage and postgres-protocol use 0.11.
+    # 2026-12-27: psys-embed uses 0.10 while psys, psys-storage and postgres-protocol use 0.11.
     "sha2",
     "syn",
     "wasi",

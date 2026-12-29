@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 //! Public pipe format. No outlet, execution or journal types cross this boundary.
-pub use psyche_runtime::Reason as QuestionReason;
-use psyche_types::{Delivery, Entry, Item, Reset};
-pub use psyche_types::{How as Outcome, Role};
+pub use psys_runtime::Reason as QuestionReason;
+use psys_types::{Delivery, Entry, Item, Reset};
+pub use psys_types::{How as Outcome, Role};
 use serde::{Deserialize, Serialize};
 use std::io::{self, BufRead, Read, Write};
 
@@ -620,7 +620,7 @@ pub enum Event {
 /// Use the worker's parser on the recorded arguments. Never read the client's
 /// working tree or assume an arbitrary write can be undone.
 pub fn file_edit_preview(tool: &str, arguments: &str) -> Option<String> {
-    use psyche_tools::catalog::{Action, parse};
+    use psys_tools::catalog::{Action, parse};
     use serde_json::Value::String as Quoted;
     use std::fmt::Write as _;
 
@@ -646,7 +646,7 @@ pub fn file_edit_preview(tool: &str, arguments: &str) -> Option<String> {
 /// Use the proposal's sequence, even when the question was reissued or revised.
 /// A missing proposal cannot be interpreted as a new act.
 pub fn permission(
-    session: &psyche_record::Session<impl psyche_record::Store>,
+    session: &psys_record::Session<impl psys_record::Store>,
     item: &Item,
 ) -> io::Result<Event> {
     let Entry::Question {
@@ -668,7 +668,7 @@ pub fn permission(
     let items = session.items().map_err(|_| invalid())?;
     let earlier = &items[..items.partition_point(|i| i.seq < item.seq)];
     let caller = session.caller_bytes().map_err(|_| invalid())?;
-    if psyche_record::copies_private_context(earlier, caller, call_id, call) {
+    if psys_record::copies_private_context(earlier, caller, call_id, call) {
         return Err(invalid());
     }
     let reason = QuestionReason::for_question(earlier, item.run, *why, call);

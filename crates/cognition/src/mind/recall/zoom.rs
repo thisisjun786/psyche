@@ -3,7 +3,7 @@
 //! from one turn can miss what was asked before it or settled after it.
 use super::{Evidence, Item, Query, Ranking, Ref, View};
 use crate::mind::ports::Said;
-use psyche_outlets::outlets::SourceRef;
+use psys_outlets::outlets::SourceRef;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Matches considered while looking for distinct conversations.

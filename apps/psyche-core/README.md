@@ -2,7 +2,7 @@
 
 # Psyche Core
 
-Psyche Core fills the **Core Slot**. The `psyche-core` crate dispatches commands,
+Psyche Core fills the **Core Slot**. The `psys` package dispatches commands,
 registers each **Plug** at its **Outlet** and provides the [JSONL protocol](PROTOCOL.md).
 
 The [assembly kit](../../crates/kit/README.md) supplies the privacy exclusions, engine
@@ -19,6 +19,11 @@ start the command interface. Put Cargo's install directory on your `PATH`.
 ```sh
 cargo install --locked --path crates/tools && cargo install --locked --path apps/psyche-core && psyche --help
 ```
+
+This also installs `psys`, a short name that starts the `psyche` beside it.
+After the first upload to crates.io, install both packages by their exact version
+instead, because Cargo never picks an alpha by itself:
+`cargo install --locked psys@0.0.1-alpha.1 psys-tools@0.0.1-alpha.1`.
 
 To pack everything in one folder, with PostgreSQL and the notices, see
 [Archives](../../scripts/release/README.md).
@@ -44,14 +49,14 @@ psyche resume tour
 Run the library and integration tests from the repository root.
 
 ```sh
-cargo test --locked -p psyche-core
+cargo test --locked -p psys
 ```
 
 The integration tests use the file journal and both request encoders.
 The scripted tests run without gateway credentials. To exercise just
 the standalone installation layout, approvals, restart, memory and usage
 receipts against the local mock gateway, run
-`cargo test --locked -p psyche-core --test stop_work standalone`.
+`cargo test --locked -p psys --test stop_work standalone`.
 
 ## Connect T3 Code
 
@@ -1100,7 +1105,7 @@ Give it a private output folder and a trusted, ordered recipe. A repair
 shop could reuse the same steps for a quote and a customer letter.
 
 ```rust
-use psyche_core::{completion::{Part, Step}, live::App};
+use psys::{completion::{Part, Step}, live::App};
 # let tmp = tempfile::tempdir().unwrap();
 # let sessions = tmp.path().join("sessions");
 # let output = tmp.path();
@@ -1138,8 +1143,8 @@ can check two proofs at once and bind them in a fixed order. The same
 plan works for a lab assembling checked measurements into a report.
 
 ```rust
-use psyche_core::{completion::{Goal, Outcome, Step}, live::App};
-use psyche_types::Cancel;
+use psys::{completion::{Goal, Outcome, Step}, live::App};
+use psys_types::Cancel;
 # let tmp = tempfile::tempdir().unwrap();
 # let sessions = tmp.path().join("sessions");
 # let output = tmp.path();
@@ -1211,7 +1216,7 @@ a matching receipt.
 Read one command without invoking a model.
 
 ```rust
-use psyche_core::protocol::{Request, receive};
+use psys::protocol::{Request, receive};
 
 let mut line = &b"{\"type\":\"status\",\"id\":7}\n"[..];
 assert_eq!(receive(&mut line).unwrap(), Some(Ok(Request::Status { id: 7 })));
@@ -1227,8 +1232,8 @@ Run these from the workspace root. Each writes a JSON report to stdout.
 The default uses no credentials or network and runs in the workspace test suite.
 
 ```sh
-cargo run --locked -p psyche-core --example memory-eval
-cargo run --locked -p psyche-core --example memory-eval -- --live
+cargo run --locked -p psys --example memory-eval
+cargo run --locked -p psys --example memory-eval -- --live
 ```
 
 Live mode makes two calls per arm and question to Experiential
@@ -1269,10 +1274,10 @@ does not install the runtimes or verify an external adapter's model choice.
 ### LongMemEval-style memory suites
 
 ```sh
-cargo run --locked -p psyche-core --example memory-eval -- --longmemeval
-cargo run --locked -p psyche-core --example memory-eval -- --longmemeval --suite heldout6 --live
-cargo build --locked -p psyche-core --bins --features evaluation-clock
-cargo run --locked -p psyche-core --example memory-eval -- --longmemeval --live --core
+cargo run --locked -p psys --example memory-eval -- --longmemeval
+cargo run --locked -p psys --example memory-eval -- --longmemeval --suite heldout6 --live
+cargo build --locked -p psys --bins --features evaluation-clock
+cargo run --locked -p psys --example memory-eval -- --longmemeval --live --core
 ```
 
 The first command checks isolation and prints contexts without calling a model.

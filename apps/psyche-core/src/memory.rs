@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 //! Person-directed memory. A correction records the original location so that
 //! checking its outcome never depends on the old fact remaining visible.
-use psyche_cognition::moirai::{FactPlace, Remember};
-use psyche_kit::actions::Actions;
-use psyche_outlets::{BoxFuture, commit::Commit, past::Line, seat::SourceSeat};
-use psyche_record::tools::Effect;
-use psyche_types::{At, Call, Json, Owner, Tool};
+use psys_cognition::moirai::{FactPlace, Remember};
+use psys_kit::actions::Actions;
+use psys_outlets::{BoxFuture, commit::Commit, past::Line, seat::SourceSeat};
+use psys_record::tools::Effect;
+use psys_types::{At, Call, Json, Owner, Tool};
 use serde::Deserialize;
 use serde_json::json;
 use std::sync::Arc;
@@ -155,12 +155,12 @@ mod restart;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use psyche_outlets::{
+    use psys_outlets::{
         commit::RecordReader,
         past::{By, What},
     };
-    use psyche_runtime::SessionSeat;
-    use psyche_types::{Act, Kind, SourceRef};
+    use psys_runtime::SessionSeat;
+    use psys_types::{Act, Kind, SourceRef};
 
     fn scene(correct: bool) -> (Call, Line) {
         let (tool, args, text) = if correct {

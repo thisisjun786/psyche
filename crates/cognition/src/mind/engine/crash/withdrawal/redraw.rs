@@ -93,7 +93,7 @@ fn check_joint_correction(replace: bool) {
     assert_eq!(trace.versions.len(), 1);
     assert_eq!(
         trace.versions[0].claim.rests_on(),
-        [psyche_outlets::outlets::SourceRef {
+        [psys_outlets::outlets::SourceRef {
             id: "pets".into(),
             revision: 1
         }]
@@ -310,7 +310,7 @@ fn redraw_does_not_duplicate_an_independent_claim_on_the_same_line() {
 #[test]
 fn redraw_resumes_an_oversized_survivor_until_its_last_fragment() {
     use crate::mind::claim::Ref;
-    use psyche_outlets::past::{By, What};
+    use psys_outlets::past::{By, What};
 
     let (_dir, seat, worker) = setup();
     let ended = block(worker.past.ended(&owner())).unwrap();

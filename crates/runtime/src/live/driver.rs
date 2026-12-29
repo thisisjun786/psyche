@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT
 use super::{stream::Report, workers::Workers, *};
 use crate::host::session::SessionOutlets;
-use psyche_loop::{Do, Event as Input, Run, State, Why};
-use psyche_record::Session;
-use psyche_types::{ActResult, Cancel, ChildHow, ChildSettled, Entry, QuestionWhy};
+use psys_loop::{Do, Event as Input, Run, State, Why};
+use psys_record::Session;
+use psys_types::{ActResult, Cancel, ChildHow, ChildSettled, Entry, QuestionWhy};
 use std::{
     collections::{HashMap, VecDeque},
     future::pending,
@@ -35,11 +35,11 @@ pub(super) struct Driver {
     pub(super) queue: VecDeque<Do>,
     pub(super) flight: Option<JoinHandle<Report>>,
     // Keep Stop before Used and Gone even if the report wins select.
-    pub(super) cut_receipt: Option<psyche_types::Receipt>,
+    pub(super) cut_receipt: Option<psys_types::Receipt>,
     pub(super) summary: Option<compact::Summary>,
     pub(super) wake: Option<(Instant, u64)>,
     pub(super) answer: Option<String>,
-    pub(super) allowed: HashMap<u64, psyche_permission::Allowed>,
+    pub(super) allowed: HashMap<u64, psys_permission::Allowed>,
     pub(super) projector: events::Projector,
     pub(super) published: u64,
     pub(super) delay: u64,
@@ -56,7 +56,7 @@ pub(super) struct Driver {
 /// What the plugs still have to hear about the end of a run.
 #[derive(Default)]
 pub(super) struct Notices {
-    children: Vec<psyche_types::ChildStarted>,
+    children: Vec<psys_types::ChildStarted>,
     /// Set after a stop. False while something may still be at work.
     stopped: Option<bool>,
     ended: Option<String>,
@@ -161,7 +161,7 @@ impl Driver {
             let question = match e {
                 Input::Ask { .. } => Some(QuestionWhy::Permission),
                 Input::Checked {
-                    found: psyche_loop::Found::CannotTell,
+                    found: psys_loop::Found::CannotTell,
                     ..
                 } => Some(QuestionWhy::Unknown),
                 _ => None,
@@ -185,7 +185,7 @@ impl Driver {
                 let prior = self.run.acts[act.id as usize].0;
                 let (call_id, mut call) = self.call(prior)?;
                 call.act = *act;
-                if !psyche_record::copies_private_context(
+                if !psys_record::copies_private_context(
                     self.session.items()?,
                     self.caller,
                     &call_id,
@@ -480,7 +480,7 @@ impl Driver {
         if let Some(notices) = self.notices.take() {
             for child in notices.children {
                 self.notifications()
-                    .child_ended(child.child.name, psyche_types::How::Unknown, child.carry)
+                    .child_ended(child.child.name, psys_types::How::Unknown, child.carry)
                     .await?;
             }
             if let Some(confirmed) = notices.stopped {

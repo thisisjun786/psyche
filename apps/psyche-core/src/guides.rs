@@ -32,11 +32,11 @@ pub(crate) fn replacement(current: &Snapshot) -> String {
 }
 
 pub(crate) fn on_resume(
-    items: &[psyche_types::Item],
+    items: &[psys_types::Item],
     current: &Snapshot,
     stored: impl Fn(&str) -> String,
 ) -> Option<String> {
-    use psyche_types::Entry;
+    use psys_types::Entry;
     let notes: Vec<_> = items
         .iter()
         .filter_map(|item| match &item.event {

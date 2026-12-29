@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT
-use psyche_behavior::advice::{
+use psys_behavior::advice::{
     Action::*, Advice, CANDIDATE_LIMIT, Candidate, Decision, Materials, Passage, Reason, Turn,
     speak_first,
 };
-use psyche_outlets::{At, BoxFuture, Cancel, Owner, judgment::*, seat_test::block};
+use psys_outlets::{At, BoxFuture, Cancel, Owner, judgment::*, seat_test::block};
 use std::sync::Mutex;
 
 type Answers = Result<Vec<JudgmentOutcome>, JudgmentError>;

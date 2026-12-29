@@ -2,10 +2,10 @@
 mod common;
 
 use common::{client, config, name};
-use psyche_outlets::commit::RecordReader;
-use psyche_outlets::seat::SessionSeat;
-use psyche_seat_pg::PostgresSeat;
-use psyche_types::SourceRef;
+use psys_outlets::commit::RecordReader;
+use psys_outlets::seat::SessionSeat;
+use psys_seat_pg::PostgresSeat;
+use psys_types::SourceRef;
 use tokio::time::{Duration, timeout};
 use tokio_postgres::{Client, Config, NoTls};
 

@@ -5,7 +5,7 @@ use crate::mind::{
     ports::Item,
     thought::{Material, Offer},
 };
-use psyche_outlets::{
+use psys_outlets::{
     At, Json, Owner,
     commit::{Proposal, Record, RecordReader, Step, StepKey},
     outlets::SourceRef,

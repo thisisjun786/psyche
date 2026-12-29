@@ -8,7 +8,7 @@ use crate::{
     program::Failure,
     seat,
 };
-use psyche_kit::exclusions::Exclusions;
+use psys_kit::exclusions::Exclusions;
 use std::{io::Write, path::PathBuf, sync::Arc};
 
 const USAGE: &str = "expected psyche doctor, with --sessions DIR";

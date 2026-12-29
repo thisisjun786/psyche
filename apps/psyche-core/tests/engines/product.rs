@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 use super::{Gateway, answer, finish, response, run};
-use psyche_contract::Contract;
-use psyche_record::Sessions;
-use psyche_types::Owner;
+use psys_contract::Contract;
+use psys_record::Sessions;
+use psys_types::Owner;
 use serde_json::{Value, json};
 use std::{fs, path::Path, process::Command};
 
@@ -418,7 +418,7 @@ fn repeated_additions_match_the_saved_preset_when_switches_change() {
 
 #[test]
 fn an_agent_named_world_does_not_double_count_engine_usage() {
-    use psyche_runtime::drive::receipts::FileReceipts;
+    use psys_runtime::drive::receipts::FileReceipts;
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     let folder = root.join("harbor");

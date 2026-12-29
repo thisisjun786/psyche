@@ -2,13 +2,13 @@
 //! This product's own world: a harbour that changes at set times, whether or
 //! not anyone is talking.
 use crate::step;
-use psyche_outlets::{
+use psys_outlets::{
     BoxFuture,
     commit::RecordReader,
     outlets::{Cx, Heard, HeardIn, Plug, PlugError},
     run::{Asked, Runs, Todo, Worker, WorkerError},
 };
-use psyche_types::{
+use psys_types::{
     At, CallKind, Json, Note, Owner, Private, Proposal, Seen, SourceRef, Step, StepKey, Unsure,
 };
 use serde::{Deserialize, Serialize};

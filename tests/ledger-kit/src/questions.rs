@@ -6,13 +6,13 @@ use crate::{
     input::{Fixture, moment, record, seq, source},
     owner,
 };
-use psyche_cognition::mind::{
+use psys_cognition::mind::{
     claim::{Kind, Moment, Span, Standing, Verdict},
     concept, period,
     ports::{Hit, Inspection, Item, Kept, Scope, View, Walk},
     reading, recall,
 };
-use psyche_outlets::Owner;
+use psys_outlets::Owner;
 use serde_json::{Value, json};
 use std::{collections::BTreeSet, env, fs, path::Path};
 

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 use super::*;
-use psyche_runtime::advice::*;
+use psys_runtime::advice::*;
 use std::sync::Mutex;
 
 struct Checks {
@@ -13,8 +13,8 @@ impl Advisor for Checks {
         assert_eq!(call.tool, "read");
         self.object
     }
-    fn stop_score(&self, _: Context<'_>, why: psyche_loop::Why) -> Option<u8> {
-        assert_eq!(why, psyche_loop::Why::CutOff);
+    fn stop_score(&self, _: Context<'_>, why: psys_loop::Why) -> Option<u8> {
+        assert_eq!(why, psys_loop::Why::CutOff);
         Some(89)
     }
     fn warn(&self, _: Context<'_>, warning: Warning) {
@@ -202,7 +202,7 @@ impl Model for Final {
 
 #[tokio::test]
 async fn answer_warnings_and_abrupt_ends_do_not_change_the_final_result() {
-    use psyche_loop::Why;
+    use psys_loop::Why;
     for (text, stop, expected) in [
         ("I ran the tests.", Stop::Done, Some(Warning::RecheckAnswer)),
         ("Which tests should I run?", Stop::Done, None),
@@ -247,7 +247,7 @@ async fn answer_warnings_and_abrupt_ends_do_not_change_the_final_result() {
 
 #[tokio::test]
 async fn judgment_gateway_outage_stops_before_writer_and_external_action() {
-    use psyche_runtime::{Error, Module, RunHealth};
+    use psys_runtime::{Error, Module, RunHealth};
     struct Outage;
     impl TurnObserver for Outage {
         fn observe<'a>(&'a self, turn: TurnEvidence<'a>, _: &'a Cancel) -> BoxFuture<'a, ()> {
@@ -321,7 +321,7 @@ async fn a_hung_turn_observer_only_delays_the_writer_briefly() {
 
 #[tokio::test]
 async fn the_turn_observer_sees_the_notes_declared_as_recalled_under_any_name() {
-    use psyche_outlets::outlets::{Cx, Declaration, Heard, HeardIn, Plug, PlugError, Plugs};
+    use psys_outlets::outlets::{Cx, Declaration, Heard, HeardIn, Plug, PlugError, Plugs};
     struct Say(&'static str);
     impl Plug<Heard> for Say {
         fn name(&self) -> &str {
@@ -366,7 +366,7 @@ async fn the_turn_observer_sees_the_notes_declared_as_recalled_under_any_name() 
             ..Default::default()
         },
     );
-    parts.plugs = psyche_runtime::host::dispatch::Dispatcher::new(plugs).unwrap();
+    parts.plugs = psys_runtime::host::dispatch::Dispatcher::new(plugs).unwrap();
     let seen = Arc::new(Notes(Mutex::default()));
     parts.turn_observer = Some(seen.clone());
     let live = Icarus::new(parts)

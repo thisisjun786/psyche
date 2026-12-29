@@ -3,8 +3,8 @@
 
 use crate::cli::{Input, Options};
 use crate::guides::Snapshot;
-use psyche_kit::forget::{Files, Part};
-use psyche_types::Instructions;
+use psys_kit::forget::{Files, Part};
+use psys_types::Instructions;
 use std::fs::{self, File};
 use std::io::{self, Read};
 use std::path::Path;
@@ -111,7 +111,7 @@ pub fn instructions(options: &Options, default: &str, folder: &str) -> Instructi
     }
 }
 
-pub use psyche_kit::assembly::guide_note;
+pub use psys_kit::assembly::guide_note;
 
 /// What a later request to forget a file can name.
 pub(crate) fn files(parts: &[Input]) -> Files {
@@ -126,7 +126,7 @@ pub(crate) fn files(parts: &[Input]) -> Files {
     Files::new(&parts)
 }
 
-/// Supply `psyche_kit::assembly::assemble` with one guide per note, outermost first.
+/// Supply `psys_kit::assembly::assemble` with one guide per note, outermost first.
 /// Keep paths in the snapshot. On resume use `guides::change_note` instead.
 pub fn opening_notes(initial: &Snapshot) -> Vec<String> {
     initial.iter().map(|(_, text)| text.clone()).collect()
@@ -272,7 +272,7 @@ mod tests {
         let opening = opening_notes(&recorded);
         let changes = crate::guides::change_note(&recorded, &current).map(guide_note);
         let suffix = changes.unwrap();
-        assert_eq!(suffix.seen, psyche_types::Seen::Everyone);
+        assert_eq!(suffix.seen, psys_types::Seen::Everyone);
         assert!(suffix.from.is_empty());
         assert!(suffix.text.ends_with("updated\n"));
         assert_eq!(opening[0], "original\r\n");

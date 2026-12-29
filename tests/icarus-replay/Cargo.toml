@@ -16,13 +16,13 @@ test = false
 
 [dependencies]
 libc = "0.2.192"
-psyche-tools = { path = "../../crates/tools" }
+psys-tools = { path = "../../crates/tools" }
 regex = "1.13.2"
 
 [dev-dependencies]
-psyche-loop = { path = "../../crates/loop" }
-psyche-record = { path = "../../crates/record" }
-psyche-types = { path = "../../crates/types" }
-psyche-model = { path = "../../crates/model" }
-psyche-outlets = { path = "../../crates/outlets", features = ["requests"] }
-psyche-permission = { path = "../../crates/permission" }
+psys-loop = { path = "../../crates/loop" }
+psys-record = { path = "../../crates/record" }
+psys-types = { path = "../../crates/types" }
+psys-model = { path = "../../crates/model" }
+psys-outlets = { path = "../../crates/outlets", features = ["requests"] }
+psys-permission = { path = "../../crates/permission" }

@@ -11,7 +11,7 @@ mod evaluation;
 pub(crate) mod judgments;
 mod tiers;
 use crate::calls::Calls;
-use psyche_cognition::mind::{
+use psys_cognition::mind::{
     claim::Moment,
     engine::{
         Engine as Mind,
@@ -20,16 +20,16 @@ use psyche_cognition::mind::{
     ports::View,
     recall::MemoryView,
 };
-use psyche_kit::assembly;
-pub use psyche_kit::judgments::JudgmentObserver;
-use psyche_model::{Clock, Gateway};
-use psyche_outlets::commit::Commit;
-use psyche_outlets::store::{Opened, StoreError, Writer};
-use psyche_outlets::{BoxFuture, Store};
-use psyche_record::{FileStore, Session, Sessions};
-use psyche_runtime::{How, Icarus, Module, Parts, host::dispatch::Dispatcher};
-use psyche_tools::Access;
-use psyche_types::{
+use psys_kit::assembly;
+pub use psys_kit::judgments::JudgmentObserver;
+use psys_model::{Clock, Gateway};
+use psys_outlets::commit::Commit;
+use psys_outlets::store::{Opened, StoreError, Writer};
+use psys_outlets::{BoxFuture, Store};
+use psys_record::{FileStore, Session, Sessions};
+use psys_runtime::{How, Icarus, Module, Parts, host::dispatch::Dispatcher};
+use psys_tools::Access;
+use psys_types::{
     At, CallKind, ChildGrant, Delivery, Entry, Item, Json, Lane, Limits, Note, Opening, RunId,
     SessionKey, SourceRef,
 };
@@ -111,9 +111,9 @@ impl PeerPolicy {
             {
                 return Err(invalid());
             }
-            let source = psyche_kit::evidence::source(&origin, item, &[]);
+            let source = psys_kit::evidence::source(&origin, item, &[]);
             if let Some(seq) = witness.world_record {
-                use psyche_world::life::ledger::{Body, VERSION};
+                use psys_world::life::ledger::{Body, VERSION};
                 let world = crate::cradle::owner(owner);
                 let rows = seat
                     .read("world", &world, seq.saturating_sub(1), 1)
@@ -159,13 +159,13 @@ impl PeerPolicy {
 /// that pair compared once, by the background worker.
 pub fn memory_engine(
     seat: Arc<dyn Commit>,
-    past: Arc<dyn psyche_outlets::past::Past>,
-    view: Arc<dyn psyche_cognition::mind::ports::View>,
+    past: Arc<dyn psys_outlets::past::Past>,
+    view: Arc<dyn psys_cognition::mind::ports::View>,
     model: String,
 ) -> Mind {
     Mind::new(seat, past, view, model)
         .with_short_facts()
-        .with_thought(Arc::new(psyche_cognition::mind::period::Duplicate))
+        .with_thought(Arc::new(psys_cognition::mind::period::Duplicate))
 }
 
 fn switch(name: &str) -> Result<bool, Failure> {
@@ -191,14 +191,14 @@ fn switch_or(name: &str, default: bool) -> Result<bool, Failure> {
 // journal item, tool-capable request, permission argument or replay input.
 struct AnswerDisplay {
     engine: Mind,
-    host: Arc<psyche_runtime::host::private::PrivateHost>,
+    host: Arc<psys_runtime::host::private::PrivateHost>,
     seat: Arc<dyn Commit>,
     db: Sessions,
     key: SessionKey,
     feelings: bool,
     prompts: Vec<String>,
     reactions: Vec<String>,
-    exclusions: psyche_kit::exclusions::Exclusions,
+    exclusions: psys_kit::exclusions::Exclusions,
 }
 
 // Compare visible letters, ignoring case and punctuation. Treat a compound
@@ -282,7 +282,7 @@ impl AnswerDisplay {
                     if answer
                         .blocks
                         .iter()
-                        .any(|b| matches!(b, psyche_types::Block::Call { .. })) =>
+                        .any(|b| matches!(b, psys_types::Block::Call { .. })) =>
                 {
                     return None;
                 }
@@ -293,14 +293,14 @@ impl AnswerDisplay {
         log.items.iter().find_map(|i| match &i.event {
             Entry::Words(m) if m.id == *id && !log.withdrawn.contains(&i.seq) => Some((
                 m.text.clone(),
-                psyche_kit::evidence::source(&self.key, i, &log.origins),
+                psys_kit::evidence::source(&self.key, i, &log.origins),
             )),
             _ => None,
         })
     }
 
     async fn aside(&self, run: &str, seq: u64, answer: &str) -> Option<String> {
-        use psyche_outlets::run::{Host, PrivateEnd};
+        use psys_outlets::run::{Host, PrivateEnd};
         if answer.trim().is_empty()
             || answer.contains("```")
             || serde_json::from_str::<serde_json::Value>(answer).is_ok()
@@ -344,7 +344,7 @@ impl AnswerDisplay {
             let host = self.host.guarded(self.seat.clone(), sources);
             match host.private(request, None, &Default::default()).await.end {
                 PrivateEnd::Answer(json) => break (cards, json),
-                PrivateEnd::BudgetDeferred(psyche_types::BudgetStop::Busy) => {
+                PrivateEnd::BudgetDeferred(psys_types::BudgetStop::Busy) => {
                     tokio::time::sleep(std::time::Duration::from_millis(100)).await;
                 }
                 _ => return None,
@@ -421,9 +421,9 @@ pub struct App {
     evaluation_time: Option<At>,
     signals: bool,
     bridge_scope: Option<crate::t3::Scope>,
-    advisor: Option<Arc<dyn psyche_runtime::advice::Advisor>>,
+    advisor: Option<Arc<dyn psys_runtime::advice::Advisor>>,
     judgments: Option<Arc<dyn JudgmentObserver>>,
-    unfinished: Option<Arc<psyche_runtime::advice::Outstanding>>,
+    unfinished: Option<Arc<psys_runtime::advice::Outstanding>>,
     models: Option<RecallModels>,
     product: OnceLock<Result<Product, Failure>>,
 }
@@ -440,8 +440,8 @@ impl App {
 
     fn dispatcher(
         &self,
-        plugs: psyche_outlets::outlets::Plugs,
-    ) -> Result<Dispatcher, psyche_runtime::host::dispatch::AssemblyError> {
+        plugs: psys_outlets::outlets::Plugs,
+    ) -> Result<Dispatcher, psys_runtime::host::dispatch::AssemblyError> {
         #[cfg(any(test, feature = "evaluation-clock"))]
         if let Some(at) = self.evaluation_time {
             return Dispatcher::with_clock(plugs, Arc::new(evaluation::Timeline::new(at)));
@@ -457,7 +457,7 @@ impl App {
     }
 
     /// Observe live warnings and retention rankings without changing the session policy.
-    pub fn with_advisor(mut self, advisor: Arc<dyn psyche_runtime::advice::Advisor>) -> Self {
+    pub fn with_advisor(mut self, advisor: Arc<dyn psys_runtime::advice::Advisor>) -> Self {
         self.advisor = Some(advisor);
         self
     }
@@ -475,10 +475,7 @@ impl App {
     }
 
     /// Supply verified work to preserve across conversation cuts.
-    pub fn with_unfinished(
-        mut self,
-        outstanding: Arc<psyche_runtime::advice::Outstanding>,
-    ) -> Self {
+    pub fn with_unfinished(mut self, outstanding: Arc<psys_runtime::advice::Outstanding>) -> Self {
         self.unfinished = Some(outstanding);
         self
     }
@@ -522,13 +519,13 @@ impl Clock for Wall {
 #[derive(Clone)]
 struct Locked {
     file: Arc<FileStore>,
-    files: psyche_kit::forget::Files,
+    files: psys_kit::forget::Files,
     // Stored on the opening envelope. Markdown within either part is arbitrary.
     addition_bytes: Option<usize>,
 }
 
 impl Locked {
-    fn new(file: FileStore, files: psyche_kit::forget::Files) -> Self {
+    fn new(file: FileStore, files: psys_kit::forget::Files) -> Self {
         Self {
             file: Arc::new(file),
             files,
@@ -600,18 +597,18 @@ impl crate::cradle::Talks for JournalTalks {
 
 #[derive(Default)]
 struct Cradle {
-    worker: Option<(psyche_types::Owner, crate::cradle::Engine)>,
+    worker: Option<(psys_types::Owner, crate::cradle::Engine)>,
     talk: Option<crate::cradle::Talk>,
 }
 
 fn load_cradle(
     talks: JournalTalks,
     seat: Arc<dyn Commit>,
-    profile: psyche_types::CallProfile,
+    profile: psys_types::CallProfile,
     shift: crate::cradle::Shift,
 ) -> Result<Cradle, Failure> {
     use crate::cradle::{Engine, Talk, worker};
-    use psyche_outlets::outlets::{Opening, Outlet};
+    use psys_outlets::outlets::{Opening, Outlet};
     // Dispatch bounds the note calls, but reading the configuration happens
     // before dispatch. A stalled read must not hold up startup or shutdown.
     let load = move || {
@@ -705,15 +702,15 @@ fn storage(error: StoreError) -> Failure {
     )
 }
 
-fn runtime_failure(mut error: psyche_runtime::Error, hidden: &[String]) -> Failure {
+fn runtime_failure(mut error: psys_runtime::Error, hidden: &[String]) -> Failure {
     // Keep credentials out of the diagnostic even for a direct worker failure.
-    if let psyche_runtime::Error::Failure(text) = &mut error {
+    if let psys_runtime::Error::Failure(text) = &mut error {
         for value in hidden {
             *text = text.replace(value, "[redacted]");
         }
     }
     match error {
-        psyche_runtime::Error::Store(e) => storage(e),
+        psys_runtime::Error::Store(e) => storage(e),
         cause => Failure(Exit::Session, cause.to_string()),
     }
 }
@@ -789,7 +786,7 @@ fn settings(
     folder: &Folder,
     items: &[Item],
     addition_bytes: Option<usize>,
-    mut tools: Vec<psyche_types::Tool>,
+    mut tools: Vec<psys_types::Tool>,
 ) -> Result<Opening, Failure> {
     if let Some(item) = items.first() {
         let Entry::Opened(saved) = &item.event else {
@@ -915,9 +912,9 @@ impl Backend for App {
     fn engine_receipts(
         &self,
         dir: &Path,
-    ) -> Result<psyche_runtime::drive::receipts::Report, Failure> {
+    ) -> Result<psys_runtime::drive::receipts::Report, Failure> {
         crate::recovery_sessions::ready(dir)?;
-        let files = psyche_runtime::drive::receipts::FileReceipts::at(dir);
+        let files = psys_runtime::drive::receipts::FileReceipts::at(dir);
         let owner = &self.product()?.owner;
         let mut report = files.read(owner)?;
         let world_owner = crate::cradle::owner(owner);
@@ -938,7 +935,7 @@ impl Backend for App {
         text: &str,
     ) -> Result<crate::protocol::Event, Failure> {
         use crate::protocol::Event;
-        use psyche_kit::forget::{Requests, Resolution};
+        use psys_kit::forget::{Requests, Resolution};
         let ask = || Event::ForgetQuestion {
             id: 1,
             matches: vec![],
@@ -972,7 +969,7 @@ impl Backend for App {
                 )
             })?;
         let crate::seat::Selected { seat, index, .. } = selected;
-        let requested = psyche_kit::forget::Requested::at(dir, &key);
+        let requested = psys_kit::forget::Requested::at(dir, &key);
         let connected = crate::seat::connected(dir);
         let db = Sessions::at(dir).with_hidden(hidden.clone());
         let store = match db.resume(&key) {
@@ -1000,9 +997,9 @@ impl Backend for App {
         let withdraw = |session: &mut Session<FileStore>, seq| {
             let result = requested
                 .begin(seq)
-                .map_err(|e| psyche_runtime::Error::Failure(e.to_string()))
+                .map_err(|e| psys_runtime::Error::Failure(e.to_string()))
                 .and_then(|()| {
-                    rt.block_on(psyche_runtime::forget_message(session, seat.as_ref(), seq))
+                    rt.block_on(psys_runtime::forget_message(session, seat.as_ref(), seq))
                 })
                 .and_then(|()| match &index {
                     Some(index) => rt.block_on(index.erase(&key.owner, seat.clone(), db.clone())),
@@ -1017,7 +1014,7 @@ impl Backend for App {
         // An interrupted sweep has already hidden the line from normal
         // selection. Only the exact number and its own durable marker can
         // authorize retrying that same withdrawal.
-        if let Some(psyche_kit::forget::Target::Sequence(seq)) = psyche_kit::forget::parse(text)
+        if let Some(psys_kit::forget::Target::Sequence(seq)) = psys_kit::forget::parse(text)
             && let Some(item) = items
                 .iter()
                 .find(|i| i.seq == seq && matches!(i.event, Entry::Words(_)))
@@ -1072,7 +1069,7 @@ impl Backend for App {
             .unwrap_or_default();
         hidden.extend(calls.hidden());
         config::mask_keychain(&mut hidden).map_err(|e| Failure::new(Exit::Config, e))?;
-        let dedicated = psyche_model::judgment::JudgmentGateway::from_env()
+        let dedicated = psys_model::judgment::JudgmentGateway::from_env()
             .map_err(|e| Failure::new(Exit::Config, e))?;
         if let Some(key) = dedicated.as_ref().and_then(|gateway| gateway.hidden())
             && config::mask_credential(key)
@@ -1246,7 +1243,7 @@ impl Backend for App {
             return Err(Failure::new(Exit::Session, "resume the parent session"));
         }
         let exclusions =
-            psyche_kit::exclusions::Exclusions::open_with_log(dir, &key.owner, &hidden, policy)
+            psys_kit::exclusions::Exclusions::open_with_log(dir, &key.owner, &hidden, policy)
                 .map_err(|cause| Failure::new(Exit::Session, cause))?;
         let mut update = if items.is_empty() {
             None
@@ -1254,7 +1251,7 @@ impl Backend for App {
             crate::guides::on_resume(&items, &folder.guides, |s| journal.stored_text(s))
         };
         let pending_answer = items.last().is_some_and(|item| {
-            psyche_record::publication::Publication::pending(journal.read(), item.run)
+            psys_record::publication::Publication::pending(journal.read(), item.run)
         });
         drop(journal);
         let resumed = !items.is_empty();
@@ -1326,7 +1323,7 @@ impl Backend for App {
         let parent = key.clone();
         let writer = Arc::downgrade(&store.file);
         let sessions = db.clone();
-        let model = psyche_kit::children::ChildGuidance {
+        let model = psys_kit::children::ChildGuidance {
             gateway,
             parent: opening.affinity.clone(),
         };
@@ -1384,15 +1381,15 @@ impl Backend for App {
         parts.child_tools = hands::worker_tool;
         parts.classify = hands::classify;
         if self.bridge_scope.is_none() {
-            parts.guards = Some(psyche_runtime::WorkGuards {
+            parts.guards = Some(psys_runtime::WorkGuards {
                 edits: |tool| matches!(tool, "write" | "edit"),
                 runs: |tool| tool == "shell",
                 verify: unattended_shell,
             });
         }
-        let mut plugs = psyche_outlets::outlets::Plugs::default();
+        let mut plugs = psys_outlets::outlets::Plugs::default();
         parts.seat = Some(seat.clone());
-        parts.hands = Some(psyche_kit::actions::wrap(
+        parts.hands = Some(psys_kit::actions::wrap(
             worker,
             db.clone(),
             key.clone(),
@@ -1462,7 +1459,7 @@ impl Backend for App {
             _ => None,
         };
         let mut mind = None;
-        let past: Arc<dyn psyche_outlets::past::Past> = Arc::new(db.clone());
+        let past: Arc<dyn psys_outlets::past::Past> = Arc::new(db.clone());
         let mut hygiene = None;
         let mut short_facts = None;
         let mut display = None;
@@ -1590,14 +1587,14 @@ impl Backend for App {
                 plugs.ended.push(Box::new(engine.clone()));
                 mind = Some((engine, models));
             } else {
-                let recall = psyche_cognition::moirai::Recall::new(seat.clone());
+                let recall = psys_cognition::moirai::Recall::new(seat.clone());
                 short_facts = Some(recall.clone());
                 plugs.opening.push(Box::new(recall.clone()));
                 plugs.heard.push(Box::new(recall));
             }
         }
         if moirai {
-            psyche_cognition::moirai::require(&mut plugs);
+            psys_cognition::moirai::require(&mut plugs);
         }
         if let Some(talk) = cradle.talk {
             if !resumed {
@@ -1703,7 +1700,7 @@ impl Backend for App {
         }
         parts.opening_waits = Some(Arc::new(|| eprintln!("{}", crate::seat::WAITING)));
         let app = Icarus::new(parts);
-        let mut background = psyche_kit::background::Background::new(
+        let mut background = psys_kit::background::Background::new(
             options.wait_engines,
             crate::seat::engines(),
             crate::report(),
@@ -1740,7 +1737,7 @@ impl Backend for App {
         let erasing = seat.clone();
         background.live = Some(live.clone());
         // Revival has synchronized withdrawals with the store by this point.
-        let requested = psyche_kit::forget::Requested::at(dir, &key);
+        let requested = psys_kit::forget::Requested::at(dir, &key);
         let removal = if resumed {
             let entries = db.entries(&key).map_err(storage)?;
             let pending = requested.list().is_ok_and(|pending| !pending.is_empty());
@@ -1764,7 +1761,7 @@ impl Backend for App {
             background.start(&rt, tiers.memory(), seat.clone(), key.owner.clone(), engine);
         } else if moirai {
             let memory =
-                psyche_cognition::moirai::Moirai::new(seat.clone(), String::new(), String::new())
+                psys_cognition::moirai::Moirai::new(seat.clone(), String::new(), String::new())
                     .with_profile(tiers.drawing())
                     .with_past(Arc::new(db.clone()));
             background.start(&rt, tiers.memory(), seat.clone(), key.owner.clone(), memory);
@@ -1792,7 +1789,7 @@ impl Backend for App {
             let note = Note {
                 text,
                 from: vec![],
-                seen: psyche_types::Seen::ModelOnly,
+                seen: psys_types::Seen::ModelOnly,
             };
             rt.block_on(live.add_note(name.into(), note))
                 .map_err(|e| runtime_failure(e, &hidden))?;
@@ -1837,13 +1834,12 @@ impl Backend for App {
 
 #[test]
 fn runtime_open_reports_the_host_cause_and_redacts_credentials() {
-    let worker = psyche_runtime::Error::Failure("previous worker still running".into());
+    let worker = psys_runtime::Error::Failure("previous worker still running".into());
     let Failure(code, message) = runtime_failure(worker, &[]);
     assert_eq!(code, Exit::Session);
     assert_eq!(message, "previous worker still running");
 
-    let error =
-        psyche_runtime::Error::from(psyche_runtime::host::session::Error::AmbiguousNoteNames);
+    let error = psys_runtime::Error::from(psys_runtime::host::session::Error::AmbiguousNoteNames);
     let Failure(code, message) = runtime_failure(error.clone(), &[]);
     assert_eq!(code, Exit::Session);
     assert_eq!(message, error.to_string());
@@ -1854,7 +1850,7 @@ fn runtime_open_reports_the_host_cause_and_redacts_credentials() {
     assert!(!message.contains("Failure("));
     assert!(!message.contains("AmbiguousNoteNames"));
 
-    let error = psyche_runtime::Error::Failure("rejected private-marker".into());
+    let error = psys_runtime::Error::Failure("rejected private-marker".into());
     let Failure(_, message) = runtime_failure(error, &["private-marker".into()]);
     assert!(message.contains("rejected"));
     assert_eq!(message, "rejected [redacted]");

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 use super::*;
-use psyche_outlets::outlets::{Cx, Heard, HeardIn, Plug, PlugError, Plugs};
-use psyche_runtime::host::dispatch::Dispatcher;
+use psys_outlets::outlets::{Cx, Heard, HeardIn, Plug, PlugError, Plugs};
+use psys_runtime::host::dispatch::Dispatcher;
 
 struct Listener {
     entered: Arc<Notify>,
@@ -81,7 +81,7 @@ async fn queued_stop_discards_heard_output_before_placement_and_model_launch() {
     live.close().await.unwrap();
 
     let store = FileStore::open(dir.path().join(key().name)).unwrap();
-    let saved = psyche_record::Session::open(key(), RunId(2), &Gate::new(Box::new(Deny)), store)
+    let saved = psys_record::Session::open(key(), RunId(2), &Gate::new(Box::new(Deny)), store)
         .await
         .unwrap();
     let items = saved.items().unwrap();
@@ -170,7 +170,7 @@ async fn stop_during_model_result_validation_keeps_only_the_receipt() {
     assert_eq!(stopped, Ok(Stopped::Stopped));
     live.close().await.unwrap();
     let store = FileStore::open(dir.path().join(key().name)).unwrap();
-    let saved = psyche_record::Session::open(key(), RunId(1), &Gate::new(Box::new(Deny)), store)
+    let saved = psys_record::Session::open(key(), RunId(1), &Gate::new(Box::new(Deny)), store)
         .await
         .unwrap();
     let items = saved.items().unwrap();
@@ -184,12 +184,12 @@ async fn stop_during_model_result_validation_keeps_only_the_receipt() {
     let order: Vec<_> = items
         .iter()
         .filter_map(|i| match &i.event {
-            Entry::Loop(psyche_loop::Event::Stop) => Some("stop"),
+            Entry::Loop(psys_loop::Event::Stop) => Some("stop"),
             Entry::Used(receipt) => {
                 assert_eq!(receipt.plain, Some(42));
                 Some("used")
             }
-            Entry::Loop(psyche_loop::Event::Gone { .. }) => Some("gone"),
+            Entry::Loop(psys_loop::Event::Gone { .. }) => Some("gone"),
             _ => None,
         })
         .collect();

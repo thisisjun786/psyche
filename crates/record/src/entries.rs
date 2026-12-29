@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 //! Typed entries share the session sequence with starts and launch receipts.
 use crate::{Session, Store, StoreError, codec};
-use psyche_types::events::Event;
-use psyche_types::*;
+use psys_types::events::Event;
+use psys_types::*;
 use serde_json::json;
 use std::collections::{HashMap, HashSet, VecDeque};
 
@@ -526,7 +526,7 @@ impl<S: Store> Session<S> {
                 .into_iter()
                 .flat_map(|items| items.iter().rev())
                 .find_map(|item| called(item, id));
-            *view = psyche_types::output::view(tool, *how, text);
+            *view = psys_types::output::view(tool, *how, text);
         }
         let lost = |from: &[SourceRef]| {
             from.iter()
@@ -608,7 +608,7 @@ impl<S: Store> Session<S> {
                 line["utc_offset_min"] = json!(minutes);
             }
             if let Entry::Used(r) = &item.event
-                && r.reset == Some(psyche_types::Reset::Withdrawn)
+                && r.reset == Some(psys_types::Reset::Withdrawn)
                 && let Some(through) = self.request_through
             {
                 line["request_through"] = json!(through);

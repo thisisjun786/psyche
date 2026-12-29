@@ -4,14 +4,14 @@ use crate::{
     process::Process,
     tree,
 };
-use psyche_outlets::BoxFuture;
-use psyche_record::{
+use psys_outlets::BoxFuture;
+use psys_record::{
     Begun,
     tools::{
         Effect, Gone, Identity, Launched, Pending, Release, Reopened, Running, Stopped, Tools,
     },
 };
-use psyche_types::{ActResult, Kind, SessionKey};
+use psys_types::{ActResult, Kind, SessionKey};
 use std::path::PathBuf;
 use std::sync::{
     Arc,
@@ -22,16 +22,16 @@ use tokio::sync::oneshot;
 /// A trusted session binding. The worker executable must be outside the session.
 ///
 /// ```compile_fail,E0308
-/// use psyche_tools::Hands;
-/// use psyche_record::tools::Tools;
-/// fn bypass(hands: &Hands, call: psyche_types::Call) {
+/// use psys_tools::Hands;
+/// use psys_record::tools::Tools;
+/// fn bypass(hands: &Hands, call: psys_types::Call) {
 ///     let _future = hands.launch(call);
 /// }
 /// ```
 ///
 /// ```compile_fail,E0382
-/// use psyche_tools::Hands;
-/// use psyche_record::{Begun, tools::Tools};
+/// use psys_tools::Hands;
+/// use psys_record::{Begun, tools::Tools};
 /// fn twice(hands: &Hands, begun: Begun) {
 ///     drop(hands.launch(begun));
 ///     drop(hands.launch(begun));
@@ -293,7 +293,7 @@ impl Tools for Hands {
     fn survivors<'a>(
         &'a self,
         identity: &'a Identity,
-    ) -> BoxFuture<'a, psyche_record::tools::Survivors> {
+    ) -> BoxFuture<'a, psys_record::tools::Survivors> {
         Box::pin(async move {
             let id = identity.clone();
             let (tx, rx) = oneshot::channel();

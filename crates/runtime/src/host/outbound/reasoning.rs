@@ -2,7 +2,7 @@
 //! Inspect immutable carriers separately from readable provider fields.
 use super::{Privacy, blocked};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use psyche_types::{CHATGPT_STATE, Format, Json, ModelError};
+use psys_types::{CHATGPT_STATE, Format, Json, ModelError};
 use serde::Deserialize;
 use serde_json::value::RawValue;
 
@@ -188,7 +188,7 @@ impl Privacy<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use psyche_types::{Block, Format};
+    use psys_types::{Block, Format};
     use serde_json::json;
 
     const PREFIX: &str = "gateway-claude1:";
@@ -364,7 +364,7 @@ mod tests {
 #[cfg(test)]
 mod zones {
     use super::*;
-    use psyche_types::{Block, Format};
+    use psys_types::{Block, Format};
 
     fn opaque(format: Format, raw: &str) -> Block {
         Block::Opaque {
@@ -444,7 +444,7 @@ mod zones {
             args: Json(r#"{"n":4111111111111111}"#.into()),
         }];
         let original = blocks.clone();
-        psyche_record::mask_received_fields(&mut blocks, &[]).unwrap();
+        psys_record::mask_received_fields(&mut blocks, &[]).unwrap();
         assert_eq!(blocks, original);
         assert_eq!(
             Privacy(&[]).journal_block(blocks[0].clone()).unwrap(),
@@ -457,9 +457,9 @@ mod zones {
         };
         args.0 = r#"{"billing":4111111111111111}"#.into();
         assert!(Privacy(&[]).protect(&mut blocks).is_err());
-        psyche_record::mask_received_fields(&mut blocks, &[]).unwrap();
+        psys_record::mask_received_fields(&mut blocks, &[]).unwrap();
         assert!(
-            matches!(&blocks[0], Block::Call { args, .. } if args.0 == psyche_record::MASKED_ARGUMENTS)
+            matches!(&blocks[0], Block::Call { args, .. } if args.0 == psys_record::MASKED_ARGUMENTS)
         );
     }
 }

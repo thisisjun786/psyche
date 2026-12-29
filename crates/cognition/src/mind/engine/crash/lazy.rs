@@ -9,7 +9,7 @@ use crate::mind::{
     reading::Reading,
     recall::MemoryView,
 };
-use psyche_outlets::{
+use psys_outlets::{
     BoxFuture, Cancel, Json,
     outlets::{Cx, Heard, HeardIn, Outlet, Plug, SourceRef},
     past::{By, Line, Past, Stretch, What},

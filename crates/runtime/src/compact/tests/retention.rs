@@ -3,7 +3,7 @@ use crate::compact::fold::{Fold, Step};
 use crate::compact::{
     Budget, Error, Reduction, RetentionScore, Trigger, Unfinished, plan, retain_unfinished,
 };
-use psyche_types::*;
+use psys_types::*;
 
 fn item(seq: u64, event: Entry) -> Item {
     Item {

@@ -1,10 +1,15 @@
 [package]
-name = "psyche-behavior"
+name = "psys-behavior"
+description = "Pieria, the Psyche behavior engine: compiles an agent definition into instructions and turn evidence"
 version.workspace = true
-edition = "2024"
-publish = false
-# Keep the original host prompts out of the standalone library.
-license = "MIT"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+keywords = ["agent", "llm", "persona", "prompt"]
+categories = ["text-processing", "artificial-intelligence"]
+publish = true
 
 [dependencies]
-psyche-outlets = { path = "../outlets" }
+psys-outlets.workspace = true

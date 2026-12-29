@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 use super::{AssemblyError, Failure, Reason, Report};
-use psyche_outlets::{At, BoxFuture, Cancel, outlets::*};
+use psys_outlets::{At, BoxFuture, Cancel, outlets::*};
 use std::{
     future::poll_fn,
     panic::{AssertUnwindSafe, catch_unwind},
@@ -18,7 +18,7 @@ use tokio::{runtime::Handle, sync::oneshot, time::Instant};
 pub trait Clock: Send + Sync + 'static {
     fn now(&self) -> At;
     fn utc_offset_min(&self, at: At) -> Option<i32> {
-        psyche_record::utc_offset_min(at)
+        psys_record::utc_offset_min(at)
     }
     fn until(&self, deadline: At) -> BoxFuture<'_, ()>;
 }

@@ -6,13 +6,13 @@ use crate::{
     seat::Seat,
 };
 use anyhow::{Context, Result, anyhow, ensure};
-use psyche_cognition::mind::{
+use psys_cognition::mind::{
     claim::{Moment, Quote},
     engine::Engine,
     ports::{Embed, Item, Judge, Use, View},
     recall::{self, Status},
 };
-use psyche_outlets::{
+use psys_outlets::{
     At,
     outlets::{Cx, Note, Opening, OpeningIn, Outlet},
 };
@@ -287,7 +287,7 @@ mod tests;
 
 #[tokio::test]
 async fn search_shows_the_same_pending_pair_as_heard() -> Result<()> {
-    use psyche_cognition::mind::{
+    use psys_cognition::mind::{
         claim::{Claim, Kind, Span},
         recall::MemoryView,
     };

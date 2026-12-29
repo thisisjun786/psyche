@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //! Everything a core asks of the storage behind its engines.
-use psyche_outlets::seat::{DriverSeat, SessionSeat, SourceSeat};
+use psys_outlets::seat::{DriverSeat, SessionSeat, SourceSeat};
 
 /// One seat shared by the memory actions, the background workers and a
 /// withdrawal. An engine only ever receives the narrower `Commit`.

@@ -2,7 +2,7 @@
 //! Immediate, person-directed memory. The host supplies the owner's recorded line.
 
 use super::{ENGINE, day, drawing::plain};
-use psyche_outlets::{
+use psys_outlets::{
     At, Json, Owner,
     commit::{Claimed, Commit, Committed, Proposal, Step, StepKey},
     past::{By, Line, What},
@@ -100,7 +100,7 @@ fn span(line: &Line, quote: &str) -> Result<(usize, usize), WorkerError> {
 }
 
 impl Remember {
-    pub const KIND: psyche_types::Kind = psyche_types::Kind::Outward;
+    pub const KIND: psys_types::Kind = psys_types::Kind::Outward;
 
     pub fn new(seat: Arc<dyn Commit>) -> Self {
         Self { seat }
@@ -342,7 +342,7 @@ impl Remember {
 mod tests {
     use super::super::seat::Seat;
     use super::*;
-    use psyche_outlets::{commit::RecordReader, outlets::SourceRef, seat_test::block};
+    use psys_outlets::{commit::RecordReader, outlets::SourceRef, seat_test::block};
     use std::{fs, path::PathBuf};
 
     struct Scratch(PathBuf);

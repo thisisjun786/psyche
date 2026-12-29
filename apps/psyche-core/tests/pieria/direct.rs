@@ -64,13 +64,13 @@ fn latest(writer: &Gateway, words: &str) -> String {
 
 /// One remembered fact, as Moirai would have saved it.
 async fn remember(path: &Path) {
-    use psyche_outlets::{
+    use psys_outlets::{
         At, Json, Owner,
         commit::{Claimed, Commit, Committed, Proposal, Step, StepKey},
         outlets::SourceRef,
     };
     fs::create_dir_all(path.parent().unwrap()).unwrap();
-    let seat = psyche_runtime::drive::seat::FileSeat::open(path).unwrap();
+    let seat = psys_runtime::drive::seat::FileSeat::open(path).unwrap();
     seat.start("moirai").await.unwrap();
     let source = SourceRef {
         id: "line".into(),

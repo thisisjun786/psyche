@@ -1,10 +1,16 @@
 # SPDX-License-Identifier: MIT
 [package]
-name = "psyche-loop"
+name = "psys-loop"
+description = "The agent loop as pure state transitions over run events and host effects"
 version.workspace = true
-edition = "2024"
-license = "MIT"
-publish = false
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+keywords = ["agent", "llm", "state-machine", "no-std"]
+categories = ["artificial-intelligence", "no-std"]
+publish = true
 
 [dependencies]
-psyche-types = { path = "../types" }
+psys-types.workspace = true

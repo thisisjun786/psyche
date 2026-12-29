@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 //! Remember which withdrawals began until the core has verified them. The
 //! file holds message numbers only. It proves a request, never a copy.
-use psyche_record::Entries;
-use psyche_types::SessionKey;
+use psys_record::Entries;
+use psys_types::SessionKey;
 use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeSet,

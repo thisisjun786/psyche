@@ -4,7 +4,7 @@ use crate::mind::{
     ports::{Batch, Mark, Scope, View},
     recall::{MemoryView, trace},
 };
-use psyche_outlets::{Owner, seat_test::block};
+use psys_outlets::{Owner, seat_test::block};
 
 fn link(a: &Kept, b: &Kept, why: Why) -> Verdict {
     Verdict {

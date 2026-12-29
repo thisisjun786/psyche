@@ -2,7 +2,7 @@
 
 > [Record ownership](../../docs/development/modules.md#record-ownership)
 
-`psyche-cognition` implements Moirai. It uses the shared types and Outlets and runs independently of Psyche Core, Mnemosyne, Pieria and Cradle.
+`psys-cognition` implements Moirai. It uses the shared types and Outlets and runs independently of Psyche Core, Mnemosyne, Pieria and Cradle.
 
 ## Contents
 
@@ -123,5 +123,5 @@ Moirai is [MIT licensed](../../LICENSE).
 
 ## Verification
 
-- `cargo test --locked -p psyche-cognition`
+- `cargo test --locked -p psys-cognition`
 - `python3 scripts/ci/check_module_graph.py`

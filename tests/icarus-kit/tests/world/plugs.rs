@@ -1,21 +1,21 @@
 // SPDX-License-Identifier: MIT
 use super::{living, support::*};
-use psyche_behavior::Context;
-use psyche_outlets::{
+use psys_behavior::Context;
+use psys_outlets::{
     BoxFuture, commit::*, model::*, outlets::Plugs, run::WorkerError, store::StoreError,
 };
-use psyche_permission::{Gate, Rules};
-use psyche_record::{Begun, FileStore, Session, tools::*};
-use psyche_runtime::{
+use psys_permission::{Gate, Rules};
+use psys_record::{Begun, FileStore, Session, tools::*};
+use psys_runtime::{
     EventKind, How, Icarus, Parts,
     drive::{Driver, Outcome, Runner, seat::FileSeat},
     host::dispatch::Dispatcher,
 };
-use psyche_types::{
+use psys_types::{
     ActResult, At, Call, Cancel, ChildGrant, Delivery, Entry, Json, Lane, Limits, Opening, Owner,
     RunId, SessionKey, SourceRef,
 };
-use psyche_world::{Memories, Memory, Schedule, World, changed_hint};
+use psys_world::{Memories, Memory, Schedule, World, changed_hint};
 use serde_json::{Value, json};
 use std::{
     collections::BTreeSet,
@@ -293,7 +293,7 @@ async fn world_cannot_change_a_work_turn() {
         assert_eq!(sent.len(), 2);
         assert_eq!(*effects.lock().unwrap(), ["pier"]);
         assert!(
-            matches!(&saved[..], [Entry::ToolResult { how: psyche_types::How::Done, text, .. }, Entry::Ended { answer: Some(answer), .. }] if text == "stamped" && answer == "done")
+            matches!(&saved[..], [Entry::ToolResult { how: psys_types::How::Done, text, .. }, Entry::Ended { answer: Some(answer), .. }] if text == "stamped" && answer == "done")
         );
         let trace = (sent, saved);
         if let Some((requests, results)) = &baseline {

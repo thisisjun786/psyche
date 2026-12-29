@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 use super::*;
-use psyche_outlets::worker::{Progress, Protocol};
-use psyche_runtime::{Decision, Live, Module, Stopped as StopStatus, advice, external};
+use psys_outlets::worker::{Progress, Protocol};
+use psys_runtime::{Decision, Live, Module, Stopped as StopStatus, advice, external};
 use serde_json::json;
 #[path = "../external/fixture.rs"]
 mod fixture;
@@ -12,7 +12,7 @@ struct Propose(&'static str, Arc<AtomicBool>);
 
 impl Model for Propose {
     fn wire(&self, request: &Request) -> Result<Wire, ModelError> {
-        psyche_outlets::wire::wire(request, Format::Messages, "stable")
+        psys_outlets::wire::wire(request, Format::Messages, "stable")
     }
     fn send<'a>(
         &'a self,
@@ -438,7 +438,7 @@ async fn surviving_tree_keeps_parent_stop_unconfirmed() {
             .await?;
         let second = scene.live.stop().await?;
         let third = scene.live.stop().await?;
-        Ok::<_, psyche_runtime::Error>([first, second, third])
+        Ok::<_, psys_runtime::Error>([first, second, third])
     })
     .await;
     assert!(signal("-CONT"));
@@ -470,7 +470,7 @@ async fn new_child_name_cannot_repeat_an_uncertain_action() {
             EventKind::Question {
                 id, call, reason, ..
             } if call.act.id > 0 => {
-                assert_eq!(reason, psyche_runtime::Reason::Unknown);
+                assert_eq!(reason, psys_runtime::Reason::Unknown);
                 scene.live.answer(id, Decision::No).await.unwrap();
                 break;
             }

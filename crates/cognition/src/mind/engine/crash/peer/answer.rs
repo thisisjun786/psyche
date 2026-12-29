@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 use super::*;
 use crate::mind::engine::{peer::AnswerCards, record};
-use psyche_outlets::commit::RecordReader;
+use psys_outlets::commit::RecordReader;
 
 const AT: Moment = Moment(1000);
 const DAY: i64 = 86_400_000;
@@ -416,7 +416,7 @@ fn many_allowed_sessions_still_leave_room_for_a_card() {
 }
 
 fn world(case: &mut Case) -> Vec<u64> {
-    use psyche_outlets::commit::{Proposal, StepKey};
+    use psys_outlets::commit::{Proposal, StepKey};
     let world = Owner::new("app", "Nia", "world").unwrap();
     block(case.seat.start("world")).unwrap();
     (0..2)

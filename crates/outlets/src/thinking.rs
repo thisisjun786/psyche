@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //! Portable thinking settings and the protocols that can carry them.
-use psyche_types::{Format, Json};
+use psys_types::{Format, Json};
 
 /// What a gateway speaks. Chat Completions requests are translated from the
 /// recorded Responses form, so both share one journal [`Format`].

@@ -2,15 +2,15 @@
 //! What the mind needs from outside, apart from the outlets. Nothing here is a source of truth: a `View` can be dropped
 //! and filled again from the journal and the commit seat.
 use super::claim::{Claim, Moment, Quote, Ref, Span, Verdict};
-use psyche_outlets::{BoxFuture, Cancel, Owner, commit::Unsure};
-pub use psyche_outlets::{Embed, PortError, Rerank, Use};
+use psys_outlets::{BoxFuture, Cancel, Owner, commit::Unsure};
+pub use psys_outlets::{Embed, PortError, Rerank, Use};
 
 /// An original line. It can be found even when no claim was drawn from it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Said {
     pub source: Ref,
     /// Host-confirmed lineage. Absence means unknown origin.
-    pub of: Option<psyche_outlets::past::Of>,
+    pub of: Option<psys_outlets::past::Of>,
     pub session: String,
     /// Place within the session, for reading what stood before and after.
     pub place: u64,
@@ -486,7 +486,7 @@ pub trait Judge: Send + Sync {
         &'a self,
         query: &'a super::recall::Query<'_>,
         passages: &'a [super::recall::Passage],
-        _sources: &'a [psyche_outlets::outlets::SourceRef],
+        _sources: &'a [psys_outlets::outlets::SourceRef],
     ) -> BoxFuture<'a, Result<Vec<super::recall::RecallScore>, PortError>> {
         Box::pin(async move {
             let texts: Vec<_> = passages.iter().map(|p| p.text.clone()).collect();

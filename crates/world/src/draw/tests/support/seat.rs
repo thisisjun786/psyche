@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! Test-only Commit implementation. Each operation holds the same file lock across
 //! the read and atomic snapshot replacement, including when run by another process.
-use contracts::{At, BoxFuture, Json, Owner, commit::*, outlets::SourceRef, seat_test::Bench};
+use psys_outlets::{At, BoxFuture, Json, Owner, commit::*, outlets::SourceRef, seat_test::Bench};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,

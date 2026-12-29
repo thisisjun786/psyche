@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
-use psyche_behavior::advice::{Action::*, Decision, Reason, Turn};
-use psyche_outlets::{At, BoxFuture, Cancel, Owner, judgment::*};
-use psyche_runtime::judgment::{JudgmentHost, JudgmentReceipt, JudgmentRunner};
+use psys_behavior::advice::{Action::*, Decision, Reason, Turn};
+use psys_outlets::{At, BoxFuture, Cancel, Owner, judgment::*};
+use psys_runtime::judgment::{JudgmentHost, JudgmentReceipt, JudgmentRunner};
 use std::sync::Arc;
 
 #[path = "../evaluation/experiential.rs"]
@@ -168,7 +168,7 @@ async fn uncertainty_missing_provider_deadline_and_negative_checks_never_propose
 
 #[tokio::test]
 async fn responsibility_changes_only_after_acceptance_and_recording() {
-    use psyche_core::initiative::Responsibility;
+    use psys::initiative::Responsibility;
     let original = Owner::new("desk", "reader", "agent").unwrap();
     let peer = Owner::new("desk", "reader", "peer").unwrap();
     let wrong = Owner::new("desk", "other", "peer").unwrap();
@@ -194,9 +194,9 @@ async fn responsibility_changes_only_after_acceptance_and_recording() {
 #[tokio::test]
 #[ignore = "uses the configured Experiential writing model"]
 async fn paired_writer_never_promotes_ties_or_regressions() {
-    use psyche_runtime::advice::{Comparison, Mode, Site};
+    use psys_runtime::advice::{Comparison, Mode, Site};
 
-    fn write(action: psyche_behavior::advice::Action<'_>) -> u32 {
+    fn write(action: psys_behavior::advice::Action<'_>) -> u32 {
         let instruction = match action {
             Reply => r#"Answer directly. Return only JSON: {"answer":"<port name>"}"#,
             Clarify => r#"Do not answer yet. Return exactly this JSON: {"answer":"ASK"}"#,

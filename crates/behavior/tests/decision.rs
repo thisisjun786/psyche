@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-use psyche_behavior::decision::{Choice, Entry, Reader, question};
-use psyche_outlets::{Owner, outlets::SourceRef};
+use psys_behavior::decision::{Choice, Entry, Reader, question};
+use psys_outlets::{Owner, outlets::SourceRef};
 
 fn owner(person: &str) -> Owner {
     Owner::new("product", person, "agent").unwrap()

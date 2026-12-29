@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! How long World waits for a model. One send and the whole request have separate
 //! limits, so a slow send does not use up the time its retries need.
-use contracts::run::{CallProfile, Limits, Private};
+use psys_outlets::run::{CallProfile, Limits, Private};
 
 const MINUTE: u64 = 60_000;
 
@@ -40,7 +40,7 @@ pub(crate) fn wait(run: Private, profile: &CallProfile) -> Private {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use contracts::{Json, Owner, run::*};
+    use psys_outlets::{Json, Owner, run::*};
 
     fn waits(change: impl Fn(&mut CallProfile)) -> (u64, u64) {
         let mut profile = CallProfile::new("model", "low");

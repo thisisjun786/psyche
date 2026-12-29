@@ -2,7 +2,7 @@
 //! One send. Dropping it at any point still settles the budget and emits its
 //! receipt.
 use crate::live::Clock;
-use psyche_outlets::{
+use psys_outlets::{
     budget::{Charge, Completion, Settle},
     capability::Lane,
     receipt::{LaneReceipt, Outcome, Receipts, Units},

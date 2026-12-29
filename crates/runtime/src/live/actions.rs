@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 use super::{driver::Driver, *};
-use psyche_loop::{Do, Event as Input, Mark, State};
-use psyche_outlets::outlets::Settled;
-use psyche_types::{ActResult, Block, Call, Entry, How as Outcome, Item, QuestionWhy, Stop};
+use psys_loop::{Do, Event as Input, Mark, State};
+use psys_outlets::outlets::Settled;
+use psys_types::{ActResult, Block, Call, Entry, How as Outcome, Item, QuestionWhy, Stop};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 #[path = "dispatch.rs"]
@@ -122,8 +122,8 @@ impl Driver {
         }
         let (_, prior) = self.call(act)?;
         Ok(prior.tool == call.tool
-            && (prior.args == psyche_record::MASKED_ARGUMENTS)
-                == (call.args == psyche_record::MASKED_ARGUMENTS))
+            && (prior.args == psys_record::MASKED_ARGUMENTS)
+                == (call.args == psys_record::MASKED_ARGUMENTS))
     }
 
     pub(super) async fn finished(&mut self, act: Act, result: ActResult) -> Result<(), Error> {
@@ -241,7 +241,7 @@ impl Driver {
                         lines.concat()
                     ),
                     from: vec![],
-                    seen: psyche_types::Seen::ModelOnly,
+                    seen: psys_types::Seen::ModelOnly,
                 },
             )
         }))
@@ -368,8 +368,7 @@ impl Driver {
                         && let Some(text) = workers::cut_output(&self.session, a.id)
                     {
                         text
-                    } else if how == Outcome::Blocked
-                        && call.args == psyche_record::MASKED_ARGUMENTS
+                    } else if how == Outcome::Blocked && call.args == psys_record::MASKED_ARGUMENTS
                     {
                         HIDDEN_CALL.into()
                     } else {

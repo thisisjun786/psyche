@@ -4,8 +4,8 @@ use crate::mind::{
     period::timeline,
     thought::{Material, Thought},
 };
-use psyche_outlets::commit::RecordReader;
-use psyche_outlets::outlets::{Cx, OpeningIn};
+use psys_outlets::commit::RecordReader;
+use psys_outlets::outlets::{Cx, OpeningIn};
 
 #[test]
 fn timeline_follows_the_correction_only_after_it_is_known() {

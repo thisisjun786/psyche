@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-use psyche_outlets::model::Wire;
+use psys_outlets::model::Wire;
 fn wire(messages: &[&str], head: &str) -> Wire {
     let (mut plain, mut ends) = (head.as_bytes().to_vec(), vec![]);
     for m in messages {

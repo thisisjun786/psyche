@@ -1,21 +1,21 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 //! Harbor's own core. It serves one message and exits, like a small product would.
 //! It knows the product contract and the public engine APIs, and nothing of Psyche Core.
-use psyche_cognition::moirai::{FactPlace, Recall, Remember};
-use psyche_contract::Contract;
-use psyche_model::{Clock, Gateway};
-use psyche_outlets::{
+use psys_cognition::moirai::{FactPlace, Recall, Remember};
+use psys_contract::Contract;
+use psys_model::{Clock, Gateway};
+use psys_outlets::{
     outlets::Plugs,
     past::{By, Line, Past, What},
     store::StoreError,
 };
-use psyche_permission::{Gate, Rules};
-use psyche_record::Sessions;
-use psyche_runtime::{
+use psys_permission::{Gate, Rules};
+use psys_record::Sessions;
+use psys_runtime::{
     EventKind, How, Icarus, Parts, drive::seat::FileSeat, host::dispatch::Dispatcher,
 };
-use psyche_tools::{Hands, catalog};
-use psyche_types::{At, Call, Delivery, Entry, Item, Kind, Owner, SessionKey};
+use psys_tools::{Hands, catalog};
+use psys_types::{At, Call, Delivery, Entry, Item, Kind, Owner, SessionKey};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{path::PathBuf, sync::Arc, time::SystemTime};
@@ -89,7 +89,7 @@ pub async fn serve(job: Job) -> String {
     recall.restore(&key.owner, &key.name, &notes);
     let mut plugs = Plugs::default();
     plugs.heard.push(Box::new(recall));
-    psyche_cognition::moirai::require(&mut plugs);
+    psys_cognition::moirai::require(&mut plugs);
 
     let clock = Arc::new(Wall);
     let model = Gateway::from_env(opening.format, "harbor".into(), clock, |_| {}).unwrap();

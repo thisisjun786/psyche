@@ -2,10 +2,10 @@
 //! Pieria's rows in the core's commit seat. Every write compares the last row
 //! it read, so two processes can never spend the same allowance.
 use crate::live::Wall;
-use psyche_kit::seat::CoreSeat;
-use psyche_model::Clock;
-use psyche_outlets::commit::{Claimed, Committed, Proposal, Refusal, Step, StepKey};
-use psyche_types::{Json, Owner, Record, SourceRef};
+use psys_kit::seat::CoreSeat;
+use psys_model::Clock;
+use psys_outlets::commit::{Claimed, Committed, Proposal, Refusal, Step, StepKey};
+use psys_types::{Json, Owner, Record, SourceRef};
 use serde::Serialize;
 use std::{sync::Arc, time::Duration};
 

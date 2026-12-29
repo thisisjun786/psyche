@@ -1,11 +1,17 @@
 # SPDX-License-Identifier: MIT
 [package]
-name = "psyche-permission"
+name = "psys-permission"
+description = "Checks an agent's exact outward acts and the user's decisions against host policy"
 version.workspace = true
-edition = "2024"
-publish = false
-license = "MIT"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+keywords = ["agent", "llm", "permission", "policy"]
+categories = ["authentication", "artificial-intelligence"]
+publish = true
 
 [dependencies]
-psyche-types = { path = "../types" }
+psys-types.workspace = true
 sha2 = "0.11"

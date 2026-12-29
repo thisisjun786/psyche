@@ -121,9 +121,7 @@ async fn summary_exhausts_the_same_single_retry_and_keeps_both_receipts() {
                         assert_eq!(answer.as_deref(), Some("finished"));
                         break;
                     }
-                    EventKind::Failure(cause)
-                        if cause == psyche_runtime::Module::Gateway.cause() =>
-                    {
+                    EventKind::Failure(cause) if cause == psys_runtime::Module::Gateway.cause() => {
                         assert!(window.is_none());
                         break;
                     }
@@ -135,8 +133,8 @@ async fn summary_exhausts_the_same_single_retry_and_keeps_both_receipts() {
             } else {
                 assert_eq!(
                     live.close().await,
-                    Err(psyche_runtime::Error::Unavailable(
-                        psyche_runtime::Module::Gateway
+                    Err(psys_runtime::Error::Unavailable(
+                        psys_runtime::Module::Gateway
                     ))
                 );
             }
@@ -162,7 +160,7 @@ async fn stop_during_backoff_does_not_send_another_request() {
             let (live, model, _) =
                 start_paused(&dir.path().join("chat"), format, window, steps).await;
             retry(&live, 60000).await;
-            assert_eq!(live.stop().await.unwrap(), psyche_runtime::Stopped::Stopped);
+            assert_eq!(live.stop().await.unwrap(), psys_runtime::Stopped::Stopped);
             tokio::time::advance(Duration::from_secs(61)).await;
             live.close().await.unwrap();
             assert_eq!(model.sent.lock().unwrap().len(), expected);
@@ -253,14 +251,10 @@ async fn kill_in_summary_backoff_resumes_only_the_remaining_delay() {
                 .status().unwrap();
             assert_eq!(status.code(), Some(87));
             let gate = Gate::new(Box::new(Policy { ask: false }));
-            let saved = psyche_record::Session::open(
-                key(),
-                RunId(1),
-                &gate,
-                FileStore::open(&path).unwrap(),
-            )
-            .await
-            .unwrap();
+            let saved =
+                psys_record::Session::open(key(), RunId(1), &gate, FileStore::open(&path).unwrap())
+                    .await
+                    .unwrap();
             let items = saved.items().unwrap().to_vec();
             let marker = items.last().unwrap();
             assert!(matches!(

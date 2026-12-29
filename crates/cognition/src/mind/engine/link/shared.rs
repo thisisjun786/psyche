@@ -6,7 +6,7 @@ use crate::mind::{
     engine::{NAME, ledger::parts},
     ports::{Inspection, Mark, View},
 };
-use psyche_outlets::commit::Unsure;
+use psys_outlets::commit::Unsure;
 use std::collections::{BTreeMap, BTreeSet};
 
 fn unsure(e: Unsure) -> WorkerError {

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 use crate::mind::ports::Said;
-use psyche_outlets::past::LineGroup;
+use psys_outlets::past::LineGroup;
 use std::ops::Range;
 
 // Match the host's four-byte approximation, reserving 1K tokens for the

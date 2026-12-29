@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 use crate::Ledger;
 use anyhow::{Context, Result, ensure};
-use psyche_cognition::mind::{claim::Ref, engine::kind};
-use psyche_outlets::commit::{Proposal, Step};
+use psys_cognition::mind::{claim::Ref, engine::kind};
+use psys_outlets::commit::{Proposal, Step};
 use rusqlite::{Connection, Transaction, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};

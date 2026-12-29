@@ -2,14 +2,14 @@
 //! This product's own memory. It copies facts out of ended turns, word for
 //! word, and offers the ones that share a word with a new message.
 use crate::step;
-use psyche_outlets::{
+use psys_outlets::{
     BoxFuture,
     commit::RecordReader,
     outlets::{Cx, Heard, HeardIn, Plug, PlugError},
     past::{By, Past, What},
     run::{Asked, Runs, Todo, Worker, WorkerError},
 };
-use psyche_types::{
+use psys_types::{
     At, CallKind, Json, Note, Owner, Private, Proposal, Seen, SourceRef, Step, StepKey, Unsure,
 };
 use serde::{Deserialize, Serialize};
@@ -54,7 +54,7 @@ impl Notebook {
     /// Fails if the seat cannot be read or holds a record this engine cannot read.
     pub async fn facts(&self, owner: &Owner) -> Result<Vec<(SourceRef, String)>, Unsure> {
         let records = step::records(self.seat.as_ref(), NAME, owner).await?;
-        let read = |record: psyche_types::Record| {
+        let read = |record: psys_types::Record| {
             serde_json::from_str::<Fact>(&record.proposal.body.0)
                 .map(|fact| (step::record_source(&record), fact.text))
                 .map_err(|_| Unsure("unreadable notebook record".into()))
@@ -66,7 +66,7 @@ impl Notebook {
 /// What the person said in one ended turn, and where each line stands.
 type Said = Vec<(SourceRef, At, String)>;
 
-fn said(lines: Vec<psyche_outlets::past::Line>) -> Said {
+fn said(lines: Vec<psys_outlets::past::Line>) -> Said {
     lines
         .into_iter()
         .filter_map(|line| match line.what {

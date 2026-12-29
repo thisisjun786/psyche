@@ -2,8 +2,8 @@
 //! One dedicated session. Only the parent holds the task and observes its end.
 use super::{driver::Driver, *};
 use crate::children::{Action, Children};
-use psyche_loop::{Event as Input, Why};
-use psyche_types::{ChildStarted, Entry, Item};
+use psys_loop::{Event as Input, Why};
+use psys_types::{ChildStarted, Entry, Item};
 use std::time::Duration;
 use tokio::task::JoinSet;
 
@@ -15,8 +15,8 @@ pub(super) struct Job {
     pub start: ChildStarted,
     pub opening: Opening,
     pub task: Option<String>,
-    pub sources: Vec<psyche_types::SourceRef>,
-    pub parent_filter: psyche_record::WithdrawalFilter,
+    pub sources: Vec<psys_types::SourceRef>,
+    pub parent_filter: psys_record::WithdrawalFilter,
     pub expires: u64,
     pub book: Children,
     pub feed: Feed,

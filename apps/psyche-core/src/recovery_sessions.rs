@@ -3,11 +3,11 @@
 //! Never walk the operator's entire home.
 use crate::live::budget_name;
 use crate::{cli::Exit, program::Failure, seat};
-use psyche_kit::exclusions;
-use psyche_model::budget::Snapshot as BudgetSnapshot;
-use psyche_record::JournalBackup;
-use psyche_seat_pg::Journal;
-use psyche_storage::recovery::{Error, Sessions};
+use psys_kit::exclusions;
+use psys_model::budget::Snapshot as BudgetSnapshot;
+use psys_record::JournalBackup;
+use psys_seat_pg::Journal;
+use psys_storage::recovery::{Error, Sessions};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -176,7 +176,7 @@ impl Sessions for RecoverySessions {
         let file = self.path.join("engines.json");
         if file.try_exists()? {
             regular(&file)?;
-            if psyche_runtime::drive::seat::FileSeat::has_state(file).map_err(|_| invalid())? {
+            if psys_runtime::drive::seat::FileSeat::has_state(file).map_err(|_| invalid())? {
                 return Err(Error::Mismatch(
                     "migrate file engine state before backup".into(),
                 ));
@@ -193,7 +193,7 @@ impl Sessions for RecoverySessions {
             .chain(crate::config::call_keys())
             .filter(|value| crate::config::mask_credential(value))
             .collect();
-        let journals = psyche_record::Sessions::at(&self.path)
+        let journals = psys_record::Sessions::at(&self.path)
             .with_hidden(hidden.clone())
             .backup_journals()
             .map_err(|_| invalid())?;
@@ -262,7 +262,7 @@ impl Sessions for RecoverySessions {
                 .filter(|(seat, _)| seat == id)
                 .map(|(_, source)| source.clone())
                 .collect();
-            psyche_record::Sessions::at(dest)
+            psys_record::Sessions::at(dest)
                 .restore_journals(journals, &fallen)
                 .map_err(|_| invalid())?;
         }

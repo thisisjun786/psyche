@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 use crate::support::{Gateway, binary};
-use psyche_cognition::moirai::Remember;
-use psyche_outlets::{
+use psys_cognition::moirai::Remember;
+use psys_outlets::{
     commit::Commit,
     past::{By, Past, What},
 };
-use psyche_record::{Entries, Sessions, SummaryPage};
-use psyche_seat_pg::{Journal, PostgresSeat, local_config};
-use psyche_storage::recovery::Ledger;
-use psyche_types::{Entry, Owner, SessionKey};
+use psys_record::{Entries, Sessions, SummaryPage};
+use psys_seat_pg::{Journal, PostgresSeat, local_config};
+use psys_storage::recovery::Ledger;
+use psys_types::{Entry, Owner, SessionKey};
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -244,8 +244,8 @@ impl<'a> Core<'a> {
     // A host can render an inference in different words on a private peer card.
     // Bind it to the same actual sources as the memory used for delegation.
     pub async fn add_card(&self) {
-        use psyche_permission::{Gate, Rules};
-        use psyche_types::{Call, Note, Seen};
+        use psys_permission::{Gate, Rules};
+        use psys_types::{Call, Note, Seen};
         struct Deny;
         impl Rules for Deny {
             fn may(&self, _: &SessionKey, _: &Call, _: bool) -> Option<bool> {
@@ -268,7 +268,7 @@ impl<'a> Core<'a> {
             .unwrap();
         let gate = Gate::new(Box::new(Deny));
         let mut session =
-            psyche_record::Session::open(who, entries.items.last().unwrap().run, &gate, file)
+            psys_record::Session::open(who, entries.items.last().unwrap().run, &gate, file)
                 .await
                 .unwrap();
         session

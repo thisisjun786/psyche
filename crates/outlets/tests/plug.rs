@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //! One sound plug, and one broken plug for each rule. The public test must catch every broken one.
-use psyche_outlets::{BoxFuture, Owner, outlets::*, plug_test::*};
+use psys_outlets::{BoxFuture, Owner, outlets::*, plug_test::*};
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 
 /// An outlet of a host of its own. The same test covers it.
@@ -175,7 +175,7 @@ fn a_plug_that_waits_for_another_thread_is_sound() {
         owner: Owner::new("shop", "mina", "desk").unwrap(),
         session: "s".into(),
         tool: "order".into(),
-        args: psyche_outlets::Json("{}".into()),
+        args: psys_outlets::Json("{}".into()),
         outward: true,
     };
     let plug = || Box::new(Clerk) as Box<dyn Plug<ActBefore>>;

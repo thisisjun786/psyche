@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT
-use psyche_outlets::{
+use psys_outlets::{
     BoxFuture, Store,
     store::{Opened, StoreError, Writer},
 };
-use psyche_types::{Json, SessionKey};
+use psys_types::{Json, SessionKey};
 
 pub struct PausedStore<S>(pub S);
 

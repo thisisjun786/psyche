@@ -11,7 +11,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use chrono::{SecondsFormat, Utc};
-use psyche_method::service_change::{
+use psys_method::service_change::{
     Action, Authorization, Config, Error, Host, Needs, Observed, Outcome, Phase, Plan, Probe,
     Record, Request, Run, Service, State, Task, WORKFLOW, revision,
 };

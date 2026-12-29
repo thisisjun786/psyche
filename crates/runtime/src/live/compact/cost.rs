@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! Use the provider's input total up to the last accepted request. Only
 //! estimate unmetered additions and the distribution across indivisible groups.
-use psyche_types::*;
+use psys_types::*;
 use std::collections::HashMap;
 
 fn tokens(text: &str) -> u64 {
@@ -94,7 +94,7 @@ impl<'a> Costs<'a> {
                 Entry::Shortened(_) | Entry::ModelChanged { .. } => break,
                 Entry::Withdrawn { .. } => withdrawn = true,
                 Entry::Used(r)
-                    if let Some(input) = psyche_outlets::usage::total(r)
+                    if let Some(input) = psys_outlets::usage::total(r)
                         && let Some((answer, tail)) = items[index + 1..].split_first()
                         && matches!(&answer.event, Entry::Answer { answer, .. } if matches!(answer.end, Some(Stop::Done | Stop::Calls))) =>
                 {

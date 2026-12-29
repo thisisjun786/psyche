@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: MIT
-use psyche_outlets::wire::wire;
-use psyche_outlets::{
+use psys_outlets::wire::wire;
+use psys_outlets::{
     BoxFuture,
     outlets::{
         ActBefore, ActIn, Cx, Heard, HeardIn, Instructing, Narrow, OpeningIn, Plug, PlugError,
         Plugs,
     },
 };
-use psyche_permission::{Answer as Approval, Decision, Gate, Rules};
-use psyche_record::{FileStore, Session};
-use psyche_runtime::{
+use psys_permission::{Answer as Approval, Decision, Gate, Rules};
+use psys_record::{FileStore, Session};
+use psys_runtime::{
     drive::seat::FileSeat,
     host::{
         dispatch::Dispatcher,
@@ -17,7 +17,7 @@ use psyche_runtime::{
         session::{Error as SessionError, SessionOutlets, opening_batch},
     },
 };
-use psyche_types::*;
+use psys_types::*;
 use std::path::Path;
 
 struct Confirm;
@@ -163,7 +163,7 @@ impl Plug<Heard> for Plugged {
     }
 }
 struct Broken;
-impl Plug<psyche_outlets::outlets::Opening> for Broken {
+impl Plug<psys_outlets::outlets::Opening> for Broken {
     fn name(&self) -> &str {
         "optional"
     }
@@ -175,7 +175,7 @@ impl Plug<psyche_outlets::outlets::Opening> for Broken {
         Box::pin(async { Err(PlugError("private details".into())) })
     }
 }
-impl Plug<psyche_outlets::outlets::Opening> for Plugged {
+impl Plug<psys_outlets::outlets::Opening> for Plugged {
     fn name(&self) -> &str {
         "welcome"
     }
@@ -275,7 +275,7 @@ async fn offset_metadata_never_changes_either_wire() {
             );
             assert!(outer["item"].get("utc_offset_min").is_none());
         }
-        let (_, request, _) = psyche_outlets::replay::replay(&key(), s.items().unwrap()).unwrap();
+        let (_, request, _) = psys_outlets::replay::replay(&key(), s.items().unwrap()).unwrap();
         assert_eq!(request.messages[0].blocks.len(), 4);
         let pair = [Format::Messages, Format::Responses]
             .map(|format| wire(&request, format, "test").unwrap().bytes);

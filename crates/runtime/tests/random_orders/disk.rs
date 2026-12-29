@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 use super::*;
-use psyche_outlets::{
+use psys_outlets::{
     Store,
     store::{Opened, StoreError, Writer},
 };

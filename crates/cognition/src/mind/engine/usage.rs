@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //! Per-owner accounting. Supply one final usage or receipt per send, never both.
-use psyche_outlets::model::{Receipt, Usage};
+use psys_outlets::model::{Receipt, Usage};
 use std::collections::BTreeMap;
 
 /// Number of attempts missing each provider count. Reported zeros are present.
@@ -94,7 +94,7 @@ impl Tally {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use psyche_outlets::model::Format;
+    use psys_outlets::model::Format;
 
     #[test]
     fn chunks_share_a_kind_but_talks_and_kinds_stay_separate() {

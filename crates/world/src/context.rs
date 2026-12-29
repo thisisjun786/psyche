@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-use contracts::{
+use psys_outlets::{
     At, BoxFuture, Owner,
     outlets::{Note, Seen, SourceRef},
     run::WorkerError,

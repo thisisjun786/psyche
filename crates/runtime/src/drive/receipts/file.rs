@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 use super::{Attempt, Outlet};
-use psyche_outlets::{
+use psys_outlets::{
     Owner,
     commit::Unsure,
     model::{Format, Receipt, Reset},

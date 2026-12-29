@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 #![cfg(target_os = "linux")]
 
-use psyche_core::t3_worker::{Job, Outcome, T3Worker};
-use psyche_outlets::{store::StoreError, worker::Progress};
-use psyche_runtime::{Error, Stopped};
-use psyche_types::{Owner, SessionKey};
+use psys::t3_worker::{Job, Outcome, T3Worker};
+use psys_outlets::{store::StoreError, worker::Progress};
+use psys_runtime::{Error, Stopped};
+use psys_types::{Owner, SessionKey};
 use std::{fs, os::unix::fs::PermissionsExt, path::Path, time::Duration};
 use tokio::{sync::mpsc::Receiver, time::timeout};
 

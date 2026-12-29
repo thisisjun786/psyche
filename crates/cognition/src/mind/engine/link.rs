@@ -3,7 +3,7 @@
 use super::{error, kind, ledger::Ledger};
 use crate::mind::claim::{Ref, Standing, Verdict, Why};
 use crate::mind::ports::Kept;
-use psyche_outlets::{
+use psys_outlets::{
     At, Json, Owner,
     commit::{Proposal, Record, RecordReader},
     run::WorkerError,

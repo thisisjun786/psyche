@@ -5,8 +5,8 @@ use crate::mind::{
     ports::{Judge, PortError},
     recall::{Query, TypedJudge},
 };
-use psyche_outlets::judgment::*;
-use psyche_outlets::outlets::{Cx, Heard, HeardIn, Note, Outlet, Plug, PlugError};
+use psys_outlets::judgment::*;
+use psys_outlets::outlets::{Cx, Heard, HeardIn, Note, Outlet, Plug, PlugError};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// Room for one entry with its framing.

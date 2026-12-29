@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 use crate::calls::Calls;
-use psyche_model::keychain::{Entry, KeychainError};
-use psyche_outlets::outlets::{Heard, Outlet};
+use psys_model::keychain::{Entry, KeychainError};
+use psys_outlets::outlets::{Heard, Outlet};
 use std::{
     env,
     ffi::{OsStr, OsString},
     path::PathBuf,
 };
 
-pub use psyche_types::Format;
+pub use psys_types::Format;
 
 // Keep the endpoint and key out of debug output.
 pub struct ModelConfig {

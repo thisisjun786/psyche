@@ -16,9 +16,9 @@ use std::env;
 use std::time::{Duration, Instant};
 
 use deadpool_postgres::{Manager, Pool};
-use psyche_cognition::mind::ports::{Hit, Item, Scope, View};
-use psyche_outlets::{BoxFuture, commit::Unsure};
-use psyche_recall_pg::PgView;
+use psys_cognition::mind::ports::{Hit, Item, Scope, View};
+use psys_outlets::{BoxFuture, commit::Unsure};
+use psys_recall_pg::PgView;
 use serde_json::{Value, json};
 use tokio_postgres::{Config, NoTls};
 

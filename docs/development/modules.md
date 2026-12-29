@@ -6,13 +6,19 @@ Psyche has seven engines. The [Rust workspace](../../Cargo.toml) contains librar
 
 ## First public release
 
-All workspace packages currently set `publish = false`. Build the [local commands](../../README.md#try-it) from this checkout.
-For the first public alpha, the [release plan](../DESIGN-MAP.md) calls for
-`psyche-system` as the main package, `psys` as the CLI and `psys-*` for individual engine packages.
+The packages carry their public names and version `0.0.1-alpha.1`. Nothing is on crates.io yet, so build the [local commands](../../README.md#try-it) from this checkout.
+
+| To get | Package |
+| --- | --- |
+| The core slot and all seven engines in one dependency | `psyche-system` |
+| The command line with its terminal app | `psys` for `psyche`, `psyche-terminal` and the short name `psys`, and `psys-tools` of the same version for the `psyche-worker` they need |
+| A single engine or part | Its own `psys-*` package from the tables below |
+
+`psys-second-core` and `psys-mock-gateway` serve tests and set `publish = false`.
 
 1. Just before release, record the GitHub and crates.io checks for each proposed name and the trademark review in each target country. Include RIYA and potential confusion with Psyche Network and SnoutData Psyche. An available name is not a reservation.
-2. Update package names, dependency versions, binary targets, installation instructions and this table together. Resolve Git-only dependencies before enabling publication. Avoid the `-sys` suffix, which usually indicates a native library binding.
-3. Release the working packages together. Never publish placeholders to reserve names. In a clean environment, install the CLI, add the main and individual library packages to a sample project and exercise a real feature of each.
+2. Change a package name, its binary targets, the installation instructions and this table together. A Git dependency blocks publication. Avoid the `-sys` suffix, which usually indicates a native library binding.
+3. Release the working packages together in the [printed order](versioning.md#making-a-release). Never publish placeholders to reserve names. In a clean environment, install the CLI, add the main and individual library packages to a sample project and exercise a real feature of each.
 
 ## Engines
 
@@ -24,17 +30,18 @@ For the first public alpha, the [release plan](../DESIGN-MAP.md) calls for
 | **Cradle** | Runs daily life and drawing through `crates/world/src/life/` and `crates/world/src/draw/`. |
 | **Mnemosyne** | Owns every database table and migration, including those of products, with backup, restore, withdrawal, the bundled PostgreSQL build and large files. |
 | **Larnax** | Selects reviewed methods and pins a version for each run. Hosts supply the tools and verify results. |
-| **RIYA** | The [built-in gateway](../../model-gateway/README.md) implements Chat Completions in `psyche-model`. The mock server supplies scripted replies for tests. |
+| **RIYA** | The [built-in gateway](../../model-gateway/README.md) in `psys-model` calls OpenAI-compatible providers and signed-in subscriptions. The mock server supplies scripted replies for tests. |
 
 ## Layers
 
 | Layer | Packages | May use |
 | --- | --- | --- |
-| Contracts | `psyche-types`, `psyche-outlets` | Only a lower contract |
-| Engines | `psyche-behavior`, `psyche-cognition`, `psyche-world`, `psyche-model`, `psyche-storage`, `psyche-method` | Contracts, never another engine or the runtime |
-| Runtime and adapters | `psyche-runtime` with its helper crates, `psyche-seat-pg`, `psyche-recall-pg`, `psyche-embed` | Contracts. The runtime uses no engine. An adapter names the one engine it serves and storage |
-| Assembly | `psyche-kit` | Contracts, the runtime and its helper crates. It names no engine |
-| Applications | `psyche-core`, `psyche-second-core`, `psyche-mind-cli` | Everything they assemble |
+| Contracts | `psys-types`, `psys-outlets` | Only a lower contract |
+| Engines | `psys-behavior`, `psys-cognition`, `psys-world`, `psys-model`, `psys-storage`, `psys-method` | Contracts, never another engine or the runtime |
+| Runtime and adapters | `psys-runtime` with its helper crates, `psys-seat-pg`, `psys-recall-pg`, `psys-embed` | Contracts. The runtime uses no engine. An adapter names the one engine it serves and storage |
+| Assembly | `psys-kit` | Contracts, the runtime and its helper crates. It names no engine |
+| Applications | `psys`, `psys-second-core`, `psys-mind-cli` | Everything they assemble |
+| Umbrella | `psyche-system` | Contracts, the assembly kit, the runtime and every engine. It only re-exports them, and no other package uses it |
 
 [The layer check](ci.md#the-crates) lists the exact edges of every package.
 
@@ -44,12 +51,13 @@ The **Core Slot** is the contract a product core implements to connect the engin
 
 | Package | Folder | Owner | Licence | Purpose |
 | --- | --- | --- | --- | --- |
-| `psyche-core` | [`apps/psyche-core/`](../../apps/psyche-core/README.md) | Psyche Core | SUL 1.0 | Built-in Psyche Core, which assembles the engines and provides `psyche` and `psyche-terminal` |
-| `psyche-kit` | [`crates/kit/`](../../crates/kit/README.md) | Core Slot | MIT | Assembly any core can use: privacy exclusions, background supervision, engine rights, withdrawal, memory actions and tool binding |
-| `psyche-second-core` | [`crates/second-core/`](../../crates/second-core/README.md) | Core Slot | MIT | A small product with its own memory and world. CI runs it without Psyche Core on disk |
-| `psyche-contract` | [`crates/contract/`](../../crates/contract/README.md) | Core Slot | MIT | Product declarations including `made_for`, features, agents, world, texts and methods |
-| `psyche-outlets` | [`crates/outlets/`](../../crates/outlets/README.md) | Core Slot | MIT | Outlet and Plug interfaces, private runs, models, session storage and engine commits. Its `requests` feature adds journal replay, request encoding, usage and budget contracts |
-| `psyche-permission` | [`crates/permission/`](../../crates/permission/README.md) | Core Slot | MIT | Checks exact outward acts and user decisions against host policy |
+| `psys` | [`apps/psyche-core/`](../../apps/psyche-core/README.md) | Psyche Core | SUL 1.0 | Built-in Psyche Core, which assembles the engines and provides `psyche`, its short name `psys` and `psyche-terminal` |
+| `psys-kit` | [`crates/kit/`](../../crates/kit/README.md) | Core Slot | MIT | Assembly any core can use: privacy exclusions, background supervision, engine rights, withdrawal, memory actions and tool binding |
+| `psys-second-core` | [`crates/second-core/`](../../crates/second-core/README.md) | Core Slot | MIT | A small product with its own memory and world. CI runs it without Psyche Core on disk |
+| `psyche-system` | [`crates/psyche-system/`](../../crates/psyche-system/README.md) | Core Slot | MIT | One dependency for the core slot and all seven engines |
+| `psys-contract` | [`crates/contract/`](../../crates/contract/README.md) | Core Slot | MIT | Product declarations including `made_for`, features, agents, world, texts and methods |
+| `psys-outlets` | [`crates/outlets/`](../../crates/outlets/README.md) | Core Slot | MIT | Outlet and Plug interfaces, private runs, models, session storage and engine commits. Its `requests` feature adds journal replay, request encoding, usage and budget contracts |
+| `psys-permission` | [`crates/permission/`](../../crates/permission/README.md) | Core Slot | MIT | Checks exact outward acts and user decisions against host policy |
 
 Shared schemas and the module graph live in [`contracts/`](../../contracts/README.md). The [Psyche Terminal guide](../../terminal/README.md) covers the `psyche-terminal` command included with Psyche Core.
 
@@ -57,30 +65,30 @@ Shared schemas and the module graph live in [`contracts/`](../../contracts/READM
 
 | Package | Folder | Owner | Licence | Purpose |
 | --- | --- | --- | --- | --- |
-| `psyche-runtime` | [`crates/runtime/`](../../crates/runtime/README.md) | Icarus | MIT | Combines the loop, Outlets, journal, permissions and tools. It holds [child sessions](../../crates/runtime/src/children/README.md) and [compaction](../../crates/runtime/src/compact/README.md) |
-| `psyche-types` | [`crates/types/`](../../crates/types/README.md) | Icarus | MIT | Shared identities, calls, journal entries, child recovery and model data |
-| `psyche-loop` | [`crates/loop/`](../../crates/loop/README.md) | Icarus | MIT | State transitions for run events and host effects |
-| `psyche-record` | [`crates/record/`](../../crates/record/README.md) | Icarus | MIT | File-backed session journals, crash recovery and durable approval records |
-| `psyche-model` | [`crates/model/`](../../crates/model/README.md) | Icarus, RIYA | MIT | RIYA transport, subscriptions, stream collection, the budget ledger and judgments |
-| `psyche-tools` | [`crates/tools/`](../../crates/tools/README.md) | Icarus | MIT | Tool runner and `psyche-worker` helper |
-| `psyche-masking` | [`crates/masking/`](../../crates/masking/README.md) | Icarus | MIT | Secret and personal data masking |
+| `psys-runtime` | [`crates/runtime/`](../../crates/runtime/README.md) | Icarus | MIT | Combines the loop, Outlets, journal, permissions and tools. It holds [child sessions](../../crates/runtime/src/children/README.md) and [compaction](../../crates/runtime/src/compact/README.md) |
+| `psys-types` | [`crates/types/`](../../crates/types/README.md) | Icarus | MIT | Shared identities, calls, journal entries, child recovery and model data |
+| `psys-loop` | [`crates/loop/`](../../crates/loop/README.md) | Icarus | MIT | State transitions for run events and host effects |
+| `psys-record` | [`crates/record/`](../../crates/record/README.md) | Icarus | MIT | File-backed session journals, crash recovery and durable approval records |
+| `psys-model` | [`crates/model/`](../../crates/model/README.md) | Icarus, RIYA | MIT | RIYA transport, subscriptions, stream collection, the budget ledger and judgments |
+| `psys-tools` | [`crates/tools/`](../../crates/tools/README.md) | Icarus | MIT | Tool runner and `psyche-worker` helper |
+| `psys-masking` | [`crates/masking/`](../../crates/masking/README.md) | Icarus | MIT | Secret and personal data masking |
 
-Code that only the runtime uses is a module of `psyche-runtime`. Two small packages stay separate for a reason. `psyche-loop` builds with `no_std` and takes no external library, which a module could not enforce. `psyche-masking` uses no other Psyche package, so any program can mask text with it.
+Code that only the runtime uses is a module of `psys-runtime`. Two small packages stay separate for a reason. `psys-loop` builds with `no_std` and takes no external library, which a module could not enforce. `psys-masking` uses no other Psyche package, so any program can mask text with it.
 
 ## Other engines and adapters
 
 | Package | Folder | Owner | Licence | Purpose |
 | --- | --- | --- | --- | --- |
-| `psyche-behavior` | [`crates/behavior/`](../../crates/behavior/README.md) | Pieria | MIT | Pieria instruction and context Plugs |
-| `psyche-cognition` | [`crates/cognition/`](../../crates/cognition/README.md) | Moirai | MIT | Moirai memory ledger, worker, ontology and recall |
-| `psyche-mind-cli` | [`crates/mind-cli/`](../../crates/mind-cli/README.md) | Moirai | MIT | The `psyche-mind` command for working with a local memory ledger |
-| `psyche-recall-pg` | [`crates/recall-pg/`](../../crates/recall-pg/README.md) | Mnemosyne, Moirai | MIT | PostgreSQL and pgvector recall store for Moirai |
-| `psyche-embed` | [`crates/embed/`](../../crates/embed/README.md) | Moirai | MIT | Embedding client for recall indexing |
-| `psyche-world` | [`crates/world/`](../../crates/world/README.md) | Cradle | MIT | Cradle simulation and drawing worker |
-| `psyche-storage` | [`crates/storage/`](../../crates/storage/README.md) | Mnemosyne | MIT | Mnemosyne storage and recovery |
-| `psyche-seat-pg` | [`crates/seat-pg/`](../../crates/seat-pg/README.md) | Mnemosyne | MIT | PostgreSQL session storage and commit Outlets |
-| `psyche-method` | [`crates/method/`](../../crates/method/README.md) | Larnax | MIT | Larnax method selection, package review, kit checks and the design map |
-| `psyche-mock-gateway` | [`crates/mock-gateway/`](../../crates/mock-gateway/README.md) | RIYA | MIT | Local HTTP server for deterministic model tests |
+| `psys-behavior` | [`crates/behavior/`](../../crates/behavior/README.md) | Pieria | MIT | Pieria instruction and context Plugs |
+| `psys-cognition` | [`crates/cognition/`](../../crates/cognition/README.md) | Moirai | MIT | Moirai memory ledger, worker, ontology and recall |
+| `psys-mind-cli` | [`crates/mind-cli/`](../../crates/mind-cli/README.md) | Moirai | MIT | The `psyche-mind` command for working with a local memory ledger |
+| `psys-recall-pg` | [`crates/recall-pg/`](../../crates/recall-pg/README.md) | Mnemosyne, Moirai | MIT | PostgreSQL and pgvector recall store for Moirai |
+| `psys-embed` | [`crates/embed/`](../../crates/embed/README.md) | Moirai | MIT | Embedding client for recall indexing |
+| `psys-world` | [`crates/world/`](../../crates/world/README.md) | Cradle | MIT | Cradle simulation and drawing worker |
+| `psys-storage` | [`crates/storage/`](../../crates/storage/README.md) | Mnemosyne | MIT | Mnemosyne storage and recovery |
+| `psys-seat-pg` | [`crates/seat-pg/`](../../crates/seat-pg/README.md) | Mnemosyne | MIT | PostgreSQL session storage and commit Outlets |
+| `psys-method` | [`crates/method/`](../../crates/method/README.md) | Larnax | MIT | Larnax method selection, package review, kit checks and the design map |
+| `psys-mock-gateway` | [`crates/mock-gateway/`](../../crates/mock-gateway/README.md) | RIYA | MIT | Local HTTP server for deterministic model tests |
 
 ## Older parts that stay
 

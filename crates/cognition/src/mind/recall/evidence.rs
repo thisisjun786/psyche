@@ -9,7 +9,7 @@ use crate::mind::{
     claim::{Kind, Moment, Quote, Ref, Standing, Verdict},
     ports::{Item, Kept, Said, View},
 };
-use psyche_outlets::{Owner, commit::Unsure, outlets::SourceRef};
+use psys_outlets::{Owner, commit::Unsure, outlets::SourceRef};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, Default, PartialEq)]

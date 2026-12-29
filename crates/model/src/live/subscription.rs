@@ -24,13 +24,13 @@ use super::{
 pub use chatgpt::{AuthError, BrowserLogin, DeviceLogin, Login, codex_signed_in};
 pub(in crate::live) use chatgpt::{Direct, Serving};
 pub use grok::oauth::{DevicePrompt, GrokSession, OAuthClient};
-use psyche_outlets::{
+use psys_outlets::{
     BoxFuture, Cancel,
     budget::Completion,
     model::{Answering, Diagnostic},
     thinking::Protocol,
 };
-use psyche_types::{At, ModelError, Piece, Stop, Usage};
+use psys_types::{At, ModelError, Piece, Stop, Usage};
 pub use slots::Standing;
 use slots::{Ask, Slots};
 pub(in crate::live) use slots::{Halt, Slot};
@@ -363,7 +363,7 @@ impl Lane {
             .split_whitespace()
             .map(|word| word.trim_start_matches('v'))
             .find(|word| word.starts_with(|c: char| c.is_ascii_digit()))?;
-        psyche_outlets::capability::public_name(number).then(|| number.to_owned())
+        psys_outlets::capability::public_name(number).then(|| number.to_owned())
     }
 
     fn residents(&self) -> std::sync::MutexGuard<'_, Vec<Box<dyn Resident>>> {

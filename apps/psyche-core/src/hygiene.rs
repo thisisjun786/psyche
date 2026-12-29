@@ -4,7 +4,7 @@
 //! stays the only source. Everything here can be derived from it again, except
 //! the counts and the archive flag.
 use crate::recall::MemoryStore;
-use psyche_cognition::mind::{
+use psys_cognition::mind::{
     claim::{Claim, Moment, Ref},
     engine::{self, Engine},
     hygiene::{LastRank, Memory, Opening, Retention, Signal},
@@ -12,16 +12,16 @@ use psyche_cognition::mind::{
     ports::Item,
     recall::{Habits, RankAudit, UsageLedger, Withdrawals},
 };
-use psyche_kit::seat::CoreSeat;
-use psyche_outlets::{
+use psys_kit::seat::CoreSeat;
+use psys_outlets::{
     BoxFuture,
     commit::{Proposal, RecordReader, Step},
     outlets::How,
     past::{By, GroupedStretch, Line, Past, Stretch, What},
     run::{Asked, Private, Todo, Worker, WorkerError},
 };
-use psyche_recall_pg::memory::{MemoryBook, Report, Settled};
-use psyche_types::{At, Owner, SourceRef, StepKey, Unsure};
+use psys_recall_pg::memory::{MemoryBook, Report, Settled};
+use psys_types::{At, Owner, SourceRef, StepKey, Unsure};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     sync::{Arc, Mutex, PoisonError},
@@ -36,7 +36,7 @@ const WORKING_MS: i64 = 30 * DAY_MS;
 const PROJECT: &str = "conversation";
 /// Runs reported at a time, and how far to look back for one that an earlier
 /// process left half reported. Each memory remembers the last
-/// [`psyche_cognition::mind::hygiene::EVENTS_KEPT`] events of a kind. That is
+/// [`psys_cognition::mind::hygiene::EVENTS_KEPT`] events of a kind. That is
 /// twice as many, so a run seen twice counts once.
 const RECENT_RUNS: usize = 32;
 /// The conversation has to rest this long before pages are drawn.

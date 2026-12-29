@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 mod support;
 
-use psyche_types::Format;
+use psys_types::Format;
 use serde_json::json;
 use std::{process::Command, sync::mpsc, time::Duration};
 use support::Gateway;
@@ -93,8 +93,8 @@ fn interrupted_delegation_reopens_the_same_child() {
 }
 
 fn delegate(allow: bool, kill: bool) {
-    use psyche_record::Sessions;
-    use psyche_types::Entry;
+    use psys_record::Sessions;
+    use psys_types::Entry;
     let root = tempfile::tempdir().unwrap();
     let work = root.path().join("work");
     std::fs::create_dir(&work).unwrap();
@@ -164,8 +164,8 @@ fn delegate(allow: bool, kill: bool) {
         "{output:?}"
     );
     let db = Sessions::at(root.path().join("sessions"));
-    let parent = psyche_types::SessionKey {
-        owner: psyche_types::Owner::new("psyche", "local", "core").unwrap(),
+    let parent = psys_types::SessionKey {
+        owner: psys_types::Owner::new("psyche", "local", "core").unwrap(),
         name: "parent".into(),
     };
     let entries = db.entries(&parent).unwrap();
@@ -231,12 +231,12 @@ fn fork_unreadable_directory_is_a_session_error() {
 
 #[tokio::test]
 async fn fork_busy_source_is_a_session_error() {
-    use psyche_outlets::Store;
+    use psys_outlets::Store;
     let fixture = Fixture::new(1);
     fixture.run("source");
-    let db = psyche_record::Sessions::at(fixture.root.path().join("sessions"));
-    let key = psyche_types::SessionKey {
-        owner: psyche_types::Owner::new("psyche", "local", "core").unwrap(),
+    let db = psys_record::Sessions::at(fixture.root.path().join("sessions"));
+    let key = psys_types::SessionKey {
+        owner: psys_types::Owner::new("psyche", "local", "core").unwrap(),
         name: "source".into(),
     };
     let lock = db.resume(&key).unwrap();
@@ -305,7 +305,7 @@ fn guide_move_is_visible_once_the_replacement_records_paths() {
 
 #[test]
 fn removed_guide_after_fork_is_recorded_once_before_new_work() {
-    use psyche_types::{Entry, Owner, SessionKey};
+    use psys_types::{Entry, Owner, SessionKey};
     let fixture = Fixture::new(3);
     let guide = fixture.root.path().join("work/AGENTS.md");
     std::fs::write(&guide, "obsolete-guide").unwrap();
@@ -314,7 +314,7 @@ fn removed_guide_after_fork_is_recorded_once_before_new_work() {
     std::fs::remove_file(&guide).unwrap();
     fixture.run("copy");
     fixture.run("copy");
-    let db = psyche_record::Sessions::at(fixture.root.path().join("sessions"));
+    let db = psys_record::Sessions::at(fixture.root.path().join("sessions"));
     let entries = db
         .entries(&SessionKey {
             owner: Owner::new("psyche", "local", "core").unwrap(),
@@ -437,8 +437,8 @@ cases!(Responses, true, responses_default, responses_default_killed);
 
 #[test]
 fn folder_change_during_follow_up_is_recorded_before_next_idle_prompt() {
-    use psyche_record::Sessions;
-    use psyche_types::{Entry, Owner, SessionKey};
+    use psys_record::Sessions;
+    use psys_types::{Entry, Owner, SessionKey};
     use serde_json::Value;
     use std::io::{BufRead, BufReader, Write};
     use std::process::Stdio;

@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: MIT
 mod common;
 
-use psyche_outlets::{
+use psys_outlets::{
     BoxFuture, Store,
     model::{Answering, Model},
     store::{Opened, StoreError, Writer},
 };
-use psyche_permission::{Gate, Rules};
-use psyche_record::{Begun, FileStore, tools::*};
-use psyche_runtime::{Error, EventKind, How, Icarus, Live, Parts, Stopped as StopReport};
-use psyche_types::*;
+use psys_permission::{Gate, Rules};
+use psys_record::{Begun, FileStore, tools::*};
+use psys_runtime::{Error, EventKind, How, Icarus, Live, Parts, Stopped as StopReport};
+use psys_types::*;
 use std::{
     future::pending,
     sync::{
@@ -295,7 +295,7 @@ impl Session {
                     other => panic!("unexpected event: {other:?}"),
                 }
             }
-            assert_eq!(outcomes, [psyche_types::How::Cut]);
+            assert_eq!(outcomes, [psys_types::How::Cut]);
             assert_eq!(returned, [(Delivery::Immediate, false)]);
         }
         assert!(matches!(live.stop().await, Err(Error::Failure(reason))

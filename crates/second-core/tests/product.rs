@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: MIT
 //! The product as a person meets it. Only the model provider is scripted.
-use psyche_outlets::{
+use psys_outlets::{
     BoxFuture,
     commit::{Claimed, Commit},
     model::{Answering, Diagnostic, Format, Model},
     wire::{affinity, wire},
 };
-use psyche_runtime::drive::seat::FileSeat;
-use psyche_second_core::{Core, Failure, Settings, notebook, tide};
-use psyche_types::{
+use psys_runtime::drive::seat::FileSeat;
+use psys_second_core::{Core, Failure, Settings, notebook, tide};
+use psys_types::{
     At, Cancel, Json, ModelError, Owner, Piece, Proposal, Receipt, Request, Step, StepKey, Stop,
     Wire,
 };

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 use std::process::Command;
 
-use psyche_seat_pg::PostgresSeat;
-use psyche_storage::{
+use psys_seat_pg::PostgresSeat;
+use psys_storage::{
     large_files::Sha256,
     recovery::{Ledger, forge::Forge},
 };
@@ -88,7 +88,7 @@ async fn operator_round_trip() {
         let config: Config = address.parse().unwrap();
         PostgresSeat::prepare(config.clone()).await.unwrap();
         let mut db = connect(&config).await;
-        psyche_storage::products::migrate(
+        psys_storage::products::migrate(
             &mut db,
             "lab",
             &std::collections::BTreeMap::from([(
@@ -638,7 +638,7 @@ async fn two_products(urls: Vec<String>) {
                 &format!(
                     "SELECT count(*) FROM psyche_seat.memories WHERE payload IS NOT NULL
                      AND to_tsvector('simple',{}) @@ plainto_tsquery('simple',$1)",
-                    psyche_storage::schema::MEMORY_TERMS
+                    psys_storage::schema::MEMORY_TERMS
                         .replace("@text@", "payload->'memory'->>'text'")
                 ),
                 &[&word],

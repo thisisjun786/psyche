@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 use super::*;
 use crate::budget::{Budget, Limits};
-use psyche_outlets::budget::Deferred;
-use psyche_types::{Block, Stop, Usage};
+use psys_outlets::budget::Deferred;
+use psys_types::{Block, Stop, Usage};
 use serde_json::json;
 use tokio::{net::TcpListener, sync::mpsc};
 
@@ -121,7 +121,7 @@ impl Fixture {
             let mut stream = self.gateway.send(&self.wire, &cancel).await?;
             crate::collect(&mut *stream, &cancel, |p| {
                 if let Piece::Usage(update) = p {
-                    psyche_outlets::usage::merge(&mut counts, update.clone());
+                    psys_outlets::usage::merge(&mut counts, update.clone());
                 }
                 observed.push(p.clone());
                 Ok(())
@@ -308,7 +308,7 @@ fn a_refused_selection_names_the_setting_to_change_and_never_the_key() {
 
 #[tokio::test]
 async fn escaped_credentials_in_history_fail_before_connecting() {
-    use psyche_types::{ConversationItem, Json, Role};
+    use psys_types::{ConversationItem, Json, Role};
     let peer = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let root = format!("http://{}", peer.local_addr().unwrap());
     let cancel = Cancel::default();
@@ -686,7 +686,7 @@ async fn a_missing_cost_does_not_erase_a_reported_amount() {
 
 #[tokio::test]
 async fn reasoning_is_replayed_only_for_the_same_route_with_tool_results() {
-    use psyche_types::{ConversationItem, Role};
+    use psys_types::{ConversationItem, Role};
     let mut f = Fixture::new().await;
     let first = json!({"choices":[{"index":0,"delta":{"reasoning_content":"opaque-"}}]});
     let call = json!({"index":0,"id":"t","function":{"name":"read","arguments":"{}"}});

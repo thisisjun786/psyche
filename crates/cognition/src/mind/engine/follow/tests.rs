@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 use super::*;
 use crate::mind::claim::{Standing, Verdict};
-use psyche_outlets::{
+use psys_outlets::{
     Json,
     commit::{Proposal, StepKey},
 };

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 use crate::{ENGINE, PostgresSeat, client, config, name};
-use psyche_outlets::commit::Commit;
+use psys_outlets::commit::Commit;
 use tokio::time::{Duration, timeout};
 use tokio_postgres::Client;
 

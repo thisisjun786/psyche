@@ -8,8 +8,8 @@ mod seatbelt;
 
 use catalog::Action;
 use files::Reach;
-use psyche_tools::catalog;
-use psyche_tools::output::MAX_BYTES;
+use psys_tools::catalog;
+use psys_tools::output::MAX_BYTES;
 use std::fs::File;
 use std::io::{self, Read, Write};
 use std::os::fd::AsFd;
@@ -142,7 +142,7 @@ fn supervise(command: &str) -> Result<(String, bool), String> {
             .map_err(|e| format!("cannot run shell: {e}"))?
     };
     let cleanup = || {
-        psyche_tools::finish_background(
+        psys_tools::finish_background(
             full,
             #[cfg(target_os = "macos")]
             reader.try_clone()?,
@@ -154,7 +154,7 @@ fn supervise(command: &str) -> Result<(String, bool), String> {
             // Keep this launch identity, the directory lock and (on Darwin)
             // the original pipe reader until termination is certain. A lost
             // parent must not make a failed status write abort cleanup.
-            let _ = io::stderr().write_all(psyche_tools::CLEANUP_UNCONFIRMED.as_bytes());
+            let _ = io::stderr().write_all(psys_tools::CLEANUP_UNCONFIRMED.as_bytes());
             loop {
                 std::thread::sleep(std::time::Duration::from_millis(50));
                 if cleanup().is_ok() {
@@ -231,7 +231,7 @@ fn main() -> ExitCode {
     }
     if bytes.is_empty() || bytes.len() > MAX_BYTES + 4 {
         print!("Tool refused: arguments exceed the {MAX_BYTES}-byte limit");
-        return ExitCode::from(psyche_tools::TOOL_FAILED);
+        return ExitCode::from(psys_tools::TOOL_FAILED);
     }
     let Some((header, data)) = bytes.split_first_chunk::<4>() else {
         return ExitCode::FAILURE;
@@ -264,7 +264,7 @@ fn main() -> ExitCode {
         .unwrap_or_else(|reason| (format!("Tool refused: {reason}"), false));
     match io::stdout().write_all(text.as_bytes()) {
         Ok(()) if success => ExitCode::SUCCESS,
-        Ok(()) => ExitCode::from(psyche_tools::TOOL_FAILED),
+        Ok(()) => ExitCode::from(psys_tools::TOOL_FAILED),
         Err(_) => ExitCode::FAILURE,
     }
 }

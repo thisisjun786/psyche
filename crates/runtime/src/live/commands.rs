@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 use super::{driver::Driver, *};
-use psyche_loop::{Event as Input, Run, State, Why};
-use psyche_record::Session;
-use psyche_types::{Entry, Message};
+use psys_loop::{Event as Input, Run, State, Why};
+use psys_record::Session;
+use psys_types::{Entry, Message};
 fn respond<T>(reply: Reply<T>, result: Result<T, Error>) -> Result<(), Error> {
     let fatal = match &result {
         Err(error @ (Error::Store(_) | Error::Unavailable(_))) => Err(error.clone()),

@@ -3,7 +3,7 @@ mod pages;
 mod selective;
 use super::*;
 use crate::mind::{claim::Claim, recall::MemoryView};
-use psyche_outlets::{
+use psys_outlets::{
     BoxFuture, Json,
     commit::{Claim as Lease, Proposal, Refusal, Step},
     outlets::SourceRef,
@@ -257,7 +257,7 @@ fn equal_scores_choose_the_same_near_claims_and_seed_order() {
         let dir = Scratch::new();
         run_forms(&dir.0, width, NOW);
         let (seat, engine) = open(&dir.0);
-        block(engine.follow(&owner(), &psyche_outlets::Cancel::default())).unwrap();
+        block(engine.follow(&owner(), &psys_outlets::Cancel::default())).unwrap();
         let ledger = block(Ledger::load(seat.as_ref(), &owner())).unwrap();
         let numbers = Numbers::from_ledger(&ledger, u64::MAX).unwrap();
         let mut ids: Vec<_> = ledger

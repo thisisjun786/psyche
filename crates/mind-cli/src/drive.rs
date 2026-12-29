@@ -2,7 +2,7 @@
 use crate::{Client, embedding::Measured, index, ingest::Depth, report, seat::Seat};
 use anyhow::{Result, anyhow, ensure};
 use futures_util::{StreamExt, stream::FuturesUnordered};
-use psyche_cognition::mind::{
+use psys_cognition::mind::{
     authority::{Role, publish_past},
     concept::Concept,
     engine::{Engine, NAME, kind},
@@ -12,7 +12,7 @@ use psyche_cognition::mind::{
     reading::Reading,
     recall::MemoryView,
 };
-use psyche_outlets::{
+use psys_outlets::{
     At,
     commit::{Claim, Claimed, Commit, Committed, Proposal, RecordReader, Refusal, Step, Unsure},
     run::{Asked, Todo, Worker},

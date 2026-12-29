@@ -2,9 +2,9 @@
 mod common;
 
 use common::{client, config, name};
-use psyche_outlets::commit::{Claimed, Commit, Step, StepKey, Unsure};
-use psyche_seat_pg::PostgresSeat;
-use psyche_types::{At, Owner};
+use psys_outlets::commit::{Claimed, Commit, Step, StepKey, Unsure};
+use psys_seat_pg::PostgresSeat;
+use psys_types::{At, Owner};
 use tokio::sync::Mutex;
 use tokio::time::{Duration, timeout};
 use tokio_postgres::Client;

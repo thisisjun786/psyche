@@ -9,7 +9,7 @@ use crate::live::{
         turn::{Message, Role, mark},
     },
 };
-use psyche_types::ModelError;
+use psys_types::ModelError;
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use std::path::Path;

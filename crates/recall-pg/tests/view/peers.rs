@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 use super::*;
-use psyche_cognition::mind::{engine::peer::PeerEntry, ports::JournalDelta};
+use psys_cognition::mind::{engine::peer::PeerEntry, ports::JournalDelta};
 use serde_json::json;
 
 fn entry(observer: &str, target: &str, n: u64) -> PeerEntry {

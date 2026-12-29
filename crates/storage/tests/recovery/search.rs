@@ -220,7 +220,7 @@ async fn forget_after_an_interrupted_commit_requires_replay_before_opening() {
         let (log, files, hashes) = seed(&mut source, &dir).await;
         let folder = dir.0.join("sets");
         std::fs::create_dir(&folder).unwrap();
-        let mut sets = psyche_storage::recovery::Backups::open(
+        let mut sets = psys_storage::recovery::Backups::open(
             &folder,
             plan(),
             log.clone(),

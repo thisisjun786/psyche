@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //! Offline provider for executable tests only.
-use psyche_outlets::{BoxFuture, Cancel, Embed, PortError, Use};
+use psys_outlets::{BoxFuture, Cancel, Embed, PortError, Use};
 use std::time::Duration;
 
 pub struct Fixture;

@@ -1,5 +1,5 @@
-use psyche_behavior::{Behavior, Context, Definition};
-use psyche_outlets::{
+use psys_behavior::{Behavior, Context, Definition};
+use psys_outlets::{
     At, Cancel, Owner,
     outlets::{Cx, Heard, HeardIn, Note, OpeningIn, Outlet, Plug, Plugs, Seen, SourceRef},
     seat_test::block,

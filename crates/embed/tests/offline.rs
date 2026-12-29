@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 use futures_lite::future::block_on;
-use psyche_cognition::mind::ports::{Embed, Judge, Use};
-use psyche_embed::{DEFAULT_EMBED, DEFAULT_JUDGE, Error, LocalEmbed, LocalJudge, fetch};
-use psyche_outlets::Cancel;
+use psys_cognition::mind::ports::{Embed, Judge, Use};
+use psys_embed::{DEFAULT_EMBED, DEFAULT_JUDGE, Error, LocalEmbed, LocalJudge, fetch};
+use psys_outlets::Cancel;
 use std::path::PathBuf;
 
 #[test]

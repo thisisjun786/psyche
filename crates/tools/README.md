@@ -1,11 +1,11 @@
 # Session tools
 
-`psyche-tools` defines the fixed catalog for a session. `read`, `find`, `grep`
+`psys-tools` defines the fixed catalog for a session. `read`, `find`, `grep`
 and `ls` can run together. `write`, `edit` and `shell` take an exclusive lock
 on the session directory. A host can use the same catalog for a code editor
 or a document assistant.
 
-Build `psyche-worker` with `cargo build --locked -p psyche-tools`. Use
+Build `psyche-worker` with `cargo build --locked -p psys-tools`. Use
 `tools()` at session creation and `Hands::new` with the authenticated session
 key and absolute paths to the session folder and trusted executable. Pass
 the adapter and a single `Begun` to `Session::launch`. Only record can
@@ -188,9 +188,9 @@ through `into_entry` to record. A confirmed stop is `Cut`, an unconfirmed
 one is `Unknown`. Only the record masks results. It stores the full
 masked text and shows the model at most 48 KiB of one result, the end for
 `shell` or an interrupted call and the start for others, with the number of
-omitted bytes. See `psyche_types::output`.
+omitted bytes. See `psys_types::output`.
 
-Run `cargo test --locked -p psyche-tools` from the workspace root.
+Run `cargo test --locked -p psys-tools` from the workspace root.
 
 ## Checking a screen location
 

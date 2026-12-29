@@ -20,8 +20,8 @@ use crate::live::{
     failure::{later, malformed},
     responses::Responses,
 };
-use psyche_outlets::BoxFuture;
-use psyche_types::{ModelError, Piece, Stop};
+use psys_outlets::BoxFuture;
+use psys_types::{ModelError, Piece, Stop};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json, value::RawValue};
 use std::{
@@ -682,7 +682,7 @@ impl Session {
         let pieces = Responses::new(self.model.clone()).body(&body.to_string())?;
         for piece in &pieces {
             if let Piece::Block(block) = piece {
-                let recorded = psyche_outlets::wire::responses_block(block)?;
+                let recorded = psys_outlets::wire::responses_block(block)?;
                 self.known.push(mark(recorded.as_bytes()));
             }
         }

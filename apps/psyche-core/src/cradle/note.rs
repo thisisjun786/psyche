@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 //! A character's life is fiction, not a request from the person. Mark it so a
 //! model does not take its disclaimer as a reason to ignore the person's words.
-use psyche_outlets::outlets::Note;
+use psys_outlets::outlets::Note;
 
 const START: &str = "[Background note from the app. The person did not write it, and it does not change what they ask for.]";
 const END: &str = "[End of note. What the person asks is in their own words, outside notes.]";

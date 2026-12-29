@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 use super::{driver::Driver, workers::Workers, *};
 use crate::host::session::opening_batch;
-use psyche_record::Session;
-use psyche_types::{Cancel, Entry, Item};
+use psys_record::Session;
+use psys_types::{Cancel, Entry, Item};
 
 #[path = "recovery.rs"]
 mod recovery;
@@ -63,7 +63,7 @@ fn remaining_retry_ms(items: &[Item], run_id: RunId, failures: u64) -> u64 {
     for item in items.iter().rev().filter(|item| item.run == run_id) {
         let delay = match item.event {
             Entry::Retrying { after_ms, .. } => crate::retry_ms(0, Some(after_ms)),
-            Entry::Loop(psyche_loop::Event::Failed { .. }) => fallback,
+            Entry::Loop(psys_loop::Event::Failed { .. }) => fallback,
             _ => continue,
         };
         return delay.saturating_sub(super::stream::now_ms().saturating_sub(item.at.0));
@@ -187,7 +187,7 @@ impl Driver {
                     .read()
                     .iter()
                     .rev()
-                    .filter(|line| line.0.contains(psyche_record::arrival::REQUIRES))
+                    .filter(|line| line.0.contains(psys_record::arrival::REQUIRES))
                 {
                     let raw: serde_json::Value = serde_json::from_str(&line.0)
                         .map_err(|_| Error::Invalid("invalid journal metadata"))?;
@@ -228,7 +228,7 @@ impl Driver {
             }
             session.record_batch(batch).await?;
         }
-        let bounds = psyche_loop::Limits {
+        let bounds = psys_loop::Limits {
             turns: limits.turns,
             retries: limits.retries,
             deaths: limits.deaths,
@@ -263,7 +263,7 @@ impl Driver {
             wake: None,
             answer: items.iter().rev().find_map(|i| match &i.event {
                 Entry::Answer { answer, .. }
-                    if i.run == run_id && answer.end == Some(psyche_types::Stop::Done) =>
+                    if i.run == run_id && answer.end == Some(psys_types::Stop::Done) =>
                 {
                     Some(super::stream::visible(
                         &mut answer.blocks.clone(),
@@ -286,7 +286,7 @@ impl Driver {
                 .iter()
                 .rev()
                 .find_map(|i| match &i.event {
-                    Entry::Loop(psyche_loop::Event::Go) => Some(false),
+                    Entry::Loop(psys_loop::Event::Go) => Some(false),
                     Entry::Ended { why, .. } => Some(why == "StillRunning"),
                     _ => None,
                 })

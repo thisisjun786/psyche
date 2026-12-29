@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
-use psyche_behavior::advice::Change;
-use psyche_core::initiative::*;
-use psyche_outlets::{At, Owner, outlets::SourceRef};
-use psyche_runtime::host::preview::ReadGrant;
+use psys::initiative::*;
+use psys_behavior::advice::Change;
+use psys_outlets::{At, Owner, outlets::SourceRef};
+use psys_runtime::host::preview::ReadGrant;
 use std::{
     fs::{self, File},
     io::Seek,

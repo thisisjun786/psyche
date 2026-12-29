@@ -2,7 +2,7 @@
 //! Advice from a judge that must never stop a conversation. One product route
 //! and budget serve a session. A new runner binds each snapshot.
 use crate::Report;
-use psyche_outlets::{
+use psys_outlets::{
     BoxFuture, Cancel,
     budget::Allowance,
     commit::Commit,
@@ -11,11 +11,11 @@ use psyche_outlets::{
         JudgmentProvider, JudgmentScope, SourceCheck,
     },
 };
-use psyche_runtime::{
+use psys_runtime::{
     RunHealth,
     judgment::{JudgmentHost, JudgmentReceipt, JudgmentRunner},
 };
-use psyche_types::{At, Owner, SessionKey, SourceRef};
+use psys_types::{At, Owner, SessionKey, SourceRef};
 use std::sync::{
     Arc, OnceLock,
     atomic::{AtomicBool, Ordering},
@@ -172,7 +172,7 @@ impl JudgmentOutlet for Watched<'_> {
 }
 
 async fn standing(seat: &dyn Commit, sources: &[SourceRef]) -> bool {
-    psyche_runtime::host::fallen(seat, sources)
+    psys_runtime::host::fallen(seat, sources)
         .await
         .is_ok_and(|gone| gone.is_empty())
 }

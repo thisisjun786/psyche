@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: MIT
+[package]
+name = "psyche-system"
+description = "Psyche, a system of agent engines: the core slot and all seven engines in one dependency"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+keywords = ["agent", "llm", "memory", "runtime", "psyche"]
+categories = ["artificial-intelligence", "asynchronous"]
+publish = true
+
+[dependencies]
+psys-behavior.workspace = true
+psys-cognition.workspace = true
+psys-contract.workspace = true
+psys-kit.workspace = true
+psys-method.workspace = true
+psys-model.workspace = true
+psys-outlets = { workspace = true, features = ["requests"] }
+psys-permission.workspace = true
+psys-record.workspace = true
+psys-runtime.workspace = true
+psys-storage.workspace = true
+psys-types.workspace = true
+psys-world.workspace = true
+
+[dev-dependencies]
+futures-util = "0.3"
+psys-mock-gateway = { path = "../mock-gateway" }
+serde_json = "1"
+sha2 = "0.11"
+tempfile = "3"
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }

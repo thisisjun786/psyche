@@ -8,7 +8,7 @@ pub mod tide;
 mod step;
 
 use notebook::Notebook;
-use psyche_kit::{
+use psys_kit::{
     Report, assembly,
     background::Background,
     engines::{Engine, Engines, Kinds},
@@ -16,18 +16,18 @@ use psyche_kit::{
     forget, hands,
     seat::CoreSeat,
 };
-use psyche_outlets::{
+use psys_outlets::{
     model::{Instructions, Model},
     outlets::{Plugs, Required},
     store::StoreError,
 };
-use psyche_record::{Entries, Sessions};
-use psyche_runtime::{
+use psys_record::{Entries, Sessions};
+use psys_runtime::{
     EventKind, How, Icarus, Live, Module, Parts,
     drive::seat::FileSeat,
     host::{dispatch::Dispatcher, private::PrivateHost},
 };
-use psyche_types::{
+use psys_types::{
     ChildGrant, Delivery, Entry, Format, Lane, Limits, MessageId, Opening, Owner, RunId, SessionKey,
 };
 use std::{path::Path, sync::Arc};
@@ -91,7 +91,7 @@ pub fn engines() -> Engines {
 pub struct Core {
     rt: tokio::runtime::Runtime,
     live: Live,
-    events: psyche_runtime::Events,
+    events: psys_runtime::Events,
     background: Background,
     exclusions: Exclusions,
     sessions: Sessions,
@@ -256,7 +256,7 @@ impl Core {
         self.sessions.entries(&self.key).map_err(|error| {
             Failure(format!(
                 "Cannot read the session ({}).",
-                psyche_runtime::Error::Store(error)
+                psys_runtime::Error::Store(error)
             ))
         })
     }

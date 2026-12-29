@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 use super::*;
 use crate::live::subscription::{Provider, subscription_diagnostic};
-use psyche_types::At;
+use psys_types::At;
 
 const OPUS: &str = "claude-opus-5-6";
 const HAIKU: &str = "claude-haiku-5-5";

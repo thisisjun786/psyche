@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 //! Recall for one conversation, without repeating what it already shows.
 use super::Mind;
-use psyche_cognition::mind::claim::{Quote, Ref};
-use psyche_outlets::BoxFuture;
-use psyche_outlets::commit::RecordReader;
-use psyche_outlets::outlets::{Cx, Heard, HeardIn, Plug, PlugError};
-use psyche_record::Sessions;
-use psyche_types::{Note, SessionKey};
+use psys_cognition::mind::claim::{Quote, Ref};
+use psys_outlets::BoxFuture;
+use psys_outlets::commit::RecordReader;
+use psys_outlets::outlets::{Cx, Heard, HeardIn, Plug, PlugError};
+use psys_record::Sessions;
+use psys_types::{Note, SessionKey};
 use std::sync::Arc;
 
 /// The engine can recall any ended run, including earlier runs of this very
@@ -36,7 +36,7 @@ impl CurrentTalk {
         // A withdrawn source takes its whole note out of the request, so its
         // other memories may return.
         let sources: Vec<_> = notes.iter().flat_map(|n| n.from.clone()).collect();
-        let gone = psyche_runtime::host::fallen(self.seat.as_ref(), &sources)
+        let gone = psys_runtime::host::fallen(self.seat.as_ref(), &sources)
             .await
             .map_err(|e| error(e.0))?;
         notes.retain(|n| n.from.iter().all(|source| !gone.contains(source)));

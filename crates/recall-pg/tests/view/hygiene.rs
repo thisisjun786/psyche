@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: MIT
 use super::*;
-use psyche_cognition::mind::{
+use psys_cognition::mind::{
     decision::{Confirmer, Event},
     hygiene::{LastRank, Memory, Opening, Retention, Signal},
     recall::{RankAudit, Selection, Usage, Withdrawals},
 };
-use psyche_outlets::{BoxFuture, commit::Unsure, outlets::SourceRef};
-use psyche_recall_pg::memory::{MemoryBook, Report, Settled};
+use psys_outlets::{BoxFuture, commit::Unsure, outlets::SourceRef};
+use psys_recall_pg::memory::{MemoryBook, Report, Settled};
 
 fn day(n: i64) -> Moment {
     Moment(n * 86_400_000)

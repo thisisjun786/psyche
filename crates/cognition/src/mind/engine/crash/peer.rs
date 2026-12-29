@@ -7,7 +7,7 @@ use crate::mind::{
     engine::peer::{Audience, Dreamer, Experience, Facet, Target},
     recall::MemoryView,
 };
-use psyche_outlets::{
+use psys_outlets::{
     BoxFuture, Cancel, Json,
     commit::{Refusal, Step},
     outlets::SourceRef,
@@ -546,7 +546,7 @@ fn repeat_chains_are_one_experience_even_with_different_wording() {
         let Claimed::Yours(lease) = block(case.seat.claim(step, NOW, HOLD, 3)).unwrap() else {
             panic!()
         };
-        let proposal = psyche_outlets::commit::Proposal {
+        let proposal = psys_outlets::commit::Proposal {
             kind: kind::VERDICT.into(),
             at: NOW,
             body: Json(json!(verdict).to_string()),
@@ -643,7 +643,7 @@ fn citing_two_experiences_together_does_not_make_them_repeats() {
     let Claimed::Yours(lease) = block(case.seat.claim(step, NOW, HOLD, 3)).unwrap() else {
         panic!()
     };
-    let proposal = psyche_outlets::commit::Proposal {
+    let proposal = psys_outlets::commit::Proposal {
         kind: kind::CLAIM.into(),
         at: NOW,
         body: Json(json!(joint).to_string()),

@@ -2,7 +2,7 @@
 //! Optional local world in cradle.json. An array plans activities at fixed Unix
 //! millisecond times. Append to it so that a restart reconstructs the same step
 //! keys. An object describes characters who choose their own days.
-use psyche_outlets::{
+use psys_outlets::{
     At, BoxFuture, Owner,
     commit::{Commit, Proposal, Step},
     outlets::{
@@ -10,7 +10,7 @@ use psyche_outlets::{
     },
     run::{Asked, CallProfile, Private, Todo, Worker, WorkerError},
 };
-use psyche_world::{
+use psys_world::{
     Activity, Day, Meeting, Participant, Schedule, World,
     life::{
         Living, News,
@@ -424,12 +424,12 @@ pub(crate) fn worker(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use psyche_outlets::{
+    use psys_outlets::{
         Cancel, Json,
         commit::Claimed,
         run::{Asked, Todo, Urgency, Worker},
     };
-    use psyche_runtime::drive::seat::FileSeat;
+    use psys_runtime::drive::seat::FileSeat;
     use serde_json::json;
 
     fn profile() -> CallProfile {
@@ -495,7 +495,7 @@ mod tests {
             panic!("expected a first morning");
         };
         assert_eq!(CallProfile::of(&runs.first), profile());
-        assert_eq!(runs.first.call, Some(psyche_types::CallKind::World));
+        assert_eq!(runs.first.call, Some(psys_types::CallKind::World));
         assert_eq!(runs.first.owner, owner);
 
         let mut unknown = village();
@@ -780,7 +780,7 @@ mod tests {
         assert_eq!(step.key.0, "meet/a+b@10/1");
         assert_eq!(runs.first.owner, owner);
         assert_eq!(CallProfile::of(&runs.first), profile());
-        assert_eq!(runs.first.call, Some(psyche_types::CallKind::World));
+        assert_eq!(runs.first.call, Some(psys_types::CallKind::World));
         assert_eq!(runs.first.urgency, Urgency::Idle);
     }
 

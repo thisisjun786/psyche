@@ -9,8 +9,8 @@ mod orchestration;
 pub use orchestration::{Goal, Outcome, Progress, Status, Task};
 
 use ledger::Ledger;
-use psyche_outlets::commit::Commit;
-use psyche_types::Owner;
+use psys_outlets::commit::Commit;
+use psys_types::Owner;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{

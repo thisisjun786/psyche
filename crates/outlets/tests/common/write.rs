@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 use super::{Data, Seat, SourceRef, sound, standing};
-use psyche_outlets::commit::*;
+use psys_outlets::commit::*;
 
 impl Data {
     pub(super) fn finished(&self, step: &Step) -> bool {

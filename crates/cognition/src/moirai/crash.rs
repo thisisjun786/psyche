@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 use super::{Moirai, answer, fixture, seat::Seat, tests::citations};
-use psyche_outlets::{
+use psys_outlets::{
     At, Owner,
     commit::{Claimed, Commit, Committed, Proposal, Record, RecordReader, Step},
     run::{Asked, Runs, Todo, Worker},
@@ -256,7 +256,7 @@ fn run_child(dir: &Path) {
 
 fn immediate(dir: &Path, mode: &str, child: bool) {
     use super::{FactPlace, Remember};
-    use psyche_outlets::{
+    use psys_outlets::{
         outlets::SourceRef,
         past::{By, Line, What},
     };
@@ -470,7 +470,7 @@ fn two_processes_contend_for_one_source() {
 mod corrections {
     use super::*;
     use crate::moirai::{Recall, Remember};
-    use psyche_outlets::{
+    use psys_outlets::{
         BoxFuture, Cancel, Json,
         commit::Unsure,
         outlets::{Cx, Heard, HeardIn, Note, Plug, SourceRef},

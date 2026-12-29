@@ -1,5 +1,5 @@
-use psyche_behavior::{Behavior, Definition, Invalid};
-use psyche_outlets::Owner;
+use psys_behavior::{Behavior, Definition, Invalid};
+use psys_outlets::Owner;
 
 const HARBOR: Definition<'static> = Definition {
     product: "Harbor",
@@ -69,7 +69,7 @@ fn an_unmentioned_requirement_blocks_session_creation() {
 fn required_names_are_nonblank_and_count_toward_the_budget() {
     for (tool, expected) in [
         (" ", Invalid::Missing("tool name in needs")),
-        (&"x".repeat(psyche_behavior::MAX_BYTES), Invalid::Oversize),
+        (&"x".repeat(psys_behavior::MAX_BYTES), Invalid::Oversize),
     ] {
         let agent = Definition {
             needs: &[tool],

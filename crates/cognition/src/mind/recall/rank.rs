@@ -8,7 +8,7 @@ use crate::mind::{
     claim::{Kind, Moment},
     ports::{Hit, Item, View},
 };
-use psyche_outlets::{BoxFuture, Owner, commit::Unsure};
+use psys_outlets::{BoxFuture, Owner, commit::Unsure};
 use std::{
     collections::{BTreeMap, BTreeSet},
     future::poll_fn,

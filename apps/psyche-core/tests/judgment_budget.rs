@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
-use psyche_model::budget::{Budget, Limits};
-use psyche_outlets::{
+use psys_model::budget::{Budget, Limits};
+use psys_outlets::{
     At, BoxFuture, Cancel, Owner,
     budget::{Charge, Completion, Deferred, Task},
     judgment::*,
 };
-use psyche_runtime::judgment::{JudgmentHost, JudgmentReceipt, JudgmentRunner};
+use psys_runtime::judgment::{JudgmentHost, JudgmentReceipt, JudgmentRunner};
 use std::{
     num::NonZeroUsize,
     sync::{Arc, Mutex},
@@ -58,7 +58,7 @@ impl JudgmentProvider for Script {
             JudgmentResponse {
                 answers: Ok(vec![(id, Judgment::Noul { yes: 0.9 })]),
                 usage: Some(JudgmentUsage {
-                    tokens: psyche_types::Usage {
+                    tokens: psys_types::Usage {
                         input: Some(7),
                         output: Some(1),
                         ..Default::default()

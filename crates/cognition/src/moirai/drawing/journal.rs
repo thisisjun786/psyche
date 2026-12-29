@@ -2,7 +2,7 @@
 //! Preserve original observations. Only a person or a settled act can support a fact.
 use super::super::{FactPlace, day, told::replacement_key};
 use super::{proposal, rules};
-use psyche_outlets::{
+use psys_outlets::{
     At, Json,
     commit::{Proposal, Record, Step, StepKey},
     outlets::SourceRef,
@@ -320,7 +320,7 @@ fn missing_or_stale_quote_reference_refuses_the_proposal() {
 
 #[test]
 fn recorded_act_status_wins_over_any_claim_of_success() {
-    let owner = psyche_outlets::Owner::new("app", "user", "agent").unwrap();
+    let owner = psys_outlets::Owner::new("app", "user", "agent").unwrap();
     let step = Step {
         engine: "moirai".into(),
         owner,

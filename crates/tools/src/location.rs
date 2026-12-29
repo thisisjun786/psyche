@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! Advisory location evidence only. A match never grants permission or runs a tool.
 
-use psyche_outlets::{
+use psys_outlets::{
     Cancel,
     judgment::{
         FallbackReason, Judgment, JudgmentBatchRequest, JudgmentOutlet, JudgmentQuestion,

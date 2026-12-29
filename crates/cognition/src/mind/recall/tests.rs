@@ -4,7 +4,7 @@ use crate::mind::{
     claim::{Claim, Kind, Quote, Relation, Replaces, Span, Standing, Verdict, Why},
     ports::{Batch, Mark, PortError, Said},
 };
-use psyche_outlets::outlets::Seen;
+use psys_outlets::outlets::Seen;
 use serde_json::Value;
 use std::{
     sync::Arc,

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! Product-independent external work. Only the opaque launch ID crosses
 //! the process boundary. Session and act identity stay on the host.
-use psyche_types::{Act, RunId, SessionKey};
+use psys_types::{Act, RunId, SessionKey};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Protocol {

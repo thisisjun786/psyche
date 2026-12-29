@@ -2,8 +2,8 @@
 use super::*;
 #[path = "scenarios.rs"]
 pub(super) mod scenarios;
-use psyche_outlets::outlets::Plugs;
-use psyche_runtime::{Live, host::dispatch::Dispatcher};
+use psys_outlets::outlets::Plugs;
+use psys_runtime::{Live, host::dispatch::Dispatcher};
 use scenarios::{BatchNote, scenario};
 
 #[path = "after.rs"]
@@ -258,7 +258,7 @@ async fn stopping_closes_an_open_question_and_allows_shortening_before_the_next_
         let EventKind::Question { id, .. } = next_action(&mut events).await else {
             panic!("expected a question before stop");
         };
-        assert_eq!(live.stop().await, Ok(psyche_runtime::Stopped::Stopped));
+        assert_eq!(live.stop().await, Ok(psys_runtime::Stopped::Stopped));
         let mut closures = Vec::new();
         loop {
             match next_action(&mut events).await {
@@ -300,7 +300,7 @@ async fn repeating_a_cut_outward_action_in_a_new_run_requires_consent() {
             panic!("expected the first send to launch");
         };
         assert_eq!(call.act.kind, Kind::Outward);
-        assert_eq!(live.stop().await, Ok(psyche_runtime::Stopped::Stopped));
+        assert_eq!(live.stop().await, Ok(psys_runtime::Stopped::Stopped));
         ended(&mut events, "a_0", Outcome::Cut).await;
         assert!(matches!(
             next_action(&mut events).await,

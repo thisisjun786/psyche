@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //! A local host for exercising a single session without a model or a tool.
-use psyche_outlets::{
+use psys_outlets::{
     Owner,
     host::{Delivery, Slot, Work, max_request_bytes},
 };

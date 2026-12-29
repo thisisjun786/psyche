@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 use super::*;
-use contracts::BoxFuture;
+use psys_outlets::BoxFuture;
 use serde_json::{Value, json};
 
 fn src(id: &str) -> SourceRef {

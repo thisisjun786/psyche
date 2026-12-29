@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: MIT -->
 # Local CPU models
 
-`psyche-embed` implements `psyche_cognition::mind::ports::{Embed, Judge}`.
+`psys-embed` implements `psys_cognition::mind::ports::{Embed, Judge}`.
 `LocalJudge` also implements `Rerank`, the contract it shares with the
 [remote rerankers](../model/README.md#embed-rerank-and-image-lanes).
 The defaults are `sentence-transformers/all-MiniLM-L6-v2` and
@@ -46,14 +46,14 @@ arm64 and Linux x86_64 GNU in a Debian container.
 
 ```sh
 cache="${TMPDIR:-/tmp}/models"
-cargo run --release --locked -p psyche-embed --example fetch -- "$cache" \
+cargo run --release --locked -p psys-embed --example fetch -- "$cache" \
   BAAI/bge-small-en-v1.5 \
   sentence-transformers/all-MiniLM-L6-v2 \
   sentence-transformers/all-MiniLM-L12-v2 \
   hindsight-ai/hs-rerank-1 \
   cross-encoder/ms-marco-MiniLM-L6-v2
-cargo run --release --locked -p psyche-embed --example measure -- "$cache"
-PSYCHE_EMBED_CACHE="$cache" cargo test --release --locked -p psyche-embed -- --include-ignored
+cargo run --release --locked -p psys-embed --example measure -- "$cache"
+PSYCHE_EMBED_CACHE="$cache" cargo test --release --locked -p psys-embed -- --include-ignored
 ```
 
 ## Published figures

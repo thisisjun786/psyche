@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-use psyche_contract::compatibility::{Assignment, Phase, Refusal, Tested, Versions};
+use psys_contract::compatibility::{Assignment, Phase, Refusal, Tested, Versions};
 use semver::Version;
 
 fn build(patch: u64) -> Versions {

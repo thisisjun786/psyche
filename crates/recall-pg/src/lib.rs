@@ -3,7 +3,7 @@
 #![forbid(unsafe_code)]
 
 use deadpool_postgres::Pool;
-use psyche_cognition::mind::{
+use psys_cognition::mind::{
     claim::{Moment, Ref, Span, Verdict},
     engine::peer::PeerEntry,
     ports::{
@@ -11,8 +11,8 @@ use psyche_cognition::mind::{
         JournalDelta, Kept, Mark, Said, Scope, View, Walk,
     },
 };
-use psyche_outlets::{BoxFuture, Owner, commit::Unsure};
-use psyche_storage::schema;
+use psys_outlets::{BoxFuture, Owner, commit::Unsure};
+use psys_storage::schema;
 use serde_json::json;
 use tokio_postgres::{Row, types::ToSql};
 

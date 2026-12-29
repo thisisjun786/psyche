@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-use psyche_model::judgment::{DecisionProtocol::SystemOne, JudgmentGateway};
-use psyche_outlets::{At, Cancel, Owner, judgment::*};
+use psys_model::judgment::{DecisionProtocol::SystemOne, JudgmentGateway};
+use psys_outlets::{At, Cancel, Owner, judgment::*};
 use serde_json::{Value, json};
 use std::time::Duration;
 use tokio::{

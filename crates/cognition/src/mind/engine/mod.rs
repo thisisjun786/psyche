@@ -26,7 +26,7 @@ use super::{
     ports::{Embed, Judge, View},
     thought::Thought,
 };
-use psyche_outlets::{
+use psys_outlets::{
     At, BoxFuture, Cancel, Owner,
     commit::{Proposal, RecordReader, Step, StepKey, WriteAuthority},
     outlets::{Heard, Outlet, SourceRef},
@@ -124,8 +124,8 @@ impl Work {
 }
 
 type LiveJudge = dyn Fn(
-        &psyche_outlets::outlets::HeardIn,
-        &psyche_outlets::outlets::Cx,
+        &psys_outlets::outlets::HeardIn,
+        &psys_outlets::outlets::Cx,
         super::ports::Mark,
         super::ports::Scope,
     ) -> Option<super::recall::TypedJudge>
@@ -242,8 +242,8 @@ impl Engine {
     pub fn with_live_judge(
         mut self,
         bind: impl Fn(
-            &psyche_outlets::outlets::HeardIn,
-            &psyche_outlets::outlets::Cx,
+            &psys_outlets::outlets::HeardIn,
+            &psys_outlets::outlets::Cx,
             super::ports::Mark,
             super::ports::Scope,
         ) -> Option<super::recall::TypedJudge>

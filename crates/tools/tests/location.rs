@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-use psyche_outlets::{At, BoxFuture, Cancel, Owner, judgment::*};
-use psyche_tools::location::*;
+use psys_outlets::{At, BoxFuture, Cancel, Owner, judgment::*};
+use psys_tools::location::*;
 use std::{
     sync::Mutex,
     task::{Context, Poll, Waker},

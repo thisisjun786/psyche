@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 use super::{FileSeat, engines};
 use crate::{cli::Exit, database, program::Failure, recall::RecallIndex};
-use psyche_kit::{exclusions::RuleLog, seat::CoreSeat};
-use psyche_seat_pg::{Journal, PostgresSeat, local_config};
-use psyche_storage::recovery::{Checkpoint, Ledger};
+use psys_kit::{exclusions::RuleLog, seat::CoreSeat};
+use psys_seat_pg::{Journal, PostgresSeat, local_config};
+use psys_storage::recovery::{Checkpoint, Ledger};
 use std::{
     env,
     ffi::OsStr,

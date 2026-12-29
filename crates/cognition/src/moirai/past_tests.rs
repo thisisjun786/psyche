@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 use super::{FactPlace, Moirai, Recall, Remember, seat::Seat};
-use psyche_outlets::{
+use psys_outlets::{
     At, BoxFuture, Cancel, Json, Owner,
     commit::{Claimed, Commit, Committed, RecordReader, Unsure},
     outlets::{Cx, Heard, HeardIn, How, Note, Plug, Seen, SourceRef},
@@ -191,7 +191,7 @@ fn fact(line: &Line, quote: &str) -> Value {
     })
 }
 
-fn selected(row: &psyche_outlets::commit::Record, position: usize) -> FactPlace {
+fn selected(row: &psys_outlets::commit::Record, position: usize) -> FactPlace {
     let body: Value = serde_json::from_str(&row.proposal.body.0).unwrap();
     FactPlace::from_fact(row.seq, &body["facts"][position]).unwrap()
 }
@@ -590,10 +590,7 @@ fn stretch_of(id: &str, lines: Vec<Line>) -> Stretch {
 fn worker_on(seat: &Arc<Seat>, all: Vec<(SourceRef, Option<Stretch>)>) -> Moirai {
     Moirai::new(seat.clone(), "model".into(), "low".into()).with_past(Arc::new(Many(all)))
 }
-fn next_ask(
-    w: &Moirai,
-    owner: &Owner,
-) -> (psyche_outlets::commit::Step, psyche_outlets::run::Private) {
+fn next_ask(w: &Moirai, owner: &Owner) -> (psys_outlets::commit::Step, psys_outlets::run::Private) {
     let Some(Todo::Ask(step, runs)) = block(w.next(owner, END)).unwrap() else {
         panic!("expected private work")
     };
@@ -754,7 +751,7 @@ fn fallen_uncertain_retries_and_commit_refuses_a_late_withdrawal() {
         .unwrap();
     assert_eq!(
         block(seat.commit(c, p)).unwrap(),
-        Committed::Refused(psyche_outlets::commit::Refusal::Withdrawn)
+        Committed::Refused(psys_outlets::commit::Refusal::Withdrawn)
     );
 }
 
@@ -785,7 +782,7 @@ fn fallen_after_draw_blocks_shortened_dispatch_and_leaves_the_continuation() {
     assert_eq!(block(seat.fallen(&step.basis)).unwrap(), [source("e")]);
     assert_eq!(
         block(seat.commit(c, w.give_up(&step))).unwrap(),
-        Committed::Refused(psyche_outlets::commit::Refusal::Withdrawn)
+        Committed::Refused(psys_outlets::commit::Refusal::Withdrawn)
     );
     let (step, run) = next_ask(&w, &owner);
     let short = w.shorter(&step, &run).unwrap();

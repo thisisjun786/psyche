@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 use super::*;
-use psyche_record::Store;
+use psys_record::Store;
 use serde_json::{Value, json};
 
 async fn open(db: &Sessions) -> Session<FileStore> {

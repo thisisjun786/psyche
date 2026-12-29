@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: MIT
-use psyche_outlets::{
+use psys_outlets::{
     BoxFuture, Store,
     store::{Opened, StoreError, Writer},
 };
-use psyche_permission::{Gate, Rules};
-use psyche_record::Session;
-use psyche_types::*;
+use psys_permission::{Gate, Rules};
+use psys_record::Session;
+use psys_types::*;
 struct Yes;
 #[path = "support/batch.rs"]
 mod batch;
@@ -188,7 +188,7 @@ async fn child_start_cannot_take_another_runs_call() {
     let path = std::env::temp_dir().join(format!("foreign-child-{}.jsonl", std::process::id()));
     let mut s = session().await;
     s.record(calls(&["a"])).await.unwrap();
-    let store = psyche_record::FileStore::open(&path).unwrap();
+    let store = psys_record::FileStore::open(&path).unwrap();
     let mut writer = store.open(key("s")).await.unwrap().writer;
     store.append(&mut writer, 0, s.read()).await.unwrap();
     drop(store);
@@ -230,7 +230,7 @@ async fn legacy_orphan_child_start_keeps_its_sequence_without_blocking_end() {
             .unwrap();
         let mut lines = s.read().to_vec();
         lines.push(donor.read().last().unwrap().clone());
-        let store = psyche_record::FileStore::open(&path).unwrap();
+        let store = psys_record::FileStore::open(&path).unwrap();
         let mut writer = store.open(key("s")).await.unwrap().writer;
         store.append(&mut writer, 0, &lines).await.unwrap();
         drop(store);
@@ -294,18 +294,18 @@ async fn child_file(tag: &str) -> (std::path::PathBuf, std::path::PathBuf) {
     ])
     .await
     .unwrap();
-    let store = psyche_record::FileStore::open(&path).unwrap();
+    let store = psys_record::FileStore::open(&path).unwrap();
     let mut writer = store.open(key("s")).await.unwrap().writer;
     store.append(&mut writer, 0, s.read()).await.unwrap();
     (dir, path)
 }
 
-async fn reopen(path: &std::path::Path, run: u64) -> Session<psyche_record::FileStore> {
+async fn reopen(path: &std::path::Path, run: u64) -> Session<psys_record::FileStore> {
     Session::open(
         key("s"),
         RunId(run),
         &Gate::new(Box::new(Yes)),
-        psyche_record::FileStore::open(path).unwrap(),
+        psys_record::FileStore::open(path).unwrap(),
     )
     .await
     .unwrap()
@@ -321,7 +321,7 @@ async fn review_legacy_settlement_by_a_recovery_run_closes_the_original_child() 
         }})
         .to_string(),
     );
-    let store = psyche_record::FileStore::open(&path).unwrap();
+    let store = psys_record::FileStore::open(&path).unwrap();
     let mut writer = store.open(key("s")).await.unwrap().writer;
     store
         .append(&mut writer, 4, std::slice::from_ref(&old))
@@ -363,7 +363,7 @@ async fn child_cannot_be_settled_by_another_run() {
 async fn child_survives_a_torn_or_premature_legacy_end() {
     for torn in [true, false] {
         let (dir, path) = child_file("legacy").await;
-        let store = psyche_record::FileStore::open(&path).unwrap();
+        let store = psys_record::FileStore::open(&path).unwrap();
         let mut writer = store.open(key("s")).await.unwrap().writer;
         let old = Json(
             serde_json::json!({"item":{
@@ -448,7 +448,7 @@ async fn redaction_markers_survive_repeated_checks_without_hiding_neighboring_va
     let mut s = session()
         .await
         .with_hidden(vec!["redacted".into(), "secret".into()]);
-    let marker = psyche_masking::SECRET;
+    let marker = psys_masking::SECRET;
     let key = format!("ghp_{}", "A1".repeat(18));
     let text = format!("redacted {marker} secret {key} «redacted:secret…»");
     let expected = format!("{marker} {marker} {marker} «redacted:ghp_…» «{marker}:{marker}…»");
@@ -529,7 +529,7 @@ async fn uninspectable_results_keep_their_outcome() {
     let tool = s.record(result("c2", output)).await.unwrap();
     assert!(
         matches!(tool.event, Entry::ToolResult { how: How::Done, text, .. }
-        if text.contains(psyche_masking::SECRET) && !text.contains("line two"))
+        if text.contains(psys_masking::SECRET) && !text.contains("line two"))
     );
     let child = s
         .record(Entry::ChildSettled(ChildSettled {
@@ -643,7 +643,7 @@ async fn a_question_gets_one_placeholder_and_one_masked_late_message() {
         panic!("missing late result");
     };
     assert_eq!(id, "a");
-    assert_eq!(text, psyche_masking::SECRET);
+    assert_eq!(text, psys_masking::SECRET);
     assert!(text.get(view).is_some());
     assert!(s.record(result("a", "again")).await.is_err());
 }
@@ -840,7 +840,7 @@ async fn only_the_interrupted_suffix_is_a_partial_value() {
 
 #[tokio::test]
 async fn partial_output_is_masked_even_for_a_surviving_worker() {
-    use psyche_record::tools::Stopped;
+    use psys_record::tools::Stopped;
     let mut s = session().await.with_hidden(vec!["hidden phrase".into()]);
     s.record(calls(&["a", "b"])).await.unwrap();
     for (id, gone, want) in [("a", true, How::Cut), ("b", false, How::Unknown)] {
@@ -864,14 +864,14 @@ async fn partial_output_is_masked_even_for_a_surviving_worker() {
         };
         assert_eq!(
             &text[view],
-            format!("before {}\n[{status}]", psyche_masking::SECRET)
+            format!("before {}\n[{status}]", psys_masking::SECRET)
         );
     }
 }
 
 #[tokio::test]
 async fn an_oversized_result_is_stored_whole_and_shown_in_part() {
-    use psyche_types::output::VIEW;
+    use psys_types::output::VIEW;
     const SECRET: &str = "violet meadow";
     // The secret straddles the edge of an unmasked view from either side.
     let edge = "a".repeat(VIEW - 5);

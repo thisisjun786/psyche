@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: MIT
 //! Drive the runtime through a real `Gateway` against a loopback server. This
 //! lives here because the runtime itself must not know a model crate.
-use psyche_model::{Clock, Gateway};
-use psyche_outlets::{
+use psys_model::{Clock, Gateway};
+use psys_outlets::{
     BoxFuture, Store,
     store::{Opened, StoreError, Writer},
 };
-use psyche_permission::{Gate, Rules};
-use psyche_record::{Begun, FileStore, tools::*};
-use psyche_runtime::{EventKind, How, Icarus, Parts};
-use psyche_types::{How as Outcome, *};
+use psys_permission::{Gate, Rules};
+use psys_record::{Begun, FileStore, tools::*};
+use psys_runtime::{EventKind, How, Icarus, Parts};
+use psys_types::{How as Outcome, *};
 use std::{
     env, fs,
     io::Write,

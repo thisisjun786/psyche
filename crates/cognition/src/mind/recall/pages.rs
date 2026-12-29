@@ -4,7 +4,7 @@ use super::{
     Evidence, Item, Query, Quote, Ranking, Status, View, evidence::page_support, record, sequence,
 };
 use crate::mind::{claim::Kind, page, ports::Kept, thought::Material};
-use psyche_outlets::outlets::SourceRef;
+use psys_outlets::outlets::SourceRef;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 

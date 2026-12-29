@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 use super::{draft::parse, request::WINDOW};
-use contracts::{At, commit::Record, outlets::SourceRef, run::WorkerError};
+use psys_outlets::{At, commit::Record, outlets::SourceRef, run::WorkerError};
 use serde_json::{Value, json};
 
 pub(super) fn source(record: &Record) -> SourceRef {

@@ -24,7 +24,7 @@ You need Rust, the address and key of a model gateway, and a checkout of this re
 cargo install --locked --path crates/tools && cargo install --locked --path apps/psyche-core
 ```
 
-This installs `psyche`, `psyche-terminal` and the helper `psyche-worker`. The [module map](docs/development/modules.md#first-public-release) lists the package names planned for the first public release. The [guide to Psyche Core](apps/psyche-core/README.md) covers the settings and the first conversation.
+This installs `psyche`, its short name `psys`, `psyche-terminal` and the helper `psyche-worker`. The [module map](docs/development/modules.md#first-public-release) lists the packages of the first public alpha. The [guide to Psyche Core](apps/psyche-core/README.md) covers the settings and the first conversation.
 
 ## How it fits together
 

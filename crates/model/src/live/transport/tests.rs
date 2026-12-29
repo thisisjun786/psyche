@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 use super::*;
-use psyche_types::At;
+use psys_types::At;
 use std::sync::atomic::{AtomicU64, Ordering};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 mod broken;
@@ -151,12 +151,12 @@ async fn retry_sends_identical_bytes_and_each_attempt_has_its_own_clock_samples(
     ));
     let cancelled = cancel_rx.try_recv().unwrap();
     assert_eq!(cancelled.first_piece, None);
-    assert_eq!(cancelled.usage, psyche_types::Usage::default());
+    assert_eq!(cancelled.usage, psys_types::Usage::default());
     assert!(rx.try_recv().is_err());
 }
 
 fn request() -> Request {
-    use psyche_types::{Affinity, Block, ConversationItem, Lane, Role};
+    use psys_types::{Affinity, Block, ConversationItem, Lane, Role};
     let lane = Lane("test".into());
     Request {
         model: "fixture".into(),

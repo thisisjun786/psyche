@@ -29,10 +29,12 @@ fn the_whole_core_is_small_and_names_no_other_product() {
         let text = text.to_lowercase().replace('_', "-");
         for name in [
             "psyche-core",
-            "psyche-cognition",
-            "psyche-world",
-            "psyche-behavior",
-            "psyche-model",
+            "psys::",
+            "psyche-system",
+            "psys-cognition",
+            "psys-world",
+            "psys-behavior",
+            "psys-model",
             "moirai",
             "cradle",
             "pieria",

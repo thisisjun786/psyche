@@ -4,7 +4,7 @@ use crate::mind::{
     claim::{Kind, Moment, Standing, Verdict},
     ports::Kept,
 };
-use psyche_outlets::commit::Record;
+use psys_outlets::commit::Record;
 use serde_json::json;
 use std::{
     cmp::Reverse,

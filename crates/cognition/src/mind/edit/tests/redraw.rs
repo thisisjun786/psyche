@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 use super::*;
-use psyche_outlets::run::Asked;
+use psys_outlets::run::Asked;
 use serde_json::{Value, json};
 
 fn redraw(words: &str) -> (Fixture, Engine, Arc<MemoryView>, u64) {
@@ -85,7 +85,7 @@ fn opening_ignores_the_retired_verdict_after_a_revision_without_withdrawal() {
 }
 
 fn check_standing_request(withdraw: bool) {
-    use psyche_outlets::outlets::{Cx, OpeningIn};
+    use psys_outlets::outlets::{Cx, OpeningIn};
     let (f, engine, _, corrected) = redraw_after("Use metric units.", withdraw);
     let Some(Todo::Ask(step, _)) = block(engine.next(&owner(), At(60))).unwrap() else {
         panic!()

@@ -12,7 +12,7 @@ use crate::mind::{
     ports::{EmbeddingSpace, Judge, Mark, Use},
     recall::{Limits, Path, Query, RankAudit, Status, Withdrawals, recall, until},
 };
-use psyche_outlets::{
+use psys_outlets::{
     BoxFuture, Owner,
     commit::{RecordReader, Unsure},
     outlets::{

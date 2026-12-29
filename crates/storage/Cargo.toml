@@ -1,9 +1,15 @@
 [package]
-name = "psyche-storage"
-license = "MIT"
+name = "psys-storage"
+description = "Mnemosyne, the Psyche storage engine: PostgreSQL schemas, backup, restore, withdrawal and large files"
 version.workspace = true
-edition = "2024"
-publish = false
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+keywords = ["agent", "postgres", "backup", "storage"]
+categories = ["database", "filesystem"]
+publish = true
 # The original store is history that CI replays. No Psyche program reads it.
 exclude = ["postgres/compose.yaml", "postgres/initdb/", "postgres/migrations/", "postgres/renames.tsv"]
 

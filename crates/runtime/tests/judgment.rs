@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MIT
-use psyche_outlets::{
+use psys_outlets::{
     At, BoxFuture, Cancel, Owner,
     budget::{Allowance, Charge, Completion, Deferred, Settle, Task},
     judgment::*,
 };
-use psyche_runtime::judgment::*;
+use psys_runtime::judgment::*;
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, Ordering::SeqCst},
@@ -150,7 +150,7 @@ impl JudgmentProvider for Script {
                     _ => Ok(answers),
                 },
                 usage: Some(JudgmentUsage {
-                    tokens: psyche_types::Usage {
+                    tokens: psys_types::Usage {
                         input: Some(questions.len() as u64),
                         ..Default::default()
                     },
@@ -317,7 +317,7 @@ async fn budget_defers_before_the_second_chunk_and_preserves_the_first_charge() 
     assert_eq!(
         outcomes[2],
         Err(FallbackReason::BudgetDeferred(
-            psyche_types::BudgetStop::Calls
+            psys_types::BudgetStop::Calls
         ))
     );
     let cancelled = Cancel::default();

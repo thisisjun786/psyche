@@ -11,7 +11,7 @@ use crate::mind::{
     period::settled,
     ports::PortError,
 };
-use psyche_outlets::{BoxFuture, Cancel, commit::Unsure, judgment::*, outlets::SourceRef};
+use psys_outlets::{BoxFuture, Cancel, commit::Unsure, judgment::*, outlets::SourceRef};
 use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Default)]

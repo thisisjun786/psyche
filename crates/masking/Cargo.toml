@@ -1,10 +1,15 @@
 [package]
-name = "psyche-masking"
-license = "MIT"
+name = "psys-masking"
 description = "Masks secrets in text before it is shown, stored or sent to a model. Unstable."
 version.workspace = true
-edition = "2024"
-publish = false
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+keywords = ["secrets", "pii", "masking", "redaction"]
+categories = ["text-processing", "development-tools"]
+publish = true
 
 [dependencies]
 base64 = "0.23.1"

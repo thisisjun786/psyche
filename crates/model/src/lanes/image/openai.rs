@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 use super::{Attempt, Call, Encoded, Made, sized, unsupported};
 use base64::{Engine, prelude::BASE64_STANDARD};
-use psyche_outlets::image::{Frame, ImageError, ImageRequest, Picture, Polarity};
+use psys_outlets::image::{Frame, ImageError, ImageRequest, Picture, Polarity};
 use serde_json::{Value, json};
 
 const MAX_INPUTS: usize = 16;

@@ -5,8 +5,8 @@
 mod openai;
 mod system_one;
 
-use psyche_outlets::judgment::*;
-use psyche_types::Usage;
+use psys_outlets::judgment::*;
+use psys_types::Usage;
 use serde_json::Value;
 use std::io::Write;
 
@@ -190,8 +190,7 @@ pub(super) fn decode(
     };
     tokens.output = usage["output_tokens"].as_u64();
     let cost_usd = crate::lanes::decimal(&usage["cost"]);
-    let cost =
-        psyche_outlets::budget::Charge::measured(&Usage::default(), None, cost_usd.as_deref());
+    let cost = psys_outlets::budget::Charge::measured(&Usage::default(), None, cost_usd.as_deref());
     let counted = tokens.input.is_some() && tokens.output.is_some();
     let same = actual.as_ref().is_some_and(|name| same_model(model, name));
     let answers = (accepted && counted && same)

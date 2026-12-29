@@ -2,8 +2,8 @@
 //! Observations for a host evaluating judgments alongside its current rules.
 //! No result from the advisor goes into the reducer, permission gate or journal.
 pub use crate::compact::{RetentionCandidate, RetentionScore, Unfinished};
-pub use psyche_loop::Why;
-use psyche_types::{Block, Call, Entry, How, Item, RunId, SessionKey, Stop};
+pub use psys_loop::Why;
+use psys_types::{Block, Call, Entry, How, Item, RunId, SessionKey, Stop};
 use std::collections::HashMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -192,10 +192,10 @@ pub type Outstanding = dyn Fn(Context<'_>) -> (u64, Vec<Unfinished>) + Send + Sy
 pub struct TurnEvidence<'a> {
     pub context: Context<'a>,
     pub words: &'a str,
-    pub notes: Vec<&'a psyche_types::Note>,
+    pub notes: Vec<&'a psys_types::Note>,
     /// The message and the originals behind its notes. Recheck these for
     /// withdrawal before sending any of the text elsewhere.
-    pub sources: Vec<psyche_types::SourceRef>,
+    pub sources: Vec<psys_types::SourceRef>,
     pub health: &'a crate::RunHealth,
 }
 
@@ -203,8 +203,8 @@ pub trait TurnObserver: Send + Sync {
     fn observe<'a>(
         &'a self,
         turn: TurnEvidence<'a>,
-        cancel: &'a psyche_types::Cancel,
-    ) -> psyche_outlets::BoxFuture<'a, ()>;
+        cancel: &'a psys_types::Cancel,
+    ) -> psys_outlets::BoxFuture<'a, ()>;
 }
 
 /// Local, nonblocking host hooks. Use only assessments for this session and
@@ -268,7 +268,7 @@ pub(crate) fn results(items: &[Item], run: RunId) -> Vec<Evidence<'_>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use psyche_types::{Answer, At, ChildHow, ChildSettled, Json};
+    use psys_types::{Answer, At, ChildHow, ChildSettled, Json};
 
     fn item(seq: u64, event: Entry) -> Item {
         Item {
@@ -306,7 +306,7 @@ mod tests {
         let items = [
             proposal(1, "read"),
             item(2, Entry::Pending { id: id() }),
-            item(3, Entry::Placed(psyche_types::MessageId(2))),
+            item(3, Entry::Placed(psys_types::MessageId(2))),
             item(
                 4,
                 Entry::LateTool {

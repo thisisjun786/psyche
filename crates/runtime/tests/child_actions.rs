@@ -9,18 +9,18 @@ mod uncertain;
 #[path = "child_actions/unconfirmed.rs"]
 mod unconfirmed;
 
-use psyche_outlets::{
+use psys_outlets::{
     BoxFuture,
     model::{Answering, Model},
     store::StoreError,
 };
-use psyche_permission::{Gate, Rules};
-use psyche_record::{
+use psys_permission::{Gate, Rules};
+use psys_record::{
     Begun, FileStore, Session,
     tools::{Effect, Gone, Identity, Pending, Release, Reopened, Running, Stopped, Tools},
 };
-use psyche_runtime::{EventKind, How as Open, Icarus, Parts};
-use psyche_types::*;
+use psys_runtime::{EventKind, How as Open, Icarus, Parts};
+use psys_types::*;
 use std::{
     fs,
     io::{BufRead, BufReader, Write},
@@ -54,7 +54,7 @@ fn opening(dir: &Path, format: Format) -> Opening {
         about: format!("{name} a route"),
         schema: Json(r#"{"type":"object"}"#.into()),
     };
-    let tools = vec![psyche_runtime::delegate_tool(), tool("read"), tool("write")];
+    let tools = vec![psys_runtime::delegate_tool(), tool("read"), tool("write")];
     Opening {
         affinity: parent(),
         format,
@@ -150,7 +150,7 @@ impl Model for Script {
     }
 
     fn wire_after(&self, request: &Request, prior: Option<&Receipt>) -> Result<Wire, ModelError> {
-        psyche_outlets::wire::wire_after(request, self.0, "stable", prior)
+        psys_outlets::wire::wire_after(request, self.0, "stable", prior)
     }
 
     fn send<'a>(
@@ -242,7 +242,7 @@ async fn drive(dir: &Path, format: Format, resume: bool) {
         },
     );
     // A text-only product update must not cancel or rewrite an interrupted job.
-    parts.worker = Some(psyche_runtime::Worker {
+    parts.worker = Some(psys_runtime::Worker {
         fixed: if resume {
             "Updated survey instructions."
         } else {

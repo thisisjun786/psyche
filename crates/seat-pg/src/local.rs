@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-use psyche_types::Unsure;
+use psys_types::Unsure;
 use std::net::{IpAddr, Ipv4Addr};
 use tokio_postgres::{Config, config::Host};
 

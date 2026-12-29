@@ -4,11 +4,11 @@
 //! for a fixed JSON schema and turn only valid answers into judgments.
 //!
 //! ```compile_fail
-//! use psyche_outlets::{judgment::JudgmentProvider, model::Model};
+//! use psys_outlets::{judgment::JudgmentProvider, model::Model};
 //! fn text_judge(model: &dyn Model) -> &dyn JudgmentProvider { model }
 //! ```
 use crate::{BoxFuture, Cancel};
-pub use psyche_types::judgment::*;
+pub use psys_types::judgment::*;
 use std::num::NonZeroUsize;
 
 /// Product-bound path and limits. Dropping the future must stop the send.

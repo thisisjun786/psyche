@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-use psyche_record::{StreamingMasker, mask_answer};
-use psyche_types::{Answer, Block, Stop};
+use psys_record::{StreamingMasker, mask_answer};
+use psys_types::{Answer, Block, Stop};
 
 fn stored(input: &str, hidden: &[String]) -> String {
     let answer = Answer {
@@ -362,7 +362,7 @@ fn strong_secrets_stay_hidden_through_every_model_delta() {
 #[test]
 fn default_input_and_model_previews_agree_with_their_own_writer() {
     for text in ["4111111111111111", "The key: version2026"] {
-        let expected = psyche_record::mask_input(text, &[]);
+        let expected = psys_record::mask_input(text, &[]);
         assert_ne!(expected, text);
         for i in 0..=text.len() {
             let mut user = StreamingMasker::new(vec![]);

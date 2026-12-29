@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! Receipts for a question the host asks without a driver, such as a judgment.
 use super::{ClaimLog, Outlet, SendGuard};
-use psyche_outlets::{
+use psys_outlets::{
     BoxFuture, Cancel, Owner,
     model::{Answering, Diagnostic, Model, ModelError, Piece, Receipt, Request, Wire},
     usage::MeasuredModel,

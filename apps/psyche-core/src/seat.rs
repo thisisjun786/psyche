@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
-use psyche_kit::engines::{Engine, Engines, Kinds};
-use psyche_runtime::{Module, drive::seat::FileSeat};
+use psys_kit::engines::{Engine, Engines, Kinds};
+use psys_runtime::{Module, drive::seat::FileSeat};
 #[cfg(test)]
 use {
-    psyche_kit::seat::CoreSeat,
-    psyche_outlets::seat::{DriverSeat, SourceSeat},
-    psyche_types::{Owner, Unsure},
+    psys_kit::seat::CoreSeat,
+    psys_outlets::seat::{DriverSeat, SourceSeat},
+    psys_types::{Owner, Unsure},
     std::path::PathBuf,
 };
 
@@ -84,7 +84,7 @@ pub(crate) fn open(path: PathBuf) -> Result<impl CoreSeat, Unsure> {
 
 #[cfg(test)]
 pub(crate) fn alternate(path: PathBuf) -> impl SourceSeat + DriverSeat {
-    psyche_kit::seat_test::Alternate(open(path).unwrap())
+    psys_kit::seat_test::Alternate(open(path).unwrap())
 }
 #[cfg(test)]
 mod kinds;

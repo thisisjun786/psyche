@@ -3,7 +3,7 @@
 //! setup except a link to the sign-in.
 use super::super::{CLIENT, fatal, process};
 use crate::live::failure::later;
-use psyche_types::ModelError;
+use psys_types::ModelError;
 use serde_json::{Value, json};
 use std::{
     io,

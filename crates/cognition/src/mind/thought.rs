@@ -5,7 +5,7 @@ use super::{
     claim::{Claim, Moment, Verdict},
     ports::{Item, Kept, Said},
 };
-use psyche_outlets::Json;
+use psys_outlets::Json;
 
 /// What one thought may see. The host collects it, so a thought never reads a store and never reads a clock.
 #[derive(Clone, Debug, Default)]

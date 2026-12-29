@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 //! A trusted launcher pairs original reactions with meetings while Cradle is off.
 use super::*;
-use psyche_cognition::mind::engine::{kind, peer::PeerEntry};
-use psyche_mock_gateway::{MockGateway, Reply, Request};
-use psyche_outlets::commit::{Claimed, Committed, Proposal, RecordReader, Step, StepKey};
-use psyche_types::{At, Json};
-use psyche_world::life::ledger::VERSION;
+use psys_cognition::mind::engine::{kind, peer::PeerEntry};
+use psys_mock_gateway::{MockGateway, Reply, Request};
+use psys_outlets::commit::{Claimed, Committed, Proposal, RecordReader, Step, StepKey};
+use psys_types::{At, Json};
+use psys_world::life::ledger::VERSION;
 
 const WORDS: [&str; 5] = [
     "The roses made me smile.",

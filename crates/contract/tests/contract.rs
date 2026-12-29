@@ -5,7 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use psyche_contract::{Contract, Feature, Unreadable};
+use psys_contract::{Contract, Feature, Unreadable};
 use semver::Version;
 
 /// A folder of its own for one test, removed with the value.
@@ -52,7 +52,7 @@ fn refused(files: &[(&str, &str)]) -> (Vec<String>, String) {
 #[test]
 fn reads_every_part_of_the_example() {
     let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("example");
-    let contract = Contract::read(&folder, &running("0.1.0-alpha.2")).unwrap();
+    let contract = Contract::read(&folder, &running(env!("CARGO_PKG_VERSION"))).unwrap();
     assert_eq!(contract.name, "Harbor");
     assert!(contract.schemas.is_empty());
     assert!(contract.features.contains(&Feature::World));
@@ -365,8 +365,8 @@ fn rejects_invalid_schema_declarations() {
 fn a_future_layout_is_refused_without_disclosing_its_contents() {
     let folder = Folder::new(&[("product.yaml", "format: unstable-9\nprivate: unreported\n")]);
     let error = Contract::for_startup(&folder.0, &running("1.0.0")).unwrap_err();
-    assert!(matches!(error, psyche_contract::StartupError::Format));
-    assert!(error.to_string().contains(psyche_contract::FORMAT));
+    assert!(matches!(error, psys_contract::StartupError::Format));
+    assert!(error.to_string().contains(psys_contract::FORMAT));
     assert!(!error.to_string().contains("unreported"));
 }
 
@@ -382,7 +382,7 @@ fn newer_contracts_report_version_before_unknown_features_or_fields() {
         let folder = Folder::new(&[("product.yaml", &product)]);
         let version = running("0.1.0");
         assert!(
-            matches!(Contract::for_startup(&folder.0, &version), Err(psyche_contract::StartupError::Incompatible(v)) if v == version)
+            matches!(Contract::for_startup(&folder.0, &version), Err(psys_contract::StartupError::Incompatible(v)) if v == version)
         );
         let details = Contract::read(&folder.0, &version).unwrap_err();
         assert!(details.to_string().contains("made_for is 9.0.0"));

@@ -4,7 +4,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let cache = args.next().ok_or("expected cache directory")?;
     let first = args.next().ok_or("expected at least one model ID")?;
     for model in std::iter::once(first).chain(args) {
-        psyche_embed::fetch(std::path::Path::new(&cache), &model)?;
+        psys_embed::fetch(std::path::Path::new(&cache), &model)?;
         println!("verified {model}");
     }
     Ok(())

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! Document rankings from a provider.
 use super::{Attempt, Fault, Route, decimal};
-use psyche_outlets::{
+use psys_outlets::{
     BoxFuture, Cancel, PortError, Ranked, Rerank,
     capability::{Capability, InvalidRoute, Lane, Output, RouteKey, Subject, Trial, Trouble},
     receipt::Outcome,

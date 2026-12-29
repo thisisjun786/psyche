@@ -5,7 +5,7 @@ mod tests;
 mod wire;
 
 use crate::Owner;
-pub use psyche_types::{Delivery, SessionKey};
+pub use psys_types::{Delivery, SessionKey};
 use serde_json::{Value, json};
 use std::collections::HashSet;
 pub use wire::{Direction, decode, max_request_bytes};

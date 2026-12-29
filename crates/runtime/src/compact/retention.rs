@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! Advisory scoring and host-owned obligations have independent inputs.
 use super::{Error, Reduction};
-use psyche_types::{Note, Seen, Shortened, SourceRef};
+use psys_types::{Note, Seen, Shortened, SourceRef};
 
 /// A whole visible exchange leaving the replay tail. Resolve only the listed
 /// sequences in the same snapshot, never intervening private journal events.

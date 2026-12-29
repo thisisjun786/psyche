@@ -9,13 +9,13 @@ use std::{env, sync::Arc, time::Instant};
 
 use anyhow::{Result, anyhow, bail};
 use attempts::{Clock, Meter, Report};
-use psyche_model::Gateway;
-use psyche_outlets::{
+use psys_model::Gateway;
+use psys_outlets::{
     Cancel, Json, Owner,
     model::Format,
     run::{Host, Lane, Limits, Private, PrivateEnd, Shape, Urgency},
 };
-use psyche_runtime::host::private::PrivateHost;
+use psys_runtime::host::private::PrivateHost;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tokio::sync::Semaphore;

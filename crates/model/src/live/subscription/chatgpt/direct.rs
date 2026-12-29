@@ -13,8 +13,8 @@ use crate::live::{
     },
     transport::{failed_body, http, interruptible},
 };
-use psyche_outlets::BoxFuture;
-use psyche_types::{Cancel, HttpFailure, ModelError, Usage};
+use psys_outlets::BoxFuture;
+use psys_types::{Cancel, HttpFailure, ModelError, Usage};
 use reqwest::{
     Client, Response, StatusCode,
     header::{HeaderMap, RETRY_AFTER},

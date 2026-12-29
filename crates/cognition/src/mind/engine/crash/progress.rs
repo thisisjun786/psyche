@@ -6,7 +6,7 @@ use crate::mind::{
     ports::Scope,
     recall::MemoryView,
 };
-use psyche_outlets::{
+use psys_outlets::{
     BoxFuture, Cancel, Embed, Json, PortError, Use,
     outlets::{Cx, Heard, HeardIn, Outlet, Plug, SourceRef},
     past::{By, Line, Past, Stretch, What},
@@ -149,8 +149,8 @@ fn setup() -> (Scratch, Arc<Seat>) {
 
 fn commit(
     seat: &Seat,
-    step: psyche_outlets::commit::Step,
-    proposals: Vec<psyche_outlets::commit::Proposal>,
+    step: psys_outlets::commit::Step,
+    proposals: Vec<psys_outlets::commit::Proposal>,
 ) {
     let Claimed::Yours(c) = block(seat.claim(step, NOW, HOLD, 3)).unwrap() else {
         panic!()
@@ -192,7 +192,7 @@ fn legacy_rows_between_new_claims_only_advance_the_cursor() {
     let worker = Engine::new(seat.clone(), talks(2), view.clone(), "fixture".into());
     draw(&worker, &seat, 1);
     let legacy = ["memory", "draft", "give_up", "selection", "replace"].map(|name| {
-        psyche_outlets::commit::Proposal {
+        psys_outlets::commit::Proposal {
             kind: name.into(),
             made_from: vec![],
             at: NOW,

@@ -7,7 +7,7 @@ use crate::mind::{
     ports::Item,
     thought::Material,
 };
-use psyche_outlets::{Owner, commit::Record, run::WorkerError};
+use psys_outlets::{Owner, commit::Record, run::WorkerError};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 const WINDOW: usize = 1024;

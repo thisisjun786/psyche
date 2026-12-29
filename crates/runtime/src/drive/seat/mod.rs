@@ -3,7 +3,7 @@
 mod finish;
 mod snapshot;
 
-use psyche_outlets::{At, BoxFuture, Owner, commit::*, outlets::SourceRef, seat::SourceSeat};
+use psys_outlets::{At, BoxFuture, Owner, commit::*, outlets::SourceRef, seat::SourceSeat};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, path::Path};
 
@@ -180,7 +180,7 @@ impl Row {
             proposal: Proposal {
                 kind: self.kind.clone(),
                 at: At(self.at),
-                body: psyche_outlets::Json(self.body.clone()),
+                body: psys_outlets::Json(self.body.clone()),
                 made_from: self
                     .made_from
                     .iter()

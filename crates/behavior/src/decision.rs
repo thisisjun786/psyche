@@ -3,7 +3,7 @@
 //! delivery: the host shows the question, holds the receipt and commits the
 //! answer. The README lists how to connect this to Moirai.
 
-use psyche_outlets::{Owner, outlets::SourceRef};
+use psys_outlets::{Owner, outlets::SourceRef};
 
 /// The authenticated session that will show the question.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

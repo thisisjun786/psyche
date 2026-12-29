@@ -6,7 +6,7 @@ See the [Larnax guide](LIBRARY-GUIDE.md) ([한국어](LIBRARY-GUIDE.ko.md)) to d
 
 ## Standalone library
 
-[`psyche-method`](src/lib.rs) selects methods without a model or an application dependency. Start with one `Library` per agent and authorized scope. Its reviewed release includes [aim](skills/aim/SKILL.md) and [tdd](skills/tdd/SKILL.md). The host supplies any additional user or team packages. It controls file access, runs tests and tools, records the selected name, layer and hash with the run, and decides completion.
+[`psys-method`](src/lib.rs) selects methods without a model or an application dependency. Start with one `Library` per agent and authorized scope. Its reviewed release includes [aim](skills/aim/SKILL.md) and [tdd](skills/tdd/SKILL.md). The host supplies any additional user or team packages. It controls file access, runs tests and tools, records the selected name, layer and hash with the run, and decides completion.
 
 - [`Package::index`](src/package.rs) reads only the header of `SKILL.md` (or `skill.md` if absent). Give `Asset::deferred` a digest from the host manifest and a reader for that exact version. The catalog exposes only names and descriptions. The host can call `locate` for the layer, folder and filename. Selection reads the procedure. A resource opens on request and fails if its contents changed.
 - User, team, official and agent methods share that format. This is also their default priority. A host can move the team layer. User overrides always win and learning cannot shadow a release. A second normalized name in one published layer is an error.
@@ -17,7 +17,7 @@ Use [`format`](src/format/mod.rs) to read a kit manifest or scenario supplied by
 
 Use [`service_change`](src/service_change.rs) to change a running service, verify its recovery and roll it back. The host supplies the actions and permissions through `Host`. See the [service-change workflow](workflows/service-change/README.md).
 
-Run `cargo nextest run --locked -p psyche-method` for the library tests. `tests/shipped.rs` checks the shipped skills, kits and scenarios below.
+Run `cargo nextest run --locked -p psys-method` for the library tests. `tests/shipped.rs` checks the shipped skills, kits and scenarios below.
 
 ## Opening a session or worker
 
@@ -50,8 +50,8 @@ Append the requested revision to the turn history after the opening.
 The `psyche-design-map` program does the same for one checkout, except `verify`, which needs the evidence of a run. It needs no model, network or other program:
 
 ```sh
-cargo run -p psyche-method --bin psyche-design-map -- check
-cargo run -p psyche-method --bin psyche-design-map -- brief <id> --agent
+cargo run -p psys-method --bin psyche-design-map -- check
+cargo run -p psys-method --bin psyche-design-map -- brief <id> --agent
 ```
 
 The format and output follow the [`design-map`](https://github.com/thisisjun786/design-map) toolkit at `2a935767973ed2a197b73e2ef9b2da1b78d09f30`. [`tests/design_map/`](tests/design_map/) holds a map from an unrelated product with that toolkit's recorded output and refusals. Two points are stricter: a `proof` is checked in full on every card that has one, and briefs and summaries come only from a map that passes. [CI](../../docs/development/ci.md#design-map) uses the native binary and local workflows. The web viewer and project hub remain optional toolkit features.

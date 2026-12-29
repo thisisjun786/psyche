@@ -2,10 +2,10 @@
 //! Another process can hold engine storage while it withdraws a message.
 //! A turn that needs the outcome waits for it, says so and still hears a stop.
 use super::*;
-use psyche_outlets::commit::{
+use psys_outlets::commit::{
     Claim, Claimed, Committed, Proposal, Record, RecordReader, Step, StepKey,
 };
-use psyche_types::{At, Owner};
+use psys_types::{At, Owner};
 use std::time::Duration;
 
 const QUIET: Duration = Duration::from_millis(250);

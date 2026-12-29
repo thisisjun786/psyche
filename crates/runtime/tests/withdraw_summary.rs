@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: MIT
-use psyche_outlets::{
+use psys_outlets::{
     BoxFuture,
     model::{Answering, Model},
     past::{By, Past, What},
     store::StoreError,
 };
-use psyche_permission::{Gate, Rules};
-use psyche_record::{Session, Sessions};
-use psyche_runtime::{
+use psys_permission::{Gate, Rules};
+use psys_record::{Session, Sessions};
+use psys_runtime::{
     EventKind, Events, How, Icarus, Live, Parts, drive::seat::FileSeat, host::history,
 };
-use psyche_types::*;
+use psys_types::*;
 use std::sync::{Arc, Mutex};
 use tokio::time::{Duration, timeout};
 
@@ -47,7 +47,7 @@ struct Script {
 
 impl Model for Script {
     fn wire(&self, request: &Request) -> Result<Wire, ModelError> {
-        psyche_outlets::wire::wire(request, self.format, "stable")
+        psys_outlets::wire::wire(request, self.format, "stable")
     }
 
     fn send<'a>(

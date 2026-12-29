@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //! Observe one search or one space, even when the encoder is shared.
-use psyche_outlets::{
+use psys_outlets::{
     BoxFuture, Cancel, Embed, PortError, Use,
     outlets::{Heard, Outlet},
 };

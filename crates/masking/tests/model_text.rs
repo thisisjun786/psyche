@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-use psyche_masking::{SECRET, captured, file_content, luhn, undecided_start};
+use psys_masking::{SECRET, captured, file_content, luhn, undecided_start};
 
 #[test]
 fn a_decimal_fraction_is_not_a_payment_card() {
@@ -54,7 +54,7 @@ fn decimal_context_does_not_disable_other_masks() {
 fn decoded_card_labels_take_precedence_over_a_decimal_point() {
     let text = r#"{"cardNumber":"0.4111111111111111","amount":0.4111111111111111}"#;
     let value = serde_json::from_str(text).unwrap();
-    let masked = psyche_masking::captured_json(&value);
+    let masked = psys_masking::captured_json(&value);
     assert_eq!(masked["cardNumber"], SECRET);
     assert_eq!(masked["amount"], value["amount"]);
 }

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! Recover the same memory evidence at launch and after a lost worker.
-use psyche_outlets::past::{By, Line, What};
-use psyche_types::{
+use psys_outlets::past::{By, Line, What};
+use psys_types::{
     Act, Block, Call, Entry, Item, RunId, SessionKey, SourceRef, Stop, events::Event,
 };
 use std::collections::{BTreeSet, HashMap};
@@ -131,7 +131,7 @@ pub fn source(key: &SessionKey, item: &Item, origins: &[(u64, SessionKey)]) -> S
 #[cfg(test)]
 mod tests {
     use super::*;
-    use psyche_types::{Answer, At, Delivery, Json, Kind, Message, MessageId, Owner};
+    use psys_types::{Answer, At, Delivery, Json, Kind, Message, MessageId, Owner};
 
     const ACT: Act = Act {
         id: 1,

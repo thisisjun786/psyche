@@ -5,7 +5,7 @@
 //! `workflows/service-change/README.md` for the files and outcomes.
 //!
 //! ```
-//! use psyche_method::service_change::{Plan, Request, Run, WORKFLOW, revision};
+//! use psys_method::service_change::{Plan, Request, Run, WORKFLOW, revision};
 //!
 //! let config = include_str!("../workflows/service-change/config.sample.yaml");
 //! // A host keeps this digest from its review. It never derives it at run time.
@@ -18,7 +18,7 @@
 //! })?;
 //! assert!(run.record().outcome.is_none());
 //! assert!(Plan::pin(WORKFLOW, &format!("{config}# edited"), reviewed).is_err());
-//! # Ok::<(), psyche_method::service_change::Error>(())
+//! # Ok::<(), psys_method::service_change::Error>(())
 //! ```
 
 use std::collections::{BTreeMap, BTreeSet};

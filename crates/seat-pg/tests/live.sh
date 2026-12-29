@@ -122,17 +122,17 @@ run() {
     return "$rc"
 }
 if [[ ${1:-} == plans ]]; then
-    run diagnostic cargo test --locked -p psyche-seat-pg --test measure -- --ignored --nocapture --test-threads=1
+    run diagnostic cargo test --locked -p psys-seat-pg --test measure -- --ignored --nocapture --test-threads=1
     exit 0
 fi
-run migrations cargo test --locked -p psyche-seat-pg --test migrations -- --ignored --nocapture
-run selection cargo test --locked -p psyche-core --lib seat::selection::tests::local_journal_identity_and_kind_policy -- --exact --ignored
-run cli-storage cargo test --locked -p psyche-core --test gateway_keys engine_setting_is_hidden_on_creation_and_reopen -- --exact --ignored
-run erasure cargo test --locked -p psyche-seat-pg --test erase -- --ignored --nocapture --test-threads=1
-run contracts cargo test --locked -p psyche-seat-pg --test conformance -- --ignored --nocapture --test-threads=1
-run inputs cargo test --locked -p psyche-seat-pg --test inputs -- --ignored --nocapture --test-threads=1
-run settings cargo test --locked -p psyche-seat-pg --test settings -- --ignored --nocapture --test-threads=1
-run transactions cargo test --locked -p psyche-seat-pg --test transactions -- --ignored --nocapture --test-threads=1
+run migrations cargo test --locked -p psys-seat-pg --test migrations -- --ignored --nocapture
+run selection cargo test --locked -p psys --lib seat::selection::tests::local_journal_identity_and_kind_policy -- --exact --ignored
+run cli-storage cargo test --locked -p psys --test gateway_keys engine_setting_is_hidden_on_creation_and_reopen -- --exact --ignored
+run erasure cargo test --locked -p psys-seat-pg --test erase -- --ignored --nocapture --test-threads=1
+run contracts cargo test --locked -p psys-seat-pg --test conformance -- --ignored --nocapture --test-threads=1
+run inputs cargo test --locked -p psys-seat-pg --test inputs -- --ignored --nocapture --test-threads=1
+run settings cargo test --locked -p psys-seat-pg --test settings -- --ignored --nocapture --test-threads=1
+run transactions cargo test --locked -p psys-seat-pg --test transactions -- --ignored --nocapture --test-threads=1
 run client-crashes cargo test --manifest-path tests/seat-kit/Cargo.toml --locked --features postgres --test postgres -- --nocapture --test-threads=1
-run server-crashes cargo test --locked -p psyche-seat-pg --test server -- --ignored --nocapture --test-threads=1
-run measurements cargo test --locked -p psyche-seat-pg --test measure -- --ignored --nocapture --test-threads=1
+run server-crashes cargo test --locked -p psys-seat-pg --test server -- --ignored --nocapture --test-threads=1
+run measurements cargo test --locked -p psys-seat-pg --test measure -- --ignored --nocapture --test-threads=1

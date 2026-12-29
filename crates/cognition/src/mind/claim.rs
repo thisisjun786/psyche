@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //! One shape for everything the mind keeps: who holds it, on what evidence, about when, and known since when.
-use psyche_outlets::outlets::SourceRef;
+use psys_outlets::outlets::SourceRef;
 use serde::{Deserialize, Serialize};
 
 /// Milliseconds since 1970, negative before it. People talk about years before the epoch.

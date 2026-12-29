@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! The last typed boundary before a model adapter sees a request.
-use psyche_types::judgment::{JudgmentQuestion, Primitive};
-use psyche_types::{Affinity, Answer, Block, Json, ModelError, Request, Role, Wire};
+use psys_types::judgment::{JudgmentQuestion, Primitive};
+use psys_types::{Affinity, Answer, Block, Json, ModelError, Request, Role, Wire};
 
 mod reasoning;
 mod schema;
@@ -111,7 +111,7 @@ impl Privacy<'_> {
         for message in &mut request.messages {
             if message.role == Role::User {
                 self.text_blocks(&mut message.blocks, |s| {
-                    Ok(psyche_record::mask_input(s, self.0))
+                    Ok(psys_record::mask_input(s, self.0))
                 })?;
                 self.fields(&mut message.blocks, self, false)?;
             } else {
@@ -206,7 +206,7 @@ impl Privacy<'_> {
             end: None,
             native_stop: None,
         };
-        psyche_record::mask_answer(&answer, self.0)
+        psys_record::mask_answer(&answer, self.0)
             .and_then(|(mut answer, _)| answer.blocks.pop())
             .ok_or_else(blocked)
     }

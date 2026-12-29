@@ -11,7 +11,7 @@ use crate::{
     lanes::{Attempt, address, key_header, same_record, secret},
     live::{Clock, check_json, http_client},
 };
-use psyche_outlets::{
+use psys_outlets::{
     At, BoxFuture, Cancel, Owner,
     capability::{
         Capability, InvalidRoute, Lane, Output, Record, RouteKey, RouteKind, Subject, Trial,

@@ -2,15 +2,15 @@
 //! Bind each child to a private worker. Recovery uses the original directory
 //! identity even after the process that accepted the grant has died.
 use crate::hands;
-use psyche_outlets::BoxFuture;
-use psyche_outlets::model::{
+use psys_outlets::BoxFuture;
+use psys_outlets::model::{
     Affinity, Answering, Block, Diagnostic, Model, ModelError, Receipt, Request, Wire,
 };
-use psyche_record::Begun;
-use psyche_record::tools::{Effect, Gone, Identity, Pending, Reopened, Survivors, Tools};
-use psyche_runtime::{ChildHands, Error};
-use psyche_tools::{Access, Hands};
-use psyche_types::{Cancel, ChildGrant, SessionKey};
+use psys_record::Begun;
+use psys_record::tools::{Effect, Gone, Identity, Pending, Reopened, Survivors, Tools};
+use psys_runtime::{ChildHands, Error};
+use psys_tools::{Access, Hands};
+use psys_types::{Cancel, ChildGrant, SessionKey};
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};

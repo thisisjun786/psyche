@@ -14,7 +14,7 @@ use super::{
     ports::Kept,
     thought::{Material, Offer, Question, Thought},
 };
-use psyche_outlets::Json;
+use psys_outlets::Json;
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
 

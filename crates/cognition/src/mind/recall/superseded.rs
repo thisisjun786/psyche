@@ -12,7 +12,7 @@ use crate::mind::{
     period,
     ports::{Item, Kept},
 };
-use psyche_outlets::{
+use psys_outlets::{
     commit::Unsure,
     outlets::{Note, SourceRef},
 };

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! Advice on whether to join a group chat or speak first. A direct question
 //! needs none. No plug, tool or delegation is dispatched here.
-use psyche_outlets::{Cancel, judgment::*};
+use psys_outlets::{Cancel, judgment::*};
 
 mod staged;
 pub use staged::{Advice, CANDIDATE_LIMIT, Candidate, Materials, Passage};
@@ -340,7 +340,7 @@ impl Change<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use psyche_outlets::judgment::FallbackReason;
+    use psys_outlets::judgment::FallbackReason;
 
     #[test]
     fn uncertain_or_tied_advice_abstains() {

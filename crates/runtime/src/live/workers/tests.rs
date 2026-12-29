@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: MIT
 use super::*;
 use crate::live::Journal;
-use psyche_outlets::{
+use psys_outlets::{
     BoxFuture,
     store::{Opened, Writer},
 };
-use psyche_permission::{Decision, Gate, Rules};
-use psyche_record::tools::{Gone, Pending, Release, Running, Survivors};
-use psyche_types::{Call, Kind, Owner};
+use psys_permission::{Decision, Gate, Rules};
+use psys_record::tools::{Gone, Pending, Release, Running, Survivors};
+use psys_types::{Call, Kind, Owner};
 use serde_json::{Value, json};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::SeqCst};
 

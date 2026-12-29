@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 use super::*;
-use psyche_types::Usage;
+use psys_types::Usage;
 use serde_json::json;
 
 const START: &str = r#"{"type":"message_start","message":{"model":"actual","usage":{"input_tokens":8,"cache_read_input_tokens":0,"output_tokens":1}}}"#;

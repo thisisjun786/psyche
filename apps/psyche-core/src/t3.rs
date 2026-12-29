@@ -10,8 +10,8 @@ use crate::cli::{
 };
 use crate::program::Failure;
 use crate::session::Input;
-use psyche_permission::{Gate, Rules};
-use psyche_types::{Call, SessionKey};
+use psys_permission::{Gate, Rules};
+use psys_types::{Call, SessionKey};
 use serde_json::Value;
 use session::{Registration, Session};
 use sha2::{Digest, Sha256};
@@ -77,7 +77,7 @@ impl Rules for Access {
         if key != &self.key
             || self.scope.revoked.load(Ordering::Acquire)
             || !Scope::allows(&call.tool)
-            || (self.plan && call.act.kind != psyche_types::Kind::Read)
+            || (self.plan && call.act.kind != psys_types::Kind::Read)
             || self
                 .tools
                 .as_ref()
@@ -148,7 +148,7 @@ impl Server<'_> {
             Value::String(text) if !text.is_empty() && text.len() <= 256 => text.as_str(),
             _ => return false,
         };
-        let mut masker = psyche_record::StreamingMasker::new(self.hidden.clone());
+        let mut masker = psys_record::StreamingMasker::new(self.hidden.clone());
         let mut safe = masker.push(text);
         safe.push_str(&masker.finish());
         safe == text
@@ -348,7 +348,7 @@ pub(crate) fn serve(
     hidden.extend(calls.hidden());
     hidden.extend(judgment);
     // That setting can be a reference to a file, so ask for the key itself.
-    let dedicated = psyche_model::judgment::JudgmentGateway::from_env().map_err(config)?;
+    let dedicated = psys_model::judgment::JudgmentGateway::from_env().map_err(config)?;
     if let Some(key) = dedicated.as_ref().and_then(|gateway| gateway.hidden()) {
         if short(key) {
             return Err(config(SHORT));
@@ -360,7 +360,7 @@ pub(crate) fn serve(
         && address != crate::database::MANAGED
     {
         let (_, secrets) =
-            psyche_seat_pg::local_config(&address).map_err(|_| config(crate::database::INVALID))?;
+            psys_seat_pg::local_config(&address).map_err(|_| config(crate::database::INVALID))?;
         // The whole address needs masking even for a passwordless socket.
         if secrets.iter().any(|s| s != &address && short(s)) {
             return Err(config(SHORT));

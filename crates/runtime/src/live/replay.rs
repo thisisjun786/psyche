@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-use psyche_loop::{Event, Limits, Mark, Run, State};
-use psyche_types::{Block, Entry, How, Item, Kind, MessageId, RunId, Stop};
+use psys_loop::{Event, Limits, Mark, Run, State};
+use psys_types::{Block, Entry, How, Item, Kind, MessageId, RunId, Stop};
 use std::collections::{HashMap, HashSet};
 
 // Result and Gone need the original marks. Only fill unresolved outcomes
@@ -123,7 +123,7 @@ pub(super) fn restore<'a>(
 
 #[test]
 fn a_settled_unknown_survives_replay_without_settling_a_reused_call_id() {
-    use psyche_types::{ActResult, Answer, At, Json};
+    use psys_types::{ActResult, Answer, At, Json};
 
     let proposal = |request| Entry::Answer {
         request,

@@ -3,13 +3,13 @@
 //! signs in, reads a credential or reaches a provider.
 #![cfg(unix)]
 
-use psyche_model::{Clock, Gateway, Provider, SignIn, Subscription, subscription_diagnostic};
-use psyche_outlets::{
+use psys_model::{Clock, Gateway, Provider, SignIn, Subscription, subscription_diagnostic};
+use psys_outlets::{
     Cancel,
     model::{Model, ModelError, Piece, Stop},
     usage::Measurement,
 };
-use psyche_types::{
+use psys_types::{
     Affinity, At, Block, ConversationItem, Instructions, Json, Lane, Request, Role, Shape, Tool,
 };
 use serde_json::{Value, json};

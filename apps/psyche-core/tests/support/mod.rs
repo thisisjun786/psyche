@@ -16,7 +16,7 @@ pub fn binary() -> Command {
             "build",
             "--locked",
             "-p",
-            "psyche-tools",
+            "psys-tools",
             "--bin",
             "psyche-worker",
         ]);

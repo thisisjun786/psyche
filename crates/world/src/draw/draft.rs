@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! Modified from world/runner.rs and world/encounters.rs. Only fictional outcomes cross this boundary.
 
-use contracts::run::WorkerError;
+use psys_outlets::run::WorkerError;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 

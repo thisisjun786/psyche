@@ -7,9 +7,9 @@ mod release;
 mod service;
 mod update;
 
-use psyche_core::cli::{self, Command, Exit};
-use psyche_core::config;
-use psyche_core::program::{self, Failure};
+use psys::cli::{self, Command, Exit};
+use psys::config;
+use psys::program::{self, Failure};
 use std::io::{self, Write};
 use std::process::ExitCode;
 use std::time::Duration;
@@ -35,30 +35,30 @@ fn start() -> Result<Exit, Failure> {
         return service::execute(&args);
     }
     if args.first().is_some_and(|first| first == "login") {
-        return psyche_core::subscription::login(&args);
+        return psys::subscription::login(&args);
     }
     if args == ["accounts"] {
-        return psyche_core::subscription::accounts(&mut io::stdout().lock());
+        return psys::subscription::accounts(&mut io::stdout().lock());
     }
     if args.first().is_some_and(|first| first == "key") {
-        return psyche_core::key::execute(&args, &mut io::stdout().lock());
+        return psys::key::execute(&args, &mut io::stdout().lock());
     }
     if args.first().is_some_and(|first| first == "models") {
-        return psyche_core::models::execute(&args, &mut io::stdout().lock());
+        return psys::models::execute(&args, &mut io::stdout().lock());
     }
     if args.first().is_some_and(|first| first == "doctor") {
-        return psyche_core::doctor::execute(&args, &mut io::stdout().lock());
+        return psys::doctor::execute(&args, &mut io::stdout().lock());
     }
     if args.first().is_some_and(|first| first == "world") {
         config::gateway().map_err(|message| Failure::new(Exit::Config, message))?;
         config::check_calls().map_err(|message| Failure::new(Exit::Config, message))?;
-        return psyche_core::live::world::execute(
+        return psys::live::world::execute(
             &args,
             &mut io::BufReader::new(io::stdin()),
             &mut io::stdout().lock(),
         );
     }
-    let app = psyche_core::live::App::command();
+    let app = psys::live::App::command();
     #[cfg(feature = "evaluation-clock")]
     let (app, args) = match args.as_slice() {
         [flag, ms, run, ..] if flag == "--evaluation-at-ms" && run == "run" => {
@@ -66,7 +66,7 @@ fn start() -> Result<Exit, Failure> {
                 .parse()
                 .map_err(|_| Failure::new(Exit::Usage, "invalid evaluation time"))?;
             (
-                app.with_evaluation_time(psyche_types::At(at)),
+                app.with_evaluation_time(psys_types::At(at)),
                 args.into_iter().skip(2).collect(),
             )
         }
@@ -93,14 +93,14 @@ fn start() -> Result<Exit, Failure> {
 
 fn main() -> ExitCode {
     #[cfg(target_os = "linux")]
-    if let Some(status) = psyche_runtime::external::supervisor_entry() {
+    if let Some(status) = psys_runtime::external::supervisor_entry() {
         return status;
     }
     let ended = start();
     // An official client may still be saving its sign-in after a stop.
-    if !psyche_model::settle(Duration::from_secs(1)) {
+    if !psys_model::settle(Duration::from_secs(1)) {
         let _ = writeln!(io::stderr(), "psyche: saving a subscription sign-in");
-        psyche_model::settle(psyche_model::SETTLES_WITHIN);
+        psys_model::settle(psys_model::SETTLES_WITHIN);
     }
     match ended {
         Ok(exit) => exit.into(),

@@ -3,7 +3,7 @@
 //! judge. The model fills in a strict JSON schema. Anything else is no answer.
 //! It is slow and costs a full model request, so ask it only rare questions.
 use crate::collect;
-use psyche_outlets::{
+use psys_outlets::{
     BoxFuture, Cancel,
     judgment::*,
     model::{
@@ -13,7 +13,7 @@ use psyche_outlets::{
     usage::merge,
     wire::visible_text,
 };
-use psyche_types::{BudgetStop, CallProfile, Json, Lane, Shape};
+use psys_types::{BudgetStop, CallProfile, Json, Lane, Shape};
 use serde_json::{Map, Value, json};
 use std::{num::NonZeroUsize, sync::Arc, time::Duration};
 use tokio::time::sleep;

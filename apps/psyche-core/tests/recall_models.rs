@@ -4,10 +4,10 @@
 #[allow(dead_code)]
 mod support;
 
-use psyche_cognition::mind::ports::{Embed, Judge, PortError, Use};
-use psyche_core::{cli, live::App, models::RecallModels, program};
-use psyche_embed::{DEFAULT_EMBED, DEFAULT_JUDGE};
-use psyche_outlets::{BoxFuture, Cancel};
+use psys::{cli, live::App, models::RecallModels, program};
+use psys_cognition::mind::ports::{Embed, Judge, PortError, Use};
+use psys_embed::{DEFAULT_EMBED, DEFAULT_JUDGE};
+use psys_outlets::{BoxFuture, Cancel};
 use serde_json::{Value, json};
 use std::{
     path::Path,

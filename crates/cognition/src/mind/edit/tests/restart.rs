@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 use super::*;
-use psyche_outlets::commit::RecordReader;
+use psys_outlets::commit::RecordReader;
 use std::{
     env, fs,
     io::Read,

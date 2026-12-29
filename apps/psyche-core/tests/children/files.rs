@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 use crate::support::{self, Gateway};
-use psyche_record::Sessions;
-use psyche_types::{Entry, Format, How, Owner, SessionKey};
+use psys_record::Sessions;
+use psys_types::{Entry, Format, How, Owner, SessionKey};
 use serde_json::{Value, json};
 use std::{fs, os::unix::fs::symlink, path::Path, process::Command};
 
@@ -257,7 +257,7 @@ fn immediate_words_leave_the_child_running() {
             })
             .collect();
         assert_eq!(results.len(), 1);
-        assert_eq!(results[0].how, psyche_types::ChildHow::Done);
+        assert_eq!(results[0].how, psys_types::ChildHow::Done);
         assert!(results[0].result.contains("child-report"));
     }
 }

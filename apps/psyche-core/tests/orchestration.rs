@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
-use psyche_core::{
+use psys::{
     completion::{Dispatch, Goal, Outcome, Part, Progress, Receipt, Records, Status, Step, Task},
     live::App,
 };
-use psyche_types::Cancel;
+use psys_types::Cancel;
 use std::{fs, path::Path, sync::Arc, time::Duration};
 use tokio::{sync::Barrier, time::timeout};
 

@@ -1,9 +1,15 @@
 [package]
-name = "psyche-mock-gateway"
-license = "MIT"
+name = "psys-mock-gateway"
 version.workspace = true
-edition = "2024"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
 publish = false
+
+[[bin]]
+name = "psyche-mock-gateway"
+path = "src/main.rs"
 
 [dependencies]
 base64 = "0.23.1"

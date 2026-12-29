@@ -9,7 +9,7 @@ use crate::mind::{
     claim::Ref,
     ports::{Hit, Item, View},
 };
-use psyche_outlets::commit::Unsure;
+use psys_outlets::commit::Unsure;
 use std::{
     collections::{BTreeMap, BTreeSet, HashSet},
     time::Instant,

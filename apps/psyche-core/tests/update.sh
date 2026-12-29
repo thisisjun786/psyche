@@ -44,7 +44,11 @@ ALTER TABLE psyche_seat.seats ADD CONSTRAINT movable CHECK (name <> 'blocked');
 """)
 replace("crates/storage/src/schema.rs", r"const SEAT: \[&str; \d+\] = (.*?)\n\];",
         rf'const SEAT: [&str; {number}] = \1\n    include_str!("../migrations/seat/{name}"),\n];')
-replace("Cargo.toml", r'\nversion = "[^"]+"', '\nversion = "99.0.0"')
+# The packages also ask for one another by this exact version.
+manifest = root / "Cargo.toml"
+text = manifest.read_text()
+version = re.search(r'\nversion = "([^"]+)"', text)[1]
+manifest.write_text(text.replace(f'"{version}"', '"99.0.0"').replace(f'"={version}"', '"=99.0.0"'))
 PY
 
 # Both builds share the compiled dependencies. Only the programs have the same
@@ -55,9 +59,9 @@ keep() {
         strip -o "$work/$1/$program" "$CARGO_TARGET_DIR/debug/$program"
     done
 }
-(cd "$source" && cargo build -q -p psyche-core -p psyche-tools --bins)
+(cd "$source" && cargo build -q -p psys -p psys-tools --bins)
 keep later
-cargo build -q --locked -p psyche-core -p psyche-tools --bins
+cargo build -q --locked -p psys -p psys-tools --bins
 keep earlier
 export PSYCHE_EARLIER="$work/earlier/psyche" PSYCHE_LATER="$work/later/psyche"
 
@@ -86,10 +90,10 @@ done
 export PSYCHE_EARLIER_ARCHIVE="$work/earlier-archive" PSYCHE_LATER_ARCHIVE="$work/later-archive"
 
 # Build first, then run the two suites side by side.
-cargo test -q --locked -p psyche-core --bin psyche --test update --no-run
-cargo test -q --locked -p psyche-core --test update -- --ignored &
+cargo test -q --locked -p psys --bin psyche --test update --no-run
+cargo test -q --locked -p psys --test update -- --ignored &
 suite=$!
 result=0
-cargo test -q --locked -p psyche-core --bin psyche release:: -- --ignored || result=$?
+cargo test -q --locked -p psys --bin psyche release:: -- --ignored || result=$?
 wait "$suite" || result=$?
 exit "$result"

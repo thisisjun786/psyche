@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 use super::*;
 use crate::children::{Action, Children};
-use psyche_types::{events::Event, *};
+use psys_types::{events::Event, *};
 use std::{fs, io, path::Path};
 
 fn item(seq: u64, event: Entry) -> Item {

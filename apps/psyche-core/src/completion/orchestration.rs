@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 //! Schedule local file work. Only the coordinator can publish checked outputs.
 use super::{Dispatch, Ledger, Output, Part, Receipt, Records, Result, Step, digest, ledger::Log};
-use psyche_types::Cancel;
+use psys_types::Cancel;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},

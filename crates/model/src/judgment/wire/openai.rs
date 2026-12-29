@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 use super::{Body, STATE, Unsent, fitting, name, share};
-use psyche_outlets::judgment::*;
-use psyche_types::Usage;
+use psys_outlets::judgment::*;
+use psys_types::Usage;
 use serde_json::{Value, json};
 
 pub(super) fn encode(

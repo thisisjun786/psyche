@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
-use psyche_core::completion::{Dispatch, Part, Receipt, Records, Step};
-use psyche_outlets::commit::RecordReader;
-use psyche_runtime::drive::seat::FileSeat;
-use psyche_types::Owner;
+use psys::completion::{Dispatch, Part, Receipt, Records, Step};
+use psys_outlets::commit::RecordReader;
+use psys_runtime::drive::seat::FileSeat;
+use psys_types::Owner;
 use std::{fs, sync::Arc};
 
 fn steps() -> Vec<Step> {
@@ -219,8 +219,8 @@ async fn reopening_cannot_split_an_edition_between_output_directories() {
 
 #[tokio::test]
 async fn expired_claims_do_not_permanently_block_an_explicit_host_check() {
-    use psyche_outlets::commit::{Claimed, Commit, Step as ClaimStep, StepKey};
-    use psyche_types::{At, SourceRef};
+    use psys_outlets::commit::{Claimed, Commit, Step as ClaimStep, StepKey};
+    use psys_types::{At, SourceRef};
     let dir = tempfile::tempdir().unwrap();
     let seat = Arc::new(FileSeat::open(dir.path().join("ledger")).unwrap());
     let records = Records::new(seat.clone(), owner());

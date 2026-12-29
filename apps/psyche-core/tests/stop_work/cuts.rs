@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
-use psyche_record::Sessions;
-use psyche_types::{Entry, Owner, SessionKey, events::Event};
+use psys_record::Sessions;
+use psys_types::{Entry, Owner, SessionKey, events::Event};
 use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};

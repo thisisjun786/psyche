@@ -5,7 +5,7 @@ pub mod keychain;
 pub(super) mod request;
 
 use super::{Measurement, SendGuard, Thought, failure::malformed, subscription::grok::same_model};
-use psyche_types::{ModelError, Usage};
+use psys_types::{ModelError, Usage};
 use serde_json::Value;
 use std::sync::Arc;
 

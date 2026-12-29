@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! Invented people and places shared by the tests of every part.
 use super::ledger::*;
-use contracts::{
+use psys_outlets::{
     At, Json, Owner,
     commit::{Proposal, Record, StepKey},
     run::CallProfile,

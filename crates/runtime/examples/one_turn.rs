@@ -18,18 +18,18 @@
 // LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
-//! Run offline with `cargo run -p psyche-runtime --example one_turn`.
+//! Run offline with `cargo run -p psys-runtime --example one_turn`.
 
-use psyche_outlets::wire::{affinity, wire};
-use psyche_outlets::{
+use psys_outlets::wire::{affinity, wire};
+use psys_outlets::{
     BoxFuture,
     model::{Answering, Model},
     store::StoreError,
 };
-use psyche_permission::{Gate, Rules};
-use psyche_record::FileStore;
-use psyche_runtime::{EventKind, How, Icarus, Parts};
-use psyche_types::*;
+use psys_permission::{Gate, Rules};
+use psys_record::FileStore;
+use psys_runtime::{EventKind, How, Icarus, Parts};
+use psys_types::*;
 use std::sync::Arc;
 
 #[tokio::main]

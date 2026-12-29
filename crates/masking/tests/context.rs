@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: MIT
-use psyche_masking::{
-    SECRET, captured, captured_json, file_content, model_content, undecided_start,
-};
+use psys_masking::{SECRET, captured, captured_json, file_content, model_content, undecided_start};
 use serde_json::json;
 
 #[test]
@@ -85,7 +83,7 @@ fn evidence_for_a_card_or_credential_still_hides_the_value() {
 fn a_stream_retains_payment_context_until_the_value_arrives() {
     for label in ["card", "payment", "Billing", "Paid with", "결제"] {
         let line = format!("{label}\n");
-        assert!(psyche_masking::continues_line(&line), "{label}");
+        assert!(psys_masking::continues_line(&line), "{label}");
         assert_eq!(
             model_content(&format!("{line}4111111111111111")),
             format!("{line}{SECRET}")

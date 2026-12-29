@@ -381,7 +381,7 @@ pub(crate) fn world_time(value: &str) -> Result<u64, &'static str> {
 }
 
 fn skill_instructions(name: &str) -> Result<String, &'static str> {
-    let skill = psyche_method::Library::default()
+    let skill = psys_method::Library::default()
         .on_request("conversation", name)
         .map_err(|_| "unknown or unavailable Larnax skill")?;
     let name = &skill.summary().name;
@@ -841,7 +841,7 @@ mod tests {
     #[test]
     fn skills_append_pinned_instructions_in_order_without_granting_tools() {
         let expected = |name: &str| {
-            let skill = psyche_method::Library::default()
+            let skill = psys_method::Library::default()
                 .select("conversation", name)
                 .unwrap();
             format!(

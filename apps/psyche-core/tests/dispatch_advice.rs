@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
-use psyche_core::{
+use psys::{
     completion::{Goal, Outcome, Status, Step, advice::*},
     live::App,
 };
-use psyche_outlets::{At, BoxFuture, Owner, judgment::*};
-use psyche_runtime::judgment::{JudgmentHost, JudgmentReceipt, JudgmentRunner};
-use psyche_types::Cancel;
+use psys_outlets::{At, BoxFuture, Owner, judgment::*};
+use psys_runtime::judgment::{JudgmentHost, JudgmentReceipt, JudgmentRunner};
+use psys_types::Cancel;
 use std::{
     sync::{
         Arc,
@@ -284,7 +284,7 @@ async fn timeout_falls_back_and_pre_cancelled_work_never_sends() {
             .unwrap()
             .unwrap(),
     );
-    let task = psyche_core::completion::Task {
+    let task = psys::completion::Task {
         id: "a".into(),
         inputs: Default::default(),
         output: Default::default(),

@@ -1,25 +1,25 @@
 // SPDX-License-Identifier: MIT
-use psyche_cognition::mind::{
+use psys_cognition::mind::{
     claim::Claim,
     engine::{Engine, NAME, kind},
     recall::MemoryView,
 };
-use psyche_model::{Clock, Gateway};
-use psyche_outlets::commit::RecordReader;
-use psyche_outlets::{
+use psys_model::{Clock, Gateway};
+use psys_outlets::commit::RecordReader;
+use psys_outlets::{
     commit::Commit,
     outlets::Plugs,
     past::{Past, What},
     store::StoreError,
 };
-use psyche_permission::{Gate, Rules};
-use psyche_record::Sessions;
-use psyche_runtime::{
+use psys_permission::{Gate, Rules};
+use psys_record::Sessions;
+use psys_runtime::{
     EventKind, How, Icarus, Live, Parts,
     drive::{Driver, Outcome, Runner, seat::FileSeat},
     host::dispatch::Dispatcher,
 };
-use psyche_types::{
+use psys_types::{
     At, Call, Cancel, ChildGrant, Committed, Delivery, Format, Lane, Limits, Opening, Owner,
     Record, SessionKey, SourceRef,
 };
@@ -77,7 +77,7 @@ impl App {
             ended: vec![Box::new(engine.clone())],
             ..Plugs::default()
         };
-        psyche_cognition::moirai::require(&mut plugs);
+        psys_cognition::moirai::require(&mut plugs);
         parts.plugs = Dispatcher::new(plugs).unwrap();
         parts.seat = Some(seat.clone());
         Self {

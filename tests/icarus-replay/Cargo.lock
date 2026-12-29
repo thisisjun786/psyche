@@ -454,13 +454,13 @@ name = "icarus-replay"
 version = "0.0.0"
 dependencies = [
  "libc",
- "psyche-loop",
- "psyche-model",
- "psyche-outlets",
- "psyche-permission",
- "psyche-record",
- "psyche-tools",
- "psyche-types",
+ "psys-loop",
+ "psys-model",
+ "psys-outlets",
+ "psys-permission",
+ "psys-record",
+ "psys-tools",
+ "psys-types",
  "regex",
 ]
 
@@ -739,15 +739,15 @@ dependencies = [
 ]
 
 [[package]]
-name = "psyche-loop"
-version = "0.1.0-alpha.2"
+name = "psys-loop"
+version = "0.0.1-alpha.1"
 dependencies = [
- "psyche-types",
+ "psys-types",
 ]
 
 [[package]]
-name = "psyche-masking"
-version = "0.1.0-alpha.2"
+name = "psys-masking"
+version = "0.0.1-alpha.1"
 dependencies = [
  "base64 0.23.1",
  "regex",
@@ -757,15 +757,15 @@ dependencies = [
 ]
 
 [[package]]
-name = "psyche-model"
-version = "0.1.0-alpha.2"
+name = "psys-model"
+version = "0.0.1-alpha.1"
 dependencies = [
  "base16ct",
  "base64 0.23.1",
  "getrandom 0.4.4",
  "httpdate",
- "psyche-outlets",
- "psyche-types",
+ "psys-outlets",
+ "psys-types",
  "reqwest",
  "rustix",
  "rustls",
@@ -778,33 +778,33 @@ dependencies = [
 ]
 
 [[package]]
-name = "psyche-outlets"
-version = "0.1.0-alpha.2"
+name = "psys-outlets"
+version = "0.0.1-alpha.1"
 dependencies = [
  "base16ct",
  "png",
- "psyche-types",
+ "psys-types",
  "serde",
  "serde_json",
  "sha2",
 ]
 
 [[package]]
-name = "psyche-permission"
-version = "0.1.0-alpha.2"
+name = "psys-permission"
+version = "0.0.1-alpha.1"
 dependencies = [
- "psyche-types",
+ "psys-types",
  "sha2",
 ]
 
 [[package]]
-name = "psyche-record"
-version = "0.1.0-alpha.2"
+name = "psys-record"
+version = "0.0.1-alpha.1"
 dependencies = [
- "psyche-masking",
- "psyche-outlets",
- "psyche-permission",
- "psyche-types",
+ "psys-masking",
+ "psys-outlets",
+ "psys-permission",
+ "psys-types",
  "serde",
  "serde_json",
  "sha2",
@@ -812,13 +812,13 @@ dependencies = [
 ]
 
 [[package]]
-name = "psyche-tools"
-version = "0.1.0-alpha.2"
+name = "psys-tools"
+version = "0.0.1-alpha.1"
 dependencies = [
  "libc",
- "psyche-outlets",
- "psyche-record",
- "psyche-types",
+ "psys-outlets",
+ "psys-record",
+ "psys-types",
  "regex",
  "serde",
  "serde_json",
@@ -826,8 +826,8 @@ dependencies = [
 ]
 
 [[package]]
-name = "psyche-types"
-version = "0.1.0-alpha.2"
+name = "psys-types"
+version = "0.0.1-alpha.1"
 
 [[package]]
 name = "quote"

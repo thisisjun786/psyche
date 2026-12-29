@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: MIT
 use super::*;
-use psyche_outlets::{
+use psys_outlets::{
     At, Owner,
     model::{Answering, Stop, Wire},
     wire::wire,
 };
-use psyche_types::BudgetStop;
+use psys_types::BudgetStop;
 use std::{collections::VecDeque, sync::Mutex};
 
 type Reply = Result<Vec<Piece>, ModelError>;

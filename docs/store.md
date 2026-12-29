@@ -64,7 +64,7 @@ The files in `crates/storage/postgres/migrations/` are the published schema hist
 
 ## Backups and integrity checks
 
-[`psyche-storage`](../crates/storage/README.md#recovering-a-postgresql-installation) captures, verifies and restores an installation. `Plan::upgrade` proves that a new backup restores with the same contents, then runs the change on the live database. It does not try the change on the copy.
+[`psys-storage`](../crates/storage/README.md#recovering-a-postgresql-installation) captures, verifies and restores an installation. `Plan::upgrade` proves that a new backup restores with the same contents, then runs the change on the live database. It does not try the change on the copy.
 
 - `public.backup_runs` and `public.installation` keep the original server's backup history and store ID. `world.agent_server_changes` keeps when each tool server last came onto an agent's list or left it, written by a trigger on `world.agents`.
 - Restoring by hand a dump taken before migration `0204` or `0205` into a fresh cluster requires `CREATE ROLE honcho NOLOGIN` (pre-`0204`) or `CREATE ROLE lina_refiner NOLOGIN` (pre-`0205`) first. Those migrations drop them afterward.

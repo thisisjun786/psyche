@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 use super::*;
-use psyche_types::{Block, Stop};
+use psys_types::{Block, Stop};
 use serde_json::json;
 use tokio::net::TcpListener;
 

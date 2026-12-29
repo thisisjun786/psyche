@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: MIT
 mod support;
 
-use psyche_cognition::mind::engine::{NAME, kind};
-use psyche_mock_gateway::{MockGateway, Reply};
-use psyche_outlets::{
+use psys_cognition::mind::engine::{NAME, kind};
+use psys_mock_gateway::{MockGateway, Reply};
+use psys_outlets::{
     commit::RecordReader,
     past::{Past, What},
 };
-use psyche_record::Sessions;
-use psyche_runtime::drive::seat::FileSeat;
-use psyche_types::{Entry, SessionKey};
+use psys_record::Sessions;
+use psys_runtime::drive::seat::FileSeat;
+use psys_types::{Entry, SessionKey};
 use serde_json::json;
 use std::{
     env, fs,

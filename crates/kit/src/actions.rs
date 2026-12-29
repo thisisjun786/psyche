@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: MIT
 //! Route an engine's actions through the same durable launch gate as worker tools.
 use crate::evidence;
-use psyche_outlets::{BoxFuture, past::Line};
-use psyche_record::{
+use psys_outlets::{BoxFuture, past::Line};
+use psys_record::{
     Begun, Sessions,
     tools::{
         Effect, Gone, Identity, Launched, Pending, Release, Reopened, Running, Stopped, Tools,
     },
 };
-use psyche_types::{Act, ActResult, Call, Kind, Owner, RunId, SessionKey};
+use psys_types::{Act, ActResult, Call, Kind, Owner, RunId, SessionKey};
 use std::{
     collections::BTreeSet,
     fs::File,
@@ -183,7 +183,7 @@ impl Tools for EngineTools {
     fn survivors<'a>(
         &'a self,
         identity: &'a Identity,
-    ) -> BoxFuture<'a, psyche_record::tools::Survivors> {
+    ) -> BoxFuture<'a, psys_record::tools::Survivors> {
         if identity.pid != 0 {
             return self.worker.survivors(identity);
         }
@@ -271,10 +271,10 @@ impl Running for Released {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use psyche_outlets::past::{By, What};
-    use psyche_permission::{Decision, Gate, Rules};
-    use psyche_record::{Session, tools::LaunchError};
-    use psyche_types::{At, SourceRef};
+    use psys_outlets::past::{By, What};
+    use psys_permission::{Decision, Gate, Rules};
+    use psys_record::{Session, tools::LaunchError};
+    use psys_types::{At, SourceRef};
 
     struct Closed;
 

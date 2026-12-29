@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MIT
 use super::*;
-use psyche_outlets::commit::RecordReader;
-use psyche_outlets::store::StoreError;
-use psyche_record::{FileStore, Session};
-use psyche_runtime::{Error, EventKind, How, Icarus, Parts};
-use psyche_types::{ChildGrant, Delivery, Entry, Format, Lane, Limits, Opening, RunId};
+use psys_outlets::commit::RecordReader;
+use psys_outlets::store::StoreError;
+use psys_record::{FileStore, Session};
+use psys_runtime::{Error, EventKind, How, Icarus, Parts};
+use psys_types::{ChildGrant, Delivery, Entry, Format, Lane, Limits, Opening, RunId};
 use tokio::{sync::Notify, time::timeout};
 
 const LIMIT: Duration = Duration::from_secs(3);
@@ -279,8 +279,7 @@ async fn even_a_counted_model_refusal_fails_the_only_repair_probe() {
 
 #[tokio::test]
 async fn a_deferred_repair_cannot_release_the_waiting_message() {
-    let journal =
-        Journal::new(|_| Err(ModelError::BudgetDeferred(psyche_types::BudgetStop::Tokens)));
+    let journal = Journal::new(|_| Err(ModelError::BudgetDeferred(psys_types::BudgetStop::Tokens)));
     let live = journal.reopen(3, Some("hello")).await;
     let bg = journal.launch(&live, journal.world(1));
     assert_eq!(
@@ -340,10 +339,10 @@ impl Answering for Draft {
 struct Waiting(Arc<Notify>);
 impl Model for Waiting {
     fn wire(&self, request: &Request) -> Result<Wire, ModelError> {
-        use psyche_outlets::wire::{affinity, wire};
+        use psys_outlets::wire::{affinity, wire};
         wire(
             request,
-            psyche_outlets::model::Format::Messages,
+            psys_outlets::model::Format::Messages,
             &affinity(request, b"waiting"),
         )
     }

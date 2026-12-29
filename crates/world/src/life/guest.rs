@@ -3,7 +3,7 @@
 //! model for them and gives them no day. They call on someone, and the host brings their words
 //! turn by turn. The other one is asked as in any meeting, with the same limits on what they show.
 use super::{ask, judge, ledger::*};
-use contracts::run::WorkerError;
+use psys_outlets::run::WorkerError;
 
 #[cfg(test)]
 mod tests;

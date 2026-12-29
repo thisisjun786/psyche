@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: MIT
 use deadpool_postgres::{Manager, Pool};
-use psyche_cognition::mind::{
+use psys_cognition::mind::{
     claim::{Moment, Ref},
     ports::{Batch, Item, Mark, Said, Scope, View},
 };
-use psyche_outlets::Owner;
-use psyche_recall_pg::PgView;
+use psys_outlets::Owner;
+use psys_recall_pg::PgView;
 use tokio_postgres::NoTls;
 
 #[tokio::test]

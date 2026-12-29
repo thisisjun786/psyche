@@ -119,7 +119,7 @@ def test_only_used_workspace_dependencies_are_checked_relative_to_the_root(tmp_p
     _make_valid_repo(tmp_path)
     (tmp_path / "Cargo.toml").write_text(
         '[workspace]\nmembers = ["crates/storage", "crates/world"]\n'
-        '[workspace.dependencies]\nalias = { package = "psyche-world", path = "crates/world" }\n'
+        '[workspace.dependencies]\nalias = { package = "psys-world", path = "crates/world" }\n'
     )
     assert mod.check_repo(tmp_path) == []
     (tmp_path / "crates/storage/Cargo.toml").write_text(

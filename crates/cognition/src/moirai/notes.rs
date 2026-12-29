@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-use psyche_outlets::{
+use psys_outlets::{
     BoxFuture, Owner,
     commit::RecordReader,
     outlets::{

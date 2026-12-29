@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 use super::*;
-use psyche_outlets::outlets::{ActsAfter, ActsIn, Cx, Plug, PlugError, Plugs};
-use psyche_runtime::host::dispatch::Dispatcher;
+use psys_outlets::outlets::{ActsAfter, ActsIn, Cx, Plug, PlugError, Plugs};
+use psys_runtime::host::dispatch::Dispatcher;
 
 struct After(Arc<AtomicUsize>);
 

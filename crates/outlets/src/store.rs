@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MIT
 //! Session records grow by appending. Only the store can erase withdrawn text.
 use crate::{BoxFuture, Json};
-use psyche_types::SourceRef;
+use psys_types::SourceRef;
 use std::sync::Arc;
 
-pub use psyche_types::SessionKey;
+pub use psys_types::SessionKey;
 /// The right to add to one session. Whoever opens it next raises the fence and this one is refused.
 #[derive(Debug)]
 pub struct Writer {

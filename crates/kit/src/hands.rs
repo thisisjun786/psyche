@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MIT
 //! Bind a session's tools to the installed worker and permission policy.
-use psyche_permission::{Gate, Rules};
-use psyche_record::tools::Tools;
-use psyche_runtime::Reason;
-use psyche_tools::{Access, Hands, catalog};
-use psyche_types::{Call, Kind, SessionKey};
+use psys_permission::{Gate, Rules};
+use psys_record::tools::Tools;
+use psys_runtime::Reason;
+use psys_tools::{Access, Hands, catalog};
+use psys_types::{Call, Kind, SessionKey};
 use std::collections::BTreeSet;
 use std::io;
 use std::os::unix::fs::PermissionsExt;
@@ -16,9 +16,9 @@ pub fn access(full: bool) -> Access {
     if full { Access::Full } else { Access::Confined }
 }
 
-pub fn tools(access: Access) -> Vec<psyche_types::Tool> {
-    let mut tools = psyche_tools::tools_for(access);
-    tools.push(psyche_runtime::delegate_tool());
+pub fn tools(access: Access) -> Vec<psys_types::Tool> {
+    let mut tools = psys_tools::tools_for(access);
+    tools.push(psys_runtime::delegate_tool());
     tools
 }
 
@@ -205,7 +205,7 @@ pub fn checked_worker(worker: &Path, root: &Path, dir: &Path) -> Result<PathBuf,
 #[cfg(test)]
 mod tests {
     use super::*;
-    use psyche_types::Act;
+    use psys_types::Act;
 
     #[test]
     fn only_a_first_exact_edit_that_leaves_an_anchor_is_reversible() {

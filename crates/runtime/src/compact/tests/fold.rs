@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 use crate::compact::fold::{Fold, FoldError, Step};
-use psyche_types::*;
+use psys_types::*;
 use std::{
     env,
     io::{BufRead, BufReader, Read, Write},

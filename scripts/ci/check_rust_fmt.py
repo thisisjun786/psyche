@@ -20,6 +20,9 @@ def core_edition(root: Path) -> str:
         raise RuntimeError(f"missing {manifest}")
     data = tomllib.loads(manifest.read_text(encoding="utf-8"))
     edition = data.get("package", {}).get("edition")
+    if edition == {"workspace": True}:
+        workspace = tomllib.loads((root / "Cargo.toml").read_text(encoding="utf-8"))["workspace"]
+        edition = workspace.get("package", {}).get("edition")
     if not isinstance(edition, str) or not edition:
         raise RuntimeError(f"missing [package].edition in {manifest}")
     return edition

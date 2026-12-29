@@ -4,9 +4,9 @@ pub mod receipts;
 pub mod seat;
 pub mod worker_test;
 use crate::host::private::PrivateHost;
-pub use psyche_outlets::driver_seat_test as seat_test;
-pub use psyche_outlets::seat::{Disposition, DriverSeat};
-use psyche_outlets::{
+pub use psys_outlets::driver_seat_test as seat_test;
+pub use psys_outlets::seat::{Disposition, DriverSeat};
+use psys_outlets::{
     At, Cancel, Owner,
     commit::{Claim, Claimed, Committed, Proposal, Refusal, StepKey, Unsure},
     model::Usage,
@@ -65,7 +65,7 @@ pub enum Runner<'a> {
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Outcome {
-    BudgetDeferred(psyche_types::BudgetStop),
+    BudgetDeferred(psys_types::BudgetStop),
     Quiet,
     Already,
     Held(At),

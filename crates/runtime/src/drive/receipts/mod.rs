@@ -5,7 +5,7 @@ mod judgment;
 mod recorded;
 pub use file::{FileReceipts, Report};
 pub use judgment::JudgmentReceipt;
-use psyche_outlets::{
+use psys_outlets::{
     Owner,
     commit::{Claim, Unsure},
     model::{Model, Receipt, Reset, Wire},
@@ -168,7 +168,7 @@ impl SendGuard<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use psyche_outlets::{At, model::Format};
+    use psys_outlets::{At, model::Format};
 
     #[test]
     fn a_rejected_send_preserves_the_previous_cache_comparison() {

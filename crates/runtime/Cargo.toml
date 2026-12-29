@@ -1,23 +1,29 @@
 # SPDX-License-Identifier: MIT
 [package]
-name = "psyche-runtime"
+name = "psys-runtime"
+description = "Icarus, the Psyche agent runtime: sessions, model calls, tools, compaction and child sessions"
 version.workspace = true
-edition = "2024"
-license = "MIT"
-publish = false
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+keywords = ["agent", "llm", "runtime", "async"]
+categories = ["asynchronous", "artificial-intelligence"]
+publish = true
 
 [dependencies]
 base64 = "0.23.1"
-psyche-types = { path = "../types" }
-psyche-record = { path = "../record" }
-psyche-outlets = { path = "../outlets", features = ["requests"] }
-psyche-loop = { path = "../loop" }
+psys-types.workspace = true
+psys-record.workspace = true
+psys-outlets = { workspace = true, features = ["requests"] }
+psys-loop.workspace = true
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 jsonschema = { version = "0.66", default-features = false }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "sync"] }
 
-psyche-permission = { path = "../permission" }
+psys-permission.workspace = true
 
 [dev-dependencies]
 tempfile = "3"

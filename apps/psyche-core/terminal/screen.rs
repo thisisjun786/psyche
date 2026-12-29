@@ -11,7 +11,7 @@ use crossterm::{
     style::{Color, Print, ResetColor, SetBackgroundColor, SetForegroundColor},
     terminal::{Clear, ClearType},
 };
-use psyche_core::protocol::Request;
+use psys::protocol::Request;
 use std::{
     env,
     io::{self, Write},
@@ -354,7 +354,7 @@ impl Screen {
 mod tests {
     use super::*;
     use crate::session::Close;
-    use psyche_core::protocol::{Event, QuestionReason};
+    use psys::protocol::{Event, QuestionReason};
 
     #[test]
     fn a_rejected_switch_cannot_redirect_a_later_exit() {
@@ -675,7 +675,7 @@ mod tests {
                 screen
                     .session
                     .log
-                    .message(psyche_core::protocol::Role::Assistant, answer.clone());
+                    .message(psys::protocol::Role::Assistant, answer.clone());
                 screen.editor.insert(&words);
                 let frame = screen.frame(cols, height);
                 let rows = painted(&frame, cols);

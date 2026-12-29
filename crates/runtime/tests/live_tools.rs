@@ -39,15 +39,15 @@ mod storage;
 #[path = "live_tools/survivors.rs"]
 mod survivors;
 
-use psyche_outlets::{
+use psys_outlets::{
     BoxFuture, Store,
     model::{Answering, Model},
     store::{Opened, StoreError, Writer},
 };
-use psyche_permission::{Gate, Rules};
-use psyche_record::{Begun, FileStore, tools::*};
-use psyche_runtime::{Decision, EventKind, Events, How, Icarus, Parts, Reason, Status};
-use psyche_types::{How as Outcome, *};
+use psys_permission::{Gate, Rules};
+use psys_record::{Begun, FileStore, tools::*};
+use psys_runtime::{Decision, EventKind, Events, How, Icarus, Parts, Reason, Status};
+use psys_types::{How as Outcome, *};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -233,7 +233,7 @@ struct Counts {
     pause_at_receipt: std::sync::atomic::AtomicBool,
     pause_after: std::sync::Mutex<Option<&'static str>>,
     syncs: AtomicUsize,
-    during_launch: std::sync::Mutex<Option<psyche_runtime::Live>>,
+    during_launch: std::sync::Mutex<Option<psys_runtime::Live>>,
     launches: AtomicUsize,
     releases: AtomicUsize,
     ledger: std::sync::Mutex<Vec<String>>,
@@ -359,8 +359,8 @@ impl Tools for Hands {
             if let Some(live) = live {
                 assert_eq!(
                     live.worker_progress(
-                        psyche_runtime::Module::CRADLE,
-                        Err(psyche_runtime::Module::CRADLE)
+                        psys_runtime::Module::CRADLE,
+                        Err(psys_runtime::Module::CRADLE)
                     )
                     .await,
                     Ok(3)
@@ -522,7 +522,7 @@ async fn run(path: &Path, tool: &'static str, ask: bool, how: How) -> Arc<Counts
                 assert_eq!(call.args, ARGS);
                 started = true;
                 if streaming {
-                    assert_eq!(live.stop().await, Ok(psyche_runtime::Stopped::Stopped));
+                    assert_eq!(live.stop().await, Ok(psys_runtime::Stopped::Stopped));
                 }
             }
             EventKind::ToolOutput { call_id, text } => {

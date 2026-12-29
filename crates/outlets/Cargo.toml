@@ -1,10 +1,16 @@
 # SPDX-License-Identifier: MIT
 [package]
-name = "psyche-outlets"
+name = "psys-outlets"
+description = "Outlet and Plug interfaces for extending an agent run, with session storage and model contracts"
 version.workspace = true
-edition = "2024"
-license = "MIT"
-publish = false
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+keywords = ["agent", "llm", "plugin", "runtime"]
+categories = ["rust-patterns", "artificial-intelligence"]
+publish = true
 
 [features]
 host = ["dep:serde", "dep:serde_json"]
@@ -20,7 +26,7 @@ png = { version = "0.18", optional = true }
 sha2 = { version = "0.11", optional = true }
 serde = { version = "1", optional = true }
 serde_json = { version = "1", optional = true }
-psyche-types = { path = "../types", features = ["std"] }
+psys-types = { workspace = true, features = ["std"] }
 
 [dev-dependencies]
 serde = "1"

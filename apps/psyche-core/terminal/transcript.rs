@@ -4,7 +4,7 @@ use crate::{
     answer,
     editor::{printable, wrap},
 };
-use psyche_core::protocol::{Outcome, Role};
+use psys::protocol::{Outcome, Role};
 
 struct Step {
     call: String,

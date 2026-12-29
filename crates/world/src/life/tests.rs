@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 use super::{ask, ledger::*, support::*};
-use contracts::Json;
+use psys_outlets::Json;
 use serde_json::{Value, json};
 
 fn gap() -> Body {

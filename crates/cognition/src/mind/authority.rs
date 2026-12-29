@@ -6,7 +6,7 @@ use super::{
     engine::{NAME, kind},
     hypothesis::Method,
 };
-use psyche_outlets::{
+use psys_outlets::{
     At, Owner,
     commit::{
         Claim as Lease, Claimed, Commit, Committed, Proposal, Refusal, Step, Unsure,

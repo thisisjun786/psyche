@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 use super::*;
-use psyche_outlets::outlets::{Cx, Heard, Note, OpeningIn, Outlet};
+use psys_outlets::outlets::{Cx, Heard, Note, OpeningIn, Outlet};
 use serde_json::{Value, json};
 
 fn requests(n: usize, mut adjust: impl FnMut(usize, &mut Claim)) -> Fixture {

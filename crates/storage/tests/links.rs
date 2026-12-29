@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-use psyche_storage::{
+use psys_storage::{
     http_client,
     links::{Link, Neo4j, RebuildError, Scope, Source},
 };

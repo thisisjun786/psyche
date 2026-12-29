@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 //! Starts and stops the database and says when it and the core are ready.
-use psyche_core::{
+use psys::{
     cli::Exit,
     database::{self, Database, MANAGED, SETTING},
     product,
     program::Failure,
 };
-use psyche_seat_pg::PostgresSeat;
+use psys_seat_pg::PostgresSeat;
 use std::{
     env,
     io::{self, Write},

@@ -4,9 +4,8 @@ use serde_json::{Map, Value};
 use std::fmt;
 use std::sync::LazyLock;
 
-pub(super) static SPEC: LazyLock<Value> = LazyLock::new(|| {
-    serde_json::from_str(include_str!("../../../../contracts/host/v1.json")).expect("host contract")
-});
+pub(super) static SPEC: LazyLock<Value> =
+    LazyLock::new(|| serde_json::from_str(include_str!("v1.json")).expect("host contract"));
 
 #[derive(Clone, Copy)]
 pub enum Direction {

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 use super::*;
-use psyche_storage::links::{
+use psys_storage::links::{
     dependencies::{Error as GraphError, Scope},
     restore_dependencies,
 };

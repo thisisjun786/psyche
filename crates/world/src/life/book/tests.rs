@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 use super::*;
 use crate::life::support::*;
-use contracts::{At, BoxFuture, Owner, commit::*, seat_test::block};
+use psys_outlets::{At, BoxFuture, Owner, commit::*, seat_test::block};
 use std::{
     collections::BTreeMap,
     sync::atomic::{AtomicBool, Ordering},

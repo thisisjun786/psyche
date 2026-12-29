@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 //! Opt-in, single-writer room state. Share one book across all agents in a
 //! product. No method here executes an act or sends an external notification.
-use psyche_behavior::advice::{Action, Change};
-use psyche_outlets::{At, Owner, outlets::SourceRef};
-use psyche_runtime::host::preview::{Preview, ReadGrant};
+use psys_behavior::advice::{Action, Change};
+use psys_outlets::{At, Owner, outlets::SourceRef};
+use psys_runtime::host::preview::{Preview, ReadGrant};
 use std::{
     collections::{BTreeMap, VecDeque},
     num::NonZeroU64,
@@ -27,7 +27,7 @@ pub enum Preference {
 }
 
 /// The engine reads the words. This room decides what follows from them.
-pub use psyche_behavior::speech::{Intent, intent};
+pub use psys_behavior::speech::{Intent, intent};
 
 /// A one-use ticket. Closing a recipient's queue invalidates all copies
 /// of the old generation, even if the recipient later opts in again.

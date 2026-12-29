@@ -12,7 +12,7 @@ use crate::{
     judgment::{Judgment, Primitive},
 };
 pub use judge::judge;
-use psyche_types::{Json, Request};
+use psys_types::{Json, Request};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{fmt, sync::Arc};

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 use super::{Owner, Ref, Unsure, View, sequence};
 use crate::mind::ports::Said;
-use psyche_outlets::past::Of;
+use psys_outlets::past::Of;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Sorted, distinct references only. A missing or withdrawn target still

@@ -3,17 +3,17 @@
 use super::*;
 use crate::calls::{self, Endpoint, Plan, Route};
 use crate::windows::Windows;
-use psyche_model::{
+use psys_model::{
     budget::{Budget, Limits},
     judgment::ModelJudge,
 };
-use psyche_outlets::budget::Task;
-use psyche_runtime::{
+use psys_outlets::budget::Task;
+use psys_runtime::{
     SummaryModel,
     drive::receipts::{FileReceipts, Recorded, Source},
     host::private::PrivateHost,
 };
-use psyche_types::{CallProfile, Owner};
+use psys_types::{CallProfile, Owner};
 use std::{
     ffi::OsString,
     num::NonZeroU64,
@@ -48,7 +48,7 @@ impl Connections {
         // The connection explains which setting to change, without its value.
         let invalid = |error| {
             let why = match error {
-                psyche_types::ModelError::Fatal(why) => format!(": {why}"),
+                psys_types::ModelError::Fatal(why) => format!(": {why}"),
                 _ => String::new(),
             };
             Failure::new(Exit::Config, format!("invalid gateway configuration{why}"))
@@ -271,7 +271,7 @@ impl Tiers {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use psyche_outlets::budget::{Charge, Completion, Deferred};
+    use psys_outlets::budget::{Charge, Completion, Deferred};
 
     fn open(path: &Path, values: &[(&str, &str)]) -> Arc<Budget> {
         let limits = limits(|name| {

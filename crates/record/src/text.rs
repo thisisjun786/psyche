@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! Final text policy shared by the typed and untyped writers.
 use crate::{Session, Store, StoreError};
-use psyche_types::*;
+use psys_types::*;
 use serde_json::Value;
 mod escapes;
 mod inspect;
@@ -64,7 +64,7 @@ fn matches_in<'a>(
     let mut marker_end = 0;
     text.char_indices().map(move |(at, ch)| {
         if matches!(ch, '«' | '[') {
-            marker_end = at + psyche_masking::marker_len(&text[at..]);
+            marker_end = at + psys_masking::marker_len(&text[at..]);
         }
         let end = match_end(text, hidden, cut, at, ch);
         (at, ch, if end <= marker_end { at } else { end })
@@ -87,7 +87,7 @@ fn configured(text: &str, hidden: &[String], cut: Option<usize>) -> String {
         if end <= at {
             out.push(ch)
         } else if at == 0 || covered < at {
-            out.push_str(psyche_masking::SECRET)
+            out.push_str(psys_masking::SECRET)
         }
         covered = end;
     }
@@ -95,13 +95,13 @@ fn configured(text: &str, hidden: &[String], cut: Option<usize>) -> String {
 }
 
 pub(super) fn stored(text: &str, hidden: &[String], cut: Option<usize>) -> String {
-    redact(text, hidden, cut, psyche_masking::model_content)
+    redact(text, hidden, cut, psys_masking::model_content)
 }
 
 /// A person can paste a payment number without any surrounding explanation.
 pub fn mask_input(text: &str, hidden: &[String]) -> String {
     redact(text, hidden, None, |text| {
-        psyche_masking::file_content(text, false)
+        psys_masking::file_content(text, false)
     })
 }
 
@@ -334,7 +334,7 @@ pub const MASKED_ARGUMENTS: &str = r#"{"_psyche_masked":true}"#;
 fn mask_arguments(args: &mut Json, hidden: &[String]) -> bool {
     if args.0 == MASKED_ARGUMENTS
         || !Inspect::new(hidden).json(&args.0)
-        || psyche_masking::model_content(&args.0) != args.0
+        || psys_masking::model_content(&args.0) != args.0
     {
         args.0 = MASKED_ARGUMENTS.into();
         return true;

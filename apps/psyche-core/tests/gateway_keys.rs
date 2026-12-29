@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 mod support;
 
-use psyche_types::Format;
+use psys_types::Format;
 use serde_json::{Value, json};
 use std::{fs, path::Path, process::Output};
 use support::Gateway;
@@ -331,7 +331,7 @@ fn a_conversation_brings_its_own_database_and_takes_it_down_again() {
     fs::write(root.path().join("work/note.txt"), "a managed visitor").unwrap();
     let programs = std::env::var_os("PSYCHE_POSTGRES_PROGRAMS").unwrap();
     let database =
-        psyche_storage::server::Server::new(Path::new(&programs), &home.join("postgres")).unwrap();
+        psys_storage::server::Server::new(Path::new(&programs), &home.join("postgres")).unwrap();
     let psyche = |server: &Gateway, setting: &str, args: &[&str]| {
         support::binary()
             .current_dir(root.path().join("work"))

@@ -5,7 +5,7 @@ use crate::mind::{
     recall::MemoryView,
     thought::{Material, Offer, Question, Thought},
 };
-use psyche_outlets::{
+use psys_outlets::{
     At, BoxFuture, Json, Owner,
     commit::Unsure,
     outlets::SourceRef,

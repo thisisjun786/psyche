@@ -17,4 +17,4 @@ jobs:
           persist-credentials: false
       - run: rustup toolchain install
       - name: Explore all six cases in release mode
-        run: cargo test --locked --release -p psyche-loop --test explore -- --ignored --exact full_search --nocapture
+        run: cargo test --locked --release -p psys-loop --test explore -- --ignored --exact full_search --nocapture

@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 //! Bind the CLI's session tools to the worker installed beside `psyche`.
 use crate::{cli::Exit, program::Failure};
-use psyche_kit::hands::Unbound;
-pub(crate) use psyche_kit::hands::{
+use psys_kit::hands::Unbound;
+pub(crate) use psys_kit::hands::{
     access, classify, gate, live_gate, reversible, tools, worker_tool,
 };
-use psyche_record::tools::Tools;
-use psyche_runtime::ChildHands;
-use psyche_tools::Access;
-use psyche_types::{ChildGrant, SessionKey};
+use psys_record::tools::Tools;
+use psys_runtime::ChildHands;
+use psys_tools::Access;
+use psys_types::{ChildGrant, SessionKey};
 use std::{
     io,
     path::{Path, PathBuf},
@@ -22,7 +22,11 @@ fn worker() -> io::Result<PathBuf> {
 fn unbound(cause: Unbound) -> Failure {
     let why = match cause {
         Unbound::Missing => {
-            "install psyche-worker beside psyche with cargo install --path crates/tools"
+            concat!(
+                "install psyche-worker beside psyche with cargo install --locked psys-tools@",
+                env!("CARGO_PKG_VERSION"),
+                ", or from a checkout with --path crates/tools"
+            )
         }
         Unbound::NotExecutable => "psyche-worker must be executable",
         Unbound::Exposed => {
@@ -43,7 +47,7 @@ pub(crate) fn hands(
     dir: &Path,
     access: Access,
 ) -> Result<Arc<dyn Tools>, Failure> {
-    psyche_kit::hands::hands(key, folder, dir, &worker()?, access).map_err(unbound)
+    psys_kit::hands::hands(key, folder, dir, &worker()?, access).map_err(unbound)
 }
 
 pub(crate) fn children(
@@ -51,7 +55,7 @@ pub(crate) fn children(
     dir: &Path,
     access: Access,
 ) -> Result<Arc<ChildHands>, Failure> {
-    Ok(psyche_kit::children::factory(
+    Ok(psys_kit::children::factory(
         parent,
         dir,
         &worker()?,

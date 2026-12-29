@@ -8,7 +8,7 @@ mod demand;
 mod suite;
 
 pub(crate) use demand::demands;
-use psyche_outlets::{
+use psys_outlets::{
     Cancel,
     capability::{
         Capability, Change, InvalidRoute, Lane, Record, RouteKey, Seen, Subject, Tried, Trouble,
@@ -486,7 +486,7 @@ async fn probe(
             Some(trial) => match subject.ask(&trial, cancel).await {
                 Ok(output) => judge(&option, &trial, &output),
                 Err(Trouble::Refused) => {
-                    Verdict::Failed(psyche_outlets::capability::Failure::Rejected)
+                    Verdict::Failed(psys_outlets::capability::Failure::Rejected)
                 }
                 Err(Trouble::Inconclusive) => Verdict::Unverified,
                 Err(Trouble::Cancelled) => {

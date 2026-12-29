@@ -1,13 +1,19 @@
 # SPDX-License-Identifier: MIT
 [package]
-name = "psyche-world"
+name = "psys-world"
+description = "Cradle, the Psyche world engine: simulates the daily life and meetings of agents"
 version.workspace = true
-edition = "2024"
-publish = false
-license = "MIT"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+keywords = ["agent", "llm", "simulation", "world"]
+categories = ["simulation", "artificial-intelligence"]
+publish = true
 
 [dependencies]
-contracts = { package = "psyche-outlets", path = "../outlets" }
+psys-outlets.workspace = true
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 

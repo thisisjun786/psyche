@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 //! Read-only CLI views of sessions and recorded model usage.
 use crate::{cli::valid_session, protocol::Event};
-use psyche_types::{Receipt, Reset, RunId};
+use psys_types::{Receipt, Reset, RunId};
 use std::io::{self, Write};
 
 #[derive(Debug)]
@@ -186,7 +186,7 @@ fn usage_row(receipt: &Receipt) -> serde_json::Value {
 
 pub(crate) fn engines(
     out: &mut impl Write,
-    attempts: &[psyche_runtime::drive::receipts::Attempt],
+    attempts: &[psys_runtime::drive::receipts::Attempt],
     jsonl: bool,
     total: &mut Summary,
 ) -> io::Result<()> {
@@ -459,11 +459,11 @@ mod tests {
 
     #[test]
     fn expiration_requires_more_than_an_hour() {
-        use psyche_outlets::{
+        use psys_outlets::{
             usage::{Attempt, receipt},
             wire,
         };
-        use psyche_types::{
+        use psys_types::{
             Affinity, At, Block, ConversationItem, Entry, Format, Instructions, Item, Lane,
             Request, Role, RunId, Usage,
         };

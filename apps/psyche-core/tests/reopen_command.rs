@@ -6,7 +6,7 @@ mod process;
 mod support;
 
 use process::parent;
-use psyche_types::Format;
+use psys_types::Format;
 use serde_json::{Value, json};
 use std::fs::{self, OpenOptions};
 use std::os::unix::process::ExitStatusExt;

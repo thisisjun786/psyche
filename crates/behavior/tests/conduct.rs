@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-use psyche_behavior::{Conduct, Definition, Invalid};
+use psys_behavior::{Conduct, Definition, Invalid};
 
 const PERSONA: Definition<'static> = Definition {
     product: "Stage",

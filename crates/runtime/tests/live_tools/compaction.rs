@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 use super::*;
-use psyche_runtime::Live;
+use psys_runtime::Live;
 use std::{collections::VecDeque, sync::Mutex};
 
 #[path = "summary_retry.rs"]
@@ -40,7 +40,7 @@ impl Model for Scenario {
     }
 
     fn wire_after(&self, request: &Request, prior: Option<&Receipt>) -> Result<Wire, ModelError> {
-        psyche_outlets::wire::wire_after(request, self.format, "stable", prior)
+        psys_outlets::wire::wire_after(request, self.format, "stable", prior)
     }
 
     fn send<'a>(
@@ -448,7 +448,7 @@ async fn stop_discards_summary_and_boundary_words_survive_a_live_summary() {
                     .await
                     .unwrap()
                     .unwrap(),
-                psyche_runtime::Stopped::Stopped
+                psys_runtime::Stopped::Stopped
             );
             live.close().await.unwrap();
             let mut events = live.events_after(0);
@@ -611,8 +611,8 @@ async fn kill_during_or_after_summary_replays_one_cut() {
 
 #[tokio::test]
 async fn retention_advice_cannot_drop_the_hosts_outstanding_review() {
-    use psyche_runtime::advice::{Advisor, Context, Warning};
-    use psyche_runtime::compact::{RetentionCandidate, RetentionScore, Unfinished};
+    use psys_runtime::advice::{Advisor, Context, Warning};
+    use psys_runtime::compact::{RetentionCandidate, RetentionScore, Unfinished};
     struct Rank(AtomicUsize);
     impl Advisor for Rank {
         fn retention(&self, _: Context<'_>, _: &RetentionCandidate) -> Option<u8> {

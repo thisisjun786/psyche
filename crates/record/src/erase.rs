@@ -2,7 +2,7 @@
 //! Keep the identity and ordering of a record while removing its contents.
 //! A late provider reply can arrive after the original has already been erased.
 use crate::{MASKED_ARGUMENTS, Session, Store, StoreError};
-use psyche_types::*;
+use psys_types::*;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -200,7 +200,7 @@ impl Copies {
                 .strip_prefix("engine ")
                 .and_then(|rest| rest.split_once(" failures "))
                 .is_some_and(|(engine, count)| {
-                    psyche_outlets::outlets::is_engine_name(engine) && count.parse::<u64>().is_ok()
+                    psys_outlets::outlets::is_engine_name(engine) && count.parse::<u64>().is_ok()
                 })
             || [
                 "survivor ",

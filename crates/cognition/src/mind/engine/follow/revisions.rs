@@ -34,7 +34,7 @@ impl Originals {
         Ok(index)
     }
 
-    fn replaced(&self, key: &psyche_outlets::commit::StepKey) -> bool {
+    fn replaced(&self, key: &psys_outlets::commit::StepKey) -> bool {
         let Some(("form", path)) = parts(key) else {
             return false;
         };

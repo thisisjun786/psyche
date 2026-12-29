@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
-use psyche_cognition::moirai::{FactPlace, Recall, Remember};
-use psyche_outlets::commit::RecordReader;
-use psyche_outlets::{
+use psys_cognition::moirai::{FactPlace, Recall, Remember};
+use psys_outlets::commit::RecordReader;
+use psys_outlets::{
     At, Cancel, Owner,
     commit::Commit,
     outlets::{HeardIn, OpeningIn, Plugs, SourceRef},
     past::{By, Line, What},
 };
-use psyche_runtime::{drive::seat::FileSeat, host::dispatch::Dispatcher};
+use psys_runtime::{drive::seat::FileSeat, host::dispatch::Dispatcher};
 use serde_json::Value;
 use std::sync::Arc;
 
@@ -95,7 +95,7 @@ pub async fn recall(
     let mut plugs = Plugs::default();
     plugs.opening.push(Box::new(recall.clone()));
     plugs.heard.push(Box::new(recall));
-    psyche_cognition::moirai::require(&mut plugs);
+    psys_cognition::moirai::require(&mut plugs);
     let dispatcher = Dispatcher::new(plugs).map_err(|e| e.to_string())?;
     let cancel = Cancel::default();
     let session = "evaluation".into();

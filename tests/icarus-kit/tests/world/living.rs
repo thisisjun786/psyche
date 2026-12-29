@@ -1,18 +1,18 @@
 // SPDX-License-Identifier: MIT
 //! A village that decides its own days, through the public `Living` worker.
 use super::support::{DAY, HOUR, Reply, START, VILLAGERS, input, owner, render};
-use psyche_outlets::{
+use psys_outlets::{
     At, BoxFuture, Cancel,
     commit::{Commit, Committed, Record, RecordReader},
     model::*,
     outlets::SourceRef,
     run::{CallProfile, Worker, WorkerError},
 };
-use psyche_runtime::{
+use psys_runtime::{
     drive::{Driver, DriverSeat, Outcome, Runner, seat::FileSeat},
     host::private::PrivateHost,
 };
-use psyche_world::life::{Living, News, ledger::*};
+use psys_world::life::{Living, News, ledger::*};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -733,14 +733,14 @@ async fn days_follow_each_other_in_one_sound_world() {
 /// observation, then stops World before asking what that event might mean.
 #[tokio::test]
 async fn a_meeting_can_be_interpreted_privately_while_world_is_off() {
-    use psyche_cognition::mind::{
+    use psys_cognition::mind::{
         claim::{Claim, Kind, Moment, Quote, Ref, Span, Visibility},
         engine::{NAME, kind},
         ports::Kept,
         reading::Reading,
         thought::{Material, Thought},
     };
-    use psyche_outlets::{
+    use psys_outlets::{
         Json, Owner,
         commit::{Claimed, Proposal, Step, StepKey},
     };

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 //! An outward action of a child can be uncertain too. The plugs hear of it under the child's own session.
 use super::*;
-use psyche_outlets::outlets::{Cx, Plug, PlugError, Plugs, Uncertain, UncertainIn};
-use psyche_runtime::host::dispatch::Dispatcher;
+use psys_outlets::outlets::{Cx, Plug, PlugError, Plugs, Uncertain, UncertainIn};
+use psys_runtime::host::dispatch::Dispatcher;
 use std::sync::Mutex;
 
 #[derive(Clone, Default)]
@@ -179,16 +179,16 @@ struct Pause {
 
 struct PausedStore(FileStore, Arc<Pause>);
 
-impl psyche_record::Store for PausedStore {
+impl psys_record::Store for PausedStore {
     fn open(
         &self,
         key: SessionKey,
-    ) -> BoxFuture<'_, Result<psyche_outlets::store::Opened, StoreError>> {
+    ) -> BoxFuture<'_, Result<psys_outlets::store::Opened, StoreError>> {
         self.0.open(key)
     }
     fn append<'a>(
         &'a self,
-        writer: &'a mut psyche_outlets::store::Writer,
+        writer: &'a mut psys_outlets::store::Writer,
         after: u64,
         lines: &'a [Json],
     ) -> BoxFuture<'a, Result<u64, StoreError>> {

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 //! Preserve raw provider fragments as strings inside the versioned envelope.
 use super::{family::*, pieces::*};
-use psyche_outlets::store::StoreError;
-use psyche_types::*;
+use psys_outlets::store::StoreError;
+use psys_types::*;
 use serde::Deserialize;
 use serde_json::{Value, json};
 pub(super) const BAD: StoreError = StoreError::Damaged { seq: 0 };

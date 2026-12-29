@@ -13,7 +13,7 @@ When a missing check starts running, update this page and its workflow in the sa
 
 ## Cradle
 
-The `psyche-world` crate builds and its tests run in CI.
+The `psys-world` crate builds and its tests run in CI.
 
 ## Mnemosyne
 
@@ -36,8 +36,8 @@ The offline model test in `crates/embed/tests/offline.rs` and the ignored test i
 Two ignored tests write one entry to the login keychain of a Mac and remove it. CI has no macOS job. Linux runs the same conversation test with a script in place of `secret-tool`, not against a real Secret Service. On a Mac with an unlocked login keychain, run:
 
 ```sh
-cargo test --locked -p psyche-model --lib keychain -- --include-ignored
-cargo test --locked -p psyche-core --test keychain -- --include-ignored
+cargo test --locked -p psys-model --lib keychain -- --include-ignored
+cargo test --locked -p psys --test keychain -- --include-ignored
 ```
 
 ## Checks that are missing

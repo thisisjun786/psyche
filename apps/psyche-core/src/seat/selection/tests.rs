@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 use super::*;
 use crate::seat::kinds::propose;
-use psyche_outlets::commit::{Committed, Refusal};
+use psys_outlets::commit::{Committed, Refusal};
 use std::{env, os::unix::ffi::OsStrExt};
 
 fn missing_socket(dir: &Path) -> String {
@@ -72,8 +72,8 @@ async fn password_length_never_affects_diagnostics_or_full_setting_mask() {
 
 #[tokio::test]
 async fn short_password_preserves_words_in_journal_and_request() {
-    use psyche_record::{Session, Sessions};
-    use psyche_types::{
+    use psys_record::{Session, Sessions};
+    use psys_types::{
         Block, ChildGrant, Delivery, Entry, Format, Lane, Limits, Message, MessageId, Opening,
         RunId,
     };
@@ -131,7 +131,7 @@ async fn short_password_preserves_words_in_journal_and_request() {
     drop(session);
     let items = db.entries(&key).unwrap().items;
     assert!(matches!(&items[1].event, Entry::Words(m) if m.text == words));
-    let (_, request, _) = psyche_outlets::replay::replay(&key, &items).unwrap();
+    let (_, request, _) = psys_outlets::replay::replay(&key, &items).unwrap();
     assert_eq!(request.messages[0].blocks, [Block::Text(words.into())]);
 }
 
@@ -260,7 +260,7 @@ async fn host_completion_survives_reopening_the_selected_store() {
 
 #[test]
 fn an_interrupted_rule_change_follows_the_recovery_ledger() {
-    use psyche_kit::exclusions::{Exclusions, PREVIOUS, owner_id};
+    use psys_kit::exclusions::{Exclusions, PREVIOUS, owner_id};
     let root = tempfile::tempdir().unwrap();
     let owner = crate::index::owner();
     let folder = root.path().join(format!("exclusions-{}", owner_id(&owner)));

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 //! Lossless model values inside a record. The enclosing reader supplies the sequence.
 
-use psyche_outlets::store::StoreError;
-use psyche_types::{Answer, Block, Format, Json, Receipt, Reset, Stop, Tool};
+use psys_outlets::store::StoreError;
+use psys_types::{Answer, Block, Format, Json, Receipt, Reset, Stop, Tool};
 use serde::Deserialize;
 use serde_json::{Value, json, value::RawValue};
 

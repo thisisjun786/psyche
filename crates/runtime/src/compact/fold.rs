@@ -2,7 +2,7 @@
 //! Rebuild an invalidated summary from bounded pieces of its original range.
 use super::Error;
 use super::journal::{Batch, batches, outstanding};
-use psyche_types::{Anchors, Entry, Item, Note, Shortened, SourceRef};
+use psys_types::{Anchors, Entry, Item, Note, Shortened, SourceRef};
 use std::collections::{BTreeSet, HashSet};
 
 #[derive(Debug, PartialEq, Eq)]

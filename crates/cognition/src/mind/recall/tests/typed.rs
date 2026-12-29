@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 use super::*;
-use psyche_outlets::{At, judgment::*};
+use psys_outlets::{At, judgment::*};
 use std::sync::Mutex;
 
 struct Script {

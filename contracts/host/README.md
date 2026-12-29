@@ -10,7 +10,7 @@ results and stops work. A frame cannot grant authority.
 
 Write one UTF-8 JSON object per line, flush after LF and keep reading while
 work runs. Limit each request to 1 MiB including LF. Wait for `ready` and
-compare its version with [the table](v1.json). On mismatch, report both
+compare its version with [the table](../../crates/outlets/src/host/v1.json). On mismatch, report both
 versions and disconnect before sending a prompt.
 
 The table gives the exact fields in addition to `type`. Lists of choices
@@ -45,7 +45,7 @@ uses the run tokens a core returns. Try it with the [Harbor example](../../crate
 from the repository root using Node 24.
 
 ```sh
-cargo test --locked -p psyche-outlets --features host --lib host::
+cargo test --locked -p psys-outlets --features host --lib host::
 node --test contracts/host/host.test.ts contracts/host/roundtrip.test.ts
 ```
 
@@ -54,6 +54,6 @@ build the two programs together. The test holds a local model request open
 until stop and needs no gateway account.
 
 ```sh
-cargo build --locked -p psyche-core -p psyche-tools --bins
+cargo build --locked -p psys -p psys-tools --bins
 PSYCHE_BIN=target/debug/psyche node --test contracts/host/core.test.ts
 ```

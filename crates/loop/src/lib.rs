@@ -5,7 +5,7 @@
 
 extern crate alloc;
 use alloc::{vec, vec::Vec};
-use psyche_types::{Act, Delivery, Kind, MessageId};
+use psys_types::{Act, Delivery, Kind, MessageId};
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum State {
@@ -36,7 +36,7 @@ pub enum Mark {
     Unknown,
 }
 
-pub use psyche_types::events::{Event, Found, ModelError};
+pub use psys_types::events::{Event, Found, ModelError};
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum Why {

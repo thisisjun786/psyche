@@ -7,14 +7,14 @@ use std::{
     time::Duration,
 };
 
-use psyche_outlets::{
+use psys_outlets::{
     At, BoxFuture, Cancel, Json, Owner,
     commit::*,
     model::*,
     outlets::{Cx, SourceRef},
     run::*,
 };
-use psyche_runtime::host::private::PrivateHost;
+use psys_runtime::host::private::PrivateHost;
 use tokio::time::Instant;
 
 fn run() -> Private {

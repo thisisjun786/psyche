@@ -2,7 +2,7 @@
 //! Two very different products use one adapter. Nothing here reaches a provider.
 mod stand_in;
 
-use psyche_model::{
+use psys_model::{
     Clock, Connection, Gateway, Provider, SignIn, Subscription,
     adapter::{
         Access, AccountId, Adapter, AdapterError, Health, ModelEntry, ModelId, Probe, RiyaAdapter,
@@ -11,14 +11,14 @@ use psyche_model::{
     capability::{Registration, Registry, standard},
     chatgpt::codex_signed_in,
 };
-use psyche_outlets::{
+use psys_outlets::{
     BoxFuture, Cancel,
     capability::{
         Capability, Change, Failure, Lane, Output, Reason, Subject, Trial, Trouble, Verdict,
     },
     thinking::Protocol,
 };
-use psyche_types::At;
+use psys_types::At;
 use serde_json::json;
 use stand_in::{Able, MODEL, able, registration, registry, route};
 use std::{

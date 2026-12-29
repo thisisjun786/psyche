@@ -9,7 +9,7 @@ Korean is allowed only in human-facing maps and decision records under `.design-
 ## Design map (single source of truth)
 
 - Architectural intent, anti-shallow acceptance criteria, and evidence live in [`.design-map/map.json`](.design-map/map.json) (rules in [`.design-map/POLICY.md`](.design-map/POLICY.md), generated summary in [docs/DESIGN-MAP.md](docs/DESIGN-MAP.md)).
-- Without another install, `cargo run -p psyche-method --bin psyche-design-map -- check` checks the map, and `brief <id> --agent` prints a card.
+- Without another install, `cargo run -p psys-method --bin psyche-design-map -- check` checks the map, and `brief <id> --agent` prints a card.
 - For the web viewer, install the optional helper CLI from `https://github.com/thisisjun786/design-map` (`npm i -g git+https://github.com/thisisjun786/design-map.git`, or invoke `node <design-map>/bin/design-map.mjs`). Without the CLI installed, read `.design-map/map.json` and the referenced `.design-map/evidence/` JSON files directly to satisfy the same Pre-Code Gate.
 - Before implementing a mapped item, confirm `dialogue: aligned`, open/reuse its issue with `design-map issue open <id> --doc "$(mktemp)"`, review its brief (`design-map brief <id> --agent` or `.design-map/map.json`), and satisfy its Pre-Code Gate. Keep completed cards as `verified` (never delete them). Do not write long spec docs; keep `docs/decisions/` constitutional-only.
 - Edit only paths under `live_paths`. Never treat `ignore_paths` as a specification.
@@ -24,6 +24,7 @@ Korean is allowed only in human-facing maps and decision records under `.design-
 | Product declaration contract (`made_for`, agents, features) | `crates/contract/` |
 | Assembly any core can use: privacy exclusions, background supervision, engine rights, withdrawal | `crates/kit/` |
 | MIT-only second core that CI runs without Psyche Core | `crates/second-core/` |
+| Umbrella package `psyche-system`: core slot and all engines in one dependency | `crates/psyche-system/` |
 | Runtime orchestration, compaction and child sessions (Icarus) | `crates/runtime/`, `crates/loop/`, `crates/outlets/`, `crates/types/` |
 | Session journal, permissions, model calls, tools | `crates/record/`, `crates/permission/`, `crates/model/`, `crates/tools/` |
 | Agent instructions and behavior plugs (Pieria) | `crates/behavior/` |
@@ -48,7 +49,7 @@ During local iteration, stay fast with crate-scoped builds instead of rebuilding
 - Type-check a single crate: `cargo check -p <crate>`
 - Run unit tests for one crate: `cargo nextest run -p <crate>` (or `cargo test -p <crate>`)
 - Cache compilations locally when installed: `RUSTC_WRAPPER=sccache`
-- Before opening a PR, run `cargo nextest run --locked --workspace` (or `cargo test --locked --workspace`) and `cargo test --locked --workspace --doc` to cover all 23 workspace crates and doctests.
+- Before opening a PR, run `cargo nextest run --locked --workspace` (or `cargo test --locked --workspace`) and `cargo test --locked --workspace --doc` to cover all 24 workspace crates and doctests.
 
 See [current gaps](docs/development/not-running-yet.md) for builds and checks that do not run yet.
 
@@ -59,6 +60,7 @@ python3 scripts/ci/check_doc_paths.py
 python3 scripts/ci/check_psyche_alone.py
 python3 scripts/ci/check_ported_notices.py
 python3 scripts/ci/check_icarus_layers.py
+python3 scripts/ci/check_packages.py
 ```
 
 The [workflow](.github/workflows/ci.yml) gives the full Checks and Toolbox commands.

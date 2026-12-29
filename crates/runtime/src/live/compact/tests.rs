@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 use super::*;
-use psyche_types::{Affinity, Instructions, Json, Lane};
+use psys_types::{Affinity, Instructions, Json, Lane};
 
 fn request(max_output: u32, thinking: Option<u32>) -> Request {
     Request {

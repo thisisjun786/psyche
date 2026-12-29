@@ -13,7 +13,7 @@ use crate::mind::{
     claim::{Moment, Ref, Standing, Why},
     ports::{Hit, Item, Kept, View},
 };
-use psyche_outlets::commit::Unsure;
+use psys_outlets::commit::Unsure;
 use std::{
     cmp::Reverse,
     collections::{BTreeMap, BTreeSet, HashSet},

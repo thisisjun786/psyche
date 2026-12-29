@@ -2,12 +2,12 @@
 //! Local models for memory recall. Opening them never reaches the network.
 //! Without them Moirai still finds memories by words, links and time.
 use crate::{cli::Exit, config, program::Failure};
-use psyche_cognition::mind::{
+use psys_cognition::mind::{
     engine::Engine as Mind,
     ports::{Embed, Judge, PortError, Use},
 };
-use psyche_embed::{DEFAULT_EMBED, DEFAULT_JUDGE, Error, LocalEmbed, LocalJudge};
-use psyche_outlets::{BoxFuture, Cancel};
+use psys_embed::{DEFAULT_EMBED, DEFAULT_JUDGE, Error, LocalEmbed, LocalJudge};
+use psys_outlets::{BoxFuture, Cancel};
 use std::{
     env,
     ffi::OsString,
@@ -26,7 +26,7 @@ const JUDGE: &str = "PSYCHE_JUDGE_MODEL";
 #[derive(Debug, PartialEq, Eq)]
 enum Source {
     Off,
-    /// An ID in the catalog of `psyche-embed`.
+    /// An ID in the catalog of `psys-embed`.
     Local(String),
 }
 
@@ -99,7 +99,7 @@ pub fn execute(args: &[String], out: &mut impl Write) -> Result<Exit, Failure> {
         let Source::Local(model) = model else {
             continue;
         };
-        psyche_embed::fetch(&cache, &model).map_err(|error| match error {
+        psys_embed::fetch(&cache, &model).map_err(|error| match error {
             Error::Model => unusable(name),
             other => Failure::new(Exit::Failed, other.to_string()),
         })?;

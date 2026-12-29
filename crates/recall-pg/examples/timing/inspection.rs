@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 use super::{Result, data, latency};
-use psyche_cognition::mind::{
+use psys_cognition::mind::{
     claim::{Kind, Moment, Ref, Relation, Span},
     ports::{Batch, Inspection, Item, Scope, View, Walk},
 };

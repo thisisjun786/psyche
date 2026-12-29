@@ -28,7 +28,7 @@ impl Clock {
         progress.syncs = 0;
     }
 
-    fn events(&self, live: &psyche_runtime::Live) -> Stream<'_> {
+    fn events(&self, live: &psys_runtime::Live) -> Stream<'_> {
         Stream {
             events: live.events(),
             clock: self,
@@ -42,7 +42,7 @@ struct Stream<'a> {
 }
 
 impl Stream<'_> {
-    async fn recv(&mut self) -> psyche_runtime::Event {
+    async fn recv(&mut self) -> psys_runtime::Event {
         let event = self.events.recv().await.expect("event stream closed");
         self.clock.0.lock().unwrap().last = Instant::now();
         event
@@ -350,7 +350,7 @@ fn surviving_worker_blocks_only_outward_calls_until_it_exits() {
         live.say("retry", Delivery::Immediate).await.unwrap();
         result(&mut events, "retry", Outcome::Done).await;
         clock.step("stop after exit");
-        assert_eq!(live.stop().await, Ok(psyche_runtime::Stopped::Stopped));
+        assert_eq!(live.stop().await, Ok(psys_runtime::Stopped::Stopped));
         clock.step("close after exit");
         live.close().await.unwrap();
         assert_eq!(*tree.launches.lock().unwrap(), ["read", "send"]);
@@ -512,7 +512,7 @@ async fn recover_cut<'a>(
     path: &Path,
     can_stop: bool,
 ) -> (
-    psyche_runtime::Live,
+    psys_runtime::Live,
     Stream<'a>,
     Arc<CutRecovery>,
     RunId,

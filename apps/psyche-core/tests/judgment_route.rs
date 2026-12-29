@@ -3,16 +3,16 @@
 //! process, because the settings come from the environment.
 mod support;
 
-use psyche_core::{
+use psys::{
     cli,
     live::{App, JudgmentObserver},
     program,
 };
-use psyche_mock_gateway::{MockGateway, Reply, Request};
-use psyche_outlets::judgment::JudgmentScope;
-use psyche_record::Sessions;
-use psyche_runtime::{drive::seat::FileSeat, judgment::JudgmentReceipt};
-use psyche_types::{Entry, Owner, SessionKey};
+use psys_mock_gateway::{MockGateway, Reply, Request};
+use psys_outlets::judgment::JudgmentScope;
+use psys_record::Sessions;
+use psys_runtime::{drive::seat::FileSeat, judgment::JudgmentReceipt};
+use psys_types::{Entry, Owner, SessionKey};
 use serde_json::{Value, json};
 use std::{
     io::{BufRead, Write},

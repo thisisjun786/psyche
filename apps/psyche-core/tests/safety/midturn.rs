@@ -6,8 +6,8 @@ use crate::{
     postgres::{self, Database},
     support::{self, Gateway},
 };
-use psyche_storage::recovery::Ledger;
-use psyche_types::Entry;
+use psys_storage::recovery::Ledger;
+use psys_types::Entry;
 use serde_json::{Value, json};
 use std::{
     collections::BTreeSet,

@@ -6,7 +6,7 @@ use crate::mind::{
     claim::{Moment, Ref},
     ports::{Batch, EmbeddingSpace, Item, JournalDelta, Mark, Said},
 };
-use psyche_outlets::{
+use psys_outlets::{
     At, Cancel, Owner,
     commit::{Record, Unsure},
     outlets::SourceRef,
@@ -45,7 +45,7 @@ pub(super) struct Talk {
     // Key by place so filtering withdrawn or covered lines cannot shift cuts.
     // Within an exchange retain the original stretch offset, independent
     // of how many other stretches were read in this pass.
-    pub groups: HashMap<u64, (psyche_outlets::past::LineGroup, usize)>,
+    pub groups: HashMap<u64, (psys_outlets::past::LineGroup, usize)>,
 }
 
 #[derive(Default)]

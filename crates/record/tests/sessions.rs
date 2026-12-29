@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: MIT
-use psyche_outlets::{
+use psys_outlets::{
     past::{By, Past, What},
     store::StoreError,
 };
-use psyche_permission::{Gate, Rules};
-use psyche_record::{FileStore, Session, Sessions};
-use psyche_types::*;
+use psys_permission::{Gate, Rules};
+use psys_record::{FileStore, Session, Sessions};
+use psys_types::*;
 use std::{env, fs, io::Write, path::PathBuf, process};
 
 struct Deny;
@@ -295,7 +295,7 @@ async fn reopened_receipts_keep_rejected_counts_separate() {
 
 #[tokio::test]
 async fn hidden_arguments_stay_blocked_after_reopen() {
-    use psyche_record::{MASKED_ARGUMENTS, mask_answer};
+    use psys_record::{MASKED_ARGUMENTS, mask_answer};
     let folder = Folder::new("masked-call");
     let db = Sessions::at(&folder.0);
     let hidden = vec!["violet meadow".into()];
@@ -332,7 +332,7 @@ async fn hidden_arguments_stay_blocked_after_reopen() {
     assert_eq!(fs::read(&path).unwrap(), before);
     let (safe, blocked) = mask_answer(&answer, &hidden).unwrap();
     assert_eq!(blocked, [1, 3, 4]);
-    assert_eq!(safe.blocks[0], Block::Text(psyche_masking::SECRET.into()));
+    assert_eq!(safe.blocks[0], Block::Text(psys_masking::SECRET.into()));
     assert_eq!(safe.blocks[2], call("b", clean));
     for i in blocked {
         let Block::Call { args, .. } = &safe.blocks[i] else {
@@ -387,13 +387,13 @@ fn sensitive_immutable_answer_fields_require_dropping_the_answer() {
             end: Some(Stop::Done),
             native_stop: None,
         };
-        assert_eq!(psyche_record::mask_answer(&answer, &[secret.into()]), None);
+        assert_eq!(psys_record::mask_answer(&answer, &[secret.into()]), None);
     }
 }
 
 #[tokio::test]
 async fn escaped_json_is_checked_before_masking_and_again_before_append() {
-    use psyche_record::{MASKED_ARGUMENTS, mask_answer};
+    use psys_record::{MASKED_ARGUMENTS, mask_answer};
     let folder = Folder::new("escaped-json");
     let db = Sessions::at(&folder.0);
     let hidden = vec!["violet meadow".into()];
@@ -502,7 +502,7 @@ async fn heard_note_comparison_matches_the_reopened_journal() {
     let hidden = vec!["violet meadow".to_owned()];
     let mut s = start(&db).await.with_hidden(hidden.clone());
     let input = "visible violet\nmeadow\nPASSWORD=\"hunter2\"";
-    let expected = format!("visible {0}\nPASSWORD=\"{0}\"", psyche_masking::SECRET);
+    let expected = format!("visible {0}\nPASSWORD=\"{0}\"", psys_masking::SECRET);
     assert_eq!(s.stored_text(input), expected);
     let item = s.record(note(input, 3, Seen::ModelOnly)).await.unwrap();
     assert_eq!(item.event, note(&expected, 3, Seen::ModelOnly));
@@ -528,7 +528,7 @@ async fn titles_are_masked_before_publication() {
     db.set_title(&key(), "4111111111111111").unwrap();
     assert_eq!(
         fs::read_to_string(folder.journal().with_extension("title")).unwrap(),
-        psyche_masking::SECRET
+        psys_masking::SECRET
     );
     let mut seed = 0x166_u64;
     let gaps = [" ", "\n", "\t", "\r\n", "  ", "\u{2003}"];
@@ -539,7 +539,7 @@ async fn titles_are_masked_before_publication() {
         db.set_title(&key(), &value).unwrap();
         assert_eq!(
             fs::read_to_string(folder.journal().with_extension("title")).unwrap(),
-            psyche_masking::SECRET
+            psys_masking::SECRET
         );
         assert!(
             db.create(&SessionKey {
@@ -792,7 +792,7 @@ async fn ended_runs_are_ordered_by_end_time_and_isolated_by_owner() {
         Entry::Answer{answer,..} if answer.blocks==[Block::Text("visible response".into())]));
 }
 
-fn said(lines: &[psyche_outlets::past::Line]) -> Vec<String> {
+fn said(lines: &[psys_outlets::past::Line]) -> Vec<String> {
     lines
         .iter()
         .filter_map(|l| match &l.what {
@@ -981,7 +981,7 @@ async fn nested_forks_keep_each_segments_origin_and_share_withdrawals() {
     }
 }
 
-async fn past_lines(db: &Sessions, name: &str) -> Vec<psyche_outlets::past::Line> {
+async fn past_lines(db: &Sessions, name: &str) -> Vec<psys_outlets::past::Line> {
     let owner = &key().owner;
     for (source, _) in db.ended(owner).await.unwrap() {
         let stretch = db.stretch(owner, &source).await.unwrap().unwrap();
@@ -1297,7 +1297,7 @@ async fn a_memory_is_private_until_this_conversation_shows_the_same_text() {
             tool: "write".into(),
             args: serde_json::json!({ "content": text }).to_string(),
         };
-        psyche_record::copies_private_context(s.items().unwrap(), caller, "w", &call)
+        psys_record::copies_private_context(s.items().unwrap(), caller, "w", &call)
     };
     assert!(copies(&s, "The gate code is 4417."));
     assert!(copies(&s, "4417"));
@@ -1348,7 +1348,7 @@ async fn naming_the_working_folder_or_a_heading_copies_nothing_private() {
                 tool: tool.into(),
                 args: args.to_string(),
             };
-            psyche_record::copies_private_context(s.items().unwrap(), [shared, 0], "c", &call)
+            psys_record::copies_private_context(s.items().unwrap(), [shared, 0], "c", &call)
         };
         assert!(!copies("ls", serde_json::json!({ "path": path })));
         let command = format!("cd {path} && ls {path}/src");
@@ -1446,7 +1446,7 @@ async fn snapshot_fails_closed_on_rotated_credentials_damage_and_links() {
 
 #[tokio::test]
 async fn what_a_run_depends_on_is_saved_beside_the_words_and_copied_by_a_fork() {
-    use psyche_outlets::store::Arrival;
+    use psys_outlets::store::Arrival;
     let dir = Folder::new("arrival");
     let db = Sessions::at(&dir.0);
     let mut s = start(&db).await;
@@ -1481,15 +1481,14 @@ async fn what_a_run_depends_on_is_saved_beside_the_words_and_copied_by_a_fork() 
 #[tokio::test]
 async fn an_arrival_field_of_another_type_damages_its_line() {
     struct Lines(Vec<Json>);
-    impl psyche_record::Store for Lines {
+    impl psys_record::Store for Lines {
         fn open(
             &self,
             key: SessionKey,
-        ) -> psyche_outlets::BoxFuture<'_, Result<psyche_outlets::store::Opened, StoreError>>
-        {
+        ) -> psys_outlets::BoxFuture<'_, Result<psys_outlets::store::Opened, StoreError>> {
             Box::pin(async {
-                Ok(psyche_outlets::store::Opened {
-                    writer: psyche_outlets::store::Writer::issue(key, 1),
+                Ok(psys_outlets::store::Opened {
+                    writer: psys_outlets::store::Writer::issue(key, 1),
                     lines: self.0.clone(),
                     torn: false,
                 })
@@ -1497,10 +1496,10 @@ async fn an_arrival_field_of_another_type_damages_its_line() {
         }
         fn append<'a>(
             &'a self,
-            _: &'a mut psyche_outlets::store::Writer,
+            _: &'a mut psys_outlets::store::Writer,
             _: u64,
             _: &'a [Json],
-        ) -> psyche_outlets::BoxFuture<'a, Result<u64, StoreError>> {
+        ) -> psys_outlets::BoxFuture<'a, Result<u64, StoreError>> {
             unreachable!("the journal is only read")
         }
     }

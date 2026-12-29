@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
-//! A repair shop looks up its customer whenever a session opens. It needs one plug and nothing but `psyche_outlets`.
-//! Run `cargo run -p psyche-outlets --example repair_shop`.
-use psyche_outlets::{BoxFuture, Owner, outlets::*, plug_test};
+//! A repair shop looks up its customer whenever a session opens. It needs one plug and nothing but `psys_outlets`.
+//! Run `cargo run -p psys-outlets --example repair_shop`.
+use psys_outlets::{BoxFuture, Owner, outlets::*, plug_test};
 use std::collections::BTreeMap;
 
 struct Customers(BTreeMap<String, &'static str>);

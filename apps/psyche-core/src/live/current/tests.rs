@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 use super::*;
-use psyche_cognition::mind::recall::MemoryView;
-use psyche_outlets::outlets::Outlet;
-use psyche_record::Session;
-use psyche_runtime::drive::seat::FileSeat;
-use psyche_types::*;
+use psys_cognition::mind::recall::MemoryView;
+use psys_outlets::outlets::Outlet;
+use psys_record::Session;
+use psys_runtime::drive::seat::FileSeat;
+use psys_types::*;
 
 const ROSES: &str = "The roses grow by the west gate.";
 
@@ -26,7 +26,7 @@ fn ended() -> Entry {
 }
 
 async fn heard(plug: &CurrentTalk, key: &SessionKey) -> String {
-    let now = psyche_model::Clock::now(&crate::live::Wall);
+    let now = psys_model::Clock::now(&crate::live::Wall);
     let cx = Cx {
         now,
         deadline: At(now.0 + Heard::LIMIT_MS),

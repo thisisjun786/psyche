@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 use super::*;
-use psyche_outlets::outlets::{Cx, Instructing, OpeningIn, Plug, PlugError, Plugs};
-use psyche_runtime::host::dispatch::Dispatcher;
+use psys_outlets::outlets::{Cx, Instructing, OpeningIn, Plug, PlugError, Plugs};
+use psys_runtime::host::dispatch::Dispatcher;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 struct Extra(Arc<AtomicUsize>);
@@ -11,7 +11,7 @@ async fn legacy_opening_requires_the_full_recorded_instructions() {
     let dir = tempfile::tempdir().unwrap();
     let store = FileStore::open(dir.path().join(key().name)).unwrap();
     let gate = Gate::new(Box::new(Deny));
-    let mut old = psyche_record::Session::open(key(), RunId(1), &gate, store)
+    let mut old = psys_record::Session::open(key(), RunId(1), &gate, store)
         .await
         .unwrap();
     let mut frozen = opening();

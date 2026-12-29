@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 //! What a core lets each engine write, and which required part of a run each
 //! background worker stands for. The core declares both in one table.
-use psyche_runtime::Module;
-use psyche_types::Owner;
+use psys_runtime::Module;
+use psys_types::Owner;
 use std::sync::Arc;
 
 /// The proposal kinds one engine may commit.

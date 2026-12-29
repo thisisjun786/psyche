@@ -2,7 +2,7 @@
 
 [Development](README.md) · Why it is this way: [decision 0007](../decisions/0007-release-number-names-the-contract.md)
 
-Psyche has no release yet, and no release is made automatically. A test keeps the [contract file of the outlets](../../contracts/outlets.json) equal to the code. `Cargo.toml` still carries the version of the project this tree came from. The first release replaces it.
+Psyche has no official release yet, and no release is made automatically. A test keeps the [contract file of the outlets](../../contracts/outlets.json) equal to the code. `Cargo.toml` carries the version of the next upload, now `0.0.1-alpha.1`.
 
 ## Version numbers
 
@@ -14,12 +14,22 @@ A release has three parts, and its tag is `v1.4.27`. What happened to the contra
 | Got something new | The second part | `1.5.0` |
 | Lost something, or something changed its meaning | The first part | `2.0.0` |
 
-- The first release is `0.0.1`. It comes when every issue of the milestone [First release](https://github.com/thisisjun786/psyche/milestones) is done. Until then there is no release, and a product that tries Psyche fixes a commit.
+- The first release is `0.0.1`. It comes when every issue of the milestone [First release](https://github.com/thisisjun786/psyche/milestones) is done. Until then there are only the pre-releases below. A product that tries Psyche fixes a commit or one exact pre-release.
 - `0.x` means that no contract is published. The second part rises with every change to the contract, and such a change may break a product.
 - `2.x` also speaks contract 1 for a time.
-- There is no other way to number a release: no alpha and no candidate.
+- There is no other way to number a release from `0.0.1` on: no alpha and no candidate.
 - The date of a release stands on its release page.
 - A tag is never moved or deleted. A release that turns out wrong is followed by the next one.
+
+## Before the first release
+
+`0.0.1-alpha.1`, `0.0.1-alpha.2` and so on come before `0.0.1`. They put the working packages on
+[crates.io](https://crates.io/) so that people can try them, and they hold real code, never a placeholder.
+
+- Only the last number rises, by one with each upload. It says nothing about the contract, which may change in any of them.
+- Every package carries the same number and asks for the others by that exact version. A product does the same, as in `psys-types = "=0.0.1-alpha.1"`.
+- `made_for` in a product folder accepts later alphas too, so check the product again when you move to one.
+- `0.0.1` stays reserved for the first release. Alphas end there.
 
 ## Does it keep the contract?
 
@@ -39,7 +49,7 @@ For the outlets, compare with the contract file of the last release:
 
 ```sh
 git show v1.4.27:contracts/outlets.json > last.json
-cargo run -p psyche-outlets --example contract -- last.json
+cargo run -p psys-outlets --example contract -- last.json
 ```
 
 It prints each change and the part that rises. It does not see that the same field now means something else, and it knows nothing about the other contracts.
@@ -47,8 +57,21 @@ It prints each change and the part that rises. It does not see that the same fie
 ## Making a release
 
 1. The commit is on `main` and its CI is green. There is no release branch.
-2. The number follows from the last tag and from the comparison of the contract files. Nobody commits a number.
+2. The number follows from the last tag and from the comparison of the contract files. Before the upload, a pull request writes it in the root `Cargo.toml`, once for the workspace and once for each package that others ask for.
 3. The release page says what changed. When the first part rises, it also says what a product has to change.
+
+An alpha skips the comparison and takes the next number. In a clean checkout of that commit, build and check
+every archive, then print the order in which to upload them:
+
+```sh
+cargo package --locked --workspace --exclude psys-second-core --exclude psys-mock-gateway
+python3 scripts/ci/check_packages.py --order
+```
+
+crates.io accepts five new package names at once and then [one every ten minutes](https://github.com/rust-lang/crates.io/blob/main/src/rate_limiter.rs),
+so the first upload takes about three hours. Later versions of known packages have a far higher limit.
+
+An uploaded version can be yanked but never replaced or deleted. A mistake is followed by the next number.
 
 ## The upgrade promise
 

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT
 //! Stable tags for reducer inputs within a versioned journal item.
 use crate::codec::{BAD, get};
-use psyche_outlets::store::StoreError;
-use psyche_types::events::{Event, Found, ModelError};
-use psyche_types::{Delivery, Kind, MessageId};
+use psys_outlets::store::StoreError;
+use psys_types::events::{Event, Found, ModelError};
+use psys_types::{Delivery, Kind, MessageId};
 use serde_json::{Value, json};
 
 fn kinds(values: &[Kind]) -> Vec<&'static str> {

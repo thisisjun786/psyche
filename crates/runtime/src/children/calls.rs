@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 use super::invalid;
-use psyche_types::{Answer, Block, RunId, Stop};
+use psys_types::{Answer, Block, RunId, Stop};
 use std::{collections::HashMap, io};
 
 struct Call {

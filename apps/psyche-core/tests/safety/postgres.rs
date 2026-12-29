@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 use crate::conversation::{KEPT, PRIVATE};
-use psyche_seat_pg::{PostgresSeat, local_config};
-use psyche_storage::recovery::{Plan, Role};
+use psys_seat_pg::{PostgresSeat, local_config};
+use psys_storage::recovery::{Plan, Role};
 use std::env;
 use tokio_postgres::{Client, NoTls};
 

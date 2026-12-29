@@ -139,7 +139,7 @@ async fn an_interrupted_run_still_requires_cradle_in_a_fork() {
     }
 }
 
-async fn before_arrival(root: &Path) -> psyche_record::Session<psyche_record::FileStore> {
+async fn before_arrival(root: &Path) -> psys_record::Session<psys_record::FileStore> {
     let db = Sessions::at(root.join("sessions"));
     let source = key("source");
     let first = Gateway::new(vec![answer()]);
@@ -149,16 +149,16 @@ async fn before_arrival(root: &Path) -> psyche_record::Session<psyche_record::Fi
     );
     // Leave only the next run's dependency, as a crash before accepting words would.
     struct Deny;
-    impl psyche_permission::Rules for Deny {
-        fn may(&self, _: &SessionKey, _: &psyche_types::Call, _: bool) -> Option<bool> {
+    impl psys_permission::Rules for Deny {
+        fn may(&self, _: &SessionKey, _: &psys_types::Call, _: bool) -> Option<bool> {
             Some(false)
         }
     }
     let file = db.resume(&source).unwrap();
-    let mut session = psyche_record::Session::open(
+    let mut session = psys_record::Session::open(
         source.clone(),
-        psyche_types::RunId(2),
-        &psyche_permission::Gate::new(Box::new(Deny)),
+        psys_types::RunId(2),
+        &psys_permission::Gate::new(Box::new(Deny)),
         file,
     )
     .await
@@ -174,9 +174,9 @@ async fn a_legacy_fork_keeps_the_dependency_without_creating_a_visit() {
     let mut session = before_arrival(root).await;
     // Before arrival metadata, the dependency was a separate note.
     session
-        .record(Entry::Words(psyche_types::Message {
-            id: psyche_types::MessageId(session.read().len() as u64 + 1),
-            delivery: psyche_types::Delivery::Immediate,
+        .record(Entry::Words(psys_types::Message {
+            id: psys_types::MessageId(session.read().len() as u64 + 1),
+            delivery: psys_types::Delivery::Immediate,
             text: "Review the orchard".into(),
         }))
         .await

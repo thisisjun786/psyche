@@ -2,11 +2,11 @@
 //! An ended stretch changes revision when evidence arrives or is withdrawn.
 //! A surviving line retains its original identity.
 use crate::Sessions;
-use psyche_outlets::{
+use psys_outlets::{
     BoxFuture,
     past::{By, GroupedStretch, Line, LineGroup, Past, Stretch, What},
 };
-use psyche_types::*;
+use psys_types::*;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 /// Arrival alone does not put queued words into a conversation.

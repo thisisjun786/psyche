@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-use psyche_behavior::{Assembler, Evidence, Priority};
-use psyche_outlets::{
+use psys_behavior::{Assembler, Evidence, Priority};
+use psys_outlets::{
     Json, Owner,
     model::{Affinity, Block, Instructions, Message, Request, Role, Tool},
     outlets::{HeardIn, NeedsCompaction, Note, Seen, SelectNotes, SourceRef},

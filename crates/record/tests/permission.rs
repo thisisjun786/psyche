@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: MIT
-use psyche_outlets::{
+use psys_outlets::{
     BoxFuture,
     store::{Opened, StoreError, Writer},
 };
-use psyche_permission::{Allowed, Answer, Decision, Gate, Rules, fingerprint};
-use psyche_record::{Begun, FileStore, Refused, Session, Store};
-use psyche_types::Json;
-use psyche_types::{Act, Call, Kind, Owner, RunId, SessionKey};
-use psyche_types::{
+use psys_permission::{Allowed, Answer, Decision, Gate, Rules, fingerprint};
+use psys_record::{Begun, FileStore, Refused, Session, Store};
+use psys_types::Json;
+use psys_types::{Act, Call, Kind, Owner, RunId, SessionKey};
+use psys_types::{
     Block, ChildGrant, Entry, Format, How, Lane, Limits, Opening, QuestionId, Stop, events::Event,
 };
 use serde_json::json;
@@ -381,7 +381,7 @@ async fn results_prevent_restarting_reads_in_their_run() {
     s.record(Entry::Answer {
         request: 1,
         attempt: 1,
-        answer: psyche_types::Answer {
+        answer: psys_types::Answer {
             blocks: ["late", "normal", "loop"]
                 .map(|id| Block::Call {
                     item_id: None,
@@ -397,7 +397,7 @@ async fn results_prevent_restarting_reads_in_their_run() {
     .await
     .unwrap();
     s.record(Entry::Question {
-        why: psyche_types::QuestionWhy::Unknown,
+        why: psys_types::QuestionWhy::Unknown,
         id: QuestionId(1),
         call_id: "late".into(),
         call: read(0),
@@ -415,7 +415,7 @@ async fn results_prevent_restarting_reads_in_their_run() {
     assert!(matches!(
         s.items().unwrap()[2].event,
         Entry::Question {
-            why: psyche_types::QuestionWhy::Unknown,
+            why: psys_types::QuestionWhy::Unknown,
             ..
         }
     ));
@@ -478,7 +478,7 @@ async fn notes_mask_recognized_and_configured_values_before_recording() {
         .await
         .unwrap();
     let note: serde_json::Value = serde_json::from_str(&s.read()[0].0).unwrap();
-    let mask = psyche_masking::SECRET;
+    let mask = psys_masking::SECRET;
     assert_eq!(note["note"], format!("visible {mask}\nPASSWORD=\"{mask}\""));
 }
 

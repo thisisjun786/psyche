@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
-use psyche_outlets::usage::{Attempt, Observations, below_half, miss, receipt, total};
-use psyche_outlets::wire;
-use psyche_types::{Format, Receipt, Reset, Usage, Wire};
+use psys_outlets::usage::{Attempt, Observations, below_half, miss, receipt, total};
+use psys_outlets::wire;
+use psys_types::{Format, Receipt, Reset, Usage, Wire};
 use serde_json::json;
 
 fn attempt(format: Format, sent_ms: u64) -> Attempt<'static> {

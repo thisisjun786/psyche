@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-use psyche_model::budget::{Budget, Limits};
-use psyche_outlets::budget::{Charge, Completion, Deferred, Task};
+use psys_model::budget::{Budget, Limits};
+use psys_outlets::budget::{Charge, Completion, Deferred, Task};
 use std::{path::PathBuf, sync::Arc};
 
 fn path(tag: &str) -> PathBuf {

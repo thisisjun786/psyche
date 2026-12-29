@@ -1,9 +1,9 @@
 <!-- SPDX-License-Identifier: MIT -->
-# psyche-loop
+# psys-loop
 
 `Run::on` takes one event and returns ordered decisions. The host supplies time,
 the model, permission checks, storage, children and tools. The loop uses `core`,
-`alloc` and `psyche-types`. It has no executor or clock.
+`alloc` and `psys-types`. It has no executor or clock.
 
 * Finish each `Write` durably before continuing. Start consecutive `Run` effects
   together. Only reads can form a batch. Keep results in act order even if
@@ -65,13 +65,13 @@ the model, permission checks, storage, children and tools. The loop uses `core`,
 
 ## Checks
 
-Run `cargo test -p psyche-loop` for transition tests, overlapping worker threads,
+Run `cargo test -p psys-loop` for transition tests, overlapping worker threads,
 six bounded searches, six repeated-crash scenarios, and the following checks.
 
 ```sh
-cargo test -p psyche-loop --test mutations compile_boundaries -- --nocapture
-cargo test -p psyche-loop --test mutations all_twenty_rules_have_witnesses -- --nocapture
-cargo test --release -p psyche-loop --test explore full_search -- --ignored --nocapture
+cargo test -p psys-loop --test mutations compile_boundaries -- --nocapture
+cargo test -p psys-loop --test mutations all_twenty_rules_have_witnesses -- --nocapture
+cargo test --release -p psys-loop --test explore full_search -- --ignored --nocapture
 ```
 
 The boundary test first compiles the unchanged library, then requires compiler

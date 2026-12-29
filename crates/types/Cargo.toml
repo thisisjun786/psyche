@@ -1,10 +1,16 @@
 # SPDX-License-Identifier: MIT
 [package]
-name = "psyche-types"
+name = "psys-types"
+description = "Shared identities, calls, journal entries and model data of the Psyche agent engines"
 version.workspace = true
-edition = "2024"
-license = "MIT"
-publish = false
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+keywords = ["agent", "llm", "types", "no-std"]
+categories = ["data-structures", "no-std"]
+publish = true
 
 [features]
 default = []

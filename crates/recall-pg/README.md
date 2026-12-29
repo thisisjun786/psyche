@@ -266,13 +266,13 @@ inside a transaction and requires role creation privileges. Set `RECALL_ISOLATIO
 TLS. Run from the workspace root.
 
 ```sh
-cargo test --locked -p psyche-recall-pg --test view -- --ignored
+cargo test --locked -p psys-recall-pg --test view -- --ignored
 # Start with an empty database, including no preinstalled vector extension.
-cargo test --locked -p psyche-recall-pg --test isolation -- --ignored
+cargo test --locked -p psys-recall-pg --test isolation -- --ignored
 # A separate fresh database selected by RECALL_UPGRADE_URL
-cargo test --locked -p psyche-recall-pg --test upgrade -- --ignored
+cargo test --locked -p psys-recall-pg --test upgrade -- --ignored
 
-cargo build --locked -p psyche-recall-pg --release --examples
+cargo build --locked -p psys-recall-pg --release --examples
 bin="${CARGO_TARGET_DIR:-target}/release/examples"
 "$bin/timing" load 0 100000
 "$bin/timing" load 100000 100000

@@ -3,8 +3,8 @@
 //! opening a gate or inspecting an effect after its worker tree has gone.
 
 use super::{Begun, Refused, Session, Store, identity};
-use psyche_outlets::{BoxFuture, store::StoreError};
-use psyche_types::{ActResult, Cancel, Entry, RunId, SessionKey};
+use psys_outlets::{BoxFuture, store::StoreError};
+use psys_types::{ActResult, Cancel, Entry, RunId, SessionKey};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -27,7 +27,7 @@ pub struct Launched {
 }
 
 mod run_id {
-    use psyche_types::RunId;
+    use psys_types::RunId;
     use serde::{Deserialize, Deserializer, Serializer};
 
     pub fn serialize<S: Serializer>(run: &RunId, serializer: S) -> Result<S::Ok, S::Error> {
@@ -64,7 +64,7 @@ impl Release<'_> {
 pub trait Pending: Send {
     /// The exact frozen payload this worker will use. Required for actions
     /// in the person's name, including immutable attachment versions.
-    fn final_call(&self) -> Option<&psyche_types::Call> {
+    fn final_call(&self) -> Option<&psys_types::Call> {
         None
     }
 
@@ -198,7 +198,7 @@ impl<S: Store> Session<S> {
             Some(ids) => ids
                 .into_iter()
                 .all(|id| id < act.id && self.checked.succeeded(run, id)),
-            None => act.kind == psyche_types::Kind::Read,
+            None => act.kind == psys_types::Kind::Read,
         };
         if !ready
             || child.is_some_and(|first| !first.grant.tools.contains(&begun.call().tool))
@@ -289,9 +289,9 @@ impl<S: Store> Session<S> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use psyche_outlets::store::{Opened, Writer};
-    use psyche_permission::{Decision, Gate, Rules};
-    use psyche_types::{Act, Call, Json, Kind, Owner};
+    use psys_outlets::store::{Opened, Writer};
+    use psys_permission::{Decision, Gate, Rules};
+    use psys_types::{Act, Call, Json, Kind, Owner};
     use std::sync::{Arc, Mutex};
 
     const ID: Identity = Identity {
@@ -335,7 +335,7 @@ mod tests {
             };
             let answer = self
                 .personal
-                .then(|| psyche_permission::Answer::new(session.key(), session.run(), &call));
+                .then(|| psys_permission::Answer::new(session.key(), session.run(), &call));
             let Decision::Allowed(token) =
                 gate.decide(session.key(), session.run(), call, answer.as_ref())
             else {

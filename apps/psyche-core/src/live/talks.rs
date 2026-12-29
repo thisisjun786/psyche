@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 use super::{JournalTalks, Locked};
 use crate::{cradle::Talks, hands, index};
-use psyche_outlets::commit::RecordReader;
-use psyche_outlets::{past::Past, store::Arrival};
-use psyche_record::{Session, Sessions};
-use psyche_types::*;
+use psys_outlets::commit::RecordReader;
+use psys_outlets::{past::Past, store::Arrival};
+use psys_record::{Session, Sessions};
+use psys_types::*;
 use std::sync::Arc;
 
 pub(crate) fn opening(key: &SessionKey) -> Entry {
@@ -184,11 +184,11 @@ async fn original_exchanges_and_notes_survive_forks_and_damaged_neighbors() {
 
 async fn record_talks(home: &std::path::Path, talks: JournalTalks) -> Vec<String> {
     use crate::cradle::{Engine, worker};
-    use psyche_outlets::{
+    use psys_outlets::{
         commit::{Claimed, Commit, Committed},
         run::{Todo, Worker},
     };
-    use psyche_runtime::drive::seat::FileSeat;
+    use psys_runtime::drive::seat::FileSeat;
     let village = serde_json::json!({
         "begin":0,"utc_offset_min":0,
         "cast":[{"id":"core","name":"Ari","character":"Gardener","voice":"plain",
@@ -203,7 +203,7 @@ async fn record_talks(home: &std::path::Path, talks: JournalTalks) -> Vec<String
         home,
         &index::owner(),
         seat.clone(),
-        &psyche_types::CallProfile::new("model", "low"),
+        &psys_types::CallProfile::new("model", "low"),
         Some(Arc::new(talks)),
         crate::cradle::Shift::default(),
     )

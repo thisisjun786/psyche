@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 mod support;
 
-use psyche_cognition::mind::{engine::kind, recall::MemoryView};
-use psyche_cognition::moirai::Moirai;
-use psyche_outlets::commit::RecordReader;
-use psyche_outlets::{past::Past, run::Worker};
-use psyche_record::Sessions;
-use psyche_runtime::drive::seat::FileSeat;
-use psyche_types::{At, Owner};
+use psys_cognition::mind::{engine::kind, recall::MemoryView};
+use psys_cognition::moirai::Moirai;
+use psys_outlets::commit::RecordReader;
+use psys_outlets::{past::Past, run::Worker};
+use psys_record::Sessions;
+use psys_runtime::drive::seat::FileSeat;
+use psys_types::{At, Owner};
 use serde_json::{Value, json};
 use std::{
     io::{BufRead, BufReader, ErrorKind, Read, Write},
@@ -306,7 +306,7 @@ async fn resume_mind(private_response: fn(&str) -> String) {
         .collect();
     assert_eq!(claims.len(), 1);
     assert_eq!(claims[0]["text"], kept);
-    let worker = psyche_core::live::memory_engine(
+    let worker = psys::live::memory_engine(
         seat,
         past,
         Arc::new(MemoryView::default()),
@@ -384,7 +384,7 @@ fn killed_private_send(memory: Memory) {
     let (mut run, _server, _draw) = concurrent(dir.path(), "killed", (memory, true));
     run.child.kill().unwrap();
     assert!(!run.child.wait().unwrap().success());
-    let files = psyche_runtime::drive::receipts::FileReceipts::at(dir.path().join("sessions"));
+    let files = psys_runtime::drive::receipts::FileReceipts::at(dir.path().join("sessions"));
     let owner = Owner::new("psyche", "local", "core").unwrap();
     let report = files.read(&owner).unwrap();
     assert!(report.attempts.is_empty());
@@ -500,7 +500,7 @@ fn riya_defers_pending_memory(selected: Memory) {
     answer(Request::accept(&server), "interactive", "DONE");
     deferred(resumed);
     assert_eq!(server.accept().unwrap_err().kind(), ErrorKind::WouldBlock);
-    let files = psyche_runtime::drive::receipts::FileReceipts::at(root.join("sessions"));
+    let files = psys_runtime::drive::receipts::FileReceipts::at(root.join("sessions"));
     let owner = Owner::new("psyche", "local", "core").unwrap();
     let report = files.read(&owner).unwrap();
     assert_eq!(report.attempts.len(), 1);
@@ -515,24 +515,24 @@ async fn a_home_with_many_sessions_still_answers_and_recalls() {
     let root = dir.path();
     let from = Sessions::at(root.join("sessions"));
     let owner = Owner::new("psyche", "local", "core").unwrap();
-    let key = |name: String| psyche_types::SessionKey {
+    let key = |name: String| psys_types::SessionKey {
         owner: owner.clone(),
         name,
     };
     let first = from.entries(&key("seed".into())).unwrap().items;
-    let gate = psyche_permission::Gate::new(Box::new(Refuse));
+    let gate = psys_permission::Gate::new(Box::new(Refuse));
     for i in 0..300 {
         let key = key(format!("day-{i}"));
         let file = from.create(&key).unwrap();
         let mut session =
-            psyche_record::Session::open(key.clone(), psyche_types::RunId(1), &gate, file)
+            psys_record::Session::open(key.clone(), psys_types::RunId(1), &gate, file)
                 .await
                 .unwrap();
         let mut entries: Vec<_> = first.iter().map(|i| i.event.clone()).collect();
         for entry in &mut entries {
             match entry {
-                psyche_types::Entry::Opened(o) => o.affinity = key.clone(),
-                psyche_types::Entry::Words(m) => m.text = format!("Walk {i} was calm."),
+                psys_types::Entry::Opened(o) => o.affinity = key.clone(),
+                psys_types::Entry::Words(m) => m.text = format!("Walk {i} was calm."),
                 _ => {}
             }
         }
@@ -563,26 +563,26 @@ async fn a_home_with_many_sessions_still_answers_and_recalls() {
 }
 
 struct Refuse;
-impl psyche_permission::Rules for Refuse {
-    fn may(&self, _: &psyche_types::SessionKey, _: &psyche_types::Call, _: bool) -> Option<bool> {
+impl psys_permission::Rules for Refuse {
+    fn may(&self, _: &psys_types::SessionKey, _: &psys_types::Call, _: bool) -> Option<bool> {
         Some(false)
     }
 }
 
 mod compacted {
     use super::{FileSeat, MemoryView, Refuse, Sessions, kind};
-    use psyche_cognition::mind::{
+    use psys_cognition::mind::{
         authority::Role,
         engine::{Engine, NAME},
         ports::{Item, Scope, View},
     };
-    use psyche_outlets::{
+    use psys_outlets::{
         commit::{Claimed, Commit, Committed, RecordReader},
         past::Past,
         run::{Asked, Todo, Worker},
     };
-    use psyche_record::{Session, SummaryId, SummaryPage};
-    use psyche_types::*;
+    use psys_record::{Session, SummaryId, SummaryPage};
+    use psys_types::*;
     use serde_json::{Value, json};
     use std::sync::Arc;
 
@@ -680,7 +680,7 @@ mod compacted {
             name: "voyage".into(),
         };
         let owner = &key.owner;
-        let gate = psyche_permission::Gate::new(Box::new(Refuse));
+        let gate = psys_permission::Gate::new(Box::new(Refuse));
         let mut journal =
             Session::open(key.clone(), RunId(1), &gate, sessions.create(&key).unwrap())
                 .await

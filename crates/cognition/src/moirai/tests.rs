@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 use super::{Moirai, Recall, seat::Seat};
-use psyche_outlets::{
+use psys_outlets::{
     At, BoxFuture, Cancel, Json, Owner,
     commit::{
         Claim, Claimed, Commit, Committed, Proposal, Record, RecordReader, Refusal, Step, StepKey,
@@ -854,7 +854,7 @@ fn public_commit_seat_rules() {
 
 #[test]
 fn late_or_private_end_does_not_wake_a_worker() {
-    use psyche_outlets::outlets::{Ended, EndedIn, Look};
+    use psys_outlets::outlets::{Ended, EndedIn, Look};
     let db = Scratch::new();
     let (worker, owner, _) = fixture(db.seat.clone());
     let recall = Recall::new(db.seat.clone());
@@ -871,7 +871,7 @@ fn late_or_private_end_does_not_wake_a_worker() {
     cx.now = cx.deadline;
     assert_eq!(wake(&input, &cx), Look::Nothing);
     let (_, run) = ask(&worker.at_night(), &owner);
-    assert_eq!(run.urgency, psyche_outlets::run::Urgency::Idle);
+    assert_eq!(run.urgency, psys_outlets::run::Urgency::Idle);
     assert!(
         block(db.seat.done("moirai", &owner, 0, 10))
             .unwrap()

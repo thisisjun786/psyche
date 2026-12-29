@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: MIT
 use deadpool_postgres::{Manager, Pool};
-use psyche_cognition::mind::{
+use psys_cognition::mind::{
     claim::{Claim, Kind, Moment, Quote, Ref, Relation, Span, Standing, Verdict, Why},
     ports::{Batch, Item, Mark, STALE_MARK, Said, Scope, View},
 };
-use psyche_outlets::Owner;
-use psyche_recall_pg::PgView;
+use psys_outlets::Owner;
+use psys_recall_pg::PgView;
 use tokio_postgres::NoTls;
 
 #[path = "view/erasure.rs"]
@@ -33,7 +33,7 @@ fn pool() -> Pool {
 #[ignore = "requires a disposable PostgreSQL database with vector"]
 async fn shared_view_contract() {
     let view = PgView::new(pool(), 2).await.unwrap();
-    psyche_cognition::mind::recall::assert_view(
+    psys_cognition::mind::recall::assert_view(
         &view,
         &Owner::new("p", "contract", "a").unwrap(),
         &Owner::new("p", "contract", "b").unwrap(),

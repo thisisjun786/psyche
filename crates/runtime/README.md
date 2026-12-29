@@ -1,16 +1,16 @@
 # Icarus runtime host and driver
 
-Run `cargo test -p psyche-runtime` to exercise scripted Plugs, private model
+Run `cargo test -p psys-runtime` to exercise scripted Plugs, private model
 streams, replay, retries, two concurrent drivers and process death. No model
 account is needed for these tests.
 
-Run `cargo run --locked -p psyche-runtime --example one_turn` for a
+Run `cargo run --locked -p psys-runtime --example one_turn` for a
 scripted conversation using the library without the command-line app.
 
 See [Live conversations](LIVE.md) for the caller API and restart semantics.
 With `FileStore`, the scripted auto-approved read measured 11 synced journal
 appends from session creation through the final answer. Run
-`cargo test -p psyche-runtime --test live_tools auto_allowed_read -- --nocapture`
+`cargo test -p psys-runtime --test live_tools auto_allowed_read -- --nocapture`
 to repeat the measurement. The test counts successful appends and compares
 them with physical lines. A logical loop write can require several appends.
 Authorization and launch receipts must reach disk before releasing a worker.
@@ -129,12 +129,12 @@ Its answers are discarded and that slot stays unavailable.
 An error, panic, oversized response, deadline or cancellation discards the
 whole contribution. An empty `act_before` returns `NoObjection`. The
 permission gate still decides and the caller must journal authorization
-before executing. Test each Plug with `psyche_outlets::plug_test::broken`, as
+before executing. Test each Plug with `psys_outlets::plug_test::broken`, as
 `tests/matrix.rs` does. `host::dispatch::plug_test::check::<O>` runs one boxed
 Plug through this dispatcher in a Tokio test. `tests/swap.rs` shows that
 memory, feelings and a world can each be left out or exchanged alone.
 
-Borrow the current `psyche_record::Session`, dispatcher and cancellation
+Borrow the current `psys_record::Session`, dispatcher and cancellation
 flag in `SessionOutlets`. For creation resolve `session::opening_batch`
 before creating a file and pass the result to `Session::record_batch`.
 A required failure returns the list to the caller. On resume
@@ -178,7 +178,7 @@ See [journal erasure](../record/README.md#erasing-withdrawn-text) for scope
 and recovery after an interrupted operation.
 
 The runtime never links a model crate. Hand it a `Model`, a `MeasuredModel` and a
-`budget::Allowance` from [psyche-outlets](../outlets/README.md).
+`budget::Allowance` from [psys-outlets](../outlets/README.md).
 
 The judgment runner takes any `JudgmentProvider`, waits as long as its
 `time_limit_ms` allows and masks prompts before sending any part of a
@@ -248,7 +248,7 @@ its reported counts with `rejected: true`. Older lines default to false.
 An HTTP error reply adds `http_status` and, if the server named a wait,
 `retry_after_ms`.
 Skip rejected rows in all totals and when selecting the previous request
-for cache comparisons. `psyche_outlets::usage::total` returns `None` for
+for cache comparisons. `psys_outlets::usage::total` returns `None` for
 them. The private driver omits them from `Work::usage` even if recording
 is disabled or writing fails. Alternative hosts must exclude rejected
 counts from their returned usage.

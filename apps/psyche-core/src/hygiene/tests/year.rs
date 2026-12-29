@@ -8,15 +8,15 @@ use crate::{
     protocol::{DecisionChoice, Event},
     seat::{Selected, select_for_chat},
 };
-use psyche_cognition::mind::{
+use psys_cognition::mind::{
     claim::Kind,
     decision::Event as Change,
     ports::View,
     recall::{Selection, trace},
 };
-use psyche_kit::exclusions::Exclusions;
-use psyche_outlets::outlets::{Heard, HeardIn, Opening as OpeningNote, OpeningIn, Outlet, Plug};
-use psyche_recall_pg::memory::Entry;
+use psys_kit::exclusions::Exclusions;
+use psys_outlets::outlets::{Heard, HeardIn, Opening as OpeningNote, OpeningIn, Outlet, Plug};
+use psys_recall_pg::memory::Entry;
 use tokio_postgres::NoTls;
 
 const DAY: u64 = DAY_MS as u64;
@@ -96,7 +96,7 @@ impl Year {
         work(&self.worker, self.seat.as_ref(), now).await;
     }
 
-    async fn note(&self, day: u64, words: &str) -> Option<psyche_types::Note> {
+    async fn note(&self, day: u64, words: &str) -> Option<psys_types::Note> {
         let input = HeardIn {
             owner: owner(),
             session: format!("ask/{day}/{words}"),
@@ -180,7 +180,7 @@ impl Year {
 }
 
 async fn sql(url: &str, text: &str) -> Vec<tokio_postgres::SimpleQueryMessage> {
-    let (config, _) = psyche_seat_pg::local_config(url).unwrap();
+    let (config, _) = psys_seat_pg::local_config(url).unwrap();
     let (db, driver) = config.connect(NoTls).await.unwrap();
     tokio::spawn(driver);
     db.simple_query(text).await.unwrap()
@@ -220,7 +220,7 @@ async fn live(url: String) {
     let engine =
         crate::live::memory_engine(seat.clone(), diary.clone(), view.clone(), "scripted".into())
             .with_usage(hygiene.clone());
-    let start = psyche_model::Clock::now(&crate::live::Wall).0;
+    let start = psys_model::Clock::now(&crate::live::Wall).0;
     let kept = Some(hygiene.clone());
     let worker = Tended::new(engine.clone(), diary.clone(), kept, At(start));
     let year = Year {
@@ -337,7 +337,7 @@ async fn live(url: String) {
     let now = cx(year.at(LAST), OpeningNote::LIMIT_MS);
     let opening = Plug::<OpeningNote>::at(&year.engine, &input, &now).await;
     let opening = opening.unwrap();
-    let standing = |n: &psyche_types::Note| n.text.contains("metric units");
+    let standing = |n: &psys_types::Note| n.text.contains("metric units");
     assert!(opening.iter().any(standing), "{opening:?}");
 
     nothing_leaks(&year, &url).await;
@@ -445,7 +445,7 @@ async fn ties(year: &Year, day: u64) {
         for pair in hits.audit.windows(2) {
             let [a, b] = [pair[0].1.reason, pair[1].1.reason];
             let use_of =
-                |r: psyche_cognition::mind::recall::RankReason| (r.effective_bucket, r.recency);
+                |r: psys_cognition::mind::recall::RankReason| (r.effective_bucket, r.recency);
             let tied = a.relevance == b.relevance && use_of(a) >= use_of(b);
             assert!(a.relevance > b.relevance || tied, "{a:?} {b:?}");
         }

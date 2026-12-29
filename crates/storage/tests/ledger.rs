@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 mod common;
 use common::Temp;
-use psyche_storage::recovery::{Error, Ledger};
+use psys_storage::recovery::{Error, Ledger};
 use std::{
     fs,
     sync::atomic::{AtomicUsize, Ordering},

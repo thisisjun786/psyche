@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 mod common;
 
-use psyche_outlets::{At, BoxFuture, Cancel, Json, Owner, commit::*, model::*, run::*};
-use psyche_runtime::{
+use psys_outlets::{At, BoxFuture, Cancel, Json, Owner, commit::*, model::*, run::*};
+use psys_runtime::{
     drive::{Driver, Outcome, Runner, seat::FileSeat},
     host::private::PrivateHost,
 };

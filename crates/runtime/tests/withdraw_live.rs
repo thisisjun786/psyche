@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: MIT
-use psyche_outlets::{
+use psys_outlets::{
     BoxFuture,
     commit::{Claim, Claimed, Commit, Committed, Proposal, Record, RecordReader, Step, StepKey},
     model::{Answering, Model},
     store::StoreError,
 };
-use psyche_permission::{Gate, Rules};
-use psyche_record::FileStore;
-use psyche_runtime::{
+use psys_permission::{Gate, Rules};
+use psys_record::FileStore;
+use psys_runtime::{
     EventKind, How, Icarus, Live, Parts, SessionSeat, Stopped, delegate_tool, drive::seat::FileSeat,
 };
-use psyche_types::*;
+use psys_types::*;
 use serde_json::{Value, json};
 use std::{
     sync::{Arc, Mutex},
@@ -60,8 +60,8 @@ impl SendPoint {
 struct Script(Format, mpsc::UnboundedSender<SendPoint>);
 impl Model for Script {
     fn wire(&self, request: &Request) -> Result<Wire, ModelError> {
-        let account = psyche_outlets::wire::affinity(request, b"runtime-tests");
-        psyche_outlets::wire::wire(request, self.0, &account)
+        let account = psys_outlets::wire::affinity(request, b"runtime-tests");
+        psys_outlets::wire::wire(request, self.0, &account)
     }
 
     fn send<'a>(
@@ -291,7 +291,7 @@ async fn in_flight(format: Format, copy: bool) {
     let next = sends.recv().await.unwrap();
     let messages = next.messages();
     let assistant = messages.iter().find(|m| m["role"] == "assistant").unwrap();
-    assert_eq!(assistant["content"][0]["text"], psyche_record::WITHDRAWN);
+    assert_eq!(assistant["content"][0]["text"], psys_record::WITHDRAWN);
     let result = messages.last().unwrap();
     match format {
         Format::Messages => {
@@ -299,12 +299,12 @@ async fn in_flight(format: Format, copy: bool) {
             let block = &result["content"][0];
             assert_eq!(block["type"], "tool_result");
             assert_eq!(block["tool_use_id"], "survey");
-            assert_eq!(block["content"], psyche_record::WITHDRAWN);
+            assert_eq!(block["content"], psys_record::WITHDRAWN);
         }
         Format::Responses => {
             assert_eq!(result["type"], "function_call_output");
             assert_eq!(result["call_id"], "survey");
-            assert_eq!(result["output"], psyche_record::WITHDRAWN);
+            assert_eq!(result["output"], psys_record::WITHDRAWN);
         }
     }
     assert!(!next.body.to_string().contains(WORDS));
@@ -329,7 +329,7 @@ async fn forgetting_in_flight_cleans_the_child_task_and_late_echoes() {
     }
 }
 
-async fn ended(events: &mut psyche_runtime::Events) -> Option<Reset> {
+async fn ended(events: &mut psys_runtime::Events) -> Option<Reset> {
     let mut used = Vec::new();
     loop {
         match events.recv().await.unwrap().kind {
@@ -501,7 +501,7 @@ async fn a_pending_yes_cannot_launch_a_rewritten_child_task() {
         }
     };
     live.forget(source(id)).await.unwrap();
-    live.answer(question, psyche_runtime::Decision::Yes)
+    live.answer(question, psys_runtime::Decision::Yes)
         .await
         .unwrap();
     let next = sends.recv().await.unwrap();

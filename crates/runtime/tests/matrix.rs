@@ -3,14 +3,14 @@
 //! legitimately change when a plug adds text, so compare independent requests.
 mod common;
 
-use psyche_outlets::{
+use psys_outlets::{
     BoxFuture, Cancel, Json, Owner,
     model::*,
     outlets::*,
     plug_test,
     run::{Host, Lane, Limits, Private, PrivateEnd, Shape, Urgency},
 };
-use psyche_runtime::host::{
+use psys_runtime::host::{
     dispatch::{Dispatcher, Failure, Reason},
     private::PrivateHost,
 };

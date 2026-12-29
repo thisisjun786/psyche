@@ -23,7 +23,7 @@ done
 temp=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/design-map.XXXXXXXX")
 trap 'rm -rf "$temp"' EXIT
 
-cli=(cargo run --locked --quiet -p psyche-method --bin psyche-design-map --)
+cli=(cargo run --locked --quiet -p psys-method --bin psyche-design-map --)
 "${cli[@]}" check --dir "$root"
 doc="$temp/DESIGN-MAP.md"
 if [[ $publish == true ]]; then

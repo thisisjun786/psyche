@@ -3,7 +3,7 @@
 //! the provider refuses it. A size that is too small only shortens earlier.
 //! A name missing here has no default and waits for the refusal.
 use crate::calls::Endpoint;
-use psyche_model::Provider;
+use psys_model::Provider;
 use std::ffi::OsStr;
 
 const SETTING: &str = "PSYCHE_CONTEXT_WINDOW";

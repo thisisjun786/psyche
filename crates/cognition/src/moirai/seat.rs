@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-use psyche_outlets::{At, BoxFuture, Json, Owner, commit::*, outlets::SourceRef, seat_test::Bench};
+use psys_outlets::{At, BoxFuture, Json, Owner, commit::*, outlets::SourceRef, seat_test::Bench};
 use std::{
     collections::BTreeMap,
     fs::{self, File},

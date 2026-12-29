@@ -2,9 +2,9 @@
 //! The view is disposable. Vectors are local to a ledger and a named model.
 use crate::ledger::{Ledger, reference};
 use anyhow::{Result, anyhow, ensure};
-use psyche_cognition::mind::ports::{Batch, Embed, EmbeddingSpace, Use, View};
-use psyche_embed::{LocalEmbed, LocalJudge};
-use psyche_outlets::{Cancel, Owner};
+use psys_cognition::mind::ports::{Batch, Embed, EmbeddingSpace, Use, View};
+use psys_embed::{LocalEmbed, LocalJudge};
+use psys_outlets::{Cancel, Owner};
 use rusqlite::{OptionalExtension, params};
 use serde_json::{Value, json};
 use std::{
@@ -34,13 +34,13 @@ impl Models {
                 .map(PathBuf::from)
                 .unwrap_or_else(|| home.join("models")),
             embed: env::var("PSYCHE_EMBED_MODEL")
-                .unwrap_or_else(|_| psyche_embed::DEFAULT_EMBED.into()),
+                .unwrap_or_else(|_| psys_embed::DEFAULT_EMBED.into()),
             judge: env::var("PSYCHE_JUDGE_MODEL")
                 .ok()
                 .filter(|m| m != "none")
                 .map(|id| {
                     if id == "default" {
-                        psyche_embed::DEFAULT_JUDGE.into()
+                        psys_embed::DEFAULT_JUDGE.into()
                     } else {
                         id
                     }
@@ -49,9 +49,9 @@ impl Models {
     }
 
     pub fn fetch(&self) -> Result<Value> {
-        psyche_embed::fetch(&self.cache, &self.embed)?;
+        psys_embed::fetch(&self.cache, &self.embed)?;
         if let Some(judge) = &self.judge {
-            psyche_embed::fetch(&self.cache, judge)?;
+            psys_embed::fetch(&self.cache, judge)?;
         }
         Ok(json!({"embed":self.embed,"judge":self.judge}))
     }
@@ -85,8 +85,8 @@ pub const DATABASE: &str = "PSYCHE_MIND_DATABASE_URL";
 
 pub async fn view(embed: &dyn Embed) -> Result<Box<dyn View>> {
     use deadpool_postgres::{Manager, Pool};
-    use psyche_cognition::mind::recall::MemoryView;
-    use psyche_recall_pg::PgView;
+    use psys_cognition::mind::recall::MemoryView;
+    use psys_recall_pg::PgView;
     use tokio_postgres::{Config, NoTls};
 
     let Some(url) = env::var_os(DATABASE) else {

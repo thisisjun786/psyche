@@ -2,8 +2,8 @@
 //! Journal payloads for shortening and child sessions. The enclosing record
 //! supplies the sequence number when reporting damage.
 
-use psyche_outlets::store::StoreError;
-use psyche_types::{
+use psys_outlets::store::StoreError;
+use psys_types::{
     Anchors, ChildFirst, ChildGrant, ChildHow, ChildSettled, ChildStarted, Json, Limits, Note,
     Owner, Seen, SessionKey, Shortened, SourceRef,
 };

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 use super::*;
 use crate::mind::recall::{Evidence, Query, Ranked, Ranking, Roots, roots};
-use psyche_outlets::past::Of;
+use psys_outlets::past::Of;
 
 fn source(n: u64) -> Ref {
     line(n, 1, "").source

@@ -8,7 +8,7 @@ cargo test --manifest-path tests/seat-kit/Cargo.toml --locked -- --nocapture
 SEAT_KIT_SEED=42 SEAT_KIT_LONG=1 cargo test --manifest-path tests/seat-kit/Cargo.toml --locked -- --nocapture
 ```
 
-Use `seat-kit` as a path dev-dependency. Implement `psyche_outlets::seat_test::Bench`
+Use `seat-kit` as a path dev-dependency. Implement `psys_outlets::seat_test::Bench`
 and pass a factory from a directory to a bench. A directory identifies one fresh
 seat. Every open in either process must reach the same durable data, including
 when the factory maps the directory to a database address. Override `Bench::block`

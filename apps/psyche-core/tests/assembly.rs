@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
-use psyche_kit::assembly::assemble;
-use psyche_outlets::BoxFuture;
-use psyche_outlets::outlets::{
+use psys_kit::assembly::assemble;
+use psys_outlets::BoxFuture;
+use psys_outlets::outlets::{
     Cx, Instructing, Opening, OpeningIn, Outlet, Plug, PlugError, Plugs, Without,
 };
-use psyche_types::{At, Cancel, Instructions, Note, Owner, Seen, SourceRef};
+use psys_types::{At, Cancel, Instructions, Note, Owner, Seen, SourceRef};
 
 fn opening() -> (OpeningIn, Cx) {
     let input = OpeningIn {

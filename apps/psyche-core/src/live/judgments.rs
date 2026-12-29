@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 //! What the agent asks its judge: which memories fit and whether to speak first.
 use super::*;
-use psyche_behavior::advice::{Decision, speak_first};
-use psyche_cognition::mind::recall::TypedJudge;
-use psyche_kit::judgments::Route;
-pub(crate) use psyche_kit::judgments::{CONFIDENCE, Judge, Watched};
-use psyche_model::judgment::JudgmentGateway;
-use psyche_outlets::Cancel;
+use psys_behavior::advice::{Decision, speak_first};
+use psys_cognition::mind::recall::TypedJudge;
+use psys_kit::judgments::Route;
+pub(crate) use psys_kit::judgments::{CONFIDENCE, Judge, Watched};
+use psys_model::judgment::JudgmentGateway;
+use psys_outlets::Cancel;
 
 const OUTAGE: &str = "The judgment server (PSYCHE_JUDGMENT_URL) failed three times in a row. \
      The conversation goes on without it, and nothing is said unprompted \
@@ -60,7 +60,7 @@ pub(super) fn judge(
     dedicated: Option<Arc<Route>>,
     (tiers, opening): (&tiers::Tiers, &Opening),
     seat: Arc<dyn Commit>,
-    owner: psyche_types::Owner,
+    owner: psys_types::Owner,
 ) -> Judge {
     match dedicated {
         Some(route) => Judge::Dedicated(route),

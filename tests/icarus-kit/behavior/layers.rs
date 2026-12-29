@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-use psyche_behavior::Definition;
-use psyche_method::start::{Procedure, Registration};
+use psys_behavior::Definition;
+use psys_method::start::{Procedure, Registration};
 use std::collections::BTreeMap;
 
 pub fn arms(declared: &[String], tools: &[&str]) -> BTreeMap<&'static str, String> {

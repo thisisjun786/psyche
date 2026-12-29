@@ -3,8 +3,8 @@ use crate::{
     Result, error,
     input::{Fixture, Group},
 };
-use psyche_cognition::mind::engine::NAME;
-use psyche_outlets::{
+use psys_cognition::mind::engine::NAME;
+use psys_outlets::{
     At,
     commit::{Claim, Claimed, Commit, Committed, Record, RecordReader},
 };
@@ -17,9 +17,9 @@ use std::{
 };
 
 #[cfg(not(feature = "postgres"))]
-pub type Seat = psyche_runtime::drive::seat::FileSeat;
+pub type Seat = psys_runtime::drive::seat::FileSeat;
 #[cfg(feature = "postgres")]
-pub type Seat = psyche_seat_pg::PostgresSeat;
+pub type Seat = psys_seat_pg::PostgresSeat;
 
 pub async fn open(interrupt: bool) -> Result<Seat> {
     let name = env::var("SEAT")?;

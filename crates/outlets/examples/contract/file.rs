@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //! The text of the contract file. It lives outside the library, which needs no JSON.
-use psyche_outlets::contract::{Contract, OutletShape, Shape};
+use psys_outlets::contract::{Contract, OutletShape, Shape};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 

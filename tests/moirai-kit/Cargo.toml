@@ -9,14 +9,14 @@ publish = false
 license = "MIT"
 
 [dev-dependencies]
-psyche-cognition = { path = "../../crates/cognition" }
-psyche-mock-gateway = { path = "../../crates/mock-gateway" }
-psyche-model = { path = "../../crates/model" }
-psyche-outlets = { path = "../../crates/outlets", features = ["requests"] }
-psyche-permission = { path = "../../crates/permission" }
-psyche-record = { path = "../../crates/record" }
-psyche-runtime = { path = "../../crates/runtime" }
-psyche-types = { path = "../../crates/types" }
+psys-cognition = { path = "../../crates/cognition" }
+psys-mock-gateway = { path = "../../crates/mock-gateway" }
+psys-model = { path = "../../crates/model" }
+psys-outlets = { path = "../../crates/outlets", features = ["requests"] }
+psys-permission = { path = "../../crates/permission" }
+psys-record = { path = "../../crates/record" }
+psys-runtime = { path = "../../crates/runtime" }
+psys-types = { path = "../../crates/types" }
 serde_json = { version = "1", features = ["preserve_order"] }
 tempfile = "3"
 tokio = { version = "1", features = ["macros", "rt", "time"] }

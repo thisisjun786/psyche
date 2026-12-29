@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pub mod seat;
 use crate::*;
-use contracts::{At, Json, Owner, commit::*, run::*, seat_test::block};
+use psys_outlets::{At, Json, Owner, commit::*, run::*, seat_test::block};
 use seat::Seat;
 use std::sync::Arc;
 

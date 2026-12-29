@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 use super::*;
 use crate::{Validated, codec, identity, past};
-use psyche_permission::fingerprint;
+use psys_permission::fingerprint;
 use serde_json::json;
 use std::collections::{BTreeMap, HashSet};
 

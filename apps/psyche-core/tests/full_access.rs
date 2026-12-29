@@ -3,8 +3,8 @@
 //! provider's requests. Every reply is scripted.
 mod support;
 
-use psyche_record::Sessions;
-use psyche_types::{Entry, How, Item, Owner, SessionKey};
+use psys_record::Sessions;
+use psys_types::{Entry, How, Item, Owner, SessionKey};
 use serde_json::{Value, json};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;

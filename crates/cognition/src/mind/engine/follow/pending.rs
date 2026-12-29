@@ -6,7 +6,7 @@ use crate::mind::{
     claim::{Moment, Span, Verdict},
     ports::{Difference, Hit, Impact, IndexedLine, Inspection, Item, Kept, Scope, View, Walk},
 };
-use psyche_outlets::{BoxFuture, outlets::SourceRef};
+use psys_outlets::{BoxFuture, outlets::SourceRef};
 use std::{collections::HashSet, sync::Arc};
 
 impl Engine {
@@ -213,7 +213,7 @@ mod tests {
     use super::*;
     use crate::mind::claim::{Claim, Kind, Quote, Relation};
     use crate::mind::recall::MemoryView;
-    use psyche_outlets::seat_test::block;
+    use psys_outlets::seat_test::block;
 
     fn claim(kind: Kind, holder: &str, object: &str) -> Claim {
         Claim {

@@ -3,9 +3,9 @@
 //! their own delivery indexes and must not be asked for the same notes twice.
 use super::*;
 use crate::{Module, host::session::Error};
-use psyche_outlets::BoxFuture;
-use psyche_record::{Session, Store};
-use psyche_types::Entry;
+use psys_outlets::BoxFuture;
+use psys_record::{Session, Store};
+use psys_types::Entry;
 use std::time::Duration;
 
 trait RetryLog: Send {

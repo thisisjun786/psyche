@@ -3,7 +3,7 @@ use std::io::{self, Cursor, Read};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use psyche_method::{
+use psys_method::{
     Asset, Change, Draft, Error, Layer, Library, Package, Publisher, Summary, Trial,
 };
 use sha2::{Digest, Sha256};
@@ -512,7 +512,7 @@ fn late_reports_remove_only_the_bad_fallback_in_the_reported_domain() {
 
 #[test]
 fn assembly_rejects_a_method_pinned_for_another_domain() {
-    use psyche_method::kit::{Assembly, Kit, Playbook, Scenario};
+    use psys_method::kit::{Assembly, Kit, Playbook, Scenario};
     let mut library = Library::default();
     let draft = package("scan", "check tax").draft().unwrap();
     pass(&mut library, "tax", &draft);
@@ -559,7 +559,7 @@ fn all_reports_from_in_flight_runs_become_required_regressions_after_withdrawal(
 
 #[test]
 fn coding_requires_both_a_declaration_and_real_tools() {
-    use psyche_method::start::{Procedure, Registration};
+    use psys_method::start::{Procedure, Registration};
     let tools = ["read".to_owned(), "edit".into(), "shell".into()];
     let capabilities = ["coding".to_owned()];
     for declared in [false, true] {
@@ -619,7 +619,7 @@ fn only_a_human_request_opens_a_restricted_playbook() {
 
 #[test]
 fn portable_workflows_do_not_prescribe_unavailable_host_commands() {
-    use psyche_method::start::{Procedure, Registration};
+    use psys_method::start::{Procedure, Registration};
     for how in ["verify", "write"] {
         let body = Registration {
             procedure: Procedure::Conversation(how, "topic"),

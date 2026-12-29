@@ -119,7 +119,7 @@ impl Memories for Notes {
         &'a self,
         who: &'a Owner,
         _: At,
-    ) -> contracts::BoxFuture<'a, Result<Option<Memory>, WorkerError>> {
+    ) -> psys_outlets::BoxFuture<'a, Result<Option<Memory>, WorkerError>> {
         Box::pin(async move {
             Ok(Some(Memory {
                 source: SourceRef {

@@ -2,7 +2,7 @@
 //! Per-turn advice in up to three batches. Questions that need an earlier
 //! answer wait for the next batch. The result is a recommendation only.
 use super::{Decision, Reason, Turn, choices, resolve, select, silent};
-use psyche_outlets::{Cancel, judgment::*};
+use psys_outlets::{Cancel, judgment::*};
 use std::{future::poll_fn, pin::pin, task::Poll};
 
 /// Only this many entries of each list are judged. Supply the best first.

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 use super::*;
-use psyche_permission::Allowed;
+use psys_permission::Allowed;
 
 fn token(gate: &Gate, kind: Kind) -> Allowed {
     let call = Call {

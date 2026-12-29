@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
-use psyche_cognition::moirai::{Recall, Remember};
-use psyche_outlets::commit::RecordReader;
-use psyche_outlets::{
+use psys_cognition::moirai::{Recall, Remember};
+use psys_outlets::commit::RecordReader;
+use psys_outlets::{
     At, BoxFuture, Cancel, Owner,
     commit::Commit,
     outlets::{Cx, Heard, HeardIn, Note, Plug, Plugs, Seen, SourceRef},
     past::{By, Line, What},
 };
-use psyche_runtime::{
+use psys_runtime::{
     SessionSeat,
     drive::seat::FileSeat,
     host::{
@@ -15,7 +15,7 @@ use psyche_runtime::{
         graph::{GraphIndex, GraphRecall, RecordLinks},
     },
 };
-use psyche_seat_pg::{PostgresSeat, local_config};
+use psys_seat_pg::{PostgresSeat, local_config};
 use std::{env, future::pending, sync::Arc, time::Duration};
 use tokio::{sync::mpsc, time::timeout};
 
@@ -149,7 +149,7 @@ fn indexed(
 fn dispatch(recall: impl Plug<Heard> + 'static) -> Dispatcher {
     let mut plugs = Plugs::default();
     plugs.heard.push(Box::new(recall));
-    psyche_cognition::moirai::require(&mut plugs);
+    psys_cognition::moirai::require(&mut plugs);
     Dispatcher::new(plugs).unwrap()
 }
 

@@ -1,6 +1,6 @@
 # Assembly kit
 
-`psyche-kit` holds the parts of a core that every product would otherwise write
+`psys-kit` holds the parts of a core that every product would otherwise write
 again: privacy exclusions, supervision of background engines, memory actions,
 withdrawal, session tools and the order in which contributions reach a run.
 The [runtime](../runtime/README.md) runs one session. The kit joins engines
@@ -9,7 +9,7 @@ engines and model.
 
 The kit names no engine and depends on none, nor on a model gateway. The
 [layer check](../../scripts/ci/check_icarus_layers.py) refuses such a dependency.
-[`psyche-second-core`](../second-core/README.md) is a small core built this way.
+[`psys-second-core`](../second-core/README.md) is a small core built this way.
 
 ## Assemble a core
 
@@ -64,5 +64,5 @@ for the person go through [`Report`](src/lib.rs) and hold no conversation text.
 ## Test
 
 ```sh
-cargo test --locked -p psyche-kit
+cargo test --locked -p psys-kit
 ```

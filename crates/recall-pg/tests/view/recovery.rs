@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MIT
 use super::*;
-use psyche_cognition::mind::{
+use psys_cognition::mind::{
     engine::{Engine, NAME, kind},
     recall::MemoryView,
 };
-use psyche_outlets::{
+use psys_outlets::{
     At, BoxFuture, Cancel, Embed, Json, PortError, Use,
     commit::{Claimed, Commit, Committed, Proposal, Step, StepKey, Unsure},
     outlets::{Cx, Heard, HeardIn, OpeningIn, Plug, SourceRef},
@@ -357,7 +357,7 @@ async fn incompatible(f: Fixture, other: bool, wider: bool) {
         if known {
             assert_eq!(
                 f.view.bind_embedding(&f.owner, "test", 2).await.unwrap(),
-                psyche_cognition::mind::ports::EmbeddingSpace::Compatible
+                psys_cognition::mind::ports::EmbeddingSpace::Compatible
             );
         }
         assert!(

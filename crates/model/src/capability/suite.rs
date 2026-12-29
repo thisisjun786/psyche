@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! One short trial per option. Its answer is fixed, so the output shows
 //! whether the option worked.
-use psyche_outlets::{
+use psys_outlets::{
     Use,
     capability::{Capability, Lane, Trial},
     image::{Frame, ImageRequest, Mask, Picture},
@@ -9,7 +9,7 @@ use psyche_outlets::{
     model::{Affinity, Block, Instructions, Message, Request, Role, Tool},
     thinking::Thinking,
 };
-use psyche_types::{Json, Lane as Queue, Shape};
+use psys_types::{Json, Lane as Queue, Shape};
 
 /// A blue left half and a yellow right half, 64 by 64 pixels.
 const PICTURE: &str = "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAMAAACdt4HsAAAABlBMVEUAAP///wBW3nahAAAAKklEQVR42u3MQREAAAwCINe/9CL49yAASXFFBAKBQCAQCAQCgUAgEKwHD5QACAGx6jEAAAAAAElFTkSuQmCC";

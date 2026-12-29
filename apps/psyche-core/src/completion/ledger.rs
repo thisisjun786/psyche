@@ -2,9 +2,9 @@
 //! One immutable chain per owner and work ID, shared by ordered and concurrent work.
 use super::{Edition, Output, Report, Result, orchestration::Plan};
 use crate::live::Wall;
-use psyche_model::Clock;
-use psyche_outlets::commit::{Claimed, Commit, Committed, Proposal, Step, StepKey};
-use psyche_types::{Json, Owner, SourceRef};
+use psys_model::Clock;
+use psys_outlets::commit::{Claimed, Commit, Committed, Proposal, Step, StepKey};
+use psys_types::{Json, Owner, SourceRef};
 use serde::Serialize;
 use std::{
     os::unix::fs::MetadataExt,
@@ -248,7 +248,7 @@ impl<'a> Ledger<'a> {
 }
 
 pub(super) mod owner {
-    use psyche_types::Owner;
+    use psys_types::Owner;
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
     pub fn serialize<S: Serializer>(owner: &Owner, serializer: S) -> Result<S::Ok, S::Error> {

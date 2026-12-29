@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 use std::sync::Mutex;
 
-use psyche_outlets::{Cancel, run::Urgency};
+use psys_outlets::{Cancel, run::Urgency};
 
 #[derive(Default)]
 pub(super) struct Priority(Mutex<Active>);

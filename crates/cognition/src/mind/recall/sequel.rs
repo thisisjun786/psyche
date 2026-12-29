@@ -4,7 +4,7 @@
 //! for the turns that follow it in the same conversation.
 use super::{Query, chain::Link, wording};
 use crate::mind::ports::{Item, View};
-use psyche_outlets::commit::Unsure;
+use psys_outlets::commit::Unsure;
 
 /// Places where the event may have been told, best first.
 const ANCHORS: usize = 2;

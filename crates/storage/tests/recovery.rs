@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-use psyche_storage::{
+use psys_storage::{
     large_files::{Bucket, LargeFiles, Sha256},
     recovery::{Checkpoint, Error, Ledger, Plan, Role},
 };
@@ -51,7 +51,7 @@ async fn databases<F: Future<Output = ()> + Send + 'static>(
             .unwrap();
         let mut db = connect(config.dbname(name)).await;
         let tx = db.transaction().await.unwrap();
-        psyche_storage::schema::install(&tx).await.unwrap();
+        psys_storage::schema::install(&tx).await.unwrap();
         tx.commit().await.unwrap();
         db.batch_execute(
             "CREATE EXTENSION vector; CREATE SCHEMA app;
@@ -897,7 +897,7 @@ async fn product_schemas_follow_seat_visibility_and_withdrawal_across_restore() 
 }
 
 async fn check_products(mut db: Client, mut target: Client, dir: Temp) {
-    use psyche_storage::products::{bind, migrate, scope};
+    use psys_storage::products::{bind, migrate, scope};
     use std::collections::BTreeMap;
     let (log, files, _) = seed(&mut db, &dir).await;
     let create = "CREATE TABLE items (body text)";
@@ -1155,7 +1155,7 @@ async fn manually_registered_product_prefix_still_restores() {
 #[tokio::test]
 async fn product_inserts_wait_for_revisions_but_updates_do_not_wait_on_withdrawal() {
     databases(|mut db, _, dir| async move {
-        use psyche_storage::products::migrate;
+        use psys_storage::products::migrate;
         seed(&mut db, &dir).await;
         let schemas = [(
             "product_mail".into(),
@@ -1356,7 +1356,7 @@ async fn unsupported_seat_history_stops_restore_before_import() {
 
 #[tokio::test]
 async fn rotation_only_prunes_verified_sets_and_keeps_foreign_directories() {
-    use psyche_storage::recovery::Backups;
+    use psys_storage::recovery::Backups;
     databases(|mut source, _, dir| async move {
         let (log, files, _) = seed(&mut source, &dir).await;
         let folder = dir.0.join("sets");
@@ -1429,7 +1429,7 @@ async fn rotation_only_prunes_verified_sets_and_keeps_foreign_directories() {
 
 #[tokio::test]
 async fn broken_source_or_file_cannot_displace_the_last_good_set_or_leak_staging() {
-    use psyche_storage::recovery::Backups;
+    use psys_storage::recovery::Backups;
     databases(|mut source, mut target, dir| async move {
         let (log, files, _) = seed(&mut source, &dir).await;
         let root = dir.0.join("sets");
@@ -1470,7 +1470,7 @@ async fn broken_source_or_file_cannot_displace_the_last_good_set_or_leak_staging
 
 #[tokio::test]
 async fn historical_inventory_survives_registration_changes_and_free_sequences_are_refused() {
-    use psyche_storage::recovery::Backups;
+    use psys_storage::recovery::Backups;
     databases(|mut source, _, dir| async move {
         let (log, files, _) = seed(&mut source, &dir).await;
         let root = dir.0.join("sets");

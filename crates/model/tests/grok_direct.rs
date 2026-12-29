@@ -2,16 +2,16 @@
 //! Grok over HTTP with the product's own sign-in, against a local server.
 #![cfg(unix)]
 
-use psyche_model::{
+use psys_model::{
     Clock, Gateway, GrokSession, OAuthClient, Provider, SignIn, Subscription,
     subscription_diagnostic,
 };
-use psyche_outlets::{
+use psys_outlets::{
     Cancel,
     model::{Model, ModelError, Piece, Stop},
     usage::Measurement,
 };
-use psyche_types::{Affinity, At, Block, ConversationItem, Json, Lane, Request, Role, Tool};
+use psys_types::{Affinity, At, Block, ConversationItem, Json, Lane, Request, Role, Tool};
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
@@ -549,7 +549,7 @@ fn a_cancelled_request_still_saves_the_renewed_sign_in() {
     assert_eq!(error, Some(ModelError::Cancelled));
     drop(caller);
     assert_ne!(xai.stored("work")["refresh"], "renewed-refresh-token-0");
-    assert!(psyche_model::settle(Duration::from_secs(10)));
+    assert!(psys_model::settle(Duration::from_secs(10)));
     assert_eq!(xai.stored("work")["refresh"], "renewed-refresh-token-0");
 }
 
@@ -569,7 +569,7 @@ async fn a_cancelled_renewal_that_sent_nothing_does_not_hold_up_the_program() {
         cancel.cancel();
     });
     assert_eq!(result.err(), Some(ModelError::Cancelled));
-    let settled = tokio::task::spawn_blocking(|| psyche_model::settle(Duration::from_secs(10)));
+    let settled = tokio::task::spawn_blocking(|| psys_model::settle(Duration::from_secs(10)));
     assert!(settled.await.unwrap());
     lock.unlock().unwrap();
     tokio::time::sleep(Duration::from_millis(200)).await;

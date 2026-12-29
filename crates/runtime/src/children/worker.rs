@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! Compare a worker's claims to the approved output list and the files left
 //! in its fresh private directory. The caller must first reap the entire tree.
-use psyche_outlets::worker::Artifact;
+use psys_outlets::worker::Artifact;
 use std::{fs, path::Path};
 
 /// Trusted instructions for a fresh worker. A kit can narrow a grant,
@@ -18,7 +18,7 @@ impl Worker {
             .is_none_or(|tools| tools.iter().any(|name| name == tool))
     }
 
-    pub fn compatible(&self, grant: &psyche_types::ChildGrant) -> bool {
+    pub fn compatible(&self, grant: &psys_types::ChildGrant) -> bool {
         self.kit_tools.as_ref().is_none_or(|tools| {
             !tools.is_empty()
                 && tools.len() == grant.tools.len()
@@ -70,8 +70,8 @@ pub fn verify(root: &Path, outputs: &[String], claims: Vec<Artifact>) -> Option<
 
 /// A dedicated external child delivers the checked receipts in journal order.
 /// Its model cannot substitute an answer for a missing or uncertain result.
-pub fn settlement(items: &[psyche_types::Item]) -> (&'static str, Option<String>) {
-    use psyche_types::{Entry, How};
+pub fn settlement(items: &[psys_types::Item]) -> (&'static str, Option<String>) {
+    use psys_types::{Entry, How};
     let mut receipts = Vec::new();
     let mut failed = false;
     for item in items {

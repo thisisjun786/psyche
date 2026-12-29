@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 //! Two real builds of Psyche, one migration apart, on a managed PostgreSQL.
 //! Run with tests/update.sh, which makes the later build.
-use psyche_seat_pg::PostgresSeat;
-use psyche_storage::{
+use psys_seat_pg::PostgresSeat;
+use psys_storage::{
     large_files::Sha256,
     recovery::{Ledger, forge::Forge},
     server::Server,

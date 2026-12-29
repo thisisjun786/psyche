@@ -8,7 +8,7 @@ mod required;
 
 use call::Slot;
 pub use call::{Clock, SystemClock};
-use psyche_outlets::{Cancel, model::Instructions, outlets::*};
+use psys_outlets::{Cancel, model::Instructions, outlets::*};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, HashSet},
@@ -87,7 +87,7 @@ pub struct Report<T> {
 pub type Notes = Vec<(String, Note)>;
 pub type Parts = Vec<(String, Instructions)>;
 
-type DeliveryRestore = dyn Fn(&psyche_types::SessionKey, &[(String, Note)]) + Send + Sync;
+type DeliveryRestore = dyn Fn(&psys_types::SessionKey, &[(String, Note)]) + Send + Sync;
 
 pub struct Dispatcher {
     pub(crate) restore: Option<Box<DeliveryRestore>>,
@@ -210,7 +210,7 @@ impl Dispatcher {
     /// The host must select only the names belonging to that collector.
     pub fn with_delivery_restore(
         mut self,
-        restore: impl Fn(&psyche_types::SessionKey, &[(String, Note)]) + Send + Sync + 'static,
+        restore: impl Fn(&psys_types::SessionKey, &[(String, Note)]) + Send + Sync + 'static,
     ) -> Self {
         self.restore = Some(Box::new(restore));
         self
@@ -330,7 +330,7 @@ impl Dispatcher {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use psyche_outlets::BoxFuture;
+    use psys_outlets::BoxFuture;
 
     struct Dawn;
     impl Outlet for Dawn {

@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 //! What the command says about a withdrawal. The kit decides what to withdraw.
 use crate::protocol::Event;
-use psyche_kit::forget::{Requested, numbers};
-use psyche_types::SessionKey;
+use psys_kit::forget::{Requested, numbers};
+use psys_types::SessionKey;
 use std::path::Path;
 
 /// `connected` is whether this folder keeps engine records in PostgreSQL.
 pub(crate) fn receipt(
     id: u64,
     seq: u64,
-    result: Result<(), psyche_runtime::Error>,
+    result: Result<(), psys_runtime::Error>,
     connected: bool,
 ) -> Event {
     match result {

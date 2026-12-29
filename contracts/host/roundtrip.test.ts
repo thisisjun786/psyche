@@ -8,7 +8,7 @@ test('an external host completes a session over the public pipe', { timeout: 60_
   const cleanup = new AsyncDisposableStack()
   t.after(() => cleanup.disposeAsync())
   const harbor = spawn('cargo', [
-    'run', '--quiet', '--locked', '-p', 'psyche-outlets', '--features', 'host', '--example', 'harbor',
+    'run', '--quiet', '--locked', '-p', 'psys-outlets', '--features', 'host', '--example', 'harbor',
   ])
   const { closed } = await connect(harbor, cleanup)
   const { run, expect } = await probe(harbor)

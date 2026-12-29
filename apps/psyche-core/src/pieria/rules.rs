@@ -8,16 +8,16 @@ use crate::{
         CorrectionKind, CorrectionOrigin, Event, RuleAdvice, RuleDecision, RuleState, RuleView,
     },
 };
-use psyche_behavior::adaptation::{
+use psys_behavior::adaptation::{
     Case, Core, Correction, Kind, Origin, Rule, Scope, Status, Verdict,
 };
-use psyche_kit::{exclusions::Exclusions, seat::CoreSeat};
-use psyche_outlets::{
+use psys_kit::{exclusions::Exclusions, seat::CoreSeat};
+use psys_outlets::{
     BoxFuture,
     outlets::{Cx, Heard, HeardIn, Plug, PlugError},
 };
-use psyche_record::Sessions;
-use psyche_types::{Cancel, Note, Seen, SessionKey, SourceRef};
+use psys_record::Sessions;
+use psys_types::{Cancel, Note, Seen, SessionKey, SourceRef};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -375,7 +375,7 @@ impl Adaptation {
     /// on, use commas". Only their words count, and the case stays narrow: it
     /// holds here until they change or withdraw it.
     pub async fn hear(&self, source: SourceRef, message: &str) -> Result<bool, &'static str> {
-        if !psyche_behavior::speech::correction(message) {
+        if !psys_behavior::speech::correction(message) {
             return Ok(false);
         }
         let own: Vec<_> = message
@@ -689,7 +689,7 @@ impl Adaptation {
         // Notes carried past a shortening lose their plug name.
         shown.retain(|(name, _)| name.is_empty() || name == NOTE);
         let sources: Vec<_> = shown.iter().flat_map(|(_, n)| n.from.clone()).collect();
-        let gone = psyche_runtime::host::fallen(self.log.seat.as_ref(), &sources)
+        let gone = psys_runtime::host::fallen(self.log.seat.as_ref(), &sources)
             .await
             .map_err(|e| e.0)?;
         shown.retain(|(_, n)| n.from.iter().all(|source| !gone.contains(source)));

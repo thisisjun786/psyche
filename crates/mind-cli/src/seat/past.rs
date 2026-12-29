@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 use super::Seat;
 use crate::ledger::Ledger;
-use psyche_cognition::mind::claim::Moment;
-use psyche_outlets::{
+use psys_cognition::mind::claim::Moment;
+use psys_outlets::{
     At, BoxFuture, Owner,
     commit::Unsure,
     outlets::SourceRef,

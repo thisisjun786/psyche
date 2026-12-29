@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: MIT
 //! Observe what enters the adapter and the exact bytes handed to the transport.
-use psyche_outlets::{
+use psys_outlets::{
     BoxFuture,
     model::{Answering, Model},
     outlets::Cx,
     run::{Host, Looks, WorkerError},
     store::StoreError,
 };
-use psyche_permission::{Gate, Rules};
-use psyche_record::FileStore;
-use psyche_runtime::{EventKind, How, Icarus, Parts, host::private::PrivateHost};
-use psyche_types::*;
+use psys_permission::{Gate, Rules};
+use psys_record::FileStore;
+use psys_runtime::{EventKind, How, Icarus, Parts, host::private::PrivateHost};
+use psys_types::*;
 use std::{
     collections::VecDeque,
     sync::{Arc, Mutex},
@@ -38,7 +38,7 @@ impl Answering for Stream {
 impl Model for Capture {
     fn wire(&self, request: &Request) -> Result<Wire, ModelError> {
         self.requests.lock().unwrap().push(request.clone());
-        psyche_outlets::wire::wire(request, Format::Messages, "stable")
+        psys_outlets::wire::wire(request, Format::Messages, "stable")
     }
 
     fn send<'a>(
@@ -357,10 +357,7 @@ async fn open_live(
     });
     parts.hidden = hidden;
     if let Some(name) = &model.summary_model {
-        parts.summary_model = Some(psyche_runtime::SummaryModel::new(
-            name.clone(),
-            model.clone(),
-        ));
+        parts.summary_model = Some(psys_runtime::SummaryModel::new(name.clone(), model.clone()));
     }
     let key = SessionKey {
         owner: run.owner,
@@ -409,10 +406,10 @@ async fn open_live(
         .unwrap();
     }
     if let Some(part) = session.health().cause() {
-        assert_eq!(part, psyche_runtime::Module::Gateway);
+        assert_eq!(part, psys_runtime::Module::Gateway);
         assert_eq!(
             session.close().await,
-            Err(psyche_runtime::Error::Unavailable(part))
+            Err(psys_runtime::Error::Unavailable(part))
         );
     } else {
         session.close().await.unwrap();
@@ -587,7 +584,7 @@ fn single_character_streams_never_release_a_sensitive_prefix() {
         ("Paid with", "4111 1111 1111 1111"),
         ("ID", "900101-1234567"),
     ] {
-        let mut stream = psyche_record::StreamingMasker::new(vec![]);
+        let mut stream = psys_record::StreamingMasker::new(vec![]);
         let mut shown = String::new();
         let expected = format!("{label} «redacted-secret»");
         for ch in format!("{label} {number}").chars() {
@@ -649,7 +646,7 @@ async fn a_blocked_summary_route_stops_before_a_foreground_retry() {
     // Just the initial answer and the length refusal reached the provider.
     model.check(2);
     assert!(events.contains("LocalPolicyBlock"));
-    assert!(!events.contains(&*psyche_runtime::Module::Gateway.cause()));
+    assert!(!events.contains(&*psys_runtime::Module::Gateway.cause()));
     assert!(!events.contains("violet meadow"));
 }
 
@@ -770,7 +767,7 @@ async fn embedded_and_duplicate_fields_are_safe_in_previews_payloads_and_errors(
         r#"before {"account\u005fnumber":"98237065432","account_number":null} after"#,
         "{\n  \"accountNumber\": \"98237065432\"\n}",
     ] {
-        let mut stream = psyche_record::StreamingMasker::new(vec![]);
+        let mut stream = psys_record::StreamingMasker::new(vec![]);
         let mut shown = String::new();
         for ch in raw.chars() {
             shown.push_str(&stream.push(&ch.to_string()));

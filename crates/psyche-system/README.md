@@ -1,0 +1,57 @@
+<!-- SPDX-License-Identifier: MIT -->
+# Psyche System
+
+`psyche-system` brings the core slot and the seven engines of
+[Psyche](../../README.md) into one dependency. Write your own core on top of it.
+It is an alpha: any `0.0.1-alpha` release may change the contract, so pin the
+exact version.
+
+```toml
+[dependencies]
+psyche-system = "=0.0.1-alpha.1"
+```
+
+| Module | Package | What it does |
+| --- | --- | --- |
+| `types`, `outlets`, `permission`, `contract`, `kit` | `psys-types`, `psys-outlets`, `psys-permission`, `psys-contract`, `psys-kit` | The **Core Slot**: shared data, Outlets and Plugs, permission checks, product declarations and the assembly kit |
+| `icarus` | `psys-runtime` | **Icarus** runs sessions, model calls, tools and child sessions |
+| `record` | `psys-record` | The session journal that Icarus writes |
+| `pieria` | `psys-behavior` | **Pieria** turns an agent's definition into instructions |
+| `moirai` | `psys-cognition` | **Moirai** records and recalls memories |
+| `cradle` | `psys-world` | **Cradle** simulates daily life |
+| `mnemosyne` | `psys-storage` | **Mnemosyne** keeps the database schemas, backups and large files |
+| `larnax` | `psys-method` | **Larnax** selects reviewed methods and pins their versions |
+| `riya` | `psys-model` | **RIYA** carries model calls to the provider and account the core chose |
+
+Each module is the whole package under a shorter name, so its own guide applies.
+Depend on a single `psys-*` package instead when you need only that part. Worker
+programs and PostgreSQL adapters stay separate: `psys-tools`, `psys-seat-pg`,
+`psys-recall-pg` and `psys-embed`.
+
+```rust
+use psyche_system::{larnax::Library, pieria::Definition};
+
+let methods = Library::default();
+assert!(methods.catalog("coding").iter().any(|method| method.name == "tdd"));
+
+let harbor = Definition {
+    product: "Harbor Desk",
+    name: "Mara",
+    voice: "Address the reader as Skipper.",
+    duties: "Check departures.",
+    method: "Consult `tides` before suggesting a route.",
+    needs: &["tides"],
+    rules: "Report local times.",
+};
+assert!(harbor.compile(&["tides"])?.contains("Skipper"));
+# Ok::<(), psyche_system::pieria::Invalid>(())
+```
+
+[`tests/harbor.rs`](tests/harbor.rs) builds a small core with all seven engines
+and runs two conversations. The built-in core with a command line is
+[`psys`](../../apps/psyche-core/README.md), under its own licence. This package
+does not depend on it.
+
+```sh
+cargo test --locked -p psyche-system
+```

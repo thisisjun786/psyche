@@ -7,8 +7,8 @@ mod request;
 #[cfg(test)]
 mod tests;
 use crate::{Activity, Due, Memories, Phase, Schedule, Slot};
-use contracts::{At, BoxFuture, Json, Owner, commit::*, run::*};
 use draft::{Beat, Entry, Exchange, parse};
+use psys_outlets::{At, BoxFuture, Json, Owner, commit::*, run::*};
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
 

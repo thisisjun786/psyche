@@ -6,11 +6,11 @@ mod script;
 #[path = "random_orders/successive.rs"]
 mod successive;
 
-use psyche_outlets::BoxFuture;
-use psyche_permission::{Gate, Rules};
-use psyche_record::{FileStore, Session};
-use psyche_runtime::{Decision, EventKind, How as Open, Icarus, Parts, Reason, Status};
-use psyche_types::*;
+use psys_outlets::BoxFuture;
+use psys_permission::{Gate, Rules};
+use psys_record::{FileStore, Session};
+use psys_runtime::{Decision, EventKind, How as Open, Icarus, Parts, Reason, Status};
+use psys_types::*;
 use std::{fs, path::Path, sync::Arc, time::Duration};
 
 const IDS: [&str; 5] = ["east", "west", "north", "note", "map"];

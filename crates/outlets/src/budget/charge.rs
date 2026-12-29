@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //! What one model send adds to a budget. Unknown amounts never read as free.
-use psyche_types::{Usage, judgment::JudgmentUsage};
+use psys_types::{Usage, judgment::JudgmentUsage};
 
 /// Known spending for one send. `tokens` is a lower bound while `incomplete`.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

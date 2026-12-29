@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: MIT
 use super::{driver::Driver, *};
 use crate::drive::seat::FileSeat;
-use psyche_record::Session;
-use psyche_types::{Cancel, Entry, SourceRef, Unsure};
+use psys_record::Session;
+use psys_types::{Cancel, Entry, SourceRef, Unsure};
 
 mod waiting;
 pub(super) use waiting::stopped;
 
-pub use psyche_outlets::seat::SessionSeat;
+pub use psys_outlets::seat::SessionSeat;
 
 impl SessionSeat for FileSeat {
     fn withdraw_source<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<(), Unsure>> {

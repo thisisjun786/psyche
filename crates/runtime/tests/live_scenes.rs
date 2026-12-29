@@ -10,15 +10,15 @@ mod overflow;
 #[path = "live_scenes/shell.rs"]
 mod shell;
 
-use psyche_outlets::{
+use psys_outlets::{
     BoxFuture, Store,
     model::{Answering, Model},
     store::{Opened, StoreError, Writer},
 };
-use psyche_permission::{Gate, Rules};
-use psyche_record::{FileStore, Session};
-use psyche_runtime::{Decision, EventKind, How as Open, Icarus, Parts, Reason, Stopped};
-use psyche_types::*;
+use psys_permission::{Gate, Rules};
+use psys_record::{FileStore, Session};
+use psys_runtime::{Decision, EventKind, How as Open, Icarus, Parts, Reason, Stopped};
+use psys_types::*;
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -73,7 +73,7 @@ fn parent() -> SessionKey {
 }
 
 fn settings(dir: &Path, scene: Scene, format: Format) -> Opening {
-    let mut tools = vec![psyche_runtime::delegate_tool()];
+    let mut tools = vec![psys_runtime::delegate_tool()];
     if scene == Scene::Shell {
         tools.push(Tool {
             name: "shell".into(),
@@ -127,7 +127,7 @@ async fn run(dir: &Path, scene: Scene, format: Format, kill: Option<usize>) {
     };
     let stopped = history
         .iter()
-        .any(|i| matches!(i.event, Entry::Loop(psyche_loop::Event::Stop)));
+        .any(|i| matches!(i.event, Entry::Loop(psys_loop::Event::Stop)));
     let redirected = history
         .iter()
         .any(|i| matches!(&i.event,Entry::Words(m) if m.text == URGENT));

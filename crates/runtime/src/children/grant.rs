@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 use super::invalid;
-use psyche_types::ChildGrant;
+use psys_types::ChildGrant;
 use std::{collections::HashMap, fs::File, io, path::Path};
 
 pub(super) fn validate(grant: &ChildGrant) -> io::Result<()> {

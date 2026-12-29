@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 
-use psyche_outlets::usage::Observations;
-use psyche_types::{Block, CHATGPT_STATE, Format, Json, ModelError, Piece, Stop, Usage};
+use psys_outlets::usage::Observations;
+use psys_types::{Block, CHATGPT_STATE, Format, Json, ModelError, Piece, Stop, Usage};
 use serde::Deserialize;
 use serde_json::{Value, value::RawValue};
 use std::collections::BTreeSet;
@@ -415,8 +415,7 @@ impl Responses {
                         }
                         Some(_) => (
                             Format::Responses.name().into(),
-                            psyche_outlets::wire::without_id(raw.get())
-                                .map_err(|_| invalid(ITEM))?,
+                            psys_outlets::wire::without_id(raw.get()).map_err(|_| invalid(ITEM))?,
                         ),
                         None => (Format::Responses.name().into(), raw.get().to_owned()),
                     };

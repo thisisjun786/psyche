@@ -9,8 +9,8 @@ mod refusal;
 mod words;
 
 use model::Pending;
-use psyche_record::Entries;
-use psyche_types::{Entry, Owner};
+use psys_record::Entries;
+use psys_types::{Entry, Owner};
 use sha2::{Digest, Sha256};
 use std::{
     collections::VecDeque,
@@ -98,7 +98,7 @@ pub fn canonical_rules(bytes: &[u8], hidden: &[String]) -> std::io::Result<Strin
 }
 
 fn mask(text: &str, hidden: &[String]) -> String {
-    let mut mask = psyche_record::StreamingMasker::new(hidden.to_vec());
+    let mut mask = psys_record::StreamingMasker::new(hidden.to_vec());
     let mut safe = mask.push(text);
     safe.push_str(&mask.finish());
     safe

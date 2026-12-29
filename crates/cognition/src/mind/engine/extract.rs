@@ -8,7 +8,7 @@ use crate::mind::{
     form::{self, Model},
     ports::Said,
 };
-use psyche_outlets::{
+use psys_outlets::{
     Json, Owner,
     commit::Proposal,
     outlets::SourceRef,
@@ -82,7 +82,7 @@ fn form_reply(
     out.push(Proposal {
         kind: super::kind::LEFT_OUT.into(),
         body: Json(body.to_string()),
-        at: psyche_outlets::At(u64::try_from(at.0).unwrap_or_default()),
+        at: psys_outlets::At(u64::try_from(at.0).unwrap_or_default()),
         made_from: vec![],
     });
     Ok(out)
@@ -130,7 +130,7 @@ impl Coverage {
         let basis: Vec<_> = basis.iter().map(Ref::from).collect();
         Proposal {
             kind: super::kind::LEFT_OUT.into(),
-            at: psyche_outlets::At(0),
+            at: psys_outlets::At(0),
             made_from: vec![],
             body: Json(
                 json!({
@@ -156,7 +156,7 @@ impl Engine {
         &self,
         owner: &Owner,
         ledger: &mut Ledger,
-        mut ended: Vec<(SourceRef, psyche_outlets::At)>,
+        mut ended: Vec<(SourceRef, psys_outlets::At)>,
         width: usize,
     ) -> Result<Vec<Work>, WorkerError> {
         let mut work = vec![];

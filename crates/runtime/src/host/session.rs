@@ -3,11 +3,9 @@
 //! the lock, the loop, policy decisions and the scheduling of notifications.
 use super::dispatch::{Dispatcher, Failure, Notes, Report};
 use super::history::{Gone, known, survives};
-use psyche_outlets::{Cancel, Json, outlets::*, store::StoreError};
-use psyche_record::{Session, Store};
-use psyche_types::{
-    Call, Entry, Item, Kind, MessageId, Opening as Settings, SessionKey, Shortened,
-};
+use psys_outlets::{Cancel, Json, outlets::*, store::StoreError};
+use psys_record::{Session, Store};
+use psys_types::{Call, Entry, Item, Kind, MessageId, Opening as Settings, SessionKey, Shortened};
 use std::collections::{HashMap, HashSet};
 
 // For unranked answers each plug contributes one contiguous group.
@@ -349,7 +347,7 @@ impl<'a, S: Store> SessionOutlets<'a, S> {
                 ..*last
             });
         }
-        let (_, request, _) = psyche_outlets::replay::replay(self.session.key(), &items)
+        let (_, request, _) = psys_outlets::replay::replay(self.session.key(), &items)
             .map_err(|_| Error::Sequence)?;
         let gone = known(&items);
         let child = self.parent()?.is_some();
@@ -664,11 +662,11 @@ impl<'a, S: Store> SessionOutlets<'a, S> {
 #[cfg(test)]
 mod selection_tests {
     use super::*;
-    use psyche_outlets::{BoxFuture, model::Request};
-    use psyche_outlets::{replay::replay, wire::wire};
-    use psyche_permission::{Gate, Rules};
-    use psyche_record::FileStore;
-    use psyche_types::{
+    use psys_outlets::{BoxFuture, model::Request};
+    use psys_outlets::{replay::replay, wire::wire};
+    use psys_permission::{Gate, Rules};
+    use psys_record::FileStore;
+    use psys_types::{
         Block, ChildGrant, Delivery, Format, Lane, Limits, Message, Owner, Reset, RunId,
     };
     use std::{
@@ -727,7 +725,7 @@ mod selection_tests {
             };
             if child {
                 opening.tail.clear();
-                opening.parent = Some(psyche_types::ChildFirst {
+                opening.parent = Some(psys_types::ChildFirst {
                     parent: SessionKey {
                         name: "parent".into(),
                         ..key()

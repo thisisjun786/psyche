@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: MIT
 use super::{Clock, Recorder, SendGuard};
 use crate::budget::{Budget, Permit};
-use psyche_types::{Format, Receipt, Request};
+use psys_types::{Format, Receipt, Request};
 use std::sync::Arc;
 use std::{collections::VecDeque, env, time::Duration};
 
-use psyche_outlets::{
+use psys_outlets::{
     BoxFuture, Cancel,
     budget::{Completion, Task},
     capability::Record,
@@ -505,7 +505,7 @@ impl Gateway {
         &self,
         model: &str,
         effort: &str,
-        object: Option<&psyche_types::Json>,
+        object: Option<&psys_types::Json>,
     ) -> Result<(), ModelError> {
         if matches!(self.carrier, Carrier::Http(_))
             && self.format == Format::Messages
@@ -551,7 +551,7 @@ impl Gateway {
             &model,
             "",
             thinking
-                .map(|raw| psyche_types::Json(raw.get().into()))
+                .map(|raw| psys_types::Json(raw.get().into()))
                 .as_ref(),
         )?;
         if wire.ends.last().is_some_and(|&end| end > wire.plain.len()) {
@@ -633,7 +633,7 @@ impl Gateway {
         // The core also journals through the streaming outlet. Name the route
         // before anything in the answer can fail.
         let mut pieces = VecDeque::new();
-        if attempt.usage != psyche_types::Usage::default() {
+        if attempt.usage != psys_types::Usage::default() {
             pieces.push_back(Piece::Usage(attempt.usage.clone()));
         }
         Ok(Box::new(Answer {
@@ -778,7 +778,7 @@ fn unanswered<'a>(
             count.get_or_insert(0);
         }
     }
-    if *usage == psyche_types::Usage::default() {
+    if *usage == psys_types::Usage::default() {
         return Err(error);
     }
     Ok(Box::new(Answer {
@@ -961,7 +961,7 @@ impl SendGuard<'_> {
             }
         } else {
             let response = body.get("response").unwrap_or(body);
-            let mut counts = psyche_outlets::usage::Observations::new(self.format);
+            let mut counts = psys_outlets::usage::Observations::new(self.format);
             if self.format == Format::Responses {
                 self.prompt = response["error"]["usage"]["input_tokens"]
                     .as_u64()
@@ -973,7 +973,7 @@ impl SendGuard<'_> {
                 response["model"].as_str().map(String::from),
                 response["account"].as_str().map(String::from),
             );
-            psyche_outlets::usage::merge(&mut self.usage, update);
+            psys_outlets::usage::merge(&mut self.usage, update);
         }
         // Only an answer in progress arrives here, so its limit is not retried
         // within the attempt. A new attempt starts on the next sign-in.
@@ -1079,7 +1079,7 @@ impl Answer<'_> {
             if failed {
                 let failure: Value = serde_json::from_str(raw).map_err(|_| malformed())?;
                 self.pending_error = Some(attempt.provider_error(200, &failure, None));
-                if attempt.usage != psyche_types::Usage::default() {
+                if attempt.usage != psys_types::Usage::default() {
                     self.pieces.push_back(Piece::Usage(attempt.usage.clone()));
                 }
                 return Ok(());
@@ -1136,7 +1136,7 @@ impl Answer<'_> {
                 }
                 match result {
                     Ok(pieces) => self.pieces = pieces.into(),
-                    Err(error) if d.usage != psyche_types::Usage::default() => {
+                    Err(error) if d.usage != psys_types::Usage::default() => {
                         self.pieces
                             .push_back(Piece::Usage(std::mem::take(&mut d.usage)));
                         self.pending_error = Some(error);
@@ -1218,15 +1218,15 @@ impl Answering for Answer<'_> {
             let result = self.read().await;
             if let Some(attempt) = &mut self.attempt {
                 match result {
-                    Ok(Piece::End(psyche_types::Stop::Done | psyche_types::Stop::Calls)) => {
+                    Ok(Piece::End(psys_types::Stop::Done | psys_types::Stop::Calls)) => {
                         attempt.completion = Completion::Completed
                     }
-                    Ok(Piece::End(psyche_types::Stop::Refused)) => {
+                    Ok(Piece::End(psys_types::Stop::Refused)) => {
                         attempt.rejected = attempt.first_piece.is_none();
                         attempt.completion = Completion::Failed;
                     }
                     Err(ModelError::Cancelled) => attempt.rejected = false,
-                    Err(_) | Ok(Piece::End(psyche_types::Stop::CutOff)) => {
+                    Err(_) | Ok(Piece::End(psys_types::Stop::CutOff)) => {
                         attempt.completion = Completion::Failed
                     }
                     _ => {}
@@ -1235,7 +1235,7 @@ impl Answering for Answer<'_> {
             if matches!(
                 result,
                 Err(ModelError::Later { .. } | ModelError::MalformedStream(_))
-                    | Ok(Piece::End(psyche_types::Stop::CutOff))
+                    | Ok(Piece::End(psys_types::Stop::CutOff))
             ) && let Some(attempt) = &mut self.attempt
             {
                 let detail = result.as_ref().err().and_then(responses_diagnostic);

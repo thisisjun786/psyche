@@ -2,7 +2,7 @@
 //! `psyche key`: provider keys in the system keychain. No command shows a key,
 //! so a shell tool that runs Psyche cannot print one.
 use crate::{cli::Exit, program::Failure};
-use psyche_model::keychain::{Entry, KeychainError};
+use psys_model::keychain::{Entry, KeychainError};
 use std::io::{self, BufRead, IsTerminal, Read, Write};
 
 const USAGE: &str = "use psyche key set|check|delete ACCOUNT or SERVICE/ACCOUNT. Give the key on standard input, never as an argument";

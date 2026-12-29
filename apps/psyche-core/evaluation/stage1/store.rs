@@ -2,7 +2,7 @@
 //! Seed verbatim, one-claim-per-line inputs. No extractor gets to see a question.
 use super::{Arm, JUNE, Memory, NOW, baselines, plan};
 use crate::experiential::{Client, settings_key};
-use psyche_cognition::mind::{
+use psys_cognition::mind::{
     authority::{Role, publish_past},
     claim::{Claim, Moment, Ref},
     engine::{
@@ -11,14 +11,14 @@ use psyche_cognition::mind::{
     },
     recall::MemoryView,
 };
-use psyche_outlets::{
+use psys_outlets::{
     At, BoxFuture, Cancel, Json, Owner,
     commit::{Claimed, Commit, Committed, RecordReader, Refusal, Unsure},
     outlets::{Cx, Heard, HeardIn, Plug, SourceRef},
     past::{By, Line, Past, Stretch, What},
     run::{Asked, Todo, Worker},
 };
-use psyche_runtime::drive::seat::FileSeat;
+use psys_runtime::drive::seat::FileSeat;
 use serde_json::{Value, json};
 use std::{path::Path, sync::Arc, time::Instant};
 
@@ -222,7 +222,7 @@ impl Store {
     /// It extracts with the live model as Core does, before any question
     /// exists. What it fails to keep counts against Moirai.
     pub async fn learn(&self) -> Result<(Vec<Decision>, Vec<crate::runner::Call>), String> {
-        let engine = psyche_core::live::memory_engine(
+        let engine = psys::live::memory_engine(
             self.seat.clone(),
             self.journal.clone(),
             Arc::new(MemoryView::default()),

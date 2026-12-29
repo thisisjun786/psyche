@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 use super::{Attempt, Call, Encoded, Reply, sized, unsupported};
 use base64::{Engine, prelude::BASE64_STANDARD};
-use psyche_outlets::image::{Frame, ImageRequest, Polarity};
+use psys_outlets::image::{Frame, ImageRequest, Polarity};
 use reqwest::Url;
 use serde_json::{Value, json};
 

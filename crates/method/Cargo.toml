@@ -1,9 +1,15 @@
 [package]
-name = "psyche-method"
+name = "psys-method"
+description = "Larnax, the Psyche method engine: selects reviewed skills and workflows and pins their versions"
 version.workspace = true
-edition = "2024"
-publish = false
+edition.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+keywords = ["agent", "llm", "skills", "workflow"]
+categories = ["artificial-intelligence", "development-tools"]
+publish = true
 
 [dependencies]
 regex = "1.13.2"

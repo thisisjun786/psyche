@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: MIT
-use psyche_outlets::{
+use psys_outlets::{
     replay::replay,
     seat_test::block,
     store::StoreError,
     wire::{affinity, front, wire},
 };
-use psyche_permission::{Gate, Rules};
-use psyche_record::{FileStore, Session};
-use psyche_types::*;
+use psys_permission::{Gate, Rules};
+use psys_record::{FileStore, Session};
+use psys_types::*;
 use std::{fs, path::PathBuf};
 
 struct Deny;

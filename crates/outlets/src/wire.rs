@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! Deterministic request bytes from the recorded conversation. Nothing here
 //! sends them. A gateway names the [`Dialect`] of the route it chose.
-use psyche_types::*;
+use psys_types::*;
 use serde_json::{Value, json, value::RawValue};
 use sha2::{Digest, Sha256};
 use std::fmt::Write;

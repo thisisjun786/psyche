@@ -3,7 +3,7 @@
 use super::{account::*, limits::Reading, *};
 use crate::Clock;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-use psyche_types::At;
+use psys_types::At;
 use serde_json::{Value, json};
 use std::{
     fs,

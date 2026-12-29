@@ -9,7 +9,7 @@ use crate::mind::{
     ports::Kept,
     thought::{Material, Question, Thought},
 };
-use psyche_outlets::{
+use psys_outlets::{
     At, Json, Owner,
     commit::Proposal,
     run::{CallKind, CallProfile, Lane, Limits, Private, Shape, Urgency, WorkerError},

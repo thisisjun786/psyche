@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 //! One record per send of an embedding, reranking, decision or image request.
-//! A text request has [`Receipt`](psyche_types::Receipt) instead.
+//! A text request has [`Receipt`](psys_types::Receipt) instead.
 use crate::capability::Lane;
-use psyche_types::Usage;
+use psys_types::Usage;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 

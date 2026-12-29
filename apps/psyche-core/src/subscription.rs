@@ -4,12 +4,12 @@
 //! ChatGPT, and never handles a credential itself.
 use crate::program::Failure;
 use crate::{cli::Exit, config};
-use psyche_model::{
+use psys_model::{
     OAuthClient, Provider, SignIn, Subscription,
     adapter::{Account, Adapter, RiyaAdapter, State},
     chatgpt::{AuthError, codex_signed_in},
 };
-use psyche_types::{At, Cancel, ModelError};
+use psys_types::{At, Cancel, ModelError};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
@@ -423,7 +423,7 @@ fn direct_login(
         .build()?;
     let cancel = Cancel::default();
     let result = if device {
-        let show = |prompt: &psyche_model::DevicePrompt| {
+        let show = |prompt: &psys_model::DevicePrompt| {
             println!("Open {} and enter {}", prompt.url, prompt.code);
         };
         runtime.block_on(session.login_device(show, &cancel))
@@ -491,7 +491,7 @@ fn describe(standing: &Account) -> String {
         parts.push("sign in again".to_owned());
     }
     for limit in &standing.limits {
-        let time = psyche_record::local_time(At(limit.resets_at)).unwrap_or_default();
+        let time = psys_record::local_time(At(limit.resets_at)).unwrap_or_default();
         let family = limit.family.as_ref();
         let scope = family.map_or_else(String::new, |family| format!(" for {family}"));
         parts.push(format!("limit reached{scope}, resets {time}"));

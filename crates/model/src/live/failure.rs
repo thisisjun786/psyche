@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-use psyche_types::{HttpFailure, ModelError};
+use psys_types::{HttpFailure, ModelError};
 use serde_json::Value;
 use std::time::SystemTime;
 

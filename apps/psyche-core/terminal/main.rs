@@ -20,7 +20,7 @@ use crossterm::{
     terminal::{self, DisableLineWrap, EnableLineWrap, EnterAlternateScreen, LeaveAlternateScreen},
 };
 use files::Files;
-use psyche_core::protocol::{Event, Request};
+use psys::protocol::{Event, Request};
 use screen::{Frame, Screen};
 use session::Close;
 use std::{

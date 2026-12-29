@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 use super::{super::decision::DAY_MS, Evidence, Item, Moment, Query, Ranked};
-use psyche_outlets::Owner;
+use psys_outlets::Owner;
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,

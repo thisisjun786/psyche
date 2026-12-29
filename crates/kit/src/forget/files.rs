@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 //! Bind attachment names to the same durable arrival, including in forks.
 //! A path is never sent to the model or opened to resolve a withdrawal.
-use psyche_outlets::store::StoreError;
-use psyche_types::Json;
+use psys_outlets::store::StoreError;
+use psys_types::Json;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};

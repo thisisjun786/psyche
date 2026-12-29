@@ -556,16 +556,16 @@ dependencies = [
 name = "icarus-kit"
 version = "0.0.0"
 dependencies = [
- "psyche-behavior",
- "psyche-cognition",
- "psyche-method",
- "psyche-model",
- "psyche-outlets",
- "psyche-permission",
- "psyche-record",
- "psyche-runtime",
- "psyche-types",
- "psyche-world",
+ "psys-behavior",
+ "psys-cognition",
+ "psys-method",
+ "psys-model",
+ "psys-outlets",
+ "psys-permission",
+ "psys-record",
+ "psys-runtime",
+ "psys-types",
+ "psys-world",
  "serde_json",
  "tempfile",
  "tide-note",
@@ -982,33 +982,33 @@ dependencies = [
 ]
 
 [[package]]
-name = "psyche-behavior"
-version = "0.1.0-alpha.2"
+name = "psys-behavior"
+version = "0.0.1-alpha.1"
 dependencies = [
- "psyche-outlets",
+ "psys-outlets",
 ]
 
 [[package]]
-name = "psyche-cognition"
-version = "0.1.0-alpha.2"
+name = "psys-cognition"
+version = "0.0.1-alpha.1"
 dependencies = [
- "psyche-outlets",
- "psyche-types",
+ "psys-outlets",
+ "psys-types",
  "serde",
  "serde_json",
  "uuid",
 ]
 
 [[package]]
-name = "psyche-loop"
-version = "0.1.0-alpha.2"
+name = "psys-loop"
+version = "0.0.1-alpha.1"
 dependencies = [
- "psyche-types",
+ "psys-types",
 ]
 
 [[package]]
-name = "psyche-masking"
-version = "0.1.0-alpha.2"
+name = "psys-masking"
+version = "0.0.1-alpha.1"
 dependencies = [
  "base64 0.23.1",
  "regex",
@@ -1018,8 +1018,8 @@ dependencies = [
 ]
 
 [[package]]
-name = "psyche-method"
-version = "0.1.0-alpha.2"
+name = "psys-method"
+version = "0.0.1-alpha.1"
 dependencies = [
  "regex",
  "serde",
@@ -1031,15 +1031,15 @@ dependencies = [
 ]
 
 [[package]]
-name = "psyche-model"
-version = "0.1.0-alpha.2"
+name = "psys-model"
+version = "0.0.1-alpha.1"
 dependencies = [
  "base16ct",
  "base64 0.23.1",
  "getrandom 0.4.4",
  "httpdate",
- "psyche-outlets",
- "psyche-types",
+ "psys-outlets",
+ "psys-types",
  "reqwest",
  "rustix",
  "rustls",
@@ -1052,33 +1052,33 @@ dependencies = [
 ]
 
 [[package]]
-name = "psyche-outlets"
-version = "0.1.0-alpha.2"
+name = "psys-outlets"
+version = "0.0.1-alpha.1"
 dependencies = [
  "base16ct",
  "png",
- "psyche-types",
+ "psys-types",
  "serde",
  "serde_json",
  "sha2",
 ]
 
 [[package]]
-name = "psyche-permission"
-version = "0.1.0-alpha.2"
+name = "psys-permission"
+version = "0.0.1-alpha.1"
 dependencies = [
- "psyche-types",
+ "psys-types",
  "sha2",
 ]
 
 [[package]]
-name = "psyche-record"
-version = "0.1.0-alpha.2"
+name = "psys-record"
+version = "0.0.1-alpha.1"
 dependencies = [
- "psyche-masking",
- "psyche-outlets",
- "psyche-permission",
- "psyche-types",
+ "psys-masking",
+ "psys-outlets",
+ "psys-permission",
+ "psys-types",
  "serde",
  "serde_json",
  "sha2",
@@ -1086,31 +1086,31 @@ dependencies = [
 ]
 
 [[package]]
-name = "psyche-runtime"
-version = "0.1.0-alpha.2"
+name = "psys-runtime"
+version = "0.0.1-alpha.1"
 dependencies = [
  "base64 0.23.1",
  "jsonschema",
  "libc",
- "psyche-loop",
- "psyche-outlets",
- "psyche-permission",
- "psyche-record",
- "psyche-types",
+ "psys-loop",
+ "psys-outlets",
+ "psys-permission",
+ "psys-record",
+ "psys-types",
  "serde",
  "serde_json",
  "tokio",
 ]
 
 [[package]]
-name = "psyche-types"
-version = "0.1.0-alpha.2"
+name = "psys-types"
+version = "0.0.1-alpha.1"
 
 [[package]]
-name = "psyche-world"
-version = "0.1.0-alpha.2"
+name = "psys-world"
+version = "0.0.1-alpha.1"
 dependencies = [
- "psyche-outlets",
+ "psys-outlets",
  "serde",
  "serde_json",
 ]
@@ -1592,7 +1592,7 @@ dependencies = [
 name = "tide-note"
 version = "0.0.0"
 dependencies = [
- "psyche-outlets",
+ "psys-outlets",
 ]
 
 [[package]]

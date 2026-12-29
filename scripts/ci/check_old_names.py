@@ -375,7 +375,8 @@ def check(root: Path) -> list[str]:
                 if not re.search(rf"\b{term}\b", text):
                     errors.append(f"{path}: missing official term {term}")
             for match in RETIRED.finditer(text):
-                if match[0] != "RIYA":
+                # `psyche-system` exports RIYA as a module, and Rust writes modules in lower case.
+                if match[0] != "RIYA" and text[max(match.start() - 1, 0):match.end() + 1] != "`riya`":
                     errors.append(f"{path}: use the official engine name in place of {match[0]!r}")
         if path == MODULES:
             errors.extend(package_errors(root, text))

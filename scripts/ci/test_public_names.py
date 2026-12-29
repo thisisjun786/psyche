@@ -10,7 +10,7 @@ from scripts.ci import check_old_names, check_psyche_alone
 TERMS = "Icarus Pieria Moirai Cradle Mnemosyne Larnax RIYA Core Slot Outlet Plug"
 MODULES = "docs/development/modules.md"
 HEADER = "| Package | Folder | Owner | Licence | Purpose |\n| --- | --- | --- | --- | --- |"
-ROW = "| `psyche-runtime` | [`crates/runtime/`](../../crates/runtime/README.md) | Icarus | MIT | Host |"
+ROW = "| `psys-runtime` | [`crates/runtime/`](../../crates/runtime/README.md) | Icarus | MIT | Host |"
 
 
 @pytest.fixture
@@ -18,7 +18,7 @@ def repo(tmp_path: Path) -> Path:
     subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
     for name, text in {
         "Cargo.toml": '[workspace]\nmembers = ["crates/runtime"]\n[workspace.package]\nlicense = "MIT"',
-        "crates/runtime/Cargo.toml": '[package]\nname = "psyche-runtime"\nlicense.workspace = true',
+        "crates/runtime/Cargo.toml": '[package]\nname = "psys-runtime"\nlicense.workspace = true',
         ".design-map/map.json": '{"engines":[{"id":"icarus","live_paths":["crates/runtime/"]}]}',
         **{path: TERMS for path in check_old_names.GUIDES},
         MODULES: f"{TERMS}\n{HEADER}\n{ROW}",
@@ -67,21 +67,27 @@ def test_a_product_name_cannot_return_to_a_public_surface(repo, capsys, path, na
     (MODULES, f"{TERMS.replace('Outlet', 'Socket')}\n{HEADER}\n{ROW}"),
     (MODULES, TERMS),
     (MODULES, f"{TERMS}\n{HEADER}\n|{ROW}"),
-    (MODULES, f"{TERMS}\n{HEADER}\n{ROW}\n| psyche-runtime |"),
+    (MODULES, f"{TERMS}\n{HEADER}\n{ROW}\n| psys-runtime |"),
     (MODULES, f"{TERMS}\n{HEADER}\n{ROW}\n| --- | bogus |"),
     (MODULES, f"{TERMS}\n{HEADER} | --- |\n{ROW}"),
     (MODULES, f"{TERMS}\n{HEADER}\n{ROW}\n\n| Package | Folder | Purpose |\n| --- | --- | --- |\n{ROW}"),
     (MODULES, f"{TERMS}\n{HEADER}\n" + ROW.replace("Icarus", "RIYA")),
     (MODULES, f"{TERMS}\n{HEADER}\n" + ROW.replace("MIT", "SUL 1.0")),
     ("crates/model/README.md", "The model Outlet"),
+    ("crates/runtime/README.md", "Icarus calls riya"),
     (MODULES, f"{TERMS}\n{HEADER}\n{ROW}\n{ROW}"),
-    (MODULES, f"{TERMS}\n{HEADER}\n{ROW}\n| psyche-runtime | crates/wrong/ | Duplicate |"),
-    (MODULES, f"{TERMS}\n{HEADER}\n" + ROW.replace("psyche-runtime", "psyche-other")),
+    (MODULES, f"{TERMS}\n{HEADER}\n{ROW}\n| psys-runtime | crates/wrong/ | Duplicate |"),
+    (MODULES, f"{TERMS}\n{HEADER}\n" + ROW.replace("psys-runtime", "psyche-other")),
     (MODULES, f"{TERMS}\n{HEADER}\n" + ROW.replace("../../crates/runtime/", "../../crates/model/")),
 ])
 def test_unofficial_terms_and_inaccurate_package_tables_fail(repo, path, text):
     (repo / path).write_text(text)
     assert any(path in error for error in check_old_names.check(repo))
+
+
+def test_a_guide_can_name_the_module_that_exports_the_gateway(repo):
+    (repo / "crates/runtime/README.md").write_text("Icarus calls RIYA through the module `riya`")
+    assert not check_old_names.check(repo)
 
 
 def test_removing_the_module_map_cannot_bypass_the_workspace_check(repo):
@@ -90,7 +96,7 @@ def test_removing_the_module_map_cannot_bypass_the_workspace_check(repo):
 
 
 def test_a_matching_table_cannot_relicense_an_engine(repo):
-    (repo / "crates/runtime/Cargo.toml").write_text('[package]\nname = "psyche-runtime"\nlicense = "Apache-2.0"')
+    (repo / "crates/runtime/Cargo.toml").write_text('[package]\nname = "psys-runtime"\nlicense = "Apache-2.0"')
     (repo / MODULES).write_text(f"{TERMS}\n{HEADER}\n" + ROW.replace("MIT", "Apache-2.0"))
     assert any("crates/runtime" in error for error in check_old_names.check(repo))
 
@@ -108,10 +114,10 @@ def test_shared_ownership_includes_nested_engine_paths_once(repo):
 @pytest.mark.parametrize("declared", ['license-file = "LICENSE"', 'license = "MIT"', 'license-file = "../../LICENSE"'])
 def test_only_core_uses_its_own_licence(repo, declared):
     app = repo / "apps/psyche-core"
-    (app / "Cargo.toml").write_text(f'[package]\nname = "psyche-core"\n{declared}')
+    (app / "Cargo.toml").write_text(f'[package]\nname = "psys"\n{declared}')
     (repo / "Cargo.toml").write_text('[workspace]\nmembers = ["apps/psyche-core"]')
     (repo / ".design-map/map.json").write_text('{"engines":[{"id":"psyche-core","live_paths":["apps/psyche-core/"]}]}')
-    row = "| `psyche-core` | [`apps/psyche-core/`](../../apps/psyche-core/README.md) | Psyche Core | SUL 1.0 | App |"
+    row = "| `psys` | [`apps/psyche-core/`](../../apps/psyche-core/README.md) | Psyche Core | SUL 1.0 | App |"
     (repo / MODULES).write_text(f"{TERMS}\n{HEADER}\n{row}")
     errors = check_old_names.check(repo)
     if declared == 'license-file = "LICENSE"':

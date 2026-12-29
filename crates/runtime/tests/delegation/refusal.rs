@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 use super::*;
-use psyche_record::{Begun, tools::*};
-use psyche_types::How as Outcome;
+use psys_record::{Begun, tools::*};
+use psys_types::How as Outcome;
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 
 #[path = "../common/paused.rs"]
@@ -51,7 +51,7 @@ async fn unavailable_child_storage_stops_parent_without_inventing_a_result() {
         FileStore::open(root.join(&key.name)).map_err(|e| StoreError::Unsure(e.to_string()))
     });
     let mut settings = opening(dir.path());
-    settings.tools = vec![psyche_runtime::delegate_tool()];
+    settings.tools = vec![psys_runtime::delegate_tool()];
     let live = Icarus::new(parts)
         .open(
             parent(),
@@ -71,10 +71,7 @@ async fn unavailable_child_storage_stops_parent_without_inventing_a_result() {
             EventKind::Ended { .. } | EventKind::Text(_)
         ));
     }
-    assert_eq!(
-        live.health().cause(),
-        Some(psyche_runtime::Module::Mnemosyne)
-    );
+    assert_eq!(live.health().cause(), Some(psys_runtime::Module::Mnemosyne));
     assert!(live.close().await.is_err());
     let log = items(dir.path(), parent()).await;
     assert!(
@@ -227,7 +224,7 @@ async fn refused(tool: &'static str) -> Vec<Item> {
     }));
     let mut settings = opening(dir.path());
     settings.tools = vec![
-        psyche_runtime::delegate_tool(),
+        psys_runtime::delegate_tool(),
         Tool {
             name: "read".into(),
             about: "Read a route.".into(),

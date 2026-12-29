@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 //! Trusted local operator commands. Never start a model or a conversation.
 use crate::{release::Release, service};
-use psyche_core::{
+use psys::{
     cli::Exit,
     database::{Database, PROGRAMS},
     product,
     program::Failure,
 };
-use psyche_seat_pg::PostgresSeat;
-use psyche_storage::{
+use psys_seat_pg::PostgresSeat;
+use psys_storage::{
     large_files::LargeFiles,
     recovery::{Backups, Error, Ledger, Plan, Role, forge::Forge},
 };
@@ -113,7 +113,7 @@ impl Settings {
     fn session_dir(&self) -> Result<PathBuf> {
         Ok(match &self.sessions {
             Some(path) => path.clone(),
-            None => psyche_core::config::home()?.join("sessions"),
+            None => psys::config::home()?.join("sessions"),
         })
     }
 
@@ -135,7 +135,7 @@ impl Settings {
         let plan = Plan::new(&product)?;
         match self.session_dir() {
             Ok(dir) => Ok(plan.with_sessions(std::sync::Arc::new(
-                psyche_core::recovery_sessions::RecoverySessions::new(dir),
+                psys::recovery_sessions::RecoverySessions::new(dir),
             ))),
             Err(_) if !product.is_empty() => Ok(plan),
             Err(e) => Err(e),
@@ -225,11 +225,11 @@ impl Settings {
                         args.get(2).copied(),
                     )
                     .await?;
-                let mut mask = psyche_record::StreamingMasker::new(
+                let mut mask = psys_record::StreamingMasker::new(
                     ["ICARUS_API_KEY", "PSYCHE_JUDGMENT_API_KEY"]
                         .into_iter()
                         .filter_map(|name| env::var(name).ok())
-                        .chain(psyche_core::config::call_keys())
+                        .chain(psys::config::call_keys())
                         .filter(|v| !v.is_empty())
                         .collect(),
                 );

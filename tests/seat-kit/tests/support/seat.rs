@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-use psyche_outlets::{At, BoxFuture, Owner, commit::*, outlets::SourceRef, seat_test::Bench};
-use psyche_runtime::drive::seat::FileSeat;
+use psys_outlets::{At, BoxFuture, Owner, commit::*, outlets::SourceRef, seat_test::Bench};
+use psys_runtime::drive::seat::FileSeat;
 use std::path::{Path, PathBuf};
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]

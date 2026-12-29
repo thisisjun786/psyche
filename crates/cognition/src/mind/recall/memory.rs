@@ -8,7 +8,7 @@ use crate::mind::{
         JournalDelta, Kept, Mark, Said, Scope, View, Walk,
     },
 };
-use psyche_outlets::{BoxFuture, Owner, commit::Unsure};
+use psys_outlets::{BoxFuture, Owner, commit::Unsure};
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
     sync::{Arc, RwLock},

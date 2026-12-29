@@ -2,8 +2,8 @@
 //! A server keeps a request after its client dies. The next operation
 //! releases it at a deterministic point on either side of takeover.
 use super::*;
-use psyche_outlets::{BoxFuture, seat_test::block};
-use psyche_runtime::drive::seat::FileSeat;
+use psys_outlets::{BoxFuture, seat_test::block};
+use psys_runtime::drive::seat::FileSeat;
 use std::sync::{
     Mutex,
     mpsc::{SyncSender, sync_channel},

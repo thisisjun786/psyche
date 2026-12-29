@@ -1282,7 +1282,7 @@
         "매 턴 바뀌는 기분·시각을 고정 지시 앞에 넣거나, 수집 순서대로 잘라 정정과 의무가 밀려나는 구현",
         "후보를 반환하자마자 전달 표시를 남겨 탈락·취소·기록 실패한 근거가 다음 턴에 사라지는 구현"
       ],
-      "current_gap": "Psyche Core still uses plain `place`. Phase A must wire in `Assembler` through `place_with`. Provider cache reuse is unmeasured.",
+      "current_gap": "Psyche Core selects notes through `Assembler`. Phase B must add Moirai's emotion and open questions. Provider cache reuse is unmeasured.",
       "evidence": [
         "review-roo-code",
         "review-deepseek-kv-cache",
@@ -1467,7 +1467,7 @@
         "Contact piles up, mute drops a promised report, a stop counts as a reply, or ideas repeat baselessly",
         "준비 중 원본을 바꾸거나 외부로 발송하거나 미채택 초안을 이력·기억에 남기는 구현"
       ],
-      "current_gap": "Phase A must drop the pre-turn judgment that Psyche Core still runs on direct turns when a judge is set. Live tuning of contact frequency is open.",
+      "current_gap": "Psyche Core has no group-chat host yet, so `advice::Turn` runs only in tests. Live tuning of contact frequency is open.",
       "evidence": [
         "review-coala",
         "review-concordia",
@@ -1565,7 +1565,7 @@
         "철회·충돌한 원칙이 압축 요약이나 재개한 세션을 통해 다시 적용되는 구현",
         "기분에 따라 약속을 미루거나 워커마다 독립 인격을 만들고 담당의 사적 자료를 복제하는 구현"
       ],
-      "current_gap": "Corrections persist in Psyche Core, off by default. Phase A must still remove the manual tone switch. Live mood and repetition calibration are open.",
+      "current_gap": "Corrections persist in Psyche Core, off by default. Mood waits for Moirai in Phase B. Live repetition calibration is open.",
       "evidence": [
         "atlas-honcho-perspective",
         "atlas-honcho-dream",

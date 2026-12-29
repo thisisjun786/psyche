@@ -10,21 +10,18 @@ use sha2::{Digest, Sha256};
 use std::{env, fs, path::Path};
 
 pub(crate) mod contacts;
+pub(crate) mod evidence;
 mod log;
 pub(crate) mod questions;
 pub(crate) mod rules;
-pub(crate) mod tone;
 
 /// Switches of the trusted launcher. Everything here is off without them.
 pub(crate) struct Switches {
-    /// Show the suggested next step for each message.
-    pub actions: bool,
     /// Separate cases before a correction can be proposed as a rule.
     pub adaptation: Option<usize>,
     pub contacts: Option<contacts::Policy>,
     /// Keep open decisions and ask about one that is due.
     pub decisions: bool,
-    pub tone: Option<psyche_behavior::adaptation::Mood>,
 }
 
 /// Why a request about corrections, contacts or decisions has no owner.
@@ -43,11 +40,6 @@ impl Switches {
             Err(env::VarError::NotPresent) => Ok(None),
             Err(_) => Err(config(&format!("invalid {name}"))),
         };
-        let actions = match text("PSYCHE_ACTIONS")?.as_deref() {
-            None => false,
-            Some("on") => true,
-            Some(_) => return Err(config("PSYCHE_ACTIONS must be on or off")),
-        };
         let adaptation = text("PSYCHE_ADAPTATION")?
             .map(|n| n.parse().ok().filter(|n| *n >= 2))
             .map(|n| n.ok_or_else(|| config("PSYCHE_ADAPTATION must be off or at least 2")))
@@ -63,29 +55,19 @@ impl Switches {
             Some("on") => true,
             Some(_) => return Err(config("PSYCHE_DECISIONS must be on or off")),
         };
-        let tone = text("PSYCHE_TONE")?
-            .map(|name| {
-                tone::mood(&name)
-                    .ok_or_else(|| config("PSYCHE_TONE must be off, neutral, cheerful or subdued"))
-            })
-            .transpose()?;
         Ok(Self {
-            actions,
             adaptation,
             contacts,
             decisions,
-            tone,
         })
     }
 
     /// The switches that are set and need the engine.
     pub fn named(&self) -> Vec<&'static str> {
         [
-            ("PSYCHE_ACTIONS", self.actions),
             ("PSYCHE_ADAPTATION", self.adaptation.is_some()),
             ("PSYCHE_CONTACTS", self.contacts.is_some()),
             ("PSYCHE_DECISIONS", self.decisions),
-            ("PSYCHE_TONE", self.tone.is_some()),
         ]
         .into_iter()
         .filter_map(|(name, set)| set.then_some(name))

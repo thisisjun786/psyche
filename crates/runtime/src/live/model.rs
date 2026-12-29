@@ -4,7 +4,9 @@ use super::{
     stream::{Attempt, Report},
     *,
 };
+use crate::host::session::Placement;
 use psyche_loop::{Event as Input, ModelError as Failure};
+use psyche_outlets::outlets::SelectNotes;
 use psyche_record::StreamingMasker;
 use psyche_types::{Block, Cancel, Entry, ModelError, Stop};
 
@@ -26,9 +28,39 @@ impl Driver {
         self.app.parts.seat.is_some() || self.app.health.engines().next().is_some()
     }
 
+    async fn place_selected(
+        &mut self,
+        id: MessageId,
+        policy: &dyn SelectNotes,
+    ) -> Result<(), Error> {
+        let app = self.app.clone();
+        let restore = app.parts.plugs.restore.as_deref().unwrap_or(&|_, _| {});
+        let mut placed = self.outlets().place_with(id, policy, restore).await?;
+        if placed == Placement::UnavailableHistory {
+            // Something the summary was made from is gone. Preparing a request
+            // rebuilds that summary from the surviving originals.
+            self.request().await?;
+            placed = self.outlets().place_with(id, policy, restore).await?;
+        }
+        match placed {
+            Placement::Recorded => Ok(()),
+            Placement::NeedsCompaction => {
+                Err(Error::Failure("the required notes do not fit".into()))
+            }
+            Placement::UnavailableHistory => Err(Error::Failure(
+                "the history is not available to this audience".into(),
+            )),
+        }
+    }
+
     async fn place(&mut self, id: MessageId) -> Result<(), Error> {
         let start = self.session.items()?.len();
-        self.outlets().place(id).await?;
+        // A child hears no parent notes, so there is nothing to select.
+        let selector = self.app.parts.selector.clone();
+        match selector.filter(|_| !self.app.child) {
+            Some(policy) => self.place_selected(id, policy.as_ref()).await?,
+            None => self.outlets().place(id).await?,
+        }
         self.check_health()?;
         let Some(observer) = self
             .app

@@ -40,6 +40,9 @@ impl Priority {
 pub struct Evidence {
     pub priority: Priority,
     pub ranges: Vec<(usize, u32, u32)>,
+    /// The collector already leaves out what the request shows. Another text
+    /// from the same source is then new evidence, not a paraphrase.
+    pub collected: bool,
 }
 
 type Classify<'a> = dyn Fn(&HeardIn, &str, &Note) -> Option<Evidence> + Sync + 'a;
@@ -57,6 +60,13 @@ pub struct Assembler<'a> {
 }
 
 type Provenance<'a> = Vec<(&'a SourceRef, Option<(u32, u32)>)>;
+
+/// A note that passed the policy, with its canonical provenance.
+struct Ranked<'a> {
+    priority: Priority,
+    sources: Provenance<'a>,
+    collected: bool,
+}
 
 #[derive(Default)]
 struct Correction {
@@ -84,16 +94,15 @@ fn snapshot<'a>(plug: &'a str, note: &'a Note) -> (&'a str, &'a str, bool) {
 }
 
 impl Assembler<'_> {
-    fn evidence<'n>(
-        &self,
-        input: &HeardIn,
-        plug: &str,
-        note: &'n Note,
-    ) -> Option<(Priority, Provenance<'n>)> {
+    fn evidence<'n>(&self, input: &HeardIn, plug: &str, note: &'n Note) -> Option<Ranked<'n>> {
         if note.text.is_empty() || !note.from.iter().all(|s| self.allows(input, s)) {
             return None;
         }
-        let Evidence { priority, ranges } = (self.classify)(input, plug, note)?;
+        let Evidence {
+            priority,
+            ranges,
+            collected,
+        } = (self.classify)(input, plug, note)?;
         let mut sources = Vec::new();
         if ranges.is_empty() {
             sources.extend(note.from.iter().map(|s| (s, None)));
@@ -107,7 +116,11 @@ impl Assembler<'_> {
         }
         sources.sort_unstable();
         sources.dedup();
-        Some((priority, sources))
+        Some(Ranked {
+            priority,
+            sources,
+            collected,
+        })
     }
 }
 
@@ -130,16 +143,16 @@ impl SelectNotes for Assembler<'_> {
         let mut ranked = Vec::new();
         let mut offered = BTreeSet::new();
         for (i, (plug, note)) in candidates.iter().enumerate() {
-            if let Some((priority, sources)) = self.evidence(input, plug, note) {
-                if sources.is_empty() {
+            if let Some(found) = self.evidence(input, plug, note) {
+                if found.sources.is_empty() {
                     offered.insert(snapshot(plug, note));
                 }
-                ranked.push((i, priority, sources));
+                ranked.push((i, found));
             }
         }
-        ranked.sort_by_key(|(i, priority, _)| {
+        ranked.sort_by_key(|(i, found)| {
             let (plug, note) = &candidates[*i];
-            (priority.order(), plug, &note.from, &note.text)
+            (found.priority.order(), plug, &note.from, &note.text)
         });
 
         // Replayed notes can outlive the collector that originally offered
@@ -154,7 +167,10 @@ impl SelectNotes for Assembler<'_> {
                 if note.from.is_empty() && !offered.contains(&snapshot(plug, note)) {
                     changed.insert(plug);
                 }
-                let Some((priority, sources)) = self.evidence(input, plug, note) else {
+                let Some(Ranked {
+                    priority, sources, ..
+                }) = self.evidence(input, plug, note)
+                else {
                     continue;
                 };
                 if sources.is_empty() {
@@ -178,7 +194,12 @@ impl SelectNotes for Assembler<'_> {
         }
         let mut chosen = vec![];
         let mut required = 0;
-        for (i, priority, sources) in ranked {
+        for (i, found) in ranked {
+            let Ranked {
+                priority,
+                sources,
+                collected,
+            } = found;
             let (plug, note) = &candidates[i];
             let optional = matches!(priority, Priority::Optional { .. });
             if let Priority::Correction { subject, version } = priority
@@ -190,7 +211,8 @@ impl SelectNotes for Assembler<'_> {
                 continue;
             }
             // Within one visibility, distinct duties can share a source
-            // but optional paraphrases cannot repeat its provenance.
+            // but optional paraphrases cannot repeat its provenance, unless
+            // the collector has already compared them.
             if sources.is_empty() {
                 if !snapshots.insert(snapshot(plug, note)) {
                     continue;
@@ -199,7 +221,7 @@ impl SelectNotes for Assembler<'_> {
                 let prior = texts
                     .entry((note.seen == Seen::Everyone, sources))
                     .or_default();
-                if (optional && !prior.is_empty()) || !prior.insert(&note.text) {
+                if (optional && !collected && !prior.is_empty()) || !prior.insert(&note.text) {
                     continue;
                 }
             }

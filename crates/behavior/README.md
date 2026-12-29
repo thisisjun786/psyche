@@ -40,7 +40,7 @@ A single legacy `{{shared}}` marker in product rules now separates two product s
 | `Behavior::for_session` on `session.instructions` | One owner and session | Product and role in `fixed`, session constants in `session` | Host refuses to start after 5 seconds |
 | `Context::new(owner, notes)` on `words.heard` | Owner, session, new words and call context | Snapshot notes with visibility and source revisions after those words | Host proceeds without notes after 1.5 seconds |
 
-The host binds the display identifiers to an owner. Both Plugs reject other owners and cancelled or expired calls. The host enforces deadlines, discards late or cancelled answers and records failures. Keep the snapshot callback short. Its combined text limit is 16,000 characters. Keep dates and news in dynamic notes. For tone-only mood, use the phrasing step below. A failure discards the entire answer.
+The host binds the display identifiers to an owner. Both Plugs reject other owners and cancelled or expired calls. The host enforces deadlines, discards late or cancelled answers and records failures. Keep the snapshot callback short. Its combined text limit is 16,000 characters. Keep dates and news in dynamic notes. A failure discards the entire answer.
 
 Give `Behavior::for_session` the actual opening inventory. It removes explicitly denied tools before checking requirements and sorts the remainder by name. Only the core can authorize a call or commit a handoff.
 
@@ -52,14 +52,16 @@ At the [session Outlet](../runtime/src/host/session.rs), opt in with `place_with
 
 * Set `Assembler::window` to the model limit. Supply a monotone input meter that counts the complete request, including tool schemas and provider framing. Pieria reserves `max_output` separately. The replay already includes the latest words.
 * Use `allows` to check each source revision for **all** recipients. A model-only note leaves an authorized public copy eligible for selection.
-* Use `classify` to map trusted product, recall, event and reviewed method metadata to `Evidence`. Return `None` for stale corrections, closed duties or untrusted offers. For retained summary notes, the Plug name is empty. Identify their corrections from trusted source revisions. Keep exact quote ranges relative to the original `Note.from` order. The selector keeps notes intact, reserves current corrections and accepted obligations, then takes the highest ranked optional prefix that fits.
+* Use `classify` to map trusted product, recall, event and reviewed method metadata to `Evidence`. Return `None` for stale corrections, closed duties or untrusted offers. For retained summary notes, the Plug name is empty. Identify their corrections from trusted source revisions. Keep exact quote ranges relative to the original `Note.from` order. Set `collected` if the collector already leaves out what the request shows. Otherwise an optional note that cites the same source as another counts as a paraphrase and is dropped. The selector keeps notes intact, reserves current corrections and accepted obligations, then takes the highest ranked optional prefix that fits.
 * Give each session writer exclusive use of its collector. The host's `restore` callback receives the session key and surviving recorded notes. For Moirai, filter to its opening and heard Plug names and call `Engine::restore` with those notes. This replaces the collector's working view before and after collection and again after a successful append. Only the journal establishes delivery.
 
 Send only after `Placement::Recorded` and the usual source checks in `history::prepare`. For `NeedsCompaction`, shorten history and retry the pending ID. For `UnavailableHistory`, rebuild for the audience before retrying. Reopen an uncertain write and consult the journal before repeating placement.
 
 ## Select an action and apply corrections
 
-For a direct turn, give `advice::Turn::decide` the current visible evidence, the core's verified skills and registered delegates, and its quiet preference. A single judgment batch checks response type, willingness and evidence. Abstention produces silence. Cancellation, a stale scope or an outage stops the decision. A proposal carries no execution authority.
+Answer a direct question without a judgment. The main model gets the persona, corrections, commitments and selected notes, and decides how to reply. A judge ahead of it would add latency, a second call and needless silence. Three paths ask one: outreach timing (`advice::speak_first`), joining a group chat (`advice::Turn`) and generalizing a correction (`adaptation::Core::generalize`).
+
+Where several people talk and nobody addressed the agent, give `advice::Turn::decide` the current visible evidence, the core's verified skills and registered delegates, and its quiet preference. A single judgment batch checks response type, willingness and evidence. Abstention produces silence. Cancellation, a stale scope or an outage stops the decision. A proposal carries no execution authority.
 
 For a message nobody is waiting for, such as a check-in, call `advice::speak_first`. The message is already written, so the judge only chooses between sending it and silence, and separately says whether the person would welcome it. Both must clearly agree. Apply the person's request for quiet before asking.
 
@@ -75,7 +77,7 @@ For each case, including after resume, rebuild `adaptation::Core` from current d
 
 After a correction repeats, the host can call `Core::generalize`. It asks whether it holds for other cases and compares it with every other current correction visible to that audience. `Verdict::Supported` lets the host submit the rule for review. A recorded or judged conflict always gives `Verdict::Conflict`, and doubt gives `Verdict::Hold`. The verdict never changes `Core::evaluate`. On a judged conflict, ask the person and record `Status::Conflict` in the core to suspend the rule.
 
-Call `Phrasing::render` only after deciding the work. Pass the worker only the result of `worker_input` for that worker's grant. Keep the owner's voice, private material and mood outside the worker request.
+Pass the worker only the result of `worker_input` for that worker's grant. Keep the owner's voice and private material outside the worker request. Pieria holds no mood of its own. Emotion belongs to Moirai.
 
 ## Read a request for quiet or a lasting correction
 

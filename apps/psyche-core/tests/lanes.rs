@@ -1257,10 +1257,13 @@ async fn a_key_in_an_answer_or_split_over_two_texts_goes_nowhere() {
 #[tokio::test]
 async fn a_server_fault_may_have_cost_something_but_a_refusal_did_not() {
     let billed = json!({"usage":{"total_tokens":9,"cost":0.000002}}).to_string();
+    let priced = json!({"usage":{"cost":0.000003}}).to_string();
     for (status, body, tokens, cost, incomplete, outcome) in [
         (504, "{}".to_owned(), 0, None, true, Outcome::Unknown),
         (500, billed, 9, Some(2), false, Outcome::Unknown),
-        (400, "{}".into(), 0, None, false, Outcome::Refused),
+        (400, "{}".into(), 0, Some(0), false, Outcome::Refused),
+        (429, "{}".into(), 0, Some(0), false, Outcome::Failed),
+        (429, priced, 0, Some(3), false, Outcome::Failed),
     ] {
         let server = Magpie::start(vec![Reply::Status(status, body)]);
         let book = Book::default();

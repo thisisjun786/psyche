@@ -121,7 +121,9 @@ impl Drop for Attempt {
                     ..Charge::default()
                 };
             } else if self.rejected && charge.tokens == 0 {
+                // An unknown cost would close a budget with a dollar limit.
                 charge.incomplete = false;
+                charge.cost_micros.get_or_insert(0);
             }
             permit.settle(
                 charge,

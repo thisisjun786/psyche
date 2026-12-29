@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 pub mod advice;
+pub mod children;
+pub mod compact;
 pub mod drive;
 #[cfg(target_os = "linux")]
 pub mod external;
@@ -9,12 +11,12 @@ pub mod host;
 pub mod judgment;
 
 mod live;
+pub use children::worker::Worker;
 pub use live::{
     ChildCarry, ChildHands, Decision, Error, Event, EventKind, Events, How, Icarus, Live, Parts,
     Reason, SessionSeat, Status, Stopped, SummaryModel, WorkGuards, delegate_tool, estimate_tokens,
     forget_message,
 };
-pub use psyche_children::worker::Worker;
 
 // Both drivers ask before the reducer counts this failure. Five doublings
 // already exceed the one-minute default ceiling. Provider hints may be zero.

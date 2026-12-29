@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //! Overflow recovery is a single model attempt over a known accepted prefix.
-use crate::{Error, journal::outstanding};
+use super::{Error, journal::outstanding};
 use psyche_types::*;
 use std::collections::BTreeSet;
 
@@ -67,7 +67,7 @@ pub fn recover(
     measure: impl FnOnce(&ConversationItem) -> u64,
 ) -> Result<Recovery, Error> {
     let through = items.last().ok_or(Error::NoProgress)?.seq;
-    let prior = crate::replay::latest(items)?;
+    let prior = super::replay::latest(items)?;
     if let Some((seq, s)) = prior
         && s.reason == "request too long"
         && !items.iter().any(|item| {

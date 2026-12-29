@@ -1,4 +1,4 @@
-use crate::{Error, Group};
+use super::{Error, Group};
 use psyche_types::{Entry, Item, Shortened};
 
 /// The node ID and its inclusive cursor come from the same durable item.
@@ -67,7 +67,7 @@ pub fn fork<Id: Ord>(groups: &[Group<Id>], through: Id) -> Result<&[Group<Id>], 
     let prefix = &groups[..=end];
     if prefix
         .iter()
-        .any(|g| g.protect == Some(crate::Protect::OpenCall))
+        .any(|g| g.protect == Some(super::Protect::OpenCall))
     {
         return Err(Error::InvalidHistory);
     }

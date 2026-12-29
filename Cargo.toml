@@ -18,8 +18,6 @@ members = [
     "crates/behavior",
     "crates/method",
     "crates/runtime",
-    "crates/children",
-    "crates/compact",
     "crates/world",
     "crates/tools",
     "crates/kit",

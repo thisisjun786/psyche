@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-use crate::invalid;
+use super::invalid;
 use psyche_types::ChildGrant;
 use std::{collections::HashMap, fs::File, io, path::Path};
 

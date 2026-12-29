@@ -199,7 +199,7 @@ pub struct Parts {
     /// and narrows by the parent's grant and the call.
     pub child_tools: fn(&str) -> bool,
     /// A separately assembled worker opening, never the parent's transcript.
-    pub worker: Option<psyche_children::worker::Worker>,
+    pub worker: Option<crate::children::worker::Worker>,
     /// Asked once a delegation is approved. The answer is recorded with the child and comes back unread in
     /// `ChildIn::carry`. A delegation whose answer holds a hidden value is blocked, since it could not be kept whole.
     pub child_carry: Option<Arc<ChildCarry>>,

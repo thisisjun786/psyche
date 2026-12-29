@@ -1,4 +1,4 @@
-use psyche_compact::{Inputs, refresh};
+use crate::compact::{Inputs, refresh};
 
 #[test]
 fn a_fork_rebuilds_once_without_a_fallen_mixed_source_note() {

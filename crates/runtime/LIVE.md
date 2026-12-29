@@ -181,7 +181,7 @@ If the prompt still leaves too little room, the driver halves the output limit
 of that request until it fits with 4,096 tokens to spare. It keeps at least
 4,096 tokens beyond a thinking budget. With less room it sends the original
 limit and waits for a length refusal. The recorded limit never changes.
-The [planner](../compact/README.md) keeps up to 20,000 recent tokens or
+The [planner](src/compact/README.md) keeps up to 20,000 recent tokens or
 half the remaining budget, plus protected exchanges. A cut can fall between
 whole call batches during a single task.
 

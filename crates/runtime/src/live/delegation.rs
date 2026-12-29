@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 use super::driver::Driver;
 use super::*;
-use psyche_children::Children;
+use crate::children::Children;
 use psyche_loop::Event as Input;
 use psyche_types::{Call, ChildGrant, ChildStarted, Entry, Item, Tool};
 use serde::Deserialize;

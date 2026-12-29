@@ -410,7 +410,7 @@
         "0034",
         "0035"
       ],
-      "status": "planned",
+      "status": "verified",
       "dialogue": "aligned",
       "scene": "제3자 기억·세계 엔진을 자기 이름으로 꽂아도 장애 시 재시도·중단과 복구가 기본 엔진과 똑같이 작동하고 저장소가 실행기에 역의존하지 않는다.",
       "must_keep": [
@@ -423,7 +423,6 @@
         "moirai.heard 외 다른 이름의 필수 기억 플러그가 실패 시 조용히 스킵되고 답변이 나가는 구현",
         "문서와 outlets 타입에 없는 raw JSON 필드로 앱과 실행기가 암묵 통신하는 구현"
       ],
-      "current_gap": "런타임이 moirai.*/cradle.* 이름을 직접 매칭하고 world_required 비공식 JSON을 읽으며 seat-pg가 runtime에 의존한다.",
       "evidence": [],
       "decision_lines": [
         {
@@ -448,7 +447,14 @@
         "world_required가 정식 타입 필드로 직렬화·복원되며 raw JSON 사이드 채널이 제거된다 (test)",
         "check_icarus_layers.py에서 seat-pg가 runtime 없이 빌드·통과한다 (test)"
       ],
-      "issues": []
+      "issues": [
+        414
+      ],
+      "proof": {
+        "commit": "851bfe7ab51d9c3e331e8b120eeb39982dbc4c7d",
+        "checked_at": "2026-12-29",
+        "evidence": "required.rs proves acme.heard retries, stops and resumes like built-in plugs. record tests prove Arrival round-trips and forks. seat-pg passes PG 18 contracts and the layer check without the runtime."
+      }
     },
     {
       "id": "core-slot/mit-shared-assembly-kit",

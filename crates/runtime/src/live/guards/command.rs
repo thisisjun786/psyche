@@ -94,7 +94,7 @@ fn program(words: &[String], input: Option<&str>, depth: usize) -> Effect {
             .find_map(|dir| first.strip_prefix(dir))
             .unwrap_or(first);
         words = match name {
-            "then" | "do" | "else" | "if" | "elif" | "while" | "until" | "!" | "{" => rest,
+            word if leads(word) => rest,
             word if assigns(word) => rest,
             "for" | "case" | "select" | "done" | "fi" | "esac" | "}" => return Look,
             "command" if rest.first().is_some_and(|w| w == "-v" || w == "-V") => return Look,
@@ -331,6 +331,14 @@ fn scratch(path: &str) -> bool {
     (path.starts_with("/dev/") || path.starts_with("/tmp/")) && !path.contains("..")
 }
 
+/// Shell words that a command can follow.
+fn leads(word: &str) -> bool {
+    matches!(
+        word,
+        "then" | "do" | "else" | "if" | "elif" | "while" | "until" | "!" | "{"
+    )
+}
+
 fn assigns(word: &str) -> bool {
     word.split_once('=').is_some_and(|(name, _)| {
         !name.is_empty()
@@ -355,6 +363,8 @@ struct Document {
     part: usize,
     end: String,
     tabs: bool,
+    /// The shell runs substitutions in it, unless its end word is quoted.
+    expands: bool,
 }
 
 /// Splits enough of the shell's grammar to find each command and its words.
@@ -364,6 +374,8 @@ struct Lexer<'a> {
     parts: Vec<Part>,
     part: Part,
     word: Option<String>,
+    /// Some of the word was quoted.
+    quoted: bool,
     target: Option<Target>,
     documents: Vec<Document>,
 }
@@ -376,6 +388,7 @@ impl<'a> Lexer<'a> {
             parts: vec![],
             part: Part::default(),
             word: None,
+            quoted: false,
             target: None,
             documents: vec![],
         }
@@ -412,15 +425,25 @@ impl<'a> Lexer<'a> {
         while let Some(c) = self.next() {
             match c {
                 '\\' if self.take("\n") => {}
+                // `<` compares here, and `&&` joins two conditions.
+                ';' | '&' | '|' | '<' | '>' | '(' | ')' | '\n' if self.compares() => {
+                    self.end_word();
+                }
+                '(' if self.word.is_none() && self.take("(") => {
+                    // Arithmetic, as in `((a > b))`.
+                    self.rest = self.rest.split_once("))")?.1;
+                }
                 '\\' => {
+                    self.quoted = true;
                     let next = self.next()?;
                     self.push(next.encode_utf8(&mut [0; 4]));
                 }
                 '\'' => {
+                    self.quoted = true;
                     let text = self.until('\'')?;
                     self.push(text);
                 }
-                '"' => self.quoted()?,
+                '"' => self.string()?,
                 '$' if self.take("(") => self.substitution()?,
                 '`' => self.backticks()?,
                 '#' if self.word.is_none() => {
@@ -485,6 +508,10 @@ impl<'a> Lexer<'a> {
                 c => self.push(c.encode_utf8(&mut [0; 4])),
             }
         }
+        self.end_word();
+        if self.compares() {
+            return None;
+        }
         self.end_part();
         Some(self.parts)
     }
@@ -500,7 +527,16 @@ impl<'a> Lexer<'a> {
         });
     }
 
-    fn quoted(&mut self) -> Option<()> {
+    /// Inside `[[ ]]`.
+    fn compares(&self) -> bool {
+        let first = self.part.words.iter().find(|word| !leads(word));
+        first.is_some_and(|word| word == "[[")
+            && self.part.words.last().is_none_or(|word| word != "]]")
+            && self.word.as_deref() != Some("]]")
+    }
+
+    fn string(&mut self) -> Option<()> {
+        self.quoted = true;
         self.push("");
         loop {
             match self.next()? {
@@ -551,7 +587,24 @@ impl<'a> Lexer<'a> {
         self.part.nested = self.part.nested.max(read(text, self.depth + 1));
     }
 
+    /// The effect of the substitutions in a here-document.
+    fn expansions(mut self) -> Effect {
+        while let Some(c) = self.next() {
+            let read = match c {
+                '\\' => self.next().map(|_| ()),
+                '$' if self.take("(") => self.substitution(),
+                '`' => self.backticks(),
+                _ => Some(()),
+            };
+            if read.is_none() {
+                return Run;
+            }
+        }
+        self.part.nested
+    }
+
     fn end_word(&mut self) {
+        let quoted = std::mem::take(&mut self.quoted);
         let Some(word) = self.word.take() else {
             return;
         };
@@ -567,6 +620,7 @@ impl<'a> Lexer<'a> {
                     part: self.parts.len(),
                     end: word,
                     tabs,
+                    expands: !quoted,
                 });
             }
         }
@@ -611,7 +665,12 @@ impl<'a> Lexer<'a> {
             let end = end.unwrap_or(at);
             // A malformed `case` pattern can have dropped its command.
             if let Some(part) = self.parts.get_mut(document.part) {
-                part.input = Some(self.rest[..end].to_owned());
+                let body = &self.rest[..end];
+                part.input = Some(body.to_owned());
+                if document.expands {
+                    let effect = Lexer::new(body, self.depth).expansions();
+                    part.nested = part.nested.max(effect);
+                }
             }
             self.rest = &self.rest[at..];
         }

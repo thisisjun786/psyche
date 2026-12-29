@@ -50,6 +50,12 @@ fn inspection_neither_checks_nor_changes_the_work() {
             "find . | xargs -I F cat F",
             "time -p ls",
             "ls >&2",
+            "[[ b > a ]]",
+            "if [[ $a < b && ( $c > d || -f e ) ]]; then ls; fi",
+            "((a > b)) && ls",
+            "for ((i = 0; i < 3; i++)); do echo $i; done",
+            "cat <<EOF\n$(date) `pwd` \\$(rm a) \\`rm a\\`\nEOF",
+            "cat <<'EOF'\n$(printf new > a.rs)\nEOF",
             "sort -t o -k 2 data.csv | uniq",
             "sort -to data.csv",
             "uniq -c -f 1 data.csv",
@@ -139,6 +145,9 @@ fn builds_tests_scripts_and_unknown_programs_check_the_work() {
             "sudo -u user make",
             "time -p cargo test",
             "cargo test >&log",
+            "cargo test; [[ b > a ]]",
+            "[[ -f a ]] && cargo test",
+            "cat <<EOF\n$(cargo test)\nEOF",
             "sed -i s/a/b/ a.rs && cargo test",
             "cat > a.py <<'EOF'\nprint(1)\nEOF\npython3 a.py",
             // Unreadable commands keep the benefit of the doubt.
@@ -174,6 +183,10 @@ fn commands_that_write_files_leave_the_work_unchecked() {
             "chmod +x run.sh",
             "patch -p1 < fix.diff",
             "sudo cp a b",
+            "cat <<EOF\n$(printf new > a.rs)\nEOF",
+            "cat <<EOF\n`rm a`\nEOF",
+            "[[ -f a ]] > a.rs",
+            "((a > b)) && rm a",
             "sort -o data.csv data.csv",
             "sort -uodata.csv data.csv",
             "sort --output=data.csv data.csv",
@@ -210,13 +223,13 @@ fn deep_nesting_ends_early() {
 fn malformed_commands_never_panic() {
     let pieces = [
         "cat", "<<E", "|", ")", "(", "\n", ";", "&", ">", "<", "$(", "`", "\"", "'", "\\", "E",
-        "é", "case", "-c", "bash",
+        "é", "case", "-c", "bash", "[[", "]]",
     ];
     for a in pieces {
         for b in pieces {
             for c in pieces {
                 for d in pieces {
-                    effect(&format!("cat {a} {b}{c} {d}\n"));
+                    effect(&format!("{a} {b}{c} {d}\nE\n"));
                 }
             }
         }

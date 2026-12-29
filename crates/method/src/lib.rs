@@ -128,6 +128,17 @@ impl Pinned {
         &self.shadowed
     }
 
+    /// The exact text a host records and gives to the model.
+    pub fn instructions(&self) -> String {
+        use std::fmt::Write as _;
+        let mut hash = String::new();
+        for byte in self.hash() {
+            let _ = write!(hash, "{byte:02x}");
+        }
+        let (name, layer) = (&self.summary().name, self.layer);
+        format!("Larnax skill {name} ({layer:?}, {hash})\n{}", self.body())
+    }
+
     pub fn preferred_uppercase(&self) -> bool {
         self.revision.package.preferred_uppercase
     }
@@ -141,6 +152,9 @@ struct History {
     required: BTreeSet<String>,
     approved: Vec<(Hash, Arc<Package>)>,
 }
+
+/// Bundled skills that only a person's own request selects.
+const ON_REQUEST: [&str; 4] = ["arena", "design-dialogue", "interrogate", "swarm"];
 
 /// Use one library per authorized agent. A help request does not change
 /// ownership. A permanent transfer produces independent, unverified files.
@@ -239,6 +253,20 @@ impl Library {
                     .next()
                     .map(|(_, p)| &p.summary)
             })
+            .collect()
+    }
+
+    /// Every skill a person can ask for by name, including the bundled ones
+    /// that no catalog lists. Show this to people only. A skill whose files
+    /// changed or broke since it was indexed is left out.
+    pub fn offered(&self, domain: &str) -> Vec<Pinned> {
+        self.catalog(domain)
+            .into_iter()
+            .map(|summary| summary.name.as_str())
+            .chain(ON_REQUEST)
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .filter_map(|name| self.on_request(domain, name).ok())
             .collect()
     }
 

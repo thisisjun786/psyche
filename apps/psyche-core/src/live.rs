@@ -1162,19 +1162,13 @@ impl Backend for App {
                 "sensitive session key: the session name or owner contains a hidden value",
             ));
         }
-        // A masked policy key would silently drop the selected mode on replay.
-        let mode_note = options.mode.map(|mode| match mode {
-            WorkMode::Plan => (
-                "mode-plan",
-                "Mode: plan. Inspect and propose a plan. Only reads are available.",
-            ),
-            WorkMode::Default => (
-                "mode-default",
-                "Mode: default. Resume work under the current permissions.",
-            ),
+        let selected = options.mode.map(|mode| match mode {
+            WorkMode::Plan => crate::protocol::WorkMode::Plan,
+            WorkMode::Default => crate::protocol::WorkMode::Default,
         });
-        if let Some((name, _)) = mode_note
-            && hidden.iter().any(|value| name.contains(value))
+        let mode_note = selected.map(crate::workflow::mode_note);
+        if let Some(mode) = selected
+            && !crate::workflow::can_record(mode, &hidden)
         {
             return Err(Failure::new(
                 Exit::Session,
@@ -1339,6 +1333,7 @@ impl Backend for App {
             })
         });
         let plan = mode == Some(WorkMode::Plan);
+        let planning = psyche_kit::hands::PlanMode::new(plan);
         let allowed = product.agent.tools.clone();
         let unattended_shell = !plan
             && matches!(start, Start::Run(_))
@@ -1352,7 +1347,7 @@ impl Backend for App {
             None => hands::live_gate(
                 key.clone(),
                 std::mem::take(&mut folder.child_allow),
-                plan,
+                planning.clone(),
                 allowed,
                 match approvals {
                     Approvals::Every => None,
@@ -1440,6 +1435,7 @@ impl Backend for App {
         parts.child_hands = Some(hands::children(&opening.grant, dir, reach)?);
         parts.child_tools = hands::worker_tool;
         parts.classify = hands::classify;
+        parts.child_model = Some(tiers.worker_model());
         if self.bridge_scope.is_none() {
             parts.guards = Some(psyche_runtime::WorkGuards {
                 edits: |tool| matches!(tool, "write" | "edit"),
@@ -1759,6 +1755,7 @@ impl Backend for App {
             parts.opening_stop = stop.clone();
         }
         parts.opening_waits = Some(Arc::new(|| eprintln!("{}", crate::seat::WAITING)));
+        let work_folder = opening.grant.folder.clone();
         let app = Icarus::new(parts);
         let mut background = psyche_kit::background::Background::new(
             options.wait_engines,
@@ -1865,6 +1862,14 @@ impl Backend for App {
             Some(display) => display.connect(&rt, events)?,
             None => events,
         };
+        let workflow = self
+            .bridge_scope
+            .is_none()
+            .then(|| crate::workflow::Workflow {
+                plan: planning,
+                folder: work_folder.into(),
+                hidden: hidden.clone(),
+            });
         let erase = durable.map(|index| (index, erasing));
         Bridge::new(
             rt,
@@ -1885,6 +1890,7 @@ impl Backend for App {
                 contacts,
                 questions,
                 off,
+                workflow,
             },
             interrupted,
         )

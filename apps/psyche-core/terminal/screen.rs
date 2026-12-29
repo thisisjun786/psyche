@@ -145,6 +145,11 @@ impl Screen {
         } else {
             &clip(&s.name, cols / 2)
         };
+        let state = &if s.planning {
+            format!("PLAN  {state}")
+        } else {
+            state.to_owned()
+        };
         let usage = if s.usage.is_empty() {
             "model pending  -- tokens"
         } else {
@@ -334,6 +339,12 @@ impl Screen {
                         return None;
                     }
                     self.session.stop_or_close()
+                } else if matches!(
+                    text.split_whitespace().next(),
+                    Some("/plan" | "/skills" | "/skill")
+                ) {
+                    let text = text.to_owned();
+                    self.session.workflow(&text)
                 } else if let Some(words) = text.strip_prefix("/interrupt ") {
                     self.session.submit(words, true)
                 } else {
@@ -354,7 +365,7 @@ impl Screen {
 mod tests {
     use super::*;
     use crate::session::Close;
-    use psyche_core::protocol::{Event, QuestionReason};
+    use psyche_core::protocol::{Event, QuestionReason, WorkMode};
 
     #[test]
     fn a_rejected_switch_cannot_redirect_a_later_exit() {
@@ -381,6 +392,49 @@ mod tests {
             .receive(Event::Closed { id: exit.id() })
             .unwrap();
         assert!(matches!(screen.session.close, Close::Confirmed(None)));
+    }
+
+    #[test]
+    fn plan_mode_shows_only_after_core_confirms_it() {
+        let mut screen = Screen::default();
+        screen.session.name = "current".into();
+        let enter = |screen: &mut Screen, text: &str| {
+            screen.editor.clear();
+            screen.editor.insert(text);
+            screen.key(KeyCode::Enter.into(), 120, 14)
+        };
+        let ask = enter(&mut screen, "/plan").unwrap();
+        assert!(matches!(
+            ask,
+            Request::SetMode {
+                mode: WorkMode::Plan,
+                ..
+            }
+        ));
+        assert!(!screen.status(120).contains("PLAN"));
+        let mode = |mode| Event::Mode { id: 1, mode };
+        screen.session.receive(mode(WorkMode::Plan)).unwrap();
+        assert!(screen.status(120).contains("PLAN  current"));
+        assert!(matches!(
+            enter(&mut screen, "/plan off"),
+            Some(Request::SetMode {
+                mode: WorkMode::Default,
+                ..
+            })
+        ));
+        screen.session.receive(mode(WorkMode::Default)).unwrap();
+        assert!(!screen.status(120).contains("PLAN"));
+
+        assert!(matches!(
+            enter(&mut screen, "/skill tdd"),
+            Some(Request::UseSkill { skill, .. }) if skill == "tdd"
+        ));
+        assert!(enter(&mut screen, "/skill two names").is_none());
+        // Only the exact words are commands.
+        assert!(matches!(
+            enter(&mut screen, "/planning is hard"),
+            Some(Request::Prompt { .. })
+        ));
     }
 
     #[test]

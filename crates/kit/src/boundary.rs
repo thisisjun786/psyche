@@ -59,6 +59,8 @@ impl Workspace {
         let action = catalog::parse(&call.tool, &call.args).ok()?;
         match action {
             Action::Shell { command, .. } => shell::crossing(self, &command),
+            // A lookup is a read. It carries no login and changes nothing.
+            Action::WebFetch { .. } | Action::WebSearch { .. } => None,
             Action::Read { path, .. }
             | Action::Find { path, .. }
             | Action::Grep { path, .. }

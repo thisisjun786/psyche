@@ -12,7 +12,10 @@ use std::collections::BTreeSet;
 use std::io;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 
 /// The invocation's access. A saved session records only its opening tools.
 pub fn access(full: bool) -> Access {
@@ -77,10 +80,32 @@ pub fn reversible(call: &Call, reason: Reason) -> bool {
         })
 }
 
+/// Whether the session only plans. The host keeps a clone and may switch it
+/// between runs. While it is on, the gate allows nothing but reads, also in
+/// child sessions and for tools that `allow` names.
+#[derive(Clone, Default)]
+pub struct PlanMode(Arc<AtomicBool>);
+
+impl PlanMode {
+    #[must_use]
+    pub fn new(on: bool) -> Self {
+        Self(Arc::new(on.into()))
+    }
+
+    #[must_use]
+    pub fn on(&self) -> bool {
+        self.0.load(Ordering::Acquire)
+    }
+
+    pub fn set(&self, on: bool) {
+        self.0.store(on, Ordering::Release);
+    }
+}
+
 struct Policy {
     parent: Option<SessionKey>,
     allow: Vec<String>,
-    plan: bool,
+    plan: PlanMode,
     tools: Option<BTreeSet<String>>,
     /// Work that stays in this folder needs no answer.
     workspace: Option<Workspace>,
@@ -100,7 +125,7 @@ impl Rules for Policy {
     }
 
     fn may_resume(&self, key: &SessionKey, call: &Call) -> bool {
-        !self.plan
+        !self.plan.on()
             && self
                 .tools
                 .as_ref()
@@ -121,7 +146,7 @@ impl Rules for Policy {
             .as_ref()
             .is_some_and(|tools| !tools.contains(&call.tool))
             || call.act.kind != classify(&call.tool)
-            || (self.plan && call.act.kind != Kind::Read)
+            || (self.plan.on() && call.act.kind != Kind::Read)
         {
             return Some(false);
         }
@@ -149,7 +174,7 @@ pub fn gate() -> Gate {
     Gate::new(Box::new(Policy {
         parent: None,
         allow: Vec::new(),
-        plan: false,
+        plan: PlanMode::default(),
         tools: None,
         workspace: None,
     }))
@@ -162,7 +187,7 @@ pub fn gate() -> Gate {
 pub fn live_gate(
     parent: SessionKey,
     allow: Vec<String>,
-    plan: bool,
+    plan: PlanMode,
     tools: Option<BTreeSet<String>>,
     workspace: Option<Workspace>,
 ) -> Gate {
@@ -230,10 +255,13 @@ pub fn workspace_hands(
 ) -> Result<Arc<dyn Tools>, Unbound> {
     let root = workspace.root().to_owned();
     let worker = checked_worker(worker, &root, dir)?;
-    let bind = || Hands::new(key.clone(), root.clone(), worker.clone());
+    let bind = |access| {
+        let hands = Hands::new(key.clone(), root.clone(), worker.clone());
+        bound(hands, access)
+    };
     Ok(Arc::new(Edge {
-        inside: bind(),
-        outside: bind().with_full_access(),
+        inside: bind(Access::Session),
+        outside: bind(Access::Full),
         workspace,
     }))
 }
@@ -269,6 +297,7 @@ impl Tools for Edge {
 
 /// Give the tools exactly this access.
 pub fn bound(hands: Hands, access: Access) -> Hands {
+    let hands = hands.with_search(std::env::var(psyche_tools::SEARCH_URL).ok());
     match access {
         Access::Confined => hands.with_confinement(true),
         Access::Session => hands.with_confinement(false),
@@ -337,7 +366,7 @@ mod tests {
         let run = RunId(1);
         let gate = |plan, workspace: bool| {
             let workspace = workspace.then(|| Workspace::at(temp.path()).unwrap());
-            live_gate(parent.clone(), vec![], plan, None, workspace)
+            live_gate(parent.clone(), vec![], PlanMode::new(plan), None, workspace)
         };
         let decide = |gate: &Gate, call: &Call, answer: Option<&Answer>| {
             gate.decide(&parent, run, call.clone(), answer)
@@ -376,7 +405,13 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let (parent, child) = (crate::fixture::key("parent"), crate::fixture::key("child"));
         let workspace = Workspace::at(temp.path()).unwrap();
-        let gate = live_gate(parent.clone(), vec![], false, None, Some(workspace));
+        let gate = live_gate(
+            parent.clone(),
+            vec![],
+            PlanMode::default(),
+            None,
+            Some(workspace),
+        );
         let decide = |call| gate.decide_child(&parent, &child, RunId(1), call);
         for (tool, args) in &FREE[..4] {
             assert!(matches!(decide(call(tool, args)), Decision::Allowed(_)));

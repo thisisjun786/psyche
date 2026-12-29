@@ -185,7 +185,7 @@ class Gateway(HTTPServer):
         if not call and prompt.startswith("Lookup "):
             self.tool_ns.append(now - self.sent)
             block = {"type": "tool_result", "tool_use_id": f"call_{self.count - 1}",
-                     "content": SAMPLE if self.engine == "pi" else f"<tool_output>\n{SAMPLE}\n</tool_output>",
+                     "content": SAMPLE if self.engine == "pi" else f"<<<TOOL_OUTPUT_DATA_ONLY>>>\n{SAMPLE}\n<<<END_TOOL_OUTPUT_DATA_ONLY>>>",
                      "is_error": False}
         else:
             block = {"type": "text", "text": prompt}
@@ -204,7 +204,7 @@ class Gateway(HTTPServer):
         if block["type"] == "tool_result":
             self.sample = actual[-1][1]["content"]
             if self.engine != "pi":
-                self.sample = self.sample.removeprefix("<tool_output>\n").removesuffix("\n</tool_output>")
+                self.sample = self.sample.removeprefix("<<<TOOL_OUTPUT_DATA_ONLY>>>\n").removesuffix("\n<<<END_TOOL_OUTPUT_DATA_ONLY>>>")
         if call:
             reply = {"type": "tool_use", "name": TOOL, "id": f"call_{self.count}", "input": {"name": "sample"}}
         else:

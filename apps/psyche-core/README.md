@@ -79,6 +79,23 @@ psyche run --session review --mode plan --skill aim "Clarify the failing case."
 psyche run --session review --mode default --skill tdd "Reproduce the failure."
 ```
 
+In `chat` and the terminal, switch without leaving the conversation:
+
+```text
+/plan          only read, search and look things up
+/plan off      return to ordinary permissions
+/skills        list the skills you can ask for
+/skill tdd     give one to the model
+```
+
+A project can add its own skills to the working folder, each in a folder with
+the skill's name. They load only when you name them and cannot replace a
+bundled skill. Links are not followed, and a file over 64 KiB is skipped.
+
+```text
+.agents/skills/deploy/SKILL.md
+```
+
 The host records the name, layer, revision hash and body of each requested
 skill after the fixed instructions and tools. Only an explicit request loads
 `arena`, `interrogate` or `swarm`. Finish an interrupted turn before adding a
@@ -523,7 +540,8 @@ make them.
 ### Delegation and the sandbox
 
 In a new session the model can `delegate` a named task. Each child
-uses the parent's model and its own journal. The child can use file and
+uses its own journal and the parent's model, unless the request names another
+model you configured on the same connection. The child can use file, web and
 shell tools within its granted directory. It cannot delegate, change
 memory or ask for permission. The task must also grant the tool.
 
@@ -532,8 +550,15 @@ With `PSYCHE_APPROVALS=every`, approve the delegation in chat or use
 read and answer. Writes and commands require `run` with the corresponding
 `--allow` names, for example `--allow delegate,write` or `--allow delegate,shell`.
 
-Parent and child shell commands then run in an operating system sandbox.
-It offers basic file and text utilities, no network and no paths
+The model can search the web with `web_search` and read a public page with
+`web_fetch`, without asking first. Queries and addresses leave your computer,
+even though the shell sandbox has no network. To keep a product offline, list
+the tools it may use under `tools` in its agent file and leave these two out.
+Set `PSYCHE_WEB_SEARCH_URL` to search with your own SearXNG-compatible service
+instead of DuckDuckGo. See [web lookups](../../crates/tools/README.md#web-lookups).
+
+With `PSYCHE_APPROVALS=every`, parent and child shell commands run in an
+operating system sandbox. It offers basic file and text utilities, no network and no paths
 outside the working directory. The worker refuses the command when the
 sandbox is unavailable. A command that hits a denial counts as failed, even
 if its last program succeeded. See

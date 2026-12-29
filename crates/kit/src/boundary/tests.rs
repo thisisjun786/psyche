@@ -341,6 +341,7 @@ fn file_tools_ask_only_outside_and_in_the_repository_records() {
     let write = json!({"path": path, "content": "x"});
     assert_eq!(hook("write", write), Some(Destructive));
     assert_eq!(hook("read", json!({"path": path})), None);
+    assert_eq!(hook("web_search", json!({"query": "a"})), None);
     // A child is judged by its own calls. An engine's action keeps its card.
     assert_eq!(hook("delegate", json!({"name": "a", "task": "b"})), None);
     assert_eq!(hook("remember", json!({"quote": "a"})), Some(Unclear));

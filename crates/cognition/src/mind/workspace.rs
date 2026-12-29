@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Two layers of one owner's memory. What the person told about themselves
 //! follows them everywhere. Everything else stays in the workspace where it
 //! was said.

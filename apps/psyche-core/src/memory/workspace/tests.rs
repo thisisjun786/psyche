@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Two real folders, their recorded sessions and one seat. Every step opens
 //! the engine again, as a restarted program does.
 use super::*;

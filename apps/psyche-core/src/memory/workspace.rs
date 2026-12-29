@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Where a remembered line was said. The opening of its session records the
 //! folder, so no memory needs a copy of it and older sessions have one too.
 use psyche_cognition::mind::workspace::{Workspace, WorkspaceScope, Workspaces};

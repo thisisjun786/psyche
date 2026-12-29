@@ -1,4 +1,4 @@
-//! `psyche-mock-magpie <script.json> | --play`: CLI mock magpie server (docs/core/mock.md).
+//! `psyche-mock-gateway <script.json> | --play`: CLI mock gateway server (docs/core/mock.md).
 
 #![cfg_attr(not(test), warn(clippy::allow_attributes_without_reason))]
 
@@ -8,7 +8,7 @@ use std::process::ExitCode;
 use std::time::Duration;
 use std::{env, fs, io, process, thread};
 
-use psyche_mock_magpie::{Magpie, Part, Reply, started};
+use psyche_mock_gateway::{MockGateway, Part, Reply, started};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -92,7 +92,7 @@ impl Step {
 }
 
 fn load_steps() -> Result<Option<VecDeque<Step>>, String> {
-    let usage = "usage: psyche-mock-magpie <script.json> | --play";
+    let usage = "usage: psyche-mock-gateway <script.json> | --play";
     let arg = env::args_os().nth(1).ok_or(usage)?;
     if arg == "--play" {
         return Ok(None);
@@ -109,7 +109,7 @@ fn main() -> ExitCode {
     let mut script = match load_steps() {
         Ok(s) => s,
         Err(problem) => {
-            eprintln!("psyche-mock-magpie: {problem}");
+            eprintln!("psyche-mock-gateway: {problem}");
             return ExitCode::FAILURE;
         }
     };
@@ -122,10 +122,10 @@ fn main() -> ExitCode {
     }
     let mut position = 0;
     let eps = ["/chat/completions", "/v1/messages", "/responses"];
-    let magpie = Magpie::answering(move |req| {
+    let gateway = MockGateway::answering(move |req| {
         let path = req.path.split('?').next().unwrap_or(&req.path);
         if req.method != "POST" || !eps.iter().any(|e| path.ends_with(e)) {
-            return error(404, "the mock magpie answers model requests only");
+            return error(404, "the mock gateway answers model requests only");
         }
         // 400 prevents the core from retrying invalid step payloads.
         match &mut script {
@@ -142,7 +142,7 @@ fn main() -> ExitCode {
             },
         }
     });
-    println!("psyche-mock-magpie: listening on {}", magpie.base_url());
+    println!("psyche-mock-gateway: listening on {}", gateway.base_url());
     loop {
         thread::park();
     }

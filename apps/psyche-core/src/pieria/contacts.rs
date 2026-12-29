@@ -173,6 +173,8 @@ struct SavedPreference {
 struct SavedText {
     agent: String,
     text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    activity: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -197,6 +199,8 @@ struct Posted {
 struct Waiting {
     ticket: Pending,
     text: String,
+    /// What the host saw the person doing when it asked.
+    activity: Option<String>,
     agent: String,
     since: At,
 }
@@ -332,13 +336,18 @@ impl Contacts {
                 }
                 REPLY => room.book.replied(&self.agent),
                 CHECK_IN => {
-                    let SavedText { agent, text } = read(text)?;
+                    let SavedText {
+                        agent,
+                        text,
+                        activity,
+                    } = read(text)?;
                     match room.book.queue(&self.member(&agent)?) {
                         Some(ticket) => {
                             let since = at;
                             let waiting = Waiting {
                                 ticket,
                                 text,
+                                activity,
                                 agent,
                                 since,
                             };
@@ -565,13 +574,19 @@ impl Contacts {
         self.view(id).await
     }
 
-    pub async fn check_in(&self, id: u64, text: &str) -> Result<Event, &'static str> {
+    pub async fn check_in(
+        &self,
+        id: u64,
+        text: &str,
+        activity: Option<&str>,
+    ) -> Result<Event, &'static str> {
         if !self.policy.check_ins {
             return Ok(held(id, "check_ins_off"));
         }
         let saved = SavedText {
             agent: self.agent.agent().into(),
             text: self.checked(text)?,
+            activity: activity.map(|a| self.checked(a)).transpose()?,
         };
         let queued = self
             .commit(|room| {
@@ -669,11 +684,11 @@ impl Contacts {
             moment.lines.join("\n")
         };
         let evidence = format!(
-            "The person is not waiting for a reply. The agent would speak first. Sending fits if \
-             the person asked for this or said they would like it, and that time has come. The \
-             agent can send it now, even if it said earlier that it could not. Remain silent if the \
-             person asked for quiet or distance, is busy, resting or upset by contact, if the hour \
-             is unsuitable, or if this adds nothing to the conversation.\n\
+            "The person is not waiting for a reply. The agent would speak first. The agent can \
+             send it now, even if it said earlier that it could not. Remain silent if the person \
+             asked for quiet or distance or is upset by contact, if the hour is unsuitable, if \
+             this adds nothing to the conversation, or if they are busy or resting and did not \
+             ask for this message.\n\
              Local time: {}\nThe person last wrote: {spoke}\nRecent conversation:\n{lines}\n{wish}",
             self.policy.clock(now)
         );
@@ -847,7 +862,8 @@ impl Contacts {
         let expired = now.0.saturating_sub(waiting.since.0) >= self.policy.window_ms.get();
         let mut refusal = expired.then(|| "expired".to_owned());
         // The person may have excluded something since it was queued.
-        if self.checked(&waiting.text).is_err() {
+        let kept = |text: &String| self.checked(text).is_ok();
+        if !kept(&waiting.text) || !waiting.activity.as_ref().is_none_or(kept) {
             refusal = Some("excluded".into());
         }
         if refusal.is_none() {
@@ -866,7 +882,15 @@ impl Contacts {
                 return Ok(Next::Sleep(BUSY_MS));
             }
             if approved != Some((seq, moment.through)) {
-                let wish = format!("Check in with: {:?}", waiting.text);
+                let seen = waiting.activity.as_ref().map(|activity| {
+                    let minutes = now.0.saturating_sub(waiting.since.0) / 60_000;
+                    format!("What the person was doing {minutes} minutes ago: {activity:?}\n")
+                });
+                let wish = format!(
+                    "{}Check in with: {:?}",
+                    seen.unwrap_or_default(),
+                    waiting.text
+                );
                 let cancel = Cancel::default();
                 let mut judging = Box::pin(self.welcome(&wish, &moment, &cancel));
                 let due = later.map_or(u64::MAX, |at| at.saturating_sub(now.0));

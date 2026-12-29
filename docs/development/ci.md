@@ -112,7 +112,7 @@ target-specific dependencies. The showroom can depend on the engines it assemble
 
 | Package | Allowed direct workspace dependencies |
 | --- | --- |
-| `psyche-types`, `psyche-masking`, `psyche-contract`, `psyche-method`, `psyche-storage`, `psyche-mock-magpie` | None |
+| `psyche-types`, `psyche-masking`, `psyche-contract`, `psyche-method`, `psyche-storage`, `psyche-mock-gateway` | None |
 | `psyche-loop`, `psyche-outlets` | `psyche-types` |
 | `psyche-permission`, `psyche-model`, `psyche-behavior`, `psyche-cognition`, `psyche-world`, `psyche-compact`, `psyche-children` | `psyche-types`, `psyche-outlets` |
 | `psyche-record` | Also `psyche-permission`, `psyche-masking` |

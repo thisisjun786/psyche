@@ -37,7 +37,7 @@ def exercise(binaries: Path, root: Path) -> None:
     work.mkdir()
     env = {"PATH": os.defpath, "HOME": str(root), "PSYCHE_HOME": str(root / "home")}
     with subprocess.Popen(
-        [binaries / "psyche-mock-magpie", script], env=env, stdout=subprocess.PIPE, text=True
+        [binaries / "psyche-mock-gateway", script], env=env, stdout=subprocess.PIPE, text=True
     ) as mock:
         try:
             url = mock.stdout.readline().strip().split()[-1]

@@ -11,7 +11,7 @@ mod direct;
 #[path = "pieria/extras.rs"]
 mod extras;
 
-use psyche_mock_magpie::{Magpie, Reply};
+use psyche_mock_gateway::{MockGateway, Reply};
 use serde_json::{Value, json};
 use std::{
     io::{BufRead, BufReader, Write},
@@ -57,8 +57,8 @@ fn command_to(root: &Path, writer: &str) -> Command {
 
 /// Answer the conversation as usual and each private judgment with `judge`,
 /// which reads the question text and fills in every requested field.
-fn judging(judge: impl Fn(&str, &str) -> Value + Send + Sync + 'static) -> Magpie {
-    Magpie::answering(move |request| {
+fn judging(judge: impl Fn(&str, &str) -> Value + Send + Sync + 'static) -> MockGateway {
+    MockGateway::answering(move |request| {
         let format = &request.body["text"]["format"];
         if format["type"] != "json_schema" {
             return Reply::Raw(answer());
@@ -85,8 +85,8 @@ fn judging(judge: impl Fn(&str, &str) -> Value + Send + Sync + 'static) -> Magpi
     })
 }
 
-fn private(magpie: &Magpie) -> Vec<Value> {
-    let requests = magpie.requests().into_iter().map(|r| r.body.clone());
+fn private(gateway: &MockGateway) -> Vec<Value> {
+    let requests = gateway.requests().into_iter().map(|r| r.body.clone());
     requests
         .filter(|body| body["text"]["format"]["type"] == "json_schema")
         .collect()

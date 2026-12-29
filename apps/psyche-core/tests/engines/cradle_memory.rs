@@ -2,7 +2,7 @@
 //! A trusted launcher pairs original reactions with meetings while Cradle is off.
 use super::*;
 use psyche_cognition::mind::engine::{kind, peer::PeerEntry};
-use psyche_mock_magpie::{Magpie, Reply, Request};
+use psyche_mock_gateway::{MockGateway, Reply, Request};
 use psyche_outlets::commit::{Claimed, Committed, Proposal, RecordReader, Step, StepKey};
 use psyche_types::{At, Json};
 use psyche_world::life::ledger::VERSION;
@@ -134,7 +134,7 @@ async fn interpret(facet: Option<&'static str>) {
         journals.push((key, items));
     }
     let originals = seat.read("world", &world, 0, usize::MAX).await.unwrap();
-    let gateway = Magpie::answering(move |request| respond(request, facet));
+    let gateway = MockGateway::answering(move |request| respond(request, facet));
     finish(
         run(root, &chat, "return")
             .env("ICARUS_BASE_URL", gateway.base_url())

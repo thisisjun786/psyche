@@ -1,0 +1,10 @@
+{
+  "ref": "judgment-budget-slot",
+  "kind": "Offline regression tests",
+  "date": "2026-12-29",
+  "finding": "Six simultaneous senders obtained one worker permit and one judgment permit. A held memory send did not block cancellation, a 25 ms timeout or the next judgment. The ledger counted three judgment admissions. Recovery accepted only the matching outstanding receipts in either order. At the cap the writer saw both recalled facts in their original order.",
+  "takeaway": "Reserve both shares before starting workers. Recheck cancellation and time after durable admission.",
+  "avoid": "Never retry an unconfirmed send or settle a live permit from a recovered receipt.",
+  "limit": "Scripted providers and a paused clock. No live latency claim. The session ceiling, unknown costs under a monetary cap and damaged records remain shared stops.",
+  "url": "https://github.com/thisisjun786/psyche/commit/83869537707344112358785d33074017f014d071"
+}

@@ -274,6 +274,13 @@ impl JudgmentRunner {
     ) -> Result<Vec<JudgmentOutcome>, JudgmentError> {
         let scope = attempt.scope;
         let limit = At(now.0.saturating_add(provider.time_limit_ms())).min(scope.deadline);
+        // Durable admission may have consumed the remaining time. Do not
+        // construct a provider future after cancellation or expiry.
+        self.check(scope, cancel)?;
+        if self.clock.now() >= limit {
+            return Ok(vec![Err(FallbackReason::TimedOut); chunk.len()]);
+        }
+        attempt.sent = true;
         let current = || -> BoxFuture<'_, bool> {
             Box::pin(async move { self.verify(scope, standing, cancel).await.is_ok() })
         };
@@ -370,6 +377,7 @@ struct Attempt<'a> {
     host: &'a dyn JudgmentHost,
     scope: &'a JudgmentScope,
     receipt: JudgmentReceipt,
+    sent: bool,
     permit: Option<Box<dyn Settle>>,
 }
 
@@ -384,6 +392,7 @@ impl<'a> Attempt<'a> {
             host,
             scope,
             permit,
+            sent: false,
             receipt: JudgmentReceipt {
                 question_ids: questions.iter().map(|q| q.id).collect(),
                 outcomes: Err(JudgmentError::Cancelled),
@@ -415,7 +424,16 @@ impl Drop for Attempt<'_> {
                 }
                 Ok(_) => Completion::Completed,
             };
-            permit.settle(Charge::judgment(self.receipt.usage.as_ref()), completion);
+            if self.sent {
+                permit.settle(Charge::judgment(self.receipt.usage.as_ref()), completion);
+            } else {
+                // Admission counts, but a call that never left costs nothing.
+                let charge = Charge {
+                    cost_micros: Some(0),
+                    ..Charge::default()
+                };
+                permit.settle(charge, Completion::Interrupted);
+            }
         }
         self.host.record(self.scope, &self.receipt);
     }

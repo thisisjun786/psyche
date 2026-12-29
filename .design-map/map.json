@@ -1203,7 +1203,7 @@
       "adrs": [
         "0005"
       ],
-      "status": "planned",
+      "status": "verified",
       "dialogue": "aligned",
       "scene": "모이라이가 긴 기억 정리를 하는 동안에도 회상 근거 검사는 기다리지 않고 바로 실행된다.",
       "must_keep": [
@@ -1217,10 +1217,11 @@
         "자리만 나누고 예산은 함께 써서 배경 작업이 판정 몫까지 소진하는 구현",
         "재시작 뒤 두 자리의 미정산 호출을 구분하지 못하거나 옛 장부를 읽지 못하는 구현"
       ],
-      "current_gap": "Budget holds one pending task and one background total for all non-foreground work. Any unsettled send returns Deferred::Busy to judgments.",
+      "current_gap": "The session ceiling still applies. An unknown charge under a cost cap or a damaged ledger suspends both slots.",
       "evidence": [
         "masking-failure-incidents",
-        "typed-judgment-module-map"
+        "typed-judgment-module-map",
+        "judgment-budget-slot"
       ],
       "decision_lines": [
         {
@@ -1252,7 +1253,12 @@
       ],
       "issues": [
         377
-      ]
+      ],
+      "proof": {
+        "commit": "83869537707344112358785d33074017f014d071",
+        "checked_at": "2026-12-29",
+        "evidence": "58 focused tests passed. Six competing sends, split limits, 25 ms timeout, cancellation, receipts, independent replay, legacy records and recall order at the cap. Layer check passed."
+      }
     },
     {
       "id": "pieria/role-prompt-assembly",

@@ -293,3 +293,136 @@ fn a_crash_with_both_slots_open_needs_reconciliation_before_either_can_resume() 
         .finish(charge(1), Completion::Completed);
     std::fs::remove_file(file).unwrap();
 }
+
+fn reserved_budget(dir: &tempfile::TempDir) -> Arc<Budget> {
+    let limits = Limits {
+        calls: 6,
+        cost_micros: None,
+        ..LIMITS
+    };
+    let budget = Arc::new(Budget::open(&dir.path().join("ledger"), limits).unwrap());
+    budget.reserve_judgments();
+    budget
+}
+
+#[test]
+fn racing_senders_admit_exactly_one_per_slot() {
+    let dir = tempfile::tempdir().unwrap();
+    let budget = reserved_budget(&dir);
+    let tasks = [
+        Task::Memory,
+        Task::World,
+        Task::Periodic,
+        Task::Summary,
+        Task::Judgment,
+        Task::Judgment,
+    ];
+    let start = std::sync::Barrier::new(tasks.len());
+    let winners = std::thread::scope(|scope| {
+        let (start, budget) = (&start, &budget);
+        let calls = tasks.map(|task| {
+            scope.spawn(move || {
+                start.wait();
+                budget.begin(task)
+            })
+        });
+        // Keep every permit live until all competitors have tried admission.
+        calls.map(|call| call.join().unwrap())
+    });
+    let mut admitted = [0, 0];
+    for (task, result) in tasks.into_iter().zip(winners) {
+        match result {
+            Ok(permit) => {
+                admitted[usize::from(task == Task::Judgment)] += 1;
+                permit.finish(charge(1), Completion::Completed);
+            }
+            Err(reason) => assert_eq!(reason, Deferred::Busy),
+        }
+    }
+    assert_eq!(admitted, [1, 1]);
+    drop(budget);
+    let resumed = reserved_budget(&dir);
+    assert_eq!(resumed.totals(Task::Judgment).calls, 1);
+    assert_eq!(
+        tasks[..4]
+            .iter()
+            .map(|&t| resumed.totals(t).calls)
+            .sum::<u64>(),
+        1
+    );
+}
+
+#[test]
+fn a_reserved_slot_can_resume_while_the_other_awaits_reconciliation() {
+    for (lost, free) in [
+        (Task::Memory, Task::Judgment),
+        (Task::Judgment, Task::World),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let open = || reserved_budget(&dir);
+        let budget = open();
+        drop(budget.begin(lost).unwrap());
+        drop(budget);
+        let resumed = open();
+        assert_eq!(resumed.begin(lost).err(), Some(Deferred::Unconfirmed));
+        resumed
+            .begin(free)
+            .unwrap()
+            .finish(charge(1), Completion::Completed);
+        drop(resumed);
+        let replay = open();
+        assert_eq!(replay.totals(free).calls, 1);
+        assert_eq!(replay.begin(lost).err(), Some(Deferred::Unconfirmed));
+    }
+}
+
+#[test]
+fn a_receipt_after_a_crash_releases_only_its_own_reserved_slot() {
+    for (first, second) in [
+        (Task::Judgment, Task::Summary),
+        (Task::Summary, Task::Judgment),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let open = || reserved_budget(&dir);
+        let budget = open();
+        let worker = budget.begin(Task::Summary).unwrap();
+        let judge = budget.begin(Task::Judgment).unwrap();
+        drop((judge, worker, budget));
+
+        let recovered = open();
+        for task in [first, second] {
+            assert_eq!(recovered.begin(task).err(), Some(Deferred::Unconfirmed));
+        }
+        assert!(
+            !recovered
+                .reconcile(Task::Memory, charge(1), Completion::Completed)
+                .unwrap()
+        );
+        assert!(
+            recovered
+                .reconcile(first, charge(1), Completion::Interrupted)
+                .unwrap()
+        );
+        let live = recovered.begin(first).unwrap();
+        assert!(
+            !recovered
+                .reconcile(first, charge(1), Completion::Completed)
+                .unwrap()
+        );
+        assert_eq!(recovered.begin(second).err(), Some(Deferred::Unconfirmed));
+        live.finish(charge(2), Completion::Completed);
+        drop(recovered);
+        let resumed = open();
+        assert!(
+            resumed
+                .reconcile(second, charge(3), Completion::Completed)
+                .unwrap()
+        );
+        assert_eq!(resumed.totals(first).tokens, 3);
+        assert_eq!(resumed.totals(second).tokens, 3);
+        resumed
+            .begin(second)
+            .unwrap()
+            .finish(charge(1), Completion::Completed);
+    }
+}

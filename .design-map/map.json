@@ -3877,9 +3877,9 @@
         187
       ],
       "proof": {
-        "commit": "00baea6a104056cb3fb32a8e21c1d230b4736671",
-        "checked_at": "2026-12-28",
-        "evidence": "check_ported_notices.py --test-mit passed for 22 MIT crates without either core. Both Linux targets passed. Rejected 34 omissions, 32 one-byte edits and 2 blank generated notices."
+        "commit": "6aca2da64a907a89aab421416952db69a720373f",
+        "checked_at": "2026-12-30",
+        "evidence": "--test-second-core passed. The 22 crates passed 2906 nextest tests without Psyche Core. cargo deny keeps the permissive-only list. Notice tests passed."
       }
     },
     {

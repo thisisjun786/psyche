@@ -232,18 +232,16 @@ fn responses_header(
         out.push_str(r#","include":["reasoning.encrypted_content"]"#);
     }
     let shared = shared_key(r, tools);
-    if let Dialect::ChatGpt(tag) = dialect {
-        // This endpoint refuses a request that sets max_output_tokens.
-        let key = account_cache_key(&shared, tag);
-        write!(out, r#","prompt_cache_key":"{key}""#).unwrap();
-    } else {
-        write!(
-            out,
-            r#","max_output_tokens":{},"prompt_cache_key":"{shared}""#,
-            r.max_output,
-        )
-        .unwrap();
-    }
+    let key = match dialect {
+        Dialect::ChatGpt(tag) => account_cache_key(&shared, tag),
+        _ => shared,
+    };
+    write!(
+        out,
+        r#","max_output_tokens":{},"prompt_cache_key":"{key}""#,
+        r.max_output,
+    )
+    .unwrap();
     // Disabling thinking overrides a budget, as it does for Messages.
     let budget = crate::thinking::budget(r.thinking.as_ref()).filter(|_| r.effort != "none");
     if let Some(tokens) = budget {

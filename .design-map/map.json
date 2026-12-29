@@ -3313,9 +3313,9 @@
         474
       ],
       "proof": {
-        "commit": "a87e4159fc4058cf7d588342545d2f519c988d87",
+        "commit": "83fa462f1c04102396b9477b00555ccc7689ec29",
         "checked_at": "2026-12-30",
-        "evidence": "123 masking and 190 record tests passed. Quoted braces in Python replacement fields preserve secret boundaries in full and streamed input. Public siblings keep their versions."
+        "evidence": "124 masking and 190 record tests passed. Python replacement fields preserve secret boundaries across streamed lines. Closed strings leave later public versions readable."
       }
     },
     {

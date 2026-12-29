@@ -112,7 +112,8 @@ fn program(words: &[String], input: Option<&str>, depth: usize) -> Effect {
     }
     match name {
         "sort" if has_flag(args, "bcCdfghiMmnRrsuVz", 'o') || long(args, "--output") => Change,
-        "tree" if has("-o") => Change,
+        "uniq" if operands(args, &["-f", "-s", "-w"]) > 1 => Change,
+        "tree" | "less" if has("-o") || has("-O") => Change,
         "ls" | "pwd" | "cat" | "head" | "tail" | "wc" | "stat" | "echo" | "printf" | "grep"
         | "egrep" | "fgrep" | "rg" | "sort" | "uniq" | "cut" | "tr" | "nl" | "less" | "more"
         | "file" | "du" | "df" | "tree" | "which" | "type" | "whoami" | "id" | "uname"
@@ -131,12 +132,19 @@ fn program(words: &[String], input: Option<&str>, depth: usize) -> Effect {
             if kept { Change } else { Look }
         }
         "sed" if has_flag(args, "nrEsuz", 'i') || long(args, "--in-place") => Change,
+        "sed" if args.iter().any(|arg| sed_writes(arg)) => Change,
         "awk" | "gawk" if has("inplace") || args.iter().any(|arg| prints_to_file(arg)) => Change,
         "sed" | "awk" | "gawk" => Look,
-        "find" if has("-delete") => Change,
+        "find"
+            if ["-delete", "-fprint", "-fprint0", "-fprintf", "-fls"]
+                .iter()
+                .any(|action| has(action)) =>
+        {
+            Change
+        }
         "find" => args
             .iter()
-            .position(|arg| matches!(arg.as_str(), "-exec" | "-execdir" | "-ok"))
+            .position(|arg| matches!(arg.as_str(), "-exec" | "-execdir" | "-ok" | "-okdir"))
             .map_or(Look, |at| program(&args[at + 1..], None, depth + 1)),
         "git" => git(args),
         "bash" | "sh" | "zsh" | "dash" => {
@@ -212,7 +220,12 @@ fn git(args: &[String]) -> Effect {
     let has = |flags: &[&str]| args.iter().any(|arg| flags.contains(&arg.as_str()));
     let changes = match verb {
         "diff" | "log" | "show" => long(args, "--output"),
-        "am" | "cherry-pick" | "merge" | "mv" | "pull" | "rebase" | "revert" => true,
+        "am" | "checkout-index" | "cherry-pick" | "clone" | "merge" | "mv" | "pull" | "rebase"
+        | "revert" => true,
+        "archive" => has(&["-o"]) || long(args, "--output"),
+        "format-patch" => !has(&["--stdout"]),
+        "read-tree" => has(&["-u"]),
+        "submodule" => has(&["add", "update"]),
         "clean" => !has(&["-n", "--dry-run"]),
         "rm" => !has(&["--cached", "-n", "--dry-run"]),
         "apply" => !has(&["--check", "--cached", "--stat", "--numstat", "--summary"]),
@@ -230,6 +243,7 @@ fn git(args: &[String]) -> Effect {
         "stash" => !has(&["list", "show", "drop", "clear", "create", "store"]),
         // It runs the command that follows on each revision.
         "bisect" if has(&["run"]) => return Run,
+        "bisect" => has(&["start", "good", "bad", "old", "new", "skip", "reset"]),
         _ => false,
     };
     if changes { Change } else { Look }
@@ -253,6 +267,36 @@ fn long(args: &[String], option: &str) -> bool {
         arg.strip_prefix(option)
             .is_some_and(|rest| rest.is_empty() || rest.starts_with('='))
     })
+}
+
+/// How many arguments are neither options nor the values of `valued` ones.
+fn operands(args: &[String], valued: &[&str]) -> usize {
+    let mut count = 0;
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        if valued.contains(&arg.as_str()) {
+            args.next();
+        } else if arg == "-" || !arg.starts_with('-') {
+            count += 1;
+        }
+    }
+    count
+}
+
+/// Whether a sed script is `w file`, after an optional address, or a
+/// substitution that ends with it.
+fn sed_writes(script: &str) -> bool {
+    let command = script.trim_start_matches(|c: char| c.is_ascii_digit() || " ,$".contains(c));
+    let flags = command.strip_prefix('s').and_then(|rest| {
+        let mark = rest.chars().next().filter(char::is_ascii_punctuation)?;
+        rest.splitn(4, mark).nth(3)
+    });
+    flags
+        .map_or(command, |f| {
+            f.trim_start_matches(|c: char| c.is_ascii_digit() || "gpiImMe".contains(c))
+        })
+        .strip_prefix('w')
+        .is_some_and(|file| file.starts_with(' ') && !scratch(file.trim_start()))
 }
 
 /// Whether an awk program prints into a named file.

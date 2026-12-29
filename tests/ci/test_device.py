@@ -453,7 +453,8 @@ def test_green_retry_only_covers_its_own_later_alerts_on_the_same_commit(green, 
     assert closed == ["repos/o/r/issues/101", "repos/o/r/issues/102"]
 
 
-def test_repeating_an_interrupted_close_does_not_repeat_the_comment():
+@pytest.mark.parametrize("retry", [True, False])
+def test_repeating_an_interrupted_close_does_not_repeat_the_comment(retry):
     run = Actions("", "b" * 40).run
     comments = []
     patches = []
@@ -472,6 +473,7 @@ def test_repeating_an_interrupted_close_does_not_repeat_the_comment():
 
     with pytest.raises(OSError):
         device.close_issue(api, "repos/o/r/issues/9", run, retry=True)
-    device.close_issue(api, "repos/o/r/issues/9", run, retry=True)
+    passed = dict(run, run_attempt=2, conclusion="success")
+    device.close_issue(api, "repos/o/r/issues/9", passed, retry=retry)
     assert patches == ["closed", "closed"]
     assert len(comments) == 1

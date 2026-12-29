@@ -78,10 +78,11 @@ def close_issue(api, path, run, *, retry=False):
     text = f"[CI passed]({url}) at `{run['head_sha']}`."
     if retry:
         text += f" {RETRY_PASSED}"
-    # A previous attempt may have posted the comment but failed to close the issue.
+    # A retry and its workflow_run event can both finish an interrupted close.
+    marker = f"<!-- resolved-by-ci:{run['id']} -->"
     comments = _paged(api, f"{path}/comments") if issue.get("comments") else []
-    if not any(by_actions(c) and c["body"] == text for c in comments):
-        api(f"{path}/comments", method="POST", body={"body": text})
+    if not any(by_actions(c) and marker in c["body"] for c in comments):
+        api(f"{path}/comments", method="POST", body={"body": f"{text}\n\n{marker}"})
     api(path, method="PATCH", body={"state": "closed"})
 
 

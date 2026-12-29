@@ -19,6 +19,10 @@ check a different checkout. The script fetches the pinned toolkit, validates
 the map and its evidence, then renders and verifies a temporary summary.
 Fix errors in `.design-map/` and leave `docs/DESIGN-MAP.md` out of feature PRs.
 
+`cargo run -p psyche-method --bin psyche-design-map -- check` applies the same
+rules without Node or a download. CI keeps the pinned toolkit until its shared
+workflows move too ([#405](https://github.com/thisisjun786/psyche/issues/405)).
+
 After a merge, [Sync design map summary](../../.github/workflows/sync-design-map-doc.yml)
 runs the same script with `--write-doc` to regenerate and verify
 `docs/DESIGN-MAP.md` in the latest `main` checkout. It updates one summary-only

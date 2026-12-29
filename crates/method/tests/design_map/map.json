@@ -1,0 +1,200 @@
+{
+  "version": 2,
+  "project": {
+    "id": "harbor",
+    "name": "Harbor",
+    "repo": "example/harbor",
+    "workspace": "cargo",
+    "issue_language": "en"
+  },
+  "policy": {
+    "max_scene_chars": 140,
+    "max_bullet_chars": 110,
+    "max_gap_chars": 160,
+    "adr_mode": "constitutional-only",
+    "long_spec_docs": "forbidden",
+    "require_proof_for_verified": true,
+    "require_milestone": true
+  },
+  "engines": [
+    {
+      "id": "access",
+      "group": "pillar",
+      "name": "Access",
+      "alias": "",
+      "role": "Who may move a boat",
+      "live_paths": [
+        "docs"
+      ],
+      "ignore_paths": []
+    },
+    {
+      "id": "berths",
+      "group": "module",
+      "name": "Berths",
+      "alias": "Quay",
+      "role": "Assigns boats to berths",
+      "live_paths": [
+        "crates/berths/",
+        "apps/desk"
+      ],
+      "ignore_paths": [
+        "old/berths"
+      ]
+    },
+    {
+      "id": "tides",
+      "group": "module",
+      "name": "Tides",
+      "alias": "",
+      "role": "Water levels per hour",
+      "live_paths": [
+        "./crates/tides"
+      ],
+      "ignore_paths": []
+    }
+  ],
+  "milestones": [
+    {
+      "id": "opening",
+      "version": "1.0.0",
+      "label": "Opening day",
+      "github_milestone": "Opening day",
+      "note": "First season | one quay"
+    },
+    {
+      "id": "winter",
+      "label": "Winter",
+      "version": "2.0.0"
+    },
+    {
+      "id": "Someday",
+      "label": "Someday"
+    }
+  ],
+  "items": [
+    {
+      "id": "berths/assign-by-draft",
+      "kind": "mechanism",
+      "tier": "P0",
+      "engine": "berths",
+      "title": "Assign a berth by draft | depth",
+      "milestone": "opening",
+      "status": "shallow",
+      "scene": "A skipper asks for a berth. The desk offers only berths deep enough at the lowest tide of the stay.",
+      "must_keep": [
+        "Compare draft with the lowest tide of the whole stay",
+        "Refuse a stay without tide data"
+      ],
+      "not_enough": [
+        "Checking the depth at arrival only",
+        "A warning in place of a refusal"
+      ],
+      "done_when": [
+        "A stay across low tide refuses a shallow berth (test)",
+        "Missing tide data refuses the stay (test)"
+      ],
+      "live_paths": [
+        "crates/berths/"
+      ],
+      "refs": [
+        "Tide office"
+      ],
+      "adrs": [
+        "0002"
+      ],
+      "ignore_paths": [
+        "old/berths"
+      ],
+      "evidence": [
+        "tide-tables"
+      ],
+      "issues": [],
+      "target_repo": "example/harbor",
+      "current_gap": "Depth | tide is checked at arrival only.",
+      "en_title": "Assign berths by draft at the lowest tide",
+      "decision_lines": [
+        {
+          "name": "Whole stay",
+          "line": "Depth is checked for every hour of the stay."
+        }
+      ]
+    },
+    {
+      "id": "berths/waiting-list",
+      "kind": "mechanism",
+      "tier": "P1",
+      "engine": "berths",
+      "title": "Keep a fair waiting list",
+      "milestone": "winter",
+      "status": "planned",
+      "scene": "A full quay keeps requests in order and offers a freed berth to the first boat that fits.",
+      "must_keep": [
+        "Keep arrival order",
+        "Skip a boat that does not fit"
+      ],
+      "not_enough": [
+        "First reply wins",
+        "Order kept only in memory"
+      ],
+      "done_when": [
+        "A freed berth goes to the first fitting boat (test)",
+        "A restart keeps the order (test)"
+      ],
+      "live_paths": [
+        "crates/berths",
+        "apps/desk"
+      ],
+      "refs": [],
+      "adrs": [],
+      "ignore_paths": [],
+      "evidence": [],
+      "issues": [],
+      "target_repo": "example/harbor",
+      "current_gap": "Requests live in a paper book.",
+      "dialogue": "needed"
+    },
+    {
+      "id": "access/desk-only-moves",
+      "kind": "pillar",
+      "tier": "P2",
+      "engine": "access",
+      "title": "Only the desk moves a boat",
+      "milestone": "Someday",
+      "status": "verified",
+      "scene": "A skipper can ask for a move. The desk alone records it.",
+      "must_keep": [
+        "Record who approved a move",
+        "Keep refused requests"
+      ],
+      "not_enough": [
+        "A shared password",
+        "A log without names"
+      ],
+      "done_when": [
+        "A skipper request changes no berth (test)",
+        "Desk roles are reviewed yearly (check)"
+      ],
+      "live_paths": [
+        "docs"
+      ],
+      "refs": [],
+      "adrs": [
+        "0001"
+      ],
+      "ignore_paths": [],
+      "evidence": [],
+      "issues": [
+        7,
+        12
+      ],
+      "target_repo": "example/harbor",
+      "dialogue": "aligned",
+      "proof": {
+        "commit": "0123abc",
+        "checked_at": "2026-03-04",
+        "evidence": "cargo test -p berths: 12 passed"
+      }
+    }
+  ]
+}

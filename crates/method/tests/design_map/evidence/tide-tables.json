@@ -1,0 +1,11 @@
+{
+  "ref": "Tide office",
+  "kind": "code",
+  "date": "2026-01-20",
+  "finding": "Tables give one level per hour.",
+  "takeaway": "Use the hourly minimum.",
+  "avoid": "Interpolating across a gap.",
+  "question": "Who corrects a table?",
+  "limit": "One harbour was compared.",
+  "url": "https://example.org/tides"
+}

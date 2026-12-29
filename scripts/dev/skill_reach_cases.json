@@ -22,6 +22,7 @@
   {"skill": "dedot", "positive": "Review the middle dots (U+00B7) in this Korean passage and propose replacements only for open lists.", "negative": "Convert this CSV file into Parquet format."},
   {"skill": "deid", "positive": "Before open-sourcing this repo, de-identify leaked emails, phone numbers, and client IDs and scan git history read-only.", "negative": "Optimize this SQL query's sort order."},
   {"skill": "demock", "positive": "Find mocks, stubs, fakes, and swallowed catch blocks pretending to succeed on production code paths outside tests.", "negative": "Pick a font pairing for a landing page."},
+  {"skill": "design-dialogue", "positive": "Settle this design with me one question at a time and record each decision in the design map feed and cards.", "negative": "Convert this image to WebP."},
   {"skill": "detool", "positive": "Make this durable artifact portable by replacing incidental vendor, CLI, model, and harness nouns with mechanisms.", "negative": "Check the weather forecast for tomorrow."},
   {"skill": "elon", "positive": "Question this backlog of requirements in Musk's fixed order: make requirements less dumb, delete, simplify, accelerate, automate.", "negative": "Fix the off-by-one bug in pagination."},
   {"skill": "factchk", "positive": "Verify these reality-grounded external claims in both directions against sources before we ship the document.", "negative": "Indent this YAML list by two spaces."},

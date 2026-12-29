@@ -24,6 +24,7 @@
 use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 use std::sync::Arc;
 
+pub mod design_map;
 pub mod format;
 pub mod kit;
 mod package;
@@ -253,15 +254,26 @@ impl Library {
     /// entry point for model-proposed calls or text found in a document.
     pub fn on_request(&self, domain: &str, name: &str) -> Result<Pinned, Error> {
         let name = normalize(name);
-        let bytes: &[u8] = match name.as_str() {
-            "arena" => include_bytes!("../skills/arena/SKILL.md"),
-            "swarm" => include_bytes!("../skills/swarm/SKILL.md"),
-            "interrogate" => include_bytes!("../skills/interrogate/SKILL.md"),
+        const CODE: (&str, &str) = ("code", include_str!("../kits/code/manifest.yaml"));
+        const DESIGN_MAP: (&str, &str) = (
+            "design-map",
+            include_str!("../kits/design-map/manifest.yaml"),
+        );
+        let ((kind, manifest), bytes): (_, &[u8]) = match name.as_str() {
+            "arena" => (CODE, include_bytes!("../skills/arena/SKILL.md")),
+            "swarm" => (CODE, include_bytes!("../skills/swarm/SKILL.md")),
+            "interrogate" => (CODE, include_bytes!("../skills/interrogate/SKILL.md")),
+            "design-dialogue" => (
+                DESIGN_MAP,
+                include_bytes!("../skills/design-dialogue/SKILL.md"),
+            ),
             _ => return self.select(domain, &name),
         };
-        let manifest = format::Manifest::parse("code", include_str!("../kits/code/manifest.yaml"))
-            .map_err(|_| Error::Invalid("code kit"))?;
-        if domain.trim().is_empty() || !manifest.skills.on_request.contains(&name) {
+        let skills = format::Manifest::parse(kind, manifest)
+            .map_err(|_| Error::Invalid("bundled kit"))?
+            .skills;
+        let offered = skills.entry.iter().chain(&skills.on_request);
+        if domain.trim().is_empty() || !offered.into_iter().any(|skill| *skill == name) {
             return Err(Error::Missing);
         }
         Ok(Pinned {

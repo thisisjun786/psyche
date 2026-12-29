@@ -2331,7 +2331,7 @@
         "0034",
         "0038"
       ],
-      "status": "planned",
+      "status": "in_progress",
       "dialogue": "aligned",
       "scene": "사용자와 설계를 대담하면 라르낙스 공식 스킬이 결정을 설계 지도와 결정 피드에 남긴다. 지도 검사와 공통 CI도 외부 레포 없이 프시케 안에서 돈다.",
       "must_keep": [
@@ -2345,7 +2345,7 @@
         "대담 결과를 대화 기록으로만 남기고 결정 피드와 카드에 반영하지 않는 구현",
         "이관하면서 길이 상한·실제 경로·검증 증거 기준을 느슨하게 하거나 필수 체크가 비는 기간을 만드는 구현"
       ],
-      "current_gap": "대담표·지도 검사기·공통 CI 키트는 thisisjun786/design-map에 있고 프시케 CI가 고정 커밋으로 불러 쓴다. 라르낙스 안의 공식 대담 스킬과 검증 키트는 아직 없다.",
+      "current_gap": "지도 검사·브리프·문서 생성과 대담 스킬·키트는 psyche-method에 있고 고정 판본과 결과가 같다. CI와 공통 워크플로(리뷰 게이트·Scope Canary 등)는 아직 외부 design-map을 부른다.",
       "evidence": [],
       "decision_lines": [
         {
@@ -2371,7 +2371,9 @@
         "워크플로에 외부 design-map 참조가 없고 필수 체크 이름과 자동 롤백·Scope Canary 동작은 그대로다 (test)",
         "대담에서 확정한 결정이 결정 피드와 카드에 반영되고 게이트가 열린 항목은 구현 이슈를 열 수 없다 (test)"
       ],
-      "issues": []
+      "issues": [
+        405
+      ]
     },
     {
       "id": "riya/core-routed-gateway",

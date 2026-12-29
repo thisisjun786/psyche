@@ -1111,6 +1111,27 @@ mod korean {
             || objects(s, "방해").any(|(_, end)| spares(s, end))
     }
 
+    /// "앞으로 남편이 도와줬으면 해". Another verb in between closes a clause that
+    /// only describes: "회사에서 쓰는 용어로 답해줬으면 해".
+    fn hopes_of_others(words: &[&str]) -> bool {
+        const CLAUSE: [&str; 9] = ["는", "던", "니까", "면", "서", "데", "지만", "듯이", "처럼"];
+        let acts = |word: &str| {
+            word.ends_with("께서")
+                || ["이", "가", "에서"]
+                    .iter()
+                    .find_map(|p| word.strip_suffix(p))
+                    .is_some_and(someone)
+        };
+        // The wish itself, as in "해줬으면 좋겠어", is the last word in "면".
+        let wish = words.iter().rposition(|w| w.contains('면'));
+        let words = &words[..wish.unwrap_or(words.len())];
+        words.iter().rposition(|w| acts(w)).is_some_and(|at| {
+            !words[at + 1..]
+                .iter()
+                .any(|w| CLAUSE.iter().any(|end| w.ends_with(end)))
+        })
+    }
+
     /// What stands in front of "-면 좋겠어".
     fn wished(packed: &str) -> Option<&str> {
         WISH.iter()
@@ -1332,14 +1353,7 @@ mod korean {
         }
         let mut packed: String = words.concat();
         if let Some(wish) = wished(&packed) {
-            // "앞으로 남편이 도와줬으면 해"
-            if words.iter().any(|w| {
-                w.ends_with("께서")
-                    || ["이", "가", "에서"]
-                        .iter()
-                        .find_map(|p| w.strip_suffix(p))
-                        .is_some_and(someone)
-            }) {
+            if hopes_of_others(&words) {
                 return false;
             }
             if let Some(plain) = softened(&words, wish) {

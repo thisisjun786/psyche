@@ -89,6 +89,7 @@ pub async fn serve(job: Job) -> String {
     recall.restore(&key.owner, &key.name, &notes);
     let mut plugs = Plugs::default();
     plugs.heard.push(Box::new(recall));
+    psyche_cognition::moirai::require(&mut plugs);
 
     let clock = Arc::new(Wall);
     let model = Gateway::from_env(opening.format, "harbor".into(), clock, |_| {}).unwrap();

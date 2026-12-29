@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 use psyche_core::completion::{Dispatch, Part, Receipt, Records, Step};
+use psyche_outlets::commit::RecordReader;
 use psyche_runtime::drive::seat::FileSeat;
 use psyche_types::Owner;
 use std::{fs, sync::Arc};

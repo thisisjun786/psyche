@@ -20,29 +20,7 @@ impl<S: MemorySeat> MemorySeat for Alternate<S> {
     }
 }
 
-impl<S: Commit> Commit for Alternate<S> {
-    fn claim(
-        &self,
-        step: Step,
-        now: At,
-        hold: u64,
-        tries: u8,
-    ) -> BoxFuture<'_, Result<Claimed, Unsure>> {
-        self.0.claim(step, now, hold, tries)
-    }
-
-    fn release(&self, claim: Claim) -> BoxFuture<'_, Result<(), Unsure>> {
-        self.0.release(claim)
-    }
-
-    fn commit(
-        &self,
-        claim: Claim,
-        proposals: Vec<Proposal>,
-    ) -> BoxFuture<'_, Result<Committed, Unsure>> {
-        self.0.commit(claim, proposals)
-    }
-
+impl<S: Commit> RecordReader for Alternate<S> {
     fn read<'a>(
         &'a self,
         engine: &'a str,
@@ -76,6 +54,30 @@ impl<S: Commit> Commit for Alternate<S> {
         limit: usize,
     ) -> BoxFuture<'_, Result<Vec<(u64, SourceRef)>, Unsure>> {
         self.0.fallen_since(after, limit)
+    }
+}
+
+impl<S: Commit> Commit for Alternate<S> {
+    fn claim(
+        &self,
+        step: Step,
+        now: At,
+        hold: u64,
+        tries: u8,
+    ) -> BoxFuture<'_, Result<Claimed, Unsure>> {
+        self.0.claim(step, now, hold, tries)
+    }
+
+    fn release(&self, claim: Claim) -> BoxFuture<'_, Result<(), Unsure>> {
+        self.0.release(claim)
+    }
+
+    fn commit(
+        &self,
+        claim: Claim,
+        proposals: Vec<Proposal>,
+    ) -> BoxFuture<'_, Result<Committed, Unsure>> {
+        self.0.commit(claim, proposals)
     }
 
     fn stop<'a>(&'a self, engine: &'a str) -> BoxFuture<'a, Result<u64, Unsure>> {

@@ -3,7 +3,7 @@
 use super::support::{DAY, HOUR, Reply, START, VILLAGERS, input, owner, render};
 use psyche_outlets::{
     At, BoxFuture, Cancel,
-    commit::{Commit, Committed, Record},
+    commit::{Commit, Committed, Record, RecordReader},
     model::*,
     outlets::SourceRef,
     run::{CallProfile, Worker, WorkerError},

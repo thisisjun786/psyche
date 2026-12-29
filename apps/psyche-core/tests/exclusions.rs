@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 mod support;
 
+use psyche_outlets::commit::RecordReader;
 use psyche_record::Sessions;
 use psyche_types::{Entry, Owner, SessionKey};
 use serde_json::{Value, json};

@@ -382,7 +382,7 @@ async fn launch(gate: &Gate, session: &mut Session<Journal>, workers: &mut Worke
             .launch(
                 session,
                 begun,
-                &crate::RunHealth::new(false, false),
+                &crate::RunHealth::new([]),
                 &Default::default()
             )
             .await,

@@ -2,7 +2,9 @@
 //! Another process can hold engine storage while it withdraws a message.
 //! A turn that needs the outcome waits for it, says so and still hears a stop.
 use super::*;
-use psyche_outlets::commit::{Claim, Claimed, Committed, Proposal, Record, Step, StepKey};
+use psyche_outlets::commit::{
+    Claim, Claimed, Committed, Proposal, Record, RecordReader, Step, StepKey,
+};
 use psyche_types::{At, Owner};
 use std::time::Duration;
 
@@ -71,7 +73,7 @@ impl SessionSeat for Storage {
     }
 }
 
-impl Commit for Storage {
+impl RecordReader for Storage {
     fn fallen<'a>(
         &'a self,
         sources: &'a [SourceRef],
@@ -84,25 +86,6 @@ impl Commit for Storage {
         limit: usize,
     ) -> BoxFuture<'a, Result<Vec<(u64, SourceRef)>, Unsure>> {
         Box::pin(self.check(self.seat.fallen_since(after, limit)))
-    }
-    fn claim<'a>(
-        &'a self,
-        step: Step,
-        now: At,
-        hold_ms: u64,
-        max_tries: u8,
-    ) -> BoxFuture<'a, Result<Claimed, Unsure>> {
-        self.seat.claim(step, now, hold_ms, max_tries)
-    }
-    fn release<'a>(&'a self, claim: Claim) -> BoxFuture<'a, Result<(), Unsure>> {
-        self.seat.release(claim)
-    }
-    fn commit<'a>(
-        &'a self,
-        claim: Claim,
-        proposals: Vec<Proposal>,
-    ) -> BoxFuture<'a, Result<Committed, Unsure>> {
-        self.seat.commit(claim, proposals)
     }
     fn read<'a>(
         &'a self,
@@ -121,6 +104,28 @@ impl Commit for Storage {
         limit: usize,
     ) -> BoxFuture<'a, Result<Vec<(u64, StepKey)>, Unsure>> {
         self.seat.done(engine, owner, after, limit)
+    }
+}
+
+impl Commit for Storage {
+    fn claim<'a>(
+        &'a self,
+        step: Step,
+        now: At,
+        hold_ms: u64,
+        max_tries: u8,
+    ) -> BoxFuture<'a, Result<Claimed, Unsure>> {
+        self.seat.claim(step, now, hold_ms, max_tries)
+    }
+    fn release<'a>(&'a self, claim: Claim) -> BoxFuture<'a, Result<(), Unsure>> {
+        self.seat.release(claim)
+    }
+    fn commit<'a>(
+        &'a self,
+        claim: Claim,
+        proposals: Vec<Proposal>,
+    ) -> BoxFuture<'a, Result<Committed, Unsure>> {
+        self.seat.commit(claim, proposals)
     }
     fn stop<'a>(&'a self, engine: &'a str) -> BoxFuture<'a, Result<u64, Unsure>> {
         self.seat.stop(engine)

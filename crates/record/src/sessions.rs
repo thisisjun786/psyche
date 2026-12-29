@@ -417,13 +417,21 @@ impl Sessions {
             if item.seq <= seq {
                 while position + 1 < item.seq {
                     let raw = &lines[position as usize].0;
-                    if Some(item.run) == active_run && raw.contains("requires Cradle") {
-                        let note: serde_json::Value =
+                    let mut kept = Json(r#"{"note":""}"#.into());
+                    if Some(item.run) == active_run && raw.contains(crate::arrival::REQUIRES) {
+                        let line: serde_json::Value =
                             serde_json::from_str(raw).map_err(|_| bad.clone())?;
-                        legacy_world |=
-                            note["run"] == item.run.0 && note["note"] == "requires Cradle";
+                        // The unfinished run still depends on this engine.
+                        if line["run"] == item.run.0
+                            && let Some(engine) = line["note"]
+                                .as_str()
+                                .and_then(crate::arrival::required_engine)
+                        {
+                            legacy_world |= engine == "Cradle";
+                            kept = lines[position as usize].clone();
+                        }
                     }
-                    prefix.push(Json(r#"{"note":""}"#.into()));
+                    prefix.push(kept);
                     position += 1;
                 }
                 position += 1;
@@ -442,8 +450,10 @@ impl Sessions {
                         legacy_world = false;
                         let mut data: serde_json::Value =
                             serde_json::from_str(&line.0).map_err(|_| bad.clone())?;
-                        if data.get("world_required").is_none() {
-                            data["world_required"] = true.into();
+                        let mut arrival = crate::arrival::decode(&data).map_err(|_| bad.clone())?;
+                        if arrival.world_required.is_none() {
+                            arrival.world_required = Some(true);
+                            crate::arrival::encode(arrival, &mut data);
                             line = Json(data.to_string());
                         }
                     }

@@ -2,12 +2,13 @@
 //! Run at most one proposed step per wake.
 pub mod receipts;
 pub mod seat;
-pub mod seat_test;
 pub mod worker_test;
 use crate::host::private::PrivateHost;
+pub use psyche_outlets::driver_seat_test as seat_test;
+pub use psyche_outlets::seat::{Disposition, DriverSeat};
 use psyche_outlets::{
-    At, BoxFuture, Cancel, Owner,
-    commit::{Claim, Claimed, Commit, Committed, Proposal, Refusal, StepKey, Unsure},
+    At, Cancel, Owner,
+    commit::{Claim, Claimed, Committed, Proposal, Refusal, StepKey, Unsure},
     model::Usage,
     run::{Asked, Host, PrivateEnd, Runs, Todo, Worker, WorkerError},
 };
@@ -21,41 +22,6 @@ pub struct Driver<'a> {
     pub owner: &'a Owner,
     pub hold_ms: u64,
     pub max_tries: u8,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Disposition {
-    Answer,
-    GiveUp,
-    Ready,
-}
-
-/// Commit and update the consecutive give-up count under the same fence.
-/// Only newly written steps count. The third give-up still commits.
-pub trait DriverSeat: Commit {
-    /// Recheck a claim before sending a shortened request. Seats that can
-    /// inspect the live fence should also reject a stop followed by a start.
-    fn retry_allowed<'a>(&'a self, claim: &'a Claim) -> BoxFuture<'a, Result<bool, Unsure>> {
-        Box::pin(async move {
-            let step = claim.step();
-            Ok(self.halted(&step.engine, &step.owner).await?.is_none())
-        })
-    }
-
-    fn halted<'a>(
-        &'a self,
-        engine: &'a str,
-        owner: &'a Owner,
-    ) -> BoxFuture<'a, Result<Option<[StepKey; 3]>, Unsure>>;
-    fn resume<'a>(&'a self, engine: &'a str, owner: &'a Owner)
-    -> BoxFuture<'a, Result<(), Unsure>>;
-    /// Apply the disposition once for the entire step, even for an empty batch.
-    fn finish_step(
-        &self,
-        claim: Claim,
-        proposals: Vec<Proposal>,
-        disposition: Disposition,
-    ) -> BoxFuture<'_, Result<Committed, Unsure>>;
 }
 
 // Twelve halvings fit a 4096-line batch down to one line. Share this

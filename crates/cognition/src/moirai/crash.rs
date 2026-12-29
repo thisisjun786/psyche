@@ -3,7 +3,7 @@
 use super::{Moirai, answer, fixture, seat::Seat, tests::citations};
 use psyche_outlets::{
     At, Owner,
-    commit::{Claimed, Commit, Committed, Proposal, Record, Step},
+    commit::{Claimed, Commit, Committed, Proposal, Record, RecordReader, Step},
     run::{Asked, Runs, Todo, Worker},
     seat_test::block,
 };

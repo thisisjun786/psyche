@@ -4,6 +4,7 @@ use crate::mind::{
     period::timeline,
     thought::{Material, Thought},
 };
+use psyche_outlets::commit::RecordReader;
 use psyche_outlets::outlets::{Cx, OpeningIn};
 
 #[test]

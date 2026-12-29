@@ -52,7 +52,7 @@ the previous holder. `Proposal.at` is event time. By default the seat accepts
 any nonblank kind and preserves body text verbatim. Apply `with_kind_policy`
 on each opened handle to restrict kinds by engine and owner.
 
-A later database seat also needs `drive::DriverSeat`. Run both the public
+A later database seat also needs `psyche_outlets::seat::DriverSeat`. Run both the public
 outlet kit and `drive::seat_test::check`. Store the last consecutive give-up
 keys per engine and owner in the commit transaction. The third key halts
 that owner. A committed answer clears the count. A ready proposal, rejected

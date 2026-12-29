@@ -4,7 +4,7 @@
 use super::{Disposition, DriverSeat, seat::FileSeat};
 use psyche_outlets::{
     At, Json, Owner,
-    commit::{Claimed, Commit, Committed, Proposal, Step},
+    commit::{Claimed, Commit, Committed, Proposal, RecordReader, Step},
     run::{Asked, Private, Runs, Todo, Worker},
 };
 use std::{

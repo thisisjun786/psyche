@@ -5,6 +5,7 @@ use crate::mind::{
     hypothesis::{Hypothesis, Method},
     ports::Scope,
 };
+use psyche_outlets::commit::RecordReader;
 
 fn submit(f: &Fixture, role: Role, key: &str, rows: Vec<Proposal>) -> Committed {
     let who = owner();

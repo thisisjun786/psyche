@@ -5,7 +5,7 @@
 mod support;
 
 use psyche_cognition::mind::engine::kind;
-use psyche_outlets::commit::Commit;
+use psyche_outlets::commit::RecordReader;
 use psyche_runtime::drive::{receipts::FileReceipts, seat::FileSeat};
 use psyche_types::{Entry, Format, Owner, SessionKey};
 use serde_json::{Value, json};

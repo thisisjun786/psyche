@@ -54,12 +54,9 @@ def test_allowed_edges_and_external_library(workspace: Path) -> None:
     assert check_icarus_layers.check_repo(workspace) == []
 
 
-def test_seat_pg_can_use_types_outlets_and_runtime(workspace: Path) -> None:
-    crate(workspace / "crates/runtime", "psyche-runtime")
-    assert check_icarus_layers.check_repo(workspace) == []
+def test_seat_pg_can_use_types_and_outlets(workspace: Path) -> None:
     crate(workspace / "crates/seat-pg", "psyche-seat-pg",
-          'psyche-types.workspace = true\npsyche-outlets = { path = "../outlets" }\n'
-          'psyche-runtime = { path = "../runtime" }')
+          'psyche-types.workspace = true\npsyche-outlets = { path = "../outlets" }')
     assert check_icarus_layers.check_repo(workspace) == []
 
 
@@ -100,6 +97,7 @@ def test_core_can_select_the_postgres_seat(workspace: Path) -> None:
 @pytest.mark.parametrize("owner,peer", [
     ("runtime", "seat-pg"),
     ("model", "seat-pg"),
+    ("seat-pg", "runtime"),
     ("seat-pg", "model"),
     ("seat-pg", "record"),
 ])

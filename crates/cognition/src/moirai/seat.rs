@@ -286,6 +286,120 @@ impl Bench for Seat {
     }
 }
 
+impl RecordReader for Seat {
+    fn read<'a>(
+        &'a self,
+        engine: &'a str,
+        owner: &'a Owner,
+        after: u64,
+        limit: usize,
+    ) -> BoxFuture<'a, Result<Vec<Record>, Unsure>> {
+        Box::pin(async move {
+            self.earliest_read
+                .fetch_min(after, std::sync::atomic::Ordering::Relaxed);
+            self.access(|d| {
+                rows(d, engine, owner, after)
+                    .filter_map(|(seq, (k, kind, at, body, from, deps))| {
+                        if d.1.get(&format!("record:{seq}")) != Some(&Some(1))
+                            || check(d, deps).is_err()
+                        {
+                            return None;
+                        }
+                        Some(Record {
+                            seq,
+                            engine: engine.into(),
+                            owner: owner.clone(),
+                            key: StepKey(k.4.clone()),
+                            proposal: Proposal {
+                                kind: kind.clone(),
+                                at: At(*at),
+                                body: Json(body.clone()),
+                                made_from: from
+                                    .iter()
+                                    .map(|(id, revision)| SourceRef {
+                                        id: id.clone(),
+                                        revision: *revision,
+                                    })
+                                    .collect(),
+                            },
+                        })
+                    })
+                    .take(limit)
+                    .collect()
+            })
+        })
+    }
+
+    fn done<'a>(
+        &'a self,
+        engine: &'a str,
+        owner: &'a Owner,
+        after: u64,
+        limit: usize,
+    ) -> BoxFuture<'a, Result<Vec<(u64, StepKey)>, Unsure>> {
+        Box::pin(async move {
+            if self.pending_done {
+                yield_once().await;
+            }
+            self.access(|d| {
+                d.5.iter()
+                    .filter(|(seq, k)| *seq > after && in_scope(k, engine, owner))
+                    .take(limit)
+                    .map(|(seq, k)| (*seq, StepKey(k.4.clone())))
+                    .collect()
+            })
+        })
+    }
+
+    fn fallen<'a>(
+        &'a self,
+        sources: &'a [SourceRef],
+    ) -> BoxFuture<'a, Result<Vec<SourceRef>, Unsure>> {
+        Box::pin(async move {
+            use std::sync::atomic::Ordering::Relaxed;
+            self.fallen_calls.fetch_add(1, Relaxed);
+            if self.pending_first {
+                yield_once().await;
+            }
+            if self.unavailable.load(Relaxed) {
+                return Err(Unsure("source check unavailable".into()));
+            }
+            self.access(|d| {
+                sources
+                    .iter()
+                    .filter(|s| !standing(d, &s.id))
+                    .cloned()
+                    .collect()
+            })
+        })
+    }
+
+    fn fallen_since<'a>(
+        &'a self,
+        after: u64,
+        limit: usize,
+    ) -> BoxFuture<'a, Result<Vec<(u64, SourceRef)>, Unsure>> {
+        Box::pin(async move {
+            self.access(|d| {
+                (1u64..)
+                    .zip(&d.6)
+                    .filter(|(seq, _)| *seq > after)
+                    .take(limit)
+                    .map(|(seq, (id, revision))| {
+                        (
+                            seq,
+                            SourceRef {
+                                id: id.clone(),
+                                revision: *revision,
+                            },
+                        )
+                    })
+                    .collect()
+            })
+        })
+    }
+}
+
 impl Commit for Seat {
     fn claim<'a>(
         &'a self,
@@ -417,118 +531,6 @@ impl Commit for Seat {
                 super::crash::pause(&self.dir);
             }
             Ok(result)
-        })
-    }
-
-    fn read<'a>(
-        &'a self,
-        engine: &'a str,
-        owner: &'a Owner,
-        after: u64,
-        limit: usize,
-    ) -> BoxFuture<'a, Result<Vec<Record>, Unsure>> {
-        Box::pin(async move {
-            self.earliest_read
-                .fetch_min(after, std::sync::atomic::Ordering::Relaxed);
-            self.access(|d| {
-                rows(d, engine, owner, after)
-                    .filter_map(|(seq, (k, kind, at, body, from, deps))| {
-                        if d.1.get(&format!("record:{seq}")) != Some(&Some(1))
-                            || check(d, deps).is_err()
-                        {
-                            return None;
-                        }
-                        Some(Record {
-                            seq,
-                            engine: engine.into(),
-                            owner: owner.clone(),
-                            key: StepKey(k.4.clone()),
-                            proposal: Proposal {
-                                kind: kind.clone(),
-                                at: At(*at),
-                                body: Json(body.clone()),
-                                made_from: from
-                                    .iter()
-                                    .map(|(id, revision)| SourceRef {
-                                        id: id.clone(),
-                                        revision: *revision,
-                                    })
-                                    .collect(),
-                            },
-                        })
-                    })
-                    .take(limit)
-                    .collect()
-            })
-        })
-    }
-
-    fn done<'a>(
-        &'a self,
-        engine: &'a str,
-        owner: &'a Owner,
-        after: u64,
-        limit: usize,
-    ) -> BoxFuture<'a, Result<Vec<(u64, StepKey)>, Unsure>> {
-        Box::pin(async move {
-            if self.pending_done {
-                yield_once().await;
-            }
-            self.access(|d| {
-                d.5.iter()
-                    .filter(|(seq, k)| *seq > after && in_scope(k, engine, owner))
-                    .take(limit)
-                    .map(|(seq, k)| (*seq, StepKey(k.4.clone())))
-                    .collect()
-            })
-        })
-    }
-
-    fn fallen<'a>(
-        &'a self,
-        sources: &'a [SourceRef],
-    ) -> BoxFuture<'a, Result<Vec<SourceRef>, Unsure>> {
-        Box::pin(async move {
-            use std::sync::atomic::Ordering::Relaxed;
-            self.fallen_calls.fetch_add(1, Relaxed);
-            if self.pending_first {
-                yield_once().await;
-            }
-            if self.unavailable.load(Relaxed) {
-                return Err(Unsure("source check unavailable".into()));
-            }
-            self.access(|d| {
-                sources
-                    .iter()
-                    .filter(|s| !standing(d, &s.id))
-                    .cloned()
-                    .collect()
-            })
-        })
-    }
-
-    fn fallen_since<'a>(
-        &'a self,
-        after: u64,
-        limit: usize,
-    ) -> BoxFuture<'a, Result<Vec<(u64, SourceRef)>, Unsure>> {
-        Box::pin(async move {
-            self.access(|d| {
-                (1u64..)
-                    .zip(&d.6)
-                    .filter(|(seq, _)| *seq > after)
-                    .take(limit)
-                    .map(|(seq, (id, revision))| {
-                        (
-                            seq,
-                            SourceRef {
-                                id: id.clone(),
-                                revision: *revision,
-                            },
-                        )
-                    })
-                    .collect()
-            })
         })
     }
 

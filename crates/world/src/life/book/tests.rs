@@ -46,7 +46,7 @@ impl Pages {
     }
 }
 
-impl Commit for Pages {
+impl RecordReader for Pages {
     fn done<'a>(
         &'a self,
         engine: &'a str,
@@ -110,7 +110,22 @@ impl Commit for Pages {
                 .collect())
         })
     }
+    fn fallen_since<'a>(
+        &'a self,
+        after: u64,
+        _: usize,
+    ) -> BoxFuture<'a, Result<Vec<(u64, SourceRef)>, Unsure>> {
+        let late = self.fell().map(|seq| SourceRef {
+            id: format!("record:{seq}"),
+            revision: 1,
+        });
+        let fallen = self.withdrawn.iter().chain(&late).map(|s| (1, s.clone()));
+        let rest = fallen.filter(|(n, _)| *n > after).collect();
+        Box::pin(async { Ok(rest) })
+    }
+}
 
+impl Commit for Pages {
     fn claim<'a>(
         &'a self,
         _: Step,
@@ -126,19 +141,6 @@ impl Commit for Pages {
         _: Vec<Proposal>,
     ) -> BoxFuture<'a, Result<Committed, Unsure>> {
         unreachable!()
-    }
-    fn fallen_since<'a>(
-        &'a self,
-        after: u64,
-        _: usize,
-    ) -> BoxFuture<'a, Result<Vec<(u64, SourceRef)>, Unsure>> {
-        let late = self.fell().map(|seq| SourceRef {
-            id: format!("record:{seq}"),
-            revision: 1,
-        });
-        let fallen = self.withdrawn.iter().chain(&late).map(|s| (1, s.clone()));
-        let rest = fallen.filter(|(n, _)| *n > after).collect();
-        Box::pin(async { Ok(rest) })
     }
     fn release<'a>(&'a self, _: Claim) -> BoxFuture<'a, Result<(), Unsure>> {
         unreachable!()

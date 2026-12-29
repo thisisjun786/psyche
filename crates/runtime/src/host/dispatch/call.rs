@@ -316,7 +316,7 @@ pub(super) async fn dispatch_if<O: Outlet>(
     input: Arc<O::In>,
     cancel: &Cancel,
     clock: &Arc<dyn Clock>,
-    include: fn(&str) -> bool,
+    include: impl Fn(&str) -> bool + Send + Sync,
 ) -> Report<Vec<(String, O::Out)>>
 where
     O::Out: Answer,

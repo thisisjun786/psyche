@@ -4,7 +4,7 @@
 mod receipts;
 use psyche_outlets::{
     At, BoxFuture, Cancel, Json, Owner,
-    commit::{Commit, Committed, Proposal, Refusal, Step, StepKey},
+    commit::{Commit, Committed, Proposal, RecordReader, Refusal, Step, StepKey},
     model::Usage,
     run::*,
     seat_test::block,

@@ -2,8 +2,8 @@
 mod common;
 
 use common::{client, config, name};
-use psyche_outlets::commit::Commit;
-use psyche_runtime::SessionSeat;
+use psyche_outlets::commit::RecordReader;
+use psyche_outlets::seat::SessionSeat;
 use psyche_seat_pg::PostgresSeat;
 use psyche_types::SourceRef;
 use tokio::time::{Duration, timeout};

@@ -136,6 +136,15 @@ Readers never consult the current time zone to fill them in. Use zero
 for date calculations when unknown. The item codec and model bytes
 are unchanged.
 
+A line of accepted words also carries the host's
+[`Arrival`](../outlets/src/store.rs). Set it with `Session::with_arrival` and
+read it with `Session::arrival`. `world_required` says whether the run needs
+its world. A missing key means the journal predates it, and then only the
+`requires Cradle` note names the dependency. `world_exchange` is present and
+true when a resident took part. Both must be booleans or the line is damaged.
+A fork copies them with the words. It also keeps the `requires <engine>` notes of a run it
+cuts before the end, so the copy cannot go on without those engines either.
+
 A running process may keep using the previous time zone after the system
 time zone changes. Restart the process to pick up the new zone. Daylight
 saving transitions within the same zone need no restart.

@@ -2,6 +2,7 @@
 //! Outlets: named moments of a run. What a plug may give back is fixed by the type of the outlet, and so is what
 //! happens when it fails, is late or is cancelled. A plug cannot change either.
 use crate::{At, BoxFuture, Cancel, Owner};
+use std::borrow::Cow;
 
 /// What the host does without an answer: the plug failed, panicked, was late or gave more than `MAX_CHARS`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -288,6 +289,54 @@ impl Outlet for Uncertain {
     const LIMIT_MS: u64 = 500;
     const MAX_CHARS: usize = 0;
 }
+/// A name a journal can hold and give back unchanged: ASCII letters, digits, `-`, `_` or `.`, at most 64.
+pub fn is_engine_name(name: &str) -> bool {
+    (1..=64).contains(&name.len())
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+}
+/// The run stops when this plug still has no answer after its retries. Meant for `Opening` and `Heard`, whose
+/// plugs are optional by default.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Required {
+    /// Recorded with the run and shown when it stops. Plugs of one engine share it. See `is_engine_name`.
+    pub engine: Cow<'static, str>,
+    /// The wait before each retry, in milliseconds. Its length is the number of retries.
+    pub retry_ms: Cow<'static, [u64]>,
+    /// Required plugs are asked one by one, lowest first, and before every optional one. A plug that counts a note
+    /// as delivered once it returns belongs last. Equal numbers keep the registration order.
+    pub order: u8,
+    /// A background worker of this engine reports its progress to the run. Only such an engine can hold back a saved
+    /// answer until it reports success again. Leave it false for a plug that does all its work when asked.
+    pub worker: bool,
+}
+impl Required {
+    pub const RETRY_MS: &'static [u64] = &[50, 100];
+    pub const fn engine(name: &'static str) -> Self {
+        Self {
+            engine: Cow::Borrowed(name),
+            retry_ms: Cow::Borrowed(Self::RETRY_MS),
+            order: 0,
+            worker: false,
+        }
+    }
+    pub const fn order(mut self, order: u8) -> Self {
+        self.order = order;
+        self
+    }
+    pub const fn with_worker(mut self) -> Self {
+        self.worker = true;
+        self
+    }
+}
+/// What the assembly says about one plug. The host acts on this and never on the plug's name.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Declaration {
+    pub required: Option<Required>,
+    /// Its `Heard` notes are recalled evidence, so the host shows them to whoever checks the turn.
+    pub recalls: bool,
+}
 /// What is plugged in. Plugs of one outlet are asked at the same time and their answers stand in this order.
 #[derive(Default)]
 pub struct Plugs {
@@ -303,8 +352,25 @@ pub struct Plugs {
     pub uncertain: Vec<Box<dyn Plug<Uncertain>>>,
     /// Names of the outlets on trial that this assembly asked for. A host refuses a plug in any other one.
     pub trials: Vec<String>,
+    /// By plug name. A host refuses one that names no `Opening` or `Heard` plug, and a second one for the same plug.
+    pub declared: Vec<(String, Declaration)>,
 }
 impl Plugs {
+    /// Say how the host treats a registered plug. Without this it is optional.
+    pub fn declare(&mut self, plug: &str, declaration: Declaration) -> &mut Self {
+        self.declared.push((plug.into(), declaration));
+        self
+    }
+    /// The run cannot do without this plug.
+    pub fn require(&mut self, plug: &str, required: Required) -> &mut Self {
+        self.declare(
+            plug,
+            Declaration {
+                required: Some(required),
+                recalls: false,
+            },
+        )
+    }
     /// Ask for an outlet on trial by its `Outlet::NAME`. The name may stay when the trial is over.
     pub fn allow_trial(&mut self, name: &str) -> &mut Self {
         self.trials.push(name.into());

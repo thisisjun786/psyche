@@ -2,7 +2,7 @@
 use super::*;
 use psyche_outlets::{
     At, Json,
-    commit::{Claimed, Committed},
+    commit::{Claimed, Committed, RecordReader},
     run::{Asked, Todo, Worker},
 };
 use psyche_world::life::{

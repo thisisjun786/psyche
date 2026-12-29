@@ -8,8 +8,6 @@ use psyche_record::{Session, Store};
 use psyche_types::Entry;
 use std::time::Duration;
 
-const WAITS_MS: [u64; 2] = [50, 100];
-
 trait RetryLog: Send {
     fn record_failure(&mut self, failure: Entry) -> BoxFuture<'_, Result<(), Error>>;
 }
@@ -54,11 +52,11 @@ impl Dispatcher {
         // new boundary words cannot reset an outstanding search's budget.
         // A masked slot name cannot identify a durable retry budget.
         for slot in &self.heard {
-            if let Some(module) = Module::contribution(&slot.name)
+            if let Some(required) = self.required(&slot.name)
                 && (session.stored_text(&slot.name) != slot.name
                     || session.stored_text(Heard::NAME) != Heard::NAME)
             {
-                return Err(Error::Unavailable(module));
+                return Err(Error::Unavailable(Module::Engine(required.engine.clone())));
             }
         }
         let prior: Vec<_> = session
@@ -87,18 +85,18 @@ impl Dispatcher {
         reset: &(dyn Fn() + Sync),
     ) -> Result<Report<Vec<(String, Vec<Note>)>>, Error> {
         let input = Arc::new(input);
-        // Cradle reads delivery from the journal. Moirai marks a fact as
-        // delivered when it returns, so reserve that lookup until Cradle
-        // succeeds. An optional plug can also consume a one-time update.
+        // A plug can mark a note as delivered when it returns. The declared
+        // order reserves that lookup until the others succeed. An optional
+        // plug can also consume a one-time update, so those come last.
         let mut ready = Vec::new();
         let mut required: Vec<_> = slots
             .iter()
-            .filter_map(|slot| Module::contribution(&slot.name).map(|part| (part, slot)))
+            .filter_map(|slot| self.required(&slot.name).map(|r| (r, slot)))
             .collect();
-        required.sort_by_key(|(module, _)| *module == Module::Moirai);
-        for (module, slot) in required {
+        required.sort_by_key(|(declared, _)| declared.order);
+        for (declared, slot) in required {
             let used = prior.iter().filter(|name| **name == slot.name).count();
-            let mut waits = WAITS_MS.iter().skip(used);
+            let mut waits = declared.retry_ms.iter().skip(used);
             loop {
                 let mut attempt = call::dispatch(
                     std::slice::from_ref(slot),
@@ -129,7 +127,7 @@ impl Dispatcher {
                         Reason::Failed | Reason::Late | Reason::Unavailable
                     )
                 }) else {
-                    return Err(Error::Unavailable(module));
+                    return Err(Error::Unavailable(Module::Engine(declared.engine.clone())));
                 };
                 tokio::select! {
                     _ = cancel.cancelled() => return Err(Error::Cancelled),
@@ -141,7 +139,7 @@ impl Dispatcher {
             }
         }
         let mut report = call::dispatch_if(slots, input, cancel, &self.clock, |name| {
-            Module::contribution(name).is_none()
+            self.required(name).is_none()
         })
         .await;
         if ready.is_empty() {

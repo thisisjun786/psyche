@@ -8,6 +8,7 @@ mod support;
 mod talks;
 
 use psyche_outlets::commit::Commit;
+use psyche_outlets::commit::RecordReader;
 use psyche_record::Sessions;
 use psyche_runtime::drive::seat::FileSeat;
 use psyche_types::{Entry, Owner, Seen, SessionKey};

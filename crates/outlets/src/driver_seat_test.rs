@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! Run this kit in addition to the outlet seat tests, on a fresh proof store.
-use super::{Disposition, DriverSeat};
-use psyche_outlets::{At, Json, Owner, commit::*};
+use crate::seat::{Disposition, DriverSeat};
+use crate::{At, Json, Owner, commit::*};
 
 pub trait Bench {
     fn seat(&self) -> &dyn DriverSeat;

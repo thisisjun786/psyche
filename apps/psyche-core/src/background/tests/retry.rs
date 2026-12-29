@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-Sustainable-Use-1.0
 use super::*;
+use psyche_outlets::commit::RecordReader;
 use psyche_runtime::drive::DriverSeat;
 use psyche_types::Block;
 use psyche_world::{Activity, Day, Participant, Schedule, World};

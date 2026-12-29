@@ -157,15 +157,16 @@ async fn moirai_and_combined_dispatch() {
     )
     .await;
 
-    let dispatcher = Dispatcher::new(Plugs {
+    let mut plugs = Plugs {
         instructing: vec![Box::new(Behavior::new(owner(), DESK, &[]).unwrap())],
         opening: vec![recall()],
         heard: vec![context(), recall(), Box::new(Tide("14:20"))],
         act_before: vec![Box::new(Harbor)],
         ended: vec![recall()],
         ..Default::default()
-    })
-    .unwrap();
+    };
+    psyche_cognition::moirai::require(&mut plugs);
+    let dispatcher = Dispatcher::new(plugs).unwrap();
     let report = dispatcher.heard(heard(), &Cancel::default()).await;
     assert!(report.failures.is_empty(), "{:?}", report.failures);
     assert_eq!(

@@ -263,9 +263,12 @@ No code was copied.
 
 Run either command as a child of one trusted client in the approved
 working directory. Install both binaries as in the [README](README.md).
-Set the same gateway and model variables as for chat. Use a key of at
-least eight bytes so Core can mask it. Keep the home directory and
-executables outside the project. Use a separate home per trust domain.
+Set the same gateway and model variables as for chat. Gateway keys,
+judgment keys and PostgreSQL passwords must each be at least eight bytes
+so Core can mask them. Core rejects request IDs and progress tokens that
+would expose a credential, even before a session opens. Keep the home
+directory and executables outside the project. Use a separate home per
+trust domain.
 
 Both commands read UTF-8 JSON-RPC 2.0 on stdin and flush one JSON object
 per line on stdout. Keep input lines within 1 MiB including LF. Drain
@@ -312,8 +315,10 @@ Launch `psyche t3 mcp`. In the [2025-06-18 protocol](https://modelcontextprotoco
 advertise elicitation only when a person can answer. To resume, supply
 sessionId in the open arguments. Read the session ID from structuredContent.
 A recovered turn also returns its answer there, and `notice` lists a message
-removal that is not finished. The optional progress token
-enables masked text notifications. The final tool result contains the answer.
+removal that is not finished. Supply a progress token on either
+`psyche_open` or `psyche_prompt` to receive masked text as a turn runs.
+Use a distinct token for each pending call. Core rejects a duplicate
+before starting or resuming work. The final tool result contains the answer.
 
 ```jsonl
 {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","clientInfo":{"name":"client","version":"1"},"capabilities":{"elicitation":{}}}}
@@ -366,5 +371,6 @@ cannot replace arguments, grant future permission, invoke a shell or
 delegate further. Revocation and directory identity are checked again
 at release. An interrupted action may already have taken effect.
 Verify it before retrying. The [process tests](tests/t3.rs) exercise
-both protocols against a scripted gateway. Desktop configuration and
-interaction with a live T3 installation require separate verification.
+both protocols against a scripted gateway. [Issue #335](https://github.com/thisisjun786/psyche/issues/335)
+tracks launch, consent, cancellation and resume in T3 Desktop separately
+from these tests and the [isolated worker tests](tests/t3_worker.rs).

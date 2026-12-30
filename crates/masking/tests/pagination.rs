@@ -100,6 +100,8 @@ fn pagination_fields_still_scan_the_value() {
     for text in [
         r#"{'pageToken': 'ghp\u005fabcdefghij12345'}"#,
         r#"pageToken: "ghp\x5fabcdefghij12345""#,
+        r#"{"pageToken":"ghp\u005fabcdefghij12345"#,
+        r#"pageToken: 'ghp\x5fabcdefghij12345"#,
     ] {
         assert!(!model_content(text).contains("abcdefghij"));
         assert!(!captured(text).contains("abcdefghij"));
@@ -152,6 +154,10 @@ fn form_encoding_does_not_hide_credentials_in_cursors() {
         "-----BEGIN+PRIVATE+KEY-----%0Afixture%0A-----END+PRIVATE+KEY-----",
         "ghp%5fabcdefghij12345",
     ] {
+        let args = json!({"pageToken": value});
+        let expected = json!({"pageToken": SECRET});
+        assert_eq!(captured_json(&args), expected);
+        assert_eq!(stored_json(&args), expected);
         for prefix in ["", "https://example.org/?"] {
             let input = format!("{prefix}pageToken={value}&limit=10");
             for masked in [model_content(&input), captured(&input)] {

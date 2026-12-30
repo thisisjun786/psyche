@@ -383,8 +383,8 @@ static PATTERNS: LazyLock<Vec<(Regex, String)>> = LazyLock::new(|| {
             "${1}***${2}",
         ),
         (
-            r"(?i)((?:https?|wss?|git|ssh|ftp|ftps|sftp)://)[^\s:@/]{8,}(@\S+)",
-            "${1}{S}${2}",
+            r"(?i)((?:https?|wss?|git|ssh|ftp|ftps|sftp)://)(?P<userinfo>[^\s:@/]{8,})(@\S+)",
+            "${1}{S}${3}",
         ),
         (
             r#"(?i)((?:Proxy-)?Authorization["']?\s*:\s*["']?)([A-Za-z][\w.+-]*\s+)?[^\s"']+"#,
@@ -605,7 +605,7 @@ fn content(text: &str, secret_file: bool, tier: Tier) -> String {
     }
     let mut text = unjoined(&source, secret_file, tier);
     if text.contains("://") {
-        text = url_credentials(&text);
+        text = url_credentials_for(&text, tier);
     }
     let text = masked_last(inline_credentials(text, tier));
     let text = json_fields(&text, tier);
@@ -734,7 +734,12 @@ fn unjoined(text: &str, secret_file: bool, tier: Tier) -> String {
     let tokens = jwt::mask(text);
     let mut text = prefixed(&tokens, false);
     for (pattern, mask) in PATTERNS.iter() {
-        if let Cow::Owned(next) = pattern.replace_all(&text, mask.as_str()) {
+        let replacement = PatternMask {
+            text: &text,
+            tier,
+            mask,
+        };
+        if let Cow::Owned(next) = pattern.replace_all(&text, replacement) {
             text = Cow::Owned(next);
         }
     }
@@ -2229,17 +2234,64 @@ const HINT_URL_PARAMS: &str = "auth session key code";
 
 static URL_PARAM: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"([?#&;])([A-Za-z0-9_.~+%\-]+)=([^#&;\s"'<>]*)"#).unwrap());
-static URL_USERINFO: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"//[^/\s?#@]+@").unwrap());
+static URL_USERINFO: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"//(?P<userinfo>[^/\s?#@]+)@").unwrap());
+
+// Both the early long-username rule and the URL pass can encounter code.
+// Check through the delimiter: the first @ may be inside a character class.
+fn userinfo_example(rest: &str) -> bool {
+    static EXAMPLE: LazyLock<Regex> = LazyLock::new(|| {
+        let redacted = r"(?i-u:\[(?:redacted|masked)\])";
+        // Bound the service name like a word in reads_as_name, and reject mixed case.
+        let qualifier = r"(?i-u:your)[-_](?:(?:[a-z]{1,24}|[A-Z]{1,24})[-_])?";
+        let label = r"(?i-u:token|password|username|key)";
+        // The backslash in a whitespace escape may itself be JSON-escaped.
+        let class = r"\[\^(?:\\+s|[/#?])*@(?:\\+s|[/#?])*\][+*]";
+        Regex::new(&format!(
+            r"\A(?:{redacted}|<(?:{qualifier})?{label}>|{class}|\({class}\))@"
+        ))
+        .unwrap()
+    });
+    EXAMPLE.is_match(rest)
+}
+
+struct PatternMask<'a> {
+    text: &'a str,
+    tier: Tier,
+    mask: &'a str,
+}
+
+impl regex::Replacer for PatternMask<'_> {
+    fn replace_append(&mut self, caps: &Captures<'_>, dst: &mut String) {
+        if self.tier == Tier::Model
+            && let Some(userinfo) = caps.name("userinfo")
+            && userinfo_example(&self.text[userinfo.start()..])
+        {
+            dst.push_str(&caps[0]);
+        } else {
+            caps.expand(self.mask, dst);
+        }
+    }
+}
 
 /// Masks sensitive URL parameters as `***` and URL userinfo as `***:***@`.
 pub fn url_credentials(text: &str) -> String {
+    url_credentials_for(text, Tier::Conservative)
+}
+
+fn url_credentials_for(text: &str, tier: Tier) -> String {
     let text = URL_PARAM.replace_all(text, |caps: &Captures| match url_param_label(&caps[2]) {
         Some(label) if !caps[3].is_empty() && convicts(label, &form_decoded(&caps[3])) => {
             format!("{}{}=***", &caps[1], &caps[2])
         }
         _ => caps[0].to_owned(),
     });
-    URL_USERINFO.replace_all(&text, "//***:***@").into_owned()
+    let replacement = PatternMask {
+        text: &text,
+        tier,
+        mask: "//***:***@",
+    };
+    URL_USERINFO.replace_all(&text, replacement).into_owned()
 }
 
 /// Masks text before storing or sending to a model (shared by owner input and the memory spool).

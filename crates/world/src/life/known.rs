@@ -44,11 +44,20 @@ fn original(life: &Life, agent: &str, seq: Seq) -> Option<(Seq, Ms)> {
         .map(|k| (k.event, k.occurred))
 }
 
-pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &Entry<'_>) {
+pub(super) fn apply(life: &mut Life, setting: &Setting, entry: &Entry<'_>) {
+    for (agent, item) in learned(life, setting, entry) {
+        life.known.entry(agent).or_default().push(item);
+    }
+    day_so_far(life, setting, entry);
+}
+
+/// What a record teaches, and whom.
+fn learned(life: &Life, setting: &Setting, entry: &Entry<'_>) -> Vec<(AgentId, Known)> {
     let seq = entry.seq;
+    let mut learned = vec![];
     let mut add = |agent: &str, item: Known| {
         if setting.person(agent).is_some() {
-            life.known.entry(agent.into()).or_default().push(item);
+            learned.push((agent.into(), item));
         }
     };
     match entry.body {
@@ -108,7 +117,7 @@ pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &E
             }
         }
         Body::Close(close) => {
-            let open = before
+            let open = life
                 .meeting
                 .as_ref()
                 .map(|m| &m.open)
@@ -126,7 +135,7 @@ pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &E
                 item.with = agents.iter().filter(|a| *a != agent).cloned().collect();
                 add(agent, item);
                 for heard in side.into_iter().flat_map(|s| &s.heard) {
-                    if let Some((event, occurred)) = original(before, &heard.from, heard.about) {
+                    if let Some((event, occurred)) = original(life, &heard.from, heard.about) {
                         add(
                             agent,
                             Known {
@@ -146,7 +155,7 @@ pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &E
         }
         Body::Sleep(sleep) => {
             for went in &sleep.went {
-                if let Some((event, occurred)) = original(before, &sleep.agent, went.tick) {
+                if let Some((event, occurred)) = original(life, &sleep.agent, went.tick) {
                     add(
                         &sleep.agent,
                         Known {
@@ -188,7 +197,7 @@ pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &E
         ),
         Body::Wake(wake) => {
             for id in &wake.read {
-                if let Some(post) = before.posts.get(id) {
+                if let Some(post) = life.posts.get(id) {
                     add(
                         &wake.agent,
                         Known {
@@ -202,21 +211,15 @@ pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &E
                     );
                 }
             }
-            changes(
-                setting,
-                before,
-                seq,
-                (&wake.agent, wake.at, &wake.plans),
-                add,
-            );
+            changes(setting, life, seq, (&wake.agent, wake.at, &wake.plans), add);
         }
-        Body::Rethink(r) => changes(setting, before, seq, (&r.agent, r.at, &r.plans), add),
+        Body::Rethink(r) => changes(setting, life, seq, (&r.agent, r.at, &r.plans), add),
         Body::Turn(_) | Body::Open(_) | Body::Gap(_) => {}
     }
-    day_so_far(life, before, setting, entry);
+    learned
 }
 
-fn day_so_far(life: &mut Life, before: &Life, setting: &Setting, entry: &Entry<'_>) {
+fn day_so_far(life: &mut Life, setting: &Setting, entry: &Entry<'_>) {
     match entry.body {
         Body::Wake(wake) => {
             life.today.insert(wake.agent.clone(), Today::default());
@@ -247,7 +250,7 @@ fn day_so_far(life: &mut Life, before: &Life, setting: &Setting, entry: &Entry<'
                     let day = life.today.entry(side.agent.clone()).or_default();
                     day.told.extend_from_slice(&side.told);
                 }
-                remember_told(life, before, setting, close);
+                remember_told(life, setting, close);
             }
         }
         _ => {}
@@ -255,15 +258,15 @@ fn day_so_far(life: &mut Life, before: &Life, setting: &Setting, entry: &Entry<'
 }
 
 /// Keeps what each said for their next talk with the same person, and with nobody else.
-fn remember_told(life: &mut Life, before: &Life, setting: &Setting, close: &Close) {
+fn remember_told(life: &mut Life, setting: &Setting, close: &Close) {
     const TALKS: usize = 3;
-    let running = before.meeting.as_ref();
+    let running = life.meeting.as_ref();
     let Some(r) = running.filter(|r| r.open.meeting == close.meeting) else {
         return;
     };
     // The notes may hold what a line said that was taken back since. It leaves a gap, or a talk
     // that has not come to its end.
-    let ended = matches!(meet::due(setting, before), Some(Due::Close { .. }));
+    let ended = matches!(meet::due(setting, life), Some(Due::Close { .. }));
     if !ended || r.turns.iter().zip(1..).any(|(t, n)| t.n != n) {
         return;
     }
@@ -318,7 +321,7 @@ pub(super) fn told(setting: &Setting, life: &Life, agent: &str, other: &str) -> 
 
 fn changes(
     setting: &Setting,
-    before: &Life,
+    life: &Life,
     seq: Seq,
     (agent, at, moves): (&AgentId, Ms, &[PlanMove]),
     mut add: impl FnMut(&str, Known),
@@ -337,7 +340,7 @@ fn changes(
             PlanMove::Drop { plan, why } => (plan, format!("Dropped: {why}")),
             PlanMove::New { .. } | PlanMove::Worded { .. } | PlanMove::Done { .. } => continue,
         };
-        if let Some(plan) = before.plans.get(id).filter(|p| p.agents.contains(agent)) {
+        if let Some(plan) = life.plans.get(id).filter(|p| p.agents.contains(agent)) {
             for other in plan.agents.iter().filter(|a| *a != agent) {
                 add(
                     other,

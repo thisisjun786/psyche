@@ -127,7 +127,7 @@ fn resume(setting: &Setting, life: &Life, person: &Character, to: Ms) -> DayStat
     }
 }
 
-pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &Entry<'_>) {
+pub(super) fn apply(life: &mut Life, setting: &Setting, entry: &Entry<'_>, terms: &meet::Terms) {
     match entry.body {
         Body::Wake(w) => {
             if setting.person(&w.agent).is_none()
@@ -138,6 +138,7 @@ pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &E
             {
                 return;
             }
+            let so_far = SoFar::of(setting, life, &w.agent, w.at);
             life.days.insert(
                 w.agent.clone(),
                 DayState {
@@ -147,18 +148,19 @@ pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &E
                     tries: w.tries.clone(),
                 },
             );
-            follow_plans(life, before, setting, (entry.key, w.at), &w.agent, &w.plans);
-            move_shared(life, before, setting, &w.agent, w.at, &w.plans);
+            follow_plans(life, setting, (entry.key, w.at), &w.agent, &w.plans, so_far);
+            move_shared(life, setting, &w.agent, w.at, &w.plans);
         }
         Body::Rethink(r) => {
+            let so_far = SoFar::of(setting, life, &r.agent, r.at);
             if let Some(d) = life.days.get_mut(&r.agent)
                 && d.awake
                 && d.day == r.day
             {
                 d.tries.clone_from(&r.tries);
                 life.unweighed.remove(&r.agent);
-                follow_plans(life, before, setting, (entry.key, r.at), &r.agent, &r.plans);
-                move_shared(life, before, setting, &r.agent, r.at, &r.plans);
+                follow_plans(life, setting, (entry.key, r.at), &r.agent, &r.plans, so_far);
+                move_shared(life, setting, &r.agent, r.at, &r.plans);
             }
         }
         Body::Tick(t) => {
@@ -189,13 +191,13 @@ pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &E
         Body::Gap(g) => {
             life.unweighed.clear();
             for person in setting.cast.iter().filter(|p| !p.outside) {
-                let day = resume(setting, before, person, g.to);
+                let day = resume(setting, life, person, g.to);
                 life.days.insert(person.id.clone(), day);
             }
         }
         Body::In(words) => {
             if life.outside.insert(entry.key.into()) {
-                for (agent, d) in &before.days {
+                for (agent, d) in &life.days {
                     if d.awake && words.to.contains(agent) {
                         life.unweighed
                             .entry(agent.clone())
@@ -211,11 +213,11 @@ pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &E
             *last = talk.until.max(*last);
         }
         Body::Close(c) => {
-            if let Some(m) = &before.meeting
+            if let Some(m) = &life.meeting
                 && m.open.meeting == c.meeting
             {
-                let agents = &m.open.encounter.agents;
-                for (n, offer) in meet::standing(setting, before, c) {
+                let agents = &m.open.encounter.agents.clone();
+                for (n, offer) in &terms.standing {
                     if offer.plan.is_some() && (offer.over || offer.next.is_some()) {
                         for agent in agents {
                             if let Some(d) = life.days.get_mut(agent) {
@@ -257,17 +259,34 @@ fn weigh(life: &mut Life, agent: &str, at: Ms, seq: Seq) {
     }
 }
 
+/// The day of someone before they thought about it, and the journey they were on.
+struct SoFar {
+    /// Absent while they slept.
+    tries: Option<Vec<Attempt>>,
+    way: Option<judge::Way>,
+}
+
+impl SoFar {
+    fn of(setting: &Setting, life: &Life, agent: &str, at: Ms) -> Self {
+        let day = life.days.get(agent).filter(|d| d.awake);
+        Self {
+            tries: day.map(|d| d.tries.clone()),
+            way: judge::departed(setting, life, agent, at),
+        }
+    }
+}
+
 /// The day was written down with the plans as they stood then. Where an agreement was taken
 /// back since, the day holds the steps the plans have without it.
 fn follow_plans(
     life: &mut Life,
-    before: &Life,
     setting: &Setting,
     (key, at): (&str, Ms),
     agent: &str,
     moves: &[PlanMove],
+    so_far: SoFar,
 ) {
-    let Some(d) = life.days.get_mut(agent) else {
+    let Some(until) = life.days.get(agent).map(|d| d.until) else {
         return;
     };
     let own = |id: &PlanId| {
@@ -280,21 +299,22 @@ fn follow_plans(
         })
     };
     // A step that gave way to another date is not in the day so far, though its plan stands.
-    let mut now = match before.days.get(agent) {
-        Some(day) if day.awake => day.tries.clone(),
-        _ => plan::today(before, agent, at, d.until),
-    };
+    let today = || plan::today(life, agent, at, until);
+    let mut now = so_far.tries.unwrap_or_else(today);
     now.retain(|a| a.at >= at && a.plan.as_ref().is_some_and(|id| !own(id)));
-    now.sort_by_key(|a| plan::precedence(before, a));
+    now.sort_by_key(|a| plan::precedence(life, a));
     now.iter_mut().for_each(|a| reword(a, moves));
     let same = |a: &Attempt, b: &Attempt| {
         (&a.plan, a.at, &a.place, &a.what) == (&b.plan, b.at, &b.place, &b.what)
+    };
+    let Some(d) = life.days.get_mut(agent) else {
+        return;
     };
     d.tries
         .retain(|a| a.plan.as_ref().is_none_or(own) || now.iter().any(|b| same(a, b)));
     d.tries.sort_by_key(|a| a.at);
     let tries = |life: &Life| life.days.get(agent).map_or(vec![], |d| d.tries.clone());
-    let way = judge::departed(setting, before, agent, at);
+    let way = so_far.way;
     for step in now {
         // Where two dates collide, the day was written down with one of them.
         if tries(life)
@@ -317,14 +337,7 @@ pub(super) fn reword(attempt: &mut Attempt, moves: &[PlanMove]) {
     }
 }
 
-fn move_shared(
-    life: &mut Life,
-    before: &Life,
-    setting: &Setting,
-    mover: &str,
-    at: Ms,
-    moves: &[PlanMove],
-) {
+fn move_shared(life: &mut Life, setting: &Setting, mover: &str, at: Ms, moves: &[PlanMove]) {
     for (_, d) in life.days.iter_mut().filter(|(agent, _)| *agent != mover) {
         d.tries.iter_mut().for_each(|a| reword(a, moves));
     }
@@ -335,7 +348,7 @@ fn move_shared(
             PlanMove::Next { .. } => continue,
             PlanMove::Done { plan } | PlanMove::Drop { plan, .. } => (plan, None),
         };
-        let Some(plan) = before.plans.get(id) else {
+        let Some(plan) = life.plans.get(id) else {
             continue;
         };
         if !matches!(plan.state, PlanState::Open | PlanState::Held)
@@ -344,11 +357,12 @@ fn move_shared(
         {
             continue;
         }
-        for agent in plan.agents.iter().filter(|a| *a != mover) {
+        let agents = plan.agents.clone();
+        for agent in agents.iter().filter(|a| *a != mover) {
             if let Some(d) = life.days.get_mut(agent) {
                 d.tries.retain(|a| a.plan.as_ref() != Some(id));
                 if let Some(next) = step {
-                    schedule(life, (setting, at), &plan.agents, agent, id, next);
+                    schedule(life, (setting, at), &agents, agent, id, next);
                 }
             }
         }

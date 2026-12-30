@@ -139,10 +139,11 @@ impl Driver {
                 }
                 if self.active {
                     self.input(Input::Stop).await?;
-                    if self.deferred.take().is_some() {
+                    if self.deferred.is_some() {
                         self.stop_recovered().await?;
                     }
                     self.effects().await?;
+                    self.deferred = None;
                 }
                 if let Some(workers) = &mut self.workers
                     && let Some(reason) = workers.objection().await

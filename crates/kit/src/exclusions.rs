@@ -229,23 +229,35 @@ impl Exclusions {
         let before = kinds.clone();
         let Some(instructions) = instructions else {
             let unmet = claims::unmet(&text);
-            let turn = words::prepare(text, &mut kinds);
+            let earlier = self.echoes()?;
+            let mut turn = words::prepare(text.clone(), &mut kinds);
             if kinds != before {
                 self.store(&kinds)?;
+            }
+            // Words that join the run can repeat its detail without the name.
+            if !words::filter_with(turn.stored.clone(), &Kinds::new(), &earlier)
+                .values
+                .is_empty()
+            {
+                let details = [earlier.as_slice(), &turn.values].concat();
+                turn = words::filter_with(text, &kinds, &details);
             }
             if kinds.len() < before.len() {
                 let mut late = self.late.lock().map_err(|_| UNAVAILABLE)?;
                 late.retain(|(kind, _)| kinds.contains(kind));
-                return Ok((turn.stored, Some(RELEASE)));
-            }
-            if turn.values.is_empty() {
-                let rule = (kinds != before).then_some(RULE);
-                return Ok((turn.stored, rule.or(unmet.then_some(UNMET))));
+                let stored = turn.stored.clone();
+                self.join(turn)?;
+                return Ok((stored, Some(RELEASE)));
             }
             let stored = turn.stored.clone();
-            let notice = if turn.unsure { PARTLY } else { PRIVATE };
-            self.pending.lock().map_err(|_| UNAVAILABLE)?.push(turn);
-            return Ok((stored, Some(notice)));
+            let notice = if turn.values.is_empty() {
+                let rule = (kinds != before).then_some(RULE);
+                rule.or(unmet.then_some(UNMET))
+            } else {
+                Some(if turn.unsure { PARTLY } else { PRIVATE })
+            };
+            self.join(turn)?;
+            return Ok((stored, notice));
         };
         // Only typed words may establish a rule beside a document.
         // Releasing a rule always requires a standalone instruction.
@@ -268,7 +280,25 @@ impl Exclusions {
         } else {
             unmet.then_some(UNMET)
         };
-        Ok((turn.stored, notice))
+        let stored = turn.stored.clone();
+        self.join(Turn::whole(stored.clone()))?;
+        Ok((stored, notice))
+    }
+
+    /// What the messages of the current run asked not to record.
+    fn echoes(&self) -> Result<Vec<String>, &'static str> {
+        let pending = self.pending.lock().map_err(|_| UNAVAILABLE)?;
+        Ok(pending.iter().flat_map(|t| t.echoes.clone()).collect())
+    }
+
+    /// Remember a message that holds a detail, and the ones that follow it, so
+    /// that a request ending in any of them still gets the detail.
+    fn join(&self, turn: Turn) -> Result<(), &'static str> {
+        let mut pending = self.pending.lock().map_err(|_| UNAVAILABLE)?;
+        if !turn.values.is_empty() || !pending.is_empty() {
+            pending.push(turn);
+        }
+        Ok(())
     }
 
     /// Forget the values that the current run could still use.

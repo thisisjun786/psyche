@@ -596,7 +596,10 @@ fn followups_during_compaction_join_the_answer_with_its_detail() {
     .unwrap();
     let accepted = events.find(|e| e["type"] == "accepted").unwrap();
     started.recv_timeout(timeout).unwrap();
-    for (id, text) in [(2, private(998877)), (3, "Another question".to_string())] {
+    for (id, text) in [
+        (2, private(998877)),
+        (3, "And is 890216 above 5?".to_string()),
+    ] {
         writeln!(
             input_pipe,
             "{}",
@@ -615,6 +618,10 @@ fn followups_during_compaction_join_the_answer_with_its_detail() {
     let requests = server.requests();
     assert!(!input(&requests[1]).contains("890216"));
     assert!(input(&requests[2]).contains("890216"));
+    // Every request that ends in a joined message still has both values.
+    let last = input(requests.last().unwrap());
+    assert!(last.contains("above 5?"), "{last}");
+    assert!(last.contains("890216") && last.contains("998877"), "{last}");
     let saved = journal(root, "long");
     assert!(!saved.contains("890216") && !saved.contains("998877"));
 }

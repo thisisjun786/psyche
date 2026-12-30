@@ -62,7 +62,7 @@ const LABELS: &[(&str, Kind)] = &[
 pub(super) struct Unclear;
 
 impl Turn {
-    fn whole(stored: String) -> Self {
+    pub(super) fn whole(stored: String) -> Self {
         Self {
             stored,
             values: Vec::new(),

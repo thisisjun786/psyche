@@ -70,7 +70,7 @@ impl Exclusions {
         }
         let mut private = request.clone();
         let mut supplied = false;
-        for turn in pending.iter() {
+        for turn in pending.iter().filter(|turn| !turn.values.is_empty()) {
             // The same words can stand earlier, from a run that has ended.
             let Some(message) = private.messages.iter_mut().rev().find(|message| {
                 message.role == Role::User && message.blocks.iter().any(|b| states(b, turn))

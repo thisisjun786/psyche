@@ -5,9 +5,9 @@
       "id": "open-first-anti-overblocking",
       "kind": "decided",
       "date": "2026-12-30",
-      "title": "Ordinary work comes first and the safety floor is a closed list of four",
-      "was": "Coding asked once for outside or risky acts. Label guesses blocked code, and two equal refusals ended a turn.",
-      "now": "ADR 0010, option A: coding runs unprompted like OMP yolo. Safety cards test both sides. Resolved low-priority findings may be declined with a reason.",
+      "title": "Ordinary work first: a safety floor of three items, automatic masking off",
+      "was": "Coding asked once for risky acts. Masking changed text and refused calls, and two equal refusals ended a turn.",
+      "now": "ADR 0010, option A: coding runs like OMP yolo. Automatic masking stays off until the owner sets a boundary. Cards test both sides. Low findings may be declined.",
       "item_ids": [
         "psyche-core/coding-agent-v001",
         "pillar/masking-precision",
@@ -15,7 +15,11 @@
         "core-slot/propose-commit-safety",
         "pillar/safety-isolation",
         "pillar/failure-mode-policy",
-        "pillar/ci-cd-delivery-gate"
+        "pillar/ci-cd-delivery-gate",
+        "pieria/harness-instruction-layers",
+        "riya/core-routed-gateway",
+        "riya/multimodal-auxiliary-lanes",
+        "pillar/per-task-model-reasoning-config"
       ]
     },
     {

@@ -486,3 +486,111 @@ async fn a_split_echo_is_erased_without_changing_user_words_or_recovery_state() 
         .collect();
     assert_eq!(visible, format!("It said {WITHDRAWN}."));
 }
+
+const TEST_CALL: &str = r#"{"command":"cargo test -p login"}"#;
+
+async fn withdraw(s: &mut Session<FileStore>, seq: u64) {
+    let item = s.items().unwrap().iter().find(|i| i.seq == seq).unwrap();
+    let source = s.line_source(item, 0);
+    s.record(Entry::Withdrawn {
+        source: source.clone(),
+    })
+    .await
+    .unwrap();
+    s.purge_withdrawals(&[source]).await.unwrap();
+}
+
+/// What the tool would receive for the given arguments.
+fn passed(s: &Session<FileStore>, args: &str) -> String {
+    let mut call = Call {
+        act: Act {
+            id: 0,
+            rev: 1,
+            kind: Kind::Outward,
+        },
+        tool: "shell".into(),
+        args: args.into(),
+    };
+    s.redact_call(&mut call);
+    call.args
+}
+
+#[tokio::test]
+async fn a_restated_phrase_runs_again_now_and_after_every_restart() {
+    let dir = Folder::new("purge-restate");
+    let db = Sessions::at(&dir.0);
+    let mut s = start(&db).await;
+    let first = say(&mut s, 2, "Fix the login bug.\ncargo test").await - 1;
+    withdraw(&mut s, first).await;
+    assert_eq!(passed(&s, TEST_CALL), MASKED_ARGUMENTS);
+    drop(s);
+    let mut s = resume(&db, &key()).await;
+    assert_eq!(passed(&s, TEST_CALL), MASKED_ARGUMENTS);
+
+    let again = say(&mut s, 3, "Please run cargo test again").await - 1;
+    assert_eq!(passed(&s, TEST_CALL), TEST_CALL);
+    // The rest of the withdrawn message stays withdrawn.
+    let other = r#"{"task":"Fix the login bug"}"#;
+    assert_eq!(passed(&s, other), MASKED_ARGUMENTS);
+    let ran = s
+        .record(Entry::Answer {
+            request: 2,
+            attempt: 1,
+            answer: Answer {
+                blocks: vec![Block::Text("I ran cargo test.".into())],
+                end: Some(Stop::Done),
+                native_stop: None,
+            },
+        })
+        .await
+        .unwrap()
+        .seq;
+    drop(s);
+    let mut s = resume(&db, &key()).await;
+    assert_eq!(passed(&s, TEST_CALL), TEST_CALL);
+    assert_eq!(passed(&s, other), MASKED_ARGUMENTS);
+
+    // Another withdrawal sweeps the whole journal, and keeps the phrase.
+    let unrelated = say(&mut s, 4, OLD).await - 1;
+    withdraw(&mut s, unrelated).await;
+    let kept = |s: &Session<FileStore>| {
+        s.items().unwrap().iter().any(|i| {
+            i.seq == ran
+                && matches!(&i.event, Entry::Answer { answer, .. }
+                    if answer.blocks == [Block::Text("I ran cargo test.".into())])
+        })
+    };
+    assert!(kept(&s));
+    assert_eq!(passed(&s, TEST_CALL), TEST_CALL);
+    drop(s);
+    let mut s = resume(&db, &key()).await;
+    assert!(kept(&s));
+    assert_eq!(passed(&s, TEST_CALL), TEST_CALL);
+    assert_eq!(passed(&s, &format!(r#"{{"q":"{OLD}"}}"#)), MASKED_ARGUMENTS);
+
+    // Without the message that restated it, the phrase is withdrawn again.
+    withdraw(&mut s, again).await;
+    assert!(!kept(&s));
+    assert_eq!(passed(&s, TEST_CALL), MASKED_ARGUMENTS);
+    drop(s);
+    assert_eq!(
+        passed(&resume(&db, &key()).await, TEST_CALL),
+        MASKED_ARGUMENTS
+    );
+}
+
+#[tokio::test]
+async fn a_fork_from_before_the_restatement_restates_the_phrase_itself() {
+    let dir = Folder::new("purge-restate-fork");
+    let db = Sessions::at(&dir.0);
+    let mut s = start(&db).await;
+    let first = say(&mut s, 2, "Fix the login bug.\ncargo test").await - 1;
+    withdraw(&mut s, first).await;
+    say(&mut s, 3, "Please run cargo test again").await;
+    let fork = db.fork(&key(), 11, "early").await.unwrap();
+    let mut early = resume(&db, &fork).await;
+    assert_eq!(passed(&early, TEST_CALL), MASKED_ARGUMENTS);
+    say(&mut early, 4, "Run cargo test here too").await;
+    drop(early);
+    assert_eq!(passed(&resume(&db, &fork).await, TEST_CALL), TEST_CALL);
+}

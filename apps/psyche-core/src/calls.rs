@@ -136,13 +136,6 @@ impl Plan {
         self.kinds.get(&call).unwrap_or(&self.background)
     }
 
-    pub fn models(&self) -> impl Iterator<Item = &str> {
-        self.kinds
-            .values()
-            .chain([&self.background])
-            .map(|route| route.profile.model.as_str())
-    }
-
     /// Models configured on the same connection as the conversation.
     pub fn chat_models(&self) -> impl Iterator<Item = &str> {
         self.kinds
@@ -286,13 +279,6 @@ impl Calls {
             })
             .flatten()
             .collect()
-    }
-
-    /// Whether every key is long enough to mask automatically.
-    pub fn maskable(&self) -> bool {
-        self.endpoints()
-            .filter_map(|(_, endpoint)| endpoint.http())
-            .all(|endpoint| config::mask_credential(&endpoint.key))
     }
 
     /// Open every connection once without sending anything.

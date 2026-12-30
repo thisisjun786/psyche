@@ -425,9 +425,7 @@ pub struct App {
     evaluation_time: Option<At>,
     signals: bool,
     bridge_scope: Option<crate::t3::Scope>,
-    advisor: Option<Arc<dyn psys_runtime::advice::Advisor>>,
     judgments: Option<Arc<dyn JudgmentObserver>>,
-    unfinished: Option<Arc<psys_runtime::advice::Outstanding>>,
     models: Option<RecallModels>,
     product: OnceLock<Result<Product, Failure>>,
 }
@@ -460,12 +458,6 @@ impl App {
         }
     }
 
-    /// Observe live warnings and retention rankings without changing the session policy.
-    pub fn with_advisor(mut self, advisor: Arc<dyn psys_runtime::advice::Advisor>) -> Self {
-        self.advisor = Some(advisor);
-        self
-    }
-
     /// Observe measurements from the dedicated route.
     pub fn with_judgment_observer(mut self, observer: Arc<dyn JudgmentObserver>) -> Self {
         self.judgments = Some(observer);
@@ -475,12 +467,6 @@ impl App {
     /// Recall with these models in place of the local ones from the settings.
     pub fn with_recall_models(mut self, models: RecallModels) -> Self {
         self.models = Some(models);
-        self
-    }
-
-    /// Supply verified work to preserve across conversation cuts.
-    pub fn with_unfinished(mut self, outstanding: Arc<psys_runtime::advice::Outstanding>) -> Self {
-        self.unfinished = Some(outstanding);
         self
     }
 
@@ -744,28 +730,6 @@ fn runtime_failure(mut error: psys_runtime::Error, hidden: &[String]) -> Failure
     }
 }
 
-// Before layer 3, explicit skills and additions were one ordered block.
-fn legacy_skills(options: &Options) -> Option<String> {
-    if options.skills.is_empty() {
-        return None;
-    }
-    let mut parts: Vec<_> = options
-        .append_instructions
-        .iter()
-        .map(String::as_str)
-        .collect();
-    for (position, skill) in options.skills.iter().rev() {
-        if *position > parts.len() {
-            return None;
-        }
-        parts.insert(*position, skill);
-    }
-    if let Some(text) = &options.instructions {
-        parts.insert(0, text);
-    }
-    Some(parts.join("\n"))
-}
-
 const ACCESS_FULL: &str = "access-full";
 const ACCESS_WORKSPACE: &str = "access-workspace";
 const ACCESS_CONFINED: &str = "access-confined";
@@ -778,7 +742,7 @@ fn access_note(reach: Reach) -> (&'static str, &'static str) {
         ),
         Reach::Workspace => (
             ACCESS_WORKSPACE,
-            "Tool access changed. Shell commands now run in an ordinary shell with every installed program. Work in the session directory runs at once. The person is asked before a call reaches outside it, sends something out or deletes broadly.",
+            "Tool access changed. Shell commands now run in an ordinary shell with every installed program. File tools accept any path. Commands and edits run at once. The person is asked only before a command that would wipe the whole computer or a whole home folder.",
         ),
         Reach::Confined => (
             ACCESS_CONFINED,
@@ -884,12 +848,9 @@ fn settings(
                     && saved.fixed.ends_with(fixed);
             }
             fixed == saved.fixed
-                || (options.instructions.is_none()
-                    && product.matches_legacy_additions(&saved.fixed, fixed))
         };
         if (options.instructions.is_some() || !options.append_instructions.is_empty())
             && !matches(&folder.instructions.fixed)
-            && !legacy_skills(options).is_some_and(|fixed| matches(&fixed))
         {
             return Err(Failure::new(
                 Exit::Session,
@@ -991,20 +952,12 @@ impl Backend for App {
             .worker_threads(2)
             .enable_all()
             .build()?;
-        let mut hidden = config::gateway()
-            .ok()
-            .flatten()
-            .map(config::Gateway::into_hidden)
-            .unwrap_or_default();
-        hidden.extend(Calls::from_env().iter().flat_map(Calls::hidden));
-        // Removing a memory sends nothing, so it also works without the keychain.
-        let _ = config::mask_keychain(&mut hidden);
         let setting = std::env::var_os(crate::database::SETTING);
         let selected = rt
             .block_on(crate::seat::select_for_chat(
                 dir,
                 setting.as_deref(),
-                &mut hidden,
+                &mut Vec::new(),
             ))
             .map_err(|Failure(code, cause)| {
                 Failure(
@@ -1015,7 +968,7 @@ impl Backend for App {
         let crate::seat::Selected { seat, index, .. } = selected;
         let requested = psys_kit::forget::Requested::at(dir, &key);
         let connected = crate::seat::connected(dir);
-        let db = Sessions::at(dir).with_hidden(hidden.clone());
+        let db = Sessions::at(dir);
         let store = match db.resume(&key) {
             Ok(store) => store,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(ask()),
@@ -1029,8 +982,7 @@ impl Backend for App {
         let gate = hands::gate();
         let mut session = rt
             .block_on(Session::open(key.clone(), RunId(1), &gate, store))
-            .map_err(storage)?
-            .with_hidden(hidden);
+            .map_err(storage)?;
         let items = session.items().map_err(storage)?;
         if index::parent(items).is_some() {
             return Err(Failure::new(Exit::Session, "resume the parent session"));
@@ -1149,40 +1101,17 @@ impl Backend for App {
                 )
             })?;
         let durable = durable.map(Arc::new);
-        let db = Sessions::at(dir).with_hidden(hidden.clone());
+        let db = Sessions::at(dir);
         let name = options
             .session
             .clone()
             .unwrap_or_else(|| format!("s{}-{}", Wall.now().0, std::process::id()));
         let key = index::session(&product.owner, &name);
-        if hidden.iter().any(|value| {
-            [
-                key.name.as_str(),
-                key.owner.product(),
-                key.owner.person(),
-                key.owner.agent(),
-            ]
-            .iter()
-            .any(|part| part.contains(value))
-        }) {
-            return Err(Failure::new(
-                Exit::Session,
-                "sensitive session key: the session name or owner contains a hidden value",
-            ));
-        }
         let selected = options.mode.map(|mode| match mode {
             WorkMode::Plan => crate::protocol::WorkMode::Plan,
             WorkMode::Default => crate::protocol::WorkMode::Default,
         });
         let mode_note = selected.map(crate::workflow::mode_note);
-        if let Some(mode) = selected
-            && !crate::workflow::can_record(mode, &hidden)
-        {
-            return Err(Failure::new(
-                Exit::Session,
-                "cannot persist the selected mode",
-            ));
-        }
         let pieria = engines.iter().any(|name| name == "pieria");
         let switches = crate::pieria::Switches::from_env()?;
         let off = switches.off(pieria);
@@ -1268,7 +1197,6 @@ impl Backend for App {
         let journal = rt
             .block_on(Session::open(key.clone(), RunId(1), &gate, store.clone()))
             .map_err(storage)?;
-        let journal = journal.with_hidden(hidden.clone());
         let items = journal.items().map_err(storage)?.to_vec();
         let approvals = product.approvals_for(&items);
         let reach = reach(approvals);
@@ -1424,14 +1352,12 @@ impl Backend for App {
         });
         parts.summary_model = Some(tiers.summary(windows));
         parts.private_model = Some(tiers.periodic());
-        parts.advisor = self.advisor.clone();
         if pieria {
             parts.selector = Some(Arc::new(crate::pieria::evidence::Selection {
                 key: key.clone(),
                 windows,
             }));
         }
-        parts.unfinished = self.unfinished.clone();
         parts.context_window = windows.setting;
         parts.known_window = Some(Arc::new(move |model: &str| windows.of(model)));
         parts.hidden = hidden.clone();
@@ -1900,7 +1826,7 @@ impl Backend for App {
             .then(|| crate::workflow::Workflow {
                 plan: planning,
                 folder: work_folder.into(),
-                hidden: hidden.clone(),
+                hidden: Vec::new(),
             });
         let erase = durable.map(|index| (index, erasing));
         Bridge::new(

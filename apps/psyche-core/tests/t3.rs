@@ -668,12 +668,12 @@ fn mcp_progress_belongs_to_one_pending_turn_and_can_be_reused_afterwards() {
     assert!(!requests[2].to_string().contains("first session only"));
 }
 
-fn probe_ids(mode: &str, address: &str, ids: &[&str]) -> std::process::Output {
+fn probe_ids(mode: &str, key: &str, address: &str, ids: &[&str]) -> std::process::Output {
     let root = tempfile::tempdir().unwrap();
     let work = root.path().join("work");
     fs::create_dir(&work).unwrap();
     // One connection names the key directly, the other its file.
-    let mut judgment = "judgment-fixture".to_owned();
+    let mut judgment = key.to_owned();
     if mode == "mcp" {
         let file = root.path().join("judgment-key");
         fs::write(&file, &judgment).unwrap();
@@ -683,7 +683,7 @@ fn probe_ids(mode: &str, address: &str, ids: &[&str]) -> std::process::Output {
         .current_dir(work)
         .env("PSYCHE_HOME", root.path().join("home"))
         .env("ICARUS_BASE_URL", "http://127.0.0.1:1")
-        .env("ICARUS_API_KEY", KEY)
+        .env("ICARUS_API_KEY", key)
         .env("PSYCHE_JUDGMENT_URL", "http://127.0.0.1:1")
         .env("PSYCHE_JUDGMENT_MODEL", "fixture")
         .env("PSYCHE_JUDGMENT_API_KEY", judgment)
@@ -706,17 +706,31 @@ fn probe_ids(mode: &str, address: &str, ids: &[&str]) -> std::process::Output {
 }
 
 #[test]
-fn a_short_socket_address_is_allowed_but_passwords_need_eight_bytes() {
+fn short_credentials_start_the_bridge_and_a_wrong_address_does_not() {
     for mode in ["acp", "mcp"] {
-        let address = "host=/a";
-        let result = probe_ids(mode, address, &[address]);
-        assert!(result.status.success());
-        let reply: Value = serde_json::from_slice(&result.stdout).unwrap();
-        assert_eq!(reply["id"], address);
-
-        let refused = probe_ids(mode, "host=/a password=tiny", &[]);
+        for address in ["host=/a", "host=/a password=tiny"] {
+            // An identifier that equals a credential is an ordinary one.
+            let result = probe_ids(mode, "none", address, &["none"]);
+            assert!(result.status.success(), "{result:?}");
+            let reply: Value = serde_json::from_slice(&result.stdout).unwrap();
+            assert_eq!(reply["id"], "none");
+        }
+        let refused = probe_ids(mode, "none", "host=remote.invalid password=tiny", &[]);
         assert_eq!(refused.status.code(), Some(3));
-        assert!(String::from_utf8_lossy(&refused.stderr).contains("eight bytes"));
+        assert!(!String::from_utf8_lossy(&refused.stderr).contains("tiny"));
+    }
+}
+
+#[test]
+fn a_local_model_with_a_placeholder_key_answers() {
+    for mode in ["acp", "mcp"] {
+        let root = tempfile::tempdir().unwrap();
+        let server = Gateway::new(vec![text("none of them")]);
+        let capabilities = json!({"elicitation":{}});
+        let mut c = Client::with_key(root.path(), &server, mode, capabilities, "none");
+        let s = c.open(3, root.path());
+        c.prompt(4, &s, "Which files changed?");
+        c.finished(4, "none of them");
     }
 }
 

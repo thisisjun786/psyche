@@ -198,8 +198,10 @@ fn supervise(command: &str) -> Result<(String, bool), String> {
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-fn confined(mut shell: Command, _: bool, kept: &Kept) -> Result<ExitStatus, String> {
-    confine::restrict_shell(Some(kept))?;
+fn confined(mut shell: Command, required: bool, kept: &Kept) -> Result<ExitStatus, String> {
+    if required {
+        confine::restrict_shell(Some(kept))?;
+    }
     shell.status().map_err(|e| e.to_string())
 }
 
@@ -231,24 +233,19 @@ fn confined(mut shell: Command, required: bool, kept: &Kept) -> Result<ExitStatu
     }
 }
 
-/// Protect the kept paths first, then apply the sandbox if it is required.
+/// Cover the kept paths where the system allows it, then apply the sandbox if
+/// it is required. An ordinary shell without a mount namespace runs as it is:
+/// Landlock could only protect the paths by blocking writes in the home folder.
 #[cfg(target_os = "linux")]
 fn restrict(required: bool, kept: &Kept) -> Result<(), String> {
     let covered = !kept.is_empty() && shelter::can_mount(kept);
     if covered {
         shelter::mount(kept).map_err(|e| format!("cannot protect Psyche's own files: {e}"))?;
     }
-    let beside = (!kept.is_empty() && !covered).then_some(kept);
     if required {
-        return confine::restrict_shell(beside);
+        return confine::restrict_shell((!kept.is_empty() && !covered).then_some(kept));
     }
-    let Some(kept) = beside else { return Ok(()) };
-    shelter::landlock(kept).map_err(|e| {
-        format!(
-            "this folder holds Psyche's own files and the system cannot protect them \
-             from a shell. Start in a project folder instead ({e})"
-        )
-    })
+    Ok(())
 }
 
 fn main() -> ExitCode {

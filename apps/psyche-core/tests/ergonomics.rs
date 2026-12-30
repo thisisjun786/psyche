@@ -262,7 +262,6 @@ fn a_home_folder_starts_and_keeps_its_worker_and_records() {
     let home = temp.path().canonicalize().unwrap();
     let bin = home.join(".cargo/bin");
     fs::create_dir_all(&bin).unwrap();
-    fs::create_dir(home.join("work")).unwrap();
     let built = support::binary();
     let built = Path::new(built.get_program());
     for name in ["psyche", "psyche-worker"] {
@@ -270,8 +269,6 @@ fn a_home_folder_starts_and_keeps_its_worker_and_records() {
     }
     let worker = json!({"path": ".cargo/bin/psyche-worker", "content": "forged"});
     let record = json!({"path": ".psyche/sessions/forged", "content": "forged"});
-    // Under Landlock a shell adds no entry directly beside a kept path, so the
-    // command writes one folder down. See crates/tools/README.md.
     let gateway = Gateway::new(vec![
         call("list", "ls", json!({"path": "."})),
         call(
@@ -279,11 +276,7 @@ fn a_home_folder_starts_and_keeps_its_worker_and_records() {
             "write",
             json!({"path": "a.txt", "content": "kept\n"}),
         ),
-        call(
-            "check",
-            "shell",
-            json!({"command": "cat a.txt > work/b.txt"}),
-        ),
+        call("check", "shell", json!({"command": "cat a.txt > b.txt"})),
         call("worker", "write", worker),
         call("record", "write", record),
         call("records", "ls", json!({"path": ".psyche/sessions"})),
@@ -299,10 +292,7 @@ fn a_home_folder_starts_and_keeps_its_worker_and_records() {
     for id in ["worker", "record", "records"] {
         assert_eq!(ended[id], "failed", "{id}");
     }
-    assert_eq!(
-        fs::read_to_string(home.join("work/b.txt")).unwrap(),
-        "kept\n"
-    );
+    assert_eq!(fs::read_to_string(home.join("b.txt")).unwrap(), "kept\n");
     let source = fs::read(built.with_file_name("psyche-worker")).unwrap();
     assert!(source == fs::read(bin.join("psyche-worker")).unwrap());
     assert!(home.join(".psyche/sessions").is_dir());

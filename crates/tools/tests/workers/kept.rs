@@ -98,6 +98,13 @@ fn shells() -> &'static [Access] {
     }
 }
 
+/// Whether the system can hold this shell away from the kept paths. On Linux
+/// an ordinary shell needs a mount namespace, and a link takes that way. The
+/// confined shell has Landlock without one.
+fn guarded(access: Access, linked: bool) -> bool {
+    access == Access::Confined || !cfg!(target_os = "linux") || (!linked && mounts())
+}
+
 #[test]
 fn file_tools_work_around_the_kept_paths_and_never_reach_them() {
     let home = Home::new();
@@ -170,7 +177,6 @@ fn file_tools_work_around_the_kept_paths_and_never_reach_them() {
 
 #[test]
 fn no_shell_changes_the_kept_paths_or_reads_a_journal() {
-    // On Linux a link takes the way without a mount namespace.
     for linked in [false, true] {
         let home = Home::installed(linked);
         let root = home.session.0.canonicalize().unwrap();
@@ -183,7 +189,7 @@ fn no_shell_changes_the_kept_paths_or_reads_a_journal() {
             .unwrap();
         let host = format!("/proc/{}", std::process::id());
         let held = format!("{host}/fd/{}", journal.as_raw_fd());
-        for &access in shells() {
+        for &access in shells().iter().filter(|&&a| guarded(a, linked)) {
             for command in [
                 "cat .psyche/sessions/a/journal",
                 "cat way/a/journal",
@@ -222,7 +228,6 @@ fn no_shell_changes_the_kept_paths_or_reads_a_journal() {
 
 #[test]
 fn an_ordinary_shell_still_works_in_the_folder() {
-    // On Linux a link takes the way without a mount namespace.
     for linked in [false, true] {
         let home = Home::installed(linked);
         for &access in shells() {
@@ -244,24 +249,30 @@ fn an_ordinary_shell_still_works_in_the_folder() {
     }
 }
 
-/// Landlock, which stands in without a mount namespace, cannot do this.
+/// On Linux the linked home never gets a mount namespace, as under Ubuntu's
+/// AppArmor default.
 #[test]
-fn a_shell_adds_entries_beside_the_kept_ones() {
-    if cfg!(target_os = "linux") && !mounts() {
-        return;
-    }
-    let home = Home::new();
-    for &access in shells() {
-        let command = "mkdir project && printf ok > project/a && mv project other && \
-                       printf ok > .psyche/setting && rm -r other .psyche/setting && printf done";
-        let (text, failed) = home.shell(access, command);
-        assert!(!failed && text.contains("done"), "{access:?}: {text}");
+fn an_ordinary_shell_writes_directly_in_a_home_folder() {
+    for linked in [false, true] {
+        let home = Home::installed(linked);
+        for access in [Access::Session, Access::Full] {
+            let command = "echo x > a.txt && mkdir new && printf ok > new/a && mv new other && \
+                           printf ok > .psyche/setting && rm -r other .psyche/setting && printf done";
+            let (text, failed) = home.shell(access, command);
+            assert!(!failed && text.contains("done"), "{access:?}: {text}");
+            let file = home.session.0.join("a.txt");
+            assert_eq!(fs::read_to_string(&file).unwrap(), "x\n", "{access:?}");
+            fs::remove_file(file).unwrap();
+        }
     }
 }
 
 fn mounts() -> bool {
-    std::process::Command::new("unshare")
-        .args(["-Ucm", "true"])
-        .status()
-        .is_ok_and(|status| status.success())
+    // SAFETY: the call takes no arguments. Root could undo the mounts.
+    let root = unsafe { libc::geteuid() } == 0;
+    !root
+        && std::process::Command::new("unshare")
+            .args(["-Ucm", "true"])
+            .status()
+            .is_ok_and(|status| status.success())
 }

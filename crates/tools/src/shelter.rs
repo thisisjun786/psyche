@@ -1,18 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Hide kept folders and freeze kept files for one shell and its children.
 //!
-//! A private mount namespace does this without a visible difference. Where the
-//! system does not let an ordinary account have one, or a replaceable link
-//! leads to a kept path, Landlock allows everything beside the kept paths.
-//! Landlock cannot take a right away beneath a folder, so that shell cannot
-//! add, move or delete entries directly in a folder above a kept path.
+//! A private mount namespace does this without a visible difference. The caller
+//! decides what to do where the system does not let an ordinary account have one,
+//! or a replaceable link leads to a kept path.
 use psys_tools::Kept;
 use std::ffi::{CStr, CString};
-use std::fs::{self, OpenOptions};
+use std::fs;
 use std::io;
-use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 
 fn checked(result: libc::c_long) -> io::Result<libc::c_long> {
@@ -135,135 +131,6 @@ fn read_only(path: &Path) -> io::Result<()> {
             0,
             attr.as_ptr(),
             size_of_val(&attr),
-        )
-    })
-    .map(drop)
-}
-
-/// What a path beside or among the kept ones may still be used for.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Grant {
-    Folder,
-    File,
-    /// A kept file.
-    Read,
-}
-
-/// Name everything beneath `base` except the kept paths and the folders above
-/// them. Links are left out, because a rule would apply to their target.
-pub(crate) fn beside(
-    base: &Path,
-    kept: &Kept,
-    grant: &mut dyn FnMut(&Path, Grant) -> io::Result<()>,
-) -> io::Result<()> {
-    let above = kept.above();
-    let mut open = vec![base.to_owned()];
-    while let Some(folder) = open.pop() {
-        if kept.folders().any(|path| path == folder) {
-            continue;
-        }
-        if folder != Path::new("/") && !above.contains(folder.as_path()) {
-            match grant(&folder, Grant::Folder) {
-                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-                other => other?,
-            }
-            continue;
-        }
-        for entry in fs::read_dir(&folder)? {
-            let entry = entry?;
-            let path = entry.path();
-            let kind = match entry.file_type() {
-                Ok(kind) => kind,
-                Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
-                Err(e) => return Err(e),
-            };
-            if kind.is_dir() {
-                open.push(path);
-            } else if !kind.is_symlink() {
-                let kept = kept.files().any(|file| file == path);
-                let right = if kept { Grant::Read } else { Grant::File };
-                match grant(&path, right) {
-                    Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-                    other => other?,
-                }
-            }
-        }
-    }
-    Ok(())
-}
-
-const WRITE_FILE: u64 = 1 << 1;
-const READ_FILE: u64 = 1 << 2;
-const TRUNCATE: u64 = 1 << 14;
-/// Reading and changing files, but not running or listing them.
-const HANDLED: u64 = (1 << 15) - 1 - 1 - (1 << 3);
-
-/// Allow an ordinary shell everything except the kept paths.
-pub(crate) fn landlock(kept: &Kept) -> io::Result<()> {
-    // The third version is the first one that covers truncation.
-    // SAFETY: the version query reads no memory. Then the kernel reads the
-    // one field given by the size.
-    let rules = unsafe {
-        let version = checked(libc::syscall(
-            libc::SYS_landlock_create_ruleset,
-            std::ptr::null::<u8>(),
-            0,
-            1,
-        ))?;
-        if version < 3 {
-            return Err(io::ErrorKind::Unsupported.into());
-        }
-        let handled = HANDLED;
-        let fd = checked(libc::syscall(
-            libc::SYS_landlock_create_ruleset,
-            &raw const handled,
-            size_of::<u64>(),
-            0,
-        ))?;
-        OwnedFd::from_raw_fd(fd as i32)
-    };
-    beside(Path::new("/"), kept, &mut |path, right| {
-        let rights = match right {
-            Grant::Folder => HANDLED,
-            Grant::File => WRITE_FILE | READ_FILE | TRUNCATE,
-            Grant::Read => READ_FILE,
-        };
-        allow(&rules, path, rights)
-    })?;
-    // SAFETY: plain arguments and a live descriptor.
-    unsafe {
-        checked(libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0).into())?;
-        checked(libc::syscall(
-            libc::SYS_landlock_restrict_self,
-            rules.as_raw_fd(),
-            0,
-        ))?;
-    }
-    Ok(())
-}
-
-fn allow(rules: &OwnedFd, path: &Path, rights: u64) -> io::Result<()> {
-    #[repr(C, packed)]
-    struct PathBeneathAttr {
-        allowed_access: u64,
-        parent_fd: i32,
-    }
-    let file = OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_PATH | libc::O_NOFOLLOW)
-        .open(path)?;
-    let attr = PathBeneathAttr {
-        allowed_access: rights,
-        parent_fd: file.as_raw_fd(),
-    };
-    // SAFETY: both descriptors and the packed path rule live through the call.
-    checked(unsafe {
-        libc::syscall(
-            libc::SYS_landlock_add_rule,
-            rules.as_raw_fd(),
-            1, // LANDLOCK_RULE_PATH_BENEATH
-            &raw const attr,
-            0,
         )
     })
     .map(drop)

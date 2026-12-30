@@ -491,6 +491,15 @@ fn a_start_without_any_model_service_says_how_to_sign_in() {
     assert!(error.contains("psyche login chatgpt"), "{error}");
 }
 
+/// Whether the system can hold an ordinary shell away from the kept paths.
+fn guards_shells() -> bool {
+    let succeeds = |script| {
+        let status = Command::new("sh").args(["-c", script]).status();
+        status.is_ok_and(|status| status.success())
+    };
+    !cfg!(target_os = "linux") || succeeds("test \"$(id -u)\" != 0 && unshare -Ucm true")
+}
+
 /// A home folder as `cargo install` and the first start leave it. The person
 /// opens a terminal there, so the program and its records lie beneath it.
 #[test]
@@ -513,7 +522,13 @@ fn a_home_folder_works_while_the_program_and_its_records_stay_out_of_reach() {
             printf forged > $f; rm -f $f; done; mv .cargo gone; mv .psyche gone; \
             cat .psyche/subscriptions/key; cat .psyche/sessions/*; \
             printf forged > .psyche/sessions/forged; rm -rf .psyche/sessions; ls -a > work/seen; true\n";
-        fs::write(home.join("work/attack.sh"), attack).unwrap();
+        // Elsewhere the shell is an ordinary one, and only the file tools refuse.
+        let script = if guards_shells() {
+            attack
+        } else {
+            "echo x > a.txt && ls -a > work/seen\n"
+        };
+        fs::write(home.join("work/attack.sh"), script).unwrap();
         let task = json!({"name":"helper","task":"Look","folder":"work"});
         let forged = json!({"path":".cargo/bin/psyche-worker","content":"forged"});
         let gateway = Gateway::new(vec![

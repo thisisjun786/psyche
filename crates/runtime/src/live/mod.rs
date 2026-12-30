@@ -220,6 +220,9 @@ pub struct Parts {
     /// Ends a wait for `seat` while a session opens. The opening still
     /// succeeds. Call `Live::stop` on the result to finish the stop.
     pub opening_stop: psys_types::Cancel,
+    /// Resume unfinished conversations on open (default true). Set to false
+    /// and open without words to inspect history before Live::resume or Live::stop.
+    pub auto_resume: bool,
     /// Called when an opening waits for `seat`, before `Live::events` exists.
     pub opening_waits: Option<Arc<dyn Fn() + Send + Sync>>,
     pub classify: fn(&str) -> Kind,
@@ -255,6 +258,7 @@ impl Parts {
             plugs: Dispatcher::new(Default::default()).expect("empty assembly"),
             seat: None,
             opening_stop: Default::default(),
+            auto_resume: true,
             opening_waits: None,
             world: false,
             classify: |_| Kind::Outward,
@@ -597,6 +601,7 @@ impl StopSignal {
 }
 
 enum Command {
+    Resume(Reply<Status>),
     Worker(Module, bool, Reply<u32>),
     Say(String, Delivery, Reply<MessageId>),
     Answer(QuestionId, Decision, Reply<Status>),
@@ -736,6 +741,11 @@ impl Live {
         recv.await
             .map_err(|_| Error::Closed)?
             .map_err(|e| e.masked(&self.hidden))
+    }
+    /// Release deferred recovery once. Returns Late if there is no deferred run.
+    /// Taken acknowledges the decision. Observe events for the outcome.
+    pub async fn resume(&self) -> Result<Status, Error> {
+        self.request(Command::Resume).await
     }
     pub async fn say(
         &self,

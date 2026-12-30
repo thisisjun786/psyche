@@ -101,6 +101,20 @@ impl Driver {
     }
     pub(super) async fn command(&mut self, cmd: Command) -> Result<(), Error> {
         match cmd {
+            // Do not queue revival effects behind a repair probe. A stop
+            // during that wait must reconcile only work that already exists.
+            Command::Resume(reply) if self.deferred.is_some() && self.needs_repair() => {
+                respond(reply, Err(Error::Busy))?;
+            }
+            Command::Resume(reply) => {
+                // Like opening, a failed recovery must close this writer. It
+                // may already have settled some of the recorded launches.
+                let result = self.resume_deferred().await;
+                let _ = reply.send(result.clone());
+                result?;
+            }
+            Command::Say(_, _, r) if self.deferred.is_some() => respond(r, Err(Error::Busy))?,
+            Command::Answer(_, _, r) if self.deferred.is_some() => respond(r, Err(Error::Busy))?,
             Command::Worker(part, success, reply) => {
                 respond(reply, self.worker_progress(part, success).await)?;
             }
@@ -125,6 +139,9 @@ impl Driver {
                 }
                 if self.active {
                     self.input(Input::Stop).await?;
+                    if self.deferred.take().is_some() {
+                        self.stop_recovered().await?;
+                    }
                     self.effects().await?;
                 }
                 if let Some(workers) = &mut self.workers
@@ -159,7 +176,8 @@ impl Driver {
                 if !self.cut().await? {
                     return Err(Error::Failure("worker termination unconfirmed".into()));
                 }
-                if self.active {
+                // Inspection alone must not turn a crash into a clean park.
+                if self.active && self.deferred.is_none() {
                     self.session.note("parked").await?;
                 }
                 self.closing = true;

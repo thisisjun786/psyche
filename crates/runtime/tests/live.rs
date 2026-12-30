@@ -2,6 +2,8 @@
 mod common;
 #[path = "live/compact_mask.rs"]
 mod compact_mask;
+#[path = "live/deferred.rs"]
+mod deferred;
 #[path = "live/instructions.rs"]
 mod instructions;
 #[path = "live/interrupt.rs"]

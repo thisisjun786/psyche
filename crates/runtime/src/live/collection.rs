@@ -143,6 +143,9 @@ impl Driver {
         // as an ordinary unknown answer: that would lose the next recheck.
         let pending = match &items {
             Ok(Some(items)) => !items.iter().any(|i| matches!(i.event, Entry::Ended { .. })),
+            // A host stopping before recovery needs the original child key
+            // for subsequent checks until its worker is confirmed gone.
+            Ok(None) if stopping && !self.app.parts.auto_resume => true,
             Ok(None) | Err(_) => {
                 self.app.parts.external_tool.is_some() && !start.grant.tools.is_empty()
             }

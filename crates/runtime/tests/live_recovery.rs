@@ -198,6 +198,10 @@ struct Session {
 
 impl Session {
     fn new(kind: Kind, stopping: Option<Arc<Notify>>) -> Self {
+        Self::with_auto_resume(kind, stopping, true)
+    }
+
+    fn with_auto_resume(kind: Kind, stopping: Option<Arc<Notify>>, auto_resume: bool) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("chat");
         let adapter = Arc::new(Adapter {
@@ -212,6 +216,7 @@ impl Session {
                 stop_saved: signal.clone(),
             })
         });
+        parts.auto_resume = auto_resume;
         parts.hands = Some(adapter.clone());
         if kind == Kind::Read {
             parts.classify = |_| Kind::Read;
@@ -273,6 +278,18 @@ impl Session {
                 other => panic!("expected worker launch, got {other:?}"),
             }
         }
+    }
+
+    fn crash_during_stop(&self, stopping: &Notify) {
+        host(async {
+            let (live, _) = self.start().await;
+            tokio::select! {
+                result = live.stop() => panic!("stop returned before worker exit: {result:?}"),
+                // The stop signal precedes the write. Crash after both, while
+                // the worker is still blocked and the stop remains unfinished.
+                _ = async { tokio::join!(stopping.notified(), self.stop_saved.notified()) } => {}
+            }
+        });
     }
 
     async fn guarded(&self, interrupted: bool) {
@@ -360,15 +377,7 @@ fn still_running_outward_worker_blocks_the_old_handle_and_guards_reopening() {
 fn opening_with_words_finishes_interrupted_stop_then_answers_in_a_new_run() {
     let stopping = Arc::new(Notify::new());
     let session = Session::new(Kind::Outward, Some(stopping.clone()));
-    host(async {
-        let (live, _) = session.start().await;
-        tokio::select! {
-            result = live.stop() => panic!("stop returned before worker exit: {result:?}"),
-            // The stop signal precedes the write. Crash after both, while
-            // the worker is still blocked and the stop remains unfinished.
-            _ = async { tokio::join!(stopping.notified(), session.stop_saved.notified()) } => {}
-        }
-    });
+    session.crash_during_stop(&stopping);
     host(session.resume(Some("next"), &[(RunId(1), "Stopped"), (RunId(2), "Answer")]));
 }
 
@@ -382,5 +391,21 @@ fn second_stop_confirms_late_exit_of_the_reported_worker() {
         assert_eq!(live.stop().await, Ok(StopReport::Stopped));
         assert!(session.adapter.confirmed.load(SeqCst));
         live.close().await.unwrap();
+    });
+}
+
+#[test]
+fn deferred_stop_rechecks_a_worker_after_a_crash_during_stop() {
+    let stopping = Arc::new(Notify::new());
+    let session = Session::with_auto_resume(Kind::Outward, Some(stopping.clone()), false);
+    session.crash_during_stop(&stopping);
+    host(async {
+        let live = session.open(How::Resume, None).await.unwrap();
+        assert!(matches!(live.stop().await, Err(Error::Failure(_))));
+        session.adapter.exited.store(true, SeqCst);
+        assert_eq!(live.stop().await, Ok(StopReport::Stopped));
+        assert!(session.adapter.confirmed.load(SeqCst));
+        live.close().await.unwrap();
+        assert_eq!(session.adapter.sends.load(SeqCst), 1);
     });
 }

@@ -2,6 +2,19 @@
   "version": 1,
   "entries": [
     {
+      "id": "omo-candidates-on-agenda",
+      "kind": "decided",
+      "date": "2026-12-30",
+      "title": "OmO에서 찾은 빠진 장치 5개를 대담 후보로 올린다",
+      "now": "O-1~O-5를 기존 가설의 후보나 대조군으로만 등록한다. 대담에서 합의하기 전에는 구현하지 않으며, 호출 차단이나 강제 중단은 가져오지 않는다.",
+      "item_ids": [
+        "icarus/progress-completion-loop",
+        "icarus/kv-context-injection",
+        "moirai/lightweight-extraction-catalog",
+        "pieria/irreplaceable-role"
+      ]
+    },
+    {
       "id": "universal-agent-system-premise",
       "kind": "decided",
       "date": "2026-12-30",

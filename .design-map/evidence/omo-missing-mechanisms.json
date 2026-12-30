@@ -1,0 +1,11 @@
+{
+  "ref": "omo-5.1.164",
+  "kind": "Source reading",
+  "date": "2026-12-30",
+  "finding": "OmO v5.1.164 and its pinned senpi 2026.12.19-12: todo continuation skips pending questions and stops after 3 stagnant rounds. The loop guard flags identical calls, similarity of at least 0.85 and 3 cycles, and can block. Summaries warm up before a 45-80% threshold. `kibitzer` is read-only, 2 items by default. Facts carry user, agent or inferred. Plans are Markdown checklists.",
+  "takeaway": "Compare O-1 to O-5 as candidates beside the existing hypotheses. Take the mechanism, not the code.",
+  "avoid": "Do not import call blocking, unbounded continuation, or SUL-1.0 source code.",
+  "question": "Does each candidate beat its control with no coding regression, no false block and no false nudge?",
+  "limit": "Source and docs only. Nothing ran. At Psyche fc22ebc59, `Parts::unfinished` feeds compaction only, `changed_hint` has no app caller, and the `Heard` cap is 32,000 characters, not tokens.",
+  "url": "https://github.com/code-yeongyu/oh-my-openagent/tree/47bb0e9d769837029f81b6f54f094d7c3ff85bdd"
+}

@@ -164,6 +164,7 @@ fn main() -> ExitCode {
         return status;
     }
     let ended = start();
+    psys::database::release();
     // An official client may still be saving its sign-in after a stop.
     if !psys_model::settle(Duration::from_secs(1)) {
         let _ = writeln!(io::stderr(), "psyche: saving a subscription sign-in");

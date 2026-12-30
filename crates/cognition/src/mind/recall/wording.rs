@@ -469,10 +469,7 @@ const PERIODS: &[&str] = &[
 pub(super) fn gathers(question: &str, agent: &str) -> bool {
     const KOREAN: &[&str] = &["순서", "시간순", "몇 ", "모두", "전부", "총 "];
     let lower = question.to_lowercase();
-    let words: Vec<_> = lower
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|w| !w.is_empty())
-        .collect();
+    let words = split(&lower);
     let has = |list: &[&str]| words.iter().any(|w| list.contains(w));
     let plural = |at: usize| {
         const SINGULAR: &[&str] = &[
@@ -521,11 +518,18 @@ pub(super) fn gathers(question: &str, agent: &str) -> bool {
         })
         || has(&["which", "who"]) && (0..words.len()).any(ordinal)
         || KOREAN.iter().any(|word| lower.contains(word));
-    wide && !replied(&lower, &words, agent)
+    wide && !replied(question, agent)
+}
+
+/// The words of a text in their order.
+fn split(text: &str) -> Vec<&str> {
+    text.split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect()
 }
 
 /// Whether the question is about what the assistant said.
-fn replied(lower: &str, words: &[&str], agent: &str) -> bool {
+pub(super) fn replied(question: &str, agent: &str) -> bool {
     const REQUESTS: &[&str] = &["can", "could", "please", "will", "would"];
     const SAYING: &[&str] = &[
         "advise",
@@ -606,14 +610,13 @@ fn replied(lower: &str, words: &[&str], agent: &str) -> bool {
         "told",
         "written",
     ];
+    let lower = question.to_lowercase();
+    let words = split(&lower);
     let says = |next: &[&str]| next.iter().any(|w| SAYING.contains(w));
     let holds = |next: &[&str]| next.iter().any(|w| SAID.contains(w));
     // The name alone is not enough: "How many trips did Vera and I take?"
     let agent = agent.to_lowercase();
-    let name: Vec<_> = agent
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|w| !w.is_empty())
-        .collect();
+    let name = split(&agent);
     let named = !name.is_empty()
         && words.windows(name.len()).enumerate().any(|(at, found)| {
             let end = at + name.len();

@@ -530,6 +530,8 @@ struct Pack<'a> {
     question: &'a str,
     /// Whose replies start short, if the answer is spread over conversations.
     brief: Option<&'a str>,
+    /// The best matching reply, if the question is about what the agent said.
+    asked: Option<Ref>,
     chars: usize,
     limits: Limits,
     /// Long originals shown beyond a preview so far.
@@ -583,6 +585,20 @@ impl Pack<'_> {
         shown
     }
 
+    /// Show the reply that the question asks about up to the full allowance,
+    /// whatever its rank, or leave it to its turn. `held` is what the better
+    /// matches need. Returns whether it now takes a place among the long ones.
+    fn answer(&mut self, data: &Evidence, held: usize) -> Option<bool> {
+        let line = data.lines.get(self.asked.as_ref()?)?;
+        if self.lines.contains(&line.source) {
+            return None;
+        }
+        self.held = held;
+        let shown = self.fit(data, line, self.limits.full_chars);
+        self.held = 0;
+        shown.then(|| line.text.chars().nth(self.limits.preview_chars).is_some())
+    }
+
     fn line(&mut self, data: &Evidence, line: &Said, cap: usize) -> bool {
         if self.lines.contains(&line.source) {
             return true;
@@ -625,16 +641,16 @@ impl Pack<'_> {
         true
     }
 
-    /// Give unused space back to shortened originals, best match first, once
-    /// everything else had its turn. Context still keeps to its own share.
+    /// Give unused space back to shortened originals, the reply in question and
+    /// then the best match first, once everything else had its turn. Context still keeps to its own share.
     fn extend(&mut self, data: &Evidence) {
         let mut cut: Vec<_> = self
             .cut
             .iter()
-            .map(|(id, (at, _))| (*at, id.clone()))
+            .map(|(id, (at, _))| (self.asked.as_ref() != Some(id), *at, id.clone()))
             .collect();
         cut.sort_unstable();
-        for (at, id) in cut {
+        for (_, at, id) in cut {
             let line = &data.lines[&id];
             let kept = data.excerpt(line, self.question, self.limits.full_chars);
             let text = data.quoted(line, kept.as_deref()).to_string();
@@ -716,21 +732,6 @@ impl Pack<'_> {
             .filter(|group| group.change || group.disputed)
             .flat_map(|group| &group.lines)
             .collect();
-        let cites = |id: u64, line: &Ref| {
-            data.claims[&id]
-                .claim
-                .evidence
-                .iter()
-                .any(|q| &q.line == line)
-        };
-        // A statement that repeats the whole turn takes its place.
-        let restated = |line: &Said| {
-            data.claims.iter().any(|(&id, row)| {
-                cites(id, &line.source)
-                    && line.speaker == row.claim.holder
-                    && covers(&row.claim.text, line)
-            })
-        };
         for turn in turns {
             if protected.contains(&turn.line) || sides.contains(&turn.line) {
                 continue;
@@ -738,13 +739,13 @@ impl Pack<'_> {
             // Turns beside a match that did not fit would only be noise.
             let explains = turn.center
                 || self.lines.contains(&turn.of)
-                || shown.iter().any(|&id| cites(id, &turn.of))
+                || shown.iter().any(|&id| cites(&data.claims[&id], &turn.of))
                 || data
                     .lines
                     .get(&turn.of)
-                    .is_none_or(|line| !sides.contains(&turn.of) && restated(line));
+                    .is_none_or(|line| !sides.contains(&turn.of) && data.restated(line));
             let line = &data.lines[&turn.line];
-            if explains && !restated(line) {
+            if explains && !data.restated(line) {
                 let preview = self.preview(line);
                 if turn.center {
                     let cap = if self.reply(line) {
@@ -764,6 +765,56 @@ impl Pack<'_> {
         self.held = 0;
         self.ahead = ahead;
     }
+}
+
+fn cites(row: &Kept, line: &Ref) -> bool {
+    row.claim.evidence.iter().any(|q| &q.line == line)
+}
+
+impl Evidence {
+    /// A statement that repeats the whole turn takes its place.
+    fn restated(&self, line: &Said) -> bool {
+        self.claims.values().any(|row| {
+            cites(row, &line.source)
+                && line.speaker == row.claim.holder
+                && covers(&row.claim.text, line)
+        })
+    }
+}
+
+/// The best matching reply of the agent and its place in the order. One side
+/// of a change or a dispute must not be shown alone, and a statement that
+/// repeats a reply already shows it, so the next best reply counts then.
+fn asked(
+    data: &Evidence,
+    order: &[&Group],
+    protected: &BTreeSet<&Ref>,
+    agent: &str,
+) -> Option<(usize, Ref)> {
+    let sides: BTreeSet<_> = order
+        .iter()
+        .filter(|group| group.change || group.disputed)
+        .flat_map(|group| &group.lines)
+        .collect();
+    let open = |line: &&Said| {
+        reply(Some(agent), line)
+            && !sides.contains(&line.source)
+            && !protected.contains(&line.source)
+            && !data.superseded(&Item::Said(line.source.clone()))
+            && !data.restated(line)
+    };
+    // A statement lists what it cites in no order of relevance. The originals
+    // that also matched on their own have one.
+    let rank = |line: &&Said| {
+        let own = Item::Said(line.source.clone());
+        let at = order.iter().position(|group| group.holds(&own));
+        at.unwrap_or(order.len())
+    };
+    order.iter().enumerate().find_map(|(at, group)| {
+        let lines = group.lines.iter().filter_map(|id| data.lines.get(id));
+        let line = lines.filter(open).min_by_key(rank)?;
+        Some((at, line.source.clone()))
+    })
 }
 
 /// Matches that get at least a preview before any other gets more than that.
@@ -819,6 +870,7 @@ pub(super) fn select(
     let mut pack = Pack {
         question: query.question,
         brief,
+        asked: None,
         chars,
         limits: query.limits,
         long: 0,
@@ -885,7 +937,26 @@ pub(super) fn select(
         .take(linked + HEAD)
         .map(|group| group.preview(data, query, brief))
         .collect();
+    // The matches that a reply shown ahead of them must still leave a preview.
+    let mut passed = 0;
+    // Where that reply ranks. It counts as a long original from there on,
+    // whether its own words or a statement drawn from it have their turn.
+    let mut due = None;
+    if query.limits.full_items > 0
+        && wording::replied(query.question, agent)
+        && let Some((at, line)) = asked(data, &order, &protected, agent)
+    {
+        // A statement drawn from the reply goes with it.
+        let better = at + usize::from(!order[at].claims.is_empty());
+        pack.asked = Some(line);
+        let better = better.max(linked);
+        if let Some(long) = pack.answer(data, needs.iter().take(better).sum()) {
+            passed = better;
+            due = long.then_some(at);
+        }
+    }
     for (index, &group) in order.iter().enumerate() {
+        pack.long += usize::from(due == Some(index));
         if index == linked {
             pack.connect(data, &shown, |left| left / 8);
         }
@@ -895,6 +966,9 @@ pub(super) fn select(
         }
         if index >= lead {
             pack.ahead = needs.iter().skip(index + 1).sum();
+        } else {
+            // Nor may the first of them use up what the others need.
+            pack.ahead = needs.iter().take(passed).skip(index + 1).sum();
         }
         if group.claims.is_empty() {
             if !protected.contains(&group.lines[0])

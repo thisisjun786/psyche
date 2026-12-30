@@ -102,9 +102,7 @@ impl Session {
             || psys::lines::command(&text.replace('\n', " "), id, self.run.as_deref()),
             Ok,
         );
-        let request = request
-            .map_err(|why| self.log.notice(format!("Error: {why}")))
-            .ok()?;
+        let request = request.map_err(|why| self.log.failure(why)).ok()?;
         if !request.fits_line() {
             self.log
                 .notice("Message too large. Shorten it and try again.");
@@ -381,7 +379,7 @@ impl Session {
                         self.close = Close::Idle;
                     }
                 }
-                self.log.notice(format!("Error: {cause}"));
+                self.log.failure(cause);
             }
             Event::Mode { mode, .. } => {
                 self.planning = mode == WorkMode::Plan;
@@ -424,6 +422,7 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::style::plain;
     use crossterm::event::KeyCode::*;
     use serde_json::{Value, json};
 
@@ -502,7 +501,7 @@ mod tests {
         assert!(!q.fresh(48, 6), "a resize must not suppress note input");
         q.rows(48, 6);
         q.note().unwrap().insert("line\n\x1b]52;copy\x07\u{202e}");
-        let rows = q.rows(60, 8);
+        let rows = plain(&q.rows(60, 8));
         assert!(
             rows.iter()
                 .all(|row| !row.contains(char::is_control) && !row.contains('\u{202e}'))
@@ -510,13 +509,8 @@ mod tests {
         assert!(rows.join("").contains("copy"));
         q.note().unwrap().insert(&"\"".repeat(524288));
         assert!(s.answer(Enter).is_none());
-        assert!(
-            s.question()
-                .unwrap()
-                .rows(60, 8)
-                .join("")
-                .contains("Too large")
-        );
+        let rows = plain(&s.question().unwrap().rows(60, 8));
+        assert!(rows.concat().contains("Too large"));
         assert!(matches!(
             s.answer(Esc),
             Some(Request::Decision {
@@ -542,16 +536,18 @@ mod tests {
             "arguments":args,"reason":"permission"}),
         );
         let q = s.question().unwrap();
-        let page = q.rows(50, 6);
-        assert!(page.last().unwrap().contains("locked"));
+        // Join the wrapped lines without the panel's margins.
+        let body = |page: &[String]| page[1..4].iter().map(|row| row.trim()).collect::<String>();
+        let page = plain(&q.rows(50, 6));
+        assert!(page[4].contains("locked"));
         q.key(Tab);
         assert_eq!(q.key(Enter), Some(false));
-        let mut text = page[1..4].concat();
+        let mut text = body(&page);
         for _ in 0..12 {
             q.key(PageDown);
-            let page = q.rows(50, 6);
-            text.push_str(&page[1..4].concat());
-            if !page.last().unwrap().contains("locked") {
+            let page = plain(&q.rows(50, 6));
+            text.push_str(&body(&page));
+            if !page[4].contains("locked") {
                 break;
             }
         }
@@ -595,10 +591,10 @@ mod tests {
             receive(&mut s, event);
             let q = s.question().unwrap();
             // The heading still fits at the narrowest width that permits review.
-            assert_eq!(q.rows(38, 8)[0], heading);
-            let rows = q.rows(80, 12);
-            assert!(rows[1].starts_with(note), "{field:?}: {rows:?}");
-            assert!(rows.last().unwrap().starts_with("[ Refuse ]"));
+            assert_eq!(q.rows(38, 8)[0].text().trim(), heading);
+            let rows = plain(&q.rows(80, 12));
+            assert!(rows[1].trim().starts_with(note), "{field:?}: {rows:?}");
+            assert!(rows[rows.len() - 2].starts_with("  \u{276f} Refuse "));
             assert!(matches!(
                 s.answer(Enter),
                 Some(Request::Decision { allow: false, .. })
@@ -625,9 +621,9 @@ mod tests {
                 "act":1,"revision":2,"permission":"p2","call":"c","tool":"send",
                 "arguments":"draft","reason":reason}),
             );
-            let rows = s.question().unwrap().rows(38, 6);
+            let rows = plain(&s.question().unwrap().rows(38, 6));
             assert!(rows[0].contains("repeat"), "{reason}: {rows:?}");
-            assert!(rows.last().unwrap().contains(choice));
+            assert!(rows[rows.len() - 2].contains(choice));
             assert!(matches!(
                 s.answer(Enter),
                 Some(Request::Decision {
@@ -702,7 +698,11 @@ mod tests {
             &mut session,
             json!({"type":"forget_question","id":2,"matches":[2,4],"proposed":4}),
         );
-        assert!(session.log.view(100, 6).join(" ").contains("[2, 4]"));
+        assert!(
+            plain(&session.log.view(100, 6))
+                .join(" ")
+                .contains("[2, 4]")
+        );
         assert!(session.submit("yes", false).is_some());
         let request = receive(
             &mut session,
@@ -713,7 +713,7 @@ mod tests {
             &mut session,
             json!({"type":"history","id":4,"messages":[{"role":"user","seq":2,"text":"kept"}]}),
         );
-        let shown = session.log.view(100, 6).join(" ");
+        let shown = plain(&session.log.view(100, 6)).join(" ");
         assert!(shown.contains("kept") && shown.contains("Forgot message 4"));
         assert!(!shown.contains("hello"));
         assert!(session.submit("Continue", false).is_some());
@@ -733,7 +733,7 @@ mod tests {
             &mut s,
             json!({"type":"history","id":1,"messages":[{"role":"user","seq":2,"text":"old"}]}),
         );
-        assert_eq!(s.log.view(40, 5), ["> old", "new"]);
+        assert_eq!(s.log.view(40, 5), ["", "( old", "", "new"]);
         assert_eq!(
             s.submit("next", true),
             Some(Request::Words {

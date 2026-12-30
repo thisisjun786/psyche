@@ -1,42 +1,46 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use crate::{
-    editor::{Editor, clip, width},
+    editor::Editor,
     files::Files,
     session::Session,
+    style::{Ink, Line, Theme, keys},
 };
 use crossterm::{
     cursor::{Hide, MoveTo, Show},
     event::{KeyCode, KeyEvent, KeyModifiers},
     queue,
-    style::{Color, Print, ResetColor, SetBackgroundColor, SetForegroundColor},
     terminal::{Clear, ClearType},
 };
 use psys::protocol::Request;
-use std::{
-    env,
-    io::{self, Write},
-};
+use std::io::{self, Write};
 
 const WIDE: usize = 160;
+/// The conversation's share of a window wide enough for the side panel.
+const CONVERSATION: usize = 108;
 const LARGE: &[&str] = &[
-    r"       .-~~~~-.             .-~~~~-.       ",
-    r"     .'  .--.  '.   \ /   .'  .--.  '.     ",
-    r"    /   (    )   '.  V  .'   (    )   \    ",
-    r"    \    '--'  .   \ | /   .  '--'    /    ",
-    r"     '._    .    '-.\|/.-'    .    _.'     ",
-    r"        >-----------(*)-----------<        ",
-    r"      .'    .--.  .'/|\'.  .--.    '.      ",
-    r"     (     (    )/ / | \ \(    )     )     ",
-    r"      '._   '--'  /  '  \  '--'   _.'      ",
-    r"         '------'         '------'         ",
+    "⠀⠀⠀⠀⠀⣀⣀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⣀⣀⠀⠀⠀⠀⠀",
+    "⠀⠀⢠⣾⠿⠛⠛⠛⠛⠷⢦⣄⡀⠀⠀⠈⠳⣄⠀⠀⣠⠞⠁⠀⠀⢀⣠⡴⠾⠛⠛⠛⠛⠿⣷⡄⠀⠀",
+    "⠀⠀⢿⡏⠀⢐⢔⢕⢕⢔⢄⢌⠙⢷⣄⠀⠀⠙⣆⣰⠋⠀⠀⣠⡾⠋⢁⢔⢔⢕⢕⢕⢄⠀⢹⡿⠀⠀",
+    "⠀⠀⠘⣿⡀⠑⢕⢵⣿⣿⣷⣕⢕⢄⠙⢷⡄⠀⢻⡟⠀⢠⡾⠋⢀⢔⣵⣷⣿⣿⢗⢕⠅⢀⣿⠃⠀⠀",
+    "⠀⠀⠀⠈⠻⣦⡀⠑⢝⢝⢟⢟⢕⢕⠄⠘⣿⡄⢸⡇⢠⣿⠃⢐⢕⢕⢝⢟⢟⢕⠕⢁⣴⠟⠁⠀⠀⠀",
+    "⠀⠀⠀⠀⠀⠈⠙⠶⣤⣁⡑⠑⠑⠁⢀⣰⣿⠇⢸⡇⠸⣿⣆⡀⠁⠑⠑⢁⣁⣤⠶⠋⠁⠀⠀⠀⠀⠀",
+    "⠀⠀⠀⠀⠀⠀⠀⠀⠀⠉⢙⡿⠿⠿⠛⠻⣷⡀⢸⡇⢀⣾⠟⠛⠿⠿⢿⡋⠉⠀⠀⠀⠀⠀⠀⠀⠀⠀",
+    "⠀⠀⠀⠀⠀⠀⠀⠀⢀⡼⢋⣴⣾⣿⣿⡄⢸⡇⢸⡇⢸⡇⢠⣿⣿⣷⣦⡙⢧⡀⠀⠀⠀⠀⠀⠀⠀⠀",
+    "⠀⠀⠀⠀⠀⠀⠀⠀⣾⠁⣾⣿⣿⣿⠟⢠⡟⠀⢸⡇⠀⢻⡄⠻⣿⣿⣿⣷⠈⣷⠀⠀⠀⠀⠀⠀⠀⠀",
+    "⠀⠀⠀⠀⠀⠀⠀⠀⢿⣄⡈⠛⢋⣡⡴⠋⠀⠀⠈⠁⠀⠀⠙⢦⣌⡙⠛⢁⣠⡿⠀⠀⠀⠀⠀⠀⠀⠀",
+    "⠀⠀⠀⠀⠀⠀⠀⠀⠀⠉⠛⠛⠉⠁⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠈⠉⠛⠛⠉⠀⠀⠀⠀⠀⠀⠀⠀⠀",
 ];
 const SMALL: &[&str] = &[
-    r" .--.  \ /  .--. ",
-    r"(  o '. V .' o  )",
-    r" '----->|<-----' ",
-    r" ( .-' /|\ '-. ) ",
-    r"  '--'  '  '--'  ",
+    "⠀⠀⣀⣀⣀⣀⠀⠀⠀⡀⠀⠀⢀⠀⠀⠀⣀⣀⣀⣀⠀⠀",
+    "⠀⢸⡏⢀⢔⣄⢍⠲⣄⠈⢢⡔⠁⣠⢖⢉⣔⢔⢄⢹⡇⠀",
+    "⠀⠀⠳⣔⠝⢿⢷⢕⠌⣧⢸⡇⣼⢁⢕⢿⢟⠕⣡⠞⠀⠀",
+    "⠀⠀⠀⠈⠑⠢⢥⣥⡤⣟⢸⡇⣻⢤⣥⡥⠕⠊⠁⠀⠀⠀",
+    "⠀⠀⠀⠀⠀⡔⣱⣾⡷⢸⢸⡇⡇⢾⣷⣎⢢⠀⠀⠀⠀⠀",
+    "⠀⠀⠀⠀⠀⢧⣙⣋⠕⠁⠈⠁⠈⠪⣙⣋⡼⠀⠀⠀⠀⠀",
 ];
+const TITLE: &str = "P   S   Y   C   H   E";
+/// The cells left free on each side of the conversation and the status.
+const MARGIN: usize = 2;
 
 #[derive(Default)]
 pub struct Screen {
@@ -49,76 +53,57 @@ pub struct Screen {
 }
 
 #[derive(Default, Debug, PartialEq)]
-struct Line {
-    left: String,
-    right: String,
+struct Row {
+    left: Line,
+    right: Line,
     x: usize,
-    input: bool,
 }
 
 #[derive(Default)]
 pub struct Frame {
-    lines: Vec<Line>,
+    rows: Vec<Row>,
     split: usize,
     cursor: Option<(usize, usize)>,
 }
 
-fn tint() -> Option<(Color, Color)> {
-    if env::var_os("NO_COLOR").is_some() {
-        return None;
-    }
-    let colors = env::var("COLORFGBG").ok()?;
-    let bg = colors.rsplit(';').next()?.parse::<u8>().ok()?;
-    match bg {
-        0 | 8 => Some((Color::AnsiValue(17), Color::AnsiValue(231))),
-        7 | 15 => Some((Color::AnsiValue(189), Color::AnsiValue(16))),
-        _ => None,
-    }
-}
-
 impl Frame {
+    /// Replace the key hints under a question while its keys are held back.
     pub fn hold_keys(&mut self) {
-        let height = self.lines.len();
-        if height >= 4 && self.split >= 38 {
-            self.lines[height - 2].left = "Waiting for keys to be released...".into();
+        if self.rows.len() >= 4
+            && self.split >= 38
+            && let Some(row) = self.rows.last_mut()
+        {
+            let line = Line::new(Ink::Muted, "  Waiting for keys to be released...");
+            row.left = line.band(row.left.width());
         }
     }
 
-    pub fn draw(&self, previous: &Frame, out: &mut impl Write) -> io::Result<()> {
+    pub fn draw(
+        &self,
+        previous: &Frame,
+        theme: Option<&Theme>,
+        out: &mut impl Write,
+    ) -> io::Result<()> {
         let mut bytes = Vec::new();
         queue!(bytes, Hide)?;
-        let redraw = self.split != previous.split || self.lines.len() != previous.lines.len();
+        let redraw = self.split != previous.split || self.rows.len() != previous.rows.len();
         if redraw {
             queue!(bytes, Clear(ClearType::All))?;
         }
-        let colors = tint();
-        for (y, line) in self.lines.iter().enumerate() {
-            if !redraw && previous.lines.get(y) == Some(line) {
+        for (y, row) in self.rows.iter().enumerate() {
+            if !redraw && previous.rows.get(y) == Some(row) {
                 continue;
             }
             queue!(
                 bytes,
                 MoveTo(0, y as u16),
                 Clear(ClearType::CurrentLine),
-                MoveTo(line.x as u16, y as u16)
+                MoveTo(row.x as u16, y as u16)
             )?;
-            if let Some((bg, fg)) = colors.filter(|_| line.input) {
-                queue!(
-                    bytes,
-                    SetBackgroundColor(bg),
-                    SetForegroundColor(fg),
-                    Print(&line.left),
-                    ResetColor
-                )?;
-            } else {
-                queue!(bytes, Print(&line.left))?;
-            }
-            if !line.right.is_empty() {
-                queue!(
-                    bytes,
-                    MoveTo(self.split as u16, y as u16),
-                    Print(&line.right)
-                )?;
+            row.left.draw(theme, &mut bytes)?;
+            if !row.right.is_empty() {
+                queue!(bytes, MoveTo(self.split as u16, y as u16))?;
+                row.right.draw(theme, &mut bytes)?;
             }
         }
         if let Some((x, y)) = self.cursor {
@@ -134,40 +119,104 @@ impl Screen {
         self.session.log.empty() && self.session.run.is_none()
     }
 
-    fn status(&self, cols: usize) -> String {
+    fn status(&self, cols: usize) -> Line {
         let s = &self.session;
-        let state = if s.stopping.is_some() {
-            "Stopping..."
+        if self.editor.text() == "/" {
+            return if s.run.is_some() {
+                keys(&[("/interrupt TEXT", "redirect"), ("/stop", "stop")], cols)
+            } else {
+                let plan = ("/plan", "plan first");
+                let skills = ("/skills", "list skills");
+                let leave = ("/close", "leave");
+                keys(&[plan, skills, ("/open ID", "switch"), leave], cols)
+            };
+        }
+        let mut state = Line::default();
+        if s.planning {
+            state.push(Ink::Mark, "PLAN  ");
+        }
+        if s.stopping.is_some() {
+            state.push(Ink::Waiting, "Stopping...");
         } else if s.waiting() {
-            "Waiting..."
+            state.push(Ink::Waiting, "Waiting...");
         } else if s.run.is_some() {
-            "Working  Ctrl+C stop"
+            state.push(Ink::Accent, "Working  ");
+            state.append(&keys(&[("ctrl+c", "stop")], usize::MAX));
         } else {
-            &clip(&s.name, cols / 2)
-        };
-        let state = &if s.planning {
-            format!("PLAN  {state}")
-        } else {
-            state.to_owned()
-        };
+            state.append(&Line::new(Ink::Muted, &s.name).clip(cols / 2));
+        }
         let usage = if s.usage.is_empty() {
             "model pending  -- tokens"
         } else {
             &s.usage
         };
-        // The state and stop hint matter most. In a narrow window the path
-        // shrinks first, then Git and usage give way.
-        let mut info = state.to_owned();
-        for part in [usage, &clip(&self.files.summary(), cols / 3)] {
-            if width(part) + width(&info) + 3 <= cols {
-                info = format!("{part}   {info}");
+        let join = |a: &Line, b: &Line| {
+            let mut line = a.clone();
+            line.push(Ink::Muted, "   ");
+            line.append(b);
+            line
+        };
+        // The state and stop hint matter most. In a narrow window the command
+        // hint goes first, then the path shrinks, then Git and usage give way.
+        let mut info = state;
+        let fits = |part: &Line, info: &Line| part.width() + info.width() + 3 <= cols;
+        for part in [
+            Line::new(Ink::Muted, usage),
+            self.files.summary().clip(cols / 3),
+        ] {
+            if fits(&part, &info) {
+                info = join(&part, &info);
             }
         }
-        let path = clip(&self.folder, cols.saturating_sub(width(&info) + 3));
-        if !path.is_empty() {
-            info = format!("{path}   {info}");
+        let room = cols.saturating_sub(info.width() + 3);
+        let path = Line::new(Ink::Muted, &self.folder);
+        // A few cells of a path say nothing.
+        if !path.is_empty() && room >= path.width().min(12) {
+            info = join(&path.clip(room), &info);
         }
-        clip(&info, cols)
+        let commands = keys(&[("/", "commands")], usize::MAX);
+        if s.run.is_none() && fits(&commands, &info) {
+            info = join(&info, &commands);
+        }
+        info.clip(cols)
+    }
+
+    /// Shown while the composer is empty.
+    fn placeholder(&self) -> &'static str {
+        if self.session.run.is_some() {
+            "Add a follow-up"
+        } else if self.opening() {
+            "What should we work on?"
+        } else {
+            "Send a message"
+        }
+    }
+
+    /// Put the conversation in the rows above `bottom`.
+    fn conversation(&mut self, frame: &mut Frame, bottom: usize) {
+        let room = frame.split.saturating_sub(MARGIN * 2);
+        let view = self.session.log.view(room, bottom);
+        for (row, line) in frame.rows.iter_mut().zip(view) {
+            if line.tint {
+                row.left = line.band(frame.split);
+            } else {
+                row.x = MARGIN;
+                row.left = line.clip(room);
+            }
+        }
+    }
+
+    /// Put the changed files beside the conversation in the rows above `bottom`.
+    fn side_panel(&self, frame: &mut Frame, cols: usize, bottom: usize) {
+        let rail = Line::new(Ink::Muted, "\u{2502}  ");
+        let focus = Line::new(Ink::Accent, "\u{276f}  ");
+        let room = cols - frame.split - rail.width();
+        let mut side = self.files.rows(room, bottom).into_iter();
+        for (n, row) in frame.rows.iter_mut().take(bottom).enumerate() {
+            let focused = self.in_files && n == 0;
+            row.right = if focused { &focus } else { &rail }.clone();
+            row.right.append(&side.next().unwrap_or_default());
+        }
     }
 
     pub fn frame(&mut self, cols: usize, height: usize) -> Frame {
@@ -175,82 +224,92 @@ impl Screen {
             split: cols,
             ..Frame::default()
         };
-        frame.lines.resize_with(height, Line::default);
+        frame.rows.resize_with(height, Row::default);
+        let opening = self.opening();
+        let panel = !opening && cols >= WIDE;
         if let Some(question) = self.session.question() {
-            for (line, row) in frame.lines.iter_mut().zip(question.rows(cols, height)) {
-                line.left = clip(&row, cols);
+            let asked = question.rows(cols, height);
+            let bottom = height.saturating_sub(asked.len());
+            frame.cursor = question.cursor.map(|(x, y)| (x, bottom + y));
+            for (row, line) in frame.rows[bottom..].iter_mut().zip(asked) {
+                row.left = line;
             }
-            frame.cursor = question.cursor;
+            // The rows above keep their width, so nothing rewraps after the answer.
+            if panel {
+                frame.split = CONVERSATION;
+                self.side_panel(&mut frame, cols, bottom);
+            }
+            self.conversation(&mut frame, bottom);
             return frame;
         }
         if height < 3 || cols < 10 {
-            if let Some(row) = frame.lines.first_mut() {
-                row.left = clip("Enlarge window", cols);
+            if let Some(row) = frame.rows.first_mut() {
+                row.left = Line::new(Ink::Text, "Enlarge window").clip(cols);
             }
             return frame;
         }
-        let opening = self.opening();
-        let panel = !opening && cols >= WIDE;
         if !panel {
             self.in_files = false;
         }
-        frame.split = if panel { 108 } else { cols };
+        frame.split = if panel { CONVERSATION } else { cols };
         let area = if opening { cols.min(100) } else { frame.split };
         let x = (frame.split - area) / 2;
         let (rows, cursor, column) = self.editor.layout(area - 4);
         let count = rows.len().min(height - 2);
         let first = (cursor + 1).saturating_sub(count);
+        // The composer ends above this row. The status always has the last one.
         let mut bottom = height - 1;
         if opening {
-            let logo = if cols >= 100 && height >= 22 {
-                LARGE
-            } else {
-                SMALL
-            };
             let jobs = self.recent.len().min(3);
-            let total = logo.len() + 4 + jobs + count;
-            if height >= total && cols >= 18 {
-                let top = (height - total) / 2;
-                for (row, text) in logo.iter().enumerate() {
-                    frame.lines[top + row].left = text.to_string();
-                    frame.lines[top + row].x = (cols - text.len()) / 2;
+            let list = if jobs > 0 { jobs + 1 } else { 0 };
+            // The logo, a blank row, the title and another blank row.
+            let block = |logo: &[&str]| logo.len() + 3 + count + list;
+            let fits = |logo: &&&[&str]| {
+                block(logo) + 2 <= height && cols >= if **logo == LARGE { 100 } else { 24 }
+            };
+            if let Some(logo) = [LARGE, SMALL].iter().find(fits) {
+                let top = (height - 1 - block(logo)) / 2;
+                let title = top + logo.len() + 1;
+                let art = logo.iter().enumerate().map(|(n, text)| (top + n, *text));
+                for (y, text) in art.chain([(title, TITLE)]) {
+                    let line = Line::new(Ink::Mark, text);
+                    frame.rows[y].x = (cols - line.width()) / 2;
+                    frame.rows[y].left = line;
                 }
-                bottom = top + logo.len() + 1 + count;
+                bottom = title + 2 + count;
                 for (n, (id, title)) in self.recent.iter().take(jobs).enumerate() {
-                    let row = &mut frame.lines[bottom + 2 + n];
-                    row.x = x;
-                    row.left = clip(&format!("F{}   {id}   {title}", n + 1), area);
+                    let row = &mut frame.rows[bottom + 1 + n];
+                    row.x = x + MARGIN;
+                    row.left = Line::new(Ink::Text, format!("F{}", n + 1))
+                        .with(Ink::Muted, format!("   {id}   "))
+                        .with(Ink::Text, title)
+                        .clip(area - MARGIN * 2);
                 }
             }
         } else {
-            let view = self.session.log.view(area - 2, bottom - count);
-            for (line, text) in frame.lines.iter_mut().zip(view) {
-                line.x = 1;
-                line.left = clip(&text, area - 2);
-            }
+            self.conversation(&mut frame, bottom - count);
         }
         for (n, text) in rows.iter().skip(first).take(count).enumerate() {
-            let line = &mut frame.lines[bottom - count + n];
-            line.input = true;
-            line.x = x;
-            line.left = format!(
-                "[ {text}{} ]",
-                " ".repeat((area - 4).saturating_sub(width(text)))
-            );
+            let text = if self.editor.text().is_empty() {
+                Line::new(Ink::Muted, self.placeholder())
+            } else {
+                Line::new(Ink::Text, text)
+            };
+            let mut line = Line::new(Ink::Accent, "( ");
+            line.append(&text.band(area - 4));
+            line.push(Ink::Accent, " )");
+            let row = &mut frame.rows[bottom - count + n];
+            row.x = x;
+            row.left = line.band(area);
         }
-        frame.lines[bottom].left = self.status(area);
-        frame.lines[bottom].x = x;
+        let status = &mut frame.rows[height - 1];
+        status.x = MARGIN;
+        status.left = self.status(frame.split - MARGIN * 2);
         if !self.in_files {
             frame.cursor = Some((x + 2 + column, bottom - count + cursor - first));
         }
         if panel {
-            let room = cols - frame.split - 3;
-            let side = self.files.rows(room, height);
-            for (n, line) in frame.lines.iter_mut().enumerate() {
-                let text = side.get(n).map(String::as_str).unwrap_or_default();
-                let mark = if self.in_files && n == 0 { ">" } else { "|" };
-                line.right = format!("{mark}  {text}");
-            }
+            self.side_panel(&mut frame, cols, height);
         }
         frame
     }
@@ -365,6 +424,7 @@ impl Screen {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::editor::width;
     use crate::session::Close;
     use psys::protocol::{Event, QuestionReason, WorkMode};
 
@@ -412,10 +472,10 @@ mod tests {
                 ..
             }
         ));
-        assert!(!screen.status(120).contains("PLAN"));
+        assert!(!screen.status(120).text().contains("PLAN"));
         let mode = |mode| Event::Mode { id: 1, mode };
         screen.session.receive(mode(WorkMode::Plan)).unwrap();
-        assert!(screen.status(120).contains("PLAN  current"));
+        assert!(screen.status(120).text().contains("PLAN  current"));
         assert!(matches!(
             enter(&mut screen, "/plan off"),
             Some(Request::SetMode {
@@ -424,7 +484,7 @@ mod tests {
             })
         ));
         screen.session.receive(mode(WorkMode::Default)).unwrap();
-        assert!(!screen.status(120).contains("PLAN"));
+        assert!(!screen.status(120).text().contains("PLAN"));
 
         assert!(matches!(
             enter(&mut screen, "/skill tdd"),
@@ -486,25 +546,29 @@ mod tests {
             ..Screen::default()
         };
         let frame = screen.frame(180, 36);
-        let field = frame.lines.iter().find(|line| line.input).unwrap();
+        let field = frame.rows.iter().find(|line| line.left.tint).unwrap();
         assert_eq!(field.x, 40);
-        assert_eq!(width(&field.left), 100);
-        assert!(frame.lines.iter().any(|line| line.left.contains("(*)")));
+        assert_eq!(field.left.width(), 100);
+        for text in [LARGE[0], TITLE] {
+            assert!(frame.rows.iter().any(|line| line.left == text));
+        }
+        // The status keeps the last row, away from the centered block.
+        assert!(frame.rows[35].left.text().contains("model pending"));
         assert_eq!(
             frame
-                .lines
+                .rows
                 .iter()
-                .filter(|line| line.left.contains("job"))
+                .filter(|line| line.left.text().contains("job"))
                 .count(),
             3
         );
         screen.session.log.notice("First");
         for cols in 120..=165 {
             let frame = screen.frame(cols, 14);
-            assert_eq!(frame.lines[0].left, "First");
+            assert_eq!(frame.rows[0].left, "First");
             assert_eq!(frame.split, if cols >= 160 { 108 } else { cols });
-            assert_eq!(frame.lines[0].right.is_empty(), cols < 160);
-            assert!(frame.lines[12].input);
+            assert_eq!(frame.rows[0].right.is_empty(), cols < 160);
+            assert!(frame.rows[12].left.tint);
             assert_eq!(frame.cursor, Some((2, 12)));
         }
     }
@@ -516,8 +580,8 @@ mod tests {
         screen.session.log.notice("Hello");
         screen.editor.insert("0123456789\nabcdef");
         let frame = screen.frame(12, 5);
-        assert_eq!(frame.lines[1].left, "[ 01234567 ]");
-        assert_eq!(frame.lines[3].left, "[ abcdef   ]");
+        assert_eq!(frame.rows[1].left, "( 01234567 )");
+        assert_eq!(frame.rows[3].left, "( abcdef   )");
         let request = screen.key(KeyCode::Enter.into(), 12, 5);
         assert!(matches!(request, Some(Request::Prompt { .. })));
         assert_eq!(screen.frame(12, 5).cursor, Some((2, 3)));
@@ -564,9 +628,9 @@ mod tests {
         screen.paste("first\r\nsecond\rthird\nlast");
         let frame = screen.frame(160, 8);
         assert_eq!(
-            frame.lines[1..5]
+            frame.rows[2..6]
                 .iter()
-                .map(|line| line.left.as_str())
+                .map(|line| line.left.text().trim())
                 .collect::<Vec<_>>(),
             ["first", "second", "third", "last"]
         );
@@ -582,11 +646,11 @@ mod tests {
         let frame = screen.frame(160, 8);
         assert!(
             frame
-                .lines
+                .rows
                 .iter()
-                .all(|l| !l.left.contains(char::is_control))
+                .all(|l| !l.left.text().contains(char::is_control))
         );
-        assert!(frame.lines[0].left.contains("repeat"));
+        assert!(frame.rows[2].left.text().contains("repeat"));
         assert!(
             screen
                 .key(
@@ -633,7 +697,7 @@ mod tests {
             viewed.extend(
                 screen
                     .frame(160, 13)
-                    .lines
+                    .rows
                     .into_iter()
                     .map(|line| line.right),
             );
@@ -641,7 +705,7 @@ mod tests {
         }
         for line in text.lines() {
             assert!(
-                viewed.iter().any(|row| row.ends_with(line)),
+                viewed.iter().any(|row| row.text().ends_with(line)),
                 "missing {line}"
             );
         }
@@ -651,18 +715,18 @@ mod tests {
 
     /// The cells a terminal would show, so a misplaced wide character fails here.
     fn painted(frame: &Frame, cols: usize) -> Vec<String> {
-        let row = |line: &Line| {
-            let left = format!("{}{}", " ".repeat(line.x), line.left);
+        let row = |line: &Row| {
+            let left = format!("{}{}", " ".repeat(line.x), line.left.text());
             assert!(width(&left) <= frame.split, "{cols}: {left}");
             if line.right.is_empty() {
                 return left;
             }
             let gap = " ".repeat(frame.split - width(&left));
-            let row = format!("{left}{gap}{}", line.right);
+            let row = format!("{left}{gap}{}", line.right.text());
             assert!(width(&row) <= cols, "{cols}: {row}");
             row.trim_end().to_owned()
         };
-        frame.lines.iter().map(row).collect()
+        frame.rows.iter().map(row).collect()
     }
 
     fn changed_files(root: &std::path::Path) {
@@ -695,21 +759,21 @@ mod tests {
             let pad = |text: &str| format!("{text}{}", " ".repeat(split - width(text)));
             let field = " ".repeat(split - 7);
             let mut expected = [
-                pad(" \u{d55c}\u{ae00} e\u{301} 👩🏽‍💻"),
+                pad("  \u{d55c}\u{ae00} e\u{301} 👩🏽‍💻"),
                 pad(""),
                 pad(""),
                 pad(""),
-                format!("[ \u{d55c}a{field} ]"),
-                pad("/work   main  2 changed   model  42 tokens   job"),
+                format!("( \u{d55c}a{field} )"),
+                pad("  /work   main  2 changed   model  42 tokens   job   / commands"),
             ];
             if panel {
                 let side = [
-                    ">  Changed files  Up/Down",
-                    "|    ?? a.rs",
-                    "|  > ?? \u{ae00}.rs",
-                    "|  -- \u{ae00}.rs --",
-                    "|  // \u{d55c}\u{ae00}",
-                    "|",
+                    "\u{276f}  Changed files  up/down select",
+                    "\u{2502}    ?? a.rs",
+                    "\u{2502}  \u{276f} ?? \u{ae00}.rs",
+                    "\u{2502}  -- \u{ae00}.rs --",
+                    "\u{2502}  // \u{d55c}\u{ae00}",
+                    "\u{2502}",
                 ];
                 for (row, side) in expected.iter_mut().zip(side) {
                     row.push_str(side);
@@ -758,9 +822,9 @@ mod tests {
                 assert!(!text.replace('\n', "").contains(char::is_control));
                 assert_eq!(frame.split, if cols >= 160 { 108 } else { cols });
                 let (x, y) = frame.cursor.unwrap();
-                assert!(frame.lines[y].input && x < frame.split - 2);
-                for line in frame.lines.iter().filter(|line| line.input) {
-                    assert_eq!(width(&line.left), frame.split, "{cols}x{height}");
+                assert!(frame.rows[y].left.tint && x < frame.split - 2);
+                for line in frame.rows.iter().filter(|line| line.left.tint) {
+                    assert_eq!(line.left.width(), frame.split, "{cols}x{height}");
                 }
             }
         }
@@ -778,16 +842,24 @@ mod tests {
             screen.session.run = Some("r".into());
             let working = screen.status(cols);
             assert!(
-                working.ends_with("Working  Ctrl+C stop"),
-                "{cols}: {working}"
+                working.text().ends_with("Working  ctrl+c stop"),
+                "{cols}: {working:?}"
             );
             screen.session.stopping = Some(1);
-            assert!(screen.status(cols).ends_with("Stopping..."), "{cols}");
+            assert!(
+                screen.status(cols).text().ends_with("Stopping..."),
+                "{cols}"
+            );
             screen.session.run = None;
             screen.session.stopping = None;
-            assert!(screen.status(cols).ends_with("job"), "{cols}");
+            let idle = screen.status(cols);
+            let state = idle.text().trim_end_matches("   / commands");
+            assert!(state.ends_with("job"), "{cols}");
         }
-        assert!(screen.status(80).contains("1234567 tokens"));
-        assert!(screen.status(120).contains("Git unavailable"));
+        screen.editor.insert("/");
+        assert!(screen.status(80).text().contains("/open ID switch"));
+        screen.editor.clear();
+        assert!(screen.status(80).text().contains("1234567 tokens"));
+        assert!(screen.status(120).text().contains("Git unavailable"));
     }
 }

@@ -2,15 +2,18 @@
 
 //! Read-only answer layout adapted from Localix CLI's Markdown and table renderers.
 
-use crate::editor::{printable, width, wrap};
+use crate::editor::{printable, width};
 use crate::markdown::{self, Kind, Node};
+use crate::style::{Ink, Line};
 use pulldown_cmark::Alignment;
 
-pub(crate) fn render(text: &str, columns: usize) -> Vec<String> {
+pub(crate) fn render(text: &str, columns: usize) -> Vec<Line> {
     let columns = columns.max(1);
     match markdown::parse(text) {
-        Some(doc) if !doc.children.is_empty() && !surplus_cells(text) => block(&doc, columns),
-        _ => wrap(&printable(text), columns),
+        Some(doc) if !doc.children.is_empty() && !surplus_cells(text) => {
+            block(&doc, columns, Ink::Text)
+        }
+        _ => Line::new(Ink::Text, printable(text)).wrap(columns),
     }
 }
 
@@ -37,31 +40,47 @@ fn surplus_cells(text: &str) -> bool {
     false
 }
 
-fn block(node: &Node, columns: usize) -> Vec<String> {
+fn block(node: &Node, columns: usize, ink: Ink) -> Vec<Line> {
     match &node.kind {
-        Kind::Paragraph => wrap(&inline(node), columns),
-        Kind::Rule => vec!["-".repeat(columns.min(40))],
-        Kind::Table(aligns) => table(node, aligns, columns),
+        Kind::Paragraph => inline(node, ink).wrap(columns),
+        Kind::Heading => inline(node, Ink::Mark).wrap(columns),
+        Kind::Rule => vec![Line::new(Ink::Muted, "-".repeat(columns.min(40)))],
+        Kind::Table(aligns) => table(node, aligns, columns, ink),
         Kind::Code { info, text } => {
-            let code = format!("```{info}\n{text}```");
-            wrap(&printable(&code), columns)
+            let diff = info.split_ascii_whitespace().next() == Some("diff");
+            let mut code = Line::new(Ink::Muted, format!("```{info}\n"));
+            for line in text.split_inclusive('\n') {
+                code.push(if diff { diff_ink(line) } else { ink }, line);
+            }
+            code.push(Ink::Muted, "```");
+            code.map(printable).wrap(columns)
         }
         Kind::Literal(text) => {
             let text = text.strip_suffix('\n').unwrap_or(text);
-            wrap(&printable(text), columns)
+            Line::new(ink, printable(text)).wrap(columns)
         }
-        _ => blocks(node, columns),
+        _ => blocks(node, columns, ink),
     }
 }
 
-fn blocks(parent: &Node, columns: usize) -> Vec<String> {
+/// The ink of one line of a unified diff.
+pub(crate) fn diff_ink(line: &str) -> Ink {
+    match line.as_bytes().first() {
+        Some(b'+') => Ink::Added,
+        Some(b'-') => Ink::Failed,
+        _ => Ink::Muted,
+    }
+}
+
+fn blocks(parent: &Node, columns: usize, ink: Ink) -> Vec<Line> {
     let mut out = Vec::new();
     let kind = &parent.kind;
     let quote = *kind == Kind::Quote;
+    let ink = if quote { Ink::Muted } else { ink };
     let tight = matches!(kind, Kind::List { tight: true, .. } | Kind::Item(_));
     for (index, child) in parent.children.iter().enumerate() {
         if index > 0 && !tight {
-            out.push(if quote { ">".into() } else { String::new() });
+            out.push(Line::new(Ink::Muted, if quote { ">" } else { "" }));
         }
         let mut marker = match kind {
             Kind::Quote => "> ".into(),
@@ -78,68 +97,86 @@ fn blocks(parent: &Node, columns: usize) -> Vec<String> {
             _ => {}
         }
         if marker.len() > columns.saturating_sub(2) {
-            out.extend(wrap(marker.trim_end(), columns));
+            out.extend(Line::new(Ink::Muted, marker.trim_end()).wrap(columns));
             marker.clear();
         }
-        let mut rows = block(child, columns - marker.len());
+        let rows = block(child, columns - marker.len(), ink);
         if rows.is_empty() && !marker.is_empty() {
-            out.push(marker.trim_end().into());
+            out.push(Line::new(Ink::Muted, marker.trim_end()));
         }
         let pad = " ".repeat(marker.len());
-        for (i, row) in rows.iter_mut().enumerate() {
+        for (i, row) in rows.iter().enumerate() {
             let mut prefix: &str = if quote || i == 0 { &marker } else { &pad };
             if row.is_empty() {
                 prefix = prefix.trim_end();
             }
-            row.insert_str(0, prefix);
+            let mut line = Line::new(Ink::Muted, prefix);
+            line.append(row);
+            out.push(line);
         }
-        out.extend(rows);
     }
     out
 }
 
-fn inline(node: &Node) -> String {
-    fn append(node: &Node, text: &mut String) {
-        let start = text.len();
+fn inline(node: &Node, ink: Ink) -> Line {
+    fn append(node: &Node, line: &mut Line, ink: Ink) {
+        let start = line.text().len();
+        let mut inner = ink;
         match &node.kind {
-            Kind::Strike => text.push_str("~~"),
-            Kind::Text(own) => text.push_str(own),
+            Kind::Strong => inner = Ink::Mark,
+            Kind::Strike => line.push(ink, "~~"),
+            Kind::Text(own) => line.push(ink, own),
+            Kind::Verbatim(own) => line.push(Ink::Accent, own),
             _ => {}
         }
         for child in &node.children {
-            append(child, text);
+            append(child, line, inner);
         }
         match &node.kind {
-            Kind::Strike => text.push_str("~~"),
+            Kind::Strike => line.push(ink, "~~"),
             Kind::Link { dest, title } => {
                 for extra in [dest, title] {
-                    let label = &text[start..];
+                    let label = &line.text()[start..];
                     let bare =
                         label.starts_with("www.") && extra.strip_prefix("http://") == Some(label);
                     if !extra.is_empty() && label != extra && !bare {
-                        text.push_str(&format!(" ({extra})"));
+                        line.push(Ink::Muted, &format!(" ({extra})"));
                     }
                 }
             }
             _ => {}
         }
     }
-    let mut text = String::new();
-    append(node, &mut text);
+    let mut line = Line::default();
+    append(node, &mut line, ink);
     // Entities in text and destinations can decode into terminal controls.
-    printable(&text)
+    line.map(printable)
 }
 
-fn table(node: &Node, align: &[Alignment], columns: usize) -> Vec<String> {
+fn table(node: &Node, align: &[Alignment], columns: usize, ink: Ink) -> Vec<Line> {
     let count = align.len();
-    let cell = |node: &Node| inline(node).replace('\n', " ");
-    let row = |r: &Node| r.children.iter().map(cell).collect::<Vec<_>>();
-    let rows: Vec<_> = node.children.iter().map(row).collect();
+    let row = |(index, row): (usize, &Node)| {
+        let ink = if index == 0 { Ink::Mark } else { ink };
+        let cell = |cell| inline(cell, ink).map(|text| text.replace('\n', " "));
+        row.children.iter().map(cell).collect::<Vec<_>>()
+    };
+    let rows: Vec<_> = node.children.iter().enumerate().map(row).collect();
     let mut out = Vec::new();
     // Two display cells per column leave room for a Hangul syllable.
     if count == 0 || columns < count * 5 + 1 || rows.iter().any(|r| r.len() != count) {
-        let rows: Vec<_> = rows.iter().map(|r| r.join("\n")).collect();
-        return wrap(&rows.join("\n\n"), columns);
+        let mut stacked = Line::default();
+        for (index, row) in rows.iter().enumerate() {
+            for (n, cell) in row.iter().enumerate() {
+                let gap = match (index, n) {
+                    (0, 0) => "",
+                    (_, 0) => "\n\n",
+                    _ => "\n",
+                };
+                stacked.push(ink, gap);
+                stacked.append(cell);
+            }
+        }
+        return stacked.wrap(columns);
     }
 
     let sizes = widths(&rows, count, columns - count * 3 - 1);
@@ -148,27 +185,29 @@ fn table(node: &Node, align: &[Alignment], columns: usize) -> Vec<String> {
         rule.push_str(&"-".repeat(size + 2));
         rule.push('+');
     }
-    let lay = |row: Vec<String>| row.iter().zip(&sizes).map(|(s, &n)| wrap(s, n)).collect();
+    let rule = Line::new(Ink::Muted, rule);
+    let lay = |row: Vec<Line>| row.iter().zip(&sizes).map(|(s, &n)| s.wrap(n)).collect();
     let laid: Vec<Vec<_>> = rows.into_iter().map(lay).collect();
     // Separate body rows when at least half of them run to three lines.
     let last = laid.len().saturating_sub(1);
-    let tall = |r: &&Vec<Vec<String>>| r.iter().any(|cell| cell.len() >= 3);
+    let tall = |r: &&Vec<Vec<Line>>| r.iter().any(|cell| cell.len() >= 3);
     let ruled = laid.iter().skip(1).filter(tall).count() * 2 >= last;
+    let blank = Line::default();
     for (index, row) in laid.iter().enumerate() {
         for line in 0..row.iter().map(Vec::len).max().unwrap_or(1).max(1) {
-            let mut rendered = String::from("|");
+            let mut rendered = Line::new(Ink::Muted, "|");
             for ((cell, size), align) in row.iter().zip(&sizes).zip(align) {
-                let text = cell.get(line).map_or("", String::as_str);
-                let pad = size.saturating_sub(width(text));
+                let text = cell.get(line).unwrap_or(&blank);
+                let pad = size.saturating_sub(text.width());
                 let left = match align {
                     Alignment::Right => pad,
                     Alignment::Center => pad / 2,
                     _ => 0,
                 };
-                rendered.push_str(&" ".repeat(left + 1));
-                rendered.push_str(text);
-                rendered.push_str(&" ".repeat(pad - left + 1));
-                rendered.push('|');
+                rendered.push(Ink::Muted, &" ".repeat(left + 1));
+                rendered.append(text);
+                rendered.push(Ink::Muted, &" ".repeat(pad - left + 1));
+                rendered.push(Ink::Muted, "|");
             }
             out.push(rendered);
         }
@@ -181,13 +220,13 @@ fn table(node: &Node, align: &[Alignment], columns: usize) -> Vec<String> {
 
 // Start with each column's longest word up to an equal share, then distribute
 // spare space in proportion to how much of each widest cell still needs it.
-fn widths(rows: &[Vec<String>], count: usize, budget: usize) -> Vec<usize> {
+fn widths(rows: &[Vec<Line>], count: usize, budget: usize) -> Vec<usize> {
     let mut most = vec![1; count];
     let mut least = vec![1; count];
     for row in rows {
         for (i, cell) in row.iter().enumerate() {
-            most[i] = most[i].max(width(cell));
-            let word = cell.split(' ').map(width).max().unwrap_or(0);
+            most[i] = most[i].max(cell.width());
+            let word = cell.text().split(' ').map(width).max().unwrap_or(0);
             least[i] = least[i].max(word.min(budget / count));
         }
     }
@@ -209,10 +248,46 @@ fn widths(rows: &[Vec<String>], count: usize, budget: usize) -> Vec<usize> {
 
 #[cfg(test)]
 mod tests {
-    use super::render;
-    use crate::editor::width;
+    use crate::{
+        editor::width,
+        style::{Ink, Line, plain},
+    };
 
     const HANGUL: &str = "\u{D55C}\u{AE00}";
+
+    fn render(text: &str, columns: usize) -> Vec<String> {
+        plain(&super::render(text, columns))
+    }
+
+    #[test]
+    fn marks_structure_with_ink_and_leaves_the_body_plain() {
+        use Ink::*;
+        let text = "# Top\n\na **b** `c`\n\n> q\n\n```diff\n@@\n-x\n+y\n```\n\n|H|\n|-|\n|v|";
+        let line = Line::new;
+        assert_eq!(
+            super::render(text, 40),
+            [
+                line(Mark, "Top"),
+                Line::default(),
+                line(Text, "a ")
+                    .with(Mark, "b")
+                    .with(Text, " ")
+                    .with(Accent, "c"),
+                Line::default(),
+                line(Muted, "> q"),
+                Line::default(),
+                line(Muted, "```diff"),
+                line(Muted, "@@"),
+                line(Failed, "-x"),
+                line(Added, "+y"),
+                line(Muted, "```"),
+                Line::default(),
+                line(Muted, "| ").with(Mark, "H").with(Muted, " |"),
+                line(Muted, "+---+"),
+                line(Muted, "| ").with(Text, "v").with(Muted, " |"),
+            ]
+        );
+    }
 
     #[test]
     fn aligns_korean_and_empty_cells_by_display_width() {

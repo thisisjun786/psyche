@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! A page must reach the screen before the next page or choice is available.
-use crate::editor::{Editor, printable, review_lines};
+use crate::{
+    editor::{Editor, printable, review_lines},
+    style::{Ink, Line, keys},
+};
 use crossterm::event::KeyCode;
 use psys::protocol::{QuestionReason, file_edit_preview};
 use std::time::{Duration, Instant};
@@ -49,6 +52,9 @@ impl ReviewKeys {
     }
 }
 
+/// The cells left free on each side of the proposal.
+const MARGIN: usize = 2;
+
 enum Choice {
     Refuse,
     Allow,
@@ -56,11 +62,12 @@ enum Choice {
 }
 
 pub struct Question {
-    text: String,
+    /// The proposal's lines before wrapping.
+    text: Vec<(Ink, String)>,
     reason: QuestionReason,
     reversible: bool,
     size: (usize, usize),
-    lines: Vec<String>,
+    lines: Vec<Line>,
     offset: usize,
     painted: bool,
     choice: Choice,
@@ -68,30 +75,57 @@ pub struct Question {
     pub too_large: bool,
 }
 
+fn indented(ink: Ink, text: &str) -> Line {
+    Line::new(ink, " ".repeat(MARGIN)).with(ink, text)
+}
+
+fn heading(text: &str, cols: usize) -> Line {
+    let line = Line::new(Ink::Waiting, format!("( ! {text} )"));
+    if line.width() <= cols {
+        line
+    } else {
+        Line::new(Ink::Waiting, text)
+    }
+}
+
 impl Question {
     pub fn new(tool: &str, arguments: &str, reason: QuestionReason, reversible: bool) -> Self {
-        // Invisible joiners and unusual spaces can distinguish two file names.
-        let mut text = String::new();
         let undo = if reversible {
             "Reversible. An inverse edit may work."
         } else {
             "Irreversible. Core knows no undo."
         };
-        let mut action = format!("{undo}\n{tool}\n");
+        let mut parts: Vec<(Ink, String)> =
+            vec![(Ink::Text, undo.to_owned()), (Ink::Mark, tool.to_owned())];
+        let mut raw = Ink::Mark;
         if let Some(preview) = file_edit_preview(tool, arguments) {
-            action.push_str(&preview);
-            action.push('\n');
-        }
-        action.push_str(arguments);
-        for c in printable(&action).chars() {
-            if c != '\n'
-                && c != ' '
-                && (c.is_whitespace() || unicode_width::UnicodeWidthChar::width(c) == Some(0))
-            {
-                text.extend(c.escape_unicode());
-            } else {
-                text.push(c);
+            // The preview quotes file names and text, so each line is its own.
+            for line in preview.lines() {
+                let ink = match line.split(':').next() {
+                    Some("Lose") => Ink::Failed,
+                    Some("Replace with") => Ink::Added,
+                    _ => Ink::Mark,
+                };
+                parts.push((ink, line.to_owned()));
             }
+            raw = Ink::Muted;
+        }
+        parts.push((raw, arguments.to_owned()));
+        let mut text = Vec::new();
+        for (ink, part) in parts {
+            let mut shown = String::new();
+            // Invisible joiners and unusual spaces can distinguish two file names.
+            for c in printable(&part).chars() {
+                if c != '\n'
+                    && c != ' '
+                    && (c.is_whitespace() || unicode_width::UnicodeWidthChar::width(c) == Some(0))
+                {
+                    shown.extend(c.escape_unicode());
+                } else {
+                    shown.push(c);
+                }
+            }
+            text.extend(shown.split('\n').map(|line| (ink, line.to_owned())));
         }
         Self {
             text,
@@ -132,7 +166,13 @@ impl Question {
         self.lines.len().saturating_sub(self.page())
     }
 
-    pub fn rows(&mut self, cols: usize, height: usize) -> Vec<String> {
+    /// The panel, a full-width band no taller than the screen.
+    pub fn rows(&mut self, cols: usize, height: usize) -> Vec<Line> {
+        let rows = self.panel(cols, height);
+        rows.iter().map(|row| row.band(cols)).collect()
+    }
+
+    fn panel(&mut self, cols: usize, height: usize) -> Vec<Line> {
         self.cursor = None;
         if self.size != (cols, height) {
             self.size = (cols, height);
@@ -140,29 +180,39 @@ impl Question {
             if matches!(self.choice, Choice::Allow) {
                 self.choice = Choice::Refuse;
             }
-            self.lines = review_lines(&self.text, cols.max(1));
+            let room = cols.saturating_sub(MARGIN * 2).max(1);
+            self.lines = Vec::new();
+            for (ink, text) in &self.text {
+                let rows = review_lines(text, room).into_iter();
+                self.lines.extend(rows.map(|row| indented(*ink, &row)));
+            }
         }
         if height < 4 || cols < 38 {
             self.painted = false;
-            return vec!["Enlarge to review. Esc to refuse.".into()];
+            return vec![Line::new(Ink::Waiting, "Enlarge to review. Esc to refuse.")];
         }
         self.painted = true;
+        let hints = |pairs: &[(&str, &str)]| {
+            let mut line = indented(Ink::Muted, "");
+            line.append(&keys(pairs, cols - MARGIN));
+            line
+        };
         if let Choice::Explain(editor) = &self.choice {
-            let (lines, row, column) = editor.layout(cols);
+            let (lines, row, column) = editor.layout(cols - MARGIN * 2);
             let start = (row + 1).saturating_sub(self.page());
-            self.cursor = Some((column, row - start + 1));
-            let mut rows = vec!["Refusal reason (optional)".into()];
-            rows.extend(lines.into_iter().skip(start).take(self.page()));
-            rows.resize(height - 2, String::new());
+            self.cursor = Some((column + MARGIN, row - start + 1));
+            let mut rows = vec![heading("Refusal reason, optional", cols)];
+            let shown = lines.iter().skip(start).take(self.page());
+            rows.extend(shown.map(|line| indented(Ink::Text, line)));
             rows.push(if self.too_large {
-                "Too large. Shorten the reason.".into()
+                indented(Ink::Failed, "Too large. Shorten the reason.")
             } else {
-                "Enter to refuse with this reason.".into()
+                hints(&[("enter", "refuse with this reason")])
             });
-            rows.push("Esc to refuse without a reason.".into());
+            rows.push(hints(&[("esc", "refuse without a reason")]));
             return rows;
         }
-        let (heading, choice) = match self.reason {
+        let (title, choice) = match self.reason {
             QuestionReason::Permission if self.reversible => {
                 ("Permission for one reversible action", "Allow once")
             }
@@ -172,30 +222,34 @@ impl Question {
                 ("Unknown outcome! Allow may repeat it.", "Allow once")
             }
         };
-        let mut rows = vec![heading.to_owned()];
-        rows.extend(
-            self.lines
-                .iter()
-                .skip(self.offset)
-                .take(self.page())
-                .cloned(),
-        );
-        rows.resize(height - 2, String::new());
-        rows.push(if self.offset < self.last() {
-            format!(
-                "Review {} / {}   PgDn for more",
-                self.offset + self.page(),
-                self.lines.len()
-            )
+        let page = self.page();
+        let more = self.offset < self.last();
+        let mut rows = vec![heading(title, cols)];
+        rows.extend(self.lines.iter().skip(self.offset).take(page).cloned());
+        let mut choices = indented(Ink::Text, "");
+        let allow = matches!(self.choice, Choice::Allow);
+        for (name, chosen) in [("Refuse  ", !allow), (choice, allow)] {
+            choices.push(Ink::Accent, if chosen { "\u{276f} " } else { "  " });
+            choices.push(if chosen { Ink::Mark } else { Ink::Muted }, name);
+        }
+        if more {
+            choices.push(Ink::Waiting, " locked");
+        }
+        rows.push(choices);
+        rows.push(if more {
+            let seen = format!("{} of {}", self.offset + page, self.lines.len());
+            hints(&[
+                ("pgdn", &format!("for more, {seen}")),
+                ("r", "reason"),
+                ("esc", "refuse"),
+            ])
         } else {
-            "Tab to choose. Enter to confirm.".into()
-        });
-        rows.push(if self.offset < self.last() {
-            format!("[Refuse] {choice} locked  r: note")
-        } else if matches!(self.choice, Choice::Allow) {
-            format!("  Refuse   [ {choice} ]  r: reason")
-        } else {
-            format!("[ Refuse ]   {choice}  r: reason")
+            hints(&[
+                ("tab", "choose"),
+                ("enter", "confirm"),
+                ("r", "reason"),
+                ("esc", "refuse"),
+            ])
         });
         rows
     }
@@ -260,6 +314,7 @@ impl Question {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::style::plain;
     use crossterm::event::KeyCode::*;
 
     #[test]
@@ -295,11 +350,11 @@ mod tests {
         let text = format!("{}tail", "\u{2502}".repeat(44));
         let mut q = Question::new("send", &text, QuestionReason::Permission, false);
         let first = q.rows(50, 5);
-        assert!(first.last().unwrap().contains("locked"));
+        assert!(first[first.len() - 2].text().contains("locked"));
         assert!(!q.fresh(50, 5));
         q.key(PageDown);
         assert!(q.fresh(50, 5));
-        assert!(q.rows(50, 5).join("").contains("tail"));
+        assert!(plain(&q.rows(50, 5)).concat().contains("tail"));
         assert!(!q.fresh(50, 5));
     }
 
@@ -308,10 +363,11 @@ mod tests {
         for symbol in ["\u{03b1}", "\u{e9}"] {
             let text = format!("{}; echo TAIL", symbol.repeat(20));
             let mut q = Question::new("shell", &text, QuestionReason::Permission, false);
-            assert!(q.rows(50, 5).last().unwrap().contains("locked"));
+            assert!(q.rows(50, 5)[3].text().contains("locked"));
             q.key(PageDown);
-            let rows = q.rows(50, 5);
-            assert_eq!(rows[1..3].concat(), text);
+            let rows = plain(&q.rows(50, 5));
+            let shown = rows[1..3].concat().replace(' ', "");
+            assert_eq!(shown, text.replace(' ', ""));
         }
     }
 
@@ -319,7 +375,7 @@ mod tests {
     fn every_page_must_be_visible_and_approval_is_never_automatic() {
         let mut q = Question::new("write", &"a".repeat(420), QuestionReason::Unknown, false);
         let rows = q.rows(50, 6);
-        assert!(rows.join(" ").contains("repeat"));
+        assert!(rows[0].text().contains("repeat"));
         q.key(Tab);
         for _ in 0..20 {
             q.key(PageDown);
@@ -345,7 +401,40 @@ mod tests {
             QuestionReason::Permission,
             false,
         );
-        let text = question.rows(60, 8).join("");
+        let text = plain(&question.rows(60, 8)).concat();
         assert!(text.contains(r"no\u{3164}te.txt"));
+    }
+
+    #[test]
+    fn the_chosen_answer_and_each_side_of_an_edit_stand_out() {
+        let edit = r#"{"path":"f","edits":[{"oldText":"a","newText":"b"}]}"#;
+        let mut q = Question::new("edit", edit, QuestionReason::Permission, true);
+        let rows = q.rows(70, 20);
+        let band = |line: Line| line.band(70);
+        assert_eq!(
+            rows[0],
+            band(Line::new(
+                Ink::Waiting,
+                "( ! Permission for one reversible action )"
+            ))
+        );
+        assert_eq!(rows[3], band(indented(Ink::Mark, r#"File: "f""#)));
+        assert_eq!(rows[4], band(indented(Ink::Failed, r#"Lose: "a""#)));
+        assert_eq!(rows[5], band(indented(Ink::Added, r#"Replace with: "b""#)));
+        assert_eq!(rows[6], band(indented(Ink::Muted, edit)));
+        let choices = |refuse, allow, arrows: [&str; 2]| {
+            band(
+                indented(Ink::Text, "")
+                    .with(Ink::Accent, arrows[0])
+                    .with(refuse, "Refuse  ")
+                    .with(Ink::Accent, arrows[1])
+                    .with(allow, "Allow once"),
+            )
+        };
+        assert_eq!(rows[7], choices(Ink::Mark, Ink::Muted, ["\u{276f} ", "  "]));
+        assert_eq!(rows.len(), 9, "a short proposal leaves the conversation");
+        q.key(Tab);
+        let rows = q.rows(70, 20);
+        assert_eq!(rows[7], choices(Ink::Muted, Ink::Mark, ["  ", "\u{276f} "]));
     }
 }

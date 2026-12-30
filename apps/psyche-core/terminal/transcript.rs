@@ -2,7 +2,8 @@
 //! Only visible messages, public tool outcomes and local status belong here.
 use crate::{
     answer,
-    editor::{printable, wrap},
+    editor::{printable, width, wrap},
+    style::{Ink, Line, keys},
 };
 use psys::protocol::{Outcome, Role};
 
@@ -12,9 +13,54 @@ struct Step {
     outcome: Option<Outcome>,
 }
 
+impl Step {
+    fn row(&self, running: bool) -> Line {
+        let tool = printable(&self.tool);
+        let failed = |state| Line::new(Ink::Failed, format!("\u{2715} {tool}   {state}"));
+        match self.outcome {
+            None if running => Line::new(Ink::Accent, "\u{25c9} ")
+                .with(Ink::Mark, tool)
+                .with(Ink::Accent, "   running"),
+            None => Line::new(Ink::Muted, tool + "   unfinished"),
+            Some(Outcome::Done) => {
+                let looks = matches!(&*tool, "read" | "ls" | "find" | "grep");
+                let ink = if looks { Ink::Muted } else { Ink::Text };
+                Line::new(ink, tool).with(Ink::Muted, "   done")
+            }
+            Some(Outcome::Blocked) => failed("blocked"),
+            Some(Outcome::Failed) => failed("failed"),
+            Some(Outcome::Unknown) => Line::new(Ink::Waiting, format!("! {tool}   unknown")),
+            Some(Outcome::Cut) => Line::new(Ink::Muted, tool + "   cut"),
+        }
+    }
+}
+
+fn work(steps: &[Step], folded: bool, expanded: bool, cols: usize) -> Vec<Line> {
+    let mut rows = Vec::new();
+    if folded {
+        let unit = if steps.len() == 1 { "step" } else { "steps" };
+        let mut line = Line::new(Ink::Muted, format!("\u{25e6} {} {unit}   ", steps.len()));
+        let hint = if expanded { "fold" } else { "expand" };
+        line.append(&keys(&[("ctrl+o", hint)], usize::MAX));
+        rows.extend(line.wrap(cols));
+    }
+    let shown = |step: &&Step| !folded || expanded || step.outcome != Some(Outcome::Done);
+    for (n, step) in steps.iter().filter(shown).enumerate() {
+        let mut rail = if n == 0 { "\u{256d} " } else { "\u{251c} " };
+        for part in step.row(!folded).wrap(cols.saturating_sub(width(rail))) {
+            let mut line = Line::new(Ink::Muted, rail);
+            line.append(&part);
+            rows.push(line);
+            rail = "\u{2502} ";
+        }
+    }
+    rows
+}
+
 enum Content {
     Message(Role, String),
     Notice(String),
+    Failure(String),
     Work {
         run: String,
         steps: Vec<Step>,
@@ -29,60 +75,57 @@ enum Content {
 
 #[derive(Default)]
 struct Block {
-    rows: Vec<String>,
+    rows: Vec<Line>,
     // None invalidates the cache on resize or when a step changes.
     width: Option<usize>,
 }
 
+/// A blank row before a block keeps it apart from what came before.
+fn spaced(mut rows: Vec<Line>) -> Vec<Line> {
+    rows.insert(0, Line::default());
+    rows
+}
+
+fn plain_rows(text: &str, cols: usize) -> Vec<Line> {
+    let rows = wrap(text, cols).into_iter();
+    rows.map(|row| Line::new(Ink::Text, row)).collect()
+}
+
 impl Block {
-    fn render(&mut self, content: &mut Content, cols: usize, expanded: bool) -> &[String] {
+    fn render(&mut self, content: &mut Content, cols: usize, expanded: bool) -> &[Line] {
         let fresh = self.width != Some(cols);
         self.width = Some(cols);
         if let Content::Stream { text, pending, .. } = content {
             if fresh {
                 text.push_str(pending);
-                self.rows = wrap(text, cols);
+                self.rows = spaced(plain_rows(text, cols));
             } else if !pending.is_empty() {
                 // Only the last line can still grow, even for a book-length answer.
                 text.push_str(pending);
                 let mut tail = self.rows.pop().unwrap_or_default();
-                tail.push_str(pending);
-                self.rows.extend(wrap(&tail, cols));
+                tail.push(Ink::Text, pending);
+                self.rows.extend(plain_rows(tail.text(), cols));
             }
             pending.clear();
         } else if fresh {
             self.rows = match content {
-                Content::Message(Role::Assistant, text) => answer::render(text, cols),
-                Content::Message(Role::User, text) => wrap(&format!("> {}", printable(text)), cols),
-                Content::Notice(text) => wrap(&printable(text), cols),
-                Content::Work { steps, folded, .. } => {
-                    let mut rows = Vec::new();
-                    if *folded {
-                        let hint = if expanded { "fold" } else { "expand" };
-                        let unit = if steps.len() == 1 { "step" } else { "steps" };
-                        rows.extend(wrap(
-                            &format!("{} {unit}   Ctrl+O to {hint}", steps.len()),
-                            cols,
-                        ));
-                    }
-                    for step in steps {
-                        let state = match step.outcome {
-                            Some(Outcome::Done) if *folded && !expanded => continue,
-                            Some(Outcome::Done) => "done",
-                            Some(Outcome::Blocked) => "blocked",
-                            Some(Outcome::Failed) => "failed",
-                            Some(Outcome::Unknown) => "unknown",
-                            Some(Outcome::Cut) => "cut",
-                            None if *folded => "unfinished",
-                            None => "running",
-                        };
-                        rows.extend(wrap(
-                            &format!("|  {}   {state}", printable(&step.tool)),
-                            cols,
-                        ));
-                    }
-                    rows
+                Content::Message(Role::Assistant, text) => spaced(answer::render(text, cols)),
+                Content::Message(Role::User, text) => {
+                    let text = Line::new(Ink::Mark, printable(text)).wrap(cols);
+                    let rows = text.iter().enumerate().map(|(n, text)| {
+                        let mut line = Line::new(Ink::Accent, if n == 0 { "( " } else { "  " });
+                        line.append(text);
+                        line.tint = true;
+                        line
+                    });
+                    spaced(rows.collect())
                 }
+                Content::Notice(text) => Line::new(Ink::Muted, printable(text)).wrap(cols),
+                Content::Failure(cause) => {
+                    let text = format!("\u{2715} Error: {}", printable(cause));
+                    Line::new(Ink::Failed, text).wrap(cols)
+                }
+                Content::Work { steps, folded, .. } => spaced(work(steps, *folded, expanded, cols)),
                 Content::Stream { .. } => unreachable!(),
             };
         }
@@ -119,6 +162,10 @@ impl Transcript {
 
     pub fn notice(&mut self, text: impl Into<String>) {
         self.push(Content::Notice(text.into()));
+    }
+
+    pub fn failure(&mut self, cause: impl Into<String>) {
+        self.push(Content::Failure(cause.into()));
     }
 
     pub fn chunk(&mut self, run: &str, text: &str) {
@@ -180,11 +227,19 @@ impl Transcript {
 
     pub fn finish(&mut self, run: &str, answer: Option<String>) {
         let mut streamed = Block::default();
+        let mut below_stream = false;
         self.blocks.retain_mut(|(content, block)| {
+            // The answer lands below what came after its stream. Count those rows
+            // as part of what it replaces, so a scrolled view follows the text.
+            if below_stream {
+                streamed.rows.append(&mut block.rows);
+                block.width = None;
+            }
             match content {
                 Content::Stream { run: current, .. } if current == run => {
                     if answer.is_some() {
-                        streamed.rows = std::mem::take(&mut block.rows);
+                        streamed.rows.append(&mut block.rows);
+                        below_stream = true;
                     }
                     return answer.is_none();
                 }
@@ -239,7 +294,9 @@ impl Transcript {
         }
     }
 
-    pub fn view(&mut self, cols: usize, height: usize) -> Vec<String> {
+    /// The last rows, laid out in `cols`. A tinted row brings its own margin of two
+    /// cells, so its band can start at the edge.
+    pub fn view(&mut self, cols: usize, height: usize) -> Vec<Line> {
         if self.scroll > 0 && self.shown > 0 {
             self.hold_place(cols);
         }
@@ -274,6 +331,7 @@ impl Transcript {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::style::plain;
 
     #[test]
     fn failed_and_blocked_steps_remain_after_folding() {
@@ -283,11 +341,11 @@ mod tests {
         log.tool("r", "1", "read", Some(Outcome::Done));
         log.tool("r", "3", "exec", Some(Outcome::Failed));
         log.finish("r", Some("answer".into()));
-        let view = log.view(90, 12).join(" ");
+        let view = plain(&log.view(90, 12)).join(" ");
         assert!(view.contains("write") && view.contains("exec"));
         assert!(!view.contains("read"));
         log.toggle();
-        assert!(log.view(90, 12).join(" ").contains("read"));
+        assert!(plain(&log.view(90, 12)).join(" ").contains("read"));
     }
 
     #[test]
@@ -298,7 +356,7 @@ mod tests {
         log.chunk("r", "two\nthree");
         assert_eq!(log.view(20, 2), ["onetwo", "three"]);
         log.finish("r", Some("corrected".into()));
-        let text = log.view(20, 5).join(" ");
+        let text = plain(&log.view(20, 5)).join(" ");
         assert!(text.contains("corrected") && !text.contains("onetwo"));
     }
 
@@ -321,11 +379,11 @@ mod tests {
         assert_eq!(log.view(40, 6), reading);
         let whole = lines(0..30);
         log.finish("r", Some(whole.trim_end().into()));
-        assert!(log.view(40, 6).contains(&"line 14".to_owned()));
+        assert_eq!(log.view(40, 6), reading);
         log.scroll = 0;
-        assert_eq!(log.view(40, 6).last().unwrap(), "line 29");
+        assert_eq!(*log.view(40, 6).last().unwrap(), "line 29");
         log.notice("Newest");
-        assert_eq!(log.view(40, 6).last().unwrap(), "Newest");
+        assert_eq!(*log.view(40, 6).last().unwrap(), "Newest");
     }
 
     #[test]

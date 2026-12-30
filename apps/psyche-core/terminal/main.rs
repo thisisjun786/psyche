@@ -9,6 +9,7 @@ mod files;
 mod markdown;
 mod screen;
 mod session;
+mod style;
 mod transcript;
 
 use approval::ReviewKeys;
@@ -36,6 +37,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+use style::Theme;
 
 const HELP: &str = "Usage: psyche-terminal [--session ID]
 Keep psyche and psyche-worker next to this executable.
@@ -63,9 +65,11 @@ impl Terminal {
 impl Drop for Terminal {
     fn drop(&mut self) {
         let _ = terminal::disable_raw_mode();
+        if Theme::from_env().is_some() {
+            let _ = execute!(io::stdout(), ResetColor);
+        }
         let _ = execute!(
             io::stdout(),
-            ResetColor,
             DisableBracketedPaste,
             EnableLineWrap,
             Show,
@@ -193,6 +197,7 @@ fn drive(
     let (tx, scans) = mpsc::channel();
     let mut scanning = false;
     app.session.refresh = true;
+    let theme = Theme::from_env();
     let mut previous = Frame::default();
     let mut dirty = true;
     let mut review_keys = ReviewKeys::Repainting;
@@ -250,7 +255,7 @@ fn drive(
             if asking && (fresh || matches!(review_keys, ReviewKeys::WaitingUntil(_))) {
                 frame.hold_keys();
             }
-            frame.draw(&previous, &mut io::stdout())?;
+            frame.draw(&previous, theme, &mut io::stdout())?;
             if asking {
                 review_keys.painted(fresh, Instant::now());
             }

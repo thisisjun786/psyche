@@ -165,8 +165,36 @@ fn resize(terminal: &File, columns: u16) {
     .unwrap();
 }
 
+/// Drops the escapes that only set a style. One may arrive split between reads.
+#[derive(Default)]
+struct Unstyled {
+    escape: Vec<u8>,
+}
+
+impl Unstyled {
+    fn read(&mut self, bytes: &[u8], text: &mut Vec<u8>) {
+        for &byte in bytes {
+            if byte == 0x1b {
+                text.append(&mut self.escape);
+            } else if self.escape.is_empty() {
+                text.push(byte);
+                continue;
+            }
+            self.escape.push(byte);
+            if byte.is_ascii_alphabetic() {
+                if byte != b'm' {
+                    text.append(&mut self.escape);
+                }
+                self.escape.clear();
+            }
+        }
+    }
+}
+
+/// Wait for text on the screen, whatever its colors.
 fn reader(mut input: File) -> impl FnMut(&str) {
     let mut output = Vec::new();
+    let mut unstyled = Unstyled::default();
     move |word| {
         let deadline = Instant::now() + Duration::from_secs(15);
         let mut buffer = [0; 4096];
@@ -185,7 +213,7 @@ fn reader(mut input: File) -> impl FnMut(&str) {
             );
             match input.read(&mut buffer) {
                 Ok(0) => panic!("Terminal closed before {word}"),
-                Ok(n) => output.extend_from_slice(&buffer[..n]),
+                Ok(n) => unstyled.read(&buffer[..n], &mut output),
                 Err(e) if e.kind() == ErrorKind::WouldBlock => {
                     thread::sleep(Duration::from_millis(5))
                 }
@@ -242,14 +270,14 @@ fn only_a_deliberate_choice_reaches_the_real_core_and_the_terminal_is_restored()
     until("first.txt");
     until("Waiting for keys to be released");
     master.write_all(b"\t\r").unwrap();
-    until("Tab to choose");
+    until("tab choose");
     master.write_all(b"\r").unwrap();
     until("First result");
     until("terminal-test");
     assert!(!work.join("first.txt").exists());
     master.write_all(b"Second\r").unwrap();
     until("second.txt");
-    until("Tab to choose");
+    until("tab choose");
     master.write_all(b"\t\r").unwrap();
     until("Second result");
     until("terminal-test");
@@ -260,7 +288,7 @@ fn only_a_deliberate_choice_reaches_the_real_core_and_the_terminal_is_restored()
 
     master.write_all(b"Third\r").unwrap();
     until("third.txt");
-    until("Tab to choose");
+    until("tab choose");
     master.write_all(b"r").unwrap();
     until("Refusal reason");
     master.write_all(b"private review pending\r").unwrap();
@@ -403,7 +431,7 @@ fn undo_by_exact_edit_preserves_surrounding_text_and_requires_approval() {
         until(r#"Lose: "draft""#);
         until(r#"Replace with: "original""#);
         until(&arguments);
-        until("Tab to choose");
+        until("tab choose");
         assert_eq!(fs::read_to_string(&path).unwrap(), edited);
         if expected == newer {
             // The user saved a different version while the question was open.
@@ -441,7 +469,7 @@ fn typing_stays_quick_and_loses_nothing_while_a_long_answer_streams() {
     for end in 1..=words.len() {
         let start = Instant::now();
         master.write_all(&words.as_bytes()[end - 1..end]).unwrap();
-        until(&format!("[ {}", &words[..end]));
+        until(&format!("( {}", &words[..end]));
         delays.push(start.elapsed());
         until("flood "); // The answer must keep moving between keystrokes too.
     }
@@ -469,6 +497,45 @@ fn typing_stays_quick_and_loses_nothing_while_a_long_answer_streams() {
 }
 
 #[test]
+fn colors_are_on_by_default_and_no_color_turns_every_style_off() {
+    for no_color in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let gateway = support::Gateway::new(vec![]);
+        let _core = support::binary();
+        let mut command = Command::new(env!("CARGO_BIN_EXE_psyche-terminal"));
+        command.env_clear().args(["--session", "terminal-test"]);
+        if no_color {
+            command.env("NO_COLOR", "1");
+        }
+        let (mut master, _slave, _, mut child) =
+            attach(command, root.path(), root.path(), &gateway.base_url());
+        let mut output = Vec::new();
+        let deadline = Instant::now() + Duration::from_secs(15);
+        let mut left = false;
+        while !output.windows(8).any(|w| w == b"\x1b[?1049l") {
+            assert!(Instant::now() < deadline, "The screen never closed");
+            let mut buffer = [0; 4096];
+            match master.read(&mut buffer) {
+                Ok(n) => output.extend_from_slice(&buffer[..n]),
+                Err(_) => thread::sleep(Duration::from_millis(5)),
+            }
+            if !left && output.windows(13).any(|w| w == b"terminal-test") {
+                master.write_all(b"\x04").unwrap();
+                left = true;
+            }
+        }
+        assert!(child.wait().unwrap().success());
+        let mut text = Vec::new();
+        Unstyled::default().read(&output, &mut text);
+        assert_eq!(text == output, no_color);
+        // The input bar's opening bracket, accent on the tint.
+        let bracket = "\x1b[48;2;32;38;47m\x1b[38;2;143;176;220m( ";
+        let output = String::from_utf8(output).unwrap();
+        assert_eq!(output.contains(bracket), !no_color);
+    }
+}
+
+#[test]
 fn every_resize_repaints_the_whole_screen_and_keeps_unsent_text() {
     let root = tempfile::tempdir().unwrap();
     let gateway = support::Gateway::new(vec![answer("Only result")]);
@@ -481,7 +548,7 @@ fn every_resize_repaints_the_whole_screen_and_keeps_unsent_text() {
     // Decomposed Hangul must come back as the same two syllables.
     let draft = "\u{1112}\u{1161}\u{11ab}\u{ae00}";
     master.write_all(draft.as_bytes()).unwrap();
-    until(&format!("[ {draft}"));
+    until(&format!("( {draft}"));
     // 200 and 160 columns share one split, so only a full repaint clears old cells.
     for columns in [200, 160, 159, 140, 121, 120, 80, 160] {
         resize(&slave, columns);
@@ -492,15 +559,15 @@ fn every_resize_repaints_the_whole_screen_and_keeps_unsent_text() {
         .unwrap();
         until("\x1b[2J");
         if columns >= 160 {
-            until("|  Git unavailable"); // The side panel starts on the first row.
+            until("\u{2502}  Git unavailable"); // The side panel starts on the first row.
         }
         until("Only result");
-        until(&format!("[ {draft}"));
+        until(&format!("( {draft}"));
         until("terminal-test");
     }
     // Two backspaces remove both syllables and leave an empty field.
     master.write_all(b"\x7f\x7f").unwrap();
-    until("[    ");
+    until("( Send a message");
     master.write_all(b"\x04").unwrap();
     until("\x1b[?1049l");
     assert!(child.wait().unwrap().success());

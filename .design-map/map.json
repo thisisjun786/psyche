@@ -649,6 +649,70 @@
       ]
     },
     {
+      "id": "core-slot/product-opt-in-approval",
+      "kind": "mechanism",
+      "tier": "P2",
+      "milestone": "later",
+      "engine": "core-slot",
+      "title": "제품이 직접 켜는 외부 발송 승인",
+      "en_title": "Product opt-in approval for outward acts",
+      "refs": [],
+      "adrs": [
+        "0002",
+        "0006",
+        "0010"
+      ],
+      "status": "planned",
+      "dialogue": "needed",
+      "scene": "어떤 제품은 메시지를 보내기 전에 받는 사람을 꼭 확인하고 싶다. 그 제품에서만 확인을 켜며, 같은 엔진을 쓰는 코딩 작업은 멈추지 않는다.",
+      "must_keep": [
+        "공유 코어와 코딩 기본값은 추가 확인 없이 동작한다. 엄격한 규칙은 켠 제품에만 적용한다",
+        "제품 선언은 자기 제품의 승인만 더 엄격하게 할 수 있고 권한을 넓히지 못한다",
+        "자동 가리기는 되살리지 않는다. 한 행위나 값만 보고 도구 전체를 막지 않는다"
+      ],
+      "not_enough": [
+        "한 제품의 엄격한 규칙을 공유 기본값으로 옮기는 구현",
+        "외부 발송을 막으려고 셸이나 웹 도구 전체를 끄는 구현",
+        "도구 결과의 표시 한 줄을 권한 통제로 여기는 구현"
+      ],
+      "current_gap": "0010은 제품별 선택 설정을 허용한다. 계약에 선언을 넣을지, 실행 환경이나 사용자 설정에만 둘지는 정하지 않았다.",
+      "evidence": [
+        "dialogue-hypothesis-code-check"
+      ],
+      "decision_lines": [
+        {
+          "name": "S-1 계약의 승인 선언",
+          "line": "`crates/contract`에 외부 발송 승인을 더 엄격하게만 하는 선택 선언을 둔다. 선언하지 않으면 지금과 같다."
+        },
+        {
+          "name": "S-2 받는 대상 확인",
+          "line": "켠 제품에서만 `ActBefore`가 받는 사람이나 대상을 확인한다."
+        },
+        {
+          "name": "S-3 도구 결과 표시",
+          "line": "`conversation.md`에 도구 결과가 외부 자료임을 알리는 한 줄을 선택으로 둔다."
+        },
+        {
+          "name": "공통 기준",
+          "line": "공유 코어의 사용성 시험(평소 명령 42개, 삭제 명령 7개, 글 표본 6개)은 어느 안에서도 반드시 통과한다."
+        }
+      ],
+      "target_repo": "thisisjun786/psyche",
+      "live_paths": [
+        "crates/contract/",
+        "crates/kit/",
+        "crates/outlets/",
+        "crates/behavior/"
+      ],
+      "ignore_paths": [],
+      "done_when": [
+        "승인을 켠 제품에서는 정해진 외부 발송이 정확한 행위별 확인을 기다린다 (test)",
+        "선언하지 않은 제품과 코딩에서는 추가 확인·차단·값 변경이 각각 0건이다 (test)",
+        "선언으로 기존 승인을 생략하거나 권한을 넓히려 하면 적용되지 않는다 (test)"
+      ],
+      "issues": []
+    },
+    {
       "id": "psyche-core/reference-assembly",
       "kind": "mechanism",
       "tier": "P0",
@@ -1381,6 +1445,151 @@
       }
     },
     {
+      "id": "icarus/kv-context-injection",
+      "kind": "mechanism",
+      "tier": "P1",
+      "milestone": "next",
+      "engine": "icarus",
+      "title": "KV 캐시를 지키는 배경 주입과 압축 모델 선택",
+      "en_title": "KV-cache-friendly context injection and compaction model choice",
+      "refs": [],
+      "adrs": [
+        "0005"
+      ],
+      "status": "planned",
+      "dialogue": "needed",
+      "scene": "며칠 만에 긴 대화로 돌아왔다. 중요한 사실은 압축 뒤에도 남고, 새로 생긴 일만 대화 끝에 짧게 덧붙는다.",
+      "must_keep": [
+        "배경 엔진의 새 내용은 고정 접두부 뒤에만 덧붙이고 이미 보낸 앞부분을 고치지 않는다",
+        "압축할 때 올리는 핵심 사실은 분량을 제한하고 원문 연결과 철회를 유지한다",
+        "캐시 재사용은 공급자가 보고한 사용량으로 확인한다"
+      ],
+      "not_enough": [
+        "접두부 바이트가 같다는 것만 보고 실제로 캐시를 재사용했다고 판단하는 구성",
+        "압축할 때마다 같은 배경을 다시 붙여 분량이 늘어나는 구성",
+        "모델 단가만 비교하고 캐시 재사용과 요약 품질을 빼놓는 비교"
+      ],
+      "current_gap": "`Shortening` 연결 지점은 있지만 핵심 사실을 올리는 방식은 정하지 않았다. 요약 모델을 바꿀 때의 캐시 손익도 측정하지 않았다.",
+      "evidence": [
+        "dialogue-hypothesis-code-check"
+      ],
+      "decision_lines": [
+        {
+          "name": "H-K1 얇은 추가 꼬리",
+          "line": "새로 생긴 차이만 끝에 덧붙인다. `cradle.heard`에서 반복되는 안내 문구도 줄인다."
+        },
+        {
+          "name": "H-K2 압축 때 핵심 사실 승격",
+          "line": "압축하는 순간 `Shortening`으로 분량을 제한한 핵심 사실을 요약 옆에 남긴다."
+        },
+        {
+          "name": "H-K3 이중 캐시 접두부",
+          "line": "오래 고정되는 부분과 가끔 바뀌는 부분을 나누어 캐시 접두부 두 개를 둔다."
+        },
+        {
+          "name": "B2 요약 모델 짝비교",
+          "line": "캐시를 재사용하는 대화 모델과 캐시 재사용이 0인 싼 모델로 같은 대화를 압축해 총비용·지연·품질을 비교한다."
+        }
+      ],
+      "target_repo": "thisisjun786/psyche",
+      "live_paths": [
+        "crates/runtime/src/compact/",
+        "crates/runtime/src/live/",
+        "crates/outlets/",
+        "apps/psyche-core/"
+      ],
+      "ignore_paths": [],
+      "done_when": [
+        "새 소식을 여러 번 붙여도 앞서 보낸 바이트는 바뀌지 않는다 (test)",
+        "압축을 반복해도 핵심 사실은 정한 분량 안에서 한 번만 남고 철회한 사실은 빠진다 (test)",
+        "B2는 같은 대화에서 캐시 읽기·쓰기·출력 토큰과 요약 뒤 정답률을 함께 기록한다 (test)"
+      ],
+      "issues": []
+    },
+    {
+      "id": "icarus/progress-completion-loop",
+      "kind": "mechanism",
+      "tier": "P1",
+      "milestone": "next",
+      "engine": "icarus",
+      "title": "이카루스 진행 판단과 완료 근거 유지",
+      "en_title": "Progress-based loop guard and evidence-backed completion for Icarus",
+      "refs": [],
+      "adrs": [
+        "0004",
+        "0010"
+      ],
+      "status": "planned",
+      "dialogue": "needed",
+      "scene": "테스트를 고치며 여러 번 실패하는 것은 정상이다. 같은 자리에서 맴돌 때만 방향을 바꾸라고 알리고, 요구사항마다 확인한 근거를 끝까지 남긴다.",
+      "must_keep": [
+        "실험 전에 아래 네 결함을 먼저 고치거나 분리해 비교 결과가 왜곡되지 않게 한다",
+        "정상적인 수정과 재시험을 방해하는 거짓 경고는 0건을 목표로 한다",
+        "반복 감지는 알림일 뿐이며 명령을 차단하거나 실행을 끝내지 않는다",
+        "끝나지 않은 요구사항과 근거는 압축과 재개 뒤에도 유지한다"
+      ],
+      "not_enough": [
+        "도구 이름만 세어 서로 다른 실패를 같은 반복으로 보는 구현",
+        "`| tail`이 가린 실패를 성공한 검사로 기록하는 구현",
+        "근거 장부만 추가하고 압축 뒤에 사라지는지 확인하지 않는 구현"
+      ],
+      "current_gap": "`Parts::unfinished` 연결 지점은 있지만 프시케 코어가 쓰지 않는다. 네 결함은 코드로 확인했으며 발생 빈도와 영향은 측정하지 않았다.",
+      "evidence": [
+        "dialogue-hypothesis-code-check"
+      ],
+      "decision_lines": [
+        {
+          "name": "H-I1 수동 계측 기준",
+          "line": "개입하지 않고 진행·반복·완료를 재기만 한다. 다른 가설의 대조군이다."
+        },
+        {
+          "name": "H-I2 요구사항·근거 장부",
+          "line": "요구사항마다 확인한 근거를 적고 `Parts::unfinished`로 압축 뒤에도 남긴다."
+        },
+        {
+          "name": "H-I3 진행 기반 반복 감지",
+          "line": "명령, 오류, 중간 수정, 파이프의 종료 코드를 함께 보고 진전이 없는지 판단한다."
+        },
+        {
+          "name": "H-I4 예산 따로 조정",
+          "line": "압축, 턴 수, 도구 사용의 예산을 서로 독립된 값으로 조정한다."
+        },
+        {
+          "name": "선행 결함 1 · 가려진 실패",
+          "line": "`cargo test | tail`은 마지막 명령의 종료 코드만 남겨 실패한 테스트가 성공으로 보인다 (`catalog.rs:144`, `guards.rs:102-105`)."
+        },
+        {
+          "name": "선행 결함 2 · 거짓 반복 경고",
+          "line": "도구 이름만으로 연속 실패를 센다. 고치면서 다시 시험하는 정상 작업에도 경고가 나온다 (`guards.rs:91-115`)."
+        },
+        {
+          "name": "선행 결함 3 · 빠진 추론량",
+          "line": "배경의 `speak_first`와 `generalize` 판정에 추론량이 전달되지 않는다 (`calls.rs:429-432`)."
+        },
+        {
+          "name": "선행 결함 4 · 조용한 선언 무시",
+          "line": "틀린 도구·기능 이름은 말없이 빠지고, 동반자는 `[coding]` 선언 때문에 업무 지침을 받는다 (`pieria.rs:319-330`)."
+        }
+      ],
+      "target_repo": "thisisjun786/psyche",
+      "live_paths": [
+        "crates/runtime/",
+        "crates/loop/",
+        "crates/tools/",
+        "apps/psyche-core/src/calls.rs",
+        "apps/psyche-core/src/pieria.rs"
+      ],
+      "ignore_paths": [],
+      "done_when": [
+        "파이프 앞의 테스트가 실패하면 성공한 검사로 기록되지 않는다 (test)",
+        "수정할 때마다 오류가 달라지는 세 번의 실패에는 경고하지 않고 같은 실패의 반복에는 경고한다 (test)",
+        "압축과 재개 뒤에도 끝나지 않은 요구사항과 확인한 근거가 남는다 (test)",
+        "배경 판정 요청에 정한 추론량이 실린다 (test)",
+        "평소 명령 42개, 삭제 명령 7개, 글 표본 6개의 사용성 시험을 그대로 통과한다 (test)"
+      ],
+      "issues": []
+    },
+    {
       "id": "pieria/role-prompt-assembly",
       "kind": "mechanism",
       "tier": "P1",
@@ -1815,6 +2024,70 @@
         "A blind sample hides which version produced each answer until ratings are saved (test)",
         "A subject run that leaves RIYA, uses an outside proxy or lowers the output limit is rejected (test)",
         "A Stage 2 item that was used for Stage 1 tuning is rejected (test)"
+      ],
+      "issues": []
+    },
+    {
+      "id": "pieria/irreplaceable-role",
+      "kind": "mechanism",
+      "tier": "P0",
+      "milestone": "next",
+      "engine": "pieria",
+      "title": "피에리아만의 대체 불가능한 역할 재정의",
+      "en_title": "Pieria's irreplaceable role as a behavior engine",
+      "refs": [],
+      "adrs": [
+        "0005",
+        "0010"
+      ],
+      "status": "planned",
+      "dialogue": "needed",
+      "scene": "강한 모델은 말투와 일반 지침을 이미 잘 따른다. 그래도 지금 말을 걸지, 반복된 정정을 습관으로 삼을지, 어떤 배경을 앞에 둘지는 누군가 정해야 한다.",
+      "must_keep": [
+        "피에리아 모듈은 조건 없이 유지한다. 논의 대상은 존폐가 아니라 맡을 역할이다",
+        "실행은 이카루스, 기억·감정은 모이라이, 월드 사건은 크래들이 맡고 피에리아는 이를 다시 구현하지 않는다",
+        "역할마다 피에리아를 켠 경우와 이카루스만 쓴 경우를 같은 모델·추론량·예산으로 비교한다",
+        "직접 1:1 질문에는 사전 판정을 다시 넣지 않고 코딩 성능 저하도 허용하지 않는다"
+      ],
+      "not_enough": [
+        "강한 모델이 이미 하는 일반 훈계를 길게 조립하고 그것을 피에리아의 가치라고 부르는 구성",
+        "네 가설을 한꺼번에 켜서 어느 역할이 효과를 냈는지 구분할 수 없는 비교",
+        "피에리아의 제안을 권한이나 확정으로 취급하거나 모듈 제거를 결론으로 삼는 구성"
+      ],
+      "current_gap": "정적 지시 조립만 보면 강한 모델과 겹쳐 보인다. 개입·습관·맥락 가운데 무엇이 고유한 이득을 내는지 측정하지 않았다.",
+      "evidence": [
+        "dialogue-hypothesis-code-check"
+      ],
+      "decision_lines": [
+        {
+          "name": "H-PR1 개입·타이밍",
+          "line": "말할지 침묵할지와 때를 맡는다. `speak_first`, 여러 사람 대화의 `Turn`, 미결 안건 `decision::question`이 근거다. 한 턴만 보는 모델은 턴이 열리기 전의 개입을 정할 수 없다."
+        },
+        {
+          "name": "H-PR2 반복 정정의 습관화",
+          "line": "모이라이가 사실·취향을 기억하듯 피에리아는 반복된 정정에서 사용자·팀의 행동 습관과 업무 관례를 키운다. `adaptation::Core`가 충돌을 검사하고 코어가 승인한다."
+        },
+        {
+          "name": "H-PR3 전경·배경 지휘",
+          "line": "저장·전달은 이카루스가 맡는다. 피에리아는 `Assembler`·`Advice`·`evidence.rs`로 이번 턴에 앞에 둘 배경 결과와 예산을 고르며 KV 캐시를 깨지 않는다."
+        },
+        {
+          "name": "H-PR4 날씬한 대조군",
+          "line": "피에리아는 살리되 강한 모델이 이미 하는 일반 훈계를 뺀다. 개입·습관·맥락 축에서 이카루스 단독보다 낫고 코딩 회귀가 0건인지 확인한다."
+        }
+      ],
+      "target_repo": "thisisjun786/psyche",
+      "live_paths": [
+        "crates/behavior/",
+        "apps/psyche-core/src/pieria/",
+        "apps/psyche-core/src/pieria.rs"
+      ],
+      "ignore_paths": [],
+      "done_when": [
+        "가설별 비교는 피에리아 구성 하나만 다르고 모델·추론량·예산은 같다 (test)",
+        "놓친 도움과 원치 않은 개입을 각각 세며 침묵이 정답인 사례도 포함한다 (test)",
+        "고른 역할은 자기 축에서 이카루스 단독을 이기고 코딩 회귀는 0건이다 (test)",
+        "배경 근거를 바꿔도 고정 접두부의 바이트는 같다 (test)"
       ],
       "issues": []
     },
@@ -2258,6 +2531,78 @@
       ]
     },
     {
+      "id": "moirai/lightweight-extraction-catalog",
+      "kind": "mechanism",
+      "tier": "P1",
+      "milestone": "next",
+      "engine": "moirai",
+      "title": "모이라이 경량 모델 추출의 최적 지점",
+      "en_title": "Lightweight extraction sweet spot for Moirai",
+      "refs": [],
+      "adrs": [
+        "0001",
+        "0005"
+      ],
+      "status": "planned",
+      "dialogue": "needed",
+      "scene": "긴 대화가 끝났다. 싼 모델이 사용자의 말과 에이전트가 실제로 한 일만 짧게 읽고 기억하며, 나머지는 필요할 때 원문에서 찾는다.",
+      "must_keep": [
+        "네 가설을 같은 문항·읽기 모델·예산으로 비교하고 쓰기 토큰과 회상·정답률을 함께 본다",
+        "원문 연결, 화자 구분, 철회, 좌석 격리는 어느 가설에서도 줄이지 않는다",
+        "조절값 이름을 하나로 통일하고 한 번에 하나씩만 바꿔 원인을 구분한다"
+      ],
+      "not_enough": [
+        "쓰기 토큰만 줄이고 회상이나 정답률 하락을 보고하지 않는 구현",
+        "에이전트 발화를 버리면서 실제 행동과 약속까지 잃는 구현",
+        "현재 기본값을 측정 없이 최적값으로 간주하는 구현"
+      ],
+      "current_gap": "현재 경량 기본값(`tiers.memory()`, 추출 생각 `off`)은 실모델 품질을 측정하지 않았다. H-M3의 50% 넘는 절감도 목표이지 결과가 아니다.",
+      "evidence": [
+        "dialogue-hypothesis-code-check"
+      ],
+      "decision_lines": [
+        {
+          "name": "H-M1 강한 전체 추출",
+          "line": "강한 모델이 대화 전체를 읽는다. 비용보다 품질의 상한을 확인하는 기준이다."
+        },
+        {
+          "name": "H-M2 현재 경량 기본값",
+          "line": "`tiers.memory()` 경로에서 추출의 생각 기능을 끈다. 품질을 아직 측정하지 않은 현재 기본값이다."
+        },
+        {
+          "name": "H-M3 경량 선별 추출 (1순위)",
+          "line": "사용자 발화, 호스트가 확인한 `Did` 행동, 40토큰 비서 요약만 읽는다. LongMemEval S1 쓰기 토큰을 50% 넘게 줄이는 것이 목표다."
+        },
+        {
+          "name": "H-M4 쓰기 없는 원문 색인",
+          "line": "추출 모델을 부르지 않고 원문을 색인한다. 충돌 확인은 읽을 때나 나중으로 미룬다."
+        },
+        {
+          "name": "추출 조절값",
+          "line": "`extract.tier`, `extract.source_filter`, `extract.cadence`, `extract.batch_scope`로 통일한다."
+        },
+        {
+          "name": "회상·충돌 조절값",
+          "line": "`recall.deadline_ms`, `recall.read_tool_fallback`, `conflict.mode`로 통일한다."
+        }
+      ],
+      "target_repo": "thisisjun786/psyche",
+      "live_paths": [
+        "crates/cognition/src/mind/",
+        "crates/cognition/src/moirai/",
+        "apps/psyche-core/src/live/tiers.rs",
+        "apps/psyche-core/evaluation/"
+      ],
+      "ignore_paths": [],
+      "done_when": [
+        "네 가설은 같은 문항과 읽기 모델을 쓰고 정한 조절값만 다르다 (test)",
+        "H-M3은 S1 쓰기 토큰을 H-M2보다 50% 넘게 줄이고 회상·정답률은 떨어지지 않는다 (test)",
+        "실제 행동·약속·수락한 제안은 화자와 함께 남고 원문을 철회하면 평소 회상에서 빠진다 (test)",
+        "H-M4의 쓰기 단계 모델 호출은 0회이고 미룬 충돌 확인은 누락 없이 기록된다 (test)"
+      ],
+      "issues": []
+    },
+    {
       "id": "cradle/people-autonomous-life",
       "kind": "mechanism",
       "tier": "P1",
@@ -2486,6 +2831,76 @@
         "A blind sample hides which system produced each episode until ratings are saved (test)",
         "A subject run that leaves RIYA, uses an outside proxy or lowers the output limit is rejected (test)",
         "A Stage 2 item that was used for Stage 1 tuning is rejected (test)"
+      ],
+      "issues": []
+    },
+    {
+      "id": "cradle/light-world-and-cache-order",
+      "kind": "mechanism",
+      "tier": "P1",
+      "milestone": "next",
+      "engine": "cradle",
+      "title": "크래들 경량 월드와 캐시에 유리한 입력 순서",
+      "en_title": "Light world tiers and cache-friendly input order for Cradle",
+      "refs": [],
+      "adrs": [
+        "0005"
+      ],
+      "status": "planned",
+      "dialogue": "needed",
+      "scene": "사용자가 자리를 비운 사이 인물들은 싼 모델로 하루를 보낸다. 돌아오면 자연스럽게 이야기를 잇고 매 턴 같은 설명을 새로 계산하지 않는다.",
+      "must_keep": [
+        "월드를 꺼도 업무·기억·정체성은 그대로 동작한다",
+        "모이라이의 기억을 월드에 쓰더라도 사적인 원문을 다른 인물에게 드러내지 않는다",
+        "B9~B11로 입력 순서를 바꿔도 모델이 볼 정보와 코드가 하는 검증은 그대로 둔다"
+      ],
+      "not_enough": [
+        "입력 순서만 바꾸고 실제 캐시 재사용과 장면 품질을 확인하지 않는 구현",
+        "계획 ID 목록을 스키마에서 빼면서 없는 계획을 거르는 코드 검사까지 없애는 구현",
+        "세 월드 가설과 세 캐시 수정을 한꺼번에 바꿔 효과를 구분할 수 없는 비교"
+      ],
+      "current_gap": "만남 입력은 늘어나는 `turns`가 `brief`보다 앞이고, 하루 입력은 `now`로 시작하며, 스키마에 계획 ID가 들어간다. 캐시 손실의 크기는 측정하지 않았다.",
+      "evidence": [
+        "dialogue-hypothesis-code-check"
+      ],
+      "decision_lines": [
+        {
+          "name": "H-W1 가벼운 월드",
+          "line": "경량 모델 하나로 최소한의 일상과 만남만 돌린다."
+        },
+        {
+          "name": "H-W2 기억을 잇는 월드",
+          "line": "`with_memories`로 모이라이의 기억을 받아 사용자와의 일이 월드 속 행동에 이어지게 한다."
+        },
+        {
+          "name": "H-W3 단계 분리 월드",
+          "line": "평범한 하루는 경량 모델이, 중요한 만남은 더 강한 모델이 맡는다."
+        },
+        {
+          "name": "B9 늘어나는 대화를 뒤로",
+          "line": "만남 입력에서 계속 늘어나는 `turns`를 변하지 않는 `brief` 뒤로 옮긴다."
+        },
+        {
+          "name": "B10 고정 스키마",
+          "line": "하루 스키마에서 날마다 바뀌는 계획 ID `enum`을 빼고 코드로 ID를 검사한다."
+        },
+        {
+          "name": "B11 현재 시각을 뒤로",
+          "line": "하루 입력의 `now`를 앞부분에서 빼 뒤로 옮긴다."
+        }
+      ],
+      "target_repo": "thisisjun786/psyche",
+      "live_paths": [
+        "crates/world/src/life/",
+        "crates/world/src/draw/",
+        "apps/psyche-core/src/cradle.rs"
+      ],
+      "ignore_paths": [],
+      "done_when": [
+        "같은 만남에서 턴이 늘어도 `brief`까지의 입력 바이트는 같다 (test)",
+        "계획과 시각이 바뀌어도 하루 스키마와 입력 앞부분의 바이트는 같다 (test)",
+        "없는 계획 ID를 고른 답은 코드가 거르고 올바른 나머지 답은 살린다 (test)",
+        "세 월드 가설을 같은 사건·예산으로 비교하며 사적 기억의 원문 노출은 0건이다 (test)"
       ],
       "issues": []
     },
@@ -2856,6 +3271,72 @@
         "checked_at": "2026-12-29",
         "evidence": "Matched the pinned summary, list and 98 briefs. Both rejected 3 invalid maps. All 14 map and 118 CI tests passed, including review, rollback, card publication and Scope Canary."
       }
+    },
+    {
+      "id": "larnax/context-kit-composition",
+      "kind": "mechanism",
+      "tier": "P0",
+      "milestone": "next",
+      "engine": "larnax",
+      "title": "한 제품 안의 일상·비개발·코딩 맥락 조합과 전환",
+      "en_title": "Compose and switch task contexts inside one multi-purpose product",
+      "refs": [],
+      "adrs": [
+        "0005",
+        "0010"
+      ],
+      "status": "planned",
+      "dialogue": "needed",
+      "scene": "LINA에게 저녁 약속을 상의하다가 보고서를 맡기고 바로 코드 수정을 부탁한다. 작업에 맞게 도구와 행동이 바뀌고 앞선 맥락은 서로 방해하지 않는다.",
+      "must_keep": [
+        "프시케는 다양한 에이전트 서비스에 꽂는 범용 시스템이다. 코딩 코어와 동반자 코어로 나누지 않는다",
+        "한 제품이 일상·비개발·코딩을 함께 맡는 것을 기본 사례로 삼고 단일 목적 서비스도 같은 방식으로 지원한다",
+        "별도 프로필 체계 없이 라르낙스 키트를 확장해 도구·행동·배경 엔진을 현재 작업에 맞게 조합한다",
+        "맥락 사이의 간섭과 잘못된 차단은 0건을 목표로 하고 전환해도 고정 접두부를 유지한다"
+      ],
+      "not_enough": [
+        "제품을 코딩용과 동반자용으로 갈라 한 제품의 여러 일을 막는 구성",
+        "전환할 때마다 도구 목록이나 고정 지시를 바꿔 캐시를 잃는 구성",
+        "이름을 잘못 적은 선언을 조용히 무시해 기능이 빠진 채 실행하는 구성"
+      ],
+      "current_gap": "기본 동반자가 `[coding]`을 선언해 업무 지침을 받는다. 선언한 기능·도구 이름이 틀리면 키트가 말없이 빠진다. 세션 안의 맥락 전환은 측정하지 않았다.",
+      "evidence": [
+        "dialogue-hypothesis-code-check"
+      ],
+      "decision_lines": [
+        {
+          "name": "H-C1 선언 엄격화",
+          "line": "에이전트 한 명이 `conduct: work | conversation`을 직접 선언한다. 없는 도구·방법은 시작할 때 어느 이름이 틀렸는지 알려 준다."
+        },
+        {
+          "name": "H-C2 라르낙스 키트 묶음",
+          "line": "`opening`, `tiers`, 도구, 최소 행동 지침을 키트 하나로 묶는다. 별도 프로필 체계는 만들지 않는다."
+        },
+        {
+          "name": "H-C3 공유 접두부와 맥락 쪽지",
+          "line": "한 세션에서 KV 접두부를 공유하고 뒤에 붙이는 짧은 맥락 쪽지로 일상·비개발·코딩을 오간다."
+        },
+        {
+          "name": "H-C4 최소 전경",
+          "line": "앞에는 최소 정체성만 두고 나머지는 배경 추출과 필요할 때의 회상에 맡긴다."
+        }
+      ],
+      "target_repo": "thisisjun786/psyche",
+      "live_paths": [
+        "crates/method/",
+        "crates/contract/",
+        "crates/behavior/",
+        "crates/kit/",
+        "apps/psyche-core/"
+      ],
+      "ignore_paths": [],
+      "done_when": [
+        "한 세션에서 일상→비개발→코딩→일상으로 바꿔도 각 작업에 무관한 지시·도구 호출은 0건이다 (test)",
+        "맥락을 바꿔도 고정 접두부와 도구 정의의 직렬화 바이트는 같다 (test)",
+        "이름이 틀린 도구·방법·기능 선언은 시작 시 해당 이름과 함께 알려진다 (test)",
+        "평소 명령 42개, 삭제 명령 7개, 글 표본 6개의 사용성 시험을 그대로 통과한다 (test)"
+      ],
+      "issues": []
     },
     {
       "id": "riya/core-routed-gateway",

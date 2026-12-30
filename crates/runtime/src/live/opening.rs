@@ -74,7 +74,27 @@ fn remaining_retry_ms(items: &[Item], run_id: RunId, failures: u64) -> u64 {
     fallback
 }
 
+pub(super) struct Deferred {
+    clean: bool,
+}
+
 impl Driver {
+    pub(super) async fn resume_deferred(&mut self) -> Result<Status, Error> {
+        let Some(restart) = &self.deferred else {
+            return Ok(Status::Late);
+        };
+        let items = self.session.items()?.to_vec();
+        if self.run.retry {
+            self.delay = remaining_retry_ms(&items, self.session.run(), self.run.fails);
+        }
+        // Failed recovery still owns a crash, not a clean park. Keep the
+        // marker through reconciliation and the last health check.
+        self.resume(&items, None, restart.clean).await?;
+        self.check_health()?;
+        self.deferred = None;
+        Ok(Status::Taken)
+    }
+
     pub(super) async fn open(
         app: Icarus,
         key: SessionKey,
@@ -253,6 +273,7 @@ impl Driver {
             opened,
             feed,
             active,
+            deferred: None,
             held,
             workers,
             children: Default::default(),
@@ -305,6 +326,11 @@ impl Driver {
         let finished = d.app.child && items.iter().any(|i| matches!(i.event, Entry::Ended { .. }));
         if finished {
             d.active = false;
+        } else if active && !d.app.child && !d.app.parts.auto_resume {
+            if first.is_some() {
+                return Err(Error::Busy);
+            }
+            d.deferred = Some(Deferred { clean });
         } else {
             let first = first.filter(|_| !d.app.child || !d.active);
             d.resume(&items, first, clean).await?;

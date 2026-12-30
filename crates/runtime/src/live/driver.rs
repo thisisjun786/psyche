@@ -24,6 +24,7 @@ pub(super) struct Driver {
     pub(super) opened: u64,
     pub(super) feed: Feed,
     pub(super) active: bool,
+    pub(super) deferred: Option<opening::Deferred>,
     /// A previously committed end and the workers still to probe before release.
     pub(super) held: Option<Vec<Module>>,
     pub(super) workers: Option<Workers>,
@@ -553,7 +554,7 @@ impl Driver {
             {
                 self.worker_progress(worker, false).await?;
             }
-            if self.cut().await? && self.active {
+            if self.cut().await? && self.active && self.deferred.is_none() {
                 self.session.note("parked").await?;
             }
         }
@@ -561,9 +562,9 @@ impl Driver {
     }
 
     async fn drive(&mut self, rx: &mut mpsc::UnboundedReceiver<Queued>) -> Result<(), Error> {
-        // On recovery, only a successful probe clears an exhausted streak.
-        // Accept incoming words and stop requests, but hold all queued effects.
-        while self.needs_repair() {
+        // Host permission and worker repair are independent. Neither can
+        // release the other, even when a probe arrives before the first command.
+        while self.deferred.is_some() || self.needs_repair() {
             tokio::select! {
                 biased;
                 module = self.app.health.stopped() => return Err(Error::Unavailable(module)),

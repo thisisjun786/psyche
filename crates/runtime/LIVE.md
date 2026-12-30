@@ -124,7 +124,7 @@ the complete recorded pair, including plug text. Both parts must match
 the same form exactly. Older journals without caller boundaries accept
 only the complete pair. Supply any recorded model change. The runtime
 reuses the frozen instructions without calling instruction outlets again.
-New words on an unfinished run
+By default, `Parts::auto_resume` is true. New words on an unfinished run
 arrive as `Boundary` before recovery. The writer reconciles recorded worker
 identities before publishing events. An unknown outward result stays in
 history. A repeat proposal with the same tool and arguments needs explicit
@@ -133,6 +133,30 @@ The new question carries `Reason::RetryPermission` so a client can keep
 the duplicate warning visible after a restart. Unattended callers should
 decline both `Reason::Unknown` and `Reason::RetryPermission`, as well as any
 permission whose `proposed` sequence is at or below `live.opened_at()`.
+
+To compare a delivery ledger with the journal before continuing, set
+`parts.auto_resume = false` before `Icarus::new(parts)`. Open with
+`How::Resume` or `How::Either` and `first = None`. New and idle sessions
+still accept a first message normally. For an unfinished run, opening
+validates and replays history, repairs a doubtful tail and applies withdrawals.
+It holds the writer but starts no model request, tool retry or child.
+Inspect `events_after(0)` for history and `events()` for pending questions.
+An existing external command may still be running.
+
+- Opening an unfinished run with words, calling `say` or answering a question
+  while deferred returns `Error::Busy`. No message or decision is accepted.
+- `live.resume().await?` reconciles workers and resumes normal recovery,
+  including approval checks. While a worker needs repair, it returns
+  `Error::Busy`. Retry after the successful probe. One caller gets `Status::Taken`.
+  With no deferred run, including after stop, it returns `Status::Late`.
+- `live.stop().await?` checks outstanding launches and stops children without
+  retrying work. An unknown external result stays unknown. Wait for
+  `Stopped::Stopped` before using `say` for a fresh turn. A survivor report
+  or an error leaves termination unconfirmed. A deferred stop retains the
+  child key for repeated checks until its worker is confirmed gone.
+- `close` or dropping the last handle releases the writer without recording
+  a clean park or a terminal outcome for the deferred run. Await `close` for
+  confirmation. The next opening uses its own `auto_resume` setting.
 
 If a worker exhausts its retries while the final answer is being recorded,
 resume without new words so the worker can confirm recovery. Until then,
@@ -154,7 +178,7 @@ names and PIDs, or that exit could not be confirmed. A stop cannot report
 success while that check still fails. Closing and reopening keeps the check
 in force until the adapter confirms the command is gone.
 
-On reopening, if Psyche cannot confirm that a child's command ended, it
+During automatic recovery, if Psyche cannot confirm that a child's command ended, it
 reports the outcome as unknown and warns that the command may still be running.
 Psyche then stops watching that command and does not block new outward actions because of it.
 

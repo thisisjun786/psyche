@@ -99,6 +99,23 @@ pub(super) async fn restore(
 }
 
 impl Driver {
+    pub(in crate::live) async fn stop_recovered(&mut self) -> Result<(), Error> {
+        // Stop is durable. An in-memory Cut would see an empty worker queue
+        // and falsely confirm exit. Check the journal's identities instead,
+        // including when the previous writer died after recording Stop.
+        self.queue.clear();
+        let items = self.session.items()?.to_vec();
+        let left = workers::settle(&mut self.session, &items, self.workers.as_mut(), true).await?;
+        if self.run.state == State::Stopping {
+            self.input(Input::Gone {
+                cut: self.run.cuts,
+                sure: left.is_empty(),
+            })
+            .await?;
+        }
+        Ok(())
+    }
+
     pub(super) async fn resume(
         &mut self,
         items: &[Item],

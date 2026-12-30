@@ -18,6 +18,8 @@ struct State {
     expire: Notify,
     requests: std::sync::Mutex<Vec<String>>,
     checks: AtomicUsize,
+    model_calls: AtomicUsize,
+    child_opens: AtomicUsize,
     /// What the parent's plug heard after each stop.
     stops: std::sync::Mutex<Vec<bool>>,
 }
@@ -106,6 +108,7 @@ impl Model for Survey {
         wire: &'a Wire,
         cancel: &'a Cancel,
     ) -> BoxFuture<'a, Result<Box<dyn Answering + 'a>, ModelError>> {
+        self.1.model_calls.fetch_add(1, SeqCst);
         let text = String::from_utf8_lossy(&wire.plain);
         let update = text.contains("change course");
         let body = String::from_utf8_lossy(&wire.bytes);
@@ -164,10 +167,15 @@ fn parts(dir: &Path, format: Format, state: &Arc<State>) -> Parts {
     })
     .unwrap();
     parts.hands = Some(adapter.clone());
-    parts.child_hands = Some(Arc::new(move |_, _| Ok(adapter.clone())));
+    parts.child_hands = Some(Arc::new(move |_, _| {
+        adapter.0.child_opens.fetch_add(1, SeqCst);
+        Ok(adapter.clone())
+    }));
     parts
 }
 
+#[path = "deferred.rs"]
+mod deferred;
 #[path = "renew.rs"]
 mod renew;
 
@@ -315,7 +323,7 @@ fn warning(text: &str) {
     );
 }
 
-async fn reopen_words(format: Format, exit: Exit, name: &str) {
+async fn worker_process(format: Format) {
     if let Some(path) = std::env::var_os(KILL) {
         let path = Path::new(&path);
         let state = Arc::new(State::default());
@@ -324,24 +332,32 @@ async fn reopen_words(format: Format, exit: Exit, name: &str) {
         println!("\nworker-released");
         std::future::pending::<()>().await;
     }
+}
+
+fn kill_worker(dir: &Path, name: &str) {
+    let mut process = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", name, "--nocapture"])
+        .env(KILL, dir)
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    assert!(
+        BufReader::new(process.stdout.take().unwrap())
+            .lines()
+            .any(|line| line.unwrap() == "worker-released")
+    );
+    process.kill().unwrap();
+    assert!(!process.wait().unwrap().success());
+}
+
+async fn reopen_words(format: Format, exit: Exit, name: &str) {
+    worker_process(format).await;
     let dir = tempfile::tempdir().unwrap();
     let state = Arc::new(State::default());
     let app = application(dir.path(), format, &state);
     let settings = opening(dir.path(), format);
     let previous = if exit == Exit::Kill {
-        let mut process = Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", name, "--nocapture"])
-            .env(KILL, dir.path())
-            .stdout(Stdio::piped())
-            .spawn()
-            .unwrap();
-        assert!(
-            BufReader::new(process.stdout.take().unwrap())
-                .lines()
-                .any(|line| line.unwrap() == "worker-released")
-        );
-        process.kill().unwrap();
-        assert!(!process.wait().unwrap().success());
+        kill_worker(dir.path(), name);
         None
     } else {
         let live = start(&app, &state, settings.clone()).await;

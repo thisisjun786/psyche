@@ -1098,9 +1098,14 @@
         "review-senpi",
         "icarus-session-admission",
         "icarus-session-replay",
-        "tool-output-boundary"
+        "tool-output-boundary",
+        "deferred-live-recovery"
       ],
       "decision_lines": [
+        {
+          "name": "Host-controlled recovery",
+          "line": "Keep automatic resume by default. A host can defer execution, inspect receipts and stop or resume through the same writer."
+        },
         {
           "name": "Tool result boundary",
           "line": "Messages, Responses and Chat mark tool results as data only. Escape both literal markers on the wire and keep the journal unchanged."
@@ -1130,7 +1135,7 @@
       "ignore_paths": [],
       "done_when": [
         "승인된 도구 호출도 저널 시작 기록 커밋 전에는 실행되지 않는다 (test)",
-        "실행 중 크래시 후 저널 재생 시 이미 시작된 외부 호출을 확인 없이 반복하지 않는다 (test)",
+        "Recovery checks outward effects before retry. Deferred open starts no model, tool or child (test)",
         "응답이 중간에 잘리면 앞부분에 완전한 도구 호출이 있어도 아무 도구도 실행하지 않는다 (test)",
         "권한 또는 예산 검사가 빠지거나 오류를 내면 실행을 시작하지 않는다 (test)",
         "승인 대기 중 다른 대화가 진행되고 재시작 후 승인하면 저장한 지점부터 한 번만 이어 간다 (test)",
@@ -1145,12 +1150,13 @@
         252,
         253,
         479,
-        487
+        487,
+        497
       ],
       "proof": {
-        "commit": "b4f3c4fcfdf309306da9959bb744ced8b1b53ce6",
-        "checked_at": "2026-12-28",
-        "evidence": "Locked workspace nextest passed 2620, skipped 63. All 20 doctests and four repository checks passed. Eight guarantees verified. Plug checks caught identity, reuse, cancellation and safety faults."
+        "commit": "b7a30c9ffdaff5e9156e378e7457d8e3b752bff2",
+        "checked_at": "2026-12-30",
+        "evidence": "All 624 runtime tests passed, including nine deferred recovery tests. All 25 workspace doctests and the repository checks passed."
       }
     },
     {

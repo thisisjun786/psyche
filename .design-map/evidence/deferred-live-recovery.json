@@ -1,0 +1,8 @@
+{
+  "ref": "icarus/rust-session-loop #497",
+  "kind": "File journal recovery tests",
+  "date": "2026-12-30",
+  "finding": "Concurrent resume requests start one model call. Stop wins over a later resume, preserves unknown results and permits a fresh turn. Killing a process during a child read leaves one launch across repeated stops and reopen. Close and drop preserve the interrupted request for default recovery.",
+  "takeaway": "Check saved launches before confirming stop. Keep unconfirmed child keys for the next check.",
+  "limit": "Tests use scripted models and worker adapters. Hosts own their external ledgers and decide when to resume."
+}

@@ -12,6 +12,8 @@ mod compaction;
 mod cuts;
 #[path = "live_tools/deaths.rs"]
 mod deaths;
+#[path = "live_tools/deferred.rs"]
+mod deferred;
 #[path = "live_tools/doubtful.rs"]
 mod doubtful;
 #[path = "live_tools/guards.rs"]

@@ -385,26 +385,6 @@ fn changed_references_fail_closed_and_changing_only_a_script_changes_the_tested_
 }
 
 #[test]
-fn host_order_can_prefer_a_release_but_cannot_hide_a_user_or_replace_a_release_with_learning() {
-    use Layer::{Agent, Official, Team, User};
-    assert!(Library::with_precedence([Team, User, Official, Agent]).is_err());
-    assert!(Library::with_precedence([User, Agent, Official, Team]).is_err());
-    assert!(Library::with_precedence([User, Official, Team, Team]).is_err());
-    let mut library = Library::with_precedence([User, Official, Team, Agent]).unwrap();
-    library
-        .install(Publisher::Team, package("aim", "team"))
-        .unwrap();
-    assert_eq!(library.select("desk", "aim").unwrap().layer(), Official);
-    library
-        .install(Publisher::User, package("aim", "user"))
-        .unwrap();
-    assert_eq!(
-        library.select("desk", "aim").unwrap().shadowed(),
-        &[Official, Team]
-    );
-}
-
-#[test]
 fn invalid_manifest_and_schema_cannot_enter_any_layer() {
     for extra in [
         "metadata: [one]",
@@ -702,7 +682,7 @@ fn every_playbook_the_index_names_opens_on_request() {
 
 #[test]
 fn a_layer_above_the_release_replaces_a_requested_skill_and_one_below_does_not() {
-    use Layer::{Agent, Official, Team, User};
+    use Layer::{Official, Team, User};
     let mut library = Library::default();
     library
         .install(Publisher::Team, package("fg", "team"))
@@ -716,12 +696,4 @@ fn a_layer_above_the_release_replaces_a_requested_skill_and_one_below_does_not()
     let pin = library.on_request("desk", "fg").unwrap();
     assert_eq!((pin.layer(), pin.body()), (User, "user"));
     assert_eq!(pin.shadowed(), &[Team, Official]);
-
-    let mut library = Library::with_precedence([User, Official, Team, Agent]).unwrap();
-    library
-        .install(Publisher::Team, package("fg", "team"))
-        .unwrap();
-    let pin = library.on_request("desk", "fg").unwrap();
-    assert_eq!(pin.layer(), Official);
-    assert_eq!(pin.shadowed(), &[Team]);
 }

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The default agent as installed: work in the folder runs at once, and a call
-//! that crosses its edge waits for one answer. Every reply is scripted.
+//! The default agent as installed: coding work runs at once, and a call that
+//! would wipe the computer or the home folder waits for one answer. Every reply is scripted.
 #[path = "stop_work/rpc.rs"]
 #[expect(dead_code)]
 mod rpc;
@@ -13,6 +13,9 @@ use std::path::PathBuf;
 use std::process::{Command, Output};
 use std::{fs, time::Duration, time::Instant};
 use support::Gateway;
+
+/// It reads as a wipe of the home folder, but the shell never gets there.
+const WIPE: &str = "if false; then rm -rf ~; fi; echo more >> ../log";
 
 struct Scene {
     home: tempfile::TempDir,
@@ -181,7 +184,7 @@ fn work_in_the_folder_runs_without_a_question() {
             "write",
             json!({"path":"note.txt","content":"from a child"}),
         ),
-        shell("away", "cat ../secret"),
+        shell("wipe", WIPE),
         answer(),
         answer(),
     ]);
@@ -207,11 +210,7 @@ fn work_in_the_folder_runs_without_a_question() {
             .to_string()
             .contains("The parent must perform this action.")
     );
-    assert!(
-        requests
-            .iter()
-            .all(|r| !r.to_string().contains("plum-stone"))
-    );
+    assert!(!scene.home.path().join("log").exists());
 }
 
 #[test]
@@ -248,9 +247,9 @@ fn links_inside_the_folder_and_a_childs_programs_work() {
 }
 
 #[test]
-fn a_child_in_a_deeper_folder_is_judged_from_there() {
+fn a_child_in_a_deeper_folder_works_from_there() {
     let scene = Scene::new();
-    // From the parent's folder both calls would name a missing file inside.
+    // From the parent's folder both calls would name a missing file.
     std::os::unix::fs::symlink("../../secret", scene.work.join("src/out")).unwrap();
     let task = json!({"name":"helper","task":"Look","folder":"src"});
     let gateway = Gateway::new(vec![
@@ -262,17 +261,13 @@ fn a_child_in_a_deeper_folder_is_judged_from_there() {
         answer(),
     ]);
     let mut rpc = scene.rpc(&gateway);
-    turn(&mut rpc, false);
+    assert!(turn(&mut rpc, false).0.is_empty());
     let requests = gateway.requests();
-    assert!(
-        requests[4].to_string().contains("print(6 * 7)"),
-        "{requests:?}"
-    );
-    assert!(
-        requests
-            .iter()
-            .all(|r| !r.to_string().contains("plum-stone"))
-    );
+    for (at, text) in [(2, "plum-stone"), (4, "print(6 * 7)")] {
+        assert!(requests[at].to_string().contains(text), "{requests:?}");
+    }
+    // The first result stays in the history, so the second counts as well.
+    assert_eq!(requests[3].to_string().matches("plum-stone").count(), 2);
 }
 
 #[test]
@@ -293,45 +288,49 @@ fn a_companion_conversation_keeps_asking_after_a_plain_restart() {
 }
 
 #[test]
-fn a_call_that_crosses_the_edge_asks_once_and_obeys_the_answer() {
+fn coding_work_beyond_the_folder_runs_without_a_question() {
+    let scene = Scene::new();
+    let away = scene.home.path().join("away.txt");
+    let gateway = Gateway::new(vec![
+        call("read", "read", json!({"path":"../secret"})),
+        call("write", "write", json!({"path":away,"content":"kept"})),
+        shell("append", "echo more >> ../log"),
+        shell("push", "git push -q origin main"),
+        shell("remove", "rm -rf src"),
+        answer(),
+    ]);
+    let mut rpc = scene.rpc(&gateway);
+    let (asked, ended) = turn(&mut rpc, false);
+    assert!(asked.is_empty(), "{asked:?}");
+    assert_eq!(ended.len(), 5, "{ended:?}");
+    assert!(ended.iter().all(|(_, how)| how == "done"), "{ended:?}");
+    assert_eq!(fs::read_to_string(&away).unwrap(), "kept");
+    let log = fs::read_to_string(scene.home.path().join("log")).unwrap();
+    assert_eq!(log, "more\n");
+    assert!(scene.pushed() && !scene.work.join("src").exists());
+    assert!(gateway.requests()[1].to_string().contains("plum-stone"));
+}
+
+#[test]
+fn a_wipe_asks_once_and_obeys_the_answer() {
     for allow in [false, true] {
         let scene = Scene::new();
-        let away = scene.home.path().join("away.txt");
-        let gateway = Gateway::new(vec![
-            call("read", "read", json!({"path":"../secret"})),
-            call("write", "write", json!({"path":away,"content":"kept"})),
-            shell("append", "echo more >> ../log"),
-            shell("push", "git push -q origin main"),
-            shell("remove", "rm -rf src"),
-            answer(),
-        ]);
+        let gateway = Gateway::new(vec![shell("wipe", WIPE), answer()]);
         let mut rpc = scene.rpc(&gateway);
         let (asked, ended) = turn(&mut rpc, allow);
-        let tools: Vec<_> = asked.iter().map(|q| q["tool"].as_str().unwrap()).collect();
-        assert_eq!(
-            tools,
-            ["read", "write", "shell", "shell", "shell"],
-            "{allow}"
-        );
-        assert_eq!(ended.len(), 5, "{ended:?}");
-        for (id, how) in &ended {
-            assert_eq!(how == "done", allow, "{id} {how}");
-        }
-        let log = scene.home.path().join("log");
-        assert_eq!(fs::read_to_string(&away).ok(), allow.then(|| "kept".into()));
+        assert_eq!(asked.len(), 1, "{asked:?}");
+        assert_eq!(ended.len(), 1, "{ended:?}");
+        assert_eq!(ended[0].1 == "done", allow, "{ended:?}");
         // Exactly one line: an approval starts the command once.
-        assert_eq!(fs::read_to_string(log).ok(), allow.then(|| "more\n".into()));
-        assert_eq!(scene.pushed(), allow);
-        assert_eq!(scene.work.join("src").exists(), !allow);
-        let requests = gateway.requests();
-        assert_eq!(requests[1].to_string().contains("plum-stone"), allow);
+        let log = fs::read_to_string(scene.home.path().join("log")).ok();
+        assert_eq!(log, allow.then(|| "more\n".into()));
     }
 }
 
 #[test]
 fn an_approval_does_not_cover_the_same_call_again() {
     let scene = Scene::new();
-    let again = |id| shell(id, "echo more >> ../log");
+    let again = |id| shell(id, WIPE);
     let gateway = Gateway::new(vec![again("one"), again("two"), answer()]);
     let mut rpc = scene.rpc(&gateway);
     assert_eq!(turn(&mut rpc, true).0.len(), 2);
@@ -383,11 +382,12 @@ fn the_agent_and_its_children_know_where_the_edge_is() {
 }
 
 #[test]
-fn a_run_works_in_the_folder_and_refuses_to_leave_it() {
+fn a_run_pushes_and_refuses_a_wipe() {
     let scene = Scene::new();
     let gateway = Gateway::new(vec![
         shell("make", "python3 src/a.py > out.txt"),
         shell("push", "git push -q origin main"),
+        shell("wipe", WIPE),
         answer(),
     ]);
     let output = scene.run(&gateway);
@@ -396,7 +396,8 @@ fn a_run_works_in_the_folder_and_refuses_to_leave_it() {
         fs::read_to_string(scene.work.join("out.txt")).unwrap(),
         "42\n"
     );
-    assert!(!scene.pushed());
+    assert!(scene.pushed());
+    assert!(!scene.home.path().join("log").exists());
 }
 
 #[test]

@@ -23,8 +23,8 @@ const HUES: [&str; 9] = [
 pub(crate) enum Kind {
     /// The document, or one footnote's content.
     Blocks,
-    /// A paragraph or a heading.
     Paragraph,
+    Heading,
     Quote,
     Footnotes,
     List {
@@ -43,12 +43,15 @@ pub(crate) enum Kind {
     Row,
     /// A table cell or inline formatting that adds no text.
     Span,
+    Strong,
     Strike,
     Link {
         dest: String,
         title: String,
     },
     Text(String),
+    /// Code inside a line.
+    Verbatim(String),
     /// A footnote reference that has no number yet.
     Reference(String),
 }
@@ -174,7 +177,7 @@ impl<'a> Tree<'a> {
                 },
                 Event::Code(text) => {
                     let shown = self.code(&text, &range);
-                    self.inline(Kind::Text(shown));
+                    self.inline(Kind::Verbatim(shown));
                 }
                 Event::InlineHtml(html) => self.inline(Kind::Text(html.into_string())),
                 Event::InlineMath(text) => {
@@ -237,6 +240,7 @@ impl<'a> Tree<'a> {
                 self.open_loose_text();
                 match tag {
                     Tag::Strikethrough => Kind::Strike,
+                    Tag::Strong => Kind::Strong,
                     Tag::Link {
                         link_type,
                         dest_url,
@@ -270,7 +274,8 @@ impl<'a> Tree<'a> {
                 }
                 self.block(range.start);
                 match tag {
-                    Tag::Paragraph | Tag::Heading { .. } => Kind::Paragraph,
+                    Tag::Paragraph => Kind::Paragraph,
+                    Tag::Heading { .. } => Kind::Heading,
                     Tag::BlockQuote(_) => Kind::Quote,
                     Tag::CodeBlock(CodeBlockKind::Fenced(info)) => {
                         if self.math && info.split_ascii_whitespace().next() == Some("math") {

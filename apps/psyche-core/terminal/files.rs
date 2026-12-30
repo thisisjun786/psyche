@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-use crate::editor::clip;
+use crate::answer::diff_ink;
+use crate::style::{Ink, Line, keys};
 use std::fs::File;
 use std::io::Read;
 use std::path::Path;
@@ -14,7 +15,7 @@ pub(crate) struct Files {
     branch: String,
     changes: Vec<Change>,
     selected: usize,
-    code: Vec<String>,
+    code: Vec<Line>,
     offset: usize,
 }
 
@@ -22,6 +23,66 @@ struct Change {
     status: String,
     path: Vec<u8>,
     label: String,
+    /// Changes since the last commit, when Git can compare the file as text.
+    diff: Option<Diff>,
+}
+
+#[derive(Default)]
+struct Diff {
+    added: usize,
+    removed: usize,
+    hunks: String,
+}
+
+impl Diff {
+    /// Added and removed lines, as in `  +3 -1`. Nothing for a side without any.
+    fn counts(added: usize, removed: usize) -> Line {
+        let mut line = Line::default();
+        for (ink, sign, count) in [(Ink::Added, '+', added), (Ink::Failed, '-', removed)] {
+            if count > 0 {
+                line.push(Ink::Text, if line.is_empty() { "  " } else { " " });
+                line.push(ink, &format!("{sign}{count}"));
+            }
+        }
+        line
+    }
+
+    /// Each hunk with the number a line has in the new file, or had in the old one.
+    fn rows(&self) -> Vec<Line> {
+        let (mut old, mut new) = (0, 0);
+        let mut rows = Vec::new();
+        for line in self.hunks.lines() {
+            if let Some((from, to)) = hunk(line) {
+                (old, new) = (from, to);
+                if !rows.is_empty() {
+                    rows.push(Line::new(Ink::Muted, "   ..."));
+                }
+                continue;
+            }
+            let ink = diff_ink(line);
+            let number = match ink {
+                Ink::Failed => old,
+                _ => new,
+            };
+            // "\\ No newline at end of file" describes the line above it.
+            if line.starts_with('\\') {
+                rows.push(Line::new(Ink::Muted, format!("      {line}")));
+                continue;
+            }
+            old += usize::from(ink != Ink::Added);
+            new += usize::from(ink != Ink::Failed);
+            let line = line.replace('\t', "    ");
+            rows.push(Line::new(Ink::Muted, format!("{number:>4}  ")).with(ink, line));
+        }
+        rows
+    }
+}
+
+/// Where a hunk starts in the old and the new file, from `@@ -3,2 +3,4 @@`.
+fn hunk(line: &str) -> Option<(usize, usize)> {
+    let mut parts = line.strip_prefix("@@ -")?.split(" +");
+    let mut start = || parts.next()?.split([',', ' ']).next()?.parse().ok();
+    Some((start()?, start()?))
 }
 
 impl Files {
@@ -44,11 +105,18 @@ impl Files {
         }
     }
 
-    pub fn summary(&self) -> String {
+    pub fn summary(&self) -> Line {
         if self.root.is_none() {
-            return "Git unavailable".into();
+            return Line::new(Ink::Muted, "Git unavailable");
         }
-        format!("{}  {} changed", self.branch, self.changes.len())
+        let changed = format!("  {} changed", self.changes.len());
+        let mut line = Line::new(Ink::Text, &self.branch).with(Ink::Muted, changed);
+        let diffs = || self.changes.iter().filter_map(|c| c.diff.as_ref());
+        line.append(&Diff::counts(
+            diffs().map(|d| d.added).sum(),
+            diffs().map(|d| d.removed).sum(),
+        ));
+        line
     }
 
     pub fn select(&mut self, delta: isize) {
@@ -68,13 +136,17 @@ impl Files {
             return;
         };
         self.offset = 0;
+        if let Some(diff) = change.diff.as_ref().filter(|diff| !diff.hunks.is_empty()) {
+            self.code = diff.rows();
+            return;
+        }
         self.code = match preview(root, &change.path) {
-            Some(text) if text.is_empty() => vec!["(empty file)".into()],
+            Some(text) if text.is_empty() => vec![Line::new(Ink::Muted, "(empty file)")],
             Some(text) => text
                 .lines()
-                .map(|line| line.replace('\t', "    "))
+                .map(|line| Line::new(Ink::Text, line.replace('\t', "    ")))
                 .collect(),
-            None => vec!["Preview unavailable".into()],
+            None => vec![Line::new(Ink::Muted, "Preview unavailable")],
         };
     }
 
@@ -95,54 +167,61 @@ impl Files {
         height.saturating_sub(self.list_size(height) + 3).max(1) as isize
     }
 
-    pub fn rows(&self, columns: usize, height: usize) -> Vec<String> {
+    pub fn rows(&self, columns: usize, height: usize) -> Vec<Line> {
         if columns == 0 || height == 0 {
             return vec![];
         }
+        let muted = |text: &str| Line::new(Ink::Muted, text).clip(columns);
         let Some(selected) = self.changes.get(self.selected) else {
-            let message = if self.root.is_some() {
+            return vec![muted(if self.root.is_some() {
                 "No changed files"
             } else {
                 "Git unavailable"
-            };
-            return vec![clip(message, columns)];
+            })];
         };
         let mut rows = Vec::new();
         if height >= 4 {
-            rows.push(clip("Changed files  Up/Down", columns));
+            let mut header = Line::new(Ink::Muted, "Changed files  ");
+            header.append(&keys(&[("up/down", "select")], columns));
+            rows.push(header.clip(columns));
         }
         let count = self.list_size(height);
         let start = (self.selected + 1).saturating_sub(count);
         for (i, change) in self.changes[start..start + count].iter().enumerate() {
-            let mark = if start + i == self.selected { '>' } else { ' ' };
-            let line = if columns < 10 {
-                format!("{mark} {}", change.label)
-            } else {
-                format!("{mark} {} {}", change.status, change.label)
-            };
-            rows.push(clip(&line, columns));
+            let chosen = start + i == self.selected;
+            let mut line = Line::new(Ink::Accent, if chosen { "\u{276f} " } else { "  " });
+            if columns >= 10 {
+                line.push(Ink::Muted, &format!("{} ", change.status));
+            }
+            line.push(if chosen { Ink::Text } else { Ink::Muted }, &change.label);
+            let diff = change.diff.as_ref();
+            let counts = diff.map_or_else(Line::default, |d| Diff::counts(d.added, d.removed));
+            // The counts go first when there is no room for a useful name.
+            if columns >= counts.width() + 20 {
+                line = line.clip(columns - counts.width());
+                line.append(&counts);
+            }
+            rows.push(line.clip(columns));
         }
         if rows.len() == height {
             return rows;
         }
         if height - rows.len() >= 2 {
             let name = selected.label.rsplit('/').next().unwrap_or_default();
-            rows.push(clip(&format!("-- {name} --"), columns));
+            let line = Line::new(Ink::Muted, "-- ").with(Ink::Text, name);
+            rows.push(line.with(Ink::Muted, " --").clip(columns));
         }
         if self.code.is_empty() {
-            rows.push(clip("Enter to preview", columns));
+            rows.push(keys(&[("enter", "preview")], usize::MAX).clip(columns));
             return rows;
         }
         let room = height - rows.len();
         let hint = room > 1 && self.code.len() > room;
-        for line in self.code[self.offset..]
-            .iter()
-            .take(room - usize::from(hint))
-        {
-            rows.push(clip(line, columns));
-        }
+        let code = self.code[self.offset..].iter();
+        let shown = code.take(room - usize::from(hint));
+        rows.extend(shown.map(|line| line.clip(columns)));
         if hint {
-            rows.push(clip("PgUp/PgDn scroll", columns));
+            rows.push(keys(&[("pgup/pgdn", "scroll")], usize::MAX).clip(columns));
         }
         rows
     }
@@ -191,7 +270,13 @@ fn scan(cwd: &Path) -> Option<Files> {
             status: String::from_utf8_lossy(&record[..2]).into_owned(),
             path: path.to_vec(),
             label: String::from_utf8_lossy(path).into_owned(),
+            diff: None,
         });
+    }
+    for (path, diff) in diffs(root).unwrap_or_default() {
+        if let Some(change) = changes.iter_mut().find(|change| change.path == path) {
+            change.diff = Some(diff);
+        }
     }
     Some(Files {
         root: Some(directory),
@@ -199,6 +284,85 @@ fn scan(cwd: &Path) -> Option<Files> {
         changes,
         ..Files::default()
     })
+}
+
+/// Every tracked file's changes since the last commit. `None` before the first
+/// commit or past the read limit, which leaves only the file list.
+fn diffs(root: &Path) -> Option<Vec<(Vec<u8>, Diff)>> {
+    let output = git(
+        root,
+        &[
+            "-c",
+            "diff.autoRefreshIndex=false",
+            "-c",
+            "diff.suppressBlankEmpty=false",
+            "diff",
+            "--numstat",
+            "--patch",
+            "-z",
+            "--unified=3",
+            "--inter-hunk-context=0",
+            "--find-renames",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--no-color",
+            "--no-relative",
+            "--ignore-submodules=all",
+            "HEAD",
+            "--",
+        ],
+    )?;
+    // Counts come first, each file ending in NUL. An extra NUL starts the patches.
+    let mut rest = &output[..];
+    let mut files = Vec::new();
+    while !matches!(rest.first(), None | Some(0)) {
+        let mut counts = [0; 2];
+        for count in &mut counts {
+            // A binary file has a dash here and no hunks below.
+            let digits = std::str::from_utf8(field(&mut rest, b'\t')?).ok()?;
+            *count = digits.parse().unwrap_or(0);
+        }
+        let mut path = field(&mut rest, 0)?;
+        if path.is_empty() {
+            // A rename lists the old name, then the new one.
+            field(&mut rest, 0)?;
+            path = field(&mut rest, 0)?;
+        }
+        let [added, removed] = counts;
+        let diff = Diff {
+            added,
+            removed,
+            hunks: String::new(),
+        };
+        files.push((path.to_vec(), diff));
+    }
+    let mut patches = Vec::new();
+    let mut in_hunk = false;
+    for line in rest.get(1..)?.split_inclusive(|b| *b == b'\n') {
+        // Text from a file always has a sign or a space before it.
+        if line.starts_with(b"diff --git ") {
+            patches.push(String::new());
+            in_hunk = false;
+        }
+        in_hunk |= line.starts_with(b"@@ ");
+        if in_hunk {
+            patches.last_mut()?.push_str(&String::from_utf8_lossy(line));
+        }
+    }
+    if patches.len() == files.len() {
+        for ((_, diff), hunks) in files.iter_mut().zip(patches) {
+            diff.hunks = hunks;
+        }
+    }
+    Some(files)
+}
+
+/// The bytes before the next `end`, which is skipped.
+fn field<'a>(rest: &mut &'a [u8], end: u8) -> Option<&'a [u8]> {
+    let at = rest.iter().position(|b| *b == end)?;
+    let (found, after) = (&rest[..at], &rest[at + 1..]);
+    *rest = after;
+    Some(found)
 }
 
 fn git(root: &Path, args: &[&str]) -> Option<Vec<u8>> {
@@ -283,7 +447,7 @@ fn preview(_: &File, _: &[u8]) -> Option<String> {
 #[cfg(all(test, unix))]
 mod tests {
     use super::Files;
-    use crate::editor::width;
+    use crate::style::{Ink, plain};
     use std::{fs, os::unix::fs::symlink, path::Path, process::Command};
     use tempfile::{TempDir, tempdir};
 
@@ -308,7 +472,7 @@ mod tests {
     }
 
     fn panel(files: &Files) -> String {
-        files.rows(60, 12).join("\n")
+        plain(&files.rows(60, 12)).join("\n")
     }
 
     #[test]
@@ -323,18 +487,18 @@ mod tests {
         let mut files = Files::scan(&sub);
         assert_eq!(files.summary(), "main  2 changed");
         let rows = panel(&files);
-        assert!(rows.contains("Enter") && rows.contains("> ?? a.txt"));
+        assert!(rows.contains("enter") && rows.contains("\u{276f} ?? a.txt"));
         assert!(!rows.contains("first body"));
         files.open();
         fs::remove_file(root.join("a.txt")).unwrap();
         assert!(panel(&files).contains("first body"));
         files.select(1);
         let rows = panel(&files);
-        assert!(rows.contains("> ?? src/b file") && !rows.contains("first body"));
+        assert!(rows.contains("\u{276f} ?? src/b file") && !rows.contains("first body"));
         assert!(!rows.contains("three"));
         files.open();
-        let narrow = files.rows(18, 6).join("\n");
-        assert!(narrow.contains("-- b file") && narrow.contains("PgUp"));
+        let narrow = plain(&files.rows(18, 6)).join("\n");
+        assert!(narrow.contains("-- b file") && narrow.contains("pgup"));
         files.scroll(1);
         let rows = panel(&files);
         assert!(rows.contains("two") && !rows.contains("one"));
@@ -363,7 +527,7 @@ mod tests {
             assert!(rows.len() <= h);
             assert!(
                 rows.iter()
-                    .all(|r| width(r) <= w && !r.contains(char::is_control))
+                    .all(|r| r.width() <= w && !r.text().contains(char::is_control))
             );
         }
     }
@@ -412,9 +576,14 @@ mod tests {
     fn status_does_not_run_repository_commands_or_refresh_the_index() {
         let dir = repo();
         let root = dir.path();
-        fs::write(root.join(".gitattributes"), "file filter=local\n").unwrap();
+        fs::write(
+            root.join(".gitattributes"),
+            "file filter=local diff=local\n",
+        )
+        .unwrap();
         fs::write(root.join("file"), "initial").unwrap();
         git(root, &["add", "."]);
+        git(root, &["commit", "-qm", "Initial"]);
         // Same size and an older mtime make Git compare the contents.
         let path = root.join("file");
         fs::write(&path, "changed").unwrap();
@@ -423,8 +592,13 @@ mod tests {
             .set_modified(std::time::UNIX_EPOCH)
             .unwrap();
         git(root, &["config", "core.fsmonitor", "echo monitor > ran"]);
+        git(root, &["config", "diff.external", "echo external > ran"]);
+        git(
+            root,
+            &["config", "diff.local.textconv", "echo textconv > ran"],
+        );
         let index = fs::read(root.join(".git/index")).unwrap();
-        assert_eq!(Files::scan(root).summary(), "main  2 changed");
+        assert_eq!(Files::scan(root).summary(), "main  1 changed  +1 -1");
         git(root, &["config", "filter.local.clean", "echo filter > ran"]);
         Files::scan(root);
         assert!(!root.join("ran").exists());
@@ -443,11 +617,72 @@ mod tests {
         fs::write(root.join("b"), "one\nTWO\nthree").unwrap();
         files.refresh(Files::scan(root));
         let rows = panel(&files);
-        assert!(rows.contains("> ?? b") && rows.contains("TWO"));
+        assert!(rows.contains("\u{276f} ?? b") && rows.contains("TWO"));
         assert!(!rows.contains("one"));
         fs::remove_file(root.join("b")).unwrap();
         files.refresh(Files::scan(root));
         let rows = panel(&files);
-        assert!(rows.contains("> ?? a") && rows.contains("Enter to preview"));
+        assert!(rows.contains("\u{276f} ?? a") && rows.contains("enter preview"));
+    }
+
+    #[test]
+    fn a_tracked_file_shows_its_counts_and_numbered_changes() {
+        let dir = repo();
+        let root = dir.path();
+        let body: String = (1..=30).map(|n| format!("line {n}\n")).collect();
+        for name in ["a", "old", "same"] {
+            fs::write(root.join(name), &body).unwrap();
+        }
+        fs::write(root.join("bin"), b"\0one").unwrap();
+        git(root, &["add", "."]);
+        git(root, &["commit", "-qm", "Initial"]);
+        git(root, &["config", "color.diff", "always"]);
+        // Text that looks like a patch header belongs to the file.
+        let changed = body
+            .replace("line 2\n", "diff --git a/x b/x\n@@ -9 +9 @@\n")
+            .replace("line 30\n", "\u{d55c}\u{ae00}");
+        fs::write(root.join("a"), changed).unwrap();
+        fs::write(root.join("bin"), b"\0two").unwrap();
+        git(root, &["mv", "old", "new\nname"]);
+        fs::write(root.join("new\nname"), body.clone() + "more\n").unwrap();
+        fs::write(root.join("untracked"), "x\n").unwrap();
+
+        let mut files = Files::scan(root);
+        assert_eq!(files.summary(), "main  4 changed  +4 -2");
+        let rows = files.rows(60, 40);
+        let names = [
+            "\u{276f}  M a  +3 -2",
+            "   M bin",
+            "  RM new\\nname  +1",
+            "  ?? untracked",
+        ];
+        assert_eq!(plain(&rows)[1..5], names);
+        files.open();
+        let rows = files.rows(60, 40);
+        assert_eq!(
+            plain(&rows)[6..],
+            [
+                "   1   line 1",
+                "   2  -line 2",
+                "   2  +diff --git a/x b/x",
+                "   3  +@@ -9 +9 @@",
+                "   4   line 3",
+                "   5   line 4",
+                "   6   line 5",
+                "   ...",
+                "  28   line 27",
+                "  29   line 28",
+                "  30   line 29",
+                "  30  -line 30",
+                "  31  +\u{d55c}\u{ae00}",
+                "      \\ No newline at end of file",
+            ]
+        );
+        assert_eq!(rows[7], diff_row("   2", Ink::Failed, "-line 2"));
+        assert_eq!(rows[9], diff_row("   3", Ink::Added, "+@@ -9 +9 @@"));
+    }
+
+    fn diff_row(number: &str, ink: Ink, text: &str) -> crate::style::Line {
+        crate::style::Line::new(Ink::Muted, format!("{number}  ")).with(ink, text)
     }
 }

@@ -71,7 +71,7 @@ fn can_settle(matter: &Matter, agent: &str) -> bool {
     matter.of == agent && matter.settled.is_none()
 }
 
-pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &Entry<'_>) {
+pub(super) fn apply(life: &mut Life, setting: &Setting, entry: &Entry<'_>) {
     let mut record = |agent: &str, matters: &[MatterMove]| {
         let real = |to: &str| to != agent && setting.person(to).is_some();
         let mut n = 0;
@@ -110,7 +110,7 @@ pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &E
             for side in &close.sides {
                 record(&side.agent, &side.matters);
             }
-            let Some(running) = before
+            let Some(running) = life
                 .meeting
                 .as_ref()
                 .filter(|r| r.open.meeting == close.meeting)

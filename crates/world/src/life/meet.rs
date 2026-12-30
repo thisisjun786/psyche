@@ -20,15 +20,15 @@ fn ends(at: Ms, turns: u32) -> Ms {
     )
 }
 
-pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &Entry<'_>) {
+pub(super) fn apply(life: &mut Life, setting: &Setting, entry: &Entry<'_>) {
     match entry.body {
         Body::Tick(tick) => life
             .waiting
             .extend(tick.encounters.iter().cloned().map(|e| (tick.at, e))),
         Body::Open(o)
-            if before.meeting.is_none()
+            if life.meeting.is_none()
                 && (!o.held || o.encounter.why != Meaning::Everyday)
-                && pending(before, o.at, &o.encounter, &o.meeting) =>
+                && pending(life, o.at, &o.encounter, &o.meeting) =>
         {
             life.waiting.remove(0);
             if o.held {
@@ -40,14 +40,14 @@ pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &E
             }
         }
         Body::Chat(c)
-            if before.meeting.is_none()
+            if life.meeting.is_none()
                 && c.encounter.why == Meaning::Everyday
-                && pending(before, c.at, &c.encounter, &c.meeting) =>
+                && pending(life, c.at, &c.encounter, &c.meeting) =>
         {
             life.waiting.remove(0);
         }
         Body::Turn(t) => {
-            if let Some(Due::Turn { meeting, n, agent }) = due(setting, before)
+            if let Some(Due::Turn { meeting, n, agent }) = due(setting, life)
                 && meeting == t.meeting
                 && let Some(r) = &mut life.meeting
                 && (n == t.n && agent == t.agent
@@ -58,7 +58,7 @@ pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &E
             }
         }
         Body::Close(c) => {
-            if before
+            if life
                 .meeting
                 .as_ref()
                 .is_some_and(|r| r.open.meeting == c.meeting && r.open.at == c.at)
@@ -199,11 +199,26 @@ fn soonest(setting: &Setting, r: &Running, until: Ms, next: &Next) -> Next {
     }
 }
 
+/// What a talk leaves behind, as far as its lines are still there. Each offer comes with its
+/// number in the record.
+#[derive(Default)]
+pub(super) struct Terms {
+    pub standing: Vec<(usize, Offer)>,
+    pub proposed: Vec<(usize, Offer)>,
+}
+
+pub(super) fn terms(setting: &Setting, life: &Life, close: &Close) -> Terms {
+    Terms {
+        standing: standing(setting, life, close),
+        proposed: proposed(life, close),
+    }
+}
+
 /// What they agreed on in lines that are still there, in the order they agreed on it. Without
 /// the last word about a plan the one before it counts.
-pub(super) fn standing(setting: &Setting, before: &Life, close: &Close) -> Vec<(usize, Offer)> {
+fn standing(setting: &Setting, life: &Life, close: &Close) -> Vec<(usize, Offer)> {
     let recorded = close.agreed.iter().cloned().enumerate();
-    let running = before.meeting.as_ref();
+    let running = life.meeting.as_ref();
     let Some(r) = running.filter(|r| r.open.meeting == close.meeting) else {
         return recorded.collect();
     };
@@ -211,7 +226,7 @@ pub(super) fn standing(setting: &Setting, before: &Life, close: &Close) -> Vec<(
     let mut kept: Vec<_> = recorded
         .filter_map(|(n, offer)| Some((stands(setting, r, close, &said, &offer)?, n, offer)))
         .collect();
-    for offer in agreed(setting, before, r, close.until) {
+    for offer in agreed(setting, life, r, close.until) {
         if offer.plan.is_some()
             && kept.iter().all(|(_, _, k)| k.plan != offer.plan)
             && let Some(place) = said.iter().position(|o| o.plan == offer.plan)
@@ -224,8 +239,8 @@ pub(super) fn standing(setting: &Setting, before: &Life, close: &Close) -> Vec<(
 }
 
 /// What was put forward to or by a guest in lines that are still there, and not accepted.
-pub(super) fn proposed(before: &Life, close: &Close) -> Vec<(usize, Offer)> {
-    let running = before.meeting.as_ref();
+fn proposed(life: &Life, close: &Close) -> Vec<(usize, Offer)> {
+    let running = life.meeting.as_ref();
     let running = running.filter(|r| r.open.meeting == close.meeting);
     let there = |o: &Offer| match (running, &o.basis) {
         (Some(r), Some(basis)) => rests(r, basis).is_some(),

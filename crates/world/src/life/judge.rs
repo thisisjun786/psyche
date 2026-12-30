@@ -52,7 +52,7 @@ fn together(life: &mut Life, encounter: &Encounter, at: Ms, until: Ms) {
     }
 }
 
-pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &Entry<'_>) {
+pub(super) fn apply(life: &mut Life, setting: &Setting, entry: &Entry<'_>) {
     match entry.body {
         Body::Wake(wake) => {
             if let Some(person) = setting.person(&wake.agent) {
@@ -101,19 +101,20 @@ pub(super) fn apply(life: &mut Life, before: &Life, setting: &Setting, entry: &E
             }
         }
         Body::Close(close) => {
-            if let Some(running) = &before.meeting {
-                let open = &running.open;
-                if open.held && open.meeting == close.meeting {
-                    together(life, &open.encounter, open.at, close.until);
-                    // Whoever hears the other speak knows them from then on.
-                    let [a, b] = &open.encounter.agents;
-                    for t in &running.turns {
-                        if t.words.as_ref().is_some_and(|w| !w.say.trim().is_empty()) {
-                            let other = if t.agent == *a { b } else { a };
-                            life.met.insert((other.clone(), t.agent.clone()));
-                        }
+            if let Some(running) = &life.meeting
+                && running.open.held
+                && running.open.meeting == close.meeting
+            {
+                let Open { at, encounter, .. } = running.open.clone();
+                // Whoever hears the other speak knows them from then on.
+                let [a, b] = &encounter.agents;
+                for t in &running.turns {
+                    if t.words.as_ref().is_some_and(|w| !w.say.trim().is_empty()) {
+                        let other = if t.agent == *a { b } else { a };
+                        life.met.insert((other.clone(), t.agent.clone()));
                     }
                 }
+                together(life, &encounter, at, close.until);
             }
         }
         // Whoever thinks again may drop what they are in the middle of, but not a talk.
@@ -240,11 +241,31 @@ fn upcoming(day: &DayState, at: Ms) -> Option<&Attempt> {
     day.tries.iter().filter(|t| t.at >= at).min_by_key(|t| t.at)
 }
 
+/// Where someone was before a record, and the journey they were on.
+pub(super) struct Stood {
+    agent: AgentId,
+    from: Ms,
+    place: PlaceId,
+    way: Option<Way>,
+}
+
+pub(super) fn stood(setting: &Setting, life: &Life, at: Ms) -> Vec<Stood> {
+    let stays = life.stays.iter();
+    stays
+        .map(|(agent, stay)| Stood {
+            agent: agent.clone(),
+            from: stay.from,
+            place: stay.place.clone(),
+            way: departed(setting, life, agent, at),
+        })
+        .collect()
+}
+
 /// Whoever was on the way and is not going there any more turns round, and needs as long to come
 /// back. Whoever goes there a little later takes their time, unless they could be back before.
-pub(super) fn turn_back(life: &mut Life, before: &Life, setting: &Setting, at: Ms) {
-    for (agent, old) in &before.stays {
-        let way = departed(setting, before, agent, at);
+pub(super) fn turn_back(life: &mut Life, setting: &Setting, stood: Vec<Stood>, at: Ms) {
+    for old in stood {
+        let (agent, way) = (&old.agent, old.way);
         let Some(stay) = life.stays.get_mut(agent) else {
             continue;
         };

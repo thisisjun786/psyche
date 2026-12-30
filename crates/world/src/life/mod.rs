@@ -7,7 +7,8 @@
 //! The seat keeps the original events. Only Moirai interprets what they mean.
 //!
 //! Each part owns one or more fields of `Life` and changes them in its `apply`.
-//! A part reads the other fields as they stood before the record.
+//! A part reads the other fields as they stood before the record. `Life::apply`
+//! calls the parts in an order that keeps this true without a copy of the life.
 pub mod group;
 pub mod ledger;
 
@@ -103,6 +104,7 @@ impl Life {
     }
 
     /// Adds one record. The same records give the same `Life`, however often it stopped.
+    /// A record is read in full before anything changes, so a refused one leaves no trace.
     pub(crate) fn apply(&mut self, setting: &Setting, record: &Record) -> Result<(), WorkerError> {
         if record.seq <= self.seq {
             return Err(WorkerError("unordered world records".into()));
@@ -114,15 +116,23 @@ impl Life {
                 key: &record.key.0,
                 body: &body,
             };
-            let before = self.clone();
-            clock::apply(self, &before, setting, &entry);
-            judge::apply(self, &before, setting, &entry);
-            meet::apply(self, &before, setting, &entry);
-            plan::apply(self, &before, setting, &entry);
-            bond::apply(self, &before, setting, &entry);
-            known::apply(self, &before, setting, &entry);
-            post::apply(self, &before, setting, &entry);
-            judge::turn_back(self, &before, setting, record.proposal.at.0);
+            // These rest on several fields at once, so they are taken before any changes.
+            let stood = judge::stood(setting, self, entry.at);
+            let terms = match &body {
+                Body::Close(close) => meet::terms(setting, self, close),
+                _ => meet::Terms::default(),
+            };
+            // It reads what nearly every other part changes, and none of them reads it.
+            known::apply(self, setting, &entry);
+            post::apply(self, &entry);
+            clock::apply(self, setting, &entry, &terms);
+            judge::apply(self, setting, &entry);
+            // A new day of `clock` can open a seed.
+            plan::apply(self, setting, &entry, &terms);
+            bond::apply(self, setting, &entry);
+            // The parts above still read the meeting that this one ends.
+            meet::apply(self, setting, &entry);
+            judge::turn_back(self, setting, stood, entry.at);
         }
         self.seq = record.seq;
         self.now = self.now.max(record.proposal.at.0);

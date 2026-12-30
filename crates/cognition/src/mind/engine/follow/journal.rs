@@ -49,7 +49,7 @@ impl Fresh {
     }
 }
 
-fn past_time(epoch: Moment, at: psys_outlets::At) -> Moment {
+pub(super) fn past_time(epoch: Moment, at: psys_outlets::At) -> Moment {
     Moment(epoch.0.saturating_add_unsigned(at.0))
 }
 
@@ -284,8 +284,7 @@ mod tests {
 
     #[test]
     fn only_the_owners_own_words_can_become_a_standing_request() {
-        use crate::mind::form::{Model, chunks};
-        use psys_types::Asked;
+        use crate::mind::form::chunks;
         let owner = Owner::new("p", "Vexa", "A").unwrap();
         let text = "Please use footnotes in future replies.";
         let said = |by| What::Said {
@@ -324,23 +323,13 @@ mod tests {
                 }],
             };
             let rows = convert(&owner, owner.person(), Moment(0), stretch, &mut 0).unwrap();
-            let model = Model {
-                owner: &owner,
-                profile: &psys_types::CallProfile::new("local", "low"),
-                layers: false,
-            };
             let chunk = &chunks(&rows, 0, false)[0];
-            let run = chunk.request(&model);
             let answer = Json(
                 serde_json::json!({"claims":[{"line":1,"text":text,
                     "holder":rows[0].speaker,"kind":"opinion","always":true}]})
                 .to_string(),
             );
-            let asked = Asked {
-                run: &run,
-                answer: &answer,
-            };
-            let formed = chunk.read(&model, &asked, Moment(50)).unwrap();
+            let formed = chunk.read(&answer, false, Moment(50)).unwrap();
             assert_eq!(formed.claims[0].always, always, "{what:?}");
             assert_eq!(formed.claims[0].text, text);
         }

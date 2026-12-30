@@ -11,13 +11,12 @@ mod tests;
 use super::claim::{Claim, Moment};
 pub(crate) use batch::grouped_chunks;
 pub use batch::{Chunk, chunks};
-use psys_types::{Asked, CallProfile, Owner};
+use psys_types::{CallProfile, Json, Owner};
 use serde::Serialize;
 use serde_json::Value;
 
 pub struct Model<'a> {
     pub owner: &'a Owner,
-    /// A reply is read only against the settings its request was made with.
     pub profile: &'a CallProfile,
     /// Ask which statements belong to the person rather than the workspace.
     /// Off, the request is the same as without workspaces.
@@ -26,7 +25,6 @@ pub struct Model<'a> {
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Error {
-    WrongRequest,
     Unreadable,
     TooManyClaims,
 }
@@ -59,16 +57,10 @@ pub struct Formed {
 }
 
 impl Chunk<'_> {
-    pub fn read(
-        &self,
-        model: &Model<'_>,
-        asked: &Asked<'_>,
-        learned_at: Moment,
-    ) -> Result<Formed, Error> {
-        if asked.run != &self.request(model) {
-            return Err(Error::WrongRequest);
-        }
-        let reply: Value = serde_json::from_str(&asked.answer.0).map_err(|_| Error::Unreadable)?;
+    /// Read the reply to this chunk's own request. `Engine::read` has already
+    /// refused a reply to any other. `layers` is as in the request.
+    pub fn read(&self, answer: &Json, layers: bool, learned_at: Moment) -> Result<Formed, Error> {
+        let reply: Value = serde_json::from_str(&answer.0).map_err(|_| Error::Unreadable)?;
         let items = reply["claims"].as_array().ok_or(Error::Unreadable)?;
         if reply.as_object().is_none_or(|o| o.len() != 1) {
             return Err(Error::Unreadable);
@@ -87,7 +79,7 @@ impl Chunk<'_> {
                 .and_then(|n| n.checked_sub(1))
                 .filter(|i| self.new.contains(i))
                 .ok_or(Reason::NotNewLine)
-                .and_then(|i| self.extract(i, raw, learned_at, model.layers));
+                .and_then(|i| self.extract(i, raw, learned_at, layers));
             match result {
                 Ok(claim) => {
                     coverage.undrawn.retain(|&n| Some(n) != line);

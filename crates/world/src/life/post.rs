@@ -5,7 +5,7 @@ use super::{Entry, ledger::*};
 #[cfg(test)]
 mod tests;
 
-pub(super) fn apply(life: &mut Life, _before: &Life, _setting: &Setting, entry: &Entry<'_>) {
+pub(super) fn apply(life: &mut Life, entry: &Entry<'_>) {
     let (author, text, at, source) = match entry.body {
         Body::Sleep(sleep) => {
             let Some(text) = &sleep.post else { return };

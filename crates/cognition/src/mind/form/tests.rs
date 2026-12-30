@@ -40,20 +40,8 @@ fn item(line: usize, text: &str) -> Value {
 }
 
 fn draw(chunk: &Chunk<'_>, items: Value) -> Formed {
-    let owner = Owner::new("one", "two", "three").unwrap();
-    let model = model(&owner);
-    let run = chunk.request(&model);
     let answer = Json(json!({"claims":items}).to_string());
-    chunk
-        .read(
-            &model,
-            &Asked {
-                run: &run,
-                answer: &answer,
-            },
-            Moment(42),
-        )
-        .unwrap()
+    chunk.read(&answer, false, Moment(42)).unwrap()
 }
 
 #[test]
@@ -219,16 +207,7 @@ fn only_the_persons_standing_request_can_be_marked_always() {
         })
         .collect();
     let answer = Json(json!({"claims":proposals}).to_string());
-    let result = chunk
-        .read(
-            &model,
-            &Asked {
-                run: &run,
-                answer: &answer,
-            },
-            Moment(42),
-        )
-        .unwrap();
+    let result = chunk.read(&answer, false, Moment(42)).unwrap();
     assert!(!result.claims[0].always);
     assert!(result.claims[1].always);
 }
@@ -249,16 +228,7 @@ fn earlier_context_can_resolve_a_value_without_becoming_its_source() {
     let raw = json!({"line":3,"text":"Rio needs sixteen crates.",
         "holder":"Rio","kind":"fact"});
     let answer = Json(json!({"claims":[raw]}).to_string());
-    let result = chunk
-        .read(
-            &model(&owner),
-            &Asked {
-                run: &request,
-                answer: &answer,
-            },
-            Moment(42),
-        )
-        .unwrap();
+    let result = chunk.read(&answer, false, Moment(42)).unwrap();
     assert_eq!(result.claims[0].holder, "Rio");
     assert_eq!(result.claims[0].evidence[0].line, rows[2].source);
     assert_eq!(result.claims[0].rests_on().len(), 1);
@@ -442,7 +412,6 @@ fn only_a_host_with_workspaces_asks_what_is_personal() {
     rows[1].person = false;
     let layers = |rows: &[Said], model: &Model<'_>, kind: &str, fiction| {
         let chunk = &chunks(rows, 0, fiction)[0];
-        let run = chunk.request(model);
         let items: Vec<_> = [1, 2]
             .map(|line| {
                 let mut raw = item(line, "I like tabs.");
@@ -452,11 +421,7 @@ fn only_a_host_with_workspaces_asks_what_is_personal() {
             })
             .into();
         let answer = Json(json!({ "claims": items }).to_string());
-        let asked = Asked {
-            run: &run,
-            answer: &answer,
-        };
-        let formed = chunk.read(model, &asked, Moment(42)).unwrap();
+        let formed = chunk.read(&answer, model.layers, Moment(42)).unwrap();
         formed.claims.iter().map(|c| c.layer).collect::<Vec<_>>()
     };
     let read = |model: &Model<'_>, kind: &str, fiction| layers(&rows, model, kind, fiction);

@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::{Note, PlugError, Quote, Ref, Seen, SourceRef, record, request};
 use crate::mind::{
-    claim::{Kind, Moment, Standing, Verdict},
+    claim::{Claim, Kind, Moment, Standing, Verdict, Why},
     ports::Kept,
 };
 use psys_outlets::commit::Record;
 use serde_json::json;
 use std::{
     cmp::Reverse,
-    collections::{BTreeMap, BTreeSet, HashSet},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
 };
 
 fn reported(row: &Kept) -> Moment {
@@ -74,20 +74,21 @@ pub(super) struct Selection {
     pub omitted: usize,
 }
 
-pub(super) fn select(
+/// A claim that an opening may show, in the order of showing.
+pub(super) struct Candidate<'a> {
+    row: &'a Kept,
+    source: &'a Record,
+    /// The verdicts by which it replaced something.
+    edges: Vec<(&'a Record, Why, Moment)>,
+}
+
+pub(super) fn candidates<'a>(
     (agent, person): (&str, &str),
-    (talks, last): (&[super::super::follow::Talk], Option<Moment>),
-    rows: &[Kept],
-    ledger: &[Record],
-    given: &[Quote],
-    chars: usize,
+    last: Option<Moment>,
+    rows: &'a [Kept],
+    ledger: &'a [Record],
     now: Moment,
-) -> Result<Selection, PlugError> {
-    let lines: BTreeMap<_, _> = talks
-        .iter()
-        .flat_map(|talk| &talk.lines)
-        .map(|line| (&line.source, line.text.as_str()))
-        .collect();
+) -> Result<Vec<Candidate<'a>>, PlugError> {
     let mut changes = BTreeMap::<Ref, Vec<_>>::new();
     let mut claims = BTreeMap::new();
     for row in ledger {
@@ -117,7 +118,7 @@ pub(super) fn select(
             continue;
         };
         let id = Ref::from(&record(row.seq));
-        let edges = changes.get(&id).map_or(&[][..], Vec::as_slice);
+        let edges = changes.remove(&id).unwrap_or_default();
         let reading = c.kind == Kind::Reading;
         let changed = last.is_some_and(|cut| {
             (c.replaces.is_some() && c.learned_at > cut)
@@ -132,28 +133,9 @@ pub(super) fn select(
         {
             continue;
         }
-        // Only a cited, byte-identical slice can establish verbatim delivery.
-        let Ok(end) = u32::try_from(c.text.len()) else {
-            continue;
-        };
-        let range = c
-            .evidence
-            .iter()
-            .find(|q| {
-                lines
-                    .get(&q.line)
-                    .and_then(|text| text.get(q.start as usize..q.end as usize))
-                    == Some(c.text.as_str())
-            })
-            .cloned()
-            .unwrap_or(Quote {
-                line: id,
-                start: 0,
-                end,
-            });
-        candidates.push((row, source, edges, range));
+        candidates.push(Candidate { row, source, edges });
     }
-    candidates.sort_by_key(|(row, ..)| {
+    candidates.sort_by_key(|Candidate { row, .. }| {
         (
             !row.claim.always,
             row.claim.always && row.claim.held.from.is_some_and(|start| now < start),
@@ -162,7 +144,28 @@ pub(super) fn select(
             row.seq,
         )
     });
+    Ok(candidates)
+}
 
+/// The quotes as long as the claim. No other can be the claim word for word.
+fn whole(claim: &Claim) -> impl Iterator<Item = &Quote> {
+    let quotes = claim.evidence.iter();
+    quotes.filter(|q| q.end.checked_sub(q.start).map(|n| n as usize) == Some(claim.text.len()))
+}
+
+/// The lines whose words `select` compares.
+pub(super) fn cited<'a>(candidates: &[Candidate<'a>]) -> HashSet<&'a Ref> {
+    let quotes = candidates.iter().flat_map(|c| whole(&c.row.claim));
+    quotes.map(|q| &q.line).collect()
+}
+
+pub(super) fn select(
+    candidates: Vec<Candidate<'_>>,
+    lines: &HashMap<Ref, String>,
+    given: &[Quote],
+    chars: usize,
+    now: Moment,
+) -> Result<Selection, PlugError> {
     let mut entries = Vec::new();
     let mut from = Vec::new();
     let mut indices = BTreeMap::new();
@@ -170,8 +173,25 @@ pub(super) fn select(
     let mut wording = HashSet::new();
     let mut missing = Vec::new();
     let mut left = chars.saturating_sub(r#"{"memory_data":[],"moirai_ranges":[]}"#.len());
-    for (row, source, edges, range) in candidates {
+    for Candidate { row, source, edges } in candidates {
         let c = &row.claim;
+        // Only a cited, byte-identical slice can establish verbatim delivery.
+        let Ok(end) = u32::try_from(c.text.len()) else {
+            continue;
+        };
+        let range = whole(c)
+            .find(|q| {
+                lines
+                    .get(&q.line)
+                    .and_then(|text| text.get(q.start as usize..q.end as usize))
+                    == Some(c.text.as_str())
+            })
+            .cloned()
+            .unwrap_or(Quote {
+                line: Ref::from(&record(row.seq)),
+                start: 0,
+                end,
+            });
         if c.always
             && !wording.insert((
                 &c.holder,
@@ -233,7 +253,7 @@ pub(super) fn select(
         let mut sources = BTreeSet::from([record(row.seq)]);
         sources.extend(c.rests_on());
         sources.extend(source.proposal.made_from.iter().cloned());
-        for (edge, ..) in edges {
+        for (edge, ..) in &edges {
             sources.insert(record(edge.seq));
             sources.extend(edge.proposal.made_from.iter().cloned());
         }

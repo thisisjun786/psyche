@@ -150,6 +150,21 @@ fn a_sensitive_call_cannot_cut_off_other_tool_fields() {
 }
 
 #[test]
+fn a_call_inside_a_json_diagnostic_keeps_the_surrounding_text() {
+    for source in [
+        "token = f('privateValue')",
+        r#"token = f("privateValue")"#,
+        "token = f(ctx, 'privateValue'",
+        "token = f('privateValue')#privateSuffix",
+    ] {
+        let input = json!({"code": source, "path": "public.rs"});
+        let masked = model_content(&format!("before {input} after"));
+        let expected = json!({"code": SECRET, "path": "public.rs"});
+        assert_eq!(masked, format!("before {expected} after"));
+    }
+}
+
+#[test]
 fn configuration_values_do_not_inherit_source_syntax() {
     for (text, secret) in [
         ("db:\n  password: Winter[42]\n", "Winter[42]"),
@@ -211,6 +226,9 @@ fn a_reference_can_still_gain_a_literal_on_the_next_line() {
         "token = lookup(ctx)\n    or 'hidden'\n",
         "password = cfg.password\n   + 'hidden';",
         "const token = get_token(ctx)\n    && 'hidden';",
+        "const token = get_token(ctx) // load\n    && 'hidden';",
+        "const token = get_token(ctx) /* load */\n    && 'hidden';",
+        "const token = get_token(ctx) // load\n  // fallback\n    && 'hidden';",
         "token = resolve(\nctx, 'hidden')\n",
     ] {
         let expected = model_content(source);

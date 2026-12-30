@@ -22,6 +22,12 @@ Use `--root DIR` or `--repo DIR` to check another checkout. Fix errors in
 Verify Card runs the same native check and reports the paths flagged by
 Changes. A separate job updates the PR comment without checking out PR code.
 Review Gate, workflow lint and Scope Canary also run from this repository.
+
+To decline a P2 or P3 review finding, a maintainer replies `Declined: <reason>`
+and resolves the thread. Then rerun the failed Review Gate job. It passes
+without a new commit. An open thread, a P0 or P1 finding and a finding written
+in the review body still block.
+
 Scope Canary replays the PR classifier on each first-parent diff after a
 failure on `main` and reports missed lanes on the affected PRs.
 

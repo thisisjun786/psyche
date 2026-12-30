@@ -6,9 +6,11 @@ import re
 import time
 from pathlib import Path
 
-from scripts.ci.codex_review_gate import CODEX_BOT, _gh_graphql, _gh_list
+from scripts.ci.codex_review_gate import _BADGE, BLOCKING, CODEX_BOT, _gh_graphql, _gh_list
 
 MARKER = re.compile(r"<!--\s*codex-review-state:v1\s+(.*?)\s*-->", re.DOTALL)
+DECLINED = re.compile(r"\s*Declined:\s*\w")
+MAINTAINERS = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
 QUERY = """
 query($owner: String!, $name: String!, $number: Int!, $cursor: String) {
   repository(owner: $owner, name: $name) {
@@ -16,7 +18,10 @@ query($owner: String!, $name: String!, $number: Int!, $cursor: String) {
       isDraft headRefOid
       labels(first: 100) { nodes { name } }
       reviewThreads(first: 100, after: $cursor) {
-        nodes { isResolved }
+        nodes {
+          isResolved
+          comments(first: 100) { nodes { author { login } authorAssociation body originalCommit { oid } } }
+        }
         pageInfo { hasNextPage endCursor }
       }
     }
@@ -49,7 +54,32 @@ def latest_review(comments):
     return {}
 
 
-def judge(pr, current, unresolved, review):
+def declines_cover(threads, reviews, head):
+    """Whether declines explain the bot's verdict, which stays negative after a thread is resolved.
+
+    Every finding raised on this head needs a maintainer's reason. A P0 or P1 needs a fix, and so does a finding in
+    the review body, which has no thread to answer.
+    """
+    bot = CODEX_BOT.removesuffix("[bot]")
+    if any((review.get("user") or {}).get("login") == CODEX_BOT and review.get("commit_id") == head
+           and _BADGE.search(review.get("body") or "") for review in reviews):
+        return False
+    covered = False
+    for thread in threads:
+        finding, *replies = thread["comments"]["nodes"] or [{}]
+        if (finding.get("author") or {}).get("login") != bot:
+            continue
+        declined = any(reply["authorAssociation"] in MAINTAINERS and DECLINED.match(reply["body"]) for reply in replies)
+        if not declined and (finding.get("originalCommit") or {}).get("oid") != head:
+            continue
+        priorities = {int(priority) for priority in _BADGE.findall(finding["body"])}
+        if not (declined and thread["isResolved"] and priorities) or priorities & BLOCKING:
+            return False
+        covered = True
+    return covered
+
+
+def judge(pr, current, unresolved, review, declined=False):
     if current["headRefOid"] != pr["head"]["sha"]:
         return "fail", "The PR head changed during this run."
     if current["isDraft"]:
@@ -66,8 +96,10 @@ def judge(pr, current, unresolved, review):
         return "fail", "Automated review failed."
     if review.get("status") != "completed":
         return "pending", "Review in progress."
-    if unresolved or review.get("has_unresolved_findings") is True:
+    if unresolved or (review.get("has_unresolved_findings") is True and not declined):
         return "fail", "Unresolved review threads or findings remain."
+    if declined:
+        return "pass", "Review completed. Remaining findings were declined with a reason."
     return "pass", "Review completed with no unresolved threads or findings."
 
 
@@ -75,14 +107,18 @@ def inspect(repo, pr):
     number = pr["number"]
     comments = _gh_list(f"repos/{repo}/issues/{number}/comments?per_page=100")
     variables = {"number": number}
-    unresolved = 0
+    seen = []
     while True:
         current = _gh_graphql(repo, QUERY, **variables)["pullRequest"]
         threads = current["reviewThreads"]
-        unresolved += sum(not thread["isResolved"] for thread in threads["nodes"])
+        seen += threads["nodes"]
         page = threads["pageInfo"]
         if not page["hasNextPage"]:
-            return judge(pr, current, unresolved, latest_review(comments))
+            review = latest_review(comments)
+            unresolved = sum(not thread["isResolved"] for thread in seen)
+            declined = (not unresolved and review.get("has_unresolved_findings") is True and declines_cover(
+                seen, _gh_list(f"repos/{repo}/pulls/{number}/reviews?per_page=100"), current["headRefOid"]))
+            return judge(pr, current, unresolved, review, declined)
         if not page["endCursor"] or page["endCursor"] == variables.get("cursor"):
             raise ValueError("Incomplete review thread response")
         variables["cursor"] = page["endCursor"]

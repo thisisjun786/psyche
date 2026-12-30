@@ -237,3 +237,75 @@ fn double_quoted_defaults_and_fallbacks_keep_siblings_parseable() {
         assert!(!masked.contains("privateValue"), "{masked}");
     }
 }
+
+#[test]
+fn prefixed_defaults_keep_json_and_siblings_intact() {
+    for value in [
+        r#"f"privateValue""#,
+        r#"b"privateValue""#,
+        r#"("privateValue")"#,
+        r#"Token::from("privateValue")"#,
+    ] {
+        let source = format!("password: str = {value}");
+        assert!(!model_content(&source).contains("privateValue"));
+        let input = json!({"text": source, "path": "kept.rs"}).to_string();
+        let masked = model_content(&input);
+        let parsed: serde_json::Value = serde_json::from_str(&masked).unwrap();
+        assert!(!masked.contains("privateValue"));
+        assert_eq!(parsed["path"], "kept.rs");
+    }
+}
+
+#[test]
+fn an_unquoted_flow_mapping_is_not_a_dictionary_of_calls() {
+    for secret in ["Winter(abc)", "Winter[42]", "Winter.token"] {
+        for text in [
+            format!("{{user: bob, password: {secret}}}"),
+            format!("{{password: {secret}, user: bob}}"),
+        ] {
+            assert!(!model_content(&text).contains(secret));
+        }
+    }
+}
+
+#[test]
+fn forwarded_and_typed_values_are_not_secret_literals() {
+    for source in [
+        "f(token=True)",
+        "f(token=user_token)",
+        "f(token=TOKEN)",
+        "f(token=self.x)",
+        "f(password=pw)",
+        r#"f(token=data["token"])"#,
+        "password: str = None",
+        r#"token: str = data.get("token")"#,
+        "sort(key=itemgetter(0), reverse=True)",
+        "to_text(with_password=True)",
+        "client_secret: str = None",
+        r#"Client(token=os.getenv("TOKEN"))"#,
+        r#"{"token": data.get("token")}"#,
+        r#"password: bytes = b"""#,
+    ] {
+        for text in in_code_and_arguments(source) {
+            assert_eq!(model_content(&text), text, "{source}");
+        }
+    }
+}
+
+#[test]
+fn shell_and_template_references_are_not_passwords() {
+    for source in [
+        "TOKEN=$(cat file)",
+        "TOKEN=$HOME/.token",
+        "TOKEN=${1}",
+        "TOKEN=${1:-}",
+        "TOKEN=$@",
+        "token=$env:TOKEN",
+        r#"PASSWORD="$(openssl rand -hex 16)""#,
+        r#"password: "${{ secrets.DB }}""#,
+        r#"token: "${env.TOKEN}""#,
+    ] {
+        assert_eq!(model_content(source), source);
+        assert_eq!(file_content(source, true), source);
+    }
+}

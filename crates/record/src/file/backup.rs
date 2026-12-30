@@ -97,19 +97,6 @@ impl Sessions {
                 {
                     return Err(INVALID);
                 }
-                // A rotated credential can match an older public message.
-                // Never alter signed journal bytes to make the copy pass.
-                if !self.hidden.is_empty() {
-                    crate::text::check(&identity(&snapshot.key), &self.hidden, 1)?;
-                    for (i, line) in snapshot.lines.iter().enumerate() {
-                        crate::text::check_copy(&line.0, &self.hidden, i as u64 + 1)?;
-                    }
-                }
-                if let Some(title) = &backup.title
-                    && crate::text::mask_input(title, &self.hidden) != *title
-                {
-                    return Err(INVALID);
-                }
                 journals.push(backup);
             }
         }

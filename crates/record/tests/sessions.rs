@@ -294,105 +294,7 @@ async fn reopened_receipts_keep_rejected_counts_separate() {
 }
 
 #[tokio::test]
-async fn hidden_arguments_stay_blocked_after_reopen() {
-    use psys_record::{MASKED_ARGUMENTS, mask_answer};
-    let folder = Folder::new("masked-call");
-    let db = Sessions::at(&folder.0);
-    let hidden = vec!["violet meadow".into()];
-    let mut s = start(&db).await.with_hidden(hidden.clone());
-    let call = |id: &str, args: &str| Block::Call {
-        id: id.into(),
-        item_id: None,
-        tool: "read".into(),
-        args: Json(args.into()),
-    };
-    let clean = r#" { "z":1.00e+2, "a":"\u0061" } "#;
-    let answer = Answer {
-        blocks: vec![
-            Block::Text("violet meadow".into()),
-            call("a", r#"{"path":["violet\tmeadow"]}"#),
-            call("b", clean),
-            call("c", r#"{"violet\u0020meadow":true}"#),
-            call("d", r#"{"nested":"{\"value\":\"violet\\nmeadow\"}"}"#),
-        ],
-        end: Some(Stop::Calls),
-        native_stop: None,
-    };
-    let entry = |answer| Entry::Answer {
-        request: 9,
-        attempt: 1,
-        answer,
-    };
-    let path = folder.journal();
-    let before = fs::read(&path).unwrap();
-    assert_eq!(
-        s.record(entry(answer.clone())).await,
-        Err(StoreError::Damaged { seq: 12 })
-    );
-    assert_eq!(fs::read(&path).unwrap(), before);
-    let (safe, blocked) = mask_answer(&answer, &hidden).unwrap();
-    assert_eq!(blocked, [1, 3, 4]);
-    assert_eq!(safe.blocks[0], Block::Text(psys_masking::SECRET.into()));
-    assert_eq!(safe.blocks[2], call("b", clean));
-    for i in blocked {
-        let Block::Call { args, .. } = &safe.blocks[i] else {
-            panic!("missing call")
-        };
-        assert_eq!(args.0, MASKED_ARGUMENTS);
-        assert!(
-            serde_json::from_str::<serde_json::Value>(&args.0)
-                .unwrap()
-                .is_object()
-        );
-    }
-    s.record(entry(safe.clone())).await.unwrap();
-    drop(s);
-    assert!(!fs::read_to_string(&path).unwrap().contains("violet"));
-    let items = resume(&db, &key()).await.items().unwrap().to_vec();
-    let Entry::Answer {
-        answer: recovered, ..
-    } = &items.last().unwrap().event
-    else {
-        panic!("missing answer")
-    };
-    assert_eq!(recovered, &safe);
-    assert_eq!(mask_answer(recovered, &[]).unwrap().1, [1, 3, 4]);
-}
-
-#[test]
-fn sensitive_immutable_answer_fields_require_dropping_the_answer() {
-    let secret = "violet meadow";
-    let call = |id: &str, item_id: Option<String>, tool: &str| Block::Call {
-        id: id.into(),
-        item_id,
-        tool: tool.into(),
-        args: Json("{}".into()),
-    };
-    for block in [
-        call(secret, None, "read"),
-        call("c", Some(secret.into()), "read"),
-        call("c", None, secret),
-        Block::Opaque {
-            provider: "provider".into(),
-            model: "model".into(),
-            raw: Json(r#"{"signature":"violet\tmeadow"}"#.into()),
-        },
-        Block::Image {
-            mime: "image/png".into(),
-            base64: secret.into(),
-        },
-    ] {
-        let answer = Answer {
-            blocks: vec![block],
-            end: Some(Stop::Done),
-            native_stop: None,
-        };
-        assert_eq!(psys_record::mask_answer(&answer, &[secret.into()]), None);
-    }
-}
-
-#[tokio::test]
-async fn escaped_json_is_checked_before_masking_and_again_before_append() {
+async fn only_malformed_json_is_refused() {
     use psys_record::{MASKED_ARGUMENTS, mask_answer};
     let folder = Folder::new("escaped-json");
     let db = Sessions::at(&folder.0);
@@ -400,60 +302,58 @@ async fn escaped_json_is_checked_before_masking_and_again_before_append() {
     let mut session = start(&db).await.with_hidden(hidden.clone());
     let path = folder.journal();
     let before = fs::read(&path).unwrap();
-    let duplicate = r#"{"a":"vio\u006cet meadow","a":"ok"}"#;
-    let nested = serde_json::to_string(duplicate).unwrap();
+    let answer = |raw: &str, call: bool| Answer {
+        blocks: vec![if call {
+            Block::Call {
+                id: "second".into(),
+                item_id: None,
+                tool: "read".into(),
+                args: Json(raw.into()),
+            }
+        } else {
+            Block::Opaque {
+                provider: "provider".into(),
+                model: "model".into(),
+                raw: Json(raw.into()),
+            }
+        }],
+        end: Some(if call { Stop::Calls } else { Stop::Done }),
+        native_stop: None,
+    };
     let mut layers = "clean".to_owned();
     for _ in 0..12 {
         layers = serde_json::to_string(&layers).unwrap();
     }
-    let call = |args: &str| Block::Call {
-        id: "second".into(),
-        item_id: None,
-        tool: "read".into(),
-        args: Json(args.into()),
-    };
     for raw in [
-        duplicate.to_owned(),
-        r#"{"vio\u006cet meadow":1,"vio\u006cet meadow":2}"#.into(),
-        format!(
-            r#"{{"a":{}"vio\u006cet meadow"{}}}"#,
-            "[".repeat(200),
-            "]".repeat(200)
-        ),
-        format!(r#"{{"a":{nested}}}"#),
-        format!(r#"{{{nested}:true}}"#),
+        r#" { "a":"vio\u006cet meadow", "a":1.00e+2 } "#.to_owned(),
+        format!(r#"{{"a":{}"deep"{}}}"#, "[".repeat(200), "]".repeat(200)),
         format!(r#"{{"a":{layers}}}"#),
-        r#"{"a":1"#.into(),
-        r#"{"a":1} trailing"#.into(),
-        r#"{"a":"{\"x\":1""#.into(),
-        r#"{"a":"\uD800"}"#.into(),
+        // A file can hold any text, including JSON that is incomplete.
+        r#"{"a":"{\"x\":\"\\uD800"}"#.into(),
     ] {
-        for block in [
-            call(&raw),
-            Block::Opaque {
-                provider: "provider".into(),
-                model: "model".into(),
-                raw: Json(raw.clone()),
-            },
-        ] {
-            let is_call = matches!(block, Block::Call { .. });
-            let answer = Answer {
-                blocks: vec![block],
-                end: Some(if is_call { Stop::Calls } else { Stop::Done }),
-                native_stop: None,
-            };
-            let masked = mask_answer(&answer, &hidden);
-            if is_call {
-                let (safe, blocked) = masked.unwrap();
-                assert_eq!(blocked, [0], "{raw}");
-                assert_eq!(safe.blocks, [call(MASKED_ARGUMENTS)]);
-            } else {
-                assert_eq!(masked, None, "{raw}");
-            }
+        for call in [true, false] {
+            let answer = answer(&raw, call);
+            assert_eq!(
+                mask_answer(&answer, &hidden),
+                Some((answer, vec![])),
+                "{raw}"
+            );
+        }
+    }
+    for raw in [
+        r#"{"a":1"#,
+        r#"{"a":1} trailing"#,
+        r#"{"a":"{\"x\":1""#,
+        r#"{"a":"\uD800"}"#,
+    ] {
+        for call in [true, false] {
+            let bad = answer(raw, call);
+            let expected = call.then(|| (answer(MASKED_ARGUMENTS, true), vec![0]));
+            assert_eq!(mask_answer(&bad, &hidden), expected, "{raw}");
             let entry = Entry::Answer {
                 request: 9,
                 attempt: 1,
-                answer,
+                answer: bad,
             };
             assert_eq!(
                 session.record(entry).await,
@@ -462,6 +362,80 @@ async fn escaped_json_is_checked_before_masking_and_again_before_append() {
         }
     }
     assert_eq!(fs::read(path).unwrap(), before);
+}
+
+#[tokio::test]
+async fn code_passes_through_arguments_results_and_the_journal_untouched() {
+    let folder = Folder::new("pass-through");
+    let db = Sessions::at(&folder.0);
+    let hidden = vec!["violet meadow".to_owned()];
+    let mut s = start(&db).await.with_hidden(hidden.clone());
+    // The detectors would hide the last three.
+    let found = [
+        format!("token = \"{}\"", ["ghp_", "1234567890ABCDE"].concat()),
+        "카드 4111 1111 1111 1111".into(),
+        "https://user:hunter2pass@example.org".into(),
+    ];
+    for text in &found {
+        assert_ne!(&psys_masking::rules::file_content(text, false), text);
+    }
+    let texts = [
+        "use std::pin::Pin;",
+        "max_token: 4096",
+        "pin: 13",
+        "password: string",
+        "password: z.string().min(8)",
+        "\"비밀번호는 8자 이상\"",
+        ".sk-fading-circle",
+        "postgres:postgres@localhost",
+        "ssh://git@github.com/thisisjun786/psyche.git",
+        "pageToken",
+        "'input-otp': '^1.2.4'",
+        "violet meadow",
+    ]
+    .into_iter()
+    .chain(found.iter().map(String::as_str));
+    for (n, text) in texts.enumerate() {
+        assert_eq!(s.stored_text(text), text);
+        assert_eq!(psys_record::mask_input(text, &hidden), text);
+        let id = format!("code-{n}");
+        let answer = Answer {
+            blocks: vec![
+                Block::Text(text.into()),
+                Block::Call {
+                    id: id.clone(),
+                    item_id: None,
+                    tool: "read".into(),
+                    args: Json(serde_json::json!({ "text": text }).to_string()),
+                },
+            ],
+            end: Some(Stop::Calls),
+            native_stop: None,
+        };
+        assert_eq!(
+            psys_record::mask_answer(&answer, &hidden),
+            Some((answer.clone(), vec![]))
+        );
+        let entries = [
+            Entry::Answer {
+                request: 9 + n as u64,
+                attempt: 1,
+                answer,
+            },
+            Entry::ToolResult {
+                id,
+                text: text.into(),
+                how: How::Done,
+                view: 0..text.len(),
+            },
+        ];
+        for entry in entries {
+            assert_eq!(s.record(entry.clone()).await.unwrap().event, entry);
+        }
+    }
+    let written = s.items().unwrap().to_vec();
+    drop(s);
+    assert_eq!(resume(&db, &key()).await.items().unwrap(), written);
 }
 
 #[tokio::test]
@@ -480,77 +454,30 @@ async fn bracketed_prose_and_incomplete_json_are_text_in_notes() {
     }
     let deep = format!("{}\"clean\"{}", "[".repeat(2000), "]".repeat(2000));
     session.note(&deep).await.unwrap();
-    for (raw, expected) in [
-        (r#"{"x":1"#, r#"{"x":1"#),
-        (r#"["clean"] more"#, r#"["clean"] more"#),
-        (
-            r#"{"a":"vio\u006cet meadow","a":0}"#,
-            r#"{"a":"«redacted-secret»","a":0}"#,
-        ),
+    for raw in [
+        r#"{"x":1"#,
+        r#"["clean"] more"#,
+        r#"{"a":"vio\u006cet meadow","a":0}"#,
     ] {
         session.note(raw).await.unwrap();
         let entry: serde_json::Value =
             serde_json::from_str(&session.read().last().unwrap().0).unwrap();
-        assert_eq!(entry["note"], expected);
+        assert_eq!(entry["note"], raw);
     }
 }
 
 #[tokio::test]
-async fn heard_note_comparison_matches_the_reopened_journal() {
-    let folder = Folder::new("heard");
-    let db = Sessions::at(&folder.0);
-    let hidden = vec!["violet meadow".to_owned()];
-    let mut s = start(&db).await.with_hidden(hidden.clone());
-    let input = "visible violet\nmeadow\nPASSWORD=\"hunter2\"";
-    let expected = format!("visible {0}\nPASSWORD=\"{0}\"", psys_masking::SECRET);
-    assert_eq!(s.stored_text(input), expected);
-    let item = s.record(note(input, 3, Seen::ModelOnly)).await.unwrap();
-    assert_eq!(item.event, note(&expected, 3, Seen::ModelOnly));
-    drop(s);
-    let s = resume(&db, &key()).await.with_hidden(hidden);
-    let items = s.items().unwrap();
-    let Entry::Note(_, last) = &items.last().unwrap().event else {
-        panic!("missing note")
-    };
-    assert_eq!(last.text, s.stored_text(input));
-    assert_ne!(last.text, s.stored_text("changed violet meadow"));
-    assert_eq!(s.read().len(), 12);
-}
-
-#[tokio::test]
-async fn titles_are_masked_before_publication() {
+async fn titles_and_names_are_kept_as_written() {
     let folder = Folder::new("titles");
-    let db = Sessions::at(&folder.0);
+    let db = Sessions::at(&folder.0).with_hidden(vec!["violet meadow".into()]);
     drop(start(&db).await);
-    db.set_title(&key(), "PASSWORD=\"violet meadow\"").unwrap();
-    let title = fs::read_to_string(folder.journal().with_extension("title")).unwrap();
-    assert!(!title.contains("violet"));
-    db.set_title(&key(), "4111111111111111").unwrap();
-    assert_eq!(
-        fs::read_to_string(folder.journal().with_extension("title")).unwrap(),
-        psys_masking::SECRET
-    );
-    let mut seed = 0x166_u64;
-    let gaps = [" ", "\n", "\t", "\r\n", "  ", "\u{2003}"];
-    for gap in gaps {
-        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
-        let db = db.clone().with_hidden(vec![format!("꽃{gap}雪")]);
-        let value = format!("꽃{}雪", gaps[(seed >> 32) as usize % gaps.len()]);
-        db.set_title(&key(), &value).unwrap();
-        assert_eq!(
-            fs::read_to_string(folder.journal().with_extension("title")).unwrap(),
-            psys_masking::SECRET
-        );
-        assert!(
-            db.create(&SessionKey {
-                name: value.clone(),
-                ..key()
-            })
-            .is_err()
-        );
-        assert!(db.fork(&key(), 11, &value).await.is_err());
-        assert_eq!(db.list(&key().owner).unwrap().len(), 1);
+    for text in ["PASSWORD=\"violet meadow\"", "4111111111111111"] {
+        db.set_title(&key(), text).unwrap();
+        let title = fs::read_to_string(folder.journal().with_extension("title")).unwrap();
+        assert_eq!(title, text);
     }
+    db.fork(&key(), 11, "violet meadow").await.unwrap();
+    assert_eq!(db.list(&key().owner).unwrap().len(), 2);
 }
 
 #[tokio::test]
@@ -1260,112 +1187,6 @@ async fn a_forgotten_message_takes_the_tool_results_that_followed() {
     }
 }
 
-#[tokio::test]
-async fn a_memory_is_private_until_this_conversation_shows_the_same_text() {
-    let folder = Folder::new("shown-here");
-    let db = Sessions::at(&folder.0);
-    let gate = Gate::new(Box::new(Deny));
-    let mut s = Session::open(key(), RunId(1), &gate, db.create(&key()).unwrap())
-        .await
-        .unwrap();
-    s.record(Entry::Opened(Box::new(settings(Format::Messages))))
-        .await
-        .unwrap();
-    let note = |text: &str| {
-        Entry::Note(
-            "memory".into(),
-            Note {
-                text: text.into(),
-                from: vec![],
-                seen: Seen::ModelOnly,
-            },
-        )
-    };
-    s.record(note("The gate code is 4417.")).await.unwrap();
-    s.record(note("The boat sails on Friday.")).await.unwrap();
-    s.record(note("4417")).await.unwrap();
-    let seq = say(&mut s, 1, "Remind the crew: The boat sails on Friday.").await;
-    say(&mut s, 2, "Order 1244179 shipped.").await;
-    let caller = s.caller_bytes().unwrap();
-    let copies = |s: &Session<FileStore>, text: &str| {
-        let call = Call {
-            act: Act {
-                id: 1,
-                rev: 1,
-                kind: Kind::Outward,
-            },
-            tool: "write".into(),
-            args: serde_json::json!({ "content": text }).to_string(),
-        };
-        psys_record::copies_private_context(s.items().unwrap(), caller, "w", &call)
-    };
-    assert!(copies(&s, "The gate code is 4417."));
-    assert!(copies(&s, "4417"));
-    assert!(!copies(&s, "The boat sails on Friday."));
-    s.record(Entry::Words(Message {
-        id: MessageId(3),
-        delivery: Delivery::FollowUp,
-        text: "The gate code is 4417.".into(),
-    }))
-    .await
-    .unwrap();
-    assert!(copies(&s, "The gate code is 4417."));
-    s.record(Entry::Placed(MessageId(3))).await.unwrap();
-    assert!(!copies(&s, "The gate code is 4417."));
-    let source = {
-        let items = s.items().unwrap();
-        s.line_source(items.iter().find(|i| i.seq == seq - 1).unwrap(), 0)
-    };
-    s.record(Entry::Withdrawn { source }).await.unwrap();
-    assert!(copies(&s, "The boat sails on Friday."));
-}
-
-#[tokio::test]
-async fn naming_the_working_folder_or_a_heading_copies_nothing_private() {
-    for path in ["/app", "/srv/agent/workspace"] {
-        let folder = Folder::new("folder-shown");
-        let db = Sessions::at(&folder.0);
-        let gate = Gate::new(Box::new(Deny));
-        let mut s = Session::open(key(), RunId(1), &gate, db.create(&key()).unwrap())
-            .await
-            .unwrap();
-        let mut opening = settings(Format::Messages);
-        let shared = opening.fixed.len();
-        opening.grant.folder = path.into();
-        opening.fixed +=
-            "\n\n# Target: code\n## Changes\n#pier-secret-9\nNever name the hidden harbor.";
-        opening.tail = format!("Working directory: {path}\nVault: 7731");
-        s.record(Entry::Opened(Box::new(opening))).await.unwrap();
-        say(&mut s, 1, "List the files.").await;
-        let copies = |tool: &str, args: serde_json::Value| {
-            let act = Act {
-                id: 1,
-                rev: 1,
-                kind: Kind::Outward,
-            };
-            let call = Call {
-                act,
-                tool: tool.into(),
-                args: args.to_string(),
-            };
-            psys_record::copies_private_context(s.items().unwrap(), [shared, 0], "c", &call)
-        };
-        assert!(!copies("ls", serde_json::json!({ "path": path })));
-        let command = format!("cd {path} && ls {path}/src");
-        assert!(!copies("shell", serde_json::json!({ "command": command })));
-        for heading in ["code", "Changes", "## Changes"] {
-            assert!(!copies("write", serde_json::json!({ "content": heading })));
-        }
-        // Everything else in the opening is still private.
-        for text in ["7731", "#pier-secret-9", "Never name the hidden harbor."] {
-            assert!(
-                copies("write", serde_json::json!({ "content": text })),
-                "{text}"
-            );
-        }
-    }
-}
-
 #[cfg(unix)]
 #[tokio::test]
 async fn snapshot_excludes_writers_and_erases_forks_before_restoring() {
@@ -1420,19 +1241,12 @@ async fn snapshot_excludes_writers_and_erases_forks_before_restoring() {
 
 #[cfg(unix)]
 #[tokio::test]
-async fn snapshot_fails_closed_on_rotated_credentials_damage_and_links() {
+async fn snapshot_fails_closed_on_damage_and_links() {
     let folder = Folder::new("unsafe-archive");
     let db = Sessions::at(&folder.0);
     drop(start(&db).await);
     let path = folder.journal();
     let before = fs::read(&path).unwrap();
-    assert!(
-        db.clone()
-            .with_hidden(vec!["original".into()])
-            .backup_journals()
-            .is_err()
-    );
-    assert_eq!(fs::read(&path).unwrap(), before);
     let copy = folder.0.join("copy");
     fs::hard_link(&path, &copy).unwrap();
     assert!(db.backup_journals().is_err());

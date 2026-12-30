@@ -92,7 +92,6 @@ pub struct Session<S> {
     run: RunId,
     // Only reads from earlier openings retain a retry fingerprint.
     begun: HashMap<Start, Option<[u8; 32]>>,
-    pub(crate) hidden: Vec<String>,
     lines: Vec<Json>,
     erased: WithdrawalFilter,
     parent_filter: Option<WithdrawalFilter>,
@@ -188,7 +187,6 @@ impl<S: Store> Session<S> {
             writer,
             run,
             begun,
-            hidden: Vec::new(),
             erased: WithdrawalFilter::read(&lines)?,
             parent_filter: None,
             lines,
@@ -383,8 +381,9 @@ impl<S: Store> Session<S> {
     pub fn run(&self) -> RunId {
         self.run
     }
-    pub fn with_hidden(mut self, hidden: Vec<String>) -> Self {
-        self.hidden = hidden;
+    /// Accepted for callers. These values change nothing while automatic
+    /// masking is off by default.
+    pub fn with_hidden(self, _hidden: Vec<String>) -> Self {
         self
     }
     /// Override the host offset lookup for future writes only.
@@ -404,7 +403,7 @@ impl<S: Store> Session<S> {
     }
 
     async fn append(&mut self, entry: Value) -> Result<(), StoreError> {
-        text::check(&entry, &self.hidden, self.lines.len() as u64 + 1)?;
+        text::check(&entry, self.lines.len() as u64 + 1)?;
         self.append_batch(vec![Json(entry.to_string())]).await
     }
 
@@ -433,21 +432,20 @@ impl<S: Store> Session<S> {
 
     /// Preview a note's stored text for comparison without appending it.
     pub fn stored_text(&self, text: &str) -> String {
-        text::stored(text, &self.hidden, None)
+        text.to_owned()
     }
 
-    /// Mask a worker's partial output before saving it for an effect check.
-    /// The last bytes may be only the beginning of a hidden value.
+    /// Preview a worker's partial output before saving it for an effect check.
     pub fn stored_fragment(&self, text: &str) -> String {
-        text::stored(text, &self.hidden, Some(text.len()))
+        text.to_owned()
     }
 
     pub async fn note(&mut self, line: &str) -> Result<(), StoreError> {
-        let mut masked = self.stored_text(line);
+        let mut note = line.to_owned();
         for filter in self.filters() {
-            filter.raw_note(&mut masked);
+            filter.raw_note(&mut note);
         }
-        self.append(json!({"session": identity(self.key()), "run": self.run.0, "note": masked}))
+        self.append(json!({"session": identity(self.key()), "run": self.run.0, "note": note}))
             .await
     }
 

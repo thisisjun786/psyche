@@ -150,7 +150,6 @@ impl Scene {
             protocol,
             send,
         );
-        parts.hidden = vec!["secret-password".into()];
         let mut settings = opening(dir.path(), Format::Messages);
         if mode == "limit" {
             // One parent request leaves the child just its worker call.
@@ -168,7 +167,7 @@ impl Scene {
                 key.clone(),
                 settings.clone(),
                 Open::Create,
-                Some(("assign report secret-password".into(), Delivery::Immediate)),
+                Some(("assign report".into(), Delivery::Immediate)),
             )
             .await
             .unwrap();
@@ -287,7 +286,7 @@ async fn two_cores_release_once_and_receive_verified_artifacts() {
 
 #[tokio::test]
 async fn only_a_matching_receipt_and_actual_file_count() {
-    for mode in ["missing", "wrong", "masked", "changed", "prose", "crash"] {
+    for mode in ["missing", "wrong", "changed", "prose", "crash"] {
         let mut scene = Scene::start(mode, Protocol::JsonLines).await;
         let items = scene.finish().await;
         assert_eq!(result(&items).0, How::Unknown, "{mode}");
@@ -354,7 +353,7 @@ async fn without_instructions_a_missing_artifact_is_never_recorded_as_done() {
 
 #[tokio::test]
 async fn no_release_after_revocation_or_outside_grant() {
-    for mode in ["revoke", "outside", "secret-password"] {
+    for mode in ["revoke", "outside"] {
         let mut scene = Scene::start(mode, Protocol::JsonLines).await;
         let items = scene.finish().await;
         assert_eq!(result(&items).0, How::Blocked);
@@ -501,7 +500,6 @@ async fn missing_external_child_storage_stops_the_parent_before_release() {
 async fn child_prose_or_model_failure_cannot_replace_a_verified_receipt() {
     for (mode, outcome) in [
         ("skip", ChildHow::Failed),
-        ("masked", ChildHow::Unknown),
         ("ok", ChildHow::Done),
         ("refused", ChildHow::Done),
         ("offline", ChildHow::Done),

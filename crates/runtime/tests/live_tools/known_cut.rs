@@ -324,7 +324,7 @@ async fn immediate_preserves_an_outward_result_already_returned_by_finish() {
                     failed: false,
                 },
                 Outcome::Done,
-                "sent «redacted-secret» [limit]",
+                "sent violet [limit]",
             ),
         ] {
             let start = std::time::Instant::now();

@@ -12,7 +12,6 @@ impl Privacy<'_> {
         if self.strings(&schema.0)? != key_count(&view) {
             return Err(blocked());
         }
-        self.literals(schema)?;
         declarations(&mut view, None);
         let text = view.to_string();
         (psys_record::mask_input(&text, self.0) == text)

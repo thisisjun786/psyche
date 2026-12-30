@@ -262,36 +262,3 @@ async fn a_product_gets_its_own_field_back_unread_even_after_a_restart() {
         assert!(!child.contains("1.0"));
     }
 }
-
-#[tokio::test]
-async fn a_field_that_could_not_be_kept_whole_stops_only_that_child() {
-    let dir = tempfile::tempdir().unwrap();
-    let model = busy();
-    model.release.iter().for_each(|child| child.add_permits(1));
-    let mut parts = assemble(dir.path(), model.clone());
-    parts.hidden = vec!["open-sesame".into()];
-    parts.child_carry = Some(Arc::new(|_, call| {
-        Some(Json(if call.args.contains("east") {
-            r#"{"key":"open-sesame"}"#.into()
-        } else {
-            r#"{"key":"none"}"#.into()
-        }))
-    }));
-    let live = open(parts, dir.path(), How::Create).await;
-    let mut events = live.events();
-    timeout(Duration::from_secs(10), async {
-        while !matches!(events.recv().await.unwrap().kind, EventKind::Ended { .. }) {}
-    })
-    .await
-    .unwrap();
-    live.close().await.unwrap();
-    let log = items(dir.path(), parent()).await;
-    let calls: Vec<_> = starts(&log).iter().map(|s| s.call_id.as_str()).collect();
-    assert_eq!(calls, ["a"]);
-    assert!(log.iter().any(|i| matches!(
-        &i.event,
-        Entry::ToolResult { id, how: psys_types::How::Blocked, .. } if id == "b"
-    )));
-    let file = fs::read_to_string(dir.path().join("parent")).unwrap();
-    assert!(!file.contains("open-sesame"));
-}

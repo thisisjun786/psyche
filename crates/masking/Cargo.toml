@@ -1,6 +1,6 @@
 [package]
 name = "psys-masking"
-description = "Masks secrets in text before it is shown, stored or sent to a model. Unstable."
+description = "Opt-in rules that mask secrets in text. The default changes nothing. Unstable."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

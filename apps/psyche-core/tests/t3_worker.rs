@@ -111,14 +111,13 @@ async fn a_single_approved_review_returns_verified_bytes_even_with_a_slow_reader
 }
 
 #[tokio::test]
-async fn no_retry_or_success_from_another_launch_missing_changed_extra_or_masked_files() {
+async fn no_retry_or_success_from_another_launch_missing_changed_or_extra_files() {
     let fixture = Fixture::new();
     let tasks = [
         "wrong",
         "missing",
         "changed",
         "extra",
-        "masked",
         "no-receipt",
         "duplicate",
         "wrong-path",
@@ -184,21 +183,14 @@ async fn cancel_waits_for_the_entire_tree_and_does_not_stop_another_session() {
 }
 
 #[tokio::test]
-async fn hidden_material_or_unapproved_tasks_cannot_start_a_process() {
+async fn unapproved_tasks_cannot_start_a_process() {
     let fixture = Fixture::new();
-    for (index, task) in ["hidden-credential", "private memory", "unapproved"]
-        .into_iter()
-        .enumerate()
-    {
-        let (job, _) = fixture
-            .worker()
-            .dispatch(key(&format!("deny-{index}")), task, |_, text| {
-                text != "unapproved"
-            })
-            .await
-            .unwrap();
-        assert_eq!(job.finish().await.unwrap(), Outcome::Refused);
-    }
+    let (job, _) = fixture
+        .worker()
+        .dispatch(key("deny"), "unapproved", |_, text| text != "unapproved")
+        .await
+        .unwrap();
+    assert_eq!(job.finish().await.unwrap(), Outcome::Refused);
     assert!(fixture.launches().is_empty());
 }
 
@@ -308,29 +300,6 @@ async fn reopening_an_interrupted_review_does_not_release_it_again() {
     .unwrap();
     assert_eq!(result, Outcome::Unknown);
     assert_eq!(fixture.launches().len(), 1);
-}
-
-#[tokio::test]
-async fn recovery_respects_newly_hidden_report_text() {
-    let fixture = Fixture::new();
-    let (job, _) = fixture.start("review").await;
-    assert!(matches!(
-        job.finish().await.unwrap(),
-        Outcome::Verified { .. }
-    ));
-    let root = fixture.0.path();
-    let worker = T3Worker::new(
-        &root.join("project"),
-        &root.join("supervisor"),
-        &root.join("t3"),
-        &root.join("state"),
-        vec!["empty branch".into()],
-    )
-    .unwrap();
-    assert_eq!(
-        worker.recover(key("review")).await.unwrap(),
-        Outcome::Unknown
-    );
 }
 
 #[tokio::test]

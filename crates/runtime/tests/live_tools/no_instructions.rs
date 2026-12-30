@@ -221,23 +221,17 @@ async fn repeating_an_uncertain_action_waits_for_the_person() {
 }
 
 #[tokio::test]
-async fn secrets_stay_out_of_workers_requests_and_the_journal() {
+async fn registered_values_do_not_block_or_change_a_call() {
     // One hidden value is proposed as an argument. The other is tool output.
-    for (hidden, expected, launches) in [
-        ("sample", Outcome::Blocked, 0),
-        ("sample data", Outcome::Done, 1),
-    ] {
-        let answers = &[Decision::Yes][..launches];
-        let seen = converse(&[&["send"]], answers, |parts, settings| {
+    for hidden in ["sample", "sample data"] {
+        let seen = converse(&[&["send"]], &[Decision::Yes], |parts, settings| {
             settings.tools[0].about = "Send a file.".into();
             parts.hidden.push(hidden.into());
         })
         .await;
-        assert_eq!(seen.outcomes, [expected], "{hidden}");
-        assert_eq!(seen.launches, launches, "{hidden}");
-        assert!(!seen.journal.contains(hidden), "{hidden}");
-        for request in &seen.requests {
-            assert!(!request.contains(hidden), "{hidden}");
-        }
+        assert_eq!(seen.outcomes, [Outcome::Done], "{hidden}");
+        assert_eq!(seen.launches, 1, "{hidden}");
+        assert!(seen.journal.contains(hidden), "{hidden}");
+        assert!(seen.requests.last().unwrap().contains(hidden), "{hidden}");
     }
 }

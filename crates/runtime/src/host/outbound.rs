@@ -127,7 +127,6 @@ impl Privacy<'_> {
     }
 
     /// Protect new text as a whole before the journal checks each block.
-    /// Its existing policy handles configured literals in calls and IDs.
     pub(crate) fn received(&self, blocks: &mut Vec<Block>) -> Result<(), ModelError> {
         self.text_blocks(blocks, |s| self.text(s))?;
         Privacy(&[]).fields(blocks, self, true)
@@ -171,10 +170,7 @@ impl Privacy<'_> {
                         omit.push(index);
                     }
                 }
-                Block::Image { mime, base64 } => {
-                    self.exact(mime)?;
-                    configured.literal(base64)?;
-                }
+                Block::Image { mime, .. } => self.exact(mime)?,
             }
         }
         for index in omit.into_iter().rev() {
@@ -231,15 +227,6 @@ impl Privacy<'_> {
             Block::Opaque { raw, .. } => Ok(raw),
             _ => Err(blocked()),
         }
-    }
-
-    fn literals(&self, raw: &Json) -> Result<(), ModelError> {
-        if !self.0.is_empty() {
-            // Without a provider the journal checks literals and escapes
-            // in source order without rewriting any provider fields.
-            self.journal_item(raw, "")?;
-        }
-        Ok(())
     }
 
     fn json(&self, json: &Json) -> Result<(), ModelError> {

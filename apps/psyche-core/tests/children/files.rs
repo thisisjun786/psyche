@@ -99,7 +99,6 @@ fn delegate(
     assert!(String::from_utf8_lossy(&output.stdout).contains("parent-finished"));
     let requests = gateway.requests();
     assert_eq!(requests.len(), 4, "{format:?}");
-    assert!(requests.iter().all(|body| !body.to_string().contains(KEY)));
     let parent_tools = catalog(&requests[0]);
     let child_tools = catalog(&requests[1]);
     assert_eq!(catalog(&requests[2]), child_tools);
@@ -146,7 +145,6 @@ fn delegate(
     });
     let (how, text) = results.next().unwrap();
     assert!(results.next().is_none());
-    assert!(!text.contains(KEY));
     let result = match format {
         Format::Messages => requests[2]["messages"]
             .as_array()
@@ -321,7 +319,7 @@ fn read_only_child_cannot_write_or_delegate_even_with_allow_all() {
 }
 
 #[test]
-fn child_reads_masked_file_with_explicit_or_inherited_tools() {
+fn child_reads_file_unchanged_with_explicit_or_inherited_tools() {
     for format in FORMATS {
         for inherit in [false, true] {
             let root = tempfile::tempdir().unwrap();
@@ -338,7 +336,7 @@ fn child_reads_masked_file_with_explicit_or_inherited_tools() {
             );
             assert_eq!(how, How::Done);
             assert_eq!(launches, 1);
-            assert!(text.contains("orchard «redacted-secret» visitor"), "{text}");
+            assert!(text.contains(&format!("orchard {KEY} visitor")), "{text}");
         }
     }
 }

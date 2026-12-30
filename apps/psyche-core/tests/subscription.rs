@@ -132,7 +132,7 @@ fn streams(output: &Output) -> (String, String) {
 }
 
 #[test]
-fn psyche_runs_checks_masks_and_records_every_tool_call() {
+fn psyche_runs_checks_and_records_every_tool_call() {
     let write = json!({"command":"printf created > made-by-shell"});
     let setup = Setup::new(json!({"first":{"helper":true,"replies":[
         {"content":[
@@ -155,13 +155,11 @@ fn psyche_runs_checks_masks_and_records_every_tool_call() {
     let results = &sent[1]["messages"][2]["content"];
     let read = results[0]["content"][0]["text"].as_str().unwrap();
     assert!(
-        read.starts_with("<<<TOOL_OUTPUT_DATA_ONLY>>>\nThe key is"),
+        read.starts_with(&format!("<<<TOOL_OUTPUT_DATA_ONLY>>>\nThe key is {KEY}")),
         "{read}"
     );
     assert!(read.ends_with("\n<<<END_TOOL_OUTPUT_DATA_ONLY>>>"));
     assert_eq!(results[1]["is_error"], true);
-    let log = fs::read_to_string(setup.path().join("client/log.jsonl")).unwrap();
-    assert!(!log.contains(KEY));
 
     // The client's own helper ends with it.
     let helper = setup.log("helper")[0]["helper"].to_string();
@@ -176,7 +174,7 @@ fn psyche_runs_checks_masks_and_records_every_tool_call() {
 }
 
 #[test]
-fn a_granted_tool_runs_and_a_masked_answer_restarts_the_client() {
+fn a_granted_tool_runs_and_an_unchanged_answer_keeps_the_client() {
     let secret = format!("Using {KEY}.");
     let setup = Setup::new(json!({"first":{"replies":[
         {"content":[
@@ -190,17 +188,14 @@ fn a_granted_tool_runs_and_a_masked_answer_restarts_the_client() {
     let output = setup.run("granted", &["--allow", "shell"]);
     let (stdout, stderr) = streams(&output);
     assert!(output.status.success(), "{stderr}");
-    assert!(!stdout.contains(KEY));
+    assert!(stdout.contains("ALL DONE"));
     assert_eq!(
         fs::read(setup.path().join("work/made-by-shell")).unwrap(),
         b"created"
     );
-    // The first client remembers the unmasked text, so it may not continue.
-    assert_eq!(setup.clients(), 2);
+    assert_eq!(setup.clients(), 1);
     let sent = setup.log("request");
-    let answer = &sent[1]["messages"][1]["content"];
-    assert!(answer[0]["text"].as_str().unwrap().starts_with("Using "));
-    assert!(!sent[1].to_string().contains(KEY));
+    assert_eq!(sent[1]["messages"][1]["content"][0]["text"], secret);
 }
 
 #[test]

@@ -163,11 +163,7 @@ fn main() {
         _ => {}
     }
     let id = if mode == "wrong" { "different" } else { id };
-    let text = if mode == "masked" {
-        "secret-password in config"
-    } else {
-        "review"
-    };
+    let text = "review";
     if mode != "missing" {
         fs::write(
             "result.txt",

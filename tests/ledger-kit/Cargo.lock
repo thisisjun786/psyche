@@ -1174,17 +1174,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "psys-masking"
-version = "0.0.1-alpha.1"
-dependencies = [
- "base64 0.23.1",
- "regex",
- "serde_json",
- "url",
- "uuid",
-]
-
-[[package]]
 name = "psys-outlets"
 version = "0.0.1-alpha.1"
 dependencies = [
@@ -1220,7 +1209,6 @@ dependencies = [
 name = "psys-record"
 version = "0.0.1-alpha.1"
 dependencies = [
- "psys-masking",
  "psys-outlets",
  "psys-permission",
  "psys-types",

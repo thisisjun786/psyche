@@ -105,53 +105,13 @@ impl Driver {
             .ok_or(Error::Invalid("missing call"))
     }
     fn refusal_reason(&self, call: &Call) -> String {
-        let category = if call.args == psys_record::MASKED_ARGUMENTS {
-            self.masked
-                .get(&call.act.id)
-                .map_or("protected arguments", |m| m.category)
-        } else {
-            "private session context"
-        };
+        let cause = self
+            .masked
+            .get(&call.act.id)
+            .map_or("withheld arguments", |m| m.category);
         format!(
-            "Local policy blocked hidden data ({category}). The tool was not run. Remove the sensitive data from the arguments and retry."
+            "This call was refused ({cause}). The tool was not run. Fix the arguments and retry."
         )
-    }
-
-    fn policy_denied(&self, act: u64) -> Result<bool, Error> {
-        Ok(self.session.items()?.iter().rev().any(|item| {
-            item.run == self.session.run()
-                && matches!(
-                    item.event,
-                    Entry::Loop(Input::PolicyDenied { id, .. } | Input::PolicyBlocked { id, .. })
-                        if id == act
-                )
-        }))
-    }
-
-    // Only adjacent policy refusals count, independent of provider ids.
-    fn repeated_refusal(&self, call: &Call) -> Result<bool, Error> {
-        let Some(previous) = call.act.id.checked_sub(1) else {
-            return Ok(false);
-        };
-        let (act, mark) = self.run.acts[previous as usize];
-        if mark != Mark::Blocked || !self.policy_denied(previous)? {
-            return Ok(false);
-        }
-        let (_, prior) = self.call(act)?;
-        if prior.tool != call.tool {
-            return Ok(false);
-        }
-        let masked = psys_record::MASKED_ARGUMENTS;
-        Ok(match (prior.args == masked, call.args == masked) {
-            // After revival two journal markers alone cannot prove equality.
-            (true, true) => self
-                .masked
-                .get(&previous)
-                .zip(self.masked.get(&call.act.id))
-                .is_some_and(|(a, b)| a == b),
-            (false, false) => refusal::signature(&prior.args) == refusal::signature(&call.args),
-            _ => false,
-        })
     }
 
     pub(super) async fn finished(&mut self, act: Act, result: ActResult) -> Result<(), Error> {
@@ -328,17 +288,6 @@ impl Driver {
         for (id, call) in self.calls()? {
             let a = call.act;
             if let Some(result) = replies.remove(&a) {
-                // Masking cannot silently change a verified file or its identity.
-                let result = match result {
-                    ActResult::Completed(text)
-                        if self.app.child
-                            && self.app.parts.external_tool.is_some()
-                            && self.session.stored_text(&text) != text =>
-                    {
-                        ActResult::Unknown
-                    }
-                    other => other,
-                };
                 entries.push(result.into_entry(id));
                 continue;
             }
@@ -396,9 +345,7 @@ impl Driver {
                         && let Some(text) = workers::cut_output(&self.session, a.id)
                     {
                         text
-                    } else if how == Outcome::Blocked
-                        && (call.args == psys_record::MASKED_ARGUMENTS
-                            || self.policy_denied(a.id)?)
+                    } else if how == Outcome::Blocked && call.args == psys_record::MASKED_ARGUMENTS
                     {
                         self.refusal_reason(&call)
                     } else {

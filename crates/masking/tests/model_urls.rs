@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-use psys_masking::{file_content, model_content, stored, url_credentials};
+use psys_masking::rules::{file_content, model_content, stored, url_credentials};
 
 #[test]
 fn a_regex_excluding_at_signs_keeps_its_character_class() {

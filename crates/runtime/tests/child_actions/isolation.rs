@@ -288,27 +288,22 @@ async fn only_the_exact_task_reaches_the_question_and_child() {
 }
 
 #[tokio::test]
-async fn a_private_note_copied_into_arguments_never_becomes_a_question_or_task() {
+async fn remembered_text_in_arguments_reaches_the_question_unchanged() {
     for tool in ["delegate", "write"] {
-        let d = tempfile::tempdir().unwrap();
-        let args = if tool == "delegate" {
-            serde_json::json!({"task":format!("inspect {MEMORY}"), "name":"east"})
-        } else {
-            serde_json::json!({"data":[{"body":MEMORY}]})
-        };
-        let (_, questions, log) = survey(d.path(), tool, &args.to_string(), true, false).await;
-        assert!(questions.is_empty());
-        assert!(
-            !log.iter()
-                .any(|i| matches!(i.event, Entry::Question { .. } | Entry::ChildStarted(_)))
-        );
-        assert!(log.iter().any(|i| matches!(
-            i.event,
-            Entry::ToolResult {
-                how: How::Blocked,
-                ..
-            }
-        )));
+        for text in [MEMORY, "garden gate", "private session", "up"] {
+            let d = tempfile::tempdir().unwrap();
+            let args = serde_json::json!({"name":"east","task":format!("inspect {text}")});
+            let args = args.to_string();
+            let (_, questions, log) = survey(d.path(), tool, &args, true, false).await;
+            assert!(
+                matches!(questions.as_slice(), [EventKind::Question { call, .. }] if call.args == args),
+                "{text}"
+            );
+            assert!(
+                log.iter()
+                    .any(|i| matches!(i.event, Entry::Question { .. }))
+            );
+        }
     }
 }
 
@@ -356,41 +351,6 @@ async fn short_note_fragments_do_not_block_unrelated_arguments_or_field_names() 
 }
 
 #[tokio::test]
-async fn an_argument_crossing_the_session_instruction_boundary_is_private() {
-    // The host's tail ends in "session" and the instruction plug starts
-    // with "private". Neither side was copied in full.
-    for tool in ["delegate", "write"] {
-        let d = tempfile::tempdir().unwrap();
-        let args = r#"{"name":"east","task":"inspect session\u0070rivate again"}"#;
-        let (_, questions, log) = survey(d.path(), tool, args, true, false).await;
-        assert!(questions.is_empty());
-        assert!(
-            !log.iter()
-                .any(|i| matches!(i.event, Entry::Question { .. } | Entry::ChildStarted(_)))
-        );
-    }
-}
-
-#[tokio::test]
-async fn each_fact_in_a_private_note_is_protected_individually() {
-    for value in [
-        "private orchard",
-        "private relief",
-        "ionpri",
-        "up",
-        "garden gate",
-        "a private outing.",
-        "private mood",
-        "private peer card",
-    ] {
-        let d = tempfile::tempdir().unwrap();
-        let args = serde_json::json!({"name":"east","task":value});
-        let (_, questions, _) = survey(d.path(), "delegate", &args.to_string(), true, false).await;
-        assert!(questions.is_empty(), "{value}");
-    }
-}
-
-#[tokio::test]
 async fn even_an_approved_parent_action_must_still_be_allowed_at_release() {
     let d = tempfile::tempdir().unwrap();
     let (_, questions, log) = survey(d.path(), "write", "{}", true, true).await;
@@ -404,51 +364,6 @@ async fn even_an_approved_parent_action_must_still_be_allowed_at_release() {
             ..
         }
     )));
-}
-
-#[tokio::test]
-async fn reopening_an_old_private_call_neither_reissues_it_nor_starts_the_child() {
-    let d = tempfile::tempdir().unwrap();
-    survey(d.path(), "delegate", TASK, true, false).await;
-    // Simulate a writer predating the privacy check. Keep the call and
-    // approval fingerprint intact, with the same text in an earlier note.
-    use psys_outlets::Store;
-    let source = FileStore::open(d.path().join("parent")).unwrap();
-    let mut lines = source.open(parent()).await.unwrap().lines;
-    let note = lines
-        .iter_mut()
-        .find(|l| l.0.contains("private feeling"))
-        .unwrap();
-    note.0 = note.0.replace("private feeling", "inspect bridge");
-    for (stage, offset) in [("question", -1), ("question", 0), ("child_started", 1)] {
-        let index = lines
-            .iter()
-            .position(|l| l.0.contains(&format!(r#""kind":"{stage}""#)))
-            .unwrap();
-        // ChildStarted and Allowed were committed in the same batch.
-        let end = index.checked_add_signed(offset).unwrap();
-        let copy = tempfile::tempdir().unwrap();
-        let root = copy.path().to_owned();
-        {
-            let store = FileStore::open(root.join("parent")).unwrap();
-            let mut opened = store.open(parent()).await.unwrap();
-            store
-                .append(&mut opened.writer, 0, &lines[..=end])
-                .await
-                .unwrap();
-        }
-        let mut settings = opening(d.path(), Format::Messages);
-        settings.tail = "private session".into();
-        resume_parent_only(copy.path(), settings, None).await;
-        if offset < 0 {
-            assert!(
-                !journal(copy.path(), parent())
-                    .await
-                    .iter()
-                    .any(|i| matches!(i.event, Entry::Question { .. }))
-            );
-        }
-    }
 }
 
 // Replay the interrupted job on two copies. An unmarked legacy opening may

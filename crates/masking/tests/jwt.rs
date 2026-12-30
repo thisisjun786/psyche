@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD as URL};
-use psys_masking::{SECRET, captured, file_content, stored, undecided_start};
+use psys_masking::rules::{SECRET, captured, file_content, stored, undecided_start};
 
 #[test]
 fn only_compact_tokens_with_json_objects_are_secrets() {
@@ -34,7 +34,7 @@ fn only_compact_tokens_with_json_objects_are_secrets() {
             );
         }
         assert_eq!(stored(&text), SECRET);
-        assert_eq!(psys_masking::model_content(&text), SECRET);
+        assert_eq!(psys_masking::rules::model_content(&text), SECRET);
         assert_eq!(captured(&text), SECRET);
         assert_eq!(file_content(&text, true), SECRET);
         assert_eq!(

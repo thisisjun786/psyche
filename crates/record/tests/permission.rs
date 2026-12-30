@@ -468,21 +468,6 @@ async fn results_prevent_restarting_reads_in_their_run() {
 }
 
 #[tokio::test]
-async fn notes_mask_recognized_and_configured_values_before_recording() {
-    let gate = Gate::new(Box::new(Anything));
-    let mut s = Session::open(key("p", "s"), RUN, &gate, Memory::default())
-        .await
-        .unwrap()
-        .with_hidden(vec!["hidden phrase".into()]);
-    s.note("visible hidden phrase\nPASSWORD=\"hunter2\"")
-        .await
-        .unwrap();
-    let note: serde_json::Value = serde_json::from_str(&s.read()[0].0).unwrap();
-    let mask = psys_masking::SECRET;
-    assert_eq!(note["note"], format!("visible {mask}\nPASSWORD=\"{mask}\""));
-}
-
-#[tokio::test]
 async fn enter_run_checks_key_gate_and_failed_state_without_reopening() {
     let gate = Gate::new(Box::new(Anything));
     let other_gate = Gate::new(Box::new(Anything));

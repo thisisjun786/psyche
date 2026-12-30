@@ -187,21 +187,6 @@ async fn only_an_approved_send_can_resume_under_a_current_grant() {
 }
 
 #[tokio::test]
-async fn unattended_grant_cannot_restore_masked_arguments() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("chat");
-    let (mut parts, _) = scenario(&path, &[&["send"]], false);
-    parts.hidden.push("sample".into());
-    let live = start(parts).await;
-    let mut events = live.events();
-    while !matches!(next_action(&mut events).await, EventKind::Ended { .. }) {}
-    live.close().await.unwrap();
-    let called = through(&fs::read_to_string(path).unwrap(), "called");
-    assert!(called.contains("_psyche_masked"));
-    resume(&called, true, Narrow::NoObjection, Expected::Block).await;
-}
-
-#[tokio::test]
 async fn a_deferred_send_does_not_hold_back_its_approved_sibling_after_recovery() {
     timeout(Duration::from_secs(5), async {
         let dir = tempfile::tempdir().unwrap();

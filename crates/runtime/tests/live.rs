@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 mod common;
-#[path = "live/compact_mask.rs"]
-mod compact_mask;
+#[path = "live/compact_excerpt.rs"]
+mod compact_excerpt;
 #[path = "live/deferred.rs"]
 mod deferred;
 #[path = "live/instructions.rs"]
@@ -10,8 +10,8 @@ mod instructions;
 mod interrupt;
 #[path = "common/paused.rs"]
 mod paused;
-#[path = "live/rebuild_mask.rs"]
-mod rebuild_mask;
+#[path = "live/rebuild_excerpt.rs"]
+mod rebuild_excerpt;
 #[path = "live/stop.rs"]
 mod stop;
 
@@ -421,54 +421,6 @@ async fn refused_openings_leave_the_recorded_settings_intact() {
 }
 
 #[tokio::test]
-async fn masked_plug_name_collisions_refuse_creation_and_resume_without_writes() {
-    use psys_outlets::outlets::{Cx, Heard, HeardIn, Plug, PlugError, Plugs};
-    use psys_runtime::host::dispatch::Dispatcher;
-
-    struct Listener(&'static str);
-    impl Plug<Heard> for Listener {
-        fn name(&self) -> &str {
-            self.0
-        }
-        fn at<'a>(
-            &'a self,
-            _: &'a HeardIn,
-            _: &'a Cx,
-        ) -> BoxFuture<'a, Result<Vec<Note>, PlugError>> {
-            Box::pin(async { Ok(vec![]) })
-        }
-    }
-
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join(key().name);
-    let mut parts = parts(&dir, automatic(reply));
-    parts.plugs = Dispatcher::new(Plugs {
-        heard: vec![Box::new(Listener("date")), Box::new(Listener("news"))],
-        ..Default::default()
-    })
-    .unwrap();
-    parts.hidden = vec!["date".into(), "news".into()];
-    let app = Icarus::new(parts);
-    let mut before = Vec::new();
-    for how in [How::Create, How::Resume] {
-        if how == How::Resume {
-            let live = runtime(&dir, automatic(reply))
-                .open(key(), opening(), How::Create, None)
-                .await
-                .unwrap();
-            live.close().await.unwrap();
-            before = std::fs::read(&path).unwrap();
-        }
-        // No words arrive, so placement cannot catch a missed check at open.
-        assert_eq!(
-            app.open(key(), opening(), how, None).await.err(),
-            Some(Error::Failure("AmbiguousNoteNames".into()))
-        );
-        assert_eq!(std::fs::read(&path).unwrap(), before);
-    }
-}
-
-#[tokio::test]
 async fn a_broken_tool_stream_retries_without_replaying_or_running_the_call() {
     let dir = tempfile::tempdir().unwrap();
     let model = automatic(|turn| {
@@ -516,7 +468,7 @@ async fn a_broken_tool_stream_retries_without_replaying_or_running_the_call() {
 }
 
 #[tokio::test]
-async fn live_masking_releases_decided_text_before_end_and_flushes_once() {
+async fn live_previews_show_every_piece_unchanged_before_the_end() {
     for configured in [true, false] {
         let dir = tempfile::tempdir().unwrap();
         let model = Arc::new(Script {
@@ -537,15 +489,12 @@ async fn live_masking_releases_decided_text_before_end_and_flushes_once() {
             ..Script::default()
         });
         let mut parts = parts(&dir, model.clone());
-        let literal = if configured {
+        if configured {
             parts.hidden.push("violet meadow".into());
-            "«redacted-secret»"
-        } else {
-            "violet \t meadow"
-        };
+        }
         let prose = "ordinary prose ".repeat(64);
-        let before_end = format!("Summary: {prose}safe {literal} and «redacted:ghp_…» next! ");
-        let expected = format!("{before_end}gh");
+        let expected =
+            format!("Summary: {prose}safe violet \t meadow and ghp_12345678901234 next! gh");
         let live = Icarus::new(parts)
             .open(key(), opening(), How::Create, None)
             .await
@@ -554,13 +503,13 @@ async fn live_masking_releases_decided_text_before_end_and_flushes_once() {
         live.say("first", Delivery::Immediate).await.unwrap();
         let mut preview = String::new();
         timeout(Duration::from_secs(3), async {
-            while preview != before_end {
+            while preview != expected {
                 let EventKind::Text(piece) = events.recv().await.unwrap().kind else {
                     panic!("expected live text while End is blocked")
                 };
                 assert!(!piece.is_empty());
                 preview.push_str(&piece);
-                assert!(before_end.starts_with(&preview), "{preview:?}");
+                assert!(expected.starts_with(&preview), "{preview:?}");
             }
             model.reader.notify_one();
             loop {
@@ -577,117 +526,10 @@ async fn live_masking_releases_decided_text_before_end_and_flushes_once() {
             }
         })
         .await
-        .expect("the safe prefix must arrive before End");
+        .expect("the text must arrive before End");
         live.close().await.unwrap();
         let journal = std::fs::read_to_string(dir.path().join(key().name)).unwrap();
-        assert!(!journal.contains("12345678901234"));
-        if configured {
-            assert!(!journal.contains("violet"));
-        }
-    }
-}
-
-#[tokio::test]
-async fn a_policy_block_drops_its_pending_prefix_before_the_next_input() {
-    let dir = tempfile::tempdir().unwrap();
-    let model = automatic(|turn| {
-        if turn == 1 {
-            vec![
-                Ok(Piece::Text("first vio".into())),
-                Ok(Piece::Block(Block::Call {
-                    id: "violet meadow".into(),
-                    item_id: None,
-                    tool: "lookup".into(),
-                    args: Json("{}".into()),
-                })),
-                Ok(Piece::End(Stop::Calls)),
-            ]
-        } else {
-            vec![
-                Ok(Piece::Block(Block::Text("retry violet meadow".into()))),
-                Ok(Piece::End(Stop::Done)),
-            ]
-        }
-    });
-    let mut parts = parts(&dir, model);
-    parts.hidden.push("violet meadow".into());
-    let live = Icarus::new(parts)
-        .open(key(), opening(), How::Create, None)
-        .await
-        .unwrap();
-    let mut events = live.events();
-    live.say("first", Delivery::Immediate).await.unwrap();
-    let mut previews = vec![];
-    let mut rejected = false;
-    timeout(Duration::from_secs(5), async {
-        loop {
-            match events.recv().await.unwrap().kind {
-                EventKind::Text(text) => previews.push(text),
-                EventKind::Used(_) | EventKind::Unread { .. } => {}
-                EventKind::Ended { why, answer: None } => {
-                    assert_eq!(why, "LocalPolicyBlock");
-                    assert!(!rejected);
-                    rejected = true;
-                    live.say("try again", Delivery::Immediate).await.unwrap();
-                }
-                EventKind::Ended { answer, .. } => {
-                    assert_eq!(answer.as_deref(), Some("retry «redacted-secret»"));
-                    break;
-                }
-                other => panic!("unexpected event {other:?}"),
-            }
-        }
-    })
-    .await
-    .unwrap();
-    assert!(rejected);
-    assert_eq!(previews, ["first ", "retry «redacted-secret»"]);
-    live.close().await.unwrap();
-}
-
-#[tokio::test]
-async fn live_previews_protect_values_split_between_deltas() {
-    for format in [Format::Messages, Format::Responses] {
-        let dir = tempfile::tempdir().unwrap();
-        let model = automatic(|_| {
-            vec![
-                Ok(Piece::Text("start orchid".into())),
-                Ok(Piece::Text(" \t 794 end".into())),
-                Ok(Piece::End(Stop::Done)),
-            ]
-        });
-        let mut parts = parts(&dir, model);
-        parts.hidden.push("orchid 794".into());
-        let mut settings = opening();
-        settings.format = format;
-        let live = Icarus::new(parts)
-            .open(key(), settings, How::Create, None)
-            .await
-            .unwrap();
-        let mut events = live.events();
-        live.say("first", Delivery::Immediate).await.unwrap();
-        let mut preview = String::new();
-        let answer = timeout(Duration::from_secs(5), async {
-            loop {
-                match events.recv().await.unwrap().kind {
-                    EventKind::Text(s) => preview.push_str(&s),
-                    EventKind::Ended { answer, .. } => break answer.unwrap(),
-                    EventKind::Used(_) => {}
-                    other => panic!("unexpected event {other:?}"),
-                }
-            }
-        })
-        .await
-        .unwrap();
-        live.close().await.unwrap();
-        assert!(preview.starts_with("start ") && preview.ends_with(" end"));
-        assert!(!preview.contains("orchid") && !preview.contains("794"));
-        assert_eq!(preview, answer);
-        assert!(
-            !std::fs::read_to_string(dir.path().join(key().name))
-                .unwrap()
-                .contains("orchid")
-        );
+        assert!(journal.contains("ghp_12345678901234"));
     }
 }
 

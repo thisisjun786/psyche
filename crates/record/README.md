@@ -26,7 +26,7 @@ Use `Sessions::with_hidden` for titles, session keys and fork publication.
 Also configure `Session::with_hidden` on every live writer. The directory
 and the writer can be used separately and do not share configuration.
 `list(&owner)` includes damaged sessions. `history(&key)` returns original
-words, visible notes, answers and full masked results. It excludes internal
+words, visible notes, answers and full results. It excludes internal
 reasoning, private notes, checkpoints and withdrawn notes. `receipts(&key)`
 returns attempts unchanged, including missing counts and times.
 When a host marks an answer pending, readers wait for a release receipt
@@ -52,7 +52,7 @@ cursor. No second write or index repair is needed after a restart.
 `expand(id, offset, limit)` returns one page of child summaries or originals.
 A later handoff links the preceding handoff and a short extract of the newly
 covered messages. Follow each returned ID to read the originals in placement
-order, including full masked results. An equal-cut rebuild starts from the
+order, including full results. An equal-cut rebuild starts from the
 surviving originals. IDs are local to the session. Refresh the snapshot and
 check sources again before use after a withdrawal.
 
@@ -185,25 +185,17 @@ reconciling any uncertain action.
 
 `Session::items` returns typed entries in journal order. The session key
 and sequence identify a stable position. Its revision starts at one.
-For visible model text, create `StreamingMasker::new(hidden)` for one
-text block with the same configured values as the writer. Display each
-`push(piece)` return value and finally `finish()`. A partial value,
-escape or possible key may need another piece before it can be shown.
-The masker releases completed lines when their ending is unambiguous.
-When earlier text still supplies context, the masker groups small deltas
-before checking it again. For example, with 8 KiB retained it waits for
-64 new bytes. A line ending can trigger an earlier check. This keeps the
-total input to the masking passes proportional to the reply length.
-Long fields and multiline credentials may wait for a line ending or
-`finish()`. If a new rendering disagrees with an already emitted prefix,
-the masker withholds the suffix. The journal remains authoritative.
-Keep the original deltas for recording. Do not feed tool output or
-provider JSON into this text stream.
+Automatic masking is off
+([0010](../../docs/decisions/0010-protect-the-act-not-the-tool.md)). Words,
+notes, answers, call arguments and tool results are kept exactly as given.
+`with_hidden` and `StreamingMasker` remain for existing callers and change
+nothing. The journal can hold a secret that a person or tool put in the
+conversation, so protect the file.
 When output collection hits a byte limit, return `ActResult::Truncated`
 with `text`, `failed`, and `cut` at the UTF-8 byte boundary just after the
 captured data, including any preceding notice in the offset. An ordinary
 completed or failed result carries no cut. The journal trusts only the
-offset, masks an interrupted suffix there and stores a normal outcome.
+offset and stores a normal outcome.
 `record_at` takes the time in Unix milliseconds and `record` uses the clock.
 `Words` identifies the person's text and `Answer` holds the agent's blocks.
 `Note` records the Plug name and the note's sources. Match `ToolResult`
@@ -235,10 +227,9 @@ the new entries. Requesting a snapshot with `items()` copies the journal.
 Use `record_batch` or `record_batch_at` for an opening with notes, placement
 with notes or withdrawal with replacement. All entries share a timestamp and
 one physical line. Resolve required hooks before creating a file. Optional
-failures become `PlugFailed` entries with a masked reason. Nonblank
-diagnostics retain their original whitespace. Free text, including partial
-JSON, is masked in place. Only call arguments and opaque provider items
-require complete JSON. A free-text match can span up to eight escape layers.
+failures become `PlugFailed` entries with their reason. Nonblank
+diagnostics retain their original whitespace. Call arguments and opaque
+provider items require complete JSON. Free text does not.
 `rebuild_progress(target)` selects a checkpoint whose inputs have survived
 withdrawal. Both positions are inclusive. Checkpoints are private to recovery.
 `proposed(run, id)` returns the sequence of the answer that first proposed
@@ -246,16 +237,16 @@ the act, across revisions. Use `QuestionWhy::Unknown` for uncertain outcomes.
 
 `Running::stop` returns `Stopped { gone, text }`. Use `into_result()` for
 the same `ActResult::Stopped` that `finish` can return on a limit. Pass
-`result.into_entry(call_id)` to `record` for a full masked result. A survivor
+`result.into_entry(call_id)` to `record` for a full result. A survivor
 has `How::Unknown` until the host can establish its fate.
 
-Pass the full tool output to `record`. It masks the whole string before
-clamping the requested byte range inward to UTF-8 boundaries. Use
-`0..usize::MAX` for the whole string. Paging uses the full masked text.
-Replay uses only the recorded range. Keep unmasked progress private.
+Pass the full tool output to `record`. It keeps the whole string and
+clamps the requested byte range inward to UTF-8 boundaries. Use
+`0..usize::MAX` for the whole string. Paging uses the full text.
+Replay uses only the recorded range.
 
-`Session::read` returns the JSON payloads in order. `Session::note` masks
-recognized secrets and exact values configured with `with_hidden`.
+`Session::read` returns the JSON payloads in order. `Session::note` appends
+a visible note.
 An `allowed` array records one batch with each act's run ID, id, revision,
 kind, tool, arguments and SHA-256 digest. Erasure can retire the arguments.
 Restrict access to the file

@@ -52,6 +52,8 @@ fn syntax_and_public_keys_in_source_are_not_credentials() {
         r#"values := []Item{{Key: "example2"}, {Key: "Example1"}}"#,
         r"git grep 'labels:|\.lookupKey =' -- src; git grep 'other' src",
         r"token = ',' if split else r'\,'",
+        "token = ',' if split else r'\\,'\nnext()",
+        r"token = ',' if split else r'\,'; next()",
         r"token = pattern.sub(r'\\\1', token) if ready else (
              pattern.sub(convert, token)
          )",
@@ -223,6 +225,10 @@ fn configuration_values_do_not_inherit_source_syntax() {
 #[test]
 fn a_reference_can_still_gain_a_literal_on_the_next_line() {
     for source in [
+        r"token = ',' if split else r'\,' + 'hidden'",
+        r"token = ',' if split else r'\,' or 'hidden'",
+        r"token = ',' if split else r'\,', 'hidden'",
+        r"token = ',' if split else 'hidden'",
         "const token = get_token(ctx)\n    `hidden`;",
         "const token = get_token(ctx) // load\n    `hidden`;",
         "const token = cfg.token\n    `prefix ${name} hidden`;",
@@ -290,6 +296,10 @@ fn source_references_in_arguments_and_dictionaries_remain_usable() {
 #[test]
 fn double_quoted_defaults_and_fallbacks_keep_siblings_parseable() {
     for source in [
+        r"token = ',' if split else r'\,' + 'privateValue'",
+        r"token = ',' if split else r'\,' or 'privateValue'",
+        r"token = ',' if split else r'\,', 'privateValue'",
+        r"token = ',' if split else 'privateValue'",
         "const token = get_token(ctx)\n    `privateValue`;",
         "const token = get_token(ctx) // load\n    `privateValue`;",
         "const token = cfg.token\n    `prefix ${name} privateValue`;",

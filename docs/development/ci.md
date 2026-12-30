@@ -195,4 +195,6 @@ manifesto and architecture documents.
 
 ## No secret and no personal data
 
+`check_ergonomics.py` protects the [samples of ordinary coding work](../../contracts/ergonomics/README.md) that no safety rule may block or change. Run `python3 scripts/ci/check_ergonomics.py --base origin/main` after committing. It fails when a sample line was changed or removed, or when one of the two Rust tests that read the samples is gone. To retire a sample on purpose, add the file, the line and the reason to `contracts/ergonomics/retired.txt` with a tab between them.
+
 `check_personal_data.py` reads the lines a pull request adds. It looks for home folders, host names, addresses, accounts, private keys and the tokens of common services, and for the names in the secret `PERSONAL_DATA_NAMES`. It prints the place, never the value. A pull request from a fork gets no secret, so names are not checked there.

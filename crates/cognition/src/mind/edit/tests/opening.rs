@@ -396,3 +396,35 @@ fn only_a_standing_run_of_this_workspace_makes_a_change_old() {
     assert!(!changed(false, "away", false));
     assert!(changed(true, "away", false));
 }
+
+#[test]
+fn a_restricted_claim_on_the_same_line_does_not_move_a_quote() {
+    let text = "Use metric units for project 001.";
+    for line in [text.to_owned(), format!("{text} Ben must not hear it.")] {
+        let f = requests(1, |_, _| {});
+        let mut private = f.list().claims.remove(0).claim;
+        assert_eq!(private.text, text);
+        private.holder = "Ben".into();
+        private.visibility = Visibility::Private;
+        private.text = "Ben is left out.".into();
+        private.evidence[0].end = line.len().try_into().unwrap();
+        let proposal = Proposal {
+            kind: kind::CLAIM.into(),
+            at: At(600),
+            made_from: private.rests_on(),
+            body: Json(json!(private).to_string()),
+        };
+        write(&*f.seat, "private", vec![proposal]);
+        let past = Runs::new(vec![(run("asked", "request1", &line), 20)]);
+        let (worker, view) = engine(&f, past);
+        // The index keeps the restricted words back, never the ones a shown claim quotes.
+        let said = block(view.lines(&owner(), &[Ref::from(&source("request1"))], 0)).unwrap();
+        assert_eq!(said[0].text.trim_end(), text);
+        let notes = open(&worker, 1000);
+        let range = body(&notes)["moirai_ranges"][0].clone();
+        let index = usize::try_from(range[0].as_u64().unwrap()).unwrap();
+        assert_eq!(notes[0].from[index], source("request1"));
+        assert_eq!((&range[1], &range[2]), (&json!(0), &json!(text.len())));
+        assert!(!notes[0].text.contains("Ben"));
+    }
+}

@@ -101,7 +101,7 @@ impl Exclusions {
             Some(rules) => rules.into_bytes(),
             None => fs::read(&previous)?,
         };
-        let checked = super::canonical_rules(&rules, &self.hidden)?;
+        let checked = super::canonical_rules(&rules)?;
         self.replace("kinds.json", checked.as_bytes())?;
         fs::remove_file(previous)?;
         File::open(&self.folder)?.sync_all()

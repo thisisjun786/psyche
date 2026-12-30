@@ -96,10 +96,8 @@ async fn free_text_round_trips_unchanged() {
         for &plain in TEXTS {
             for inserted in ["", "violet meadow", r"vio\u006cet meadow"] {
                 let folder = Folder::new("free-text");
-                let db = Sessions::at(&folder.0).with_hidden(vec!["violet meadow".into()]);
-                let mut s = start_format(&db, format)
-                    .await
-                    .with_hidden(vec!["violet meadow".into()]);
+                let db = Sessions::at(&folder.0);
+                let mut s = start_format(&db, format).await;
                 let before = s.items().unwrap().to_vec();
                 let Entry::Opened(opening) = &before[0].event else {
                     panic!("opening")
@@ -111,7 +109,6 @@ async fn free_text_round_trips_unchanged() {
                     .await
                     .unwrap();
                 drop(s);
-                let db = Sessions::at(&folder.0);
                 assert_eq!(
                     db.list(&key().owner).unwrap()[0].title.as_ref(),
                     Some(&input)
@@ -133,7 +130,7 @@ async fn free_text_round_trips_unchanged() {
 #[tokio::test]
 async fn identifiers_and_backslashes_survive() {
     let folder = Folder::new("identifier");
-    let db = Sessions::at(&folder.0).with_hidden(vec!["violet meadow".into()]);
+    let db = Sessions::at(&folder.0);
     for name in [r#"{"x":1"#, "[unclosed", "\"words", "violet meadow"] {
         db.create(&SessionKey {
             name: name.into(),
@@ -141,10 +138,11 @@ async fn identifiers_and_backslashes_survive() {
         })
         .unwrap();
     }
-    let s = start(&db).await.with_hidden(vec!["violet meadow".into()]);
+    let mut s = start(&db).await;
     let slashes = "\\".repeat(8192);
     let text = format!(r"{slashes} vio\u006cet meadow {slashes}");
-    assert_eq!(s.stored_text(&text), text);
+    let entry = note(&text, 3, Seen::Everyone);
+    assert_eq!(s.record(entry.clone()).await.unwrap().event, entry);
     let args = r#"{"a":"{\"x\":1"}"#;
     let answer = Answer {
         blocks: vec![Block::Call {
@@ -156,8 +154,5 @@ async fn identifiers_and_backslashes_survive() {
         end: Some(Stop::Calls),
         native_stop: None,
     };
-    assert_eq!(
-        psys_record::mask_answer(&answer, &["violet meadow".into()]),
-        Some((answer, vec![]))
-    );
+    assert_eq!(psys_record::mask_answer(&answer), Some((answer, vec![])));
 }

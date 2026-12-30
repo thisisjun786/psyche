@@ -58,7 +58,7 @@ pub struct Reply {
 /// Settings a caller chooses. Everything else is this product's own policy.
 pub struct Settings {
     pub model: String,
-    /// Credentials that must never reach the journal or an error text.
+    /// Passed to the engines for source compatibility. It has no effect.
     pub hidden: Vec<String>,
     /// When the harbour turns, in Unix milliseconds.
     pub turns: Vec<u64>,

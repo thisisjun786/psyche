@@ -128,8 +128,8 @@ fn rebuild(file: &Journal) -> Wire {
 
 fn round_trip(format: Format) {
     let file = Journal::new(format.name());
-    let hidden = "private-fixture-value-long-enough";
-    let mut session = start(&file, format).with_hidden(vec![hidden.into()]);
+    let output = "fixture-output";
+    let mut session = start(&file, format);
     let (actual, mut request, reset) = replay(session.key(), session.items().unwrap()).unwrap();
     assert_eq!(actual, format);
     let first = render(format, &request);
@@ -219,17 +219,17 @@ fn round_trip(format: Format) {
         Err(StoreError::Damaged { seq: 6 })
     );
     let follow_up = words(2, "Include the dates.");
-    let cutoff = "found ".len() + hidden.len();
+    let cutoff = "found ".len() + output.len();
     block(session.record(Entry::ToolResult {
         id: "call_z".into(),
-        text: format!("found {hidden} end-of-page"),
+        text: format!("found {output} end-of-page"),
         how: How::Done,
         view: 0..cutoff,
     }))
     .unwrap();
     block(session.record(follow_up.clone())).unwrap();
     drop(session);
-    let mut session = file.open().with_hidden(vec![hidden.into()]);
+    let mut session = file.open();
     assert_eq!(session.items().unwrap()[6].event, follow_up);
     assert_eq!(
         block(session.record(Entry::Placed(MessageId(2)))),
@@ -265,7 +265,7 @@ fn round_trip(format: Format) {
             blocks: vec![
                 Block::Result {
                     id: "call_z".into(),
-                    text: format!("found {hidden}"),
+                    text: format!("found {output}"),
                     error: false,
                 },
                 Block::Result {
@@ -290,7 +290,7 @@ fn round_trip(format: Format) {
     else {
         panic!("missing first result")
     };
-    assert_eq!(text, &format!("found {hidden} end-of-page"));
+    assert_eq!(text, &format!("found {output} end-of-page"));
     assert_eq!(view, &(0..cutoff));
     assert_eq!(*how, How::Done);
     assert_eq!(journal[5].revision, 1);
@@ -300,7 +300,7 @@ fn round_trip(format: Format) {
     assert!(first.is_continued_by(&next));
     let body = std::str::from_utf8(&next.bytes).unwrap();
     assert!(body.contains(raw));
-    assert!(body.contains(hidden) && body.contains(&key));
+    assert!(body.contains(output) && body.contains(&key));
     assert!(!body.contains("end-of-page"));
     match format {
         Format::Messages => assert!(body.contains(args)),
@@ -686,17 +686,14 @@ fn protected_result_view_survives_restart_on_both_wires() {
 fn seeded_whitespace_across_every_entry_kind() {
     let gaps = [" ", "  ", "\n", "\t", "\r\n", "\u{2003}"];
     let mut seed = 0x1742_0166_u64;
-    for (i, gap) in gaps.iter().cycle().take(36).enumerate() {
+    for i in 0..36 {
         seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
         let other = gaps[(seed >> 32) as usize % gaps.len()];
         let marker = format!("꽃{i}雪");
-        let secret = format!("{marker}{gap}βπ");
         let value = format!("visible {marker}{other}βπ");
         for format in [Format::Messages, Format::Responses] {
             let file = Journal::new("all-fields");
-            let mut s = file
-                .open()
-                .with_hidden(vec![secret.clone(), "azure [tool stopped]".into()]);
+            let mut s = file.open();
             let key = s.key().clone();
             let note = Note {
                 text: value.clone(),
@@ -872,14 +869,13 @@ fn seeded_whitespace_across_every_entry_kind() {
 
 #[test]
 fn interrupted_output_is_kept_at_every_character_boundary() {
-    let hidden = "ab日πfixture";
+    let output = "ab日πfixture";
     for format in [Format::Responses, Format::Messages] {
-        for end in hidden.char_indices().map(|(i, _)| i).chain([hidden.len()]) {
+        for end in output.char_indices().map(|(i, _)| i).chain([output.len()]) {
             for how in [How::Done, How::Cut, How::Unknown] {
                 let file = Journal::new("interruption");
-                let mut session =
-                    start(&file, format).with_hidden(vec![hidden.into(), hidden[1..].into()]);
-                let suffix = &hidden[..end];
+                let mut session = start(&file, format);
+                let suffix = &output[..end];
                 let output = format!("prefix {suffix}");
                 let status = match how {
                     How::Cut => "\n[tool stopped]",

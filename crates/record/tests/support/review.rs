@@ -5,13 +5,9 @@ use super::*;
 async fn a_refusal_keeps_provider_bytes_and_visible_history() {
     let folder = Folder::new("refusal-mask");
     let db = Sessions::at(&folder.0);
-    let hidden = vec!["violet meadow".into()];
-    let mut s = start_format(&db, Format::Responses)
-        .await
-        .with_hidden(hidden.clone());
+    let mut s = start_format(&db, Format::Responses).await;
     let key_shape = format!("ghp_{}", "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8");
     let text = format!("Cannot show violet meadow or {key_shape}.");
-    assert_eq!(s.stored_text(&text), text);
     let answer = |value: &str| Answer {
         blocks: vec![Block::Opaque {
             provider: Format::Responses.name().into(),
@@ -24,7 +20,7 @@ async fn a_refusal_keeps_provider_bytes_and_visible_history() {
         native_stop: None,
     };
     assert_eq!(
-        psys_record::mask_answer(&answer(&text), &hidden),
+        psys_record::mask_answer(&answer(&text)),
         Some((answer(&text), vec![]))
     );
     s.record(Entry::Answer {

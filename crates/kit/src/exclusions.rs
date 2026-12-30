@@ -58,7 +58,6 @@ pub struct LateNotice {
 pub struct Exclusions {
     folder: PathBuf,
     recovery: Option<(Arc<dyn RuleLog>, String)>,
-    hidden: Arc<[String]>,
     /// Messages of the current run that the model reads with their values.
     pending: Arc<Mutex<Vec<Turn>>>,
     /// Values that an earlier message holds and later answers must not record.
@@ -76,31 +75,30 @@ pub fn owner_id(owner: &Owner) -> String {
     base16ct::lower::encode_string(&id.finalize())
 }
 
-pub fn canonical_rules(bytes: &[u8], _hidden: &[String]) -> std::io::Result<String> {
+pub fn canonical_rules(bytes: &[u8]) -> std::io::Result<String> {
     let kinds: Kinds = serde_json::from_slice(bytes)?;
     Ok(serde_json::to_string(&kinds)?)
 }
 
 impl Exclusions {
     /// Open the rules of one owner in the folder that holds the sessions.
+    /// `_hidden` remains for existing products and has no effect.
     ///
     /// # Errors
     /// Refuses to start if the rules cannot be verified.
-    pub fn open(dir: &Path, owner: &Owner, hidden: &[String]) -> Result<Self, &'static str> {
-        Self::open_with_log(dir, owner, hidden, None)
+    pub fn open(dir: &Path, owner: &Owner, _hidden: &[String]) -> Result<Self, &'static str> {
+        Self::open_with_log(dir, owner, None)
     }
 
     pub fn open_with_log(
         dir: &Path,
         owner: &Owner,
-        hidden: &[String],
         log: Option<Arc<dyn RuleLog>>,
     ) -> Result<Self, &'static str> {
         let folder = dir.join(format!("exclusions-{}", owner_id(owner)));
         let this = Self {
             folder,
             recovery: log.map(|log| (log, owner_id(owner))),
-            hidden: Arc::from(hidden),
             pending: Default::default(),
             late: Default::default(),
             sends: Default::default(),
@@ -108,10 +106,6 @@ impl Exclusions {
         // Check before revival, even if this invocation supplies no words.
         this.load(true).map_err(|_| UNAVAILABLE)?;
         Ok(this)
-    }
-
-    pub fn hidden(&self) -> &[String] {
-        &self.hidden
     }
 
     // User-provided summaries are another durable input. Their contents

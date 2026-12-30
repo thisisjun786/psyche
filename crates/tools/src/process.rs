@@ -70,7 +70,6 @@ impl Process {
     pub fn partial(&self) -> String {
         let raw = String::from_utf8_lossy(&self.bytes);
         match &self.diagnosis {
-            // Record masks partial hidden values at the very end of this text.
             Some(reason) => format!("[stopped: {reason}; effects may be partial]\n{raw}"),
             None => raw.into_owned(),
         }

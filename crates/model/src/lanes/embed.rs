@@ -208,7 +208,6 @@ impl RemoteEmbed {
             .permit(Lane::Embed, self.protocol.name(), &options)
             .map_err(Fault::Unproven)?;
         // Nothing is sent if any text cannot be.
-        let texts = self.route.clean_all(texts)?;
         if !texts.iter().all(|text| self.fits(text)) {
             return Err(Fault::Invalid(
                 "A text is too long for this embedding model",

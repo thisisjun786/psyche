@@ -31,11 +31,7 @@ pub(crate) fn replacement(current: &Snapshot) -> String {
     text
 }
 
-pub(crate) fn on_resume(
-    items: &[psys_types::Item],
-    current: &Snapshot,
-    stored: impl Fn(&str) -> String,
-) -> Option<String> {
+pub(crate) fn on_resume(items: &[psys_types::Item], current: &Snapshot) -> Option<String> {
     use psys_types::Entry;
     let notes: Vec<_> = items
         .iter()
@@ -48,11 +44,11 @@ pub(crate) fn on_resume(
     if let Some(last) = notes.last()
         && last.starts_with(REPLACEMENT)
     {
-        return (*last != stored(&update)).then_some(update);
+        return (*last != update).then_some(update);
     }
     let current: Vec<_> = current
         .iter()
-        .map(|(path, text)| (stored(&quoted_path(path)), stored(text)))
+        .map(|(path, text)| (quoted_path(path), text.to_string()))
         .collect();
     (legacy_matches(&notes, &current) != Some(true)).then_some(update)
 }

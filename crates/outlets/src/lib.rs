@@ -4,7 +4,6 @@
 pub use embed::{Embed, Embedding, PortError, Space, Use};
 pub use psys_types::{At, Cancel, Json, Owner};
 pub use rerank::{Ranked, Rerank};
-pub use screen::Screen;
 use std::{future::Future, pin::Pin};
 pub use store::Store;
 #[cfg(feature = "requests")]
@@ -33,7 +32,6 @@ pub mod receipt;
 pub mod replay;
 pub mod rerank;
 pub mod run;
-pub mod screen;
 pub mod seat;
 pub mod seat_test;
 pub mod store;

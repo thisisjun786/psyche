@@ -49,7 +49,6 @@ enum Expected {
 }
 
 fn settings() -> Opening {
-    // The hidden argument in the masking case must not change the catalog.
     let mut settings = opening("send");
     settings.tools[0].about = "Send a letter.".into();
     settings

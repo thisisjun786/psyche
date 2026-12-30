@@ -85,12 +85,11 @@ async fn short_password_preserves_words_in_journal_and_request() {
     let result = select(temp.path(), Some(setting.as_ref()), &mut hidden).await;
     assert!(result.is_err());
     let key = crate::index::key("ordinary");
-    let db = Sessions::at(temp.path()).with_hidden(hidden.clone());
+    let db = Sessions::at(temp.path());
     let gate = crate::hands::gate();
     let mut session = Session::open(key.clone(), RunId(1), &gate, db.create(&key).unwrap())
         .await
-        .unwrap()
-        .with_hidden(hidden);
+        .unwrap();
     let opening = Opening {
         affinity: key.clone(),
         format: Format::Responses,
@@ -268,7 +267,7 @@ fn an_interrupted_rule_change_follows_the_recovery_ledger() {
         ledger: Ledger::create(root.path()).unwrap(),
         seat: "seat".into(),
     });
-    let open = || Exclusions::open_with_log(root.path(), &owner, &[], Some(log.clone()));
+    let open = || Exclusions::open_with_log(root.path(), &owner, Some(log.clone()));
     let user = open().unwrap();
     user.input("Don't keep my room number.".into(), None, false)
         .unwrap();

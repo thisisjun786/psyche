@@ -596,11 +596,11 @@ pub fn execute(
     if abandoned {
         eprintln!("psyche: an earlier world command was killed during a model call. Going on.");
     }
-    let tiers = Tiers::open(&dir, &key, plan, "world", &hidden)?;
+    let tiers = Tiers::open(&dir, &key, plan, "world")?;
     let wall = Wall.now();
     let at = request.at.map_or(wall, At);
     let talks = JournalTalks {
-        db: Sessions::at(&dir).with_hidden(hidden),
+        db: Sessions::at(&dir),
         key,
         // Nobody talks through this process.
         writer: Weak::new(),

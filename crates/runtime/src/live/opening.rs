@@ -132,7 +132,6 @@ impl Driver {
             .map_err(|_| Error::Failure("Could not open session storage.".into()))??;
         let mut session = Session::open(key.clone(), RunId(1), &parts.gate, journal.clone())
             .await?
-            .with_hidden(parts.hidden.clone())
             .with_arrival(app.arrival());
         let opened = session.read().len() as u64;
         let items = session.items()?.to_vec();

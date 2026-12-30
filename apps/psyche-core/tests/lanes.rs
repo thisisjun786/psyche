@@ -32,7 +32,6 @@ use std::{
 };
 
 const KEY: &str = "sk-lane-secret-0001";
-const HIDDEN: &str = "tulip-protocol";
 const RED: [u8; 3] = [255, 0, 0];
 const GREEN: [u8; 3] = [0, 200, 0];
 const BLUE: [u8; 3] = [0, 0, 255];
@@ -95,7 +94,6 @@ fn open(url: String, model: &str, book: &Book) -> Route {
             account: "work".into(),
             model: model.into(),
         },
-        psys_runtime::host::screen(vec![HIDDEN.into()]),
         Arc::new(Still),
         book.sink(),
     )
@@ -1419,7 +1417,7 @@ async fn every_text_is_sent_and_stays_out_of_records() {
     let embed = embed(route.clone(), EmbedProtocol::OpenAi, 2);
     let rerank = rerank(route.clone(), RerankProtocol::Cohere);
     let gateway = images(route, ImageProtocol::OpenAi, &folder.path().join("jobs"));
-    let secret = format!("the {HIDDEN} cat");
+    let secret = String::from("the tulip-protocol cat");
     let texts = vec![secret.clone()];
     embed.embed(&texts, Use::Stored, &cancel).await.unwrap();
     rerank.rerank(&secret, &texts, None, &cancel).await.unwrap();
@@ -1433,7 +1431,7 @@ async fn every_text_is_sent_and_stays_out_of_records() {
     assert_eq!(sent.len(), 3);
     assert!(
         sent.iter()
-            .all(|body| body.contains(&format!("the {HIDDEN} cat")))
+            .all(|body| body.contains("the tulip-protocol cat"))
     );
 
     let text = format!("my key is {KEY}");
@@ -1449,7 +1447,7 @@ async fn every_text_is_sent_and_stays_out_of_records() {
     let stored = serde_json::to_string(&book.all()).unwrap();
     let jobs = std::fs::read_to_string(folder.path().join("jobs")).unwrap();
     for text in [stored, jobs] {
-        assert!(!text.contains(KEY) && !text.contains(HIDDEN) && !text.contains("cat"));
+        assert!(!text.contains(KEY) && !text.contains("tulip-protocol") && !text.contains("cat"));
     }
 }
 
@@ -1595,8 +1593,7 @@ fn a_route_needs_a_safe_address_and_never_shows_its_key() {
             account: "work".into(),
             model: model.into(),
         };
-        let screen = psys_runtime::host::screen(vec![]);
-        Route::open(&settings, screen, Arc::new(Still), Book::default().sink())
+        Route::open(&settings, Arc::new(Still), Book::default().sink())
             .map(drop)
             .map_err(|error| error.0)
     };

@@ -26,13 +26,13 @@ pub struct Gateway {
 }
 
 // Short credentials can be ordinary words or even single letters.
-// This limit applies only to automatic credential masks.
+// This limit applies only when credentials are redacted from error texts.
 pub(crate) fn mask_credential(value: &str) -> bool {
     value.len() >= 8
 }
 
 impl Gateway {
-    /// Values to mask in journal text and model requests.
+    /// Values to redact from error texts.
     #[must_use]
     pub fn into_hidden(self) -> Vec<String> {
         let mut hidden = vec![self.base_url];
@@ -43,7 +43,7 @@ impl Gateway {
     }
 }
 
-/// Add the key behind every keychain reference to the values to mask. Call this
+/// Add the key behind every keychain reference to the values to redact. Call this
 /// before opening a session. Later reads by RIYA reuse the same key.
 ///
 /// # Errors
@@ -66,14 +66,6 @@ pub(crate) fn mask_keychain(hidden: &mut Vec<String>) -> Result<(), String> {
         Some(why @ KeychainError::Missing) => Err(format!("{why}. Store it with psyche key set")),
         Some(why) => Err(why.to_string()),
     }
-}
-
-/// Keys `PSYCHE_CALL_KINDS` can name, for output that no session masks.
-pub fn call_keys() -> impl Iterator<Item = String> {
-    env::vars_os().filter_map(|(name, value)| {
-        let named = name.to_str()?.starts_with(crate::calls::KEY_PREFIX);
-        named.then(|| value.into_string().ok())?
-    })
 }
 
 /// Read `PSYCHE_CALL_KINDS` before opening a session or a store.

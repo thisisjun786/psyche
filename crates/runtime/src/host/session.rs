@@ -46,7 +46,6 @@ fn previous<'a>(items: &'a [Item], name: &str, gone: &Gone) -> Vec<&'a Note> {
 pub enum Error {
     Unavailable(crate::Module),
     Instructions(Vec<Failure>),
-    AmbiguousNoteNames,
     Cancelled,
     Sequence,
     Record(StoreError),
@@ -827,7 +826,7 @@ mod selection_tests {
             (4, vec!["excited"]),
             (5, vec!["calm"]),
         ] {
-            let mut session = open(&path).await.with_hidden(vec!["desk".into()]);
+            let mut session = open(&path).await;
             session.record(words(id)).await.unwrap();
             let start = session.items().unwrap().len();
             let mut host = SessionOutlets {
@@ -892,7 +891,7 @@ mod selection_tests {
     async fn only_recorded_ranges_survive_follow_up_withdrawal_and_compaction() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("journal");
-        let mut session = open(&path).await.with_hidden(vec!["memory".into()]);
+        let mut session = open(&path).await;
         let memory = Memory::default();
         let dispatcher = memory.dispatcher();
         let cancel = Cancel::default();

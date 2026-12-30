@@ -111,8 +111,6 @@ struct Seen {
     outcomes: Vec<Outcome>,
     launches: usize,
     released: Vec<String>,
-    requests: Vec<String>,
-    journal: String,
 }
 
 /// Answer each question in turn, then run to the end without instructions.
@@ -159,16 +157,13 @@ async fn converse(
     .await
     .expect("the session stalled");
     assert_eq!(questions.len(), answers.len());
-    let requests = sent.lock().unwrap().clone();
-    assert_eq!(requests.len(), batches.len() + 1);
+    assert_eq!(sent.lock().unwrap().len(), batches.len() + 1);
     let released = counts.ledger.lock().unwrap().clone();
     Seen {
         questions,
         outcomes,
         launches: counts.launches.load(SeqCst),
         released,
-        requests,
-        journal: fs::read_to_string(&path).unwrap(),
     }
 }
 
@@ -218,20 +213,4 @@ async fn repeating_an_uncertain_action_waits_for_the_person() {
     assert_eq!(seen.questions, [Reason::Permission, Reason::Unknown]);
     assert_eq!(seen.outcomes, [Outcome::Unknown, Outcome::Unknown]);
     assert_eq!(seen.released, ["notify"]);
-}
-
-#[tokio::test]
-async fn registered_values_do_not_block_or_change_a_call() {
-    // One hidden value is proposed as an argument. The other is tool output.
-    for hidden in ["sample", "sample data"] {
-        let seen = converse(&[&["send"]], &[Decision::Yes], |parts, settings| {
-            settings.tools[0].about = "Send a file.".into();
-            parts.hidden.push(hidden.into());
-        })
-        .await;
-        assert_eq!(seen.outcomes, [Outcome::Done], "{hidden}");
-        assert_eq!(seen.launches, 1, "{hidden}");
-        assert!(seen.journal.contains(hidden), "{hidden}");
-        assert!(seen.requests.last().unwrap().contains(hidden), "{hidden}");
-    }
 }

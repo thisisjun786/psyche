@@ -22,7 +22,7 @@ pub(super) fn route(
     Route::new(
         Arc::new(gateway),
         key,
-        (tiers.budget.clone(), tiers.hidden.clone()),
+        tiers.budget.clone(),
         observer,
         seat,
         (OUTAGE, crate::report()),
@@ -66,7 +66,6 @@ pub(super) fn judge(
         Some(route) => Judge::Dedicated(route),
         None => Judge::Model {
             judge: tiers.judge(&owner, &opening.model, opening.max_output),
-            hidden: tiers.hidden.clone(),
             seat,
             owner,
         },

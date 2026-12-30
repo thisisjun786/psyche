@@ -24,7 +24,6 @@ async fn withdrawal_rebuild_excerpts_an_older_exchange_unchanged() {
 
     let mut new = parts(&dir, model.clone());
     new.seat = Some(seat);
-    new.hidden.push("VQKPZ NRYHW".into());
     let resumed = Icarus::new(new)
         .open(key(), opening(), How::Resume, None)
         .await

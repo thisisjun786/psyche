@@ -1206,25 +1206,24 @@ impl Backend for App {
             && options.instructions.is_none()
             && !folder.instructions.fixed.is_empty()
         {
-            store.addition_bytes = Some(journal.stored_text(&folder.instructions.fixed).len());
+            store.addition_bytes = Some(folder.instructions.fixed.len());
         }
         folder.files.restore(journal.read()).map_err(storage)?;
         if index::parent(&items).is_some() {
             return Err(Failure::new(Exit::Session, "resume the parent session"));
         }
-        let exclusions =
-            psys_kit::exclusions::Exclusions::open_with_log(dir, &key.owner, &hidden, policy)
-                .map_err(|cause| Failure::new(Exit::Session, cause))?;
+        let exclusions = psys_kit::exclusions::Exclusions::open_with_log(dir, &key.owner, policy)
+            .map_err(|cause| Failure::new(Exit::Session, cause))?;
         let mut update = if items.is_empty() {
             None
         } else {
-            crate::guides::on_resume(&items, &folder.guides, |s| journal.stored_text(s))
+            crate::guides::on_resume(&items, &folder.guides)
         };
         // A client that fixes its own tools has no use for the folder's map.
         let map_note = self
             .bridge_scope
             .is_none()
-            .then(|| crate::map::on_open(&items, folder.path.as_ref(), |s| journal.stored_text(s)))
+            .then(|| crate::map::on_open(&items, folder.path.as_ref()))
             .flatten();
         let pending_answer = items.last().is_some_and(|item| {
             psys_record::publication::Publication::pending(journal.read(), item.run)
@@ -1296,7 +1295,7 @@ impl Backend for App {
             .finalize();
         let affinity = base16ct::lower::encode_string(&affinity);
         let windows = windows.through(routes.chat.as_ref());
-        let tiers = tiers::Tiers::open(dir, &key, routes, &affinity, &hidden)?;
+        let tiers = tiers::Tiers::open(dir, &key, routes, &affinity)?;
         let judgments = dedicated.map(|gateway| {
             Arc::new(judgments::route(
                 gateway,
@@ -1360,7 +1359,6 @@ impl Backend for App {
         }
         parts.context_window = windows.setting;
         parts.known_window = Some(Arc::new(move |model: &str| windows.of(model)));
-        parts.hidden = hidden.clone();
         let worker = hands::hands(key.clone(), &opening.grant.folder, dir, reach)?;
         parts.child_hands = Some(hands::children(&opening.grant, dir, reach)?);
         parts.child_tools = hands::worker_tool;
@@ -1826,7 +1824,6 @@ impl Backend for App {
             .then(|| crate::workflow::Workflow {
                 plan: planning,
                 folder: work_folder.into(),
-                hidden: Vec::new(),
             });
         let erase = durable.map(|index| (index, erasing));
         Bridge::new(
@@ -1863,16 +1860,13 @@ fn runtime_open_reports_the_host_cause_and_redacts_credentials() {
     assert_eq!(code, Exit::Session);
     assert_eq!(message, "previous worker still running");
 
-    let error = psys_runtime::Error::from(psys_runtime::host::session::Error::AmbiguousNoteNames);
+    let error = psys_runtime::Error::from(psys_runtime::host::session::Error::Sequence);
     let Failure(code, message) = runtime_failure(error.clone(), &[]);
     assert_eq!(code, Exit::Session);
     assert_eq!(message, error.to_string());
-    assert_eq!(
-        message,
-        "Two note sources have the same name after masking."
-    );
+    assert_eq!(message, "The session entries are out of order.");
     assert!(!message.contains("Failure("));
-    assert!(!message.contains("AmbiguousNoteNames"));
+    assert!(!message.contains("Sequence"));
 
     let error = psys_runtime::Error::Failure("rejected private-marker".into());
     let Failure(_, message) = runtime_failure(error, &["private-marker".into()]);

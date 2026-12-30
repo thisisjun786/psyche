@@ -469,68 +469,98 @@ async fn a_broken_tool_stream_retries_without_replaying_or_running_the_call() {
 
 #[tokio::test]
 async fn live_previews_show_every_piece_unchanged_before_the_end() {
-    for configured in [true, false] {
-        let dir = tempfile::tempdir().unwrap();
-        let model = Arc::new(Script {
-            wait_for_end: true,
-            responses: Some(|_| {
-                let mut pieces = vec![Ok(Piece::Text("Summary: ".into()))];
-                pieces.extend((0..64).map(|_| Ok(Piece::Text("ordinary prose ".into()))));
-                pieces.extend([
-                    Ok(Piece::Text("safe vio".into())),
-                    Ok(Piece::Text("let \t me".into())),
-                    Ok(Piece::Text("adow and gh".into())),
-                    Ok(Piece::Text("p_1234".into())),
-                    Ok(Piece::Text("5678901234 next! gh".into())),
-                    Ok(Piece::End(Stop::Done)),
-                ]);
-                pieces
-            }),
-            ..Script::default()
-        });
-        let mut parts = parts(&dir, model.clone());
-        if configured {
-            parts.hidden.push("violet meadow".into());
+    let dir = tempfile::tempdir().unwrap();
+    let model = Arc::new(Script {
+        wait_for_end: true,
+        responses: Some(|_| {
+            let mut pieces = vec![Ok(Piece::Text("Summary: ".into()))];
+            pieces.extend((0..64).map(|_| Ok(Piece::Text("ordinary prose ".into()))));
+            pieces.extend([
+                Ok(Piece::Text("safe vio".into())),
+                Ok(Piece::Text("let \t me".into())),
+                Ok(Piece::Text("adow and gh".into())),
+                Ok(Piece::Text("p_1234".into())),
+                Ok(Piece::Text("5678901234 next! gh".into())),
+                Ok(Piece::End(Stop::Done)),
+            ]);
+            pieces
+        }),
+        ..Script::default()
+    });
+    let prose = "ordinary prose ".repeat(64);
+    let expected = format!("Summary: {prose}safe violet \t meadow and ghp_12345678901234 next! gh");
+    let live = runtime(&dir, model.clone())
+        .open(key(), opening(), How::Create, None)
+        .await
+        .unwrap();
+    let mut events = live.events();
+    live.say("first", Delivery::Immediate).await.unwrap();
+    let mut preview = String::new();
+    timeout(Duration::from_secs(3), async {
+        while preview != expected {
+            let EventKind::Text(piece) = events.recv().await.unwrap().kind else {
+                panic!("expected live text while End is blocked")
+            };
+            assert!(!piece.is_empty());
+            preview.push_str(&piece);
+            assert!(expected.starts_with(&preview), "{preview:?}");
         }
-        let prose = "ordinary prose ".repeat(64);
-        let expected =
-            format!("Summary: {prose}safe violet \t meadow and ghp_12345678901234 next! gh");
-        let live = Icarus::new(parts)
-            .open(key(), opening(), How::Create, None)
-            .await
-            .unwrap();
-        let mut events = live.events();
-        live.say("first", Delivery::Immediate).await.unwrap();
-        let mut preview = String::new();
-        timeout(Duration::from_secs(3), async {
-            while preview != expected {
-                let EventKind::Text(piece) = events.recv().await.unwrap().kind else {
-                    panic!("expected live text while End is blocked")
-                };
-                assert!(!piece.is_empty());
-                preview.push_str(&piece);
-                assert!(expected.starts_with(&preview), "{preview:?}");
+        model.reader.notify_one();
+        loop {
+            match events.recv().await.unwrap().kind {
+                EventKind::Text(piece) => preview.push_str(&piece),
+                EventKind::Used(_) => {}
+                EventKind::Ended { answer, .. } => {
+                    assert_eq!(preview, expected);
+                    assert_eq!(answer.as_deref(), Some(preview.as_str()));
+                    break;
+                }
+                other => panic!("unexpected event {other:?}"),
             }
-            model.reader.notify_one();
+        }
+    })
+    .await
+    .expect("the text must arrive before End");
+    live.close().await.unwrap();
+    let journal = std::fs::read_to_string(dir.path().join(key().name)).unwrap();
+    assert!(journal.contains("ghp_12345678901234"));
+}
+
+#[tokio::test]
+async fn an_answer_without_deltas_is_previewed_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let model = automatic(|turn| {
+        let text = format!("reply {turn}");
+        let mut pieces = vec![Ok(Piece::Block(Block::Text(text.clone())))];
+        // The second answer has both. Its deltas already show the whole text.
+        if turn == 2 {
+            pieces.insert(0, Ok(Piece::Text(text)));
+        }
+        pieces.push(Ok(Piece::End(Stop::Done)));
+        pieces
+    });
+    let live = runtime(&dir, model)
+        .open(key(), opening(), How::Create, None)
+        .await
+        .unwrap();
+    let mut events = live.events();
+    for turn in 1..=2 {
+        live.say("go", Delivery::Immediate).await.unwrap();
+        let mut previews = vec![];
+        timeout(Duration::from_secs(5), async {
             loop {
                 match events.recv().await.unwrap().kind {
-                    EventKind::Text(piece) => preview.push_str(&piece),
-                    EventKind::Used(_) => {}
-                    EventKind::Ended { answer, .. } => {
-                        assert_eq!(preview, expected);
-                        assert_eq!(answer.as_deref(), Some(preview.as_str()));
-                        break;
-                    }
-                    other => panic!("unexpected event {other:?}"),
+                    EventKind::Text(text) => previews.push(text),
+                    EventKind::Ended { .. } => break,
+                    _ => {}
                 }
             }
         })
         .await
-        .expect("the text must arrive before End");
-        live.close().await.unwrap();
-        let journal = std::fs::read_to_string(dir.path().join(key().name)).unwrap();
-        assert!(journal.contains("ghp_12345678901234"));
+        .expect("no Ended event");
+        assert_eq!(previews, [format!("reply {turn}")]);
     }
+    live.close().await.unwrap();
 }
 
 async fn next_retry(events: &mut Events) -> u64 {

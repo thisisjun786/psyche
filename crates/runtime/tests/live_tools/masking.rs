@@ -5,7 +5,6 @@ use super::*;
 use serde_json::{Value, json};
 use std::sync::Mutex;
 
-const HIDDEN: &str = "invented private-782";
 const WITHHELD: &str = psys_record::MASKED_ARGUMENTS;
 const MALFORMED: &str = r#"{"name":"#;
 
@@ -110,7 +109,6 @@ async fn converse(path: &Path, format: Format, turns: Vec<Turn>, how: How) -> Se
         args: Mutex::default(),
     });
     parts.hands = Some(recorder.clone());
-    parts.hidden.push(HIDDEN.into());
     let mut settings = opening("read");
     settings.format = format;
     settings.grant.limits.turns = 6;
@@ -191,7 +189,7 @@ async fn code_commands_and_remembered_text_run_exactly_as_proposed() {
         "pageToken",
         "'input-otp': '^1.2.4'",
         "password=spring882",
-        HIDDEN,
+        "invented private-782",
         "npm run build",
         "2026-12-24",
         "4417",

@@ -60,7 +60,6 @@ impl Driver {
                 self.journal.clone(),
             )
             .await?
-            .with_hidden(self.app.parts.hidden.clone())
             .with_arrival(self.app.arrival());
             self.run = Run::new(self.run.limits);
             self.active = false;

@@ -8,7 +8,7 @@ mod jobs;
 mod rerank;
 mod route;
 
-pub(crate) use attempt::{Attempt, Hides, Lost, Reply, fetch};
+pub(crate) use attempt::{Attempt, Lost, Reply, fetch};
 pub use embed::{EmbedProtocol, RemoteEmbed};
 pub use image::{ImageGateway, ImageProtocol};
 pub use jobs::FileJobs;
@@ -29,7 +29,6 @@ pub(crate) enum Fault {
     Invalid(&'static str),
     Unproven(Refusal),
     Deferred(Deferred),
-    Protected,
     Cancelled,
     Access,
     Rejected,
@@ -44,7 +43,6 @@ impl From<Fault> for PortError {
             Fault::Unproven(refusal) => return Self(refusal.to_string()),
             Fault::Invalid(why) => why,
             Fault::Deferred(_) => "The budget is closed",
-            Fault::Protected => "A protected value cannot be sent safely",
             Fault::Cancelled => "The request was cancelled",
             Fault::Access => "The provider refused the account",
             Fault::Rejected => "The provider refused the request",

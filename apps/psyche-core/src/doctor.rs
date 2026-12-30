@@ -43,21 +43,19 @@ pub fn execute(args: &[String], out: &mut impl Write) -> Result<Exit, Failure> {
         .into_os_string()
         .into_string()
         .map_err(|_| Failure::new(Exit::Config, "working directory must be UTF-8"))?;
-    // It calls no model, so it works without a gateway. The texts were already
-    // refused at the time if they held a credential.
-    let gateway = config::gateway().ok().flatten();
-    let mut hidden = gateway
-        .map(config::Gateway::into_hidden)
-        .unwrap_or_default();
+    // It calls no model, so it works without a gateway.
     let rt = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
         .build()?;
     let setting = std::env::var_os(crate::database::SETTING);
-    let selected = rt.block_on(seat::select_for_chat(&dir, setting.as_deref(), &mut hidden))?;
+    let selected = rt.block_on(seat::select_for_chat(
+        &dir,
+        setting.as_deref(),
+        &mut Vec::new(),
+    ))?;
     let failed = |cause| Failure::new(Exit::Session, cause);
-    let exclusions =
-        Exclusions::open_with_log(&dir, &owner, &hidden, selected.policy).map_err(failed)?;
+    let exclusions = Exclusions::open_with_log(&dir, &owner, selected.policy).map_err(failed)?;
     let questions = Questions::new(Arc::clone(&selected.seat), owner, &folder, exclusions);
     let found = rt.block_on(questions.overdue()).map_err(failed)?;
     for (decision, days, text) in &found.here {

@@ -250,7 +250,7 @@ both the API key and the entire request unencrypted. RIYA accepts HTTP only on
 loopback and takes an absolute `RIYA_FILE:` or a `RIYA_KEYCHAIN:` reference in
 `ICARUS_API_KEY`. Without one it reads the keychain entry for `RIYA_ACCOUNT`.
 RIYA alone sends the provider key. A host reads a keychain key through
-`keychain::Entry` before it opens a session, only to mask it.
+`keychain::Entry` before it opens a session, only to redact it from error texts.
 Loopback addresses and `localhost` bypass proxies. Other hosts follow system proxy settings, including
 `NO_PROXY`. The client never follows redirects.
 
@@ -434,7 +434,7 @@ error without exposing the values.
 | `PSYCHE_JUDGMENT_BOX` | `true` only when the System One model finds boxes. Default `false` lets the runtime omit just those questions. |
 
 Each call sends one JSON POST with no redirects or retries. The host checks
-scope, masks inputs and groups independent questions. Owner, visibility,
+scope and groups independent questions. Owner, visibility,
 revision, reference time, deadline and confidence thresholds stay local.
 
 | Primitive | System One | OpenAI Decisions |

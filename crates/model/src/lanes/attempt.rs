@@ -11,8 +11,6 @@ use reqwest::{RequestBuilder, header::RETRY_AFTER};
 use serde_json::Value;
 use std::sync::Arc;
 
-pub(crate) type Hides = Arc<dyn Fn(&str) -> bool + Send + Sync>;
-
 pub(crate) struct Attempt {
     pub receipt: LaneReceipt,
     /// The inclusive input count, if the provider reports that instead.
@@ -20,9 +18,6 @@ pub(crate) struct Attempt {
     clock: Arc<dyn Clock>,
     receipts: Receipts,
     permit: Option<Box<dyn Settle>>,
-    /// Whether a text has to stay out of the receipt. A provider can repeat a
-    /// protected value in any field.
-    hides: Hides,
     /// Certain to have cost nothing.
     unsent: bool,
     /// Refused before any work. An explicit bill still counts.
@@ -34,7 +29,6 @@ impl Attempt {
         lane: Lane,
         model: String,
         account: String,
-        hides: Hides,
         clock: Arc<dyn Clock>,
         receipts: Receipts,
     ) -> Self {
@@ -60,7 +54,6 @@ impl Attempt {
             clock,
             receipts,
             permit: None,
-            hides,
             unsent: false,
             rejected: false,
         }
@@ -106,17 +99,6 @@ fn sold(units: &Units) -> bool {
 impl Drop for Attempt {
     fn drop(&mut self) {
         self.receipt.ended_ms = self.clock.now().0;
-        let (receipt, hides) = (&mut self.receipt, &self.hides);
-        for text in [
-            &mut receipt.resolved_model,
-            &mut receipt.provider_request_id,
-            &mut receipt.cost_usd,
-        ] {
-            if text.as_ref().is_some_and(|text| hides(text)) {
-                *text = None;
-            }
-        }
-        receipt.units.retain(|unit| !hides(&unit.amount));
         if let Some(permit) = self.permit.take() {
             let cost = self.receipt.cost_usd.as_deref();
             let mut charge = Charge::measured(&self.receipt.usage(), self.prompt, cost);

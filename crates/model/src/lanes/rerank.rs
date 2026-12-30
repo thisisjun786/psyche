@@ -83,9 +83,6 @@ impl RemoteRerank {
         if documents.len() > CAP || top == Some(0) {
             return Err(Fault::Invalid("The number of documents is out of range"));
         }
-        let texts = [&[query.to_owned()], documents].concat();
-        let texts = self.route.clean_all(&texts)?;
-        let (query, documents) = (&texts[0], &texts[1..]);
         let count = top.unwrap_or(documents.len()).min(documents.len());
         let mut body = json!({"model":self.route.model,"query":query,"documents":documents});
         let path = match self.protocol {

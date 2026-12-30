@@ -227,7 +227,6 @@ async fn schemas_are_sent_as_written() {
         run.shape.schema = Json(schema.into());
         let model = Arc::new(Capture::default());
         let result = PrivateHost::new(model.clone(), 128)
-            .with_hidden(vec!["violet meadow".into()])
             .private(run, None, &Cancel::default())
             .await;
         assert!(!matches!(result.end, PrivateEnd::LocalPolicyBlock));
@@ -261,7 +260,7 @@ async fn signed_items_are_replayed_byte_for_byte() {
             Ok(Piece::Text("not a number".into())),
             Ok(Piece::End(Stop::Done)),
         ]);
-        let host = PrivateHost::new(model.clone(), 128).with_hidden(vec!["violet meadow".into()]);
+        let host = PrivateHost::new(model.clone(), 128);
         host.private(private(), None, &Cancel::default()).await;
         model.check(2);
         let sends = model.sends.lock().unwrap();
@@ -279,15 +278,7 @@ impl Rules for Deny {
 async fn live(model: &Arc<Capture>, run: Private, turns: usize) -> (String, String) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("chat");
-    let result = open_live(
-        model,
-        run,
-        turns,
-        &path,
-        How::Create,
-        vec!["violet meadow".into()],
-    )
-    .await;
+    let result = open_live(model, run, turns, &path, How::Create).await;
     (result, std::fs::read_to_string(path).unwrap())
 }
 
@@ -297,13 +288,11 @@ async fn open_live(
     turns: usize,
     path: &std::path::Path,
     how: How,
-    hidden: Vec<String>,
 ) -> String {
     let file = path.to_owned();
     let mut parts = Parts::new(model.clone(), Gate::new(Box::new(Deny)), move |_| {
         FileStore::open(&file).map_err(|e| StoreError::Unsure(e.to_string()))
     });
-    parts.hidden = hidden;
     if let Some(name) = &model.summary_model {
         parts.summary_model = Some(psys_runtime::SummaryModel::new(name.clone(), model.clone()));
     }
@@ -401,7 +390,7 @@ async fn live_provider_diagnostics_are_safe_in_events_and_on_disk() {
 }
 
 #[tokio::test]
-async fn a_newly_registered_value_does_not_lock_an_old_session() {
+async fn resuming_sends_a_signed_item_as_recorded() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("chat");
     let old = Arc::new(Capture::default());
@@ -412,18 +401,10 @@ async fn a_newly_registered_value_does_not_lock_an_old_session() {
         Ok(Piece::Block(Block::Text("answer".into()))),
         Ok(Piece::End(Stop::Done)),
     ]);
-    open_live(&old, private(), 1, &path, How::Create, vec![]).await;
+    open_live(&old, private(), 1, &path, How::Create).await;
     old.check(1);
     let model = Arc::new(Capture::default());
-    let events = open_live(
-        &model,
-        private(),
-        1,
-        &path,
-        How::Resume,
-        vec!["violet meadow".into()],
-    )
-    .await;
+    let events = open_live(&model, private(), 1, &path, How::Resume).await;
     model.check(1);
     assert!(events.contains("Used") && !events.contains("LocalPolicyBlock"));
     let sends = model.sends.lock().unwrap();

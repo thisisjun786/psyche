@@ -278,7 +278,7 @@ pub struct UncertainIn {
     pub session: String,
     pub call_id: String,
     pub tool: String,
-    /// As recorded, so a hidden value is masked.
+    /// As recorded.
     pub args: crate::Json,
 }
 impl Outlet for Uncertain {

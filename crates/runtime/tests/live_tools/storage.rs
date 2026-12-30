@@ -87,7 +87,6 @@ async fn failed_answer(format: Format, error: StoreError) {
         Gate::new(Box::new(Policy { ask: false })),
         store,
     );
-    parts.hidden.push("private-marker".into());
     parts.classify = |_| Kind::Read;
     parts.hands = Some(Arc::new(Hands {
         journal,

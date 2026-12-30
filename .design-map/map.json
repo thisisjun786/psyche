@@ -3425,9 +3425,9 @@
         376
       ],
       "proof": {
-        "commit": "43b0029404be98b12cfca4dd6174bb9f6ebbb084",
+        "commit": "5e9654854747af83920c40eb49bd33260095c239",
         "checked_at": "2026-12-30",
-        "evidence": "20 live_tools masking tests and 3 refusal unit tests passed, covering identical and changed arguments, recovery, safe feedback, successful siblings and turn limits."
+        "evidence": "20 live_tools masking tests and 3 refusal unit tests passed, covering changed arguments, repeats, recovery, delayed feedback, safe siblings and turn limits."
       }
     },
     {

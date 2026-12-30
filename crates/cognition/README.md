@@ -132,7 +132,8 @@ and the note then lists its entries from oldest to newest with their dates.
   replies start at half a preview, so what the person said in other
   conversations gets its turn first. A question about what the agent said
   keeps the usual shares, and its best matching reply may use 3,000 characters
-  whatever its rank, once the matches above it have room for a preview.
+  whatever its rank, once the matches above it have room for a preview. A long
+  reply right after a matching request by the person ranks with that request.
 - A shortened original keeps its opening and the sentences closest to the
   question. `[…]` marks each cut and the entry has `"shortened": true`. Only
   the shown byte ranges count as delivered, so a later note can bring the rest.

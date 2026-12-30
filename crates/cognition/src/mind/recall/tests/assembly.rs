@@ -815,3 +815,164 @@ fn a_favored_reply_counts_when_only_a_statement_from_it_has_a_turn() {
         assert_eq!(entries(&shown).iter().filter(whole).count(), 1, "{chars}");
     }
 }
+
+/// A short request that matches best, an unrelated long reply and three notes
+/// behind it, and the long reply right after the request in sixth place.
+fn answered() -> (Vec<Said>, String) {
+    let (garden, list) = garden();
+    let mut request = turn("talk", 50, "Please plan my garden beds.");
+    request.person = true;
+    let mut answer = turn("talk", 51, &list);
+    answer.speaker = "a".into();
+    let mut lines = vec![request, answer, garden[5].clone()];
+    lines.extend_from_slice(&garden[..3]);
+    (lines, list)
+}
+
+const ANSWER_SIXTH: Words = Words(&[
+    ("Please plan", 0.95),
+    ("Garden reply", 0.9),
+    ("My garden notes", 0.8),
+    ("planting list", 0.5),
+]);
+
+/// Whether a note this tight shows all of `text`.
+fn whole(lines: Vec<Said>, claims: Vec<(u64, Claim)>, question: &str, text: &str) -> bool {
+    let view = load(lines, claims);
+    let o = owner("a");
+    let mut q = Query::new(&o, question, Moment(900));
+    q.judge = Some(&ANSWER_SIXTH);
+    q.chars = 8_000;
+    let shown = note(&view, &q).text;
+    assert!(shown.chars().count() <= q.chars);
+    shown.contains(text)
+}
+
+#[test]
+fn the_reply_right_after_a_better_request_is_favored() {
+    let (lines, list) = answered();
+    assert!(whole(lines.clone(), vec![], ABOUT_THE_REPLY, &list));
+    // Nothing changes when the question is not about a reply.
+    let question = "What is new in my garden?";
+    assert!(!whole(lines, vec![], question, &list));
+}
+
+#[test]
+fn only_the_agents_reply_in_the_next_place_ranks_with_the_request() {
+    let (lines, list) = answered();
+    let other = lines[2].text.clone();
+    let favors_other = |lines: &[Said], case: &str| {
+        let lines = lines.to_vec();
+        assert!(
+            whole(lines.clone(), vec![], ABOUT_THE_REPLY, &other),
+            "{case}"
+        );
+        assert!(!whole(lines, vec![], ABOUT_THE_REPLY, &list), "{case}");
+    };
+    let mut changed = lines.clone();
+    changed[1].place += 1;
+    favors_other(&changed, "a turn between them is missing");
+    let mut changed = lines.clone();
+    changed[1].session = "elsewhere".into();
+    favors_other(&changed, "another conversation");
+    let mut changed = lines.clone();
+    changed[1].speaker = "Mira".into();
+    favors_other(&changed, "someone else");
+    let mut changed = lines.clone();
+    changed[0].person = false;
+    favors_other(&changed, "not a request by the person");
+    let mut changed = lines.clone();
+    changed[0].place = u64::MAX;
+    changed[1].place = 0;
+    favors_other(&changed, "the last possible place");
+}
+
+#[test]
+fn a_statement_does_not_lend_its_rank_to_the_reply_after_a_cited_request() {
+    let (lines, list) = answered();
+    let other = lines[2].text.clone();
+    let cites = citing(60, "Please plan: beds were asked for.", &[&lines[0]]);
+    let view = load(lines, vec![cites]);
+    let o = owner("a");
+    let mut q = Query::new(&o, ABOUT_THE_REPLY, Moment(900));
+    q.chars = 8_000;
+    // Only the request's own place counts, behind and then ahead of the other.
+    const BEHIND: Words = Words(&[
+        ("Please plan:", 0.95),
+        ("Garden reply", 0.9),
+        ("Please plan my", 0.85),
+        ("My garden notes", 0.8),
+        ("planting list", 0.5),
+    ]);
+    q.judge = Some(&BEHIND);
+    let shown = note(&view, &q).text;
+    assert!(shown.contains(&other) && !shown.contains(&list));
+    q.judge = Some(&ANSWER_SIXTH);
+    assert!(note(&view, &q).text.contains(&list));
+}
+
+#[test]
+fn a_request_keeps_its_own_place_ahead_of_its_reply() {
+    let (mut lines, list) = answered();
+    lines[0].text = format!(
+        "Please plan my garden beds. {}",
+        "They were dry. ".repeat(150)
+    );
+    let request = lines[0].text.clone();
+    let cites = citing(60, "Please plan: beds were asked for.", &[&lines[0]]);
+    let o = owner("a");
+    let mut q = Query::new(&o, ABOUT_THE_REPLY, Moment(900));
+    q.judge = Some(&ANSWER_SIXTH);
+    q.limits.full_items = 1;
+    q.limits.zoom_around = 0;
+    // A statement that cites the request changes nothing about its place.
+    for claims in [vec![], vec![cites]] {
+        let view = load(lines.clone(), claims);
+        for chars in (1_000..=9_000).step_by(200) {
+            q.chars = chars;
+            let shown = note(&view, &q).text;
+            assert!(shown.chars().count() <= chars, "{chars}");
+            // The reply never pushes out the request that it was favored for.
+            assert!(shown.contains("Please plan my garden beds."), "{chars}");
+            if chars >= 7_000 {
+                assert!(shown.contains(&request), "{chars}");
+                assert!(shown.contains(&list), "{chars}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_reply_to_one_side_of_a_dispute_is_not_favored() {
+    let (lines, list) = answered();
+    let claims = vec![
+        citing(60, "Please plan: the beds are dry.", &[&lines[0]]),
+        citing(61, "Please plan: the beds are wet.", &[&lines[3]]),
+    ];
+    let view = load(lines, claims);
+    decide(&view, 60, 61, Standing::Undecided, None);
+    let o = owner("a");
+    let mut q = Query::new(&o, ABOUT_THE_REPLY, Moment(900));
+    q.judge = Some(&ANSWER_SIXTH);
+    q.chars = 8_000;
+    assert!(!note(&view, &q).text.contains(&list));
+}
+
+#[test]
+fn a_short_reply_after_a_request_leaves_the_favor_to_a_long_one() {
+    let (mut lines, _) = answered();
+    lines[1].text = "Here is a planting list: flax.".into();
+    let other = lines[2].text.clone();
+    let view = load(lines, vec![]);
+    let o = owner("a");
+    let mut q = Query::new(&o, ABOUT_THE_REPLY, Moment(900));
+    q.judge = Some(&Words(&[
+        ("Please plan", 0.95),
+        ("My garden notes", 0.9),
+        ("Garden reply", 0.5),
+    ]));
+    q.chars = 8_000;
+    let shown = note(&view, &q).text;
+    assert!(shown.contains("planting list: flax."));
+    assert!(shown.contains(&other));
+}

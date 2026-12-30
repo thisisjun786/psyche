@@ -9,6 +9,7 @@ use std::sync::LazyLock;
 use regex::{Captures, Match, Regex, bytes};
 use serde_json::Value;
 
+mod code;
 mod jwt;
 mod numbers;
 mod streaming;
@@ -762,7 +763,7 @@ fn unjoined(text: &str, secret_file: bool, tier: Tier) -> String {
 
 fn secret_fields(text: &str, tier: Tier) -> Cow<'_, str> {
     let (quoted, colon) = &*FIELD_PATTERNS;
-    let mut out = quoted_fields(text, quoted);
+    let mut out = quoted_fields(text, quoted, tier);
     if let Cow::Owned(next) = form_fields(&out) {
         out = Cow::Owned(next);
     }
@@ -981,9 +982,12 @@ fn form_pair(text: &str, at: usize) -> Option<usize> {
 /// Masks the values of quoted fields. A value may hold line ends, but one cut before its end quote takes the quote that
 /// opens the next field for it. Where the two cannot be told apart, the text is read both ways and what either reading
 /// finds is masked. The end quote of a value can be taken for an opening one too, so what stands after it is read again.
-fn quoted_fields<'a>(text: &'a str, patterns: &[Quoted]) -> Cow<'a, str> {
+fn quoted_fields<'a>(text: &'a str, patterns: &[Quoted], tier: Tier) -> Cow<'a, str> {
     let mut found = Vec::new();
     let protected = protected_positions(text);
+    if tier == Tier::Model {
+        code::literals(text, &mut found, &protected);
+    }
     // The later JSON pass can no longer see an opening brace replaced by
     // a colon mask. Check escaped names here while offsets still match.
     if text.contains('\\') && text.contains('{') {
@@ -1018,7 +1022,7 @@ fn quoted_fields<'a>(text: &'a str, patterns: &[Quoted]) -> Cow<'a, str> {
             if !read.contains(pattern.quote) {
                 continue;
             }
-            let values = quoted_values(&read, pattern, cut, inside, &mut again, &protected);
+            let values = quoted_values(&read, pattern, tier, cut, inside, &mut again, &protected);
             if values.is_empty() {
                 continue;
             }
@@ -1054,6 +1058,7 @@ fn quoted_fields<'a>(text: &'a str, patterns: &[Quoted]) -> Cow<'a, str> {
 fn quoted_values(
     text: &str,
     pattern: &Quoted,
+    tier: Tier,
     cut: bool,
     inside: bool,
     again: &mut bool,
@@ -1091,7 +1096,9 @@ fn quoted_values(
         }
         *again |= value.as_str().trim_end().ends_with('=');
         if conceal(name.as_str(), &text[value.start()..end], pattern.plain)
-            && !(end == value.end() && quoted_package_version(text, name, value, protected))
+            && !(end == value.end()
+                && (quoted_package_version(text, name, value, protected)
+                    || (tier == Tier::Model && code::quoted(text, name, value))))
             && !(inside && between(value.as_str()))
             && (!pattern.plain || plain_value(text, name, value.start(), end))
         {
@@ -1369,8 +1376,12 @@ fn mask_fields<'a>(text: &'a str, pattern: &Regex, tier: Tier) -> Cow<'a, str> {
             && Field::of(name).is_some();
         if !partial
             && (clock(val)
-                || !Field::of(name)
-                    .is_some_and(|field| field.hides(val) && tier.supports(field.label, val)))
+                || !Field::of(name).is_some_and(|field| {
+                    field.hides(val)
+                        && (caps.name("assign").is_some() || tier.supports(field.label, val))
+                        && !(tier == Tier::Model
+                            && code::reference(text, caps.name("name").unwrap(), value.start()))
+                }))
         {
             return whole.as_str().to_owned();
         }
@@ -1380,9 +1391,16 @@ fn mask_fields<'a>(text: &'a str, pattern: &Regex, tier: Tier) -> Cow<'a, str> {
     })
 }
 
+fn variable(value: &str) -> bool {
+    static VARIABLE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"\A\$(?:[A-Za-z_][A-Za-z_0-9]*|\{[A-Za-z_][A-Za-z_0-9]*\})\z").unwrap()
+    });
+    VARIABLE.is_match(value)
+}
+
 fn is_safe_value(value: &str, password: bool) -> bool {
     value.is_empty()
-        || value.starts_with('$')
+        || (value.starts_with('$') && variable(value))
         || value.starts_with("«redacted")
         || value == "***"
         || (value.starts_with(['/', '~']) && !password)
@@ -2316,7 +2334,7 @@ fn inline_credentials(text: String, tier: Tier) -> String {
     // `key`. Leave comparisons alone and keep trailing base64 padding.
     static ASSIGNED: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(&format!(
-            r#"(?:^|\s)(?P<name>{FIELD_NAME})\s*=\s*(?P<value>(?:\\.|[^\s,;&|"'\\=])(?:\\.|[^\s,;&|"'\\])*)"#
+            r#"(?:^|[\s(,])(?P<name>{FIELD_NAME})\s*(?P<assign>=)\s*(?P<value>(?:\\.|[^\s,;&|"'\\=])(?:\\.|[^\s,;&|"'\\])*)"#
         )).unwrap()
     });
     let pattern = match tier {
@@ -2324,7 +2342,7 @@ fn inline_credentials(text: String, tier: Tier) -> String {
         Tier::Model => &ASSIGNED,
     };
     if text.contains('=')
-        && let Cow::Owned(masked) = mask_fields(&text, pattern, Tier::Conservative)
+        && let Cow::Owned(masked) = mask_fields(&text, pattern, tier)
     {
         return masked;
     }

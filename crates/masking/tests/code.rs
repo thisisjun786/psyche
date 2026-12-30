@@ -25,8 +25,13 @@ fn complete_references_survive_both_scans() {
         r#"token = os.environ["TOKEN"]"#,
         "token = os.environ['API_KEY']",
         "token = $TOKEN",
+        "var token = $TOKEN\nnext = 1",
+        "token = get_token(ctx) // load the token",
         "api_key = ${SECRET_KEY}",
         "token: str = get_token()",
+        "token = ${API_KEY}\nnext = 1",
+        "send(token=get_token(ctx))",
+        "password = cfg.password # local setting",
         "def read(token: str, password: str):",
         "next_token = pos + 1",
         "token = cfg.token\npassword = cfg.password\n",
@@ -44,7 +49,9 @@ fn syntax_and_public_keys_in_source_are_not_credentials() {
         r#"values := []Item{{Key: "example2"}, {Key: "Example1"}}"#,
         r"git grep 'labels:|\.lookupKey =' -- src; git grep 'other' src",
         r"token = ',' if split else r'\,'",
-        r"token = pattern.sub(r'\\\1', token) if ready else (",
+        r"token = pattern.sub(r'\\\1', token) if ready else (
+             pattern.sub(convert, token)
+         )",
         r"token = re.sub(r'\\.|(+$)', escape, token)",
         "headers = {'Upgrade':'websocket', 'Sec-WebSocket-Key':'MDEyMzQ1Njc4OWFiY2RlZg=='}",
     ] {
@@ -64,14 +71,34 @@ fn code_does_not_hide_literal_credentials_from_the_scanner() {
         ("password: alpha.beta.gamma", "alpha.beta.gamma"),
         ("token = cfg.password123!", "password123"),
         ("token = cfg.password!suffix", "suffix"),
+        ("password = cfg.password#private", "private"),
+        ("password = cfg.password)private", "private"),
+        ("password = get_token(x)private", "private"),
+        ("password = get_token()!private", "private"),
+        ("password = get_token()#private", "private"),
         ("token = get_token('sensitiveValue')", "sensitiveValue"),
         (r#"password = wrap(ctx, "hiddenValue!")"#, "hiddenValue"),
+        ("token = a.token + 'hiddenValue'", "hiddenValue"),
+        ("token = f(x) if ok else ('hiddenValue')", "hiddenValue"),
         ("token = f(x) + 'hiddenValue'", "hiddenValue"),
         ("token = ${TOKEN:-privateDefault}", "privateDefault"),
         ("password: 'cfg.Password'", "cfg.Password"),
         (r#"{"token":"obj.api_key"}"#, "obj.api_key"),
         ("export TOKEN=cfg.password", "cfg.password"),
         ("otp: 482910", "482910"),
+        ("password: str = 'actualSecret123!'", "actualSecret123"),
+        ("token = cfg.token or 'actualSecret123!'", "actualSecret123"),
+        ("token = cfg.token || 'actualSecret123!'", "actualSecret123"),
+        (
+            "token = get_token(ctx) or 'actualSecret123!'",
+            "actualSecret123",
+        ),
+        ("cfg.password = 'cfg.password'", "cfg.password'"),
+        (
+            "password = os.environ.get('TOKEN', 'secretDefault')",
+            "secretDefault",
+        ),
+        ("password = f('hidden') + 'otherSecret'", "otherSecret"),
         ("const key = 'kJ8x2LpQ9zWm';", "kJ8x2LpQ9zWm"),
         (r"cfg.pass\u0077ord = 'privateValue'", "privateValue"),
         (r"{'pass\x77ord': 'secretValue'}", "secretValue"),
@@ -106,4 +133,58 @@ fn provider_tokens_still_match_inside_expressions() {
         file_content("TOKEN=get_token()", true),
         format!("TOKEN={SECRET}")
     );
+}
+
+#[test]
+fn a_sensitive_call_cannot_cut_off_other_tool_fields() {
+    let input = json!({"code": r#"token = f(ctx, "hidden")"#, "path":"public.rs", "password":"otherSecret"});
+    let masked = model_content(&input.to_string());
+    assert!(
+        !masked.contains("hidden") && !masked.contains("otherSecret"),
+        "{masked}"
+    );
+    let output: serde_json::Value = serde_json::from_str(&masked).unwrap();
+    assert_eq!(output["path"], "public.rs");
+}
+
+#[test]
+fn configuration_values_do_not_inherit_source_syntax() {
+    for (text, secret) in [
+        ("db:\n  password: Winter[42]\n", "Winter[42]"),
+        ("password: Correct(horse)", "Correct(horse)"),
+        ("DB_PASSWORD=summer.password\nPORT=5432", "summer.password"),
+        ("env DB_PASSWORD=Winter.password", "Winter.password"),
+        ("declare -x TOKEN=cfg.password", "cfg.password"),
+        ("export OTHER=1 DB_TOKEN=cfg.password", "cfg.password"),
+        ("password = f(x)\n  or 'hiddenValue'", "hiddenValue"),
+        ("password = f(x)\n  .concat('hiddenValue')", "hiddenValue"),
+        ("token = cfg.token\n    + 'hiddenValue'", "hiddenValue"),
+    ] {
+        for input in in_code_and_arguments(text) {
+            let masked = model_content(&input);
+            assert!(!masked.contains(secret), "{masked}");
+        }
+    }
+}
+
+#[test]
+fn a_reference_can_still_gain_a_literal_on_the_next_line() {
+    for source in [
+        "const password = check()\n ? 'hidden' : fallback;\n",
+        "token = lookup(ctx)\n    or 'hidden'\n",
+        "password = cfg.password\n   + 'hidden';",
+        "token = resolve(\nctx, 'hidden')\n",
+    ] {
+        let expected = model_content(source);
+        assert!(!expected.contains("hidden"), "{expected}");
+        for (i, _) in source.char_indices() {
+            let prefix = &source[..i];
+            let ready = psys_masking::undecided_start(prefix);
+            let emitted = model_content(&prefix[..ready]);
+            assert!(
+                expected.starts_with(&emitted),
+                "{prefix:?} emitted {emitted:?}"
+            );
+        }
+    }
 }

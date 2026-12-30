@@ -29,7 +29,7 @@ pub fn tools(access: Access) -> Vec<psys_types::Tool> {
 }
 
 /// The tools of a session bound with [`workspace_hands`]. File tools reach any
-/// path, because the person can approve one outside the folder.
+/// path and the shell is an ordinary one.
 #[must_use]
 pub fn workspace_tools() -> Vec<psys_types::Tool> {
     let mut tools = tools(Access::Full);
@@ -246,9 +246,8 @@ pub fn hands(
 }
 
 /// Bind a session whose gate got the same `workspace`. Commands run in an
-/// ordinary shell. File tools stay in the folder and follow no link, except for
-/// a call that names a place outside it or reaches one inside through a link.
-/// The gate releases the first kind only after the person's answer.
+/// ordinary shell and file tools take any path. What [`hands`] keeps out of
+/// reach stays so.
 ///
 /// # Errors
 ///
@@ -263,44 +262,47 @@ pub fn workspace_hands(
     let root = workspace.root().to_owned();
     let kept = kept(&root, dir, worker, private)?;
     let worker = checked_worker(worker, &root, dir)?;
-    let bind = |access| {
-        let hands = Hands::new(key.clone(), root.clone(), worker.clone());
-        let hands = hands.with_kept(kept.clone());
-        bound(hands, access)
-    };
-    Ok(Arc::new(Edge {
-        inside: bind(Access::Session),
-        outside: bind(Access::Full),
-        workspace,
-    }))
+    Ok(Arc::new(Coding::new(|| {
+        Hands::new(key.clone(), root.clone(), worker.clone()).with_kept(kept.clone())
+    })))
 }
 
-struct Edge {
-    workspace: Workspace,
-    inside: Hands,
-    outside: Hands,
+/// The tools of coding work: files at any path and an ordinary shell whose
+/// background jobs end with the command.
+pub(crate) struct Coding {
+    files: Hands,
+    shell: Hands,
 }
 
-impl Tools for Edge {
+impl Coding {
+    pub(crate) fn new(hands: impl Fn() -> Hands) -> Self {
+        Self {
+            files: bound(hands(), Access::Full),
+            shell: bound(hands(), Access::Session),
+        }
+    }
+}
+
+impl Tools for Coding {
     fn launch(&self, begun: Begun) -> BoxFuture<'_, Result<Box<dyn Pending>, String>> {
-        if self.workspace.needs_outside(begun.call()) {
-            self.outside.launch(begun)
+        if begun.call().tool == "shell" {
+            self.shell.launch(begun)
         } else {
-            self.inside.launch(begun)
+            self.files.launch(begun)
         }
     }
 
     // A launched worker is known by its process, whatever it may reach.
     fn reopen<'a>(&'a self, identity: &'a Identity) -> BoxFuture<'a, Reopened> {
-        self.inside.reopen(identity)
+        self.shell.reopen(identity)
     }
 
     fn survivors<'a>(&'a self, identity: &'a Identity) -> BoxFuture<'a, Survivors> {
-        self.inside.survivors(identity)
+        self.shell.survivors(identity)
     }
 
     fn check<'a>(&'a self, gone: Gone<'a>) -> BoxFuture<'a, Effect> {
-        self.inside.check(gone)
+        self.shell.check(gone)
     }
 }
 

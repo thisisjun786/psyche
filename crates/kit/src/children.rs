@@ -2,7 +2,7 @@
 //! Bind each child to a private worker. Recovery uses the original directory
 //! identity even after the process that accepted the grant has died.
 use crate::boundary::Workspace;
-use crate::hands;
+use crate::hands::{self, Coding};
 use psys_outlets::BoxFuture;
 use psys_outlets::model::{
     Affinity, Answering, Block, Diagnostic, Model, ModelError, Receipt, Request, Wire,
@@ -16,7 +16,7 @@ pub use psys_runtime::{
     ChildModel, WorkerAct, WorkerMode, WorkerModel, WorkerReceipt, WorkerSpec, WorkerUsage,
 };
 use psys_tools::{Access, Hands};
-use psys_types::{Cancel, ChildGrant, SessionKey};
+use psys_types::{Call, Cancel, ChildGrant, SessionKey};
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
@@ -173,21 +173,21 @@ pub fn factory(
         };
         #[cfg(not(target_os = "linux"))]
         let cwd = root.clone();
-        let bind = |access| {
-            let hands = Hands::new(key.clone(), cwd.clone(), worker.clone());
-            hands::bound(hands.with_kept(kept.clone()), access)
-        };
-        let edge = match &whole {
-            Some(whole) => Some(Edge {
-                whole: whole.clone(),
-                own: Workspace::at(&root).map_err(|_| invalid())?,
-                linked: bind(Access::Full),
-            }),
-            None => None,
+        let bare = || Hands::new(key.clone(), cwd.clone(), worker.clone()).with_kept(kept.clone());
+        let (tools, wipes): (Arc<dyn Tools>, _) = match &whole {
+            Some(whole) => {
+                let own = Workspace::at(&root).map_err(|_| invalid())?;
+                let wipes = Wipes {
+                    whole: whole.clone(),
+                    own,
+                };
+                (Arc::new(Coding::new(bare)), Some(wipes))
+            }
+            None => (Arc::new(hands::bound(bare(), access)), None),
         };
         Ok(Arc::new(Bound {
-            worker: bind(access),
-            edge,
+            tools,
+            wipes,
             executable: worker,
             handle,
             root,
@@ -199,15 +199,20 @@ pub fn factory(
 
 /// The gate judged the call from the parent's folder. The child may work
 /// deeper, where the same words can name another place.
-struct Edge {
+struct Wipes {
     whole: Workspace,
     own: Workspace,
-    linked: Hands,
+}
+
+impl Wipes {
+    fn missed(&self, call: &Call) -> bool {
+        self.own.crossing(call).is_some() && self.whole.crossing(call).is_none()
+    }
 }
 
 struct Bound {
-    worker: Hands,
-    edge: Option<Edge>,
+    tools: Arc<dyn Tools>,
+    wipes: Option<Wipes>,
     executable: PathBuf,
     handle: File,
     root: PathBuf,
@@ -229,36 +234,30 @@ impl Tools for Bound {
             if !hands::worker_tool(&begun.call().tool) || !matches!(self.valid(), Ok(true)) {
                 return Err("child tool or directory unavailable".into());
             }
-            if let Some(edge) = &self.edge {
-                let own = edge.own.crossing(begun.call());
-                if own.is_some() && edge.whole.crossing(begun.call()).is_none() {
-                    return Err("this call leaves the child's folder".into());
-                }
-                if own.is_none() && edge.own.needs_outside(begun.call()) {
-                    return edge.linked.launch(begun).await;
-                }
+            if self.wipes.as_ref().is_some_and(|w| w.missed(begun.call())) {
+                return Err("this command would wipe a home folder or the computer".into());
             }
-            self.worker.launch(begun).await
+            self.tools.launch(begun).await
         })
     }
 
     fn reopen<'a>(&'a self, id: &'a Identity) -> BoxFuture<'a, Reopened> {
-        self.worker.reopen(id)
+        self.tools.reopen(id)
     }
 
     fn survivors<'a>(&'a self, id: &'a Identity) -> BoxFuture<'a, Survivors> {
         Box::pin(async move {
             // A child has no interactive session to manage a surviving job.
             // Stop only a verified launch, never a PID from the listing.
-            if let Reopened::Alive(worker) = self.worker.reopen(id).await {
+            if let Reopened::Alive(worker) = self.tools.reopen(id).await {
                 worker.stop().await;
             }
-            self.worker.survivors(id).await
+            self.tools.survivors(id).await
         })
     }
 
     fn check<'a>(&'a self, gone: Gone<'a>) -> BoxFuture<'a, Effect> {
-        self.worker.check(gone)
+        self.tools.check(gone)
     }
 }
 

@@ -104,7 +104,7 @@ It also works before the first cut. Pass the full journal so later
 withdrawals are visible. `Fold::groups()` borrows the same selection for
 the current rebuild. A `Placed` sequence refers to the original arrival.
 Keep the item snapshot alive for the fold. The cost callback must charge
-each tool result for its supplied `view` into the masked text, including
+each tool result for its supplied `view` into the text, including
 framing. The fold calls it again with smaller ranges when necessary.
 
 1. Query `fallen` for the entire range. Pass the result to `Fold::new`.

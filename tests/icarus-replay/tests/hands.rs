@@ -241,9 +241,7 @@ fn dropping_unpolled_stop_still_reaps_the_worker() {
 #[test]
 fn replay_keeps_timeout_and_the_interrupted_output() {
     let f = Fixture::new();
-    let mut s = f
-        .open()
-        .with_hidden(vec!["hidden-fragment-complete".into()]);
+    let mut s = f.open();
     let args = r#"{"command":"printf 'λ '; cat part; sleep 5","timeout":1}"#;
     fs::write(f.dir.join("work/part"), "hidden-fragment").unwrap();
     block(s.record(Entry::Opened(Box::new(Opening {

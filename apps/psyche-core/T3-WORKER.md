@@ -15,7 +15,7 @@ recovery. Applying a patch requires a separate decision.
 
 Use a fresh authenticated session key per task. The host checks the
 key and exact text against its current grant, including at release.
-Keep that check fast and supply all known secrets in `hidden`.
+Keep that check fast.
 Only include material approved for sharing in the task.
 
 ```rust,no_run
@@ -23,12 +23,12 @@ use psys::t3_worker::{Outcome, T3Worker};
 use psys_types::SessionKey;
 use std::{path::Path, sync::{Arc, atomic::{AtomicBool, Ordering}}};
 
-async fn review(key: SessionKey, approved: String, allowed: Arc<AtomicBool>,
-                hidden: Vec<String>) -> Result<Outcome, Box<dyn std::error::Error>> {
+async fn review(key: SessionKey, approved: String, allowed: Arc<AtomicBool>)
+    -> Result<Outcome, Box<dyn std::error::Error>> {
     let worker = T3Worker::new(
         Path::new("/work/project"), Path::new("/opt/psyche/psyche"),
         Path::new("/opt/t3/review-worker"),
-        Path::new("/var/lib/psyche/t3"), hidden,
+        Path::new("/var/lib/psyche/t3"),
     )?;
     let task = approved.clone();
     let (job, mut updates) = worker.dispatch(key.clone(), &task, move |who, text| {

@@ -225,15 +225,7 @@ impl Settings {
                         args.get(2).copied(),
                     )
                     .await?;
-                let mut mask = psys_record::StreamingMasker::new(
-                    ["ICARUS_API_KEY", "PSYCHE_JUDGMENT_API_KEY"]
-                        .into_iter()
-                        .filter_map(|name| env::var(name).ok())
-                        .chain(psys::config::call_keys())
-                        .filter(|v| !v.is_empty())
-                        .collect(),
-                );
-                Ok(mask.push(&result) + &mask.finish())
+                Ok(result)
             }
             ["restore", id, dest] => {
                 let dest = Path::new(dest);

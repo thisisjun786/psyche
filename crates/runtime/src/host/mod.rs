@@ -12,25 +12,6 @@ use psys_outlets::{
     outlets::SourceRef,
 };
 
-/// The screen for embedding, reranking and image requests. Automatic masking is
-/// off, so every text passes unchanged and `_hidden` has no effect.
-#[must_use]
-pub fn screen(_hidden: Vec<String>) -> std::sync::Arc<dyn psys_outlets::Screen> {
-    std::sync::Arc::new(PassThrough)
-}
-
-struct PassThrough;
-
-impl psys_outlets::Screen for PassThrough {
-    fn clean(&self, text: &str) -> Option<String> {
-        Some(text.into())
-    }
-
-    fn holds(&self, _: &str) -> bool {
-        false
-    }
-}
-
 /// Check immediately before building a request. Uncertainty after the retry
 /// must stop preparation, even if the previous request succeeded.
 pub async fn fallen(

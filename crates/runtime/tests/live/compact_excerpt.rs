@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
 
-const HIDDEN: &str = "orchid tangerine";
-
 async fn compact(earlier: &str) -> String {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join(key().name);
@@ -20,9 +18,7 @@ async fn compact(earlier: &str) -> String {
     through_end(&mut events).await;
     live.close().await.unwrap();
 
-    let mut parts = parts(&dir, model.clone());
-    parts.hidden.push(HIDDEN.into());
-    let live = Icarus::new(parts)
+    let live = runtime(&dir, model.clone())
         .open(key(), opening(), How::Resume, None)
         .await
         .unwrap();
@@ -59,14 +55,6 @@ async fn compact(earlier: &str) -> String {
     // moves into the excerpt. The answer remains a separate message.
     let start = summary.find("User: ").expect("missing excerpt");
     summary[start..].to_owned()
-}
-
-#[tokio::test]
-async fn a_registered_value_stays_in_the_excerpt() {
-    assert_eq!(
-        compact("before orchid tangerine after").await,
-        "User: before orchid tangerine after"
-    );
 }
 
 #[tokio::test]

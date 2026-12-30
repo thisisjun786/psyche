@@ -313,7 +313,6 @@ impl Bridge {
         host: Arc<dyn psys_runtime::judgment::JudgmentHost>,
     ) -> psys_runtime::judgment::JudgmentRunner {
         psys_runtime::judgment::JudgmentRunner::new(Some(provider), host)
-            .with_hidden(self.exclusions.hidden().to_vec())
             .with_budget(self.budget.clone())
     }
 

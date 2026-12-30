@@ -8,7 +8,7 @@ use psys_outlets::{
     worker::{Progress, Protocol},
 };
 use psys_permission::{Gate, Rules};
-use psys_record::{Sessions, StreamingMasker};
+use psys_record::Sessions;
 use psys_runtime::{
     Error, EventKind, How as Open, Icarus, Live, Parts, Stopped, delegate_tool, external,
 };
@@ -36,7 +36,6 @@ pub struct T3Worker {
     supervisor: PathBuf,
     program: PathBuf,
     state: PathBuf,
-    hidden: Vec<String>,
     output: &'static str,
 }
 
@@ -46,7 +45,6 @@ impl T3Worker {
         supervisor: &Path,
         program: &Path,
         state: &Path,
-        hidden: Vec<String>,
     ) -> io::Result<Self> {
         let project = project.canonicalize()?;
         let supervisor = supervisor.canonicalize()?;
@@ -81,7 +79,6 @@ impl T3Worker {
             supervisor,
             program,
             state,
-            hidden,
             output: "review.md",
         })
     }
@@ -141,7 +138,7 @@ impl T3Worker {
             task: task.into(),
             permitted,
         }));
-        let sessions = Sessions::at(self.state.join("sessions")).with_hidden(self.hidden.clone());
+        let sessions = Sessions::at(self.state.join("sessions"));
         let parent = key.clone();
         let mut parts = Parts::new(plan, gate, move |session| {
             let first = session == &parent || child.set(session.clone()).is_ok();
@@ -156,7 +153,6 @@ impl T3Worker {
             }
             .map_err(|_| StoreError::Unsure("cannot open T3 journal".into()))
         });
-        parts.hidden.clone_from(&self.hidden);
         let (send, progress) = mpsc::channel(8);
         external::install(
             &mut parts,
@@ -210,7 +206,6 @@ impl T3Worker {
         Ok((
             Job {
                 live,
-                hidden: self.hidden.clone(),
                 output: self.output,
             },
             progress,
@@ -312,7 +307,6 @@ pub enum Outcome {
 
 pub struct Job {
     live: Live,
-    hidden: Vec<String>,
     output: &'static str,
 }
 
@@ -350,9 +344,7 @@ impl Job {
                 EventKind::ToolOutput { call_id, text } if call_id == TOOL => output = text,
                 EventKind::ToolEnded { call_id, how } if call_id == TOOL => {
                     outcome = match how {
-                        How::Done => {
-                            verified(&output, self.output, &self.hidden).unwrap_or(Outcome::Unknown)
-                        }
+                        How::Done => verified(&output, self.output).unwrap_or(Outcome::Unknown),
                         How::Failed | How::Blocked => Outcome::Refused,
                         _ => Outcome::Unknown,
                     };
@@ -367,7 +359,7 @@ impl Job {
 }
 
 // Read only the durable child settlement, never the model's answer or a staged path.
-fn verified(output: &str, expected: &str, hidden: &[String]) -> Option<Outcome> {
+fn verified(output: &str, expected: &str) -> Option<Outcome> {
     let receipt: Value = serde_json::from_str(output).ok()?;
     let [file] = receipt["artifacts"].as_array()?.as_slice() else {
         return None;
@@ -375,12 +367,7 @@ fn verified(output: &str, expected: &str, hidden: &[String]) -> Option<Outcome> 
     if file["path"] != expected {
         return None;
     }
-    // Recovery can have a stricter policy than the original writer.
     let text = file["text"].as_str()?;
-    let mut mask = StreamingMasker::new(hidden.to_vec());
-    if mask.push(text) + &mask.finish() != text {
-        return None;
-    }
     Some(Outcome::Verified {
         id: receipt["id"].as_str()?.into(),
         path: expected.into(),

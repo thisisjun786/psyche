@@ -263,7 +263,7 @@ publish text only after the final answer is durable. Tool requests and
 failed attempts supply no preview in those sessions. In standalone sessions
 without these dependencies, subscribers see text as the reply arrives. After a
 successful reply, only the remaining suffix of the checked answer is
-shown. If the final text differs, the recorded answer is authoritative.
+shown. A reply that came without deltas is shown whole, also beside tool calls. If the final text differs, the recorded answer is authoritative.
 Failed or interrupted attempts can already have shown part of their text. Summaries never emit text previews.
 
 A call whose arguments are not valid JSON keeps its ID and records
@@ -291,8 +291,8 @@ state directory, a protocol and a bounded queue for progress updates. It install
 the child tool factory and restricts child grants to that tool. Keep both
 executables and state outside writable project trees. The core validates
 the exact call and decides what to do with the returned files. The worker
-cannot edit the project. Keep secrets in `parts.hidden` and pass only
-approved task material. Never pass account settings as task text.
+cannot edit the project. Pass only approved task
+material. Never pass account settings as task text.
 
 Use `psyche-supervisor` from this crate or call `external::supervisor_entry`
 at the start of the host executable before creating threads. Pass its absolute

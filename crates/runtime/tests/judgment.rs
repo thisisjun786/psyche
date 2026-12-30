@@ -402,7 +402,6 @@ async fn a_slow_provider_gets_the_time_it_asks_for_and_its_own_budget_reason() {
 #[tokio::test]
 async fn judgment_questions_reach_the_provider_as_written() {
     let (runner, host) = runner("vision");
-    let runner = runner.with_hidden(vec!["restricted term".into()]);
     let mut request = batch(3);
     request.questions[0].prompt = "Compare restricted term\npassword: spring882".into();
     request.questions[1].prompt = "4111 1111 ".into();

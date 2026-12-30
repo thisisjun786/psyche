@@ -50,12 +50,6 @@ impl JudgmentRunner {
         }
     }
 
-    /// Accepted for callers. These values change nothing while automatic
-    /// masking is off by default.
-    pub fn with_hidden(self, _hidden: Vec<String>) -> Self {
-        self
-    }
-
     /// Share the session's judgment slot and call allowance across runners.
     /// Each provider chunk also counts toward the overall background limits.
     pub fn with_budget(mut self, budget: Arc<dyn Allowance>) -> Self {

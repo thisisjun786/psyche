@@ -166,7 +166,7 @@ impl Attempt {
         ));
         report.text = visible(&mut report.answer.blocks, deltas);
         // The journal decides which calls it can hold as proposed.
-        let Some((answer, blocked)) = psys_record::mask_answer(&report.answer, &[]) else {
+        let Some((answer, blocked)) = psys_record::mask_answer(&report.answer) else {
             report.answer.blocks.clear();
             report.text.clear();
             // The provider sent an item that is not JSON. The stream is at

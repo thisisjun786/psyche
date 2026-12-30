@@ -66,8 +66,7 @@ pub async fn serve(job: Job) -> String {
         owner: Owner::new(&contract.name, "local", &agent.id).unwrap(),
         name: job.session,
     };
-    let hidden = ["ICARUS_BASE_URL", "ICARUS_API_KEY"].map(|name| std::env::var(name).unwrap());
-    let db = Sessions::at(&job.sessions).with_hidden(hidden.to_vec());
+    let db = Sessions::at(&job.sessions);
     let seat = Arc::new(
         FileSeat::open(job.sessions.join("engines.json"))
             .unwrap()
@@ -108,7 +107,6 @@ pub async fn serve(job: Job) -> String {
         Hands::new(key.clone(), folder, job.worker).with_confinement(true),
     ));
     parts.classify = classify;
-    parts.hidden = hidden.to_vec();
     parts.plugs = Dispatcher::new(plugs).unwrap();
     parts.seat = Some(seat.clone());
 

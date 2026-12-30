@@ -231,8 +231,6 @@ pub enum ImageError {
     Unproven(Refusal),
     /// The budget is closed. Nothing was sent.
     Deferred(Deferred),
-    /// The request contains a protected value. Nothing was sent.
-    Protected,
     /// The same request is open. Resume it, or close it to give up on it.
     Open(Ticket),
     /// The store of open requests failed. Nothing was sent.
@@ -259,7 +257,6 @@ impl fmt::Display for ImageError {
             Self::Invalid(why) | Self::Unsupported(why) => why,
             Self::Unproven(refusal) => return refusal.fmt(f),
             Self::Deferred(_) => "The budget is closed",
-            Self::Protected => "The image request contains a protected value",
             Self::Open(_) => "The same image request is still open",
             Self::Storage => "The store of open image requests is unavailable",
             Self::Cancelled => "The image request was cancelled",

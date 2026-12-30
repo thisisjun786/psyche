@@ -151,7 +151,6 @@ async fn run_cut(
     };
     let mut parts = Parts::new(model.clone(), Gate::new(Box::new(AskOnRepeat)), store);
     parts.hands = Some(worker.clone());
-    parts.hidden.push("violet meadow".into());
     let mut settings = opening("send");
     settings.format = model.format;
     let first = (how == How::Create).then(|| ("go".into(), Delivery::Immediate));

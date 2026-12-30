@@ -3,7 +3,7 @@
 use super::{Attempt, Fault};
 use crate::live::{Clock, http_client, is_reference, load_key, loopback};
 use psys_outlets::{
-    Cancel, PortError, Screen,
+    Cancel, PortError,
     budget::{Allowance, Task},
     capability::{
         Capability, InvalidRoute, Lane, Reason, Record, Refusal, RouteKey, RouteKind, public_name,
@@ -41,7 +41,6 @@ pub struct Route {
     pub(super) clock: Arc<dyn Clock>,
     pub(super) receipts: Receipts,
     pub(super) wait: Duration,
-    screen: Arc<dyn Screen>,
     budget: Option<(Arc<dyn Allowance>, Task)>,
     record: Option<Arc<Record>>,
     trial: bool,
@@ -91,41 +90,13 @@ pub(crate) fn same_record(record: &Record, here: &RouteKey) -> bool {
         .all(|known| known.same_place(here))
 }
 
-/// Undo percent encoding, also if it was applied more than once.
-fn plain(address: &str) -> String {
-    let mut text = address.as_bytes().to_vec();
-    loop {
-        let (mut next, mut at) = (Vec::with_capacity(text.len()), 0);
-        while at < text.len() {
-            let digit = |at: usize| char::from(*text.get(at)?).to_digit(16);
-            match (text[at], digit(at + 1), digit(at + 2)) {
-                (b'%', Some(high), Some(low)) => {
-                    next.push((high * 16 + low) as u8);
-                    at += 3;
-                }
-                (byte, ..) => {
-                    next.push(byte);
-                    at += 1;
-                }
-            }
-        }
-        // Each round shortens the text, so this ends.
-        if next.len() == text.len() {
-            return String::from_utf8_lossy(&next).into_owned();
-        }
-        text = next;
-    }
-}
-
 impl Route {
-    /// This reads the key but sends nothing. `screen` sees every text before
-    /// it is sent, and `receipts` hears about every send.
+    /// This reads the key but sends nothing. `receipts` hears about every send.
     ///
     /// # Errors
     /// Fails if a setting is invalid or the key cannot be read.
     pub fn open(
         settings: &Settings,
-        screen: Arc<dyn Screen>,
         clock: Arc<dyn Clock>,
         receipts: Receipts,
     ) -> Result<Self, PortError> {
@@ -149,7 +120,6 @@ impl Route {
             clock,
             receipts,
             wait: Duration::from_secs(60),
-            screen,
             budget: None,
             record: None,
             trial: false,
@@ -227,36 +197,6 @@ impl Route {
         self.key.as_ref().is_some_and(|key| text.contains(key))
     }
 
-    /// Whether an address holds a protected value, also in percent codes.
-    pub(super) fn address_hides(&self, address: &Url) -> bool {
-        // The host's own address can be one of its protected values.
-        let rest = &format!("{}?{}", address.path(), address.query().unwrap_or_default());
-        self.screen.holds(rest) || self.screen.holds(&plain(rest))
-    }
-
-    /// Whether a text from a provider repeats one of the host's protected values.
-    pub(super) fn hides(&self) -> super::Hides {
-        let screen = self.screen.clone();
-        Arc::new(move |text| screen.holds(text))
-    }
-
-    pub(super) fn clean(&self, text: &str) -> Result<String, Fault> {
-        self.screen.clean(text).ok_or(Fault::Protected)
-    }
-
-    pub(super) fn clean_all(&self, texts: &[String]) -> Result<Vec<String>, Fault> {
-        let clean: Vec<_> = texts
-            .iter()
-            .map(|text| self.clean(text))
-            .collect::<Result<_, _>>()?;
-        // Neighbors can hold the two halves of a protected value.
-        let joined = clean.concat();
-        if self.screen.holds(&joined) {
-            return Err(Fault::Protected);
-        }
-        Ok(clean)
-    }
-
     /// `path` starts with its version, which the root may already end with.
     pub(super) fn path(&self, path: &str) -> Url {
         let mut url = self.root.clone();
@@ -290,7 +230,7 @@ impl Route {
         };
         let (model, account) = (self.model.clone(), self.account.clone());
         let (clock, receipts) = (self.clock.clone(), self.receipts.clone());
-        Ok(Attempt::new(lane, model, account, self.hides(), clock, receipts).admitted(permit))
+        Ok(Attempt::new(lane, model, account, clock, receipts).admitted(permit))
     }
 
     /// One request that has no use once its caller is gone.

@@ -255,7 +255,7 @@ fn a_failed_policy_replacement_never_releases_a_rule_on_restore() {
     let root = tempfile::tempdir().unwrap();
     let owner = Owner::new("p", "u", "a").unwrap();
     let log = Arc::new(Log::default());
-    let user = Exclusions::open_with_log(root.path(), &owner, &[], Some(log.clone())).unwrap();
+    let user = Exclusions::open_with_log(root.path(), &owner, Some(log.clone())).unwrap();
     user.input("Don't keep my room number.".into(), None, false)
         .unwrap();
     let committed = log.rules.lock().unwrap().clone();
@@ -279,7 +279,7 @@ fn reopening_resolves_both_sides_of_the_rule_commit() {
     let current = user.folder.join("kinds.json");
     let original = fs::read(&current).unwrap();
     let log = Arc::new(Log::default());
-    let open = || Exclusions::open_with_log(root.path(), &owner, &[], Some(log.clone()));
+    let open = || Exclusions::open_with_log(root.path(), &owner, Some(log.clone()));
     let user = open().unwrap();
     let release = "You can keep my room number now.";
     log.away.store(true, Ordering::SeqCst);

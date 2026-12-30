@@ -33,7 +33,6 @@ pub(super) struct Tiers {
     plan: Plan,
     connections: Connections,
     receipts: Arc<FileReceipts>,
-    pub(super) hidden: Vec<String>,
 }
 
 /// One gateway for each distinct connection. Calls to it share its sockets.
@@ -144,13 +143,7 @@ fn question() -> String {
 }
 
 impl Tiers {
-    pub fn open(
-        dir: &Path,
-        key: &SessionKey,
-        plan: Plan,
-        affinity: &str,
-        hidden: &[String],
-    ) -> Result<Self, Failure> {
+    pub fn open(dir: &Path, key: &SessionKey, plan: Plan, affinity: &str) -> Result<Self, Failure> {
         let connections = Connections::open(&plan, affinity)?;
         let file = dir.join(budget_name(key));
         let budget = Budget::open(&file, limits(|name| std::env::var_os(name))?)
@@ -160,7 +153,6 @@ impl Tiers {
             plan,
             connections,
             receipts: Arc::new(FileReceipts::at(dir)),
-            hidden: hidden.to_vec(),
         })
     }
 
@@ -275,8 +267,7 @@ impl Tiers {
             self.metered(task, &self.plan.background),
             max_output,
             self.receipts.clone(),
-        )
-        .with_hidden(self.hidden.clone());
+        );
         Arc::new(kinds.iter().fold(host, |host, &call| {
             host.with_route(call, self.metered(task, self.plan.route(call)))
         }))

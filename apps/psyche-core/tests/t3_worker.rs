@@ -58,7 +58,6 @@ impl Fixture {
             &root.join("supervisor"),
             &root.join("t3"),
             &root.join("state"),
-            vec!["hidden-credential".into(), "private memory".into()],
         )
         .unwrap()
     }
@@ -236,7 +235,6 @@ fn rejects_executable_or_state_inside_the_project_even_through_aliases() {
                 &root.join("supervisor"),
                 &root.join("t3"),
                 &root.join("state"),
-                vec![]
             )
             .is_err()
         );

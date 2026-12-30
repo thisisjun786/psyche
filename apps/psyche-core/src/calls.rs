@@ -268,7 +268,7 @@ impl Calls {
             .filter_map(|(name, entry)| Some((name, entry.endpoint.as_ref()?)))
     }
 
-    /// Values to mask in journal text and model requests.
+    /// Values to redact from error texts.
     pub fn hidden(&self) -> Vec<String> {
         self.endpoints()
             .filter_map(|(_, endpoint)| endpoint.http())

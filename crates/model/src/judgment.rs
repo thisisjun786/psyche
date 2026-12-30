@@ -358,7 +358,6 @@ impl JudgmentGateway {
                 Lane::Decision,
                 self.model.clone(),
                 ledger.account,
-                Arc::new(|_| false),
                 ledger.clock,
                 ledger.receipts,
             )

@@ -35,15 +35,9 @@ pub(crate) fn mode_note(mode: WorkMode) -> (&'static str, &'static str) {
     }
 }
 
-/// A masked policy name would silently drop the selected mode on replay.
-pub(crate) fn can_record(mode: WorkMode, hidden: &[String]) -> bool {
-    !hidden.iter().any(|value| mode_note(mode).0.contains(value))
-}
-
 pub(crate) struct Workflow {
     pub plan: PlanMode,
     pub folder: PathBuf,
-    pub hidden: Vec<String>,
 }
 
 impl Workflow {
@@ -59,9 +53,6 @@ impl Workflow {
     pub async fn set_mode(&self, live: &Live, mode: WorkMode) -> Result<(), Error> {
         if mode == self.mode() {
             return Ok(());
-        }
-        if !can_record(mode, &self.hidden) {
-            return Err(Error::Invalid("cannot persist the selected mode"));
         }
         // Restrict before the note and release only after it. After a failed
         // write the journal still selects the previous mode, so keep that.
@@ -266,7 +257,6 @@ mod tests {
         let workflow = Workflow {
             plan: PlanMode::default(),
             folder: dir.path().join("work"),
-            hidden: vec![],
         };
         let (skills, skipped) = workflow.skills();
         let project: Vec<_> = skills.iter().filter(|s| s.project).collect();

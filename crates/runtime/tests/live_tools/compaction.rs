@@ -70,7 +70,7 @@ impl Model for Scenario {
                 Step::Batch(id) => {
                     let batch = [
                         usage,
-                        Piece::Block(Block::Text("work ".repeat(530))),
+                        Piece::Block(Block::Text(batch_text())),
                         call(id),
                         call(&format!("{id}-sibling")),
                         Piece::End(Stop::Calls),
@@ -101,6 +101,11 @@ impl Model for Scenario {
             )) as Box<dyn Answering>)
         })
     }
+}
+
+/// What the model says beside the calls of a [`Step::Batch`].
+fn batch_text() -> String {
+    "work ".repeat(530)
 }
 
 const WINDOW: Option<u64> = Some(18_384);
@@ -164,7 +169,7 @@ async fn finish(live: Live, cuts: usize) -> Vec<Receipt> {
                     assert_eq!(answer.as_deref(), Some("finished"));
                     break;
                 }
-                EventKind::Text(t) => assert_eq!(t, "finished"),
+                EventKind::Text(t) => assert!(t == "finished" || t == batch_text(), "{t}"),
                 EventKind::Shortened { reason } => {
                     assert!(!awaiting_reset);
                     assert!(matches!(

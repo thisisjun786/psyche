@@ -383,9 +383,8 @@ impl Driver {
                 .strip_prefix(&shown)
                 .filter(|rest| !rest.is_empty())
                 .map(str::to_owned),
-            // Keep the existing block-only preview policy.
-            None if !self.app.parts.hidden.is_empty() => Some(report.text.clone()),
-            None => None,
+            // An answer that came without deltas is previewed whole.
+            None => Some(report.text.clone()),
         };
         // Validation can run product code. A stop during that work still
         // accounts for the attempt, without accepting its answer or calls.

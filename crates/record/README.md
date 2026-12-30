@@ -22,9 +22,6 @@ room for `.jsonl.torn.` and a 20-digit number within 255 filename bytes.
 Longer existing names still open when their journals are intact.
 
 `set_title(&key, title)` replaces a title separately from the conversation.
-Use `Sessions::with_hidden` for titles, session keys and fork publication.
-Also configure `Session::with_hidden` on every live writer. The directory
-and the writer can be used separately and do not share configuration.
 `list(&owner)` includes damaged sessions. `history(&key)` returns original
 words, visible notes, answers and full results. It excludes internal
 reasoning, private notes, checkpoints and withdrawn notes. `receipts(&key)`
@@ -192,8 +189,8 @@ and sequence identify a stable position. Its revision starts at one.
 Automatic masking is off
 ([0010](../../docs/decisions/0010-protect-the-act-not-the-tool.md)). Words,
 notes, answers, call arguments and tool results are kept exactly as given.
-`with_hidden` and `StreamingMasker` remain for existing callers and change
-nothing. The journal can hold a secret that a person or tool put in the
+`Sessions::with_hidden` remains for existing products and changes nothing.
+The journal can hold a secret that a person or tool put in the
 conversation, so protect the file.
 `record_at` takes the time in Unix milliseconds and `record` uses the clock.
 `Words` identifies the person's text and `Answer` holds the agent's blocks.

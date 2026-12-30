@@ -102,7 +102,7 @@ fn valid_owner(id: &str) -> bool {
     id.len() == 64 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-fn rules(dir: &Path, hidden: &[String]) -> Result<BTreeMap<String, String>, Error> {
+fn rules(dir: &Path) -> Result<BTreeMap<String, String>, Error> {
     let mut owners = BTreeSet::new();
     for entry in fs::read_dir(dir)? {
         let file = entry?.file_name();
@@ -132,7 +132,7 @@ fn rules(dir: &Path, hidden: &[String]) -> Result<BTreeMap<String, String>, Erro
             _ => return Err(policy_error()),
         };
         let categories =
-            exclusions::canonical_rules(&fs::read(path)?, hidden).map_err(|_| policy_error())?;
+            exclusions::canonical_rules(&fs::read(path)?).map_err(|_| policy_error())?;
         rules.insert(id, categories);
     }
     Ok(rules)
@@ -187,19 +187,12 @@ impl Sessions for RecoverySessions {
         if binding.is_some() {
             regular(&marker)?;
         }
-        let hidden: Vec<_> = ["ICARUS_API_KEY", "PSYCHE_JUDGMENT_API_KEY"]
-            .into_iter()
-            .filter_map(|key| std::env::var(key).ok())
-            .chain(crate::config::call_keys())
-            .filter(|value| crate::config::mask_credential(value))
-            .collect();
         let journals = psys_record::Sessions::at(&self.path)
-            .with_hidden(hidden.clone())
             .backup_journals()
             .map_err(|_| invalid())?;
         let backup = Backup {
             binding: binding.map(|j| (j.id, j.token)),
-            rules: rules(&self.path, &hidden)?,
+            rules: rules(&self.path)?,
             budgets: budget_files(&self.path, &journals)?,
             journals,
         };
@@ -271,7 +264,7 @@ impl Sessions for RecoverySessions {
                 return Err(policy_error());
             }
             let kinds =
-                exclusions::canonical_rules(kinds.as_bytes(), &[]).map_err(|_| policy_error())?;
+                exclusions::canonical_rules(kinds.as_bytes()).map_err(|_| policy_error())?;
             let folder = dest.join(format!("exclusions-{owner}"));
             fs::DirBuilder::new().mode(0o700).create(&folder)?;
             let mut file = File::options()

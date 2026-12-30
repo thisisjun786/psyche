@@ -16,10 +16,7 @@ mod sessions;
 mod text;
 mod trace;
 pub use sessions::{Entries, Launch, RebuildView, SessionInfo, Sessions, Shown};
-pub use text::{
-    MASKED_ARGUMENTS, StreamingMasker, copies_private_context, mask_answer, mask_input,
-    mask_received_fields,
-};
+pub use text::{MASKED_ARGUMENTS, mask_answer};
 pub use trace::{SummaryId, SummaryNode, SummaryPage, SummaryTrace};
 pub mod tools;
 pub use erase::{WITHDRAWN, WithdrawalFilter};
@@ -381,11 +378,6 @@ impl<S: Store> Session<S> {
     pub fn run(&self) -> RunId {
         self.run
     }
-    /// Accepted for callers. These values change nothing while automatic
-    /// masking is off by default.
-    pub fn with_hidden(self, _hidden: Vec<String>) -> Self {
-        self
-    }
     /// Override the host offset lookup for future writes only.
     pub fn with_offset_lookup(mut self, lookup: fn(At) -> Option<i32>) -> Self {
         self.offset_at = lookup;
@@ -428,16 +420,6 @@ impl<S: Store> Session<S> {
                 Err(error)
             }
         }
-    }
-
-    /// Preview a note's stored text for comparison without appending it.
-    pub fn stored_text(&self, text: &str) -> String {
-        text.to_owned()
-    }
-
-    /// Preview a worker's partial output before saving it for an effect check.
-    pub fn stored_fragment(&self, text: &str) -> String {
-        text.to_owned()
     }
 
     pub async fn note(&mut self, line: &str) -> Result<(), StoreError> {

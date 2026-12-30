@@ -773,10 +773,6 @@ pub fn permission(
     let invalid = || io::Error::new(io::ErrorKind::InvalidData, "unavailable permission request");
     let items = session.items().map_err(|_| invalid())?;
     let earlier = &items[..items.partition_point(|i| i.seq < item.seq)];
-    let caller = session.caller_bytes().map_err(|_| invalid())?;
-    if psys_record::copies_private_context(earlier, caller, call_id, call) {
-        return Err(invalid());
-    }
     let reason = QuestionReason::for_question(earlier, item.run, *why, call);
     Ok(Event::Permission {
         seq: item.seq,

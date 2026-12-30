@@ -90,9 +90,6 @@ impl From<crate::host::session::Error> for Error {
         match e {
             Host::Unavailable(part) => Self::Unavailable(part),
             Host::Record(error) => Self::Store(error),
-            Host::AmbiguousNoteNames => {
-                Self::Failure("Two note sources have the same name after masking.".into())
-            }
             Host::Cancelled => Self::Failure("The session operation was cancelled.".into()),
             Host::Sequence => Self::Failure("The session entries are out of order.".into()),
             Host::Instructions(failures) => {
@@ -207,8 +204,7 @@ pub struct Parts {
     /// Reminders for repeated failures and unchecked work. The default only
     /// suggests another approach after three failures. None turns both off.
     pub guards: Option<WorkGuards>,
-    /// Accepted for hosts. These values change no text while automatic masking
-    /// is off. With any set, an answer that arrives whole is also previewed.
+    /// Accepted for existing products. These values have no effect.
     pub hidden: Vec<String>,
     pub(crate) external_tool: Option<String>,
     sessions: Box<Sessions>,
@@ -270,16 +266,13 @@ pub struct Icarus {
 }
 impl Icarus {
     pub fn new(parts: Parts) -> Self {
-        let private = Arc::new(
-            PrivateHost::new(
-                parts
-                    .private_model
-                    .clone()
-                    .unwrap_or_else(|| parts.model.clone()),
-                PRIVATE_OUTPUT,
-            )
-            .with_hidden(parts.hidden.clone()),
-        );
+        let private = Arc::new(PrivateHost::new(
+            parts
+                .private_model
+                .clone()
+                .unwrap_or_else(|| parts.model.clone()),
+            PRIVATE_OUTPUT,
+        ));
         let world = parts.world.then_some(Module::CRADLE);
         let health = RunHealth::new(parts.plugs.engines().chain(world.clone()))
             .with_workers(parts.plugs.workers().chain(world));

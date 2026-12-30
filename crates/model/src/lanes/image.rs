@@ -96,7 +96,6 @@ fn failure(fault: Fault) -> ImageError {
         Fault::Invalid(why) => ImageError::Invalid(why),
         Fault::Unproven(refusal) => ImageError::Unproven(refusal),
         Fault::Deferred(stop) => ImageError::Deferred(stop),
-        Fault::Protected => ImageError::Protected,
         Fault::Cancelled => ImageError::Cancelled,
         Fault::Access => ImageError::Access,
         Fault::Rejected => ImageError::Rejected,
@@ -202,12 +201,11 @@ impl ImageGateway {
                 &Capability::of_image(request),
             )
             .map_err(ImageError::Unproven)?;
-        let prompt = self.route.clean(&request.prompt).map_err(failure)?;
         let model = &self.route.model;
         let call = match self.protocol {
-            ImageProtocol::OpenAi => openai::encode(model, &prompt, request),
-            ImageProtocol::Flux => flux::encode(model, &prompt, request),
-            ImageProtocol::Gemini => gemini::encode(model, &prompt, request),
+            ImageProtocol::OpenAi => openai::encode(model, &request.prompt, request),
+            ImageProtocol::Flux => flux::encode(model, &request.prompt, request),
+            ImageProtocol::Gemini => gemini::encode(model, &request.prompt, request),
         }?;
         let body = call.body.to_string();
         if cancel.is_cancelled() {
@@ -326,7 +324,7 @@ impl ImageGateway {
         ImageResult {
             ticket: ticket.clone(),
             pictures,
-            quality: quality.filter(|text| !self.route.hides()(text)),
+            quality,
             exact: None,
         }
     }
@@ -364,7 +362,7 @@ impl ImageGateway {
     fn accepted(&self, attempt: &mut Attempt, body: &Value) -> Option<Job> {
         let id = body["id"].as_str()?;
         let sound = (1..=200).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_graphic());
-        if !sound || self.route.hides()(id) {
+        if !sound {
             return None;
         }
         attempt.receipt.provider_request_id = Some(id.into());
@@ -385,8 +383,7 @@ impl ImageGateway {
         let sound = url.username().is_empty()
             && url.password().is_none()
             && url.fragment().is_none()
-            && poll.len() <= 2000
-            && !self.route.address_hides(&url);
+            && poll.len() <= 2000;
         (sound && (own || flux::family(&url) && flux::family(root))).then_some(url)
     }
 
@@ -446,7 +443,7 @@ impl ImageGateway {
         let url = Url::parse(body["result"]["sample"].as_str()?).ok()?;
         let root = &self.route.root;
         let known = flux::family(&url) || url.origin() == root.origin();
-        if !known || self.route.address_hides(&url) {
+        if !known {
             return None;
         }
         let get = self.route.client.get(url);
@@ -488,7 +485,6 @@ impl ImageGateway {
             Lane::Image,
             self.route.model.clone(),
             self.route.account.clone(),
-            self.route.hides(),
             self.route.clock.clone(),
             self.route.receipts.clone(),
         );

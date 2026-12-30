@@ -1,38 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Text enters the journal, previews and requests as written. Automatic
-//! masking is off by default (decision 0010), so `hidden` parameters remain
-//! for callers but change nothing and refuse nothing.
+//! What a journal entry may hold. Text is kept as written: automatic masking
+//! is off by default (decision 0010).
 use crate::{Session, Store, StoreError};
 use psys_types::*;
 use serde_json::{Value, value::RawValue};
-
-/// Return a person's words unchanged.
-pub fn mask_input(text: &str, _hidden: &[String]) -> String {
-    text.to_owned()
-}
-
-/// One answer's visible text. Every piece is ready as soon as it arrives.
-#[derive(Default)]
-pub struct StreamingMasker(());
-
-impl StreamingMasker {
-    pub fn new(_hidden: Vec<String>) -> Self {
-        Self(())
-    }
-
-    /// Match the policy used to journal a completed model answer.
-    pub fn model(hidden: Vec<String>) -> Self {
-        Self::new(hidden)
-    }
-
-    pub fn push(&mut self, piece: &str) -> String {
-        piece.to_owned()
-    }
-
-    pub fn finish(self) -> String {
-        String::new()
-    }
-}
 
 // The whole grammar is checked iteratively, so nesting has no limit. Only
 // decoding each string finds a lone surrogate.
@@ -93,12 +64,6 @@ impl<S: Store> Session<S> {
     }
 }
 
-/// Always false: a memory, skill or instruction that turns up in a call does
-/// not keep that call from running or being shown.
-pub fn copies_private_context(_: &[Item], _: [usize; 2], _: &str, _: &Call) -> bool {
-    false
-}
-
 /// Reserved journal representation of a blocked call. Never dispatch it,
 /// including when restoring a run before its permission decision. A host
 /// writes it to stop one call, and malformed arguments become it.
@@ -111,20 +76,10 @@ fn block_malformed(args: &mut Json) -> bool {
     args.0 == MASKED_ARGUMENTS
 }
 
-/// Block calls whose arguments are not JSON. Every other byte stays.
-pub fn mask_received_fields(blocks: &mut [Block], _hidden: &[String]) -> Option<()> {
-    for block in blocks {
-        if let Block::Call { args, .. } = block {
-            block_malformed(args);
-        }
-    }
-    Some(())
-}
-
 /// Return the recordable answer and zero-based indices in `Answer::blocks`
 /// of calls the runtime must refuse. Drop the answer on `None`: a provider
 /// item is not valid JSON. This never grants permission.
-pub fn mask_answer(answer: &Answer, _hidden: &[String]) -> Option<(Answer, Vec<usize>)> {
+pub fn mask_answer(answer: &Answer) -> Option<(Answer, Vec<usize>)> {
     let mut answer = answer.clone();
     let mut blocked = Vec::new();
     for (index, block) in answer.blocks.iter_mut().enumerate() {

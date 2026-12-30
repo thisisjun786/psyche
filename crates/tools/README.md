@@ -236,9 +236,8 @@ This is not a limit on total resident memory of a command. When output
 exceeds the limit, end the tree and report the partial result. Keep raw
 progress private. Pass `Stopped::into_result()` or the result from `finish`
 through `into_entry` to record. A confirmed stop is `Cut`, an unconfirmed
-one is `Unknown`. Only the record masks results. It stores the full
-masked text and shows the model at most 48 KiB of one result, the end for
-`shell` or an interrupted call and the start for others, with the number of
-omitted bytes. See `psys_types::output`.
+one is `Unknown`. The record stores the full text and shows the model at most
+48 KiB of one result, the end for `shell` or an interrupted call and the start
+for others, with the number of omitted bytes. See `psys_types::output`.
 
 Run `cargo test --locked -p psys-tools` from the workspace root.

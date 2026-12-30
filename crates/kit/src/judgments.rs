@@ -33,7 +33,6 @@ pub struct Route {
     key: SessionKey,
     provider: Arc<dyn JudgmentProvider>,
     budget: Arc<dyn Allowance>,
-    hidden: Vec<String>,
     observer: Option<Arc<dyn JudgmentObserver>>,
     seat: Arc<dyn Commit>,
     health: OnceLock<RunHealth>,
@@ -212,7 +211,7 @@ impl Route {
     pub fn new(
         provider: Arc<dyn JudgmentProvider>,
         key: &SessionKey,
-        (budget, hidden): (Arc<dyn Allowance>, Vec<String>),
+        budget: Arc<dyn Allowance>,
         observer: Option<Arc<dyn JudgmentObserver>>,
         seat: Arc<dyn Commit>,
         (outage, report): (&'static str, Report),
@@ -223,7 +222,6 @@ impl Route {
             key: key.clone(),
             provider,
             budget,
-            hidden,
             observer,
             seat,
             health: OnceLock::new(),
@@ -270,8 +268,7 @@ impl Route {
             report: self.report.clone(),
         };
         let runner = JudgmentRunner::new(Some(self.provider.clone()), Arc::new(host))
-            .with_budget(self.budget.clone())
-            .with_hidden(self.hidden.clone());
+            .with_budget(self.budget.clone());
         (scope, Detached(runner))
     }
 }
@@ -305,7 +302,6 @@ pub enum Judge {
     Dedicated(Arc<Route>),
     Model {
         judge: Arc<dyn JudgmentProvider>,
-        hidden: Vec<String>,
         seat: Arc<dyn Commit>,
         owner: Owner,
     },
@@ -326,12 +322,7 @@ impl Judge {
                     route.snapshot(visibility, now.0, now, after(10_000), sources);
                 (scope, Box::new(runner))
             }
-            Self::Model {
-                judge,
-                hidden,
-                seat,
-                owner,
-            } => {
+            Self::Model { judge, seat, owner } => {
                 let scope = JudgmentScope {
                     owner: owner.clone(),
                     visibility_scope: visibility,
@@ -345,8 +336,7 @@ impl Judge {
                     seat: seat.clone(),
                     sources,
                 };
-                let runner = JudgmentRunner::new(Some(judge.clone()), Arc::new(host))
-                    .with_hidden(hidden.clone());
+                let runner = JudgmentRunner::new(Some(judge.clone()), Arc::new(host));
                 (scope, Box::new(Detached(runner)))
             }
         }

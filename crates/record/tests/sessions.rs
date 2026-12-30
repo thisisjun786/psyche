@@ -298,8 +298,7 @@ async fn only_malformed_json_is_refused() {
     use psys_record::{MASKED_ARGUMENTS, mask_answer};
     let folder = Folder::new("escaped-json");
     let db = Sessions::at(&folder.0);
-    let hidden = vec!["violet meadow".into()];
-    let mut session = start(&db).await.with_hidden(hidden.clone());
+    let mut session = start(&db).await;
     let path = folder.journal();
     let before = fs::read(&path).unwrap();
     let answer = |raw: &str, call: bool| Answer {
@@ -333,11 +332,7 @@ async fn only_malformed_json_is_refused() {
     ] {
         for call in [true, false] {
             let answer = answer(&raw, call);
-            assert_eq!(
-                mask_answer(&answer, &hidden),
-                Some((answer, vec![])),
-                "{raw}"
-            );
+            assert_eq!(mask_answer(&answer), Some((answer, vec![])), "{raw}");
         }
     }
     for raw in [
@@ -349,7 +344,7 @@ async fn only_malformed_json_is_refused() {
         for call in [true, false] {
             let bad = answer(raw, call);
             let expected = call.then(|| (answer(MASKED_ARGUMENTS, true), vec![0]));
-            assert_eq!(mask_answer(&bad, &hidden), expected, "{raw}");
+            assert_eq!(mask_answer(&bad), expected, "{raw}");
             let entry = Entry::Answer {
                 request: 9,
                 attempt: 1,
@@ -368,8 +363,7 @@ async fn only_malformed_json_is_refused() {
 async fn code_passes_through_arguments_results_and_the_journal_untouched() {
     let folder = Folder::new("pass-through");
     let db = Sessions::at(&folder.0);
-    let hidden = vec!["violet meadow".to_owned()];
-    let mut s = start(&db).await.with_hidden(hidden.clone());
+    let mut s = start(&db).await;
     let sensitive = [
         format!("token = \"{}\"", ["ghp_", "1234567890ABCDE"].concat()),
         "카드 4111 1111 1111 1111".into(),
@@ -392,8 +386,6 @@ async fn code_passes_through_arguments_results_and_the_journal_untouched() {
     .into_iter()
     .chain(sensitive.iter().map(String::as_str));
     for (n, text) in texts.enumerate() {
-        assert_eq!(s.stored_text(text), text);
-        assert_eq!(psys_record::mask_input(text, &hidden), text);
         let id = format!("code-{n}");
         let answer = Answer {
             blocks: vec![
@@ -409,7 +401,7 @@ async fn code_passes_through_arguments_results_and_the_journal_untouched() {
             native_stop: None,
         };
         assert_eq!(
-            psys_record::mask_answer(&answer, &hidden),
+            psys_record::mask_answer(&answer),
             Some((answer.clone(), vec![]))
         );
         let entries = [
@@ -438,7 +430,7 @@ async fn code_passes_through_arguments_results_and_the_journal_untouched() {
 async fn bracketed_prose_and_incomplete_json_are_text_in_notes() {
     let folder = Folder::new("json-prose");
     let db = Sessions::at(&folder.0);
-    let mut session = start(&db).await.with_hidden(vec!["violet meadow".into()]);
+    let mut session = start(&db).await;
     for text in [
         "[tool stopped]",
         "[note] text after a label",
@@ -465,7 +457,7 @@ async fn bracketed_prose_and_incomplete_json_are_text_in_notes() {
 #[tokio::test]
 async fn titles_and_names_are_kept_as_written() {
     let folder = Folder::new("titles");
-    let db = Sessions::at(&folder.0).with_hidden(vec!["violet meadow".into()]);
+    let db = Sessions::at(&folder.0);
     drop(start(&db).await);
     for text in ["PASSWORD=\"violet meadow\"", "4111111111111111"] {
         db.set_title(&key(), text).unwrap();

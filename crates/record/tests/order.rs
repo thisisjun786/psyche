@@ -444,9 +444,7 @@ async fn words_can_be_read_while_a_person_is_asked() {
 
 #[tokio::test]
 async fn json_like_results_keep_their_text_and_outcome() {
-    let mut s = session()
-        .await
-        .with_hidden(vec!["line one\nline two".into()]);
+    let mut s = session().await;
     s.record(calls(&["c1", "c2"])).await.unwrap();
     s.record(started("c1")).await.unwrap();
     let output = r#"{"key":"line one\nline two"}"#;
@@ -531,7 +529,7 @@ async fn placement_waits_for_ordered_results_and_happens_once() {
 
 #[tokio::test]
 async fn a_question_gets_one_placeholder_and_one_late_message() {
-    let mut s = session().await.with_hidden(vec!["private-value".into()]);
+    let mut s = session().await;
     s.record(calls(&["a", "b"])).await.unwrap();
     s.record(Entry::Question {
         why: QuestionWhy::Permission,
@@ -746,12 +744,12 @@ async fn rejected_batch_leaves_arrival_and_placement_retryable() {
 #[tokio::test]
 async fn partial_output_is_kept_even_for_a_surviving_worker() {
     use psys_record::tools::Stopped;
-    let mut s = session().await.with_hidden(vec!["hidden phrase".into()]);
+    let mut s = session().await;
     s.record(calls(&["a", "b"])).await.unwrap();
     for (id, gone, want) in [("a", true, How::Cut), ("b", false, How::Unknown)] {
         let result = Stopped {
             gone,
-            text: "before hidden phrase".into(),
+            text: "before partial line".into(),
         }
         .into_result();
         let item = s.record(result.into_entry(id.into())).await.unwrap();
@@ -767,7 +765,7 @@ async fn partial_output_is_kept_even_for_a_surviving_worker() {
         } else {
             "tool outcome unknown"
         };
-        assert_eq!(&text[view], format!("before hidden phrase\n[{status}]"));
+        assert_eq!(&text[view], format!("before partial line\n[{status}]"));
     }
 }
 

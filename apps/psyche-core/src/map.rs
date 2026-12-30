@@ -105,11 +105,7 @@ fn note(folder: &Path) -> Option<String> {
 
 /// The note to add when a session opens. Silent in a folder without a map and
 /// when the conversation already holds the current status.
-pub(crate) fn on_open(
-    items: &[Item],
-    folder: &Path,
-    stored: impl Fn(&str) -> String,
-) -> Option<String> {
+pub(crate) fn on_open(items: &[Item], folder: &Path) -> Option<String> {
     let last = items.iter().rev().find_map(|item| match &item.event {
         Entry::Note(name, note) if name == NOTE => Some(note.text.as_str()),
         _ => None,
@@ -118,7 +114,7 @@ pub(crate) fn on_open(
         (None, None) => return None,
         (current, _) => current.unwrap_or_else(|| GONE.into()),
     };
-    (last != Some(stored(&current).as_str())).then_some(current)
+    (last != Some(current.as_str())).then_some(current)
 }
 
 /// Tells the model with the next message when a recovered answer had to finish

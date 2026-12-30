@@ -346,7 +346,22 @@ pub(super) fn literals(
         {
             STRING.find_iter(text).collect::<Vec<_>>()
         } else {
-            Vec::new()
+            // Diagnostics can surround a JSON object with prose. Start at
+            // each field's opening quote so quotes in the prose cannot
+            // shift the string boundaries.
+            super::JSON_KEY
+                .find_iter(text)
+                .filter_map(|key| {
+                    let start = key.end();
+                    if !text[start..].starts_with('"') {
+                        return None;
+                    }
+                    let value = STRING.find_at(text, start)?;
+                    (value.start() == start
+                        && text[value.end()..].trim_start().starts_with([',', '}']))
+                    .then_some(value)
+                })
+                .collect()
         }
     });
     let mut covered = 0;

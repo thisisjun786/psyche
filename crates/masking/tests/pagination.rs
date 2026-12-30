@@ -153,6 +153,8 @@ fn form_encoding_does_not_hide_credentials_in_cursors() {
         "https%3A%2F%2Fuser%3Aprivate123%40example.org",
         "-----BEGIN+PRIVATE+KEY-----%0Afixture%0A-----END+PRIVATE+KEY-----",
         "ghp%5fabcdefghij12345",
+        "ghp%255fabcdefghij12345",
+        "https%253A%252F%252Fuser%253Aprivate123%2540example.org",
     ] {
         let args = json!({"pageToken": value});
         let expected = json!({"pageToken": SECRET});
@@ -165,5 +167,32 @@ fn form_encoding_does_not_hide_credentials_in_cursors() {
                 assert!(masked.ends_with("&limit=10"));
             }
         }
+    }
+}
+
+#[test]
+fn escaped_percent_signs_keep_cursor_context_in_text() {
+    for text in [
+        r#"args: {"pageToken":"ghp\u00255fabcdefghij12345"}"#,
+        r#"nextPageToken="ghp\u0025255fabcdefghij12345""#,
+    ] {
+        for masked in [captured(text), model_content(text)] {
+            assert!(masked.contains(SECRET) && !masked.contains("abcdefghij"));
+        }
+    }
+    let safe = r#"args: {"pageToken":"CAEQ\u0025253D"}"#;
+    assert_eq!(model_content(safe), safe);
+    assert_eq!(captured(safe), safe);
+}
+
+#[test]
+fn cursor_names_bind_values_on_the_next_line() {
+    for (label, value) in [
+        ("pageToken\n", r#"="ghp\u005fabcdefghij12345""#),
+        ("\"next_page_token\"\r\n", r#": "ghp%5fabcdefghij12345""#),
+    ] {
+        assert!(psys_masking::continues_line(label));
+        let text = format!("{label}{value}");
+        assert!(!model_content(&text).contains("abcdefghij"));
     }
 }

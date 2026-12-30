@@ -23,19 +23,8 @@ use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::process::ExitStatus;
 use std::process::{Command, ExitCode, Stdio};
 
-fn captured(output: files::Capture, empty: &str) -> String {
-    if let Some(cut) = output.cut {
-        // File workers reserve stderr for a single big-endian byte offset.
-        // A lost signal must not turn a cut into an ordinary completion.
-        if io::stderr().write_all(&(cut as u32).to_be_bytes()).is_err() {
-            std::process::exit(1);
-        }
-    }
-    if output.text.is_empty() {
-        empty.into()
-    } else {
-        output.text
-    }
+fn or_else(text: String, empty: &str) -> String {
+    if text.is_empty() { empty.into() } else { text }
 }
 
 fn execute(action: Action, reach: Reach) -> Result<(String, bool), String> {
@@ -44,7 +33,7 @@ fn execute(action: Action, reach: Reach) -> Result<(String, bool), String> {
             path,
             offset,
             limit,
-        } => captured(files::read_output(&path, offset, limit, reach)?, ""),
+        } => files::read_output(&path, offset, limit, reach)?,
         Action::Write { path, content } => files::write_file(&path, &content, reach)?,
         Action::Edit { path, edits } => {
             let replacements = edits
@@ -53,15 +42,15 @@ fn execute(action: Action, reach: Reach) -> Result<(String, bool), String> {
                 .collect::<Vec<_>>();
             files::edit_file(&path, &replacements, reach)?
         }
-        Action::Find { path, pattern } => captured(
+        Action::Find { path, pattern } => or_else(
             files::search_output(&path, &pattern, true, reach)?,
             "No matching paths.",
         ),
-        Action::Grep { path, pattern } => captured(
+        Action::Grep { path, pattern } => or_else(
             files::search_output(&path, &pattern, false, reach)?,
             "No matching lines.",
         ),
-        Action::Ls { path } => captured(files::list_output(&path, reach)?, "Empty directory."),
+        Action::Ls { path } => or_else(files::list_output(&path, reach)?, "Empty directory."),
         Action::Shell { command, .. } => return supervise(&command),
         Action::WebFetch { url, offset } => return Ok(looked_up(web::fetch(&url, offset))),
         Action::WebSearch { query } => {
@@ -209,8 +198,10 @@ fn supervise(command: &str) -> Result<(String, bool), String> {
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-fn confined(mut shell: Command, _: bool, kept: &Kept) -> Result<ExitStatus, String> {
-    confine::restrict_shell(Some(kept))?;
+fn confined(mut shell: Command, required: bool, kept: &Kept) -> Result<ExitStatus, String> {
+    if required {
+        confine::restrict_shell(Some(kept))?;
+    }
     shell.status().map_err(|e| e.to_string())
 }
 
@@ -242,24 +233,19 @@ fn confined(mut shell: Command, required: bool, kept: &Kept) -> Result<ExitStatu
     }
 }
 
-/// Protect the kept paths first, then apply the sandbox if it is required.
+/// Cover the kept paths where the system allows it, then apply the sandbox if
+/// it is required. An ordinary shell without a mount namespace runs as it is:
+/// Landlock could only protect the paths by blocking writes in the home folder.
 #[cfg(target_os = "linux")]
 fn restrict(required: bool, kept: &Kept) -> Result<(), String> {
     let covered = !kept.is_empty() && shelter::can_mount(kept);
     if covered {
         shelter::mount(kept).map_err(|e| format!("cannot protect Psyche's own files: {e}"))?;
     }
-    let beside = (!kept.is_empty() && !covered).then_some(kept);
     if required {
-        return confine::restrict_shell(beside);
+        return confine::restrict_shell((!kept.is_empty() && !covered).then_some(kept));
     }
-    let Some(kept) = beside else { return Ok(()) };
-    shelter::landlock(kept).map_err(|e| {
-        format!(
-            "this folder holds Psyche's own files and the system cannot protect them \
-             from a shell. Start in a project folder instead ({e})"
-        )
-    })
+    Ok(())
 }
 
 fn main() -> ExitCode {

@@ -11,8 +11,6 @@ struct Yes;
 mod batch;
 #[path = "support/settlement.rs"]
 mod settlement;
-#[path = "support/truncated.rs"]
-mod truncated;
 impl Rules for Yes {
     fn may(&self, _: &SessionKey, _: &Call, _: bool) -> Option<bool> {
         Some(true)

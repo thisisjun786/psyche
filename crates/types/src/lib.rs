@@ -115,12 +115,6 @@ pub enum ActResult {
     Blocked,
     Completed(String),
     Failed(String),
-    /// Trusted byte boundary where the tool stopped collecting output.
-    Truncated {
-        text: String,
-        cut: usize,
-        failed: bool,
-    },
     Interrupted,
     Stopped {
         gone: bool,

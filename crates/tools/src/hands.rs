@@ -162,10 +162,6 @@ impl Running for Handle {
             if let Some(rx) = self.done.take() {
                 match rx.await {
                     Ok((ActResult::Stopped { gone, text }, _)) => return Stopped { gone, text },
-                    Ok((ActResult::Truncated { mut text, cut, .. }, _)) => {
-                        text.truncate(cut);
-                        return Stopped { gone: true, text };
-                    }
                     Ok((ActResult::Completed(mut text) | ActResult::Failed(mut text), raw_len)) => {
                         // Completion may already be queued when the caller stops.
                         text.truncate(raw_len);
@@ -264,7 +260,8 @@ impl Tools for Hands {
                             gone: true,
                             text: process.partial(),
                         },
-                        Ok(text) => completed(text, process.cut, process.failed()),
+                        Ok(text) if process.failed() => ActResult::Failed(text),
+                        Ok(text) => ActResult::Completed(text),
                         Err(_) => ActResult::Stopped {
                             gone: false,
                             text: process.partial(),
@@ -332,25 +329,16 @@ impl Tools for Hands {
     }
 }
 
-fn completed(text: String, cut: Option<usize>, failed: bool) -> ActResult {
-    match cut {
-        Some(cut) => ActResult::Truncated { text, cut, failed },
-        None if failed => ActResult::Failed(text),
-        None => ActResult::Completed(text),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn stop_after_queued_truncation_keeps_only_the_captured_data() {
+    fn stop_after_a_queued_result_keeps_only_the_captured_data() {
         let (tx, rx) = oneshot::channel();
         let text = "日 violet\nstatus".to_owned();
-        let cut = "日 violet".len();
-        let len = text.len();
-        tx.send((completed(text, Some(cut), true), len)).unwrap();
+        let raw_len = "日 violet".len();
+        tx.send((ActResult::Failed(text), raw_len)).unwrap();
         let handle = Box::new(Handle {
             identity: Identity {
                 pid: 0,
@@ -369,29 +357,5 @@ mod tests {
                 text: "日 violet".into()
             })
         );
-    }
-
-    #[test]
-    fn completion_preserves_failure_independently_of_byte_limits() {
-        for failed in [false, true] {
-            let text = "日 violet\nstatus".to_owned();
-            let cut = "日 violet".len();
-            assert_eq!(
-                completed(text.clone(), Some(cut), failed),
-                ActResult::Truncated {
-                    text: text.clone(),
-                    cut,
-                    failed
-                }
-            );
-            assert_eq!(
-                completed(text.clone(), None, failed),
-                if failed {
-                    ActResult::Failed(text)
-                } else {
-                    ActResult::Completed(text)
-                }
-            );
-        }
     }
 }

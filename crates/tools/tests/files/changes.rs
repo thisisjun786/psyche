@@ -64,15 +64,13 @@ fn deadline_stops_find_and_grep_with_the_completed_row() {
         fs::write(&first, "hit\nhit again").unwrap();
         fs::write(folder.path("b.log"), "hit").unwrap();
         AFTER_ROW.set(Some(Box::new(expire)));
-        let capture = search_output(
+        let output = search_output(
             &folder.0,
             if names { ".log" } else { "hit" },
             names,
             Reach::Session,
         )
         .unwrap();
-        assert_eq!(capture.cut, None);
-        let output = capture.text;
         let row = if names {
             first
         } else {

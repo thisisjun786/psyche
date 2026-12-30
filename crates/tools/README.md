@@ -56,25 +56,26 @@ counts once. `read` and `grep` allow appends to the same regular file while open
 A session folder can be a home folder that also holds the worker and the
 journals. `Kept::around` takes files that nothing may change and folders that
 nothing may read or change, and `Hands::with_kept` applies them in every access
-mode. It is empty if the session folder holds none of them. Links on the way to
-a kept path and the folders above it cannot be replaced or moved either.
+mode. It is empty if the session folder holds none of them. Where they are
+protected, links on the way to a kept path and the folders above it cannot be
+replaced or moved either.
 
 File tools check each file and folder they opened, so another spelling, a link
 or `..` makes no difference. A search counts a kept folder as skipped. The
-shell and everything it starts are held by the system:
+system holds the shell and everything it starts where it can:
 
 - macOS adds rules to the Seatbelt profile. An ordinary shell gets a profile
   that allows everything else. Programs that change their user, such as `sudo`,
   and programs that start a sandbox of their own fail there. `ps` and `top` work.
 - Linux covers the paths in a private user and mount namespace, where `sudo`
-  fails too. Without one, as for root or under Ubuntu's AppArmor default, or when
-  a replaceable link leads to a kept path, Landlock ABI 3 protects them. The
-  shell then cannot add, move or delete entries directly in a folder above a kept
-  path, such as the home folder itself. The file tools still can. The shell can
-  list the names in a kept folder there, but not read its files.
-  It can still change the mode and times of a kept path, which can stop Psyche
-  from starting a tool until the mode is restored.
-- If neither works, the shell call fails and the file tools keep working.
+  fails too. An ordinary shell runs without this protection where there is no such
+  namespace, as for root or under Ubuntu's AppArmor default, or when a replaceable
+  link leads to a kept path. It can then do whatever your account can, as it can
+  from a project folder. The file tools still keep the paths.
+- With `with_confinement(true)`, Landlock keeps the paths where Linux has no such
+  namespace. That shell cannot add, move or delete entries directly in a folder
+  above a kept path, and it can list the names in a kept folder but not read its
+  files. If the sandbox is unavailable, the call fails.
 
 This does not hold a program that asks a system service to act for it, such as
 `launchctl` or `systemd-run`. A file that already has another hard link can
@@ -88,12 +89,7 @@ matching eight-byte prefix charges the full candidate length against a
 the budget, the worker refuses the batch before staging any changes.
 
 Byte-limit notices precede the retained data. If `grep` emits an incomplete
-matching line it stops there, so the cut stays at the end of the result.
-For a byte limit the file worker sends the retained UTF-8 byte count on
-its private metadata pipe. `Hands` passes that boundary and completion
-status to the journal to mask a partial configured value. Visible notices,
-line paging and timeouts alone supply no boundary. The worker never
-receives the configured values.
+matching line it stops there.
 
 `write` and `edit` require write access to an existing destination. Before
 renaming the staged file, both tools check the original device, inode,

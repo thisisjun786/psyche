@@ -32,8 +32,9 @@ Keep `psyche`, `psyche-worker` and [`psyche-terminal`](../../terminal/README.md)
 together. Once installed, the bundled product needs no checkout, Psyche
 account or database server. You can start in any folder except the sessions
 directory itself. In one that holds Psyche, such as your home folder, the agent's
-tools cannot change Psyche's programs or read its sessions, sign-ins and
-database. Some commands, such as `sudo`, then fail in its shell. See
+file tools cannot change Psyche's programs or read its sessions, sign-ins and
+database. On macOS, and on Linux systems that allow it, neither can its shell.
+Some commands, such as `sudo`, then fail there. See
 [kept paths](../../crates/tools/README.md#kept-paths).
 
 Go to a project folder and start a coding session:

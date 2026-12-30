@@ -34,13 +34,12 @@ pub(crate) fn restrict_shell(beside: Option<&psys_tools::Kept>) -> Result<(), St
     target_pointer_width = "64"
 ))]
 mod linux {
-    use crate::shelter::{self, Grant};
     use psys_tools::Kept;
     use std::fs::OpenOptions;
     use std::io;
     use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
     use std::os::unix::fs::OpenOptionsExt;
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
 
     const EXECUTE: u64 = 1;
     const WRITE_FILE: u64 = 1 << 1;
@@ -95,6 +94,45 @@ mod linux {
                 0,
             )
         })?;
+        Ok(())
+    }
+
+    /// Allow everything beneath `base` except the kept paths and the folders
+    /// above them. Links are left out, because a rule would apply to their target.
+    fn allow_beside(rules: &OwnedFd, base: PathBuf, kept: &Kept, session: u64) -> io::Result<()> {
+        let grant = |path: &Path, rights| match allow(rules, path, rights) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+            other => other,
+        };
+        let above = kept.above();
+        let mut open = vec![base];
+        while let Some(folder) = open.pop() {
+            if kept.folders().any(|path| path == folder) {
+                continue;
+            }
+            if folder != Path::new("/") && !above.contains(folder.as_path()) {
+                grant(&folder, session)?;
+                continue;
+            }
+            for entry in std::fs::read_dir(&folder)? {
+                let entry = entry?;
+                let path = entry.path();
+                let kind = match entry.file_type() {
+                    Ok(kind) => kind,
+                    Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+                    Err(e) => return Err(e),
+                };
+                if kind.is_dir() {
+                    open.push(path);
+                } else if !kind.is_symlink() {
+                    let mut rights = EXECUTE | READ_FILE;
+                    if !kept.files().any(|file| file == path) {
+                        rights |= WRITE_FILE | TRUNCATE;
+                    }
+                    grant(&path, rights)?;
+                }
+            }
+        }
         Ok(())
     }
 
@@ -172,14 +210,7 @@ mod linux {
                 // Listing cannot be allowed for one folder alone, so the names in
                 // a kept folder stay visible. Its files stay unreadable.
                 allow(&rules, Path::new("."), READ_DIR)?;
-                shelter::beside(&std::env::current_dir()?, kept, &mut |path, right| {
-                    let rights = match right {
-                        Grant::Folder => session,
-                        Grant::File => EXECUTE | WRITE_FILE | READ_FILE | TRUNCATE,
-                        Grant::Read => EXECUTE | READ_FILE,
-                    };
-                    allow(&rules, path, rights)
-                })?;
+                allow_beside(&rules, std::env::current_dir()?, kept, session)?;
             }
         }
         runtime(&rules)?;

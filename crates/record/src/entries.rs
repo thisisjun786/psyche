@@ -100,7 +100,6 @@ impl State {
         };
         match &item.event {
             Entry::Opened(_) => false,
-            Entry::Truncated { .. } => false,
             Entry::Question { id, call_id, .. } => {
                 if self.questions.contains_key(&(item.run, *id)) {
                     return false;
@@ -457,25 +456,6 @@ impl<S: Store> Session<S> {
                     seq: self.lines.len() as u64 + batch.len() as u64 + 1,
                 });
             }
-        }
-        if let Entry::Truncated {
-            id,
-            text,
-            cut,
-            failed,
-        } = event
-        {
-            if !text.is_char_boundary(cut) {
-                return Err(StoreError::Damaged {
-                    seq: self.lines.len() as u64 + batch.len() as u64 + 1,
-                });
-            }
-            event = Entry::ToolResult {
-                id,
-                text,
-                how: if failed { How::Failed } else { How::Done },
-                view: 0..usize::MAX,
-            };
         }
         event = match event {
             Entry::ToolResult {

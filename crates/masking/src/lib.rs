@@ -461,8 +461,30 @@ enum Label {
     Code,
 }
 
-/// The strength of the label in `words` (upper case): all of them when `whole_name`, else the last one and the word before it.
-fn label(words: &[String], whole_name: bool) -> Option<Label> {
+// Match the original name so dots, extra prefixes and mixed separators never
+// turn a credential into a cursor. The value still goes through every scanner.
+fn pagination_token(name: &str) -> bool {
+    static PAGINATION: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            r"(?i-u)\A(?:(?:page|cursor|continuation|scroll|pagination|resume|sync)[_-]?token|",
+            r"(?:next|prev|previous)(?:pagetoken|_page_token|-page-token))\z"
+        ))
+        .unwrap()
+    });
+    PAGINATION.is_match(name)
+}
+
+/// Check exact names first, then all words for shell assignments or the last pair for fields.
+fn label(name: &str, words: &[String], whole_name: bool) -> Option<Label> {
+    if pagination_token(name) {
+        return None;
+    }
+    if ["bearer", "jwt", "pat"]
+        .iter()
+        .any(|n| name.eq_ignore_ascii_case(n))
+    {
+        return Some(Label::Secret);
+    }
     let from = if whole_name { 0 } else { words.len() - 1 };
     let has = |set: &str| words[from..].iter().any(|w| has_part(set, w));
     let owned = words[from.saturating_sub(1)..]
@@ -1095,12 +1117,20 @@ fn quoted_values(
             }
         }
         *again |= value.as_str().trim_end().ends_with('=');
-        if conceal(name.as_str(), &text[value.start()..end], pattern.plain)
-            && !(end == value.end()
-                && (quoted_package_version(text, name, value, protected)
-                    || (tier == Tier::Model && code::quoted(text, name, value))))
-            && !(inside && between(value.as_str()))
-            && (!pattern.plain || plain_value(text, name, value.start(), end))
+        // Stored text has no later JSON pass. Keep ambiguous escapes private.
+        let escaped_cursor = value.as_str().contains('\\')
+            && pagination_token(name.as_str())
+            && serde_json::from_str::<String>(&text[value.start() - 1..=value.end()])
+                .ok()
+                .is_none_or(|decoded| tier.decoded()(&decoded) != decoded);
+        if escaped_cursor
+            || protected_cursor(name, value.as_str(), protected)
+            || conceal(name.as_str(), &text[value.start()..end], pattern.plain)
+                && !(end == value.end()
+                    && (quoted_package_version(text, name, value, protected)
+                        || (tier == Tier::Model && code::quoted(text, name, value))))
+                && !(inside && between(value.as_str()))
+                && (!pattern.plain || plain_value(text, name, value.start(), end))
         {
             found.push((value.start(), end));
         } else if inside || pattern.plain {
@@ -1121,7 +1151,7 @@ fn quoted_values(
         };
         let from = caps.name("name").unwrap();
         if !closes(text, value.start() - 1, at)
-            && conceal(name, judged, pattern.plain)
+            && (conceal(name, judged, pattern.plain) || protected_cursor(from, judged, protected))
             && (!pattern.plain
                 || plain_value(text, from, value.start(), value.start() + judged.len()))
         {
@@ -1268,7 +1298,7 @@ fn readable_key(name: &str, value: &str) -> bool {
     let words = name_words(name);
     let secret = |w: &String| has_part(SECRET_NAMES, w) || has_part(HINT_NAMES, w);
     if !named(name, "KEY")
-        || label(&words, false) != Some(Label::Hint)
+        || label(name, &words, false) != Some(Label::Hint)
         || words[..words.len() - 1].iter().any(secret)
     {
         return false;
@@ -1342,6 +1372,7 @@ fn yaml_tag(text: &str, value: Match) -> bool {
 }
 
 fn mask_fields<'a>(text: &'a str, pattern: &Regex, tier: Tier) -> Cow<'a, str> {
+    let protected = protected_positions(text);
     pattern.replace_all(text, |caps: &Captures| {
         let whole = caps.get(0).unwrap();
         let value = caps.name("value").unwrap();
@@ -1375,7 +1406,10 @@ fn mask_fields<'a>(text: &'a str, pattern: &Regex, tier: Tier) -> Cow<'a, str> {
         let partial = caps.name("marks").is_some()
             && (1..val.len()).contains(&marker_len(val))
             && Field::of(name).is_some();
+        let private_cursor = encoded_cursor_secret(name, val)
+            || protected_cursor(caps.name("name").unwrap(), val, &protected);
         if !partial
+            && !private_cursor
             && (clock(val)
                 || !Field::of(name).is_some_and(|field| {
                     field.hides(val)
@@ -1435,7 +1469,14 @@ fn masks(label: Option<Label>, value: &str, password: bool) -> bool {
 }
 
 fn conceal(name: &str, value: &str, reject_clock: bool) -> bool {
-    Field::of(name).is_some_and(|field| field.hides(value)) && !(reject_clock && clock(value))
+    encoded_cursor_secret(name, value)
+        || Field::of(name).is_some_and(|field| field.hides(value))
+            && !(reject_clock && clock(value))
+}
+
+// A cursor name cannot override the secret container around it.
+fn protected_cursor(name: Match, value: &str, protected: &impl Fn(usize) -> bool) -> bool {
+    pagination_token(name.as_str()) && protected(name.start()) && !is_safe_value(value, false)
 }
 
 // Both literal and escaped field names need the same ancestor check.
@@ -2168,7 +2209,7 @@ fn package_version(name: &str, value: &str) -> bool {
     }
     let words = name_words(name);
     let last = words.last().unwrap();
-    match label(&words, false) {
+    match label(name, &words, false) {
         Some(Label::Code) => has_part(CODE_NAMES, last),
         Some(Label::Hint) => matches!(last.as_str(), "SECRET" | "AUTH"),
         Some(Label::Secret) => {
@@ -2214,7 +2255,7 @@ fn in_english(name: &str) -> Option<&'static str> {
 impl Field {
     fn of(name: &str) -> Option<Self> {
         let known = |name: &str, korean| {
-            label(&name_words(name), false).map(|label| Self {
+            label(name, &name_words(name), false).map(|label| Self {
                 label,
                 password: named(name, PASSWORD_PARTS),
                 korean,
@@ -2272,7 +2313,7 @@ pub fn would_mask(text: &str) -> bool {
 }
 
 const SECRET_URL_PARAMS: &str = "access_token refresh_token id_token token api_key apikey \
-    client_secret password jwt secret signature x-amz-signature x-goog-signature sig";
+    client_secret password bearer jwt pat secret signature x-amz-signature x-goog-signature sig";
 /// Names that also carry plain values (`?key=apples`, `?code=KR`), so the value must look like a secret.
 const HINT_URL_PARAMS: &str = "auth session key code";
 
@@ -2324,11 +2365,16 @@ pub fn url_credentials(text: &str) -> String {
 }
 
 fn url_credentials_for(text: &str, tier: Tier) -> String {
-    let text = URL_PARAM.replace_all(text, |caps: &Captures| match url_param_label(&caps[2]) {
-        Some(label) if !caps[3].is_empty() && convicts(label, &form_decoded(&caps[3])) => {
-            format!("{}{}=***", &caps[1], &caps[2])
+    let text = URL_PARAM.replace_all(text, |caps: &Captures| {
+        let (name, value) = (&caps[2], &caps[3]);
+        if encoded_cursor_secret(name, value)
+            || (!value.is_empty()
+                && url_param_label(name).is_some_and(|label| convicts(label, &form_decoded(value))))
+        {
+            format!("{}{name}=***", &caps[1])
+        } else {
+            caps[0].to_owned()
         }
-        _ => caps[0].to_owned(),
     });
     let replacement = PatternMask {
         text: &text,
@@ -2352,7 +2398,7 @@ pub fn stored(text: &str) -> String {
 fn inline_credentials(text: String, tier: Tier) -> String {
     static INLINE: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
-            r#"(?i)(?:^|\s)(?P<name>password|passwd|pw|api[_-]?key|access[_-]?token|token)=(?P<value>(?:\\.|[^\s,;&|"'\\])+)"#,
+            r#"(?i)(?:^|\s)(?P<name>password|passwd|pw|api[_-]?key|access[_-]?token|token|bearer|jwt|pat)=(?P<value>(?:\\.|[^\s,;&|"'\\])+)"#,
         )
         .unwrap()
     });
@@ -2453,7 +2499,13 @@ fn json(content: &Value, mask: fn(&str) -> String, numbers: Option<Tier>) -> Val
                     let name = name.replace('\0', "");
                     let outer = above.len();
                     if !value.as_str().is_some_and(|s| package_version(&name, s)) {
-                        above.extend(Field::of(&name));
+                        // A secret ancestor keeps the usual token rules for the entire subtree.
+                        let label = if outer > 0 && pagination_token(&name) {
+                            "token"
+                        } else {
+                            &name
+                        };
+                        above.extend(Field::of(label));
                     }
                     let value = walk(value, &name, above, mask, numbers);
                     above.truncate(outer);
@@ -2478,6 +2530,15 @@ fn form_decoded(text: &str) -> String {
     url::form_urlencoded::parse(escaped.as_bytes())
         .map(|(n, _)| n.into_owned())
         .collect()
+}
+
+// Check the decoded form value without changing the spelling of a safe cursor.
+fn encoded_cursor_secret(name: &str, value: &str) -> bool {
+    if !value.contains(['%', '+']) || !pagination_token(name) {
+        return false;
+    }
+    let decoded = form_decoded(value);
+    decoded != value && stored(&decoded) != decoded
 }
 
 fn url_param_label(name: &str) -> Option<Label> {
@@ -2642,7 +2703,7 @@ fn assigned(name: &str, value: &str) -> String {
     };
     let password = parts.iter().any(|p| has_part(PASSWORD_PARTS, p));
     // The words of a joined name (`refreshToken`) are read as in any other field.
-    if !masks(label(&parts, true), inner, password) && !conceal(name, inner, false) {
+    if !masks(label(name, &parts, true), inner, password) && !conceal(name, inner, false) {
         return value.to_owned();
     }
     format!("{quote}{SECRET}{rest}")
@@ -3634,6 +3695,21 @@ mod tests {
         ];
         for (input, exp) in assignments {
             assert_eq!(file_content(input, true), exp.replace("{S}", SECRET), "{input}");
+        }
+    }
+
+    #[test]
+    fn credential_aliases_only_apply_to_the_entire_name() {
+        for name in ["Bearer", "JWT", "pAt"] {
+            let text = format!("request {name}=orchard");
+            assert_eq!(captured(&text), format!("request {name}={SECRET}"));
+            let url = format!("https://example.org/?{name}=orchard");
+            assert_eq!(model_content(&url), format!("https://example.org/?{name}=***"));
+        }
+        for name in ["flag_bearer", "decodeJwt", "test-pat", "JWT_ALGORITHM", "PAT_COUNT"] {
+            let text = format!("{name}=orchard");
+            assert_eq!(captured(&text), text);
+            assert_eq!(model_content(&text), text);
         }
     }
 

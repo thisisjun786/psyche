@@ -30,19 +30,16 @@ The [common rules](shared.md) always come first for an agent that works. A chara
 
 A `name` that describes somebody, such as `29-year-old baker`, is written as `Your character: …` or `Your role: …` instead of `You are …`. A named agent that works reads `You are Mara, a Harbor Desk agent.` One that only talks reads `You are Mara.`
 
-Pass a trusted procedure or worker kit selected by the host to `Definition::compile_with_specialist(tools, specialist)` or `Behavior::with_specialist(owner, definition, tools, specialist)`. It follows the common rules, ahead of product rules and agent identity. The ordinary constructors omit this section. Each product chooses when to reply and how to corroborate outside claims.
+Pass a trusted procedure or worker kit selected by the host to `Definition::compile_with_specialist(tools, specialist)` or `Behavior::with_conduct(owner, definition, conduct, tools, specialist)`. It follows the common rules, ahead of product rules and agent identity. The ordinary constructors omit this section. Each product chooses when to reply and how to corroborate outside claims.
 
 A single legacy `{{shared}}` marker in product rules now separates two product sections. It cannot move or duplicate the common rules. Repeated markers are rejected.
 
 | Plug | Input | Result | Missing or late |
 | --- | --- | --- | --- |
 | `Behavior::new(owner, definition, tools)` on `session.instructions` | Owner and session at creation | All stable text in `fixed`, empty `session` | Host refuses to start after 5 seconds |
-| `Behavior::for_session` on `session.instructions` | One owner and session | Product and role in `fixed`, session constants in `session` | Host refuses to start after 5 seconds |
 | `Context::new(owner, notes)` on `words.heard` | Owner, session, new words and call context | Snapshot notes with visibility and source revisions after those words | Host proceeds without notes after 1.5 seconds |
 
 The host binds the display identifiers to an owner. Both Plugs reject other owners and cancelled or expired calls. The host enforces deadlines, discards late or cancelled answers and records failures. Keep the snapshot callback short. Its combined text limit is 16,000 characters. Keep dates and news in dynamic notes. A failure discards the entire answer.
-
-Give `Behavior::for_session` the actual opening inventory. It removes explicitly denied tools before checking requirements and sorts the remainder by name. Only the core can authorize a call or commit a handoff.
 
 Record the answers before sending. Replay recorded instructions and notes on resume and retry. Changed definitions apply at the next creation. Removing a Plug stops future contributions and leaves earlier bytes intact.
 
@@ -77,7 +74,7 @@ For each case, including after resume, rebuild `adaptation::Core` from current d
 
 After a correction repeats, the host can call `Core::generalize`. It asks whether it holds for other cases and compares it with every other current correction visible to that audience. `Verdict::Supported` lets the host submit the rule for review. A recorded or judged conflict always gives `Verdict::Conflict`, and doubt gives `Verdict::Hold`. The verdict never changes `Core::evaluate`. On a judged conflict, ask the person and record `Status::Conflict` in the core to suspend the rule.
 
-Pass the worker only the result of `worker_input` for that worker's grant. Keep the owner's voice and private material outside the worker request. Pieria holds no mood of its own. Emotion belongs to Moirai.
+Keep the owner's voice and private material outside a worker's request. Pieria holds no mood of its own. Emotion belongs to Moirai.
 
 ## Read a request for quiet or a lasting correction
 

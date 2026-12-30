@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Find where a person's own words name a detail and where its value ends.
-//! When the end is not certain, ask instead of guessing.
-use super::{ASK, Kind, claims, identifier};
+//! When the end is not certain, report that instead of guessing.
+use super::{Kind, Unclear, claims, identifier};
 use std::ops::Range;
 
 /// Blank out quoted examples, including punctuation that would otherwise
@@ -81,9 +81,9 @@ pub(super) fn quoted_value<'a>(
     plain: &'a str,
     direct: &str,
     span: Range<usize>,
-) -> Result<&'a str, &'static str> {
+) -> Result<&'a str, Unclear> {
     let mut tail = direct[span.end..].chars();
-    tail.next().ok_or(ASK)?;
+    tail.next().ok_or(Unclear)?;
     let rest = tail.as_str();
     let end = sentence_end(rest, 0);
     let clause = rest[..end].trim_end();
@@ -98,7 +98,7 @@ pub(super) fn quoted_value<'a>(
             || !quoted(clause).is_empty()
             || !instructs(connected(clause)))
     {
-        return Err(ASK);
+        return Err(Unclear);
     }
     // A list can also continue after a semicolon or on the next line.
     let next = rest[end..]
@@ -108,7 +108,7 @@ pub(super) fn quoted_value<'a>(
         .find_map(|word| whole(next, word))
         .unwrap_or(next);
     if opens(alternative.trim_start(), 0).is_some() || whole(next, "or").is_some() {
-        return Err(ASK);
+        return Err(Unclear);
     }
     Ok(&plain[span])
 }
@@ -216,7 +216,7 @@ const CONNECTORS: [&str; 13] = [
 ];
 
 fn mark(c: char) -> bool {
-    c.is_whitespace() || ",\u{ff0c}\u{2014}\u{2013}-():;.!?\"".contains(c)
+    c.is_whitespace() || ",\u{ff0c}\u{3002}\u{2014}\u{2013}-():;.!?\"".contains(c)
 }
 
 /// Skip punctuation and words such as "and please".
@@ -563,6 +563,44 @@ fn continues(rest: &str) -> bool {
     next.contains(|c: char| c.is_ascii_digit()) && !next.contains(':')
 }
 
+/// A statement whose value has no certain end, with any alternatives that
+/// continue it in the next sentence, as in `"foo"; or "bar"`.
+pub(super) fn statement(direct: &str, start: usize) -> Range<usize> {
+    let mut end = sentence_end(direct, start);
+    loop {
+        let rest = direct[end..].trim_start_matches(|c: char| {
+            c.is_whitespace() || ".;!?\u{3002}*-+\u{2022}".contains(c)
+        });
+        let next = CONNECTORS
+            .iter()
+            .find_map(|word| whole(rest, word))
+            .unwrap_or(rest)
+            .trim_start();
+        if opens(next, 0).is_none() && whole(rest, "or").is_none() {
+            return start..end;
+        }
+        end = sentence_end(direct, direct.len() - rest.len());
+    }
+}
+
+/// The quotations and codes in a stretch of text. A clock time is not a code.
+pub(super) fn codes(plain: &str, direct: &str, span: Range<usize>) -> Vec<String> {
+    let said = &direct[span.clone()];
+    let quotes = quoted(said);
+    let mut found: Vec<String> = quotes
+        .iter()
+        .map(|q| plain[span.start + q.start..span.start + q.end].to_owned())
+        .collect();
+    found.extend(
+        plain[span]
+            .split(|c: char| c.is_whitespace() || ",;()\"\u{3002}".contains(c))
+            .map(|word| word.trim_matches(|c: char| !c.is_alphanumeric()))
+            .filter(|word| word.contains(|c: char| c.is_ascii_digit()) && !word.contains(':'))
+            .map(str::to_owned),
+    );
+    found
+}
+
 /// A second code that the withheld values do not cover. A clock time is not one.
 pub(super) fn leftover(text: &str, values: &[String]) -> bool {
     let mut text = text.to_owned();
@@ -822,7 +860,7 @@ pub(super) fn value(
     after: usize,
     kind: &Kind,
     asked: bool,
-) -> Result<Option<String>, &'static str> {
+) -> Result<Option<String>, Unclear> {
     let (joins, start) = separator(lower, after);
     if lower[start..].starts_with("[not kept: ") || lower[after..].starts_with(']') {
         return Ok(None);
@@ -834,7 +872,7 @@ pub(super) fn value(
     let sentence = &direct[start..end];
     // An unquoted prefix followed by a quoted value is ambiguous too.
     if !quoted(sentence).is_empty() {
-        return Err(ASK);
+        return Err(Unclear);
     }
     let word = token(&plain[..end], start);
     let digits = word.contains(|c: char| c.is_ascii_digit());
@@ -842,13 +880,13 @@ pub(super) fn value(
         if digits {
             // Do not keep part of a code that has more than one group.
             if continues(&lower[start + word.len()..]) {
-                return Err(ASK);
+                return Err(Unclear);
             }
             return Ok(Some(word.to_owned()));
         }
         let stated = joins && lower[after..].starts_with(|c: char| !hangul(c));
         return if stated && !matches!(kind, Kind::Named(_)) {
-            Err(ASK)
+            Err(Unclear)
         } else {
             Ok(None)
         };
@@ -884,7 +922,7 @@ pub(super) fn value(
         value = value[..at].trim_end();
     }
     if value.is_empty() {
-        return if asked { Err(ASK) } else { Ok(None) };
+        return if asked { Err(Unclear) } else { Ok(None) };
     }
     let lower = value.to_ascii_lowercase();
     let mixed = [" and ", " but ", " (", " \u{2014} "];
@@ -899,7 +937,7 @@ pub(super) fn value(
         return if certain {
             Ok(Some(word.to_owned()))
         } else {
-            Err(ASK)
+            Err(Unclear)
         };
     }
     let last = lower.rsplit(' ').next().unwrap_or_default();
@@ -908,7 +946,7 @@ pub(super) fn value(
         && (matches!(last, "dr" | "mr" | "mrs" | "ms" | "st" | "prof")
             || last.len() == 1 && lower != last)
     {
-        return Err(ASK);
+        return Err(Unclear);
     }
     Ok(Some(value.to_owned()))
 }

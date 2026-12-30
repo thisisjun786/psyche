@@ -41,21 +41,61 @@ fn scoped_rules_ignore_questions_quoted_releases_and_summary_instructions() {
 }
 
 #[test]
-fn unknown_or_incomplete_values_never_fall_through_to_chat() {
+fn unknown_or_incomplete_values_are_recorded_as_written_with_a_notice() {
     let dir = tempfile::tempdir().unwrap();
     let owner = Owner::new("p", "u", "a").unwrap();
-    let user = Exclusions::open(dir.path(), &owner, &["81520364".into()]).unwrap();
+    let user = Exclusions::open(dir.path(), &owner, &[]).unwrap();
     for words in [
-        "My room number is 81520364, don't keep it.",
         "My room number is 12 24, don't keep it.",
         "My locker number is unknown, don't keep it.",
-        "My badge number is 81520364, don't keep it.",
-        "My 81520364 badge is red, don't keep it.",
         "1234 is my room number, don't keep it.",
     ] {
-        assert!(user.input(words.into(), None, false).is_err());
+        let input = user.input(words.into(), None, false).unwrap();
+        assert_eq!(input, (words.into(), Some(UNMET)));
+        assert!(user.load(false).unwrap().1.is_empty(), "{words}");
     }
-    assert!(user.pending.lock().unwrap().is_none());
+    assert!(user.pending.lock().unwrap().is_empty());
+}
+
+#[test]
+fn ordinary_work_is_sent_without_a_notice() {
+    let dir = tempfile::tempdir().unwrap();
+    let owner = Owner::new("p", "u", "a").unwrap();
+    let user = Exclusions::open(dir.path(), &owner, &[]).unwrap();
+    for words in [
+        "The current implementation is slow. Don't keep it, rewrite it.",
+        "This function is slow. Don't keep it.",
+        "My test is failing, don't keep it.",
+        "Read the password from stdin. Don't store it.",
+    ] {
+        for active in [false, true] {
+            let input = user.input(words.into(), None, active).unwrap();
+            assert_eq!(input, (words.into(), None));
+        }
+    }
+}
+
+#[test]
+fn a_rule_in_force_leaves_an_unclear_statement_out_of_the_record() {
+    let dir = tempfile::tempdir().unwrap();
+    let owner = Owner::new("p", "u", "a").unwrap();
+    let user = Exclusions::open(dir.path(), &owner, &[]).unwrap();
+    user.input("Don't keep my room number.".into(), None, false)
+        .unwrap();
+    for words in [
+        "My room number is 4417 or 5528. Meet at noon.",
+        "4417 or 5528 is my room number. Meet at noon.",
+    ] {
+        let (stored, notice) = user.input(words.into(), None, false).unwrap();
+        assert!(
+            !stored.contains("4417") && !stored.contains("5528"),
+            "{stored}"
+        );
+        assert!(stored.ends_with("Meet at noon."), "{stored}");
+        assert_eq!(notice, Some(PARTLY));
+        let pending = user.pending.lock().unwrap();
+        assert!(pending[0].values.concat().contains("4417"));
+    }
 }
 
 #[test]
@@ -98,24 +138,27 @@ fn file_text_is_data_even_beside_a_typed_rule() {
 }
 
 #[test]
-fn a_pending_send_cannot_be_cleared_or_replaced_by_another_input() {
+fn words_that_join_a_run_leave_its_details_in_use() {
     let dir = tempfile::tempdir().unwrap();
     let owner = Owner::new("p", "u", "a").unwrap();
     let user = Exclusions::open(dir.path(), &owner, &[]).unwrap();
+    let values = || -> Vec<String> {
+        let pending = user.pending.lock().unwrap();
+        pending
+            .iter()
+            .flat_map(|turn| turn.values.clone())
+            .collect()
+    };
     user.input("Room 4417, don't keep it.".into(), None, false)
         .unwrap();
-    for next in [
-        "Another request",
-        "Room 9281, don't keep it.",
-        "You can keep my room number now.",
-    ] {
-        assert!(user.input(next.into(), None, true).is_err());
-        assert_eq!(
-            user.pending.lock().unwrap().as_ref().unwrap().turn.values,
-            ["4417"]
-        );
-    }
+    user.input("Another request".into(), None, true).unwrap();
+    assert_eq!(values(), ["4417"]);
+    user.input("Room 9281, don't keep it.".into(), None, true)
+        .unwrap();
+    assert_eq!(values(), ["4417", "9281"]);
     assert!(!user.summary("Room 4417".into()).unwrap().contains("4417"));
+    user.input("Another request".into(), None, false).unwrap();
+    assert!(values().is_empty());
 }
 
 #[test]
@@ -162,49 +205,12 @@ fn releasing_one_late_rule_keeps_the_other_value_out_of_answers() {
         .unwrap();
     user.input("Don't keep my locker number.".into(), None, false)
         .unwrap();
-    user.talk.lock().unwrap().late =
-        vec![(Kind::Room, "4417".into()), (Kind::Locker, "5528".into())];
+    *user.late.lock().unwrap() = vec![(Kind::Room, "4417".into()), (Kind::Locker, "5528".into())];
     user.input("You can keep my room number now.".into(), None, false)
         .unwrap();
-    assert_eq!(user.without("4417, 5528"), "4417, [not kept]");
+    assert_eq!(user.recordable("4417, 5528"), "4417, [not kept]");
     assert!(user.repeats(r#"{"command":"grep 5528 ."}"#));
     assert!(!user.repeats(r#"{"command":"grep 4417 ."}"#));
-}
-
-#[test]
-fn attention_ends_when_the_core_acts_or_ordinary_work_begins() {
-    let dir = tempfile::tempdir().unwrap();
-    let owner = Owner::new("p", "u", "a").unwrap();
-    let user = Exclusions::open(dir.path(), &owner, &[]).unwrap();
-    let request = "Please forget the trip I mentioned.";
-    user.input(request.into(), None, false).unwrap();
-    let facts = user.facts(false, 0);
-    assert!(facts.heard && facts.asked);
-    user.input("Yes".into(), None, false).unwrap();
-    assert!(user.facts(false, 0).heard);
-    user.input("Clean up main.rs.".into(), None, false).unwrap();
-    assert!(!user.facts(false, 0).heard);
-    user.input(request.into(), None, false).unwrap();
-    user.acted();
-    let facts = user.facts(false, 1);
-    assert!(!facts.heard && !facts.asked);
-}
-
-#[test]
-fn a_hidden_setting_never_becomes_the_name_of_a_rule() {
-    let dir = tempfile::tempdir().unwrap();
-    let owner = Owner::new("p", "u", "a").unwrap();
-    let user = Exclusions::open(dir.path(), &owner, &["hunter2secret".into()]).unwrap();
-    let words = "Don't keep my hunter2secret code.";
-    for typed in [None, Some(words.to_owned())] {
-        let text = if typed.is_some() {
-            "A document."
-        } else {
-            words
-        };
-        assert!(user.input(text.into(), typed, false).is_err());
-        assert!(user.load(false).unwrap().1.is_empty());
-    }
 }
 
 /// Stands for a log beside a database that can be out of reach.

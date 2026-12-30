@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Deliberately bounded grammar. A person names a detail in their own words
-//! and the core binds the instruction to exactly that value, or asks. Only a
+//! and the core binds the instruction to exactly that value, or says it could not. Only a
 //! whole, affirmative release changes the rule back. Never infer an exclusion
 //! value from nearby dates or times.
 use super::{
@@ -18,7 +18,7 @@ use phrase::{
 };
 
 /// The stored rule holds only the name of a detail, never its value.
-#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum Kind {
     Room,
@@ -56,7 +56,22 @@ const LABELS: &[(&str, Kind)] = &[
     ),
 ];
 
-pub(super) const ASK: &str = "Nothing sent. Please state one detail as 'My locker number is 12, don't keep it'. Put a value that contains punctuation or 'and' in double quotes. If you mean work on code or a file, name it instead of 'it'.";
+/// The person's words do not tell which value they mean. The message is then
+/// sent and recorded as written.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Unclear;
+
+impl Turn {
+    fn whole(stored: String) -> Self {
+        Self {
+            stored,
+            values: Vec::new(),
+            echoes: Vec::new(),
+            unsure: false,
+            kinds: Kinds::new(),
+        }
+    }
+}
 
 impl Kind {
     /// A longer name that ends in a built-in label uses the built-in rule.
@@ -242,9 +257,30 @@ fn task(clause: &str) -> bool {
             }))
 }
 
+/// What a statement shows about the person who makes it.
+#[derive(PartialEq, Eq)]
+enum About {
+    Work,
+    /// Neither the person nor the work is named.
+    Unknown,
+    Person,
+}
+
 /// Whether "don't keep it" can be about these words. "The comment is outdated"
 /// says nothing about a person.
 fn private(part: &str) -> bool {
+    about(part) != About::Work
+}
+
+/// Whether some statement clearly holds a detail about the person.
+pub(super) fn personal(text: &str) -> bool {
+    let (_, lower) = copies(text);
+    sentences(&opaque(&lower))
+        .iter()
+        .any(|(_, part)| !filler(part) && about(part) == About::Person)
+}
+
+fn about(part: &str) -> About {
     let words: Vec<&str> = part
         .split(|c: char| !c.is_alphanumeric() && c != '\'')
         .filter(|w| !w.is_empty())
@@ -284,6 +320,7 @@ fn private(part: &str) -> bool {
         "i" | "i'm" | "i've" => !made,
         "my" | "our" => !ours(at),
         "me" | "we" | "us" | "he" | "she" | "his" | "her" | "remember" => true,
+        "\u{b098}" | "\u{b0b4}" | "\u{b09c}" | "\u{c800}" | "\u{c81c}" => true,
         _ => false,
     });
     // "The wifi is BlueHorse7" shows a value without a known name.
@@ -307,7 +344,15 @@ fn private(part: &str) -> bool {
                 (true, bare),
             )
     });
-    !task(part) && (personal || shown || named || !(thing || made))
+    if task(part) {
+        About::Work
+    } else if personal || shown || named {
+        About::Person
+    } else if thing || made {
+        About::Work
+    } else {
+        About::Unknown
+    }
 }
 
 /// What stands beside an instruction not to keep something.
@@ -433,7 +478,7 @@ fn named(object: &str) -> String {
         .join(" ")
 }
 
-fn korean(sentence: &str, base: usize, end: usize, wish: &mut Wish) -> Result<(), &'static str> {
+fn korean(sentence: &str, base: usize, end: usize, wish: &mut Wish) -> Result<(), Unclear> {
     let Some(subject) = phrase::korean_subject(sentence) else {
         return Ok(());
     };
@@ -462,7 +507,7 @@ fn korean(sentence: &str, base: usize, end: usize, wish: &mut Wish) -> Result<()
             && identifier(word)
     });
     if both || (identifier(listed.trim()) && !listed.contains(|c: char| c.is_ascii_digit())) {
-        return Err(ASK);
+        return Err(Unclear);
     }
     let label = phrase::korean_label(subject);
     let label = ["\u{adf8} ", "\u{c774} "]
@@ -509,7 +554,7 @@ const KEEP: [&str; 14] = [
     "hold onto ",
 ];
 
-fn instruction(direct: &str, declared: &[Declared]) -> Result<Wish, &'static str> {
+fn instruction(direct: &str, declared: &[Declared]) -> Result<Wish, Unclear> {
     let mut wish = Wish::default();
     let mut loose = Vec::new();
     for (base, sentence) in sentences(direct) {
@@ -595,7 +640,7 @@ fn instruction(direct: &str, declared: &[Declared]) -> Result<Wish, &'static str
         })
     {
         // "Don't save the wifi password. It's Blue-Horse7."
-        return Err(ASK);
+        return Err(Unclear);
     }
     // "Use it once" asks for the same treatment when one detail is stated.
     if declared.len() == 1
@@ -626,7 +671,7 @@ fn read_object(
     wish: &mut Wish,
     loose: &mut Vec<String>,
     (span, verb, object): (std::ops::Range<usize>, &str, &str),
-) -> Result<(), &'static str> {
+) -> Result<(), Unclear> {
     let object_at = object.as_ptr() as usize - direct.as_ptr() as usize;
     let first = object
         .split(|c: char| !c.is_alphanumeric() && c != '\'')
@@ -715,7 +760,7 @@ fn read_object(
             && !last.is_empty()
             && (identifier(last) || known || matches!(join, "or " | "nor "))
         {
-            return Err(ASK);
+            return Err(Unclear);
         }
     }
     if let Some((_, kind, _)) = first {
@@ -739,11 +784,11 @@ fn read_object(
         .any(|d| relation(&label, &d.label) != Relation::Other);
     if known || (personal && identifier(last)) {
         if label.split(' ').count() > 4 {
-            return Err(ASK);
+            return Err(Unclear);
         }
         wish.named.push(label);
     } else if personal && !label.split(' ').any(claims::work_word) {
-        return Err(ASK);
+        return Err(Unclear);
     } else if matches!(
         last,
         "number" | "password" | "passcode" | "passphrase" | "pin" | "address"
@@ -818,7 +863,7 @@ struct Targets {
 }
 
 /// In "My therapist Priya is great" the name holds the value.
-fn certain(plain: &str, direct: &str, d: &Declared) -> Result<Kind, &'static str> {
+fn certain(plain: &str, direct: &str, d: &Declared) -> Result<Kind, Unclear> {
     let last = d.label.rsplit(' ').next().unwrap_or_default();
     let before = &direct[..d.at];
     // "The alarm code for my house is 4417" does not name the house.
@@ -828,14 +873,14 @@ fn certain(plain: &str, direct: &str, d: &Declared) -> Result<Kind, &'static str
     .iter()
     .any(|p| before.ends_with(p))
     {
-        return Err(ASK);
+        return Err(Unclear);
     }
     let (joins, start) = separator(direct, d.at + d.label.len());
     if joins && !identifier(last) && !phrase::plausible(plain, direct, start) {
-        return Err(ASK);
+        return Err(Unclear);
     }
     if d.last > d.at && !identifier(last) && plain[d.last..].starts_with(char::is_uppercase) {
-        return Err(ASK);
+        return Err(Unclear);
     }
     Ok(Kind::of(&d.label))
 }
@@ -859,7 +904,7 @@ fn inline(plain: &str, direct: &str, from: usize) -> String {
     text.strip_suffix('.').unwrap_or(text).to_owned()
 }
 
-fn targets(plain: &str, direct: &str) -> Result<Targets, &'static str> {
+fn targets(plain: &str, direct: &str) -> Result<Targets, Unclear> {
     let mut stated = declared(direct);
     // "The code is hard to read" names no value.
     let valued = |d: &Declared| {
@@ -891,7 +936,7 @@ fn targets(plain: &str, direct: &str) -> Result<Targets, &'static str> {
                 .iter()
                 .any(|d| relation(label, &d.label) == Relation::Unsure)
             {
-                return Err(ASK);
+                return Err(Unclear);
             }
             let last = label.rsplit(' ').next().unwrap_or_default();
             if identifier(last) || matches!(last, "name" | "\u{c774}\u{b984}") {
@@ -915,7 +960,7 @@ fn targets(plain: &str, direct: &str) -> Result<Targets, &'static str> {
         found.kinds.extend(inside);
     }
     if found.details.iter().any(String::is_empty) {
-        return Err(ASK);
+        return Err(Unclear);
     }
     let Some((until, reference)) = wish.pronoun else {
         return Ok(found);
@@ -952,7 +997,7 @@ fn targets(plain: &str, direct: &str) -> Result<Targets, &'static str> {
             .iter()
             .any(|d| valued(d) && !stated.iter().any(|s| s.at == d.at));
     match kinds.len() {
-        _ if other => return Err(ASK),
+        _ if other => return Err(Unclear),
         1 => {
             // A later statement can be what the person means instead.
             let from = sentence_end(direct, anchor);
@@ -961,7 +1006,7 @@ fn targets(plain: &str, direct: &str) -> Result<Targets, &'static str> {
                 .iter()
                 .any(|&(at, part)| at < until && !task(part) && !part.trim_end().ends_with('?'))
             {
-                return Err(ASK);
+                return Err(Unclear);
             }
             let start = sentences(direct)
                 .into_iter()
@@ -982,7 +1027,7 @@ fn targets(plain: &str, direct: &str) -> Result<Targets, &'static str> {
                 let value = phrase::quoted_value(plain, direct, span.clone())?;
                 found.details.push(value.trim().to_owned());
             } else if !quotes.is_empty() {
-                return Err(ASK);
+                return Err(Unclear);
             } else {
                 let others = wish.others(direct, 0);
                 let code = |part: &str| part.contains(|c: char| c.is_ascii_digit());
@@ -990,24 +1035,32 @@ fn targets(plain: &str, direct: &str) -> Result<Targets, &'static str> {
                     private(part) || (task(part) && code(part) && !claims::work(part))
                 }) {
                     // The core cannot tell which words to leave out.
-                    return Err(ASK);
+                    return Err(Unclear);
                 }
                 if others.is_empty() && found.kinds.is_empty() && found.details.is_empty() {
                     found.bare = Some(reference);
                 }
             }
         }
-        _ => return Err(ASK),
+        _ => return Err(Unclear),
     }
     if found.details.iter().any(String::is_empty) {
-        return Err(ASK);
+        return Err(Unclear);
     }
     Ok(found)
 }
 
+#[derive(Debug)]
 pub(super) struct Turn {
     pub stored: String,
     pub values: Vec<String>,
+    /// What an answer must not record again. For a value with a certain end
+    /// this is the value. Otherwise it is only the codes in it, so that the
+    /// ordinary words around them stay readable.
+    pub echoes: Vec<String>,
+    /// Some words the person may have meant are still in `stored`, or more
+    /// than one value was left out.
+    pub unsure: bool,
     /// The names whose values were left out.
     pub kinds: Kinds,
 }
@@ -1019,7 +1072,9 @@ fn copies(text: &str) -> (String, String) {
     (plain, lower)
 }
 
-pub(super) fn prepare(text: String, rules: &mut Kinds) -> Result<Turn, &'static str> {
+/// Read the person's own words. An instruction the grammar cannot bind to a
+/// value sets no rule and changes nothing beyond the rules already in force.
+pub(super) fn prepare(text: String, rules: &mut Kinds) -> Turn {
     let (plain, lower) = copies(&text);
     if let Some(kind) = rules
         .iter()
@@ -1027,27 +1082,43 @@ pub(super) fn prepare(text: String, rules: &mut Kinds) -> Result<Turn, &'static 
         .cloned()
     {
         rules.remove(&kind);
-        return Ok(Turn {
-            stored: text,
-            values: Vec::new(),
-            kinds: Kinds::new(),
-        });
+        return Turn::whole(text);
     }
-    let (direct, unclosed) = phrase::mask_quotes(&lower);
+    match instructed(&text, &plain, &lower, rules) {
+        Ok((turn, extended)) => {
+            *rules = extended;
+            turn
+        }
+        Err(Unclear) => Turn {
+            unsure: true,
+            ..filter(text, rules)
+        },
+    }
+}
+
+fn instructed(
+    text: &str,
+    plain: &str,
+    lower: &str,
+    rules: &Kinds,
+) -> Result<(Turn, Kinds), Unclear> {
+    let (direct, unclosed) = phrase::mask_quotes(lower);
     // An unfinished quote can hide the instruction that follows the value.
-    if unclosed && refused(&lower) {
-        return Err(ASK);
+    if unclosed && refused(lower) {
+        return Err(Unclear);
     }
-    let found = targets(&plain, &direct)?;
+    let found = targets(plain, &direct)?;
     let mut extended = rules.clone();
     extended.extend(found.kinds.iter().cloned());
-    let turn = withhold(text, &extended, &found.kinds, &found.details)?;
+    let mut turn = withhold(text.to_owned(), &extended, &found.kinds, &found.details)?;
     // Never report success while a value that the person meant stays.
-    if unmet(&plain, &lower, &direct, &found, &turn) {
-        return Err(ASK);
+    if unmet(plain, lower, &direct, &found, &turn) {
+        if turn.kinds.is_disjoint(&found.kinds) {
+            return Err(Unclear);
+        }
+        turn.unsure = true;
     }
-    *rules = extended;
-    Ok(turn)
+    Ok((turn, extended))
 }
 
 fn unmet(plain: &str, lower: &str, direct: &str, found: &Targets, turn: &Turn) -> bool {
@@ -1204,9 +1275,10 @@ pub(super) fn late(text: &str) -> Late {
             ..
         }) => Late::Previous(reference),
         Ok(found) if !found.kinds.is_empty() && found.details.is_empty() => {
-            match filter(text.to_owned(), &found.kinds) {
-                Ok(turn) if turn.values.is_empty() => Late::Kinds(found.kinds),
-                _ => Late::No,
+            if filter(text.to_owned(), &found.kinds).values.is_empty() {
+                Late::Kinds(found.kinds)
+            } else {
+                Late::No
             }
         }
         _ => Late::No,
@@ -1226,6 +1298,7 @@ pub(super) fn previous(text: &str, reference: Reference) -> Previous {
     let direct = opaque(&lower);
     let mut all = Kinds::new();
     let mut values = BTreeSet::new();
+    let mut nameless = false;
     for (at, sentence) in sentences(&direct) {
         let words = &plain[at..at + sentence.len()];
         if filler(sentence) || words.contains("[not kept: ") {
@@ -1233,28 +1306,29 @@ pub(super) fn previous(text: &str, reference: Reference) -> Previous {
         }
         let kinds = stated(words);
         if kinds.is_empty() {
-            if private(sentence) && !sentence.trim_end().ends_with('?') {
-                return Previous::Unclear;
-            }
+            nameless |= private(sentence) && !sentence.trim_end().ends_with('?');
             continue;
         }
-        match filter(words.to_owned(), &kinds) {
-            Ok(turn)
-                if !phrase::leftover(words, &turn.values) && phrase::clause(sentence).is_none() =>
-            {
-                all.extend(kinds);
-                if matches!(reference, Reference::One) {
-                    values.extend(turn.values);
-                    if all.len() > 1 || values.len() > 1 {
-                        return Previous::Unclear;
-                    }
-                }
+        let turn = filter(words.to_owned(), &kinds);
+        if turn.unsure
+            || phrase::leftover(words, &turn.values)
+            || phrase::clause(sentence).is_some()
+        {
+            return Previous::Unclear;
+        }
+        all.extend(kinds);
+        if matches!(reference, Reference::One) {
+            values.extend(turn.values);
+            if all.len() > 1 || values.len() > 1 {
+                return Previous::Unclear;
             }
-            _ => return Previous::Unclear,
         }
     }
+    // "I think we need 4 workers" names no detail to ask about.
     if all.is_empty() {
         Previous::Nothing
+    } else if nameless {
+        Previous::Unclear
     } else {
         Previous::Kinds(all)
     }
@@ -1311,31 +1385,34 @@ fn mentions<'a>(lower: &str, rules: &'a Kinds) -> Vec<(usize, Kind, &'a str)> {
     mentions
 }
 
-pub(super) fn filter(text: String, rules: &Kinds) -> Result<Turn, &'static str> {
-    withhold(text, rules, &Kinds::new(), &[])
+pub(super) fn filter(text: String, rules: &Kinds) -> Turn {
+    filter_with(text, rules, &[])
 }
 
 /// Apply existing rules and nameless details from the person's instruction.
-pub(super) fn filter_with(
-    text: String,
-    rules: &Kinds,
-    details: &[String],
-) -> Result<Turn, &'static str> {
-    withhold(text, rules, &Kinds::new(), details)
+pub(super) fn filter_with(text: String, rules: &Kinds, details: &[String]) -> Turn {
+    let whole = text.clone();
+    withhold(text, rules, &Kinds::new(), details).unwrap_or_else(|Unclear| Turn {
+        unsure: true,
+        ..Turn::whole(whole)
+    })
 }
 
 /// Values stated without a name, which no rule can find again.
-pub(super) fn details(text: &str) -> Result<Vec<String>, &'static str> {
+pub(super) fn details(text: &str) -> Result<Vec<String>, Unclear> {
     let (plain, lower) = copies(text);
     Ok(targets(&plain, &opaque(&lower))?.details)
 }
 
+/// A rule in force always leaves its value out, and takes the whole statement
+/// if the value has no certain end. A name that this message asks about for the
+/// first time (`asked`) must have a certain value instead.
 fn withhold(
     text: String,
     rules: &Kinds,
     asked: &Kinds,
     details: &[String],
-) -> Result<Turn, &'static str> {
+) -> Result<Turn, Unclear> {
     let (plain, lower) = copies(&text);
     let direct = opaque(&lower);
     let mut named = false;
@@ -1344,6 +1421,8 @@ fn withhold(
         .iter()
         .map(|value| (value.clone(), "detail".to_owned()))
         .collect();
+    let mut echoes = details.to_vec();
+    let mut unsure = false;
     for (at, kind, label) in mentions(&lower, rules) {
         if !rules.contains(&kind) {
             continue;
@@ -1375,45 +1454,93 @@ fn withhold(
             continue;
         }
         named = true;
-        if let Some(value) =
-            phrase::value(&plain, &direct, &lower, after, &kind, asked.contains(&kind))?
-        {
-            found.push((value, label.to_owned()));
-            kinds.insert(kind);
-            continue;
+        let is_asked = asked.contains(&kind);
+        match phrase::value(&plain, &direct, &lower, after, &kind, is_asked) {
+            Ok(Some(value)) => {
+                echoes.push(value.clone());
+                found.push((value, label.to_owned()));
+                kinds.insert(kind);
+                continue;
+            }
+            Ok(None) => {}
+            Err(Unclear) if is_asked => return Err(Unclear),
+            Err(Unclear) => {
+                let span = phrase::statement(&direct, separator(&lower, after).1);
+                let said = plain[span.clone()].trim();
+                if !said.is_empty() {
+                    unsure = true;
+                    echoes.extend(phrase::codes(&plain, &direct, span));
+                    found.push((said.to_owned(), label.to_owned()));
+                    kinds.insert(kind);
+                    continue;
+                }
+            }
         }
         let unread = lower[after..]
-            .split(['.', '!', '?', '\n'])
+            .split(['.', '!', '?', '\n', '\u{3002}'])
             .next()
-            .unwrap_or_default()
-            .contains(|c: char| c.is_ascii_digit())
+            .unwrap_or_default();
+        let unread = after..after + unread.len();
+        let numbered = lower[unread.clone()].contains(|c: char| c.is_ascii_digit())
             && !lower[after..].trim_start().starts_with(']');
-        let reversed = matches!(kind, Kind::Named(_))
-            && [" is my ", " is our "]
-                .iter()
-                .any(|p| lower[..at].ends_with(p));
-        if unread || reversed {
-            return Err(ASK);
+        let reversed = [" is my ", " is our "]
+            .iter()
+            .filter(|_| matches!(kind, Kind::Named(_)))
+            .find_map(|p| lower[..at].strip_suffix(p));
+        if !numbered && reversed.is_none() {
+            continue;
+        }
+        if is_asked {
+            return Err(Unclear);
+        }
+        unsure = true;
+        let mut spare = Vec::new();
+        if numbered {
+            spare = phrase::codes(&plain, &direct, unread);
+        }
+        // "Zebra is my wifi password."
+        if let Some(before) = reversed {
+            let start = sentences(before).last().map_or(0, |(at, _)| *at);
+            let said = plain[start..before.len()].trim();
+            if !said.is_empty() {
+                spare.push(said.to_owned());
+            }
+        }
+        echoes.extend(spare.iter().cloned());
+        found.extend(spare.into_iter().map(|value| (value, label.to_owned())));
+    }
+    if found.is_empty() && named {
+        // The CLI joins typed words and documents with a newline. Digits
+        // on an unrelated line do not make a label ambiguous.
+        let mut from = 0;
+        for line in lower.split_inclusive('\n') {
+            let span = from..from + line.len();
+            from = span.end;
+            if line.contains("[not kept: ") {
+                continue;
+            }
+            let Some((_, kind, label)) = mentions(line, rules)
+                .into_iter()
+                .find(|(_, kind, _)| rules.contains(kind))
+            else {
+                continue;
+            };
+            let codes = phrase::codes(&plain, &direct, span);
+            if codes.is_empty() {
+                continue;
+            }
+            if asked.contains(&kind) {
+                return Err(Unclear);
+            }
+            unsure = true;
+            echoes.extend(codes.iter().cloned());
+            found.extend(codes.into_iter().map(|value| (value, label.to_owned())));
         }
     }
     if found.is_empty() {
-        // The CLI joins typed words and documents with a newline. Digits
-        // on an unrelated line do not make a label ambiguous.
-        if named
-            && lower.lines().any(|line| {
-                line.contains(|c: char| c.is_ascii_digit())
-                    && !line.contains("[not kept: ")
-                    && mentions(line, rules)
-                        .iter()
-                        .any(|(_, kind, _)| rules.contains(kind))
-            })
-        {
-            return Err(ASK);
-        }
         return Ok(Turn {
-            stored: text,
-            values: Vec::new(),
             kinds,
+            ..Turn::whole(text)
         });
     }
     // Replace repeat mentions, without eating a different, longer value
@@ -1440,6 +1567,8 @@ fn withhold(
     Ok(Turn {
         stored,
         values,
+        echoes,
+        unsure,
         kinds,
     })
 }
@@ -1493,12 +1622,6 @@ fn written(text: &str, values: &[String]) -> bool {
 /// Remove an answer's echo of a value, including its distinctive words. The
 /// words the person let us keep stay readable.
 pub(super) fn conceal(answer: &str, values: &[String], stored: &str) -> String {
-    conceal_after("", answer, values, stored)
-}
-
-/// Screen the new text against the end of a preview already delivered.
-/// Never replay that prefix, even when a match begins inside it.
-pub(super) fn conceal_after(shown: &str, answer: &str, values: &[String], stored: &str) -> String {
     let kept: BTreeSet<String> = stored
         .split(|c: char| !c.is_alphanumeric())
         .map(str::to_lowercase)
@@ -1538,37 +1661,18 @@ pub(super) fn conceal_after(shown: &str, answer: &str, values: &[String], stored
     }
     hidden.retain(|value| !value.is_empty());
     hidden.sort_by_key(|value| std::cmp::Reverse(value.len()));
-    // Keep one character of left context for word boundaries. Case and
-    // apostrophe variants can have different byte lengths.
-    let width = hidden
-        .iter()
-        .map(|value| value.chars().count())
-        .max()
-        .unwrap_or(0);
-    let start = shown.char_indices().rev().nth(width).map_or(0, |(i, _)| i);
-    let prefix = &shown[start..];
-    let joined;
-    let answer = if prefix.is_empty() {
-        answer
-    } else {
-        joined = [prefix, answer].concat();
-        &joined
-    };
-
     let mut out = String::new();
     let mut at = 0;
     while at < answer.len() {
         if let Some(n) = hidden
             .iter()
-            .find_map(|value| phrase::at(answer, at, value).filter(|n| at + n > prefix.len()))
+            .find_map(|value| phrase::at(answer, at, value))
         {
             out.push_str("[not kept]");
             at += n;
         } else {
             let c = answer[at..].chars().next().expect("a character boundary");
-            if at >= prefix.len() {
-                out.push(c);
-            }
+            out.push(c);
             at += c.len_utf8();
         }
     }
@@ -1578,6 +1682,11 @@ pub(super) fn conceal_after(shown: &str, answer: &str, values: &[String], stored
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// No value was certain, so the message stays as the person wrote it.
+    fn left_whole(turn: Turn, text: &str) -> bool {
+        turn.unsure && turn.values.is_empty() && turn.stored == text
+    }
 
     #[test]
     fn ordinary_commands_and_reported_requests_are_chat() {
@@ -1601,7 +1710,7 @@ mod tests {
         ] {
             for text in [command.to_owned(), format!("Room number 123. {command}")] {
                 let mut rules = Kinds::new();
-                let turn = prepare(text.clone(), &mut rules).unwrap_or_else(|_| panic!("{text}"));
+                let turn = prepare(text.clone(), &mut rules);
                 assert_eq!(turn.stored, text);
                 assert!(rules.is_empty(), "{text}");
             }
@@ -1609,7 +1718,7 @@ mod tests {
     }
 
     #[test]
-    fn a_pronoun_that_could_mean_two_details_asks() {
+    fn a_pronoun_that_could_mean_two_details_changes_nothing() {
         for text in [
             "Room number 123. My badge number is 0123. Don't keep it.",
             "Room number 123. My account number is 0123. Don't keep it.",
@@ -1619,7 +1728,7 @@ mod tests {
             "My address is 12 Elm Street, Bristol. Don't keep it.",
         ] {
             let mut rules = Kinds::new();
-            assert!(prepare(text.into(), &mut rules).is_err(), "{text}");
+            assert!(left_whole(prepare(text.into(), &mut rules), text), "{text}");
             assert!(rules.is_empty());
         }
     }
@@ -1668,10 +1777,7 @@ mod tests {
                 "\u{b0b4} \u{c640}\u{c774}\u{d30c}\u{c774} \u{c554}\u{d638}\u{b294} [not kept: \u{c640}\u{c774}\u{d30c}\u{c774} \u{c554}\u{d638}]\u{c57c}. \u{ae30}\u{c5b5}\u{d558}\u{c9c0} \u{b9c8}.",
             ),
         ] {
-            let turn = match prepare(text.into(), &mut Kinds::new()) {
-                Ok(turn) => turn,
-                Err(_) => panic!("{text}"),
-            };
+            let turn = prepare(text.into(), &mut Kinds::new());
             assert_eq!(turn.values, [value], "{text}");
             assert_eq!(turn.stored, stored);
         }
@@ -1712,7 +1818,7 @@ mod tests {
             ),
         ] {
             let mut rules = Kinds::new();
-            let turn = prepare(text.into(), &mut rules).unwrap_or_else(|_| panic!("{text}"));
+            let turn = prepare(text.into(), &mut rules);
             assert_eq!(turn.values, [value], "{text}");
             assert_eq!(rules.len(), 1, "{text}");
         }
@@ -1723,7 +1829,7 @@ mod tests {
         let rules = Kinds::from([Kind::Named("password".into())]);
         for value in [r#"foo\"bar7"#, r#"foo\\\"bar7"#, r"foo\\"] {
             let text = format!(r#"My password is "{value}". Meet at noon."#);
-            let turn = filter(text, &rules).unwrap();
+            let turn = filter(text, &rules);
             assert_eq!(turn.values, [value]);
             assert_eq!(
                 turn.stored,
@@ -1740,7 +1846,7 @@ mod tests {
             ". Translate \"good morning\".",
             "\u{c774}\u{c57c}.",
         ] {
-            let turn = filter(format!(r#"My password is "foo"{ending}"#), &rules).unwrap();
+            let turn = filter(format!(r#"My password is "foo"{ending}"#), &rules);
             assert_eq!(turn.values, ["foo"]);
             assert_eq!(
                 turn.stored,
@@ -1769,17 +1875,21 @@ mod tests {
             r#"My password is "foo""bar7"."#,
             r#"My password is "foo\"bar7."#,
         ] {
-            assert!(filter(text.into(), &rules).is_err(), "{text}");
+            let turn = filter(text.into(), &rules);
+            assert!(turn.unsure, "{text}");
+            for part in ["foo", "bar"] {
+                assert!(!turn.stored.contains(part), "{text}: {}", turn.stored);
+            }
         }
         let text = r#"My password is "foo\". Don't keep it."#;
-        assert!(prepare(text.into(), &mut Kinds::new()).is_err());
+        assert!(left_whole(prepare(text.into(), &mut Kinds::new()), text));
     }
 
     #[test]
     fn the_answer_receives_the_characters_the_person_typed() {
         let text =
             "It\u{2019}s new. My wifi password is \"Curly\u{2019}Key7\", don\u{2019}t keep it.";
-        let turn = prepare(text.into(), &mut Kinds::new()).unwrap_or_else(|_| panic!());
+        let turn = prepare(text.into(), &mut Kinds::new());
         assert_eq!(turn.values, ["Curly\u{2019}Key7"]);
         assert_eq!(
             turn.stored,
@@ -1791,7 +1901,7 @@ mod tests {
     }
 
     #[test]
-    fn an_instruction_without_a_certain_value_asks() {
+    fn an_instruction_without_a_certain_value_changes_nothing() {
         for text in [
             "I'm pregnant. Don't keep it.",
             "Mia is pregnant, don't keep it.",
@@ -1806,7 +1916,7 @@ mod tests {
             "\u{b098} \u{c784}\u{c2e0}\u{d588}\u{c5b4}. \u{ae30}\u{c5b5}\u{d558}\u{c9c0} \u{b9c8}.",
         ] {
             let mut rules = Kinds::new();
-            assert!(prepare(text.into(), &mut rules).is_err(), "{text}");
+            assert!(left_whole(prepare(text.into(), &mut rules), text), "{text}");
             assert!(rules.is_empty() && matches!(late(text), Late::No), "{text}");
         }
         for text in [
@@ -1831,7 +1941,7 @@ mod tests {
             "Why do you never save it?",
         ] {
             let mut rules = Kinds::new();
-            let turn = prepare(text.into(), &mut rules).unwrap_or_else(|_| panic!("{text}"));
+            let turn = prepare(text.into(), &mut rules);
             assert_eq!(turn.stored, text);
             assert!(rules.is_empty() && matches!(late(text), Late::No), "{text}");
         }
@@ -1841,7 +1951,7 @@ mod tests {
     fn a_name_that_only_shares_a_word_is_another_detail() {
         let text = "My bank address is Elm. Don't keep my bank password.";
         let mut rules = Kinds::new();
-        let turn = prepare(text.into(), &mut rules).unwrap();
+        let turn = prepare(text.into(), &mut rules);
         assert!(turn.values.is_empty());
         assert!(rules == Kinds::from([Kind::Named("bank password".into())]));
     }
@@ -1857,14 +1967,15 @@ mod tests {
             "lost horse",
         ] {
             let text = format!("My wifi password is {value}.");
-            assert_eq!(filter(text, &rules).unwrap().values, [value]);
+            assert_eq!(filter(text, &rules).values, [value]);
         }
         for remark in ["wrong again", "not working", "lost", "what I told you"] {
             let text = format!("My wifi password is {remark}.");
-            assert!(filter(text, &rules).unwrap().values.is_empty(), "{remark}");
+            assert!(filter(text, &rules).values.is_empty(), "{remark}");
         }
-        // The number could be the new password, so the core asks.
-        assert!(filter("My wifi password is wrong, it is 8841.".into(), &rules).is_err());
+        // The number could be the new password, so it stays out as well.
+        let turn = filter("My wifi password is wrong, it is 8841.".into(), &rules);
+        assert!(turn.unsure && !turn.stored.contains("8841"));
     }
 
     #[test]
@@ -1873,7 +1984,7 @@ mod tests {
         let label = "\u{c640}\u{c774}\u{d30c}\u{c774} \u{c554}\u{d638}";
         let prefix = format!("\u{b0b4} {label}\u{b294} ");
         let instruction = format!("{prefix}\u{ae30}\u{c5b5}\u{d558}\u{c9c0} \u{b9c8}.");
-        let turn = prepare(instruction.clone(), &mut rules).unwrap();
+        let turn = prepare(instruction.clone(), &mut rules);
         assert_eq!(turn.stored, instruction);
         assert!(turn.values.is_empty());
         for value in [
@@ -1882,7 +1993,7 @@ mod tests {
             "\u{ba54}\u{baa8}\u{c7a5}",
             "\u{ae30}\u{c5b5}\u{d558}\u{c9c0}\u{b9c8}\u{bc95}",
         ] {
-            let turn = prepare(format!("{prefix}{value}\u{c57c}."), &mut rules).unwrap();
+            let turn = prepare(format!("{prefix}{value}\u{c57c}."), &mut rules);
             assert_eq!(turn.values, [value]);
             assert_eq!(turn.stored, format!("{prefix}[not kept: {label}]\u{c57c}."));
         }
@@ -1891,30 +2002,27 @@ mod tests {
     #[test]
     fn a_stored_name_filters_later_statements_until_released() {
         let mut rules = Kinds::new();
-        prepare("My wifi password is abc, don't keep it.".into(), &mut rules).unwrap();
+        prepare("My wifi password is abc, don't keep it.".into(), &mut rules);
         for (text, value) in [
             ("My new wifi password is Zebra.", "Zebra"),
             ("wifi password: Zebra", "Zebra"),
             ("The wifi password changed to Zebra!", "Zebra"),
         ] {
-            assert_eq!(
-                filter(text.into(), &rules).unwrap().values,
-                [value],
-                "{text}"
-            );
+            assert_eq!(filter(text.into(), &rules).values, [value], "{text}");
         }
         for text in [
             "My wifi password is wrong.",
             "Is my wifi password safe?",
             "My wifi password is [not kept: wifi password].",
         ] {
-            assert!(
-                filter(text.into(), &rules).unwrap().values.is_empty(),
-                "{text}"
-            );
+            assert!(filter(text.into(), &rules).values.is_empty(), "{text}");
         }
-        assert!(filter("Zebra is my wifi password.".into(), &rules).is_err());
-        prepare("You can keep my wifi password now.".into(), &mut rules).unwrap();
+        let turn = filter("Zebra is my wifi password.".into(), &rules);
+        assert_eq!(
+            turn.stored,
+            "[not kept: wifi password] is my wifi password."
+        );
+        prepare("You can keep my wifi password now.".into(), &mut rules);
         assert!(rules.is_empty());
     }
 
@@ -1922,15 +2030,9 @@ mod tests {
     fn a_one_word_name_does_not_filter_ordinary_work() {
         let rules = Kinds::from([Kind::Named("name".into())]);
         for text in ["The file name is notes.txt", "Rename it. filename: a.rs"] {
-            assert!(
-                filter(text.into(), &rules).unwrap().values.is_empty(),
-                "{text}"
-            );
+            assert!(filter(text.into(), &rules).values.is_empty(), "{text}");
         }
-        assert_eq!(
-            filter("My name is Omar.".into(), &rules).unwrap().values,
-            ["Omar"]
-        );
+        assert_eq!(filter("My name is Omar.".into(), &rules).values, ["Omar"]);
     }
 
     #[test]
@@ -1971,6 +2073,11 @@ mod tests {
             ". ",
             ", ",
             "don't keep it",
+            "\u{3002}",
+            "\u{ff0c}",
+            "\u{ff01}",
+            "is my ",
+            " or ",
             "that i ",
             ":",
             "[not kept: ",
@@ -1985,10 +2092,9 @@ mod tests {
                 text.push_str(parts[(state >> 16) as usize % parts.len()]);
             }
             let mut rules = Kinds::new();
-            if let Ok(turn) = prepare(text.clone(), &mut rules) {
-                conceal(&text, &turn.values, &turn.stored);
-                let _ = filter(turn.stored, &rules);
-            }
+            let turn = prepare(text.clone(), &mut rules);
+            conceal(&text, &turn.values, &turn.stored);
+            let _ = filter(turn.stored, &rules);
             late(&text);
             previous(&text, Reference::One);
         }
@@ -2009,26 +2115,27 @@ mod tests {
         ] {
             let text = format!("My locker number is 4417, {words}.");
             let turn = prepare(text.clone(), &mut Kinds::new());
-            assert_eq!(turn.map(|t| t.values), Ok(vec!["4417".into()]), "{text}");
+            assert_eq!(turn.values, ["4417"], "{text}");
         }
         let text = "My locker number is 4417. No need to remember it.";
         let turn = prepare(text.into(), &mut Kinds::new());
-        assert_eq!(turn.map(|t| t.values), Ok(vec!["4417".into()]));
+        assert_eq!(turn.values, ["4417"]);
     }
 
     #[test]
-    fn a_second_code_beside_the_named_one_asks() {
+    fn a_second_code_beside_the_named_one_is_reported() {
         for text in [
             "My locker is 4417 and the combo is 12-34-56, don't keep it.",
             "My door code is 4417 and the alarm is 5521, don't keep it.",
             "My door code is 4417, it used to be 4418. Don't keep it.",
         ] {
             let mut rules = Kinds::new();
-            assert!(prepare(text.into(), &mut rules).is_err(), "{text}");
-            assert!(rules.is_empty(), "{text}");
+            let turn = prepare(text.into(), &mut rules);
+            assert!(turn.unsure, "{text}");
+            assert_eq!(rules.is_empty(), turn.values.is_empty(), "{text}");
         }
         let text = "My door code is 4417, don't keep it. Meet at 19:30.";
-        assert!(prepare(text.into(), &mut Kinds::new()).is_ok());
+        assert!(!prepare(text.into(), &mut Kinds::new()).unsure);
     }
 
     #[test]
@@ -2038,7 +2145,6 @@ mod tests {
             "My locker number is 4417. My room number is 5528.",
             "My room number is 4417. My room number is 5528.",
             "My name is Omar. My sister has cancer.",
-            "My sister has cancer.",
             "My locker is 4417 and the combo is 12-34-56.",
             "My locker number is 4417 and I have diabetes.",
         ] {
@@ -2059,7 +2165,12 @@ mod tests {
                 "{text}"
             );
         }
-        for text in ["Fix the login test.", "What time is it?"] {
+        for text in [
+            "Fix the login test.",
+            "What time is it?",
+            // No name to make a rule from.
+            "My sister has cancer.",
+        ] {
             assert!(
                 matches!(previous(text, Reference::One), Previous::Nothing),
                 "{text}"
@@ -2084,7 +2195,7 @@ mod tests {
         ] {
             let rules = Kinds::from([Kind::Named(label.into())]);
             let turn = filter(text.into(), &rules);
-            assert_eq!(turn.map(|t| t.stored), Ok(text.into()), "{text}");
+            assert_eq!(turn.stored, text, "{text}");
         }
         for (label, text, value) in [
             ("code", "My code is 4417.", "4417"),
@@ -2104,7 +2215,7 @@ mod tests {
         ] {
             let rules = Kinds::from([Kind::Named(label.into())]);
             let turn = filter(text.into(), &rules);
-            assert_eq!(turn.map(|t| t.values), Ok(vec![value.into()]), "{text}");
+            assert_eq!(turn.values, [value], "{text}");
         }
     }
 
@@ -2141,7 +2252,7 @@ mod tests {
                 "the same as before7",
             ] {
                 let text = format!("My {label} is {value}.");
-                let turn = filter(text.clone(), &rules).unwrap_or_else(|_| panic!("{text}"));
+                let turn = filter(text.clone(), &rules);
                 assert_eq!(turn.values, [value], "{text}");
                 assert!(!turn.stored.contains(value), "{text}");
             }
@@ -2151,7 +2262,7 @@ mod tests {
     #[test]
     fn a_processing_word_cannot_expose_the_rest_of_a_password() {
         let mut rules = Kinds::new();
-        prepare("My password is initial7, don't keep it.".into(), &mut rules).unwrap();
+        prepare("My password is initial7, don't keep it.".into(), &mut rules);
         for value in [
             "stored-horse7",
             "encrypted wolf 1234",
@@ -2163,7 +2274,7 @@ mod tests {
             "stored in#cave",
             "wrong.otter7",
         ] {
-            let turn = prepare(format!("My password is {value}."), &mut rules).unwrap();
+            let turn = prepare(format!("My password is {value}."), &mut rules);
             assert_eq!(turn.stored, "My password is [not kept: password].");
             assert_eq!(turn.values, [value]);
         }
@@ -2173,7 +2284,8 @@ mod tests {
             "My password is wrong, is it otter7?",
             "My password is stored: otter7, another7.",
         ] {
-            assert!(prepare(text.into(), &mut rules).is_err(), "{text}");
+            let turn = prepare(text.into(), &mut rules);
+            assert!(turn.unsure && !turn.stored.contains("otter7"), "{text}");
         }
     }
 
@@ -2182,7 +2294,7 @@ mod tests {
         for label in ["password", "passcode", "secret", "login", "username"] {
             let mut rules = Kinds::new();
             let first = format!("My {label} is \"initial7\", do not keep it.");
-            prepare(first, &mut rules).unwrap();
+            prepare(first, &mut rules);
             for value in [
                 "running 1234",
                 "running wolf",
@@ -2191,8 +2303,8 @@ mod tests {
                 "wicked and wild",
             ] {
                 let turn = filter(format!("My {label} is {value}."), &rules);
-                // A phrase with "and" can hold two values, so the core asks.
-                let kept = turn.is_ok_and(|t| t.values != [value]);
+                // A phrase with "and" can hold two values, so it stays out as well.
+                let kept = turn.stored.contains(value.split(' ').next_back().unwrap());
                 assert!(!kept, "{label} {value}");
             }
         }
@@ -2200,7 +2312,7 @@ mod tests {
             let rules = Kinds::from([Kind::Named(label.into())]);
             for value in ["running 1234", "at 1234"] {
                 let turn = filter(format!("My {label} is {value}."), &rules);
-                assert_eq!(turn.map(|t| t.values), Ok(vec![value.into()]), "{label}");
+                assert_eq!(turn.values, [value], "{label}");
             }
         }
         for text in [
@@ -2211,13 +2323,14 @@ mod tests {
         ] {
             let rules = Kinds::from([Kind::Named("password".into())]);
             let turn = filter(text.into(), &rules);
-            assert_eq!(turn.map(|t| t.stored), Ok(text.into()), "{text}");
+            assert_eq!(turn.stored, text, "{text}");
         }
     }
 
     #[test]
-    fn a_refused_value_is_left_out_or_the_core_asks() {
-        // The first number says how many values must stay out. Zero asks.
+    fn a_refused_value_is_left_out_or_reported() {
+        // The first number says how many values must stay out. Zero reports
+        // that some words stay as written.
         for (values, text) in [
             (1, "The code is 4417. Don't save it."),
             (1, "The pin is 4417, don't keep it."),
@@ -2358,12 +2471,14 @@ mod tests {
         ] {
             let mut rules = Kinds::new();
             let turn = prepare(text.into(), &mut rules);
-            let got = turn.map_or(0, |turn| {
-                assert!(!turn.values.is_empty(), "stored: {text}");
-                turn.values.len()
-            });
-            assert_eq!(got, values, "{text}");
-            assert_eq!(rules.is_empty(), values == 0, "{text}");
+            assert_eq!(turn.unsure, values == 0, "{text}");
+            if values > 0 {
+                assert_eq!(turn.values.len(), values, "{text}");
+                assert!(!rules.is_empty(), "{text}");
+            } else {
+                // A rule never comes without a value it left out.
+                assert_eq!(rules.is_empty(), turn.values.is_empty(), "{text}");
+            }
         }
     }
 
@@ -2395,7 +2510,7 @@ mod tests {
             ("code", "The code is 5521.", "5521"),
         ] {
             let turn = filter(text.into(), &Kinds::from([Kind::Named(label.into())]));
-            assert_eq!(turn.map(|t| t.values), Ok(vec![value.into()]), "{text}");
+            assert_eq!(turn.values, [value], "{text}");
         }
         for (label, text) in [
             ("wife", "My wife is asking for a card, write one"),
@@ -2418,7 +2533,7 @@ mod tests {
             ),
         ] {
             let turn = filter(text.into(), &Kinds::from([Kind::Named(label.into())]));
-            assert_eq!(turn.map(|t| t.stored), Ok(text.into()), "{text}");
+            assert_eq!(turn.stored, text, "{text}");
         }
     }
 
@@ -2549,14 +2664,17 @@ mod tests {
             {
                 let text = format!("{said} {refusal}");
                 let turn = prepare(text.clone(), &mut Kinds::new());
-                assert!(turn.is_err() || !turn.unwrap().values.is_empty(), "{text}");
+                assert!(turn.unsure || !turn.values.is_empty(), "{text}");
                 // The same refusal can come as the next message.
                 let heard = match late(refusal) {
+                    // Without a name there is nothing to ask about. The
+                    // notice then says that nothing was removed.
                     Late::Previous(reference) => {
                         !matches!(previous(said, reference), Previous::Nothing)
+                            || claims::unmet(refusal)
                     }
                     Late::Kinds(_) => true,
-                    Late::No => prepare((*refusal).into(), &mut Kinds::new()).is_err(),
+                    Late::No => prepare((*refusal).into(), &mut Kinds::new()).unsure,
                 };
                 assert!(heard, "{said} / {refusal}");
             }
@@ -2614,7 +2732,7 @@ mod tests {
                 let text = format!("{said} {refusal}");
                 let mut rules = Kinds::new();
                 let turn = prepare(text.clone(), &mut rules);
-                assert_eq!(turn.map(|t| t.stored), Ok(text.clone()));
+                assert_eq!(turn.stored, text);
                 assert!(rules.is_empty() && !claims::request(&text), "{text}");
                 assert!(
                     matches!(previous(said, Reference::One), Previous::Nothing),
@@ -2688,23 +2806,8 @@ mod tests {
         ] {
             let mut rules = Kinds::new();
             let turn = prepare(text.into(), &mut rules);
-            assert_eq!(turn.map(|t| t.stored), Ok(text.into()), "{text}");
+            assert_eq!(turn.stored, text, "{text}");
             assert!(rules.is_empty(), "{text}");
-        }
-    }
-
-    #[test]
-    fn every_split_hides_only_the_unseen_part_of_a_repeated_value() {
-        let value = "44172903";
-        let values = [value.to_owned()];
-        for split in 1..value.len() {
-            let (before, after) = value.split_at(split);
-            let shown = format!("{value}, {before}");
-            let pending = format!("{after} or {value}.");
-            assert_eq!(
-                conceal_after(&shown, &pending, &values, ""),
-                "[not kept] or [not kept]."
-            );
         }
     }
 
@@ -2719,10 +2822,58 @@ mod tests {
     fn data_only_filters_existing_rules() {
         let rules = Kinds::from([Kind::Room]);
         let text = "Don't keep my locker number. Locker number 321. Room number 123.";
-        let turn = filter(text.into(), &rules).unwrap();
+        let turn = filter(text.into(), &rules);
         assert_eq!(turn.values, ["123"]);
         assert!(turn.stored.contains("321"));
-        let other = filter("My badge number is 321, don't keep it.".into(), &rules).unwrap();
+        let other = filter("My badge number is 321, don't keep it.".into(), &rules);
         assert!(other.values.is_empty());
+    }
+
+    #[test]
+    fn ordinary_coding_words_are_sent_as_written() {
+        for text in [
+            "The current implementation is slow. Don't keep it, rewrite it.",
+            "The current implementation is slow\u{3002}Don't keep it, rewrite it\u{3002}",
+            "The retry logic is broken, don't keep it. Rewrite it.",
+            "The port is 3000. Don't keep it.",
+            "Set timeout to 5000. Don't save it.",
+            "Don't store my results, recompute them.",
+            // "The port is 3000. Don't record it.", with both kinds of stop.
+            "\u{d3ec}\u{d2b8}\u{b294} 3000\u{c774}\u{c57c}. \u{ae30}\u{b85d}\u{d558}\u{c9c0} \u{b9c8}.",
+            "\u{d3ec}\u{d2b8}\u{b294} 3000\u{c774}\u{c57c}\u{3002}\u{ae30}\u{b85d}\u{d558}\u{c9c0} \u{b9c8}\u{3002}",
+        ] {
+            let mut rules = Kinds::new();
+            let turn = prepare(text.into(), &mut rules);
+            assert_eq!(turn.stored, text);
+            assert!(turn.values.is_empty() && rules.is_empty(), "{text}");
+            assert!(matches!(late(text), Late::No), "{text}");
+        }
+        for said in [
+            "I think we need 4 workers at port 3000.",
+            "The current implementation is slow.",
+        ] {
+            assert!(matches!(previous(said, Reference::One), Previous::Nothing));
+        }
+    }
+
+    #[test]
+    fn a_full_width_stop_ends_a_value() {
+        let text = "My port is 3000\u{3002}Don't keep it\u{3002}";
+        let turn = prepare(text.into(), &mut Kinds::new());
+        assert_eq!(turn.values, ["3000"]);
+        assert_eq!(
+            turn.stored,
+            "My port is [not kept: port]\u{3002}Don't keep it\u{3002}"
+        );
+    }
+
+    #[test]
+    fn a_rule_never_costs_an_answer_its_ordinary_words() {
+        let rules = Kinds::from([Kind::Named("password".into())]);
+        let text = "The password is validated in auth.rs and the token has 3 parts. Fix it.";
+        let turn = filter(text.into(), &rules);
+        assert!(turn.stored.ends_with(". Fix it."));
+        let answer = "The token parts are validated in auth.rs.";
+        assert_eq!(conceal(answer, &turn.echoes, &turn.stored), answer);
     }
 }

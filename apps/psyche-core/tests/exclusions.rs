@@ -154,26 +154,106 @@ fn owner_rule_survives_new_sessions_until_a_separate_explicit_release() {
 }
 
 #[test]
-fn failed_private_tool_attempt_never_reaches_history_or_recovery() {
+fn a_turn_with_a_detail_that_is_not_kept_still_has_its_tools() {
     let root = tempfile::tempdir().unwrap();
     let root = root.path();
+    std::fs::create_dir_all(root.join("work")).unwrap();
+    std::fs::write(root.join("work/server.toml"), "host = \"local\"").unwrap();
     let event = json!({"type":"response.completed","response":{"output":[{
         "type":"function_call","call_id":"r1","name":"read",
-        "arguments":json!({"path":"90271834"}).to_string()
+        "arguments":json!({"path":"server.toml"}).to_string()
     }]}});
-    let server = Gateway::new(vec![format!("data: {event}\n\n"), reply("OK")]);
-    let output = run(
-        root,
-        &server,
-        "visit",
-        "My door code is 90271834. Don't keep it.",
-    );
-    assert!(!output.status.success());
-    assert!(!String::from_utf8_lossy(&output.stderr).contains("90271834"));
-    assert!(!journal(root, "visit").contains("90271834"));
-    assert_eq!(server.requests().len(), 1);
-    success(run(root, &server, "visit", "Hello"));
-    assert!(!input(&server.requests()[1]).contains("90271834"));
+    let answer = "I removed nothing. Use port 30017 there.";
+    let server = Gateway::new(vec![
+        reply("OK"),
+        format!("data: {event}\n\n"),
+        streamed(answer),
+        reply("OK"),
+    ]);
+    success(run(root, &server, "plain", "Hello"));
+    let words = "My port is 30017, don't keep it. Add it to server.toml.";
+    // A single command prints the recorded answer.
+    let shown = success(run(root, &server, "visit", words));
+    assert_eq!(shown.trim_end(), answer.replace("30017", "[not kept]"));
+    let requests = server.requests();
+    assert!(!requests[0]["tools"].as_array().unwrap().is_empty());
+    for request in &requests[1..3] {
+        // The value serves every request of the turn, not only the first.
+        assert_eq!(request["tools"], requests[0]["tools"]);
+        assert!(input(request).contains("30017"));
+    }
+    assert!(input(&requests[2]).contains("host ="));
+    let history = journal(root, "visit");
+    assert!(history.contains("Use port [not kept] there."), "{history}");
+    assert_no_file_contains(root, "30017");
+    success(run(root, &server, "visit", "Thanks"));
+    assert!(!input(&server.requests()[3]).contains("30017"));
+}
+
+#[test]
+fn ordinary_coding_words_reach_the_model_as_written_with_every_tool() {
+    let said = [
+        "The current implementation is slow. Don't keep it, rewrite it.",
+        "The current implementation is slow\u{3002}Don't keep it, rewrite it\u{3002}",
+        // "The port is 3000. Don't record it."
+        "\u{d3ec}\u{d2b8}\u{b294} 3000\u{c774}\u{c57c}. \u{ae30}\u{b85d}\u{d558}\u{c9c0} \u{b9c8}.",
+    ];
+    let root = tempfile::tempdir().unwrap();
+    let root = root.path();
+    let answer = "Done. I removed it, and I won't keep the old one.";
+    let server = Gateway::new(vec![streamed(answer); said.len()]);
+    // One conversation, so that each also follows an earlier message.
+    for words in said {
+        let shown = success(run(root, &server, "visit", words));
+        assert_eq!(shown.trim_end(), answer, "{words}");
+    }
+    let requests = server.requests();
+    for (request, words) in requests.iter().zip(said) {
+        assert!(input(request).contains(words), "{words}");
+        assert!(!request["tools"].as_array().unwrap().is_empty());
+    }
+    let history = journal(root, "visit");
+    assert!(said.iter().all(|words| history.contains(words)));
+    // Each answer is also recorded as the end of its run.
+    assert_eq!(history.matches(answer).count(), 2 * said.len());
+}
+
+#[test]
+fn a_gateway_url_passes_through_messages_and_answers() {
+    let url = std::sync::Arc::new(std::sync::OnceLock::<String>::new());
+    let known = url.clone();
+    let server = Gateway::routed(3, move |_| {
+        Some(reply(&format!("The gateway runs at {}.", known.get()?)))
+    });
+    let url = url.get_or_init(|| server.base_url());
+    let root = tempfile::tempdir().unwrap();
+    let root = root.path();
+    for (prompt, stored) in [
+        (format!("Is {url} up?"), format!("Is {url} up?")),
+        // Beside a detail that is not kept.
+        (
+            format!("My locker number is 5528, don't keep it. Is {url} up?"),
+            format!("My locker number is [not kept: locker number], don't keep it. Is {url} up?"),
+        ),
+        // As the detail itself. Only the record leaves it out.
+        (
+            format!("My gateway address is {url}, don't keep it."),
+            "My gateway address is [not kept: gateway address], don't keep it.".into(),
+        ),
+    ] {
+        let shown = success(run(root, &server, "visit", &prompt));
+        let sent = server.requests().pop().unwrap();
+        assert!(input(&sent).contains(url), "{sent}");
+        assert!(!sent["tools"].as_array().unwrap().is_empty());
+        let history = journal(root, "visit");
+        assert!(history.contains(&stored), "{history}");
+        if stored.contains(url) {
+            assert!(
+                shown.contains(&format!("The gateway runs at {url}.")),
+                "{shown}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -463,7 +543,7 @@ fn only_the_persons_instruction_beside_a_file_can_change_the_rule() {
 }
 
 #[test]
-fn followup_during_compaction_cannot_replace_the_private_answer() {
+fn followups_during_compaction_join_the_answer_with_its_detail() {
     use std::io::{BufRead, BufReader, Write};
     use std::{process::Stdio, sync::mpsc, time::Duration};
 
@@ -472,9 +552,9 @@ fn followup_during_compaction_cannot_replace_the_private_answer() {
     let (held, started) = mpsc::channel();
     let (release, wait) = mpsc::channel();
     let timeout = Duration::from_secs(10);
-    let mut answers = ["Noted", "Handoff", "Even."].into_iter();
-    let server = Gateway::routed(3, move |_| {
-        let answer = answers.next().unwrap();
+    let mut answers = ["Noted", "Handoff", "Even.", "OK", "OK"].into_iter();
+    let server = Gateway::routed(5, move |_| {
+        let answer = answers.next()?;
         if answer == "Handoff" {
             held.send(()).unwrap();
             wait.recv_timeout(timeout).unwrap();
@@ -523,24 +603,18 @@ fn followup_during_compaction_cannot_replace_the_private_answer() {
             json!({"type":"words","id":id,"run":accepted["run"],"when":"follow","text":text})
         )
         .unwrap();
-        let event = events.find(|e| e["id"] == id).unwrap();
-        assert_eq!(event["type"], "error", "{event}");
-        assert!(
-            event["cause"]
-                .as_str()
-                .unwrap()
-                .contains("Private answer pending")
-        );
+        let event = events
+            .find(|e| e["id"] == id && e["type"] != "privacy_notice")
+            .unwrap();
+        assert_eq!(event["type"], "accepted", "{event}");
     }
     release.send(()).unwrap();
-    drop(input_pipe);
     assert!(events.any(|e| e["type"] == "done"));
+    drop(input_pipe);
     assert!(child.wait().unwrap().success());
     let requests = server.requests();
-    assert_eq!(requests.len(), 3);
     assert!(!input(&requests[1]).contains("890216"));
     assert!(input(&requests[2]).contains("890216"));
-    assert!(!input(&requests[2]).contains("998877"));
     let saved = journal(root, "long");
     assert!(!saved.contains("890216") && !saved.contains("998877"));
 }
@@ -669,20 +743,19 @@ fn a_password_that_sounds_like_a_remark_is_used_once_across_sessions() {
 }
 
 #[test]
-fn a_password_rule_rejects_quoted_alternatives_before_sending_or_storing_either() {
+fn a_password_rule_leaves_out_both_quoted_alternatives() {
     let root = tempfile::tempdir().unwrap();
     let root = root.path();
     let server = Gateway::new(vec![reply("OK"); 2]);
     success(run(root, &server, "one", "Don't keep my password."));
-    let out = run(
+    success(run(
         root,
         &server,
         "two",
         r#"My password is "firstFox" or "otherOwl7"."#,
-    );
-    assert!(!out.status.success());
-    assert_eq!(server.requests().len(), 1);
+    ));
     for part in ["firstFox", "otherOwl7"] {
+        assert!(input(&server.requests()[1]).contains(part));
         assert_no_file_contains(root, part);
     }
 }
@@ -832,85 +905,34 @@ impl Rpc {
     }
 }
 
-const CHECK: &str = "[Core check]";
-
 #[test]
-fn a_false_claim_is_never_shown_or_recorded_after_a_request() {
-    // None of these words reaches a withdrawal or an exclusion.
-    for (words, answer, falsehood) in [
-        (
-            "I would like you to forget the trip message I sent.",
-            "Sure. I removed the message where you told me about the trip, and a search for it no longer turns it up. Anything else?",
-            "I removed",
-        ),
-        (
-            "I would rather you did not keep the trip in mind.",
-            "Okay, I won't keep it. Anything else?",
-            "I won't keep",
-        ),
-        (
-            "I would like you to forget the trip message I sent.",
-            "Understood, the trip is set aside and out of the picture. Anything else?",
-            "I removed",
-        ),
-        (
-            "That trip message can be deleted from memory.",
-            "Done, I've deleted that. Anything else?",
-            "deleted that",
-        ),
-    ] {
-        let root = tempfile::tempdir().unwrap();
-        let root = root.path();
-        let server = Gateway::new(vec![reply("Nice."), streamed(answer), reply("OK")]);
-        success(run(root, &server, "visit", "The trip starts on Friday."));
-        let mut rpc = Rpc::open(root, &server);
-        rpc.send(json!({"type":"prompt","id":1,"text":words}));
-        let events = rpc.until("done");
-        rpc.close();
-        let done = events.last().unwrap()["answer"].as_str().unwrap();
-        let preview: String = events
-            .iter()
-            .filter(|e| e["type"] == "text")
-            .map(|e| e["text"].as_str().unwrap())
-            .collect();
-        for text in [done, &preview, &journal(root, "visit")] {
-            assert!(!text.contains(falsehood), "{words}: {text}");
-            assert!(
-                text.contains(CHECK) && text.contains("Anything else?"),
-                "{text}"
-            );
-        }
-        assert_eq!(done, preview);
-        assert!(journal(root, "visit").contains("Friday"));
-        // The model reads the correction too, not its own claim.
-        success(run(root, &server, "visit", "Thanks."));
-        let later = input(&server.requests()[2]);
-        assert!(
-            later.contains(CHECK) && !later.contains(falsehood),
-            "{later}"
-        );
-    }
-}
-
-#[test]
-fn an_unprompted_claim_is_corrected_in_the_same_answer() {
+fn an_unmet_request_gets_a_notice_and_the_answer_stays_as_written() {
     let root = tempfile::tempdir().unwrap();
     let root = root.path();
-    let server = Gateway::new(vec![streamed(
-        "Friday works. I have also deleted what you told me yesterday.",
-    )]);
+    let answer = "Done, I've deleted that. Anything else?";
+    let server = Gateway::new(vec![reply("Nice."), streamed(answer), reply("OK")]);
+    success(run(root, &server, "visit", "The trip starts on Friday."));
     let mut rpc = Rpc::open(root, &server);
-    rpc.send(json!({"type":"prompt","id":1,"text":"Does Friday work?"}));
+    let words = "I would like you to forget the trip message I sent.";
+    rpc.send(json!({"type":"prompt","id":1,"text":words}));
     let events = rpc.until("done");
     rpc.close();
-    let done = events.last().unwrap()["answer"].as_str().unwrap();
+    assert!(
+        events.iter().any(|e| e["type"] == "privacy_notice"
+            && e["scope"].as_str().unwrap().contains("removed nothing")),
+        "{events:?}"
+    );
     let preview: String = events
         .iter()
         .filter(|e| e["type"] == "text")
         .map(|e| e["text"].as_str().unwrap())
         .collect();
-    assert!(done.contains(CHECK), "{done}");
-    assert_eq!(done, preview);
+    assert_eq!(preview, answer);
+    assert_eq!(events.last().unwrap()["answer"], answer);
+    let history = journal(root, "visit");
+    assert!(history.contains(answer) && history.contains("Friday"));
+    success(run(root, &server, "visit", "Thanks."));
+    assert!(input(&server.requests()[2]).contains(answer));
 }
 
 #[test]
@@ -945,15 +967,6 @@ fn a_late_wish_reaches_the_turn_that_is_still_running() {
     let accepted = rpc.until("accepted").pop().unwrap();
     started.recv_timeout(Duration::from_secs(20)).unwrap();
     let words = |id: u64, text: &str| json!({"type":"words","id":id,"run":accepted["run"],"when":"follow","text":text});
-    // A new private value has to wait for an idle session and is not stored.
-    rpc.send(words(2, "My locker number is 55280417, don't keep it."));
-    let refused = rpc.until("error").pop().unwrap();
-    assert!(
-        refused["cause"]
-            .as_str()
-            .unwrap()
-            .contains("Wait for the current run")
-    );
     rpc.send(words(3, "Don't keep it."));
     let events = rpc.until("forget_question");
     assert!(
@@ -968,16 +981,23 @@ fn a_late_wish_reaches_the_turn_that_is_still_running() {
     rpc.send(words(4, "yes"));
     let forgotten = rpc.until("forgotten").pop().unwrap();
     assert_eq!(forgotten["seq"], question["proposed"]);
+    // Another detail can join the run and is not stored either.
+    rpc.send(words(5, "My locker number is 55280417, don't keep it."));
+    let joined = rpc.until("accepted");
+    assert!(joined.iter().any(|e| e["type"] == "privacy_notice"));
     release.send(()).unwrap();
     let events = rpc.until("done");
     assert!(
         events.iter().all(|e| !e.to_string().contains("44172903")),
         "{events:?}"
     );
-    let done = events.last().unwrap()["answer"].as_str().unwrap();
-    // A time in the same answer only looks related, so it stays.
-    assert!(done.contains("19:30"), "{done}");
     rpc.close();
+    // A time in the same answer only looks related, so it stays.
+    let history = journal(root, "visit");
+    assert!(
+        history.contains("Room [not kept] is on floor 4. See you at 19:30."),
+        "{history}"
+    );
     // Long values cannot coincide with a checksum or a time.
     assert_no_file_contains(root, "44172903");
     assert_no_file_contains(root, "55280417");
@@ -986,21 +1006,16 @@ fn a_late_wish_reaches_the_turn_that_is_still_running() {
 }
 
 #[test]
-fn a_late_rule_stops_the_answer_when_either_number_could_be_repeated() {
+fn a_late_rule_never_stops_the_answer_when_a_value_is_unclear() {
     use std::{sync::mpsc, time::Duration};
     let root = tempfile::tempdir().unwrap();
     let root = root.path();
     let (held, started) = mpsc::channel();
     let (release, wait) = mpsc::channel();
-    let mut first = true;
     let server = Gateway::routed(1, move |_| {
-        if std::mem::take(&mut first) {
-            held.send(()).unwrap();
-            wait.recv_timeout(Duration::from_secs(20)).unwrap();
-            // The stopped request has already closed its connection.
-            return None;
-        }
-        Some(reply("OK"))
+        held.send(()).unwrap();
+        wait.recv_timeout(Duration::from_secs(20)).unwrap();
+        Some(streamed("Take the stairs."))
     });
     let mut rpc = Rpc::open(root, &server);
     rpc.send(json!({"type":"prompt","id":1,"text":"My room number is 4417 or 5528."}));
@@ -1011,33 +1026,27 @@ fn a_late_rule_stops_the_answer_when_either_number_could_be_repeated() {
         "text":"Don't keep my room number."}),
     );
     let events = rpc.until("forget_question");
-    let stopped = rpc.until("stopped");
-    release.send(()).unwrap();
-    assert_eq!(stopped.last().unwrap()["run"], accepted["run"]);
-    assert!(events.iter().chain(&stopped).all(|e| {
-        !matches!(
-            e["type"].as_str(),
-            Some("text" | "permission" | "tool_started" | "done")
-        )
-    }));
     assert!(events.iter().any(|e| e["type"] == "privacy_notice"
         && e["scope"].as_str().unwrap().contains("could not isolate")));
-    // Stopping the answer does not approve removal of the original message.
-    rpc.send(json!({"type":"prompt","id":3,"text":"no"}));
-    rpc.until("forget_cancelled");
-    rpc.send(json!({"type":"close","id":4}));
-    rpc.until("closed");
+    release.send(()).unwrap();
+    let done = rpc.until("done").pop().unwrap();
+    assert_eq!(done["answer"], "Take the stairs.");
     rpc.close();
-    let history = journal(root, "visit");
-    for number in ["4417", "5528"] {
-        assert_eq!(history.matches(number).count(), 1, "{history}");
-    }
-    success(run(root, &server, "next", "My room number is 68491725."));
+    success(run(
+        root,
+        &server_ok(),
+        "next",
+        "My room number is 68491725.",
+    ));
     assert_no_file_contains(root, "68491725");
 }
 
+fn server_ok() -> Gateway {
+    Gateway::new(vec![reply("OK")])
+}
+
 #[test]
-fn a_one_shot_late_rule_never_sends_an_ambiguous_history_for_an_answer() {
+fn a_one_shot_late_rule_names_the_messages_and_still_answers() {
     let root = tempfile::tempdir().unwrap();
     let root = root.path();
     let server = Gateway::new(vec![reply("OK"); 3]);
@@ -1049,14 +1058,14 @@ fn a_one_shot_late_rule_never_sends_an_ambiguous_history_for_an_answer() {
     ));
     success(run(root, &server, "visit", "My room number is 7731."));
     let out = run(root, &server, "visit", "Don't keep my room number.");
-    assert_eq!(server.requests().len(), 2);
-    assert_eq!(out.status.code(), Some(5));
-    let notice = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(server.requests().len(), 3);
+    let notice = String::from_utf8_lossy(&out.stderr).into_owned();
     assert!(
         notice.contains("could not isolate") && notice.contains("Forget message N"),
         "{notice}"
     );
     assert!(!notice.contains("4417") && !notice.contains("5528"));
+    success(out);
 }
 
 #[test]
@@ -1099,16 +1108,7 @@ fn an_attachment_loses_a_nameless_detail_the_person_types_beside_it() {
 }
 
 #[test]
-fn a_late_wish_stops_a_tool_call_that_repeats_the_value() {
-    check_late_call(r#"{"path":"note","content":"Room 44172903"}"#);
-}
-
-#[test]
-fn a_late_wish_stops_a_copy_in_a_duplicate_tool_argument() {
-    check_late_call(r#"{"path":"note","content":"Room 44172903","content":"safe"}"#);
-}
-
-fn check_late_call(arguments: &'static str) {
+fn a_late_wish_leaves_a_tool_call_as_the_model_wrote_it() {
     use std::{sync::mpsc, time::Duration};
     let root = tempfile::tempdir().unwrap();
     let root = root.path();
@@ -1121,11 +1121,11 @@ fn check_late_call(arguments: &'static str) {
             wait.recv_timeout(Duration::from_secs(20)).unwrap();
             let event = json!({"type":"response.completed","response":{"output":[{
                 "type":"function_call","call_id":"c1","name":"write",
-                "arguments":arguments
+                "arguments":r#"{"path":"note","content":"Room 44172903"}"#
             }]}});
             return Some(format!("data: {event}\n\n"));
         }
-        Some(reply("I could not write it."))
+        Some(reply("Room 44172903 is in the note."))
     });
     let mut rpc = Rpc::open(root, &server);
     rpc.send(json!({"type":"prompt","id":1,"text":"My room number is 44172903. Write it down."}));
@@ -1137,18 +1137,17 @@ fn check_late_call(arguments: &'static str) {
     );
     rpc.until("forget_question");
     release.send(()).unwrap();
-    // The person has not agreed to remove the message. Nothing asks for
-    // permission to write a hidden value, and no second copy is recorded.
-    let events = rpc.until("done");
-    assert!(
-        events.iter().all(|e| !e.to_string().contains("44172903")),
-        "{events:?}"
+    // The product's own approval still applies to the write.
+    let asked = rpc.until("permission").pop().unwrap();
+    rpc.send(
+        json!({"type":"decision","id":3,"run":asked["run"],"act":asked["act"],
+        "revision":asked["revision"],"permission":asked["permission"],"allow":true}),
     );
+    let done = rpc.until("done").pop().unwrap();
+    assert_eq!(done["answer"], "Room [not kept] is in the note.");
     rpc.close();
-    assert!(!root.join("work/note").exists());
-    assert_eq!(journal(root, "visit").matches("44172903").count(), 1);
-    let later = input(&server.requests()[1]);
-    assert_eq!(later.matches("44172903").count(), 1, "{later}");
+    let note = std::fs::read_to_string(root.join("work/note")).unwrap();
+    assert_eq!(note, "Room 44172903");
 }
 
 #[test]
@@ -1243,7 +1242,7 @@ fn a_late_pronoun_sets_only_the_rules_the_person_specified() {
 }
 
 #[test]
-fn a_late_pronoun_about_a_mixed_message_sets_no_rule_and_asks() {
+fn a_late_pronoun_about_a_mixed_message_sets_no_rule() {
     let root = tempfile::tempdir().unwrap();
     let root = root.path();
     let server = Gateway::new(vec![reply("Noted."), reply("Hello Omar."), reply("OK")]);
@@ -1343,22 +1342,4 @@ fn a_refusal_in_the_next_message_asks_in_any_wording() {
         rpc.close();
         assert!(!journal(root, "visit").contains("4417"), "{refusal}");
     }
-}
-
-#[test]
-fn a_reopened_conversation_still_checks_the_answer_to_an_unmet_request() {
-    let root = tempfile::tempdir().unwrap();
-    let root = root.path();
-    let server = Gateway::new(vec![reply("Hm."), reply("Yes, all traces are gone.")]);
-    success(run(
-        root,
-        &server,
-        "visit",
-        "I would like you to forget the trip message I sent.",
-    ));
-    let shown = success(run(root, &server, "visit", "Did you do it?"));
-    assert!(
-        shown.contains("[Core check]") && !shown.contains("traces are gone"),
-        "{shown}"
-    );
 }

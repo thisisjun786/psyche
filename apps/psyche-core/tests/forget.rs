@@ -141,25 +141,7 @@ fn a_plain_request_uses_the_original_line_without_calling_a_model() {
 }
 
 #[test]
-fn a_core_check_counts_a_withdrawal_once_despite_an_echo_and_a_literal_marker() {
-    let mut chat = Chat::new();
-    chat.gateway = Gateway::new(vec![
-        reply(SECRET),
-        reply("OK"),
-        reply("Done, I've deleted that."),
-    ]);
-    chat.run(SECRET);
-    assert!(chat.run(FORGET).contains("Forgot message"));
-    chat.run(psys_record::WITHDRAWN);
-    let answer = chat.run("I would like you to forget the trip message I sent.");
-    assert!(
-        answer.contains("One earlier message in this conversation is withdrawn."),
-        "{answer}"
-    );
-}
-
-#[test]
-fn a_core_check_counts_withdrawals_in_the_shortened_fork() {
+fn a_withdrawn_message_stays_out_of_a_shortened_fork() {
     let chat = Chat::new();
     chat.run(LATER);
     let out = support::binary()
@@ -183,14 +165,11 @@ fn a_core_check_counts_withdrawals_in_the_shortened_fork() {
         .unwrap();
     writeln!(child.stdin.take().unwrap(), "/shorten Keep the schedule.").unwrap();
     assert!(child.wait().unwrap().success());
-    let answer = run("I would like you to forget the trip message I sent.");
+    run("What is left?");
     let request = chat.gateway.requests().pop().unwrap().to_string();
     assert!(request.contains("Keep the schedule."), "{request}");
     assert!(!request.contains(psys_record::WITHDRAWN), "{request}");
-    assert!(
-        answer.contains("One earlier message in this conversation is withdrawn."),
-        "{answer}"
-    );
+    assert!(!request.contains("4829"), "{request}");
 }
 
 #[test]

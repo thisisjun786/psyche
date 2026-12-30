@@ -17,6 +17,7 @@ fn complete_references_survive_both_scans() {
         "token = a.b[0]",
         "api_key = obj.api_key",
         "Password: settings.Cache.Password,",
+        "opts := Config{Password: cfg.Password, Mode: mode}",
         "const token = this.currentToken;",
         "token = f(x)",
         "token = get_token(ctx)",
@@ -154,6 +155,18 @@ fn configuration_values_do_not_inherit_source_syntax() {
         ("password: Correct(horse)", "Correct(horse)"),
         ("DB_PASSWORD=summer.password\nPORT=5432", "summer.password"),
         ("env DB_PASSWORD=Winter.password", "Winter.password"),
+        (
+            "DB_PASSWORD=summer.password; export DB_PASSWORD",
+            "summer.password",
+        ),
+        (
+            "const token = get_token(ctx)\n    && 'privateValue';",
+            "privateValue",
+        ),
+        (
+            "const token = cfg.token\n    && 'privateValue';",
+            "privateValue",
+        ),
         ("declare -x TOKEN=cfg.password", "cfg.password"),
         ("export OTHER=1 DB_TOKEN=cfg.password", "cfg.password"),
         ("password = f(x)\n  or 'hiddenValue'", "hiddenValue"),
@@ -173,6 +186,7 @@ fn a_reference_can_still_gain_a_literal_on_the_next_line() {
         "const password = check()\n ? 'hidden' : fallback;\n",
         "token = lookup(ctx)\n    or 'hidden'\n",
         "password = cfg.password\n   + 'hidden';",
+        "const token = get_token(ctx)\n    && 'hidden';",
         "token = resolve(\nctx, 'hidden')\n",
     ] {
         let expected = model_content(source);
@@ -263,6 +277,9 @@ fn an_unquoted_flow_mapping_is_not_a_dictionary_of_calls() {
     for secret in ["Winter(abc)", "Winter[42]", "Winter.token"] {
         for text in [
             format!("{{user: bob, password: {secret}}}"),
+            format!("{{DB_PASSWORD: {secret}, user: bob}}"),
+            format!("{{Password: {secret}, user: bob}}"),
+            format!("env: {{API_KEY: {secret}, PORT: 5432}}"),
             format!("{{password: {secret}, user: bob}}"),
         ] {
             assert!(!model_content(&text).contains(secret));
@@ -302,6 +319,9 @@ fn shell_and_template_references_are_not_passwords() {
         "TOKEN=${1}",
         "TOKEN=${1:-}",
         "TOKEN=$@",
+        "TOKEN=${{ secrets.TOKEN }}",
+        "docker run -e TOKEN=${{ github.token }} img",
+        "token = ${{ secrets.API_KEY }}",
         "token=$env:TOKEN",
         r#"PASSWORD="$(openssl rand -hex 16)""#,
         r#"password: "${{ secrets.DB }}""#,

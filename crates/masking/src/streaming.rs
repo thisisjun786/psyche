@@ -220,7 +220,9 @@ pub fn discardable_prefix(text: &str) -> usize {
 /// First byte which may still be part of a recognized key in a later piece.
 /// Offsets refer to the input before `file_content` replaces complete keys.
 pub fn undecided_start(text: &str) -> usize {
-    let mut start = field_start(text).min(super::numbers::pending(text));
+    let mut start = field_start(text)
+        .min(super::numbers::pending(text))
+        .min(super::code::pending(text));
     // The writer hides an open key as soon as BEGIN is complete. Never
     // release a partial marker while the rest may still arrive.
     if text.contains('-') {

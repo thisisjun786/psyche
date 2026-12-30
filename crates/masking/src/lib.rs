@@ -9,6 +9,7 @@ use std::sync::LazyLock;
 use regex::{Captures, Match, Regex, bytes};
 use serde_json::Value;
 
+mod code;
 mod jwt;
 mod numbers;
 mod streaming;
@@ -383,8 +384,8 @@ static PATTERNS: LazyLock<Vec<(Regex, String)>> = LazyLock::new(|| {
             "${1}***${2}",
         ),
         (
-            r"(?i)((?:https?|wss?|git|ssh|ftp|ftps|sftp)://)[^\s:@/]{8,}(@\S+)",
-            "${1}{S}${2}",
+            r"(?i)((?:https?|wss?|git|ssh|ftp|ftps|sftp)://)(?P<userinfo>[^\s:@/]{8,})(@\S+)",
+            "${1}{S}${3}",
         ),
         (
             r#"(?i)((?:Proxy-)?Authorization["']?\s*:\s*["']?)([A-Za-z][\w.+-]*\s+)?[^\s"']+"#,
@@ -605,7 +606,7 @@ fn content(text: &str, secret_file: bool, tier: Tier) -> String {
     }
     let mut text = unjoined(&source, secret_file, tier);
     if text.contains("://") {
-        text = url_credentials(&text);
+        text = url_credentials_for(&text, tier);
     }
     let text = masked_last(inline_credentials(text, tier));
     let text = json_fields(&text, tier);
@@ -734,7 +735,12 @@ fn unjoined(text: &str, secret_file: bool, tier: Tier) -> String {
     let tokens = jwt::mask(text);
     let mut text = prefixed(&tokens, false);
     for (pattern, mask) in PATTERNS.iter() {
-        if let Cow::Owned(next) = pattern.replace_all(&text, mask.as_str()) {
+        let replacement = PatternMask {
+            text: &text,
+            tier,
+            mask,
+        };
+        if let Cow::Owned(next) = pattern.replace_all(&text, replacement) {
             text = Cow::Owned(next);
         }
     }
@@ -757,7 +763,7 @@ fn unjoined(text: &str, secret_file: bool, tier: Tier) -> String {
 
 fn secret_fields(text: &str, tier: Tier) -> Cow<'_, str> {
     let (quoted, colon) = &*FIELD_PATTERNS;
-    let mut out = quoted_fields(text, quoted);
+    let mut out = quoted_fields(text, quoted, tier);
     if let Cow::Owned(next) = form_fields(&out) {
         out = Cow::Owned(next);
     }
@@ -976,9 +982,12 @@ fn form_pair(text: &str, at: usize) -> Option<usize> {
 /// Masks the values of quoted fields. A value may hold line ends, but one cut before its end quote takes the quote that
 /// opens the next field for it. Where the two cannot be told apart, the text is read both ways and what either reading
 /// finds is masked. The end quote of a value can be taken for an opening one too, so what stands after it is read again.
-fn quoted_fields<'a>(text: &'a str, patterns: &[Quoted]) -> Cow<'a, str> {
+fn quoted_fields<'a>(text: &'a str, patterns: &[Quoted], tier: Tier) -> Cow<'a, str> {
     let mut found = Vec::new();
     let protected = protected_positions(text);
+    if tier == Tier::Model {
+        code::literals(text, &mut found, &protected);
+    }
     // The later JSON pass can no longer see an opening brace replaced by
     // a colon mask. Check escaped names here while offsets still match.
     if text.contains('\\') && text.contains('{') {
@@ -1013,7 +1022,7 @@ fn quoted_fields<'a>(text: &'a str, patterns: &[Quoted]) -> Cow<'a, str> {
             if !read.contains(pattern.quote) {
                 continue;
             }
-            let values = quoted_values(&read, pattern, cut, inside, &mut again, &protected);
+            let values = quoted_values(&read, pattern, tier, cut, inside, &mut again, &protected);
             if values.is_empty() {
                 continue;
             }
@@ -1049,6 +1058,7 @@ fn quoted_fields<'a>(text: &'a str, patterns: &[Quoted]) -> Cow<'a, str> {
 fn quoted_values(
     text: &str,
     pattern: &Quoted,
+    tier: Tier,
     cut: bool,
     inside: bool,
     again: &mut bool,
@@ -1086,7 +1096,9 @@ fn quoted_values(
         }
         *again |= value.as_str().trim_end().ends_with('=');
         if conceal(name.as_str(), &text[value.start()..end], pattern.plain)
-            && !(end == value.end() && quoted_package_version(text, name, value, protected))
+            && !(end == value.end()
+                && (quoted_package_version(text, name, value, protected)
+                    || (tier == Tier::Model && code::quoted(text, name, value))))
             && !(inside && between(value.as_str()))
             && (!pattern.plain || plain_value(text, name, value.start(), end))
         {
@@ -1334,7 +1346,8 @@ fn mask_fields<'a>(text: &'a str, pattern: &Regex, tier: Tier) -> Cow<'a, str> {
         let whole = caps.get(0).unwrap();
         let value = caps.name("value").unwrap();
         let (mut val, mut end) = (value.as_str(), value.end());
-        if yaml_tag(text, value)
+        if template(&text[value.start()..])
+            || yaml_tag(text, value)
             || caps.name("marks").is_some_and(|m| {
                 matches!(m.as_str(), "&mut" | "&dyn")
                     || (m.as_str().contains('&') && caps.name("more").is_some())
@@ -1364,8 +1377,12 @@ fn mask_fields<'a>(text: &'a str, pattern: &Regex, tier: Tier) -> Cow<'a, str> {
             && Field::of(name).is_some();
         if !partial
             && (clock(val)
-                || !Field::of(name)
-                    .is_some_and(|field| field.hides(val) && tier.supports(field.label, val)))
+                || !Field::of(name).is_some_and(|field| {
+                    field.hides(val)
+                        && (caps.name("assign").is_some() || tier.supports(field.label, val))
+                        && !(tier == Tier::Model
+                            && code::reference(text, caps.name("name").unwrap(), value.start()))
+                }))
         {
             return whole.as_str().to_owned();
         }
@@ -1375,9 +1392,35 @@ fn mask_fields<'a>(text: &'a str, pattern: &Regex, tier: Tier) -> Cow<'a, str> {
     })
 }
 
+// The shell and inline scanners normally stop at the first space.
+// Validate the full template before allowing a fragment such as "${{".
+fn template(text: &str) -> bool {
+    text.starts_with("${{")
+        && text.find("}}").is_some_and(|i| {
+            variable(&text[..i + 2])
+                && text[i + 2..]
+                    .chars()
+                    .next()
+                    .is_none_or(|c| c.is_whitespace() || ",;)]}\"'".contains(c))
+        })
+}
+
+static VARIABLE: LazyLock<Regex> = LazyLock::new(|| {
+    let id = r"[A-Za-z_][A-Za-z_0-9]*";
+    Regex::new(&format!(
+        r"\A\$(?:{id}(?:(?:->|/\.?|:){id})*|\{{(?:{id}(?:\.{id})*|[0-9])(?::-)?\}}|\{{\{{\s*{id}(?:\.{id})*\s*\}}\}}|[0-9@]|\({id}(?:[ \t]+[-./A-Za-z_0-9]+)*\)?)"
+    ))
+    .unwrap()
+});
+
+fn variable(value: &str) -> bool {
+    VARIABLE.find(value).is_some_and(|m| m.end() == value.len())
+}
+
 fn is_safe_value(value: &str, password: bool) -> bool {
     value.is_empty()
-        || value.starts_with('$')
+        || (value.starts_with('$')
+            && (variable(value) || value.strip_suffix(')').is_some_and(variable)))
         || value.starts_with("«redacted")
         || value == "***"
         || (value.starts_with(['/', '~']) && !password)
@@ -1684,6 +1727,16 @@ fn possible_possessive(text: &str) -> bool {
     !rest.starts_with(['{', '['])
 }
 
+// An operator or tagged template may lead the next line. A YAML item starts a sibling,
+// even though its dash also looks like a subtraction operator.
+static EXPRESSION_CONTINUATION: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(&format!(
+        r"\A{}(?:[`?.!<>=+*/%&|^(\[-]|\\\r?\n|\b(?:if|else|or|and|is|not|in|instanceof)\b)",
+        *JS_GAP
+    ))
+    .unwrap()
+});
+
 // A collection can be the condition or either branch of a larger value.
 // Only an outer separator ends that value. A cut or mismatched collection
 // has no reliable boundary, so keep protecting the rest.
@@ -1713,15 +1766,6 @@ fn expression_end(
     let mut stack = Vec::new();
     let mut python_strings = 0;
     let bytes = text.as_bytes();
-    // An operator may lead the next line. A YAML item starts a sibling,
-    // even though its dash also looks like a subtraction operator.
-    static NEXT: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(&format!(
-            r"\A{}(?:[?.!<>=+*/%&|^(\[-]|\\\r?\n|\b(?:if|else|or|and|is|not|in|instanceof)\b)",
-            *JS_GAP
-        ))
-        .unwrap()
-    });
     // A field name can start with an operator word (e.g. "is-enabled").
     // A complete sibling field also ends an unquoted path ending in '\'.
     static SIBLING: LazyLock<Regex> = LazyLock::new(|| {
@@ -1802,7 +1846,9 @@ fn expression_end(
                 b':' => questions = questions.saturating_sub(1),
                 b'\n' if questions == 0 => {
                     let unfinished = previous.is_some_and(|op| b"?:&|>!=<+*/%^.-\\".contains(&op));
-                    if SIBLING.is_match(&text[i..]) || (!unfinished && !NEXT.is_match(&text[i..])) {
+                    if SIBLING.is_match(&text[i..])
+                        || (!unfinished && !EXPRESSION_CONTINUATION.is_match(&text[i..]))
+                    {
                         return Some(i);
                     }
                 }
@@ -1842,7 +1888,10 @@ fn expression_end(
                 if stack.pop() != Some(Frame::Close(byte)) {
                     return None;
                 }
-                if stack.is_empty() && questions == 0 && !NEXT.is_match(&text[i + 1..]) {
+                if stack.is_empty()
+                    && questions == 0
+                    && !EXPRESSION_CONTINUATION.is_match(&text[i + 1..])
+                {
                     return Some(i + 1);
                 }
             }
@@ -2229,17 +2278,64 @@ const HINT_URL_PARAMS: &str = "auth session key code";
 
 static URL_PARAM: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"([?#&;])([A-Za-z0-9_.~+%\-]+)=([^#&;\s"'<>]*)"#).unwrap());
-static URL_USERINFO: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"//[^/\s?#@]+@").unwrap());
+static URL_USERINFO: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"//(?P<userinfo>[^/\s?#@]+)@").unwrap());
+
+// Both the early long-username rule and the URL pass can encounter code.
+// Check through the delimiter: the first @ may be inside a character class.
+fn userinfo_example(rest: &str) -> bool {
+    static EXAMPLE: LazyLock<Regex> = LazyLock::new(|| {
+        let redacted = r"(?i-u:\[(?:redacted|masked)\])";
+        // Bound the service name like a word in reads_as_name, and reject mixed case.
+        let qualifier = r"(?i-u:your)[-_](?:(?:[a-z]{1,24}|[A-Z]{1,24})[-_])?";
+        let label = r"(?i-u:token|password|username|key)";
+        // The backslash in a whitespace escape may itself be JSON-escaped.
+        let class = r"\[\^(?:\\+s|[/#?])*@(?:\\+s|[/#?])*\][+*]";
+        Regex::new(&format!(
+            r"\A(?:{redacted}|<(?:{qualifier})?{label}>|{class}|\({class}\))@"
+        ))
+        .unwrap()
+    });
+    EXAMPLE.is_match(rest)
+}
+
+struct PatternMask<'a> {
+    text: &'a str,
+    tier: Tier,
+    mask: &'a str,
+}
+
+impl regex::Replacer for PatternMask<'_> {
+    fn replace_append(&mut self, caps: &Captures<'_>, dst: &mut String) {
+        if self.tier == Tier::Model
+            && let Some(userinfo) = caps.name("userinfo")
+            && userinfo_example(&self.text[userinfo.start()..])
+        {
+            dst.push_str(&caps[0]);
+        } else {
+            caps.expand(self.mask, dst);
+        }
+    }
+}
 
 /// Masks sensitive URL parameters as `***` and URL userinfo as `***:***@`.
 pub fn url_credentials(text: &str) -> String {
+    url_credentials_for(text, Tier::Conservative)
+}
+
+fn url_credentials_for(text: &str, tier: Tier) -> String {
     let text = URL_PARAM.replace_all(text, |caps: &Captures| match url_param_label(&caps[2]) {
         Some(label) if !caps[3].is_empty() && convicts(label, &form_decoded(&caps[3])) => {
             format!("{}{}=***", &caps[1], &caps[2])
         }
         _ => caps[0].to_owned(),
     });
-    URL_USERINFO.replace_all(&text, "//***:***@").into_owned()
+    let replacement = PatternMask {
+        text: &text,
+        tier,
+        mask: "//***:***@",
+    };
+    URL_USERINFO.replace_all(&text, replacement).into_owned()
 }
 
 /// Masks text before storing or sending to a model (shared by owner input and the memory spool).
@@ -2264,7 +2360,7 @@ fn inline_credentials(text: String, tier: Tier) -> String {
     // `key`. Leave comparisons alone and keep trailing base64 padding.
     static ASSIGNED: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(&format!(
-            r#"(?:^|\s)(?P<name>{FIELD_NAME})\s*=\s*(?P<value>(?:\\.|[^\s,;&|"'\\=])(?:\\.|[^\s,;&|"'\\])*)"#
+            r#"(?:^|[\s(,])(?P<name>{FIELD_NAME})\s*(?P<assign>=)\s*(?P<value>(?:\\.|[^\s,;&|"'\\=])(?:\\.|[^\s,;&|"'\\])*)"#
         )).unwrap()
     });
     let pattern = match tier {
@@ -2272,7 +2368,7 @@ fn inline_credentials(text: String, tier: Tier) -> String {
         Tier::Model => &ASSIGNED,
     };
     if text.contains('=')
-        && let Cow::Owned(masked) = mask_fields(&text, pattern, Tier::Conservative)
+        && let Cow::Owned(masked) = mask_fields(&text, pattern, tier)
     {
         return masked;
     }
@@ -2528,6 +2624,9 @@ fn reads_as_name(body: &str) -> bool {
 }
 
 fn assigned(name: &str, value: &str) -> String {
+    if template(value) {
+        return value.to_owned();
+    }
     let parts: Vec<String> = name.split('_').map(str::to_ascii_uppercase).collect();
     let (quote, inner, rest) = match value
         .chars()

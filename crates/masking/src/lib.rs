@@ -1395,7 +1395,7 @@ fn variable(value: &str) -> bool {
     static VARIABLE: LazyLock<Regex> = LazyLock::new(|| {
         let id = r"[A-Za-z_][A-Za-z_0-9]*";
         Regex::new(&format!(
-            r"\A\$(?:{id}(?:(?:->|/){id})*|\{{{id}\}}|[0-9]|\({id}\))\z"
+            r"\A\$(?:{id}(?:(?:->|/\.?|:){id})*|\{{(?:{id}(?:\.{id})*|[0-9])(?::-)?\}}|\{{\{{\s*{id}(?:\.{id})*\s*\}}\}}|[0-9@]|\({id}(?:[ \t]+[-./A-Za-z_0-9]+)*\)?)\z"
         ))
         .unwrap()
     });

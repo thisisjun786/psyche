@@ -21,11 +21,14 @@ pub(super) fn reference(text: &str, name: Match, start: usize) -> bool {
         let space = r"(?:\s|\\[rnt])*";
         let choice = format!(r"{call} if {IDENT} else \({space}{call}{space}\)");
         let index = format!(r"{PATH}\[(?:[0-9]{{1,3}}|{IDENT})\]");
-        let env =
-            r#"os\.environ\[(?:"[A-Z_][A-Z_0-9]*"|'[A-Z_][A-Z_0-9]*'|\\"[A-Z_][A-Z_0-9]*\\")\]"#;
+        let env_name = r#"(?:\\?"[A-Z_][A-Z_0-9]*\\?"|'[A-Z_][A-Z_0-9]*')"#;
+        let env = format!(r"os\.(?:environ\[{env_name}\]|getenv\({env_name}\))");
+        let key = r#"(?i:token|api_key|password|passwd|secret|access_token)"#;
+        let key = format!(r#"(?:\\?"{key}\\?"|'{key}')"#);
+        let lookup = format!(r"{PATH}(?:\.get\({key}\)|\[{key}\])");
         let offset = format!(r"{IDENT}[ \t]+[+-][ \t]+[0-9]{{1,3}}");
         Regex::new(&format!(
-            r#"\A(?:{choice}|{call}|{index}|{env}|{offset}|(?P<member>{PATH}\.{IDENT}))"#
+            r#"\A(?:{choice}|{call}|{env}|{lookup}|{index}|{offset}|(?P<numeric>{PATH}\([0-9]\))|(?P<member>{PATH}\.{IDENT}))"#
         ))
         .unwrap()
     });
@@ -50,18 +53,27 @@ pub(super) fn reference(text: &str, name: Match, start: usize) -> bool {
         .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
         .next()
         .unwrap();
+    let typed = separator.contains(':') && separator.contains('=');
     if !word.is_empty() && separator.contains('=') {
         let end = rest[word.len()..].trim_start_matches([' ', '\t']);
+        let constant = matches!(word, "True" | "False" | "None" | "null" | "true" | "false");
+        if typed && constant && (end.is_empty() || end.starts_with([',', ')', ';', '"', '\n'])) {
+            return true;
+        }
         if argument
             && end.starts_with([',', ')'])
-            && (word == name.as_str() || matches!(word, "None" | "null"))
+            && (constant
+                || word == name.as_str()
+                || (word.bytes().all(|b| b.is_ascii_alphabetic() || b == b'_')
+                    && Field::of(word).is_some_and(|field| field.label == Label::Secret)))
         {
             return true;
         }
-        if name
-            .as_str()
-            .rsplit_once('.')
-            .is_some_and(|(_, member)| member == word)
+        if separator.contains([' ', '\t'])
+            && name
+                .as_str()
+                .rsplit_once('.')
+                .is_some_and(|(_, member)| member == word)
             && (end.is_empty() || end.starts_with([';', '\n', '"']))
         {
             return true;
@@ -80,17 +92,21 @@ pub(super) fn reference(text: &str, name: Match, start: usize) -> bool {
             || separator.contains([' ', '\t'])
             || tail.starts_with(';')
     } else {
-        (container.ends_with(['{', ',']) && tail.starts_with([',', '}']))
+        (before.ends_with(['"', '\''])
+            && container.ends_with(['{', ','])
+            && tail.starts_with([',', '}']))
             || tail.starts_with(',')
-                && (argument
-                    || name.as_str().starts_with(|c: char| c.is_ascii_uppercase())
+                && (name.as_str().starts_with(|c: char| c.is_ascii_uppercase())
                     || (before.ends_with('\\') && name.as_str().starts_with(['t', 'n'])))
     };
     if !in_code
         || before.ends_with("export")
-        || caps
-            .name("member")
-            .is_some_and(|m| Field::of(m.as_str()).is_none())
+        || (caps.name("numeric").is_some() && !(typed || argument))
+        || caps.name("member").is_some_and(|m| {
+            Field::of(m.as_str()).is_none()
+                && !(argument
+                    && (m.as_str().starts_with("self.") || m.as_str().starts_with("this.")))
+        })
     {
         return false;
     }
@@ -221,7 +237,7 @@ pub(super) fn literals(
 ) {
     static EXPRESSION: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(&format!(
-            r#"\A{PATH}(?:\[[^\]\r\n]+\])?(?:\(|(?:\s|\\[rnt])*(?:\+|\|\||\?\?)|(?:\s|\\[rnt])+(?:if|or|and)[ \t])"#
+            r#"\A{PATH}(?:::{IDENT})*(?:\[[^\]\r\n]+\])?(?:\(|(?:\s|\\[rnt])*(?:\+|\|\||\?\?)|(?:\s|\\[rnt])+(?:if|or|and)[ \t])"#
         ))
         .unwrap()
     });
@@ -229,7 +245,7 @@ pub(super) fn literals(
     // scalar. The decoded pass must still be able to read the whole string.
     static SCALAR: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
-            r#"\A(?:"((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)'|([^"'\\{\[\s,;}][^"'{\[\s,;}]*))"#,
+            r#"\A(?:\([ \t]*)*(?:(?i:[bcrfu]{0,2})(?:"((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)')|([^"'\\{\[\s,;}]+))"#,
         )
         .unwrap()
     });
@@ -266,11 +282,16 @@ pub(super) fn literals(
         if (expression || caps.name("typed").is_some()) && reference(text, name, start) {
             continue;
         }
+        let enclosing = strings
+            .get(strings.partition_point(|s| s.end() <= start))
+            .filter(|s| s.start() < start);
+        // Escaped source inside a JSON string is read again by json_fields.
+        // Replacing a partial escape here would invalidate the wrapper.
+        if !expression && enclosing.is_some_and(|s| s.as_str().contains('\\')) {
+            continue;
+        }
         if expression && field.label == Label::Secret {
-            if let Some(string) = strings
-                .get(strings.partition_point(|s| s.end() <= start))
-                .filter(|s| s.start() < start)
-            {
+            if let Some(string) = enclosing {
                 covered = string.end() - 1;
                 found.push((string.start() + 1, covered));
                 continue;

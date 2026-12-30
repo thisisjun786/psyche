@@ -219,6 +219,8 @@ fn source_references_in_arguments_and_dictionaries_remain_usable() {
 fn double_quoted_defaults_and_fallbacks_keep_siblings_parseable() {
     for source in [
         r#"def f(password: str = "privateValue"):"#,
+        r#"const token = f(ctx, "privateValue")"#,
+        r#"const token = cfg.token or "privateValue""#,
         r#"let password: &str = "privateValue";"#,
         r#"token = cfg.token if ok else "privateValue""#,
         r#"token = os.environ["TOKEN"] or "privateValue""#,

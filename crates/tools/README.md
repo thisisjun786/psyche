@@ -30,15 +30,16 @@ uses its saved identity and never resends the request.
 
 Pass the same `Access` to `tools_for` so the descriptions match. Names and
 arguments never change. Every mode accepts an absolute path. Outside full
-access it must lie in the session folder, and links are not followed. With
-full access the tools follow links and accept files with several hard links.
-Choose it only when the person asked to run unconfined. The host account's
+access it must lie in the session folder, and symbolic links are not followed.
+With full access the tools follow them. Every mode reads and edits files with
+several hard links, as package managers such as pnpm create. An edit publishes a
+new file under the given name and leaves the other names unchanged.
+Choose full access only when the person asked to run unconfined. The host account's
 own permissions are then the only limit.
 
 The host must supply a trusted worker executable and a private session folder.
 Name the executable and the journal with [`with_kept`](#kept-paths) if the
-folder holds them. Exclude external hard links,
-nested mounts and concurrent moves out of the folder. The file tools open
+folder holds them. Exclude nested mounts and concurrent moves out of the folder. The file tools open
 one component at a time without following links. Writes publish by rename.
 Interrupted writes may leave a staging file. Edits match the original UTF-8
 text exactly, including line endings. If an edit has no match, the error
@@ -48,8 +49,7 @@ expression is invalid.
 `find` matches regular file names without opening the files, so a name
 can appear even when `grep` cannot read the contents. Both tools report
 permission-denied paths they had to skip in one line. A skipped directory
-counts once. `read` and `grep` allow appends to the same single-link
-regular file while opening it.
+counts once. `read` and `grep` allow appends to the same regular file while opening it.
 
 ## Kept paths
 
@@ -97,7 +97,7 @@ receives the configured values.
 
 `write` and `edit` require write access to an existing destination. Before
 renaming the staged file, both tools check the original device, inode,
-link count, size, modification time and change time, including nanoseconds.
+size, modification time and change time, including nanoseconds.
 They refuse replacement if those values changed. A save between the last
 check and the rename can still be overwritten. Filesystems with coarse
 timestamps can also miss a same-size save within one clock tick.
@@ -171,9 +171,8 @@ A confined shell needs standalone utilities. On distributions that combine
 core utilities into one program that looks up its own executable, those
 commands fail in a confined shell but work in an ordinary shell.
 
-The foreground command determines success. In a confined shell, output that
-reports a denied permission also marks the call as failed, since the exit
-status covers only the last command. When the command exits, the worker ends
+The exit status of the foreground command alone determines success, whatever
+its output says. When the command exits, the worker ends
 remaining background jobs and reports that cleanup. Linux uses pidfds and
 a subreaper to track children even when they start a new session.
 
@@ -247,21 +246,3 @@ masked text and shows the model at most 48 KiB of one result, the end for
 omitted bytes. See `psys_types::output`.
 
 Run `cargo test --locked -p psys-tools` from the workspace root.
-
-## Checking a screen location
-
-A browser or desktop host can await `location::verify_location` with a
-`JudgmentOutlet`, the current scope, cancellation signal, element id,
-opaque viewport image handle and live lookup. Bind the image and element
-to the scope's source revision. Resolve the id afresh on each lookup and
-advance the revision on any surface change, including replacement under
-the same id. Each identifier, handle and scope string is limited to 4096
-bytes. Viewport dimensions cannot exceed 2^24 pixels per axis.
-
-One batch asks for position (Box) and presence (Noul) without disclosing
-the expected rectangle. The runner skips unsupported Box questions and
-the check returns `Disabled` even if Noul confirms presence. A match needs
-both Box confidence and the probability of presence in [0.8, 1.0]. Each
-normalized edge must equal the pixel edge divided by its viewport dimension
-as an f32. The final lookup must still match the entire original observation.
-The result is advisory. It neither executes an action nor grants permission.

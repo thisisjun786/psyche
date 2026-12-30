@@ -242,10 +242,6 @@ fn file_tools_and_reads_ask_nowhere_and_engine_actions_keep_their_card() {
         ] {
             let call = call(tool, &args);
             assert_eq!(workspace.crossing(&call), None, "{tool} {path}");
-            // The confined tools take neither a link nor `..`.
-            let direct =
-                matches!(path, "src/a.rs" | "new/folder/file") || path == inside.to_str().unwrap();
-            assert_eq!(workspace.needs_outside(&call), !direct, "{tool} {path}");
         }
     }
     let hook = |tool, args| workspace.crossing(&call(tool, &args));

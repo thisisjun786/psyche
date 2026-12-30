@@ -29,7 +29,6 @@ pub mod format;
 mod harness;
 pub mod kit;
 mod package;
-pub mod service_change;
 pub mod start;
 pub use harness::DOORS;
 use package::normalize;
@@ -155,10 +154,13 @@ struct History {
     approved: Vec<(Hash, Arc<Package>)>,
 }
 
+/// Highest first. A user's own method always wins, and learning can never
+/// supersede a reviewed release.
+const PRECEDENCE: [Layer; 4] = [Layer::User, Layer::Team, Layer::Official, Layer::Agent];
+
 /// Use one library per authorized agent. A help request does not change
 /// ownership. A permanent transfer produces independent, unverified files.
 pub struct Library {
-    precedence: [Layer; 4],
     published: BTreeMap<String, BTreeMap<Layer, Arc<Package>>>,
     by_domain: BTreeMap<String, BTreeMap<String, History>>,
 }
@@ -166,7 +168,6 @@ pub struct Library {
 impl Default for Library {
     fn default() -> Self {
         let mut library = Self {
-            precedence: [Layer::User, Layer::Team, Layer::Official, Layer::Agent],
             published: BTreeMap::new(),
             by_domain: BTreeMap::new(),
         };
@@ -186,21 +187,6 @@ impl Default for Library {
 }
 
 impl Library {
-    /// A host may place team methods above or below the release. A user
-    /// override always wins, and learning cannot supersede an official method.
-    pub fn with_precedence(precedence: [Layer; 4]) -> Result<Self, Error> {
-        use Layer::*;
-        match precedence {
-            [User, Team, Official, Agent]
-            | [User, Official, Team, Agent]
-            | [User, Official, Agent, Team] => Ok(Self {
-                precedence,
-                ..Self::default()
-            }),
-            _ => Err(Error::Invalid("layer order")),
-        }
-    }
-
     pub fn install(&mut self, publisher: Publisher, package: Package) -> Result<(), Error> {
         let layer = match publisher {
             Publisher::User => Layer::User,
@@ -227,7 +213,7 @@ impl Library {
     fn candidates(&self, domain: &str, name: &str) -> impl Iterator<Item = (Layer, &Arc<Package>)> {
         let published = self.published.get(name);
         let learned = self.learned(domain, name);
-        self.precedence.into_iter().filter_map(move |layer| {
+        PRECEDENCE.into_iter().filter_map(move |layer| {
             let package = match layer {
                 Layer::Agent => learned?,
                 _ => published?.get(&layer)?,
@@ -289,7 +275,7 @@ impl Library {
         if domain.trim().is_empty() {
             return Err(Error::Missing);
         }
-        let rank = |layer| self.precedence.iter().position(|l| *l == layer);
+        let rank = |layer| PRECEDENCE.iter().position(|l| *l == layer);
         let release = rank(Layer::Official);
         let (above, below): (Vec<_>, Vec<_>) = self
             .candidates(domain, &name)

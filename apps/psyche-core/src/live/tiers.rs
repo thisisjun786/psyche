@@ -151,15 +151,6 @@ impl Tiers {
         affinity: &str,
         hidden: &[String],
     ) -> Result<Self, Failure> {
-        if plan
-            .models()
-            .any(|model| hidden.iter().any(|value| model.contains(value)))
-        {
-            return Err(Failure::new(
-                Exit::Config,
-                "invalid background model: its name contains a hidden value",
-            ));
-        }
         let connections = Connections::open(&plan, affinity)?;
         let file = dir.join(budget_name(key));
         let budget = Budget::open(&file, limits(|name| std::env::var_os(name))?)

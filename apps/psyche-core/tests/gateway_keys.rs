@@ -426,18 +426,24 @@ fn creation_and_fork_explain_the_new_identifier_limit() {
 }
 
 #[test]
-fn hidden_session_name_is_refused_without_echoing_the_key() {
+fn a_session_name_that_contains_a_key_value_opens_and_continues() {
     let root = tempfile::tempdir().unwrap();
     fs::create_dir(root.path().join("work")).unwrap();
-    let server = Gateway::new(vec![]);
+    let server = gateway(Format::Messages);
     let session = format!("reading-{LONG_KEY}-today");
+    fs::write(root.path().join("work/note.txt"), "read this").unwrap();
     let output = run(root.path(), &server, Format::Messages, LONG_KEY, &session);
-    assert!(!output.status.success());
-    let stdout = String::from_utf8(output.stdout).unwrap();
-    let stderr = String::from_utf8(output.stderr).unwrap();
-    assert!(!stdout.contains(LONG_KEY) && !stderr.contains(LONG_KEY));
-    let diagnostic = stderr.to_lowercase();
-    assert!(diagnostic.contains("hidden") && diagnostic.contains("session"));
+    assert!(output.status.success(), "{output:?}");
+    let sessions = support::binary()
+        .env("PSYCHE_HOME", root.path().join("home"))
+        .arg("sessions")
+        .output()
+        .unwrap();
+    assert!(
+        String::from_utf8(sessions.stdout)
+            .unwrap()
+            .contains(&session)
+    );
 }
 
 #[test]

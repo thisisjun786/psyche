@@ -393,8 +393,7 @@ No code was copied.
 
 Run either command as a child of one trusted client in the approved
 working directory. Install both binaries as in the [README](README.md).
-Set the same gateway and model variables as for chat. Gateway keys,
-judgment keys and PostgreSQL passwords must each be at least eight bytes.
+Set the same gateway and model variables as for chat.
 Core does not mask text, so never put a credential in a prompt, request ID
 or progress token. If the project holds the home directory or the
 executables, tools cannot change the programs or reach the records. Use a

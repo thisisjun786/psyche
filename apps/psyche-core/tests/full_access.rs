@@ -216,8 +216,11 @@ fn granting_the_shell_alone_keeps_the_sandbox_and_records_its_denials() {
         let output = scene.run(&gateway, &args);
         assert!(output.status.success(), "{output:?}");
         let (how, text) = scene.result("go");
-        let expected = if unconfined { How::Done } else { How::Failed };
-        assert_eq!(how, expected, "{text}");
+        // The pipe's own exit status counts, and the model reads the refusal.
+        assert_eq!(how, How::Done, "{text}");
+        // macOS and Linux word the refusal differently.
+        let refused = text.contains("not permitted") || text.contains("Permission denied");
+        assert_eq!(refused, !unconfined, "{text}");
         assert_eq!(scene.work.join("made").exists(), unconfined);
     }
     // Lifting the sandbox approves nothing.

@@ -25,7 +25,6 @@ pub(crate) struct Process {
     taken: usize,
     metadata: Vec<u8>,
     file_output: bool,
-    confined: bool,
     /// A detached process may still hold the output pipe after the worker.
     may_outlive: bool,
     pub cut: Option<usize>,
@@ -184,7 +183,6 @@ impl Process {
             taken: 0,
             metadata: Vec::new(),
             file_output: name != "shell",
-            confined: access == Access::Confined && name == "shell",
             may_outlive: access == Access::Full && name == "shell",
             cut: None,
             diagnosis: None,
@@ -203,21 +201,6 @@ impl Process {
 
     pub fn failed(&self) -> bool {
         self.failed
-    }
-
-    /// Whether the sandbox refused part of a command that still exited zero,
-    /// as in `python3 job.py | tail`. The exit status covers only the end.
-    pub fn denied(&self) -> bool {
-        self.confined
-            && !self.failed
-            && self
-                .bytes
-                .split(|&b| b == b'\n')
-                .map(<[u8]>::trim_ascii_end)
-                .any(|line| {
-                    line.ends_with(b": Permission denied")
-                        || line.ends_with(b": Operation not permitted")
-                })
     }
 
     pub fn release(&mut self) -> io::Result<()> {

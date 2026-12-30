@@ -11,7 +11,7 @@ use crate::hands::worker_tool;
 use psys_tools::catalog::{self, Action};
 use psys_types::{Call, Kind};
 use std::io;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 mod shell;
 
@@ -79,52 +79,6 @@ impl Workspace {
             _ => None,
         }
     }
-
-    /// Whether a file tool needs more than a plain path beneath the folder.
-    pub(crate) fn needs_outside(&self, call: &Call) -> bool {
-        match catalog::parse(&call.tool, &call.args) {
-            Ok(
-                Action::Read { path, .. }
-                | Action::Find { path, .. }
-                | Action::Grep { path, .. }
-                | Action::Ls { path }
-                | Action::Write { path, .. }
-                | Action::Edit { path, .. },
-            ) => !self.direct(Path::new(&path)),
-            _ => false,
-        }
-    }
-
-    /// Whether `path` names its place in the folder without a link or `..`.
-    fn direct(&self, path: &Path) -> bool {
-        let written: PathBuf = self.root.join(path).components().collect();
-        written.starts_with(&self.root)
-            && !path.components().any(|part| part == Component::ParentDir)
-            && resolve(&self.root, path) == Some(written)
-    }
-}
-
-/// Follow links one component at a time, as the system does. The rest of a
-/// path that does not exist yet is taken as written.
-fn resolve(from: &Path, path: &Path) -> Option<PathBuf> {
-    let mut at = from.to_path_buf();
-    for part in path.components() {
-        match part {
-            Component::Prefix(_) => return None,
-            Component::RootDir => at = PathBuf::from("/"),
-            Component::CurDir => {}
-            Component::ParentDir => drop(at.pop()),
-            Component::Normal(name) => {
-                at.push(name);
-                match at.canonicalize() {
-                    Ok(real) => at = real,
-                    Err(_) if at.symlink_metadata().is_ok() => return None,
-                    Err(_) => {}
-                }
-            }
-        }
-    }
-    Some(at)
 }
 
 #[cfg(test)]

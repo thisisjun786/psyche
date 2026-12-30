@@ -25,7 +25,7 @@ mod revisions;
 mod tests;
 mod vectors;
 
-const PAGE: usize = 256;
+pub(super) const PAGE: usize = 256;
 /// Each reread takes a fresh list of runs, so one is almost always enough.
 const STALE_READS: usize = 3;
 
@@ -114,10 +114,13 @@ fn append(batch: &mut Batch, owner: &Owner, row: Record) -> Result<(), WorkerErr
 impl Engine {
     pub(super) async fn talks(&self, owner: &Owner) -> Result<Vec<Talk>, WorkerError> {
         let ended = self.past.ended(owner).await.map_err(unsure)?;
-        self.live_talks(owner, &ended).await
+        let mut talks = self.standing_talks(owner, &ended).await?;
+        talks.retain(|talk| !talk.lines.is_empty());
+        Ok(talks)
     }
 
-    pub(super) async fn live_talks(
+    /// These talks without their withdrawn lines. A withdrawn talk has no lines left.
+    pub(super) async fn standing_talks(
         &self,
         owner: &Owner,
         ended: &[(SourceRef, At)],
@@ -133,10 +136,11 @@ impl Engine {
             })
             .collect();
         let fallen = self.fallen_ids(&sources).await?;
-        talks.retain_mut(|talk| {
-            talk.lines.retain(|line| !fallen.contains(&line.source.id));
-            !fallen.contains(&talk.source.id) && !talk.lines.is_empty()
-        });
+        for talk in &mut talks {
+            let gone = fallen.contains(&talk.source.id);
+            talk.lines
+                .retain(|line| !gone && !fallen.contains(&line.source.id));
+        }
         Ok(talks)
     }
 

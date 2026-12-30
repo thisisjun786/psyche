@@ -20,6 +20,7 @@ pub use whole::{Entries, Launch, RebuildView};
 #[derive(Clone)]
 pub struct Sessions {
     pub(super) root: PathBuf,
+    pub(super) outlines: crate::past::Outlines,
 }
 
 impl std::fmt::Debug for Sessions {
@@ -80,6 +81,7 @@ impl Sessions {
     pub fn at(folder: impl Into<PathBuf>) -> Self {
         Self {
             root: folder.into(),
+            outlines: Default::default(),
         }
     }
     /// Accepted for callers. These values change nothing while automatic

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::{
     Engine, VERSION, Work, error,
+    follow::PAGE,
     ledger::{Ledger, claim_record, parts},
 };
 use crate::mind::{
@@ -154,7 +155,27 @@ impl Engine {
     ) -> Result<Vec<Work>, WorkerError> {
         let mut work = vec![];
         ended.retain(|(source, _)| !ledger.exhausted.contains(source));
-        for mut talk in self.live_talks(owner, &ended).await? {
+        // The talks the last wave finished come first, then those for this wave. Double from
+        // there, so a long finished history takes few passes over the journals.
+        let mut size = width.saturating_mul(2).min(PAGE);
+        let mut talks = Vec::new().into_iter();
+        let mut rest = ended.as_slice();
+        loop {
+            let Some(mut talk) = talks.next() else {
+                if rest.is_empty() {
+                    break;
+                }
+                let (page, later) = rest.split_at(size.min(rest.len()));
+                talks = self.standing_talks(owner, page).await?.into_iter();
+                rest = later;
+                size = (size * 2).min(PAGE);
+                continue;
+            };
+            // Words that were withdrawn never come back.
+            if talk.lines.is_empty() {
+                ledger.exhausted.insert(talk.source);
+                continue;
+            }
             let before = work.len();
             let id = talk.source.id.replace('%', "%25").replace('/', "%2F");
             let prefix = format!("{id}/{}/", talk.source.revision);

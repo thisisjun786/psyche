@@ -1,0 +1,11 @@
+{
+  "ref": "psyche-main-code-check",
+  "kind": "Source reading",
+  "date": "2026-12-30",
+  "finding": "Read at 222bb530b. `guards.rs` counts failures per tool name. The shell tool takes the last command's exit status. The background route has an empty effort. `Registration::pin` returns None when a capability or tool is missing. No app sets `Parts::unfinished`. A meeting input puts `scene.turns` before `brief`. The day input starts with `now`, and its schema lists plan IDs.",
+  "takeaway": "Fix or isolate these four execution faults before comparing hypotheses, or they distort the result.",
+  "avoid": "Do not read a structural fact as a measured loss in quality, tokens or cache reuse.",
+  "question": "Which hypothesis wins on its own axis with no coding regression and no false block?",
+  "limit": "Source reading only. No model ran, and no cache hit, token saving or win rate was measured. Percentages in the cards are targets.",
+  "url": "https://github.com/thisisjun786/psyche/tree/222bb530b"
+}

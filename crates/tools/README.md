@@ -70,7 +70,8 @@ shell and everything it starts are held by the system:
   fails too. Without one, as for root or under Ubuntu's AppArmor default, or when
   a replaceable link leads to a kept path, Landlock ABI 3 protects them. The
   shell then cannot add, move or delete entries directly in a folder above a kept
-  path, such as the home folder itself. The file tools still can add them.
+  path, such as the home folder itself. The file tools still can. The shell can
+  list the names in a kept folder there, but not read its files.
 - If neither works, the shell call fails and the file tools keep working.
 
 This does not hold a program that asks a system service to act for it, such as

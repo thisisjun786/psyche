@@ -213,7 +213,9 @@ fn an_ordinary_shell_still_works_in_the_folder() {
     for linked in [false, true] {
         let home = Home::installed(linked);
         for &access in shells() {
-            let command = "printf ok > work/new && cat work/new && mv work/new work/old && \
+            let command = "ls | grep work && ls .cargo/bin | grep other && \
+            find . -name main.rs | grep src && \
+            printf ok > work/new && cat work/new && mv work/new work/old && \
             rm work/old && cat .psyche/notes && cat .cargo/bin/psyche-worker && \
             printf ok > .cargo/bin/other && (exit 0) | cat && printf done";
             let (text, failed) = home.shell(access, command);

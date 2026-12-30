@@ -45,6 +45,7 @@ mod linux {
     const EXECUTE: u64 = 1;
     const WRITE_FILE: u64 = 1 << 1;
     const READ_FILE: u64 = 1 << 2;
+    const READ_DIR: u64 = 1 << 3;
     const TRUNCATE: u64 = 1 << 14;
     // Handle all rights through ABI 6, including REFER, TRUNCATE and IOCTL_DEV.
     const HANDLED: u64 = (1 << 16) - 1;
@@ -168,6 +169,9 @@ mod linux {
         match beside {
             None => allow(&rules, Path::new("."), session)?,
             Some(kept) => {
+                // Listing cannot be allowed for one folder alone, so the names in
+                // a kept folder stay visible. Its files stay unreadable.
+                allow(&rules, Path::new("."), READ_DIR)?;
                 shelter::beside(&std::env::current_dir()?, kept, &mut |path, right| {
                     let rights = match right {
                         Grant::Folder => session,

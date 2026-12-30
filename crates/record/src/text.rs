@@ -141,7 +141,6 @@ pub fn mask_answer(answer: &Answer, _hidden: &[String]) -> Option<(Answer, Vec<u
 /// Settle the parts of an entry that the journal itself decides.
 pub(super) fn prepare(event: &mut Entry) -> Option<()> {
     match event {
-        Entry::Truncated { .. } => return None,
         Entry::Opened(o) => o.tools.sort_by(|a, b| a.name.cmp(&b.name)),
         Entry::PlugFailed { plug, outlet, why } => {
             for (field, fallback) in [

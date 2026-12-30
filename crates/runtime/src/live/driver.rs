@@ -425,11 +425,8 @@ impl Driver {
         if let Some(index) = stopped.iter().position(|(a, _)| a.kind == Kind::Outward) {
             let text = match &mut stopped[index].1 {
                 // finish won the race. Let complete_slots record the original
-                // result (including its truncation boundary) alongside Gone.
-                ActResult::Blocked
-                | ActResult::Completed(_)
-                | ActResult::Failed(_)
-                | ActResult::Truncated { .. } => {
+                // result alongside Gone.
+                ActResult::Blocked | ActResult::Completed(_) | ActResult::Failed(_) => {
                     return Ok(());
                 }
                 ActResult::Stopped { text, .. } => std::mem::take(text),

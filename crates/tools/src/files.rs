@@ -79,15 +79,13 @@ fn notice() -> String {
     format!("[Partial output: {MAX_BYTES}-byte limit reached]")
 }
 
-// Keep the actual cut at the end for the journal's partial-value matcher.
-fn prepend_notice(text: &mut String, mut header: String) -> bool {
+// Keep what was collected in front of the limit, after the notice.
+fn prepend_notice(text: &mut String, mut header: String) {
     if !text.is_empty() {
         header.push('\n');
     }
-    let clipped = text.len() > MAX_BYTES - header.len();
     text.truncate(text.floor_char_boundary(MAX_BYTES - header.len()));
     text.insert_str(0, &header);
-    clipped
 }
 
 // Stop before growing the allocation past the cap, even for a single
@@ -423,26 +421,12 @@ fn load(dir: &File, name: &CStr, reach: Reach) -> io::Result<Original> {
     open_regular(dir, name, libc::O_RDWR, reach)
 }
 
-pub(crate) struct Capture {
-    pub text: String,
-    pub cut: Option<usize>,
-}
-
-impl Capture {
-    fn new(text: String, limited: bool) -> Self {
-        Self {
-            cut: limited.then_some(text.len()),
-            text,
-        }
-    }
-}
-
 pub(crate) fn read_output(
     path: &str,
     offset: usize,
     limit: usize,
     reach: Reach,
-) -> Result<Capture, String> {
+) -> Result<String, String> {
     result(path, |deadline| {
         if offset == 0 || limit == 0 {
             return Err(invalid("offset and limit must be positive"));
@@ -491,10 +475,10 @@ pub(crate) fn read_output(
                     &mut page,
                     format!("{warning}{skipped}[next offset: {next}]"),
                 );
-                return Ok(Capture::new(page, true));
+                return Ok(page);
             }
         }
-        Ok(Capture::new(page, false))
+        Ok(page)
     })
 }
 
@@ -1012,12 +996,12 @@ impl Output {
         true
     }
 
-    fn finish(mut self, pending: Pending) -> Capture {
+    fn finish(mut self, pending: Pending) -> String {
         let path_limit = pending
             .cutoff
             .as_deref()
             .is_some_and(|p| p.len() >= libc::PATH_MAX as usize);
-        let mut limited = self.partial || (!path_limit && pending.cutoff.is_some());
+        let limited = self.partial || (!path_limit && pending.cutoff.is_some());
         let mut header = if path_limit {
             "[Partial output: path length limit reached]".to_owned()
         } else if limited {
@@ -1037,22 +1021,21 @@ impl Output {
             if header.is_empty() {
                 if self.text.len() + skipped.len() < MAX_BYTES {
                     self.row(&[&skipped]);
-                    return Capture::new(self.text, false);
+                    return self.text;
                 }
-                limited = true;
                 header = notice();
             }
             header.push('\n');
             header.push_str(&skipped);
         }
         if !header.is_empty() {
-            limited |= prepend_notice(&mut self.text, header);
+            prepend_notice(&mut self.text, header);
         }
-        Capture::new(self.text, limited)
+        self.text
     }
 }
 
-pub(crate) fn list_output(path: &str, reach: Reach) -> Result<Capture, String> {
+pub(crate) fn list_output(path: &str, reach: Reach) -> Result<String, String> {
     result(path, |deadline| {
         let dir = directory(&route(path, reach)?, false, reach)?;
         let mut pending = Pending::new();
@@ -1102,7 +1085,7 @@ pub(crate) fn search_output(
     query: &str,
     names: bool,
     reach: Reach,
-) -> Result<Capture, String> {
+) -> Result<String, String> {
     result(path, |deadline| {
         let query = Query::new(query, names)?;
         let route = route(path, reach)?;
@@ -1202,17 +1185,17 @@ fn search_path(
 
 #[cfg(test)]
 fn read(path: &str, offset: usize, limit: usize) -> Result<String, String> {
-    read_output(path, offset, limit, Reach::Session).map(|output| output.text)
+    read_output(path, offset, limit, Reach::Session)
 }
 
 #[cfg(test)]
 fn search(path: &str, query: &str, names: bool) -> Result<String, String> {
-    search_output(path, query, names, Reach::Session).map(|output| output.text)
+    search_output(path, query, names, Reach::Session)
 }
 
 #[cfg(test)]
 fn ls(path: &str) -> Result<String, String> {
-    list_output(path, Reach::Session).map(|output| output.text)
+    list_output(path, Reach::Session)
 }
 
 #[cfg(test)]
@@ -1480,8 +1463,7 @@ mod tests {
                 assert!(output.row(&[&name]));
             }
             let capture = output.finish(pending);
-            assert_eq!(capture.cut, Some(capture.text.len()));
-            assert_eq!(capture.text, format!("{}\na\nb", notice()));
+            assert_eq!(capture, format!("{}\na\nb", notice()));
         }
     }
 
@@ -1491,9 +1473,7 @@ mod tests {
         let part = "a".repeat(MAX_BYTES / 2);
         assert!(output.row(&[&part]));
         assert!(!output.row(&[&part]));
-        let capture = output.finish(Pending::new());
-        assert_eq!(capture.cut, Some(capture.text.len()));
-        let result = capture.text;
+        let result = output.finish(Pending::new());
         assert!(result.len() <= MAX_BYTES);
         assert!(result.starts_with(&format!("{}\n{part}", notice())));
         assert!(result.ends_with('a'));

@@ -88,12 +88,7 @@ matching eight-byte prefix charges the full candidate length against a
 the budget, the worker refuses the batch before staging any changes.
 
 Byte-limit notices precede the retained data. If `grep` emits an incomplete
-matching line it stops there, so the cut stays at the end of the result.
-For a byte limit the file worker sends the retained UTF-8 byte count on
-its private metadata pipe. `Hands` passes that boundary and completion
-status to the journal to mask a partial configured value. Visible notices,
-line paging and timeouts alone supply no boundary. The worker never
-receives the configured values.
+matching line it stops there.
 
 `write` and `edit` require write access to an existing destination. Before
 renaming the staged file, both tools check the original device, inode,

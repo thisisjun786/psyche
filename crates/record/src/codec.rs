@@ -55,7 +55,6 @@ fn parse_opening(v: &Value) -> Result<Opening, StoreError> {
 }
 pub(super) fn encode(item: &Item) -> Result<Value, StoreError> {
     let (kind, data) = match &item.event {
-        Entry::Truncated { .. } => return Err(StoreError::Damaged { seq: item.seq }),
         Entry::Opened(o) => ("opened", opening(o)),
         Entry::Loop(event) => ("loop", crate::events::encode(event)),
         Entry::Words(m) => (

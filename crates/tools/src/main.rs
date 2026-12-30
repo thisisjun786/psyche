@@ -23,19 +23,8 @@ use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::process::ExitStatus;
 use std::process::{Command, ExitCode, Stdio};
 
-fn captured(output: files::Capture, empty: &str) -> String {
-    if let Some(cut) = output.cut {
-        // File workers reserve stderr for a single big-endian byte offset.
-        // A lost signal must not turn a cut into an ordinary completion.
-        if io::stderr().write_all(&(cut as u32).to_be_bytes()).is_err() {
-            std::process::exit(1);
-        }
-    }
-    if output.text.is_empty() {
-        empty.into()
-    } else {
-        output.text
-    }
+fn or_else(text: String, empty: &str) -> String {
+    if text.is_empty() { empty.into() } else { text }
 }
 
 fn execute(action: Action, reach: Reach) -> Result<(String, bool), String> {
@@ -44,7 +33,7 @@ fn execute(action: Action, reach: Reach) -> Result<(String, bool), String> {
             path,
             offset,
             limit,
-        } => captured(files::read_output(&path, offset, limit, reach)?, ""),
+        } => files::read_output(&path, offset, limit, reach)?,
         Action::Write { path, content } => files::write_file(&path, &content, reach)?,
         Action::Edit { path, edits } => {
             let replacements = edits
@@ -53,15 +42,15 @@ fn execute(action: Action, reach: Reach) -> Result<(String, bool), String> {
                 .collect::<Vec<_>>();
             files::edit_file(&path, &replacements, reach)?
         }
-        Action::Find { path, pattern } => captured(
+        Action::Find { path, pattern } => or_else(
             files::search_output(&path, &pattern, true, reach)?,
             "No matching paths.",
         ),
-        Action::Grep { path, pattern } => captured(
+        Action::Grep { path, pattern } => or_else(
             files::search_output(&path, &pattern, false, reach)?,
             "No matching lines.",
         ),
-        Action::Ls { path } => captured(files::list_output(&path, reach)?, "Empty directory."),
+        Action::Ls { path } => or_else(files::list_output(&path, reach)?, "Empty directory."),
         Action::Shell { command, .. } => return supervise(&command),
         Action::WebFetch { url, offset } => return Ok(looked_up(web::fetch(&url, offset))),
         Action::WebSearch { query } => {

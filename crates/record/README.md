@@ -195,11 +195,6 @@ notes, answers, call arguments and tool results are kept exactly as given.
 `with_hidden` and `StreamingMasker` remain for existing callers and change
 nothing. The journal can hold a secret that a person or tool put in the
 conversation, so protect the file.
-When output collection hits a byte limit, return `ActResult::Truncated`
-with `text`, `failed`, and `cut` at the UTF-8 byte boundary just after the
-captured data, including any preceding notice in the offset. An ordinary
-completed or failed result carries no cut. The journal trusts only the
-offset and stores a normal outcome.
 `record_at` takes the time in Unix milliseconds and `record` uses the clock.
 `Words` identifies the person's text and `Answer` holds the agent's blocks.
 `Note` records the Plug name and the note's sources. Match `ToolResult`

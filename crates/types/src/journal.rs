@@ -56,13 +56,6 @@ pub enum Entry {
     Pending {
         id: String,
     },
-    /// Input only. The writer consumes the byte offset before encoding.
-    Truncated {
-        id: String,
-        text: String,
-        cut: usize,
-        failed: bool,
-    },
     LateTool {
         id: String,
         text: String,
@@ -145,14 +138,6 @@ impl crate::ActResult {
             Self::Blocked => (How::Blocked, "Permission denied.".into()),
             Self::Completed(text) => (How::Done, text),
             Self::Failed(text) => (How::Failed, text),
-            Self::Truncated { text, cut, failed } => {
-                return Entry::Truncated {
-                    id,
-                    text,
-                    cut,
-                    failed,
-                };
-            }
             Self::Interrupted => (How::Cut, String::new()),
             Self::Unknown => (How::Unknown, String::new()),
             Self::Stopped { gone, text } => (if gone { How::Cut } else { How::Unknown }, text),

@@ -317,14 +317,10 @@ async fn immediate_preserves_an_outward_result_already_returned_by_finish() {
                 "refused",
             ),
             (
-                "truncated",
-                ActResult::Truncated {
-                    text: "sent violet [limit]".into(),
-                    cut: "sent violet".len(),
-                    failed: false,
-                },
+                "partial",
+                ActResult::Completed("[limit]\nsent violet".into()),
                 Outcome::Done,
-                "sent violet [limit]",
+                "[limit]\nsent violet",
             ),
         ] {
             let start = std::time::Instant::now();

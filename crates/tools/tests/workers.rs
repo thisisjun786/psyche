@@ -89,7 +89,6 @@ fn byte_cuts_come_from_the_worker_and_end_on_complete_characters() {
         text.split_once('\n').unwrap().1,
         &data[..MAX_BYTES - reserve - 1]
     );
-    assert_eq!(worker.cut, Some(text.len()));
     assert!(!worker.interrupted && !worker.failed());
 
     let data = format!("{}\nhit violet日", "x".repeat(MAX_BYTES - 12));
@@ -98,7 +97,6 @@ fn byte_cuts_come_from_the_worker_and_end_on_complete_characters() {
     worker.release().unwrap();
     let text = finish(&mut worker);
     assert_eq!(text, format!("{notice}\ntext:2:hit violet"));
-    assert_eq!(worker.cut, Some(text.len()));
     assert!(!worker.interrupted && !worker.failed());
 
     // The same bytes are ordinary data when read without a cap.
@@ -106,16 +104,13 @@ fn byte_cuts_come_from_the_worker_and_end_on_complete_characters() {
     let mut worker = session.gate("read", json!({"path":"text"}));
     worker.release().unwrap();
     assert_eq!(finish(&mut worker), text);
-    assert_eq!(worker.cut, None);
     let mut worker = session.gate("read", json!({"path":"text","limit":1}));
     worker.release().unwrap();
     assert!(finish(&mut worker).ends_with("[next offset: 2]"));
-    assert_eq!(worker.cut, None);
     let mut worker = session.gate("shell", json!({"command":"cat text; exit 7"}));
     worker.release().unwrap();
     assert_eq!(finish(&mut worker), format!("{text}\n[exit status: 7]"));
     assert!(worker.failed());
-    assert_eq!(worker.cut, None);
 }
 
 #[test]
